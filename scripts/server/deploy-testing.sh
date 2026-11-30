@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================
-# AMS — Deploy the TESTING stack on this server (192.168.100.110).
-# TESTING = project "ams-test" → UI http://192.168.100.110:8030
+# AMS — Deploy the TESTING stack on this server (192.168.100.117).
+# TESTING = project "ams-test" → UI http://192.168.100.117:8030
 # (PRODUCTION = project "ams" on the plain :80 URL — deploy-prod.sh)
 #
 # What it does that plain `up -d --build` forgets:
@@ -59,4 +59,4 @@ fi
 echo "   OK — both images built from this checkout"
 
 echo
-echo "DONE — TESTING UI: http://192.168.100.110:8030  (PRODUCTION on :80; Ctrl+Shift+R in the browser after deploys!)"
+echo "DONE — TESTING UI: http://192.168.100.117:8030  (PRODUCTION on :80; Ctrl+Shift+R in the browser after deploys!)"

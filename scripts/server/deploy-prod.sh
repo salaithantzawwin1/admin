@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # =============================================================
-# AMS — Deploy PRODUCTION stack on 192.168.100.110
+# AMS — Deploy PRODUCTION stack on 192.168.100.117
 #
-# PRODUCTION = project "ams" → UI http://192.168.100.110/ (:80)
+# PRODUCTION = project "ams" → UI http://192.168.100.117/ (:80)
 # (Testing = project "ams-test" on :8030 — see deploy-testing.sh)
 #
 # Usage:
@@ -86,4 +86,4 @@ if [ "$BACK_STAMP" != "$NEW_HEAD" ] || [ "$FRONT_STAMP" != "$NEW_HEAD" ]; then
 fi
 echo "   OK — both images built from this checkout"
 
-echo "DONE — PRODUCTION UI: http://192.168.100.110/  (Testing on :8030; Ctrl+Shift+R after frontend deploys)"
+echo "DONE — PRODUCTION UI: http://192.168.100.117/  (Testing on :8030; Ctrl+Shift+R after frontend deploys)"
