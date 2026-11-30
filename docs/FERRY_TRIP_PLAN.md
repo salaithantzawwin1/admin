@@ -95,6 +95,12 @@ model FerryTrip {
   /// them" flags so a cron tick can never repeat a card.
   adminStartAt  DateTime?
   adminStallAt  DateTime?
+  /// §13: the stall clock runs from the LAST thing that arrived (pick, photo or
+  /// number) — measuring from the pick alone alarms while the driver is still
+  /// typing. Bumped by POST /start and every PATCH /start|end.
+  lastActivityAt DateTime       @default(now())
+  /// the one driver-side reminder per trip (§13), never one per cron tick
+  driverNudgeAt  DateTime?
 
   /// the car the driver actually picked, when Administration had to fix it
   correctedById     String?     @db.Uuid
@@ -250,8 +256,9 @@ P3 must check the armed capture first and answer
 | driver state | `/ferry` does |
 |---|---|
 | no OPEN trip | start flow (P3) |
-| OPEN trip | `🏁 ရုံးပြန်ရောက် — CAR-1234` → photo → number → CLOSED |
-| OPEN trip started > 12 h ago | same, but the card also shows the duration and offers `[✖️ ပယ်ဖျက်]` (no reminder button — P7 nudges automatically at 12 h) |
+| OPEN trip, `startOdoKm = null` | **resume the start**, not the return: the card names the missing half (photo or kilo) and takes just that. Jumping to `🏁 ရုံးပြန်ရောက်` here would close a trip that never recorded its departure reading (R21) |
+| OPEN trip, start complete | `🏁 ရုံးပြန်ရောက် — CAR-1234` → photo → number → CLOSED |
+| OPEN trip, start complete, > 12 h ago | same, but the card also shows the duration and offers `[✖️ ပယ်ဖျက်]` (no reminder button — P7 nudges automatically at 12 h) |
 
 The evening round is simply the next start/close pair — nothing special, and it
 must not be possible to have two OPEN trips (guard in P2). Out-of-hours and night
@@ -305,13 +312,18 @@ history.
 
 ### P7 — Reporting & nudges
 - **stalled-start alert (D1 revision)** — `@Cron('0 */5 * * * *')`
-  `ferryStallGuard()`: an `OPEN` trip with `startOdoKm = null` older than
-  **15 minutes** and `adminStallAt = null` sends Administration one card
-  (`⏳ Ferry start not finished — CAR-1234 · picked 08:12, no kilo/photo yet`)
-  and sets `adminStallAt`; the driver gets one reminder in the same tick. A cron
-  must never repeat a card, so the guard is `adminStallAt = null` plus a 24 h
-  give-up window — a 3 a.m. pick is not worth a 3 a.m. alarm; the next morning's
-  digest still lists it;
+  `ferryStallGuard()`; the exact rules and a scenario table are in **§13**.
+  One line each: an `OPEN` trip with `startOdoKm = null` **15 min after
+  `lastActivityAt`** (not after the pick — a driver who sent the photo two minutes
+  ago gets no alarm), a card only between **07:00–19:00 Yangon**, one card per
+  trip, and none for a pick older than **24 h** (that one is auto-cancelled below
+  and only the digest mentions it). The card says which of the two it is:
+  `no kilo/photo yet` or `photo received, kilo missing` — two different problems;
+- **auto-cancel of an unfinished start** (same cron): `OPEN`, `startOdoKm = null`,
+  `now - startedAt >= 24 h` → `CANCELLED` with `note = 'auto-cancelled: start never
+  completed'` + audit entry. Without it the partial unique index (P0) locks the
+  driver out of today's `/ferry`: his yesterday pick still counts as “one OPEN”
+  (review finding R22);
 - recipients are `permissions.usersWithPermissions(['ferry.manage'])`, sent with
   `notifications.notifyMany` + `mirrorToUser` — the same in-app + Telegram path
   `notifyAdminsOfJoin()` and `odometerMissingNudge()` already use;
@@ -332,7 +344,11 @@ history.
   wrong-car correction by `sysadmin`, and a `/cancel` mid-capture;
 - notifications: start complete → one admin card (count the rows, not the log);
   pick with no photo/number → the stall card fires once at 15 min and the cron
-  ticks afterwards add nothing; `/ferry` alone → no card; end complete → no
+  ticks afterwards add nothing; **photo at 08:10 with no number → the card at
+  08:25 says "photo received, kilo missing" and a photo sent at 08:14 pushes the
+  alarm to 08:29 instead of firing at 08:15**; a pick outside 07:00–19:00 holds the
+  card until the morning tick; a 24 h-old unfinished start is CANCELLED once and
+  the driver can `/ferry` again; `/ferry` alone → no card; end complete → no
   extra card, the digest picks it up;
 - record the exact commands and numbers in §8.
 
@@ -378,9 +394,12 @@ Then `bash scripts/server/deploy-testing.sh` → verify → `deploy-prod.sh`.
 6. Killing the backend between the photo and the number loses nothing: the next
    message completes the capture.
 7. Administration gets exactly one Telegram card when a start completes, and
-   exactly one when a picked car is still missing its photo/number after 15
-   minutes; `/ferry` alone, or a pick that is finished normally, sends no stall
-   card. The daily digest still arrives (D1).
+   exactly one when a picked car is still missing its photo/number 15 minutes after
+   the last thing that arrived — **including the photo-sent-but-no-number case**;
+   `/ferry` alone, or a pick finished normally, sends no stall card, and no card
+   arrives outside 07:00–19:00 Yangon. A start left unfinished for 24 h is
+   auto-cancelled so the driver can start again the next morning. The daily digest
+   still arrives (D1).
 
 ---
 
@@ -464,7 +483,7 @@ The owner wants Administration to *see* ferry starts, without a card on every ke
 | Trigger | Telegram to Administration | Driver |
 |---|---|---|
 | `/ferry` typed, nothing picked | **nothing** | the car list |
-| Car picked, photo/number still missing | **nothing at first**; after **15 min** one card `⏳ Ferry start not finished — …` (once, `adminStallAt`) | one reminder in the same tick |
+| Car picked, photo and/or number still missing | **nothing at first**; after **15 min of quiet** (from the last photo/number/pick) one card `⏳ Ferry start not finished — …`, on 07:00–19:00 only, once per trip. **A photo without its number is exactly this case** — the card says `photo received, kilo missing` (§13) | one reminder, once (`driverNudgeAt`), skipped if the driver messaged in the last 2 min |
 | Car picked + photo + number (start complete) | **one card** `🚐 Ferry started — car · km · driver · time · photo` (once, `adminStartAt`) | `✅ မှတ်တမ်းတင်ပြီး` |
 | Return leg closed | **no extra card** — the 17:30 / daily digest lists it | `✅` |
 | Correction / cancel | **no card** — digest + audit (D5) | notified (D5) |
@@ -551,3 +570,49 @@ another survey. Line numbers are where the hook lives today; they move.
 | **R17** | The two D1 cards need a `NotificationType` value *and* a bell icon, otherwise the notification is invisible in the UI | enum + `TYPE_META` in the checklist |
 | **R18** | `notifyMany` mirrors only to chats that are bound; an admin without Telegram silently receives nothing | stated in 12.3 so nobody debugs it later |
 | **R19** | The janitor sweeps `odometer/` and `odometer/pending` only — ferry photos written then abandoned would never be reclaimed | `ferry/` added to the sweep |
+| **R20** | The stall clock ran from the pick, so a driver who photographed at 08:14 and typed 08:16 still alarmed at 08:15; and a “24 h give-up window” does **not** stop a 03:00 pick from alarming at 03:15 — the two promises contradicted each other | clock moved to `lastActivityAt`, quiet hours added, both written out in §13 |
+| **R21** | P4 sent any `OPEN` trip to the return leg — including a trip whose departure kilo never arrived, which would close with no start reading | P4 table now resumes the start first |
+| **R22** | An unfinished start was only alerted on, never cleared: the partial unique index would refuse that driver's `/ferry` the next morning | 24 h auto-cancel in the same cron |
+
+---
+
+## 13. Stalled-start alert — the exact rules
+
+One cron, `ferryStallGuard()`, `'0 */5 * * * *'` (the same cadence as the other
+5-minute sweeps). A trip is **stalled** when all of these hold:
+
+| Condition | Why |
+|---|---|
+| `status = 'OPEN'` and `startOdoKm IS NULL` | the start never completed — this is the only thing the alert is about. A photo with no number **is** this state, so yes: that case is caught |
+| `now - lastActivityAt >= 15 min` | the clock restarts on the pick, on the photo and on the number, so a driver mid-capture is never alarmed (R20) |
+| `now - startedAt < 24 h` | an old pick is history, not a thing to act on — the digest carries it |
+| `adminStallAt IS NULL` | one card per trip |
+| `yangonNow().getUTCHours()` in 07…18 | quiet hours: a 03:00 pick is **held**, not sent at 03:15; the first tick after 07:00 sends it if the trip is still stalled. Yangon is a fixed +06:30 with no DST, so the check is a plain hour range |
+
+Three behaviours that make it safe to run every 5 minutes:
+
+1. **Claim before send.** `updateMany({ where: { id, adminStallAt: null, startOdoKm: null,
+   status: 'OPEN' }, data: { adminStallAt: now } })` — only `count === 1` sends the
+   card. Two ticks, a restart or a manual run cannot double-post, and a start that
+   completed between the select and the update is skipped.
+2. **The driver reminder is separate** (`driverNudgeAt`, one per trip) and is skipped
+   when `TelegramInboundMessage` (`telegram_inbound_messages`, schema:797) shows a message from that driver in the last 2 minutes — a
+   nag arriving while he is typing reads like a bug.
+3. **Two cards, two problems.** `startOdoPhoto IS NULL` →
+   `⏳ Ferry start not finished — CAR-1234 · picked 08:12, no kilo/photo yet`;
+   `startOdoPhoto IS NOT NULL` →
+   `⏳ Ferry start not finished — CAR-1234 · photo received at 08:14, kilo missing`.
+
+### Scenarios (all times Yangon)
+
+| # | What the driver did | What Administration gets |
+|---|---|---|
+| 1 | pick 08:00, nothing else | one card at the 08:15 tick: *no kilo/photo yet* |
+| 2 | pick 08:00, photo 08:02, no number | one card at the 08:17 tick: *photo received, kilo missing* |
+| 3 | pick 08:00, photo 08:14, number 08:16 | **no stall card** — `lastActivityAt` moved twice; the completion card (D1) is the only message |
+| 4 | pick 03:00, nothing else | **nothing at 03:15** (quiet hours); one card at the first 07:00 tick if still stalled |
+| 5 | pick 08:00, nothing; driver goes home | one card at 08:15; the same cron **auto-cancels** the trip at 08:00 the next day (audit + digest), freeing the driver's one-OPEN slot |
+| 6 | pick 08:00, photo only, driver sends `/ferry` at 09:00 | no new card (already told once); `/ferry` resumes the **start** and asks for the number (R21) — the trip is not closed with a missing departure reading |
+
+The alert never blocks anything: the driver can finish the start at any point before
+the 24 h auto-cancel, and Administration can correct or cancel at any time (P5).
