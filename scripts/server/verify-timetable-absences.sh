@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on 192.168.100.110: verify Company Time Table + Absence CRUD (prod :80, project ams).
+# Run on 192.168.100.117: verify Company Time Table + Absence CRUD (prod :80, project ams).
 set -e
 BASE=http://127.0.0.1:3000/api
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on 192.168.100.110: prove deny-memory survives a backend restart.
+# Run on 192.168.100.117: prove deny-memory survives a backend restart.
 set -e
 BASE=http://127.0.0.1:3000/api
 

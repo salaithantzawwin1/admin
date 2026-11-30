@@ -3,8 +3,8 @@
 **Last updated:** 27 Nov 2026
 **Requirements:** `doc/AMS-Payment-Finance-Requirements-v2.md` (approved)
 **Environment:** **P1-1 and P1-2 are deployed to both stacks; verified by API, and by a browser click-through on testing.**
-- TESTING — `http://192.168.100.110:8030`, API `127.0.0.1:3011`, build `4a28824`
-- PRODUCTION — `http://192.168.100.110/` (`:80`), API `127.0.0.1:3000`, build `4a28824`
+- TESTING — `http://192.168.100.117:8030`, API `127.0.0.1:3011`, build `4a28824`
+- PRODUCTION — `http://192.168.100.117/` (`:80`), API `127.0.0.1:3000`, build `4a28824`
 
 Production was rebuilt and migrated on 27 Nov 2026 (migration `00000000000093_petty_cash_invoice_link` applied 06:06 UTC; DB backed up to `backups/ams-prod_2026-11-27_123624.sql.gz` immediately before). Both stacks now run the same checkout.
 
@@ -152,7 +152,7 @@ Production was verified by health, UI 200, the applied migration and build prove
 
 ## 7. How to try it on testing
 
-1. Open `http://192.168.100.110:8030` and sign in with an account that holds `payments.manage` (e.g. `finance1`). Petty-cash actions need `pettycash.manage`.
+1. Open `http://192.168.100.117:8030` and sign in with an account that holds `payments.manage` (e.g. `finance1`). Petty-cash actions need `pettycash.manage`.
 2. **Company cash / bank:** Payments → *+ Record payment* → pick a bill, choose **Paid from**, add *Paid by* and reference → Record. The invoice flips `UNPAID → PARTIALLY_PAID → PAID`, and the row shows its source and payer. The same amount twice on one day asks "record this payment again?".
 3. **New float spending:** Petty Cash → *+ Record entry* → EXPENSE → amount/payee → choose *Invoice paid* → Record. The row shows `→ INV-… · PY-…`.
 4. **Existing cash already spent:** Invoices → open the bill → *Link petty-cash expense*. Only unlinked expenses **paid to that supplier** are offered; a stationery-shop expense is refused against a hardware-shop bill. (In the current test data the list for INV-202611-0016 is empty for exactly that reason — the only unlinked expense belongs to another shop.)

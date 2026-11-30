@@ -27,7 +27,7 @@ const {
   UNC_PREFIX,
 } = require('./build-frontend.cjs');
 
-const UNC_CWD = '\\\\192.168.100.110\\admin\\frontend';
+const UNC_CWD = '\\\\192.168.100.117\\admin\\frontend';
 let passed = 0;
 
 function check(name, fn) {
@@ -66,7 +66,7 @@ check('mapped-cwd constant is Y:\\frontend', () => {
 check('fail-fast message contains the net use remediation', () => {
   const msg = failFastMessage(UNC_CWD);
   assert.ok(msg.includes('ERROR: Cannot build from a UNC workspace path'));
-  assert.ok(msg.includes('net use Y: \\\\192.168.100.110\\admin'));
+  assert.ok(msg.includes('net use Y: \\\\192.168.100.117\\admin'));
   assert.ok(msg.includes(UNC_CWD));
 });
 

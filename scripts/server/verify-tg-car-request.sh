@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on 192.168.100.110 — E2E smoke for the Telegram /car flow (testing stack).
+# Run on 192.168.100.117 — E2E smoke for the Telegram /car flow (testing stack).
 # The real TelegramService poll loop needs the live bot token; this script instead
 # verifies the pieces that make the flow work end-to-end without Telegram:
 #   1. /car is wired into the running backend (handler exists in the built bundle)

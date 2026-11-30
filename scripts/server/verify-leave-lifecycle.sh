@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on 192.168.100.110 — live driver-status lifecycle E2E on the TESTING stack
+# Run on 192.168.100.117 — live driver-status lifecycle E2E on the TESTING stack
 # (:8030 UI, backend loopback :3011). Scenario the user asked to verify:
 #   driver takes Morning Half Day leave
 #     → ON_LEAVE during the configured morning window (immediately when recording)

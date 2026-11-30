@@ -2,7 +2,7 @@ const { spawnSync } = require('child_process');
 const fs = require('fs');
 
 // Build the frontend from a real drive-letter cwd. A UNC cwd
-// (\\192.168.100.110\admin\frontend) breaks esbuild/vite package resolution —
+// (\\192.168.100.117\admin\frontend) breaks esbuild/vite package resolution —
 // "[plugin: externalize-deps] Failed to resolve entry for package vite" — the
 // same Node-over-SMB package.json walk issue documented in scan-hooks.cjs
 // (observed 2026-10-16; the old UNC-cwd version failed exactly there).
@@ -38,7 +38,7 @@ function failFastMessage(cwd) {
     '',
     'Map the share to a drive letter, e.g.:',
     '',
-    '   net use Y: \\\\192.168.100.110\\admin',
+    '   net use Y: \\\\192.168.100.117\\admin',
     '',
     'then run:',
     '',

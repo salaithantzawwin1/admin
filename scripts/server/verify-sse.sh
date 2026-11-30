@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on 192.168.100.110 — verify the SSE endpoint end-to-end on the TESTING stack.
+# Run on 192.168.100.117 — verify the SSE endpoint end-to-end on the TESTING stack.
 # 1. subscribe to /api/events?token=<JWT> with curl
 # 2. trigger a notification (announcement is heavy; simpler: publish via a real user action)
 # 3. confirm the stream receives the initial ping + an event frame

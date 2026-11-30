@@ -9,11 +9,11 @@
 const { spawnSync } = require('child_process');
 
 const worker = `
-const ts = require(String.raw` + '`' + String.raw`\\192.168.100.110\admin\frontend\node_modules\typescript\lib\typescript.js` + '`' + `);
+const ts = require(String.raw` + '`' + String.raw`\\192.168.100.117\admin\frontend\node_modules\typescript\lib\typescript.js` + '`' + `);
 const fs = require('fs');
 const path = require('path');
 
-const ROOT = String.raw` + '`' + String.raw`\\192.168.100.110\admin\frontend\src` + '`' + `;
+const ROOT = String.raw` + '`' + String.raw`\\192.168.100.117\admin\frontend\src` + '`' + `;
 const HOOK_RE = /^use[A-Z0-9]/;
 const findings = [];
 
@@ -91,7 +91,7 @@ if (findings.length === 0) {
 `;
 
 const res = spawnSync(process.execPath, ['-e', worker], {
-  cwd: '\\\\192.168.100.110\\admin\\frontend',
+  cwd: '\\\\192.168.100.117\\admin\\frontend',
   encoding: 'utf8',
   timeout: 120000,
   windowsHide: true,

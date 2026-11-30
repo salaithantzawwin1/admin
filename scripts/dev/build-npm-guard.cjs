@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
  * npm `build` interceptor — runs from ANY cwd (including the UNC workspace
- * `\\192.168.100.110\admin`) and always builds the frontend from a real
+ * `\\192.168.100.117\admin`) and always builds the frontend from a real
  * drive-letter cwd so package resolution works.
  *
  * npm always runs lifecycle scripts with cwd = the package.json directory. On
  * this workstation that directory is reached through a UNC path whenever the
- * workspace lives on the share (\\192.168.100.110\admin\frontend). Node's
+ * workspace lives on the share (\\192.168.100.117\admin\frontend). Node's
  * package.json walk across SMB drops the UNC prefix, then esbuild/vite resolve
  * packages relative to that drive-less path and die with:
  *
@@ -29,7 +29,7 @@ if (args[0] === 'build') {
   const mapped = 'Y:\\frontend';
   const cwd = fs.existsSync(`${mapped}\\package.json`)
     ? mapped
-    : '\\\\192.168.100.110\\admin\\frontend'; // fallback if Y: is not mapped
+    : '\\\\192.168.100.117\\admin\\frontend'; // fallback if Y: is not mapped
 
   if (cwd !== mapped) {
     console.error(

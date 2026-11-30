@@ -499,7 +499,7 @@ Use the base Compose configuration plus test/production overrides. Use persisten
 ### 24.1 Deployment note (this project — remember, do not re-discover)
 
 - The Windows working copy and the server directory **are the same files** (Samba share:
-  `\\\\192.168.100.110\\admin` = Windows drive `Y:` = `/opt/admin` on the server). Edits made
+  `\\\\192.168.100.117\\admin` = Windows drive `Y:` = `/opt/admin` on the server). Edits made
   from Windows are already on the server — there is **no copy/rsync/git-push step**.
 - npm/node **must not** run against the UNC path from Windows (UNC is unsupported). Run all
   builds inside Docker on the server (or via the `Y:` drive when a mapped drive works).
@@ -511,7 +511,7 @@ Use the base Compose configuration plus test/production overrides. Use persisten
   ```
 
   This rebuilds both images, restarts the stack, and auto-runs `prisma migrate deploy` + seed.
-- Server SSH: `glgadmin@192.168.100.110` (in the `docker` group; see `scripts/server/bootstrap-server.sh`).
+- Server SSH: `glgadmin@192.168.100.117` (in the `docker` group; see `scripts/server/bootstrap-server.sh`).
 - After a frontend deploy, do a **browser hard refresh (Ctrl+Shift+R)** — the old bundle is cached.
 - Convention: when a change requires deployment, **deploy immediately in one go** (Testing stack)
   and verify via `/api/health` + the running UI; do not leave builds pending.

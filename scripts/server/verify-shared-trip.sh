@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on 192.168.100.110 — E2E smoke for Shared Trips (convoy mode), testing stack.
+# Run on 192.168.100.117 — E2E smoke for Shared Trips (convoy mode), testing stack.
 #   1. plain assign of an overlapping second request FAILS with the booked message
 #   2. the same assign with share=true SUCCEEDS and stamps the same sharedTripId group
 #   3. panel API exposes the shared badge (sharedRiders on both members)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on 192.168.100.110: verify the TESTING stack (:8030, project ams-test).
+# Run on 192.168.100.117: verify the TESTING stack (:8030, project ams-test).
 set -e
 BASE=http://127.0.0.1:3011/api
 DB=ams-test-db-1

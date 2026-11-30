@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================
 # AMS Server Bootstrap — installs Docker Engine + Compose plugin
-# Target: Ubuntu 22.04 (adminsrv / 192.168.100.110)
+# Target: Ubuntu 22.04 (adminsrv / 192.168.100.117)
 # Run as:  PW='...' bash scripts/server/bootstrap-server.sh   (password via env)
 #          or after key-setup: HOST=... USER=... bash scripts/server/bootstrap-server.sh
 # NOTE: never hardcode the server password here — this file is committed.
@@ -9,7 +9,7 @@
 set -euo pipefail
 
 PW="${PW:?Provide the server password: PW='...' bash $0}"
-HOST="${HOST:-192.168.100.110}"
+HOST="${HOST:-192.168.100.117}"
 SSH_USER="${SSH_USER:-glgadmin}"
 
 run() {

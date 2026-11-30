@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on 192.168.100.110: end-to-end API check for myothiri (FINANCE).
+# Run on 192.168.100.117: end-to-end API check for myothiri (FINANCE).
 set -e
 UID_OF=$(docker exec ams-test-db-1 sh -c "psql -U \$POSTGRES_USER -d \$POSTGRES_DB -tAc \"SELECT id FROM users WHERE username='myothiri'\"" | tr -d '\r\n')
 TOKEN=$(docker exec ams-test-backend-1 node -e "const jwt=require('jsonwebtoken'); console.log(jwt.sign({sub:process.argv[1],username:'myothiri'}, process.env.JWT_SECRET,{expiresIn:'10m'}))" "$UID_OF")

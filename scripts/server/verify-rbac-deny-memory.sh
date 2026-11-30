@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on 192.168.100.110: verify RBAC deny-memory deployment state.
+# Run on 192.168.100.117: verify RBAC deny-memory deployment state.
 set -e
 docker exec -i ams-test-db-1 sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB' <<'SQL'
 \pset pager off

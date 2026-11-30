@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================
-# AMS — Reset the TESTING stack to a clean seed state (192.168.100.110).
-# TESTING = project "ams-test" → UI http://192.168.100.110:8030 (PRODUCTION = :80).
+# AMS — Reset the TESTING stack to a clean seed state (192.168.100.117).
+# TESTING = project "ams-test" → UI http://192.168.100.117:8030 (PRODUCTION = :80).
 #
 # What "clean" means here:
 #   1. wipes every request-family table (cars, meeting rooms, office supply,
@@ -130,4 +130,4 @@ echo "telegram test user login: HTTP $TG_CODE (expect 200/201)"
 [ "$TG_CODE" = "200" ] || [ "$TG_CODE" = "201" ] || { echo "FAILED: telegram test user login"; exit 1; }
 
 echo
-echo "DONE — TESTING UI: http://192.168.100.110:8030 (all logins: $SEED_PW)"
+echo "DONE — TESTING UI: http://192.168.100.117:8030 (all logins: $SEED_PW)"

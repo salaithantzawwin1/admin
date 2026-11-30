@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on 192.168.100.110: combined regression — suppliers + employees denies, then restart resilience.
+# Run on 192.168.100.117: combined regression — suppliers + employees denies, then restart resilience.
 set -e
 BASE=http://127.0.0.1:3000/api
 

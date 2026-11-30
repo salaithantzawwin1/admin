@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on 192.168.100.110 — E2E for the account unlock feature (testing stack :3011).
+# Run on 192.168.100.117 — E2E for the account unlock feature (testing stack :3011).
 # 1. lock a demo user by sending 10 bad logins (throttle: 10 fails / 5 min → 15 min lockout)
 # 2. users list must show lockedSeconds > 0 for that user
 # 3. POST /users/:id/unlock (sysadmin) → cleared

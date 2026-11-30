@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on 192.168.100.110 — E2E smoke for the Back-at-Office fixes (testing stack).
+# Run on 192.168.100.117 — E2E smoke for the Back-at-Office fixes (testing stack).
 #   1. deployed backend carries completeAfterReturn + the conflict trim
 #   2. an APPROVED+assigned request goes COMPLETED when the driver acks "returned"
 #      (simulate-ack = the exact code path the Telegram button takes)

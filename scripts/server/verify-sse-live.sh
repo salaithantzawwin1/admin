@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on 192.168.100.110 — E2E: does a real notification reach an open SSE stream?
+# Run on 192.168.100.117 — E2E: does a real notification reach an open SSE stream?
 # Scenario: subscribe sysadmin to /events → record a driver absence (notifyMany
 # to fleet.manage holders incl. sysadmin) → the 'notification' event frame must
 # arrive within seconds (not 15s+ polling).

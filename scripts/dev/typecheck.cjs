@@ -1,8 +1,8 @@
 const { spawnSync } = require('child_process');
 
 const runs = [
-  { name: 'backend tsc', cwd: '\\\\192.168.100.110\\admin\\backend', tsc: 'node_modules/typescript/bin/tsc', args: ['-p', 'tsconfig.json', '--noEmit'] },
-  { name: 'frontend tsc', cwd: '\\\\192.168.100.110\\admin\\frontend', tsc: 'node_modules/typescript/bin/tsc', args: ['-b', '--noEmit'] },
+  { name: 'backend tsc', cwd: '\\\\192.168.100.117\\admin\\backend', tsc: 'node_modules/typescript/bin/tsc', args: ['-p', 'tsconfig.json', '--noEmit'] },
+  { name: 'frontend tsc', cwd: '\\\\192.168.100.117\\admin\\frontend', tsc: 'node_modules/typescript/bin/tsc', args: ['-b', '--noEmit'] },
 ];
 
 let failed = false;

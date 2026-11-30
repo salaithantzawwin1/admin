@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on 192.168.100.110: verify prod RBAC with synthetic role-holder users
+# Run on 192.168.100.117: verify prod RBAC with synthetic role-holder users
 # (prod DB has no real users yet — create temp ones, probe, then remove).
 set -e
 BASE=http://127.0.0.1:3000/api

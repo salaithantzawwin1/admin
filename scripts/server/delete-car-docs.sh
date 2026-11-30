@@ -27,10 +27,10 @@ done
 
 if [ "$STACK" = "--testing" ]; then
   DB_CONTAINER="ams-test-db-1"
-  UI="http://192.168.100.110:8030"
+  UI="http://192.168.100.117:8030"
 else
   DB_CONTAINER="ams-db-1"
-  UI="http://192.168.100.110/"
+  UI="http://192.168.100.117/"
 fi
 echo "Target stack: $STACK ($DB_CONTAINER — UI $UI)"
 

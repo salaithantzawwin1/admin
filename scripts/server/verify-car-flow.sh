@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on 192.168.100.110 — E2E smoke for the Telegram /car flow fixes (testing stack).
+# Run on 192.168.100.117 — E2E smoke for the Telegram /car flow fixes (testing stack).
 # The bot's Telegram transport needs the live token; this verifies the server-side
 # pieces the /car flow exercises:
 #   1. new parser helpers present in the deployed bundle
