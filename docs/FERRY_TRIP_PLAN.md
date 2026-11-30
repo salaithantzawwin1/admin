@@ -539,6 +539,7 @@ another survey. Line numbers are where the hook lives today; they move.
 | `backend/src/auth/permissions-seed.ts` | `DEFAULT_GRANTS` (line 9) | `DRIVER: [… 'ferry.use']`, `ADMINISTRATION: [… 'ferry.manage']` — the seed grants only codes listed here, so a missing entry is a silent 403 |
 | `backend/src/telegram/telegram.service.ts` | photo routing (356-390) | **the highest-risk edit.** Today a photo is consumed by (a) `pendingOdo` if armed, then (b) `resumeOdometerCapture()` (line 379), which *guesses* an assignment stage from any Ready/Back tap in the last 24 h. A ferry photo would be filed as that assignment's odometer evidence. Ferry routing must sit between the two: `pendingOdo` (an explicit arm) → **ferry capture (armed in memory, else a DB row with a missing leg)** → `resumeOdometerCapture` (R14) |
 | same | text routing (394-400) | a bare number with a ferry capture pending must go to the ferry first; today `bareNumber` always enters `handleOdoText()` |
+| same | `sendRaw()` (line 2423) | **return the result** (`return sent;`) — today it returns `undefined` and `call()` swallows failures, so “the message went out” is unknowable and `driverNudgeAt` would be set on a failed send (R25). One line, no caller breaks |
 | same | `odoRef` declaration (line 135) | add `ferryRef` (start/end/photo) next to it, same shape |
 | `backend/src/cars/telegram-car-actions.service.ts` | `handleCommand()` (line 68) | there is exactly **one** `telegram.commands` hook (wired in `wire()` at line 37); `/ferry` is matched here, before the `command !== '/assign'` fallback. `sendHelpCard()` lists the commands — it is the only discovery path (no `setMyCommands` anywhere), so `/ferry` must appear there (R16) |
 | `backend/src/cars/cars.module.ts` | constructor, next to `this.telegram.odoRef = …` (line 50) | wire `this.telegram.ferryRef` / `ferryPhotoRef` to the new services |
@@ -580,6 +581,8 @@ another survey. Line numbers are where the hook lives today; they move.
 | **R21** | P4 sent any `OPEN` trip to the return leg — including a trip whose departure kilo never arrived, which would close with no start reading | P4 table now resumes the start first |
 | **R22** | An unfinished start was only alerted on, never cleared: the partial unique index would refuse that driver's `/ferry` the next morning | 24 h auto-cancel in the same cron |
 | **R23** | “Daily digest” was a name with no time, no recipient list, no sections and no template — two implementers would have built two different messages | §14 written against `dayEndDigest()` |
+| **R24** | §13 said “one reminder per trip (`driverNudgeAt`)” without saying *when* it is written — marking the row before sending, or on the 2-minute skip, silences the driver forever after one quiet tick | §13 now writes `driverNudgeAt` only after a successful send, leaves it NULL on skip/failure, and rolls the admin claim back only when the notification rows failed |
+| **R25** | `sendRaw()` returns `undefined` and `call()` swallows Telegram errors (`telegram.service.ts:208`), so “after a successful send” was not observable at all | `sendRaw` returns its result; §12.2 lists the one-line change |
 
 ---
 
@@ -598,13 +601,67 @@ One cron, `ferryStallGuard()`, `'0 */5 * * * *'` (the same cadence as the other
 
 Three behaviours that make it safe to run every 5 minutes:
 
-1. **Claim before send.** `updateMany({ where: { id, adminStallAt: null, startOdoKm: null,
-   status: 'OPEN' }, data: { adminStallAt: now } })` — only `count === 1` sends the
-   card. Two ticks, a restart or a manual run cannot double-post, and a start that
-   completed between the select and the update is skipped.
-2. **The driver reminder is separate** (`driverNudgeAt`, one per trip) and is skipped
-   when `TelegramInboundMessage` (`telegram_inbound_messages`, schema:797) shows a message from that driver in the last 2 minutes — a
-   nag arriving while he is typing reads like a bug.
+1. **The Administration card — claim, then send, roll the claim back only if the rows
+   were not created.** The claim has to exist *before* the send (that is what makes it
+   at-most-once), so the failure path has to undo it:
+
+   ```ts
+   const claimed = await prisma.ferryTrip.updateMany({
+     where: { id: t.id, adminStallAt: null, startOdoKm: null, status: 'OPEN' },
+     data: { adminStallAt: now },          // claim: no second tick can send
+   });
+   if (claimed.count === 0) continue;      // already told, or it completed meanwhile
+   await this.notifications
+     .notifyMany(adminIds, {
+       type: 'FERRY_START_STALLED', title, body, link: '/fleet?tab=ferry',
+     })
+     .catch(async () => {
+       // the bell rows are the durable part; if they were not written, the claim
+       // must not swallow every later tick — release it and try again
+       await prisma.ferryTrip
+         .update({ where: { id: t.id }, data: { adminStallAt: null } })
+         .catch(() => undefined);
+     });
+   ```
+
+   `notifyMany()` creates the `Notification` rows and then mirrors to Telegram with
+   its own `.catch()` per user, so it rejects **only** when the rows could not be
+   written. That is exactly why the rollback hangs off it: a Telegram outage must
+   **not** release the claim (the bell is already there, and re-firing every 5 minutes
+   would pile up rows), while a database failure must.
+2. **The driver reminder — `driverNudgeAt` is written only after the message actually
+   left.** A skipped or failed reminder must leave the column `NULL`; otherwise one
+   quiet tick would silence that driver for the rest of the trip (R24):
+
+   ```ts
+   if (t.driverNudgeAt) continue;                    // already reminded
+   if (await this.recentInbound(chatId, 2 * 60_000)) continue;   // skip, write NOTHING
+   const ok = await this.telegram.sendRaw(chatId, reminderText); // ← returns boolean (§12.2)
+   if (ok) {
+     await prisma.ferryTrip
+       .update({ where: { id: t.id }, data: { driverNudgeAt: new Date() } })
+       .catch(() => undefined);
+   }                                                 // failure: stays NULL → next tick retries
+   ```
+
+   **`sendRaw()` cannot be used as-is for this.** Today it is
+   `async sendRaw(chatId, text, extra)` → `await this.call(...)` → returns `undefined`,
+   and `call()` swallows every Telegram error and returns `null` (`telegram.service.ts:208-2426`).
+   P4 therefore has to change it to `return sent` (the `message_id` object) or return
+   `Boolean(sent?.message_id)` — a one-line change, listed in §12.2 as R25. Without it
+   every send “succeeds” and `driverNudgeAt` is set even when Telegram rejected the
+   message; with it, the column means what its name says.
+
+   The 2-minute skip is **not** consumed: it is a `continue` before any write, so the
+   08:20 tick still reminds a driver who went quiet at 08:14. There is no quiet-hour
+   gate on this one — it is the driver's own trip and he is demonstrably awake (he
+   picked the car); only the Administration card is held until 07:00. When the bot is
+   disabled/unconfigured the whole tick returns before the loop, so nothing spins.
+
+   The deliberate trade-off: `driverNudgeAt` is set *after* the send, so a crash in
+   the milliseconds between the two can repeat one reminder on the next tick. A rare
+   duplicate is the right side to err on — the opposite ordering buys “never twice” at
+   the price of “never again”, which is the bug this rule exists to prevent.
 3. **Two cards, two problems.** `startOdoPhoto IS NULL` →
    `⏳ Ferry start not finished — CAR-1234 · picked 08:12, no kilo/photo yet`;
    `startOdoPhoto IS NOT NULL` →
