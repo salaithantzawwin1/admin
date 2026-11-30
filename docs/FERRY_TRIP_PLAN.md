@@ -3,10 +3,9 @@
 **Progress: P0–P9 not started — 0 / 10 phases (0 %)**
 _(update this line and the §2 tracker after every phase; see §8 for the rules)_
 **Decisions: all six open questions answered on 2026-11-30 — see §7.**
-**D1 was revised the same day: a completed start and a stalled start *do* notify
-Administration (§7 D1, §11).**
+**Every notification rule — the two D1 cards, the stall alert, the daily digest —
+lives in §11. Read that one section; the phases only point at it.**
 **Second review the same day: every hook below is now named file-by-file — see §12.**
-**Digest: exact time, recipients, sections and message template — see §14.**
 
 - **Goal:** a driver arrives at the office, types `/ferry` in Telegram, picks the
   car he is taking, photographs the dashboard and types the kilo. On return (and
@@ -96,13 +95,13 @@ model FerryTrip {
   /// them" flags so a cron tick can never repeat a card.
   adminStartAt  DateTime?
   adminStallAt  DateTime?
-  /// §13: the stall clock runs from the LAST thing that arrived (pick, photo or
+  /// §11.2: the stall clock runs from the LAST thing that arrived (pick, photo or
   /// number) — measuring from the pick alone alarms while the driver is still
   /// typing. Bumped by POST /start and every PATCH /start|end.
   lastActivityAt DateTime       @default(now())
-  /// the one driver-side reminder per trip (§13), never one per cron tick
+  /// the one driver-side reminder per trip (§11.2), never one per cron tick
   driverNudgeAt  DateTime?
-  /// §14 filters today's cancellations/corrections on this
+  /// §11.3 filters today's cancellations/corrections on this
   updatedAt      DateTime       @updatedAt
 
   /// the car the driver actually picked, when Administration had to fix it
@@ -240,13 +239,9 @@ driver: 45210
 bot:    ✅ မှတ်တမ်းတင်ပြီး — CAR-1234 · ထွက်ခွာ 45,210 km
         ပြန်ရောက်ရင် /ferry ထပ်ရိုက်ပါ
 ```
-and, at the same moment, **one card to Administration** (§7 D1):
 
-```
-Administration (in-app + Telegram):
-🚐 Ferry started — CAR-1234 · Probox · 45,210 km
-   Driver: Aung Aung · 08:12 · photo attached
-```
+At the same moment one card goes to Administration — trigger, text and the
+once-only rule are in **§11.1**.
 
 Implementation notes
 - **driver-only**: resolve `Driver` by `telegramChatId`; a user account without a
@@ -254,19 +249,17 @@ Implementation notes
   the check is the *binding*, not a typed name (no spoofing);
 - car list is short (fleet is ~5 cars) — one keyboard message, `ferry:pick:<id>`;
 - the capture is the same state machine as `/ferry` → photo → number, including
-  number-first and `/cancel`; persist `pending*` on the `FerryTrip` row (P4 covers
-  the resume);
-- the Administration card is sent **once**, from the moment both the photo and the
-  number are on the row (`adminStartAt`), never for `/ferry` alone and never for the
-  pick alone — a driver who opens `/ferry` and changes his mind sends nothing (D1);
+  number-first and `/cancel`; the trip row itself holds the half-capture, so P4 can
+  resume it (no `pending*` columns — R12/§11);
+- the Administration card fires when both the photo and the number are on the row —
+  §11.1 has the trigger table and the once-only rule;
 - **a kilo the driver typed before the photo must never be discarded** — this is
   the `341,626` bug from `askOdometer()`; copy that behaviour (`recentKm`).
-  The buffered number does **not** create the trip: the row is written only when
-  the photo arrives (D2), so a number-first driver is asked for the photo again
-  instead of getting an evidence-free trip (mechanically: the pick calls
-  `POST /ferry/start`, then each of the photo and the number calls
-  `PATCH /ferry/:id/start` — in either order, and the row keeps whatever has
-  arrived so far).
+  The buffered number does **not** complete the leg: the row opens at the pick and a
+  leg is recorded only with both photo and number (D2), so a number-first driver is
+  asked for the photo instead of getting an evidence-free trip (mechanically: the
+  pick calls `POST /ferry/start`, then each of the photo and the number calls
+  `PATCH /ferry/:id/start`, in either order).
 
 **Input hazard (review finding R2).** `handleUpdate()` sends any bare number, and
 `/cancel`, into `handleOdoText()` first; a *different* slash command drops the
@@ -340,49 +333,35 @@ history.
   built in P7, so the UI never depends on the chat history.
 
 ### P7 — Reporting & nudges
-- **stalled-start alert (D1 revision)** — `@Cron('0 */5 * * * *')`
-  `ferryStallGuard()`; the exact rules and a scenario table are in **§13**.
-  One line each: an `OPEN` trip with `startOdoKm = null` **15 min after
-  `lastActivityAt`** (not after the pick — a driver who sent the photo two minutes
-  ago gets no alarm), a card only between **07:00–19:00 Yangon**, one card per
-  trip, and none for a pick older than **24 h** (that one is auto-cancelled below
-  and only the digest mentions it). The card says which of the two it is:
-  `no kilo/photo yet` or `photo received, kilo missing` — two different problems;
-- **auto-cancel of an unfinished start** (same cron): `OPEN`, `startOdoKm = null`,
-  `now - startedAt >= 24 h` → `CANCELLED` with `note = 'auto-cancelled: start never
-  completed'` + audit entry. Without it the partial unique index (P0) locks the
-  driver out of today's `/ferry`: his yesterday pick still counts as “one OPEN”
-  (review finding R22);
-- the **D1 cards** (start complete / start stalled) go to
-  `permissions.usersWithPermissions(['ferry.manage'])` through
-  `notifications.notifyMany` + `mirrorToUser` — the in-app + Telegram path
-  `notifyAdminsOfJoin()` uses. The **daily digest** is a different animal: sent
-  once a day by `telegram.sendRaw()` like `dayEndDigest()`, with no bell row —
-  see §14 for its time, recipients, sections and message template;
-- `GET /api/cars/usage` and the dashboard tiles: distance = assignment km **+** ferry
-  km, aggregated per vehicle per month (`ferry_trips` where `status = CLOSED`);
-- the existing “kilo missing” nudge (`odoNudgeAt`) gets a ferry twin: an OPEN trip
-  with no return after **12 h** (the same threshold as the P4 card) pings the driver once, and lists the trip in a
-  daily Administration summary (same channel as `listJoins` notifications);
+
+This phase only **wires** the notifications; their rules, text, timings and recipients
+are all in §11:
+
+- `ferry-reminders.service.ts` — `ferryStallGuard()` (every 5 min, with the 24 h
+  auto-cancel) per §11.2, and `ferryDailyDigest()` (17:40) per §11.3.
+- `GET /api/cars/usage` and the dashboard tiles: distance = assignment km **+** ferry km,
+  aggregated per vehicle per month (`ferry_trips` where `status = CLOSED`), using the
+  union helper of R26 so neither source is counted twice.
 - the `GET /api/cars/usage.csv` export gains a `source` column (`assignment` | `ferry`).
+- the existing “kilo missing” nudge (`odoNudgeAt`) keeps its 12 h twin for ferry
+  returns — that is a **driver** nudge and is not one of §11's Administration cards.
 
 ### P8 — Tests
 - unit: not-driver refused · occupied car refused · second OPEN refused ·
   **driver with an active `CarAssignment` refused** · **photo missing on either leg
   refused (a number alone never closes a trip)** ·
   end < start refused · km below last reading refused · correction keeps photos ·
-  cancel excludes from usage · resume from `pending*` after a restart;
+  cancel excludes from usage · a half-capture resumes from the trip row after a
+  restart;
 - e2e on `:8030` with two driver bindings: full morning round, evening round,
   wrong-car correction by `sysadmin`, and a `/cancel` mid-capture;
-- notifications: start complete → one admin card (count the rows, not the log);
-  pick with no photo/number → the stall card fires once at 15 min and the cron
-  ticks afterwards add nothing; **photo at 08:10 with no number → the card at
-  08:25 says "photo received, kilo missing" and a photo sent at 08:14 pushes the
-  alarm to 08:29 instead of firing at 08:15**; a pick outside 07:00–19:00 holds the
-  card until the morning tick; a 24 h-old unfinished start is CANCELLED once and
-  the driver can `/ferry` again; `/ferry` alone → no card; end complete → no
-  extra card, the digest picks it up;
-- record the exact commands and numbers in §8.
+- notifications, one line per §11 rule: completed start → one card; stalled start →
+  one card at 15 min of quiet (photo-without-number included, and the card says so);
+  `/ferry` alone → nothing; a restart mid-flow → nothing extra; a 03:00 pick → held
+  until 07:00; a 24 h unfinished start → CANCELLED once and the driver can `/ferry`
+  again; a failed send leaves `driverNudgeAt` NULL and retries; the digest arrives
+  once at 17:40 and creates no bell rows.
+
 
 ### P9 — Docs & deploy
 `docs/DEPLOYMENT.md`: one paragraph under “Fleet” + the new permission.
@@ -425,13 +404,10 @@ Then `bash scripts/server/deploy-testing.sh` → verify → `deploy-prod.sh`.
 5. Monthly usage for a car = assignments + ferry trips (spot-checked by hand).
 6. Killing the backend between the photo and the number loses nothing: the next
    message completes the capture.
-7. Administration gets exactly one Telegram card when a start completes, and
-   exactly one when a picked car is still missing its photo/number 15 minutes after
-   the last thing that arrived — **including the photo-sent-but-no-number case**;
-   `/ferry` alone, or a pick finished normally, sends no stall card, and no card
-   arrives outside 07:00–19:00 Yangon. A start left unfinished for 24 h is
-   auto-cancelled so the driver can start again the next morning. The daily digest
-   still arrives (D1).
+7. The §11 rules hold end to end: one card per completed start, one per stalled
+   start (photo-without-number included), nothing outside 07:00–19:00, an unfinished
+   start auto-cancelled at 24 h, and the daily digest still arriving.
+
 
 ---
 
@@ -439,7 +415,7 @@ Then `bash scripts/server/deploy-testing.sh` → verify → `deploy-prod.sh`.
 
 | # | Question | **Decision** | Where it lands |
 |---|---|---|---|
-| **D1** | Telegram card to Administration when a ferry starts? | **No card for `/ferry` or the bare pick.** One card when the **start completes** (car + photo + number), and one when a picked car is still missing its **photo/number after 15 min**. The daily digest stays. *Revised by the owner on 2026-11-30 — see §11* | P3 (card), P7 (stall guard), §11 |
+| **D1** | Telegram card to Administration when a ferry starts? | **Yes, at most twice per trip:** one when the start completes, one if the start stalls. Nothing for `/ferry` or a bare pick; a daily digest still arrives. Full rules, text and timings: **§11** | §11 |
 | **D2** | Photo on both legs mandatory? | **Yes** — start and return each need the dashboard photo; a number alone never records | P2 (API refuses), P3/P4 (flow) |
 | **D3** | Ferry outside office hours / at night? | **Allowed** — no time gate; the card shows the duration | P4 |
 | **D4** | Two cars out with the same driver at once? | **No** — one OPEN trip per driver (and none while he holds an active `CarAssignment`) | §3 rules, P2 guard |
@@ -496,7 +472,7 @@ Read end-to-end against the code it touches (`telegram.service.ts` `handleUpdate
 | **R9** | The >12 h card offered `[⏰ ]` — a button with no label and no handler | removed; the P7 nudge covers reminding |
 | **R10** | The open-trip nudge used an unspecified “N hours” while the card used 12 h | both now say 12 h |
 | **R11** | The two guards this plan leans on (D2 photo on both legs, D4 driver not double-booked) had no test and no acceptance line | added to P8 and to §6.3 |
-| **R12** | `startOdoKm Int` (non-null) plus “the row is written only when the photo arrives” left nowhere to keep a capture that is half finished — the state P3 promises to survive a restart | `startOdoKm` is nullable and the row opens at the pick; §11 then drops the `pending*` columns altogether |
+| **R12** | `startOdoKm Int` (non-null) plus “the row is written only when the photo arrives” left nowhere to keep a capture that is half finished — the state P3 promises to survive a restart | `startOdoKm` is nullable and the row opens at the pick, so the `pending*` columns were dropped entirely |
 | **R13** | “One OPEN trip per driver” was a service check only; two devices tapping `/ferry` at once can both pass it | partial unique index in the P0 migration |
 
 Superseded the same day by §11 (D1 revision): the “no per-start Telegram card” line
@@ -508,119 +484,49 @@ is not a request), no paper sheet (D6), 30-day correction window, photo folder
 
 ---
 
-## 11. D1 revised — 2026-11-30 (owner decision, after the review)
+## 11. Notifications — the single source of truth
 
-The owner wants Administration to *see* ferry starts, without a card on every keypress:
+Everything Telegram/notification-related for ferry trips is written here once. §4 (P3,
+P7) only says *when* an event happens and points back here; §7 D1 is a one-line
+pointer; the digest is §11.3.
+
+Recipients are always `permissions.usersWithPermissions(['ferry.manage'])`.
+
+| Message | Delivery | Bell row? |
+|---|---|---|
+| start card (D1) | `notifications.notifyMany` → in-app row + Telegram mirror per bound chat | yes, one per holder |
+| stall card (D1) | the same | yes |
+| daily digest (§11.3) | `telegram.sendRaw` per admin chat | **no** — a summary must not fill the bell |
+| correction / cancel (D5) | the **driver** only: chat message + `audit_logs`; the digest lists it | no |
+
+`notifyMany()` writes the rows and then mirrors with a per-user `.catch()`, so it
+rejects only when the **rows** could not be written — §11.2's claim/rollback depends on
+that. A holder without a bound chat gets the bell and no Telegram; a digest holder
+without one gets nothing. That is how `notifyAdminsOfJoin()` and `dayEndDigest()` have
+always behaved, not a ferry quirk.
+
+### 11.1 The triggers (D1)
 
 | Trigger | Telegram to Administration | Driver |
 |---|---|---|
 | `/ferry` typed, nothing picked | **nothing** | the car list |
-| Car picked, photo and/or number still missing | **nothing at first**; after **15 min of quiet** (from the last photo/number/pick) one card `⏳ Ferry start not finished — …`, on 07:00–19:00 only, once per trip. **A photo without its number is exactly this case** — the card says `photo received, kilo missing` (§13) | one reminder, once (`driverNudgeAt`), skipped if the driver messaged in the last 2 min |
+| Car picked, photo and/or number still missing | **nothing at first**; after **15 min of quiet** (from the last photo/number/pick) one card `⏳ Ferry start not finished — …`, on 07:00–19:00 only, once per trip. **A photo without its number is exactly this case** — the card says `photo received, kilo missing` (§11.2) | one reminder, once (`driverNudgeAt`), skipped if the driver messaged in the last 2 min |
 | Car picked + photo + number (start complete) | **one card** `🚐 Ferry started — car · km · driver · time · photo` (once, `adminStartAt`) | `✅ မှတ်တမ်းတင်ပြီး` |
-| Return leg closed | **no extra card** — the 17:30 / daily digest lists it | `✅` |
+| Return leg closed | **no extra card** — the 17:40 digest (§11.3) lists it | `✅` |
 | Correction / cancel | **no card** — digest + audit (D5) | notified (D5) |
 
-Consequences carried into the plan:
+Rules behind that table:
 
-- **the row opens at the pick**, not at the photo (`POST /ferry/start {vehicleId}`),
-  so a pick that is never completed exists and the stall guard can see it;
-- **`pending*` columns are gone** — the row itself holds a half-capture
-  (`startOdoKm`/`startOdoPhoto` null until each arrives), which also removes the
-  “kill between photo and number” hole the old design had to work around;
-- `PATCH /ferry/:id/start|end` take `{ km?, photo? }`, so the photo-first,
-  number-first and number-only-typed orderings all land on the same row;
-- two dedupe columns (`adminStartAt`, `adminStallAt`) — a cron tick can never repeat
-  a card;
-- the same recipient set as the rest of Administration
-  (`usersWithPermissions(['ferry.manage'])`, `notifications.notifyMany` +
-  `mirrorToUser`), so the Telegram text shows up wherever join/odometer alerts do.
+- **a completed start is the trigger** — the card leaves when both the photo and the
+  number are on the row (`adminStartAt` set once, conditionally); `/ferry` alone and a
+  bare pick send nothing;
+- **a stalled start is the second trigger**, one card per trip, defined exactly in
+  §11.2;
+- **the return leg sends no card** — the digest (§11.3) is the record;
+- **corrections and cancels send no card** — the driver is told (D5), Administration
+  reads it in the digest.
 
----
-
-## 12. Implementation map (verified against the code, 2026-11-30)
-
-Every row below was read in the working tree, so an implementer can start at P0 without
-another survey. Line numbers are where the hook lives today; they move.
-
-### 12.1 New files
-
-| File | What |
-|---|---|
-| `backend/prisma/migrations/<ts>_ferry_trips/migration.sql` | the table + enum + the partial unique index from P0 (Prisma cannot express a partial index, so it is appended by hand) |
-| `backend/src/cars/odometer-capture.service.ts` | P1: the generic capture (photo sniff/strip/`0o600`, monotonic checks, `currentMileage`, audit) extracted from `cars.service.ts` `captureOdometer()`; the assignment path delegates, signature unchanged |
-| `backend/src/cars/ferry-files.ts` | mirror of `odometer-files.ts`: `FERRY_DIR = 'ferry'`, `ferryPath()`, uuid-ext regex, 24 h TTL — one place for the folder and the lifetime, like the odometer one |
-| `backend/src/cars/ferry.service.ts` | start / start-patch / end / cancel / list / correct / photos; every guard in §3 |
-| `backend/src/cars/ferry.controller.ts` | the P2 routes, `@RequirePermissions` like `cars.controller.ts` |
-| `backend/src/cars/ferry-telegram.service.ts` | `/ferry`, the picker, the capture, the two D1 cards (it needs `TelegramService`, `FerryService`, `PermissionsService`, `NotificationsService`) |
-| `backend/src/cars/ferry-reminders.service.ts` | `ferryStallGuard()` (5 min) **and** `ferryDailyDigest()` (17:40) — a separate file on purpose: `trip-reminders.service.ts` is already ~1500 lines. Both are modelled on the crons already in it (§13, §14) |
-| `frontend/src/components/FerryTripsPanel.tsx` | the P6 tab (table, filters, drawer, correction dialogs) |
-
-### 12.2 Files to touch
-
-| File | Touch point (today) | Change |
-|---|---|---|
-| `backend/prisma/schema.prisma` | `enum NotificationType` (line 312) | add `FERRY_STARTED`, `FERRY_START_STALLED` — without them the two D1 cards cannot be stored |
-| same | `model Driver` (1357), `model Vehicle` | **back-relations** `ferryTrips FerryTrip[]` on both — a one-sided `@relation` fails `prisma validate` (R15) |
-| `backend/src/auth/permissions.ts` | the `PERMISSIONS` catalog | add `FERRY_MANAGE: 'ferry.manage'` **only** — there is no `DRIVER` role and drivers have no user account, so a `ferry.use` code would have nobody to belong to (R30) |
-| `backend/src/auth/permissions-seed.ts` | `DEFAULT_GRANTS` (line 9) | `ADMINISTRATION: [… 'ferry.manage']`; the roles here are ADMINISTRATION / EMPLOYEE / DEPARTMENT_HEAD / MANAGEMENT / MAINTENANCE_COORDINATOR / PURCHASING / FINANCE / SYSTEM_ADMIN |
-| `backend/src/telegram/telegram.service.ts` | photo routing (356-390) | **the highest-risk edit.** Today a photo is consumed by (a) `pendingOdo` if armed, then (b) `resumeOdometerCapture()` (line 379), which *guesses* an assignment stage from any Ready/Back tap in the last 24 h. A ferry photo would be filed as that assignment's odometer evidence. Ferry routing must sit between the two: `pendingOdo` (an explicit arm) → **ferry capture (armed in memory, else a DB row with a missing leg)** → `resumeOdometerCapture` (R14) |
-| same | text routing (394-400) | a bare number with a ferry capture pending must go to the ferry first; today `bareNumber` always enters `handleOdoText()` |
-| same | `sendRaw()` (line 2423) | **return the result** (`return sent;`) — today it returns `undefined` and `call()` swallows failures, so “the message went out” is unknowable and `driverNudgeAt` would be set on a failed send (R25). One line, no caller breaks |
-| same | `odoRef` declaration (line 135) | add `ferryRef` (start/end/photo) next to it, same shape |
-| `backend/src/cars/telegram-car-actions.service.ts` | `handleCommand()` (line 68) | there is exactly **one** `telegram.commands` hook (wired in `wire()` at line 37); `/ferry` is matched here, before the `command !== '/assign'` fallback. `sendHelpCard()` lists the commands — it is the only discovery path (no `setMyCommands` anywhere), so `/ferry` must appear there (R16) |
-| `backend/src/cars/cars.module.ts` | constructor, next to `this.telegram.odoRef = …` (line 50) | wire `this.telegram.ferryRef` / `ferryPhotoRef` to the new services |
-| `backend/src/cars/trip-reminders.service.ts` | janitor, line 1463 | it reclaims `odometer/pending` and `odometer` only. Add `ferry/` to the same sweep (names no row references, older than the TTL) or a cancelled pick's photo leaks on the volume forever (R19) |
-| `frontend/src/components/NotificationBell.tsx` | `TYPE_META` (line 19) | icons for the two new types, else the bell shows a blank chip |
-| `frontend/src/pages/RbacMatrix.tsx` | `PERMISSION_LABELS` | label for `ferry.manage` |
-| `backend/src/fleet/fleet.service.ts` | vehicle status derivation (477-527) | it computes the *displayed* status from bookings/windows instead of trusting `Vehicle.status`, so a car out on a ferry must read `IN_USE` there too or the fleet table lies (R28) |
-| `backend/src/cars/telegram-car-actions.service.ts` | `busyDriverIds` (782) and the car picker it feeds | a driver with an OPEN ferry is busy: add the ferry ids, or Administration books him while he is out (R27). The assignment-side vehicle picker needs the same exclusion |
-| `backend/Dockerfile` | line 30 | `prisma migrate deploy` runs on every container start — the migration ships with the code (P0) |
-| `frontend/src/pages/Fleet.tsx` | the existing fleet tabs | mount `<FerryTripsPanel />` behind `ferry.manage` |
-
-### 12.3 Details the code forces (not preferences)
-
-- **Recipient list.** `usersWithPermissions(['ferry.manage'])` returns *user* ids;
-  `notifications.notifyMany()` stores the row and then calls `telegram.mirrorToUser()`
-  per user. An ADMINISTRATION user with no bound chat therefore gets the bell but no
-  Telegram message — that is how every other admin alert behaves, not a ferry bug (R18).
-- **Photo bytes.** `u.message.photo` carries only a `file_id`; the bytes come from
-  `telegram.fetchPhoto(fileId)` (the same call `handleOdoPhoto` uses). `sniffImageType`
-  + `stripPhotoMetadata` + mode `0o600` are the house rules for anything written under
-  `UPLOAD_PATH` (`vehicle-photos.service.ts:120` is the reference implementation).
-- **Night/timezone.** `telegram-car-actions.service.ts` already imports
-  `yangonNow / yangonShort / yangonShortPadded / yangonClock` — use those; the container
-  clock is UTC.
-- **Cron cadence.** The app runs one scheduler (`app.module.ts:44`); the stall guard is
-  `'0 */5 * * * *'` like the other 5-minute sweeps.
-- **The capture signature.** `odoRef.capture(assignmentId, { stage, km, photo }, actor)`
-  is what `cars.module.ts:50` wires into `cars.captureOdometer(...)`. P1 must keep that
-  exact shape so the bot keeps working while the ferry path is added.
-
-### 12.4 Added to this pass
-
-| # | Finding | Fix |
-|---|---|---|
-| **R14** | Ferry photos would be stolen by the odometer branches: `pendingOdo` consumes any photo, and `resumeOdometerCapture()` grabs any photo when the driver tapped Ready/Back within 24 h (`telegram.service.ts:379`) | explicit routing priority written into 12.2 (odo arm → ferry → resume) |
-| **R15** | `FerryTrip.driver`/`vehicle` had no back-relation, so `prisma validate`/`generate` fails before anything runs | back-relations added to the checklist |
-| **R16** | `/ferry` had no home: commands all enter one hook (`telegram-car-actions.service.ts` `handleCommand`) and `/help` is the only place a driver can discover a command (no `setMyCommands`) | both named in 12.2 |
-| **R17** | The two D1 cards need a `NotificationType` value *and* a bell icon, otherwise the notification is invisible in the UI | enum + `TYPE_META` in the checklist |
-| **R18** | `notifyMany` mirrors only to chats that are bound; an admin without Telegram silently receives nothing | stated in 12.3 so nobody debugs it later |
-| **R19** | The janitor sweeps `odometer/` and `odometer/pending` only — ferry photos written then abandoned would never be reclaimed | `ferry/` added to the sweep |
-| **R20** | The stall clock ran from the pick, so a driver who photographed at 08:14 and typed 08:16 still alarmed at 08:15; and a “24 h give-up window” does **not** stop a 03:00 pick from alarming at 03:15 — the two promises contradicted each other | clock moved to `lastActivityAt`, quiet hours added, both written out in §13 |
-| **R21** | P4 sent any `OPEN` trip to the return leg — including a trip whose departure kilo never arrived, which would close with no start reading | P4 table now resumes the start first |
-| **R22** | An unfinished start was only alerted on, never cleared: the partial unique index would refuse that driver's `/ferry` the next morning | 24 h auto-cancel in the same cron |
-| **R23** | “Daily digest” was a name with no time, no recipient list, no sections and no template — two implementers would have built two different messages | §14 written against `dayEndDigest()` |
-| **R24** | §13 said “one reminder per trip (`driverNudgeAt`)” without saying *when* it is written — marking the row before sending, or on the 2-minute skip, silences the driver forever after one quiet tick | §13 now writes `driverNudgeAt` only after a successful send, leaves it NULL on skip/failure, and rolls the admin claim back only when the notification rows failed |
-| **R25** | `sendRaw()` returns `undefined` and `call()` swallows Telegram errors (`telegram.service.ts:208`), so “after a successful send” was not observable at all | `sendRaw` returns its result; §12.2 lists the one-line change |
-| **R26** | `captureOdometer()`'s monotonic check only looks at the last *assignment* reading (`cars.service.ts:1055`), so ferry km is invisible and the next departure may go backwards | one `lastReadingKm(vehicleId)` union helper, used by capture and by P5's recompute |
-| **R27** | The driver picker (`telegram-car-actions.service.ts:782-812`) and the assignment-side car picker know nothing about ferry trips → the double booking D4 promised to prevent | both pickers exclude OPEN ferry ids |
-| **R28** | `fleet.service.ts:477-527` derives the displayed vehicle status from bookings; a ferry leaves the car showing `AVAILABLE` while it is out | ferry in that derivation, and `Vehicle.status` set to `IN_USE` on start / restored on close like `release()`, guarded by “still no other live holder” |
-| **R29** | The plan claimed `VehicleStatus.MAINTENANCE`; the enum is `AVAILABLE / IN_USE / UNDER_MAINTENANCE / OUT_OF_SERVICE` | corrected in P2 and R3 |
-| **R30** | `ferry.use` was invented for a “DRIVER role” that does not exist, for drivers with no `User` row (prod: 3 drivers, 0 linked users) — the bot could never have called a permission-guarded route | driver surface = service methods called from the bot (binding is the auth); the API stays `ferry.manage`-only |
-
----
-
-## 13. Stalled-start alert — the exact rules
+### 11.2 Stall alert — the exact rules
 
 One cron, `ferryStallGuard()`, `'0 */5 * * * *'` (the same cadence as the other
 5-minute sweeps). A trip is **stalled** when all of these hold:
@@ -701,7 +607,7 @@ Three behaviours that make it safe to run every 5 minutes:
    `startOdoPhoto IS NOT NULL` →
    `⏳ Ferry start not finished — CAR-1234 · photo received at 08:14, kilo missing`.
 
-### Scenarios (all times Yangon)
+#### 11.2.1 Scenarios (all times Yangon)
 
 | # | What the driver did | What Administration gets |
 |---|---|---|
@@ -717,13 +623,13 @@ the 24 h auto-cancel, and Administration can correct or cancel at any time (P5).
 
 ---
 
-## 14. Ferry daily digest (modelled on `dayEndDigest()`)
+### 11.3 Daily digest
 
 The reference implementation is `TripRemindersService.dayEndDigest()`
 (`backend/src/cars/trip-reminders.service.ts:933`). Copy its shape, not just its idea:
 a fixed cron, one plain-text message, silent when there is nothing to say.
 
-### 14.1 When
+#### 11.3.1 When
 
 ```ts
 /** 17:40 Yangon — ten minutes after the car day-end digest, so the two
@@ -746,7 +652,7 @@ async ferryDailyDigest() { … }
   “have I sent today's digest?” column — the digest is a convenience, not a record.
 - Weekend and holidays: it runs. A ferry trip on a Saturday is still a trip.
 
-### 14.2 Who
+#### 11.3.2 Who
 
 ```ts
 const adminIds = await this.permissions.usersWithPermissions(['ferry.manage']);
@@ -773,7 +679,7 @@ for (const a of admins) {
   (plate, driver name, note) — Telegram HTML mode is on and a `&` in a name breaks
   the card (the same rule `dayEndDigest()` follows).
 
-### 14.3 What — the sections and their data
+#### 11.3.3 What — the sections and their data
 
 The window is the **Yangon calendar day** `[00:00, now]` built with
 `yangonNow()` + `YANGON_OFFSET_MS` (the shiftHandover arithmetic), so a trip started
@@ -785,7 +691,7 @@ at 00:10 and one started at 17:35 both belong to the same digest.
 | `🏁 Returned (n)` | `09:05 — CAR-1234 · 45,232 km · 22 km · 53 m` | `CLOSED` with `endedAt` in the window: distance = `endOdoKm − startOdoKm`, duration = `endedAt − startedAt` |
 | `⏳ Still open (n)` | two kinds, both named: `photo sent 08:14, kilo missing` and `out since 08:12 (3 h 20 m)`; carried over from earlier days with `· 1 d late` | `OPEN` rows of any day — an unclosed ferry is an open item until somebody closes it (the rule `dayEndDigest()` uses for held rides) |
 | `✏️ Corrected (n)` | `CAR-1234 · 45,210 → 45,205 km · by sysadmin` (+ `· car fixed to CAR-5678`) | `correctedAt` in the window (D5: the driver was told, Administration was not) |
-| `✖️ Cancelled (n)` | `CAR-1234 · Aung Aung · 08:12` (+ `· auto: start never completed` for the 24 h sweep of §13) | `CANCELLED` with `updatedAt` in the window |
+| `✖️ Cancelled (n)` | `CAR-1234 · Aung Aung · 08:12` (+ `· auto: start never completed` for the 24 h sweep of §11.2) | `CANCELLED` with `updatedAt` in the window |
 | `📊 Total (n trips · km · busiest)` | `5 trips · 138 km · CAR-1234 (3 trips)` | sum of the CLOSED distances + the count |
 
 Rules that keep it readable and honest:
@@ -797,13 +703,13 @@ Rules that keep it readable and honest:
   `ferry digest: nothing to report — skipped`. This is the same early return as
   `dayEndDigest()`.
 - **The digest repeats no action**: it deliberately does not re-ask for the missing
-  kilo — the stall card (§13) already fired, once. The line is there so an
+  kilo — the stall card (§11.2) already fired, once. The line is there so an
   Administration that missed the card can see the item.
 - **Distances only from CLOSED trips**; an open trip shows `—` for km. Charter (ferry)
   km must never be counted twice with assignment km — the usage report (P7) sums
   ferry `CLOSED` + assignment, and the digest shows the same number.
 
-### 14.4 The message
+#### 11.3.4 The message
 
 ```
 🚐 <b>Ferry digest — 30/11 17:40</b>
@@ -830,7 +736,7 @@ The header uses `yangonShort(now)` (`30/11 17:40`), every clock time `yangonCloc
 and the footer is the one Burmese line — the same mix the two existing digests use
 (English body, Burmese closing note).
 
-### 14.5 What it must not do
+#### 11.3.5 What it must not do
 
 - **No `adminStartAt`/`adminStallAt` writes** — the digest is read-only and must never
   suppress a stall card by "already telling" somebody (they are different channels:
@@ -844,12 +750,109 @@ and the footer is the one Burmese line — the same mix the two existing digests
 
 ---
 
-## 15. Deep end-to-end verification (2026-11-30, second pass)
+### 11.4 Rules that apply to all of it
+
+- **quiet hours 07:00–19:00 Yangon** apply to the two cards only; the digest has its
+  fixed 17:40 slot, and the digest's own content is the end-of-day record.
+- **One message per trip per kind.** `adminStartAt`, `adminStallAt`, `driverNudgeAt` are
+  the markers, and each is written only after its message went out (§11.2).
+- **`escapeHtml()` on every interpolated value** — plate, driver name, note. It is a
+  private helper already duplicated in three services; copy it once more, do not
+  refactor (`telegram.service.ts:2635`).
+- **No backfill.** A restart at 17:41 skips that day's digest; the cards already
+  covered the events, and nothing re-sends on boot.
+- **A card never blocks a trip.** The driver can finish at any point until the 24 h
+  auto-cancel, and Administration can correct or cancel at any time (P5).
+
+## 12. Implementation map (verified against the code, 2026-11-30)
+
+Every row below was read in the working tree, so an implementer can start at P0 without
+another survey. Line numbers are where the hook lives today; they move.
+
+### 12.1 New files
+
+| File | What |
+|---|---|
+| `backend/prisma/migrations/<ts>_ferry_trips/migration.sql` | the table + enum + the partial unique index from P0 (Prisma cannot express a partial index, so it is appended by hand) |
+| `backend/src/cars/odometer-capture.service.ts` | P1: the generic capture (photo sniff/strip/`0o600`, monotonic checks, `currentMileage`, audit) extracted from `cars.service.ts` `captureOdometer()`; the assignment path delegates, signature unchanged |
+| `backend/src/cars/ferry-files.ts` | mirror of `odometer-files.ts`: `FERRY_DIR = 'ferry'`, `ferryPath()`, uuid-ext regex, 24 h TTL — one place for the folder and the lifetime, like the odometer one |
+| `backend/src/cars/ferry.service.ts` | start / start-patch / end / cancel / list / correct / photos; every guard in §3 |
+| `backend/src/cars/ferry.controller.ts` | the P2 routes, `@RequirePermissions` like `cars.controller.ts` |
+| `backend/src/cars/ferry-telegram.service.ts` | `/ferry`, the picker, the capture, the two D1 cards (it needs `TelegramService`, `FerryService`, `PermissionsService`, `NotificationsService`) |
+| `backend/src/cars/ferry-reminders.service.ts` | `ferryStallGuard()` (5 min) **and** `ferryDailyDigest()` (17:40) — a separate file on purpose: `trip-reminders.service.ts` is already ~1500 lines. Both are modelled on the crons already in it (§11.2, §11.3) |
+| `frontend/src/components/FerryTripsPanel.tsx` | the P6 tab (table, filters, drawer, correction dialogs) |
+
+### 12.2 Files to touch
+
+| File | Touch point (today) | Change |
+|---|---|---|
+| `backend/prisma/schema.prisma` | `enum NotificationType` (line 312) | add `FERRY_STARTED`, `FERRY_START_STALLED` — without them the two D1 cards cannot be stored |
+| same | `model Driver` (1357), `model Vehicle` | **back-relations** `ferryTrips FerryTrip[]` on both — a one-sided `@relation` fails `prisma validate` (R15) |
+| `backend/src/auth/permissions.ts` | the `PERMISSIONS` catalog | add `FERRY_MANAGE: 'ferry.manage'` **only** — there is no `DRIVER` role and drivers have no user account, so a `ferry.use` code would have nobody to belong to (R30) |
+| `backend/src/auth/permissions-seed.ts` | `DEFAULT_GRANTS` (line 9) | `ADMINISTRATION: [… 'ferry.manage']`; the roles here are ADMINISTRATION / EMPLOYEE / DEPARTMENT_HEAD / MANAGEMENT / MAINTENANCE_COORDINATOR / PURCHASING / FINANCE / SYSTEM_ADMIN |
+| `backend/src/telegram/telegram.service.ts` | photo routing (356-390) | **the highest-risk edit.** Today a photo is consumed by (a) `pendingOdo` if armed, then (b) `resumeOdometerCapture()` (line 379), which *guesses* an assignment stage from any Ready/Back tap in the last 24 h. A ferry photo would be filed as that assignment's odometer evidence. Ferry routing must sit between the two: `pendingOdo` (an explicit arm) → **ferry capture (armed in memory, else a DB row with a missing leg)** → `resumeOdometerCapture` (R14) |
+| same | text routing (394-400) | a bare number with a ferry capture pending must go to the ferry first; today `bareNumber` always enters `handleOdoText()` |
+| same | `sendRaw()` (line 2423) | **return the result** (`return sent;`) — today it returns `undefined` and `call()` swallows failures, so “the message went out” is unknowable and `driverNudgeAt` would be set on a failed send (R25). One line, no caller breaks |
+| same | `odoRef` declaration (line 135) | add `ferryRef` (start/end/photo) next to it, same shape |
+| `backend/src/cars/telegram-car-actions.service.ts` | `handleCommand()` (line 68) | there is exactly **one** `telegram.commands` hook (wired in `wire()` at line 37); `/ferry` is matched here, before the `command !== '/assign'` fallback. `sendHelpCard()` lists the commands — it is the only discovery path (no `setMyCommands` anywhere), so `/ferry` must appear there (R16) |
+| `backend/src/cars/cars.module.ts` | constructor, next to `this.telegram.odoRef = …` (line 50) | wire `this.telegram.ferryRef` / `ferryPhotoRef` to the new services |
+| `backend/src/cars/trip-reminders.service.ts` | janitor, line 1463 | it reclaims `odometer/pending` and `odometer` only. Add `ferry/` to the same sweep (names no row references, older than the TTL) or a cancelled pick's photo leaks on the volume forever (R19) |
+| `frontend/src/components/NotificationBell.tsx` | `TYPE_META` (line 19) | icons for the two new types, else the bell shows a blank chip |
+| `frontend/src/pages/RbacMatrix.tsx` | `PERMISSION_LABELS` | label for `ferry.manage` |
+| `backend/src/fleet/fleet.service.ts` | vehicle status derivation (477-527) | it computes the *displayed* status from bookings/windows instead of trusting `Vehicle.status`, so a car out on a ferry must read `IN_USE` there too or the fleet table lies (R28) |
+| `backend/src/cars/telegram-car-actions.service.ts` | `busyDriverIds` (782) and the car picker it feeds | a driver with an OPEN ferry is busy: add the ferry ids, or Administration books him while he is out (R27). The assignment-side vehicle picker needs the same exclusion |
+| `backend/Dockerfile` | line 30 | `prisma migrate deploy` runs on every container start — the migration ships with the code (P0) |
+| `frontend/src/pages/Fleet.tsx` | the existing fleet tabs | mount `<FerryTripsPanel />` behind `ferry.manage` |
+
+### 12.3 Details the code forces (not preferences)
+
+- **Recipient list.** `usersWithPermissions(['ferry.manage'])` returns *user* ids;
+  `notifications.notifyMany()` stores the row and then calls `telegram.mirrorToUser()`
+  per user. An ADMINISTRATION user with no bound chat therefore gets the bell but no
+  Telegram message — that is how every other admin alert behaves, not a ferry bug (R18).
+- **Photo bytes.** `u.message.photo` carries only a `file_id`; the bytes come from
+  `telegram.fetchPhoto(fileId)` (the same call `handleOdoPhoto` uses). `sniffImageType`
+  + `stripPhotoMetadata` + mode `0o600` are the house rules for anything written under
+  `UPLOAD_PATH` (`vehicle-photos.service.ts:120` is the reference implementation).
+- **Night/timezone.** `telegram-car-actions.service.ts` already imports
+  `yangonNow / yangonShort / yangonShortPadded / yangonClock` — use those; the container
+  clock is UTC.
+- **Cron cadence.** The app runs one scheduler (`app.module.ts:44`); the stall guard is
+  `'0 */5 * * * *'` like the other 5-minute sweeps.
+- **The capture signature.** `odoRef.capture(assignmentId, { stage, km, photo }, actor)`
+  is what `cars.module.ts:50` wires into `cars.captureOdometer(...)`. P1 must keep that
+  exact shape so the bot keeps working while the ferry path is added.
+
+### 12.4 Added to this pass
+
+| # | Finding | Fix |
+|---|---|---|
+| **R14** | Ferry photos would be stolen by the odometer branches: `pendingOdo` consumes any photo, and `resumeOdometerCapture()` grabs any photo when the driver tapped Ready/Back within 24 h (`telegram.service.ts:379`) | explicit routing priority written into 12.2 (odo arm → ferry → resume) |
+| **R15** | `FerryTrip.driver`/`vehicle` had no back-relation, so `prisma validate`/`generate` fails before anything runs | back-relations added to the checklist |
+| **R16** | `/ferry` had no home: commands all enter one hook (`telegram-car-actions.service.ts` `handleCommand`) and `/help` is the only place a driver can discover a command (no `setMyCommands`) | both named in 12.2 |
+| **R17** | The two D1 cards need a `NotificationType` value *and* a bell icon, otherwise the notification is invisible in the UI | enum + `TYPE_META` in the checklist |
+| **R18** | `notifyMany` mirrors only to chats that are bound; an admin without Telegram silently receives nothing | stated in 12.3 so nobody debugs it later |
+| **R19** | The janitor sweeps `odometer/` and `odometer/pending` only — ferry photos written then abandoned would never be reclaimed | `ferry/` added to the sweep |
+| **R20** | The stall clock ran from the pick, so a driver who photographed at 08:14 and typed 08:16 still alarmed at 08:15; and a “24 h give-up window” does **not** stop a 03:00 pick from alarming at 03:15 — the two promises contradicted each other | clock moved to `lastActivityAt`, quiet hours added, both written out in §11.2 |
+| **R21** | P4 sent any `OPEN` trip to the return leg — including a trip whose departure kilo never arrived, which would close with no start reading | P4 table now resumes the start first |
+| **R22** | An unfinished start was only alerted on, never cleared: the partial unique index would refuse that driver's `/ferry` the next morning | 24 h auto-cancel in the same cron |
+| **R23** | “Daily digest” was a name with no time, no recipient list, no sections and no template — two implementers would have built two different messages | §11.3 written against `dayEndDigest()` |
+| **R24** | §11.2 said “one reminder per trip (`driverNudgeAt`)” without saying *when* it is written — marking the row before sending, or on the 2-minute skip, silences the driver forever after one quiet tick | §11.2 now writes `driverNudgeAt` only after a successful send, leaves it NULL on skip/failure, and rolls the admin claim back only when the notification rows failed |
+| **R25** | `sendRaw()` returns `undefined` and `call()` swallows Telegram errors (`telegram.service.ts:208`), so “after a successful send” was not observable at all | `sendRaw` returns its result; §12.2 lists the one-line change |
+| **R26** | `captureOdometer()`'s monotonic check only looks at the last *assignment* reading (`cars.service.ts:1055`), so ferry km is invisible and the next departure may go backwards | one `lastReadingKm(vehicleId)` union helper, used by capture and by P5's recompute |
+| **R27** | The driver picker (`telegram-car-actions.service.ts:782-812`) and the assignment-side car picker know nothing about ferry trips → the double booking D4 promised to prevent | both pickers exclude OPEN ferry ids |
+| **R28** | `fleet.service.ts:477-527` derives the displayed vehicle status from bookings; a ferry leaves the car showing `AVAILABLE` while it is out | ferry in that derivation, and `Vehicle.status` set to `IN_USE` on start / restored on close like `release()`, guarded by “still no other live holder” |
+| **R29** | The plan claimed `VehicleStatus.MAINTENANCE`; the enum is `AVAILABLE / IN_USE / UNDER_MAINTENANCE / OUT_OF_SERVICE` | corrected in P2 and R3 |
+| **R30** | `ferry.use` was invented for a “DRIVER role” that does not exist, for drivers with no `User` row (prod: 3 drivers, 0 linked users) — the bot could never have called a permission-guarded route | driver surface = service methods called from the bot (binding is the auth); the API stays `ferry.manage`-only |
+
+---
+
+## 13. Deep end-to-end verification (2026-11-30, second pass)
 
 Read end to end against the working tree, not from memory. Everything below was opened
 and checked; the counts are from the production database.
 
-### 15.1 Facts the plan now depends on
+### 13.1 Facts the plan now depends on
 
 | Verified | Where |
 |---|---|
@@ -870,7 +873,7 @@ and checked; the counts are from the production database.
 | `Fleet.tsx` switches tabs on a `tabParam` union of five values | `Fleet.tsx:251` |
 | A random photo can be claimed by `resumeOdometerCapture()` when a Ready/Back tap is recent | `telegram.service.ts:379` |
 
-### 15.2 What this changed in the plan
+### 13.2 What this changed in the plan
 
 - **P0** no longer invents `ferry.use`; the permission set is `ferry.manage` only, and
   the migration’s self-application on deploy is stated (R30, P0).
@@ -885,7 +888,7 @@ and checked; the counts are from the production database.
 - **P6** names the real tab mechanism (`tabParam` union in `Fleet.tsx`), not an invented
   tab component.
 
-### 15.3 Decided here, because the code gave no answer
+### 13.3 Decided here, because the code gave no answer
 
 | Question | Decision |
 |---|---|
@@ -893,4 +896,4 @@ and checked; the counts are from the production database.
 | Does a ferry make the driver unavailable for an assignment? | yes (R27) — the same one-person-one-car rule D4 asked for |
 | Does a ferry change `Vehicle.status`? | yes, `IN_USE` while out and restored on close (R28), so the fleet table and the assignment picker agree |
 | What happens to the photo of a trip cancelled mid-capture? | it stays on the row as evidence; the janitor reclaims only names no row references (R19) |
-| Should the digest include a per-driver tally? | not in v1 — §14's five sections and a total are the agreed shape |
+| Should the digest include a per-driver tally? | not in v1 — §11.3's five sections and a total are the agreed shape |
