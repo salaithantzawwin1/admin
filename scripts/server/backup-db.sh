@@ -11,11 +11,13 @@
 #   ALLOW_EMPTY=1 bash scripts/server/backup-db.sh   # 0 tables is fine
 #
 # A dump that protects nothing is a FAILED job, not an "OK": a pg_dump that
-# exits non-zero, an empty output, a truncated gzip, a missing complete-marker
-# and a dump that holds no tables all exit 1 and leave no archive behind.
+# exits non-zero, a truncated or unreadable gzip stream, a missing
+# complete-marker, and a dump that holds no tables all exit 1 and leave no
+# archive behind.
 #
-# Cron (2026-10-19):  30 2 * * *
-#   → 02:30 Asia/Yangon daily; logs + status written to /opt/admin/backups/
+# Cron (2026-11-30 crontab):  0 20 * * *   (20:00 UTC = 02:30 Asia/Yangon)
+#   — runs 10 min before the uploads backup so the two jobs never overlap;
+#     logs + status appended to /opt/admin/backups/backup.log
 # =============================================================
 set -euo pipefail
 
@@ -44,7 +46,7 @@ TMP="$TARGET.tmp"
 cleanup() { rm -f "$TMP"; }
 trap cleanup EXIT
 
-echo "[$(date '+%F %T')] backup start → $TARGET"
+echo "[$(date '+%F %T')] database backup start → $TARGET"
 
 # pg_dump INSIDE the db container — credentials never leave the container env;
 # write to a temp file then move, so a killed run never leaves a .gz that
@@ -57,32 +59,21 @@ if ! docker exec ams-db-1 pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-own
   exit 1
 fi
 
-if [ ! -s "$TMP" ]; then
-  echo "[$(date '+%F %T')] ERROR: pg_dump produced no output — no dump written"
-  exit 1
-fi
-
 mv "$TMP" "$TARGET"
 
-# integrity: the gzip stream must decode cleanly ...
-if ! gzip -t "$TARGET" 2>/dev/null; then
-  echo "[$(date '+%F %T')] ERROR: dump is corrupt or truncated (gzip -t failed) — removing $TARGET"
-  rm -f "$TARGET"
-  exit 1
-fi
-
-# ... and must end with the complete-dump marker pg_dump writes near the end
-# (PG 16 then writes a "\unrestrict …" line and a blank line, so the marker is
-# checked over the tail, not the literal last line).
+# integrity: the stream must decode cleanly (a truncated stream makes `gzip -cd`
+# fail, which pipefail turns into a failed pipeline) and end with the marker
+# pg_dump writes near the very end — checked over the tail, not the literal last
+# line, because PG 16 follows the marker with a "\unrestrict …" line.
 if ! gzip -cd "$TARGET" | tail -10 | grep -q "PostgreSQL database dump complete"; then
-  echo "[$(date '+%F %T')] ERROR: dump is incomplete (no 'PostgreSQL database dump complete' marker) — removing $TARGET"
+  echo "[$(date '+%F %T')] ERROR: dump is incomplete or corrupt — removing $TARGET"
   rm -f "$TARGET"
   exit 1
 fi
 
 # A dump of the wrong/empty database is still a valid gzip stream with the
-# complete marker at the end, which is how an AMS dump holding nothing used to
-# be reported as "backup OK". Count the tables it actually carries.
+# complete marker at the end, which is how a dump holding nothing used to be
+# reported as "backup OK". Count the tables it actually carries.
 TABLES="$(gzip -cd "$TARGET" | grep -c '^CREATE TABLE' || true)"
 SIZE="$(du -h "$TARGET" | cut -f1)"
 
@@ -96,7 +87,7 @@ if [ "$TABLES" -eq 0 ]; then
     exit 1
   fi
 else
-  echo "[$(date '+%F %T')] backup OK ($TABLES tables, $SIZE)"
+  echo "[$(date '+%F %T')] database backup OK ($TABLES tables, $SIZE)"
 fi
 
 # retention: keep the newest KEEP_DAYS dumps, delete the rest.
@@ -109,8 +100,8 @@ while read -r old; do
   if rm -f "$old" 2>/dev/null; then
     echo "[$(date '+%F %T')] retention: deleted $old"
   else
-    echo "[$(date '+%F %T')] WARNING: retention could not delete $old — root-owned or not writable; remove it from an elevated shell"
+    echo "[$(date '+%F %T')] WARNING: retention could not delete $old — root-owned or not writable"
   fi
 done < <(ls -1 "$BACKUP_DIR"/ams-prod_*.sql.gz 2>/dev/null | sort | head -n -"$KEEP_DAYS")
 
-echo "[$(date '+%F %T')] backup done"
+echo "[$(date '+%F %T')] database backup done"
