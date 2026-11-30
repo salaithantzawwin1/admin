@@ -108,6 +108,13 @@ export function Layout() {
   // screen leaves too little room for the tables every page is built around
   const [mobileNav, setMobileNav] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
+  // Build provenance, shown in the header: the frontend image answers
+  // /build.txt with the commit it was built from and the API reports its own
+  // at /api/build, so a wrong or stale deploy is visible without a shell.
+  const [build, setBuild] = useState<{ frontend: string; backend: string }>({
+    frontend: '?',
+    backend: '?',
+  });
   const menuRef = useRef<HTMLDivElement>(null);
   // collapsed group titles → persisted so the layout survives reload
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>(() => {
@@ -211,6 +218,22 @@ export function Layout() {
     return () => document.removeEventListener('mousedown', onDoc);
   }, []);
 
+  // Read both stamps once per page load (no-store: a cached answer would
+  // report the build you had before the deploy you are checking).
+  useEffect(() => {
+    let alive = true;
+    fetch('/build.txt', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
+      .then((t) => alive && setBuild((b) => ({ ...b, frontend: t.trim() || 'unknown' })))
+      .catch(() => {});
+    api<{ backend: string }>('/build')
+      .then((r) => alive && setBuild((b) => ({ ...b, backend: r?.backend || 'unknown' })))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   // re-read the session whenever it changes (login/logout/refresh in any tab)
   useEffect(() => {
     const sync = () => {
@@ -278,7 +301,12 @@ export function Layout() {
             </div>
             <div className="min-w-0">
               <div className="font-semibold text-gray-900 text-sm sm:text-base truncate">AMS — Administration Management System</div>
-              <div className="text-xs text-gray-400">{ENV_LABEL} · v0.1.0</div>
+              <div
+                className="text-xs text-gray-400 truncate"
+                title={`frontend build ${build.frontend} · backend build ${build.backend}`}
+              >
+                {ENV_LABEL} · v0.1.0 · build {build.frontend} / {build.backend}
+              </div>
             </div>
           </div>
           <div className="flex items-center gap-2 sm:gap-4 shrink-0">

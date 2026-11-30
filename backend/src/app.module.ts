@@ -36,6 +36,7 @@ import { PettyCashModule } from './pettycash/pettycash.module';
 import { ReportsModule } from './reports/reports.module';
 import { SettingsModule } from './settings/settings.module';
 import { HealthController } from './health/health.controller';
+import { BuildController } from './health/build.controller';
 
 @Module({
   imports: [
@@ -74,7 +75,7 @@ import { HealthController } from './health/health.controller';
     ReportsModule,
     TelegramModule,
   ],
-  controllers: [HealthController],
+  controllers: [HealthController, BuildController],
   providers: [
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
