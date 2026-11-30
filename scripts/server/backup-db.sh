@@ -51,8 +51,11 @@ else
   exit 1
 fi
 
-# retention: keep the newest KEEP_DAYS dumps, delete the rest
-ls -1t "$BACKUP_DIR"/ams-prod_*.sql.gz 2>/dev/null | tail -n +$((KEEP_DAYS + 1)) | while read -r old; do
+# retention: keep the newest KEEP_DAYS dumps, delete the rest.
+# Order by the timestamp IN THE FILENAME (ams-prod_YYYY-MM-DD_HHMMSS.sql.gz is
+# lexically chronological) -- not by mtime: a copied/restored dump keeps an
+# old name but a fresh mtime, and `ls -t` would then prune the wrong files.
+ls -1 "$BACKUP_DIR"/ams-prod_*.sql.gz 2>/dev/null | head -n -"$KEEP_DAYS" | while read -r old; do
   echo "[$(date '+%F %T')] retention: deleting $old"
   rm -f "$old"
 done
