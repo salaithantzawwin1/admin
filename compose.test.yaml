@@ -1,7 +1,7 @@
 # =============================================================
 # AMS — TESTING overrides (project: ams-test)
 # Designation (2026-09-25): TESTING lives on
-#   http://192.168.100.110:8030 — disposable data, reseedable.
+#   http://192.168.100.117:8030 — disposable data, reseedable.
 #   PRODUCTION is the plain :80 URL (compose.prod.yaml).
 # Usage: docker compose -f compose.yaml -f compose.test.yaml --env-file .env.test up -d --build
 # =============================================================

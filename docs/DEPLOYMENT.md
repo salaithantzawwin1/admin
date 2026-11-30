@@ -1,7 +1,7 @@
 # AMS — Development & Deployment Guide
 
-> Last updated: **2026-09-25 — ENVIRONMENT REDESIGNATION (see §1b)**
-> Verified on: adminsrv (192.168.100.110, Ubuntu 22.04.5 LTS VM, Docker 29.8.1, Compose v5.5.1)
+> Last updated: **2026-11-30 — MIGRATION to 192.168.100.117** (see §1b)
+> Verified on: ams (192.168.100.117, Ubuntu 26.04.1 LTS VM, Docker 29.1.3, Compose v2.40.3)
 
 ## 1. Servers & topology
 
@@ -10,8 +10,8 @@ everything is finished, deploy the same code to a **physical server** (§8).
 
 | | Current VM (dev + test + prod-as-VM) | Future physical server |
 |---|---|---|
-| IP | `192.168.100.110` (adminsrv) | TBD — provision with §8 |
-| OS | Ubuntu 22.04.5 LTS | Ubuntu 22.04 (recommended) |
+| IP | `192.168.100.117` (ams) | TBD — provision with §8 |
+| OS | Ubuntu 26.04.1 LTS | Ubuntu 22.04 (recommended) |
 | User | `glgadmin` | `glgadmin` (or any sudo user) |
 | Roles | **Development + Testing + Production (VM)** | Production only |
 | SSH | ✅ key-based (§3) | set up by `provision-new-server.sh` |
@@ -23,14 +23,14 @@ secrets that live only on servers (never in git).
 ## 1b. ⭐ ENVIRONMENT DESIGNATION — which URL is which (READ THIS FIRST)
 
 > **Effective 2026-09-25 (user decision) — this reverses the old policy.**
-> Both stacks run side by side on 110 from the same checkout:
+> Both stacks run side by side on 117 from the same checkout:
 >
 > | | URL | Compose project | Env label in header | Data |
 > |---|---|---|---|---|
-> | **PRODUCTION** | **`http://192.168.100.110/` (port 80, no port in URL)** | `ams` (`compose.prod.yaml` + `.env.prod`) | **Production** | **REAL data** — `ams_db_data`, `ams_uploads_data` |
-> | **TESTING** | **`http://192.168.100.110:8030`** | `ams-test` (`compose.test.yaml` + `.env.test`) | **Testing** | disposable/reseedable — `ams-test_db_data`, `ams-test_uploads_data` |
+> | **PRODUCTION** | **`http://192.168.100.117/` (port 80, no port in URL)** | `ams` (`compose.prod.yaml` + `.env.prod`) | **Production** | **REAL data** — `ams_db_data`, `ams_uploads_data` |
+> | **TESTING** | **`http://192.168.100.117:8030`** | `ams-test` (`compose.test.yaml` + `.env.test`) | **Testing** | disposable/reseedable — `ams-test_db_data`, `ams-test_uploads_data` |
 >
-> - **Users work in `http://192.168.100.110/` — that is PRODUCTION now.** Treat its
+> - **Users work in `http://192.168.100.117/` — that is PRODUCTION now.** Treat its
 >   data as live: no destructive experiments, cleanup scripts must target `:8030`.
 > - Testing (`:8030`) is where new code is verified first; deploy to `:80` after.
 > - The header badge in the UI shows which environment you are on
@@ -40,7 +40,7 @@ secrets that live only on servers (never in git).
 >   `ams_db_data`, which the new `:80` production stack reuses. Nothing was lost.
 > - Old `:8080` and `:3080`/`:3010` mappings are gone — update bookmarks.
 
-### Current stacks on 192.168.100.110
+### Current stacks on 192.168.100.117
 
 | Stack | Project | Compose files | UI | Backend (loopback) | Data volumes | Status |
 |---|---|---|---|---|---|---|
@@ -50,11 +50,15 @@ secrets that live only on servers (never in git).
 
 ## 2. Samba share = the same files
 
-`\\192.168.100.110\admin` (Windows drive **Y:**) **is** `/opt/admin` on the server —
+`\\192.168.100.117\admin` (Windows drive **Y:**) **is** `/opt/admin` on the server —
 one copy of the files. Editing from Windows edits the server copy instantly.
 
+> ⚠️ **2026-11-30 — migration note:** the Samba share / `Y:` drive existed only on the
+> retired `192.168.100.110` host. On `192.168.100.117` there is no Samba share yet —
+> copy files with `scp`/`pscp` (or set Samba up there) instead of `Y:`.
+
 Consequences:
-- **No copy step needed** for deploys on 110. Build/run must happen on the server
+- **No copy step needed** for deploys on 117. Build/run must happen on the server
   (node/npm only run inside Docker there — the host has no node).
 - The **git repo lives on the share too** (`.git` inside Y:). One caveat: git index
   writes over SMB can occasionally misbehave — if `git status` ever looks wrong,
@@ -62,8 +66,8 @@ Consequences:
 
 ## 3. SSH access
 
-- Key auth installed for `glgadmin@192.168.100.110` (ed25519 `codebuff@ams-dev`,
-  Windows dev machine): `ssh glgadmin@192.168.100.110` — no password.
+- Key auth installed for `glgadmin@192.168.100.117` (ed25519 `codebuff@ams-dev`,
+  Windows dev machine): `ssh glgadmin@192.168.100.117` — no password.
 - PuTTY `plink` available on the Windows machine as a fallback.
 - Hardening recommendation: switch the server to key-only auth (`sshd_config`:
   `PasswordAuthentication no`) and change the shared password.
@@ -101,7 +105,7 @@ announcement album/ack flows, fleet types, meeting-room facilities.
 ### UI conventions (mandatory — kept this way app-wide)
 
 - **No native browser popups.** `window.confirm`, `window.alert`, `window.prompt`
-  are banned — they render as "192.168.100.110 says …" native dialogs that cannot
+  are banned — they render as "192.168.100.117 says …" native dialogs that cannot
   be styled and break the app's look. Use the in-app components instead:
   - `<ConfirmDialog>` (`frontend/src/components/ConfirmDialog.tsx`) — confirm a
     destructive action; supports `variant="danger"`, a `withNote` textarea
@@ -164,7 +168,7 @@ bash scripts/server/deploy-testing.sh        # pull + rebuild + health + bundle-
 - `--build` needed when code changed; plain `up -d` suffices for port/env-only changes.
 - Migrations + seed run automatically on backend start (idempotent).
 - Health: `curl -s http://127.0.0.1:3011/api/health` → `{"status":"ok","db":"up","env":"testing"}`
-- UI: **`http://192.168.100.110:8030`** — header badge shows **Testing**.
+- UI: **`http://192.168.100.117:8030`** — header badge shows **Testing**.
 - Browser needs **Ctrl+Shift+R** after a frontend deploy (cached old bundle).
 - Testing containers: `ams-test-backend-1`, `ams-test-db-1`, `ams-test-frontend-1`
   (server scripts under `scripts/server/` target these for testing operations).
@@ -180,7 +184,7 @@ docker compose -f compose.yaml -f compose.prod.yaml --env-file .env.prod up -d -
 ```
 
 - Health: `curl -s http://127.0.0.1:3000/api/health` → `{"status":"ok","env":"production","db":"up"}`
-- UI: **`http://192.168.100.110/`** (plain port 80) — header badge shows **Production**.
+- UI: **`http://192.168.100.117/`** (plain port 80) — header badge shows **Production**.
 - **This is the live-data stack** — migrations run automatically on boot; matrix
   edits here are the authoritative RBAC state (deny-memory protects them).
 - Production containers: `ams-backend-1`, `ams-db-1`, `ams-frontend-1`.
@@ -190,9 +194,9 @@ docker compose -f compose.yaml -f compose.prod.yaml --env-file .env.prod up -d -
 
 | Port | Bound | What |
 |---|---|---|
-| 80 | `0.0.0.0` (ams frontend) | **PRODUCTION UI** — `http://192.168.100.110/` (header badge: Production) |
+| 80 | `0.0.0.0` (ams frontend) | **PRODUCTION UI** — `http://192.168.100.117/` (header badge: Production) |
 | 3000 | `127.0.0.1` (ams backend) | Production API — internal only (nginx proxies `/api/`) |
-| 8030 | `0.0.0.0` (ams-test frontend) | **TESTING UI** — `http://192.168.100.110:8030` (header badge: Testing) |
+| 8030 | `0.0.0.0` (ams-test frontend) | **TESTING UI** — `http://192.168.100.117:8030` (header badge: Testing) |
 | 3011 | `127.0.0.1` (ams-test backend) | Testing API — internal only |
 | ~~3080 / 3010~~ | — | retired (old ams-prod stack) |
 | 5432 | docker networks only | postgres (never published) |
@@ -229,15 +233,15 @@ The script: installs Docker + Compose, installs the SSH key, checks out
    git config --global --add safe.directory /opt/admin
    ```
 5. Secrets: `cp env/.env.prod.example .env.prod && nano .env.prod`
-   — **use fresh, different POSTGRES_PASSWORD / JWT_SECRET / SEED_PASSWORD than 110!**
+   — **use fresh, different POSTGRES_PASSWORD / JWT_SECRET / SEED_PASSWORD than 117!**
 6. Start (prod): `docker compose -f compose.yaml -f compose.prod.yaml --env-file .env.prod up -d --build`
-   → UI on `:3080`, backend on loopback `:3010`.
-7. Verify: `curl http://localhost:3010/api/health` and open `http://<ip>:3080`.
+   → UI on `:80`, backend on loopback `:3000`.
+7. Verify: `curl http://localhost:3000/api/health` and open `http://<ip>/`.
 
 ### 8.3 Migrating real data from the VM (when going live)
 
 ```bash
-# on 110 — dump PRODUCTION data (project ams, UI :80)
+# on 117 — dump PRODUCTION data (project ams, UI :80)
 docker exec ams-db-1 pg_dump -U ams ams > ams-prod-$(date +%F).sql
 docker run --rm -v ams_uploads_data:/data -v $PWD:/backup alpine \
   tar czf /backup/uploads-$(date +%F).tgz -C /data .
@@ -253,11 +257,11 @@ your `.env.prod` differs. Keep the dumps OFF git.)
 ### 8.4 Cutover checklist
 
 - [ ] New server provisioned (§8.1/§8.2), health OK
-- [ ] Fresh secrets set (not reused from 110)
+- [ ] Fresh secrets set (not reused from 117)
 - [ ] Data migrated (§8.3) + spot-check: users, requests, inventory balances
 - [ ] DNS/hosts/clients pointed at the new IP
 - [ ] Backups scheduled on the new server
-- [ ] On 110: keep testing (`:8030`); stop the VM production stack
+- [ ] Old host (110): production stack stopped (done 2026-11-30); its testing stack optional
   (`docker compose -f compose.yaml -f compose.prod.yaml --env-file .env.prod down`)
 
 ## 9. Health & logs
@@ -298,15 +302,15 @@ curl -s http://127.0.0.1:3000/api/health
 - **Server network:** only HTTPS to npm/Docker Hub allowed; `deb.debian.org`,
   `dl-cdn.alpinelinux.org`, plain HTTP:80 blocked → avoid apt at build time.
 - **git on SMB:** "dubious ownership" → `git config --global --add safe.directory /opt/admin`
-  (server) or the `%(prefix)///192.168.100.110/admin/` form (Windows Git Bash).
+  (server) or the `%(prefix)///192.168.100.117/admin/` form (Windows Git Bash).
 - **Seed/migrate** run automatically on every backend container start (idempotent).
 - **Hard refresh** the browser after frontend deploys.
 
 ## 12. Recent decisions log
 
 - 2026-09-25 — **ENVIRONMENT REDESIGNATION (user decision)**: PRODUCTION is now
-  the plain `http://192.168.100.110/` (`:80`, project `ams`, real data in
-  `ams_db_data`); TESTING moved to `http://192.168.100.110:8030` (new project
+  the plain `http://192.168.100.117/` (`:80`, project `ams`, real data in
+  `ams_db_data`); TESTING moved to `http://192.168.100.117:8030` (new project
   `ams-test`, backend loopback `:3011`). The old `ams-prod` project (`:3080`)
   is retired — its DB was empty; the real data always lived in `ams_db_data`,
   which the `:80` production stack reuses. The UI header now shows a
@@ -324,7 +328,7 @@ curl -s http://127.0.0.1:3000/api/health
   crash survived a manual deploy: a stale checkout (no `git pull`) silently re-deploys old
   bugs. The script pulls, rebuilds, health-checks and warns when a frontend change did NOT
   change the served bundle hash; `deploy-prod.sh` got the same pull-first pre-flight.
-- 2026-09-24 — **removed the testing frontend's legacy `:8080` mapping** — `http://192.168.100.110/`
+- 2026-09-24 — **removed the testing frontend's legacy `:8080` mapping** — `http://192.168.100.117/`
   is the one and only testing URL; verify scripts, Telegram webUrl default and docs
   updated to `:80`.
 - 2026-09-23 — repo initialized on the Samba share, pushed to GitHub; `.env.*` gitignored.
