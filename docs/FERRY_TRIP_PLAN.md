@@ -5,6 +5,7 @@ _(update this line and the §2 tracker after every phase; see §8 for the rules)
 **Decisions: all six open questions answered on 2026-11-30 — see §7.**
 **D1 was revised the same day: a completed start and a stalled start *do* notify
 Administration (§7 D1, §11).**
+**Second review the same day: every hook below is now named file-by-file — see §12.**
 
 - **Goal:** a driver arrives at the office, types `/ferry` in Telegram, picks the
   car he is taking, photographs the dashboard and types the kilo. On return (and
@@ -355,6 +356,8 @@ Then `bash scripts/server/deploy-testing.sh` → verify → `deploy-prod.sh`.
 | corrected | `✏️ Administration က ကားကို {old} → {new} ပြင်လိုက်သည်` |
 | admin: start done | `🚐 Ferry started — {car} · {km} km · {driver} · {time} · photo attached` |
 | admin: start stalled | `⏳ Ferry start not finished — {car} · {driver} picked {time}, no kilo/photo yet` |
+| busy driver (assignment) | `⛔ သင့်တွင် မပြီးသေးသော ကားခရီး ရှိနေသည် — အဲဒါကို အရင် ပြီးအောင်လုပ်ပါ` |
+| open trip exists | `🚐 CAR-{no} ဖြင့် ထွက်ခွာနေဆဲ — ပြန်ရောက် odometer ပြီးမှ ခရီးအသစ် စနိုင်သည် (/cancel ဖြင့် ပယ်ဖျက်)` |
 
 ---
 
@@ -432,7 +435,7 @@ Read end-to-end against the code it touches (`telegram.service.ts` `handleUpdate
 | # | Finding | Fix applied |
 |---|---|---|
 | **R1** | Only the *vehicle* was guarded; a driver holding an active `CarAssignment` could still open a ferry and be booked twice | driver-level rule added to §3 and to the P2 guard list |
-| **R2** | `/ferry` typed while an assignment odometer capture is armed would be swallowed or silently discard that capture (`handleUpdate` routes a bare number/`/cancel` first, other commands drop the pending capture) | explicit conflict message + check added to P3 |
+| **R2** | `/ferry` typed while an assignment odometer capture is armed: `handleOdoText()` deletes the in-memory arm for any other slash command and returns false, so the command runs but the driver is never told his odometer capture was let go (the DB row survives, so a later bare number still finds it — but a *photo* sent in that window can be misfiled, R14) | explicit conflict message + check added to P3 |
 | **R3** | `finish` would be refused if the car's status changed while the driver was out (e.g. set to MAINTENANCE) | P2 states the return leg always closes, independent of current `Vehicle.status` |
 | **R4** | Times/thresholds assumed server time, but the host clock is UTC and users are Asia/Yangon | P4 requires the `yangon*` helpers (the same ones the car cards use) |
 | **R5** | `odometerReconciledAt` was in the model but no phase ever wrote or read it (dead column) | removed from the model; `currentMileage` is recomputed on the fly in P5 |
@@ -480,3 +483,71 @@ Consequences carried into the plan:
 - the same recipient set as the rest of Administration
   (`usersWithPermissions(['ferry.manage'])`, `notifications.notifyMany` +
   `mirrorToUser`), so the Telegram text shows up wherever join/odometer alerts do.
+
+---
+
+## 12. Implementation map (verified against the code, 2026-11-30)
+
+Every row below was read in the working tree, so an implementer can start at P0 without
+another survey. Line numbers are where the hook lives today; they move.
+
+### 12.1 New files
+
+| File | What |
+|---|---|
+| `backend/prisma/migrations/<ts>_ferry_trips/migration.sql` | the table + enum + the partial unique index from P0 (Prisma cannot express a partial index, so it is appended by hand) |
+| `backend/src/cars/odometer-capture.service.ts` | P1: the generic capture (photo sniff/strip/`0o600`, monotonic checks, `currentMileage`, audit) extracted from `cars.service.ts` `captureOdometer()`; the assignment path delegates, signature unchanged |
+| `backend/src/cars/ferry-files.ts` | mirror of `odometer-files.ts`: `FERRY_DIR = 'ferry'`, `ferryPath()`, uuid-ext regex, 24 h TTL — one place for the folder and the lifetime, like the odometer one |
+| `backend/src/cars/ferry.service.ts` | start / start-patch / end / cancel / list / correct / photos; every guard in §3 |
+| `backend/src/cars/ferry.controller.ts` | the P2 routes, `@RequirePermissions` like `cars.controller.ts` |
+| `backend/src/cars/ferry-telegram.service.ts` | `/ferry`, the picker, the capture, the two D1 cards (it needs `TelegramService`, `FerryService`, `PermissionsService`, `NotificationsService`) |
+| `backend/src/cars/ferry-reminders.service.ts` | `ferryStallGuard()` cron — a separate file on purpose: `trip-reminders.service.ts` is already ~1500 lines |
+| `frontend/src/components/FerryTripsPanel.tsx` | the P6 tab (table, filters, drawer, correction dialogs) |
+
+### 12.2 Files to touch
+
+| File | Touch point (today) | Change |
+|---|---|---|
+| `backend/prisma/schema.prisma` | `enum NotificationType` (line 312) | add `FERRY_STARTED`, `FERRY_START_STALLED` — without them the two D1 cards cannot be stored |
+| same | `model Driver` (1357), `model Vehicle` | **back-relations** `ferryTrips FerryTrip[]` on both — a one-sided `@relation` fails `prisma validate` (R15) |
+| `backend/src/auth/permissions.ts` | the `PERMISSIONS` catalog | add `FERRY_USE: 'ferry.use'`, `FERRY_MANAGE: 'ferry.manage'` |
+| `backend/src/auth/permissions-seed.ts` | `DEFAULT_GRANTS` (line 9) | `DRIVER: [… 'ferry.use']`, `ADMINISTRATION: [… 'ferry.manage']` — the seed grants only codes listed here, so a missing entry is a silent 403 |
+| `backend/src/telegram/telegram.service.ts` | photo routing (356-390) | **the highest-risk edit.** Today a photo is consumed by (a) `pendingOdo` if armed, then (b) `resumeOdometerCapture()` (line 379), which *guesses* an assignment stage from any Ready/Back tap in the last 24 h. A ferry photo would be filed as that assignment's odometer evidence. Ferry routing must sit between the two: `pendingOdo` (an explicit arm) → **ferry capture (armed in memory, else a DB row with a missing leg)** → `resumeOdometerCapture` (R14) |
+| same | text routing (394-400) | a bare number with a ferry capture pending must go to the ferry first; today `bareNumber` always enters `handleOdoText()` |
+| same | `odoRef` declaration (line 135) | add `ferryRef` (start/end/photo) next to it, same shape |
+| `backend/src/cars/telegram-car-actions.service.ts` | `handleCommand()` (line 68) | there is exactly **one** `telegram.commands` hook (wired in `wire()` at line 37); `/ferry` is matched here, before the `command !== '/assign'` fallback. `sendHelpCard()` lists the commands — it is the only discovery path (no `setMyCommands` anywhere), so `/ferry` must appear there (R16) |
+| `backend/src/cars/cars.module.ts` | constructor, next to `this.telegram.odoRef = …` (line 50) | wire `this.telegram.ferryRef` / `ferryPhotoRef` to the new services |
+| `backend/src/cars/trip-reminders.service.ts` | janitor, line 1463 | it reclaims `odometer/pending` and `odometer` only. Add `ferry/` to the same sweep (names no row references, older than the TTL) or a cancelled pick's photo leaks on the volume forever (R19) |
+| `frontend/src/components/NotificationBell.tsx` | `TYPE_META` (line 19) | icons for the two new types, else the bell shows a blank chip |
+| `frontend/src/pages/RbacMatrix.tsx` | `PERMISSION_LABELS` | labels for `ferry.use` / `ferry.manage` |
+| `frontend/src/pages/Fleet.tsx` | the existing fleet tabs | mount `<FerryTripsPanel />` behind `ferry.manage` |
+
+### 12.3 Details the code forces (not preferences)
+
+- **Recipient list.** `usersWithPermissions(['ferry.manage'])` returns *user* ids;
+  `notifications.notifyMany()` stores the row and then calls `telegram.mirrorToUser()`
+  per user. An ADMINISTRATION user with no bound chat therefore gets the bell but no
+  Telegram message — that is how every other admin alert behaves, not a ferry bug (R18).
+- **Photo bytes.** `u.message.photo` carries only a `file_id`; the bytes come from
+  `telegram.fetchPhoto(fileId)` (the same call `handleOdoPhoto` uses). `sniffImageType`
+  + `stripPhotoMetadata` + mode `0o600` are the house rules for anything written under
+  `UPLOAD_PATH` (`vehicle-photos.service.ts:120` is the reference implementation).
+- **Night/timezone.** `telegram-car-actions.service.ts` already imports
+  `yangonNow / yangonShort / yangonShortPadded / yangonClock` — use those; the container
+  clock is UTC.
+- **Cron cadence.** The app runs one scheduler (`app.module.ts:44`); the stall guard is
+  `'0 */5 * * * *'` like the other 5-minute sweeps.
+- **The capture signature.** `odoRef.capture(assignmentId, { stage, km, photo }, actor)`
+  is what `cars.module.ts:50` wires into `cars.captureOdometer(...)`. P1 must keep that
+  exact shape so the bot keeps working while the ferry path is added.
+
+### 12.4 Added to this pass
+
+| # | Finding | Fix |
+|---|---|---|
+| **R14** | Ferry photos would be stolen by the odometer branches: `pendingOdo` consumes any photo, and `resumeOdometerCapture()` grabs any photo when the driver tapped Ready/Back within 24 h (`telegram.service.ts:379`) | explicit routing priority written into 12.2 (odo arm → ferry → resume) |
+| **R15** | `FerryTrip.driver`/`vehicle` had no back-relation, so `prisma validate`/`generate` fails before anything runs | back-relations added to the checklist |
+| **R16** | `/ferry` had no home: commands all enter one hook (`telegram-car-actions.service.ts` `handleCommand`) and `/help` is the only place a driver can discover a command (no `setMyCommands`) | both named in 12.2 |
+| **R17** | The two D1 cards need a `NotificationType` value *and* a bell icon, otherwise the notification is invisible in the UI | enum + `TYPE_META` in the checklist |
+| **R18** | `notifyMany` mirrors only to chats that are bound; an admin without Telegram silently receives nothing | stated in 12.3 so nobody debugs it later |
+| **R19** | The janitor sweeps `odometer/` and `odometer/pending` only — ferry photos written then abandoned would never be reclaimed | `ferry/` added to the sweep |
