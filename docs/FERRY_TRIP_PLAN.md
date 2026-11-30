@@ -3,6 +3,8 @@
 **Progress: P0–P9 not started — 0 / 10 phases (0 %)**
 _(update this line and the §2 tracker after every phase; see §8 for the rules)_
 **Decisions: all six open questions answered on 2026-11-30 — see §7.**
+**D1 was revised the same day: a completed start and a stalled start *do* notify
+Administration (§7 D1, §11).**
 
 - **Goal:** a driver arrives at the office, types `/ferry` in Telegram, picks the
   car he is taking, photographs the dashboard and types the kilo. On return (and
@@ -79,21 +81,19 @@ model FerryTrip {
   status        FerryTripStatus @default(OPEN)
 
   startedAt     DateTime        @default(now())
-  /// null only while the driver's start number is still pending: the row is
-  /// created when the photo lands, so a kill between photo and number loses nothing
+  /// null while the start is incomplete; the row opens at the pick, so a kill
+  /// between photo and number loses nothing (the row already holds the photo)
   startOdoKm    Int?
   startOdoPhoto String?         // UUID.ext under UPLOAD_PATH/ferry — written with the photo
   endedAt       DateTime?
   endOdoKm      Int?
   endOdoPhoto   String?
 
-  /// 🛣️ a capture waiting for the driver's number — same shape/idea as
-  /// CarAssignment.pendingOdo* so a deploy cannot lose the photo.
-  pendingStage   String?        // 'START' | 'END'
-  pendingPhoto   String?
-  pendingFileId  String?
-  pendingKm      Int?
-  pendingAt      DateTime?
+  /// D1: one Administration card when the start is complete, one when a picked
+  /// car never got its photo/number — these two columns are the "already told
+  /// them" flags so a cron tick can never repeat a card.
+  adminStartAt  DateTime?
+  adminStallAt  DateTime?
 
   /// the car the driver actually picked, when Administration had to fix it
   correctedById     String?     @db.Uuid
@@ -119,6 +119,9 @@ Rules the schema alone cannot express (P2):
 - a row with `startOdoKm = null` is a **capture in progress**: it already blocks
   that driver's second start and already hides the car from the picker, but it is
   not counted as distance or listed as a completed trip until the number lands;
+  the row is written **the moment the driver picks the car**, so a pick that is
+  never followed by a photo or a number still exists — that row is what the
+  15-minute Administration alert (P7) reads (D1 revision);
 - **one OPEN trip per vehicle** — a car already out cannot be picked by someone else;
 - **a car with an active `CarAssignment`** (`releasedAt = null`, window not ended)
   is not in the picker;
@@ -149,7 +152,8 @@ only through a permission-checked route — never through nginx.
 - a raw partial index in the migration —
   `CREATE UNIQUE INDEX ferry_one_open_per_driver ON ferry_trips(driver_id) WHERE status = 'OPEN'`
   — because the P2 guard is a *check*, and two devices tapping at once can beat a
-  check but not an index (review finding R13).
+  check but not an index (review finding R13). A driver whose last pick was never
+  finished still holds that row, so switching cars goes through `/cancel` (P4).
 
 ### P1 — extract the capture engine (the only refactor allowed)
 `cars.service.ts` `captureOdometer()` already does: validate stage/km, monotonic
@@ -168,12 +172,12 @@ change** — the existing tests are the gate for this phase.
 | Route | Permission | Purpose |
 |---|---|---|
 | `GET /api/cars/ferry/available` | `ferry.use` (bound driver) | cars the driver may take now: `status = AVAILABLE`, no open ferry, no live assignment, not in an unavailability window |
-| `POST /api/cars/ferry/start` | `ferry.use` | `{ vehicleId }` + photo → OPEN row with `startOdoKm = null` (capture in progress) |
-| `POST /api/cars/ferry/:id/start-km` | `ferry.use` (own trip, km still null) | `{ km }` → sets `startOdoKm`, clears `pending*`; bot-internal, not an admin correction |
-| `POST /api/cars/ferry/:id/finish` | `ferry.use` (own trip) | `{ km }` + photo → CLOSED |
+| `POST /api/cars/ferry/start` | `ferry.use` | `{ vehicleId }` → OPEN row, start incomplete (no photo, no km yet) |
+| `PATCH /api/cars/ferry/:id/start` | `ferry.use` (own trip, start incomplete) | `{ km?, photo? }` — photo and number in either order; when **both** are present the start is complete and the Administration card fires once (`adminStartAt`) |
+| `PATCH /api/cars/ferry/:id/end` | `ferry.use` (own trip, `CLOSED` would end it) | `{ km?, photo? }` — same two-step; the trip flips to `CLOSED` only when photo **and** number are both present |
 | `GET /api/cars/ferry` | `ferry.manage` | list (filters: date range, driver, vehicle, status) |
 | `GET /api/cars/ferry/:id` | owner or `ferry.manage` | one trip |
-| `GET /api/cars/ferry/:id/photo/:stage` | owner or `ferry.manage` | image (mirrors `odometer/:stage/photo`) |
+| `GET /api/cars/ferry/:id/photo/:stage` | owner or `ferry.manage` | image, `:stage` = `START` \| `END` (mirrors `odometer/:stage/photo`) |
 | `PATCH /api/cars/ferry/:id` | `ferry.manage` | **correction** — see P5 |
 | `POST /api/cars/ferry/:id/cancel` | owner (`OPEN` only) or `ferry.manage` | void a mis-started trip |
 
@@ -181,8 +185,9 @@ Every write: `AuditService.log` with `oldValue`/`newValue` (the audit chain is
 append-only — a correction is a *new* entry, never an edit of history).
 
 - a photo is mandatory on **both** legs (decision D2) — same rule as
-  `captureOdometer()`, a number alone is not evidence, so `start` cannot take a km
-  without a photo and `start-km` cannot run before the photo row exists;
+  `captureOdometer()`, a number alone is not evidence: a leg is only *recorded*
+  when its photo and its number are both present, and `end` never closes a trip on
+  a number alone;
 - `finish` must keep working even if the car's status changed meanwhile
   (e.g. Administration set it to MAINTENANCE while the driver was out): the return
   leg closes the trip, it never refuses because the vehicle is no longer
@@ -202,6 +207,13 @@ driver: 45210
 bot:    ✅ မှတ်တမ်းတင်ပြီး — CAR-1234 · ထွက်ခွာ 45,210 km
         ပြန်ရောက်ရင် /ferry ထပ်ရိုက်ပါ
 ```
+and, at the same moment, **one card to Administration** (§7 D1):
+
+```
+Administration (in-app + Telegram):
+🚐 Ferry started — CAR-1234 · Probox · 45,210 km
+   Driver: Aung Aung · 08:12 · photo attached
+```
 
 Implementation notes
 - **driver-only**: resolve `Driver` by `telegramChatId`; a user account without a
@@ -211,12 +223,17 @@ Implementation notes
 - the capture is the same state machine as `/ferry` → photo → number, including
   number-first and `/cancel`; persist `pending*` on the `FerryTrip` row (P4 covers
   the resume);
+- the Administration card is sent **once**, from the moment both the photo and the
+  number are on the row (`adminStartAt`), never for `/ferry` alone and never for the
+  pick alone — a driver who opens `/ferry` and changes his mind sends nothing (D1);
 - **a kilo the driver typed before the photo must never be discarded** — this is
   the `341,626` bug from `askOdometer()`; copy that behaviour (`recentKm`).
   The buffered number does **not** create the trip: the row is written only when
   the photo arrives (D2), so a number-first driver is asked for the photo again
-  instead of getting an evidence-free trip (mechanically: the photo calls
-  `POST /ferry/start`, the number calls `POST /ferry/:id/start-km`, in either order).
+  instead of getting an evidence-free trip (mechanically: the pick calls
+  `POST /ferry/start`, then each of the photo and the number calls
+  `PATCH /ferry/:id/start` — in either order, and the row keeps whatever has
+  arrived so far).
 
 **Input hazard (review finding R2).** `handleUpdate()` sends any bare number, and
 `/cancel`, into `handleOdoText()` first; a *different* slash command drops the
@@ -240,8 +257,12 @@ must not be possible to have two OPEN trips (guard in P2). Out-of-hours and nigh
 trips are allowed (decision D3): there is no time gate, the card just shows the
 duration; all times are rendered with the `yangon*` helpers because the host clock
 is UTC (review finding R4). A restart in the middle
-of a capture resumes from `pendingStage/pendingPhoto/pendingKm` (`loadPending`
-pattern, 24 h TTL) — verify it explicitly by restarting the test backend mid-flow.
+of a capture resumes from the row itself — whatever of photo/number already arrived
+is stored on the trip (`startOdoPhoto`, `startOdoKm`), the same idea as
+`loadPending`, with no separate pending columns. Because the row now opens at the pick, a pick the driver wants to
+abandon is cleared with `/cancel` (the OPEN row would otherwise block his next
+start and keep the car out of the picker) — verify it explicitly by restarting the
+test backend mid-flow.
 
 ### P5 — Administration correction (the user’s “wrong car” worry)
 
@@ -277,10 +298,22 @@ history.
 - row → drawer: photos (start/end, click to enlarge), **Edit car**, **Edit km**,
   **Cancel**; every dialog states the audit consequence (“this correction is recorded”);
 - a trip still `OPEN` shows “waiting for the return reading” and how long;
-- nothing is pushed to Telegram when a trip starts (decision D1) — Administration
-  sees opens/corrections in the **daily digest** built in P7.
+- the list is the full record; Telegram only carries the two D1 cards (start
+  complete, start stalled) — every open/close/correction is in the **daily digest**
+  built in P7, so the UI never depends on the chat history.
 
 ### P7 — Reporting & nudges
+- **stalled-start alert (D1 revision)** — `@Cron('0 */5 * * * *')`
+  `ferryStallGuard()`: an `OPEN` trip with `startOdoKm = null` older than
+  **15 minutes** and `adminStallAt = null` sends Administration one card
+  (`⏳ Ferry start not finished — CAR-1234 · picked 08:12, no kilo/photo yet`)
+  and sets `adminStallAt`; the driver gets one reminder in the same tick. A cron
+  must never repeat a card, so the guard is `adminStallAt = null` plus a 24 h
+  give-up window — a 3 a.m. pick is not worth a 3 a.m. alarm; the next morning's
+  digest still lists it;
+- recipients are `permissions.usersWithPermissions(['ferry.manage'])`, sent with
+  `notifications.notifyMany` + `mirrorToUser` — the same in-app + Telegram path
+  `notifyAdminsOfJoin()` and `odometerMissingNudge()` already use;
 - `GET /api/cars/usage` and the dashboard tiles: distance = assignment km **+** ferry
   km, aggregated per vehicle per month (`ferry_trips` where `status = CLOSED`);
 - the existing “kilo missing” nudge (`odoNudgeAt`) gets a ferry twin: an OPEN trip
@@ -296,6 +329,10 @@ history.
   cancel excludes from usage · resume from `pending*` after a restart;
 - e2e on `:8030` with two driver bindings: full morning round, evening round,
   wrong-car correction by `sysadmin`, and a `/cancel` mid-capture;
+- notifications: start complete → one admin card (count the rows, not the log);
+  pick with no photo/number → the stall card fires once at 15 min and the cron
+  ticks afterwards add nothing; `/ferry` alone → no card; end complete → no
+  extra card, the digest picks it up;
 - record the exact commands and numbers in §8.
 
 ### P9 — Docs & deploy
@@ -316,6 +353,8 @@ Then `bash scripts/server/deploy-testing.sh` → verify → `deploy-prod.sh`.
 | number | `🔢 ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210) · /cancel ဖြင့် ပယ်ဖျက်` |
 | saved | `✅ မှတ်တမ်းတင်ပြီး — {car} · {km} km` |
 | corrected | `✏️ Administration က ကားကို {old} → {new} ပြင်လိုက်သည်` |
+| admin: start done | `🚐 Ferry started — {car} · {km} km · {driver} · {time} · photo attached` |
+| admin: start stalled | `⏳ Ferry start not finished — {car} · {driver} picked {time}, no kilo/photo yet` |
 
 ---
 
@@ -335,6 +374,10 @@ Then `bash scripts/server/deploy-testing.sh` → verify → `deploy-prod.sh`.
 5. Monthly usage for a car = assignments + ferry trips (spot-checked by hand).
 6. Killing the backend between the photo and the number loses nothing: the next
    message completes the capture.
+7. Administration gets exactly one Telegram card when a start completes, and
+   exactly one when a picked car is still missing its photo/number after 15
+   minutes; `/ferry` alone, or a pick that is finished normally, sends no stall
+   card. The daily digest still arrives (D1).
 
 ---
 
@@ -342,7 +385,7 @@ Then `bash scripts/server/deploy-testing.sh` → verify → `deploy-prod.sh`.
 
 | # | Question | **Decision** | Where it lands |
 |---|---|---|---|
-| **D1** | Telegram card to Administration on every ferry start? | **No** — one **daily digest** only (opens, closes, corrections) | P6 (UI) + P7 (digest) |
+| **D1** | Telegram card to Administration when a ferry starts? | **No card for `/ferry` or the bare pick.** One card when the **start completes** (car + photo + number), and one when a picked car is still missing its **photo/number after 15 min**. The daily digest stays. *Revised by the owner on 2026-11-30 — see §11* | P3 (card), P7 (stall guard), §11 |
 | **D2** | Photo on both legs mandatory? | **Yes** — start and return each need the dashboard photo; a number alone never records | P2 (API refuses), P3/P4 (flow) |
 | **D3** | Ferry outside office hours / at night? | **Allowed** — no time gate; the card shows the duration | P4 |
 | **D4** | Two cars out with the same driver at once? | **No** — one OPEN trip per driver (and none while he holds an active `CarAssignment`) | §3 rules, P2 guard |
@@ -399,9 +442,41 @@ Read end-to-end against the code it touches (`telegram.service.ts` `handleUpdate
 | **R9** | The >12 h card offered `[⏰ ]` — a button with no label and no handler | removed; the P7 nudge covers reminding |
 | **R10** | The open-trip nudge used an unspecified “N hours” while the card used 12 h | both now say 12 h |
 | **R11** | The two guards this plan leans on (D2 photo on both legs, D4 driver not double-booked) had no test and no acceptance line | added to P8 and to §6.3 |
-| **R12** | `startOdoKm Int` (non-null) plus “the row is written only when the photo arrives” left nowhere to keep a capture that is half finished — the state P3 promises to survive a restart | `startOdoKm` is nullable, the row opens at the photo, `start-km` completes it; the in-progress rule is written into §3 |
+| **R12** | `startOdoKm Int` (non-null) plus “the row is written only when the photo arrives” left nowhere to keep a capture that is half finished — the state P3 promises to survive a restart | `startOdoKm` is nullable and the row opens at the pick; §11 then drops the `pending*` columns altogether |
 | **R13** | “One OPEN trip per driver” was a service check only; two devices tapping `/ferry` at once can both pass it | partial unique index in the P0 migration |
 
-Left as-is on purpose: no per-start Telegram card (D1), no approval step (a ferry trip
+Superseded the same day by §11 (D1 revision): the “no per-start Telegram card” line
+below now holds only for `/ferry` and the bare pick.
+
+Left as-is on purpose: no approval step (a ferry trip
 is not a request), no paper sheet (D6), 30-day correction window, photo folder
 `UPLOAD_PATH/ferry` (outside the odometer janitor's `odometer/pending` sweep).
+
+---
+
+## 11. D1 revised — 2026-11-30 (owner decision, after the review)
+
+The owner wants Administration to *see* ferry starts, without a card on every keypress:
+
+| Trigger | Telegram to Administration | Driver |
+|---|---|---|
+| `/ferry` typed, nothing picked | **nothing** | the car list |
+| Car picked, photo/number still missing | **nothing at first**; after **15 min** one card `⏳ Ferry start not finished — …` (once, `adminStallAt`) | one reminder in the same tick |
+| Car picked + photo + number (start complete) | **one card** `🚐 Ferry started — car · km · driver · time · photo` (once, `adminStartAt`) | `✅ မှတ်တမ်းတင်ပြီး` |
+| Return leg closed | **no extra card** — the 17:30 / daily digest lists it | `✅` |
+| Correction / cancel | **no card** — digest + audit (D5) | notified (D5) |
+
+Consequences carried into the plan:
+
+- **the row opens at the pick**, not at the photo (`POST /ferry/start {vehicleId}`),
+  so a pick that is never completed exists and the stall guard can see it;
+- **`pending*` columns are gone** — the row itself holds a half-capture
+  (`startOdoKm`/`startOdoPhoto` null until each arrives), which also removes the
+  “kill between photo and number” hole the old design had to work around;
+- `PATCH /ferry/:id/start|end` take `{ km?, photo? }`, so the photo-first,
+  number-first and number-only-typed orderings all land on the same row;
+- two dedupe columns (`adminStartAt`, `adminStallAt`) — a cron tick can never repeat
+  a card;
+- the same recipient set as the rest of Administration
+  (`usersWithPermissions(['ferry.manage'])`, `notifications.notifyMany` +
+  `mirrorToUser`), so the Telegram text shows up wherever join/odometer alerts do.
