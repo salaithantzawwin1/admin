@@ -9,9 +9,12 @@
 #   - retention window (KEEP_DAYS, default 14) with automatic pruning
 #   - one line per run appended to backups/backup.log by cron
 #
+# An archive with 0 files is a FAILED job (exit 1): a backup that protects
+# nothing must never look like a success. ALLOW_EMPTY=1 accepts it instead.
+#
 #   bash scripts/server/backup-uploads.sh        # one run (cron uses this)
 #   KEEP_DAYS=30 bash scripts/server/backup-uploads.sh
-#   REQUIRE_FILES=1 bash scripts/server/backup-uploads.sh   # empty volume = failure
+#   ALLOW_EMPTY=1 bash scripts/server/backup-uploads.sh     # 0 files is fine
 #
 # Cron (2026-11-30):  10 20 * * *   (20:10 UTC = 03:00 Asia/Yangon)
 #   — runs 10 min after the DB backup so the two jobs never overlap.
@@ -43,14 +46,16 @@ fi
 cleanup() { rm -f "$TMP"; }
 trap cleanup EXIT
 
-# tar the named docker volume through a throwaway container; run as the
-# invoking user so the archive (and its temp file) stay owned by glgadmin.
+# tar the named docker volume through a throwaway container. The backend writes
+# uploads as root with mode 0600, so the tar has to run as root to read them
+# (as $(id -u) every real upload came back "Permission denied"). It writes to
+# STDOUT and the host shell does the redirection, which keeps the archive file
+# itself owned by glgadmin.
 docker run --rm \
-  --user "$(id -u):$(id -g)" \
+  --user 0:0 \
   -v "$VOLUME":/data:ro \
-  -v "$BACKUP_DIR":/backup \
   alpine:latest \
-  tar czf "/backup/$(basename "$TARGET").tmp" -C /data .
+  tar czf - -C /data . > "$TMP"
 
 mv "$TMP" "$TARGET"
 
@@ -65,16 +70,18 @@ ENTRIES="$(tar -tzf "$TARGET" | wc -l)"
 FILES="$(tar -tzf "$TARGET" | grep -vc '/$' || true)"
 SIZE="$(du -h "$TARGET" | cut -f1)"
 
-# A volume that holds no files still yields a valid archive (just "./"), which
-# used to be reported as "backup OK". Say plainly that nothing was protected,
-# and let REQUIRE_FILES=1 turn that into a failed job.
+# An empty volume still yields a valid archive (just "./"), which used to be
+# reported as "backup OK (0 files)". A backup that protects nothing is a failed
+# job, not a success: warn, drop the archive that holds nothing, exit non-zero.
 if [ "$ENTRIES" -eq 0 ] || [ "$FILES" -eq 0 ]; then
-  if [ "${REQUIRE_FILES:-0}" = "1" ]; then
-    echo "[$(date '+%F %T')] ERROR: volume '$VOLUME' holds 0 files — empty archive ($SIZE); failing because REQUIRE_FILES=1"
+  echo "[$(date '+%F %T')] WARNING: volume '$VOLUME' holds 0 files — the archive is empty ($SIZE), nothing was protected"
+  if [ "${ALLOW_EMPTY:-0}" = "1" ]; then
+    echo "[$(date '+%F %T')]          ALLOW_EMPTY=1 — keeping the empty archive and exiting 0"
+  else
+    echo "[$(date '+%F %T')] ERROR: uploads backup FAILED — 0 files backed up (set ALLOW_EMPTY=1 to accept an empty volume)"
+    rm -f "$TARGET"
     exit 1
   fi
-  echo "[$(date '+%F %T')] WARNING: volume '$VOLUME' holds 0 files — archive is empty ($SIZE), nothing was protected"
-  echo "[$(date '+%F %T')]          (set REQUIRE_FILES=1 to fail the job on an empty volume)"
 else
   echo "[$(date '+%F %T')] uploads backup OK ($FILES files, $SIZE)"
 fi
