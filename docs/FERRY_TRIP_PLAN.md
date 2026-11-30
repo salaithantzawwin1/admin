@@ -51,7 +51,7 @@ Legend: ⬜ TODO · 🟨 IN PROGRESS · ✅ DONE · ⛔ BLOCKED
 
 | Phase | Scope | Status | Done when (evidence) |
 |---|---|---|---|
-| **P0** | Schema: `FerryTrip` + enums, permissions `ferry.use` / `ferry.manage`, migration on **testing** | ⬜ | `npx prisma migrate deploy` on `:8030` applied; `prisma/seed` runs; `PERMISSIONS` catalog + `RbacMatrix` show the two rows |
+| **P0** | Schema: `FerryTrip` + `FerryTripStatus` + two `NotificationType` values + the `ferry.manage` permission; one migration | ⬜ | `ferry_trips` + its partial index exist on `:8030`; the container log shows `prisma migrate deploy` applying it; the RBAC matrix shows `ferry.manage` |
 | **P1** | Extract `OdometerCaptureService` (photo+km+confirm+cancel) from `captureOdometer`; `CarAssignment` flow still passes its tests | ⬜ | `npm test` green; a manual `/mytrips` Ready→kilo→Back still records both readings |
 | **P2** | Backend ferry API: start / finish / list / get-one + availability guard | ⬜ | `curl` on `:8030` creates a trip, refuses an occupied car and a lower kilo (see §6 acceptance) |
 | **P3** | Telegram: `/ferry` start flow (driver-only), car picker, photo → kilo | ⬜ | driver chat: `/ferry` → keyboard → pick → photo → number → row has `startOdoKm` + photo |
@@ -138,8 +138,15 @@ Rules the schema alone cannot express (P2):
 - **a driver with an active `CarAssignment`** cannot start a ferry trip, and the
   assignment picker must not offer a busy driver — otherwise the same person is
   booked twice (review finding R1);
-- once present, `startOdoKm >= vehicle.currentMileage`, and `endOdoKm >= startOdoKm` (same
-  monotonic rule `captureOdometer()` already enforces);
+- once present, `startOdoKm` must be at least the **last reading of that car wherever it
+  was recorded** — `captureOdometer()` only compares against the last *assignment*
+  (`cars.service.ts:1055`), so a ferry reading is invisible to it and the next
+  assignment could legally go backwards. Both paths call one helper in the extracted
+  capture service (`lastReadingKm(vehicleId)` = max of assignment `endOdoKm` and CLOSED
+  ferry `endOdoKm`), and P5's recompute uses the same union (R26);
+- `endOdoKm >= startOdoKm`;
+- the driver must be `AVAILABLE` or `ON_TRIP` (`ON_LEAVE` / `INACTIVE` refused, like
+  the driver picker at `telegram-car-actions.service.ts:812`);
 - a photo is mandatory for both legs (`captureOdometer` refuses without one — keep
   parity; the number alone is not evidence).
 
@@ -151,13 +158,21 @@ only through a permission-checked route — never through nginx.
 ## 4. Phase detail
 
 ### P0 — schema, permissions, seed
-- add the model + enum to `backend/prisma/schema.prisma`; `npx prisma migrate dev --name ferry_trips` on **testing** only (`.env.test`), never on `:80`;
-- permissions: `FERRY_USE: 'ferry.use'` (drivers — implicit via binding, but the
-  catalog row keeps the RBAC matrix honest) and `FERRY_MANAGE: 'ferry.manage'`
-  (Administration); `DEFAULT_GRANTS.ADMINISTRATION` **and** `DEFAULT_GRANTS.DRIVER`
-  — every ferry route guards on `ferry.use`, so a bound driver without the grant
-  would be refused behind the bot's back (review finding R8);
-  `PERMISSION_LABELS` in `frontend/src/pages/RbacMatrix.tsx`;
+- add `FerryTrip` + `FerryTripStatus` to `backend/prisma/schema.prisma`, the two
+  `NotificationType` values (§12.2), and `ferryTrips FerryTrip[]` on `Driver` and
+  `Vehicle`; generate the migration with
+  `npx prisma migrate dev --name ferry_trips` on **testing**;
+- **the migration applies itself.** The backend container runs
+  `npx prisma migrate deploy && node prisma/seed.js && node dist/main.js`
+  (`backend/Dockerfile:30`), so whatever migration is in the checkout is applied by
+  the next `deploy-prod.sh` — there is no manual prod step and no way to hold it
+  back. It is additive (one table + two enum values), which is why that is safe;
+- **one permission: `FERRY_MANAGE: 'ferry.manage'`** (Administration) — in
+  `PERMISSIONS`, `DEFAULT_GRANTS.ADMINISTRATION`, and `PERMISSION_LABELS`
+  (`frontend/src/pages/RbacMatrix.tsx`). There is **no `ferry.use`**: a driver is a
+  `Driver` row with no `User` account (production: 3 drivers, 0 with a linked user),
+  so RBAC cannot grant him anything and the bot never calls the API — the chat
+  binding is the authorisation (R30);
 - backfill: none (new table);
 - a raw partial index in the migration —
   `CREATE UNIQUE INDEX ferry_one_open_per_driver ON ferry_trips(driver_id) WHERE status = 'OPEN'`
@@ -181,15 +196,22 @@ change** — the existing tests are the gate for this phase.
 
 | Route | Permission | Purpose |
 |---|---|---|
-| `GET /api/cars/ferry/available` | `ferry.use` (bound driver) | cars the driver may take now: `status = AVAILABLE`, no open ferry, no live assignment, not in an unavailability window |
-| `POST /api/cars/ferry/start` | `ferry.use` | `{ vehicleId }` → OPEN row, start incomplete (no photo, no km yet) |
-| `PATCH /api/cars/ferry/:id/start` | `ferry.use` (own trip, start incomplete) | `{ km?, photo? }` — photo and number in either order; when **both** are present the start is complete and the Administration card fires once (`adminStartAt`) |
-| `PATCH /api/cars/ferry/:id/end` | `ferry.use` (own trip, `CLOSED` would end it) | `{ km?, photo? }` — same two-step; the trip flips to `CLOSED` only when photo **and** number are both present |
 | `GET /api/cars/ferry` | `ferry.manage` | list (filters: date range, driver, vehicle, status) |
-| `GET /api/cars/ferry/:id` | owner or `ferry.manage` | one trip |
-| `GET /api/cars/ferry/:id/photo/:stage` | owner or `ferry.manage` | image, `:stage` = `START` \| `END` (mirrors `odometer/:stage/photo`) |
+| `GET /api/cars/ferry/:id` | `ferry.manage` | one trip |
+| `GET /api/cars/ferry/:id/photo/:stage` | `ferry.manage` | image, `:stage` = `START`/`END` — `res.sendFile()` + `Cache-Control: private, max-age=60`, exactly like `cars.controller.ts:195` |
 | `PATCH /api/cars/ferry/:id` | `ferry.manage` | **correction** — see P5 |
-| `POST /api/cars/ferry/:id/cancel` | owner (`OPEN` only) or `ferry.manage` | void a mis-started trip |
+| `POST /api/cars/ferry/:id/cancel` | `ferry.manage` | void a mis-started trip (the driver clears his own through the bot service call) |
+
+Those four routes are the **web/Administration surface only**. The driver has no
+JWT, so the bot does not call them: `ferry-telegram.service.ts` calls the service
+directly, the way `cars.module.ts:50` wires `odoRef.capture` —
+`FerryService.startForDriver(driverId, vehicleId)`,
+`FerryService.attachStart(tripId, { km?, photo? }, actor)`,
+`FerryService.attachEnd(tripId, { km?, photo? }, actor)` and
+`FerryService.cancelForDriver(tripId, driverId)`, each with
+`actor = { username: 'driver-telegram' }` and a driver-ownership check inside the
+service (the trip's `driverId` must be the caller's). Nothing the driver reaches is
+on the API (R30).
 
 Every write: `AuditService.log` with `oldValue`/`newValue` (the audit chain is
 append-only — a correction is a *new* entry, never an edit of history).
@@ -199,7 +221,8 @@ append-only — a correction is a *new* entry, never an edit of history).
   when its photo and its number are both present, and `end` never closes a trip on
   a number alone;
 - `finish` must keep working even if the car's status changed meanwhile
-  (e.g. Administration set it to MAINTENANCE while the driver was out): the return
+  (e.g. Administration set it to `UNDER_MAINTENANCE` while the driver was out — that
+  is the real enum value, `VehicleStatus` has no `MAINTENANCE`): the return
   leg closes the trip, it never refuses because the vehicle is no longer
   `AVAILABLE` (review finding R3).
 
@@ -303,7 +326,10 @@ history.
 
 ### P6 — Web UI (`frontend/src/pages/Fleet.tsx` + `components/FerryTripsPanel.tsx`)
 
-- new tab **Ferry trips** (permission `ferry.manage`) next to the existing fleet panel;
+- new tab **Ferry trips** (permission `ferry.manage`) — `Fleet.tsx` already switches
+  sections on a URL parameter: `tabParam` → `const fleetTab: 'main' | 'absences' |
+  'unavail' | 'setup' | 'misses'` (line 251). Add `'ferry'` to that union and to
+  `setFleetTab`, so `/fleet?tab=ferry` deep-links like the existing tabs;
 - table: date · driver · car · start km · end km · distance · status · ⚠️ corrected;
 - filters: date range, driver, car, status; CSV export follows `GET /api/cars/usage.csv` style;
 - row → drawer: photos (start/end, click to enlarge), **Edit car**, **Edit km**,
@@ -461,7 +487,7 @@ Read end-to-end against the code it touches (`telegram.service.ts` `handleUpdate
 |---|---|---|
 | **R1** | Only the *vehicle* was guarded; a driver holding an active `CarAssignment` could still open a ferry and be booked twice | driver-level rule added to §3 and to the P2 guard list |
 | **R2** | `/ferry` typed while an assignment odometer capture is armed: `handleOdoText()` deletes the in-memory arm for any other slash command and returns false, so the command runs but the driver is never told his odometer capture was let go (the DB row survives, so a later bare number still finds it — but a *photo* sent in that window can be misfiled, R14) | explicit conflict message + check added to P3 |
-| **R3** | `finish` would be refused if the car's status changed while the driver was out (e.g. set to MAINTENANCE) | P2 states the return leg always closes, independent of current `Vehicle.status` |
+| **R3** | `finish` would be refused if the car's status changed while the driver was out (e.g. set to `UNDER_MAINTENANCE`) | P2 states the return leg always closes, independent of current `Vehicle.status` |
 | **R4** | Times/thresholds assumed server time, but the host clock is UTC and users are Asia/Yangon | P4 requires the `yangon*` helpers (the same ones the car cards use) |
 | **R5** | `odometerReconciledAt` was in the model but no phase ever wrote or read it (dead column) | removed from the model; `currentMileage` is recomputed on the fly in P5 |
 | **R6** | Storage/backup story was implicit — it matters, because losing the volume is exactly what happened on 2026-11-30 | §1 now states that `backup-uploads.sh` covers ferry photos and that the boot guard reports `ephemeral` / `empty-but-expected` |
@@ -535,8 +561,8 @@ another survey. Line numbers are where the hook lives today; they move.
 |---|---|---|
 | `backend/prisma/schema.prisma` | `enum NotificationType` (line 312) | add `FERRY_STARTED`, `FERRY_START_STALLED` — without them the two D1 cards cannot be stored |
 | same | `model Driver` (1357), `model Vehicle` | **back-relations** `ferryTrips FerryTrip[]` on both — a one-sided `@relation` fails `prisma validate` (R15) |
-| `backend/src/auth/permissions.ts` | the `PERMISSIONS` catalog | add `FERRY_USE: 'ferry.use'`, `FERRY_MANAGE: 'ferry.manage'` |
-| `backend/src/auth/permissions-seed.ts` | `DEFAULT_GRANTS` (line 9) | `DRIVER: [… 'ferry.use']`, `ADMINISTRATION: [… 'ferry.manage']` — the seed grants only codes listed here, so a missing entry is a silent 403 |
+| `backend/src/auth/permissions.ts` | the `PERMISSIONS` catalog | add `FERRY_MANAGE: 'ferry.manage'` **only** — there is no `DRIVER` role and drivers have no user account, so a `ferry.use` code would have nobody to belong to (R30) |
+| `backend/src/auth/permissions-seed.ts` | `DEFAULT_GRANTS` (line 9) | `ADMINISTRATION: [… 'ferry.manage']`; the roles here are ADMINISTRATION / EMPLOYEE / DEPARTMENT_HEAD / MANAGEMENT / MAINTENANCE_COORDINATOR / PURCHASING / FINANCE / SYSTEM_ADMIN |
 | `backend/src/telegram/telegram.service.ts` | photo routing (356-390) | **the highest-risk edit.** Today a photo is consumed by (a) `pendingOdo` if armed, then (b) `resumeOdometerCapture()` (line 379), which *guesses* an assignment stage from any Ready/Back tap in the last 24 h. A ferry photo would be filed as that assignment's odometer evidence. Ferry routing must sit between the two: `pendingOdo` (an explicit arm) → **ferry capture (armed in memory, else a DB row with a missing leg)** → `resumeOdometerCapture` (R14) |
 | same | text routing (394-400) | a bare number with a ferry capture pending must go to the ferry first; today `bareNumber` always enters `handleOdoText()` |
 | same | `sendRaw()` (line 2423) | **return the result** (`return sent;`) — today it returns `undefined` and `call()` swallows failures, so “the message went out” is unknowable and `driverNudgeAt` would be set on a failed send (R25). One line, no caller breaks |
@@ -545,7 +571,10 @@ another survey. Line numbers are where the hook lives today; they move.
 | `backend/src/cars/cars.module.ts` | constructor, next to `this.telegram.odoRef = …` (line 50) | wire `this.telegram.ferryRef` / `ferryPhotoRef` to the new services |
 | `backend/src/cars/trip-reminders.service.ts` | janitor, line 1463 | it reclaims `odometer/pending` and `odometer` only. Add `ferry/` to the same sweep (names no row references, older than the TTL) or a cancelled pick's photo leaks on the volume forever (R19) |
 | `frontend/src/components/NotificationBell.tsx` | `TYPE_META` (line 19) | icons for the two new types, else the bell shows a blank chip |
-| `frontend/src/pages/RbacMatrix.tsx` | `PERMISSION_LABELS` | labels for `ferry.use` / `ferry.manage` |
+| `frontend/src/pages/RbacMatrix.tsx` | `PERMISSION_LABELS` | label for `ferry.manage` |
+| `backend/src/fleet/fleet.service.ts` | vehicle status derivation (477-527) | it computes the *displayed* status from bookings/windows instead of trusting `Vehicle.status`, so a car out on a ferry must read `IN_USE` there too or the fleet table lies (R28) |
+| `backend/src/cars/telegram-car-actions.service.ts` | `busyDriverIds` (782) and the car picker it feeds | a driver with an OPEN ferry is busy: add the ferry ids, or Administration books him while he is out (R27). The assignment-side vehicle picker needs the same exclusion |
+| `backend/Dockerfile` | line 30 | `prisma migrate deploy` runs on every container start — the migration ships with the code (P0) |
 | `frontend/src/pages/Fleet.tsx` | the existing fleet tabs | mount `<FerryTripsPanel />` behind `ferry.manage` |
 
 ### 12.3 Details the code forces (not preferences)
@@ -583,6 +612,11 @@ another survey. Line numbers are where the hook lives today; they move.
 | **R23** | “Daily digest” was a name with no time, no recipient list, no sections and no template — two implementers would have built two different messages | §14 written against `dayEndDigest()` |
 | **R24** | §13 said “one reminder per trip (`driverNudgeAt`)” without saying *when* it is written — marking the row before sending, or on the 2-minute skip, silences the driver forever after one quiet tick | §13 now writes `driverNudgeAt` only after a successful send, leaves it NULL on skip/failure, and rolls the admin claim back only when the notification rows failed |
 | **R25** | `sendRaw()` returns `undefined` and `call()` swallows Telegram errors (`telegram.service.ts:208`), so “after a successful send” was not observable at all | `sendRaw` returns its result; §12.2 lists the one-line change |
+| **R26** | `captureOdometer()`'s monotonic check only looks at the last *assignment* reading (`cars.service.ts:1055`), so ferry km is invisible and the next departure may go backwards | one `lastReadingKm(vehicleId)` union helper, used by capture and by P5's recompute |
+| **R27** | The driver picker (`telegram-car-actions.service.ts:782-812`) and the assignment-side car picker know nothing about ferry trips → the double booking D4 promised to prevent | both pickers exclude OPEN ferry ids |
+| **R28** | `fleet.service.ts:477-527` derives the displayed vehicle status from bookings; a ferry leaves the car showing `AVAILABLE` while it is out | ferry in that derivation, and `Vehicle.status` set to `IN_USE` on start / restored on close like `release()`, guarded by “still no other live holder” |
+| **R29** | The plan claimed `VehicleStatus.MAINTENANCE`; the enum is `AVAILABLE / IN_USE / UNDER_MAINTENANCE / OUT_OF_SERVICE` | corrected in P2 and R3 |
+| **R30** | `ferry.use` was invented for a “DRIVER role” that does not exist, for drivers with no `User` row (prod: 3 drivers, 0 linked users) — the bot could never have called a permission-guarded route | driver surface = service methods called from the bot (binding is the auth); the API stays `ferry.manage`-only |
 
 ---
 
@@ -807,3 +841,56 @@ and the footer is the one Burmese line — the same mix the two existing digests
 - **No dependency on the Telegram poll loop being healthy** — it calls `sendRaw` with
   its own `.catch()`; a failing Telegram leaves the API unaffected, like every other
   cron here.
+
+---
+
+## 15. Deep end-to-end verification (2026-11-30, second pass)
+
+Read end to end against the working tree, not from memory. Everything below was opened
+and checked; the counts are from the production database.
+
+### 15.1 Facts the plan now depends on
+
+| Verified | Where |
+|---|---|
+| The backend applies migrations itself on every start: `npx prisma migrate deploy && node prisma/seed.js && node dist/main.js` | `backend/Dockerfile:30` |
+| The container timezone is `Asia/Yangon`, so a bare `@Cron('0 30 17 * * *')` is 17:30 Yangon | `compose.yaml:47` |
+| `VehicleStatus` = `AVAILABLE / IN_USE / UNDER_MAINTENANCE / OUT_OF_SERVICE` | `schema.prisma:872` |
+| `DriverStatus` = `AVAILABLE / ON_TRIP / ON_LEAVE / INACTIVE` | `schema.prisma:989` |
+| `Driver` has **no** `userId`; production has 3 drivers, 11 users, **0** shared chat bindings | `schema.prisma:1357`, prod SQL |
+| `assign()` sets `Vehicle.status = IN_USE` and `Driver.status = ON_TRIP` in one transaction | `cars.service.ts:945-951` |
+| `release()` restores `AVAILABLE` only when no other live assignment holds the car | `cars.service.ts:1944-1954` |
+| The odometer monotonic check compares against the last **assignment** return only | `cars.service.ts:1055` |
+| The odometer photo route checks permission in the service, then `sendFile` + `private, max-age=60` | `cars.controller.ts:193-199` |
+| Photo write rule: `sniffImageType` → `stripPhotoMetadata` → `crypto.randomUUID()` → `writeFileSync(..., { mode: 0o600 })` → unlink if the row fails | `fleet/vehicle-photos.service.ts:114-140` |
+| `escapeHtml` is a private function duplicated in three services (no shared util) | `telegram.service.ts:2635`, `telegram-car-actions:1848`, `trip-reminders:1497` |
+| `audit.log({ userId?, username, action, module, recordId, oldValue?, newValue? })` | `audit/audit.service.ts:25` |
+| The bot calls services directly (`odoRef.capture`), never HTTP with a JWT | `cars.module.ts:50` |
+| One command hook; `/help` is the only command list | `telegram-car-actions.service.ts:37,68`, `sendHelpCard` |
+| `Fleet.tsx` switches tabs on a `tabParam` union of five values | `Fleet.tsx:251` |
+| A random photo can be claimed by `resumeOdometerCapture()` when a Ready/Back tap is recent | `telegram.service.ts:379` |
+
+### 15.2 What this changed in the plan
+
+- **P0** no longer invents `ferry.use`; the permission set is `ferry.manage` only, and
+  the migration’s self-application on deploy is stated (R30, P0).
+- **P2** separates the two surfaces: four `ferry.manage` HTTP routes for the web, and
+  driver-facing **service methods** (`startForDriver`, `attachStart`, `attachEnd`,
+  `cancelForDriver`) for the bot — the exact shape `odoRef.capture` uses (R30).
+- The **monotonic rule** is one union helper across assignments and ferry trips, so a
+  ferry cannot hide a backwards reading (R26).
+- **Both pickers** must know about ferry trips, and the fleet table’s derived status
+  must too (R27, R28).
+- **`UNDER_MAINTENANCE`**, not `MAINTENANCE` (R29).
+- **P6** names the real tab mechanism (`tabParam` union in `Fleet.tsx`), not an invented
+  tab component.
+
+### 15.3 Decided here, because the code gave no answer
+
+| Question | Decision |
+|---|---|
+| Should a driver be limited to “his” car (`Vehicle.driverId`) or see the whole pool? | whole pool — office cars are shared; the picker lists every `AVAILABLE` car with no live assignment and no open ferry |
+| Does a ferry make the driver unavailable for an assignment? | yes (R27) — the same one-person-one-car rule D4 asked for |
+| Does a ferry change `Vehicle.status`? | yes, `IN_USE` while out and restored on close (R28), so the fleet table and the assignment picker agree |
+| What happens to the photo of a trip cancelled mid-capture? | it stays on the row as evidence; the janitor reclaims only names no row references (R19) |
+| Should the digest include a per-driver tally? | not in v1 — §14's five sections and a total are the agreed shape |
