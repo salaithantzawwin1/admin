@@ -6,6 +6,7 @@ _(update this line and the §2 tracker after every phase; see §8 for the rules)
 **D1 was revised the same day: a completed start and a stalled start *do* notify
 Administration (§7 D1, §11).**
 **Second review the same day: every hook below is now named file-by-file — see §12.**
+**Digest: exact time, recipients, sections and message template — see §14.**
 
 - **Goal:** a driver arrives at the office, types `/ferry` in Telegram, picks the
   car he is taking, photographs the dashboard and types the kilo. On return (and
@@ -101,6 +102,8 @@ model FerryTrip {
   lastActivityAt DateTime       @default(now())
   /// the one driver-side reminder per trip (§13), never one per cron tick
   driverNudgeAt  DateTime?
+  /// §14 filters today's cancellations/corrections on this
+  updatedAt      DateTime       @updatedAt
 
   /// the car the driver actually picked, when Administration had to fix it
   correctedById     String?     @db.Uuid
@@ -324,9 +327,12 @@ history.
   completed'` + audit entry. Without it the partial unique index (P0) locks the
   driver out of today's `/ferry`: his yesterday pick still counts as “one OPEN”
   (review finding R22);
-- recipients are `permissions.usersWithPermissions(['ferry.manage'])`, sent with
-  `notifications.notifyMany` + `mirrorToUser` — the same in-app + Telegram path
-  `notifyAdminsOfJoin()` and `odometerMissingNudge()` already use;
+- the **D1 cards** (start complete / start stalled) go to
+  `permissions.usersWithPermissions(['ferry.manage'])` through
+  `notifications.notifyMany` + `mirrorToUser` — the in-app + Telegram path
+  `notifyAdminsOfJoin()` uses. The **daily digest** is a different animal: sent
+  once a day by `telegram.sendRaw()` like `dayEndDigest()`, with no bell row —
+  see §14 for its time, recipients, sections and message template;
 - `GET /api/cars/usage` and the dashboard tiles: distance = assignment km **+** ferry
   km, aggregated per vehicle per month (`ferry_trips` where `status = CLOSED`);
 - the existing “kilo missing” nudge (`odoNudgeAt`) gets a ferry twin: an OPEN trip
@@ -520,7 +526,7 @@ another survey. Line numbers are where the hook lives today; they move.
 | `backend/src/cars/ferry.service.ts` | start / start-patch / end / cancel / list / correct / photos; every guard in §3 |
 | `backend/src/cars/ferry.controller.ts` | the P2 routes, `@RequirePermissions` like `cars.controller.ts` |
 | `backend/src/cars/ferry-telegram.service.ts` | `/ferry`, the picker, the capture, the two D1 cards (it needs `TelegramService`, `FerryService`, `PermissionsService`, `NotificationsService`) |
-| `backend/src/cars/ferry-reminders.service.ts` | `ferryStallGuard()` cron — a separate file on purpose: `trip-reminders.service.ts` is already ~1500 lines |
+| `backend/src/cars/ferry-reminders.service.ts` | `ferryStallGuard()` (5 min) **and** `ferryDailyDigest()` (17:40) — a separate file on purpose: `trip-reminders.service.ts` is already ~1500 lines. Both are modelled on the crons already in it (§13, §14) |
 | `frontend/src/components/FerryTripsPanel.tsx` | the P6 tab (table, filters, drawer, correction dialogs) |
 
 ### 12.2 Files to touch
@@ -573,6 +579,7 @@ another survey. Line numbers are where the hook lives today; they move.
 | **R20** | The stall clock ran from the pick, so a driver who photographed at 08:14 and typed 08:16 still alarmed at 08:15; and a “24 h give-up window” does **not** stop a 03:00 pick from alarming at 03:15 — the two promises contradicted each other | clock moved to `lastActivityAt`, quiet hours added, both written out in §13 |
 | **R21** | P4 sent any `OPEN` trip to the return leg — including a trip whose departure kilo never arrived, which would close with no start reading | P4 table now resumes the start first |
 | **R22** | An unfinished start was only alerted on, never cleared: the partial unique index would refuse that driver's `/ferry` the next morning | 24 h auto-cancel in the same cron |
+| **R23** | “Daily digest” was a name with no time, no recipient list, no sections and no template — two implementers would have built two different messages | §14 written against `dayEndDigest()` |
 
 ---
 
@@ -616,3 +623,130 @@ Three behaviours that make it safe to run every 5 minutes:
 
 The alert never blocks anything: the driver can finish the start at any point before
 the 24 h auto-cancel, and Administration can correct or cancel at any time (P5).
+
+---
+
+## 14. Ferry daily digest (modelled on `dayEndDigest()`)
+
+The reference implementation is `TripRemindersService.dayEndDigest()`
+(`backend/src/cars/trip-reminders.service.ts:933`). Copy its shape, not just its idea:
+a fixed cron, one plain-text message, silent when there is nothing to say.
+
+### 14.1 When
+
+```ts
+/** 17:40 Yangon — ten minutes after the car day-end digest, so the two
+ *  Administration cards do not land in the same second. */
+@Cron('0 40 17 * * *')
+async ferryDailyDigest() { … }
+```
+
+- **17:40, every day, Yangon time.** The compose file pins `TZ: Asia/Yangon`
+  (`compose.yaml:47`), so a bare cron string is Yangon time in the container — the
+  same assumption `@Cron('0 30 17 * * *')` and `@Cron('0 0 17 * * *')` already make.
+  Building the instant inside the method still uses the `yangon*` helpers, never
+  `toLocaleString()`, because CI and a developer laptop are not Yangon (that is the
+  bug documented at the top of `util/yangon-time.ts`).
+- 17:40 and not 17:30: Administration reads one card at a time; a ferry line inside
+  the car digest would also make `dayEndDigest()` fail its “nothing to report” early
+  return.
+- **No catch-up and no backfill.** `@Cron` fires once; a restart at 17:41 simply
+  skips that day (the D1 cards already covered the individual events). Do not add a
+  “have I sent today's digest?” column — the digest is a convenience, not a record.
+- Weekend and holidays: it runs. A ferry trip on a Saturday is still a trip.
+
+### 14.2 Who
+
+```ts
+const adminIds = await this.permissions.usersWithPermissions(['ferry.manage']);
+const admins = await this.prisma.user.findMany({
+  where: { id: { in: adminIds }, telegramChatId: { not: null } },
+  select: { telegramChatId: true },
+});
+for (const a of admins) {
+  if (a.telegramChatId) await this.telegram.sendRaw(a.telegramChatId, text).catch(() => undefined);
+}
+```
+
+- **Recipients**: the same RBAC set the D1 cards use (`ferry.manage` holders), but
+  filtered to those with a **linked Telegram chat** — exactly `dayEndDigest()`'s
+  filter. An admin without a chat gets no digest (and no bell, because a digest
+  creates no `Notification` row).
+- **`sendRaw`, not `notifyMany`**: a daily summary must not leave 30 unread bell rows
+  a month per admin. The D1 cards are action items and *do* use `notifyMany`; this is
+  the deliberate difference (§7 D1).
+- **A send failure for one chat never stops the loop** (`.catch(() => undefined)`),
+  and the run ends with one log line:
+  `ferry digest sent to N admin(s): X started, Y returned, Z open, C corrected, K cancelled`.
+- Escaping: every value interpolated into the message goes through `escapeHtml()`
+  (plate, driver name, note) — Telegram HTML mode is on and a `&` in a name breaks
+  the card (the same rule `dayEndDigest()` follows).
+
+### 14.3 What — the sections and their data
+
+The window is the **Yangon calendar day** `[00:00, now]` built with
+`yangonNow()` + `YANGON_OFFSET_MS` (the shiftHandover arithmetic), so a trip started
+at 00:10 and one started at 17:35 both belong to the same digest.
+
+| Section (only when non-empty) | Rows | Source |
+|---|---|---|
+| `🚀 Started (n)` | `08:12 — CAR-1234 · Aung Aung · 45,210 km` (+ `· out 3 h 20 m` while open) | `FerryTrip` with `startedAt` in the window and `startOdoKm ≠ null` |
+| `🏁 Returned (n)` | `09:05 — CAR-1234 · 45,232 km · 22 km · 53 m` | `CLOSED` with `endedAt` in the window: distance = `endOdoKm − startOdoKm`, duration = `endedAt − startedAt` |
+| `⏳ Still open (n)` | two kinds, both named: `photo sent 08:14, kilo missing` and `out since 08:12 (3 h 20 m)`; carried over from earlier days with `· 1 d late` | `OPEN` rows of any day — an unclosed ferry is an open item until somebody closes it (the rule `dayEndDigest()` uses for held rides) |
+| `✏️ Corrected (n)` | `CAR-1234 · 45,210 → 45,205 km · by sysadmin` (+ `· car fixed to CAR-5678`) | `correctedAt` in the window (D5: the driver was told, Administration was not) |
+| `✖️ Cancelled (n)` | `CAR-1234 · Aung Aung · 08:12` (+ `· auto: start never completed` for the 24 h sweep of §13) | `CANCELLED` with `updatedAt` in the window |
+| `📊 Total (n trips · km · busiest)` | `5 trips · 138 km · CAR-1234 (3 trips)` | sum of the CLOSED distances + the count |
+
+Rules that keep it readable and honest:
+
+- **One line per trip, capped at 10 per section**, then `• …and N more`
+  (`shiftHandoverDigest()`'s cap) — a 40-trip day must not become a wall of text.
+- **Silent when empty**: `started === 0 && returned === 0 && open-carried-over === 0 &&
+  corrected === 0 && cancelled === 0` → `return` before building the text, and log
+  `ferry digest: nothing to report — skipped`. This is the same early return as
+  `dayEndDigest()`.
+- **The digest repeats no action**: it deliberately does not re-ask for the missing
+  kilo — the stall card (§13) already fired, once. The line is there so an
+  Administration that missed the card can see the item.
+- **Distances only from CLOSED trips**; an open trip shows `—` for km. Charter (ferry)
+  km must never be counted twice with assignment km — the usage report (P7) sums
+  ferry `CLOSED` + assignment, and the digest shows the same number.
+
+### 14.4 The message
+
+```
+🚐 <b>Ferry digest — 30/11 17:40</b>
+
+<b>🚀 Started (2)</b>
+• 08:12 — CAR-1234 · Aung Aung · 45,210 km
+• 13:40 — CAR-9988 · Kyaw Kyaw · 12,880 km · out 4 h 0 m
+
+<b>🏁 Returned (1)</b>
+• 09:05 — CAR-1234 · 45,232 km · 22 km · 53 m
+
+<b>⏳ Still open (1)</b>
+• CAR-9988 — Kyaw Kyaw · out since 13:40 (4 h 0 m)
+
+<b>✏️ Corrected (1)</b>
+• CAR-1234 · 45,210 → 45,205 km · by sysadmin
+
+<b>📊 3 trips today · 22 km · CAR-1234 (1)</b>
+
+<i>မော်တာကားစာရင်း (ferry) အတွက် ဒီစာမှာ နေ့စဉ် အနှစ်ချုပ် ပို့ပါသည် — အသေးစိတ်ကို Fleet → Ferry trips မှာ ကြည့်ပါ။</i>
+```
+
+The header uses `yangonShort(now)` (`30/11 17:40`), every clock time `yangonClock()`,
+and the footer is the one Burmese line — the same mix the two existing digests use
+(English body, Burmese closing note).
+
+### 14.5 What it must not do
+
+- **No `adminStartAt`/`adminStallAt` writes** — the digest is read-only and must never
+  suppress a stall card by "already telling" somebody (they are different channels:
+  card = act now, digest = end-of-day record).
+- **No per-trip notification rows**, no audit entry per message (only the one summary
+  log line). The audit chain records the trips themselves, not the summaries about
+  them.
+- **No dependency on the Telegram poll loop being healthy** — it calls `sendRaw` with
+  its own `.catch()`; a failing Telegram leaves the API unaffected, like every other
+  cron here.
