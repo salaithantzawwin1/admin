@@ -2,7 +2,7 @@
 
 **Progress: P0–P9 not started — 0 / 10 phases (0 %)**
 _(update this line and the §2 tracker after every phase; see §8 for the rules)_
-**Decisions: all six open questions answered on 2026-11-30 — see §7.**
+**The six rules (D1–D6) live in §7; the notification spec in §11.**
 **Every notification rule — the two D1 cards, the stall alert, the daily digest —
 lives in §11. Read that one section; the phases only point at it.**
 **Second review the same day: every hook below is now named file-by-file — see §12.**
@@ -146,8 +146,8 @@ Rules the schema alone cannot express (P2):
 - `endOdoKm >= startOdoKm`;
 - the driver must be `AVAILABLE` or `ON_TRIP` (`ON_LEAVE` / `INACTIVE` refused, like
   the driver picker at `telegram-car-actions.service.ts:812`);
-- a photo is mandatory for both legs (`captureOdometer` refuses without one — keep
-  parity; the number alone is not evidence).
+- a photo is mandatory on both legs (§7 D2) — `captureOdometer` parity; a leg is
+  recorded only when its photo **and** its number are present.
 
 Photos live in `UPLOAD_PATH/ferry/<uuid>.jpg` (new folder beside `odometer/`), served
 only through a permission-checked route — never through nginx.
@@ -215,10 +215,9 @@ on the API (R30).
 Every write: `AuditService.log` with `oldValue`/`newValue` (the audit chain is
 append-only — a correction is a *new* entry, never an edit of history).
 
-- a photo is mandatory on **both** legs (decision D2) — same rule as
-  `captureOdometer()`, a number alone is not evidence: a leg is only *recorded*
-  when its photo and its number are both present, and `end` never closes a trip on
-  a number alone;
+- **a leg records only with photo + number** (§7 D2): `attachStart`/`attachEnd`
+  refuse a leg that has just one of the two, exactly as `captureOdometer()` does,
+  and `end` never closes a trip on a number alone;
 - `finish` must keep working even if the car's status changed meanwhile
   (e.g. Administration set it to `UNDER_MAINTENANCE` while the driver was out — that
   is the real enum value, `VehicleStatus` has no `MAINTENANCE`): the return
@@ -279,11 +278,10 @@ P3 must check the armed capture first and answer
 | OPEN trip, start complete | `🏁 ရုံးပြန်ရောက် — CAR-1234` → photo → number → CLOSED |
 | OPEN trip, start complete, > 12 h ago | same, but the card also shows the duration and offers `[✖️ ပယ်ဖျက်]` (no reminder button — P7 nudges automatically at 12 h) |
 
-The evening round is simply the next start/close pair — nothing special, and it
-must not be possible to have two OPEN trips (guard in P2). Out-of-hours and night
-trips are allowed (decision D3): there is no time gate, the card just shows the
-duration; all times are rendered with the `yangon*` helpers because the host clock
-is UTC (review finding R4). A restart in the middle
+The evening round is simply the next start/close pair — nothing special, and two
+OPEN trips are impossible (§7 D4, guard in P2). Night and out-of-hours trips are
+allowed (§7 D3): no time gate, the card shows the duration; all times are rendered
+with the `yangon*` helpers because the host clock is UTC (R4). A restart in the middle
 of a capture resumes from the row itself — whatever of photo/number already arrived
 is stored on the trip (`startOdoPhoto`, `startOdoKm`), the same idea as
 `loadPending`, with no separate pending columns. Because the row now opens at the pick, a pick the driver wants to
@@ -309,13 +307,9 @@ Three separate mistakes, three separate fixes — do not overload one dialog:
 3. **Trip never happened / duplicated** → `POST /api/cars/ferry/:id/cancel` (keeps
    the row + photos, excludes it from reports; audit entry).
 
-Notification scope (decision D5): the **driver** is told, and the change is in
-`audit_logs`; no requester, HR or Telegram broadcast — a ferry trip has no
-requester to notify.
-
-Limits: no correction older than **30 days** without `ferry.manage` + a note
-(keeps history honest), and never a silent delete — a deleted row is a rewritten
-history.
+Who is told, how far back a correction may reach, and what may never be deleted:
+§7 D5. Only the mechanics belong here — each of the three writes requires
+`ferry.manage`, takes a `note`, and appends an `audit_logs` entry with old → new.
 
 ### P6 — Web UI (`frontend/src/pages/Fleet.tsx` + `components/FerryTripsPanel.tsx`)
 
@@ -396,11 +390,11 @@ Then `bash scripts/server/deploy-testing.sh` → verify → `deploy-prod.sh`.
    the trip shows distance = end − start.
 3. A car that is out (assignment or another driver’s ferry) never appears in the
    picker; trying it by crafted callback returns a refusal, not a 500. The same
-   goes for a driver who already holds an assignment or an open trip (D4), and a
-   leg with a number but no photo never records (D2).
-4. Administration fixes a wrong car in the UI within 30 days → both cars’
-   `currentMileage` is right, photos travel with the trip, `audit_logs` shows
-   old → new, the driver is notified.
+   goes for a driver who already holds an assignment or an open trip (§7 D4), and a
+   leg with a number but no photo never records (§7 D2).
+4. Administration fixes a wrong car in the UI inside the 30-day window (§7 D5) →
+   both cars’ `currentMileage` is right, photos travel with the trip, `audit_logs`
+   shows old → new, the driver is notified.
 5. Monthly usage for a car = assignments + ferry trips (spot-checked by hand).
 6. Killing the backend between the photo and the number loses nothing: the next
    message completes the capture.
@@ -411,19 +405,23 @@ Then `bash scripts/server/deploy-testing.sh` → verify → `deploy-prod.sh`.
 
 ---
 
-## 7. Decisions (answered 2026-11-30 — no open questions left)
+## 7. Decisions — the single source of truth for the rules
 
-| # | Question | **Decision** | Where it lands |
+These six rows are the whole rulebook. Every phase implements them and points back
+here; if a rule needs to change, it changes in this table only.
+
+| # | Question | **Rule** | Enforced in |
 |---|---|---|---|
-| **D1** | Telegram card to Administration when a ferry starts? | **Yes, at most twice per trip:** one when the start completes, one if the start stalls. Nothing for `/ferry` or a bare pick; a daily digest still arrives. Full rules, text and timings: **§11** | §11 |
-| **D2** | Photo on both legs mandatory? | **Yes** — start and return each need the dashboard photo; a number alone never records | P2 (API refuses), P3/P4 (flow) |
-| **D3** | Ferry outside office hours / at night? | **Allowed** — no time gate; the card shows the duration | P4 |
-| **D4** | Two cars out with the same driver at once? | **No** — one OPEN trip per driver (and none while he holds an active `CarAssignment`) | §3 rules, P2 guard |
-| **D5** | Who is told about a correction? | **The driver only** + the audit chain; no requester/HR/broadcast (a ferry trip has no requester) | P5 |
-| **D6** | Printable daily ferry sheet (paper/Excel parity)? | **Not in v1** — the UI table + CSV export cover it | P6, §9 |
+| **D1** | Telegram card to Administration when a ferry starts? | **Yes, at most twice per trip:** one when the start completes, one if the start stalls. Nothing for `/ferry` or a bare pick; a daily digest still arrives. | **§11** (the whole notification spec) |
+| **D2** | Photo on both legs mandatory? | **Yes, no exception.** A leg records only when its dashboard photo **and** its number are both on the trip; a number alone is not evidence. Text-only entry is refused by the API, not merely hidden in the bot flow. | P2 refuses, P3/P4 flow, P8 test |
+| **D3** | Ferry outside office hours / at night? | **Allowed — no time gate.** A trip may start or close at any hour and the card shows the duration. Only the *cards* keep 07:00–19:00 (§11.4); the trip itself never waits. | P4 |
+| **D4** | Two cars out with the same driver? | **Never.** One OPEN ferry trip per driver, and a driver holding an active `CarAssignment` (or a car that is already out) cannot start one. A partial unique index makes it a database rule; both pickers hide what is taken. | §3 bullets, P2 guard, P0 index |
+| **D5** | Who is told about a correction, and how far back? | **The driver only, and only within 30 days**, always with a note: wrong car moves the photos/km and recomputes both cars, wrong kilo recomputes, a trip that never happened is **cancelled, never deleted**. Nothing is broadcast (a ferry trip has no requester to tell); `audit_logs` keeps old → new. | P5 |
+| **D6** | Printable daily ferry sheet (paper/Excel parity)? | **Not in v1** — the Fleet table plus the CSV export cover it. | P6, §9 |
 
-Nothing in this plan now depends on an unanswered question: an implementer can start
-at P0 and only come back for a *new* requirement.
+Nothing in this plan depends on an unanswered question: an implementer can start at
+P0 and only come back for a *new* requirement. Notifications have their own single
+section (§11) because they carry text, timings and delivery; D1 is its index entry.
 
 ---
 
@@ -479,7 +477,7 @@ Superseded the same day by §11 (D1 revision): the “no per-start Telegram card
 below now holds only for `/ferry` and the bare pick.
 
 Left as-is on purpose: no approval step (a ferry trip
-is not a request), no paper sheet (D6), 30-day correction window, photo folder
+is not a request), no paper sheet (§7 D6), the 30-day correction window (§7 D5), photo folder
 `UPLOAD_PATH/ferry` (outside the odometer janitor's `odometer/pending` sweep).
 
 ---
