@@ -28,3 +28,5 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+# local DB/uploads backups — never commit (may contain personal data)
+backups/
