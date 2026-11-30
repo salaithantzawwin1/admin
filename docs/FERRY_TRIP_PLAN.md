@@ -492,7 +492,7 @@ Read end-to-end against the code it touches (`telegram.service.ts` `handleUpdate
 | **R5** | `odometerReconciledAt` was in the model but no phase ever wrote or read it (dead column) | removed from the model; `currentMileage` is recomputed on the fly in P5 |
 | **R6** | Storage/backup story was implicit — it matters, because losing the volume is exactly what happened on 2026-11-30 | §1 now states that `backup-uploads.sh` covers ferry photos and that the boot guard reports `ephemeral` / `empty-but-expected` |
 | **R7** | §7 asked questions the owner has now answered; an implementer would have had to chase them | §7 rewritten as decisions D1–D6 with the phase each one changes |
-| **R8** | P0 granted `ferry.use` only to Administration while every route guards on it — drivers would have been refused even though P3's check is the *binding* | `DEFAULT_GRANTS.DRIVER` added to P0 |
+| **R8** | P0 granted `ferry.use` only to Administration while every route guards on it — drivers would have been refused even though P3's check is the *binding* | **superseded by R30**: the code has no `DRIVER` role and drivers have no user row, so the fix was to remove `ferry.use` and keep the driver surface in the bot |
 | **R9** | The >12 h card offered `[⏰ ]` — a button with no label and no handler | removed; the P7 nudge covers reminding |
 | **R10** | The open-trip nudge used an unspecified “N hours” while the card used 12 h | both now say 12 h |
 | **R11** | The two guards this plan leans on (D2 photo on both legs, D4 driver not double-booked) had no test and no acceptance line | added to P8 and to §6.3 |
