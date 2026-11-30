@@ -39,6 +39,9 @@ export class PettyCashService {
       if (!PETTY_CASH_TYPES.includes(filters.type as never)) throw new BadRequestException('Unknown petty cash type');
       where.type = filters.type;
     }
+    // client input: an unparsable date is a 400, not a Prisma 500
+    if (filters.from && Number.isNaN(new Date(filters.from).getTime())) throw new BadRequestException('Invalid from date');
+    if (filters.to && Number.isNaN(new Date(filters.to).getTime())) throw new BadRequestException('Invalid to date');
     if (filters.from || filters.to) {
       where.date = {};
       if (filters.from) where.date.gte = new Date(filters.from);

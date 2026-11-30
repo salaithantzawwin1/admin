@@ -58,6 +58,9 @@ export class PaymentsService {
     from?: string; to?: string; supplierId?: string; status?: string;
   }, maskSupplier = false) {
     const where: any = {};
+    // filters are client input — a bad date must not surface as a Prisma 500
+    if (params.from && Number.isNaN(new Date(params.from).getTime())) throw new BadRequestException('Invalid from date');
+    if (params.to && Number.isNaN(new Date(params.to).getTime())) throw new BadRequestException('Invalid to date');
     if (params.supplierId) where.invoice = { supplierId: params.supplierId };
     if (params.status) {
       if (!['UNPAID', 'PARTIALLY_PAID', 'PAID'].includes(params.status)) {

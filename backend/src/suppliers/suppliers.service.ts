@@ -164,14 +164,23 @@ export class SuppliersService {
     const supplier = await this.prisma.supplier.findUnique({ where: { id: supplierId } });
     if (!supplier) throw new NotFoundException('Supplier not found');
     if (!data.summary?.trim()) throw new BadRequestException('Summary is required');
+    // client dates: an unparsable one must be a 400, not a Prisma 500
+    const followUpAt = data.followUpAt ? new Date(data.followUpAt) : null;
+    if (followUpAt && Number.isNaN(followUpAt.getTime())) {
+      throw new BadRequestException('Follow-up date is not a valid date');
+    }
+    const contactedAt = data.contactedAt ? new Date(data.contactedAt) : undefined;
+    if (contactedAt && Number.isNaN(contactedAt.getTime())) {
+      throw new BadRequestException('Contact date is not a valid date');
+    }
     const log = await this.prisma.supplierContactLog.create({
       data: {
         supplierId,
         person: data.person?.trim() || null,
         channel: data.channel || 'CALL',
         summary: data.summary.trim(),
-        followUpAt: data.followUpAt ? new Date(data.followUpAt) : null,
-        contactedAt: data.contactedAt ? new Date(data.contactedAt) : undefined,
+        followUpAt,
+        contactedAt,
         createdById: actor.userId,
       },
       include: { createdBy: { select: { fullName: true } } },

@@ -310,12 +310,18 @@ async function main() {
     assert.ok(sets.flat().includes('org.manage') && sets.flat().includes('employees.manage'));
   });
 
-  await test('SuppliersController: read endpoints require suppliers.read only', async () => {
+  await test('SuppliersController: read endpoints require suppliers.read — plus procurement.manage for the PO/bill drill-down', async () => {
     const { SuppliersController } = require('../src/suppliers/suppliers.controller');
     const meta = controllerMeta(SuppliersController);
-    for (const method of ['list', 'history', 'contactLogs', 'poDrafts']) {
-      assert.deepStrictEqual(meta[method], [['suppliers.read']], `${method} must not accept inventory.read`);
+    // the picker list and the supplier drill-down open for a procurement
+    // manager whose role has no suppliers.read; the supplier's own draft list
+    // stays on suppliers.read. None of them may accept inventory.read.
+    for (const method of ['list', 'history', 'contactLogs']) {
+      const sets = meta[method];
+      assert.deepStrictEqual(sets, [['suppliers.read'], ['procurement.manage']], `${method} must accept suppliers.read or procurement.manage`);
+      assert.ok(!sets.flat().includes('inventory.read'), `${method} must not accept inventory.read`);
     }
+    assert.deepStrictEqual(meta.poDrafts, [['suppliers.read']], 'poDrafts stays suppliers.read only');
   });
 
   await test('SuppliersController: write endpoints keep the manage OR-gate (store staff)', async () => {

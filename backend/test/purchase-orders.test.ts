@@ -269,6 +269,21 @@ async function main() {
     );
   });
 
+  await test('over-receiving guard: the same PO line twice in ONE GRN cannot exceed the order', async () => {
+    const prisma = makePrisma({
+      po: { id: 'po-1', poNumber: 'PO-202610-0001', status: 'APPROVED', supplierId: 'sup-1' },
+      poItems: [{ id: 'poi-1', description: 'A4 paper', quantity: 100, unitPrice: 8000, inventoryItemId: 'itm-1' }],
+    });
+    const svc = makeService(prisma);
+    await assert.rejects(
+      () => svc.createGrn('po-1', { items: [
+        { poItemId: 'poi-1', receivedQty: 60, acceptedQty: 60 },
+        { poItemId: 'poi-1', receivedQty: 60, acceptedQty: 60 },
+      ] }, ACTOR),
+      /exceed the ordered quantity/i,
+    );
+  });
+
   await test('full delivery: second GRN of the remaining 60 → FULLY_RECEIVED, balance updated', async () => {
     const prisma = makePrisma({
       po: { id: 'po-1', poNumber: 'PO-202610-0001', status: 'PARTIALLY_RECEIVED', supplierId: 'sup-1' },

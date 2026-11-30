@@ -264,34 +264,49 @@ export class InvoicesService {
       accepted.set(gi.poItemId, (accepted.get(gi.poItemId) ?? 0) + gi.acceptedQty);
     }
 
+    // A bill may repeat one PO line's description across several lines (two
+    // batches, two prices). Each line used to be matched on its own, so two
+    // lines of 10 against an order of 10 both looked fine and the bill read as
+    // MATCHED at twice the ordered amount. Billing is accumulated per PO line
+    // (description-keyed, same rule as the PO match above).
+    const billedQty = new Map<string, number>();
+    const billedAmount = new Map<string, number>();
+
     const lines = inv.items.map((item) => {
       // PO/GRN side is keyed by description (PO has no productId; this
       // organisation writes descriptions identically on PR → PO → invoice)
       const poItem = [...po.items]
         .find((p) => p.description.localeCompare(item.description, undefined, { sensitivity: 'base' }) === 0);
+      const key = poItem?.id ?? `unmatched:${item.description.trim().toLowerCase()}`;
+      const lineQty = (billedQty.get(key) ?? 0) + item.quantity;
+      const lineAmount = (billedAmount.get(key) ?? 0) + item.quantity * Number(item.unitPrice);
+      billedQty.set(key, lineQty);
+      billedAmount.set(key, lineAmount);
+
       const grnAccepted = poItem ? (accepted.get(poItem.id) ?? 0) : 0;
       const ordered = poItem?.quantity ?? 0;
       const poPrice = Number(poItem?.unitPrice ?? 0);
 
       const priceOk = poPrice > 0 && Math.abs(Number(item.unitPrice) - poPrice) <= PRICE_TOLERANCE * Math.max(poPrice, 1);
       const amountTolerance = Math.max(ordered * poPrice * 0.01, 100); // §22-style small rounding window
-      const invoiceTooHigh = item.quantity * Number(item.unitPrice) > ordered * poPrice + amountTolerance;
+      const invoiceTooHigh = lineAmount > ordered * poPrice + amountTolerance;
 
-      // §23 quantity ladder: billing more than GRN-accepted is a hard
-      // MISMATCH; billing exactly what GRN-accepted is a MATCH when the
-      // delivery is complete and a legitimate PARTIAL_MATCH line while
-      // deliveries are still under way (more GRNs may come).
-      const billedBeyondReceived = item.quantity > grnAccepted;
+      // §23 quantity ladder: billing more than GRN-accepted (in total, across
+      // this bill's lines for that PO line) is a hard MISMATCH; billing exactly
+      // what was ordered is a MATCH when the delivery is complete and a
+      // legitimate PARTIAL_MATCH while deliveries are still under way.
+      const billedBeyondReceived = lineQty > grnAccepted;
       const deliveryComplete = grnAccepted >= ordered;
 
       let lineStatus: 'MATCHED' | 'PARTIAL_MATCH' | 'MISMATCH';
       if (billedBeyondReceived || !priceOk || invoiceTooHigh) lineStatus = 'MISMATCH';
-      else if (deliveryComplete && item.quantity === ordered) lineStatus = 'MATCHED';
+      else if (deliveryComplete && lineQty === ordered) lineStatus = 'MATCHED';
       else lineStatus = 'PARTIAL_MATCH';
 
       return {
         description: item.description,
         invoiceQty: item.quantity, invoiceUnitPrice: Number(item.unitPrice),
+        billedQty: lineQty,
         orderedQty: ordered, grnAcceptedQty: grnAccepted, poUnitPrice: poPrice,
         priceOk, invoiceTooHigh, billedBeyondReceived,
         status: lineStatus,

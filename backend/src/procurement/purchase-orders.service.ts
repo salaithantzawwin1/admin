@@ -164,6 +164,10 @@ export class PurchaseOrdersService {
     }
 
     const items = data.items.map((it, idx) => this.normalizePoItem(it, idx));
+    const expectedDelivery = data.expectedDelivery ? new Date(data.expectedDelivery) : undefined;
+    if (expectedDelivery && Number.isNaN(expectedDelivery.getTime())) {
+      throw new BadRequestException('Expected delivery is not a valid date');
+    }
     // §W4 — purchase classification (EMERGENCY/DIRECT require a written reason)
     const purchase = normalizePurchaseType(data.purchaseType, data.purchaseReason);
 
@@ -199,7 +203,7 @@ export class PurchaseOrdersService {
         purchaseRequestId,
         supplierId: data.supplierId,
         status: 'DRAFT',
-        expectedDelivery: data.expectedDelivery ? new Date(data.expectedDelivery) : undefined,
+        expectedDelivery,
         deliveryAddress: data.deliveryAddress?.trim() || undefined,
         paymentTerms: data.paymentTerms?.trim() || undefined,
         deliveryTerms: data.deliveryTerms?.trim() || undefined,
@@ -351,6 +355,10 @@ export class PurchaseOrdersService {
       _sum: { acceptedQty: true },
     });
     const accepted = new Map(prior.map((p) => [p.poItemId, p._sum.acceptedQty ?? 0]));
+    // One GRN may mention the same PO line twice; the DB has one balance per
+    // line, so the guard must accumulate this request's own lines too — checked
+    // one by one, two entries of 60 against an order of 100 both passed.
+    const planned = new Map<string, number>();
 
     const lines = data.items.map((it, idx) => {
       const poItem = po.items.find((p) => p.id === it.poItemId);
@@ -365,10 +373,11 @@ export class PurchaseOrdersService {
         throw new BadRequestException(`Line ${idx + 1}: accepted + rejected must equal received`);
       }
       if (acceptedQty === 0 && rejectedQty === 0) throw new BadRequestException(`Line ${idx + 1}: nothing received`);
-      const already = accepted.get(poItem.id) ?? 0;
+      const already = (accepted.get(poItem.id) ?? 0) + (planned.get(poItem.id) ?? 0);
       if (already + acceptedQty > poItem.quantity) {
         throw new ConflictException(`Line ${idx + 1}: would exceed the ordered quantity (${already}/${poItem.quantity} already accepted)`);
       }
+      planned.set(poItem.id, (planned.get(poItem.id) ?? 0) + acceptedQty);
       return {
         poItemId: poItem.id,
         orderedQty: poItem.quantity,

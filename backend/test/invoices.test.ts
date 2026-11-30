@@ -221,6 +221,22 @@ function makePo(overrides: any = {}) {
     assert.equal(matched.matchDetail.lines[0].billedBeyondReceived, true);
   });
 
+  await test('MISMATCH: one PO line billed on two lines adds up (8 + 8 against 10 received)', async () => {
+    const prisma = makePrisma({ po: makePo(), grnCount: 1 });
+    const svc = makeService(prisma);
+    const inv = await svc.create({
+      ...VALID_INVOICE,
+      items: [
+        { description: 'A4 Paper', quantity: 8, unit: 'ream', unitPrice: 50000 },
+        { description: 'A4 Paper', quantity: 8, unit: 'ream', unitPrice: 50000 },
+      ],
+    }, ACTOR);
+    const matched = await svc.recomputeMatch(inv.id);
+    assert.equal(matched.matchStatus, 'MISMATCH');
+    assert.equal(matched.matchDetail.lines[1].billedQty, 16);
+    assert.equal(matched.matchDetail.lines[1].billedBeyondReceived, true);
+  });
+
   await test('under-billed invoice (7 of 10 received) is PARTIAL_MATCH, not MISMATCH', async () => {
     const prisma = makePrisma({ po: makePo(), grnCount: 1 });
     const svc = makeService(prisma);
@@ -291,7 +307,16 @@ function makePo(overrides: any = {}) {
   });
 
   await test('§25 gate: SUBMITTED + MISMATCH invoice cannot be approved', async () => {
-    const prisma = makePrisma({ po: makePo(), grnCount: 1, invoices: [makeInvoiceRow({ status: 'SUBMITTED', matchStatus: 'MISMATCH', matchDetail: { lines: [] }, purchaseOrderId: 'po-1' })] });
+    // the verdict is recomputed at approval — the fixture needs the lines that
+    // actually over-bill the GRN, or an empty bill recomputes to MATCHED
+    const prisma = makePrisma({
+      po: makePo(),
+      grnCount: 1,
+      invoices: [makeInvoiceRow({
+        status: 'SUBMITTED', matchStatus: 'MISMATCH', matchDetail: { lines: [] }, purchaseOrderId: 'po-1',
+        items: [{ id: 'ii-1', description: 'A4 Paper', quantity: 12, unitPrice: 50000 }],
+      })],
+    });
     const svc = makeService(prisma);
     await assert.rejects(
       () => svc.transition('inv-1', 'approve', ACTOR),
@@ -300,7 +325,15 @@ function makePo(overrides: any = {}) {
   });
 
   await test('§25 gate: SUBMITTED + MATCHED invoice approves; POSTED only from APPROVED', async () => {
-    const prisma = makePrisma({ invoices: [makeInvoiceRow({ status: 'SUBMITTED', matchStatus: 'MATCHED' })] });
+    // same reason: approval recomputes, so a bill with no PO/items reads NO_MATCH
+    const prisma = makePrisma({
+      po: makePo(),
+      grnCount: 1,
+      invoices: [makeInvoiceRow({
+        status: 'SUBMITTED', matchStatus: 'MATCHED', purchaseOrderId: 'po-1',
+        items: [{ id: 'ii-1', description: 'A4 Paper', quantity: 10, unitPrice: 50000 }],
+      })],
+    });
     const svc = makeService(prisma);
     const approved = await svc.transition('inv-1', 'approve', ACTOR);
     assert.equal(approved.status, 'APPROVED');

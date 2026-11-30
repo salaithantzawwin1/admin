@@ -8,6 +8,12 @@ import { PermissionsService } from '../auth/permissions.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { WorkflowService } from '../workflow/workflow.service';
 
+/** Every WorkflowStatus value — the only statuses /procurement/requests filters by. */
+const DOC_STATUSES = [
+  'DRAFT', 'SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED',
+  'CANCELLED', 'ON_HOLD', 'IN_PROGRESS', 'COMPLETED', 'CLOSED',
+];
+
 export interface PrItemInput {
   description: string;
   quantity: number;
@@ -189,6 +195,11 @@ export class ProcurementService {
    * APPROVED request (the ones it can turn into an RFQ / PO).
    */
   async list(params: { page: number; pageSize: number; status?: string; canReadAll: boolean; seeApprovedAll?: boolean; actor: Actor }) {
+    // WorkflowStatus is a Prisma enum: an unknown filter used to reach the
+    // query and come back as a 500 instead of "no such filter".
+    if (params.status && !DOC_STATUSES.includes(params.status)) {
+      throw new BadRequestException(`Unknown status filter "${params.status}"`);
+    }
     const visibility = params.canReadAll
       ? {}
       : params.seeApprovedAll
@@ -462,6 +473,7 @@ export class ProcurementService {
     const items = this.normalizeItems(data.items, data.askForPricing !== true);
     const pr = await this.prisma.purchaseRequest.findUnique({ where: { requestId } });
     if (!pr) throw new NotFoundException('Purchase request not found');
+    const previousItemCount = await this.prisma.purchaseRequestItem.count({ where: { purchaseRequestId: pr.id } });
 
     const priority = data.priority === 'URGENT' ? 'URGENT' : 'NORMAL';
     const requiredDate = data.requiredDate ? new Date(data.requiredDate) : null;
@@ -503,7 +515,9 @@ export class ProcurementService {
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'PURCHASE_REQUEST_UPDATED', module: 'PROCUREMENT', recordId: requestId,
-      oldValue: { items: await this.prisma.purchaseRequestItem.count({ where: { purchaseRequestId: pr.id } }) },
+      // the items were replaced above — the old count has to be read before
+      // that write, or the audit trail claims nothing changed
+      oldValue: { items: previousItemCount },
       newValue: { items: items.length },
     });
 
@@ -776,6 +790,7 @@ export class ProcurementService {
   /** Supplier invite (design §11) — one vendor per RFQ, priority ordering. */
   async addRfqVendor(rfqId: string, data: { supplierId: string; priority?: number; contactReason?: string }, actor: Actor) {
     const rfq = await this.getRfq(rfqId);
+    this.assertRfqAcceptsAnswers(rfq);
     const supplier = await this.prisma.supplier.findUnique({ where: { id: data.supplierId } });
     if (!supplier || !supplier.isActive) throw new BadRequestException('A valid, active supplier is required');
 
@@ -895,9 +910,14 @@ export class ProcurementService {
     items: { description: string; quantity: number; unit?: string; unitPrice: number; taxPercent?: number; deliveryDays?: number; warrantyMonths?: number; discountPercent?: number }[];
   }, actor: Actor) {
     const rfq = await this.getRfq(rfqId);
+    // a closed round is evidence of the answers it already has
+    this.assertRfqAcceptsAnswers(rfq);
     const supplier = await this.prisma.supplier.findUnique({ where: { id: data.supplierId } });
     if (!supplier || !supplier.isActive) throw new BadRequestException('A valid, active supplier is required');
     if (!data.quoteNumber?.trim()) throw new BadRequestException('Vendor quotation number is required');
+    const quoteDate = this.parseDate(data.quoteDate, 'Quote date') ?? new Date();
+    const dueDate = this.parseDate(data.dueDate, 'Due date');
+    const validUntil = this.parseDate(data.validUntil, 'Valid-until date');
     if (await this.prisma.quotation.findFirst({ where: { rfqId: rfq.id, supplierId: data.supplierId, quoteNumber: data.quoteNumber.trim() } })) {
       throw new ConflictException(`Quotation ${data.quoteNumber} already recorded for ${supplier.name} on this RFQ`);
     }
@@ -912,9 +932,9 @@ export class ProcurementService {
         rfqId: rfq.id,
         supplierId: data.supplierId,
         quoteNumber: data.quoteNumber.trim(),
-        quoteDate: data.quoteDate ? new Date(data.quoteDate) : new Date(),
-        dueDate: data.dueDate ? new Date(data.dueDate) : undefined,
-        validUntil: data.validUntil ? new Date(data.validUntil) : undefined,
+        quoteDate,
+        dueDate,
+        validUntil,
         paymentTerms: data.paymentTerms?.trim() || undefined,
         taxIncluded: data.taxIncluded ?? true,
         note: data.note?.trim() || undefined,
@@ -997,6 +1017,9 @@ export class ProcurementService {
     if (!supplier || !supplier.isActive) throw new BadRequestException('A valid, active supplier is required');
     const invited = await this.prisma.rfqVendor.findFirst({ where: { rfqId: rfq.id, supplierId: data.supplierId } });
     if (!invited) throw new BadRequestException(`${supplier.name} is not invited on this RFQ — add the vendor first`);
+    const quoteDate = this.parseDate(data.quoteDate, 'Quote date');
+    const dueDate = this.parseDate(data.dueDate, 'Due date');
+    const validUntil = this.parseDate(data.validUntil, 'Valid-until date');
     const duplicateNumber = await this.prisma.quotation.findFirst({
       where: { rfqId: rfq.id, supplierId: data.supplierId, quoteNumber: data.quoteNumber.trim(), NOT: { id: quotationId } },
     });
@@ -1015,9 +1038,9 @@ export class ProcurementService {
       data: {
         supplierId: data.supplierId,
         quoteNumber: data.quoteNumber.trim(),
-        quoteDate: data.quoteDate ? new Date(data.quoteDate) : quote.quoteDate,
-        dueDate: data.dueDate ? new Date(data.dueDate) : null,
-        validUntil: data.validUntil ? new Date(data.validUntil) : null,
+        quoteDate: quoteDate ?? quote.quoteDate,
+        dueDate: dueDate ?? null,
+        validUntil: validUntil ?? null,
         paymentTerms: data.paymentTerms?.trim() || null,
         taxIncluded: data.taxIncluded ?? quote.taxIncluded,
         note: data.note?.trim() || null,
@@ -1070,6 +1093,22 @@ export class ProcurementService {
       severity: 'WARNING',
     });
     return { success: true, quoteNumber: quote.quoteNumber };
+  }
+
+  /** A closed round takes no new vendors and no new answers (the API used to
+   *  accept both, so a CLOSED RFQ could still grow a fresh quotation). */
+  private assertRfqAcceptsAnswers(rfq: { docNumber: string; status: string }) {
+    if (rfq.status !== 'OPEN') {
+      throw new ConflictException(`RFQ ${rfq.docNumber} is ${rfq.status.toLowerCase()} — it accepts no new vendors or quotations`);
+    }
+  }
+
+  /** Client-supplied ISO date → Date, with a 400 instead of a Prisma 500. */
+  private parseDate(value: string | undefined, label: string): Date | undefined {
+    if (!value) return undefined;
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) throw new BadRequestException(`${label} is not a valid date`);
+    return date;
   }
 
   /** Quotations are evidence once the round closes or a vendor is selected. */

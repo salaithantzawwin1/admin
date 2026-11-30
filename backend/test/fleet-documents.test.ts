@@ -378,6 +378,8 @@ async function main() {
         }),
       },
       vehicle: { findUnique: async () => db.vehicles.find((x) => x.id === 'v-mand') },
+      // the overdue-ride hold check runs before the compliance gate (no ride held)
+      carAssignment: { findMany: async () => [] },
       // compliance queries run against the shared prisma (same store)
       vehicleDocumentType: docTypeModel,
       vehicleDocument: documentModel,
