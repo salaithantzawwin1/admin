@@ -8,6 +8,8 @@ import { AppModule } from './app.module';
 import { LoginThrottleService } from './auth/login-throttle.service';
 import { assertJwtSecret } from './util/jwt-secret';
 import { auditContextMiddleware } from './audit/request-context';
+import { PrismaService } from './prisma/prisma.module';
+import { uploadsHealth, describeUploads } from './health/uploads-guard';
 
 async function bootstrap() {
   // Fail before the port opens rather than sign tokens with a known key.
@@ -81,6 +83,14 @@ async function bootstrap() {
       .build();
     SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, swaggerConfig));
   }
+
+  // Boot-time storage guard: say out loud where the uploads are. Without a
+  // mounted volume the files live in the container's writable layer and are
+  // thrown away by the next `up --build` — the fault that lost 29 files on
+  // 2026-11-30. Never fatal: a warning in the log and in /api/health is enough.
+  await uploadsHealth(app.get(PrismaService))
+    .then((h) => (h.status === 'ok' ? console.log : console.error)(describeUploads(h)))
+    .catch(() => undefined);
 
   const port = Number(process.env.PORT || 3000);
   await app.listen(port, '0.0.0.0');

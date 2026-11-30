@@ -42,9 +42,31 @@ export BUILD_COMMIT="$NEW_HEAD"
 echo "== 2. Rebuild + restart stack =="
 $COMPOSE up -d --build
 
+echo "== 2b. Uploads volume guard =="
+# A volume that is not actually mounted is worse than no backup: the files are
+# written into the container's writable layer, survive until the next recreate and
+# then vanish (29 uploads were lost exactly this way on 2026-11-30). The image
+# cannot see its own compose file, so the mount is asserted from the host.
+PC_MOUNT="docker compose -f compose.yaml -f compose.test.yaml --env-file .env.test"
+BACK_CID="$($PC_MOUNT ps -q backend 2>/dev/null || true)"
+MOUNTS="$(docker inspect --format '{{range .Mounts}}{{.Destination}} {{end}}' "$BACK_CID" 2>/dev/null || true)"
+case " $MOUNTS " in
+  *" /app/uploads "*)
+    echo "   OK — /app/uploads is a mounted volume (survives recreates)" ;;
+  *)
+    echo "ERROR: the running backend has NO mount at /app/uploads (mounts: ${MOUNTS:-none})"
+    echo "       Uploads would be written into the container layer and lost on the next recreate."
+    echo "       Fix the volumes: mapping in compose.yaml (uploads_data:/app/uploads) before deploying."
+    exit 1 ;;
+esac
+
 echo "== 3. Health check =="
 sleep 6
 curl -fsS "$UI_URL/api/health" && echo
+UP_STATUS="$(curl -s "$UI_URL/api/health" | sed -n 's/.*"status":"\([a-z-]*\)","path".*/\1/p')"
+[ "${UP_STATUS:-unknown}" = "ok" ] \
+  && echo "   uploads: ok" \
+  || echo "   ⚠️  uploads status: ${UP_STATUS:-unknown} — check 'docker logs ams-test-backend-1'"
 $COMPOSE ps
 
 echo "== 4. Build provenance (stale-image guard) =="
