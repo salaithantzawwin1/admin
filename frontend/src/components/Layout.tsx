@@ -32,7 +32,9 @@ const navGroups: Array<{ title: string; items: NavItemDef[] }> = [
       // Car Requests is the fleet dispatch desk — list/queue need cars.assign
       // (backend cars.controller.ts); creating one just needs requests.create.
       { to: '/car-requests', label: 'Car Requests', icon: '🚗', show: () => hasPermission('cars.assign') || hasPermission('requests.create') },
-      { to: '/meeting-rooms', label: 'Meeting Rooms', icon: '🏢', show: () => hasPermission('requests.create') || hasPermission('meeting-rooms.assign') },
+      // 🚪 not 🏢 — Departments already owns the office block, and two rows with
+      // the same glyph make the menu unreadable at a glance
+      { to: '/meeting-rooms', label: 'Meeting Rooms', icon: '🚪', show: () => hasPermission('requests.create') || hasPermission('meeting-rooms.assign') },
       // company licence register (scans live on the license card)
       { to: '/licenses', label: 'Import/Export Licenses', icon: '🛂', show: () => hasPermission('licenses.read') },
     ],
@@ -49,7 +51,8 @@ const navGroups: Array<{ title: string; items: NavItemDef[] }> = [
       // mirrors the backend gate on GET /invoices (procurement.*, or the
       // read-only invoices.read whose API projection hides the supplier) —
       // inventory.read must not reveal the AP ledger (supplier names + amounts)
-      { to: '/invoices', label: 'Invoices', icon: '🧮', show: () => hasPermission('procurement.manage') || hasPermission('procurement.read') || hasPermission('invoices.read') },
+      // 💳, not the abacus Spend Entry uses — invoices are the money owed, not a count
+      { to: '/invoices', label: 'Invoices', icon: '💳', show: () => hasPermission('procurement.manage') || hasPermission('procurement.read') || hasPermission('invoices.read') },
       { to: '/purchase-reports', label: 'Purchase Reports', icon: '📊', show: () => hasPermission('procurement.read') },
     ],
   },
@@ -82,13 +85,34 @@ const navGroups: Array<{ title: string; items: NavItemDef[] }> = [
     items: [
       { to: '/users', label: 'Users', icon: '👥', show: () => hasPermission('users.read') },
       { to: '/departments', label: 'Departments', icon: '🏢', show: () => hasPermission('departments.read') },
-      { to: '/employees', label: 'Employees', icon: '🧑‍💼', show: () => hasPermission('employees.read') },
+      // 🧑 alone: 🧑‍💼 is person + ZWJ + briefcase, and that compound glyph spilled
+      // out of its 20px cell in the rail (clipped feet, label pushed sideways)
+      { to: '/employees', label: 'Employees', icon: '🧑', show: () => hasPermission('employees.read') },
       { to: '/rbac', label: 'Permissions', icon: '🔐', show: () => hasPermission('users.manage') },
       { to: '/settings', label: 'Settings', icon: '⚙️', show: () => hasPermission('users.manage') },
       { to: '/audit-logs', label: 'Audit Logs', icon: '📋', show: () => hasPermission('audit.read') },
     ],
   },
 ];
+
+/**
+ * One box for every menu glyph. The emoji used to sit in a 20px span with
+ * `leading-none`; at 16px the ink is taller and wider than that cell, so rows
+ * with a big glyph lost its top and bottom and their labels sat a pixel off the
+ * others. A 24px centred box (and the emoji font named in .nav-icon) puts every
+ * row on the same grid. The glyph is decoration: it is hidden from the
+ * accessibility tree, so the link reads as "Employees", not "🧑 Employees".
+ */
+function NavIcon({ icon, collapsed }: { icon: string; collapsed: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`nav-icon flex items-center justify-center shrink-0 w-6 h-6 ${collapsed ? 'text-xl' : 'text-base'}`}
+    >
+      {icon}
+    </span>
+  );
+}
 
 /** `/fleet?tab=ferry` — the path without its tab. */
 const pathOf = (to: string) => to.split('?')[0];
@@ -121,7 +145,8 @@ function NavItem({
       to={item.to}
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
-      aria-label={collapsed ? item.label : undefined}
+      // always the label: the icon is aria-hidden, so this is the link's only name
+      aria-label={item.label}
       title={collapsed ? item.label : undefined}
       className={[
         'relative rounded-lg text-sm transition-colors',
@@ -137,7 +162,7 @@ function NavItem({
       {active && !collapsed && (
         <span aria-hidden="true" className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-gold" />
       )}
-      <span className={`leading-none text-center shrink-0 ${collapsed ? 'text-xl w-6' : 'text-base w-5'}`}>{item.icon}</span>
+      <NavIcon icon={item.icon} collapsed={collapsed} />
       {!collapsed && <span className="truncate">{item.label}</span>}
       {count > 0 && (
         <span
@@ -541,7 +566,7 @@ export function Layout() {
       <div className="flex">
         <aside
           style={{ top: headerH, maxHeight: `calc(100vh - ${headerH}px)` }}
-          className={`hidden md:flex ${collapsed ? 'w-16' : 'w-60'} transition-all duration-200 sticky self-start overflow-y-auto bg-white border-r border-gray-200 py-3 flex-col shrink-0`}
+          className={`hidden md:flex ${collapsed ? 'w-16' : 'w-64'} transition-all duration-200 sticky self-start overflow-y-auto bg-white border-r border-gray-200 py-3 flex-col shrink-0`}
         >
           {/* pinned: the rail scrolls (27 rows do not fit on a laptop), and the
               toggle used to scroll away with them */}
