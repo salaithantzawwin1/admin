@@ -85,6 +85,19 @@ function makeEnv() {
         for (const [k, v] of Object.entries(data)) if (v !== undefined) row[k] = v;
         return { ...row };
       },
+      // completeSchedule() claims the row with a compare-and-set on the due date
+      // this caller read, so a second click cannot skip two intervals
+      updateMany: async ({ where, data }: any) => {
+        const row = schedules.get(where.id);
+        if (!row) return { count: 0 };
+        if (where.nextDueAt !== undefined) {
+          const want = new Date(where.nextDueAt).getTime();
+          const have = row.nextDueAt ? new Date(row.nextDueAt).getTime() : null;
+          if (have !== want) return { count: 0 };
+        }
+        for (const [k, v] of Object.entries(data)) if (v !== undefined) row[k] = v;
+        return { count: 1 };
+      },
       findUnique: async ({ where }: any) => schedules.get(where.id) ?? null,
       findMany: async () =>
         [...schedules.values()].map((s) => ({ ...s, asset: assets.get(s.assetId) ?? null })),
