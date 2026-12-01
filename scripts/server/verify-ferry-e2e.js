@@ -158,9 +158,14 @@ const ok = (name, cond, extra) => {
     ok('the readings travelled too', moved.startOdoKm === 88310 && moved.endOdoKm === 88328);
     const oldCar = await vehicleOf(carB.id);
     const newCar = await vehicleOf(carC.id);
-    // P5: the old car drops to what its remaining readings say — this car has no
-    // other reading, so it keeps the last number it showed (its seeded 88,300)
-    ok('the car that did not run keeps its last known mileage', oldCar.currentMileage === 88300, `${oldCar.vehicleNo} = ${oldCar.currentMileage}`);
+    // P5: the old car drops to what its remaining readings say. It has no other
+    // reading, so it keeps the last number it showed - the 88,328 the evening run
+    // left on it - instead of being wiped to 0. It never goes backwards (P1).
+    ok(
+      'the car that did not run keeps its last known mileage',
+      oldCar.currentMileage === 88328 && oldCar.currentMileage >= carB.currentMileage,
+      `${oldCar.vehicleNo} = ${oldCar.currentMileage} (was ${carB.currentMileage}, not 0)`,
+    );
     ok('the corrected car takes the highest reading it now owns', newCar.currentMileage === 88328, `${newCar.vehicleNo} = ${newCar.currentMileage}`);
     const audit = await prisma.auditLog.findFirst({ where: { recordId: evening.id, action: 'FERRY_TRIP_CORRECTED' }, orderBy: { createdAt: 'desc' } });
     ok('the correction is audited with both plates', !!audit && JSON.stringify(audit.newValue ?? {}).includes(carC.vehicleNo), audit ? 'audit row found' : 'missing');
