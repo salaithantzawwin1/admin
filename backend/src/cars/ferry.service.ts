@@ -1,0 +1,572 @@
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import * as fs from 'fs';
+import * as path from 'path';
+import { PrismaService } from '../prisma/prisma.module';
+import { AuditService } from '../audit/audit.service';
+import { TelegramService } from '../telegram/telegram.service';
+import { Actor } from '../org/org.service';
+import { OdometerCaptureService } from './odometer-capture.service';
+import { ODO_FILE_NAME } from './odometer-files';
+import { liveRideWhere } from './overdue.util';
+
+/**
+ * Driver-initiated ferry trips (docs/FERRY_TRIP_PLAN.md §12 P2).
+ *
+ * Two surfaces share this one service:
+ *  • Administration through the HTTP routes in ferry.controller.ts (JWT +
+ *    `ferry.manage`);
+ *  • the Telegram bot, which has no token to show, so it calls these methods
+ *    directly (P3/P4) the way `cars.module.ts` wires `odoRef.capture`. Nothing a
+ *    driver reaches is on the API (R30).
+ *
+ * The rules themselves live in the plan, not here: §7 D2 (a leg records only
+ * with photo + number), D4 (one open trip per driver, no live assignment) and
+ * D5 (a correction needs a note, a driver, and stays inside 30 days).
+ */
+export type FerryStage = 'START' | 'END';
+export type FerryStatus = 'OPEN' | 'CLOSED' | 'CANCELLED';
+
+const STATUSES: FerryStatus[] = ['OPEN', 'CLOSED', 'CANCELLED'];
+
+export interface FerryListFilter {
+  from?: string;
+  to?: string;
+  driverId?: string;
+  vehicleId?: string;
+  status?: string;
+}
+
+export interface FerryLegInput {
+  km?: number | string | null;
+  photo?: { buffer: Buffer; size?: number };
+}
+
+export interface FerryCorrectInput extends FerryLegInput {
+  vehicleId?: string;
+  startOdoKm?: number | string | null;
+  endOdoKm?: number | string | null;
+  note: string;
+}
+
+/** D5: a correction may not reach further back than this. */
+const CORRECTION_WINDOW_DAYS = 30;
+
+/** Photos of the ferry tree (UPLOAD_PATH/ferry) — same rules as the car ones. */
+const PHOTO_DIR = 'ferry';
+
+function parseDay(value: string, field: string, endOfDay = false): Date {
+  const withTime = value.length === 10 ? value + (endOfDay ? 'T23:59:59.999' : 'T00:00:00.000') : value;
+  const d = new Date(withTime);
+  if (Number.isNaN(d.getTime())) throw new BadRequestException(field + ' must be a date (YYYY-MM-DD)');
+  return d;
+}
+
+/** The trip's distance, or null while a leg is still missing its number. */
+function distanceOf(trip: { startOdoKm: number | null; endOdoKm: number | null }): number | null {
+  return trip.startOdoKm != null && trip.endOdoKm != null ? trip.endOdoKm - trip.startOdoKm : null;
+}
+
+@Injectable()
+export class FerryService {
+  private readonly root = process.env.UPLOAD_PATH || '/app/uploads';
+
+  constructor(
+    private prisma: PrismaService,
+    private audit: AuditService,
+    private capture: OdometerCaptureService,
+    /** the driver's own copy of a correction/cancel (D5) — silent when unset */
+    @Optional() private telegram?: TelegramService,
+  ) {}
+
+  // ---------- reads (the web table) ----------
+
+  /** Trips for the Administration table, newest first. */
+  async list(filter: FerryListFilter = {}) {
+    const where: Prisma.FerryTripWhereInput = {};
+    if (filter.status) {
+      if (!STATUSES.includes(filter.status as FerryStatus)) {
+        throw new BadRequestException('status must be OPEN, CLOSED or CANCELLED');
+      }
+      where.status = filter.status as FerryStatus;
+    }
+    if (filter.driverId) where.driverId = filter.driverId;
+    if (filter.vehicleId) where.vehicleId = filter.vehicleId;
+    if (filter.from || filter.to) {
+      where.startedAt = {};
+      if (filter.from) where.startedAt.gte = parseDay(filter.from, 'from');
+      if (filter.to) where.startedAt.lte = parseDay(filter.to, 'to', true);
+    }
+
+    const rows = await this.prisma.ferryTrip.findMany({
+      where,
+      orderBy: { startedAt: 'desc' },
+      take: 500,
+      include: {
+        driver: { select: { id: true, name: true } },
+        vehicle: { select: { id: true, vehicleNo: true, brandModel: true } },
+      },
+    });
+    return rows.map((t) => ({ ...t, distanceKm: distanceOf(t) }));
+  }
+
+  async getOne(id: string) {
+    const trip = await this.prisma.ferryTrip.findUnique({
+      where: { id },
+      include: {
+        driver: { select: { id: true, name: true, phone: true } },
+        vehicle: { select: { id: true, vehicleNo: true, brandModel: true } },
+      },
+    });
+    if (!trip) throw new NotFoundException('Ferry trip not found');
+    return { ...trip, distanceKm: distanceOf(trip) };
+  }
+
+  /** The stored dashboard photo of one leg — a name this service wrote only. */
+  async photo(tripId: string, stage: string) {
+    const st = this.stageOf(stage);
+    const trip = await this.prisma.ferryTrip.findUnique({
+      where: { id: tripId },
+      select: { startOdoPhoto: true, endOdoPhoto: true },
+    });
+    if (!trip) throw new NotFoundException('Ferry trip not found');
+    const name = st === 'START' ? trip.startOdoPhoto : trip.endOdoPhoto;
+    if (!name || !ODO_FILE_NAME.test(name)) throw new NotFoundException('No photo for that stage');
+    const filePath = path.join(this.root, PHOTO_DIR, name);
+    if (!fs.existsSync(filePath)) throw new NotFoundException('No photo for that stage');
+    const mime = name.endsWith('.png') ? 'image/png' : name.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
+    return { filePath, mime };
+  }
+
+  // ---------- the driver's side (called by the bot, never by a route) ----------
+
+  /** D4: a driver may hold one open trip and no live assignment; the car must be free. */
+  async startForDriver(driverId: string, vehicleId: string, actor: Actor) {
+    const [driver, vehicle] = await Promise.all([
+      this.prisma.driver.findUnique({
+        where: { id: driverId },
+        select: { id: true, name: true, telegramChatId: true },
+      }),
+      this.prisma.vehicle.findUnique({
+        where: { id: vehicleId },
+        select: { id: true, vehicleNo: true, brandModel: true, status: true },
+      }),
+    ]);
+    if (!driver) throw new NotFoundException('Driver not found');
+    if (!vehicle) throw new NotFoundException('Vehicle not found');
+
+    const [openTrip, driverRide, vehicleRide, vehicleTrip] = await Promise.all([
+      this.prisma.ferryTrip.findFirst({ where: { driverId, status: 'OPEN' }, select: { id: true, startedAt: true } }),
+      this.prisma.carAssignment.findFirst({ where: { driverId, ...liveRideWhere }, select: { id: true } }),
+      this.prisma.carAssignment.findFirst({ where: { vehicleId, ...liveRideWhere }, select: { id: true } }),
+      this.prisma.ferryTrip.findFirst({ where: { vehicleId, status: 'OPEN' }, select: { id: true } }),
+    ]);
+    if (openTrip) {
+      const since = openTrip.startedAt.toISOString().slice(0, 16).replace('T', ' ');
+      throw new ConflictException(driver.name + ' still has an open ferry trip (started ' + since + ' UTC) — finish or cancel it first');
+    }
+    if (driverRide) throw new ConflictException(driver.name + ' is on a car assignment right now — finish that trip first');
+    if (vehicle.status !== 'AVAILABLE') {
+      throw new ConflictException(vehicle.vehicleNo + ' is ' + vehicle.status + ', not available for a ferry trip');
+    }
+    if (vehicleRide) throw new ConflictException(vehicle.vehicleNo + ' is out on an assignment right now');
+    if (vehicleTrip) throw new ConflictException(vehicle.vehicleNo + ' is already out on another ferry trip');
+
+    const trip = await this.prisma
+      .$transaction(async (tx) => {
+        const row = await tx.ferryTrip.create({ data: { driverId, vehicleId } });
+        await tx.vehicle.update({ where: { id: vehicleId }, data: { status: 'IN_USE' } });
+        await tx.driver.update({ where: { id: driverId }, data: { status: 'ON_TRIP' } }).catch(() => undefined);
+        return row;
+      })
+      .catch((e: unknown) => {
+        // the partial unique index is the real guard against two taps at once
+        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+          throw new ConflictException(driver.name + ' just started another ferry trip — only one open trip is allowed');
+        }
+        throw e;
+      });
+
+    await this.audit.log({
+      userId: actor.userId,
+      username: actor.username,
+      action: 'FERRY_TRIP_STARTED',
+      module: 'CARS',
+      recordId: trip.id,
+      newValue: { driverId, driverName: driver.name, vehicleId, vehicleNo: vehicle.vehicleNo },
+    });
+    return trip;
+  }
+
+  /**
+   * D2: the departure leg stores whatever arrived, but is only *recorded* once
+   * both the photo and the number are on the row — the caller (bot) decides what
+   * to ask for next from `complete`.
+   */
+  async attachStart(tripId: string, input: FerryLegInput, actor: Actor, driverId?: string) {
+    const trip = await this.loadForLeg(tripId, driverId);
+    const km = this.kmOf(input.km);
+    const stored = input.photo?.buffer?.length ? await this.storePhoto(input.photo, trip.startOdoPhoto) : trip.startOdoPhoto;
+
+    if (km == null && stored === trip.startOdoPhoto && trip.startOdoKm == null) {
+      throw new BadRequestException('Send the odometer photo and the number to record the departure');
+    }
+    const nextKm = km ?? trip.startOdoKm;
+    if (nextKm != null && trip.endOdoKm != null && nextKm > trip.endOdoKm) {
+      throw new BadRequestException('Departure reading cannot be above the return reading already recorded');
+    }
+    if (km != null) {
+      const last = await this.lastReading(trip.vehicleId, trip.id);
+      if (last != null && km < last.km) {
+        throw new BadRequestException(
+          'Departure reading (' +
+            km.toLocaleString() +
+            ' km) is below the last recorded return of ' +
+            trip.vehicle.vehicleNo +
+            ' (' +
+            last.km.toLocaleString() +
+            ' km on ' +
+            last.at.toISOString().slice(0, 10) +
+            ') — check the number, or correct that earlier entry first',
+        );
+      }
+    }
+
+    const complete = nextKm != null && !!stored;
+    await this.prisma.ferryTrip.update({
+      where: { id: trip.id },
+      data: { startOdoKm: nextKm, startOdoPhoto: stored, lastActivityAt: new Date() },
+    });
+    await this.audit.log({
+      userId: actor.userId,
+      username: actor.username,
+      action: 'FERRY_START_RECORDED',
+      module: 'CARS',
+      recordId: trip.id,
+      oldValue: { startOdoKm: trip.startOdoKm, startOdoPhoto: trip.startOdoPhoto },
+      newValue: { startOdoKm: nextKm, startOdoPhoto: stored, complete },
+    });
+    return { id: trip.id, stage: 'START' as FerryStage, km: nextKm, complete, distanceKm: null };
+  }
+
+  /** The return leg closes the trip only with photo + number (D2) — never on a number alone. */
+  async attachEnd(tripId: string, input: FerryLegInput, actor: Actor, driverId?: string) {
+    const trip = await this.loadForLeg(tripId, driverId);
+    const km = this.kmOf(input.km);
+    if (km == null && !input.photo?.buffer?.length) {
+      throw new BadRequestException('Send the odometer photo and the number to record the return');
+    }
+    const stored = input.photo?.buffer?.length ? await this.storePhoto(input.photo, trip.endOdoPhoto) : trip.endOdoPhoto;
+    const nextKm = km ?? trip.endOdoKm;
+
+    if (nextKm != null && trip.startOdoKm != null && nextKm < trip.startOdoKm) {
+      throw new BadRequestException(
+        'Return reading (' +
+          nextKm.toLocaleString() +
+          ' km) cannot be less than the departure reading (' +
+          trip.startOdoKm.toLocaleString() +
+          ' km)',
+      );
+    }
+
+    const complete = nextKm != null && !!stored;
+    const now = new Date();
+    await this.prisma.ferryTrip.update({
+      where: { id: trip.id },
+      data: {
+        endOdoKm: nextKm,
+        endOdoPhoto: stored,
+        lastActivityAt: now,
+        ...(complete ? { status: 'CLOSED' as const, endedAt: now } : {}),
+      },
+    });
+    if (complete) {
+      // the trip is closed whatever happened to the car meanwhile (R3) — the
+      // reading is evidence of a real drive, not a claim of availability
+      await this.releaseVehicle(trip.vehicleId);
+      await this.releaseDriver(trip.driverId);
+      await this.bumpMileage(trip.vehicleId, nextKm as number);
+    }
+    await this.audit.log({
+      userId: actor.userId,
+      username: actor.username,
+      action: complete ? 'FERRY_TRIP_CLOSED' : 'FERRY_END_RECORDED',
+      module: 'CARS',
+      recordId: trip.id,
+      oldValue: { endOdoKm: trip.endOdoKm, endOdoPhoto: trip.endOdoPhoto, status: trip.status },
+      newValue: { endOdoKm: nextKm, endOdoPhoto: stored, complete },
+    });
+    return {
+      id: trip.id,
+      stage: 'END' as FerryStage,
+      km: nextKm,
+      complete,
+      distanceKm: complete ? (nextKm as number) - (trip.startOdoKm as number) : null,
+    };
+  }
+
+  /** The driver clears his own mis-start (P4 `/cancel`). */
+  async cancelForDriver(tripId: string, driverId: string, actor: Actor) {
+    const trip = await this.prisma.ferryTrip.findUnique({ where: { id: tripId }, select: { driverId: true } });
+    if (!trip) throw new NotFoundException('Ferry trip not found');
+    if (trip.driverId !== driverId) throw new ConflictException('That ferry trip belongs to another driver');
+    return this.cancel(tripId, 'Cancelled by the driver', actor, { notifyDriver: false });
+  }
+
+  // ---------- Administration ----------
+
+  /** P5.3: a trip that never happened is cancelled, never deleted (D5). */
+  async cancel(tripId: string, note: string, actor: Actor, opts: { notifyDriver?: boolean } = {}) {
+    const text = (note ?? '').trim();
+    if (text.length < 2) throw new BadRequestException('A cancellation needs a short note');
+    const trip = await this.findTrip(tripId);
+    if (trip.status === 'CANCELLED') throw new ConflictException('This ferry trip is already cancelled');
+
+    await this.prisma.ferryTrip.update({
+      where: { id: trip.id },
+      data: { status: 'CANCELLED', correctedById: actor.userId ?? null, correctedAt: new Date(), correctionNote: text },
+    });
+    await this.releaseVehicle(trip.vehicleId);
+    await this.releaseDriver(trip.driverId);
+    // a cancelled trip never counts, so the car's number goes back to what is left
+    await this.recomputeMileage(trip.vehicleId);
+
+    await this.audit.log({
+      userId: actor.userId,
+      username: actor.username,
+      action: 'FERRY_TRIP_CANCELLED',
+      module: 'CARS',
+      recordId: trip.id,
+      oldValue: { status: trip.status, startOdoKm: trip.startOdoKm, endOdoKm: trip.endOdoKm },
+      newValue: { status: 'CANCELLED', note: text },
+    });
+    if (opts.notifyDriver !== false) {
+      await this.notifyDriver(trip.driverId, '🚫 ဖယ်ရီ ခရီးစဉ်ကို Administration က ပယ်ဖျက်လိုက်သည် — ' + text);
+    }
+    return this.getOne(trip.id);
+  }
+
+  /** P5.1/P5.2: wrong car or wrong kilo — photos travel, both cars' mileage is re-derived. */
+  async correct(tripId: string, input: FerryCorrectInput, actor: Actor) {
+    const note = (input.note ?? '').trim();
+    if (note.length < 2) throw new BadRequestException('A correction needs a short note');
+
+    const trip = await this.findTrip(tripId);
+    if (trip.status === 'CANCELLED') throw new ConflictException('A cancelled ferry trip cannot be corrected');
+    const ageDays = (Date.now() - trip.startedAt.getTime()) / 86_400_000;
+    if (ageDays > CORRECTION_WINDOW_DAYS) {
+      throw new BadRequestException('Only the last ' + CORRECTION_WINDOW_DAYS + ' days can be corrected (D5)');
+    }
+
+    const newVehicleId = input.vehicleId ?? trip.vehicleId;
+    const vehicleChanged = newVehicleId !== trip.vehicleId;
+    const startKm = input.startOdoKm === undefined ? trip.startOdoKm : this.kmOf(input.startOdoKm);
+    const endKm = input.endOdoKm === undefined ? trip.endOdoKm : this.kmOf(input.endOdoKm);
+    const kmChanged = startKm !== trip.startOdoKm || endKm !== trip.endOdoKm;
+    if (!vehicleChanged && !kmChanged) throw new BadRequestException('Nothing to correct — send a vehicle or a reading');
+
+    if (startKm != null && endKm != null && endKm < startKm) {
+      throw new BadRequestException(
+        'Return reading (' +
+          endKm.toLocaleString() +
+          ' km) cannot be less than the departure reading (' +
+          startKm.toLocaleString() +
+          ' km)',
+      );
+    }
+
+    let target = trip.vehicle;
+    if (vehicleChanged) {
+      const vehicle = await this.prisma.vehicle.findUnique({
+        where: { id: newVehicleId },
+        select: { id: true, vehicleNo: true, brandModel: true, status: true },
+      });
+      if (!vehicle) throw new NotFoundException('Vehicle not found');
+      const [ride, other] = await Promise.all([
+        this.prisma.carAssignment.findFirst({ where: { vehicleId: newVehicleId, ...liveRideWhere }, select: { id: true } }),
+        this.prisma.ferryTrip.findFirst({
+          where: { vehicleId: newVehicleId, status: 'OPEN', id: { not: trip.id } },
+          select: { id: true },
+        }),
+      ]);
+      if (ride) throw new ConflictException(vehicle.vehicleNo + ' is out on an assignment — pick another car');
+      if (other) throw new ConflictException(vehicle.vehicleNo + ' is already out on another ferry trip');
+      target = vehicle;
+    }
+
+    await this.prisma.ferryTrip.update({
+      where: { id: trip.id },
+      data: {
+        vehicleId: newVehicleId,
+        startOdoKm: startKm,
+        endOdoKm: endKm,
+        correctedById: actor.userId ?? null,
+        correctedAt: new Date(),
+        correctionNote: note,
+      },
+    });
+
+    // the old car goes back to what its remaining readings say, the new one takes
+    // the highest reading it now owns (the rule captureOdometer() applies)
+    await this.recomputeMileage(trip.vehicleId);
+    if (vehicleChanged) {
+      await this.recomputeMileage(newVehicleId);
+      await this.releaseVehicle(trip.vehicleId);
+    }
+
+    await this.audit.log({
+      userId: actor.userId,
+      username: actor.username,
+      action: 'FERRY_TRIP_CORRECTED',
+      module: 'CARS',
+      recordId: trip.id,
+      oldValue: {
+        vehicleId: trip.vehicleId,
+        vehicleNo: trip.vehicle.vehicleNo,
+        startOdoKm: trip.startOdoKm,
+        endOdoKm: trip.endOdoKm,
+      },
+      newValue: {
+        vehicleId: newVehicleId,
+        vehicleNo: target.vehicleNo,
+        startOdoKm: startKm,
+        endOdoKm: endKm,
+        note,
+      },
+    });
+    await this.notifyDriver(
+      trip.driverId,
+      '✏️ Administration က သင့်ဖယ်ရီ ခရီးစဉ်ကို ပြင်လိုက်သည် — ' +
+        note +
+        ' · ' +
+        target.vehicleNo +
+        (startKm != null ? ' · ' + startKm.toLocaleString() + ' km' : '') +
+        (endKm != null ? ' → ' + endKm.toLocaleString() + ' km' : ''),
+    );
+    return this.getOne(trip.id);
+  }
+
+  // ---------- helpers ----------
+
+  private stageOf(stage: string): FerryStage {
+    if (stage === 'START' || stage === 'END') return stage;
+    throw new BadRequestException('stage must be START or END');
+  }
+
+  /** undefined = not sent, null = sent empty (cleared) — both are "no number". */
+  private kmOf(km?: number | string | null): number | null {
+    if (km === undefined || km === null || km === '') return null;
+    return this.capture.kmOf(km);
+  }
+
+  private async storePhoto(photo: { buffer: Buffer }, existing: string | null) {
+    const { stored } = await this.capture.storePhoto('ferry', photo, existing, (name) =>
+      this.prisma.ferryTrip.count({ where: { OR: [{ startOdoPhoto: name }, { endOdoPhoto: name }] } }),
+    );
+    return stored;
+  }
+
+  private async findTrip(id: string) {
+    const trip = await this.prisma.ferryTrip.findUnique({
+      where: { id },
+      include: { vehicle: { select: { id: true, vehicleNo: true, brandModel: true, status: true } } },
+    });
+    if (!trip) throw new NotFoundException('Ferry trip not found');
+    return trip;
+  }
+
+  private async loadForLeg(id: string, driverId?: string) {
+    const trip = await this.prisma.ferryTrip.findUnique({
+      where: { id },
+      include: { vehicle: { select: { id: true, vehicleNo: true } } },
+    });
+    if (!trip) throw new NotFoundException('Ferry trip not found');
+    if (driverId && trip.driverId !== driverId) throw new ConflictException('That ferry trip belongs to another driver');
+    if (trip.status !== 'OPEN') throw new ConflictException('This ferry trip is already ' + trip.status.toLowerCase());
+    return trip;
+  }
+
+  /** The newest reading the car already had — one rule for both flows (R26). */
+  private async lastReading(vehicleId: string, excludeTripId: string): Promise<{ km: number; at: Date } | null> {
+    const [assignment, ferry] = await Promise.all([
+      this.prisma.carAssignment.findFirst({
+        where: { vehicleId, endOdoKm: { not: null } },
+        orderBy: { endOdoAt: 'desc' },
+        select: { endOdoKm: true, endOdoAt: true },
+      }),
+      this.prisma.ferryTrip.findFirst({
+        where: { vehicleId, id: { not: excludeTripId }, status: 'CLOSED', endOdoKm: { not: null } },
+        orderBy: { endedAt: 'desc' },
+        select: { endOdoKm: true, endedAt: true },
+      }),
+    ]);
+    const rows = [
+      assignment?.endOdoKm != null ? { km: assignment.endOdoKm, at: assignment.endOdoAt ?? new Date(0) } : null,
+      ferry?.endOdoKm != null ? { km: ferry.endOdoKm, at: ferry.endedAt ?? new Date(0) } : null,
+    ].filter((r): r is { km: number; at: Date } => !!r);
+    if (!rows.length) return null;
+    return rows.sort((a, b) => b.at.getTime() - a.at.getTime())[0];
+  }
+
+  /** currentMileage = the highest return reading the car still owns. */
+  private async recomputeMileage(vehicleId: string) {
+    const [assignment, ferry] = await Promise.all([
+      this.prisma.carAssignment.aggregate({ where: { vehicleId, endOdoKm: { not: null } }, _max: { endOdoKm: true } }),
+      this.prisma.ferryTrip.aggregate({
+        where: { vehicleId, status: 'CLOSED', endOdoKm: { not: null } },
+        _max: { endOdoKm: true },
+      }),
+    ]);
+    const readings = [assignment._max.endOdoKm, ferry._max.endOdoKm].filter((v): v is number => v != null);
+    if (!readings.length) return null;
+    const next = Math.max(...readings);
+    await this.prisma.vehicle
+      .update({ where: { id: vehicleId }, data: { currentMileage: next } })
+      .catch(() => undefined);
+    return next;
+  }
+
+  /** A reading is the newest truth for that car — never move it back (P1 rule). */
+  private async bumpMileage(vehicleId: string, km: number) {
+    const vehicle = await this.prisma.vehicle.findUnique({ where: { id: vehicleId }, select: { currentMileage: true } });
+    const next = Math.max(km, vehicle?.currentMileage ?? 0);
+    if (next !== (vehicle?.currentMileage ?? 0)) {
+      await this.prisma.vehicle
+        .update({ where: { id: vehicleId }, data: { currentMileage: next } })
+        .catch(() => undefined);
+    }
+  }
+
+  /** Free the car only when nothing else holds it (assignment or another ferry). */
+  private async releaseVehicle(vehicleId: string) {
+    const [ride, open] = await Promise.all([
+      this.prisma.carAssignment.findFirst({ where: { vehicleId, ...liveRideWhere }, select: { id: true } }),
+      this.prisma.ferryTrip.findFirst({ where: { vehicleId, status: 'OPEN' }, select: { id: true } }),
+    ]);
+    if (ride || open) return;
+    await this.prisma.vehicle
+      .updateMany({ where: { id: vehicleId, status: 'IN_USE' }, data: { status: 'AVAILABLE' } })
+      .catch(() => undefined);
+  }
+
+  private async releaseDriver(driverId: string) {
+    const [ride, open] = await Promise.all([
+      this.prisma.carAssignment.findFirst({ where: { driverId, ...liveRideWhere }, select: { id: true } }),
+      this.prisma.ferryTrip.findFirst({ where: { driverId, status: 'OPEN' }, select: { id: true } }),
+    ]);
+    if (ride || open) return;
+    await this.prisma.driver
+      .updateMany({ where: { id: driverId, status: 'ON_TRIP' }, data: { status: 'AVAILABLE' } })
+      .catch(() => undefined);
+  }
+
+  /** D5: the driver is the only person told — no broadcast, Administration reads the digest. */
+  private async notifyDriver(driverId: string, text: string) {
+    if (!this.telegram) return;
+    const driver = await this.prisma.driver
+      .findUnique({ where: { id: driverId }, select: { telegramChatId: true } })
+      .catch(() => null);
+    if (!driver?.telegramChatId) return;
+    await this.telegram.sendRaw(driver.telegramChatId, text).catch(() => undefined);
+  }
+}

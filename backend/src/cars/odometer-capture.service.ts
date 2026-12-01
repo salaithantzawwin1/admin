@@ -90,6 +90,46 @@ export class OdometerCaptureService {
   }
 
   /**
+   * Put one evidence photo on disk (or keep the one already there).
+   *
+   * Split out of `capture()` because a ferry leg stores its photo and its number
+   * as two separate arrivals (§7 D2): the photo must be safe on disk before the
+   * number shows up. Same rules either way — size, real-image sniff, metadata
+   * strip, 0600, and never dropping a file another row still names.
+   */
+  async storePhoto(
+    entity: OdoEntity,
+    photo: OdoPhoto | undefined,
+    existing: string | null,
+    stillUsed?: (name: string) => Promise<number>,
+  ): Promise<{ stored: string | null; replaced: string | null }> {
+    const buffer = photo?.buffer;
+    let stored = existing ?? null;
+    let replaced: string | null = null;
+    if (!buffer?.length) return { stored, replaced };
+
+    if (buffer.length > MAX_BYTES) throw new BadRequestException('Photo too large (max 5 MB)');
+    const type = sniffImageType(buffer);
+    if (!type) throw new BadRequestException('The odometer photo must be a JPEG, PNG or WebP image');
+    stored = `${crypto.randomUUID()}.${type.ext}`;
+    fs.writeFileSync(path.join(this.dir(entity), stored), stripPhotoMetadata(buffer, type.mime), { mode: 0o600 });
+    // a replaced photo is dead weight on the volume — drop the old file, but only
+    // after the new one is safely on disk, and never one another row still names
+    if (existing && existing !== stored && ODO_FILE_NAME.test(existing)) {
+      const still = stillUsed ? await stillUsed(existing).catch(() => 1) : 1;
+      if (still === 0) {
+        try {
+          fs.unlinkSync(path.join(this.dir(entity), existing));
+          replaced = existing;
+        } catch {
+          /* the row is the source of truth */
+        }
+      }
+    }
+    return { stored, replaced };
+  }
+
+  /**
    * Validate the reading and put its evidence photo on disk.
    * A reading that already has a photo may be corrected without sending one
    * again (the same file is reused); a new reading without one is refused.
@@ -100,31 +140,7 @@ export class OdometerCaptureService {
       throw new BadRequestException(`stage must be ${STAGES[req.entity].join(' or ')}`);
     }
     const km = this.kmOf(req.km);
-    const existing = req.existing ?? null;
-    let stored = existing;
-    let replaced: string | null = null;
-
-    const buffer = req.photo?.buffer;
-    if (buffer?.length) {
-      if (buffer.length > MAX_BYTES) throw new BadRequestException('Photo too large (max 5 MB)');
-      const type = sniffImageType(buffer);
-      if (!type) throw new BadRequestException('The odometer photo must be a JPEG, PNG or WebP image');
-      stored = `${crypto.randomUUID()}.${type.ext}`;
-      fs.writeFileSync(path.join(this.dir(req.entity), stored), stripPhotoMetadata(buffer, type.mime), { mode: 0o600 });
-      // a replaced photo is dead weight on the volume — drop the old file, but only
-      // after the new one is safely on disk, and never one another row still names
-      if (existing && existing !== stored && ODO_FILE_NAME.test(existing)) {
-        const still = req.stillUsed ? await req.stillUsed(existing).catch(() => 1) : 1;
-        if (still === 0) {
-          try {
-            fs.unlinkSync(path.join(this.dir(req.entity), existing));
-            replaced = existing;
-          } catch {
-            /* the row is the source of truth */
-          }
-        }
-      }
-    }
+    const { stored, replaced } = await this.storePhoto(req.entity, req.photo, req.existing ?? null, req.stillUsed);
     if (!stored) throw new BadRequestException('Attach a photo of the odometer');
 
     return { stage, km, stored, replaced };

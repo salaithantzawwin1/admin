@@ -1,0 +1,84 @@
+import { Body, Controller, Get, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Response } from 'express';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { RequirePermissions } from '../auth/permissions.guard';
+import { PERMISSIONS } from '../auth/permissions';
+import { Actor } from '../org/org.service';
+import { FerryService } from './ferry.service';
+
+/**
+ * The Administration surface of ferry trips (docs/FERRY_TRIP_PLAN.md §12 P2).
+ *
+ * Four routes, all `ferry.manage`: a driver has no JWT, so the bot never comes
+ * through here — it calls FerryService directly (R30). The photo route is the
+ * same shape as `cars.controller.ts` `assignments/:id/odometer/:stage/photo`.
+ */
+class FerryCorrectDto {
+  /** the car the trip actually used — omitted leaves it unchanged */
+  @IsOptional() @IsString() vehicleId?: string;
+  @IsOptional() @IsInt() @Min(0) @Max(9_999_999) startOdoKm?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(9_999_999) endOdoKm?: number;
+  /** D5: every correction carries a reason into the audit trail */
+  @IsString() @MinLength(2) @MaxLength(300) note!: string;
+}
+
+class FerryCancelDto {
+  @IsString() @MinLength(2) @MaxLength(300) note!: string;
+}
+
+@ApiTags('cars')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard)
+@Controller('cars/ferry')
+export class FerryController {
+  constructor(private ferry: FerryService) {}
+
+  private actor(req): Actor {
+    return { userId: req.user.id, username: req.user.username };
+  }
+
+  /** List with filters: `from`, `to` (YYYY-MM-DD on the start date), driver, car, status. */
+  @RequirePermissions(PERMISSIONS.FERRY_MANAGE)
+  @Get()
+  list(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('driverId') driverId?: string,
+    @Query('vehicleId') vehicleId?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.ferry.list({ from, to, driverId, vehicleId, status });
+  }
+
+  @RequirePermissions(PERMISSIONS.FERRY_MANAGE)
+  @Get(':id')
+  getOne(@Param('id') id: string) {
+    return this.ferry.getOne(id);
+  }
+
+  /** The dashboard photo of one leg (START | END) — private cache, like the car one. */
+  @RequirePermissions(PERMISSIONS.FERRY_MANAGE)
+  @Get(':id/photo/:stage')
+  async photo(@Param('id') id: string, @Param('stage') stage: string, @Res() res: Response) {
+    const { filePath, mime } = await this.ferry.photo(id, stage);
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.sendFile(filePath);
+  }
+
+  /** Correction: wrong car, wrong kilo — audited, both cars' mileage re-derived (P5). */
+  @RequirePermissions(PERMISSIONS.FERRY_MANAGE)
+  @Patch(':id')
+  correct(@Req() req, @Param('id') id: string, @Body() dto: FerryCorrectDto) {
+    return this.ferry.correct(id, dto, this.actor(req));
+  }
+
+  /** A mis-started / duplicated trip is cancelled, never deleted (D5, P5.3). */
+  @RequirePermissions(PERMISSIONS.FERRY_MANAGE)
+  @Post(':id/cancel')
+  cancel(@Req() req, @Param('id') id: string, @Body() dto: FerryCancelDto) {
+    return this.ferry.cancel(id, dto.note, this.actor(req));
+  }
+}
