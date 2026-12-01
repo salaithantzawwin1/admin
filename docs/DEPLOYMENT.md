@@ -48,21 +48,27 @@ secrets that live only on servers (never in git).
 | **Testing** | `ams-test` | `compose.yaml` + `compose.test.yaml` + `.env.test` | **`:8030`** | `127.0.0.1:3011` | `ams-test_db_data`, `ams-test_uploads_data` | **RUNNING** |
 | (retired) | `ams-prod` | — | ~~`:3080`~~ | ~~`:3010`~~ | `ams-prod_*` (empty) | stopped — volumes kept for now, safe to delete |
 
-## 2. Samba share = the same files
+## 2. Files live on the server only — there is no Samba share on 117
 
-`\\192.168.100.117\admin` (Windows drive **Y:**) **is** `/opt/admin` on the server —
-one copy of the files. Editing from Windows edits the server copy instantly.
+`\\192.168.100.117\admin` **does not exist**: `smbd` is not installed on this host
+(`ss -ltn` shows no `:445`/`:139`, there is no `/etc/samba/smb.conf`). The share — and the
+old `Y:` drive — only ever lived on the retired `192.168.100.110` host.
 
-> ⚠️ **2026-11-30 — migration note:** the Samba share / `Y:` drive existed only on the
-> retired `192.168.100.110` host. On `192.168.100.117` there is no Samba share yet —
-> copy files with `scp`/`pscp` (or set Samba up there) instead of `Y:`.
+> ⚠️ **2026-12-01 — a desktop mapping that still points at `.110` is the usual cause of
+> "the server went idle / no network".** Windows keeps retrying `\\192.168.100.110\admin`
+> and every Explorer/app touch of that drive letter blocks for ~30 s before it fails, while
+> the server itself answers in milliseconds. Symptom check: `net use` shows the mapping as
+> `Reconnecting`/`Disconnected` to `.110`, and `ping 192.168.100.110` loses 100 %.
+> Remove it once: `net use Z: /delete` (if that answers *"System error 85, the local device
+> name is already in use"*, use PowerShell `Remove-SmbMapping -LocalPath Z: -Force`).
+> Removed on the dev PC on 2026-12-01. Want a drive letter again? Install Samba on 117,
+> add a share to `/etc/samba/smb.conf`, then map to `\\192.168.100.117\admin`.
 
 Consequences:
-- **No copy step needed** for deploys on 117. Build/run must happen on the server
-  (node/npm only run inside Docker there — the host has no node).
-- The **git repo lives on the share too** (`.git` inside Y:). One caveat: git index
-  writes over SMB can occasionally misbehave — if `git status` ever looks wrong,
-  re-run it, or work from a server SSH shell.
+- **One copy of the files**: `/opt/admin` on the server. Editing on Windows means
+  uploading (`pscp`/`scp`/`git`), not "saving to Y:".
+- Build/run must happen on the server (the host has no node — only inside Docker).
+- The git repo lives on the server; do `git status`/`commit` from an SSH shell.
 
 ## 3. SSH access
 
@@ -195,6 +201,36 @@ bash scripts/server/deploy-testing.sh        # pull + rebuild + health + bundle-
 - Browser needs **Ctrl+Shift+R** after a frontend deploy (cached old bundle).
 - Testing containers: `ams-test-backend-1`, `ams-test-db-1`, `ams-test-frontend-1`
   (server scripts under `scripts/server/` target these for testing operations).
+
+## 5b. "It looks idle / the network is gone" — triage, and the watchdog
+
+Ask the server before believing the browser:
+
+```bash
+curl -s -o /dev/null -w 'prod %{http_code} %{time_total}s\n' http://127.0.0.1/api/health
+curl -s -o /dev/null -w 'test %{http_code} %{time_total}s\n' http://127.0.0.1:8030/api/health
+docker ps --format '{{.Names}} {{.Status}}'
+uptime; free -h; df -h /
+```
+
+A desk report of a frozen app is usually not the server. The two repeats so far:
+a **stale browser tab** after a deploy (hard reload: `Ctrl+Shift+R`; index.html is
+`no-cache` so a reload picks the new bundle), and a **dead SMB mapping** on the desk PC
+(§2 — remove the `.110` drive).
+
+**Self-healing:** `scripts/server/watchdog.sh` runs from `crontab` every 2 minutes:
+
+```bash
+crontab -l | grep -v 'scripts/server/watchdog.sh' | \
+  { cat; echo '*/2 * * * * /opt/admin/scripts/server/watchdog.sh'; } | crontab -
+```
+
+It probes both stacks' own `/api/health`, and when one fails it restarts **only that
+stack's** backend + frontend, waits, re-probes and writes `~/watchdog.log`
+(`test recovered`, `prod STILL DOWN after restart — needs a human`). A 10-minute
+per-stack cooldown stops a crash loop from being restarted every 2 minutes; the cooldown
+state is cleared as soon as a restart actually holds. Exit code is non-zero when a stack
+was still down at the end.
 
 ## 6. Deploy — Production (`:80`, project `ams`)
 
