@@ -1,0 +1,477 @@
+/**
+ * The `/ferry` driver flow (docs/FERRY_TRIP_PLAN.md §12 P3 + P4) — the state
+ * machine that carries a trip from pick → start photo/number → return
+ * photo/number → CLOSED, plus `/cancel` and the 12 h card.
+ *
+ * This is the DB-free half: Prisma and FerryService are in-memory fakes that
+ * obey the same rules (a leg records only with both halves; a return never goes
+ * below the departure; a cancelled trip frees the car). The real DB path is
+ * covered by the :8030 probes recorded in §8; what must never regress silently
+ * is the bot's own routing/state decisions:
+ *
+ *  - an unfinished start is resumed, never turned into a return (R21);
+ *  - a number alone never closes a leg (D2);
+ *  - photo/number work in either order, on both legs;
+ *  - a restart loses nothing — the row holds the half-capture;
+ *  - `/ferry` is one command for both legs (P4);
+ *  - the start card is claimed once, and a return sends none (§11.1).
+ *
+ * Run:  cd backend && node -r ts-node/register/transpile-only test/ferry-telegram-flow.test.ts
+ */
+const assert = require('assert');
+
+let passed = 0;
+const failures: string[] = [];
+function test(name: string, fn: () => void | Promise<void>) {
+  return Promise.resolve()
+    .then(fn)
+    .then(() => {
+      passed++;
+      console.log(`  ✓ ${name}`);
+    })
+    .catch((e: unknown) => {
+      failures.push(`${name}: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`  ✗ ${name}\n    ${e instanceof Error ? e.message : e}`);
+    });
+}
+
+const { FerryTelegramService } = require('../src/cars/ferry-telegram.service');
+
+const PHOTO = Buffer.from('fake-jpeg');
+const CHAT = '4242';
+const OTHER_CHAT = '4343';
+
+/**
+ * An in-memory Prisma holding just what the bot reads: the driver by chat id,
+ * free vehicles, and the trips (with their vehicle attached). `claimOnce`
+ * mirrors `updateMany({ where: { adminStartAt: null } })`.
+ */
+function makeDb() {
+  const db: any = {
+    drivers: [] as any[],
+    vehicles: [] as any[],
+    trips: [] as any[],
+    notifications: [] as any[],
+    seq: 0,
+  };
+
+  const withVehicle = (trip: any) => ({
+    ...trip,
+    vehicle: db.vehicles.find((v) => v.id === trip.vehicleId),
+  });
+
+  db.prisma = {
+    driver: {
+      findFirst: async ({ where }: any) => db.drivers.find((d) => d.telegramChatId === where.telegramChatId) ?? null,
+    },
+    vehicle: {
+      findMany: async ({ where, orderBy }: any) => {
+        let rows = db.vehicles.filter((v) => v.status === where.status);
+        const notIn = where.id?.notIn ?? [];
+        if (notIn.length) rows = rows.filter((v) => !notIn.includes(v.id));
+        if (orderBy?.vehicleNo === 'asc') rows = [...rows].sort((a, b) => a.vehicleNo.localeCompare(b.vehicleNo));
+        return rows.map(({ id, vehicleNo, brandModel, currentMileage }) => ({ id, vehicleNo, brandModel, currentMileage }));
+      },
+    },
+    carAssignment: { findMany: async () => [] },
+    ferryTrip: {
+      findFirst: async ({ where }: any) => {
+        const trip = db.trips.find((t) => t.driverId === where.driverId && t.status === where.status);
+        return trip ? withVehicle(trip) : null;
+      },
+      findMany: async ({ where }: any) =>
+        db.trips.filter((t) => t.status === where.status).map(({ vehicleId }) => ({ vehicleId })),
+      findUnique: async ({ where }: any) => {
+        const trip = db.trips.find((t) => t.id === where.id);
+        if (!trip) return null;
+        const driver = db.drivers.find((d) => d.id === trip.driverId);
+        return { ...withVehicle(trip), driver: driver ? { name: driver.name } : null };
+      },
+      updateMany: async ({ where, data }: any) => {
+        const trip = db.trips.find((t) => t.id === where.id && (where.adminStartAt === null ? !t.adminStartAt : true));
+        if (!trip) return { count: 0 };
+        Object.assign(trip, data);
+        return { count: 1 };
+      },
+    },
+  };
+
+  db.driver = (chatId: string, seed: any = {}) => {
+    const row = { id: 'drv-' + chatId, name: 'Driver ' + chatId, status: 'AVAILABLE', telegramChatId: chatId, ...seed };
+    db.drivers.push(row);
+    return row;
+  };
+  db.car = (vehicleNo: string, seed: any = {}) => {
+    const row = { id: 'veh-' + vehicleNo, vehicleNo, brandModel: 'Hiace', currentMileage: 0, status: 'AVAILABLE', ...seed };
+    db.vehicles.push(row);
+    return row;
+  };
+  return db;
+}
+
+/** FerryService's rules, in memory: the leg completes only with both halves. */
+function makeFerry(db: any) {
+  const calls: any[] = [];
+  const ferry: any = {
+    calls,
+    startForDriver: async (driverId: string, vehicleId: string) => {
+      calls.push(['startForDriver', driverId, vehicleId]);
+      const driver = db.drivers.find((d) => d.id === driverId);
+      if (driver.status !== 'AVAILABLE') throw new Error(`${driver.name} is ${driver.status} — cannot start a ferry trip`);
+      if (db.trips.some((t) => t.vehicleId === vehicleId && t.status === 'OPEN')) throw new Error('that car is already out');
+      const trip = {
+        id: 'trip-' + ++db.seq,
+        driverId,
+        vehicleId,
+        status: 'OPEN',
+        startedAt: new Date(),
+        endedAt: null,
+        startOdoKm: null,
+        startOdoPhoto: null,
+        endOdoKm: null,
+        endOdoPhoto: null,
+        adminStartAt: null,
+      };
+      db.trips.push(trip);
+      const car = db.vehicles.find((v) => v.id === vehicleId);
+      car.status = 'IN_USE';
+      if (driver.status) driver.status = 'ON_TRIP';
+      return trip;
+    },
+    cancelForDriver: async (tripId: string, driverId: string) => {
+      calls.push(['cancelForDriver', tripId, driverId]);
+      const trip = db.trips.find((t) => t.id === tripId);
+      if (!trip || trip.driverId !== driverId) throw new Error('no such trip');
+      trip.status = 'CANCELLED';
+      db.vehicles.find((v) => v.id === trip.vehicleId).status = 'AVAILABLE';
+      db.drivers.find((d) => d.id === driverId).status = 'AVAILABLE';
+      return trip;
+    },
+  };
+
+  const leg = (which: 'start' | 'end') => async (tripId: string, input: any) => {
+    const trip = db.trips.find((t) => t.id === tripId);
+    if (!trip) throw new Error('no such trip');
+    if (trip.status !== 'OPEN') throw new Error('trip is ' + trip.status);
+    if (input.km != null) {
+      const low = which === 'start' ? 0 : trip.startOdoKm ?? 0;
+      if (Number(input.km) < low) throw new Error(`the return reading cannot be less than the departure (${low} km)`);
+      trip[which + 'OdoKm'] = Number(input.km);
+    }
+    if (input.photo) trip[which + 'OdoPhoto'] = `/uploads/ferry/${tripId}-${which}.jpg`;
+    const complete = trip[which + 'OdoKm'] != null && !!trip[which + 'OdoPhoto'];
+    if (complete && which === 'end') {
+      trip.status = 'CLOSED';
+      trip.endedAt = new Date();
+      db.vehicles.find((v) => v.id === trip.vehicleId).status = 'AVAILABLE';
+      db.drivers.find((d) => d.id === trip.driverId).status = 'AVAILABLE';
+    }
+    return { complete };
+  };
+  ferry.attachStart = leg('start');
+  ferry.attachEnd = leg('end');
+  return ferry;
+}
+
+function makeHarness(seed: (db: any) => void) {
+  const db = makeDb();
+  seed(db);
+  const ferry = makeFerry(db);
+  const sent: any[] = [];
+  const telegram: any = {
+    ferryRef: null,
+    sendRaw: async (chatId: string, text: string, extra: any = {}) => {
+      sent.push({ chatId, text, extra });
+      return true;
+    },
+    mirrorToUser: async () => undefined,
+  };
+  const permissions: any = { usersWithPermissions: async () => ['admin-1'] };
+  const notifications: any = {
+    notifyMany: async (userIds: string[], n: any) => {
+      db.notifications.push({ userIds, ...n });
+      return [];
+    },
+  };
+  const build = () => new FerryTelegramService(db.prisma, ferry, telegram, notifications, permissions);
+  const bot = build();
+  bot.wire();
+  return { db, ferry, telegram, notifications, bot, build, sent, last: () => sent[sent.length - 1] };
+}
+
+async function main() {
+  // ---- who may use /ferry (the chat binding IS the authorisation, R30) ----
+  await test('a chat with no driver binding is refused', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    const handled = await h.bot.handleCommand('0000'); // nobody is bound to this chat
+    assert.strictEqual(handled, true);
+    assert.match(h.last().text, /ယာဉ်မောင်း အကောင့်သာ/);
+    assert.strictEqual(h.sent.length, 1);
+  });
+
+  await test('an ON_LEAVE or INACTIVE driver cannot start', async () => {
+    for (const status of ['ON_LEAVE', 'INACTIVE']) {
+      const h = makeHarness((db) => {
+        db.driver(CHAT, { status });
+        db.car('CAR-1');
+      });
+      await h.bot.handleCommand(CHAT);
+      assert.match(h.last().text, /⛔/);
+      assert.match(h.last().text, /မစနိုင်ပါ/);
+      assert.strictEqual(h.sent.length, 1, 'no picker for ' + status);
+    }
+  });
+
+  // ---- P3: pick → start photo/number ----
+  await test('the picker lists only free cars, sorted, and no car means a clear message', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-2');
+      db.car('CAR-1');
+      db.car('CAR-3', { status: 'IN_USE' });
+      db.car('CAR-4', { status: 'OUT_OF_SERVICE' });
+    });
+    await h.bot.handleCommand(CHAT);
+    const rows = h.last().extra.reply_markup.inline_keyboard;
+    assert.deepStrictEqual(rows.map((r: any[]) => r[0].callback_data), ['ferry:pick:veh-CAR-1', 'ferry:pick:veh-CAR-2']);
+
+    const empty = makeHarness((db) => db.driver(CHAT));
+    await empty.bot.handleCommand(CHAT);
+    assert.match(empty.last().text, /အားနေသော ကား မရှိပါ/);
+  });
+
+  await test('the pick opens the row and takes the car; the photo and number arrive in either order', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    assert.match(h.last().text, /odometer ဓာတ်ပုံ/);
+    const trip = () => h.db.trips[0];
+    assert.strictEqual(trip().status, 'OPEN');
+    assert.strictEqual(h.db.vehicles[0].status, 'IN_USE');
+
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    assert.match(h.last().text, /ဂဏန်း/, 'a photo alone asks for the number');
+    assert.strictEqual(trip().startOdoKm, null, 'no reading yet (D2)');
+
+    await h.bot.handleText(CHAT, '45,210');
+    assert.strictEqual(trip().startOdoKm, 45210);
+    assert.match(h.last().text, /မှတ်တမ်းတင်ပြီး/);
+    assert.match(h.last().text, /45,210 km/);
+
+    // number-first is equally fine
+    const h2 = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h2.bot.handleCommand(CHAT);
+    await h2.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    await h2.bot.handleText(CHAT, '7000');
+    assert.match(h2.last().text, /odometer ဓာတ်ပုံ/, 'the number is kept and the photo is asked for');
+    assert.strictEqual(h2.db.trips[0].startOdoKm, 7000);
+    await h2.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    assert.match(h2.last().text, /မှတ်တမ်းတင်ပြီး/);
+    assert.strictEqual(h2.db.trips[0].startOdoKm, 7000, 'the earlier number is not thrown away');
+  });
+
+  await test('the Administration card is claimed once and never re-sent', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    await h.bot.handleText(CHAT, '45210');
+    assert.strictEqual(h.db.notifications.length, 1);
+    assert.strictEqual(h.db.notifications[0].type, 'FERRY_STARTED');
+    assert.match(h.db.notifications[0].title, /CAR-1/);
+    assert.ok(h.db.trips[0].adminStartAt, 'the claim marks the row');
+
+    // a second run of the same claim path cannot send again
+    await h.bot.handleCommand(CHAT);
+    assert.strictEqual(h.db.notifications.length, 1);
+  });
+
+  // ---- P4: one /ferry for the return leg ----
+  await test('R21: an unfinished start is resumed, never turned into a return', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    // startOdoKm still missing
+    await h.bot.handleCommand(CHAT);
+    assert.match(h.last().text, /ဂဏန်း/);
+    assert.doesNotMatch(h.last().text, /🏁/);
+  });
+
+  await test('/ferry with a complete start shows the return card (no picker), and the number alone keeps the trip OPEN', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    await h.bot.handleText(CHAT, '45210');
+
+    await h.bot.handleCommand(CHAT);
+    assert.match(h.last().text, /🏁 ရုံးပြန်ရောက် — CAR-1/);
+    assert.ok(!h.last().extra.reply_markup, 'no picker on the return card');
+
+    await h.bot.handleText(CHAT, '45268');
+    assert.strictEqual(h.db.trips[0].endOdoKm, 45268);
+    assert.strictEqual(h.db.trips[0].status, 'OPEN', 'a number alone is not evidence (D2)');
+    assert.match(h.last().text, /ဓာတ်ပုံ/);
+  });
+
+  await test('the return photo closes the trip, frees the car and the driver, and sends no card', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    await h.bot.handleText(CHAT, '45210');
+    const cards = h.db.notifications.length;
+
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    assert.match(h.last().text, /ဂဏန်း/, 'photo-first asks for the number');
+    assert.strictEqual(h.db.trips[0].status, 'OPEN');
+
+    await h.bot.handleText(CHAT, '45268');
+    assert.strictEqual(h.db.trips[0].status, 'CLOSED');
+    assert.ok(h.db.trips[0].endedAt);
+    assert.match(h.last().text, /45,210 → 45,268 km/);
+    assert.match(h.last().text, /58 km/);
+    assert.strictEqual(h.db.vehicles[0].status, 'AVAILABLE');
+    assert.strictEqual(h.db.drivers[0].status, 'AVAILABLE');
+    assert.strictEqual(h.db.notifications.length, cards, 'a return never sends the start card');
+  });
+
+  await test('a return below the departure is refused and the trip stays open', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    await h.bot.handleText(CHAT, '45210');
+    await h.bot.handleText(CHAT, '100');
+    assert.match(h.last().text, /⛔ .*cannot be less than the departure/);
+    assert.strictEqual(h.db.trips[0].status, 'OPEN');
+    assert.strictEqual(h.db.trips[0].endOdoKm, null);
+  });
+
+  await test('a restart loses nothing: a new instance resumes from the row (and bare messages work)', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    await h.bot.handleText(CHAT, '45210');
+    await h.bot.handleText(CHAT, '45268'); // the return number, before the crash
+
+    const restarted = h.build(); // no in-memory state at all
+    restarted.wire();
+    await restarted.handleCommand(CHAT);
+    assert.match(h.last().text, /🏁 ရုံးပြန်ရောက်/);
+    assert.match(h.last().text, /ဓာတ်ပုံ/, 'only the missing half is asked for');
+    await restarted.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    assert.strictEqual(h.db.trips[0].status, 'CLOSED');
+    assert.strictEqual(h.db.trips[0].endOdoKm, 45268);
+  });
+
+  await test('a trip open 12 h+ shows its duration and a ✖️ that only its own driver can use', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.driver(OTHER_CHAT, { name: 'Other' });
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    await h.bot.handleText(CHAT, '45210');
+    h.db.trips[0].startedAt = new Date(Date.now() - 13 * 3_600_000);
+
+    await h.bot.handleCommand(CHAT);
+    assert.match(h.last().text, /13 နာရီကြာ/);
+    const button = h.last().extra.reply_markup.inline_keyboard[0][0];
+    assert.strictEqual(button.callback_data, 'ferry:cancel:trip-1');
+
+    assert.strictEqual(await h.bot.handleCallback(button.callback_data, OTHER_CHAT), false);
+    assert.strictEqual(h.db.trips[0].status, 'OPEN', 'another driver cannot cancel it');
+
+    await h.bot.handleCallback(button.callback_data, CHAT);
+    assert.strictEqual(h.db.trips[0].status, 'CANCELLED');
+    assert.match(h.last().text, /ပယ်ဖျက်ပြီး/);
+    assert.strictEqual(h.db.vehicles[0].status, 'AVAILABLE');
+  });
+
+  // ---- /cancel and the poll loop's routing ----
+  await test('/cancel frees the car and clears the trip, so the next start is not blocked', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    assert.strictEqual(h.db.vehicles[0].status, 'IN_USE');
+    await h.bot.handleText(CHAT, '/cancel');
+    assert.strictEqual(h.db.trips[0].status, 'CANCELLED');
+    assert.strictEqual(h.db.vehicles[0].status, 'AVAILABLE');
+
+    // the car is offered again, and a new trip can start
+    await h.bot.handleCommand(CHAT);
+    assert.ok(h.last().extra.reply_markup, 'the picker is back');
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    assert.strictEqual(h.db.trips[1].status, 'OPEN');
+  });
+
+  await test('hasOpenTrip is what the poll loop asks before routing a photo/number here (R2)', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    assert.strictEqual(await h.bot.hasOpenTrip(CHAT), false);
+    assert.strictEqual(await h.bot.hasOpenTrip('no-such-chat'), false);
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    assert.strictEqual(await h.bot.hasOpenTrip(CHAT), true);
+    await h.bot.handleText(CHAT, '/cancel');
+    assert.strictEqual(await h.bot.hasOpenTrip(CHAT), false, 'a cancelled trip is no longer open');
+  });
+
+  await test('wire() hands the poll loop all six hooks', async () => {
+    const h = makeHarness((db) => db.driver(CHAT));
+    const ref = h.telegram.ferryRef;
+    assert.ok(ref);
+    for (const key of ['handleCommand', 'handleCallback', 'handlePhoto', 'handleText', 'handleCancel', 'hasOpenTrip']) {
+      assert.strictEqual(typeof ref[key], 'function', key);
+    }
+  });
+
+  console.log(`\n${passed} passed, ${failures.length} failed`);
+  if (failures.length) {
+    failures.forEach((f) => console.error(` - ${f}`));
+    process.exit(1);
+  }
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
