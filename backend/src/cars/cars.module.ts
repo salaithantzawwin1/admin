@@ -16,6 +16,7 @@ import { OdometerCaptureService } from './odometer-capture.service';
 import { FerryController } from './ferry.controller';
 import { FerryService } from './ferry.service';
 import { FerryTelegramService } from './ferry-telegram.service';
+import { FerryRemindersService } from './ferry-reminders.service';
 import { OdometerSevenSegService } from './odometer-7seg/seven-seg.service';
 import { OdometerTrainingController } from './odometer-7seg/training.controller';
 
@@ -41,6 +42,8 @@ export { CarsService } from './cars.service';
     OdometerCaptureService,
     FerryService,
     FerryTelegramService,
+    // P7 — the two §11 notifications (stall card, 17:40 digest)
+    FerryRemindersService,
   ],
   exports: [CarsService],
 })

@@ -814,6 +814,9 @@ interface UsageVehicle {
   tripCount: number;
   /** trips of this car in the month that still miss a reading */
   pendingCount: number;
+  /** P7: the ferry part of totalKm (already included — never a second total) */
+  ferryKm: number;
+  ferryTripCount: number;
   trips: UsageTrip[];
   /** fuel bought for this vehicle in the month, and what a kilometre cost */
   fuelCost: number;
@@ -1070,7 +1073,14 @@ function VehicleUsageTab() {
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2 font-medium text-gray-800">{km(v.totalKm)}</td>
+                        <td className="px-3 py-2 font-medium text-gray-800">
+                          {km(v.totalKm)}
+                          {v.ferryKm > 0 && (
+                            <span className="ml-1 text-[10px] font-normal text-gray-400" title={`includes ${v.ferryTripCount} ferry trip(s)`}>
+                              (+{km(v.ferryKm)} ferry)
+                            </span>
+                          )}
+                        </td>
                         <td className="px-3 py-2 text-gray-600">
                           {v.fuelCost > 0 ? (
                             <>

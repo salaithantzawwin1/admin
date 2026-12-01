@@ -1325,10 +1325,22 @@ export class CarsService {
       /** the partner booking of a shared ride: the distance is counted once */
       sharedDuplicate: boolean;
     };
+    /** One driver-initiated ferry run in the month (P7) — already counted in totalKm. */
+    type FerryRow = {
+      id: string;
+      vehicleNo: string;
+      driverName: string | null;
+      startOdoKm: number;
+      endOdoKm: number;
+      endedAt: Date | null;
+      usageKm: number;
+    };
     const byVehicle = new Map<string, {
       vehicleNo: string; brandModel: string | null; totalKm: number; tripCount: number;
       /** trips of this car in the month that still miss a reading (total is short by them) */
       pendingCount: number; trips: Trip[];
+      /** P7: the part of totalKm that came from ferry trips (never a second total) */
+      ferryKm: number; ferryTripCount: number; ferryTrips: FerryRow[];
       /** service position: distance driven since the last recorded service */
       serviceIntervalKm: number | null;
       lastServiceKm: number | null;
@@ -1351,6 +1363,9 @@ export class CarsService {
         tripCount: 0,
         pendingCount: 0,
         trips: [],
+        ferryKm: 0,
+        ferryTripCount: 0,
+        ferryTrips: [],
         serviceIntervalKm: r.vehicle?.serviceIntervalKm ?? null,
         lastServiceKm: r.vehicle?.lastServiceKm ?? null,
         currentMileage: r.vehicle?.currentMileage ?? 0,
@@ -1380,6 +1395,60 @@ export class CarsService {
         g.pendingCount += 1;
       }
       byVehicle.set(r.vehicleId, g);
+    }
+
+    // P7 — a driver-initiated ferry run is distance too. CLOSED trips only: an open
+    // trip has no return reading yet, and a guessed distance would put a wrong
+    // number in a report people budget from. Same window rule as an assignment
+    // (the day the trip ran), so neither source can be counted twice (R26).
+    const ferryRows = await this.prisma.ferryTrip.findMany({
+      where: {
+        status: 'CLOSED',
+        startedAt: { gte: start, lt: end },
+        startOdoKm: { not: null },
+        endOdoKm: { not: null },
+      },
+      select: {
+        id: true,
+        vehicleId: true,
+        startOdoKm: true,
+        endOdoKm: true,
+        endedAt: true,
+        driver: { select: { name: true } },
+        vehicle: { select: { vehicleNo: true, brandModel: true, currentMileage: true, serviceIntervalKm: true, lastServiceKm: true } },
+      },
+    });
+    for (const f of ferryRows) {
+      if (f.startOdoKm == null || f.endOdoKm == null) continue;
+      const usageKm = f.endOdoKm - f.startOdoKm;
+      const g = byVehicle.get(f.vehicleId) ?? {
+        vehicleNo: f.vehicle?.vehicleNo ?? '—',
+        brandModel: f.vehicle?.brandModel ?? null,
+        totalKm: 0,
+        tripCount: 0,
+        pendingCount: 0,
+        trips: [],
+        ferryKm: 0,
+        ferryTripCount: 0,
+        ferryTrips: [],
+        serviceIntervalKm: f.vehicle?.serviceIntervalKm ?? null,
+        lastServiceKm: f.vehicle?.lastServiceKm ?? null,
+        currentMileage: f.vehicle?.currentMileage ?? 0,
+      };
+      g.ferryTrips.push({
+        id: f.id,
+        vehicleNo: g.vehicleNo,
+        driverName: f.driver?.name ?? null,
+        startOdoKm: f.startOdoKm,
+        endOdoKm: f.endOdoKm,
+        endedAt: f.endedAt,
+        usageKm,
+      });
+      g.ferryKm += usageKm;
+      g.ferryTripCount += 1;
+      g.totalKm += usageKm;
+      g.tripCount += 1;
+      byVehicle.set(f.vehicleId, g);
     }
 
     const vehicles = [...byVehicle.entries()]
@@ -1430,7 +1499,7 @@ export class CarsService {
       d ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Yangon', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d) : '';
     const km = (n: number | null) => (n == null ? '' : String(n));
     const lines: string[] = [
-      ['Vehicle', 'Brand/Model', 'Doc No.', 'Trip date', 'Destination', 'Driver', 'Departure km', 'Return km', 'Distance km', 'Status', 'Fuel cost (MMK)', 'Fuel litres', 'Price per litre', 'Fuel per km']
+      ['Vehicle', 'Brand/Model', 'Doc No.', 'Trip date', 'Destination', 'Driver', 'Departure km', 'Return km', 'Distance km', 'Status', 'Fuel cost (MMK)', 'Fuel litres', 'Price per litre', 'Fuel per km', 'Source']
         .map(esc)
         .join(','),
     ];
@@ -1440,14 +1509,23 @@ export class CarsService {
           [
             v.vehicleNo, v.brandModel ?? '', t.docNumber, day(t.startDate), t.destination ?? '', t.driverName ?? '',
             km(t.startOdoKm), km(t.endOdoKm), t.complete ? String(t.usageKm) : '', t.complete ? 'COMPLETE' : 'PENDING',
-            '', '', '',
+            '', '', '', '', 'assignment',
           ].map(esc).join(','),
+        );
+      }
+      // P7 — this car's ferry runs, one row each: the same kilometres the monthly
+      // total now contains, tagged so the spreadsheet can tell the two apart
+      for (const f of v.ferryTrips) {
+        lines.push(
+          [v.vehicleNo, v.brandModel ?? '', 'FERRY', day(f.endedAt), 'ferry', f.driverName ?? '',
+            km(f.startOdoKm), km(f.endOdoKm), km(f.usageKm), 'COMPLETE', '', '', '', '', 'ferry']
+            .map(esc).join(','),
         );
       }
       lines.push(
         [v.vehicleNo, v.brandModel ?? '', 'SUBTOTAL', '', '', '', '', '', String(v.totalKm), `${v.tripCount} trip(s)`,
           v.fuelCost ? String(v.fuelCost) : '', v.fuelLitres ? String(v.fuelLitres) : '',
-          v.fuelPricePerLitre != null ? String(v.fuelPricePerLitre) : '', v.fuelCostPerKm != null ? String(v.fuelCostPerKm) : '']
+          v.fuelPricePerLitre != null ? String(v.fuelPricePerLitre) : '', v.fuelCostPerKm != null ? String(v.fuelCostPerKm) : '', '']
           .map(esc).join(','),
       );
     }
@@ -1455,7 +1533,7 @@ export class CarsService {
       ['ALL VEHICLES', '', 'TOTAL', '', '', '', '', '', String(r.grandTotalKm), `${r.tripCount} trip(s), ${r.pendingCount} pending`,
         String(r.grandTotalFuel), String(r.grandTotalFuelLitres),
         r.grandTotalFuelLitres > 0 ? String(Math.round((r.grandTotalFuel / r.grandTotalFuelLitres) * 100) / 100) : '',
-        r.grandTotalKm > 0 && r.grandTotalFuel > 0 ? String(Math.round((r.grandTotalFuel / r.grandTotalKm) * 100) / 100) : '']
+        r.grandTotalKm > 0 && r.grandTotalFuel > 0 ? String(Math.round((r.grandTotalFuel / r.grandTotalKm) * 100) / 100) : '', '']
         .map(esc).join(','),
     );
     return { filename: `vehicle-usage-${r.month}.csv`, csv: `\ufeff${lines.join('\r\n')}\r\n` };

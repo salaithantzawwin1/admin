@@ -1,0 +1,295 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { PrismaService } from '../prisma/prisma.module';
+import { NotificationsService } from '../notifications/notifications.service';
+import { TelegramService } from '../telegram/telegram.service';
+import { PermissionsService } from '../auth/permissions.service';
+import { FerryService } from './ferry.service';
+import { YANGON_OFFSET_MS, yangonClock, yangonNow, yangonShort } from '../util/yangon-time';
+
+/**
+ * P7 — the two ferry notifications of docs/FERRY_TRIP_PLAN.md §11, wired exactly
+ * as §11.2 (stall card + driver reminder + 24 h auto-cancel) and §11.3 (17:40
+ * digest) describe them. The rules live in that document; this file must not
+ * grow a second copy of them.
+ *
+ * Both crons swallow their own errors: a Telegram outage or a bad row must never
+ * take the API down with it (every other cron here behaves the same way).
+ */
+const STALL_AFTER_MS = 15 * 60 * 1000;
+const ABANDON_AFTER_MS = 24 * 3600 * 1000;
+/** a driver who sent something in the last two minutes is mid-capture, not asleep */
+const DRIVER_QUIET_MS = 2 * 60 * 1000;
+const MAX_LINES = 10;
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c] as string));
+}
+
+/** "3 h 20 m" — the digest/stall copy uses this, never a raw millisecond count. */
+function span(ms: number): string {
+  const mins = Math.max(0, Math.round(ms / 60_000));
+  if (mins < 60) return `${mins} m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return mins % 60 ? `${hrs} h ${mins % 60} m` : `${hrs} h`;
+  const days = Math.floor(hrs / 24);
+  return hrs % 24 ? `${days} d ${hrs % 24} h` : `${days} d`;
+}
+
+/** The UTC instant of today's 00:00 Yangon — the digest's window. */
+function yangonDayStart(): Date {
+  const y = yangonNow();
+  return new Date(Date.UTC(y.getUTCFullYear(), y.getUTCMonth(), y.getUTCDate()) - YANGON_OFFSET_MS);
+}
+
+@Injectable()
+export class FerryRemindersService {
+  private readonly logger = new Logger(FerryRemindersService.name);
+
+  constructor(
+    private prisma: PrismaService,
+    private notifications: NotificationsService,
+    private telegram: TelegramService,
+    private permissions: PermissionsService,
+    private ferry: FerryService,
+  ) {}
+
+  // ---------------------------------------------------------------- §11.2 stall
+
+  @Cron('0 */5 * * * *')
+  async ferryStallGuard() {
+    try {
+      const now = new Date();
+
+      // (a) 24 h without a completed start: the pick never became a trip.
+      // Cancelled, never deleted (D5), so the driver's one-OPEN slot is free again.
+      const abandoned = await this.prisma.ferryTrip.findMany({
+        where: { status: 'OPEN', startOdoKm: null, startedAt: { lt: new Date(now.getTime() - ABANDON_AFTER_MS) } },
+        select: { id: true },
+      });
+      for (const trip of abandoned) {
+        await this.ferry
+          .cancel(trip.id, 'auto: start never completed (24 h)', { username: 'system' })
+          .then(() => this.logger.log(`ferry ${trip.id} auto-cancelled — start never completed`))
+          .catch((e) => this.logger.warn(`ferry auto-cancel ${trip.id} failed: ${(e as Error).message}`));
+      }
+      // a trip can still be stalled for its card without being abandoned
+      const stalled = await this.prisma.ferryTrip.findMany({
+        where: {
+          status: 'OPEN',
+          startOdoKm: null,
+          startedAt: { gt: new Date(now.getTime() - ABANDON_AFTER_MS) },
+          lastActivityAt: { lte: new Date(now.getTime() - STALL_AFTER_MS) },
+        },
+        include: {
+          vehicle: { select: { vehicleNo: true, brandModel: true } },
+          driver: { select: { name: true, telegramChatId: true } },
+        },
+      });
+      if (!stalled.length) return;
+
+      // the card is held outside 07:00–19:00 Yangon; the driver reminder is not
+      const hour = yangonNow().getUTCHours();
+      const quietHours = hour < 7 || hour > 18;
+
+      for (const trip of stalled) {
+        if (!trip.driverNudgeAt) await this.nudgeDriver(trip, now);
+        if (!quietHours && !trip.adminStallAt) await this.stallCard(trip, now);
+      }
+    } catch (e) {
+      this.logger.warn(`ferryStallGuard failed: ${(e as Error).message}`);
+    }
+  }
+
+  /** §11.2 rule 2: the marker is written only after the message actually left. */
+  private async nudgeDriver(
+    trip: { id: string; startedAt: Date; lastActivityAt: Date; startOdoPhoto: string | null; driver: { name: string; telegramChatId: string | null } | null },
+    now: Date,
+  ) {
+    const chatId = trip.driver?.telegramChatId;
+    if (!chatId) return;
+    // still typing — the clock restarts on the pick, the photo and the number
+    if (now.getTime() - trip.lastActivityAt.getTime() < DRIVER_QUIET_MS) return;
+    const what = trip.startOdoPhoto ? 'ဂဏန်း (km) သာ ကျန်သည်' : 'odometer ဓာတ်ပုံနှင့် ဂဏန်း ကျန်သည်';
+    const ok = await this.telegram
+      .sendRaw(chatId, `⏳ ဖယ်ရီ ခရီးစဉ် မပြီးသေးပါ — ${what}။ ဆက်ပို့ပါ သို့မဟုတ် /cancel ဖြင့် ပယ်ဖျက်ပါ။`)
+      .catch(() => false);
+    if (!ok) return; // stays NULL → the next tick retries (R24)
+    await this.prisma.ferryTrip
+      .update({ where: { id: trip.id }, data: { driverNudgeAt: new Date() } })
+      .catch(() => undefined);
+  }
+
+  /** §11.2 rule 1: claim first, then notify, roll the claim back only on a DB failure. */
+  private async stallCard(
+    trip: {
+      id: string;
+      startedAt: Date;
+      startOdoPhoto: string | null;
+      /** §11.2: the photo/number restarts the clock, so this is the photo's stamp */
+      lastActivityAt: Date;
+      vehicle: { vehicleNo: string } | null;
+      driver: { name: string } | null;
+    },
+    now: Date,
+  ) {
+    const claimed = await this.prisma.ferryTrip.updateMany({
+      where: { id: trip.id, adminStallAt: null, startOdoKm: null, status: 'OPEN' },
+      data: { adminStallAt: now },
+    });
+    if (claimed.count === 0) return; // already told, or it completed meanwhile
+
+    const userIds = await this.permissions.usersWithPermissions(['ferry.manage']);
+    if (!userIds.length) {
+      // nobody to tell: do not keep a claim that would silence the card forever
+      await this.prisma.ferryTrip.update({ where: { id: trip.id }, data: { adminStallAt: null } }).catch(() => undefined);
+      return;
+    }
+
+    const car = trip.vehicle?.vehicleNo ?? '—';
+    const driver = trip.driver?.name ?? '—';
+    const what = trip.startOdoPhoto
+      ? `photo received at ${yangonClock(trip.lastActivityAt)}, kilo missing`
+      : 'no kilo/photo yet';
+    await this.notifications
+      .notifyMany(userIds, {
+        type: 'FERRY_START_STALLED',
+        title: `⏳ Ferry start not finished — ${car}`,
+        body: `${driver} picked the car at ${yangonClock(trip.startedAt)} and it is still open (${what}).`,
+        link: '/fleet?tab=ferry',
+      })
+      .catch(async (e) => {
+        // the bell rows are the durable part; if they were not written the claim
+        // must not swallow every later tick
+        this.logger.warn(`ferry stall card failed: ${(e as Error).message}`);
+        await this.prisma.ferryTrip.update({ where: { id: trip.id }, data: { adminStallAt: null } }).catch(() => undefined);
+      });
+  }
+
+  // ---------------------------------------------------------------- §11.3 digest
+
+  /** 17:40 Yangon — ten minutes after the car day-end digest, so the two do not collide. */
+  @Cron('0 40 17 * * *')
+  async ferryDailyDigest() {
+    try {
+      const now = new Date();
+      const dayStart = yangonDayStart();
+
+      const [started, returned, open, corrected, cancelled] = await Promise.all([
+        this.prisma.ferryTrip.findMany({
+          where: { startedAt: { gte: dayStart, lte: now }, startOdoKm: { not: null } },
+          orderBy: { startedAt: 'asc' },
+          include: { driver: { select: { name: true } }, vehicle: { select: { vehicleNo: true } } },
+        }),
+        this.prisma.ferryTrip.findMany({
+          where: { status: 'CLOSED', endedAt: { gte: dayStart, lte: now }, startOdoKm: { not: null }, endOdoKm: { not: null } },
+          orderBy: { endedAt: 'asc' },
+          include: { driver: { select: { name: true } }, vehicle: { select: { vehicleNo: true } } },
+        }),
+        this.prisma.ferryTrip.findMany({
+          where: { status: 'OPEN' },
+          orderBy: { startedAt: 'asc' },
+          include: { driver: { select: { name: true } }, vehicle: { select: { vehicleNo: true } } },
+        }),
+        this.prisma.ferryTrip.findMany({
+          // a cancellation also stamps correctedAt/correctionNote — it belongs to
+          // the ✖️ section only, never twice in the same digest
+          where: { correctedAt: { gte: dayStart, lte: now }, status: { not: 'CANCELLED' } },
+          orderBy: { correctedAt: 'asc' },
+          include: { vehicle: { select: { vehicleNo: true } } },
+        }),
+        this.prisma.ferryTrip.findMany({
+          where: { status: 'CANCELLED', updatedAt: { gte: dayStart, lte: now } },
+          orderBy: { updatedAt: 'asc' },
+          include: { driver: { select: { name: true } }, vehicle: { select: { vehicleNo: true } } },
+        }),
+      ]);
+
+      const carriedOver = open.filter((t) => t.startedAt < dayStart).length;
+      if (!started.length && !returned.length && !carriedOver && !corrected.length && !cancelled.length) {
+        this.logger.log('ferry digest: nothing to report — skipped');
+        return;
+      }
+
+      const lines: string[] = [`🚐 <b>Ferry digest — ${yangonShort(now)}</b>`];
+
+      if (started.length) {
+        lines.push('', `<b>🚀 Started (${started.length})</b>`);
+        for (const t of started.slice(0, MAX_LINES)) {
+          const outFor = t.status === 'OPEN' ? ` · out ${span(now.getTime() - t.startedAt.getTime())}` : '';
+          lines.push(`• ${yangonClock(t.startedAt)} — ${escapeHtml(t.vehicle?.vehicleNo ?? '—')} · ${escapeHtml(t.driver?.name ?? '—')} · ${(t.startOdoKm ?? 0).toLocaleString()} km${outFor}`);
+        }
+        if (started.length > MAX_LINES) lines.push(`• …and ${started.length - MAX_LINES} more`);
+      }
+
+      if (returned.length) {
+        lines.push('', `<b>🏁 Returned (${returned.length})</b>`);
+        for (const t of returned.slice(0, MAX_LINES)) {
+          const km = (t.endOdoKm as number) - (t.startOdoKm as number);
+          const took = t.endedAt ? span(t.endedAt.getTime() - t.startedAt.getTime()) : '—';
+          lines.push(`• ${yangonClock(t.endedAt as Date)} — ${escapeHtml(t.vehicle?.vehicleNo ?? '—')} · ${(t.endOdoKm as number).toLocaleString()} km · ${km.toLocaleString()} km · ${took}`);
+        }
+        if (returned.length > MAX_LINES) lines.push(`• …and ${returned.length - MAX_LINES} more`);
+      }
+
+      if (open.length) {
+        lines.push('', `<b>⏳ Still open (${open.length})</b>`);
+        for (const t of open.slice(0, MAX_LINES)) {
+          const state = t.startOdoKm == null
+            ? t.startOdoPhoto
+              ? `photo sent ${yangonClock(t.startedAt)}, kilo missing`
+              : `no kilo/photo since ${yangonClock(t.startedAt)}`
+            : `out since ${yangonClock(t.startedAt)} (${span(now.getTime() - t.startedAt.getTime())})`;
+          const late = t.startedAt < dayStart ? ` · ${Math.floor((dayStart.getTime() - t.startedAt.getTime()) / 86_400_000) + 1} d late` : '';
+          lines.push(`• ${escapeHtml(t.vehicle?.vehicleNo ?? '—')} — ${escapeHtml(t.driver?.name ?? '—')} · ${state}${late}`);
+        }
+        if (open.length > MAX_LINES) lines.push(`• …and ${open.length - MAX_LINES} more`);
+      }
+
+      if (corrected.length) {
+        lines.push('', `<b>✏️ Corrected (${corrected.length})</b>`);
+        for (const t of corrected.slice(0, MAX_LINES)) {
+          const km = t.startOdoKm != null && t.endOdoKm != null ? `${t.startOdoKm.toLocaleString()} → ${t.endOdoKm.toLocaleString()} km` : 'readings changed';
+          lines.push(`• ${escapeHtml(t.vehicle?.vehicleNo ?? '—')} · ${km} — ${escapeHtml(t.correctionNote ?? 'no note')}`);
+        }
+        if (corrected.length > MAX_LINES) lines.push(`• …and ${corrected.length - MAX_LINES} more`);
+      }
+
+      if (cancelled.length) {
+        lines.push('', `<b>✖️ Cancelled (${cancelled.length})</b>`);
+        for (const t of cancelled.slice(0, MAX_LINES)) {
+          const auto = (t.correctionNote ?? '').startsWith('auto:') ? ' · auto: start never completed' : '';
+          lines.push(`• ${escapeHtml(t.vehicle?.vehicleNo ?? '—')} · ${escapeHtml(t.driver?.name ?? '—')} · ${yangonClock(t.startedAt)}${auto}`);
+        }
+        if (cancelled.length > MAX_LINES) lines.push(`• …and ${cancelled.length - MAX_LINES} more`);
+      }
+
+      const totalKm = returned.reduce((n, t) => n + ((t.endOdoKm as number) - (t.startOdoKm as number)), 0);
+      const busiest = countBy(returned, (t) => t.vehicle?.vehicleNo ?? '—');
+      const top = busiest.sort((a, b) => b[1] - a[1])[0];
+      lines.push('', `<b>📊 ${returned.length} trip${returned.length === 1 ? '' : 's'} today · ${totalKm.toLocaleString()} km${top ? ` · ${escapeHtml(top[0])} (${top[1]})` : ''}</b>`);
+      lines.push('', '<i>မော်တာကားစာရင်း (ferry) အတွက် ဒီစာမှာ နေ့စဉ် အနှစ်ချုပ် ပို့ပါသည် — အသေးစိတ်ကို Fleet → Ferry trips မှာ ကြည့်ပါ။</i>');
+
+      const text = lines.join('\n');
+      const adminIds = await this.permissions.usersWithPermissions(['ferry.manage']);
+      const admins = await this.prisma.user.findMany({
+        where: { id: { in: adminIds }, telegramChatId: { not: null } },
+        select: { telegramChatId: true },
+      });
+      for (const a of admins) {
+        if (a.telegramChatId) await this.telegram.sendRaw(a.telegramChatId, text).catch(() => undefined);
+      }
+      this.logger.log(
+        `ferry digest sent to ${admins.length} admin(s): ${started.length} started, ${returned.length} returned, ${open.length} open, ${corrected.length} corrected, ${cancelled.length} cancelled`,
+      );
+    } catch (e) {
+      this.logger.warn(`ferryDailyDigest failed: ${(e as Error).message}`);
+    }
+  }
+}
+
+function countBy<T>(rows: T[], key: (row: T) => string): Array<[string, number]> {
+  const map = new Map<string, number>();
+  for (const row of rows) map.set(key(row), (map.get(key(row)) ?? 0) + 1);
+  return [...map.entries()];
+}
