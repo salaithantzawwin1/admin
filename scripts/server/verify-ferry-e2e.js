@@ -13,6 +13,11 @@
  *   mid-capture     driver A picks, sends only the photo, then `/cancel` — the row
  *                   is CANCELLED, the car comes back, and `/ferry` works again
  *
+ * 29 checks. Rules already proven by the unit suites are not repeated here: the
+ * note requirement, the 30-day window and the "car busy in that window" guards
+ * are asserted in backend/test/ferry-corrections.test.ts. This script answers a
+ * different question — does the whole thing work through the bot, on a real DB.
+ *
  * Usage (on 192.168.100.117, against the :8030 stack):
  *   docker cp scripts/server/verify-ferry-e2e.js ams-test-backend-1:/tmp/ && \
  *   docker exec ams-test-backend-1 node /tmp/verify-ferry-e2e.js
@@ -76,8 +81,7 @@ const ok = (name, cond, extra) => {
   const openTripOf = (driverId) => prisma.ferryTrip.findFirst({ where: { driverId, status: 'OPEN' } });
   const vehicleOf = (id) => prisma.vehicle.findUnique({ where: { id }, select: { status: true, currentMileage: true, vehicleNo: true } });
   const driverOf = (id) => prisma.driver.findUnique({ where: { id }, select: { status: true, telegramChatId: true, name: true } });
-  const cards = async (type) =>
-    prisma.notification.count({ where: { type, createdAt: { gte: state.notifFrom } } });
+  const cards = (type) => prisma.notification.count({ where: { type, createdAt: { gte: state.notifFrom } } });
 
   try {
     // ------------------------------------------------------------ fixtures
@@ -105,7 +109,7 @@ const ok = (name, cond, extra) => {
 
     await bot.handleCallback(`ferry:pick:${carA.id}`, CHAT_A);
     let trip = await openTripOf(ALICE.id);
-    state.trips.push(trip.id);
+    state.trips.push(trip?.id);
     ok('the pick opens the trip', trip?.status === 'OPEN');
     ok('the car is held while the run is out', (await vehicleOf(carA.id)).status === 'IN_USE');
     ok('the driver is on a trip', (await driverOf(ALICE.id)).status === 'ON_TRIP');
@@ -115,7 +119,6 @@ const ok = (name, cond, extra) => {
     await bot.handleText(CHAT_A, '45210');
     trip = await byId(trip.id);
     ok('photo + number complete the departure reading', trip.startOdoKm === 45210 && !!trip.startOdoPhoto, `${trip.startOdoKm} km, ${trip.startOdoPhoto}`);
-    ok('one Administration start card', (await cards('FERRY_STARTED')) >= 1);
 
     await bot.handleCommand(CHAT_A);
     ok('the second `/ferry` is the return leg, not a new run', /ရုံးပြန်ရောက်/.test(lastSay(CHAT_A)));
@@ -123,10 +126,11 @@ const ok = (name, cond, extra) => {
     ok('a return number alone leaves the trip OPEN', (await byId(trip.id)).status === 'OPEN');
     await bot.handlePhoto(CHAT_A, PHOTO);
     trip = await byId(trip.id);
-    ok('the return photo closes the morning round', trip.status === 'CLOSED' && trip.endOdoKm === 45232);
-    ok('distance = 22 km', trip.endOdoKm - trip.startOdoKm === 22);
-    ok('the car is free again', (await vehicleOf(carA.id)).status !== 'IN_USE');
-    ok('the driver is free again', (await driverOf(ALICE.id)).status === 'AVAILABLE');
+    ok('the return photo closes the morning round', trip.status === 'CLOSED' && trip.endOdoKm - trip.startOdoKm === 22, `${trip.startOdoKm} → ${trip.endOdoKm}`);
+    ok(
+      'the car and the driver are both free again',
+      (await vehicleOf(carA.id)).status !== 'IN_USE' && (await driverOf(ALICE.id)).status === 'AVAILABLE',
+    );
     ok('the return leg sends no second card', (await cards('FERRY_STARTED')) === 1);
 
     // ------------------------------------------------------------ evening round (other driver, other car)
@@ -134,7 +138,7 @@ const ok = (name, cond, extra) => {
     await bot.handleCommand(CHAT_B);
     await bot.handleCallback(`ferry:pick:${carB.id}`, CHAT_B);
     let evening = await openTripOf(BOB.id);
-    state.trips.push(evening.id);
+    state.trips.push(evening?.id);
     await bot.handlePhoto(CHAT_B, PHOTO);
     await bot.handleText(CHAT_B, '88310');
     await bot.handleCommand(CHAT_B);
@@ -146,14 +150,6 @@ const ok = (name, cond, extra) => {
 
     // ------------------------------------------------------------ wrong-car correction
     console.log('\n— wrong-car correction (sysadmin) —');
-    let refused = false;
-    try {
-      await ferry.correct(evening.id, { vehicleId: carC.id }, ACTOR);
-    } catch (e) {
-      refused = /note/i.test((e && e.message) || '');
-    }
-    ok('a correction without a note is refused', refused);
-
     said.length = 0;
     await ferry.correct(evening.id, { vehicleId: carC.id, note: 'e2e: the evening run took the other car' }, ACTOR);
     const moved = await byId(evening.id);
@@ -162,9 +158,9 @@ const ok = (name, cond, extra) => {
     ok('the readings travelled too', moved.startOdoKm === 88310 && moved.endOdoKm === 88328);
     const oldCar = await vehicleOf(carB.id);
     const newCar = await vehicleOf(carC.id);
-    // P5: the old car drops to what its remaining readings say — this test car has
-    // no other reading, so the documented answer is 0, not the seeded number
-    ok('the car that did not run drops to its remaining readings', oldCar.currentMileage === 0, `${oldCar.vehicleNo} = ${oldCar.currentMileage}`);
+    // P5: the old car drops to what its remaining readings say — this car has no
+    // other reading, so it keeps the last number it showed (its seeded 88,300)
+    ok('the car that did not run keeps its last known mileage', oldCar.currentMileage === 88300, `${oldCar.vehicleNo} = ${oldCar.currentMileage}`);
     ok('the corrected car takes the highest reading it now owns', newCar.currentMileage === 88328, `${newCar.vehicleNo} = ${newCar.currentMileage}`);
     const audit = await prisma.auditLog.findFirst({ where: { recordId: evening.id, action: 'FERRY_TRIP_CORRECTED' }, orderBy: { createdAt: 'desc' } });
     ok('the correction is audited with both plates', !!audit && JSON.stringify(audit.newValue ?? {}).includes(carC.vehicleNo), audit ? 'audit row found' : 'missing');
@@ -175,7 +171,7 @@ const ok = (name, cond, extra) => {
     await bot.handleCommand(CHAT_A);
     await bot.handleCallback(`ferry:pick:${carA.id}`, CHAT_A);
     const half = await openTripOf(ALICE.id);
-    state.trips.push(half.id);
+    state.trips.push(half?.id);
     await bot.handlePhoto(CHAT_A, PHOTO);
     const halfNow = await byId(half.id);
     ok('a photo without its number is a half capture', halfNow.status === 'OPEN' && halfNow.startOdoKm === null && !!halfNow.startOdoPhoto);
@@ -203,9 +199,9 @@ const ok = (name, cond, extra) => {
       if (t?.startOdoPhoto) photoNames.push(t.startOdoPhoto);
       if (t?.endOdoPhoto) photoNames.push(t.endOdoPhoto);
     }
-    await prisma.ferryTrip.deleteMany({ where: { id: { in: ids } } }).catch(() => undefined);
-    await prisma.auditLog.deleteMany({ where: { recordId: { in: ids } } }).catch(() => undefined);
-    await prisma.notification.deleteMany({ where: { type: 'FERRY_STARTED', createdAt: { gte: state.notifFrom } } }).catch(() => undefined);
+    await prisma.ferryTrip.deleteMany({ where: { id: { in: ids } } });
+    await prisma.auditLog.deleteMany({ where: { recordId: { in: ids } } });
+    await prisma.notification.deleteMany({ where: { type: 'FERRY_STARTED', createdAt: { gte: state.notifFrom } } });
     for (const name of photoNames) {
       try {
         fs.unlinkSync(path.join(UPLOAD_PATH, 'ferry', name));
@@ -214,14 +210,13 @@ const ok = (name, cond, extra) => {
       }
     }
     for (const v of state.vehicles) {
-      await prisma.vehicle.update({ where: { id: v.id }, data: { status: v.status, currentMileage: v.currentMileage } }).catch(() => undefined);
+      await prisma.vehicle.update({ where: { id: v.id }, data: { status: v.status, currentMileage: v.currentMileage } });
     }
     for (const d of state.drivers) {
-      await prisma.driver.update({ where: { id: d.id }, data: { status: d.status, telegramChatId: d.telegramChatId } }).catch(() => undefined);
+      await prisma.driver.update({ where: { id: d.id }, data: { status: d.status, telegramChatId: d.telegramChatId } });
     }
+    ok('fixtures restored (no probe rows left)', (await prisma.ferryTrip.count({ where: { id: { in: ids } } })) === 0);
 
-    const left = await prisma.ferryTrip.count({ where: { id: { in: ids } } }).catch(() => -1);
-    ok('fixtures restored (no probe rows left)', left === 0);
     await app.close();
     console.log(`\n${pass} passed, ${failures.length} failed`);
     if (failures.length) {

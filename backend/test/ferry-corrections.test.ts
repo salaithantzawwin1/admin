@@ -11,8 +11,8 @@
  *  - a corrected kilometre may not undercut the car's last reading, and a return
  *    may not fall below the departure;
  *  - nothing older than 30 days can be corrected or cancelled (D5);
- *  - the old car goes back to what its remaining readings say (or to 0 when the
- *    moved reading was its only one — never wiping a hand-entered mileage), the
+ *  - the old car goes back to what its remaining readings say (or keeps the last
+ *    number it showed when the moved reading was its only one — never wiped), the
  *    new car takes the highest reading it now owns;
  *  - a cancelled trip keeps its row and photos, frees the car and driver and
  *    contributes no reading; every correction is audited and the driver is told.
@@ -263,12 +263,16 @@ async function main() {
     assert.strictEqual(w.trip0.endOdoPhoto, 'end.jpg');
   });
 
-  await test('the moved reading was the old car’s only one → it goes to 0, and the trip is audited with both plates', async () => {
+  await test('the moved reading was the old car’s only one → it keeps the last number it showed, and the trip is audited with both plates', async () => {
     const w = world();
     const saved = await w.svc.correct(w.trip0.id, { vehicleId: 'c', note: 'wrong car' }, ACTOR);
 
     assert.strictEqual(saved.vehicleId, 'c');
-    assert.strictEqual(w.vehicles.find((v: any) => v.id === 'a').currentMileage, 0);
+    assert.strictEqual(
+      w.vehicles.find((v: any) => v.id === 'a').currentMileage,
+      1042,
+      'the old car keeps the last number it showed when nothing else is left',
+    );
     const entry = w.audit.at(-1);
     assert.strictEqual(entry.action, 'FERRY_TRIP_CORRECTED');
     assert.strictEqual(entry.oldValue.vehicleNo, 'CAR-A');
@@ -384,7 +388,7 @@ async function main() {
     assert.strictEqual(w.trips.length, 1, 'a cancelled trip is never deleted');
     const car = w.vehicles.find((v: any) => v.id === 'a');
     assert.strictEqual(car.status, 'AVAILABLE');
-    assert.strictEqual(car.currentMileage, 0, 'a cancelled run never counts towards the odometer');
+    assert.strictEqual(car.currentMileage, 1042, 'a cancelled run leaves the car’s own mileage where it was');
     assert.strictEqual(w.drivers[0].status, 'AVAILABLE');
     const entry = w.audit.at(-1);
     assert.strictEqual(entry.action, 'FERRY_TRIP_CANCELLED');

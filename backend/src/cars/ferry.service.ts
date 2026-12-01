@@ -401,7 +401,8 @@ export class FerryService {
     await this.releaseVehicle(trip.vehicleId);
     await this.releaseDriver(trip.driverId);
     // a cancelled trip never counts, so the car's number goes back to what is left
-    await this.recomputeMileage(trip.vehicleId, trip.endOdoKm);
+    // (or stays where it was when this run was its only reading)
+    await this.recomputeMileage(trip.vehicleId);
 
     await this.audit.log({
       userId: actor.userId,
@@ -522,7 +523,7 @@ export class FerryService {
 
     // the old car goes back to what its remaining readings say, the new one takes
     // the highest reading it now owns (the rule captureOdometer() applies)
-    await this.recomputeMileage(trip.vehicleId, trip.endOdoKm);
+    await this.recomputeMileage(trip.vehicleId);
     if (vehicleChanged) {
       await this.recomputeMileage(newVehicleId);
       await this.releaseVehicle(trip.vehicleId);
@@ -639,13 +640,13 @@ export class FerryService {
   /**
    * currentMileage = the highest return reading the car still owns.
    *
-   * `removedKm` is the reading the write just took away (a trip moved to another
-   * car, or cancelled). When nothing is left, the car may not keep a number that
-   * belonged to a run it never drove — but a car whose mileage was set by hand at
-   * creation has no reading either, so only a value that IS the removed reading
-   * is cleared.
+   * When there is nothing left to derive from — the write took the car's only
+   * reading away (a trip moved to another car, or a cancelled run) — the car
+   * keeps the number it last showed. Zeroing it there would wipe a mileage that
+   * came from the odometer (or from the office, at creation) merely because the
+   * evidence moved elsewhere.
    */
-  private async recomputeMileage(vehicleId: string, removedKm?: number | null) {
+  private async recomputeMileage(vehicleId: string) {
     const [assignment, ferry] = await Promise.all([
       this.prisma.carAssignment.aggregate({ where: { vehicleId, endOdoKm: { not: null } }, _max: { endOdoKm: true } }),
       this.prisma.ferryTrip.aggregate({
@@ -654,14 +655,8 @@ export class FerryService {
       }),
     ]);
     const readings = [assignment._max.endOdoKm, ferry._max.endOdoKm].filter((v): v is number => v != null);
-    if (!readings.length) {
-      if (removedKm == null) return null;
-      const car = await this.prisma.vehicle.findUnique({ where: { id: vehicleId }, select: { currentMileage: true } });
-      if (car && car.currentMileage === removedKm) {
-        await this.prisma.vehicle.update({ where: { id: vehicleId }, data: { currentMileage: 0 } }).catch(() => undefined);
-      }
-      return null;
-    }
+    // nothing left to derive from: keep the last known value, never zero the car
+    if (!readings.length) return null;
     const next = Math.max(...readings);
     await this.prisma.vehicle
       .update({ where: { id: vehicleId }, data: { currentMileage: next } })
