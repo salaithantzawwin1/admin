@@ -17,6 +17,10 @@ export const PERMISSIONS = {
   FLEET_READ: 'fleet.read',
   FLEET_MANAGE: 'fleet.manage',
   CARS_ASSIGN: 'cars.assign',
+  // driver-initiated ferry trips (Telegram `/ferry`). There is deliberately no
+  // `ferry.use`: a driver is a Driver row with no User account, so RBAC cannot
+  // grant him anything — the Telegram chat binding is his authorisation.
+  FERRY_MANAGE: 'ferry.manage',
   MEETING_ROOMS_ASSIGN: 'meeting-rooms.assign',
   FLEET_TYPES_MANAGE: 'fleet.types.manage',
   MEETING_ROOMS_FACILITIES_MANAGE: 'meeting-rooms.facilities.manage',

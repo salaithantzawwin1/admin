@@ -346,6 +346,10 @@ enum NotificationType {
   SUPPLY_COLLECTED
   /// a ready-for-pickup request has been sitting uncollected
   SUPPLY_PICKUP_REMINDER
+  /// ferry start completed — one card to Administration (§11.1)
+  FERRY_STARTED
+  /// picked car never got its start photo/number — one card per trip (§11.2)
+  FERRY_START_STALLED
 }
 
 enum RequestDocType {
@@ -1324,6 +1328,7 @@ model Vehicle {
 
   driver           Driver?                 @relation(fields: [driverId], references: [id])
   assignments      CarAssignment[]
+  ferryTrips       FerryTrip[]
   expenses         CarExpense[]
   carRequests      CarRequest[]
   unavailabilities VehicleUnavailability[]
@@ -1371,6 +1376,7 @@ model Driver {
   vehicles       Vehicle[]
   carRequests    CarRequest[]
   carAssignments CarAssignment[]
+  ferryTrips     FerryTrip[]
   employee       Employee?       @relation("DriverEmployee", fields: [employeeId], references: [id])
   employeeId     String?         @db.Uuid
   absences       DriverAbsence[]
@@ -1380,6 +1386,67 @@ model Driver {
   department     Department?     @relation("DriverDepartment", fields: [departmentId], references: [id], onDelete: SetNull)
 
   @@map("drivers")
+}
+
+/// A driver-initiated car trip (the Telegram `/ferry` flow, plan FERRY_TRIP_PLAN §3).
+/// The row is written the moment the driver PICKS a car — not when the photo
+/// arrives — so a kill between photo and number loses nothing and the 15-minute
+/// stall alert has something to read. A leg counts only when its photo and its
+/// number are both present (D2); `status = OPEN` with `startOdoKm = null` is a
+/// capture in progress, not a completed trip.
+model FerryTrip {
+  id        String          @id @default(uuid()) @db.Uuid
+  driverId  String          @db.Uuid
+  vehicleId String          @db.Uuid
+  status    FerryTripStatus @default(OPEN)
+
+  startedAt  DateTime @default(now())
+  /// null while the start is incomplete (the pick opened the row)
+  startOdoKm Int?
+  /// UUID.ext under UPLOAD_PATH/ferry — written together with the photo
+  startOdoPhoto String?
+  endedAt     DateTime?
+  endOdoKm    Int?
+  endOdoPhoto String?
+
+  /// D1: the Administration card for a completed start, and for a stalled one.
+  /// These are the "already told them" flags, so a 5-minute cron tick can never
+  /// send a second card.
+  adminStartAt DateTime?
+  adminStallAt DateTime?
+  /// §11.2: the stall clock runs from the LAST thing that arrived (pick, photo or
+  /// number) — counting from the pick alone would alarm while the driver types.
+  lastActivityAt DateTime @default(now())
+  /// the one driver-side reminder per trip (§11.2)
+  driverNudgeAt DateTime?
+  /// §11.3 filters today's cancellations/corrections on this
+  updatedAt DateTime @updatedAt
+
+  /// who fixed the car, when, and why (D5: audit + a note, never a silent edit)
+  correctedById  String?   @db.Uuid
+  correctedAt    DateTime?
+  correctionNote String?
+
+  /// the Administration card in the chat, when one was sent
+  telegramMessageId String?
+  /// free text ("evening round", "workshop run")
+  note String?
+
+  driver  Driver  @relation(fields: [driverId], references: [id])
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id])
+
+  @@index([driverId, status])
+  @@index([vehicleId, startedAt])
+  @@map("ferry_trips")
+}
+
+enum FerryTripStatus {
+  /// driver is out with the car — waiting for the return reading
+  OPEN
+  /// returned, both readings recorded
+  CLOSED
+  /// started by mistake / corrected away — never counts in reports
+  CANCELLED
 }
 
 /// Planned non-availability of a VEHICLE (service, inspection, repair…).

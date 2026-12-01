@@ -48,6 +48,7 @@ const PERM_LABELS: Record<string, string> = {
   'fleet.manage': 'Manage fleet',
   'cars.assign': 'Assign vehicles/trips',
   'fleet.types.manage': 'Manage vehicle type master data',
+  'ferry.manage': 'Ferry trips — correct, cancel, see the Administration cards',
   'meeting-rooms.assign': 'Assign meeting rooms',
   'meeting-rooms.facilities.manage': 'Manage meeting-room facility master data',
   'inventory.read': 'View inventory',
