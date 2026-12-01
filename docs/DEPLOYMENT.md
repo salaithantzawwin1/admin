@@ -232,6 +232,44 @@ per-stack cooldown stops a crash loop from being restarted every 2 minutes; the 
 state is cleared as soon as a restart actually holds. Exit code is non-zero when a stack
 was still down at the end.
 
+## 5c. "Ping is gone in the morning" - the box lost mains power
+
+2026-12-01, twice (02:20 and 07:31 UTC): journald stops in the middle of a routine
+timer, `journalctl --list-boots` shows a brand-new boot a few minutes later, and there is
+**no** `Reached target Power-Off`, no `systemd-shutdown`, no `vmcore-dmesg.txt` in
+`/var/crash` (kdump is active). That is a hard power cut - not a hang, not a reboot. The
+last clean shutdown on this host was 2026-11-30 05:51.
+
+The BIOS then keeps the ASUS PRIME H610M-CS D4 **off** when mains comes back, so the
+machine sits dark until somebody presses the power button. Fixes, in order of value:
+
+1. **BIOS -> Advanced -> APM Configuration**
+   - `Restore AC Power Loss` = **Power On**  (the actual fix: it boots itself)
+   - `Power On By PCI-E` = **Enabled**       (Wake-on-LAN from S5)
+   - `ErP Ready` = **Disabled**              (otherwise the NIC has no power in S5)
+   - `Power On By RTC` = Enabled, if a fixed daily auto-boot is wanted as well
+2. **A small UPS** (600-800 VA is plenty). A cut is what killed it, and a UPS also keeps
+   the Postgres volume from an unclean stop.
+3. **Wake-on-LAN from the desk PC** - `tools/wake-ams.ps1` in the repo, scheduled task
+   `AMS AutoWake` every 5 minutes (ping, re-ping after 20 s, then magic packet, log in
+   `%LOCALAPPDATA%\AMSwake\wake.log`). It only helps once (1) is done **and** the NIC is
+   armed, which needs root:
+
+```bash
+sudo ethtool -s enp2s0 wol g                  # now
+sudo sed -i '/dhcp4: true/a\      wakeonlan: true' /etc/netplan/00-installer-config.yaml
+sudo netplan apply                            # persist across boots
+cat /sys/class/net/enp2s0/device/power/wakeup # want: enabled (it said "disabled")
+```
+
+Telling the three failure modes apart from the journal:
+
+| what the log shows | what happened | what to do |
+|---|---|---|
+| routine timer, then nothing; new boot id minutes later | **power cut** | BIOS `Restore AC Power Loss = Power On`, UPS |
+| `Reached target reboot.target` / `systemd-shutdown` | clean stop or reboot | find who ran it (`last -x`, `journalctl -b -1`) |
+| `vmcore-dmesg.txt` under `/var/crash/` | kernel panic | read the vmcore, then RAM/driver/kernel |
+
 ## 6. Deploy — Production (`:80`, project `ams`)
 
 ```bash
