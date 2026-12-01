@@ -457,6 +457,7 @@ Format: `YYYY-MM-DD · Phase · status · commit · note`
 2026-12-01 · P5 · ✅ · corrections · a wrong car needs a free window, a wrong kilo obeys the monotonic rule, cancel and correct stop at 30 days, both cars re-derived (7/7 on :8030); the ferry bot flow now has a regression test under `npm test`
 2026-12-01 · P6 · ✅ · fleet ferry tab · FerryTripsPanel + /fleet?tab=ferry; CSV export route on :8030 (`text/csv`, BOM, CRLF, filename by range), list 200 / 401 without the token, one probe row exported and deleted again; `tsc -b --force` clean
 2026-12-01 · tests · ✅ · test/run-all.js · `npm test` runs every suite even after a red one and exits 1 listing the failures (proved with a throwaway red suite: 1 / 2 suites passed, `✗ zz-probe-fail`, exit 1)
+2026-12-01 · P5 tests · ✅ · ferry-corrections.test.ts · the window-overlap, monotonic-km, 30-day and both-cars-re-derived rules run under `npm test` against the real `FerryService` (20 checks) instead of the throwaway probe
 ```
 
 Example of a finished line:

@@ -20,6 +20,7 @@ const SUITES = [
   'telegram-car-request',
   'telegram-joins',
   'ferry-telegram-flow',
+  'ferry-corrections',
   'procurement-pr',
   'workflow-amount-routing',
   'workflow-inbox',
