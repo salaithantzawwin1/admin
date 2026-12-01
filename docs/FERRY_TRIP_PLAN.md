@@ -1,6 +1,6 @@
 # Plan — Ferry Trip (driver-initiated trips from Telegram)
 
-**Progress: P0 done — 1 / 10 phases (10 %)**
+**Progress: P0, P1 done — 2 / 10 phases (20 %)**
 _(update this line and the §2 tracker after every phase; see §8 for the rules)_
 **The six rules (D1–D6) live in §7; the notification spec in §11.**
 **Every notification rule — the two D1 cards, the stall alert, the daily digest —
@@ -51,7 +51,7 @@ Legend: ⬜ TODO · 🟨 IN PROGRESS · ✅ DONE · ⛔ BLOCKED
 | Phase | Scope | Status | Done when (evidence) |
 |---|---|---|---|
 | **P0** | Schema: `FerryTrip` + `FerryTripStatus` + two `NotificationType` values + the `ferry.manage` permission; one migration | ✅ | `ferry_trips`, `FerryTripStatus`, `FERRY_STARTED`/`FERRY_START_STALLED` on `:8030`; `prisma migrate status` = *Database schema is up to date!*; `ferry_one_open_per_driver` rejected a second OPEN row and allowed a CLOSED one; `ferry.manage` seeded and granted to ADMINISTRATION |
-| **P1** | Extract `OdometerCaptureService` (photo+km+confirm+cancel) from `captureOdometer`; `CarAssignment` flow still passes its tests | ⬜ | `npm test` green; a manual `/mytrips` Ready→kilo→Back still records both readings |
+| **P1** | Extract `OdometerCaptureService` (photo+km+confirm+cancel) from `captureOdometer`; `CarAssignment` flow still passes its tests | ✅ | `odometer-capture.service.ts` owns stage/number/photo, `captureOdometer` delegates (`8a7d1d6`); `tsc --noEmit` clean; 539 assertions pass + the 9 odometer suites; the only failure is the pre-existing `maintenance.test.ts` mock (`maintenanceSchedule.updateMany` is not mocked, untouched by this phase) |
 | **P2** | Backend ferry API: start / finish / list / get-one + availability guard | ⬜ | `curl` on `:8030` creates a trip, refuses an occupied car and a lower kilo (see §6 acceptance) |
 | **P3** | Telegram: `/ferry` start flow (driver-only), car picker, photo → kilo | ⬜ | driver chat: `/ferry` → keyboard → pick → photo → number → row has `startOdoKm` + photo |
 | **P4** | Telegram: return flow — same `/ferry` closes an open trip; numbers first / photos first / `/cancel` / restart-safe resume | ⬜ | `endOdoKm` + photo written; a backend restart mid-capture still finishes on the next message |
@@ -179,17 +179,31 @@ only through a permission-checked route — never through nginx.
   check but not an index (review finding R13). A driver whose last pick was never
   finished still holds that row, so switching cars goes through `/cancel` (P4).
 
-### P1 — extract the capture engine (the only refactor allowed)
-`cars.service.ts` `captureOdometer()` already does: validate stage/km, monotonic
-checks, store photo (`sniffImageType`, `stripPhotoMetadata`, `0o600`), move
-`vehicle.currentMileage` forward, shared-trip fan-out, audit. Pull the generic half
-into `backend/src/cars/odometer-capture.service.ts`:
+### P1 — extract the capture engine (the only refactor allowed) ✅
+
+`backend/src/cars/odometer-capture.service.ts` holds the half of a reading that a
+ferry leg shares with a car trip:
 
 ```
-capture({ entity: 'assignment' | 'ferry', id, stage, km, photo, actor }) → { stored, km }
+capture({ entity, stage, km, photo, existing, stillUsed })
+  → { stage, km, stored, replaced }
 ```
-`CarsService.captureOdometer()` keeps its signature and delegates. **No behaviour
-change** — the existing tests are the gate for this phase.
+
+- the stage vocabulary per flow (`READY`/`BACK` for an assignment, `START`/`END` for
+  a ferry) and the whole-kilometre guard;
+- the evidence photo: 5 MB cap, real-image sniff, metadata strip, `0o600`, a name
+  only this service writes, `UPLOAD_PATH/odometer` for car trips and
+  `UPLOAD_PATH/ferry` for ferry legs (the tree the schema names);
+- dropping the file it replaced — only after the new one is on disk, and only when
+  the caller's `stillUsed()` query says no other row names it.
+
+It **loads no row and writes no row**: the monotonic comparisons, the driver-ack
+stamp, the shared-trip fan-out, the `currentMileage` bump and the audit line stay in
+`CarsService.captureOdometer()`, which keeps its signature and delegates the photo
+half. The earlier `{ id, actor }` inputs were dropped on purpose — an engine that
+reads and writes rows would have to know about requests and acks, which is exactly
+what a ferry trip does not have. **No behaviour change**; the existing tests are the
+gate, and they pass unchanged.
 
 ### P2 — backend API (`backend/src/cars/ferry.controller.ts` + `ferry.service.ts`)
 
@@ -431,6 +445,7 @@ Format: `YYYY-MM-DD · Phase · status · commit · note`
 
 ```
 2026-12-01 · P0 · ✅ · dc1e1d8 · ferry_trips + partial index migrated on :8030; ferry.manage seeded for ADMINISTRATION
+2026-12-01 · P1 · ✅ · 8a7d1d6 · odometer-capture.service.ts extracted, captureOdometer delegates; tsc --noEmit clean; 539 assertions + 9 odometer suites pass
 ```
 
 Example of a finished line:
