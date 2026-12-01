@@ -35,28 +35,35 @@ function waitingFor(iso: string) {
   const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
   if (mins < 60) return `${mins} min`;
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs} h ${mins % 60} min`;
+  if (hrs < 24) return mins % 60 ? `${hrs} h ${mins % 60} min` : `${hrs} h`;
   return `${Math.floor(hrs / 24)} d ${hrs % 24} h`;
 }
 
 /** Photos sit behind the bearer token, so they are fetched as a blob like the car ones. */
 function useFerryPhoto(tripId: string, stage: 'START' | 'END', name: string | null) {
   const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let created: string | null = null;
     let cancelled = false;
     setUrl(null);
+    setFailed(false);
     if (name) {
       void (async () => {
         try {
           const res = await fetch(`/api/cars/ferry/${tripId}/photo/${stage}`, {
             headers: { Authorization: `Bearer ${getToken() ?? ''}` },
           });
-          if (!res.ok) return;
+          if (!res.ok) {
+            if (!cancelled) setFailed(true);
+            return;
+          }
           created = URL.createObjectURL(await res.blob());
           if (!cancelled) setUrl(created);
         } catch {
-          /* a missing photo never breaks the drawer */
+          /* a missing photo never breaks the drawer — but it must not read as
+             "loading" forever either, so the placeholder says so */
+          if (!cancelled) setFailed(true);
         }
       })();
     }
@@ -65,13 +72,13 @@ function useFerryPhoto(tripId: string, stage: 'START' | 'END', name: string | nu
       if (created) URL.revokeObjectURL(created);
     };
   }, [tripId, stage, name]);
-  return url;
+  return { url, failed };
 }
 
 function LegPhoto({ trip, stage }: { trip: FerryTrip; stage: 'START' | 'END' }) {
   const name = stage === 'START' ? trip.startOdoPhoto : trip.endOdoPhoto;
   const stamp = stage === 'START' ? trip.startedAt : trip.endedAt;
-  const url = useFerryPhoto(trip.id, stage, name);
+  const { url, failed } = useFerryPhoto(trip.id, stage, name);
   const [zoom, setZoom] = useState(false);
   const label = stage === 'START' ? 'Start dashboard' : 'Return dashboard';
   return (
@@ -90,7 +97,7 @@ function LegPhoto({ trip, stage }: { trip: FerryTrip; stage: 'START' | 'END' }) 
         </button>
       ) : (
         <div className="h-28 rounded-lg border border-dashed border-gray-200 bg-gray-50 flex items-center justify-center text-[11px] text-gray-400">
-          {name ? 'loading…' : 'no photo'}
+          {!name ? 'no photo' : failed ? 'photo unavailable' : 'loading…'}
         </div>
       )}
       {zoom && url && (
@@ -289,7 +296,9 @@ export function FerryTripsPanel({
         ))}
       </Table>
 
-      {opened && (
+      {/* the confirmation sits above the drawer: hiding the drawer while it is
+          open keeps one Escape from closing both, and the drawer comes back */}
+      {opened && !dialog && (
         <Modal
           title={`Ferry trip · ${opened.vehicle?.vehicleNo ?? 'car'} · ${opened.driver?.name ?? 'driver'}`}
           onClose={() => { setOpenId(null); setDialog(null); }}
