@@ -232,16 +232,23 @@ per-stack cooldown stops a crash loop from being restarted every 2 minutes; the 
 state is cleared as soon as a restart actually holds. Exit code is non-zero when a stack
 was still down at the end.
 
-## 5c. "Ping is gone in the morning" - the box lost mains power
+## 5c. "Ping is gone in the morning" - the box stops dead
 
 2026-12-01, twice (02:20 and 07:31 UTC): journald stops in the middle of a routine
 timer, `journalctl --list-boots` shows a brand-new boot a few minutes later, and there is
 **no** `Reached target Power-Off`, no `systemd-shutdown`, no `vmcore-dmesg.txt` in
-`/var/crash` (kdump is active). That is a hard power cut - not a hang, not a reboot. The
-last clean shutdown on this host was 2026-11-30 05:51.
+`/var/crash` (kdump is active). That is a hard, non-graceful stop: either the supply dropped or the board cut
+itself off. It is not a hang that logged, and not a reboot - the last clean shutdown on
+this host was 2026-11-30 05:51.
 
-The BIOS then keeps the ASUS PRIME H610M-CS D4 **off** when mains comes back, so the
-machine sits dark until somebody presses the power button. Fixes, in order of value:
+A third stop the same day (09:41:38 UTC, in the middle of an SSH session that was only
+running read-only checks) carries the identical signature: journal ends, no shutdown
+sequence, fresh boot id at 09:44:29. Three abrupt stops in one day, one of them while the
+box was idle, is not a scheduled power cut - treat it as the hardware (PSU/thermal), and
+watch it with the hardware watchdog instead of trusting it.
+
+The BIOS then keeps the ASUS PRIME H610M-CS D4 **off** after any of these, so the machine
+sits dark until somebody presses the power button. Fixes, in order of value:
 
 1. **BIOS -> Advanced -> APM Configuration**
    - `Restore AC Power Loss` = **Power On**  (the actual fix: it boots itself)
@@ -256,11 +263,15 @@ machine sits dark until somebody presses the power button. Fixes, in order of va
    armed, which needs root:
 
 ```bash
-sudo ethtool -s enp2s0 wol g                  # now
-sudo sed -i '/dhcp4: true/a\      wakeonlan: true' /etc/netplan/00-installer-config.yaml
-sudo netplan apply                            # persist across boots
-cat /sys/class/net/enp2s0/device/power/wakeup # want: enabled (it said "disabled")
+sudo bash scripts/server/enable-wol.sh --apply   # dry run without --apply
+cat /sys/class/net/enp2s0/device/power/wakeup    # want: enabled (it said "disabled")
 ```
+
+That script arms it now with `ethtool -s enp2s0 wol g` and makes it survive boots with
+`/etc/systemd/network/10-wol.link` (`[Link] WakeOnLan=magic`). It deliberately does **not**
+touch netplan: `/etc/netplan/00-installer-config.yaml` is `0600 root`, and a YAML typo
+there takes the network - and the SSH session - with it. Rehearse the file it writes with
+`LINK_DIR=/tmp/np bash scripts/server/enable-wol.sh --simulate`.
 
 Telling the three failure modes apart from the journal:
 
@@ -269,6 +280,36 @@ Telling the three failure modes apart from the journal:
 | routine timer, then nothing; new boot id minutes later | **power cut** | BIOS `Restore AC Power Loss = Power On`, UPS |
 | `Reached target reboot.target` / `systemd-shutdown` | clean stop or reboot | find who ran it (`last -x`, `journalctl -b -1`) |
 | `vmcore-dmesg.txt` under `/var/crash/` | kernel panic | read the vmcore, then RAM/driver/kernel |
+
+## 5d. Backups - what exists, and the gap
+
+`crontab` on the server, daily:
+
+```bash
+0 20 * * *  bash scripts/server/backup-db.sh       >> backups/backup.log
+10 20 * * * bash scripts/server/backup-uploads.sh  >> backups/backup.log
+```
+
+State verified on 2026-12-01 (`python3 scripts/server/check-db-health.py`):
+
+- newest DB dump `backups/ams-prod_2026-11-30_200001.sql.gz` - gzip intact, 80
+  `CREATE TABLE` + 80 `COPY` blocks, every table present
+- newest uploads archive `backups/ams-uploads_2026-11-30_201001.tgz` - 35 files, `tar -t`
+  clean
+- both databases read page-for-page with no error (`pg_dump` full read: prod 3.1 MB,
+  test 0.2 MB); both came back from the crash with `redo done` and no corruption marker
+
+The gaps, in order of risk:
+
+1. **No offsite copy.** `backups/` lives on the same disk as the database - one dead disk
+   or one bad `rm` loses both. Copy the nightly files somewhere else (another PC's share,
+   a USB disk, `rclone` to any cloud), then delete local ones older than a week.
+2. **Up to 24 h of loss.** The last dump predates any incident that happens during the
+   day; the two 2026-12-01 stops lost nothing only because Postgres replays its WAL on
+   boot (it recovered to the last committed transaction).
+3. **Never restored.** Integrity is checked, a real restore is not. Do one now and then:
+   `zcat backups/<dump>.sql.gz | docker exec -i ams-test-db-1 psql -U <user> -d ams` and
+   look at the app on `:8030`.
 
 ## 6. Deploy — Production (`:80`, project `ams`)
 
