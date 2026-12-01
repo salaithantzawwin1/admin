@@ -2482,9 +2482,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    *  lets the /car form track its live card without exposing call(). */
   lastSentMessageId?: number;
 
-  async sendRaw(chatId: string, text: string, extra: Record<string, unknown> = {}) {
+  async sendRaw(chatId: string, text: string, extra: Record<string, unknown> = {}): Promise<boolean> {
     const sent = await this.call<{ message_id?: number }>('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...extra });
-    if (sent?.message_id) this.lastSentMessageId = sent.message_id;
+    if (!sent?.message_id) return false;
+    this.lastSentMessageId = sent.message_id;
+    return true;
   }
 
   /**

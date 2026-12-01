@@ -30,6 +30,7 @@ const DRIVER_ACTOR: FerryActor = { username: 'driver-telegram' };
 const NOT_DRIVER = '⛔ /ferry ကို ယာဉ်မောင်း အကောင့်သာ အသုံးပြုနိုင်သည်';
 const ASK_PHOTO = '📷 မထွက်ခွာမီ odometer ဓာတ်ပုံကို ပို့ပါ';
 const ASK_NUMBER = '🔢 ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210) · /cancel ဖြင့် ပယ်ဖျက်';
+const ASK_RETURN_PHOTO = '🏁 ရုံးပြန်ရောက် — odometer ဓာတ်ပုံကို ပို့ပါ';
 const NO_CARS = '🚫 ယခု အားနေသော ကား မရှိပါ — Administration ကို အကြောင်းကြားပါ';
 
 @Injectable()
@@ -76,10 +77,8 @@ export class FerryTelegramService {
         await this.askNext(chatId, open);
         return true;
       }
-      await this.say(
-        chatId,
-        `🚐 ${escapeHtml(open.vehicle.vehicleNo)} ဖြင့် ထွက်ခွာနေဆဲ — ပြန်ရောက် odometer ပြီးမှ ခရီးအသစ် စနိုင်သည် (/cancel ဖြင့် ပယ်ဖျက်)`,
-      );
+      // R21: a complete start is the return leg — never a dead-end message
+      await this.askReturn(chatId, open);
       return true;
     }
 
@@ -103,16 +102,23 @@ export class FerryTelegramService {
 
   /** `ferry:pick:<vehicleId>` — the pick opens the row, nothing else (D1: no card yet). */
   async handleCallback(data: string, chatId: string): Promise<boolean> {
-    const [, action, vehicleId] = data.split(':');
-    if (action !== 'pick' || !vehicleId) return false;
+    const [, action, value] = data.split(':');
 
     const driver = await this.driverOf(chatId);
     if (!driver) {
       await this.say(chatId, NOT_DRIVER);
       return true;
     }
+    // ✖️ on the long-open return card — the driver's own trip only
+    if (action === 'cancel' && value) {
+      const open = await this.openTripOf(driver.id);
+      if (!open || open.id !== value) return false;
+      await this.handleCancel(chatId);
+      return true;
+    }
+    if (action !== 'pick' || !value) return false;
     try {
-      await this.ferry.startForDriver(driver.id, vehicleId, DRIVER_ACTOR);
+      await this.ferry.startForDriver(driver.id, value, DRIVER_ACTOR);
     } catch (e) {
       await this.say(chatId, '⛔ ' + escapeHtml((e as Error).message));
       return true;
@@ -121,20 +127,26 @@ export class FerryTelegramService {
     return true;
   }
 
-  /** A dashboard photo while this driver's start leg still has no file. */
+  /** A dashboard photo for whichever leg is waiting for one (start or return). */
   async handlePhoto(chatId: string, photo: { buffer: Buffer; size: number }): Promise<boolean> {
     const driver = await this.driverOf(chatId);
     if (!driver) return false;
     const trip = await this.openTripOf(driver.id);
-    if (!trip || trip.startOdoPhoto) return false;
+    if (!trip) return false;
+
+    const startDone = trip.startOdoKm != null && !!trip.startOdoPhoto;
+    if (startDone ? trip.endOdoPhoto : trip.startOdoPhoto) return false; // that file is already on the row
 
     try {
-      const result = await this.ferry.attachStart(trip.id, { photo }, DRIVER_ACTOR, driver.id);
+      const result = startDone
+        ? await this.ferry.attachEnd(trip.id, { photo }, DRIVER_ACTOR, driver.id)
+        : await this.ferry.attachStart(trip.id, { photo }, DRIVER_ACTOR, driver.id);
       if (!result.complete) {
         await this.say(chatId, ASK_NUMBER);
         return true;
       }
-      await this.finishStart(chatId, trip.id);
+      if (startDone) await this.finishEnd(chatId, trip.id);
+      else await this.finishStart(chatId, trip.id);
       return true;
     } catch (e) {
       await this.say(chatId, '⛔ ' + escapeHtml((e as Error).message));
@@ -142,7 +154,7 @@ export class FerryTelegramService {
     }
   }
 
-  /** A bare number while this driver's start leg still has no reading (number-first is fine). */
+  /** A bare number for whichever leg is waiting for one (number-first is fine on both). */
   async handleText(chatId: string, text: string): Promise<boolean> {
     if (text === '/cancel') return this.handleCancel(chatId);
     const digits = text.replace(/[,\s]/g, '');
@@ -151,15 +163,21 @@ export class FerryTelegramService {
     const driver = await this.driverOf(chatId);
     if (!driver) return false;
     const trip = await this.openTripOf(driver.id);
-    if (!trip || trip.startOdoKm != null) return false;
+    if (!trip) return false;
+
+    const startDone = trip.startOdoKm != null && !!trip.startOdoPhoto;
+    if (startDone ? trip.endOdoKm != null : trip.startOdoKm != null) return false; // that reading is already there
 
     try {
-      const result = await this.ferry.attachStart(trip.id, { km: digits }, DRIVER_ACTOR, driver.id);
+      const result = startDone
+        ? await this.ferry.attachEnd(trip.id, { km: digits }, DRIVER_ACTOR, driver.id)
+        : await this.ferry.attachStart(trip.id, { km: digits }, DRIVER_ACTOR, driver.id);
       if (!result.complete) {
-        await this.say(chatId, ASK_PHOTO);
+        await this.say(chatId, startDone ? ASK_RETURN_PHOTO : ASK_PHOTO);
         return true;
       }
-      await this.finishStart(chatId, trip.id);
+      if (startDone) await this.finishEnd(chatId, trip.id);
+      else await this.finishStart(chatId, trip.id);
       return true;
     } catch (e) {
       await this.say(chatId, '⛔ ' + escapeHtml((e as Error).message));
@@ -216,6 +234,46 @@ export class FerryTelegramService {
 
   private async askNext(chatId: string, trip: { startOdoPhoto: string | null; startOdoKm: number | null }) {
     await this.say(chatId, !trip.startOdoPhoto ? ASK_PHOTO : ASK_NUMBER);
+  }
+
+  /**
+   * `🏁 ရုံးပြန်ရောက်` — the return leg. A trip open for 12 h or more also shows
+   * its duration and a ✖️, so the driver can clear a trip he never finished (P4).
+   * No time gate (§7 D3): a night return is fine, the card only reports hours.
+   */
+  private async askReturn(
+    chatId: string,
+    trip: { id: string; startedAt: Date; endOdoPhoto: string | null; vehicle: { vehicleNo: string } },
+  ) {
+    const hours = (Date.now() - trip.startedAt.getTime()) / 3_600_000;
+    const long = hours >= 12;
+    const lines = [`🏁 ရုံးပြန်ရောက် — ${escapeHtml(trip.vehicle.vehicleNo)}`];
+    if (long) lines.push(`⏱ ${Math.round(hours)} နာရီကြာ ထွက်ခွာနေသည်`);
+    lines.push(!trip.endOdoPhoto ? ASK_RETURN_PHOTO : ASK_NUMBER);
+    await this.telegram.sendRaw(
+      chatId,
+      lines.join('\n'),
+      long
+        ? { reply_markup: { inline_keyboard: [[{ text: '✖️ ပယ်ဖျက်', callback_data: `ferry:cancel:${trip.id}` }]] } }
+        : {},
+    );
+  }
+
+  /** The return leg closed the trip — no Administration card; the 17:40 digest lists it (§11.1). */
+  private async finishEnd(chatId: string, tripId: string) {
+    const trip = await this.prisma.ferryTrip.findUnique({
+      where: { id: tripId },
+      include: { vehicle: { select: { vehicleNo: true } } },
+    });
+    if (!trip) return;
+    const from = (trip.startOdoKm ?? 0).toLocaleString();
+    const to = (trip.endOdoKm ?? 0).toLocaleString();
+    const km = trip.startOdoKm != null && trip.endOdoKm != null ? trip.endOdoKm - trip.startOdoKm : null;
+    const hours = trip.endedAt ? (trip.endedAt.getTime() - trip.startedAt.getTime()) / 3_600_000 : null;
+    const parts = [`✅ ပြန်ရောက် မှတ်တမ်းတင်ပြီး — ${escapeHtml(trip.vehicle.vehicleNo)}`, `${from} → ${to} km`];
+    if (km != null) parts.push(`(${km.toLocaleString()} km)`);
+    if (hours != null) parts.push(`· ${hours < 1 ? Math.round(hours * 60) + ' မိနစ်' : Math.round(hours) + ' နာရီ'}`);
+    await this.say(chatId, parts.join(' ') + '\nခရီးအသစ် စဖို့ /ferry ရိုက်ပါ');
   }
 
   /** Both halves are on the row: tell the driver, then the one Administration card (§11.1). */

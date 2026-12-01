@@ -1,6 +1,6 @@
 # Plan — Ferry Trip (driver-initiated trips from Telegram)
 
-**Progress: P0–P3 done — 4 / 10 phases (40 %)**
+**Progress: P0–P4 done — 5 / 10 phases (50 %)**
 _(update this line and the §2 tracker after every phase; see §8 for the rules)_
 **The six rules (D1–D6) live in §7; the notification spec in §11.**
 **Every notification rule — the two D1 cards, the stall alert, the daily digest —
@@ -54,7 +54,7 @@ Legend: ⬜ TODO · 🟨 IN PROGRESS · ✅ DONE · ⛔ BLOCKED
 | **P1** | Extract `OdometerCaptureService` (photo+km+confirm+cancel) from `captureOdometer`; `CarAssignment` flow still passes its tests | ✅ | `odometer-capture.service.ts` owns stage/number/photo, `captureOdometer` delegates (`8a7d1d6`); `tsc --noEmit` clean; 539 assertions pass + the 9 odometer suites; the only failure is the pre-existing `maintenance.test.ts` mock (`maintenanceSchedule.updateMany` is not mocked, untouched by this phase) |
 | **P2** | Backend ferry API: start / finish / list / get-one + availability guard | ✅ | `ferry.service.ts` + `ferry.controller.ts` (`cc6fee5`); service probe 11/11 on `:8030` (D4 guards, D2 partial vs complete leg, close frees car+driver and bumps the kilo); HTTP: list/get/photo `200 image/jpeg`, `PATCH` km → distance 50 + note + audit, wrong car moved the trip and re-derived 1040→950 / 0→1040, 31-day trip `400`, employee `403`, cancel → `CANCELLED` + car `AVAILABLE`; `tsc` clean, 539 assertions pass (only the pre-existing `maintenance.test.ts` mock failure) |
 | **P3** | Telegram: `/ferry` start flow (driver-only), car picker, photo → kilo | ✅ | `ferry-telegram.service.ts` (`b44a3ab`); probe on `:8030` 15/15 — non-driver and ON_LEAVE/INACTIVE refused, picker lists only free cars (sorted by plate), pick opens the row + takes the car, photo-then-number and number-then-photo both complete, a second pick/`/ferry` while open is refused, `/cancel` frees the car, the `FERRY_STARTED` card is claimed once and re-sending is blocked; boot log maps the 5 routes, `tsc` clean, 539 assertions pass (same pre-existing `maintenance.test.ts` failure) |
-| **P4** | Telegram: return flow — same `/ferry` closes an open trip; numbers first / photos first / `/cancel` / restart-safe resume | ⬜ | `endOdoKm` + photo written; a backend restart mid-capture still finishes on the next message |
+| **P4** | Telegram: return flow — same `/ferry` closes an open trip; numbers first / photos first / `/cancel` / restart-safe resume | ✅ | probe on `:8030` 9/9 — an unfinished start is resumed (never sent to the return leg); a complete one gets the `🏁 ရုံးပြန်ရောက်` card; the return number and photo close the trip in either order (a number alone stays `OPEN`); a below-departure reading is refused; a fresh service instance resumes from the row; a 12 h+ card carries the duration and a `✖️` that cancels (another driver’s is ignored); no Administration card on a return; `sendRaw()` now returns a boolean (R25) |
 | **P5** | Admin correction API: change vehicle, fix km, replace photo, close/cancel — all audited | ⬜ | `PATCH /api/cars/ferry/:id` fixes the car; `audit_logs` has the old/new row; `currentMileage` of both cars recomputed |
 | **P6** | Web UI: Fleet → “Ferry trips” tab (list + filter) and “Edit” dialog | ⬜ | on `:8030`: list shows the trips, edit changes the car and the kilo, photo preview opens |
 | **P7** | Reporting: `GET /api/cars/usage` and the dashboard count ferry km; daily “no kilo yet” nudge | ⬜ | a month total equals assignment km + ferry km (checked by hand on one vehicle) |
@@ -285,7 +285,7 @@ assignment Ready/Back capture is waiting would silently throw that capture away.
 P3 must check the armed capture first and answer
 `⚠️ Odometer မှတ်တမ်း မပြီးသေးပါ — ဂဏန်း ရိုက်ထည့်ပါ သို့မဟုတ် /cancel` instead of starting a new flow.
 
-### P4 — Telegram return / evening round
+### P4 — Telegram return / evening round ✅
 
 `/ferry` is **state-aware**, one command for both legs:
 
@@ -452,6 +452,7 @@ Format: `YYYY-MM-DD · Phase · status · commit · note`
 2026-12-01 · P1 · ✅ · 8a7d1d6 · odometer-capture.service.ts extracted, captureOdometer delegates; tsc --noEmit clean; 539 assertions + 9 odometer suites pass
 2026-12-01 · P2 · ✅ · cc6fee5 · ferry service + 5 ferry.manage routes on :8030; 11/11 service checks, HTTP corrections/cancel/photo verified; storePhoto() split out of the engine
 2026-12-01 · P3 · ✅ · b44a3ab · /ferry start flow on :8030 (picker, photo/number in either order, one card, /cancel); ON_LEAVE/INACTIVE and off-road correction targets now refused
+2026-12-01 · P4 · ✅ · state-aware /ferry · return leg closes the trip (9/9 on :8030), a restart resumes from the row, the 12 h card carries ✖️, `sendRaw()` returns success (R25)
 ```
 
 Example of a finished line:
@@ -603,7 +604,8 @@ Three behaviours that make it safe to run every 5 minutes:
    }                                                 // failure: stays NULL → next tick retries
    ```
 
-   **`sendRaw()` cannot be used as-is for this.** Today it is
+   **`sendRaw()` could not be used as-is for this** — P4 landed the fix, it now
+   returns `Boolean(sent?.message_id)`; before that it was
    `async sendRaw(chatId, text, extra)` → `await this.call(...)` → returns `undefined`,
    and `call()` swallows every Telegram error and returns `null` (`telegram.service.ts:208-2426`).
    P4 therefore has to change it to `return sent` (the `message_id` object) or return
