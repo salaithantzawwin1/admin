@@ -5,7 +5,6 @@ import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { TelegramService } from '../telegram/telegram.service';
-import { Actor } from '../org/org.service';
 import { OdometerCaptureService } from './odometer-capture.service';
 import { ODO_FILE_NAME } from './odometer-files';
 import { liveRideWhere } from './overdue.util';
@@ -24,6 +23,16 @@ import { liveRideWhere } from './overdue.util';
  * with photo + number), D4 (one open trip per driver, no live assignment) and
  * D5 (a correction needs a note, a driver, and stays inside 30 days).
  */
+/**
+ * Who performed the write: a real user from the routes, or the bot, which has no
+ * account behind it (R30) — so `userId` is optional and the audit row keeps the
+ * username only.
+ */
+export interface FerryActor {
+  userId?: string;
+  username: string;
+}
+
 export type FerryStage = 'START' | 'END';
 export type FerryStatus = 'OPEN' | 'CLOSED' | 'CANCELLED';
 
@@ -141,11 +150,11 @@ export class FerryService {
   // ---------- the driver's side (called by the bot, never by a route) ----------
 
   /** D4: a driver may hold one open trip and no live assignment; the car must be free. */
-  async startForDriver(driverId: string, vehicleId: string, actor: Actor) {
+  async startForDriver(driverId: string, vehicleId: string, actor: FerryActor) {
     const [driver, vehicle] = await Promise.all([
       this.prisma.driver.findUnique({
         where: { id: driverId },
-        select: { id: true, name: true, telegramChatId: true },
+        select: { id: true, name: true, status: true, telegramChatId: true },
       }),
       this.prisma.vehicle.findUnique({
         where: { id: vehicleId },
@@ -154,6 +163,13 @@ export class FerryService {
     ]);
     if (!driver) throw new NotFoundException('Driver not found');
     if (!vehicle) throw new NotFoundException('Vehicle not found');
+    // a driver on leave / deactivated must not take a car out, even from the bot
+    // (same set the assignment driver picker hides — telegram-car-actions:812)
+    if (driver.status === 'ON_LEAVE' || driver.status === 'INACTIVE') {
+      throw new ConflictException(
+        driver.name + ' is ' + driver.status + ' — a driver on leave or inactive cannot start a ferry trip',
+      );
+    }
 
     const [openTrip, driverRide, vehicleRide, vehicleTrip] = await Promise.all([
       this.prisma.ferryTrip.findFirst({ where: { driverId, status: 'OPEN' }, select: { id: true, startedAt: true } }),
@@ -203,7 +219,7 @@ export class FerryService {
    * both the photo and the number are on the row — the caller (bot) decides what
    * to ask for next from `complete`.
    */
-  async attachStart(tripId: string, input: FerryLegInput, actor: Actor, driverId?: string) {
+  async attachStart(tripId: string, input: FerryLegInput, actor: FerryActor, driverId?: string) {
     const trip = await this.loadForLeg(tripId, driverId);
     const km = this.kmOf(input.km);
     const stored = input.photo?.buffer?.length ? await this.storePhoto(input.photo, trip.startOdoPhoto) : trip.startOdoPhoto;
@@ -250,7 +266,7 @@ export class FerryService {
   }
 
   /** The return leg closes the trip only with photo + number (D2) — never on a number alone. */
-  async attachEnd(tripId: string, input: FerryLegInput, actor: Actor, driverId?: string) {
+  async attachEnd(tripId: string, input: FerryLegInput, actor: FerryActor, driverId?: string) {
     const trip = await this.loadForLeg(tripId, driverId);
     const km = this.kmOf(input.km);
     if (km == null && !input.photo?.buffer?.length) {
@@ -306,7 +322,7 @@ export class FerryService {
   }
 
   /** The driver clears his own mis-start (P4 `/cancel`). */
-  async cancelForDriver(tripId: string, driverId: string, actor: Actor) {
+  async cancelForDriver(tripId: string, driverId: string, actor: FerryActor) {
     const trip = await this.prisma.ferryTrip.findUnique({ where: { id: tripId }, select: { driverId: true } });
     if (!trip) throw new NotFoundException('Ferry trip not found');
     if (trip.driverId !== driverId) throw new ConflictException('That ferry trip belongs to another driver');
@@ -316,7 +332,7 @@ export class FerryService {
   // ---------- Administration ----------
 
   /** P5.3: a trip that never happened is cancelled, never deleted (D5). */
-  async cancel(tripId: string, note: string, actor: Actor, opts: { notifyDriver?: boolean } = {}) {
+  async cancel(tripId: string, note: string, actor: FerryActor, opts: { notifyDriver?: boolean } = {}) {
     const text = (note ?? '').trim();
     if (text.length < 2) throw new BadRequestException('A cancellation needs a short note');
     const trip = await this.findTrip(tripId);
@@ -347,7 +363,7 @@ export class FerryService {
   }
 
   /** P5.1/P5.2: wrong car or wrong kilo — photos travel, both cars' mileage is re-derived. */
-  async correct(tripId: string, input: FerryCorrectInput, actor: Actor) {
+  async correct(tripId: string, input: FerryCorrectInput, actor: FerryActor) {
     const note = (input.note ?? '').trim();
     if (note.length < 2) throw new BadRequestException('A correction needs a short note');
 
@@ -382,6 +398,11 @@ export class FerryService {
         select: { id: true, vehicleNo: true, brandModel: true, status: true },
       });
       if (!vehicle) throw new NotFoundException('Vehicle not found');
+      // a car that is off the road cannot become the corrected car: the reading
+      // would attach to a vehicle nobody was driving
+      if (vehicle.status === 'OUT_OF_SERVICE' || vehicle.status === 'UNDER_MAINTENANCE') {
+        throw new ConflictException(vehicle.vehicleNo + ' is ' + vehicle.status + ' — pick a car that is in service');
+      }
       const [ride, other] = await Promise.all([
         this.prisma.carAssignment.findFirst({ where: { vehicleId: newVehicleId, ...liveRideWhere }, select: { id: true } }),
         this.prisma.ferryTrip.findFirst({

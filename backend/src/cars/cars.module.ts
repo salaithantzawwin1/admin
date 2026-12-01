@@ -15,6 +15,7 @@ import { OdometerReaderService } from './odometer-reader.service';
 import { OdometerCaptureService } from './odometer-capture.service';
 import { FerryController } from './ferry.controller';
 import { FerryService } from './ferry.service';
+import { FerryTelegramService } from './ferry-telegram.service';
 import { OdometerSevenSegService } from './odometer-7seg/seven-seg.service';
 import { OdometerTrainingController } from './odometer-7seg/training.controller';
 
@@ -39,6 +40,7 @@ export { CarsService } from './cars.service';
     OdometerReaderService,
     OdometerCaptureService,
     FerryService,
+    FerryTelegramService,
   ],
   exports: [CarsService],
 })
@@ -49,6 +51,7 @@ export class CarsModule implements OnModuleInit, OnApplicationBootstrap {
     private tgActions: TelegramCarActionsService,
     private telegram: TelegramService,
     private ocr: OdometerReaderService,
+    private ferryTg: FerryTelegramService,
   ) {
     // 🛣️ the driver's Telegram photo + kilo lands on the same capture path the
     // Administration panel uses (validation, evidence photo, audit trail)
@@ -100,5 +103,7 @@ export class CarsModule implements OnModuleInit, OnApplicationBootstrap {
   /** Telegram approve/assign surface — wires into the Telegram poll loop. */
   onApplicationBootstrap() {
     this.tgActions.wire();
+    // 🚐 /ferry — the driver's Telegram entry to the ferry service (P3)
+    this.ferryTg.wire();
   }
 }

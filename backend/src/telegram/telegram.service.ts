@@ -139,6 +139,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       actor: { username: string },
     ): Promise<unknown>;
   };
+  /** 🚐 Ferry trips (docs/FERRY_TRIP_PLAN.md P3) — wired by CarsModule → FerryTelegramService. */
+  ferryRef?: {
+    handleCommand(chatId: string): Promise<boolean>;
+    handleCallback(data: string, chatId: string): Promise<boolean>;
+    handlePhoto(chatId: string, photo: { buffer: Buffer; size: number }): Promise<boolean>;
+    handleText(chatId: string, text: string): Promise<boolean>;
+    handleCancel(chatId: string): Promise<boolean>;
+    hasOpenTrip(chatId: string): Promise<boolean>;
+  };
   /** AnnouncementsService (wired by AnnouncementsModule) — audience checks for ack buttons. */
   announcementsRef?: { listMine(actor: { userId: string; username: string }): Promise<Array<{ id: string }>> };
   private polling = false;
@@ -342,6 +351,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         );
         return;
       }
+      // 🚐 ferry car picker (ferry:pick:<vehicleId>)
+      if (u.callback_query.data.startsWith('ferry:')) {
+        await this.ferryRef
+          ?.handleCallback(u.callback_query.data, chatId)
+          .catch((err) => this.logger.warn(`ferry callback failed: ${(err as Error).message}`));
+        return;
+      }
       await this.handleCallback(u.callback_query.data, String(u.callback_query.from.id), u.callback_query.id);
       return;
     }
@@ -386,6 +402,23 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return;
       }
     }
+    // 🚐 a photo for the driver's open ferry start (the trip row holds the half-capture)
+    if (u.message?.photo?.length && this.ferryRef) {
+      const hasTrip = await this.ferryRef.hasOpenTrip(chatId).catch(() => false);
+      if (hasTrip) {
+        const best = [...u.message.photo].sort((a, b) => (b.file_size ?? 0) - (a.file_size ?? 0))[0];
+        const photo = best ? await this.fetchPhoto(best.file_id).catch(() => null) : null;
+        if (photo) {
+          const handled = await this.ferryRef
+            .handlePhoto(chatId, { buffer: photo.buffer, size: photo.buffer.length })
+            .catch(() => false);
+          if (handled) {
+            await this.markInbound(rec?.id, 'ODOMETER');
+            return;
+          }
+        }
+      }
+    }
     if (!text) return;
     this.logger.log(`TG text update from ${chatId}: "${text}"`);
     // 🛣️ an armed odometer capture — the next number IS the reading (photo first).
@@ -395,6 +428,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const bareNumber = /^\d{1,7}$/.test(text.replace(/[,\s]/g, ''));
     if (this.pendingOdo.has(chatId) || bareNumber || text === '/cancel') {
       const handled = await this.handleOdoText(chatId, text).catch(() => false);
+      if (handled) {
+        await this.markInbound(rec?.id, 'ODOMETER');
+        return;
+      }
+    }
+    // 🚐 a bare number or /cancel for the driver's open ferry trip
+    if ((bareNumber || text === '/cancel') && this.ferryRef) {
+      const handled = await this.ferryRef.handleText(chatId, text).catch(() => false);
       if (handled) {
         await this.markInbound(rec?.id, 'ODOMETER');
         return;
@@ -438,6 +479,27 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }
       await this.markInbound(rec?.id, 'COMMAND');
       await this.carRequests.handleText('/cancel', chatId).catch(() => undefined);
+    }
+    // 🚐 /ferry — the driver's own trip; the chat binding is the authorisation (R30)
+    if (/^\/ferry(@\w+)?$/i.test(text)) {
+      await this.markInbound(rec?.id, 'COMMAND');
+      // R2: a new command must not silently throw an armed odometer capture away
+      if (this.pendingOdo.has(chatId)) {
+        await this.call('sendMessage', {
+          chat_id: chatId,
+          text: '⚠️ Odometer မှတ်တမ်း မပြီးသေးပါ — ဂဏန်း ရိုက်ထည့်ပါ သို့မဟုတ် /cancel',
+          parse_mode: 'HTML',
+        });
+        return;
+      }
+      const handled = await this.ferryRef?.handleCommand(chatId).catch((err) => {
+        this.logger.warn(`ferry command failed: ${(err as Error).message}`);
+        return false;
+      });
+      if (!handled) {
+        await this.sendRaw(chatId, '⛔ /ferry ကို ယာဉ်မောင်း အကောင့်သာ အသုံးပြုနိုင်သည်').catch(() => undefined);
+      }
+      return;
     }
     // slash commands (except /start — the bind/join flow owns it)
     if (text.startsWith('/') && !text.startsWith('/start')) {
