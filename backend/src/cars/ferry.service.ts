@@ -337,6 +337,7 @@ export class FerryService {
     if (text.length < 2) throw new BadRequestException('A cancellation needs a short note');
     const trip = await this.findTrip(tripId);
     if (trip.status === 'CANCELLED') throw new ConflictException('This ferry trip is already cancelled');
+    this.assertInsideCorrectionWindow(trip.startedAt);
 
     await this.prisma.ferryTrip.update({
       where: { id: trip.id },
@@ -345,7 +346,7 @@ export class FerryService {
     await this.releaseVehicle(trip.vehicleId);
     await this.releaseDriver(trip.driverId);
     // a cancelled trip never counts, so the car's number goes back to what is left
-    await this.recomputeMileage(trip.vehicleId);
+    await this.recomputeMileage(trip.vehicleId, trip.endOdoKm);
 
     await this.audit.log({
       userId: actor.userId,
@@ -369,10 +370,7 @@ export class FerryService {
 
     const trip = await this.findTrip(tripId);
     if (trip.status === 'CANCELLED') throw new ConflictException('A cancelled ferry trip cannot be corrected');
-    const ageDays = (Date.now() - trip.startedAt.getTime()) / 86_400_000;
-    if (ageDays > CORRECTION_WINDOW_DAYS) {
-      throw new BadRequestException('Only the last ' + CORRECTION_WINDOW_DAYS + ' days can be corrected (D5)');
-    }
+    this.assertInsideCorrectionWindow(trip.startedAt);
 
     const newVehicleId = input.vehicleId ?? trip.vehicleId;
     const vehicleChanged = newVehicleId !== trip.vehicleId;
@@ -391,6 +389,29 @@ export class FerryService {
       );
     }
 
+    // a corrected reading may not undercut what the car already had before this
+    // run — the same rule attachStart/attachEnd apply (R26)
+    if (kmChanged) {
+      const baseline = await this.lastReading(newVehicleId, trip.id);
+      if (baseline) {
+        for (const [label, km] of [
+          ['Departure', startKm],
+          ['Return', endKm],
+        ] as Array<[string, number | null]>) {
+          if (km != null && km < baseline.km) {
+            throw new BadRequestException(
+              label +
+                ' reading (' +
+                km.toLocaleString() +
+                ' km) is below the car\'s last reading (' +
+                baseline.km.toLocaleString() +
+                ' km) — correct the other trip instead',
+            );
+          }
+        }
+      }
+    }
+
     let target = trip.vehicle;
     if (vehicleChanged) {
       const vehicle = await this.prisma.vehicle.findUnique({
@@ -403,15 +424,32 @@ export class FerryService {
       if (vehicle.status === 'OUT_OF_SERVICE' || vehicle.status === 'UNDER_MAINTENANCE') {
         throw new ConflictException(vehicle.vehicleNo + ' is ' + vehicle.status + ' — pick a car that is in service');
       }
+      // "free for that window", not merely free now (P5): a correction moves the
+      // run's evidence onto the car that actually drove it, so any overlap —
+      // another ferry or an office assignment — is a contradiction, not a warning.
+      const window = { from: trip.startedAt, to: trip.endedAt ?? new Date() };
       const [ride, other] = await Promise.all([
-        this.prisma.carAssignment.findFirst({ where: { vehicleId: newVehicleId, ...liveRideWhere }, select: { id: true } }),
+        this.prisma.carAssignment.findFirst({
+          where: {
+            vehicleId: newVehicleId,
+            assignedAt: { lt: window.to },
+            OR: [{ releasedAt: null }, { releasedAt: { gt: window.from } }],
+          },
+          select: { id: true, assignedAt: true, releasedAt: true },
+        }),
         this.prisma.ferryTrip.findFirst({
-          where: { vehicleId: newVehicleId, status: 'OPEN', id: { not: trip.id } },
-          select: { id: true },
+          where: {
+            vehicleId: newVehicleId,
+            id: { not: trip.id },
+            status: { not: 'CANCELLED' },
+            startedAt: { lt: window.to },
+            OR: [{ endedAt: null }, { endedAt: { gt: window.from } }],
+          },
+          select: { id: true, startedAt: true, endedAt: true },
         }),
       ]);
-      if (ride) throw new ConflictException(vehicle.vehicleNo + ' is out on an assignment — pick another car');
-      if (other) throw new ConflictException(vehicle.vehicleNo + ' is already out on another ferry trip');
+      if (ride) throw new ConflictException(vehicle.vehicleNo + ' was out on an assignment in that window — pick another car');
+      if (other) throw new ConflictException(vehicle.vehicleNo + ' already has a ferry trip in that window — pick another car');
       target = vehicle;
     }
 
@@ -429,10 +467,16 @@ export class FerryService {
 
     // the old car goes back to what its remaining readings say, the new one takes
     // the highest reading it now owns (the rule captureOdometer() applies)
-    await this.recomputeMileage(trip.vehicleId);
+    await this.recomputeMileage(trip.vehicleId, trip.endOdoKm);
     if (vehicleChanged) {
       await this.recomputeMileage(newVehicleId);
       await this.releaseVehicle(trip.vehicleId);
+      if (trip.status === 'OPEN' && target.status === 'AVAILABLE') {
+        // the run is still out: the car that owns it must not also be offered
+        await this.prisma.vehicle
+          .updateMany({ where: { id: newVehicleId, status: 'AVAILABLE' }, data: { status: 'IN_USE' } })
+          .catch(() => undefined);
+      }
     }
 
     await this.audit.log({
@@ -487,6 +531,14 @@ export class FerryService {
     return stored;
   }
 
+  /** D5: no correction (readings, car or cancel) reaches further back than this. */
+  private assertInsideCorrectionWindow(startedAt: Date) {
+    const ageDays = (Date.now() - startedAt.getTime()) / 86_400_000;
+    if (ageDays > CORRECTION_WINDOW_DAYS) {
+      throw new BadRequestException('Only the last ' + CORRECTION_WINDOW_DAYS + ' days can be corrected (D5)');
+    }
+  }
+
   private async findTrip(id: string) {
     const trip = await this.prisma.ferryTrip.findUnique({
       where: { id },
@@ -529,8 +581,16 @@ export class FerryService {
     return rows.sort((a, b) => b.at.getTime() - a.at.getTime())[0];
   }
 
-  /** currentMileage = the highest return reading the car still owns. */
-  private async recomputeMileage(vehicleId: string) {
+  /**
+   * currentMileage = the highest return reading the car still owns.
+   *
+   * `removedKm` is the reading the write just took away (a trip moved to another
+   * car, or cancelled). When nothing is left, the car may not keep a number that
+   * belonged to a run it never drove — but a car whose mileage was set by hand at
+   * creation has no reading either, so only a value that IS the removed reading
+   * is cleared.
+   */
+  private async recomputeMileage(vehicleId: string, removedKm?: number | null) {
     const [assignment, ferry] = await Promise.all([
       this.prisma.carAssignment.aggregate({ where: { vehicleId, endOdoKm: { not: null } }, _max: { endOdoKm: true } }),
       this.prisma.ferryTrip.aggregate({
@@ -539,7 +599,14 @@ export class FerryService {
       }),
     ]);
     const readings = [assignment._max.endOdoKm, ferry._max.endOdoKm].filter((v): v is number => v != null);
-    if (!readings.length) return null;
+    if (!readings.length) {
+      if (removedKm == null) return null;
+      const car = await this.prisma.vehicle.findUnique({ where: { id: vehicleId }, select: { currentMileage: true } });
+      if (car && car.currentMileage === removedKm) {
+        await this.prisma.vehicle.update({ where: { id: vehicleId }, data: { currentMileage: 0 } }).catch(() => undefined);
+      }
+      return null;
+    }
     const next = Math.max(...readings);
     await this.prisma.vehicle
       .update({ where: { id: vehicleId }, data: { currentMileage: next } })
