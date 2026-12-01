@@ -1,17 +1,19 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
-import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
+import { Link, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { api, getUser, hasPermission, clearSession, AuthUser } from '../api';
 import { NotificationBell } from './NotificationBell';
 import { PageLoader } from './ui';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import { ToastHost } from './Toast';
 
+type NavItemDef = { to: string; label: string; icon: string; show: () => boolean };
+
 /**
  * Sidebar groups, in display order. Each item keeps the same permission gate
  * it had in the flat list — a group whose items are ALL hidden disappears
  * entirely (empty-group auto-hide, applied in visibleGroups below).
  */
-const navGroups = [
+const navGroups: Array<{ title: string; items: NavItemDef[] }> = [
   {
     title: 'General',
     items: [
@@ -88,6 +90,71 @@ const navGroups = [
   },
 ];
 
+/** `/fleet?tab=ferry` — the path without its tab. */
+const pathOf = (to: string) => to.split('?')[0];
+const tabOf = (to: string) => new URLSearchParams(to.split('?')[1] ?? '').get('tab');
+const groupId = (title: string) => 'nav-group-' + title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+/**
+ * One menu row. The desktop rail and the phone drawer both render this, because
+ * they used to be two copies of the same markup — and drifted: the rail ignored
+ * the ferry tab (so Fleet AND Ferry Trips were lit at once on `/fleet?tab=ferry`)
+ * while the drawer got it right.
+ */
+function NavItem({
+  item,
+  active,
+  count,
+  countTitle,
+  collapsed,
+  onNavigate,
+}: {
+  item: NavItemDef;
+  active: boolean;
+  count: number;
+  countTitle: string;
+  collapsed: boolean;
+  onNavigate?: () => void;
+}) {
+  return (
+    <Link
+      to={item.to}
+      onClick={onNavigate}
+      aria-current={active ? 'page' : undefined}
+      aria-label={collapsed ? item.label : undefined}
+      title={collapsed ? item.label : undefined}
+      className={[
+        'relative rounded-lg text-sm transition-colors',
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/60 focus-visible:ring-offset-1',
+        collapsed ? 'flex justify-center px-2 py-2.5' : 'flex items-center gap-2.5 px-3 py-2',
+        active
+          ? 'bg-gold/10 text-gold-dark font-medium ring-1 ring-inset ring-gold/30'
+          : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900',
+      ].join(' ')}
+    >
+      {/* the open row gets a bar as well as the tint: the tint alone is hard to
+          find when six groups are on screen */}
+      {active && !collapsed && (
+        <span aria-hidden="true" className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-gold" />
+      )}
+      <span className={`leading-none text-center shrink-0 ${collapsed ? 'text-xl w-6' : 'text-base w-5'}`}>{item.icon}</span>
+      {!collapsed && <span className="truncate">{item.label}</span>}
+      {count > 0 && (
+        <span
+          title={countTitle}
+          className={
+            collapsed
+              ? 'absolute -top-1 -right-1 inline-flex items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold min-w-[16px] h-4 px-1 shadow'
+              : 'ml-auto shrink-0 inline-flex items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold min-w-[18px] h-[18px] px-1'
+          }
+        >
+          {count > 99 ? '99+' : count}
+        </span>
+      )}
+    </Link>
+  );
+}
+
 const SIDEBAR_KEY = 'ams_sidebar';
 const GROUPS_KEY = 'ams_sidebar_groups';
 
@@ -119,6 +186,11 @@ export function Layout() {
     backend: '?',
   });
   const menuRef = useRef<HTMLDivElement>(null);
+  // the rail is sticky directly under the header, so it has to know how tall
+  // that header actually is (the old fixed 57px sat 12px too high and clipped
+  // the last rows at the bottom of the rail)
+  const headerRef = useRef<HTMLElement | null>(null);
+  const [headerH, setHeaderH] = useState(69);
   // collapsed group titles → persisted so the layout survives reload
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>(() => {
     try {
@@ -142,15 +214,19 @@ export function Layout() {
   const location = useLocation();
 
   /**
-   * Ferry Trips has its own entry but lives on the Fleet route (`/fleet?tab=ferry`),
-   * so a plain NavLink match would light up both rows. On that tab the ferry entry
-   * wins; every other fleet tab stays with Fleet.
+   * Which row owns the current URL. Ferry Trips lives on the Fleet route
+   * (`/fleet?tab=ferry`), so the plain path match would light up both rows:
+   * the tab decides, and on that tab Fleet steps aside.
    */
-  const navActive = (to: string, isActive: boolean) => {
-    if (!to.startsWith('/fleet')) return isActive;
-    const tab = new URLSearchParams(to.split('?')[1] ?? '').get('tab');
-    const current = new URLSearchParams(location.search).get('tab');
-    return tab === 'ferry' ? isActive && current === 'ferry' : isActive && current !== 'ferry';
+  const isRouteActive = (to: string) => {
+    const path = pathOf(to);
+    const here = location.pathname;
+    const matches = path === '/' ? here === '/' : here === path || here.startsWith(path + '/');
+    if (!matches) return false;
+    const wantTab = tabOf(to);
+    if (wantTab) return new URLSearchParams(location.search).get('tab') === wantTab;
+    if (path === '/fleet') return new URLSearchParams(location.search).get('tab') !== 'ferry';
+    return true;
   };
   const activePath = location.pathname;
   /** Count badge for a nav item — 0 hides it. */
@@ -162,6 +238,12 @@ export function Layout() {
         : to === '/settings'
           ? pendingJoins
           : 0;
+  const navCountTitle = (to: string) =>
+    to === '/procurement'
+      ? `${pricingQueue} purchase request(s) awaiting price`
+      : to === '/approvals'
+        ? `${approvalsQueue} request(s) awaiting your approval`
+        : `${pendingJoins} pending Telegram join request(s)`;
 
   const toggleGroup = (title: string) => {
     setCollapsedGroups((prev) =>
@@ -233,6 +315,18 @@ export function Layout() {
     return () => document.removeEventListener('mousedown', onDoc);
   }, []);
 
+  // keep the rail's sticky offset in step with the header (a font change, a
+  // longer role list or a narrow screen all move it)
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return;
+    const measure = () => setHeaderH(Math.round(el.getBoundingClientRect().height));
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   // Read both stamps once per page load (no-store: a cached answer would
   // report the build you had before the deploy you are checking).
   useEffect(() => {
@@ -264,10 +358,27 @@ export function Layout() {
     };
   }, []);
 
-  // navigating always closes the drawer
+  // navigating always closes the drawer — including a switch between two tabs
+  // of the same page (`/fleet` ↔ `/fleet?tab=ferry`), which only changes the query
   useEffect(() => {
     setMobileNav(false);
-  }, [location.pathname]);
+  }, [location.pathname, location.search]);
+
+  // the drawer covers the page: Escape closes it and the page behind must not
+  // scroll while it is open
+  useEffect(() => {
+    if (!mobileNav) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileNav(false);
+    };
+    document.addEventListener('keydown', onKey);
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = previous;
+    };
+  }, [mobileNav]);
 
   useEffect(() => {
     localStorage.setItem(SIDEBAR_KEY, collapsed ? 'collapsed' : 'open');
@@ -293,12 +404,14 @@ export function Layout() {
   // navigating away restores the user's own collapse choice.
   const groups = visibleGroups.map((g) => ({
     ...g,
-    isCollapsed: collapsedGroups.includes(g.title) && !g.items.some((i) => activePath === i.to),
+    isCollapsed: collapsedGroups.includes(g.title) && !g.items.some((i) => isRouteActive(i.to)),
   }));
+
+  const emptyMenu = groups.length === 0;
 
   return (
     <div className="min-h-screen bg-gray-50">
-      <header className="bg-white border-b border-gray-200 sticky top-0 z-30">
+      <header ref={headerRef} className="bg-white border-b border-gray-200 sticky top-0 z-30">
         <div className="flex items-center justify-between px-3 sm:px-6 py-3">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
@@ -375,41 +488,34 @@ export function Layout() {
               <span className="text-xs font-semibold uppercase tracking-wide text-gray-400">Menu</span>
               <button
                 onClick={() => setMobileNav(false)}
-                className="w-8 h-8 rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50"
+                className="w-8 h-8 rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/60"
                 aria-label="Close menu"
               >
                 ×
               </button>
             </div>
-            <nav className="space-y-1">
+            <nav className="space-y-1" aria-label="Menu">
               {groups.map((group) => (
                 <div key={group.title} className="pt-2">
                   <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-gray-400">{group.title}</div>
                   <div className="space-y-1">
                     {group.items.map((item) => (
-                      <NavLink
+                      <NavItem
                         key={item.to}
-                        to={item.to}
-                        end={item.to === '/'}
-                        onClick={() => setMobileNav(false)}
-                        className={({ isActive }) =>
-                          `flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
-                            navActive(item.to, isActive) ? 'bg-gold/10 text-gold-dark font-medium ring-1 ring-inset ring-gold/30' : 'text-gray-600 hover:bg-gray-50'
-                          }`
-                        }
-                      >
-                        <span className="leading-none text-center text-base w-5">{item.icon}</span>
-                        <span>{item.label}</span>
-                        {navCount(item.to) > 0 && (
-                          <span className="ml-auto inline-flex items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold min-w-[18px] h-[18px] px-1">
-                            {navCount(item.to)}
-                          </span>
-                        )}
-                      </NavLink>
+                        item={item}
+                        active={isRouteActive(item.to)}
+                        count={navCount(item.to)}
+                        countTitle={navCountTitle(item.to)}
+                        collapsed={false}
+                        onNavigate={() => setMobileNav(false)}
+                      />
                     ))}
                   </div>
                 </div>
               ))}
+              {emptyMenu && (
+                <p className="px-3 py-2 text-sm text-gray-400">No modules are enabled for your role yet.</p>
+              )}
             </nav>
             <div className="mt-4 pt-3 border-t border-gray-100 space-y-1">
               <div className="px-3 text-xs text-gray-500 truncate">
@@ -434,18 +540,23 @@ export function Layout() {
 
       <div className="flex">
         <aside
-          className={`hidden md:flex ${collapsed ? 'w-16' : 'w-60'} transition-all duration-200 sticky top-[57px] self-start max-h-[calc(100vh-57px)] overflow-y-auto bg-white border-r border-gray-200 py-3 flex-col shrink-0`}
+          style={{ top: headerH, maxHeight: `calc(100vh - ${headerH}px)` }}
+          className={`hidden md:flex ${collapsed ? 'w-16' : 'w-60'} transition-all duration-200 sticky self-start overflow-y-auto bg-white border-r border-gray-200 py-3 flex-col shrink-0`}
         >
-          <button
-            onClick={() => setCollapsed(!collapsed)}
-            title={collapsed ? 'Expand menu' : 'Collapse menu'}
-            aria-label={collapsed ? 'Expand menu' : 'Collapse menu'}
-            className="self-end mr-2 mb-2 w-7 h-7 flex items-center justify-center rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50 hover:text-gray-700 text-sm transition-colors"
-          >
-            {collapsed ? '»' : '«'}
-          </button>
+          {/* pinned: the rail scrolls (27 rows do not fit on a laptop), and the
+              toggle used to scroll away with them */}
+          <div className="sticky top-0 z-10 bg-white flex justify-end px-2 pb-2">
+            <button
+              onClick={() => setCollapsed(!collapsed)}
+              title={collapsed ? 'Expand menu' : 'Collapse menu'}
+              aria-label={collapsed ? 'Expand menu' : 'Collapse menu'}
+              className="w-7 h-7 flex items-center justify-center rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50 hover:text-gray-700 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/60"
+            >
+              {collapsed ? '»' : '«'}
+            </button>
+          </div>
 
-          <nav className={`space-y-1 ${collapsed ? 'px-2' : 'px-3'}`}>
+          <nav className={`space-y-1 ${collapsed ? 'px-2' : 'px-3'}`} aria-label="Main">
             {groups.map((group, gi) => (
               <div key={group.title}>
                 {collapsed ? (
@@ -456,7 +567,8 @@ export function Layout() {
                     type="button"
                     onClick={() => toggleGroup(group.title)}
                     aria-expanded={!group.isCollapsed}
-                    className={`w-full flex items-center justify-between gap-1 px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-gray-400 hover:text-gray-600 transition-colors ${gi > 0 ? 'pt-3' : 'pt-1'}`}
+                    aria-controls={groupId(group.title)}
+                    className={`w-full flex items-center justify-between gap-1 px-3 pb-1 text-[10px] font-semibold uppercase tracking-wide text-gray-400 hover:text-gray-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/50 rounded ${gi > 0 ? 'pt-3' : 'pt-1'}`}
                   >
                     <span>{group.title}</span>
                     <span
@@ -468,44 +580,38 @@ export function Layout() {
                   </button>
                 )}
                 {(!collapsed && !group.isCollapsed) && (
-                <div className="space-y-1">
-                  {group.items.map((item) => (
-                    <NavLink
-                      key={item.to}
-                      to={item.to}
-                      end={item.to === '/'}
-                      title={collapsed ? item.label : undefined}
-                      className={({ isActive }) =>
-                        `${collapsed ? 'flex justify-center px-2 py-2.5' : 'flex items-center gap-2.5 px-3 py-2'} rounded-lg text-sm transition-colors ${
-                          isActive
-                            ? 'bg-gold/10 text-gold-dark font-medium ring-1 ring-inset ring-gold/30'
-                            : 'text-gray-600 hover:bg-gray-50'
-                        }`
-                      }
-                    >
-                      {/* collapsed rail: the icon is the only identifier — make it larger */}
-                      <span className={`leading-none text-center ${collapsed ? 'text-xl w-6' : 'text-base w-5'}`}>{item.icon}</span>
-                      {!collapsed && <span>{item.label}</span>}
-                      {navCount(item.to) > 0 && (
-                        <span
-                          className={`ml-auto inline-flex items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold ${collapsed ? 'absolute translate-x-3 -translate-y-3' : 'min-w-[18px] h-[18px] px-1'}`}
-                          title={
-                            item.to === '/procurement'
-                              ? `${navCount(item.to)} purchase request(s) awaiting price`
-                              : item.to === '/approvals'
-                                ? `${navCount(item.to)} request(s) awaiting your approval`
-                                : `${navCount(item.to)} pending Telegram join request(s)`
-                          }
-                        >
-                          {navCount(item.to)}
-                        </span>
-                      )}
-                    </NavLink>
-                  ))}
-                </div>
+                  <div className="space-y-1" id={groupId(group.title)}>
+                    {group.items.map((item) => (
+                      <NavItem
+                        key={item.to}
+                        item={item}
+                        active={isRouteActive(item.to)}
+                        count={navCount(item.to)}
+                        countTitle={navCountTitle(item.to)}
+                        collapsed={collapsed}
+                      />
+                    ))}
+                  </div>
+                )}
+                {collapsed && (
+                  <div className="space-y-1">
+                    {group.items.map((item) => (
+                      <NavItem
+                        key={item.to}
+                        item={item}
+                        active={isRouteActive(item.to)}
+                        count={navCount(item.to)}
+                        countTitle={navCountTitle(item.to)}
+                        collapsed
+                      />
+                    ))}
+                  </div>
                 )}
               </div>
             ))}
+            {emptyMenu && !collapsed && (
+              <p className="px-3 py-2 text-xs text-gray-400">No modules are enabled for your role yet.</p>
+            )}
           </nav>
 
           <div className={`mt-auto pt-3 border-t border-gray-100 ${collapsed ? 'px-2 text-center' : 'px-4'}`}>
