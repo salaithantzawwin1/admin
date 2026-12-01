@@ -1,0 +1,419 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api, getToken } from '../api';
+import { Badge, Button, Card, Empty, Input, NumberField, Select, Table } from './ui';
+import { Modal } from './Modal';
+import { ConfirmDialog } from './ConfirmDialog';
+import { toast } from './Toast';
+import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
+
+/**
+ * Ferry trips (docs/FERRY_TRIP_PLAN.md §12 P6) — the full record of what the bot
+ * captured. Telegram only carries the two D1 admin cards; every open, close and
+ * correction is here, so this table never depends on the chat history.
+ */
+interface FerryTrip {
+  id: string;
+  status: 'OPEN' | 'CLOSED' | 'CANCELLED';
+  startedAt: string;
+  startOdoKm: number | null;
+  startOdoPhoto: string | null;
+  endedAt: string | null;
+  endOdoKm: number | null;
+  endOdoPhoto: string | null;
+  distanceKm: number | null;
+  note: string | null;
+  correctedAt: string | null;
+  correctionNote: string | null;
+  driver?: { id: string; name: string } | null;
+  vehicle?: { id: string; vehicleNo: string; brandModel?: string | null } | null;
+}
+
+const STATUS_COLOR = { OPEN: 'yellow', CLOSED: 'green', CANCELLED: 'gray' } as const;
+
+/** "3 h 12 min" — how long an OPEN trip has been waiting for its return leg. */
+function waitingFor(iso: string) {
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 60) return `${mins} min`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs} h ${mins % 60} min`;
+  return `${Math.floor(hrs / 24)} d ${hrs % 24} h`;
+}
+
+/** Photos sit behind the bearer token, so they are fetched as a blob like the car ones. */
+function useFerryPhoto(tripId: string, stage: 'START' | 'END', name: string | null) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let created: string | null = null;
+    let cancelled = false;
+    setUrl(null);
+    if (name) {
+      void (async () => {
+        try {
+          const res = await fetch(`/api/cars/ferry/${tripId}/photo/${stage}`, {
+            headers: { Authorization: `Bearer ${getToken() ?? ''}` },
+          });
+          if (!res.ok) return;
+          created = URL.createObjectURL(await res.blob());
+          if (!cancelled) setUrl(created);
+        } catch {
+          /* a missing photo never breaks the drawer */
+        }
+      })();
+    }
+    return () => {
+      cancelled = true;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [tripId, stage, name]);
+  return url;
+}
+
+function LegPhoto({ trip, stage }: { trip: FerryTrip; stage: 'START' | 'END' }) {
+  const name = stage === 'START' ? trip.startOdoPhoto : trip.endOdoPhoto;
+  const stamp = stage === 'START' ? trip.startedAt : trip.endedAt;
+  const url = useFerryPhoto(trip.id, stage, name);
+  const [zoom, setZoom] = useState(false);
+  const label = stage === 'START' ? 'Start dashboard' : 'Return dashboard';
+  return (
+    <div>
+      <div className="text-[11px] text-gray-500 mb-1">
+        {label} · {stamp ? fmtDateTime(stamp) : '—'}
+      </div>
+      {url ? (
+        <button type="button" onClick={() => setZoom(true)} className="block w-full text-left">
+          <img
+            src={url}
+            alt={`${label} odometer photo`}
+            className="rounded-lg border border-gray-200 max-h-40 w-full object-contain bg-gray-50"
+          />
+          <span className="text-[10px] text-blue-600">click to enlarge</span>
+        </button>
+      ) : (
+        <div className="h-28 rounded-lg border border-dashed border-gray-200 bg-gray-50 flex items-center justify-center text-[11px] text-gray-400">
+          {name ? 'loading…' : 'no photo'}
+        </div>
+      )}
+      {zoom && url && (
+        <div className="fixed inset-0 z-[60] bg-black/75 flex items-center justify-center p-4" onClick={() => setZoom(false)}>
+          <img src={url} alt={`${label} odometer photo, enlarged`} className="max-h-full max-w-full rounded-lg" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function FerryTripsPanel({
+  drivers,
+  vehicles,
+}: {
+  drivers: { id: string; name: string }[];
+  vehicles: { id: string; vehicleNo: string }[];
+}) {
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [driverId, setDriverId] = useState('');
+  const [vehicleId, setVehicleId] = useState('');
+  const [status, setStatus] = useState('');
+  const [rows, setRows] = useState<FerryTrip[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [dialog, setDialog] = useState<'car' | 'km' | 'cancel' | null>(null);
+  const [newCar, setNewCar] = useState('');
+  const [kmDraft, setKmDraft] = useState<{ start: number | null; end: number | null }>({ start: null, end: null });
+
+  const query = useCallback(() => {
+    const q = new URLSearchParams();
+    if (from) q.set('from', from);
+    if (to) q.set('to', to);
+    if (driverId) q.set('driverId', driverId);
+    if (vehicleId) q.set('vehicleId', vehicleId);
+    if (status) q.set('status', status);
+    return q.toString();
+  }, [from, to, driverId, vehicleId, status]);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    api<FerryTrip[]>(`/cars/ferry?${query()}`)
+      .then((list) => {
+        setRows(list);
+        setError('');
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : 'Could not load the ferry trips'))
+      .finally(() => setLoading(false));
+  }, [query]);
+
+  useEffect(load, [load]);
+
+  const opened = rows.find((r) => r.id === openId) ?? null;
+
+  const exportCsv = async () => {
+    setExporting(true);
+    setError('');
+    try {
+      const res = await fetch(`/api/cars/ferry/export.csv?${query()}`, {
+        headers: { Authorization: `Bearer ${getToken() ?? ''}` },
+      });
+      if (!res.ok) throw new Error(`Export failed (${res.status})`);
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `ferry-trips-${from || 'all'}_${to || 'all'}.csv`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Export failed');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const saveCar = async (note: string) => {
+    if (!opened || !newCar) return;
+    await api(`/cars/ferry/${opened.id}`, { method: 'PATCH', body: { vehicleId: newCar, note } });
+    toast('Car corrected — the change is recorded in the audit trail');
+    setDialog(null);
+    load();
+  };
+
+  const saveKm = async (note: string) => {
+    if (!opened) return;
+    const body: { note: string; startOdoKm?: number; endOdoKm?: number } = { note };
+    if (kmDraft.start != null) body.startOdoKm = kmDraft.start;
+    if (kmDraft.end != null) body.endOdoKm = kmDraft.end;
+    await api(`/cars/ferry/${opened.id}`, { method: 'PATCH', body });
+    toast('Kilometres corrected — both cars’ mileage is re-derived');
+    setDialog(null);
+    load();
+  };
+
+  const cancelTrip = async (note: string) => {
+    if (!opened) return;
+    await api(`/cars/ferry/${opened.id}/cancel`, { method: 'POST', body: { note } });
+    toast('Trip cancelled — the note is in the audit trail');
+    setDialog(null);
+    load();
+  };
+
+  return (
+    <div>
+      <Card className="p-4 mb-3">
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="text-xs text-gray-500">
+            From
+            <Input type="date" className="!w-40 mt-1" value={from} onChange={(e) => setFrom(e.target.value)} />
+          </label>
+          <label className="text-xs text-gray-500">
+            To
+            <Input type="date" className="!w-40 mt-1" value={to} onChange={(e) => setTo(e.target.value)} />
+          </label>
+          <label className="text-xs text-gray-500">
+            Driver
+            <Select className="!w-48 mt-1" value={driverId} onChange={(e) => setDriverId(e.target.value)}>
+              <option value="">All drivers</option>
+              {drivers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </Select>
+          </label>
+          <label className="text-xs text-gray-500">
+            Car
+            <Select className="!w-40 mt-1" value={vehicleId} onChange={(e) => setVehicleId(e.target.value)}>
+              <option value="">All cars</option>
+              {vehicles.map((v) => <option key={v.id} value={v.id}>{v.vehicleNo}</option>)}
+            </Select>
+          </label>
+          <label className="text-xs text-gray-500">
+            Status
+            <Select className="!w-36 mt-1" value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="">Any status</option>
+              <option value="OPEN">Open</option>
+              <option value="CLOSED">Closed</option>
+              <option value="CANCELLED">Cancelled</option>
+            </Select>
+          </label>
+          <div className="flex gap-2 ml-auto">
+            <Button
+              variant="ghost"
+              onClick={() => { setFrom(''); setTo(''); setDriverId(''); setVehicleId(''); setStatus(''); }}
+            >
+              Reset
+            </Button>
+            <Button variant="ghost" onClick={exportCsv} disabled={exporting}>
+              {exporting ? 'Exporting…' : '⬇ CSV'}
+            </Button>
+          </div>
+        </div>
+      </Card>
+
+      {error && <div className="mb-3 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>}
+
+      <Table head={['Date', 'Driver', 'Car', 'Start km', 'End km', 'Distance', 'Status', '⚠️']}>
+        {rows.length === 0 && (
+          <tr>
+            <td colSpan={8}>
+              <Empty label={loading ? 'Loading ferry trips…' : 'No ferry trips for these filters.'} />
+            </td>
+          </tr>
+        )}
+        {rows.map((t) => (
+          <tr key={t.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => setOpenId(t.id)}>
+            <td className="px-4 py-2.5 whitespace-nowrap">
+              {fmtDate(t.startedAt)}
+              <div className="text-[10px] text-gray-400">{fmtTime(t.startedAt)}</div>
+            </td>
+            <td className="px-4 py-2.5">{t.driver?.name ?? '—'}</td>
+            <td className="px-4 py-2.5">
+              <div className="font-medium">{t.vehicle?.vehicleNo ?? '—'}</div>
+              {t.vehicle?.brandModel && <div className="text-[10px] text-gray-400">{t.vehicle.brandModel}</div>}
+            </td>
+            <td className="px-4 py-2.5 text-right tabular-nums">{t.startOdoKm ?? '—'}</td>
+            <td className="px-4 py-2.5 text-right tabular-nums">{t.endOdoKm ?? '—'}</td>
+            <td className="px-4 py-2.5 text-right tabular-nums">
+              {t.distanceKm != null ? `${t.distanceKm} km` : (
+                <span className="text-xs text-amber-700">
+                  {t.status === 'OPEN' ? `waiting for the return reading · ${waitingFor(t.startedAt)}` : '—'}
+                </span>
+              )}
+            </td>
+            <td className="px-4 py-2.5 text-center">
+              <Badge color={STATUS_COLOR[t.status]}>{t.status}</Badge>
+            </td>
+            <td className="px-4 py-2.5 text-center">
+              {t.correctedAt && (
+                <Badge color="orange" title={`${fmtDateTime(t.correctedAt)} — ${t.correctionNote ?? ''}`.trim()}>
+                  ⚠️ corrected
+                </Badge>
+              )}
+            </td>
+          </tr>
+        ))}
+      </Table>
+
+      {opened && (
+        <Modal
+          title={`Ferry trip · ${opened.vehicle?.vehicleNo ?? 'car'} · ${opened.driver?.name ?? 'driver'}`}
+          onClose={() => { setOpenId(null); setDialog(null); }}
+          wide
+        >
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2 text-sm text-gray-600">
+              <Badge color={STATUS_COLOR[opened.status]}>{opened.status}</Badge>
+              <span>{fmtDateTime(opened.startedAt)}</span>
+              {opened.endedAt && <span>→ {fmtDateTime(opened.endedAt)}</span>}
+              <span className="tabular-nums">
+                {opened.startOdoKm ?? '—'} → {opened.endOdoKm ?? '—'} km
+                {opened.distanceKm != null && ` (${opened.distanceKm} km)`}
+              </span>
+              {opened.status === 'OPEN' && (
+                <span className="text-xs text-amber-700">waiting for the return reading · {waitingFor(opened.startedAt)}</span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <LegPhoto trip={opened} stage="START" />
+              <LegPhoto trip={opened} stage="END" />
+            </div>
+
+            {opened.correctedAt && (
+              <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                ⚠️ Corrected {fmtDateTime(opened.correctedAt)} — {opened.correctionNote}
+              </div>
+            )}
+            {opened.note && <div className="text-sm text-gray-600">Note: {opened.note}</div>}
+
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <Button
+                variant="ghost"
+                onClick={() => { setNewCar(opened.vehicle?.id ?? ''); setDialog('car'); }}
+              >
+                Edit car
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => { setKmDraft({ start: opened.startOdoKm, end: opened.endOdoKm }); setDialog('km'); }}
+              >
+                Edit km
+              </Button>
+              {opened.status !== 'CANCELLED' && (
+                <Button variant="danger" onClick={() => setDialog('cancel')}>Cancel trip</Button>
+              )}
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {dialog === 'car' && opened && (
+        <ConfirmDialog
+          title="Edit the car of this trip"
+          description="The trip moves to the chosen car and both cars’ mileage is re-derived. This correction is recorded (audit log) and the driver is told."
+          confirmLabel="Save correction"
+          withNote
+          noteRequired
+          notePlaceholder="Why the car is wrong (required — goes into the audit trail)"
+          onConfirm={saveCar}
+          onClose={() => setDialog(null)}
+        >
+          <Select value={newCar} onChange={(e) => setNewCar(e.target.value)}>
+            <option value="">— choose a car —</option>
+            {vehicles.map((v) => <option key={v.id} value={v.id}>{v.vehicleNo}</option>)}
+          </Select>
+        </ConfirmDialog>
+      )}
+
+      {dialog === 'km' && opened && (
+        <ConfirmDialog
+          title="Edit the kilometres of this trip"
+          description="A reading may only move forward within its trip; the car’s odometer is re-derived from the remaining readings. This correction is recorded (audit log) and the driver is told."
+          confirmLabel="Save correction"
+          withNote
+          noteRequired
+          notePlaceholder="Why the kilometre is wrong (required — goes into the audit trail)"
+          onConfirm={saveKm}
+          onClose={() => setDialog(null)}
+        >
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-xs text-gray-500">
+              Start km
+              <NumberField
+                integer
+                min={0}
+                className="mt-1"
+                value={kmDraft.start}
+                onChange={(n) => setKmDraft((k) => ({ ...k, start: n }))}
+              />
+            </label>
+            <label className="text-xs text-gray-500">
+              Return km
+              <NumberField
+                integer
+                min={0}
+                className="mt-1"
+                value={kmDraft.end}
+                onChange={(n) => setKmDraft((k) => ({ ...k, end: n }))}
+                disabled={opened.endOdoKm == null}
+                title={opened.endOdoKm == null ? 'The return leg has not arrived yet' : undefined}
+              />
+            </label>
+          </div>
+          {opened.endOdoKm == null && (
+            <p className="text-[11px] text-gray-400">The return leg has not arrived yet — only the start km can be corrected.</p>
+          )}
+        </ConfirmDialog>
+      )}
+
+      {dialog === 'cancel' && opened && (
+        <ConfirmDialog
+          title="Cancel this ferry trip"
+          description="A mis-started or duplicated trip is cancelled, never deleted: the row stays, the car and driver are freed, and the reason is recorded — the driver is told in Telegram."
+          confirmLabel="Cancel the trip"
+          variant="danger"
+          withNote
+          noteRequired
+          notePlaceholder="Why the trip is cancelled (required — goes into the audit trail)"
+          onConfirm={cancelTrip}
+          onClose={() => setDialog(null)}
+        />
+      )}
+    </div>
+  );
+}

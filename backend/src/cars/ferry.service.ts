@@ -92,6 +92,20 @@ export class FerryService {
 
   /** Trips for the Administration table, newest first. */
   async list(filter: FerryListFilter = {}) {
+    const rows = await this.prisma.ferryTrip.findMany({
+      where: this.whereOf(filter),
+      orderBy: { startedAt: 'desc' },
+      take: 500,
+      include: {
+        driver: { select: { id: true, name: true } },
+        vehicle: { select: { id: true, vehicleNo: true, brandModel: true } },
+      },
+    });
+    return rows.map((t) => ({ ...t, distanceKm: distanceOf(t) }));
+  }
+
+  /** The table's filter → Prisma where — the CSV export uses the very same rules. */
+  private whereOf(filter: FerryListFilter): Prisma.FerryTripWhereInput {
     const where: Prisma.FerryTripWhereInput = {};
     if (filter.status) {
       if (!STATUSES.includes(filter.status as FerryStatus)) {
@@ -106,17 +120,58 @@ export class FerryService {
       if (filter.from) where.startedAt.gte = parseDay(filter.from, 'from');
       if (filter.to) where.startedAt.lte = parseDay(filter.to, 'to', true);
     }
+    return where;
+  }
 
+  /**
+   * The whole filtered record as CSV — the web table's export button (P6).
+   * Same filters as `list`, but without its 500-row page: an export is the file
+   * an office keeps, so silently dropping rows past 500 would be a wrong file.
+   */
+  async csv(filter: FerryListFilter = {}) {
     const rows = await this.prisma.ferryTrip.findMany({
-      where,
+      where: this.whereOf(filter),
       orderBy: { startedAt: 'desc' },
-      take: 500,
       include: {
-        driver: { select: { id: true, name: true } },
-        vehicle: { select: { id: true, vehicleNo: true, brandModel: true } },
+        driver: { select: { name: true } },
+        vehicle: { select: { vehicleNo: true } },
       },
     });
-    return rows.map((t) => ({ ...t, distanceKm: distanceOf(t) }));
+    const esc = (v: unknown) => {
+      const s = v == null ? '' : String(v);
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const stamp = (d: Date | null) =>
+      d
+        ? new Intl.DateTimeFormat('en-GB', {
+            timeZone: 'Asia/Yangon',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+          }).format(d)
+        : '';
+    const km = (n: number | null) => (n == null ? '' : String(n));
+    const lines: string[] = [
+      ['Started', 'Ended', 'Driver', 'Car', 'Start km', 'End km', 'Distance km', 'Status', 'Note', 'Corrected at', 'Correction note']
+        .map(esc)
+        .join(','),
+    ];
+    for (const t of rows) {
+      lines.push(
+        [
+          stamp(t.startedAt), stamp(t.endedAt), t.driver?.name ?? '', t.vehicle?.vehicleNo ?? '',
+          km(t.startOdoKm), km(t.endOdoKm), km(distanceOf(t)), t.status, t.note ?? '',
+          stamp(t.correctedAt), t.correctionNote ?? '',
+        ].map(esc).join(','),
+      );
+    }
+    return {
+      filename: `ferry-trips-${filter.from || 'all'}_${filter.to || 'all'}.csv`,
+      csv: `\ufeff${lines.join('\r\n')}\r\n`,
+    };
   }
 
   async getOne(id: string) {

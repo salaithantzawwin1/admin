@@ -52,6 +52,24 @@ export class FerryController {
     return this.ferry.list({ from, to, driverId, vehicleId, status });
   }
 
+  /** The table's CSV export — same filters as the list, the whole range. */
+  @RequirePermissions(PERMISSIONS.FERRY_MANAGE)
+  @Get('export.csv')
+  async csv(
+    @Query('from') from: string | undefined,
+    @Query('to') to: string | undefined,
+    @Query('driverId') driverId: string | undefined,
+    @Query('vehicleId') vehicleId: string | undefined,
+    @Query('status') status: string | undefined,
+    @Res() res: Response,
+  ) {
+    const { filename, csv } = await this.ferry.csv({ from, to, driverId, vehicleId, status });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(csv);
+  }
+
   @RequirePermissions(PERMISSIONS.FERRY_MANAGE)
   @Get(':id')
   getOne(@Param('id') id: string) {

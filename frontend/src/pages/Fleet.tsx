@@ -10,6 +10,7 @@ import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
 import { FleetDocumentsModal, FleetDocType } from '../components/FleetDocumentsModal';
 import { DriverTripHistoryModal } from '../components/DriverTripHistoryModal';
 import { DriverDiscipline } from '../components/DriverDiscipline';
+import { FerryTripsPanel } from '../components/FerryTripsPanel';
 import { VehiclePhotosModal, VehiclePhotoMeta, useVehiclePhotoBlob } from '../components/VehiclePhotosModal';
 
 interface Driver {
@@ -241,6 +242,8 @@ export default function Fleet() {
   const [deletingVu, setDeletingVu] = useState<VUnavail | null>(null);
   const canManage = hasPermission('fleet.manage');
   const canSetup = hasPermission('fleet.types.manage');
+  // ferry trips are their own surface (docs/FERRY_TRIP_PLAN.md §12 P6)
+  const canFerry = hasPermission('ferry.manage');
 
   // vehicle type master data (Plan §6) — no hard-coded lists
   const [types, setTypes] = useState<VehicleTypeRow[]>([]);
@@ -248,9 +251,11 @@ export default function Fleet() {
   // fleet view lives in the URL (?tab=absences) so refresh / back / shared links keep it
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
-  const fleetTab: 'main' | 'absences' | 'unavail' | 'setup' | 'misses' =
-    tabParam === 'absences' || tabParam === 'setup' || tabParam === 'unavail' || tabParam === 'misses' ? tabParam : 'main';
-  const setFleetTab = (t: 'main' | 'absences' | 'unavail' | 'setup' | 'misses') =>
+  const fleetTab: 'main' | 'absences' | 'unavail' | 'setup' | 'misses' | 'ferry' =
+    tabParam === 'absences' || tabParam === 'setup' || tabParam === 'unavail' || tabParam === 'misses' || tabParam === 'ferry'
+      ? tabParam
+      : 'main';
+  const setFleetTab = (t: 'main' | 'absences' | 'unavail' | 'setup' | 'misses' | 'ferry') =>
     setSearchParams(t === 'main' ? {} : { tab: t }, { replace: false });
   // Setup is split into two sub-tabs; the section lives in the URL too so a
   // refresh or a shared link lands on the same half of the page.
@@ -589,6 +594,16 @@ export default function Fleet() {
         >
           📋 Driver discipline
         </button>
+        {canFerry && (
+          <button
+            className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
+              fleetTab === 'ferry' ? 'bg-yellow-50 border-yellow-300 text-yellow-800' : 'border-gray-200 text-gray-500 hover:bg-gray-50'
+            }`}
+            onClick={() => setFleetTab('ferry')}
+          >
+            ⛴ Ferry trips
+          </button>
+        )}
         {canSetup && (
           <button
             className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
@@ -1301,6 +1316,8 @@ export default function Fleet() {
       )}
 
       {fleetTab === 'misses' && <DriverDiscipline />}
+
+      {fleetTab === 'ferry' && canFerry && <FerryTripsPanel drivers={drivers} vehicles={vehicles} />}
 
       {fleetTab === 'main' && (
       <>

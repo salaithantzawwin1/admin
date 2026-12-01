@@ -1,6 +1,6 @@
 # Plan — Ferry Trip (driver-initiated trips from Telegram)
 
-**Progress: P0–P5 done — 6 / 10 phases (60 %)**
+**Progress: P0–P6 done — 7 / 10 phases (70 %)**
 _(update this line and the §2 tracker after every phase; see §8 for the rules)_
 **The six rules (D1–D6) live in §7; the notification spec in §11.**
 **Every notification rule — the two D1 cards, the stall alert, the daily digest —
@@ -56,6 +56,7 @@ Legend: ⬜ TODO · 🟨 IN PROGRESS · ✅ DONE · ⛔ BLOCKED
 | **P3** | Telegram: `/ferry` start flow (driver-only), car picker, photo → kilo | ✅ | `ferry-telegram.service.ts` (`b44a3ab`); probe on `:8030` 15/15 — non-driver and ON_LEAVE/INACTIVE refused, picker lists only free cars (sorted by plate), pick opens the row + takes the car, photo-then-number and number-then-photo both complete, a second pick/`/ferry` while open is refused, `/cancel` frees the car, the `FERRY_STARTED` card is claimed once and re-sending is blocked; boot log maps the 5 routes, `tsc` clean, 539 assertions pass (same pre-existing `maintenance.test.ts` failure) |
 | **P4** | Telegram: return flow — same `/ferry` closes an open trip; numbers first / photos first / `/cancel` / restart-safe resume | ✅ | probe on `:8030` 9/9 — an unfinished start is resumed (never sent to the return leg); a complete one gets the `🏁 ရုံးပြန်ရောက်` card; the return number and photo close the trip in either order (a number alone stays `OPEN`); a below-departure reading is refused; a fresh service instance resumes from the row; a 12 h+ card carries the duration and a `✖️` that cancels (another driver’s is ignored); no Administration card on a return; `sendRaw()` now returns a boolean (R25) |
 | **P5** | Admin correction API: change vehicle, fix km, close/cancel — all audited | ✅ | probe on `:8030` 7/7 — a note is required; a wrong car moves the photos and readings with the trip and re-derives **both** cars (the old one drops to its remaining readings, or to 0 when the moved reading was its only one); a target busy **in that window** is refused (another ferry, or an office assignment not released before the run); km corrections obey the driver legs' monotonic rule (`below the car's last reading`); a cancelled trip keeps its row and photos and contributes no reading; nothing older than 30 days can be corrected or cancelled (D5); an OPEN trip moved to another car holds that car; the driver is the only person told (✏️ Telegram); `audit_logs` keeps old → new with both plates. HTTP: `GET` 200, unknown id 404, missing note 400. *Not built:* replacing a dashboard photo at correction time — §12 P5 lists only the three mistakes, and the engine's own photo is the evidence (§11.5) |
+| **P6** | Web UI: Fleet → **⛴ Ferry trips** tab (`FerryTripsPanel.tsx`) | ✅ | `/fleet?tab=ferry` deep-links like the other tabs and only shows with `ferry.manage`; table = date · driver · car · start km · end km · distance · status · ⚠️ corrected; filters = date range, driver, car, status; CSV export (`GET /api/cars/ferry/export.csv`, same filters, the whole range — not the list's 500-row page); row → drawer with both dashboard photos (click to enlarge), **Edit car**, **Edit km**, **Cancel**, each demanding a note and stating what the audit trail will record; an OPEN trip says “waiting for the return reading” and for how long |
 | **P6** | Web UI: Fleet → “Ferry trips” tab (list + filter) and “Edit” dialog | ⬜ | on `:8030`: list shows the trips, edit changes the car and the kilo, photo preview opens |
 | **P7** | Reporting: `GET /api/cars/usage` and the dashboard count ferry km; daily “no kilo yet” nudge | ⬜ | a month total equals assignment km + ferry km (checked by hand on one vehicle) |
 | **P8** | Tests: unit (guards) + scripted e2e on `:8030` with two driver accounts | ⬜ | numbers recorded in §8 log: `npm test`, e2e pass, no new console errors |
@@ -329,7 +330,7 @@ Who is told, how far back a correction may reach, and what may never be deleted:
 §7 D5. Only the mechanics belong here — each of the three writes requires
 `ferry.manage`, takes a `note`, and appends an `audit_logs` entry with old → new.
 
-### P6 — Web UI (`frontend/src/pages/Fleet.tsx` + `components/FerryTripsPanel.tsx`)
+### P6 — Web UI (`frontend/src/pages/Fleet.tsx` + `components/FerryTripsPanel.tsx`) ✅
 
 - new tab **Ferry trips** (permission `ferry.manage`) — `Fleet.tsx` already switches
   sections on a URL parameter: `tabParam` → `const fleetTab: 'main' | 'absences' |
@@ -454,6 +455,8 @@ Format: `YYYY-MM-DD · Phase · status · commit · note`
 2026-12-01 · P3 · ✅ · b44a3ab · /ferry start flow on :8030 (picker, photo/number in either order, one card, /cancel); ON_LEAVE/INACTIVE and off-road correction targets now refused
 2026-12-01 · P4 · ✅ · state-aware /ferry · return leg closes the trip (9/9 on :8030), a restart resumes from the row, the 12 h card carries ✖️, `sendRaw()` returns success (R25)
 2026-12-01 · P5 · ✅ · corrections · a wrong car needs a free window, a wrong kilo obeys the monotonic rule, cancel and correct stop at 30 days, both cars re-derived (7/7 on :8030); the ferry bot flow now has a regression test under `npm test`
+2026-12-01 · P6 · ✅ · fleet ferry tab · FerryTripsPanel + /fleet?tab=ferry; CSV export route on :8030 (`text/csv`, BOM, CRLF, filename by range), list 200 / 401 without the token, one probe row exported and deleted again; `tsc -b --force` clean
+2026-12-01 · tests · ✅ · test/run-all.js · `npm test` runs every suite even after a red one and exits 1 listing the failures (proved with a throwaway red suite: 1 / 2 suites passed, `✗ zz-probe-fail`, exit 1)
 ```
 
 Example of a finished line:
