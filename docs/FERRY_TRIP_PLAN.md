@@ -1,6 +1,6 @@
 # Plan — Ferry Trip (driver-initiated trips from Telegram)
 
-**Progress: P0–P9 not started — 0 / 10 phases (0 %)**
+**Progress: P0 done — 1 / 10 phases (10 %)**
 _(update this line and the §2 tracker after every phase; see §8 for the rules)_
 **The six rules (D1–D6) live in §7; the notification spec in §11.**
 **Every notification rule — the two D1 cards, the stall alert, the daily digest —
@@ -50,7 +50,7 @@ Legend: ⬜ TODO · 🟨 IN PROGRESS · ✅ DONE · ⛔ BLOCKED
 
 | Phase | Scope | Status | Done when (evidence) |
 |---|---|---|---|
-| **P0** | Schema: `FerryTrip` + `FerryTripStatus` + two `NotificationType` values + the `ferry.manage` permission; one migration | ⬜ | `ferry_trips` + its partial index exist on `:8030`; the container log shows `prisma migrate deploy` applying it; the RBAC matrix shows `ferry.manage` |
+| **P0** | Schema: `FerryTrip` + `FerryTripStatus` + two `NotificationType` values + the `ferry.manage` permission; one migration | ✅ | `ferry_trips`, `FerryTripStatus`, `FERRY_STARTED`/`FERRY_START_STALLED` on `:8030`; `prisma migrate status` = *Database schema is up to date!*; `ferry_one_open_per_driver` rejected a second OPEN row and allowed a CLOSED one; `ferry.manage` seeded and granted to ADMINISTRATION |
 | **P1** | Extract `OdometerCaptureService` (photo+km+confirm+cancel) from `captureOdometer`; `CarAssignment` flow still passes its tests | ⬜ | `npm test` green; a manual `/mytrips` Ready→kilo→Back still records both readings |
 | **P2** | Backend ferry API: start / finish / list / get-one + availability guard | ⬜ | `curl` on `:8030` creates a trip, refuses an occupied car and a lower kilo (see §6 acceptance) |
 | **P3** | Telegram: `/ferry` start flow (driver-only), car picker, photo → kilo | ⬜ | driver chat: `/ferry` → keyboard → pick → photo → number → row has `startOdoKm` + photo |
@@ -430,7 +430,7 @@ section (§11) because they carry text, timings and delivery; D1 is its index en
 Format: `YYYY-MM-DD · Phase · status · commit · note`
 
 ```
-(no entries yet — the first line appears when P0 is merged)
+2026-12-01 · P0 · ✅ · dc1e1d8 · ferry_trips + partial index migrated on :8030; ferry.manage seeded for ADMINISTRATION
 ```
 
 Example of a finished line:
