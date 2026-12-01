@@ -1,6 +1,6 @@
 # Plan — Ferry Trip (driver-initiated trips from Telegram)
 
-**Progress: P0, P1, P2 done — 3 / 10 phases (30 %)**
+**Progress: P0–P3 done — 4 / 10 phases (40 %)**
 _(update this line and the §2 tracker after every phase; see §8 for the rules)_
 **The six rules (D1–D6) live in §7; the notification spec in §11.**
 **Every notification rule — the two D1 cards, the stall alert, the daily digest —
@@ -53,7 +53,7 @@ Legend: ⬜ TODO · 🟨 IN PROGRESS · ✅ DONE · ⛔ BLOCKED
 | **P0** | Schema: `FerryTrip` + `FerryTripStatus` + two `NotificationType` values + the `ferry.manage` permission; one migration | ✅ | `ferry_trips`, `FerryTripStatus`, `FERRY_STARTED`/`FERRY_START_STALLED` on `:8030`; `prisma migrate status` = *Database schema is up to date!*; `ferry_one_open_per_driver` rejected a second OPEN row and allowed a CLOSED one; `ferry.manage` seeded and granted to ADMINISTRATION |
 | **P1** | Extract `OdometerCaptureService` (photo+km+confirm+cancel) from `captureOdometer`; `CarAssignment` flow still passes its tests | ✅ | `odometer-capture.service.ts` owns stage/number/photo, `captureOdometer` delegates (`8a7d1d6`); `tsc --noEmit` clean; 539 assertions pass + the 9 odometer suites; the only failure is the pre-existing `maintenance.test.ts` mock (`maintenanceSchedule.updateMany` is not mocked, untouched by this phase) |
 | **P2** | Backend ferry API: start / finish / list / get-one + availability guard | ✅ | `ferry.service.ts` + `ferry.controller.ts` (`cc6fee5`); service probe 11/11 on `:8030` (D4 guards, D2 partial vs complete leg, close frees car+driver and bumps the kilo); HTTP: list/get/photo `200 image/jpeg`, `PATCH` km → distance 50 + note + audit, wrong car moved the trip and re-derived 1040→950 / 0→1040, 31-day trip `400`, employee `403`, cancel → `CANCELLED` + car `AVAILABLE`; `tsc` clean, 539 assertions pass (only the pre-existing `maintenance.test.ts` mock failure) |
-| **P3** | Telegram: `/ferry` start flow (driver-only), car picker, photo → kilo | ⬜ | driver chat: `/ferry` → keyboard → pick → photo → number → row has `startOdoKm` + photo |
+| **P3** | Telegram: `/ferry` start flow (driver-only), car picker, photo → kilo | ✅ | `ferry-telegram.service.ts` (`b44a3ab`); probe on `:8030` 15/15 — non-driver and ON_LEAVE/INACTIVE refused, picker lists only free cars (sorted by plate), pick opens the row + takes the car, photo-then-number and number-then-photo both complete, a second pick/`/ferry` while open is refused, `/cancel` frees the car, the `FERRY_STARTED` card is claimed once and re-sending is blocked; boot log maps the 5 routes, `tsc` clean, 539 assertions pass (same pre-existing `maintenance.test.ts` failure) |
 | **P4** | Telegram: return flow — same `/ferry` closes an open trip; numbers first / photos first / `/cancel` / restart-safe resume | ⬜ | `endOdoKm` + photo written; a backend restart mid-capture still finishes on the next message |
 | **P5** | Admin correction API: change vehicle, fix km, replace photo, close/cancel — all audited | ⬜ | `PATCH /api/cars/ferry/:id` fixes the car; `audit_logs` has the old/new row; `currentMileage` of both cars recomputed |
 | **P6** | Web UI: Fleet → “Ferry trips” tab (list + filter) and “Edit” dialog | ⬜ | on `:8030`: list shows the trips, edit changes the car and the kilo, photo preview opens |
@@ -232,13 +232,17 @@ append-only — a correction is a *new* entry, never an edit of history).
 - **a leg records only with photo + number** (§7 D2): `attachStart`/`attachEnd`
   refuse a leg that has just one of the two, exactly as `captureOdometer()` does,
   and `end` never closes a trip on a number alone;
+- both status rules are enforced inside the service, not in a caller:
+  `startForDriver` refuses a driver who is `ON_LEAVE` / `INACTIVE` (the same set
+  the assignment driver picker hides), and `correct` refuses a target car that is
+  `OUT_OF_SERVICE` / `UNDER_MAINTENANCE`; both verified on `:8030`;
 - `finish` must keep working even if the car's status changed meanwhile
   (e.g. Administration set it to `UNDER_MAINTENANCE` while the driver was out — that
   is the real enum value, `VehicleStatus` has no `MAINTENANCE`): the return
   leg closes the trip, it never refuses because the vehicle is no longer
   `AVAILABLE` (review finding R3).
 
-### P3 — Telegram `/ferry` (start)
+### P3 — Telegram `/ferry` (start) ✅
 
 ```
 driver: /ferry
@@ -447,6 +451,7 @@ Format: `YYYY-MM-DD · Phase · status · commit · note`
 2026-12-01 · P0 · ✅ · dc1e1d8 · ferry_trips + partial index migrated on :8030; ferry.manage seeded for ADMINISTRATION
 2026-12-01 · P1 · ✅ · 8a7d1d6 · odometer-capture.service.ts extracted, captureOdometer delegates; tsc --noEmit clean; 539 assertions + 9 odometer suites pass
 2026-12-01 · P2 · ✅ · cc6fee5 · ferry service + 5 ferry.manage routes on :8030; 11/11 service checks, HTTP corrections/cancel/photo verified; storePhoto() split out of the engine
+2026-12-01 · P3 · ✅ · b44a3ab · /ferry start flow on :8030 (picker, photo/number in either order, one card, /cancel); ON_LEAVE/INACTIVE and off-road correction targets now refused
 ```
 
 Example of a finished line:
