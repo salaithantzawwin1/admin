@@ -138,6 +138,29 @@ announcement album/ack flows, fleet types, meeting-room facilities.
     (`useSearchParams` → read param → validate against the known keys →
     fallback to default); do NOT keep tab state in bare `useState`
 
+## 3c. Ferry trips — driver-initiated runs (fleet ops)
+
+A driver opens a ferry run from Telegram, not from the web: `/ferry` → pick a free
+car → dashboard photo + kilo; the same `/ferry` later closes it with the return
+photo + kilo. Administration never approves a run — it can only correct one
+(wrong car, wrong kilo, cancel) from **Fleet → ⛴ Ferry trips** inside 30 days, and
+every correction is audited. The list has its own sidebar entry too (permission
+`ferry.manage`; there is no driver-side permission — the chat binding is the
+driver's authorisation).
+
+- **Two runs a day** (morning pick-up, evening drop-off) are two rows, and the
+  morning and the evening may have a **different driver and car**; the table
+  labels the pair `run 1/2` and the monthly usage report counts both.
+- **Notifications** (spec: `docs/FERRY_TRIP_PLAN.md` §11): one Administration card
+  when a start completes, one when a start stalls for 15 minutes (07:00–19:00
+  Yangon only), a driver reminder for a half-finished capture, a 12 h driver nudge
+  when the return reading is still missing (`returnNudgeAt`), a 24 h auto-cancel of
+  an unfinished start, and the 17:40 digest — the digest creates no bell rows.
+- **Evidence**: photos live under `UPLOAD_PATH/ferry/`, so the nightly
+  `backup-uploads.sh` and the `/api/health → uploads` boot guard cover them.
+- The `ferry_trips` migration applies itself on container start, like every other
+  migration (`backend/Dockerfile` runs `prisma migrate deploy`).
+
 ## 4. Git workflow
 
 - Remote: `https://github.com/salaithantzawwin1/admin.git` (branch `main`)
@@ -308,6 +331,12 @@ curl -s http://127.0.0.1:3000/api/health
 
 ## 12. Recent decisions log
 
+- 2026-12-01 — **Ferry trips shipped end to end** (P0–P7, P9): `/ferry` in the bot,
+  audited corrections + CSV export in Fleet → Ferry trips (now a sidebar entry),
+  the stall card, the 17:40 digest, the 12 h return nudge and ferry km in the
+  monthly usage report. Migration `20261201150000_ferry_return_nudge` applied on
+  both databases; prod `/build.txt` = `4bb5e30`. Open: the two-driver scripted e2e
+  (P8). Plan and evidence: `docs/FERRY_TRIP_PLAN.md`.
 - 2026-09-25 — **ENVIRONMENT REDESIGNATION (user decision)**: PRODUCTION is now
   the plain `http://192.168.100.117/` (`:80`, project `ams`, real data in
   `ams_db_data`); TESTING moved to `http://192.168.100.117:8030` (new project
