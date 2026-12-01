@@ -640,8 +640,10 @@ export class FleetService {
 
   /**
    * Delete a vehicle.
-   * Real usage (trip history, expenses, live assignments) still BLOCKS deletion
-   * — suggest OUT_OF_SERVICE so history keeps its vehicle reference.
+   * Real usage (trip history, expenses, live assignments, ferry trips) still
+   * BLOCKS deletion — suggest OUT_OF_SERVICE so history keeps its vehicle
+   * reference. ferry_trips.vehicleId is a RESTRICT foreign key: without the
+   * count below the delete could only fail with a raw P2003 (HTTP 500).
    * Leftovers from terminal workflows are cleaned up in the same transaction:
    * assignments whose request ended CANCELLED/REJECTED never became a ride
    * (e.g. CAR-202609-0007 on YGN-5678 — assigned then cancelled 19 min later),
@@ -651,29 +653,41 @@ export class FleetService {
     const vehicle = await this.prisma.vehicle.findUnique({
       where: { id },
       include: {
-        _count: { select: { assignments: true, expenses: true, carRequests: true } },
+        _count: { select: { assignments: true, expenses: true, carRequests: true, ferryTrips: true } },
         assignments: { select: { id: true, requestId: true, request: { select: { status: true } } } },
       },
     });
     if (!vehicle) throw new NotFoundException('Vehicle not found');
 
     const expenses = vehicle._count.expenses;
+    const ferryTrips = vehicle._count.ferryTrips;
     const live = vehicle.assignments.filter((a) => !['CANCELLED', 'REJECTED'].includes(a.request.status));
     const deadAssignmentIds = vehicle.assignments.filter((a) => ['CANCELLED', 'REJECTED'].includes(a.request.status)).map((a) => a.id);
-    if (expenses > 0 || live.length > 0 || vehicle._count.carRequests > 0) {
-      const used = expenses + live.length + vehicle._count.carRequests;
+    if (expenses > 0 || live.length > 0 || vehicle._count.carRequests > 0 || ferryTrips > 0) {
+      const used = expenses + live.length + vehicle._count.carRequests + ferryTrips;
       throw new BadRequestException(
-        `Cannot delete ${vehicle.vehicleNo}: it has ${used} related record(s) (assignments/expenses/requests). Set it to OUT_OF_SERVICE instead to keep history intact.`,
+        `Cannot delete ${vehicle.vehicleNo}: it has ${used} related record(s) (assignments/expenses/requests/ferry trips). Set it to OUT_OF_SERVICE instead to keep history intact.`,
       );
     }
 
-    await this.prisma.$transaction([
-      // drop only the CANCELLED/REJECTED-only leftovers, then the vehicle itself
-      ...(deadAssignmentIds.length
-        ? [this.prisma.carAssignment.deleteMany({ where: { id: { in: deadAssignmentIds } } })]
-        : []),
-      this.prisma.vehicle.delete({ where: { id } }),
-    ]);
+    try {
+      await this.prisma.$transaction([
+        // drop only the CANCELLED/REJECTED-only leftovers, then the vehicle itself
+        ...(deadAssignmentIds.length
+          ? [this.prisma.carAssignment.deleteMany({ where: { id: { in: deadAssignmentIds } } })]
+          : []),
+        this.prisma.vehicle.delete({ where: { id } }),
+      ]);
+    } catch (e) {
+      // a ferry trip (or assignment) opened between the count above and the delete
+      // still holds a RESTRICT foreign key — same advice instead of a 500
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2003') {
+        throw new BadRequestException(
+          `Cannot delete ${vehicle.vehicleNo}: a related record appeared while deleting. Set it to OUT_OF_SERVICE instead to keep history intact.`,
+        );
+      }
+      throw e;
+    }
     // the rows cascade with the vehicle — the files have to go explicitly
     await this.vehiclePhotos?.purge(id);
     await this.audit.log({
@@ -1167,16 +1181,17 @@ export class FleetService {
 
   /**
    * Delete a driver.
-   * Real trip history still BLOCKS deletion — suggest INACTIVE instead.
-   * Vehicle links (vehicles.driverId) are cleared automatically by ON DELETE
-   * SET NULL. Assignments whose request ended CANCELLED/REJECTED never became
+   * Real trip history (assignments, requests, leave, ferry trips) still BLOCKS
+   * deletion — suggest INACTIVE instead. Vehicle links (vehicles.driverId) are
+   * cleared automatically by ON DELETE SET NULL; ferry_trips.driverId is
+   * RESTRICT, so it has to be counted here (see the try/catch below). Assignments whose request ended CANCELLED/REJECTED never became
    * a ride and are cleaned up in the same transaction (same rule as vehicles).
    */
   async deleteDriver(id: string, actor: Actor) {
     const driver = await this.prisma.driver.findUnique({
       where: { id },
       include: {
-        _count: { select: { carRequests: true, carAssignments: true, absences: true } },
+        _count: { select: { carRequests: true, carAssignments: true, absences: true, ferryTrips: true } },
         carAssignments: { select: { id: true, request: { select: { status: true } } } },
       },
     });
@@ -1184,19 +1199,30 @@ export class FleetService {
 
     const live = driver.carAssignments.filter((a) => !['CANCELLED', 'REJECTED'].includes(a.request.status));
     const deadAssignmentIds = driver.carAssignments.filter((a) => ['CANCELLED', 'REJECTED'].includes(a.request.status)).map((a) => a.id);
-    if (live.length > 0 || driver._count.carRequests > 0 || driver._count.absences > 0) {
-      const used = live.length + driver._count.carRequests + driver._count.absences;
+    if (live.length > 0 || driver._count.carRequests > 0 || driver._count.absences > 0 || driver._count.ferryTrips > 0) {
+      const used = live.length + driver._count.carRequests + driver._count.absences + driver._count.ferryTrips;
       throw new BadRequestException(
-        `Cannot delete ${driver.name}: ${used} related trip record(s) exist. Set status to INACTIVE instead to keep history intact.`,
+        `Cannot delete ${driver.name}: ${used} related trip record(s) exist (incl. ferry trips). Set status to INACTIVE instead to keep history intact.`,
       );
     }
 
-    await this.prisma.$transaction([
-      ...(deadAssignmentIds.length
-        ? [this.prisma.carAssignment.deleteMany({ where: { id: { in: deadAssignmentIds } } })]
-        : []),
-      this.prisma.driver.delete({ where: { id } }),
-    ]);
+    try {
+      await this.prisma.$transaction([
+        ...(deadAssignmentIds.length
+          ? [this.prisma.carAssignment.deleteMany({ where: { id: { in: deadAssignmentIds } } })]
+          : []),
+        this.prisma.driver.delete({ where: { id } }),
+      ]);
+    } catch (e) {
+      // a ferry trip opened between the count above and the delete still holds the
+      // RESTRICT key — answer with the same advice instead of a 500
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2003') {
+        throw new BadRequestException(
+          `Cannot delete ${driver.name}: a related record appeared while deleting. Set status to INACTIVE instead to keep history intact.`,
+        );
+      }
+      throw e;
+    }
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'DRIVER_DELETED', module: 'FLEET', recordId: id,
