@@ -1419,6 +1419,9 @@ model FerryTrip {
   lastActivityAt DateTime @default(now())
   /// the one driver-side reminder per trip (§11.2)
   driverNudgeAt DateTime?
+  /// §4 P7: the 12 h "return reading never arrived" nudge — the twin of the car
+  /// kilo nudge. Written only after the message left, so a failed send retries.
+  returnNudgeAt DateTime?
   /// §11.3 filters today's cancellations/corrections on this
   updatedAt DateTime @updatedAt
 

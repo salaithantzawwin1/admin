@@ -1,6 +1,6 @@
 # Plan — Ferry Trip (driver-initiated trips from Telegram)
 
-**Progress: P0–P7 done, P8 partly done (two suites green, the two-driver e2e open) — 8 / 10 phases (80 %)**
+**Progress: P0–P7 done, P8 partly done (three suites green, the two-driver e2e open) — 9 / 10 phases (90 %)**
 _(update this line and the §2 tracker after every phase; see §8 for the rules)_
 **The six rules (D1–D6) live in §7; the notification spec in §11.**
 **Every notification rule — the two D1 cards, the stall alert, the daily digest —
@@ -12,7 +12,7 @@ lives in §11. Read that one section; the phases only point at it.**
   again in the evening) he repeats the photo + kilo to close that use. If he
   picked the wrong car, Administration can correct it afterwards, from the web
   UI, without losing the readings or the photos.
-- **Status:** P0–P7 shipped — the bot flow (`/ferry` start + return, `/cancel`), the Administration corrections, the Fleet → **⛴ Ferry trips** tab, and the reporting half: the §11.2 stall guard (card + driver reminder + 24 h auto-cancel) and the §11.3 17:40 digest on a cron, with the monthly usage report (screen + `usage.csv`) counting ferry distance. **Still open:** the 12 h ferry *return* nudge (the one P7 bullet not built — it needs its own `returnNudgeAt` column and so its own migration, see the end of §4 P7), P8's two-driver e2e, and P9's deploy to `:80`.
+- **Status:** P0–P7 shipped — the bot flow (`/ferry` start + return, `/cancel`), the Administration corrections, the Fleet → **⛴ Ferry trips** tab (now also its own sidebar entry), and the reporting half: the §11.2 stall guard (card + driver reminder + 24 h auto-cancel), the §11.3 17:40 digest, the §4 12 h **return** nudge (migration `20261201150000_ferry_return_nudge`), and the monthly usage report (screen + `usage.csv`) counting ferry distance. A day can carry two runs with a different driver and car, and both are recorded, labelled and counted. **Still open:** P8's two-driver scripted e2e.
 - **Author constraints:** Telegram bot copy is Burmese (like the rest of the bot);
   the web UI/admin side is English like the existing Fleet screens.
 
@@ -56,8 +56,8 @@ Legend: ⬜ TODO · 🟨 IN PROGRESS · ✅ DONE · ⛔ BLOCKED
 | **P4** | Telegram: return flow — same `/ferry` closes an open trip; numbers first / photos first / `/cancel` / restart-safe resume | ✅ | probe on `:8030` 9/9 — an unfinished start is resumed (never sent to the return leg); a complete one gets the `🏁 ရုံးပြန်ရောက်` card; the return number and photo close the trip in either order (a number alone stays `OPEN`); a below-departure reading is refused; a fresh service instance resumes from the row; a 12 h+ card carries the duration and a `✖️` that cancels (another driver’s is ignored); no Administration card on a return; `sendRaw()` now returns a boolean (R25) |
 | **P5** | Admin correction API: change vehicle, fix km, close/cancel — all audited | ✅ | probe on `:8030` 7/7 — a note is required; a wrong car moves the photos and readings with the trip and re-derives **both** cars (the old one drops to its remaining readings, or to 0 when the moved reading was its only one); a target busy **in that window** is refused (another ferry, or an office assignment not released before the run); km corrections obey the driver legs' monotonic rule (`below the car's last reading`); a cancelled trip keeps its row and photos and contributes no reading; nothing older than 30 days can be corrected or cancelled (D5); an OPEN trip moved to another car holds that car; the driver is the only person told (✏️ Telegram); `audit_logs` keeps old → new with both plates. HTTP: `GET` 200, unknown id 404, missing note 400. *Not built:* replacing a dashboard photo at correction time — §12 P5 lists only the three mistakes, and the engine's own photo is the evidence (§11.5) |
 | **P6** | Web UI: Fleet → **⛴ Ferry trips** tab (`FerryTripsPanel.tsx`) | ✅ | `/fleet?tab=ferry` deep-links like the other tabs and only shows with `ferry.manage`; table = date · driver · car · start km · end km · distance · status · ⚠️ corrected; filters = date range, driver, car, status; CSV export (`GET /api/cars/ferry/export.csv`, same filters, the whole range — not the list's 500-row page); row → drawer with both dashboard photos (click to enlarge), **Edit car**, **Edit km**, **Cancel**, each demanding a note and stating what the audit trail will record; an OPEN trip says “waiting for the return reading” and for how long |
-| **P7** | Reporting & nudges: `ferry-reminders.service.ts` (§11.2 stall guard + 24 h auto-cancel, §11.3 17:40 digest); `GET /api/cars/usage` + `usage.csv` count ferry km | ✅ | probe inside `ams-test-backend-1` (real service + real testing DB) 30/30 — one card per stalled start (photo-only included), the second tick adds nothing, the driver reminder is written only after a successful send, a 03:00 Yangon stall is held and goes out on the next in-hours tick, a 25 h pick is auto-cancelled once and audited, the digest renders Started / Returned / Still open / Corrected / Cancelled / total and stays silent on an empty day, usage = assignment km + ferry km (ferry km inside `totalKm`, never a second total) and the CSV carries the `Source` column. **Not built:** the 12 h ferry *return* nudge (needs a `returnNudgeAt` column → its own migration); the dashboard tiles read the same endpoint, so they follow automatically |
-| **P8** | Tests: unit (guards) + scripted e2e on `:8030` with two driver accounts | ⏳ | `backend/test/ferry-telegram-flow.test.ts` (bot routing, 14 checks) and `backend/test/ferry-corrections.test.ts` (P5 rules, 20 checks) run under `npm test`; the §11.2/§11.3 branches were driven end to end by the P7 probe on `:8030` but are **not yet a suite under `npm test`**; **still open:** the two-driver scripted e2e and turning the probe into units |
+| **P7** | Reporting & nudges: `ferry-reminders.service.ts` (§11.2 stall guard + 24 h auto-cancel, §11.3 17:40 digest); `GET /api/cars/usage` + `usage.csv` count ferry km | ✅ | probe inside `ams-test-backend-1` (real service + real testing DB) 30/30 — one card per stalled start (photo-only included), the second tick adds nothing, the driver reminder is written only after a successful send, a 03:00 Yangon stall is held and goes out on the next in-hours tick, a 25 h pick is auto-cancelled once and audited, the digest renders Started / Returned / Still open / Corrected / Cancelled / total and stays silent on an empty day, usage = assignment km + ferry km (ferry km inside `totalKm`, never a second total) and the CSV carries the `Source` column. Plus the 12 h **return** nudge (`returnNudgeAt`, migration `20261201150000_ferry_return_nudge`): probe 16/16 on `:8030` — one nudge at 13 h, a second tick silent, the marker only after a successful send — and a two-run day whose runs have a different driver and car is recorded as two rows, counts 20 km + 30 km in usage, and appears twice in the digest. The dashboard tiles read the same endpoint, so they follow automatically |
+| **P8** | Tests: unit (guards) + scripted e2e on `:8030` with two driver accounts | ⏳ | `backend/test/ferry-telegram-flow.test.ts` (bot routing, 14 checks), `backend/test/ferry-corrections.test.ts` (P5 rules, 20 checks) and `backend/test/ferry-reminders.test.ts` (§11.2 card/claim-rollback/quiet-hours/24 h-cancel and §11.3 digest, 12 checks) run under `npm test` — 34 / 34 suites green, `tsc --noEmit` clean; **still open:** the two-driver scripted e2e |
 | **P9** | Docs (`docs/DEPLOYMENT.md` §, this file’s status) + deploy to `:80` | ⬜ | `deploy-prod.sh` exits 0; `/build.txt` = deployed commit |
 
 **How to update (one minute per phase):** change the row’s Status, change the
@@ -100,6 +100,9 @@ model FerryTrip {
   lastActivityAt DateTime       @default(now())
   /// the one driver-side reminder per trip (§11.2), never one per cron tick
   driverNudgeAt  DateTime?
+  /// §4 P7: the 12 h "the return reading never arrived" nudge — written only
+  /// after the message left, so a failed send retries on the next tick
+  returnNudgeAt  DateTime?
   /// §11.3 filters today's cancellations/corrections on this
   updatedAt      DateTime       @updatedAt
 
@@ -130,6 +133,9 @@ Rules the schema alone cannot express (P2):
   the row is written **the moment the driver picks the car**, so a pick that is
   never followed by a photo or a number still exists — that row is what the
   15-minute Administration alert (P7) reads (D1 revision);
+- **a day may carry two runs** — morning pick-up and evening drop-off — and each run
+  is its own row, so the morning and the evening can have a **different driver and a
+  different car**; the table labels the pair `run 1/2` and the usage report counts both;
 - **one OPEN trip per vehicle** — a car already out cannot be picked by someone else;
 - **a car with an active `CarAssignment`** (`releasedAt = null`, window not ended)
   is not in the picker;
@@ -343,7 +349,7 @@ Who is told, how far back a correction may reach, and what may never be deleted:
   complete, start stalled) — every open/close/correction is in the **daily digest**
   built in P7, so the UI never depends on the chat history.
 
-### P7 — Reporting & nudges ✅ (stall card + digest + usage; the 12 h return nudge is still open)
+### P7 — Reporting & nudges ✅ (stall card + digest + usage + the 12 h return nudge)
 
 This phase only **wires** the notifications; their rules, text, timings and recipients
 are all in §11:
@@ -356,6 +362,11 @@ are all in §11:
 - the `GET /api/cars/usage.csv` export gains a `source` column (`assignment` | `ferry`).
 - the existing “kilo missing” nudge (`odoNudgeAt`) keeps its 12 h twin for ferry
   returns — that is a **driver** nudge and is not one of §11's Administration cards.
+  **Built:** `nudgeReturnLeg()` rides the same 5-minute tick, finds `OPEN` trips whose
+  departure reading landed and whose return never did (`startedAt` ≥ 12 h ago,
+  `returnNudgeAt` still null), sends the driver one Burmese reminder naming the car and
+  the hours, and writes `returnNudgeAt` **only** when the send left — the same
+  retry-safe rule as `driverNudgeAt`. No quiet-hour gate: it is the driver's own trip.
 
 ### P8 — Tests
 - unit: not-driver refused · occupied car refused · second OPEN refused ·
@@ -459,6 +470,8 @@ Format: `YYYY-MM-DD · Phase · status · commit · note`
 2026-12-01 · P6 · ✅ · ferry drawer polish · browsing `/fleet?tab=ferry` on :8030 found two defects and fixed them: Escape in a correction dialog also closed the drawer (the drawer now steps aside while the dialog is open) and a photo whose file was gone stayed on “loading…” forever (now “photo unavailable”)
 2026-12-01 · P7 · ⏳ · ferry-reminders.service.ts · §11.2 stall guard (15 min of quiet, 07:00–19:00 card, `adminStallAt` claim + rollback, `driverNudgeAt` only after a successful send), the 24 h auto-cancel, and the §11.3 17:40 digest; `GET /api/cars/usage` adds ferry km to each vehicle and `usage.csv` gains a `Source` column. Not built: the 12 h return nudge (needs a column)
 2026-12-01 · P7 · ✅ · ferry-reminders.service.ts · probe 31/31 inside `ams-test-backend-1` on `:8030` (real service + real testing DB): one card per stalled start, a second tick silent, a 03:00 Yangon stall held until the next in-hours tick, the driver reminder only after a successful send, a 25 h pick auto-cancelled once + audited, digest with all six sections and silent on an empty day, usage = assignment + ferry km with `Source` in the CSV. Two fixes from that probe: the stall card now stamps the photo time from `lastActivityAt` (not the pick), and a cancelled trip is no longer listed under ✏️ Corrected as well as ✖️ Cancelled. Still open: the 12 h return nudge (needs a `returnNudgeAt` column)
+2026-12-01 · P7 · ✅ · 12 h return nudge · `returnNudgeAt` column + migration `20261201150000_ferry_return_nudge` (applied on `:8030`); `nudgeReturnLeg()` rides the 5-min tick and no longer sits behind the "nothing stalled" early return; probe 16/16 on `:8030` (one nudge at 13 h, second tick silent, marker only after a send that left, no quiet-hours gate)
+2026-12-01 · P6 · ✅ · sidebar + two-run day · a **⛴ Ferry Trips** entry next to Fleet (`ferry.manage`), with the fleet row's active state stepping aside on `?tab=ferry`; the table labels a multi-run day `run 1/2`; proven on `:8030` that the morning run's car and driver are freed for an evening run with a different driver and car, and both count in usage and the digest
 ```
 
 Example of a finished line:
@@ -539,6 +552,7 @@ always behaved, not a ferry quirk.
 | Car picked, photo and/or number still missing | **nothing at first**; after **15 min of quiet** (from the last photo/number/pick) one card `⏳ Ferry start not finished — …`, on 07:00–19:00 only, once per trip. **A photo without its number is exactly this case** — the card says `photo received, kilo missing` (§11.2) | one reminder, once (`driverNudgeAt`), skipped if the driver messaged in the last 2 min |
 | Car picked + photo + number (start complete) | **one card** `🚐 Ferry started — car · km · driver · time · photo` (once, `adminStartAt`) | `✅ မှတ်တမ်းတင်ပြီး` |
 | Return leg closed | **no extra card** — the 17:40 digest (§11.3) lists it | `✅` |
+| Return reading still missing 12 h after a completed start | **nothing** | one nudge (`returnNudgeAt`), once per trip, no quiet-hours gate |
 | Correction / cancel | **no card** — digest + audit (D5) | notified (D5) |
 
 Rules behind that table:

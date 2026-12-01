@@ -155,6 +155,26 @@ export function FerryTripsPanel({
 
   const opened = rows.find((r) => r.id === openId) ?? null;
 
+  /**
+   * A ferry day usually has two runs (morning pick-up, evening drop-off) and the
+   * two can have a different driver and car, so "run 1/2" is the only thing that
+   * tells the pair apart at a glance. Only shown when the day has more than one.
+   */
+  const runLabel = (() => {
+    const byDay = new Map<string, string[]>();
+    const ordered = [...rows].sort((a, b) => +new Date(a.startedAt) - +new Date(b.startedAt));
+    for (const t of ordered) {
+      const day = fmtDate(t.startedAt);
+      byDay.set(day, [...(byDay.get(day) ?? []), t.id]);
+    }
+    const out = new Map<string, string>();
+    for (const ids of byDay.values()) {
+      if (ids.length < 2) continue;
+      ids.forEach((id, i) => out.set(id, `run ${i + 1}/${ids.length}`));
+    }
+    return out;
+  })();
+
   const exportCsv = async () => {
     setExporting(true);
     setError('');
@@ -266,7 +286,10 @@ export function FerryTripsPanel({
           <tr key={t.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => setOpenId(t.id)}>
             <td className="px-4 py-2.5 whitespace-nowrap">
               {fmtDate(t.startedAt)}
-              <div className="text-[10px] text-gray-400">{fmtTime(t.startedAt)}</div>
+              <div className="text-[10px] text-gray-400">
+                {fmtTime(t.startedAt)}
+                {runLabel.get(t.id) && <span className="ml-1 text-gray-500">· {runLabel.get(t.id)}</span>}
+              </div>
             </td>
             <td className="px-4 py-2.5">{t.driver?.name ?? '—'}</td>
             <td className="px-4 py-2.5">

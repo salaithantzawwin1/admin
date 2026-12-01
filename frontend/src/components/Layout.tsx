@@ -70,6 +70,9 @@ const navGroups = [
       { to: '/asset-register', label: 'Assets', icon: '🏷️', show: () => hasPermission('assets.read') },
       { to: '/maintenance', label: 'Maintenance', icon: '🛠️', show: () => hasPermission('maintenance.read') },
       { to: '/fleet', label: 'Fleet', icon: '🚐', show: () => hasPermission('fleet.read') },
+      // A day normally has two runs (morning pick-up, evening drop-off) and the
+      // desk checks this list several times a day — the digest links here too.
+      { to: '/fleet?tab=ferry', label: 'Ferry Trips', icon: '⛴️', show: () => hasPermission('ferry.manage') },
     ],
   },
   {
@@ -137,6 +140,18 @@ export function Layout() {
   const canPrice = hasPermission('procurement.manage');
   const canApprove = hasPermission('approvals.act');
   const location = useLocation();
+
+  /**
+   * Ferry Trips has its own entry but lives on the Fleet route (`/fleet?tab=ferry`),
+   * so a plain NavLink match would light up both rows. On that tab the ferry entry
+   * wins; every other fleet tab stays with Fleet.
+   */
+  const navActive = (to: string, isActive: boolean) => {
+    if (!to.startsWith('/fleet')) return isActive;
+    const tab = new URLSearchParams(to.split('?')[1] ?? '').get('tab');
+    const current = new URLSearchParams(location.search).get('tab');
+    return tab === 'ferry' ? isActive && current === 'ferry' : isActive && current !== 'ferry';
+  };
   const activePath = location.pathname;
   /** Count badge for a nav item — 0 hides it. */
   const navCount = (to: string) =>
@@ -379,7 +394,7 @@ export function Layout() {
                         onClick={() => setMobileNav(false)}
                         className={({ isActive }) =>
                           `flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
-                            isActive ? 'bg-gold/10 text-gold-dark font-medium ring-1 ring-inset ring-gold/30' : 'text-gray-600 hover:bg-gray-50'
+                            navActive(item.to, isActive) ? 'bg-gold/10 text-gold-dark font-medium ring-1 ring-inset ring-gold/30' : 'text-gray-600 hover:bg-gray-50'
                           }`
                         }
                       >

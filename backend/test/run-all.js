@@ -21,6 +21,7 @@ const SUITES = [
   'telegram-joins',
   'ferry-telegram-flow',
   'ferry-corrections',
+  'ferry-reminders',
   'procurement-pr',
   'workflow-amount-routing',
   'workflow-inbox',

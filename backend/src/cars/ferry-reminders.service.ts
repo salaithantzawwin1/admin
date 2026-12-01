@@ -18,8 +18,8 @@ import { YANGON_OFFSET_MS, yangonClock, yangonNow, yangonShort } from '../util/y
  */
 const STALL_AFTER_MS = 15 * 60 * 1000;
 const ABANDON_AFTER_MS = 24 * 3600 * 1000;
-/** a driver who sent something in the last two minutes is mid-capture, not asleep */
-const DRIVER_QUIET_MS = 2 * 60 * 1000;
+/** §4 P7: the return leg of a trip out this long is nudged once */
+const RETURN_NUDGE_AFTER_MS = 12 * 3600 * 1000;
 const MAX_LINES = 10;
 
 function escapeHtml(value: unknown): string {
@@ -68,8 +68,11 @@ export class FerryRemindersService {
         select: { id: true },
       });
       for (const trip of abandoned) {
+        // §11.2 scenario 5 asks for the audit line and the digest, not a driver
+        // message — and the admin wording ("Administration cancelled it") would
+        // be wrong for a sweep nobody pressed.
         await this.ferry
-          .cancel(trip.id, 'auto: start never completed (24 h)', { username: 'system' })
+          .cancel(trip.id, 'auto: start never completed (24 h)', { username: 'system' }, { notifyDriver: false })
           .then(() => this.logger.log(`ferry ${trip.id} auto-cancelled — start never completed`))
           .catch((e) => this.logger.warn(`ferry auto-cancel ${trip.id} failed: ${(e as Error).message}`));
       }
@@ -86,30 +89,32 @@ export class FerryRemindersService {
           driver: { select: { name: true, telegramChatId: true } },
         },
       });
-      if (!stalled.length) return;
+      if (stalled.length) {
+        // the card is held outside 07:00–19:00 Yangon; the driver reminder is not
+        const hour = yangonNow().getUTCHours();
+        const quietHours = hour < 7 || hour > 18;
 
-      // the card is held outside 07:00–19:00 Yangon; the driver reminder is not
-      const hour = yangonNow().getUTCHours();
-      const quietHours = hour < 7 || hour > 18;
-
-      for (const trip of stalled) {
-        if (!trip.driverNudgeAt) await this.nudgeDriver(trip, now);
-        if (!quietHours && !trip.adminStallAt) await this.stallCard(trip, now);
+        for (const trip of stalled) {
+          if (!trip.driverNudgeAt) await this.nudgeDriver(trip);
+          if (!quietHours && !trip.adminStallAt) await this.stallCard(trip, now);
+        }
       }
+
+      // the 12 h return nudge rides the same tick: an early return on "no stalls"
+      // here used to be exactly the bug that would have silenced it
+      await this.nudgeReturnLeg(now);
     } catch (e) {
       this.logger.warn(`ferryStallGuard failed: ${(e as Error).message}`);
     }
   }
 
   /** §11.2 rule 2: the marker is written only after the message actually left. */
-  private async nudgeDriver(
-    trip: { id: string; startedAt: Date; lastActivityAt: Date; startOdoPhoto: string | null; driver: { name: string; telegramChatId: string | null } | null },
-    now: Date,
-  ) {
+  private async nudgeDriver(trip: { id: string; startOdoPhoto: string | null; driver: { telegramChatId: string | null } | null }) {
     const chatId = trip.driver?.telegramChatId;
     if (!chatId) return;
-    // still typing — the clock restarts on the pick, the photo and the number
-    if (now.getTime() - trip.lastActivityAt.getTime() < DRIVER_QUIET_MS) return;
+    // §11.2's second quiet skip — "a driver who messaged in the last 2 minutes" —
+    // cannot fire from here: the query above only returns trips already 15
+    // minutes quiet, which is stricter.
     const what = trip.startOdoPhoto ? 'ဂဏန်း (km) သာ ကျန်သည်' : 'odometer ဓာတ်ပုံနှင့် ဂဏန်း ကျန်သည်';
     const ok = await this.telegram
       .sendRaw(chatId, `⏳ ဖယ်ရီ ခရီးစဉ် မပြီးသေးပါ — ${what}။ ဆက်ပို့ပါ သို့မဟုတ် /cancel ဖြင့် ပယ်ဖျက်ပါ။`)
@@ -118,6 +123,39 @@ export class FerryRemindersService {
     await this.prisma.ferryTrip
       .update({ where: { id: trip.id }, data: { driverNudgeAt: new Date() } })
       .catch(() => undefined);
+  }
+
+  /**
+   * §4 P7's last bullet — the 12 h twin of the car "kilo missing" nudge: the
+   * departure reading landed but the return never did. One message per trip
+   * (`returnNudgeAt`), the marker written only after a send that actually left,
+   * and no quiet-hour gate: it is the driver's own trip (§11.2's reasoning).
+   */
+  private async nudgeReturnLeg(now: Date) {
+    const stuck = await this.prisma.ferryTrip.findMany({
+      where: {
+        status: 'OPEN',
+        startOdoKm: { not: null },
+        returnNudgeAt: null,
+        startedAt: { lte: new Date(now.getTime() - RETURN_NUDGE_AFTER_MS) },
+      },
+      include: { vehicle: { select: { vehicleNo: true } }, driver: { select: { telegramChatId: true } } },
+    });
+    for (const trip of stuck) {
+      const chatId = trip.driver?.telegramChatId;
+      if (!chatId) continue;
+      const hours = Math.round((now.getTime() - trip.startedAt.getTime()) / 3_600_000);
+      const ok = await this.telegram
+        .sendRaw(
+          chatId,
+          `🏁 ${escapeHtml(trip.vehicle?.vehicleNo ?? '—')} ဖြင့် ထွက်ထားတာ ${hours} နာရီ ရှိပါပြီ — ပြန်ရောက် odometer (ဓာတ်ပုံ + ဂဏန်း) ပို့ပါ၊ ဒါမှမဟုတ် /ferry ရိုက်ပါ။`,
+        )
+        .catch(() => false);
+      if (!ok) continue; // stays NULL → the next tick retries (same rule as driverNudgeAt)
+      await this.prisma.ferryTrip
+        .update({ where: { id: trip.id }, data: { returnNudgeAt: new Date() } })
+        .catch(() => undefined);
+    }
   }
 
   /** §11.2 rule 1: claim first, then notify, roll the claim back only on a DB failure. */
