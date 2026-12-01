@@ -1,6 +1,6 @@
 # Plan — Ferry Trip (driver-initiated trips from Telegram)
 
-**Progress: P0, P1 done — 2 / 10 phases (20 %)**
+**Progress: P0, P1, P2 done — 3 / 10 phases (30 %)**
 _(update this line and the §2 tracker after every phase; see §8 for the rules)_
 **The six rules (D1–D6) live in §7; the notification spec in §11.**
 **Every notification rule — the two D1 cards, the stall alert, the daily digest —
@@ -52,7 +52,7 @@ Legend: ⬜ TODO · 🟨 IN PROGRESS · ✅ DONE · ⛔ BLOCKED
 |---|---|---|---|
 | **P0** | Schema: `FerryTrip` + `FerryTripStatus` + two `NotificationType` values + the `ferry.manage` permission; one migration | ✅ | `ferry_trips`, `FerryTripStatus`, `FERRY_STARTED`/`FERRY_START_STALLED` on `:8030`; `prisma migrate status` = *Database schema is up to date!*; `ferry_one_open_per_driver` rejected a second OPEN row and allowed a CLOSED one; `ferry.manage` seeded and granted to ADMINISTRATION |
 | **P1** | Extract `OdometerCaptureService` (photo+km+confirm+cancel) from `captureOdometer`; `CarAssignment` flow still passes its tests | ✅ | `odometer-capture.service.ts` owns stage/number/photo, `captureOdometer` delegates (`8a7d1d6`); `tsc --noEmit` clean; 539 assertions pass + the 9 odometer suites; the only failure is the pre-existing `maintenance.test.ts` mock (`maintenanceSchedule.updateMany` is not mocked, untouched by this phase) |
-| **P2** | Backend ferry API: start / finish / list / get-one + availability guard | ⬜ | `curl` on `:8030` creates a trip, refuses an occupied car and a lower kilo (see §6 acceptance) |
+| **P2** | Backend ferry API: start / finish / list / get-one + availability guard | ✅ | `ferry.service.ts` + `ferry.controller.ts` (`cc6fee5`); service probe 11/11 on `:8030` (D4 guards, D2 partial vs complete leg, close frees car+driver and bumps the kilo); HTTP: list/get/photo `200 image/jpeg`, `PATCH` km → distance 50 + note + audit, wrong car moved the trip and re-derived 1040→950 / 0→1040, 31-day trip `400`, employee `403`, cancel → `CANCELLED` + car `AVAILABLE`; `tsc` clean, 539 assertions pass (only the pre-existing `maintenance.test.ts` mock failure) |
 | **P3** | Telegram: `/ferry` start flow (driver-only), car picker, photo → kilo | ⬜ | driver chat: `/ferry` → keyboard → pick → photo → number → row has `startOdoKm` + photo |
 | **P4** | Telegram: return flow — same `/ferry` closes an open trip; numbers first / photos first / `/cancel` / restart-safe resume | ⬜ | `endOdoKm` + photo written; a backend restart mid-capture still finishes on the next message |
 | **P5** | Admin correction API: change vehicle, fix km, replace photo, close/cancel — all audited | ⬜ | `PATCH /api/cars/ferry/:id` fixes the car; `audit_logs` has the old/new row; `currentMileage` of both cars recomputed |
@@ -205,7 +205,7 @@ reads and writes rows would have to know about requests and acks, which is exact
 what a ferry trip does not have. **No behaviour change**; the existing tests are the
 gate, and they pass unchanged.
 
-### P2 — backend API (`backend/src/cars/ferry.controller.ts` + `ferry.service.ts`)
+### P2 — backend API (`backend/src/cars/ferry.controller.ts` + `ferry.service.ts`) ✅
 
 | Route | Permission | Purpose |
 |---|---|---|
@@ -446,6 +446,7 @@ Format: `YYYY-MM-DD · Phase · status · commit · note`
 ```
 2026-12-01 · P0 · ✅ · dc1e1d8 · ferry_trips + partial index migrated on :8030; ferry.manage seeded for ADMINISTRATION
 2026-12-01 · P1 · ✅ · 8a7d1d6 · odometer-capture.service.ts extracted, captureOdometer delegates; tsc --noEmit clean; 539 assertions + 9 odometer suites pass
+2026-12-01 · P2 · ✅ · cc6fee5 · ferry service + 5 ferry.manage routes on :8030; 11/11 service checks, HTTP corrections/cancel/photo verified; storePhoto() split out of the engine
 ```
 
 Example of a finished line:
