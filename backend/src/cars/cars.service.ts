@@ -3,8 +3,6 @@ import { Prisma, TripStatus, VehicleStatus, WorkflowStatus } from '@prisma/clien
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { sniffImageType } from '../util/image-sniff';
-import { stripPhotoMetadata } from '../assets/photo-metadata';
 import { PrismaService } from '../prisma/prisma.module';
 import { PermissionsService } from '../auth/permissions.service';
 import { NumberingService } from '../numbering/numbering.service';
@@ -18,6 +16,7 @@ import { yangonShort } from '../util/yangon-time';
 import { Actor } from '../org/org.service';
 import { FleetComplianceService } from '../fleet/compliance.service';
 import { isHeldRide, isOutOnRoad, liveRideWhere, outOnRoadWhere } from './overdue.util';
+import { OdometerCaptureService } from './odometer-capture.service';
 
 @Injectable()
 export class CarsService {
@@ -33,7 +32,14 @@ export class CarsService {
     /** VMS §6.5 document-compliance block — optional so legacy test
      *  constructions keep working; the app provides it via FleetComplianceModule. */
     @Optional() private compliance?: FleetComplianceService,
+    /** 🛣️ the shared capture engine (car trips + ferry legs) — optional for tests */
+    @Optional() private odoCapture?: OdometerCaptureService,
   ) {}
+
+  /** Tests build this service by hand; the engine is stateless, so it is made lazily. */
+  private get odo(): OdometerCaptureService {
+    return (this.odoCapture ??= new OdometerCaptureService());
+  }
 
   /**
    * Live push for open panels — every transition that already notifies someone
@@ -1000,13 +1006,6 @@ export class CarsService {
   private odoRoot = process.env.UPLOAD_PATH || '/app/uploads';
   /** Only a name this service wrote may be opened — a tampered row cannot escape the folder. */
   private static readonly ODO_NAME = /^[0-9a-f-]{36}\.(jpg|png|webp)$/;
-  private static readonly ODO_MAX_BYTES = 5 * 1024 * 1024;
-
-  private odoDir(): string {
-    const dir = path.join(this.odoRoot, 'odometer');
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o750 });
-    return dir;
-  }
 
   /**
    * Record the car's kilo at departure (READY) or return (BACK), with the
@@ -1066,31 +1065,21 @@ export class CarsService {
     }
 
     const existing = stage === 'READY' ? a.startOdoPhoto : a.endOdoPhoto;
-    let stored = existing;
-    if (photo?.buffer?.length) {
-      if (photo.buffer.length > CarsService.ODO_MAX_BYTES) throw new BadRequestException('Photo too large (max 5 MB)');
-      const type = sniffImageType(photo.buffer);
-      if (!type) throw new BadRequestException('The odometer photo must be a JPEG, PNG or WebP image');
-      stored = `${crypto.randomUUID()}.${type.ext}`;
-      fs.writeFileSync(path.join(this.odoDir(), stored), stripPhotoMetadata(photo.buffer, type.mime), { mode: 0o600 });
-      // a replaced photo is dead weight on the volume — drop the old file, but only
-      // after the new one is safely on disk
-      if (existing && existing !== stored && CarsService.ODO_NAME.test(existing)) {
-        // a shared trip's members point at the SAME file — never delete one that
-        // another row still references
-        const stillUsed = await this.prisma.carAssignment.count({
+    // the number guard and the evidence photo on disk are the half a ferry leg
+    // shares (odometer-capture.service.ts); its ack, audit and events stay here
+    const { stored } = await this.odo.capture({
+      entity: 'assignment',
+      stage,
+      km,
+      photo,
+      existing,
+      // a shared trip's members point at the SAME file — never delete one that
+      // another row still references
+      stillUsed: () =>
+        this.prisma.carAssignment.count({
           where: { OR: [{ startOdoPhoto: existing }, { endOdoPhoto: existing }] },
-        }).catch(() => 1);
-        if (stillUsed === 0) {
-          try {
-            fs.unlinkSync(path.join(this.odoRoot, 'odometer', existing));
-          } catch {
-            /* the row is the source of truth */
-          }
-        }
-      }
-    }
-    if (!stored) throw new BadRequestException('Attach a photo of the odometer');
+        }) as Promise<number>,
+    });
 
     const now = new Date();
     const fields =

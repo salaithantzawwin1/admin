@@ -12,6 +12,7 @@ import { CarsService } from './cars.service';
 import { TripRemindersService } from './trip-reminders.service';
 import { TelegramCarActionsService } from './telegram-car-actions.service';
 import { OdometerReaderService } from './odometer-reader.service';
+import { OdometerCaptureService } from './odometer-capture.service';
 import { OdometerSevenSegService } from './odometer-7seg/seven-seg.service';
 import { OdometerTrainingController } from './odometer-7seg/training.controller';
 
@@ -34,6 +35,7 @@ export { CarsService } from './cars.service';
     TelegramCarActionsService,
     OdometerSevenSegService,
     OdometerReaderService,
+    OdometerCaptureService,
   ],
   exports: [CarsService],
 })

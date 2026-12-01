@@ -1,0 +1,132 @@
+import { BadRequestException, Injectable } from '@nestjs/common';
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
+import { sniffImageType } from '../util/image-sniff';
+import { stripPhotoMetadata } from '../assets/photo-metadata';
+import { ODO_FILE_NAME } from './odometer-files';
+
+/**
+ * The odometer capture engine — the half of a reading that is the same whether
+ * the kilo belongs to a car assignment or to a ferry trip.
+ *
+ * What it owns: the stage vocabulary of each flow, the number guard, the
+ * evidence photo on disk (size, real-image sniff, metadata strip, 0600, a name
+ * only this service writes) and the safe drop of the photo it replaced.
+ *
+ * What it deliberately does NOT own: the row, the monotonic comparisons against
+ * earlier readings, the driver-ack stamp, the audit line and the events. Those
+ * read workflow state and are the caller's business — keeping them out is what
+ * lets the same engine serve a ferry trip, which has no request behind it.
+ *
+ * Folders (under UPLOAD_PATH): car trips live in `odometer/`, ferry legs in
+ * `ferry/` — a photo can only ever be opened from the tree this service wrote.
+ */
+export type OdoEntity = 'assignment' | 'ferry';
+export type OdoStage = 'READY' | 'BACK' | 'START' | 'END';
+
+export interface OdoPhoto {
+  buffer: Buffer;
+  size?: number;
+}
+
+export interface OdoCaptureRequest {
+  entity: OdoEntity;
+  stage: string;
+  km?: number | string;
+  photo?: OdoPhoto;
+  /** the photo name already on the row for this stage (null when the leg is new) */
+  existing?: string | null;
+  /**
+   * how many rows still point at the replaced name — 0 means the file is an
+   * orphan now. Defaults to 1 (keep), so a caller that cannot tell never
+   * deletes evidence another row may share.
+   */
+  stillUsed?: (name: string) => Promise<number>;
+}
+
+export interface OdoCaptureResult {
+  stage: OdoStage;
+  km: number;
+  /** the name the row must store: the new file, or the one already there */
+  stored: string | null;
+  /** the file this replace orphaned and removed (null when nothing went) */
+  replaced: string | null;
+}
+
+const STAGES: Record<OdoEntity, OdoStage[]> = {
+  assignment: ['READY', 'BACK'],
+  ferry: ['START', 'END'],
+};
+
+const DIRS: Record<OdoEntity, string> = { assignment: 'odometer', ferry: 'ferry' };
+
+/** 5 MB — a dashboard photo straight off a phone is well under this */
+const MAX_BYTES = 5 * 1024 * 1024;
+
+@Injectable()
+export class OdometerCaptureService {
+  private readonly root = process.env.UPLOAD_PATH || '/app/uploads';
+
+  /** The stage for this entity, or null when the caller sent something else. */
+  stageOf(entity: OdoEntity, stage?: string): OdoStage | null {
+    return STAGES[entity].includes(stage as OdoStage) ? (stage as OdoStage) : null;
+  }
+
+  /** Whole kilometres only: a typo here becomes a wrong monthly distance forever. */
+  kmOf(km?: number | string): number {
+    const value = Number(km);
+    if (!Number.isInteger(value) || value < 0 || value > 9_999_999) {
+      throw new BadRequestException('Enter the odometer reading as whole kilometres');
+    }
+    return value;
+  }
+
+  /** Absolute folder for an entity's photos, created on first use. */
+  dir(entity: OdoEntity): string {
+    const dir = path.join(this.root, DIRS[entity]);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o750 });
+    return dir;
+  }
+
+  /**
+   * Validate the reading and put its evidence photo on disk.
+   * A reading that already has a photo may be corrected without sending one
+   * again (the same file is reused); a new reading without one is refused.
+   */
+  async capture(req: OdoCaptureRequest): Promise<OdoCaptureResult> {
+    const stage = this.stageOf(req.entity, req.stage);
+    if (!stage) {
+      throw new BadRequestException(`stage must be ${STAGES[req.entity].join(' or ')}`);
+    }
+    const km = this.kmOf(req.km);
+    const existing = req.existing ?? null;
+    let stored = existing;
+    let replaced: string | null = null;
+
+    const buffer = req.photo?.buffer;
+    if (buffer?.length) {
+      if (buffer.length > MAX_BYTES) throw new BadRequestException('Photo too large (max 5 MB)');
+      const type = sniffImageType(buffer);
+      if (!type) throw new BadRequestException('The odometer photo must be a JPEG, PNG or WebP image');
+      stored = `${crypto.randomUUID()}.${type.ext}`;
+      fs.writeFileSync(path.join(this.dir(req.entity), stored), stripPhotoMetadata(buffer, type.mime), { mode: 0o600 });
+      // a replaced photo is dead weight on the volume — drop the old file, but only
+      // after the new one is safely on disk, and never one another row still names
+      if (existing && existing !== stored && ODO_FILE_NAME.test(existing)) {
+        const still = req.stillUsed ? await req.stillUsed(existing).catch(() => 1) : 1;
+        if (still === 0) {
+          try {
+            fs.unlinkSync(path.join(this.dir(req.entity), existing));
+            replaced = existing;
+          } catch {
+            /* the row is the source of truth */
+          }
+        }
+      }
+    }
+    if (!stored) throw new BadRequestException('Attach a photo of the odometer');
+
+    return { stage, km, stored, replaced };
+  }
+}
