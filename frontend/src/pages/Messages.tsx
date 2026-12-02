@@ -848,7 +848,7 @@ export default function Messages() {
                         )}
                         {group.messages[0].direction === 'OUT' && (
                           <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">
-                            reply
+                            {group.messages[0].replyToMessageId ? 'reply' : 'sent'}
                           </span>
                         )}
                         <span className="ml-auto text-xs text-slate-400">{fmtTime(last.receivedAt)}</span>
