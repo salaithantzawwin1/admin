@@ -90,6 +90,7 @@ const BUCKETS = [
   {
     key: 'all',
     label: 'All messages',
+    short: 'All',
     desc: 'Everything in your inbox',
     title: 'All Messages',
     sub: 'Everything the bot has received',
@@ -98,6 +99,7 @@ const BUCKETS = [
   {
     key: 'direct',
     label: 'Direct messages',
+    short: 'Direct',
     desc: 'Written to the bot',
     title: 'Direct Messages',
     sub: 'Written to the bot — not tied to a notice or a trip',
@@ -106,6 +108,7 @@ const BUCKETS = [
   {
     key: 'trips',
     label: 'Vehicle trips',
+    short: 'Trips',
     desc: 'Answered by the trip flow',
     title: 'Vehicle Trips',
     sub: 'Messages a trip flow consumed',
@@ -225,6 +228,8 @@ function Bubble({
   onRead,
   onReply,
   selected,
+  focused,
+  onFocusBubble,
 }: {
   m: MessageRow;
   unread: boolean;
@@ -233,10 +238,16 @@ function Bubble({
   onReply?: (m: MessageRow) => void;
   /** this exact message is the one the composer answers */
   selected?: boolean;
+  /** the roving tab stop: only one bubble is in the tab order at a time */
+  focused: boolean;
+  onFocusBubble: (id: string) => void;
 }) {
   // the proxy accepts ?token= because an <img> cannot send a header
   const photoUrl = `/api/messages/${m.id}/photo?token=${encodeURIComponent(localStorage.getItem('ams_token') ?? '')}`;
   const out = m.direction === 'OUT';
+  // the server masks the password line of a login template before storing it;
+  // say so on the row instead of leaving a quietly shortened message
+  const loginMasked = !!m.text && m.text.startsWith('🔐 AMS — login details');
   // the thumbnail is only a preview: a dashboard photo has to be readable, and
   // opening a new tab for it lost the transcript. Escape (capture phase, so the
   // page's own shortcuts stay quiet) or a click on the backdrop closes it.
@@ -256,6 +267,9 @@ function Bubble({
   return (
     <div className="group relative flex">
     <div
+      id={`message-${m.id}`}
+      tabIndex={focused ? 0 : -1}
+      onFocus={() => onFocusBubble(m.id)}
       className={`min-w-0 flex-1 border px-4 py-3.5 text-[14px] leading-relaxed break-words shadow-sm ${
         out
           ? 'border-blue-600 bg-blue-600 text-white'
@@ -269,7 +283,9 @@ function Bubble({
       onKeyDown={
         unread
           ? (e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
+              // Enter is the transcript shortcut (J/K/Enter); Space is the
+              // button-like one, kept here so both keys still work
+              if (e.key === ' ') {
                 e.preventDefault();
                 onRead(m);
               }
@@ -277,15 +293,9 @@ function Bubble({
           : undefined
       }
       role={unread ? 'button' : undefined}
-      tabIndex={unread ? 0 : undefined}
       title={unread ? 'Mark this message read' : undefined}
     >
       {m.text && <p className="m-0 whitespace-pre-wrap break-words">{m.text}</p>}
-      {out && (
-        <span className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.06em] text-blue-100">
-          sent
-        </span>
-      )}
       {m.kind === 'PHOTO' && (
         <>
           <button
@@ -384,6 +394,12 @@ function Bubble({
           <span className="truncate">{m.documentName ?? 'Document'}</span>
         </a>
       )}
+      {loginMasked && (
+        <span className="mt-2 inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
+          <NavGlyph name="lock" className="h-3 w-3 shrink-0" />
+          password masked · sent once
+        </span>
+      )}
       {(m.handledBy !== 'GENERAL' && m.handledBy !== 'ANNOUNCEMENT_REPLY') || m.trip ? (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           {m.handledBy !== 'GENERAL' && m.handledBy !== 'ANNOUNCEMENT_REPLY' && (
@@ -408,6 +424,14 @@ function Bubble({
           )}
         </div>
       ) : null}
+      {/* The group header only knows the newest time, so each bubble carries its
+          own — always on a phone, on hover/focus where there is a pointer. */}
+      <span
+        className={`mt-1.5 block text-[10px] leading-none ${out ? 'text-right text-blue-100/80' : 'text-slate-400'} sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:group-focus-within:opacity-100`}
+        title={new Date(m.receivedAt).toLocaleString()}
+      >
+        {out ? `sent ${fmtTime(m.receivedAt)}` : fmtTime(m.receivedAt)}
+      </span>
     </div>
       {/* One reply control per incoming bubble, in a hover toolbar — the ghost
           icon that used to float beside the bubble never said what it did. A
@@ -499,10 +523,15 @@ export default function Messages() {
   const [loginPassword, setLoginPassword] = useState('');
   const [newText, setNewText] = useState('');
   const [newSending, setNewSending] = useState(false);
+  // sending a password is irreversible, so the first Send only opens a review
+  // step; nothing leaves the browser until the second, deliberate press
+  const [confirmLogin, setConfirmLogin] = useState(false);
   const sysAdmin = hasRole(getUser(), 'SYSTEM_ADMIN');
   // The message the admin picked, stamped with the bucket+filter it was picked in:
   // a pick from another view simply stops matching, so nothing has to clear it.
   const [picked, setPicked] = useState<{ scope: string; message: MessageRow } | null>(null);
+  // roving focus for J/K: one bubble carries the tab stop, the rest are -1
+  const [focusId, setFocusId] = useState<string | null>(null);
   // "New message" (pick a person, or send login details) is its own dialog: the
   // inline composer always answers the transcript on screen.
   const [newOpen, setNewOpen] = useState(false);
@@ -655,6 +684,14 @@ export default function Messages() {
     };
   }, [newOpen]);
 
+  // A credential must not sit in a hidden form: opening or closing the dialog,
+  // changing who it goes to, or switching the template clears the typed password
+  // (and any half-finished review), so it can only ever be sent once, on purpose.
+  useEffect(() => {
+    setLoginPassword('');
+    setConfirmLogin(false);
+  }, [newOpen, to, composeMode]);
+
   // who a direct message can reach: every user/driver whose Telegram chat is linked
   useEffect(() => {
     if (!canReply) return;
@@ -749,14 +786,15 @@ export default function Messages() {
   const pickReply = useCallback(
     (m: MessageRow) => {
       setPicked({ scope: replyScope, message: m });
-      // the textarea is disabled until a target exists, so focus it on the next frame
-      requestAnimationFrame(() => replyRef.current?.focus());
+      // the textarea is disabled until a target exists, so focus it once that
+      // state has painted (a timeout, not a frame: frames stop in a background tab)
+      setTimeout(() => replyRef.current?.focus(), 0);
     },
     [replyScope],
   );
 
-  // `R` starts a reply without the mouse: it targets the newest inbound message,
-  // the same one the composer is already pointed at.
+  // `R` starts a reply without the mouse: the message J/K focused, or the
+  // newest inbound one when nothing is focused yet.
   useEffect(() => {
     if (!canAnswer || newOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -764,13 +802,15 @@ export default function Messages() {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const el = e.target as HTMLElement | null;
       if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return;
-      if (!replyTo) return;
+      const focused = focusId ? items.find((m) => m.id === focusId) : undefined;
+      const target = focused && focused.direction !== 'OUT' ? focused : replyTo;
+      if (!target) return;
       e.preventDefault();
-      pickReply(replyTo);
+      pickReply(target);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [canAnswer, newOpen, replyTo, pickReply]);
+  }, [canAnswer, newOpen, replyTo, pickReply, focusId, items]);
 
   /** Ask for the next-oldest page and put it above what is already shown. */
   const loadOlder = async () => {
@@ -832,6 +872,52 @@ export default function Messages() {
     }
   };
 
+  // A view change (or a refresh that drops a row) must leave exactly one tab
+  // stop behind; default it to the newest bubble, like a chat window.
+  useEffect(() => {
+    if (!items.length) {
+      if (focusId) setFocusId(null);
+      return;
+    }
+    if (!focusId || !items.some((m) => m.id === focusId)) setFocusId(items[items.length - 1].id);
+  }, [items, focusId]);
+
+  // J/K walks the transcript, Enter reads the focused message, R answers it.
+  // Anything that types, a dialog, or a modifier key wins over this.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (newOpen || e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return;
+      const key = e.key.toLowerCase();
+      if (key !== 'j' && key !== 'k' && e.key !== 'Enter') return;
+      if (!items.length) return;
+      if (key === 'j' || key === 'k') {
+        e.preventDefault();
+        const i = focusId ? items.findIndex((m) => m.id === focusId) : -1;
+        const next =
+          key === 'j'
+            ? Math.min(items.length - 1, i < 0 ? items.length - 1 : i + 1)
+            : Math.max(0, i < 0 ? items.length - 1 : i - 1);
+        const target = items[next];
+        setFocusId(target.id);
+        const node = document.getElementById(`message-${target.id}`);
+        // programmatic focus works even before the -1 tab stop repaints, and a
+        // frame would be skipped in a background tab — so focus straight away
+        node?.focus({ preventScroll: true });
+        node?.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      const focused = focusId ? items.find((m) => m.id === focusId) : undefined;
+      if (focused && focused.state === 'NEW') {
+        e.preventDefault();
+        void readOne(focused);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [items, focusId, newOpen, readOne]);
+
   /** Send the composer's text to the subscriber this transcript belongs to. */
   const sendReply = async () => {
     const text = replyText.trim();
@@ -856,6 +942,11 @@ export default function Messages() {
     const login = composeMode === 'LOGIN' && sysAdmin;
     if (login && (target.kind !== 'user' || !loginPassword.trim() || !/^https?:\/\/\S+$/i.test(loginUrl.trim()))) return;
     if (!login && !newText.trim()) return;
+    // first press = review the recipient/URL, second press = send
+    if (login && !confirmLogin) {
+      setConfirmLogin(true);
+      return;
+    }
     setNewSending(true);
     try {
       await api('/messages/send', {
@@ -870,6 +961,7 @@ export default function Messages() {
       toast(login ? `Login details sent to ${target.name}` : `Message sent to ${target.name}`);
       setNewText('');
       setLoginPassword('');
+      setConfirmLogin(false);
       setComposeMode('MESSAGE');
       setNewOpen(false);
       reload();
@@ -880,12 +972,18 @@ export default function Messages() {
     }
   };
 
+  /**
+   * Clear the unread rows of the view on screen — the same bucket, chip and
+   * search the list was built from. It used to know only a bucket, which is why
+   * a filtered list had to disable the button instead of doing the obvious.
+   */
   const markAllRead = async () => {
     setBusy(true);
     try {
       const p = new URLSearchParams();
-      if (view.kind === 'bucket' && view.key !== 'all') p.set('source', view.key);
       if (view.kind === 'thread') p.set('announcementId', view.id);
+      else if (view.key !== 'all') p.set('source', view.key);
+      applyFilters(p, filter, searchTerm);
       const r = await api<{ updated: number }>(`/messages/read-all?${p.toString()}`, { method: 'POST' });
       toast(r.updated > 0 ? `Marked ${r.updated} message${r.updated === 1 ? '' : 's'} read` : 'Nothing was unread');
       reload();
@@ -898,8 +996,10 @@ export default function Messages() {
 
   if (loading && !threads) return <PageLoader />;
 
-  // read-all only knows a bucket, so it must not claim to clear a chip or a search
-  const canMarkAll = filter === 'ALL' && !searchTerm;
+  // one label, one meaning: a filtered/search list marks that list, not the inbox
+  const markScope = searchTerm ? 'this search' : filter !== 'ALL' ? 'this filter' : 'this view';
+  const markLabel =
+    unread === 0 ? 'All read' : filter !== 'ALL' || searchTerm ? `Mark these ${unread} read` : `Mark all read (${unread})`;
 
   return (
     // One screen, no page scroll: the buckets and the transcript share the
@@ -908,10 +1008,15 @@ export default function Messages() {
     <div className="flex h-[calc(100dvh-var(--ams-header-h,64px)-1.5rem)] min-h-0 flex-col gap-4 md:h-[calc(100dvh-var(--ams-header-h,64px)-3rem)] md:min-h-[24rem]">
       {/* ---------------- buckets + threads ---------------- */}
       <aside className="flex w-full flex-col gap-1.5 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-        {/* The three buckets are filters of one inbox, not separate pages, so they
-            stay a horizontal strip at every width: a vertical rail only took room
-            away from the transcript and left the trips feed half empty. */}
-        <div className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none]">
+        {/* The three buckets are filters of one inbox, not separate pages. They
+            used to be a horizontal strip with its scrollbar hidden, which on a
+            phone silently cut "Vehicle trips" off the edge; a segmented control
+            keeps all three on screen at every width. */}
+        <div
+          className="grid grid-cols-3 gap-1 rounded-[12px] bg-slate-100 p-1"
+          role="group"
+          aria-label="Message buckets"
+        >
         {BUCKETS.map((b) => {
           const active = view.kind === 'bucket' && view.key === b.key;
           const stats = b.key === 'all' ? null : threads?.[b.key === 'direct' ? 'general' : 'trips'];
@@ -923,9 +1028,9 @@ export default function Messages() {
               type="button"
               onClick={() => setView({ kind: 'bucket', key: b.key })}
               aria-current={active ? 'page' : undefined}
-              title={b.desc}
-              className={`flex shrink-0 items-center gap-2 rounded-[10px] border px-3 py-2.5 text-left transition-colors ${
-                active ? 'border-blue-200 bg-blue-50' : 'border-transparent hover:bg-slate-100'
+              title={`${b.label} — ${b.desc}`}
+              className={`relative flex min-w-0 items-center justify-center gap-1.5 rounded-[10px] px-2 py-2 text-[13px] font-semibold transition-colors ${
+                active ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
               }`}
             >
               <svg
@@ -936,25 +1041,19 @@ export default function Messages() {
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 aria-hidden="true"
-                className={`h-5 w-5 shrink-0 ${active ? 'text-blue-600' : 'text-slate-400'}`}
+                className={`hidden h-4 w-4 shrink-0 sm:block ${active ? 'text-blue-600' : 'text-slate-400'}`}
               >
                 <path d={b.icon} />
               </svg>
-              <span className="flex min-w-0 flex-col">
-                <span
-                  className={`whitespace-nowrap text-sm font-semibold ${active ? 'text-blue-600' : 'text-slate-900'}`}
-                >
-                  {b.label}
-                </span>
-              </span>
-              {dot > 0 && <UnreadDot />}
+              <span className="truncate">{b.short}</span>
               <span
-                className={`ml-2 shrink-0 rounded-full px-2 py-0.5 text-center text-xs font-semibold ${
-                  active ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-600'
+                className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                  active ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-600'
                 }`}
               >
                 {count}
               </span>
+              {dot > 0 && <span className="absolute right-1 top-1"><UnreadDot /></span>}
             </button>
           );
         })}
@@ -965,7 +1064,7 @@ export default function Messages() {
             <p className="px-2.5 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400">
               Announcement replies
             </p>
-            <div className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none]">
+            <div className="flex max-h-56 flex-col gap-1 overflow-y-auto pr-0.5">
               {threads!.threads.map((t) => {
                 const active = view.kind === 'thread' && view.id === t.announcementId;
                 return (
@@ -974,15 +1073,17 @@ export default function Messages() {
                     type="button"
                     onClick={() => setView({ kind: 'thread', id: t.announcementId })}
                     aria-current={active ? 'page' : undefined}
-                    className={`flex shrink-0 items-start gap-2 rounded-lg border px-3 py-2 text-left transition-colors ${
+                    className={`flex w-full min-w-0 items-start gap-2 rounded-lg border px-3 py-2 text-left transition-colors ${
                       active ? 'border-blue-200 bg-blue-50' : 'border-transparent hover:bg-slate-100'
                     }`}
                   >
-                    <span className="flex min-w-0 flex-col">
+                    <span className="flex min-w-0 flex-1 flex-col">
                       <span className={`text-[11px] font-semibold ${active ? 'text-blue-600' : 'text-slate-500'}`}>
                         {t.code ?? '—'}
                       </span>
-                      <span className="max-w-[190px] truncate text-xs text-slate-700">{t.title}</span>
+                      {/* a long notice title is read on two lines instead of being
+                          cut at 190px with no way to see the rest */}
+                      <span className="line-clamp-2 text-xs leading-snug text-slate-700">{t.title}</span>
                     </span>
                     <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11px] text-slate-500">
                       {t.unread > 0 && <UnreadDot />}
@@ -1028,10 +1129,14 @@ export default function Messages() {
           <button
             type="button"
             onClick={() => void markAllRead()}
-            disabled={busy || unread === 0 || !canMarkAll}
-            title={canMarkAll ? undefined : 'Filtered view — clear the filter and search to mark everything read'}
+            disabled={busy || unread === 0}
+            title={
+              unread === 0
+                ? 'Nothing unread in this view'
+                : `Clears the ${unread} unread message${unread === 1 ? '' : 's'} in ${markScope} only`
+            }
             className={`inline-flex shrink-0 items-center gap-2 rounded-[10px] border px-3 py-2 text-[13px] font-semibold leading-none transition-colors ${
-              unread === 0 && canMarkAll
+              unread === 0
                 ? 'cursor-default border-green-200 bg-green-50 text-green-700'
                 : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
             } disabled:cursor-default`}
@@ -1048,7 +1153,7 @@ export default function Messages() {
             >
               <path d="M20 6 9.5 16.5 4 11" />
             </svg>
-            <span className="whitespace-nowrap">{unread === 0 ? 'All read' : `Mark all read${unread ? ` (${unread})` : ''}`}</span>
+            <span className="whitespace-nowrap">{markLabel}</span>
           </button>
           </div>
         </header>
@@ -1103,6 +1208,13 @@ export default function Messages() {
               </button>
             )}
           </div>
+          {/* a tooltip is invisible on a phone: the scope of "mark read" is spelled
+              out under the chips instead of hidden in a title attribute */}
+          <p className="w-full text-[11px] leading-snug text-slate-400">
+            {unread === 0
+              ? 'Everything in this view is read.'
+              : `Marking read clears the ${unread} unread message${unread === 1 ? '' : 's'} in ${markScope} only — not the whole inbox.`}
+          </p>
         </div>
 
         {error && <div className="border-b border-red-100 bg-red-50 px-4 py-2 text-sm text-red-600 sm:px-6">{error}</div>}
@@ -1219,6 +1331,8 @@ export default function Messages() {
                             // only offered where an admin answer may land at all
                             onReply={canAnswer ? pickReply : undefined}
                             selected={replyTo?.id === m.id}
+                            focused={focusId === m.id}
+                            onFocusBubble={setFocusId}
                           />
                         ))}
                       </div>
@@ -1327,6 +1441,30 @@ export default function Messages() {
             </div>
 
             {loginMode ? (
+              confirmLogin ? (
+                // nothing leaves the browser until this review is confirmed
+                <div className="mt-2 rounded-[10px] border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
+                  <p className="flex items-center gap-1.5 font-semibold">
+                    <NavGlyph name="lock" className="h-3.5 w-3.5 shrink-0" />
+                    Send these login details once?
+                  </p>
+                  <p className="mt-1 break-words">
+                    To <span className="font-semibold">{newTarget?.name ?? '—'}</span>
+                    {newTarget?.kind === 'user' && newTarget.username ? ` · username ${newTarget.username}` : ''} ·{' '}
+                    {loginUrl.trim()}
+                  </p>
+                  <p className="mt-1">
+                    The password goes to Telegram once and cannot be recalled. This transcript keeps it masked.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmLogin(false)}
+                    className="mt-2 font-semibold underline underline-offset-2 hover:text-amber-950"
+                  >
+                    Back — edit before sending
+                  </button>
+                </div>
+              ) : (
               <div className="mt-2 grid gap-2 sm:grid-cols-3">
                 <label className="block text-[11px] text-slate-500">
                   Login URL
@@ -1348,7 +1486,10 @@ export default function Messages() {
                   </div>
                 </div>
                 <label className="block text-[11px] text-slate-500">
-                  Password (typed here, sent once)
+                  <span className="flex items-center gap-1">
+                    <NavGlyph name="lock" className="h-3 w-3 shrink-0 text-amber-600" />
+                    Password — sent once, cannot be recalled
+                  </span>
                   <input
                     type="password"
                     value={loginPassword}
@@ -1357,11 +1498,13 @@ export default function Messages() {
                     placeholder="the account's password"
                     className="mt-1 w-full rounded-[10px] border border-slate-200 px-3 py-2.5 font-mono text-sm text-slate-800 outline-none transition-colors focus:border-blue-400"
                   />
-                  <span className="mt-1 block text-[11px] text-slate-400">
-                    Sent to Telegram once; the transcript keeps it masked.
+                  <span className="mt-1 flex items-start gap-1 text-[11px] text-amber-700">
+                    <NavGlyph name="lock" className="mt-0.5 h-3 w-3 shrink-0" />
+                    <span>Sent to Telegram once; this transcript keeps it masked. Changing the person or closing clears it.</span>
                   </span>
                 </label>
               </div>
+              )
             ) : (
               <textarea
                 id="new-text"
@@ -1396,7 +1539,7 @@ export default function Messages() {
                 }
                 className="inline-flex h-[42px] shrink-0 items-center gap-1.5 rounded-[10px] bg-blue-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-default disabled:bg-slate-200 disabled:text-slate-400"
               >
-                {newSending ? 'Sending…' : loginMode ? 'Send login details' : 'Send'}
+                {newSending ? 'Sending…' : loginMode ? (confirmLogin ? 'Confirm & send once' : 'Review login details') : 'Send'}
               </button>
               <p className="text-[11px] text-slate-400">
                 {loginMode

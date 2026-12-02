@@ -155,3 +155,20 @@ body.modal-open {
     box-shadow: none !important;
   }
 }
+
+/* ---- Keyboard focus ----
+   Interactive elements used to rely on the browser default ring, and every
+   field here sets `outline-none` (it draws a border on focus instead), so a
+   keyboard user could not always see where they were. One rule for the whole
+   app, and only for :focus-visible so a mouse click stays quiet. */
+button:focus-visible,
+a:focus-visible,
+[role='button']:focus-visible,
+[tabindex]:focus-visible,
+summary:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
