@@ -436,7 +436,7 @@ export function Layout() {
               aria-label="Open menu"
               aria-expanded={mobileNav}
             >
-              ☰
+              <NavGlyph name="menu" className="w-5 h-5" />
             </button>
             {/* logo on a white rounded tile so its dark lines stay visible against the header */}
             <div className="w-11 h-11 shrink-0 rounded-lg bg-white border border-gray-200 shadow-sm flex items-center justify-center p-1">
@@ -471,15 +471,15 @@ export function Layout() {
                   </div>
                   <button
                     onClick={() => { setMenuOpen(false); setPwOpen(true); }}
-                    className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+                    className="w-full flex items-center gap-2 text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
                   >
-                    🔑 Change password
+                    <NavGlyph name="key" className="w-4 h-4 shrink-0" /> Change password
                   </button>
                   <button
                     onClick={logout}
-                    className="w-full text-left px-3 py-2 text-sm text-red-600 hover:bg-red-50"
+                    className="w-full flex items-center gap-2 text-left px-3 py-2 text-sm text-red-600 hover:bg-red-50"
                   >
-                    ⏻ Logout
+                    <NavGlyph name="power" className="w-4 h-4 shrink-0" /> Logout
                   </button>
                 </div>
               )}
@@ -538,15 +538,15 @@ export function Layout() {
               </div>
               <button
                 onClick={() => { setMobileNav(false); setPwOpen(true); }}
-                className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 rounded-lg"
+                className="w-full flex items-center gap-2 text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 rounded-lg"
               >
-                🔑 Change password
+                <NavGlyph name="key" className="w-4 h-4 shrink-0" /> Change password
               </button>
               <button
                 onClick={logout}
-                className="w-full text-left px-3 py-2 text-sm text-red-600 hover:bg-red-50 rounded-lg"
+                className="w-full flex items-center gap-2 text-left px-3 py-2 text-sm text-red-600 hover:bg-red-50 rounded-lg"
               >
-                ⏻ Logout
+                <NavGlyph name="power" className="w-4 h-4 shrink-0" /> Logout
               </button>
             </div>
           </div>

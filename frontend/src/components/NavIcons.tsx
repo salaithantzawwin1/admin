@@ -42,7 +42,10 @@ export type NavIconName =
   | 'user'
   | 'lock'
   | 'gear'
-  | 'history';
+  | 'history'
+  | 'menu'
+  | 'key'
+  | 'power';
 
 const glyphs: Record<NavIconName, ReactNode> = {
   dashboard: (
@@ -246,6 +249,27 @@ const glyphs: Record<NavIconName, ReactNode> = {
       <path d="M12 7.5V12l3.4 2" />
       <path d="M3.6 12a8.4 8.4 0 1 0 2.6-6.1" />
       <path d="M3.5 4v4.4H8" />
+    </>
+  ),
+  // the actions outside the rail: the phone drawer's opener and the account
+  // menu's two buttons - same grid, so header and rail read as one set
+  menu: (
+    <>
+      <path d="M4 7h16M4 12h16M4 17h16" />
+    </>
+  ),
+  key: (
+    <>
+      <circle cx="8" cy="12" r="3.2" />
+      <path d="M11.2 12H21" />
+      <path d="M18 12v3" />
+      <path d="M15 12v2.2" />
+    </>
+  ),
+  power: (
+    <>
+      <path d="M12 3.5V11" />
+      <path d="M7.6 6.7a7 7 0 1 0 8.8 0" />
     </>
   ),
 };
