@@ -626,9 +626,10 @@ export default function Messages() {
   const canMarkAll = filter === 'ALL';
 
   return (
-    // two columns only once the app nav AND a 300px bucket rail both fit;
-    // below that the rail stacks on top and the transcript keeps the full width
-    <div className="flex min-h-0 flex-col gap-4 xl:h-[calc(100vh-7rem)]">
+    // One screen, no page scroll: the buckets and the transcript share the
+    // height left by the real header (a Layout CSS var), so the composer stays
+    // at the bottom of the card instead of leaving a white strip below it.
+    <div className="flex min-h-0 flex-col gap-4 md:h-[calc(100dvh-var(--ams-header-h,64px)-3rem)] md:min-h-[24rem]">
       {/* ---------------- buckets + threads ---------------- */}
       <aside className="flex w-full flex-col gap-1.5 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
         {/* The three buckets are filters of one inbox, not separate pages, so they
@@ -720,7 +721,7 @@ export default function Messages() {
       </aside>
 
       {/* ---------------- transcript ---------------- */}
-      <section className="flex min-h-[70vh] flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl xl:min-h-0">
+      <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
         <header className="flex items-start gap-3 border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-4">
           <div className="min-w-0">
             <h1 className="truncate text-base font-bold tracking-tight text-slate-900 sm:text-lg">{heading.title}</h1>
@@ -777,7 +778,10 @@ export default function Messages() {
 
         <div
           ref={bodyRef}
-          className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-slate-50 p-3 [scrollbar-color:#cbd5e1_transparent] [scrollbar-width:thin] sm:p-6"
+          // `relative` keeps the sr-only (absolute) labels inside this scroll
+          // box: without it they escaped into the page and made it scroll into
+          // blank white space past the end of the card.
+          className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain bg-slate-50 p-3 [scrollbar-color:#cbd5e1_transparent] [scrollbar-width:thin] sm:p-6"
         >
           {total > items.length && (
             <div className="mb-4 flex flex-col items-center gap-1.5">
@@ -821,10 +825,10 @@ export default function Messages() {
             </div>
           )}
 
-          {loading && <p className="py-12 text-center text-sm text-slate-500">Loading messages…</p>}
+          {loading && <p className="m-auto py-12 text-center text-sm text-slate-500">Loading messages…</p>}
 
           {!loading && !error && days.length === 0 && (
-            <p className="py-16 text-center text-sm text-slate-500">
+            <p className="m-auto py-16 text-center text-sm text-slate-500">
               {filter === 'ALL' ? 'No messages in this bucket yet.' : 'Nothing matches this filter.'}
             </p>
           )}
