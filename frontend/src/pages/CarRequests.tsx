@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { NavGlyph } from '../components/NavIcons';
 import { api, getToken, hasPermission } from '../api';
 import { Badge, Button, Card, Empty, Input, PageHeader } from '../components/ui';
 import { Modal } from '../components/Modal';
@@ -54,7 +55,7 @@ interface RequestRow {
     driver?: { name?: string } | null;
     /** shared-trip group — every member shows the ONE ride's driver taps */
     sharedTripId?: string | null;
-    /** the OTHER trips on this shared ride — rendered as the 🔗 Shared trip badge */
+    /** the OTHER trips on this shared ride - rendered as the shared trip badge */
     sharedWith?: string[];
     sharedRide?: {
       docNumber?: string;
@@ -109,7 +110,7 @@ interface ManagerAckRow {
   carRequest?: { destination: string; startDate: string; endDate: string } | null;
 }
 
-/** ⏰ chip for a live driver-reported ETA — red when it passes the planned end. */
+/** the live ETA chip - red when the driver's ETA passes the planned end. */
 function EtaChip({ eta, plannedEnd }: { eta: string; plannedEnd?: string }) {
   const late = plannedEnd ? new Date(eta) > new Date(plannedEnd) : false;
   return (
@@ -153,7 +154,7 @@ function QueueRowView({ q, past }: { q: QueueRow; past: boolean }) {
       <td className="px-3 py-2 font-medium">
         <Link to={`/car-requests/${q.id}`} className="text-blue-600 hover:underline">{q.docNumber}</Link>
         {past && (
-          <span className="block text-[11px] font-medium text-red-600 mt-0.5">⌛ window passed</span>
+          <span className="block text-[11px] font-medium text-red-600 mt-0.5"><NavGlyph name="x" className="w-3.5 h-3.5 inline align-[-2px]" /> window passed</span>
         )}
       </td>
       <td className="px-3 py-2">
@@ -167,7 +168,7 @@ function QueueRowView({ q, past }: { q: QueueRow; past: boolean }) {
           <ReleasedTripNote a={q.carRequest.assignment} />
         ) : (
           startPassed && (
-            <div className="text-xs text-amber-600 mt-0.5">⚠ start time passed — still no vehicle</div>
+            <div className="text-xs text-amber-600 mt-0.5"><NavGlyph name="alert" className="w-3.5 h-3.5 inline align-[-2px]" /> start time passed — still no vehicle</div>
           )
         )}
       </td>
@@ -202,7 +203,7 @@ function ReleasedTripNote({ a }: { a: RowAssignment }) {
       }
     >
       <div className="text-xs text-slate-600 font-medium">
-        🚗 {a.vehicle?.vehicleNo ?? 'vehicle'} · 👤 {a.driver?.name ?? 'no driver'}
+        <NavGlyph name="car" className="w-3.5 h-3.5 inline align-[-2px]" /> {a.vehicle?.vehicleNo ?? 'vehicle'} · <NavGlyph name="user" className="w-3.5 h-3.5 inline align-[-2px]" /> {a.driver?.name ?? 'no driver'}
       </div>
       <div className="text-[11px] font-medium">
         {stages.map(([name, at]) => (
@@ -317,7 +318,7 @@ export default function CarRequests() {
       {acks.length > 0 && (
         <Card className="mb-5 p-5">
           <h2 className="font-semibold text-gray-800 mb-1 text-sm uppercase tracking-wide">
-            👍 Awaiting your acknowledgement ({acks.length})
+            <NavGlyph name="thumbUp" className="w-4 h-4 inline align-[-2px]" /> Awaiting your acknowledgement ({acks.length})
           </h2>
           <p className="text-xs text-gray-400 mb-3">
             Car requests from your department(s) — optional, never delays the trip.
@@ -363,7 +364,7 @@ export default function CarRequests() {
                         }
                       }}
                     >
-                      {ackingId === a.id ? 'Saving…' : '👍 Acknowledge'}
+                      {ackingId === a.id ? 'Saving…' : (<><NavGlyph name="thumbUp" className="w-3.5 h-3.5 inline align-[-2px]" /> Acknowledge</>)}
                     </button>
                   </td>
                 </tr>
@@ -404,7 +405,7 @@ export default function CarRequests() {
           }`}
           onClick={() => setTab('handover')}
         >
-          🔄 Handover{handover && handover.delayedCount > 0 ? ` (⏰ ${handover.delayedCount})` : ''}
+          <NavGlyph name="refresh" className="w-3.5 h-3.5 inline align-[-2px]" /> Handover{handover && handover.delayedCount > 0 ? ` (${handover.delayedCount} delayed)` : ''}
         </button>
         )}
         {canAssign && (
@@ -416,7 +417,7 @@ export default function CarRequests() {
           }`}
           onClick={() => setTab('usage')}
         >
-          🛣️ Usage
+          <NavGlyph name="gauge" className="w-3.5 h-3.5 inline align-[-2px]" /> Usage
         </button>
         )}
       </div>
@@ -459,7 +460,7 @@ export default function CarRequests() {
                         className="text-[10px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded-full px-1.5 py-0.5 whitespace-nowrap"
                         title="Departure recorded, no return yet"
                       >
-                        ⚠ overdue return
+                        <NavGlyph name="alert" className="w-3.5 h-3.5 inline align-[-2px]" /> overdue return
                       </span>
                     )}
                     <Badge color={VEHICLE_STATUS[v.status] ?? 'gray'}>{v.status}</Badge>
@@ -479,14 +480,14 @@ export default function CarRequests() {
                           {' → '}
                           {fmtShort(b.endDate)}
                           {!blocked && b.driverName && (
-                            <span className="text-sky-700 font-medium"> · 👤 {b.driverName}</span>
+                            <span className="text-sky-700 font-medium"> · <NavGlyph name="user" className="w-3.5 h-3.5 inline align-[-2px]" /> {b.driverName}</span>
                           )}
                           {b.estimatedReturnAt && new Date(b.estimatedReturnAt) > new Date(b.endDate) && (
-                            <span className="text-red-600 font-medium"> · ⏰ ETA {fmtShort(b.estimatedReturnAt)}</span>
+                            <span className="text-red-600 font-medium"> · <NavGlyph name="clock" className="w-3.5 h-3.5 inline align-[-2px]" /> ETA {fmtShort(b.estimatedReturnAt)}</span>
                           )}
                           {!blocked && b.likelyFreeFrom && (
                             // teal = forecast (when we expect the car back), kept distinct
-                            // from the orange window text and the red ⏰ ETA above it
+                            // from the orange window text and the red ETA clock above it
                             <span className="text-teal-700 font-medium"> · likely free ~{fmtShort(b.likelyFreeFrom)}</span>
                           )}
                         </div>
@@ -510,7 +511,7 @@ export default function CarRequests() {
             {pastQueue.length > 0 && ' Trips whose window has already passed are listed separately below.'}
           </p>
           {queue.length === 0 ? (
-            <Empty label="No approved requests waiting — all caught up 🎉" />
+            <Empty label="No approved requests waiting — all caught up" />
           ) : (
             <>
               {liveQueue.length === 0 ? (
@@ -529,7 +530,7 @@ export default function CarRequests() {
               {pastQueue.length > 0 && (
                 <div className="mt-6 pt-4 border-t border-red-200">
                   <h3 className="font-semibold text-red-600 mb-1 text-sm uppercase tracking-wide">
-                    ⌛ Window passed — never assigned, or released ({pastQueue.length})
+                    <NavGlyph name="x" className="w-3.5 h-3.5 inline align-[-2px]" /> Window passed — never assigned, or released ({pastQueue.length})
                   </h3>
                   <p className="text-xs text-gray-400 mb-3">
                     The trip time is over and these can no longer be served. They are kept out of the live list
@@ -589,7 +590,7 @@ export default function CarRequests() {
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-purple-50 border border-purple-200 text-purple-700"
                         title={`One car and driver also serves ${r.carRequest.sharedWith.join(', ')}`}
                       >
-                        🔗 Shared trip · {r.carRequest.sharedWith.join(', ')}
+                        <NavGlyph name="link" className="w-3.5 h-3.5 inline align-[-2px]" /> Shared trip · {r.carRequest.sharedWith.join(', ')}
                       </span>
                     </div>
                   )}
@@ -603,10 +604,10 @@ export default function CarRequests() {
                     : r.status === 'COMPLETED' ? 'bg-teal-100 text-teal-700'
                     : 'bg-gray-100 text-gray-600'
                   }`}>{r.status}</span>
-                  {/* who has the car — same 👤 sky treatment as the fleet card */}
+                  {/* who has the car - same sky treatment as the fleet card */}
                   {r.carRequest?.driver?.name && (
                     <div className="text-xs text-sky-700 font-medium mt-1" title="Assigned driver">
-                      👤 {r.carRequest.driver.name}
+                      <NavGlyph name="user" className="w-3.5 h-3.5 inline align-[-2px]" /> {r.carRequest.driver.name}
                     </div>
                   )}
                   {/* APPROVED but nobody picked a car — the status cell must say so,
@@ -622,7 +623,7 @@ export default function CarRequests() {
                       <ReleasedTripNote a={r.carRequest.assignment} />
                     ) : (
                       <div className="text-xs text-amber-600 font-medium mt-1" title="No vehicle assigned yet">
-                        🚗 vehicle not assigned
+                        <NavGlyph name="car" className="w-3.5 h-3.5 inline align-[-2px]" /> vehicle not assigned
                       </div>
                     )
                   )}
@@ -683,7 +684,10 @@ export default function CarRequests() {
       ) : (
       <>
       <Card className="mb-5 p-5">
-        <h2 className="font-semibold text-gray-800 mb-1 text-sm uppercase tracking-wide">🚗 On the road right now ({handover.onRoad.length})</h2>
+        <h2 className="font-semibold text-gray-800 mb-1 text-sm uppercase tracking-wide flex items-center gap-1.5">
+          <NavGlyph name="car" className="w-3.5 h-3.5 inline align-[-2px]" />
+          <span>On the road right now ({handover.onRoad.length})</span>
+        </h2>
         {handover.delayedCount > 0 && (
           <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1 mb-2 inline-block">
             ⏰ {handover.delayedCount} delayed — driver reported a later return
@@ -713,7 +717,7 @@ export default function CarRequests() {
                   <td className="px-3 py-2">{t.vehicle}</td>
                   <td className="px-3 py-2">
                     {t.driver ? (
-                      <span className="text-sky-700 font-medium">👤 {t.driver}</span>
+                      <span className="text-sky-700 font-medium"><NavGlyph name="user" className="w-3.5 h-3.5 inline align-[-2px]" /> {t.driver}</span>
                     ) : (
                       <span className="text-gray-400">—</span>
                     )}
@@ -735,7 +739,10 @@ export default function CarRequests() {
       </Card>
 
       <Card className="mb-5 p-5">
-        <h2 className="font-semibold text-gray-800 mb-2 text-sm uppercase tracking-wide">📅 Still to come today ({handover.today.length})</h2>
+        <h2 className="font-semibold text-gray-800 mb-2 text-sm uppercase tracking-wide flex items-center gap-1.5">
+          <NavGlyph name="calendar" className="w-3.5 h-3.5 inline align-[-2px]" />
+          <span>Still to come today ({handover.today.length})</span>
+        </h2>
         {handover.today.length === 0 ? (
           <Empty label="No more trips today — the plan is clear." />
         ) : (
@@ -747,7 +754,7 @@ export default function CarRequests() {
                 <Badge color={t.status === 'IN_PROGRESS' ? 'blue' : 'orange'}>{t.status}</Badge>
                 <span className="text-gray-500">{t.vehicle} · {t.destination}</span>
                 {t.driver && (
-                  <span className="text-sky-700 font-medium" title="Assigned driver">👤 {t.driver}</span>
+                  <span className="text-sky-700 font-medium" title="Assigned driver"><NavGlyph name="user" className="w-3.5 h-3.5 inline align-[-2px]" /> {t.driver}</span>
                 )}
                 {t.estimatedReturnAt && <EtaChip eta={t.estimatedReturnAt} plannedEnd={t.endDate} />}
               </div>
@@ -757,7 +764,10 @@ export default function CarRequests() {
       </Card>
 
       <Card className="mb-5 p-5">
-        <h2 className="font-semibold text-gray-800 mb-2 text-sm uppercase tracking-wide">🛠 Blocked vehicles ({handover.blocked.length})</h2>
+        <h2 className="font-semibold text-gray-800 mb-2 text-sm uppercase tracking-wide flex items-center gap-1.5">
+          <NavGlyph name="wrench" className="w-3.5 h-3.5 inline align-[-2px]" />
+          <span>Blocked vehicles ({handover.blocked.length})</span>
+        </h2>
         {handover.blocked.length === 0 ? (
           <Empty label="No vehicles blocked — the whole pool is usable." />
         ) : (
@@ -956,7 +966,10 @@ function VehicleUsageTab() {
     <Card className="p-5">
       <div className="flex flex-wrap items-end justify-between gap-3 mb-4">
         <div>
-          <h2 className="font-semibold text-gray-800 text-sm uppercase tracking-wide">🛣️ Vehicle usage</h2>
+          <h2 className="font-semibold text-gray-800 text-sm uppercase tracking-wide flex items-center gap-1.5">
+            <NavGlyph name="gauge" className="w-3.5 h-3.5 inline align-[-2px]" />
+            <span>Vehicle usage</span>
+          </h2>
           <p className="text-xs text-gray-400 mt-1">
             Distance per trip from the odometer at Ready and Back at office — summed per vehicle for the month.
           </p>
@@ -967,7 +980,10 @@ function VehicleUsageTab() {
             <Input id="usage-month" type="month" value={month} onChange={(e) => setMonth(e.target.value || thisMonth())} />
           </div>
           <Button variant="ghost" onClick={() => void downloadCsv()} disabled={exporting}>
-            {exporting ? 'Preparing…' : '⬇️ CSV'}
+            {exporting ? 'Preparing…' : (<>
+              <NavGlyph name="download" className="w-3.5 h-3.5 inline align-[-2px]" />
+              <span>CSV</span>
+            </>)}
           </Button>
           <Button
             variant="ghost"
@@ -975,7 +991,19 @@ function VehicleUsageTab() {
             title="Send last week's distance and fuel per vehicle to Administration's Telegram (the Monday 08:00 message)"
             onClick={() => (digestConfirm ? void sendDigest() : setDigestConfirm(true))}
           >
-            {sendingDigest ? 'Sending…' : digestConfirm ? '✅ Confirm send' : '📨 Weekly summary'}
+            {sendingDigest ? (
+              'Sending…'
+            ) : digestConfirm ? (
+              <>
+                <NavGlyph name="checkCircle" className="w-3.5 h-3.5 inline align-[-2px]" />
+                <span>Confirm send</span>
+              </>
+            ) : (
+              <>
+                <NavGlyph name="send" className="w-3.5 h-3.5 inline align-[-2px]" />
+                <span>Weekly summary</span>
+              </>
+            )}
           </Button>
           {digestConfirm && !sendingDigest && (
             <button className="text-xs text-gray-500 hover:underline pb-2" onClick={() => setDigestConfirm(false)}>cancel</button>
@@ -997,14 +1025,14 @@ function VehicleUsageTab() {
             </span>
             {report.grandTotalFuel > 0 && (
               <span className="px-3 py-1 rounded-full bg-sky-50 border border-sky-200 text-sky-800">
-                ⛽ {report.grandTotalFuel.toLocaleString()} MMK fuel
+                <NavGlyph name="fuel" className="w-3.5 h-3.5 inline align-[-2px]" /> {report.grandTotalFuel.toLocaleString()} MMK fuel
                 {report.grandTotalFuelLitres > 0 ? ` · ${report.grandTotalFuelLitres.toLocaleString()} L` : ''}
                 {report.grandTotalKm > 0 ? ` · ${(report.grandTotalFuel / report.grandTotalKm).toLocaleString(undefined, { maximumFractionDigits: 2 })} MMK/km` : ''}
               </span>
             )}
             {report.pendingCount > 0 && (
               <span className="px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800">
-                ⏳ {report.pendingCount} trip{report.pendingCount === 1 ? '' : 's'} waiting for a return reading
+                <NavGlyph name="clock" className="w-3.5 h-3.5 inline align-[-2px]" /> {report.pendingCount} trip{report.pendingCount === 1 ? '' : 's'} waiting for a return reading
               </span>
             )}
           </div>
@@ -1018,7 +1046,7 @@ function VehicleUsageTab() {
                 const max = Math.max(...report.vehicles.map((x) => x.totalKm), 1);
                 return (
                   <div key={v.vehicleId} className="flex items-center gap-2 text-xs">
-                    <span className="w-28 shrink-0 truncate text-gray-600" title={v.vehicleNo}>🚗 {v.vehicleNo}</span>
+                    <span className="w-28 shrink-0 truncate text-gray-600" title={v.vehicleNo}><NavGlyph name="car" className="w-3.5 h-3.5 inline align-[-2px]" /> {v.vehicleNo}</span>
                     <div className="h-4 flex-1 overflow-hidden rounded-full bg-gray-100">
                       <div
                         className="h-full rounded-full bg-yellow-500/80"
@@ -1051,14 +1079,14 @@ function VehicleUsageTab() {
                     <Fragment key={v.vehicleId}>
                       <tr className="hover:bg-gray-50 cursor-pointer" onClick={() => setOpen(isOpen ? null : v.vehicleId)}>
                         <td className="px-3 py-2">
-                          <span className="font-medium text-gray-800">🚗 {v.vehicleNo}</span>
+                          <span className="font-medium text-gray-800"><NavGlyph name="car" className="w-3.5 h-3.5 inline align-[-2px]" /> {v.vehicleNo}</span>
                           {v.brandModel && <span className="text-xs text-gray-500"> {v.brandModel}</span>}
                           {v.serviceDue && (
                             <div
                               className="mt-0.5 inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-1.5 text-[10px] font-medium text-amber-800"
                               title={`${(v.sinceServiceKm ?? 0).toLocaleString()} km since the last service — due`}
                             >
-                              🛠 service due
+                              <NavGlyph name="wrench" className="w-3.5 h-3.5 inline align-[-2px]" /> service due
                             </div>
                           )}
                         </td>
@@ -1103,7 +1131,7 @@ function VehicleUsageTab() {
                               className="mt-0.5 inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-1.5 text-[10px] font-medium text-red-700"
                               title={`Above the fleet average${trend?.fleetFuelPerKm ? ` (${trend.fleetFuelPerKm.toLocaleString()} MMK/km)` : ''} — check fuel receipts or the odometer`}
                             >
-                              ⚠️ high
+                              <NavGlyph name="alert" className="w-3.5 h-3.5 inline align-[-2px]" /> high
                             </div>
                           )}
                         </td>
@@ -1136,7 +1164,7 @@ function VehicleUsageTab() {
                                   <tr key={t.assignmentId}>
                                     <td className="px-2 py-1">
                                       <span className="font-medium text-gray-700">{t.docNumber}</span>
-                                      {t.hasPhoto && <span title="Odometer photo on file"> 📷</span>}
+                                      {t.hasPhoto && <span title="Odometer photo on file"> <NavGlyph name="camera" className="w-3.5 h-3.5 inline align-[-2px]" /></span>}
                                     </td>
                                     <td className="px-2 py-1 text-gray-600">{t.destination ?? '—'}</td>
                                     <td className="px-2 py-1 text-gray-600">{t.driverName ?? '—'}</td>
@@ -1146,12 +1174,12 @@ function VehicleUsageTab() {
                                     </td>
                                     <td className="px-2 py-1 text-right font-medium text-gray-800">
                                       {!t.complete ? (
-                                        <span className="text-amber-700">⏳ pending</span>
+                                        <span className="text-amber-700"><NavGlyph name="clock" className="w-3.5 h-3.5 inline align-[-2px]" /> pending</span>
                                       ) : t.usageKm != null ? (
                                         km(t.usageKm)
                                       ) : (
                                         <span className="text-sky-700" title="Shared ride — the distance is counted on the partner booking">
-                                          🤝 shared
+                                          <NavGlyph name="link" className="w-3.5 h-3.5 inline align-[-2px]" /> shared
                                         </span>
                                       )}
                                     </td>
@@ -1169,9 +1197,9 @@ function VehicleUsageTab() {
             </table>
           </div>
           <p className="text-[11px] text-gray-400 mt-3">
-            The trend line covers the six months ending {report.month}; ⚠️ marks a vehicle spending more than 30% above the
+            The trend line covers the six months ending {report.month}; the alert marks a vehicle spending more than 30% above the
             fleet's MMK per kilometre.{' '}
-            A trip counts once both readings exist. Missing readings are entered in the request's Car panel (🛣️ Odometer),
+            A trip counts once both readings exist. Missing readings are entered in the request's Car panel (Odometer),
             or by the driver right after the Telegram tap.
           </p>
         </>

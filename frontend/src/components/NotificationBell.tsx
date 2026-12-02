@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useLiveReload } from '../hooks/useLiveReload';
 import { fmtDate, fmtDateTime } from '../util/yangonTime';
+import { NavGlyph, type NavIconName } from './NavIcons';
 
 interface Notification {
   id: string;
@@ -16,40 +17,40 @@ interface Notification {
 
 const BASE_TITLE = 'AMS — Administration Management System';
 
-const TYPE_META: Record<string, { icon: string; cls: string }> = {
+const TYPE_META: Record<string, { icon: NavIconName; cls: string }> = {
   // workflow
-  SUBMITTED: { icon: '📤', cls: 'bg-blue-100 text-blue-600' },
-  APPROVED: { icon: '✅', cls: 'bg-green-100 text-green-600' },
-  FINAL_APPROVED: { icon: '🎉', cls: 'bg-green-100 text-green-700' },
-  REJECTED: { icon: '❌', cls: 'bg-red-100 text-red-600' },
-  RETURNED: { icon: '↩️', cls: 'bg-amber-100 text-amber-600' },
-  DELEGATED: { icon: '👤', cls: 'bg-purple-100 text-purple-600' },
-  ESCALATED: { icon: '⬆️', cls: 'bg-orange-100 text-orange-600' },
-  CANCELLED: { icon: '🚫', cls: 'bg-gray-100 text-gray-600' },
+  SUBMITTED: { icon: 'send', cls: 'bg-blue-100 text-blue-600' },
+  APPROVED: { icon: 'checkCircle', cls: 'bg-green-100 text-green-600' },
+  FINAL_APPROVED: { icon: 'thumbUp', cls: 'bg-green-100 text-green-700' },
+  REJECTED: { icon: 'x', cls: 'bg-red-100 text-red-600' },
+  RETURNED: { icon: 'undo', cls: 'bg-amber-100 text-amber-600' },
+  DELEGATED: { icon: 'user', cls: 'bg-purple-100 text-purple-600' },
+  ESCALATED: { icon: 'arrowUp', cls: 'bg-orange-100 text-orange-600' },
+  CANCELLED: { icon: 'ban', cls: 'bg-gray-100 text-gray-600' },
   // cars / trips
-  CAR_ASSIGNED: { icon: '🚗', cls: 'bg-blue-100 text-blue-600' },
-  TRIP_STARTED: { icon: '🛣️', cls: 'bg-indigo-100 text-indigo-600' },
-  TRIP_COMPLETED: { icon: '🏁', cls: 'bg-green-100 text-green-600' },
-  CAR_DRIVER_NOTED: { icon: '👁️', cls: 'bg-gray-100 text-gray-600' },
-  CAR_DRIVER_ARRIVED: { icon: '📍', cls: 'bg-blue-100 text-blue-600' },
-  CAR_DRIVER_RETURNED: { icon: '🔄', cls: 'bg-gray-100 text-gray-600' },
+  CAR_ASSIGNED: { icon: 'car', cls: 'bg-blue-100 text-blue-600' },
+  TRIP_STARTED: { icon: 'transfer', cls: 'bg-indigo-100 text-indigo-600' },
+  TRIP_COMPLETED: { icon: 'flag', cls: 'bg-green-100 text-green-600' },
+  CAR_DRIVER_NOTED: { icon: 'eye', cls: 'bg-gray-100 text-gray-600' },
+  CAR_DRIVER_ARRIVED: { icon: 'pin', cls: 'bg-blue-100 text-blue-600' },
+  CAR_DRIVER_RETURNED: { icon: 'refresh', cls: 'bg-gray-100 text-gray-600' },
   // scheduled start arrived with approval still outstanding (or no car assigned)
-  START_PASSED: { icon: '⏳', cls: 'bg-amber-100 text-amber-700' },
+  START_PASSED: { icon: 'clock', cls: 'bg-amber-100 text-amber-700' },
   // meetings
-  MEETING_ROOM_ASSIGNED: { icon: '🏢', cls: 'bg-blue-100 text-blue-600' },
-  MEETING_COMPLETED: { icon: '📝', cls: 'bg-gray-100 text-gray-600' },
+  MEETING_ROOM_ASSIGNED: { icon: 'building', cls: 'bg-blue-100 text-blue-600' },
+  MEETING_COMPLETED: { icon: 'clipboard', cls: 'bg-gray-100 text-gray-600' },
   // inventory
-  LOW_STOCK: { icon: '📦', cls: 'bg-amber-100 text-amber-600' },
+  LOW_STOCK: { icon: 'box', cls: 'bg-amber-100 text-amber-600' },
   // telegram / announcements
-  TELEGRAM_JOIN_REQUESTED: { icon: '📨', cls: 'bg-purple-100 text-purple-600' },
-  ANNOUNCEMENT: { icon: '📣', cls: 'bg-amber-100 text-amber-700' },
-  REMINDER: { icon: '⏰', cls: 'bg-amber-100 text-amber-600' },
+  TELEGRAM_JOIN_REQUESTED: { icon: 'users', cls: 'bg-purple-100 text-purple-600' },
+  ANNOUNCEMENT: { icon: 'megaphone', cls: 'bg-amber-100 text-amber-700' },
+  REMINDER: { icon: 'clock', cls: 'bg-amber-100 text-amber-600' },
   // fleet / VMS document expiry (spec §6.4)
-  VEHICLE_DOC_EXPIRY: { icon: '📄', cls: 'bg-red-100 text-red-600' },
+  VEHICLE_DOC_EXPIRY: { icon: 'fileText', cls: 'bg-red-100 text-red-600' },
 };
 
 export function typeMeta(type: string) {
-  return TYPE_META[type] || { icon: '🔔', cls: 'bg-gray-100 text-gray-600' };
+  return TYPE_META[type] || { icon: 'bell', cls: 'bg-gray-100 text-gray-600' };
 }
 
 export function relTime(iso: string): string {
@@ -282,7 +283,10 @@ export function NotificationBell() {
                   onClick={requestPerm}
                   title="Get desktop alerts when the tab is in the background"
                 >
-                  🔔 Enable desktop alerts
+                  <span className="inline-flex items-center gap-1">
+                    <NavGlyph name="bell" className="w-3.5 h-3.5 shrink-0" />
+                    <span>Enable desktop alerts</span>
+                  </span>
                 </button>
               )}
               <button className="text-xs text-gray-500 hover:text-blue-600 transition-colors disabled:opacity-40" onClick={markAll} disabled={unread === 0}>
@@ -307,7 +311,7 @@ export function NotificationBell() {
           <div className="overflow-y-auto">
             {items.length === 0 && (
               <div className="text-center text-sm text-gray-400 py-12">
-                {unreadOnly ? '🎉 All caught up — no unread notifications' : 'No notifications'}
+                {unreadOnly ? 'All caught up — no unread notifications' : 'No notifications'}
               </div>
             )}
             {pulseDelta > 0 && hasNewInList && (
@@ -327,8 +331,8 @@ export function NotificationBell() {
                   }`}
                 >
                   <div className="flex gap-2.5">
-                    <span className={`shrink-0 w-7 h-7 rounded-lg flex items-center justify-center text-sm ${meta.cls}`} aria-hidden>
-                      {meta.icon}
+                    <span className={`shrink-0 w-7 h-7 rounded-lg flex items-center justify-center ${meta.cls}`} aria-hidden>
+                      <NavGlyph name={meta.icon} className="w-[18px] h-[18px]" />
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex justify-between gap-2">

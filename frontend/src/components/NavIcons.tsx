@@ -52,7 +52,25 @@ export type NavIconName =
   | 'clock'
   | 'ban'
   | 'alert'
-  | 'plus';
+  | 'plus'
+  | 'bell'
+  | 'search'
+  | 'refresh'
+  | 'undo'
+  | 'send'
+  | 'eye'
+  | 'pin'
+  | 'flag'
+  | 'arrowUp'
+  | 'link'
+  | 'thumbUp'
+  | 'fuel'
+  | 'gauge'
+  | 'table'
+  | 'grid'
+  | 'folder'
+  | 'inbox'
+  | 'x';
 
 const glyphs: Record<NavIconName, ReactNode> = {
   dashboard: (
@@ -321,6 +339,117 @@ const glyphs: Record<NavIconName, ReactNode> = {
   plus: (
     <>
       <path d="M12 5v14M5 12h14" />
+    </>
+  ),
+  bell: (
+    <>
+      <path d="M6 9.5a6 6 0 0 1 12 0c0 3 .7 4.8 1.5 6H4.5c.8-1.2 1.5-3 1.5-6z" />
+      <path d="M10 19a2 2 0 0 0 4 0" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="10.5" cy="10.5" r="6" />
+      <path d="m15 15 5 5" />
+    </>
+  ),
+  refresh: (
+    <>
+      <path d="M20 12a8 8 0 1 1-2.4-5.7" />
+      <path d="M20 3.5V8h-4.5" />
+    </>
+  ),
+  undo: (
+    <>
+      <path d="M4.5 9.5h10a5 5 0 0 1 0 10h-5" />
+      <path d="m8.5 5.5-4 4 4 4" />
+    </>
+  ),
+  send: (
+    <>
+      <path d="M20.5 3.5 3.5 10l6 2.5 2.5 6z" />
+      <path d="m9.5 12.5 4.5-4.5" />
+    </>
+  ),
+  eye: (
+    <>
+      <path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12z" />
+      <circle cx="12" cy="12" r="3" />
+    </>
+  ),
+  pin: (
+    <>
+      <path d="M12 21s6.5-6 6.5-11a6.5 6.5 0 1 0-13 0C5.5 15 12 21 12 21z" />
+      <circle cx="12" cy="10" r="2.4" />
+    </>
+  ),
+  flag: (
+    <>
+      <path d="M6 21V4" />
+      <path d="M6 4h11l-2.5 4 2.5 4H6" />
+    </>
+  ),
+  arrowUp: (
+    <>
+      <path d="M12 20V4" />
+      <path d="m6 10 6-6 6 6" />
+    </>
+  ),
+  link: (
+    <>
+      <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.4 1.4" />
+      <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.4-1.4" />
+    </>
+  ),
+  thumbUp: (
+    <>
+      <path d="M7 21V10l5-6.5V9h6.5a1.8 1.8 0 0 1 1.7 2.3l-1.6 6.6a3 3 0 0 1-2.9 2.1z" />
+      <path d="M7 10H3.5v11H7" />
+    </>
+  ),
+  fuel: (
+    <>
+      <path d="M5 21V5a2 2 0 0 1 2-2h5a2 2 0 0 1 2 2v16" />
+      <path d="M3.5 21h12" />
+      <path d="M14 9h3.5a1.5 1.5 0 0 1 1.5 1.5v6a1.6 1.6 0 0 0 3.2 0V9l-2.4-3" />
+      <path d="M6.5 7.5h6" />
+    </>
+  ),
+  gauge: (
+    <>
+      <path d="M4 17a8.5 8.5 0 1 1 16 0" />
+      <path d="m12 13 4-4" />
+      <path d="M4 17h2M18 17h2" />
+    </>
+  ),
+  table: (
+    <>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" />
+      <path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10" />
+    </>
+  ),
+  grid: (
+    <>
+      <rect x="3.5" y="3.5" width="7" height="7" rx="1" />
+      <rect x="13.5" y="3.5" width="7" height="7" rx="1" />
+      <rect x="3.5" y="13.5" width="7" height="7" rx="1" />
+      <rect x="13.5" y="13.5" width="7" height="7" rx="1" />
+    </>
+  ),
+  folder: (
+    <>
+      <path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2.5h8a1.5 1.5 0 0 1 1.5 1.5V18a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 18z" />
+    </>
+  ),
+  inbox: (
+    <>
+      <path d="M3.5 13.5h4l1.5 2.5h6l1.5-2.5h4" />
+      <path d="M5.7 5.6 3.5 13.5V17A1.5 1.5 0 0 0 5 18.5h14a1.5 1.5 0 0 0 1.5-1.5v-3.5l-2.2-7.9a1.5 1.5 0 0 0-1.4-1.1H7.1a1.5 1.5 0 0 0-1.4 1.1z" />
+    </>
+  ),
+  x: (
+    <>
+      <path d="m5.5 5.5 13 13M18.5 5.5l-13 13" />
     </>
   ),
 };

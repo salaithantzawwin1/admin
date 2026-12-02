@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { NavGlyph, type NavIconName } from '../components/NavIcons';
 import { api, ApiError, getToken, hasPermission } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Modal } from '../components/Modal';
@@ -865,7 +866,7 @@ export default function Inventory() {
           <div className="flex gap-2">
             {cartLines.length > 0 && (
               <Button variant="ghost" onClick={() => setShowCart(!showCart)}>
-                🛒 Cart ({cartLines.length}) — Review
+                <NavGlyph name="cart" className="w-4 h-4 inline align-[-2px]" /> Cart ({cartLines.length}) — Review
               </Button>
             )}
             {canManage && (
@@ -922,13 +923,13 @@ export default function Inventory() {
                 className={`px-3 py-1.5 ${view === 'table' ? 'bg-yellow-50 text-yellow-800 font-medium' : 'bg-white text-gray-500 hover:bg-gray-50'}`}
                 onClick={() => setViewPersist('table')}
               >
-                ☰ Table
+                <NavGlyph name="table" className="w-3.5 h-3.5 inline align-[-2px]" /> Table
               </button>
               <button
                 className={`px-3 py-1.5 border-l border-gray-200 ${view === 'grid' ? 'bg-yellow-50 text-yellow-800 font-medium' : 'bg-white text-gray-500 hover:bg-gray-50'}`}
                 onClick={() => setViewPersist('grid')}
               >
-                ▦ Grid
+                <NavGlyph name="grid" className="w-3.5 h-3.5 inline align-[-2px]" /> Grid
               </button>
             </div>
           </div>
@@ -961,7 +962,7 @@ export default function Inventory() {
                             onClick={() => setPreviewFor(i)}
                           />
                         ) : (
-                          <div className="w-9 h-9 rounded bg-gray-100 flex items-center justify-center text-gray-300 flex-shrink-0">📦</div>
+                          <div className="w-9 h-9 rounded bg-gray-100 flex items-center justify-center text-gray-300 flex-shrink-0"><NavGlyph name="box" className="w-4 h-4" /></div>
                         )}
                         <div>
                           {i.name}
@@ -1040,7 +1041,7 @@ export default function Inventory() {
                         onClick={() => setPreviewFor(i)}
                       />
                     ) : (
-                      <div className="w-full h-36 rounded-lg bg-gray-100 flex items-center justify-center text-4xl text-gray-300">📦</div>
+                      <div className="w-full h-36 rounded-lg bg-gray-100 flex items-center justify-center text-gray-300"><NavGlyph name="box" className="w-10 h-10" /></div>
                     )}
                     {i.out ? (
                       <span className="absolute top-2 right-2"><Badge color="red">OUT</Badge></span>
@@ -1078,7 +1079,11 @@ export default function Inventory() {
                           }
                         }}
                       >
-                        {cart[i.id] ? <span aria-hidden>🛒</span> : <span aria-hidden>✋</span>}
+                        {cart[i.id] ? (
+                  <NavGlyph name="cart" className="w-4 h-4" />
+                ) : (
+                  <NavGlyph name="plus" className="w-4 h-4" />
+                )}
                         {cart[i.id] ? `In cart (${cart[i.id]})` : 'Request'}
                       </button>
                       {canManage && (
@@ -1087,7 +1092,7 @@ export default function Inventory() {
                           title="Stock ledger — who issued/received, when, what"
                           onClick={() => openHistory(i)}
                         >
-                          <span aria-hidden>📜</span> Ledger
+                          <NavGlyph name="history" className="w-4 h-4 inline align-[-2px]" /> Ledger
                         </button>
                       )}
                     </div>
@@ -1137,7 +1142,7 @@ export default function Inventory() {
                           <div className="text-[11px] text-gray-500 mt-1">{r.supplyRequest.purchaseNote}</div>
                         )}
                         {r.supplyRequest?.receivedConfirmedAt ? (
-                          <div className="text-[11px] text-green-700 mt-1">✓ you confirmed collection</div>
+                          <div className="text-[11px] text-green-700 mt-1"><NavGlyph name="checkCircle" className="w-3 h-3" /> you confirmed collection</div>
                         ) : r.supplyRequest?.receivedByName ? (
                           <div className="text-[11px] text-gray-500 mt-1">collected by {r.supplyRequest.receivedByName}</div>
                         ) : r.supplyRequest?.handedOverByName ? (
@@ -1172,23 +1177,24 @@ export default function Inventory() {
           {/* management sub-tab bar — one concern per tab (screenshot request) */}
           <div className="flex flex-wrap gap-1.5 mb-4">
             {([
-              ['queue', `📋 To issue (${pending.length})`],
-              ['restock', '📥 Restock (stock IN)'],
-              ['alerts', `🔔 Low stock${lowCount > 0 ? ` (${lowCount})` : ''}`],
-              ['reorder', `♻️ Reorder${reorder.length > 0 ? ` (${reorder.length})` : ''}`],
-              ['items', '🗂 Items'],
-              ['usage', '📊 Usage'],
-            ] as [MgmtTab, string][]).map(([k, label]) => (
+              ['queue', 'To issue', ` (${pending.length})`, 'clipboard' as const],
+              ['restock', 'Restock (stock IN)', '', 'inbox' as const],
+              ['alerts', 'Low stock', lowCount > 0 ? ` (${lowCount})` : '', 'bell' as const],
+              ['reorder', 'Reorder', reorder.length > 0 ? ` (${reorder.length})` : '', 'refresh' as const],
+              ['items', 'Items', '', 'folder' as const],
+              ['usage', 'Usage', '', 'barChart' as const],
+            ] as [MgmtTab, string, string, NavIconName][]).map(([k, label, suffix, icon]) => (
               <button
                 key={k}
-                className={`px-3.5 py-1.5 text-sm rounded-full border transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-sm rounded-full border transition-colors ${
                   mgmtTab === k
                     ? 'bg-yellow-600 border-yellow-600 text-white shadow-sm'
                     : 'bg-white border-gray-200 text-gray-600 hover:border-yellow-400 hover:text-yellow-800'
                 }`}
                 onClick={() => setMgmtTab(k)}
               >
-                {label}
+                <NavGlyph name={icon} className="w-3.5 h-3.5 shrink-0" />
+                <span>{label}{suffix}</span>
               </button>
             ))}
           </div>
@@ -1204,7 +1210,7 @@ export default function Inventory() {
               Stock is deducted only when you hand the items over; short lines are marked OUT-OF-STOCK and can be retried after restock.
             </p>
             {pending.length === 0 ? (
-              <Empty label="No requests waiting — all caught up 🎉" />
+              <Empty label="No requests waiting — all caught up" />
             ) : (
               <div className="space-y-3">
                 {pending.map((r) => (
@@ -1271,10 +1277,14 @@ export default function Inventory() {
                     })()}
                     <div className="flex flex-wrap gap-2">
                       {['PENDING', 'PURCHASING', 'PARTIAL'].includes(r.supplyRequest?.status ?? '') && (
-                        <Button variant="ghost" onClick={() => openBuy(r)}>🛒 Buying — set collection day</Button>
+                        <Button variant="ghost" onClick={() => openBuy(r)}>
+                <NavGlyph name="cart" className="w-4 h-4" /> Buying — set collection day
+              </Button>
                       )}
                       {['PENDING', 'PURCHASING', 'PARTIAL'].includes(r.supplyRequest?.status ?? '') && (
-                        <Button variant="ghost" onClick={() => void doReady(r.id)}>✅ Ready for pickup</Button>
+                        <Button variant="ghost" onClick={() => void doReady(r.id)}>
+                <NavGlyph name="checkCircle" className="w-4 h-4" /> Ready for pickup
+              </Button>
                       )}
                       {/* mixed sourcing: only when something actually has to be bought —
                           an all-in-stock basket goes through the hand-over record instead */}
@@ -1285,16 +1295,22 @@ export default function Inventory() {
                           // nothing to give out → wait; everything to give out → hand over
                           return issuable.length > 0 && issuable.length < open.length;
                         })() && (
-                        <Button variant="ghost" onClick={() => void doIssueAvailable(r.id)}>📦 Issue in-stock items now</Button>
+                        <Button variant="ghost" onClick={() => void doIssueAvailable(r.id)}>
+                <NavGlyph name="box" className="w-4 h-4" /> Issue in-stock items now
+              </Button>
                       )}
                       {['READY_FOR_PICKUP', 'PARTIAL'].includes(r.supplyRequest?.status ?? '') && (
-                        <Button onClick={() => openHandOver(r)}>📦 Hand over (issue stock)</Button>
+                        <Button onClick={() => openHandOver(r)}>
+                <NavGlyph name="box" className="w-4 h-4" /> Hand over (issue stock)
+              </Button>
                       )}
                       {['PENDING', 'PURCHASING'].includes(r.supplyRequest?.status ?? '') && (
                         <Button variant="danger" onClick={() => setRejectFor(r)}>Cannot fulfill</Button>
                       )}
                       {['PENDING', 'PURCHASING', 'READY_FOR_PICKUP', 'PARTIAL'].includes(r.supplyRequest?.status ?? '') && (
-                        <Button variant="ghost" onClick={() => setCancelFor(r)}>✕ Cancel request</Button>
+                        <Button variant="ghost" onClick={() => setCancelFor(r)}>
+                <NavGlyph name="x" className="w-4 h-4" /> Cancel request
+              </Button>
                       )}
                     </div>
                   </div>
@@ -1364,12 +1380,12 @@ export default function Inventory() {
               <div className="flex items-center justify-between mb-3">
                 <h2 className="font-semibold text-gray-800 text-sm uppercase tracking-wide">Low stock alerts</h2>
                 <button className="text-xs text-blue-600 hover:underline" disabled={alertBusy} onClick={alertNow}>
-                  {alertBusy ? 'Checking…' : '🔔 Check now'}
+                  {alertBusy ? 'Checking…' : (<><NavGlyph name="bell" className="w-3.5 h-3.5 inline align-[-2px]" /> Check now</>)}
                 </button>
               </div>
               {alertMsg && <div className="text-xs text-green-700 mb-2">{alertMsg}</div>}
               {lowCount === 0 ? (
-                <div className="text-sm text-green-700">All items above threshold ✅</div>
+                <div className="text-sm text-green-700"><NavGlyph name="checkCircle" className="w-4 h-4" /> All items above threshold</div>
               ) : (
                 <ul className="space-y-2">
                   {items.filter((i) => i.low).map((i) => (
@@ -1439,7 +1455,7 @@ export default function Inventory() {
             <div className="flex flex-wrap items-center gap-2 mb-3">
               <Input
                 className="!w-64"
-                placeholder="🔍 Search code, name, category…"
+                placeholder="Search code, name, category…"
                 value={itemQuery}
                 onChange={(e) => { setItemQuery(e.target.value); setItemPage(1); }}
               />
@@ -1471,7 +1487,7 @@ export default function Inventory() {
                             onClick={() => setPreviewFor(i)}
                           />
                         ) : (
-                          <div className="w-9 h-9 rounded bg-gray-100 flex items-center justify-center text-gray-300 flex-shrink-0">📦</div>
+                          <div className="w-9 h-9 rounded bg-gray-100 flex items-center justify-center text-gray-300 flex-shrink-0"><NavGlyph name="box" className="w-4 h-4" /></div>
                         )}
                         <span>{i.name}{!i.isActive && ' (inactive)'}</span>
                       </div>
@@ -1536,7 +1552,7 @@ export default function Inventory() {
       {tab === 'purchases' && canManage && (
         <>
           <div className="mb-4 text-sm text-gray-500 bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
-            Supplier master data has moved to its own page — <a href="/suppliers" className="text-blue-700 underline font-medium">🚛 Suppliers</a> (create/edit/deactivate + purchase history per supplier).
+            Supplier master data has moved to its own page — <a href="/suppliers" className="text-blue-700 underline font-medium"><NavGlyph name="truck" className="w-3.5 h-3.5 inline align-[-2px]" /> Suppliers</a> (create/edit/deactivate + purchase history per supplier).
           </div>
 
           <Card className="mb-5 p-5">
@@ -1544,10 +1560,14 @@ export default function Inventory() {
               <h2 className="font-semibold text-gray-800 text-sm uppercase tracking-wide">Purchases — {spendWindow(spendMonth).label}</h2>
               <div className="flex items-center gap-2 text-sm">
                 <span title="Monthly purchase spend by item & supplier">
-                  <Button variant="ghost" onClick={downloadCsv} disabled={busy}>⬇ Purchases CSV</Button>
+                  <Button variant="ghost" onClick={downloadCsv} disabled={busy}>
+              <NavGlyph name="download" className="w-4 h-4" /> Purchases CSV
+            </Button>
                 </span>
                 <span title="Every stock movement — Received/Issued with Who, When, What">
-                  <Button variant="ghost" onClick={downloadLedgerCsv} disabled={busy}>⬇ Ledger CSV</Button>
+                  <Button variant="ghost" onClick={downloadLedgerCsv} disabled={busy}>
+              <NavGlyph name="download" className="w-4 h-4" /> Ledger CSV
+            </Button>
                 </span>
                 <button className="px-2 py-1 rounded hover:bg-gray-100" onClick={() => setSpendMonth((d) => new Date(d.getFullYear(), d.getMonth() - 1, 1))}>←</button>
                 <button className="px-2 py-1 rounded hover:bg-gray-100 text-xs" onClick={() => setSpendMonth(new Date())}>This month</button>
@@ -1576,7 +1596,7 @@ export default function Inventory() {
                             <span className="font-semibold text-gray-800">{fmtMoney(s.cost)}</span>
                             <span className="text-xs text-gray-400">avg {s.avgUnitPrice != null ? fmtMoney(s.avgUnitPrice) : '—'}</span>
                           </div>
-                          {s.noPrice && <div className="text-xs text-gray-400 mt-1">⚠ includes entries without price</div>}
+                          {s.noPrice && <div className="text-xs text-gray-400 mt-1"><NavGlyph name="alert" className="w-3 h-3" /> includes entries without price</div>}
                         </div>
                       ))}
                     </div>
@@ -1652,7 +1672,7 @@ export default function Inventory() {
                             onClick={() => setPreviewFor(i)}
                           />
                         ) : (
-                          <div className="w-9 h-9 rounded bg-gray-100 flex items-center justify-center text-gray-300 flex-shrink-0">📦</div>
+                          <div className="w-9 h-9 rounded bg-gray-100 flex items-center justify-center text-gray-300 flex-shrink-0"><NavGlyph name="box" className="w-4 h-4" /></div>
                         )}
                         <span>{i.name}{!i.isActive && ' (inactive)'}</span>
                       </div>
@@ -1692,7 +1712,9 @@ export default function Inventory() {
                     if (y && m) setUseMonth(new Date(y, m - 1, 1));
                   }}
                 />
-                <Button variant="ghost" disabled={busy} onClick={() => void downloadConsumptionCsv()}>⬇ CSV</Button>
+                <Button variant="ghost" disabled={busy} onClick={() => void downloadConsumptionCsv()}>
+              <NavGlyph name="download" className="w-4 h-4" /> CSV
+            </Button>
               </div>
             </div>
             {!consumption ? (
@@ -2297,7 +2319,7 @@ export default function Inventory() {
                       <td className="py-2 px-2">
                         {t.type === 'ISSUE' ? (
                           <>
-                            <div className="font-medium text-gray-700" title="Received the items">👤 {t.issuedTo ?? '—'}</div>
+                            <div className="font-medium text-gray-700" title="Received the items"><NavGlyph name="user" className="w-3.5 h-3.5 inline align-[-2px]" /> {t.issuedTo ?? '—'}</div>
                             <div className="text-[10px] text-gray-400" title="Recorded by">by {t.createdBy?.fullName ?? '—'}</div>
                           </>
                         ) : (
