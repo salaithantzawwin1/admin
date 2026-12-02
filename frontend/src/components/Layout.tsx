@@ -5,8 +5,9 @@ import { NotificationBell } from './NotificationBell';
 import { PageLoader } from './ui';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import { ToastHost } from './Toast';
+import { NavGlyph, type NavIconName } from './NavIcons';
 
-type NavItemDef = { to: string; label: string; icon: string; show: () => boolean };
+type NavItemDef = { to: string; label: string; icon: NavIconName; show: () => boolean };
 
 /**
  * Sidebar groups, in display order. Each item keeps the same permission gate
@@ -17,13 +18,13 @@ const navGroups: Array<{ title: string; items: NavItemDef[] }> = [
   {
     title: 'General',
     items: [
-      { to: '/', label: 'Dashboard', icon: '🏠', show: () => true },
-      { to: '/requests', label: 'My Requests', icon: '📄', show: () => hasPermission('requests.read.own') },
-      { to: '/approvals', label: 'Pending Approvals', icon: '✅', show: () => hasPermission('approvals.act') },
-      { to: '/delegations', label: 'Delegations', icon: '🤝', show: () => hasPermission('approvals.act') },
-      { to: '/announcements', label: 'Announcements', icon: '📢', show: () => hasPermission('announcements.read') },
+      { to: '/', label: 'Dashboard', icon: 'dashboard', show: () => true },
+      { to: '/requests', label: 'My Requests', icon: 'fileText', show: () => hasPermission('requests.read.own') },
+      { to: '/approvals', label: 'Pending Approvals', icon: 'checkCircle', show: () => hasPermission('approvals.act') },
+      { to: '/delegations', label: 'Delegations', icon: 'transfer', show: () => hasPermission('approvals.act') },
+      { to: '/announcements', label: 'Announcements', icon: 'megaphone', show: () => hasPermission('announcements.read') },
       // the subscriber inbox — reading it is its own permission, not a notice one
-      { to: '/messages', label: 'Messages', icon: '💬', show: () => hasPermission('messages.read') },
+      { to: '/messages', label: 'Messages', icon: 'chat', show: () => hasPermission('messages.read') },
     ],
   },
   {
@@ -31,85 +32,74 @@ const navGroups: Array<{ title: string; items: NavItemDef[] }> = [
     items: [
       // Car Requests is the fleet dispatch desk — list/queue need cars.assign
       // (backend cars.controller.ts); creating one just needs requests.create.
-      { to: '/car-requests', label: 'Car Requests', icon: '🚗', show: () => hasPermission('cars.assign') || hasPermission('requests.create') },
-      // 🚪 not 🏢 — Departments already owns the office block, and two rows with
-      // the same glyph make the menu unreadable at a glance
-      { to: '/meeting-rooms', label: 'Meeting Rooms', icon: '🚪', show: () => hasPermission('requests.create') || hasPermission('meeting-rooms.assign') },
+      { to: '/car-requests', label: 'Car Requests', icon: 'car', show: () => hasPermission('cars.assign') || hasPermission('requests.create') },
+      { to: '/meeting-rooms', label: 'Meeting Rooms', icon: 'door', show: () => hasPermission('requests.create') || hasPermission('meeting-rooms.assign') },
       // company licence register (scans live on the license card)
-      { to: '/licenses', label: 'Import/Export Licenses', icon: '🛂', show: () => hasPermission('licenses.read') },
+      { to: '/licenses', label: 'Import/Export Licenses', icon: 'idCard', show: () => hasPermission('licenses.read') },
     ],
   },
   {
     title: 'Procurement',
     items: [
-      { to: '/suppliers', label: 'Suppliers', icon: '🚛', show: () => hasPermission('suppliers.read') },
+      { to: '/suppliers', label: 'Suppliers', icon: 'truck', show: () => hasPermission('suppliers.read') },
       // Procurement list is gated by procurement.read/manage in the backend
       // (procurement.controller.ts) — requests.create alone is not the real gate.
-      { to: '/procurement', label: 'Procurement', icon: '🛒', show: () => hasPermission('procurement.read') || hasPermission('procurement.manage') || hasPermission('requests.create') },
-      { to: '/purchase-orders', label: 'Purchase Orders', icon: '🧾', show: () => hasPermission('procurement.manage') || hasPermission('procurement.read') },
-      { to: '/rfqs', label: 'RFQ / Quotations', icon: '📨', show: () => hasPermission('procurement.manage') || hasPermission('procurement.read') },
+      { to: '/procurement', label: 'Procurement', icon: 'cart', show: () => hasPermission('procurement.read') || hasPermission('procurement.manage') || hasPermission('requests.create') },
+      { to: '/purchase-orders', label: 'Purchase Orders', icon: 'clipboard', show: () => hasPermission('procurement.manage') || hasPermission('procurement.read') },
+      { to: '/rfqs', label: 'RFQ / Quotations', icon: 'mail', show: () => hasPermission('procurement.manage') || hasPermission('procurement.read') },
       // mirrors the backend gate on GET /invoices (procurement.*, or the
       // read-only invoices.read whose API projection hides the supplier) —
       // inventory.read must not reveal the AP ledger (supplier names + amounts)
-      // 💳, not the abacus Spend Entry uses — invoices are the money owed, not a count
-      { to: '/invoices', label: 'Invoices', icon: '💳', show: () => hasPermission('procurement.manage') || hasPermission('procurement.read') || hasPermission('invoices.read') },
-      { to: '/purchase-reports', label: 'Purchase Reports', icon: '📊', show: () => hasPermission('procurement.read') },
+      { to: '/invoices', label: 'Invoices', icon: 'receipt', show: () => hasPermission('procurement.manage') || hasPermission('procurement.read') || hasPermission('invoices.read') },
+      { to: '/purchase-reports', label: 'Purchase Reports', icon: 'barChart', show: () => hasPermission('procurement.read') },
     ],
   },
   {
     title: 'Finance',
     items: [
-      { to: '/petty-cash', label: 'Petty Cash', icon: '💵', show: () => hasPermission('pettycash.read') },
+      { to: '/petty-cash', label: 'Petty Cash', icon: 'cash', show: () => hasPermission('pettycash.read') },
       // one form for money out: petty cash, the asset it was for, the service
       // it paid for and any stock it consumed — mirrors POST /spending/entries
-      { to: '/spend', label: 'Spend Entry', icon: '🧮', show: () => hasPermission('pettycash.manage') || hasPermission('assets.manage') },
-      { to: '/payments', label: 'Payments', icon: '🏦', show: () => hasPermission('payments.read') },
+      { to: '/spend', label: 'Spend Entry', icon: 'wallet', show: () => hasPermission('pettycash.manage') || hasPermission('assets.manage') },
+      { to: '/payments', label: 'Payments', icon: 'bank', show: () => hasPermission('payments.read') },
     ],
   },
   {
     title: 'Resources',
     items: [
-      { to: '/inventory', label: 'Inventory', icon: '📦', show: () => hasPermission('inventory.read') },
+      { to: '/inventory', label: 'Inventory', icon: 'box', show: () => hasPermission('inventory.read') },
       // NOTE: route must NOT be '/assets' — that path is Vite's static chunk
       // directory; nginx 301s it into /assets/ (403) and the page never loads.
-      { to: '/asset-register', label: 'Assets', icon: '🏷️', show: () => hasPermission('assets.read') },
-      { to: '/maintenance', label: 'Maintenance', icon: '🛠️', show: () => hasPermission('maintenance.read') },
-      { to: '/fleet', label: 'Fleet', icon: '🚐', show: () => hasPermission('fleet.read') },
+      { to: '/asset-register', label: 'Assets', icon: 'tag', show: () => hasPermission('assets.read') },
+      { to: '/maintenance', label: 'Maintenance', icon: 'wrench', show: () => hasPermission('maintenance.read') },
+      { to: '/fleet', label: 'Fleet', icon: 'bus', show: () => hasPermission('fleet.read') },
       // A day normally has two runs (morning pick-up, evening drop-off) and the
       // desk checks this list several times a day — the digest links here too.
-      { to: '/fleet?tab=ferry', label: 'Ferry Trips', icon: '⛴️', show: () => hasPermission('ferry.manage') },
+      { to: '/fleet?tab=ferry', label: 'Ferry Trips', icon: 'ship', show: () => hasPermission('ferry.manage') },
     ],
   },
   {
     title: 'Administration',
     items: [
-      { to: '/users', label: 'Users', icon: '👥', show: () => hasPermission('users.read') },
-      { to: '/departments', label: 'Departments', icon: '🏢', show: () => hasPermission('departments.read') },
-      // 🧑 alone: 🧑‍💼 is person + ZWJ + briefcase, and that compound glyph spilled
-      // out of its 20px cell in the rail (clipped feet, label pushed sideways)
-      { to: '/employees', label: 'Employees', icon: '🧑', show: () => hasPermission('employees.read') },
-      { to: '/rbac', label: 'Permissions', icon: '🔐', show: () => hasPermission('users.manage') },
-      { to: '/settings', label: 'Settings', icon: '⚙️', show: () => hasPermission('users.manage') },
-      { to: '/audit-logs', label: 'Audit Logs', icon: '📋', show: () => hasPermission('audit.read') },
+      { to: '/users', label: 'Users', icon: 'users', show: () => hasPermission('users.read') },
+      { to: '/departments', label: 'Departments', icon: 'building', show: () => hasPermission('departments.read') },
+      { to: '/employees', label: 'Employees', icon: 'user', show: () => hasPermission('employees.read') },
+      { to: '/rbac', label: 'Permissions', icon: 'lock', show: () => hasPermission('users.manage') },
+      { to: '/settings', label: 'Settings', icon: 'gear', show: () => hasPermission('users.manage') },
+      { to: '/audit-logs', label: 'Audit Logs', icon: 'history', show: () => hasPermission('audit.read') },
     ],
   },
 ];
 
 /**
- * One box for every menu glyph. The emoji used to sit in a 20px span with
- * `leading-none`; at 16px the ink is taller and wider than that cell, so rows
- * with a big glyph lost its top and bottom and their labels sat a pixel off the
- * others. A 24px centred box (and the emoji font named in .nav-icon) puts every
- * row on the same grid. The glyph is decoration: it is hidden from the
- * accessibility tree, so the link reads as "Employees", not "🧑 Employees".
+ * One 24px cell for every menu glyph, so the rail reads as one set. The glyph
+ * itself is inline SVG (NavIcons.tsx) and is decoration: it is hidden from the
+ * accessibility tree, so the link reads as "Employees", not "icon Employees".
  */
-function NavIcon({ icon, collapsed }: { icon: string; collapsed: boolean }) {
+function NavIcon({ icon, collapsed }: { icon: NavIconName; collapsed: boolean }) {
   return (
-    <span
-      aria-hidden="true"
-      className={`nav-icon flex items-center justify-center shrink-0 w-6 h-6 ${collapsed ? 'text-xl' : 'text-base'}`}
-    >
-      {icon}
+    <span aria-hidden="true" className="flex items-center justify-center shrink-0 w-6 h-6">
+      <NavGlyph name={icon} className={collapsed ? 'w-5 h-5' : 'w-[18px] h-[18px]'} />
     </span>
   );
 }
