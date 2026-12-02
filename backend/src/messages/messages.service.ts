@@ -22,6 +22,12 @@ export interface MessageQuery {
   ack?: string;
   /** `trips` = consumed by a vehicle-trip flow; `direct` = written to the bot */
   source?: string;
+  /**
+   * One search box: message text (a trip number such as CAR-202611-0050 lives
+   * here), sender name and document name. Case-insensitive, clipped to 100
+   * characters.
+   */
+  q?: string;
   page?: string;
   pageSize?: string;
 }
@@ -246,6 +252,9 @@ export class MessagesService {
     const state = this.oneOf<InboundMessageState>(query.state, STATES, 'state');
     const ack = this.oneOf(query.ack, ['pending'] as const, 'ack');
     const { page, pageSize, skip } = this.paging(query);
+    // An inbox filter, not a query language: trim and clip the search instead of
+    // failing a request the admin typed into a box.
+    const q = (query.q ?? '').trim().slice(0, 100);
 
     // `IN_PROGRESS` is the tab's word for "a bot flow already took this one"
     // (odometer, reject reason, ETA, car form, command) — one alias instead of
@@ -277,6 +286,15 @@ export class MessagesService {
       (w) => Object.keys(w).length > 0,
     );
     if (ack === 'pending') and.push(await this.pendingAckFilter());
+    if (q) {
+      and.push({
+        OR: [
+          { text: { contains: q, mode: 'insensitive' } },
+          { senderName: { contains: q, mode: 'insensitive' } },
+          { documentName: { contains: q, mode: 'insensitive' } },
+        ],
+      });
+    }
     const where: Prisma.TelegramInboundMessageWhereInput = {
       ...(source === 'direct' ? {} : this.threadFilter(query.announcementId)),
       ...(kind ? { kind } : {}),

@@ -112,12 +112,39 @@ type View = { kind: 'bucket'; key: BucketKey } | { kind: 'thread'; id: string };
 
 /** The inbox slices the old Announcements tab offered, now as one chip row. */
 type Filter = 'ALL' | 'NEW' | 'NOT_ACKED' | 'REPLIES';
-const FILTERS: { key: Filter; label: string; hint: string }[] = [
-  { key: 'ALL', label: 'All', hint: 'Every stored message in this view' },
-  { key: 'NEW', label: 'New', hint: 'Not read yet' },
-  { key: 'NOT_ACKED', label: 'Not acked', hint: 'Sender has not acknowledged the notice' },
-  { key: 'REPLIES', label: 'Announcement replies', hint: 'Sent with Telegram Reply to a notice card' },
-];
+interface Chip {
+  key: Filter;
+  label: string;
+  hint: string;
+}
+const CHIP_ALL: Chip = { key: 'ALL', label: 'All', hint: 'Every stored message in this view' };
+const CHIP_NEW: Chip = { key: 'NEW', label: 'New', hint: 'Not read yet' };
+/**
+ * A chip only appears where it can match: "Not acked" and "Announcement
+ * replies" mean something inside a notice thread, while on Direct or Trips they
+ * could only ever produce an empty list.
+ */
+const BUCKET_CHIPS: Chip[] = [CHIP_ALL, CHIP_NEW];
+const VIEW_CHIPS: Record<BucketKey | 'thread', Chip[]> = {
+  all: BUCKET_CHIPS,
+  direct: BUCKET_CHIPS,
+  trips: BUCKET_CHIPS,
+  thread: [
+    CHIP_ALL,
+    CHIP_NEW,
+    { key: 'NOT_ACKED', label: 'Not acked', hint: 'Sender has not acknowledged the notice' },
+    { key: 'REPLIES', label: 'Announcement replies', hint: 'Sent with Telegram Reply to a notice card' },
+  ],
+};
+
+/** The wire filters behind a chip + the search box; shared by page 1 and "Load older". */
+function applyFilters(p: URLSearchParams, filter: Filter, searchTerm: string) {
+  if (searchTerm) p.set('q', searchTerm);
+  if (filter === 'NEW') p.set('state', 'NEW');
+  if (filter === 'NOT_ACKED') p.set('ack', 'pending');
+  if (filter === 'REPLIES') p.set('handledBy', 'ANNOUNCEMENT_REPLY');
+  return p;
+}
 
 // One page of a transcript, not a whole mailbox: "Load older" asks for the next
 // slice, so a chat with thousands of rows still opens fast.
@@ -339,6 +366,9 @@ export default function Messages() {
   const [unread, setUnread] = useState(0);
   const [view, setView] = useState<View>(annParam ? { kind: 'thread', id: annParam } : { kind: 'bucket', key: 'direct' });
   const [filter, setFilter] = useState<Filter>('ALL');
+  const [search, setSearch] = useState('');
+  // typing must not fire a request per keystroke — the list waits for a pause
+  const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -365,6 +395,7 @@ export default function Messages() {
   // inline composer always answers the transcript on screen.
   const [newOpen, setNewOpen] = useState(false);
   const replyRef = useRef<HTMLTextAreaElement | null>(null);
+  const newDialogRef = useRef<HTMLDivElement | null>(null);
   const [canReply, setCanReply] = useState(() => hasPermission('messages.reply'));
   const bodyRef = useRef<HTMLDivElement | null>(null);
   // set before "load older" so the extra slice does not yank the transcript to the end
@@ -374,6 +405,18 @@ export default function Messages() {
   // a click re-selects the bucket already showing.
   const viewKey = view.kind === 'bucket' ? `bucket:${view.key}` : `thread:${view.id}`;
   const reload = useCallback(() => setTick((t) => t + 1), []);
+  const chips = view.kind === 'thread' ? VIEW_CHIPS.thread : VIEW_CHIPS[view.key];
+
+  // a chip carried over from a notice thread cannot apply to a bucket
+  useEffect(() => {
+    if (!chips.some((c) => c.key === filter)) setFilter('ALL');
+  }, [chips, filter]);
+
+  // debounce the search box: one request after the typing pauses
+  useEffect(() => {
+    const id = window.setTimeout(() => setSearchTerm(search.trim()), 300);
+    return () => window.clearTimeout(id);
+  }, [search]);
 
   // a thread is shareable and survives a reload
   useEffect(() => {
@@ -396,9 +439,7 @@ export default function Messages() {
     const p = new URLSearchParams({ page: '1', pageSize: String(PAGE_SIZE) });
     if (viewKey.startsWith('thread:')) p.set('announcementId', viewKey.slice('thread:'.length));
     else if (viewKey !== 'bucket:all') p.set('source', viewKey.slice('bucket:'.length));
-    if (filter === 'NEW') p.set('state', 'NEW');
-    if (filter === 'NOT_ACKED') p.set('ack', 'pending');
-    if (filter === 'REPLIES') p.set('handledBy', 'ANNOUNCEMENT_REPLY');
+    applyFilters(p, filter, searchTerm);
 
     Promise.all([
       api<ThreadsResponse>('/messages/threads'),
@@ -421,7 +462,7 @@ export default function Messages() {
     return () => {
       live = false;
     };
-  }, [viewKey, filter, tick]);
+  }, [viewKey, filter, tick, searchTerm]);
 
   // a subscriber messaged the bot: refetch whichever slice is open
   useLiveReload(['message.new'], reload);
@@ -434,6 +475,47 @@ export default function Messages() {
     window.addEventListener('ams_session', sync);
     return () => window.removeEventListener('ams_session', sync);
   }, []);
+
+  // The dialog owns the keyboard while it is open: Escape closes it, Tab cycles
+  // inside it, and closing puts focus back on the button that opened it.
+  useEffect(() => {
+    if (!newOpen) return;
+    const card = newDialogRef.current;
+    const previous = document.activeElement as HTMLElement | null;
+    const focusable = () =>
+      card
+        ? Array.from(
+            card.querySelectorAll<HTMLElement>(
+              'button:not([disabled]), select:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href]',
+            ),
+          ).filter((el) => el.offsetParent !== null)
+        : [];
+    (card?.querySelector<HTMLElement>('#new-to') ?? focusable()[0])?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setNewOpen(false);
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const list = focusable();
+      if (list.length === 0) return;
+      const first = list[0];
+      const last = list[list.length - 1];
+      if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      } else if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      previous?.focus();
+    };
+  }, [newOpen]);
 
   // who a direct message can reach: every user/driver with a linked chat
   useEffect(() => {
@@ -549,20 +631,17 @@ export default function Messages() {
     return () => window.removeEventListener('keydown', onKey);
   }, [canAnswer, newOpen, replyTo, pickReply]);
 
-  const filters = (p: URLSearchParams) => {
-    if (filter === 'NEW') p.set('state', 'NEW');
-    if (filter === 'NOT_ACKED') p.set('ack', 'pending');
-    if (filter === 'REPLIES') p.set('handledBy', 'ANNOUNCEMENT_REPLY');
-    return p;
-  };
-
   /** Ask for the next-oldest page and put it above what is already shown. */
   const loadOlder = async () => {
     const el = bodyRef.current;
     if (el) keepScroll.current = { height: el.scrollHeight, top: el.scrollTop };
     setOlderBusy(true);
     try {
-      const p = filters(new URLSearchParams({ page: String(page + 1), pageSize: String(PAGE_SIZE) }));
+      const p = applyFilters(
+        new URLSearchParams({ page: String(page + 1), pageSize: String(PAGE_SIZE) }),
+        filter,
+        searchTerm,
+      );
       if (viewKey.startsWith('thread:')) p.set('announcementId', viewKey.slice('thread:'.length));
       else if (viewKey !== 'bucket:all') p.set('source', viewKey.slice('bucket:'.length));
       const list = await api<{ items: MessageRow[]; total: number }>(`/messages?${p.toString()}`);
@@ -678,8 +757,8 @@ export default function Messages() {
 
   if (loading && !threads) return <PageLoader />;
 
-  // read-all only knows a bucket, not a filter, so it must not claim to clear a slice
-  const canMarkAll = filter === 'ALL';
+  // read-all only knows a bucket, so it must not claim to clear a chip or a search
+  const canMarkAll = filter === 'ALL' && !searchTerm;
 
   return (
     // One screen, no page scroll: the buckets and the transcript share the
@@ -809,7 +888,7 @@ export default function Messages() {
             type="button"
             onClick={() => void markAllRead()}
             disabled={busy || unread === 0 || !canMarkAll}
-            title={canMarkAll ? undefined : 'Filtered view — clear the filter to mark everything read'}
+            title={canMarkAll ? undefined : 'Filtered view — clear the filter and search to mark everything read'}
             className={`inline-flex shrink-0 items-center gap-2 rounded-[10px] border px-3 py-2 text-[13px] font-semibold leading-none transition-colors ${
               unread === 0 && canMarkAll
                 ? 'cursor-default border-green-200 bg-green-50 text-green-700'
@@ -833,8 +912,8 @@ export default function Messages() {
           </div>
         </header>
 
-        <div className="flex flex-wrap gap-1.5 border-b border-slate-200 px-4 py-2 sm:px-6" role="group" aria-label="Filter messages">
-          {FILTERS.map((f) => {
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 px-4 py-2 sm:px-6" role="group" aria-label="Filter and search messages">
+          {chips.map((f) => {
             const active = filter === f.key;
             return (
               <button
@@ -851,6 +930,38 @@ export default function Messages() {
               </button>
             );
           })}
+          <div className="relative ml-auto w-full min-w-[200px] sm:w-[260px]">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+            >
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search name, text, doc no…"
+              aria-label="Search messages by sender, text or document number"
+              className="w-full rounded-full border border-slate-200 bg-white py-1.5 pl-8 pr-7 text-xs text-slate-700 outline-none transition-colors placeholder:text-slate-400 focus:border-blue-400 [&::-webkit-search-cancel-button]:appearance-none"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label="Clear search"
+                className="absolute right-1 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+              >
+                <NavGlyph name="x" className="h-3 w-3" />
+              </button>
+            )}
+          </div>
         </div>
 
         {error && <div className="border-b border-red-100 bg-red-50 px-4 py-2 text-sm text-red-600 sm:px-6">{error}</div>}
@@ -908,7 +1019,11 @@ export default function Messages() {
 
           {!loading && !error && days.length === 0 && (
             <p className="m-auto py-16 text-center text-sm text-slate-500">
-              {filter === 'ALL' ? 'No messages in this bucket yet.' : 'Nothing matches this filter.'}
+              {searchTerm
+                ? `No message matches “${searchTerm}”.`
+                : filter === 'ALL'
+                  ? 'No messages in this bucket yet.'
+                  : 'Nothing matches this filter.'}
             </p>
           )}
 
@@ -986,6 +1101,7 @@ export default function Messages() {
             onClick={() => setNewOpen(false)}
           >
             <div
+              ref={newDialogRef}
               className="max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:rounded-2xl"
               onClick={(e) => e.stopPropagation()}
             >

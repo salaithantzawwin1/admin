@@ -4,7 +4,7 @@
  * These tests pin the parts the UI depends on and that are easy to break:
  *   1. `threads()` puts every message in exactly one thread — its announcement,
  *      or General — with total/unread/lastAt, and deleted announcements survive;
- *   2. `list()` filters by announcement/handledBy/kind/state, clamps paging,
+ *   2. `list()` filters by announcement/handledBy/kind/state/q, clamps paging,
  *      rejects an unknown enum value with 400, and never returns a raw BigInt;
  *   3. the sender join fills the department name, and `ackAt` comes from the same
  *      sender's announcement read record (null when they never acknowledged);
@@ -67,6 +67,13 @@ function makePrisma(opts: {
     if ('userId' in where && !eq(row.userId, where.userId)) return false;
     for (const key of ['handledBy', 'kind', 'state']) {
       if (where[key] !== undefined && !eq(row[key], where[key])) return false;
+    }
+    // Prisma `contains` + `mode: 'insensitive'` — enough for the search box.
+    for (const key of ['text', 'senderName', 'documentName']) {
+      const cond = where[key];
+      if (cond && typeof cond === 'object' && cond.contains !== undefined) {
+        if (!String(row[key] ?? '').toLowerCase().includes(String(cond.contains).toLowerCase())) return false;
+      }
     }
     return true;
   };
@@ -224,6 +231,22 @@ async function main() {
     const reply = await svc.list({ handledBy: 'ANNOUNCEMENT_REPLY' });
     assert.deepStrictEqual(reply.items.map((i: any) => i.id), ['a1']);
     assert.strictEqual(reply.unread, 1, 'unread is reported for the filtered set');
+  });
+
+  await test('list(): q searches the text, the sender name and the document name', async () => {
+    const rows = [
+      row({ id: 's1', text: 'the car CAR-202611-0050 is late' }),
+      row({ id: 's2', senderName: 'Naing Naing Tun', text: 'hello' }),
+      row({ id: 's3', kind: 'DOCUMENT', documentName: 'invoice-2026.pdf', text: null }),
+      row({ id: 's4', text: 'nothing relevant' }),
+    ];
+    const svc = new MessagesService(makePrisma({ rows }).prisma);
+    const ids = async (q: string) => (await svc.list({ q })).items.map((i: any) => i.id);
+
+    assert.deepStrictEqual(await ids('CAR-202611'), ['s1'], 'a trip/doc number is found in the text');
+    assert.deepStrictEqual(await ids('naing'), ['s2'], 'sender name is case-insensitive');
+    assert.deepStrictEqual(await ids('INVOICE'), ['s3'], 'document name is searchable too');
+    assert.strictEqual((await svc.list({ q: '   ' })).total, 4, 'a blank search is no filter');
   });
 
   await test('list(): paging is clamped and never asks for a negative page', async () => {
