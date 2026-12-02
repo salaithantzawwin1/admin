@@ -205,7 +205,7 @@ function Bubble({
   const photoUrl = `/api/messages/${m.id}/photo?token=${encodeURIComponent(localStorage.getItem('ams_token') ?? '')}`;
   const out = m.direction === 'OUT';
   return (
-    <div className="flex items-end gap-1.5">
+    <div className="group relative flex">
     <div
       className={`min-w-0 flex-1 border px-4 py-3.5 text-[14px] leading-relaxed break-words shadow-sm ${
         out
@@ -270,34 +270,35 @@ function Bubble({
         </span>
       )}
     </div>
-      {/* one control per bubble: pick the exact message to answer, not the newest one.
-          An outgoing row has nothing to answer, so it never gets one. */}
+      {/* One reply control per incoming bubble, in a hover toolbar — the ghost
+          icon that used to float beside the bubble never said what it did. A
+          phone has no hover, so the toolbar is always visible below `sm`. */}
       {onReply && !out && (
-        <button
-          type="button"
-          onClick={() => onReply(m)}
-          aria-pressed={selected}
-          title={`Reply to this message from ${m.sender.name ?? 'this subscriber'}`}
-          className={`mb-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full border transition-colors ${
-            selected
-              ? 'border-blue-600 bg-blue-600 text-white'
-              : 'border-slate-200 bg-white text-slate-400 hover:border-blue-300 hover:text-blue-600'
-          }`}
-        >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-            className="h-3.5 w-3.5"
+        <div className="absolute -top-3 right-2 z-10 flex items-center gap-1 rounded-full border border-slate-200 bg-white px-1 py-0.5 text-[11px] font-semibold text-slate-600 shadow-sm sm:invisible sm:group-focus-within:visible sm:group-hover:visible">
+          <button
+            type="button"
+            onClick={() => onReply(m)}
+            aria-pressed={selected}
+            title={`Reply to this message from ${m.sender.name ?? 'this subscriber'} (R)`}
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-1 transition-colors hover:bg-blue-50 hover:text-blue-700 ${
+              selected ? 'bg-blue-600 text-white hover:bg-blue-600 hover:text-white' : ''
+            }`}
           >
-            <path d="M9 14 4 9l5-5M4 9h9a7 7 0 0 1 7 7v3" />
-          </svg>
-          <span className="sr-only">Reply</span>
-        </button>
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              className="h-3.5 w-3.5"
+            >
+              <path d="M9 14 4 9l5-5M4 9h9a7 7 0 0 1 7 7v3" />
+            </svg>
+            Reply
+          </button>
+        </div>
       )}
     </div>
   );
@@ -360,6 +361,9 @@ export default function Messages() {
   // The message the admin picked, stamped with the bucket+filter it was picked in:
   // a pick from another view simply stops matching, so nothing has to clear it.
   const [picked, setPicked] = useState<{ scope: string; message: MessageRow } | null>(null);
+  // "New message" (pick a person, or send login details) is its own dialog: the
+  // inline composer always answers the transcript on screen.
+  const [newOpen, setNewOpen] = useState(false);
   const replyRef = useRef<HTMLTextAreaElement | null>(null);
   const [canReply, setCanReply] = useState(() => hasPermission('messages.reply'));
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -505,18 +509,45 @@ export default function Messages() {
       ? newTarget.kind === 'user' && !!loginPassword.trim() && /^https?:\/\/\S+$/i.test(loginUrl.trim())
       : !!newText.trim());
 
+  // The newest inbound row on screen: the composer already answers that person,
+  // so replying does not start with hunting for a small icon on a bubble.
+  const lastInbound = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].direction !== 'OUT') return items[i];
+    return null;
+  }, [items]);
+
   // The composer answers the message the admin clicked: a list reload (new message,
   // live refresh, the refetch after sending) keeps the pick, because only the scope
   // is compared — leaving the bucket/thread or changing the filter stops it matching.
   const replyScope = `${viewKey}|${filter}`;
-  const replyTo = picked?.scope === replyScope ? picked.message : null;
+  const replyTo = (picked?.scope === replyScope ? picked.message : null) ?? lastInbound;
 
   /** Pick this message as the one the composer answers. */
-  const pickReply = (m: MessageRow) => {
-    setPicked({ scope: replyScope, message: m });
-    // the textarea is disabled until a target exists, so focus it on the next frame
-    requestAnimationFrame(() => replyRef.current?.focus());
-  };
+  const pickReply = useCallback(
+    (m: MessageRow) => {
+      setPicked({ scope: replyScope, message: m });
+      // the textarea is disabled until a target exists, so focus it on the next frame
+      requestAnimationFrame(() => replyRef.current?.focus());
+    },
+    [replyScope],
+  );
+
+  // `R` starts a reply without the mouse: it targets the newest inbound message,
+  // the same one the composer is already pointed at.
+  useEffect(() => {
+    if (!canAnswer || newOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'r' && e.key !== 'R') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return;
+      if (!replyTo) return;
+      e.preventDefault();
+      pickReply(replyTo);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [canAnswer, newOpen, replyTo, pickReply]);
 
   const filters = (p: URLSearchParams) => {
     if (filter === 'NEW') p.set('state', 'NEW');
@@ -620,6 +651,7 @@ export default function Messages() {
       setNewText('');
       setLoginPassword('');
       setComposeMode('MESSAGE');
+      setNewOpen(false);
       reload();
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not send the message');
@@ -751,12 +783,34 @@ export default function Messages() {
             <h1 className="truncate text-base font-bold tracking-tight text-slate-900 sm:text-lg">{heading.title}</h1>
             <p className="mt-0.5 truncate text-xs text-slate-500 sm:text-sm">{heading.sub}</p>
           </div>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+          {canReply && (
+            <button
+              type="button"
+              onClick={() => setNewOpen(true)}
+              title="Start a new direct message — pick a person, or send login details"
+              className="inline-flex items-center gap-1.5 rounded-[10px] border border-blue-200 bg-blue-50 px-3 py-2 text-[13px] font-semibold leading-none text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-100"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                aria-hidden="true"
+                className="h-4 w-4"
+              >
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              New message
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void markAllRead()}
             disabled={busy || unread === 0 || !canMarkAll}
             title={canMarkAll ? undefined : 'Filtered view — clear the filter to mark everything read'}
-            className={`ml-auto inline-flex shrink-0 items-center gap-2 rounded-[10px] border px-3 py-2 text-[13px] font-semibold leading-none transition-colors ${
+            className={`inline-flex shrink-0 items-center gap-2 rounded-[10px] border px-3 py-2 text-[13px] font-semibold leading-none transition-colors ${
               unread === 0 && canMarkAll
                 ? 'cursor-default border-green-200 bg-green-50 text-green-700'
                 : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
@@ -776,6 +830,7 @@ export default function Messages() {
             </svg>
             <span className="whitespace-nowrap">{unread === 0 ? 'All read' : `Mark all read${unread ? ` (${unread})` : ''}`}</span>
           </button>
+          </div>
         </header>
 
         <div className="flex flex-wrap gap-1.5 border-b border-slate-200 px-4 py-2 sm:px-6" role="group" aria-label="Filter messages">
@@ -919,16 +974,41 @@ export default function Messages() {
           ))}
         </div>
 
-        {/* A direct chat with no stored message still needs a first one: pick
-            a joined person, then write — or (SYSTEM_ADMIN only) let the server
-            compose the login details the person signs in with. */}
-        {canAnswer && composerFor === 'direct' && !replyTo && (
+        {/* New message is its own dialog: the inline composer always answers the
+            transcript on screen, so starting a chat with someone else must not
+            look like a reply to the person the admin is reading. */}
+        {newOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 sm:items-center sm:p-6"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="new-message-title"
+            onClick={() => setNewOpen(false)}
+          >
+            <div
+              className="max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:rounded-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3 border-b border-slate-200 px-4 py-3 sm:px-6">
+                <div>
+                  <h2 id="new-message-title" className="text-base font-bold text-slate-900">New message</h2>
+                  <p className="text-xs text-slate-500">Pick a person, then write — or send their login details.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNewOpen(false)}
+                  aria-label="Close"
+                  className="ml-auto grid h-8 w-8 shrink-0 place-items-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
+                >
+                  <NavGlyph name="x" className="h-4 w-4" />
+                </button>
+              </div>
           <form
             onSubmit={(e) => {
               e.preventDefault();
               void sendNew();
             }}
-            className="border-t border-slate-200 bg-white px-3 py-2.5 sm:px-6 sm:py-3"
+            className="px-4 py-3 sm:px-6 sm:py-4"
           >
             <div className="flex flex-wrap items-end gap-2">
               <div className="min-w-[240px] flex-1">
@@ -1068,11 +1148,22 @@ export default function Messages() {
               </p>
             </div>
           </form>
+            </div>
+          </div>
         )}
 
         {/* Vehicle trips and "All messages" never get a composer: a reply there
             would land in a chat a trip flow is still holding for an answer. */}
-        {canAnswer && (composerFor === 'thread' || !!replyTo) && (
+        {canAnswer && (composerFor === 'direct' || composerFor === 'thread') && !replyTo && (
+          <div className="border-t border-slate-200 bg-white px-3 py-2.5 text-[12.5px] text-slate-500 sm:px-6 sm:py-3">
+            Nothing to answer in this view yet —{' '}
+            <button type="button" onClick={() => setNewOpen(true)} className="font-semibold text-blue-600 hover:underline">
+              start a new message
+            </button>
+            .
+          </div>
+        )}
+        {canAnswer && !!replyTo && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1081,12 +1172,11 @@ export default function Messages() {
             className="border-t border-slate-200 bg-white px-3 py-2.5 sm:px-6 sm:py-3"
           >
             <label htmlFor="reply-text" className="sr-only">
-              {replyTo ? `Reply to ${replyTo.sender.name ?? 'this subscriber'} on Telegram` : 'Pick a message to reply to'}
+              Reply to {replyTo.sender.name ?? 'this subscriber'} on Telegram
             </label>
             {/* who this reply reaches, in words — the composer used to answer
                 whichever message happened to be last in the list */}
-            {replyTo && (
-              <div className="mb-2 flex items-start gap-2 rounded-[10px] border border-blue-200 bg-blue-50 px-2.5 py-2">
+            <div className="mb-2 flex items-start gap-2 rounded-[10px] border border-blue-200 bg-blue-50 px-2.5 py-2">
                 <span
                   className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-[11px] font-semibold ${avatarColor(
                     replyTo.sender.name ?? 'Unknown sender',
@@ -1106,17 +1196,7 @@ export default function Messages() {
                     {replyTo.text ? replyTo.text.replace(/\s+/g, ' ').slice(0, 140) : (replyTo.documentName ?? 'Photo')}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setPicked(null)}
-                  aria-label="Cancel reply"
-                  title="Cancel reply"
-                  className="shrink-0 rounded-full px-1.5 text-sm leading-none text-blue-500 transition-colors hover:text-blue-800"
-                >
-                  <NavGlyph name="x" className="h-3.5 w-3.5" />
-                </button>
               </div>
-            )}
             <div className="flex items-end gap-2">
               <textarea
                 ref={replyRef}
@@ -1130,31 +1210,24 @@ export default function Messages() {
                     void sendReply();
                   }
                 }}
-                disabled={sending || !replyTo}
-                placeholder={
-                  replyTo
-                    ? `Reply to ${replyTo.sender.name ?? 'this subscriber'} on Telegram…  (Enter sends, Shift+Enter adds a line)`
-                    : 'Pick a message above to reply to'
-                }
+                disabled={sending}
+                placeholder={`Reply to ${replyTo.sender.name ?? 'this subscriber'} on Telegram…  (Enter sends, Shift+Enter adds a line)`}
                 className="max-h-32 min-h-[42px] flex-1 resize-y rounded-[10px] border border-slate-200 px-3 py-2.5 text-sm text-slate-800 outline-none transition-colors focus:border-blue-400 disabled:bg-slate-50"
               />
               <button
                 type="submit"
-                disabled={sending || !replyTo || !replyText.trim()}
+                disabled={sending || !replyText.trim()}
                 className="inline-flex h-[42px] shrink-0 items-center gap-1.5 rounded-[10px] bg-blue-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-default disabled:bg-slate-200 disabled:text-slate-400"
               >
                 {sending ? 'Sending…' : 'Send'}
               </button>
             </div>
             <p className="mt-1.5 text-[11px] text-slate-400">
-              {replyTo ? (
-                <>
-                  Delivered to <span className="font-semibold text-slate-500">{replyTo.sender.name ?? 'this subscriber'}</span>{' '}
-                  on Telegram{composerFor === 'thread' ? ' inside this notice thread.' : ' as a direct message.'}
-                </>
-              ) : (
-                'Choose the message you are answering — the reply reaches that sender only.'
-              )}
+              Delivered to <span className="font-semibold text-slate-500">{replyTo.sender.name ?? 'this subscriber'}</span>{' '}
+              on Telegram{composerFor === 'thread' ? ' inside this notice thread.' : ' as a direct message.'}
+              {' · '}
+              <kbd className="rounded border border-slate-200 bg-slate-50 px-1 font-sans text-[10px] font-semibold text-slate-500">R</kbd>{' '}
+              replies to the newest message.
             </p>
           </form>
         )}
