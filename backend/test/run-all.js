@@ -45,6 +45,7 @@ const SUITES = [
   'overdue-return',
   'overdue-fleet',
   'audit-logs-guard',
+  'messages-send',
   'procurement-visibility',
   'procurement-finance-review',
 ];
