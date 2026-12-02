@@ -357,6 +357,12 @@ export class MessagesService {
       for (const r of reads) acks.set(`${r.announcementId}:${r.userId}`, r.ackAt);
     }
 
+    // 🛣️ A trip-flow message says nothing about which trip it belongs to — an
+    // odometer reading is often just "167396". The row knows who wrote it, so
+    // the trip is the assignment that driver held when it arrived; attach it so
+    // the bubble can show a car/doc chip that links to the trip.
+    const tripByRow = await this.assignmentsForRows(rows);
+
     const items = rows.map((r) => {
       const u = r.userId ? userById.get(r.userId) : undefined;
       return {
@@ -385,10 +391,92 @@ export class MessagesService {
         readAt: r.readAt,
         receivedAt: r.receivedAt,
         ackAt: r.announcementId && r.userId ? (acks.get(`${r.announcementId}:${r.userId}`) ?? null) : null,
+        trip: tripByRow.get(r.id) ?? null,
       };
     });
 
     return { items, total, unread, page, pageSize };
+  }
+
+  /**
+   * The car assignment behind each trip-flow message, keyed by message id.
+   *
+   * Only the flows that answer inside one live trip ask for context: an odometer
+   * reading or a delay (ETA). A car form, a rejection reason or a slash command
+   * happens outside the trip, so those rows never get a chip — linking them to
+   * whatever trip the driver happened to be on was the wrong answer.
+   *
+   * The row stores the driver, not the request, so the trip is the assignment
+   * that driver held when the message arrived: open from `assignedAt` until the
+   * driver was actually back (release or back-at-office, an ETA if that slipped),
+   * and only when the trip never closed, the booking's planned end. The grace on
+   * both sides (a photo sent late, a number typed just before the tap) is six
+   * hours, not a day: a longer window reaches into the driver's NEXT trip and
+   * hangs its message on the wrong car. No match means no chip, never a guess.
+   */
+  private async assignmentsForRows(
+    rows: Array<{ id: string; driverId: string | null; handledBy: string; receivedAt: Date }>,
+  ): Promise<Map<string, { requestId: string; docNumber: string; vehicleNo: string | null }>> {
+    const out = new Map<string, { requestId: string; docNumber: string; vehicleNo: string | null }>();
+    const mine = rows.filter((r) => r.driverId && (r.handledBy === 'ODOMETER' || r.handledBy === 'ETA'));
+    if (!mine.length) return out;
+    const GRACE_MS = 6 * 60 * 60 * 1000;
+    const times = mine.map((r) => r.receivedAt.getTime());
+    const from = new Date(Math.min(...times) - GRACE_MS);
+    const to = new Date(Math.max(...times) + GRACE_MS);
+    const assignments = await this.prisma.carAssignment.findMany({
+      where: {
+        driverId: { in: [...new Set(mine.map((r) => r.driverId!))] },
+        assignedAt: { lte: to },
+        // a trip released before the page's oldest message cannot be behind it
+        OR: [{ releasedAt: null }, { releasedAt: { gte: from } }],
+      },
+      orderBy: { assignedAt: 'asc' },
+      select: {
+        driverId: true,
+        assignedAt: true,
+        releasedAt: true,
+        driverBackAtOfficeAt: true,
+        estimatedReturnAt: true,
+        requestId: true,
+        request: { select: { docNumber: true } },
+        vehicle: { select: { vehicleNo: true } },
+        carRequest: { select: { endDate: true } },
+      },
+    });
+    const byDriver = new Map<string, typeof assignments>();
+    for (const a of assignments) {
+      if (!a.driverId) continue;
+      const list = byDriver.get(a.driverId) ?? [];
+      list.push(a);
+      byDriver.set(a.driverId, list);
+    }
+    const maxTime = (dates: Array<Date | null | undefined>) => {
+      const times = dates.filter((d): d is Date => !!d).map((d) => d.getTime());
+      return times.length ? Math.max(...times) : null;
+    };
+    for (const row of mine) {
+      const t = row.receivedAt.getTime();
+      let best: (typeof assignments)[number] | null = null;
+      for (const a of byDriver.get(row.driverId!) ?? []) {
+        // a trip that really closed ends there — its planned end must not keep
+        // collecting messages after the car was released
+        const closed = maxTime([a.releasedAt, a.driverBackAtOfficeAt]);
+        const planned = maxTime([a.estimatedReturnAt, a.carRequest?.endDate]);
+        const end = closed ?? planned ?? a.assignedAt.getTime();
+        if (t < a.assignedAt.getTime() - GRACE_MS || t > end + GRACE_MS) continue;
+        // the latest assignment that was still open at that moment wins
+        if (!best || a.assignedAt > best.assignedAt) best = a;
+      }
+      if (best) {
+        out.set(row.id, {
+          requestId: best.requestId,
+          docNumber: best.request.docNumber,
+          vehicleNo: best.vehicle.vehicleNo,
+        });
+      }
+    }
+    return out;
   }
 
 

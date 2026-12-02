@@ -46,6 +46,7 @@ function makePrisma(opts: {
   users?: any[];
   announcements?: any[];
   reads?: any[];
+  assignments?: any[];
 }) {
   const calls: { listWhere?: any; listSkip?: any; listTake?: any; updateMany?: any; update?: any; readWhere?: any } = {};
   const eq = (value: any, cond: any) => {
@@ -133,6 +134,10 @@ function makePrisma(opts: {
     user: {
       findMany: async (a: any) =>
         (opts.users ?? []).filter((u) => a.where.id.in.includes(u.id)),
+    },
+    carAssignment: {
+      findMany: async (a: any) =>
+        (opts.assignments ?? []).filter((x) => (a.where.driverId?.in ?? []).includes(x.driverId)),
     },
     announcementRead: {
       findMany: async (a: any) => {
@@ -247,6 +252,53 @@ async function main() {
     assert.deepStrictEqual(await ids('naing'), ['s2'], 'sender name is case-insensitive');
     assert.deepStrictEqual(await ids('INVOICE'), ['s3'], 'document name is searchable too');
     assert.strictEqual((await svc.list({ q: '   ' })).total, 4, 'a blank search is no filter');
+  });
+
+  await test('list(): a trip-flow message carries the car and request it belongs to', async () => {
+    const during = new Date('2026-11-10T02:00:00Z');
+    const svc = new MessagesService(
+      makePrisma({
+        rows: [
+          row({ id: 'odo', driverId: 'd-1', handledBy: 'ODOMETER', text: '167396', receivedAt: during }),
+          // a plain chat message from the same driver is not a trip message
+          row({ id: 'gen', driverId: 'd-1', handledBy: 'GENERAL', receivedAt: during }),
+          // sent long after that trip ended: no chip rather than a wrong one
+          row({ id: 'late', driverId: 'd-1', handledBy: 'ETA', receivedAt: new Date('2026-11-14T02:00:00Z') }),
+          // a photo that arrived a couple of hours after the return is still this trip's
+          row({ id: 'latePhoto', driverId: 'd-1', handledBy: 'ODOMETER', receivedAt: new Date('2026-11-10T11:00:00Z') }),
+          // a car form is not an answer inside a trip, even mid-trip
+          row({ id: 'form', driverId: 'd-1', handledBy: 'CAR_FORM', receivedAt: during }),
+        ],
+        assignments: [
+          {
+            driverId: 'd-1',
+            assignedAt: new Date('2026-11-10T00:30:00Z'),
+            releasedAt: new Date('2026-11-10T09:00:00Z'),
+            driverBackAtOfficeAt: null,
+            estimatedReturnAt: null,
+            requestId: 'req-1',
+            request: { docNumber: 'CAR-202611-0050' },
+            vehicle: { vehicleNo: '4E-2241' },
+            carRequest: { endDate: new Date('2026-11-10T10:00:00Z') },
+          },
+        ],
+      }).prisma,
+    );
+    const byId = new Map<string, any>((await svc.list({})).items.map((i: any) => [i.id, i]));
+
+    assert.deepStrictEqual(byId.get('odo').trip, {
+      requestId: 'req-1',
+      docNumber: 'CAR-202611-0050',
+      vehicleNo: '4E-2241',
+    });
+    assert.deepStrictEqual(byId.get('latePhoto').trip, {
+      requestId: 'req-1',
+      docNumber: 'CAR-202611-0050',
+      vehicleNo: '4E-2241',
+    });
+    assert.strictEqual(byId.get('gen').trip, null, 'only trip-flow messages get trip context');
+    assert.strictEqual(byId.get('late').trip, null, 'a message outside the trip window is not linked');
+    assert.strictEqual(byId.get('form').trip, null, 'a car form is not tied to the trip it interrupted');
   });
 
   await test('list(): paging is clamped and never asks for a negative page', async () => {
