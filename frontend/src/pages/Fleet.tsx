@@ -1428,11 +1428,9 @@ export default function Fleet() {
                   <Badge color={VEHICLE_STATUS[v.status] ?? 'gray'}>{v.status}</Badge>
                   {v.overdueReturn && (
                     <div className="mt-1" title="Departure recorded, no return yet — close the trip to free the car">
-                      <Badge color="red">
-                        <span className="inline-flex items-center gap-1">
-                          <NavGlyph name="alert" className="w-3 h-3 shrink-0" />
-                          <span>Overdue return</span>
-                        </span>
+                      <Badge color="red" className="inline-flex items-center gap-1">
+                        <NavGlyph name="alert" className="w-3 h-3 shrink-0" />
+                        <span>Overdue return</span>
                       </Badge>
                     </div>
                   )}
@@ -1645,11 +1643,9 @@ export default function Fleet() {
             {timetable ? `: Full Day ${timetable.fullStart}–${timetable.fullEnd} · Morning ${timetable.morningStart}–${timetable.morningEnd} · Evening ${timetable.eveningStart}–${timetable.eveningEnd}` : ' (Settings → Company Time Table)'}. Status auto-restores to Available after the range's End Time.
           </div>
         </div>
-        <Button onClick={() => { setAbsenceForm({ driverId: '', date: '', dayType: 'FULL', period: 'MORNING', reason: '' }); setModalError(''); setAbsenceModal(true); }}>
-          <span className="inline-flex items-center gap-1">
-            <NavGlyph name="plus" className="w-4 h-4 shrink-0" />
-            <span>Record leave</span>
-          </span>
+        <Button onClick={() => { setAbsenceForm({ driverId: '', date: '', dayType: 'FULL', period: 'MORNING', reason: '' }); setModalError(''); setAbsenceModal(true); }} className="inline-flex items-center gap-1.5">
+          <NavGlyph name="plus" className="w-4 h-4 shrink-0" />
+          <span>Record leave</span>
         </Button>
       </div>
       ) : (
@@ -1731,11 +1727,9 @@ export default function Fleet() {
           <div className="text-xs font-semibold text-gray-500 uppercase mb-1">Block a vehicle for a known period (service, inspection, repair) — the car is skipped in pickers and shown as blocked on the fleet card</div>
           <div className="text-xs text-gray-400">Existing bookings inside the window are NOT cancelled — the confirmation lists them so you can reshuffle. Assignments into a blocked window are refused.</div>
         </div>
-        <Button onClick={() => { setVuForm({ vehicleId: '', startsAt: '', endsAt: '', reason: '' }); setModalError(''); setVuModal(true); }}>
-          <span className="inline-flex items-center gap-1">
-            <NavGlyph name="plus" className="w-4 h-4 shrink-0" />
-            <span>Block vehicle</span>
-          </span>
+        <Button onClick={() => { setVuForm({ vehicleId: '', startsAt: '', endsAt: '', reason: '' }); setModalError(''); setVuModal(true); }} className="inline-flex items-center gap-1.5">
+          <NavGlyph name="plus" className="w-4 h-4 shrink-0" />
+          <span>Block vehicle</span>
         </Button>
       </div>
       ) : (

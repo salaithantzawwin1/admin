@@ -279,14 +279,12 @@ export function NotificationBell() {
             <div className="flex items-center gap-3">
               {perm === 'default' && (
                 <button
-                  className="text-xs text-amber-600 hover:text-amber-700 hover:underline transition-colors"
+                  className="inline-flex items-center gap-1 text-xs text-amber-600 hover:text-amber-700 hover:underline transition-colors"
                   onClick={requestPerm}
                   title="Get desktop alerts when the tab is in the background"
                 >
-                  <span className="inline-flex items-center gap-1">
-                    <NavGlyph name="bell" className="w-3.5 h-3.5 shrink-0" />
-                    <span>Enable desktop alerts</span>
-                  </span>
+                  <NavGlyph name="bell" className="w-3.5 h-3.5 shrink-0" />
+                  <span>Enable desktop alerts</span>
                 </button>
               )}
               <button className="text-xs text-gray-500 hover:text-blue-600 transition-colors disabled:opacity-40" onClick={markAll} disabled={unread === 0}>

@@ -25,6 +25,7 @@ export function Button({
   disabled,
   type = 'button',
   title,
+  className,
 }: {
   children: ReactNode;
   onClick?: () => void;
@@ -33,6 +34,8 @@ export function Button({
   type?: 'button' | 'submit';
   /** native tooltip (hover hint, e.g. on icon-only buttons) */
   title?: string;
+  /** extra classes for layout (e.g. inline-flex items-center gap-1.5) */
+  className?: string;
 }) {
   const styles = {
     primary: 'bg-gold text-gray-900 hover:bg-gold-light shadow-sm',
@@ -47,7 +50,7 @@ export function Button({
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${styles}`}
+      className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${styles} ${className ?? ''}`}
     >
       {children}
     </button>
@@ -217,7 +220,17 @@ export function Select({ invalid, error, describe, className, id, ...props }: Re
   );
 }
 
-export function Badge({ children, color = 'gray', title }: { children: ReactNode; color?: 'gray' | 'green' | 'red' | 'blue' | 'yellow' | 'orange' | 'teal'; title?: string }) {
+export function Badge({
+  children,
+  color = 'gray',
+  title,
+  className,
+}: {
+  children: ReactNode;
+  color?: 'gray' | 'green' | 'red' | 'blue' | 'yellow' | 'orange' | 'teal';
+  title?: string;
+  className?: string;
+}) {
   const styles = {
     gray: 'bg-gray-100 text-gray-700 ring-1 ring-inset ring-gray-200',
     green: 'bg-green-50 text-green-700 ring-1 ring-inset ring-green-200',
@@ -229,7 +242,7 @@ export function Badge({ children, color = 'gray', title }: { children: ReactNode
     // so the two states looked identical in every list
     teal: 'bg-teal-50 text-teal-700 ring-1 ring-inset ring-teal-200',
   }[color];
-  return <span title={title} className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap ${styles}`}>{children}</span>;
+  return <span title={title} className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap ${styles} ${className ?? ''}`}>{children}</span>;
 }
 
 export function statusColor(status: string): 'green' | 'red' | 'gray' {

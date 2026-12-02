@@ -1277,13 +1277,13 @@ export default function Inventory() {
                     })()}
                     <div className="flex flex-wrap gap-2">
                       {['PENDING', 'PURCHASING', 'PARTIAL'].includes(r.supplyRequest?.status ?? '') && (
-                        <Button variant="ghost" onClick={() => openBuy(r)}>
-                <NavGlyph name="cart" className="w-4 h-4" /> Buying — set collection day
+                        <Button variant="ghost" onClick={() => openBuy(r)} className="inline-flex items-center gap-1.5">
+                <NavGlyph name="cart" className="w-4 h-4 shrink-0" /> Buying — set collection day
               </Button>
                       )}
                       {['PENDING', 'PURCHASING', 'PARTIAL'].includes(r.supplyRequest?.status ?? '') && (
-                        <Button variant="ghost" onClick={() => void doReady(r.id)}>
-                <NavGlyph name="checkCircle" className="w-4 h-4" /> Ready for pickup
+                        <Button variant="ghost" onClick={() => void doReady(r.id)} className="inline-flex items-center gap-1.5">
+                <NavGlyph name="checkCircle" className="w-4 h-4 shrink-0" /> Ready for pickup
               </Button>
                       )}
                       {/* mixed sourcing: only when something actually has to be bought —
@@ -1295,21 +1295,21 @@ export default function Inventory() {
                           // nothing to give out → wait; everything to give out → hand over
                           return issuable.length > 0 && issuable.length < open.length;
                         })() && (
-                        <Button variant="ghost" onClick={() => void doIssueAvailable(r.id)}>
-                <NavGlyph name="box" className="w-4 h-4" /> Issue in-stock items now
+                        <Button variant="ghost" onClick={() => void doIssueAvailable(r.id)} className="inline-flex items-center gap-1.5">
+                <NavGlyph name="box" className="w-4 h-4 shrink-0" /> Issue in-stock items now
               </Button>
                       )}
                       {['READY_FOR_PICKUP', 'PARTIAL'].includes(r.supplyRequest?.status ?? '') && (
-                        <Button onClick={() => openHandOver(r)}>
-                <NavGlyph name="box" className="w-4 h-4" /> Hand over (issue stock)
+                        <Button onClick={() => openHandOver(r)} className="inline-flex items-center gap-1.5">
+                <NavGlyph name="box" className="w-4 h-4 shrink-0" /> Hand over (issue stock)
               </Button>
                       )}
                       {['PENDING', 'PURCHASING'].includes(r.supplyRequest?.status ?? '') && (
                         <Button variant="danger" onClick={() => setRejectFor(r)}>Cannot fulfill</Button>
                       )}
                       {['PENDING', 'PURCHASING', 'READY_FOR_PICKUP', 'PARTIAL'].includes(r.supplyRequest?.status ?? '') && (
-                        <Button variant="ghost" onClick={() => setCancelFor(r)}>
-                <NavGlyph name="x" className="w-4 h-4" /> Cancel request
+                        <Button variant="ghost" onClick={() => setCancelFor(r)} className="inline-flex items-center gap-1.5">
+                <NavGlyph name="x" className="w-4 h-4 shrink-0" /> Cancel request
               </Button>
                       )}
                     </div>
@@ -1560,13 +1560,13 @@ export default function Inventory() {
               <h2 className="font-semibold text-gray-800 text-sm uppercase tracking-wide">Purchases — {spendWindow(spendMonth).label}</h2>
               <div className="flex items-center gap-2 text-sm">
                 <span title="Monthly purchase spend by item & supplier">
-                  <Button variant="ghost" onClick={downloadCsv} disabled={busy}>
-              <NavGlyph name="download" className="w-4 h-4" /> Purchases CSV
+                  <Button variant="ghost" onClick={downloadCsv} disabled={busy} className="inline-flex items-center gap-1.5">
+              <NavGlyph name="download" className="w-4 h-4 shrink-0" /> Purchases CSV
             </Button>
                 </span>
                 <span title="Every stock movement — Received/Issued with Who, When, What">
-                  <Button variant="ghost" onClick={downloadLedgerCsv} disabled={busy}>
-              <NavGlyph name="download" className="w-4 h-4" /> Ledger CSV
+                  <Button variant="ghost" onClick={downloadLedgerCsv} disabled={busy} className="inline-flex items-center gap-1.5">
+              <NavGlyph name="download" className="w-4 h-4 shrink-0" /> Ledger CSV
             </Button>
                 </span>
                 <button className="px-2 py-1 rounded hover:bg-gray-100" onClick={() => setSpendMonth((d) => new Date(d.getFullYear(), d.getMonth() - 1, 1))}>←</button>
@@ -1712,8 +1712,8 @@ export default function Inventory() {
                     if (y && m) setUseMonth(new Date(y, m - 1, 1));
                   }}
                 />
-                <Button variant="ghost" disabled={busy} onClick={() => void downloadConsumptionCsv()}>
-              <NavGlyph name="download" className="w-4 h-4" /> CSV
+                <Button variant="ghost" disabled={busy} onClick={() => void downloadConsumptionCsv()} className="inline-flex items-center gap-1.5">
+              <NavGlyph name="download" className="w-4 h-4 shrink-0" /> CSV
             </Button>
               </div>
             </div>

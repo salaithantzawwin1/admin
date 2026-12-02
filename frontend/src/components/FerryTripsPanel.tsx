@@ -266,17 +266,20 @@ export function FerryTripsPanel({
             >
               Reset
             </Button>
-            <Button variant="ghost" onClick={exportCsv} disabled={exporting}>
-              <span className="inline-flex items-center gap-1.5">
-                {exporting ? (
-                  'Exporting…'
-                ) : (
-                  <>
-                    <NavGlyph name="download" className="w-3.5 h-3.5 shrink-0" />
-                    <span>CSV</span>
-                  </>
-                )}
-              </span>
+            <Button
+              variant="ghost"
+              onClick={exportCsv}
+              disabled={exporting}
+              className="inline-flex items-center gap-1.5"
+            >
+              {exporting ? (
+                'Exporting…'
+              ) : (
+                <>
+                  <NavGlyph name="download" className="w-3.5 h-3.5 shrink-0" />
+                  <span>CSV</span>
+                </>
+              )}
             </Button>
           </div>
         </div>
