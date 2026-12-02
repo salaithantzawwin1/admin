@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { typeMeta, relTime } from '../components/NotificationBell';
 import { fmtDateTime } from '../util/yangonTime';
+import { NavGlyph } from '../components/NavIcons';
 
 interface Notification {
   id: string;
@@ -81,7 +82,7 @@ export default function Notifications() {
           disabled={unread === 0}
           className="px-3 py-2 text-sm font-medium rounded-lg bg-gray-900 text-white hover:bg-black transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
         >
-          ✓ Mark all read{unread > 0 ? ` (${unread})` : ''}
+          <NavGlyph name="check" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Mark all read{unread > 0 ? ` (${unread})` : ''}
         </button>
       </div>
 
@@ -107,7 +108,7 @@ export default function Notifications() {
           <div className="text-center text-sm text-gray-400 py-16">Loading…</div>
         ) : items.length === 0 ? (
           <div className="text-center text-sm text-gray-400 py-16">
-            {unreadOnly ? '🎉 All caught up — no unread notifications' : 'No notifications yet'}
+            {unreadOnly ? 'All caught up — no unread notifications' : 'No notifications yet'}
           </div>
         ) : (
           items.map((n) => {
@@ -123,7 +124,7 @@ export default function Notifications() {
               >
                 <div className="flex gap-3">
                   <span className={`shrink-0 w-9 h-9 rounded-lg flex items-center justify-center text-base ${meta.cls}`} aria-hidden>
-                    {meta.icon}
+                    <NavGlyph name={meta.icon} className="h-[18px] w-[18px]" />
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex justify-between gap-3">

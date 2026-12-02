@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, getUser } from '../api';
 import { fmtDateTime } from '../util/yangonTime';
 import { Badge, Button, Card, Empty, Input, PageHeader, Select } from '../components/ui';
+import { NavGlyph } from '../components/NavIcons';
 
 interface Delegation {
   id: string;
@@ -126,7 +127,7 @@ export default function Delegations() {
         </div>
         {forceSubmit && (
           <div className="text-sm text-orange-700 bg-orange-50 border border-orange-200 rounded-lg px-3 py-2">
-            <div className="font-medium">⚠ Your delegations already cover this period.</div>
+            <div className="font-medium"><NavGlyph name="alert" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> Your delegations already cover this period.</div>
             <div className="mt-1 text-xs">Saving adds an overlapping delegation — the later-created one wins approvals during the overlap.</div>
             <button className="mt-2 text-xs underline" onClick={() => create(true)}>Save anyway</button>
           </div>

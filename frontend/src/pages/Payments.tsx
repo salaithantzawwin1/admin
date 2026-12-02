@@ -4,6 +4,7 @@ import { PageHeader, Card, Button, Input, Select, Table, Empty, Badge } from '..
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
+import { NavGlyph } from '../components/NavIcons';
 
 interface PaymentRow {
   id: string;
@@ -191,7 +192,7 @@ export default function Payments() {
         }
         actions={
           <>
-            <Button variant="ghost" onClick={() => void downloadCsv()}>⬇ CSV</Button>
+            <Button variant="ghost" onClick={() => void downloadCsv()}><NavGlyph name="download" className="mr-1 inline-block h-4 w-4 align-[-2px]" />CSV</Button>
             {canManage && (
               <Button onClick={() => { setForm({ ...emptyForm }); setFormError(''); }} disabled={payables.length === 0} title={payables.length === 0 ? 'Nothing outstanding to pay' : undefined}>
                 + Record payment

@@ -7,6 +7,7 @@ import { toast } from '../components/Toast';
 import { MeetingMonthCalendar, Holiday, PrefillSlot } from '../components/MeetingMonthCalendar';
 import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, Select, Textarea } from '../components/ui';
 import { fmtDate, fmtDateTime, fmtShort } from '../util/yangonTime';
+import { NavGlyph } from '../components/NavIcons';
 
 interface RoomInfo {
   id: string;
@@ -510,8 +511,8 @@ export default function MeetingRooms() {
                   startHoliday ? 'text-red-700 bg-red-50 border-red-200' : 'text-orange-700 bg-orange-50 border-orange-200'
                 }`}>
                   {startHoliday
-                    ? `⚠️ ${startKey} is a public holiday — ${startHoliday.name}. You can still submit, but consider a working day.`
-                    : '⚠️ The selected date falls on a weekend. You can still submit — Administration will check availability.'}
+                    ? `${startKey} is a public holiday — ${startHoliday.name}. You can still submit, but consider a working day.`
+                    : 'The selected date falls on a weekend. You can still submit — Administration will check availability.'}
                 </div>
               )}
 
@@ -534,7 +535,7 @@ export default function MeetingRooms() {
                   <div className="flex flex-wrap gap-1.5">
                     {roomHints.suggestions.map((s) => (
                       <span key={s.id} className="border border-green-300 rounded-full px-2 py-0.5 bg-white">
-                        🏢 {s.name} · seats {s.capacity}{s.location ? ` · ${s.location}` : ''}
+                        <NavGlyph name="building" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {s.name} · seats {s.capacity}{s.location ? ` · ${s.location}` : ''}
                       </span>
                     ))}
                   </div>
@@ -596,7 +597,7 @@ export default function MeetingRooms() {
                 Approved — waiting for room assignment ({queue.length})
               </h2>
               {queue.length === 0 ? (
-                <Empty label="No approved requests waiting — all caught up 🎉" />
+                <Empty label="No approved requests waiting — all caught up" />
               ) : (
                 <table className="w-full text-sm">
                   <thead>

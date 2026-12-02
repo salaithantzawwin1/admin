@@ -70,7 +70,10 @@ export type NavIconName =
   | 'grid'
   | 'folder'
   | 'inbox'
-  | 'x';
+  | 'x'
+  | 'check'
+  | 'star'
+  | 'trash';
 
 const glyphs: Record<NavIconName, ReactNode> = {
   dashboard: (
@@ -450,6 +453,21 @@ const glyphs: Record<NavIconName, ReactNode> = {
   x: (
     <>
       <path d="m5.5 5.5 13 13M18.5 5.5l-13 13" />
+    </>
+  ),
+  check: (
+    <>
+      <path d="M20 6 9.5 16.5 4 11" />
+    </>
+  ),
+  star: (
+    <>
+      <path d="m12 3.5 2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" />
+    </>
+  ),
+  trash: (
+    <>
+      <path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l.9 12.5A1.5 1.5 0 0 0 8.9 21h6.2a1.5 1.5 0 0 0 1.5-1.5L17.5 7" />
     </>
   ),
 };

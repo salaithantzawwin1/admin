@@ -7,6 +7,7 @@ import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
 import { Badge, Button, Card, Empty, Input, PageHeader, Select, Textarea } from '../components/ui';
 import { fmtDate } from '../util/yangonTime';
+import { NavGlyph } from '../components/NavIcons';
 
 interface License {
   id: string;
@@ -332,7 +333,7 @@ export default function Licenses() {
                   <div className="mt-2 flex items-center justify-between text-xs text-gray-500">
                     <span>Due {fmtDate(row.dueDate)}</span>
                     <button type="button" onClick={() => void openDetail(row)} className="hover:underline">
-                      🗂️ {row._count?.images ?? 0}/5
+                      <NavGlyph name="folder" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {row._count?.images ?? 0}/5
                     </button>
                   </div>
                   {canManage && (
@@ -392,7 +393,7 @@ export default function Licenses() {
                           title="Open the license card to add or view its pictures"
                           className="text-gray-700 hover:underline"
                         >
-                          🗂️ {row._count?.images ?? 0}/5
+                          <NavGlyph name="folder" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {row._count?.images ?? 0}/5
                         </button>
                       </td>
                       <td className="px-3 py-2.5 pr-4">
@@ -476,7 +477,7 @@ export default function Licenses() {
             <Textarea rows={2} value={form.note} onChange={(e) => setForm((f) => (f ? { ...f, note: e.target.value } : f))} />
           </label>
           <p className="mt-3 text-[11px] leading-snug text-gray-500">
-            🔒 The e-mail and TradeNet logins are only returned to users who may edit this register. Pictures are added from
+            <NavGlyph name="lock" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> The e-mail and TradeNet logins are only returned to users who may edit this register. Pictures are added from
             the license card (up to 5).
           </p>
           <div className="mt-4 flex justify-end gap-2">
@@ -511,7 +512,7 @@ export default function Licenses() {
             {canManage && (
               <div className="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-3">
                 <div className="mb-2 flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-gray-800">🔐 Portal logins</h3>
+                  <h3 className="text-sm font-semibold text-gray-800"><NavGlyph name="lock" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Portal logins</h3>
                   <Button variant="ghost" onClick={() => setShowSecrets((v) => !v)}>
                     {showSecrets ? 'Hide' : 'Show'}
                   </Button>

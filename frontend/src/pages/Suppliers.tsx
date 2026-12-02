@@ -6,6 +6,7 @@ import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
 import { Badge, Button, Card, Empty, Input, PageHeader, Select, Textarea } from '../components/ui';
 import { fmtDate } from '../util/yangonTime';
+import { NavGlyph } from '../components/NavIcons';
 
 interface Supplier {
   id: string;
@@ -249,7 +250,7 @@ export default function Suppliers() {
       {/* suppliers.read gate — mirrors the backend gates (see /suppliers list). */}
       {!showSuppliers && (
         <Card className="mb-5 p-8 text-center">
-          <div className="text-3xl mb-2">🔒</div>
+          <div className="mb-2 text-gray-400"><NavGlyph name="lock" className="mx-auto h-8 w-8" /></div>
           <p className="text-sm text-gray-700 font-medium">You do not have permission to view suppliers.</p>
           <p className="text-xs text-gray-400 mt-1">"View suppliers" was revoked from your role in the RBAC permission matrix.</p>
           {hasPermission('inventory.read') && (
@@ -444,8 +445,8 @@ export default function Suppliers() {
         >
           <div className="flex gap-1.5 mb-4">
             {([
-              ['contacts', `📞 Contacts${contacts ? ` (${contacts.length})` : ''}`],
-              ['pos', `📄 PO drafts${drafts ? ` (${drafts.filter((d) => d.status === 'DRAFT').length})` : ''}`],
+              ['contacts', `Contacts${contacts ? ` (${contacts.length})` : ''}`],
+              ['pos', `PO drafts${drafts ? ` (${drafts.filter((d) => d.status === 'DRAFT').length})` : ''}`],
             ] as const).map(([k, label]) => (
               <button
                 key={k}
@@ -475,12 +476,12 @@ export default function Suppliers() {
                         <span className="flex items-center gap-2 text-xs text-gray-400 whitespace-nowrap">
                           {fmtDate(c.contactedAt)} · {c.createdBy.fullName}
                           {canManage && (
-                            <button className="text-red-500 hover:underline" title="Delete entry" onClick={() => removeContact(c.id)}>✕</button>
+                            <button className="text-red-500 hover:underline" title="Delete entry" onClick={() => removeContact(c.id)}><NavGlyph name="x" className="h-4 w-4" /></button>
                           )}
                         </span>
                       </div>
                       <p className="text-gray-600 mt-1">{c.summary}</p>
-                      {c.followUpAt && <p className="text-xs text-orange-600 mt-1">↻ Follow up: {fmtDate(c.followUpAt)}</p>}
+                      {c.followUpAt && <p className="text-xs text-orange-600 mt-1"><NavGlyph name="refresh" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Follow up: {fmtDate(c.followUpAt)}</p>}
                     </li>
                   ))}
                 </ul>
@@ -528,7 +529,7 @@ export default function Suppliers() {
                           {d.status === 'DRAFT' && canManage && (
                             <>
                               <button className="text-blue-600 hover:underline" onClick={() => submitDraft(d)}>Submit → approval</button>
-                              <button className="text-red-500 hover:underline" onClick={() => deleteDraft(d)}>✕</button>
+                              <button className="text-red-500 hover:underline" onClick={() => deleteDraft(d)}><NavGlyph name="x" className="h-4 w-4" /></button>
                             </>
                           )}
                         </span>
@@ -571,7 +572,7 @@ export default function Suppliers() {
                         title="Remove line"
                         onClick={() => setDraftForm({ ...draftForm, lines: draftForm.lines.filter((_, i) => i !== idx) })}
                       >
-                        ✕
+                        <NavGlyph name="x" className="h-4 w-4" />
                       </button>
                     </div>
                   ))}

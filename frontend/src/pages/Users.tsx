@@ -7,6 +7,7 @@ import { PasswordStrength } from '../components/PasswordStrength';
 // PasswordStrength also used in the create-user dialog
 import { toast } from '../components/Toast';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { NavGlyph } from '../components/NavIcons';
 
 interface UserRow {
   id: string;
@@ -253,14 +254,14 @@ export default function Users() {
                 <Badge color={statusColor(u.status)}>{u.status}</Badge>
                 {(u.lockedSeconds ?? 0) > 0 && (
                   <Badge color="red" title={`Too many failed logins — locked for ${Math.ceil((u.lockedSeconds ?? 0) / 60)} more minute(s)`}>
-                    🔒 {Math.ceil((u.lockedSeconds ?? 0) / 60)}m
+                    <NavGlyph name="lock" className="mr-1 inline-block h-3.5 w-3.5 align-[-2px]" />{Math.ceil((u.lockedSeconds ?? 0) / 60)}m
                   </Badge>
                 )}
               </div>
             </td>
             <td className="px-4 py-3 whitespace-nowrap">
               {u.telegram?.linked ? (
-                <span className="text-green-700" title="User receives AMS notifications in Telegram">✓ {u.telegram.username ? `@${u.telegram.username}` : 'Linked'}</span>
+                <span className="text-green-700" title="User receives AMS notifications in Telegram"><NavGlyph name="check" className="mr-1 inline-block h-4 w-4 align-[-2px]" />{u.telegram.username ? `@${u.telegram.username}` : 'Linked'}</span>
               ) : (
                 <span className="text-gray-400">—</span>
               )}
@@ -276,7 +277,7 @@ export default function Users() {
                     title={`Too many failed logins — unlock so they can sign in again immediately`}
                     onClick={() => doUnlock(u)}
                   >
-                    🔓 Unlock
+                    <NavGlyph name="key" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Unlock
                   </button>
                 )}
                 <button

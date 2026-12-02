@@ -6,6 +6,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { BudgetBlockedModal, budgetBlockFrom, type BudgetBlock } from '../components/BudgetBlockedModal';
 import { fmtDate } from '../util/yangonTime';
 import { toast } from '../components/Toast';
+import { NavGlyph } from '../components/NavIcons';
 
 // ---------------------------------------------------------------------------
 // Purchase Orders + GRN receiving (Procurement design §15–20, phase P3).
@@ -388,7 +389,7 @@ export default function PurchaseOrders() {
         const price = quotedPrice ?? (estimate > 0 ? estimate : null);
         return {
           // a purchased item is a fixed asset until the buyer says otherwise; a
-          // consumable line is flipped to 📦 Stock and pointed at a store item
+          // consumable line is flipped to <NavGlyph name="box" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> Stock and pointed at a store item
           track: 'ASSET' as const,
           inventoryItemId: '',
           description: it.description,
@@ -457,7 +458,7 @@ export default function PurchaseOrders() {
     if (items.some((i) => i.unitPrice < 0)) { toast('Check the unit prices', 'error'); return; }
     if (items.some((i) => !i.accountId)) { toast('Pick an account for every line — it drives the budget check', 'error'); return; }
     if (lines.some((l) => l.description.trim() && l.track === 'STOCK' && !l.inventoryItemId)) {
-      toast('Pick the stock item for every 📦 Stock line — or switch that line to 🏷 Asset', 'error');
+      toast('Pick the stock item for every stock line — or switch that line to an asset', 'error');
       return;
     }
     const reasonNeeded = purchaseType === 'EMERGENCY' || purchaseType === 'DIRECT';
@@ -709,7 +710,7 @@ export default function PurchaseOrders() {
                         {canRecordGrn(po) && (
                           <div className="mt-1" onClick={(e) => e.stopPropagation()}>
                             <Button variant="ghost" title="Record the goods received note for this PO" onClick={() => void openGrnFromRow(po)}>
-                              📥 GRN
+                              <NavGlyph name="inbox" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> GRN
                             </Button>
                           </div>
                         )}
@@ -746,7 +747,7 @@ export default function PurchaseOrders() {
                   </Select>
                   {quoteSource && quoteSource.supplierId === supplierId && (
                     <div className="text-[11px] text-green-700 mt-1">
-                      ★ {quoteSource.supplierName} quoted on {quoteSource.rfq} — change it if this order goes elsewhere.
+                      <NavGlyph name="star" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {quoteSource.supplierName} quoted on {quoteSource.rfq} — change it if this order goes elsewhere.
                     </div>
                   )}
                 </div>
@@ -788,7 +789,7 @@ export default function PurchaseOrders() {
             <section className="rounded-xl border border-gray-200">
               <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-gray-100 bg-gray-50/60 rounded-t-xl">
                 <div className="text-xs font-medium text-gray-600 uppercase tracking-wide">Items ({lines.length})</div>
-                <span className="text-[11px] text-gray-500">📦 Stock posts to the store on GRN · 🏷️ Asset registers an AST record</span>
+                <span className="inline-flex items-center gap-1 text-[11px] text-gray-500"><NavGlyph name="box" className="h-3.5 w-3.5" /> Stock posts to the store on GRN · <NavGlyph name="tag" className="h-3.5 w-3.5" /> Asset registers an AST record</span>
               </div>
               {quoteSource && (
                 <div className="mx-3 mt-3 rounded-lg bg-green-50 border border-green-100 px-3 py-2 text-[11px] text-green-800">
@@ -817,7 +818,7 @@ export default function PurchaseOrders() {
                         className={`flex-1 rounded-md px-2 py-1 text-xs font-medium ${l.track === 'STOCK' ? 'bg-white shadow text-green-700' : 'text-gray-500 hover:text-gray-700'}`}
                         title="Consumables / bulk goods — the GRN posts them into the inventory ledger"
                       >
-                        📦 Stock
+                        <NavGlyph name="box" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> Stock
                       </button>
                       <button
                         type="button"
@@ -826,7 +827,7 @@ export default function PurchaseOrders() {
                         className={`flex-1 rounded-md px-2 py-1 text-xs font-medium ${l.track === 'ASSET' ? 'bg-white shadow text-orange-700' : 'text-gray-500 hover:text-gray-700'}`}
                         title="Fixed asset — the GRN creates an asset record (AST-…) and posts no stock"
                       >
-                        🏷️ Asset
+                        <NavGlyph name="tag" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> Asset
                       </button>
                     </div>
                     {l.track === 'STOCK' ? (
@@ -862,7 +863,7 @@ export default function PurchaseOrders() {
                     </Select>
                   </div>
                   <div className="col-span-3 md:col-span-1 flex justify-end">
-                    <Button variant="danger" title={`Remove line ${idx + 1}`} onClick={() => setLines((ls) => ls.filter((_, i) => i !== idx))} disabled={lines.length <= 1}>✕</Button>
+                    <Button variant="danger" title={`Remove line ${idx + 1}`} onClick={() => setLines((ls) => ls.filter((_, i) => i !== idx))} disabled={lines.length <= 1}><NavGlyph name="x" className="h-4 w-4" /></Button>
                   </div>
                   {l.track === 'STOCK' && !l.inventoryItemId && (
                     <div className="col-span-12 -mt-1">
@@ -993,16 +994,16 @@ export default function PurchaseOrders() {
                   return (
                     <tr key={it.id} className="border-b last:border-0">
                       <td className="py-1 pr-2">{it.description}</td>
-                      <td className="py-1 pr-2">{it.inventoryItem ? '📦 stock' : '—'}</td>
+                      <td className="py-1 pr-2">{it.inventoryItem ? (<span className="inline-flex items-center gap-1"><NavGlyph name="box" className="h-3.5 w-3.5" />stock</span>) : '—'}</td>
                       <td className="py-1 pr-2 text-right">{it.quantity}{it.unit ? ` ${it.unit}` : ''}</td>
                       <td className={`py-1 pr-2 text-right ${rec >= it.quantity ? 'text-green-600' : rec > 0 ? 'text-orange-600' : ''}`}>{rec}</td>
                       <td className="py-1 pr-2 text-right whitespace-nowrap">{money(it.unitPrice)}</td>
                       <td className="py-1 pr-2 text-right whitespace-nowrap tabular-nums">{money(it.quantity * Number(it.unitPrice))}</td>
                       <td className="py-1 pr-2">
                         {it.asset ? (
-                          <span className="text-green-700 font-medium" title={it.asset.name}>🏷 {it.asset.assetCode}</span>
+                          <span className="text-green-700 font-medium" title={it.asset.name}><NavGlyph name="tag" className="mr-1 inline-block h-4 w-4 align-[-2px]" />{it.asset.assetCode}</span>
                         ) : !it.inventoryItem && canRegisterAssets && rec > 0 ? (
-                          <Button variant="ghost" onClick={() => void openRegisterAsset(it)}>🏷 Register asset</Button>
+                          <Button variant="ghost" onClick={() => void openRegisterAsset(it)}><NavGlyph name="tag" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Register asset</Button>
                         ) : (
                           '—'
                         )}
@@ -1031,7 +1032,7 @@ export default function PurchaseOrders() {
             {canManage && (
               <div className="flex flex-wrap gap-2 justify-end pt-2 border-t">
                 {detail.status === 'DRAFT' && <Button disabled={busy} onClick={() => transition(detail, 'approve')}>Approve</Button>}
-                {['APPROVED', 'PARTIALLY_RECEIVED'].includes(detail.status) && <Button disabled={busy} onClick={openGrn}>📥 Record GRN</Button>}
+                {['APPROVED', 'PARTIALLY_RECEIVED'].includes(detail.status) && <Button disabled={busy} onClick={openGrn}><NavGlyph name="inbox" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Record GRN</Button>}
                 {detail.status === 'FULLY_RECEIVED' && <Button disabled={busy} onClick={() => transition(detail, 'close')}>Close PO</Button>}
                 {['DRAFT', 'APPROVED'].includes(detail.status) && (
                   <Button variant="danger" disabled={busy} onClick={() => transition(detail, 'cancel')}>Cancel PO</Button>
@@ -1047,7 +1048,7 @@ export default function PurchaseOrders() {
         <Modal onClose={() => setGrnOpen(false)} title={`Record GRN — ${detail.poNumber}`} wide xl>
           <div className="space-y-3">
             <div className="text-sm text-gray-600">
-              Accepted stock quantities post straight into the inventory ledger. 📦 lines are stock items; plain lines are assets/services (no stock).
+              Accepted stock quantities post straight into the inventory ledger. Stock-marked lines are stock items; plain lines are assets/services (no stock).
               Accepted units of a plain line are registered as assets automatically — untick a line that is a service, not a thing.
             </div>
             <div className="max-w-sm">
@@ -1091,7 +1092,7 @@ export default function PurchaseOrders() {
                   </div>
                   {it.inventoryItem ? (
                     <div className="mt-2 text-xs text-green-700">
-                      📦 Stock line ({it.inventoryItem.code}) — accepted units post into the inventory ledger.
+                      <NavGlyph name="box" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> Stock line ({it.inventoryItem.code}) — accepted units post into the inventory ledger.
                     </div>
                   ) : (
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-600">
@@ -1101,8 +1102,8 @@ export default function PurchaseOrders() {
                         value={g.registerAsset ? 'ASSET' : 'SERVICE'}
                         onChange={(e) => setGrnLines((s) => ({ ...s, [it.id]: { ...g, registerAsset: e.target.value === 'ASSET' } }))}
                       >
-                        <option value="ASSET">🏷️ Fixed asset — register</option>
-                        <option value="SERVICE">🛠 Service — no asset</option>
+                        <option value="ASSET">Fixed asset — register</option>
+                        <option value="SERVICE">Service — no asset</option>
                       </Select>
                       <span className="text-gray-400">
                         {g.registerAsset

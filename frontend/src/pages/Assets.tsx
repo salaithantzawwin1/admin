@@ -7,6 +7,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { AssetSetupTab } from '../components/AssetSetupTab';
 import { categorySegment } from '../util/assetCode';
 import { toast } from '../components/Toast';
+import { NavGlyph } from '../components/NavIcons';
 
 interface AssetRow {
   id: string;
@@ -161,7 +162,7 @@ function QrLabel({ assetId, assetCode, name }: { assetId: string; assetCode: str
         <div className="text-[10px] text-gray-400 mt-1">AMS — scan to open this asset</div>
       </div>
       <div className="flex justify-center mt-3">
-        <Button onClick={() => window.print()}>🖨 Print label</Button>
+        <Button onClick={() => window.print()}><NavGlyph name="fileText" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Print label</Button>
       </div>
       <p className="text-[11px] text-gray-400 mt-2 text-center">
         Scanning opens this asset for anyone already signed in — the label carries no token.
@@ -758,7 +759,7 @@ export default function Assets() {
         actions={
           tab === 'register' ? (
             <>
-              <Button variant="ghost" onClick={() => void downloadCsv()}>⬇ CSV</Button>
+              <Button variant="ghost" onClick={() => void downloadCsv()}><NavGlyph name="download" className="mr-1 inline-block h-4 w-4 align-[-2px]" />CSV</Button>
               {canManage && <Button onClick={() => setForm({ ...emptyForm })}>+ New asset</Button>}
             </>
           ) : null
@@ -1171,7 +1172,7 @@ export default function Assets() {
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <span className="text-xs text-gray-400">Scan the printed label to open this asset on a signed-in device</span>
             <Button variant="ghost" onClick={() => setQrAsset({ id: detail.id, assetCode: detail.assetCode, name: detail.name })}>
-              🏷️ QR label
+              <NavGlyph name="tag" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> QR label
             </Button>
           </div>
           {/* Asset photo — one picture, replaceable. Stored privately and shown
@@ -1265,7 +1266,7 @@ export default function Assets() {
               <div key={l.id} className="mb-2 text-sm">
                 <span className="text-gray-400 text-xs block">Installed in</span>
                 <button type="button" className="text-blue-600 hover:underline" onClick={() => void openAsset(l.parent.id)}>
-                  🖨 {l.parent.assetCode} — {l.parent.name}
+                  <NavGlyph name="fileText" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {l.parent.assetCode} — {l.parent.name}
                 </button>
               </div>
             ))}

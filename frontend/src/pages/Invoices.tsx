@@ -5,6 +5,7 @@ import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { fmtDate } from '../util/yangonTime';
 import { toast } from '../components/Toast';
+import { NavGlyph } from '../components/NavIcons';
 
 // ---------------------------------------------------------------------------
 // Invoices (Procurement design §22–25, phase P7 / roadmap R6).
@@ -265,7 +266,7 @@ export default function Invoices() {
       {/* procurement.read gate — mirrors the backend gates (see GET /invoices). */}
       {!showInvoices && (
         <Card className="mb-5 p-8 text-center">
-          <div className="text-3xl mb-2">🔒</div>
+          <div className="mb-2 text-gray-400"><NavGlyph name="lock" className="mx-auto h-8 w-8" /></div>
           <p className="text-sm text-gray-700 font-medium">You do not have permission to view invoices.</p>
           <p className="text-xs text-gray-400 mt-1">"View invoices" requires the Procurement or Invoices (AP) permission, which was revoked from your role in the RBAC permission matrix.</p>
         </Card>
@@ -305,7 +306,7 @@ export default function Invoices() {
                         title="POSTED bill has no attachment yet"
                         className="ml-2 inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 align-middle text-xs font-medium text-amber-800"
                       >
-                        📎 no bill
+                        <NavGlyph name="folder" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> no bill
                       </span>
                     )}
                   </td>
@@ -693,7 +694,7 @@ function NewInvoiceModal({
                 </Select>
               </div>
               <div className="col-span-12 md:col-span-1 flex justify-end">
-                <Button variant="danger" title={`Remove line ${idx + 1}`} onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((_, i) => i !== idx) : ls))}>✕</Button>
+                <Button variant="danger" title={`Remove line ${idx + 1}`} onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((_, i) => i !== idx) : ls))}><NavGlyph name="x" className="h-4 w-4" /></Button>
               </div>
             </div>
           ))}

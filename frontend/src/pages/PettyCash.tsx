@@ -4,6 +4,7 @@ import { PageHeader, Card, Button, Input, Select, Table, Empty, Badge } from '..
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
+import { NavGlyph } from '../components/NavIcons';
 
 interface Txn {
   id: string;
@@ -200,7 +201,7 @@ export default function PettyCash() {
         subtitle="Append-only ledger — balance is always Σ top-ups − Σ expenses"
         actions={
           <>
-            <Button variant="ghost" onClick={() => void downloadCsv()}>⬇ CSV</Button>
+            <Button variant="ghost" onClick={() => void downloadCsv()}><NavGlyph name="download" className="mr-1 inline-block h-4 w-4 align-[-2px]" />CSV</Button>
             {canManage && <Button onClick={openForm}>+ Record entry</Button>}
           </>
         }

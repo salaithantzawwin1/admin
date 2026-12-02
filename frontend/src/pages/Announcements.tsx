@@ -10,6 +10,7 @@ import { toast } from '../components/Toast';
 import { fmtDate as fmtDateYgn, fmtDateTime as fmtDateTimeYgn, fmtDateTimeInput } from '../util/yangonTime';
 import { useLiveReload } from '../hooks/useLiveReload';
 import type { ThreadsResponse } from './Messages';
+import { NavGlyph } from '../components/NavIcons';
 
 const CATEGORIES = ['GENERAL', 'OFFICE', 'FACILITY', 'TRANSPORT', 'MEETING_ROOM', 'MAINTENANCE', 'SAFETY', 'HOLIDAY', 'IT', 'EMERGENCY', 'OTHER'];
 const PRIORITIES = ['NORMAL', 'IMPORTANT', 'URGENT', 'EMERGENCY'];
@@ -239,7 +240,7 @@ function Lightbox({ photos, index, onClose, onIndex }: { photos: Attachment[]; i
         <span className="font-mono text-xs truncate">{f.filename}</span>
         <div className="flex items-center gap-3">
           <span>{index + 1} / {photos.length}</span>
-          <a href={src} download className="hover:text-white" title="Download">⬇</a>
+          <a href={src} download className="hover:text-white" title="Download"><NavGlyph name="download" className="mr-1 inline-block h-4 w-4 align-[-2px]" /></a>
           <button onClick={onClose} className="hover:text-white text-lg leading-none" title="Close (Esc)">×</button>
         </div>
       </div>
@@ -309,7 +310,7 @@ function AttachmentSections({ files, className = '' }: { files: Attachment[]; cl
                 href={`/api/attachments/${f.id}/download?token=${encodeURIComponent(getToken() ?? '')}`}
                 className="flex items-center gap-2 text-sm text-blue-600 hover:underline"
               >
-                📎 {f.filename} <span className="text-xs text-gray-400">({fmtSize(f.size)})</span>
+                <NavGlyph name="folder" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {f.filename} <span className="text-xs text-gray-400">({fmtSize(f.size)})</span>
               </a>
             ))}
           </div>
@@ -347,7 +348,7 @@ function ShareButton({ id, code }: { id: string; code: string }) {
       className={`text-xs px-2 py-1 rounded-md border transition-colors ${copied ? 'bg-green-50 border-green-300 text-green-700' : 'border-gray-200 text-gray-500 hover:bg-gray-50 hover:text-gray-700'}`}
       title={`Copy a link to ${code}`}
     >
-      {copied ? '✓ Link copied' : '🔗 Share'}
+      {copied ? (<><NavGlyph name="check" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Link copied</>) : (<><NavGlyph name="link" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Share</>)}
     </button>
   );
 }
@@ -490,7 +491,7 @@ function EmployeeAnnouncements({ items, reload }: { items: Announcement[]; reloa
           </button>
         ))}
       </div>
-      {shown.length === 0 && <Empty label={tab === 'ACK' ? 'Nothing waiting for acknowledgement 🎉' : 'Nothing here'} />}
+      {shown.length === 0 && <Empty label={tab === 'ACK' ? 'Nothing waiting for acknowledgement' : 'Nothing here'} />}
       {/* F8 — an unread notice is marked in EVERY priority: NORMAL gets the blue
           left border, the accent-coloured ones keep their colour and get a ring
           (the border is already spoken for by the priority). */}
@@ -523,7 +524,7 @@ function EmployeeAnnouncements({ items, reload }: { items: Announcement[]; reloa
             <div className="flex shrink-0 flex-col items-end gap-2">
               {!a.read && <Badge color="blue">NEW</Badge>}
               {a.requiresAck && (a.acked
-                ? <Badge color="green">✓ Acked</Badge>
+                ? <Badge color="green"><NavGlyph name="check" className="mr-1 inline-block h-[13px] w-[13px] align-[-2px]" />Acked</Badge>
                 // F6 — acknowledging is recorded against the reader's name and cannot
                 // be taken back, so the card opens the notice first; the confirm lives
                 // in the detail view ("I acknowledge this notice").
@@ -550,7 +551,7 @@ function EmployeeAnnouncements({ items, reload }: { items: Announcement[]; reloa
               <span className="text-xs text-gray-500 mr-auto">
                 Acknowledging is recorded against your name and cannot be undone.
               </span>
-              <Button onClick={() => ack(open)}>✓ I acknowledge this notice</Button>
+              <Button onClick={() => ack(open)}><NavGlyph name="check" className="mr-1 inline-block h-4 w-4 align-[-2px]" />I acknowledge this notice</Button>
             </div>
           )}
         </Modal>
@@ -1024,7 +1025,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
   const togglePin = async (a: Announcement) => {
     try {
       await api(`/announcements/${a.id}/pin`, { method: 'POST' });
-      toast(a.pinnedAt ? 'Unpinned' : '📌 Pinned — it will stay at the top of every list');
+      toast(a.pinnedAt ? 'Unpinned' : 'Pinned — it will stay at the top of every list');
       reload();
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Failed');
@@ -1124,7 +1125,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
                     view === v ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'
                   }`}
                 >
-                  {v === 'list' ? '☰ List' : '🗓 Calendar'}
+                  {v === 'list' ? (<><NavGlyph name="menu" className="mr-1 inline-block h-4 w-4 align-[-2px]" />List</>) : (<><NavGlyph name="calendar" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Calendar</>)}
                 </button>
               ))}
             </div>
@@ -1167,7 +1168,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
             <div className="flex flex-col gap-2">
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
-                  {a.pinnedAt && <span title="Pinned" className="text-xs">📌</span>}
+                  {a.pinnedAt && <span title="Pinned" className="text-xs"><NavGlyph name="pin" className="inline-block h-3.5 w-3.5" /></span>}
                   <span className={`text-xs font-medium px-2 py-0.5 rounded ${STATUS_STYLE[a.status]}`}>{nice(a.status)}</span>
                   {a.priority !== 'NORMAL' && <span className={`text-xs font-medium px-2 py-0.5 rounded ${PRIORITY_STYLE[a.priority]}`}>{nice(a.priority)}</span>}
                   {nice(a.category) !== nice(a.priority) && <span className="text-xs text-gray-400">{nice(a.category)}</span>}
@@ -1184,7 +1185,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
                 <p className="mt-1 line-clamp-2 text-sm text-gray-600">{plain(a.content)}</p>
                 <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-400">
                   <span className="inline-flex min-w-0 items-center gap-1" title={labels.join(', ') || 'No target'}>
-                    👥 {audience > 0 ? `${audience} ${audience === 1 ? 'person' : 'people'}` : 'no audience'}
+                    <NavGlyph name="users" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {audience > 0 ? `${audience} ${audience === 1 ? 'person' : 'people'}` : 'no audience'}
                     {labels.length > 0 && (
                       <span className="truncate text-gray-500">
                         · {labels.slice(0, 2).join(', ')}
@@ -1193,13 +1194,13 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
                     )}
                   </span>
                   <span className="inline-flex items-center gap-1" title={fmtDate(a.publishAt)}>
-                    🗓 {a.status === 'SCHEDULED' ? 'goes out ' : ''}{relTime(a.publishAt) || 'not published'}
+                    <NavGlyph name="calendar" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {a.status === 'SCHEDULED' ? 'goes out ' : ''}{relTime(a.publishAt) || 'not published'}
                   </span>
-                  {a.endAt && <span className="inline-flex items-center gap-1">⏳ until {fmtDate(a.endAt)}</span>}
+                  {a.endAt && <span className="inline-flex items-center gap-1"><NavGlyph name="clock" className="h-4 w-4" /> until {fmtDate(a.endAt)}</span>}
                 </div>
                 {emptyDept && (
                   <div className="text-xs text-orange-600 bg-orange-50 rounded px-2 py-1 mt-1.5 inline-block">
-                    ⚠ "{emptyDept.targetLabel}" has no members — nobody will receive this
+                    <NavGlyph name="alert" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> "{emptyDept.targetLabel}" has no members — nobody will receive this
                   </div>
                 )}
                 {audience > 0 && (
@@ -1247,7 +1248,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
                         onClick={() => onOpenMessages(a.id)}
                         title={`${replyCounts[a.id]} subscriber message(s) — open Messages`}
                       >
-                        💬 {replyCounts[a.id]}
+                        <NavGlyph name="chat" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {replyCounts[a.id]}
                       </button>
                       <span className="text-gray-200">·</span>
                     </>
@@ -1265,7 +1266,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
                     onClick={() => togglePin(a)}
                     title={a.pinnedAt ? 'Unpin' : 'Pin to top'}
                   >
-                    {a.pinnedAt ? '📌 Unpin' : '📌 Pin'}
+                    <><NavGlyph name="pin" className="mr-1 inline-block h-4 w-4 align-[-2px]" />{a.pinnedAt ? 'Unpin' : 'Pin'}</>
                   </button>
                   {a.status !== 'EXPIRED' && <span className="text-gray-200">·</span>}
                   {a.status !== 'EXPIRED' && <button className="text-xs text-blue-600 hover:underline" onClick={() => openEdit(a)}>Edit</button>}
@@ -1450,7 +1451,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
                   <>
                     <div className="flex flex-wrap items-baseline gap-x-2">
                       <span>
-                        👥 <strong className="text-sm">{preview.total}</strong>{' '}
+                        <NavGlyph name="users" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> <strong className="text-sm">{preview.total}</strong>{' '}
                         {preview.total === 1 ? 'person' : 'people'} will receive this
                       </span>
                       {preview.duplicates > 0 && (
@@ -1539,7 +1540,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
                     <div className="mt-2 space-y-1">
                       {pendingFiles.map((f, i) => (
                         <div key={`${f.name}-${i}`} className="flex items-center justify-between gap-2 text-xs bg-gray-50 rounded px-2 py-1">
-                          <span className="truncate">{isImage(f.type) ? '🖼' : '📄'} {f.name} <span className="text-gray-400">({fmtSize(f.size)})</span></span>
+                          <span className="truncate">{isImage(f.type) ? (<NavGlyph name="camera" className="mr-1 inline-block h-4 w-4 align-[-2px]" />) : (<NavGlyph name="fileText" className="mr-1 inline-block h-4 w-4 align-[-2px]" />)} {f.name} <span className="text-gray-400">({fmtSize(f.size)})</span></span>
                           <span className="flex shrink-0 items-center gap-2">
                           <button
                             type="button"

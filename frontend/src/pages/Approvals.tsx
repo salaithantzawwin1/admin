@@ -69,7 +69,7 @@ export default function Approvals() {
       {error && <div className="mb-4 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>}
 
       <div className="space-y-3">
-        {rows.length === 0 && <Empty label="No pending approvals 🎉" />}
+        {rows.length === 0 && <Empty label="No pending approvals" />}
         {rows.map((r) => (
           <Card key={r.id} className="p-4">
             <div className="flex items-start justify-between gap-4 flex-wrap">

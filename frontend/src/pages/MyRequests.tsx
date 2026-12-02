@@ -6,6 +6,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { BudgetBlockedModal, budgetBlockFrom, type BudgetBlock } from '../components/BudgetBlockedModal';
 import { Modal } from '../components/Modal';
 import { fmtDate } from '../util/yangonTime';
+import { NavGlyph } from '../components/NavIcons';
 
 interface RequestRow {
   id: string;
@@ -208,7 +209,7 @@ export default function MyRequests() {
                     <Button variant="ghost" onClick={() => setConfirming({ kind: 'recall', id: r.id })}>↩ Recall</Button>
                   )}
                   {r.status === 'APPROVED' && (r.docType === 'CAR_REQUEST' || r.docType === 'MEETING_ROOM_REQUEST' || r.docType === 'OFFICE_SUPPLY_REQUEST') && (
-                    <Button variant="ghost" onClick={() => setConfirming({ kind: 'cancelApproved', id: r.id })}>✕ Cancel</Button>
+                    <Button variant="ghost" onClick={() => setConfirming({ kind: 'cancelApproved', id: r.id })}><NavGlyph name="x" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Cancel</Button>
                   )}
                 </td>
               </tr>

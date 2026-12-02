@@ -5,6 +5,7 @@ import { PageLoader } from '../components/ui';
 import { toast } from '../components/Toast';
 import { useLiveReload } from '../hooks/useLiveReload';
 import { fmtDate, fmtTime } from '../util/yangonTime';
+import { NavGlyph } from '../components/NavIcons';
 
 /**
  * The Messages inbox (plan §7–§8 / P5) — the only inbox in the app.
@@ -259,7 +260,7 @@ function Bubble({
           href={photoUrl}
           className="mt-2 inline-flex max-w-full items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700"
         >
-          <span aria-hidden="true">📄</span>
+          <span aria-hidden="true"><NavGlyph name="fileText" className="h-4 w-4" /></span>
           <span className="truncate">{m.documentName ?? 'Document'}</span>
         </a>
       )}
@@ -1089,7 +1090,7 @@ export default function Messages() {
                   title="Cancel reply"
                   className="shrink-0 rounded-full px-1.5 text-sm leading-none text-blue-500 transition-colors hover:text-blue-800"
                 >
-                  ✕
+                  <NavGlyph name="x" className="h-3.5 w-3.5" />
                 </button>
               </div>
             )}

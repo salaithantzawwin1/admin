@@ -6,6 +6,7 @@ import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { fmtDate } from '../util/yangonTime';
 import { toast } from '../components/Toast';
+import { NavGlyph } from '../components/NavIcons';
 
 // ---------------------------------------------------------------------------
 // RFQ / Quotation / Comparison (Procurement Design §11–14, phase P3/P4).
@@ -279,7 +280,7 @@ export default function Rfqs() {
                   <td className="px-4 py-3 text-gray-500">{quotes.length === 0 ? '—' : quotes.map((q) => `${q.supplier.name} (${q.quoteNumber})`).join(', ')}</td>
                   <td className="px-4 py-3">
                     {r.rfq?.comparison ? (
-                      <Badge color="green">★ {r.rfq.comparison.recommendedSupplier.name}</Badge>
+                      <Badge color="green"><NavGlyph name="star" className="mr-1 inline-block h-[13px] w-[13px] align-[-2px]" />{r.rfq.comparison.recommendedSupplier.name}</Badge>
                     ) : (
                       <span className="text-gray-400">—</span>
                     )}
@@ -666,7 +667,7 @@ function RfqDetailModal({ rfqId, canManage, onClose }: { rfqId: string; canManag
                 <tbody className="divide-y divide-gray-100">
                   {comparison.map((row, i) => (
                     <tr key={row.quotationId} className={i === 0 ? 'bg-green-50/60' : ''}>
-                      <td className="px-3 py-2">{i === 0 ? '🥇 1' : i + 1}</td>
+                      <td className="px-3 py-2">{i === 0 ? (<span className="inline-flex items-center gap-1"><NavGlyph name="star" className="h-4 w-4" />1</span>) : i + 1}</td>
                       <td className="px-3 py-2 font-medium">{row.supplier}</td>
                       <td className="px-3 py-2 text-gray-500">#{row.quoteNumber}</td>
                       <td className="px-3 py-2 text-gray-500">{row.lines.length}</td>
@@ -685,7 +686,7 @@ function RfqDetailModal({ rfqId, canManage, onClose }: { rfqId: string; canManag
           <div className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-2">Vendor decision (§14)</div>
           {decision ? (
             <div className="border border-green-200 bg-green-50/60 rounded-lg p-3 text-sm">
-              <div className="font-medium text-green-800 mb-1">★ {decision.recommendedSupplier.name} (#{decision.recommendedQuote.quoteNumber})</div>
+              <div className="font-medium text-green-800 mb-1"><NavGlyph name="star" className="mr-1 inline-block h-4 w-4 align-[-2px]" />{decision.recommendedSupplier.name} (#{decision.recommendedQuote.quoteNumber})</div>
               <div className="text-gray-700 whitespace-pre-wrap">{decision.selectionReason}</div>
               {decision.supportingDocument && <div className="text-xs text-gray-500 mt-1">Document: {decision.supportingDocument}</div>}
             </div>

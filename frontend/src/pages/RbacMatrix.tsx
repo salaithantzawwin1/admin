@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, hasPermission } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Badge, Button, Input, PageHeader } from '../components/ui';
+import { NavGlyph } from '../components/NavIcons';
 
 interface MatrixRole {
   role: string;
@@ -250,7 +251,7 @@ export default function RbacMatrix() {
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="relative">
-          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none">🔍</span>
+          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400"><NavGlyph name="search" className="h-4 w-4" /></span>
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -263,7 +264,7 @@ export default function RbacMatrix() {
               className="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-gray-300 hover:bg-gray-400 text-white text-[9px] leading-none flex items-center justify-center"
               title="Clear"
             >
-              ✕
+              <NavGlyph name="x" className="h-3 w-3" />
             </button>
           )}
         </div>
@@ -290,7 +291,7 @@ export default function RbacMatrix() {
           {canManage && (
             <span title="Revoke codes no longer in the catalog">
               <Button variant="ghost" onClick={() => setConfirmLegacy(true)} disabled={busy}>
-                🧹 Clean legacy grants
+                <NavGlyph name="trash" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Clean legacy grants
               </Button>
             </span>
           )}
@@ -342,11 +343,11 @@ export default function RbacMatrix() {
                         return (
                           <td key={r.role} className={`px-3 py-2 text-center ${changed ? 'bg-amber-50' : ''}`}>
                             {locked ? (
-                              <span className="text-blue-500" title="Superuser — always granted">✓</span>
+                              <span className="text-blue-500" title="Superuser — always granted"><NavGlyph name="check" className="h-4 w-4" /></span>
                             ) : canManage ? (
                               <input type="checkbox" checked={on} onChange={() => toggle(r.role, perm)} className="w-4 h-4 cursor-pointer accent-yellow-600" />
                             ) : (
-                              <span className={on ? 'text-green-600' : 'text-gray-300'}>{on ? '✓' : '—'}</span>
+                              <span className={on ? 'text-green-600' : 'text-gray-300'}>{on ? <NavGlyph name="check" className="h-4 w-4" /> : '—'}</span>
                             )}
                           </td>
                         );

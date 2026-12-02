@@ -9,6 +9,7 @@ import { BudgetBlockedModal, budgetBlockFrom, type BudgetBlock } from '../compon
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { fmtDate, fmtDateTime } from '../util/yangonTime';
 import { useLiveReload } from '../hooks/useLiveReload';
+import { NavGlyph } from '../components/NavIcons';
 
 const STATUS_COLORS: Record<string, 'gray' | 'green' | 'red' | 'blue' | 'yellow' | 'teal'> = {
   DRAFT: 'gray',
@@ -258,7 +259,7 @@ export default function RequestDetail() {
                 <dd className="mt-0.5 font-medium">{fmtDate(detail.createdAt)}</dd>
               </div>
             </dl>
-            {detail.escalated && <div className="mt-3 text-xs text-orange-600">⚠ This request has been escalated.</div>}
+            {detail.escalated && <div className="mt-3 text-xs text-orange-600"><NavGlyph name="alert" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> This request has been escalated.</div>}
           </Card>
         </aside>
 

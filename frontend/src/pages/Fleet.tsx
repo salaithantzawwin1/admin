@@ -755,7 +755,7 @@ export default function Fleet() {
                         reason: vuForm.reason || undefined,
                       },
                     });
-                    toast(res.clashes?.length ? `Vehicle blocked — ⚠️ ${res.clashes.length} booking(s) fall inside this window (${res.clashes.join(', ')}) — reshuffle them.` : 'Vehicle blocked — it is skipped in pickers for that window.', res.clashes?.length ? 'info' : 'success');
+                    toast(res.clashes?.length ? `Vehicle blocked — ${res.clashes.length} booking(s) fall inside this window (${res.clashes.join(', ')}) — reshuffle them.` : 'Vehicle blocked — it is skipped in pickers for that window.', res.clashes?.length ? 'info' : 'success');
                     setVuModal(false);
                     setVuForm({ vehicleId: '', startsAt: '', endsAt: '', reason: '' });
                     load();
@@ -934,7 +934,7 @@ export default function Fleet() {
                         reason: absenceForm.reason || undefined,
                       },
                     });
-                    toast(res.clashes?.length ? `Leave recorded — ⚠️ ${res.clashes.length} assigned trip(s) fall inside this window (${res.clashes.join(', ')}) — re-assign them.` : 'Leave recorded — driver is skipped in pickers for that window.', res.clashes?.length ? 'info' : 'success');
+                    toast(res.clashes?.length ? `Leave recorded — ${res.clashes.length} assigned trip(s) fall inside this window (${res.clashes.join(', ')}) — re-assign them.` : 'Leave recorded — driver is skipped in pickers for that window.', res.clashes?.length ? 'info' : 'success');
                     setAbsenceModal(false);
                     setAbsenceForm({ driverId: '', date: '', dayType: 'FULL', period: 'MORNING', reason: '' });
                     load();

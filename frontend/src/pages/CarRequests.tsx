@@ -118,7 +118,7 @@ function EtaChip({ eta, plannedEnd }: { eta: string; plannedEnd?: string }) {
       className={`inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full text-xs font-medium border ${late ? 'bg-red-50 border-red-200 text-red-700' : 'bg-blue-50 border-blue-200 text-blue-700'}`}
       title={`Driver reported the car back at ${fmtDateTime(eta)}`}
     >
-      ⏰ ETA {fmtTime(eta)}{late ? ' · late' : ''}
+      <NavGlyph name="clock" className="w-3.5 h-3.5" /> ETA {fmtTime(eta)}{late ? ' · late' : ''}
     </span>
   );
 }
@@ -676,7 +676,7 @@ export default function CarRequests() {
       {tab === 'handover' && canAssign && (
       <>
       <p className="text-xs text-gray-400 mb-3">
-        What the next shift inherits — trips on the road (⏰ delays flagged), today's remaining trips and blocked
+        What the next shift inherits — trips on the road (delays flagged), today's remaining trips and blocked
         vehicles. A Telegram copy is sent to Administration at 17:00 daily.
       </p>
       {!handover ? (
@@ -690,7 +690,7 @@ export default function CarRequests() {
         </h2>
         {handover.delayedCount > 0 && (
           <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1 mb-2 inline-block">
-            ⏰ {handover.delayedCount} delayed — driver reported a later return
+            <NavGlyph name="clock" className="inline h-3.5 w-3.5 align-[-2px]" /> {handover.delayedCount} delayed — driver reported a later return
           </p>
         )}
         {handover.onRoad.length === 0 ? (

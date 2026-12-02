@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, getToken } from '../api';
 import { Badge, Button, Card, Empty, Input, PageHeader, Select } from '../components/ui';
 import { fmtDateTime } from '../util/yangonTime';
+import { NavGlyph } from '../components/NavIcons';
 
 interface AuditRow {
   id: string;
@@ -174,7 +175,7 @@ export default function AuditLogs() {
       <PageHeader
         title="Audit Logs"
         subtitle={`Append-only activity trail · ${total.toLocaleString()} record${total === 1 ? '' : 's'}${activeFilters ? ' matching the filters' : ''}`}
-        actions={<Button variant="ghost" onClick={() => void exportCsv()}>⬇ Export CSV</Button>}
+        actions={<Button variant="ghost" onClick={() => void exportCsv()}><NavGlyph name="download" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Export CSV</Button>}
       />
 
       {error && <div className="mb-4 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>}

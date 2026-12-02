@@ -6,6 +6,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
 import { Badge, Button, Empty, Input, NumberField, PageHeader, Select, Textarea } from '../components/ui';
 import { fmtDate, fmtDateTime } from '../util/yangonTime';
+import { NavGlyph, type NavIconName } from '../components/NavIcons';
 // trained a tab at a time, next to the fleet whose dashboards it reads — lazy so
 // the Settings chunk (everyone's page) does not carry the training screen
 const OdometerTraining = lazy(() => import('./OdometerTraining'));
@@ -71,15 +72,15 @@ interface ChatHistoryRow {
 }
 
 /** Visual treatment per bind-history event type. */
-const EVENT_STYLE: Record<string, { icon: string; tone: 'green' | 'red' | 'blue' | 'amber' | 'gray' }> = {
-  TELEGRAM_JOIN_REQUESTED: { icon: '📨', tone: 'blue' },
-  TELEGRAM_JOIN_APPROVED: { icon: '✅', tone: 'green' },
-  TELEGRAM_JOIN_REASSIGNED: { icon: '🔄', tone: 'amber' },
-  TELEGRAM_JOIN_REJECTED: { icon: '❌', tone: 'red' },
-  TELEGRAM_USER_BOUND: { icon: '🔗', tone: 'green' },
-  TELEGRAM_DRIVER_BOUND: { icon: '🚗', tone: 'green' },
-  TELEGRAM_ADMIN_UNBIND: { icon: '🔓', tone: 'red' },
-  TELEGRAM_JOIN_DELETED: { icon: '🗑️', tone: 'red' },
+const EVENT_STYLE: Record<string, { icon: NavIconName; tone: 'green' | 'red' | 'blue' | 'amber' | 'gray' }> = {
+  TELEGRAM_JOIN_REQUESTED: { icon: 'mail', tone: 'blue' },
+  TELEGRAM_JOIN_APPROVED: { icon: 'checkCircle', tone: 'green' },
+  TELEGRAM_JOIN_REASSIGNED: { icon: 'refresh', tone: 'amber' },
+  TELEGRAM_JOIN_REJECTED: { icon: 'x', tone: 'red' },
+  TELEGRAM_USER_BOUND: { icon: 'link', tone: 'green' },
+  TELEGRAM_DRIVER_BOUND: { icon: 'car', tone: 'green' },
+  TELEGRAM_ADMIN_UNBIND: { icon: 'key', tone: 'red' },
+  TELEGRAM_JOIN_DELETED: { icon: 'trash', tone: 'red' },
 };
 
 const TONE_RING: Record<string, string> = {
@@ -651,7 +652,7 @@ export default function Settings() {
       });
       setHolidays(saved);
       setHolDirty(false);
-      setHolMsg(`Holidays for ${holYear} saved ✓`);
+      setHolMsg(`Holidays for ${holYear} saved`);
       setTimeout(() => setHolMsg(''), 3000);
     } catch (e) {
       setHolError(e instanceof Error ? e.message : 'Failed to save holidays');
@@ -667,7 +668,7 @@ export default function Settings() {
     try {
       const saved = await api<AdConfig>('/settings/ad', { method: 'PATCH', body: cfg });
       setCfg(saved);
-      setMsg('Settings saved ✓');
+      setMsg('Settings saved');
       setTimeout(() => setMsg(''), 3000);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to save');
@@ -804,7 +805,7 @@ export default function Settings() {
 
         {testResult && (
           <div className={`mt-3 text-sm rounded-lg px-3 py-2 ${testResult.ok ? 'text-green-700 bg-green-50' : 'text-red-600 bg-red-50'}`}>
-            {testResult.ok ? '✓ Connection successful — service account can read the directory' : `✗ ${testResult.error}`}
+            {testResult.ok ? 'Connection successful — service account can read the directory' : `${testResult.error}`}
           </div>
         )}
 
@@ -1035,7 +1036,7 @@ export default function Settings() {
                     <NumberField min={1} integer value={s.minApprovals ?? 1} onChange={(n) => setWfSteps((ss) => ss.map((x, i) => i === idx ? { ...x, minApprovals: n } : x))} />
                   </label>
                   <div className="col-span-1">
-                    <Button variant="ghost" onClick={() => setWfSteps((ss) => ss.filter((_, i) => i !== idx))} disabled={wfSteps.length <= 1}>✕</Button>
+                    <Button variant="ghost" onClick={() => setWfSteps((ss) => ss.filter((_, i) => i !== idx))} disabled={wfSteps.length <= 1}><NavGlyph name="x" className="h-4 w-4" /></Button>
                   </div>
                 </div>
               ))}
@@ -1234,7 +1235,7 @@ export default function Settings() {
               <label htmlFor="settings-budget-search" className="block text-xs text-gray-500 mb-1">Filter by account</label>
               <Input id="settings-budget-search" placeholder="Account name or code…" value={budgetQuery} onChange={(e) => setBudgetQuery(e.target.value)} className="!w-56" />
             </div>
-            <Button variant="ghost" onClick={downloadBudgetsCsv} disabled={budgetCsvBusy}>{budgetCsvBusy ? 'Exporting…' : '⬇ CSV'}</Button>
+            <Button variant="ghost" onClick={downloadBudgetsCsv} disabled={budgetCsvBusy}>{budgetCsvBusy ? 'Exporting…' : 'CSV'}</Button>
           </div>
           <div className="text-xs text-gray-400 pb-2">{budgetRows.length} of {budgets.length} budget{budgets.length === 1 ? '' : 's'}</div>
         </div>
@@ -1364,7 +1365,7 @@ export default function Settings() {
                 <Input id="settings-holiday-name" placeholder="e.g. Thadingyut holiday" value={newHol.name} onChange={(e) => setNewHol({ ...newHol, name: e.target.value })} />
               </div>
               <Button variant="ghost" onClick={addHoliday} disabled={!newHol.date || !newHol.name.trim()}>+ Add</Button>
-              <Button variant="ghost" onClick={() => { setShowBulkHol(true); setBulkHol(''); }}>📋 Bulk import</Button>
+              <Button variant="ghost" onClick={() => { setShowBulkHol(true); setBulkHol(''); }}><NavGlyph name="clipboard" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Bulk import</Button>
             </div>
 
             {showBulkHol && (
@@ -1405,7 +1406,7 @@ export default function Settings() {
       <div className="bg-white rounded-xl border border-gray-200/80 shadow-card p-5 mb-5">
         <div className="flex items-center justify-between mb-2">
           <h2 className="font-semibold text-gray-800">Telegram — Join Requests</h2>
-          <Button variant="ghost" onClick={loadJoins}>↻ Refresh</Button>
+          <Button variant="ghost" onClick={loadJoins}><NavGlyph name="refresh" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Refresh</Button>
         </div>
         <p className="text-sm text-gray-500 mb-3">
           Anyone who opens <b>{tgBot?.botUsername ? `@${tgBot.botUsername}` : 'the AMS bot'}</b> in Telegram and sends /start lands here as a draft.
@@ -1564,7 +1565,7 @@ export default function Settings() {
                         className="text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg px-3 py-1.5 transition-colors"
                         onClick={() => setJoinEditing({ ...joinEditing, [j.id]: true })}
                       >
-                        ✏️ Re-assign this chat…
+                        <NavGlyph name="transfer" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Re-assign this chat…
                       </button>
                       <button
                         className="text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg px-3 py-1.5 transition-colors"
@@ -1573,7 +1574,7 @@ export default function Settings() {
                           setUnbindJoin(j);
                         }}
                       >
-                        🔓 Unbind
+                        <NavGlyph name="key" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Unbind
                       </button>
                     </div>
                   )}
@@ -1583,8 +1584,8 @@ export default function Settings() {
                       onClick={() => setJoinEditing({ ...joinEditing, [j.id]: true })}
                     >
                       {pick.id
-                        ? `🔗 Assign to ${pick.kind === 'user' ? joinUsers.find((u) => u.id === pick.id)?.fullName : joinDrivers.find((d) => d.id === pick.id)?.name}…`
-                        : '🔗 Assign to system…'}
+                        ? `Assign to ${pick.kind === 'user' ? joinUsers.find((u) => u.id === pick.id)?.fullName : joinDrivers.find((d) => d.id === pick.id)?.name}…`
+                        : 'Assign to system…'}
                     </button>
                   )}
                   </>
@@ -1629,11 +1630,11 @@ export default function Settings() {
                       )}
                     </div>
                     {pickError && (
-                      <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">⚠️ {pickError}</div>
+                      <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2"><NavGlyph name="alert" className="mr-1 inline-block h-4 w-4 align-[-2px]" />{pickError}</div>
                     )}
                     {autoPicked && !pickError && (
                       <div className="text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
-                        💡 Pre-picked from the Telegram name — confirm it is the right person, then Approve.
+                        <NavGlyph name="eye" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Pre-picked from the Telegram name — confirm it is the right person, then Approve.
                       </div>
                     )}
                     <div className="flex flex-wrap gap-2 items-center">
@@ -1692,7 +1693,7 @@ export default function Settings() {
           <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full max-h-[85vh] overflow-auto p-5" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-3">
               <h3 className="font-semibold text-gray-800">Bind history — {histChat.name} <span className="text-gray-400 font-normal text-sm">chat {histChat.chatId}</span></h3>
-              <Button variant="ghost" onClick={() => setHistChat(null)}>✕</Button>
+              <Button variant="ghost" onClick={() => setHistChat(null)}><NavGlyph name="x" className="h-4 w-4" /></Button>
             </div>
             {histError && <div className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{histError}</div>}
             {histRows && histRows.length === 0 && <Empty label="No binding events recorded for this chat yet" />}
@@ -1703,16 +1704,16 @@ export default function Settings() {
               return (
                 <div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2 mb-4">
-                    <span className="font-medium text-gray-700">🗂 {histRows.length} event{histRows.length === 1 ? '' : 's'}</span>
+                    <span className="font-medium text-gray-700"><NavGlyph name="folder" className="mr-1 inline-block h-4 w-4 align-[-2px]" />{histRows.length} event{histRows.length === 1 ? '' : 's'}</span>
                     <span>· first seen {fmtDate(first.at)}</span>
                     <span>· last change {relTime(last.at)}</span>
                   </div>
                   <ol className="relative ml-2 border-l-2 border-gray-100">
                     {rows.map((r, i) => {
-                      const st = EVENT_STYLE[r.action] ?? { icon: '•', tone: 'gray' as const };
+                      const st = EVENT_STYLE[r.action] ?? { icon: 'clock', tone: 'gray' as const };
                       return (
                         <li key={i} className="relative ml-4 pb-4 last:pb-0">
-                          <span className={`absolute -left-[27px] top-1 flex h-6 w-6 items-center justify-center rounded-full border-2 text-xs ${TONE_RING[st.tone]}`}>{st.icon}</span>
+                          <span className={`absolute -left-[27px] top-1 flex h-6 w-6 items-center justify-center rounded-full border-2 text-xs ${TONE_RING[st.tone]}`}><NavGlyph name={st.icon} className="h-3.5 w-3.5" /></span>
                           <div className={`bg-white border border-gray-200 border-l-4 rounded-lg px-3 py-2 shadow-sm ${TONE_CARD[st.tone]}`}>
                             <div className="flex flex-wrap items-center justify-between gap-x-2">
                               <div className="text-sm font-medium text-gray-800">
@@ -1730,7 +1731,7 @@ export default function Settings() {
                             </div>
                             {r.account && (
                               <div className="mt-1.5">
-                                <span className="inline-block text-xs font-medium text-gray-700 bg-gray-100 border border-gray-200 rounded-full px-2 py-0.5">👤 {r.account}</span>
+                                <span className="inline-block text-xs font-medium text-gray-700 bg-gray-100 border border-gray-200 rounded-full px-2 py-0.5"><NavGlyph name="user" className="mr-1 inline-block h-4 w-4 align-[-2px]" />{r.account}</span>
                               </div>
                             )}
                           </div>
@@ -1772,8 +1773,8 @@ export default function Settings() {
         </div>
 
         <p className="text-sm text-gray-500 mb-4">
-          Drivers receive car assignments in Telegram and acknowledge with <b>✓ Noted</b>, <b>📍 Arrived</b> and
-          <b> 🏁 Back at Office</b> buttons. Administration and requesters see the acknowledgments in AMS.
+          Drivers receive car assignments in Telegram and acknowledge with <b>Noted</b>, <b>Arrived</b> and
+          <b> Back at Office</b> buttons. Administration and requesters see the acknowledgments in AMS.
           Create the bot with @BotFather, paste the token here, then link each driver from Fleet → Drivers.
           Until a token is set, the feature stays silently off — car assignments are unaffected.
         </p>
@@ -1838,7 +1839,7 @@ export default function Settings() {
           </div>
           {tgTestResult && (
             <div className={`mt-2 text-sm rounded-lg px-3 py-2 ${tgTestResult.ok ? 'text-green-700 bg-green-50' : 'text-red-600 bg-red-50'}`}>
-              {tgTestResult.ok ? '✓ Test message sent — check Telegram' : `✗ ${tgTestResult.error}`}
+              {tgTestResult.ok ? 'Test message sent — check Telegram' : `${tgTestResult.error}`}
             </div>
           )}
         </div>

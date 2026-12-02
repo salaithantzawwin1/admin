@@ -2,6 +2,7 @@ import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { api, getUser } from '../api';
 import { Badge, Button, Card, Input, PageHeader } from '../components/ui';
 import { fmtDateTime } from '../util/yangonTime';
+import { NavGlyph } from '../components/NavIcons';
 
 interface TgBinding {
   telegramChatId: string | null;
@@ -100,7 +101,7 @@ export default function Profile() {
         {tg?.telegramChatId ? (
           <div className="space-y-3">
             <div className="flex items-center gap-2 text-sm">
-              <span className="text-green-700 font-medium">✓ Linked</span>
+              <span className="text-green-700 font-medium"><NavGlyph name="check" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Linked</span>
               {tg.telegramUsername && <span className="text-gray-500">as @{tg.telegramUsername}</span>}
             </div>
             <Button variant="ghost" onClick={unbindTg}>Unlink Telegram</Button>
