@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, getUser, hasPermission } from '../api';
 import { Badge, Card } from '../components/ui';
+import { NavGlyph } from '../components/NavIcons';
 import { fmtDate } from '../util/yangonTime';
 
 interface AnnouncementItem {
@@ -130,7 +131,10 @@ export default function Dashboard() {
           {canSeeFleet && (
             <Link to="/fleet" className="block">
               <Card className="p-5 hover:border-blue-300 transition-colors h-full">
-                <div className="text-sm text-gray-500">📄 Documents Expiring (30d)</div>
+                <div className="text-sm text-gray-500 flex items-center gap-1.5">
+                  <NavGlyph name="clipboard" className="w-4 h-4 shrink-0" />
+                  <span>Documents Expiring (30d)</span>
+                </div>
                 <div className="text-2xl font-bold text-gray-800 mt-1">{docAlertCount ?? '—'}</div>
                 <div className="text-xs text-gray-400 mt-2">Reg / insurance / licences not valid →</div>
               </Card>
@@ -139,7 +143,10 @@ export default function Dashboard() {
           {canSeeLicenses && (
             <Link to="/licenses" className="block">
               <Card className="p-5 hover:border-blue-300 transition-colors h-full">
-                <div className="text-sm text-gray-500">🛂 Licenses renewing (60d)</div>
+                <div className="text-sm text-gray-500 flex items-center gap-1.5">
+                  <NavGlyph name="idCard" className="w-4 h-4 shrink-0" />
+                  <span>Licenses renewing (60d)</span>
+                </div>
                 <div className="text-2xl font-bold text-gray-800 mt-1">{licenseAlerts?.length ?? '—'}</div>
                 <div className="text-xs text-gray-400 mt-2">Import/export licenses due soon →</div>
               </Card>
@@ -161,7 +168,10 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         <Link to="/car-requests" className="block">
           <Card className="p-5 hover:border-blue-300 transition-colors h-full">
-            <div className="font-semibold text-gray-800">🚗 Car Requests</div>
+            <div className="font-semibold text-gray-800 flex items-center gap-1.5">
+              <NavGlyph name="car" className="w-4 h-4 shrink-0" />
+              <span>Car Requests</span>
+            </div>
             <div className="text-xs text-gray-400 mt-1">Request a company vehicle and follow its status</div>
           </Card>
         </Link>
@@ -174,7 +184,10 @@ export default function Dashboard() {
         {hasPermission('requests.read.own') && (
           <Link to="/requests" className="block">
             <Card className="p-5 hover:border-blue-300 transition-colors h-full">
-              <div className="font-semibold text-gray-800">📄 My Requests</div>
+              <div className="font-semibold text-gray-800 flex items-center gap-1.5">
+                <NavGlyph name="fileText" className="w-4 h-4 shrink-0" />
+                <span>My Requests</span>
+              </div>
               <div className="text-xs text-gray-400 mt-1">All requests you have created, with statuses</div>
             </Card>
           </Link>
@@ -185,7 +198,10 @@ export default function Dashboard() {
       {canSeeLicenses && licenseAlerts !== null && licenseAlerts.length > 0 && (
         <div className="mt-8">
           <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-600">🛂 Licenses renewing soon</h2>
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-600 flex items-center gap-1.5">
+              <NavGlyph name="idCard" className="w-4 h-4 shrink-0" />
+              <span>Licenses renewing soon</span>
+            </h2>
             <Link to="/licenses" className="text-xs text-blue-600 hover:underline">Open register →</Link>
           </div>
           <Card className="p-4">
@@ -214,7 +230,10 @@ export default function Dashboard() {
       {hasPermission('inventory.read') && movements !== null && movements.length > 0 && (
         <div className="mt-8">
           <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-semibold text-gray-600 uppercase tracking-wide">📦 Most issued supplies — last 30 days</h2>
+            <h2 className="text-sm font-semibold text-gray-600 uppercase tracking-wide flex items-center gap-1.5">
+              <NavGlyph name="box" className="w-4 h-4 shrink-0" />
+              <span>Most issued supplies — last 30 days</span>
+            </h2>
             {hasPermission('inventory.manage') && (
               <Link to="/inventory" className="text-xs text-blue-600 hover:underline">Open Inventory →</Link>
             )}
@@ -244,7 +263,10 @@ export default function Dashboard() {
       {hasPermission('announcements.read') && announcements.length > 0 && (
         <div className="mt-8">
           <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-semibold text-gray-600 uppercase tracking-wide">📢 Announcements</h2>
+            <h2 className="text-sm font-semibold text-gray-600 uppercase tracking-wide flex items-center gap-1.5">
+              <NavGlyph name="megaphone" className="w-4 h-4 shrink-0" />
+              <span>Announcements</span>
+            </h2>
             <Link to="/announcements" className="text-xs text-blue-600 hover:underline">View all →</Link>
           </div>
           <div className="space-y-2">
