@@ -34,6 +34,12 @@ export class MessagesController {
     return this.messages.threads();
   }
 
+  /** Everyone with a linked Telegram chat — the “To” list of a new message. */
+  @Get('recipients')
+  recipients() {
+    return this.messages.recipients();
+  }
+
   /** Badge count (unread = state NEW). */
   @Get('unread-count')
   unreadCount() {
@@ -64,6 +70,31 @@ export class MessagesController {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, max-age=3600');
     res.send(file.buffer);
+  }
+
+  /**
+   * Send the first message of a direct chat. The LOGIN template (employee
+   * login details) is composed and gated on the server — a System Admin only.
+   */
+  @Post('send')
+  @RequirePermissions(PERMISSIONS.MESSAGES_REPLY)
+  send(
+    @Req() req,
+    @Body()
+    body: {
+      userId?: string;
+      driverId?: string;
+      text?: string;
+      template?: string;
+      password?: string;
+      url?: string;
+    },
+  ) {
+    return this.messages.sendDirect(body, {
+      userId: req.user.id,
+      username: req.user.username,
+      roles: req.user.roles,
+    });
   }
 
   @Post(':id/read')

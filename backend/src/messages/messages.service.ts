@@ -1,4 +1,11 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InboundMessageHandledBy, InboundMessageKind, InboundMessageState, Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
@@ -417,6 +424,182 @@ export class MessagesService {
         chatId: parent.chatId,
         announcementId: parent.announcementId,
         length: body.length,
+      },
+    });
+    return { id: row.id };
+  }
+
+  // ---------- GET /messages/recipients ----------
+
+  /**
+   * Everyone a direct message can reach: an ACTIVE system user with a linked
+   * chat, or a driver with one. This is the list behind “To — a joined
+   * employee”, so the admin picks a real person instead of pasting a chat id.
+   */
+  async recipients() {
+    const [users, drivers] = await Promise.all([
+      this.prisma.user.findMany({
+        where: { telegramChatId: { not: null }, status: 'ACTIVE' },
+        orderBy: { fullName: 'asc' },
+        select: {
+          id: true,
+          username: true,
+          fullName: true,
+          telegramChatId: true,
+          telegramUsername: true,
+          employee: { select: { department: { select: { name: true } } } },
+          userRoles: { select: { role: { select: { name: true } } } },
+        },
+      }),
+      this.prisma.driver.findMany({
+        where: { telegramChatId: { not: null } },
+        orderBy: { name: 'asc' },
+        select: {
+          id: true,
+          name: true,
+          telegramChatId: true,
+          telegramUsername: true,
+          vehicles: { select: { vehicleNo: true } },
+        },
+      }),
+    ]);
+    return [
+      ...users.map((u) => ({
+        kind: 'user' as const,
+        id: u.id,
+        name: u.fullName,
+        username: u.username,
+        chatId: u.telegramChatId as string,
+        telegramUsername: u.telegramUsername,
+        subtitle:
+          u.employee?.department?.name ??
+          (u.userRoles.map((r) => r.role.name.replace(/_/g, ' ')).join(', ') || null),
+      })),
+      ...drivers.map((d) => ({
+        kind: 'driver' as const,
+        id: d.id,
+        name: d.name,
+        username: null,
+        chatId: d.telegramChatId as string,
+        telegramUsername: d.telegramUsername,
+        subtitle: d.vehicles.length
+          ? `Driver · ${d.vehicles.map((v) => v.vehicleNo).join(', ')}`
+          : 'Driver',
+      })),
+    ];
+  }
+
+  // ---------- POST /messages/send ----------
+
+  /**
+   * Open a direct chat with a linked subscriber. `reply()` quotes a stored
+   * message; a chat that was never used has none, so this sends the first
+   * message and stores it as an OUT row in the same transcript.
+   *
+   * The login template is the only message that carries a credential: the text
+   * is composed here, the password never reaches the audit log, and only a
+   * SYSTEM_ADMIN may ask for it — a messages.reply holder cannot mint it by
+   * posting the template from the browser.
+   */
+  async sendDirect(
+    body: {
+      userId?: string;
+      driverId?: string;
+      text?: string;
+      template?: string;
+      password?: string;
+      url?: string;
+    },
+    actor: { userId: string; username: string; roles?: { name: string }[] },
+  ) {
+    if (!!body.userId === !!body.driverId) {
+      throw new BadRequestException('Pick exactly one recipient (a system user or a driver)');
+    }
+    const recipient = body.userId
+      ? await this.prisma.user.findUnique({
+          where: { id: body.userId },
+          select: { id: true, username: true, fullName: true, telegramChatId: true },
+        })
+      : await this.prisma.driver.findUnique({
+          where: { id: body.driverId },
+          select: { id: true, name: true, telegramChatId: true },
+        });
+    if (!recipient) throw new NotFoundException('Recipient not found');
+    if (!recipient.telegramChatId) {
+      throw new BadRequestException('That account has not linked Telegram yet');
+    }
+
+    const login = body.template === 'LOGIN';
+    let text = (body.text ?? '').trim();
+    if (login) {
+      if (!actor.roles?.some((r) => r.name === 'SYSTEM_ADMIN')) {
+        throw new ForbiddenException('Only a System Admin can send login details');
+      }
+      if (!body.userId) {
+        throw new BadRequestException('Login details can only go to a system user account');
+      }
+      const password = body.password ?? '';
+      if (!password.trim()) throw new BadRequestException('Type the password to send');
+      if (password.length > 128) {
+        throw new BadRequestException('Password must be at most 128 characters');
+      }
+      const url = (body.url ?? '').trim();
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        throw new BadRequestException('Login URL must be a full http(s) address');
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new BadRequestException('Login URL must be a full http(s) address');
+      }
+      const username = 'username' in recipient ? recipient.username : '';
+      if (!username) throw new BadRequestException('That account has no username to send');
+      text = [
+        '🔐 AMS — login details',
+        `URL: ${url}`,
+        `Username: ${username}`,
+        `Password: ${password}`,
+        '',
+        'Sign in with these details. Please change the password after the first sign-in.',
+      ].join('\n');
+    }
+    if (!text) throw new BadRequestException('Message text is required');
+    if (text.length > 4000) throw new BadRequestException('A message is limited to 4000 characters');
+
+    const chatId = recipient.telegramChatId;
+    const sent = await this.telegram.sendText(chatId, text);
+    if (!sent) throw new ServiceUnavailableException('Telegram did not accept the message');
+
+    const row = await this.prisma.telegramInboundMessage.create({
+      data: {
+        chatId,
+        telegramMessageId: sent.messageId != null ? BigInt(sent.messageId) : null,
+        userId: actor.userId,
+        senderName: actor.username,
+        kind: 'TEXT',
+        text,
+        announcementId: null,
+        handledBy: 'GENERAL',
+        direction: 'OUT',
+        state: 'READ',
+        readAt: new Date(),
+        readById: actor.userId,
+      },
+      select: { id: true },
+    });
+    await this.audit.log({
+      userId: actor.userId,
+      username: actor.username,
+      action: 'MESSAGE_SENT',
+      module: 'MESSAGES',
+      recordId: row.id,
+      // what went out and to whom — never the password itself
+      newValue: {
+        chatId,
+        recipient: 'fullName' in recipient ? recipient.fullName : recipient.name,
+        template: login ? 'LOGIN' : 'TEXT',
+        length: text.length,
       },
     });
     return { id: row.id };

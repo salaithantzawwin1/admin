@@ -46,6 +46,21 @@ interface TgJoin {
 interface PickUser { id: string; fullName: string; username: string; telegramChatId?: string | null; status?: string; userRoles?: { role: { name: string } }[] }
 interface PickDriver { id: string; name: string; telegramChatId?: string | null; telegramUsername?: string | null; status?: string; vehicles?: { vehicleNo: string }[] }
 
+/** Stable colour per chat, so the same joiner keeps the same avatar. */
+const JOIN_AVATAR_COLORS = [
+  'bg-rose-100 text-rose-700',
+  'bg-emerald-100 text-emerald-700',
+  'bg-sky-100 text-sky-700',
+  'bg-amber-100 text-amber-700',
+  'bg-violet-100 text-violet-700',
+  'bg-slate-200 text-slate-600',
+];
+function joinAvatarColor(seed: string): string {
+  let h = 0;
+  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) % 9973;
+  return JOIN_AVATAR_COLORS[h % JOIN_AVATAR_COLORS.length];
+}
+
 /** One timeline entry of a Telegram chat's bind history. */
 interface ChatHistoryRow {
   at: string;
@@ -1397,12 +1412,20 @@ export default function Settings() {
           Approve to link their chat to a system user (or a driver) — until then they receive nothing.
           Made a wrong link? Open <b>Approved</b> and re-assign the chat to the right account — the previous holder is freed automatically.
         </p>
-        <div className="flex gap-1 mb-4">
+        <div className="flex flex-wrap gap-1 mb-4">
           {(['PENDING', 'APPROVED', 'REJECTED', 'ALL'] as const).map((s) => (
             <button
               key={s}
               className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
-                joinStatus === s ? 'bg-yellow-50 border-yellow-300 text-yellow-800' : 'border-gray-200 text-gray-500 hover:bg-gray-50'
+                joinStatus === s
+                  ? s === 'APPROVED'
+                    ? 'bg-green-50 border-green-300 text-green-700'
+                    : s === 'REJECTED'
+                      ? 'bg-gray-100 border-gray-300 text-gray-600'
+                      : s === 'ALL'
+                        ? 'bg-slate-100 border-slate-300 text-slate-700'
+                        : 'bg-yellow-50 border-yellow-300 text-yellow-800'
+                  : 'border-gray-200 text-gray-500 hover:bg-gray-50'
               }`}
               onClick={() => setJoinStatus(s)}
             >
@@ -1454,15 +1477,46 @@ export default function Settings() {
                 return null;
               })();
               return (
-                <div key={j.id} className="border border-gray-200 rounded-lg p-3">
+                <div key={j.id} className="border border-gray-200 rounded-xl p-3.5 transition-colors hover:border-gray-300">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                    <div className="text-sm">
-                      <span className="font-medium">{j.displayName ?? 'Unknown'}</span>
-                      {j.tgUsername && <span className="text-gray-500"> · @{j.tgUsername}</span>}
-                      <span className="text-gray-400 text-xs ml-2" title={j.chatId}>
-                        {j.status === 'PENDING' ? '⏳ ' : ''}requested {fmtDateTime(j.createdAt)}
+                    <div className="flex min-w-0 items-start gap-3">
+                      <span
+                        className={`grid h-10 w-10 shrink-0 place-items-center rounded-full text-sm font-semibold ${joinAvatarColor(j.chatId)}`}
+                        aria-hidden="true"
+                      >
+                        {(j.displayName ?? '?').trim().charAt(0).toUpperCase() || '?'}
                       </span>
-                      <span className="text-gray-300 text-[10px] ml-1 font-mono select-all" title="Telegram chat id">{j.chatId}</span>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="text-sm font-semibold text-gray-800">
+                            {j.displayName ?? 'Telegram user'}
+                          </span>
+                          {j.tgUsername ? (
+                            <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
+                              @{j.tgUsername}
+                            </span>
+                          ) : (
+                            <span
+                              className="rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-[11px] font-medium text-gray-500"
+                              title="This Telegram account has no public @username — the chat id below is the reliable key"
+                            >
+                              no @username
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-gray-500">
+                          <span>
+                            Telegram chat{' '}
+                            <span className="font-mono text-[10.5px] text-gray-400 select-all" title="Telegram chat id">
+                              {j.chatId}
+                            </span>
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span title={fmtDateTime(j.createdAt)}>
+                            {j.status === 'PENDING' ? 'asked' : 'requested'} {fmtDateTime(j.createdAt)}
+                          </span>
+                        </div>
+                      </div>
                     </div>
                     <div className="flex items-center gap-2">
                       <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${

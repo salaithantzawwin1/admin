@@ -3,7 +3,7 @@ import { api } from '../api';
 import { Badge, Button, Empty, Input, PageHeader, Select, Table, statusColor } from '../components/ui';
 import { hasPermission } from '../api';
 import { Modal } from '../components/Modal';
-import { PasswordStrength } from '../components/PasswordStrength';
+import { PasswordStrength, passwordHint } from '../components/PasswordStrength';
 import { toast } from '../components/Toast';
 import { fmtDate, fmtTime } from '../util/yangonTime';
 
@@ -210,6 +210,28 @@ export default function Employees() {
   const usernameError = formError === 'Username already exists' ? formError : undefined;
   const editUsernameError = modalError === 'Username already exists' ? modalError : undefined;
 
+  // The footer says WHY Create/Save is grey instead of leaving the admin to
+  // guess: the same checks that gate the button, password rule included.
+  const createIssue = (() => {
+    if (form.employeeNo.length < 4) return 'Employee No needs at least 4 characters';
+    if (form.fullName.length < 2) return 'Full name is required';
+    if (!form.createLogin) return null;
+    if (form.username.length < 3) return 'Username needs at least 3 characters';
+    if (form.roles.length === 0) return 'Pick at least one role';
+    if (form.authSource === 'LOCAL') return passwordHint(form.password);
+    return null;
+  })();
+  const editIssue = (() => {
+    if (!edit) return null;
+    if (edit.fullName.length < 2) return 'Full name is required';
+    if (linkMode === 'link') return linkUserId ? null : 'Choose the user account to link';
+    if (linkMode !== 'create') return null;
+    if (newLogin.username.length < 3) return 'Username needs at least 3 characters';
+    if (newLogin.roles.length === 0) return 'Pick at least one role';
+    if (newLogin.authSource === 'LOCAL') return passwordHint(newLogin.password);
+    return null;
+  })();
+
   return (
     <div>
       <PageHeader
@@ -333,14 +355,13 @@ export default function Employees() {
               )}
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              {createIssue && <div className="mr-auto text-xs text-amber-700" role="status">{createIssue}</div>}
               <Button variant="ghost" onClick={() => setShowForm(false)}>Cancel</Button>
               <Button
                 onClick={create}
-                disabled={
-                  form.employeeNo.length < 4 || form.fullName.length < 2 ||
-                  (form.createLogin && (form.username.length < 3 || (form.authSource === 'LOCAL' && (form.password.length < 10 || !/[A-Za-z]/.test(form.password) || !/[0-9]/.test(form.password))) || form.roles.length === 0))
-                }
+                disabled={!!createIssue}
+                title={createIssue ?? undefined}
               >
                 Create Employee
               </Button>
@@ -540,15 +561,13 @@ export default function Employees() {
                 )}
               </div>
             )}
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              {editIssue && <div className="mr-auto text-xs text-amber-700" role="status">{editIssue}</div>}
               <Button variant="ghost" onClick={() => setEdit(null)}>Cancel</Button>
               <Button
                 onClick={saveEdit}
-                disabled={
-                  edit.fullName.length < 2 ||
-                  (linkMode === 'link' && !linkUserId) ||
-                  (linkMode === 'create' && (newLogin.username.length < 3 || (newLogin.authSource === 'LOCAL' && (newLogin.password.length < 10 || !/[A-Za-z]/.test(newLogin.password) || !/[0-9]/.test(newLogin.password))) || newLogin.roles.length === 0))
-                }
+                disabled={!!editIssue}
+                title={editIssue ?? undefined}
               >
                 Save Changes
               </Button>

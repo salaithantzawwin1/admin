@@ -70,7 +70,7 @@ export interface TgMessage {
   caption?: string;
   /** all photos of one album share this id, so bubbles can be grouped */
   media_group_id?: string;
-  from?: { id: number; username?: string; first_name?: string };
+  from?: { id: number; username?: string; first_name?: string; last_name?: string };
   /** Telegram *Reply* — the ONLY reliable link to the message being answered */
   reply_to_message?: { message_id: number };
   document?: { file_id: string; file_name?: string };
@@ -308,7 +308,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         messageId: m?.message_id,
         replyToMessageId: m?.reply_to_message?.message_id,
         mediaGroupId: m?.media_group_id,
-        senderName: m?.from?.first_name ?? (m?.from?.username ? `@${m.from.username}` : undefined),
+        senderName:
+          [m?.from?.first_name, m?.from?.last_name].filter(Boolean).join(' ') ||
+          (m?.from?.username ? `@${m.from.username}` : undefined),
         text: m?.text ?? m?.caption,
         photo: largest ? { fileId: largest.file_id, width: largest.width, height: largest.height } : undefined,
         documentName: m?.document?.file_name,
@@ -522,7 +524,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     // plain /start: register the chat as a PENDING join draft for admin approval
     const tgUsername = u.message?.from?.username ?? null;
-    const displayName = u.message?.from?.first_name ?? null;
+    const displayName =
+      [u.message?.from?.first_name, u.message?.from?.last_name].filter(Boolean).join(' ') || null;
     const alreadyUser = await this.prisma.user.findFirst({ where: { telegramChatId: chatId } });
     const alreadyDriver = await this.prisma.driver.findFirst({ where: { telegramChatId: chatId } });
     if (alreadyUser || alreadyDriver) {
@@ -566,6 +569,40 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * Fill the identity of a join draft from Telegram itself. An older draft was
+   * stored before the webhook kept the name/username, and an account can make
+   * its @username public later, so the row the admin reads should be the live
+   * one. getChat is read-only; a failure leaves the stored row untouched.
+   */
+  private async refreshJoinProfile(j: {
+    id: string;
+    chatId: string;
+    tgUsername: string | null;
+    displayName: string | null;
+  }) {
+    if (j.tgUsername && j.displayName) return null;
+    try {
+      const chat = await this.call<{
+        username?: string;
+        first_name?: string;
+        last_name?: string;
+      }>('getChat', { chat_id: j.chatId }, { notModifiedIsOk: true });
+      if (!chat) return null;
+      const tgUsername = chat.username ?? j.tgUsername;
+      const displayName =
+        [chat.first_name, chat.last_name].filter(Boolean).join(' ') || j.displayName;
+      if (tgUsername === j.tgUsername && displayName === j.displayName) return null;
+      await this.prisma.telegramJoinRequest.update({
+        where: { id: j.id },
+        data: { tgUsername, displayName },
+      });
+      return { tgUsername, displayName };
+    } catch {
+      return null;
+    }
+  }
+
   /** Administration: join drafts — by default PENDING; pass status=ALL for everything. */
   async listJoins(status = 'PENDING') {
     const rows = await this.prisma.telegramJoinRequest.findMany({
@@ -583,7 +620,18 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       where: { telegramChatId: { not: null } },
       select: { id: true, name: true, telegramChatId: true, telegramUsername: true },
     });
-    return rows.map((j) => {
+    // one getChat per row that still lacks an identity, capped so opening the
+    // tab does not fan out into a hundred Bot API calls
+    let budget = 20;
+    const enriched = await Promise.all(
+      rows.map(async (j) => {
+        if ((j.tgUsername && j.displayName) || budget <= 0) return j;
+        budget -= 1;
+        const fresh = await this.refreshJoinProfile(j);
+        return fresh ? { ...j, ...fresh } : j;
+      }),
+    );
+    return enriched.map((j) => {
       const boundUser = users.find((u) => u.telegramChatId === j.chatId);
       const boundDriver = drivers.find((d) => d.telegramChatId === j.chatId);
       return {

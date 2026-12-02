@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { api, hasPermission, refreshSession } from '../api';
+import { api, getUser, hasPermission, hasRole, refreshSession } from '../api';
 import { PageLoader } from '../components/ui';
 import { toast } from '../components/Toast';
 import { useLiveReload } from '../hooks/useLiveReload';
@@ -66,6 +66,17 @@ export interface MessageRow {
   readAt: string | null;
   receivedAt: string;
   ackAt: string | null;
+}
+
+/** A joined employee/driver a new direct message can be sent to. */
+export interface Recipient {
+  kind: 'user' | 'driver';
+  id: string;
+  name: string;
+  username: string | null;
+  chatId: string;
+  telegramUsername: string | null;
+  subtitle: string | null;
 }
 
 const BUCKETS = [
@@ -310,6 +321,17 @@ export default function Messages() {
   const [olderBusy, setOlderBusy] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
+  // A new direct chat has no stored message to quote, so it needs its own
+  // recipient and template. Only SYSTEM_ADMIN gets the login-details template
+  // (the server checks the same role before it composes the message).
+  const [recipients, setRecipients] = useState<Recipient[]>([]);
+  const [to, setTo] = useState('');
+  const [composeMode, setComposeMode] = useState<'MESSAGE' | 'LOGIN'>('MESSAGE');
+  const [loginUrl, setLoginUrl] = useState(() => window.location.origin);
+  const [loginPassword, setLoginPassword] = useState('');
+  const [newText, setNewText] = useState('');
+  const [newSending, setNewSending] = useState(false);
+  const sysAdmin = hasRole(getUser(), 'SYSTEM_ADMIN');
   // The message the admin picked, stamped with the bucket+filter it was picked in:
   // a pick from another view simply stops matching, so nothing has to clear it.
   const [picked, setPicked] = useState<{ scope: string; message: MessageRow } | null>(null);
@@ -384,6 +406,14 @@ export default function Messages() {
     return () => window.removeEventListener('ams_session', sync);
   }, []);
 
+  // who a direct message can reach: every user/driver with a linked chat
+  useEffect(() => {
+    if (!canReply) return;
+    api<Recipient[]>('/messages/recipients')
+      .then(setRecipients)
+      .catch(() => setRecipients([]));
+  }, [canReply]);
+
   // a transcript belongs at its newest end — unless a slice was just prepended
   useEffect(() => {
     const el = bodyRef.current;
@@ -426,6 +456,13 @@ export default function Messages() {
   const composerFor: 'direct' | 'thread' | null =
     view.kind === 'thread' ? 'thread' : view.kind === 'bucket' && view.key === 'direct' ? 'direct' : null;
   const canAnswer = !!composerFor && canReply;
+  const loginMode = composeMode === 'LOGIN' && sysAdmin;
+  const newTarget = recipients.find((r) => `${r.kind}:${r.id}` === to);
+  const canSendNew =
+    !!newTarget &&
+    (loginMode
+      ? newTarget.kind === 'user' && !!loginPassword.trim() && /^https?:\/\/\S+$/i.test(loginUrl.trim())
+      : !!newText.trim());
 
   // The composer answers the message the admin clicked: a list reload (new message,
   // live refresh, the refetch after sending) keeps the pick, because only the scope
@@ -517,6 +554,36 @@ export default function Messages() {
       toast(e instanceof Error ? e.message : 'Could not send the reply');
     } finally {
       setSending(false);
+    }
+  };
+
+  /** Send the first message of a direct chat (no stored message to quote). */
+  const sendNew = async () => {
+    const target = recipients.find((r) => `${r.kind}:${r.id}` === to);
+    if (!target) return;
+    const login = composeMode === 'LOGIN' && sysAdmin;
+    if (login && (target.kind !== 'user' || !loginPassword.trim() || !/^https?:\/\/\S+$/i.test(loginUrl.trim()))) return;
+    if (!login && !newText.trim()) return;
+    setNewSending(true);
+    try {
+      await api('/messages/send', {
+        method: 'POST',
+        body: {
+          ...(target.kind === 'user' ? { userId: target.id } : { driverId: target.id }),
+          ...(login
+            ? { template: 'LOGIN', password: loginPassword, url: loginUrl.trim() }
+            : { text: newText }),
+        },
+      });
+      toast(login ? `Login details sent to ${target.name}` : `Message sent to ${target.name}`);
+      setNewText('');
+      setLoginPassword('');
+      setComposeMode('MESSAGE');
+      reload();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not send the message');
+    } finally {
+      setNewSending(false);
     }
   };
 
@@ -807,9 +874,157 @@ export default function Messages() {
           ))}
         </div>
 
+        {/* A direct chat with no stored message still needs a first one: pick
+            a joined person, then write — or (SYSTEM_ADMIN only) let the server
+            compose the login details the person signs in with. */}
+        {canAnswer && composerFor === 'direct' && !replyTo && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void sendNew();
+            }}
+            className="border-t border-slate-200 bg-white px-3 py-2.5 sm:px-6 sm:py-3"
+          >
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="min-w-[240px] flex-1">
+                <label htmlFor="new-to" className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400">
+                  To — a joined employee
+                </label>
+                <select
+                  id="new-to"
+                  value={to}
+                  onChange={(e) => setTo(e.target.value)}
+                  className="w-full rounded-[10px] border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none transition-colors focus:border-blue-400"
+                >
+                  <option value="">— Choose a Telegram-linked account —</option>
+                  {recipients.some((r) => r.kind === 'user') && (
+                    <optgroup label="System users">
+                      {recipients.filter((r) => r.kind === 'user').map((r) => (
+                        <option key={`user:${r.id}`} value={`user:${r.id}`}>
+                          {r.name} ({r.username ?? 'no username'}){r.telegramUsername ? ` · @${r.telegramUsername}` : ''}{r.subtitle ? ` · ${r.subtitle}` : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {recipients.some((r) => r.kind === 'driver') && (
+                    <optgroup label="Drivers">
+                      {recipients.filter((r) => r.kind === 'driver').map((r) => (
+                        <option key={`driver:${r.id}`} value={`driver:${r.id}`}>
+                          {r.name}{r.telegramUsername ? ` · @${r.telegramUsername}` : ''}{r.subtitle ? ` · ${r.subtitle}` : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </div>
+              {sysAdmin && (
+                <div className="flex shrink-0 rounded-[10px] border border-slate-200 bg-slate-50 p-0.5" role="group" aria-label="Message type">
+                  {([
+                    { key: 'MESSAGE', label: 'Message' },
+                    { key: 'LOGIN', label: 'Login details' },
+                  ] as const).map((m) => (
+                    <button
+                      key={m.key}
+                      type="button"
+                      onClick={() => setComposeMode(m.key)}
+                      aria-pressed={composeMode === m.key}
+                      title={
+                        m.key === 'LOGIN'
+                          ? 'Send the AMS URL, the account username and the password typed below'
+                          : 'Write a normal direct message'
+                      }
+                      className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                        composeMode === m.key ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {loginMode ? (
+              <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                <label className="block text-[11px] text-slate-500">
+                  Login URL
+                  <input
+                    value={loginUrl}
+                    onChange={(e) => setLoginUrl(e.target.value)}
+                    placeholder="http://192.168.100.117"
+                    autoComplete="off"
+                    className="mt-1 w-full rounded-[10px] border border-slate-200 px-3 py-2.5 text-sm text-slate-800 outline-none transition-colors focus:border-blue-400"
+                  />
+                </label>
+                <div className="block text-[11px] text-slate-500">
+                  Username (from the linked account)
+                  <div
+                    className="mt-1 truncate rounded-[10px] border border-slate-100 bg-slate-50 px-3 py-2.5 font-mono text-sm text-slate-700"
+                    title={newTarget?.username ?? ''}
+                  >
+                    {newTarget?.kind === 'user' ? newTarget.username : 'choose a system user'}
+                  </div>
+                </div>
+                <label className="block text-[11px] text-slate-500">
+                  Password (typed here, sent once)
+                  <input
+                    type="password"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    autoComplete="new-password"
+                    placeholder="the account's password"
+                    className="mt-1 w-full rounded-[10px] border border-slate-200 px-3 py-2.5 font-mono text-sm text-slate-800 outline-none transition-colors focus:border-blue-400"
+                  />
+                </label>
+              </div>
+            ) : (
+              <textarea
+                id="new-text"
+                rows={2}
+                value={newText}
+                onChange={(e) => setNewText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void sendNew();
+                  }
+                }}
+                disabled={newSending || !newTarget}
+                placeholder={
+                  newTarget
+                    ? `Write to ${newTarget.name}…  (Enter sends, Shift+Enter adds a line)`
+                    : 'Choose a joined employee above to start the chat'
+                }
+                className="mt-2 max-h-32 min-h-[46px] w-full resize-y rounded-[10px] border border-slate-200 px-3 py-2.5 text-sm text-slate-800 outline-none transition-colors focus:border-blue-400 disabled:bg-slate-50"
+              />
+            )}
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                type="submit"
+                disabled={newSending || !canSendNew}
+                title={
+                  canSendNew
+                    ? undefined
+                    : loginMode
+                      ? 'Pick a system user; login details also need a full URL and the password'
+                      : 'Pick a recipient and write a message'
+                }
+                className="inline-flex h-[42px] shrink-0 items-center gap-1.5 rounded-[10px] bg-blue-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-default disabled:bg-slate-200 disabled:text-slate-400"
+              >
+                {newSending ? 'Sending…' : loginMode ? 'Send login details' : 'Send'}
+              </button>
+              <p className="text-[11px] text-slate-400">
+                {loginMode
+                  ? 'The server composes the message from the URL, the account username and the password you type — only a System Admin can send it.'
+                  : `${recipients.length} joined account${recipients.length === 1 ? '' : 's'} can receive a direct message; only a linked chat can be written to.`}
+              </p>
+            </div>
+          </form>
+        )}
+
         {/* Vehicle trips and "All messages" never get a composer: a reply there
             would land in a chat a trip flow is still holding for an answer. */}
-        {canAnswer && (
+        {canAnswer && (composerFor === 'thread' || !!replyTo) && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
