@@ -1396,10 +1396,11 @@ export default function Fleet() {
                   </div>
                   {v.dispatchBlocked && (
                     <div
-                      className="text-[10px] font-semibold text-red-600 whitespace-nowrap"
+                      className="flex items-center gap-1 text-[10px] font-semibold text-red-600 whitespace-nowrap"
                       title={v.dispatchBlockReason ?? ''}
                     >
-                      ⛔ blocked
+                      <NavGlyph name="ban" className="w-3 h-3 shrink-0" />
+                      <span>blocked</span>
                     </div>
                   )}
                 </td>
@@ -1412,7 +1413,11 @@ export default function Fleet() {
                     v.year ? String(v.year) : '',
                     v.fuelType ?? '',
                   ].filter(Boolean).join(' · ') || '—'}
-                  {v.vin ? <span title={`VIN: ${v.vin}`}> · 🪪</span> : null}
+                  {v.vin ? (
+                    <span className="inline-flex items-center gap-1 align-middle" title={`VIN: ${v.vin}`}>
+                      · <NavGlyph name="idCard" className="w-3 h-3" />
+                    </span>
+                  ) : null}
                 </td>
                 <td className="px-4 py-3">{v.driver?.name ?? '—'}</td>
                 <td className="px-4 py-3">
@@ -1423,7 +1428,12 @@ export default function Fleet() {
                   <Badge color={VEHICLE_STATUS[v.status] ?? 'gray'}>{v.status}</Badge>
                   {v.overdueReturn && (
                     <div className="mt-1" title="Departure recorded, no return yet — close the trip to free the car">
-                      <Badge color="red">⚠ Overdue return</Badge>
+                      <Badge color="red">
+                        <span className="inline-flex items-center gap-1">
+                          <NavGlyph name="alert" className="w-3 h-3 shrink-0" />
+                          <span>Overdue return</span>
+                        </span>
+                      </Badge>
                     </div>
                   )}
                 </td>
@@ -1635,7 +1645,12 @@ export default function Fleet() {
             {timetable ? `: Full Day ${timetable.fullStart}–${timetable.fullEnd} · Morning ${timetable.morningStart}–${timetable.morningEnd} · Evening ${timetable.eveningStart}–${timetable.eveningEnd}` : ' (Settings → Company Time Table)'}. Status auto-restores to Available after the range's End Time.
           </div>
         </div>
-        <Button onClick={() => { setAbsenceForm({ driverId: '', date: '', dayType: 'FULL', period: 'MORNING', reason: '' }); setModalError(''); setAbsenceModal(true); }}>＋ Record leave</Button>
+        <Button onClick={() => { setAbsenceForm({ driverId: '', date: '', dayType: 'FULL', period: 'MORNING', reason: '' }); setModalError(''); setAbsenceModal(true); }}>
+          <span className="inline-flex items-center gap-1">
+            <NavGlyph name="plus" className="w-4 h-4 shrink-0" />
+            <span>Record leave</span>
+          </span>
+        </Button>
       </div>
       ) : (
         <Empty label="Only fleet managers can manage driver absences." />
@@ -1716,7 +1731,12 @@ export default function Fleet() {
           <div className="text-xs font-semibold text-gray-500 uppercase mb-1">Block a vehicle for a known period (service, inspection, repair) — the car is skipped in pickers and shown as blocked on the fleet card</div>
           <div className="text-xs text-gray-400">Existing bookings inside the window are NOT cancelled — the confirmation lists them so you can reshuffle. Assignments into a blocked window are refused.</div>
         </div>
-        <Button onClick={() => { setVuForm({ vehicleId: '', startsAt: '', endsAt: '', reason: '' }); setModalError(''); setVuModal(true); }}>＋ Block vehicle</Button>
+        <Button onClick={() => { setVuForm({ vehicleId: '', startsAt: '', endsAt: '', reason: '' }); setModalError(''); setVuModal(true); }}>
+          <span className="inline-flex items-center gap-1">
+            <NavGlyph name="plus" className="w-4 h-4 shrink-0" />
+            <span>Block vehicle</span>
+          </span>
+        </Button>
       </div>
       ) : (
         <Empty label="Only fleet managers can manage vehicle unavailability windows." />
@@ -1782,19 +1802,20 @@ export default function Fleet() {
       {fleetTab === 'setup' && (canManage || canSetup) && (
         <div className="flex flex-wrap gap-1 mb-3" role="tablist" aria-label="Setup sections">
           {([
-            { id: 'types' as const, label: '🚗 Vehicle types', count: types.length },
-            { id: 'docs' as const, label: '📄 Document types', count: docTypes.length },
+            { id: 'types' as const, icon: 'car' as const, label: 'Vehicle types', count: types.length },
+            { id: 'docs' as const, icon: 'fileText' as const, label: 'Document types', count: docTypes.length },
           ]).map((t) => (
             <button
               key={t.id}
               role="tab"
               aria-selected={setupSub === t.id}
-              className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
                 setupSub === t.id ? 'bg-yellow-50 border-yellow-300 text-yellow-800' : 'border-gray-200 text-gray-500 hover:bg-gray-50'
               }`}
               onClick={() => setSetupSub(t.id)}
             >
-              {t.label} ({t.count})
+              <NavGlyph name={t.icon} className="w-3.5 h-3.5 shrink-0" />
+              <span>{t.label} ({t.count})</span>
             </button>
           ))}
         </div>

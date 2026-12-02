@@ -49,7 +49,10 @@ export type NavIconName =
   | 'calendar'
   | 'download'
   | 'camera'
-  | 'clock';
+  | 'clock'
+  | 'ban'
+  | 'alert'
+  | 'plus';
 
 const glyphs: Record<NavIconName, ReactNode> = {
   dashboard: (
@@ -300,6 +303,24 @@ const glyphs: Record<NavIconName, ReactNode> = {
     <>
       <circle cx="12" cy="12" r="8.5" />
       <path d="M12 7.5V12l3 1.8" />
+    </>
+  ),
+  ban: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="m6 18 12-12" />
+    </>
+  ),
+  alert: (
+    <>
+      <path d="M12 4.2 20.8 19.5H3.2z" />
+      <path d="M12 9.6v4.2" />
+      <path d="M12 16.8h.01" />
+    </>
+  ),
+  plus: (
+    <>
+      <path d="M12 5v14M5 12h14" />
     </>
   ),
 };
