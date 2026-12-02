@@ -156,7 +156,7 @@ export class TripRemindersService {
 
         // RBAC-native: whoever can assign cars/trips gets the no-ack escalation
         const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
-        const title = `⏰ Driver has not acknowledged — ${a.request.docNumber}`;
+        const title = `Driver has not acknowledged — ${a.request.docNumber}`;
         const body = `${a.driver.name} has not tapped ✓ Noted for the trip that started ${when} (vehicle ${a.vehicle?.vehicleNo ?? '—'}). ${a.driver.telegramChatId ? 'Driver was reminded on Telegram.' : 'Driver has no Telegram link — reach them directly.'}`;
         await this.notifications.notifyMany(adminIds, {
           type: 'ESCALATED' as never,
@@ -407,7 +407,7 @@ export class TripRemindersService {
           const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
           await this.notifications.notifyMany(adminIds.filter((id) => id !== a.request.requesterId), {
             type: 'TRIP_COMPLETED' as never,
-            title: `⏰ Window ended — ${a.request.docNumber}`,
+            title: `Window ended — ${a.request.docNumber}`,
             body: `${a.vehicle?.vehicleNo ?? 'The vehicle'} / ${a.driver?.name ?? 'the driver'} were assigned, but nobody confirmed the trip, so the booking was released and the car returned to the pool. Assign again if the ride still has to happen.`,
             link: `/requests/${a.requestId}`,
             requestId: a.requestId,
@@ -729,7 +729,7 @@ export class TripRemindersService {
           data: {
             userId: r.requesterId,
             type: 'CANCELLED' as never,
-            title: `⌛ Request expired — ${r.docNumber}`,
+            title: `Request expired — ${r.docNumber}`,
             body: everAssigned
               ? 'A car and driver were assigned, but the trip was never confirmed. The window has passed, so the request was closed — submit a new one if the ride is still needed.'
               : 'No vehicle was assigned before the trip window ended, so the request was closed automatically. Submit a new request if you still need the car.',
@@ -745,7 +745,7 @@ export class TripRemindersService {
           const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
           await this.notifications.notifyMany(adminIds.filter((id) => id !== r.requesterId), {
             type: 'CANCELLED' as never,
-            title: `⌛ Closed unserved — ${r.docNumber}`,
+            title: `Closed unserved — ${r.docNumber}`,
             body: everAssigned
               ? 'A car and driver were assigned but the driver never confirmed the trip, and the window has now passed — the request was closed.'
               : 'The trip window ended with no vehicle assigned, so the request was closed unserved.',
@@ -898,7 +898,7 @@ export class TripRemindersService {
         if (adminIds.length > 0) {
           await this.notifications.notifyMany(adminIds, {
             type: REMINDER_TYPE as never,
-            title: `🛣️ Odometer missing — ${a.request.docNumber}`,
+            title: `Odometer missing — ${a.request.docNumber}`,
             body: `${a.vehicle?.vehicleNo ?? 'The vehicle'}${a.driver?.name ? ` (${a.driver.name})` : ''} has no ${missing.join(' and ')}. Open the car panel, enter the kilo and attach the dashboard photo so the monthly usage stays correct.`,
             link: `/requests/${a.request.id}`,
             requestId: a.request.id,

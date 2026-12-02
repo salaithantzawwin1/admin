@@ -923,7 +923,7 @@ export class AnnouncementsService {
         select: { id: true, fullName: true },
       });
       const who = names.map((n) => n.fullName).join(', ');
-      const title = `⏰ ${pending.length} still unacked — ${a.title}`;
+      const title = `${pending.length} still unacked — ${a.title}`;
       const body = [
         `${a.code} · ${a.priority} · published over 24 h ago`,
         `${pending.length} of ${audience.length} have not acknowledged`,

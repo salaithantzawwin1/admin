@@ -2281,8 +2281,8 @@ export class CarsService {
       ? `⚠️ Driver clash: they are also booked on ${driverClash.request.docNumber} from ${yangonShort(driverClash.startDate)} — one driver cannot take both, reassign or shift that trip.`
       : null;
     const title = driverClash
-      ? `⏰ Delay + driver clash — ${assignment.request.docNumber}`
-      : `⏰ Delay reported — ${assignment.request.docNumber}`;
+      ? `Delay + driver clash — ${assignment.request.docNumber}`
+      : `Delay reported — ${assignment.request.docNumber}`;
     const body = [
       late
         ? `Driver reports the car (${veh}) will be back around ${when} — past the planned ${plannedTxt}. The car stays blocked until then (or Back at Office).`

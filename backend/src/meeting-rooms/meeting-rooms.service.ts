@@ -575,7 +575,7 @@ export class MeetingRoomsService {
       .join('\n');
     await this.notifications.notifyMany(userIds, {
       type: 'REMINDER',
-      title: `⏰ ${rows.length} approved meeting(s) still waiting for a room`,
+      title: `${rows.length} approved meeting(s) still waiting for a room`,
       body: `Waiting more than 24h without a room assignment:\n${list}`,
       link: '/meeting-rooms?tab=requests',
     });
