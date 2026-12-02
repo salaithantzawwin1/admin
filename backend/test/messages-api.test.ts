@@ -98,6 +98,15 @@ function makePrisma(opts: {
           .sort((x, y) => y.receivedAt.getTime() - x.receivedAt.getTime())
           .slice(a.skip ?? 0, (a.skip ?? 0) + (a.take ?? 50));
       },
+      // bucket() asks for the newest row of one slice (`_max.receivedAt`)
+      aggregate: async (a: any) => {
+        const matched = opts.rows.filter((r) => matches(r, a.where));
+        const newest = matched.reduce<Date | null>(
+          (max, r) => (!max || r.receivedAt > max ? r.receivedAt : max),
+          null,
+        );
+        return { _max: { receivedAt: newest } };
+      },
       findUnique: async (a: any) => opts.rows.find((r) => r.id === a.where.id) ?? null,
       update: async (a: any) => {
         calls.update = a;
