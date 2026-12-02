@@ -414,6 +414,23 @@ export default function Messages() {
       .catch(() => setRecipients([]));
   }, [canReply]);
 
+  // Login details go out over Telegram to someone who is not sitting in the
+  // browser, so the URL must be the address people actually use (Settings →
+  // Telegram → AMS web URL), not the host the admin happens to be on — the :8030
+  // testing port would send a link nobody else can open. The field stays
+  // editable, and the current origin is only the fallback when none is saved.
+  useEffect(() => {
+    if (!sysAdmin) return;
+    api<{ webUrl?: string }>('/settings/telegram')
+      .then((cfg) => {
+        const url = (cfg.webUrl ?? '').trim().replace(/\/$/, '');
+        if (/^https?:\/\/\S+$/i.test(url)) {
+          setLoginUrl((current) => (current === window.location.origin ? url : current));
+        }
+      })
+      .catch(() => {});
+  }, [sysAdmin]);
+
   // a transcript belongs at its newest end — unless a slice was just prepended
   useEffect(() => {
     const el = bodyRef.current;
@@ -975,6 +992,9 @@ export default function Messages() {
                     placeholder="the account's password"
                     className="mt-1 w-full rounded-[10px] border border-slate-200 px-3 py-2.5 font-mono text-sm text-slate-800 outline-none transition-colors focus:border-blue-400"
                   />
+                  <span className="mt-1 block text-[11px] text-slate-400">
+                    Sent to Telegram once; the transcript keeps it masked.
+                  </span>
                 </label>
               </div>
             ) : (

@@ -36,6 +36,21 @@ const PAGE_SIZE_DEFAULT = 50;
 const PAGE_SIZE_MAX = 100;
 
 /**
+ * The login template is the only message that carries a credential. Telegram
+ * gets the full text, but the transcript is readable by everyone holding
+ * `messages.read` — including the stored row — so the password line is masked
+ * before the row is written, and again when a row written before this rule is
+ * listed.
+ */
+const LOGIN_TEXT_START = '🔐 AMS — login details';
+const PASSWORD_MASK = '••••••••';
+
+function maskLoginPassword(text: string): string {
+  if (!text.startsWith(LOGIN_TEXT_START)) return text;
+  return text.replace(/^(Password:\s*).*$/m, `$1${PASSWORD_MASK}`);
+}
+
+/**
  * Read side of the subscriber inbox (plan §8 / P5).
  *
  * `telegram_inbound_messages` is written by the capture path (P4) and is
@@ -340,7 +355,7 @@ export class MessagesService {
           linked: !!(r.userId || r.driverId),
         },
         kind: r.kind,
-        text: r.text,
+        text: r.text === null ? null : maskLoginPassword(r.text),
         photo: r.photoFileId
           ? { fileId: r.photoFileId, width: r.photoWidth, height: r.photoHeight }
           : null,
@@ -578,7 +593,8 @@ export class MessagesService {
         userId: actor.userId,
         senderName: actor.username,
         kind: 'TEXT',
-        text,
+        // Telegram already got the full text; the transcript keeps the mask
+        text: maskLoginPassword(text),
         announcementId: null,
         handledBy: 'GENERAL',
         direction: 'OUT',
