@@ -364,12 +364,32 @@ async function main() {
   await test('readAll(): clears only NEW rows, and General means announcementId IS NULL', async () => {
     const h = makePrisma({ rows: baseRows });
     const svc = new MessagesService(h.prisma);
-    assert.deepStrictEqual(await svc.readAll('none', 'u-9'), { updated: 1 });
+    assert.deepStrictEqual(await svc.readAll({ announcementId: 'none' }, 'u-9'), { updated: 1 });
     assert.strictEqual(h.calls.updateMany.where.state, 'NEW', 'an existing read is never overwritten');
     assert.strictEqual(h.calls.updateMany.where.announcementId, null);
     assert.strictEqual(h.calls.updateMany.data.readById, 'u-9');
-    assert.strictEqual((await svc.readAll(ANN_A, 'u-9')).updated, 2);
+    assert.strictEqual((await svc.readAll({ announcementId: ANN_A }, 'u-9')).updated, 2);
     assert.strictEqual(h.calls.updateMany.where.announcementId, ANN_A);
+  });
+
+  await test('readAll(): the chip and the search clear only what they count', async () => {
+    const rows = [
+      row({ id: 'odo1', handledBy: 'ODOMETER', text: 'Odometer 167396', state: 'NEW' }),
+      row({ id: 'odo2', handledBy: 'ODOMETER', text: 'Odometer 167397', state: 'NEW' }),
+      row({ id: 'gen1', handledBy: 'GENERAL', text: 'Odometer 167396', state: 'NEW' }),
+      row({ id: 'odo3', handledBy: 'ODOMETER', text: 'Odometer 167396', state: 'READ' }),
+    ];
+    const h = makePrisma({ rows });
+    const svc = new MessagesService(h.prisma);
+
+    assert.deepStrictEqual(await svc.readAll({ handledBy: 'ODOMETER', q: '167396' }, 'u-9'), { updated: 1 });
+    assert.strictEqual(h.calls.updateMany.where.state, 'NEW');
+    assert.ok(Array.isArray(h.calls.updateMany.where.AND), 'chip + search compose as AND, not last-wins');
+    assert.deepStrictEqual(await svc.readAll({ source: 'direct', q: '167396' }, 'u-9'), { updated: 1 });
+    await assert.rejects(
+      () => svc.readAll({ handledBy: 'MAYBE' }, 'u-9'),
+      (e: any) => e instanceof BadRequestException && /must be one of/.test(e.message),
+    );
   });
 
   await test('handledBy=IN_PROGRESS is the flow-took-it filter, not replies or plain chat', async () => {

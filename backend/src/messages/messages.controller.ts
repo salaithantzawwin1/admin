@@ -110,7 +110,9 @@ export class MessagesController {
   }
 
   @Post('read-all')
-  readAll(@Req() req, @Query('announcementId') announcementId?: string, @Query('source') source?: string) {
-    return this.messages.readAll(announcementId, req.user.id, source);
+  readAll(@Req() req, @Query() query: MessageQuery) {
+    // every filter the list understands (`q`, `handledBy`, `source`, thread,
+    // `ack`) — "Mark these N read" clears exactly the view it counts
+    return this.messages.readAll(query, req.user.id);
   }
 }

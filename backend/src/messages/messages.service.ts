@@ -243,15 +243,14 @@ export class MessagesService {
   // ---------- GET /messages ----------
 
   /**
-   * Paged messages, newest first. Sender identity is joined here (the table only
-   * stores ids) and `ackAt` comes from the announcement read/ack record of that
-   * same sender, so the tab can show "answered + acknowledged" on one row.
+   * The one place an inbox query becomes SQL. `list()` adds `state` on top (a
+   * view-only filter); bucket, thread, chips, search and ack all live here, so
+   * "Mark these N read" clears exactly the rows on screen instead of a second
+   * copy of the same rules drifting away from this one.
    */
-  async list(query: MessageQuery) {
+  private async messageWhere(query: MessageQuery): Promise<Prisma.TelegramInboundMessageWhereInput> {
     const kind = this.oneOf<InboundMessageKind>(query.kind, KINDS, 'kind');
-    const state = this.oneOf<InboundMessageState>(query.state, STATES, 'state');
     const ack = this.oneOf(query.ack, ['pending'] as const, 'ack');
-    const { page, pageSize, skip } = this.paging(query);
     // An inbox filter, not a query language: trim and clip the search instead of
     // failing a request the admin typed into a box.
     const q = (query.q ?? '').trim().slice(0, 100);
@@ -295,11 +294,24 @@ export class MessagesService {
         ],
       });
     }
-    const where: Prisma.TelegramInboundMessageWhereInput = {
+    return {
       ...(source === 'direct' ? {} : this.threadFilter(query.announcementId)),
       ...(kind ? { kind } : {}),
-      ...(state ? { state } : {}),
       ...(and.length ? { AND: and } : {}),
+    };
+  }
+
+  /**
+   * Paged messages, newest first. Sender identity is joined here (the table only
+   * stores ids) and `ackAt` comes from the announcement read/ack record of that
+   * same sender, so the tab can show "answered + acknowledged" on one row.
+   */
+  async list(query: MessageQuery) {
+    const state = this.oneOf<InboundMessageState>(query.state, STATES, 'state');
+    const { page, pageSize, skip } = this.paging(query);
+    const where: Prisma.TelegramInboundMessageWhereInput = {
+      ...(await this.messageWhere(query)),
+      ...(state ? { state } : {}),
     };
 
     const [total, unread, rows] = await Promise.all([
@@ -765,14 +777,11 @@ export class MessagesService {
    * (no param / `all`). Only NEW rows are touched, so the who/when of an earlier
    * read is never overwritten.
    */
-  async readAll(announcementId: string | undefined, userId: string, source?: string) {
-    const bucket = this.oneOf(source, ['trips', 'direct'] as const, 'source');
+  async readAll(query: MessageQuery, userId: string) {
+    // the SAME where the list built: a chip or a search clears exactly what it
+    // counts, and a stale `state`/paging parameter cannot widen it
     const where: Prisma.TelegramInboundMessageWhereInput = {
-      ...(bucket === 'direct' ? {} : this.threadFilter(announcementId)),
-      ...(bucket === 'trips' ? { handledBy: { notIn: ['GENERAL', 'ANNOUNCEMENT_REPLY'] } } : {}),
-      ...(bucket === 'direct'
-        ? { announcementId: null, handledBy: { in: ['GENERAL', 'ANNOUNCEMENT_REPLY'] } }
-        : {}),
+      ...(await this.messageWhere(query)),
       state: 'NEW',
     };
     const { count } = await this.prisma.telegramInboundMessage.updateMany({
