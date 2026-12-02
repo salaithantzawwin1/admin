@@ -629,7 +629,7 @@ export default function Messages() {
     // One screen, no page scroll: the buckets and the transcript share the
     // height left by the real header (a Layout CSS var), so the composer stays
     // at the bottom of the card instead of leaving a white strip below it.
-    <div className="flex min-h-0 flex-col gap-4 md:h-[calc(100dvh-var(--ams-header-h,64px)-3rem)] md:min-h-[24rem]">
+    <div className="flex h-[calc(100dvh-var(--ams-header-h,64px)-1.5rem)] min-h-0 flex-col gap-4 md:h-[calc(100dvh-var(--ams-header-h,64px)-3rem)] md:min-h-[24rem]">
       {/* ---------------- buckets + threads ---------------- */}
       <aside className="flex w-full flex-col gap-1.5 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
         {/* The three buckets are filters of one inbox, not separate pages, so they
