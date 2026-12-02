@@ -1,4 +1,4 @@
-import { Controller, Get, OnModuleDestroy, Req, Sse } from '@nestjs/common';
+import { Controller, Get, Header, OnModuleDestroy, Req, Sse } from '@nestjs/common';
 import { map, Observable } from 'rxjs';
 import { EventsService, AmsEvent } from './events.service';
 
@@ -35,6 +35,9 @@ export class EventsController implements OnModuleDestroy {
 
   @Get()
   @Sse()
+  // tell nginx not to buffer the stream (its own proxy_buffering is off too, so
+  // a config copy that misses that block still delivers events)
+  @Header('X-Accel-Buffering', 'no')
   stream(@Req() req: { user: { id: string } }): Observable<{ data: AmsEvent }> {
     return this.events.subscribeUser(req.user.id).pipe(map((evt) => ({ data: evt })));
   }

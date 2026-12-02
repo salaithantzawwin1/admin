@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, getUser, hasPermission, hasRole, refreshSession } from '../api';
 import { PageLoader } from '../components/ui';
 import { toast } from '../components/Toast';
@@ -67,9 +67,15 @@ export interface MessageRow {
   readAt: string | null;
   receivedAt: string;
   ackAt: string | null;
+  /**
+   * The trip this message belongs to — resolved from the driver's assignment
+   * when it arrived. An odometer reading is just a number on its own, so the
+   * bubble shows the car and the request number behind it.
+   */
+  trip: { requestId: string; docNumber: string; vehicleNo: string | null } | null;
 }
 
-/** A joined employee/driver a new direct message can be sent to. */
+/** An AMS user or driver whose Telegram chat a new direct message can be sent to. */
 export interface Recipient {
   kind: 'user' | 'driver';
   id: string;
@@ -231,6 +237,22 @@ function Bubble({
   // the proxy accepts ?token= because an <img> cannot send a header
   const photoUrl = `/api/messages/${m.id}/photo?token=${encodeURIComponent(localStorage.getItem('ams_token') ?? '')}`;
   const out = m.direction === 'OUT';
+  // the thumbnail is only a preview: a dashboard photo has to be readable, and
+  // opening a new tab for it lost the transcript. Escape (capture phase, so the
+  // page's own shortcuts stay quiet) or a click on the backdrop closes it.
+  const [lightbox, setLightbox] = useState(false);
+  const [actualSize, setActualSize] = useState(false);
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      setLightbox(false);
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [lightbox]);
   return (
     <div className="group relative flex">
     <div
@@ -265,22 +287,93 @@ function Bubble({
         </span>
       )}
       {m.kind === 'PHOTO' && (
-        <a
-          href={photoUrl}
-          target="_blank"
-          rel="noreferrer"
-          className={`block w-full max-w-[300px] overflow-hidden rounded-[10px] border border-slate-200 leading-none ${
-            m.text ? 'mt-3' : ''
-          }`}
-          aria-label="Open photo"
-        >
-          <img
-            src={photoUrl}
-            alt={`Photo from ${m.sender.name ?? 'subscriber'}`}
-            className="block h-auto w-full"
-            loading="lazy"
-          />
-        </a>
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              setActualSize(false);
+              setLightbox(true);
+            }}
+            className={`group/photo relative block w-full max-w-[300px] cursor-zoom-in overflow-hidden rounded-[10px] border border-slate-200 leading-none ${
+              m.text ? 'mt-3' : ''
+            }`}
+            aria-label={`Open photo from ${m.sender.name ?? 'subscriber'} larger`}
+          >
+            <img
+              src={photoUrl}
+              alt={`Photo from ${m.sender.name ?? 'subscriber'}`}
+              className="block h-auto w-full"
+              loading="lazy"
+            />
+            <span
+              aria-hidden="true"
+              className="absolute bottom-1.5 right-1.5 rounded-full bg-slate-900/60 px-2 py-0.5 text-[10px] font-semibold text-white opacity-0 transition-opacity group-hover/photo:opacity-100 group-focus/photo:opacity-100"
+            >
+              Zoom
+            </span>
+          </button>
+          {lightbox && (
+            <div
+              className="fixed inset-0 z-[70] flex flex-col bg-slate-900/90 p-3 sm:p-6"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Photo from ${m.sender.name ?? 'subscriber'}`}
+              onClick={() => setLightbox(false)}
+            >
+              <div className="mb-2 flex items-center gap-2 text-white">
+                <span className="min-w-0 truncate text-xs font-medium sm:text-sm">
+                  Photo from {m.sender.name ?? 'subscriber'} · {fmtTime(m.receivedAt)}
+                </span>
+                <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActualSize((v) => !v);
+                    }}
+                    aria-pressed={actualSize}
+                    className="rounded-full border border-white/30 px-2.5 py-1 text-[11px] font-semibold text-white/90 hover:bg-white/10"
+                  >
+                    {actualSize ? 'Fit to screen' : 'Actual size'}
+                  </button>
+                  <a
+                    href={photoUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    className="rounded-full border border-white/30 px-2.5 py-1 text-[11px] font-semibold text-white/90 hover:bg-white/10"
+                  >
+                    Open original
+                  </a>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLightbox(false);
+                    }}
+                    aria-label="Close photo"
+                    className="grid h-8 w-8 place-items-center rounded-full text-white/90 hover:bg-white/10"
+                  >
+                    <NavGlyph name="x" className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+              <div className="min-h-0 flex-1 overflow-auto">
+                <img
+                  src={photoUrl}
+                  alt={`Photo from ${m.sender.name ?? 'subscriber'}`}
+                  onClick={(e) => e.stopPropagation()}
+                  className={
+                    actualSize
+                      ? 'block max-w-none cursor-zoom-out'
+                      : 'm-auto block max-h-full max-w-full cursor-zoom-in object-contain'
+                  }
+                />
+              </div>
+              <p className="mt-2 text-center text-[11px] text-white/60">Esc or click outside to close</p>
+            </div>
+          )}
+        </>
       )}
       {m.kind === 'DOCUMENT' && (
         <a
@@ -291,11 +384,30 @@ function Bubble({
           <span className="truncate">{m.documentName ?? 'Document'}</span>
         </a>
       )}
-      {m.handledBy !== 'GENERAL' && m.handledBy !== 'ANNOUNCEMENT_REPLY' && (
-        <span className="mt-2 inline-block rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">
-          {m.handledBy.toLowerCase().replace(/_/g, ' ')}
-        </span>
-      )}
+      {(m.handledBy !== 'GENERAL' && m.handledBy !== 'ANNOUNCEMENT_REPLY') || m.trip ? (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {m.handledBy !== 'GENERAL' && m.handledBy !== 'ANNOUNCEMENT_REPLY' && (
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">
+              {m.handledBy.toLowerCase().replace(/_/g, ' ')}
+            </span>
+          )}
+          {m.trip && (
+            // the number in the bubble means nothing on its own — name the car
+            // and the request, and make the chip the way into the trip
+            <Link
+              to={`/requests/${m.trip.requestId}`}
+              className="inline-flex max-w-full items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 hover:text-blue-800"
+              title={`Open trip ${m.trip.docNumber}`}
+            >
+              <NavGlyph name="car" className="h-3 w-3 shrink-0" />
+              <span className="truncate">
+                {m.trip.vehicleNo ? `${m.trip.vehicleNo} · ` : ''}
+                {m.trip.docNumber}
+              </span>
+            </Link>
+          )}
+        </div>
+      ) : null}
     </div>
       {/* One reply control per incoming bubble, in a hover toolbar — the ghost
           icon that used to float beside the bubble never said what it did. A
@@ -400,6 +512,10 @@ export default function Messages() {
   const bodyRef = useRef<HTMLDivElement | null>(null);
   // set before "load older" so the extra slice does not yank the transcript to the end
   const keepScroll = useRef<{ height: number; top: number } | null>(null);
+  // a background refresh (live signal / poll) must not blank the transcript and
+  // put the spinner back, and must not drag a reader who scrolled up to the end
+  const softRef = useRef(false);
+  const noScrollRef = useRef(false);
 
   // One key for the open view: the effect refetches when it changes and not when
   // a click re-selects the bucket already showing.
@@ -429,12 +545,18 @@ export default function Messages() {
     // slow answer for a bucket the admin already left must not win: clear on
     // entry, and drop anything that arrives after the view changed.
     let live = true;
-    setLoading(true);
-    setItems([]);
-    setTotal(0);
-    setUnread(0);
+    const soft = softRef.current;
+    softRef.current = false;
+    const atBottom = !bodyRef.current || bodyRef.current.scrollHeight - bodyRef.current.scrollTop - bodyRef.current.clientHeight < 120;
+    if (!soft) {
+      setLoading(true);
+      setItems([]);
+      setTotal(0);
+      setUnread(0);
+      setPage(1);
+    }
     setError('');
-    setPage(1);
+    if (soft && !atBottom) noScrollRef.current = true;
 
     const p = new URLSearchParams({ page: '1', pageSize: String(PAGE_SIZE) });
     if (viewKey.startsWith('thread:')) p.set('announcementId', viewKey.slice('thread:'.length));
@@ -464,8 +586,24 @@ export default function Messages() {
     };
   }, [viewKey, filter, tick, searchTerm]);
 
-  // a subscriber messaged the bot: refetch whichever slice is open
-  useLiveReload(['message.new'], reload);
+  // A subscriber messaged the bot: refetch whichever slice is open without a
+  // spinner, and say so — the page used to need a manual refresh to find out.
+  useLiveReload(['message.new'], () => {
+    softRef.current = true;
+    reload();
+    toast('New message received', 'info');
+  });
+
+  // The socket can be blocked by a proxy that buffers it; this slow poll is the
+  // fallback the hook documents, and the page had none of its own.
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (document.hidden) return;
+      softRef.current = true;
+      reload();
+    }, 20_000);
+    return () => window.clearInterval(id);
+  }, [reload]);
 
   // an existing session carries the permissions it logged in with, so a freshly
   // granted messages.reply would stay invisible until the next sign-in
@@ -517,7 +655,7 @@ export default function Messages() {
     };
   }, [newOpen]);
 
-  // who a direct message can reach: every user/driver with a linked chat
+  // who a direct message can reach: every user/driver whose Telegram chat is linked
   useEffect(() => {
     if (!canReply) return;
     api<Recipient[]>('/messages/recipients')
@@ -549,6 +687,9 @@ export default function Messages() {
     if (keep) {
       el.scrollTop = keep.top + (el.scrollHeight - keep.height);
       keepScroll.current = null;
+    } else if (noScrollRef.current) {
+      // a quiet refresh landed while the admin was reading older messages
+      noScrollRef.current = false;
     } else {
       el.scrollTop = el.scrollHeight;
     }
@@ -1053,7 +1194,7 @@ export default function Messages() {
                         <span className={`font-semibold ${anyUnread ? 'text-blue-700' : 'text-slate-900'}`}>{name}</span>
                         {!group.sender.linked && (
                           <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
-                            not linked
+                            Telegram not linked
                           </span>
                         )}
                         {group.sender.department && (
@@ -1129,7 +1270,7 @@ export default function Messages() {
             <div className="flex flex-wrap items-end gap-2">
               <div className="min-w-[240px] flex-1">
                 <label htmlFor="new-to" className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400">
-                  To — a joined employee
+                  To — a Telegram-linked account
                 </label>
                 <select
                   id="new-to"
@@ -1198,7 +1339,7 @@ export default function Messages() {
                   />
                 </label>
                 <div className="block text-[11px] text-slate-500">
-                  Username (from the linked account)
+                  Username (from the Telegram-linked account)
                   <div
                     className="mt-1 truncate rounded-[10px] border border-slate-100 bg-slate-50 px-3 py-2.5 font-mono text-sm text-slate-700"
                     title={newTarget?.username ?? ''}
@@ -1237,7 +1378,7 @@ export default function Messages() {
                 placeholder={
                   newTarget
                     ? `Write to ${newTarget.name}…  (Enter sends, Shift+Enter adds a line)`
-                    : 'Choose a joined employee above to start the chat'
+                    : 'Choose a Telegram-linked account above to start the chat'
                 }
                 className="mt-2 max-h-32 min-h-[46px] w-full resize-y rounded-[10px] border border-slate-200 px-3 py-2.5 text-sm text-slate-800 outline-none transition-colors focus:border-blue-400 disabled:bg-slate-50"
               />
@@ -1260,7 +1401,7 @@ export default function Messages() {
               <p className="text-[11px] text-slate-400">
                 {loginMode
                   ? 'The server composes the message from the URL, the account username and the password you type — only a System Admin can send it.'
-                  : `${recipients.length} joined account${recipients.length === 1 ? '' : 's'} can receive a direct message; only a linked chat can be written to.`}
+                  : `${recipients.length} Telegram-linked account${recipients.length === 1 ? '' : 's'} can receive a direct message.`}
               </p>
             </div>
           </form>
