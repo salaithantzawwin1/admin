@@ -274,7 +274,7 @@ export function FerryTripsPanel({
 
       {error && <div className="mb-3 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>}
 
-      <Table head={['Date', 'Driver', 'Car', 'Start km', 'End km', 'Distance', 'Status', '⚠️']}>
+      <Table head={['Date', 'Driver', 'Car', 'Start km', 'End km', 'Distance', 'Status', 'Corrected']}>
         {rows.length === 0 && (
           <tr>
             <td colSpan={8}>
