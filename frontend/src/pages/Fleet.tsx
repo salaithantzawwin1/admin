@@ -31,7 +31,7 @@ interface Driver {
   departmentId?: string | null;
   department?: { id: string; code: string; name: string } | null;
   absences?: { startsAt: string; endsAt: string; reason?: string | null }[];
-  /** live ⏰ ETA from the driver's Telegram Delay report (present when future-dated) */
+  /** live ETA pill from the driver's Telegram Delay report (present when future-dated) */
   activeEta?: string | null;
 }
 
@@ -157,7 +157,7 @@ function VehicleThumb({ row, onOpen }: { row: Vehicle; onOpen: () => void }) {
       aria-label={photo ? `View ${row.vehicleNo} photos` : `${row.vehicleNo} has no photo`}
       className="h-10 w-12 shrink-0 rounded-md border border-gray-200 bg-gray-50 overflow-hidden flex items-center justify-center text-gray-300 hover:border-yellow-500"
     >
-      {url ? <img src={url} alt="" className="h-full w-full object-cover" /> : <span className="text-lg leading-none">📷</span>}
+      {url ? <img src={url} alt="" className="h-full w-full object-cover" /> : <NavGlyph name="camera" className="w-4 h-4" />}
     </button>
   );
 }
@@ -1092,7 +1092,12 @@ export default function Fleet() {
               </div>
             </div>
             <details className="rounded-lg border border-gray-200 px-3 py-2">
-              <summary className="cursor-pointer select-none text-sm text-gray-600 font-medium">🛠 Service reminder (optional)</summary>
+              <summary className="cursor-pointer select-none text-sm text-gray-600 font-medium">
+                <span className="inline-flex items-center gap-1.5">
+                  <NavGlyph name="wrench" className="w-4 h-4 shrink-0" />
+                  <span>Service reminder (optional)</span>
+                </span>
+              </summary>
               <div className="space-y-3 pt-3">
                 <p className="text-xs text-gray-500">
                   Remind Administration once this many km have been driven since the last service. Leave both blank for no reminder.
@@ -1336,19 +1341,20 @@ export default function Fleet() {
       {/* main sub-tabs — the two tables are unrelated and each is long */}
       <div className="flex flex-wrap gap-1 mb-3" role="tablist" aria-label="Fleet sections">
         {([
-          { id: 'vehicles' as const, label: '🚚 Vehicles', count: vehicles.length },
-          { id: 'drivers' as const, label: '🧑‍✈️ Drivers', count: drivers.length },
+          { id: 'vehicles' as const, icon: 'truck' as const, label: 'Vehicles', count: vehicles.length },
+          { id: 'drivers' as const, icon: 'user' as const, label: 'Drivers', count: drivers.length },
         ]).map((t) => (
           <button
             key={t.id}
             role="tab"
             aria-selected={mainSub === t.id}
-            className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
               mainSub === t.id ? 'bg-yellow-50 border-yellow-300 text-yellow-800' : 'border-gray-200 text-gray-500 hover:bg-gray-50'
             }`}
             onClick={() => setMainSub(t.id)}
           >
-            {t.label} ({t.count})
+            <NavGlyph name={t.icon} className="w-3.5 h-3.5 shrink-0" />
+            <span>{t.label} ({t.count})</span>
           </button>
         ))}
       </div>
@@ -1530,7 +1536,10 @@ export default function Fleet() {
                   {d.telegramChatId ? (
                     <span className="text-green-700" title={`chat ${d.telegramChatId}`}>✓ {d.telegramUsername ? `@${d.telegramUsername}` : 'Linked'}</span>
                   ) : bindings[d.id]?.telegramBindCode ? (
-                    <span className="text-amber-700" title="Driver must send this code to the AMS bot via /start">⏳ Code: {bindings[d.id].telegramBindCode}</span>
+                    <span className="text-amber-700 inline-flex items-center gap-1" title="Driver must send this code to the AMS bot via /start">
+                      <NavGlyph name="clock" className="w-3.5 h-3.5 shrink-0" />
+                      <span>Code: {bindings[d.id].telegramBindCode}</span>
+                    </span>
                   ) : (
                     <span className="text-gray-400">—</span>
                   )}
@@ -1544,8 +1553,9 @@ export default function Fleet() {
                     <span className="ml-1 text-[10px] text-gray-600 bg-gray-100 border border-gray-200 rounded-full px-1.5 py-0.5" title={`From ${fmtDateTime(d.absences.find((a) => new Date(a.startsAt) > new Date())!.startsAt)}`}>leave soon</span>
                   )}
                   {d.activeEta && (
-                    <span className="ml-1 text-[10px] text-red-700 bg-red-50 border border-red-200 rounded-full px-1.5 py-0.5" title={`Driver-reported ETA ${fmtDateTime(d.activeEta)}`}>
-                      ⏰ {fmtTime(d.activeEta)}
+                    <span className="ml-1 inline-flex items-center gap-1 text-[10px] text-red-700 bg-red-50 border border-red-200 rounded-full px-1.5 py-0.5" title={`Driver-reported ETA ${fmtDateTime(d.activeEta)}`}>
+                      <NavGlyph name="clock" className="w-3 h-3 shrink-0" />
+                      <span>{fmtTime(d.activeEta)}</span>
                     </span>
                   )}
                 </td>
