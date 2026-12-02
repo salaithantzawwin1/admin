@@ -303,6 +303,30 @@ function Bubble({
   );
 }
 
+/**
+ * What a login link may point at.
+ *
+ * `Settings → Telegram → AMS web URL` is canonical — it is the address the
+ * recipient types in their own browser. A loopback value is a developer's
+ * leftover, not something to send, and with nothing saved the fallback is this
+ * host: `:8030` is only the testing mirror of production on the same machine,
+ * so the port is dropped there (a production build already runs on :80).
+ */
+const ENV_LABEL =
+  ((import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_ENV_LABEL) ?? '';
+
+function fallbackLoginUrl(): string {
+  const { protocol, hostname, port } = window.location;
+  return `${protocol}//${hostname}${port && ENV_LABEL === 'Testing' ? '' : port}`;
+}
+
+function loginUrlDefault(saved?: string): string {
+  const url = (saved ?? '').trim().replace(/\/$/, '');
+  const usable =
+    /^https?:\/\/\S+$/i.test(url) && !/^https?:\/\/(localhost|127\.0\.0\.1)(?::|\/|$)/i.test(url);
+  return usable ? url : fallbackLoginUrl();
+}
+
 export default function Messages() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -328,7 +352,7 @@ export default function Messages() {
   const [recipients, setRecipients] = useState<Recipient[]>([]);
   const [to, setTo] = useState('');
   const [composeMode, setComposeMode] = useState<'MESSAGE' | 'LOGIN'>('MESSAGE');
-  const [loginUrl, setLoginUrl] = useState(() => window.location.origin);
+  const [loginUrl, setLoginUrl] = useState(() => fallbackLoginUrl());
   const [loginPassword, setLoginPassword] = useState('');
   const [newText, setNewText] = useState('');
   const [newSending, setNewSending] = useState(false);
@@ -424,10 +448,9 @@ export default function Messages() {
     if (!sysAdmin) return;
     api<{ webUrl?: string }>('/settings/telegram')
       .then((cfg) => {
-        const url = (cfg.webUrl ?? '').trim().replace(/\/$/, '');
-        if (/^https?:\/\/\S+$/i.test(url)) {
-          setLoginUrl((current) => (current === window.location.origin ? url : current));
-        }
+        const url = loginUrlDefault(cfg.webUrl);
+        // do not clobber a URL the admin already typed
+        setLoginUrl((current) => (current === fallbackLoginUrl() ? url : current));
       })
       .catch(() => {});
   }, [sysAdmin]);
