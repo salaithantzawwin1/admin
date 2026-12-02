@@ -45,7 +45,9 @@ export type NavIconName =
   | 'history'
   | 'menu'
   | 'key'
-  | 'power';
+  | 'power'
+  | 'calendar'
+  | 'download';
 
 const glyphs: Record<NavIconName, ReactNode> = {
   dashboard: (
@@ -270,6 +272,20 @@ const glyphs: Record<NavIconName, ReactNode> = {
     <>
       <path d="M12 3.5V11" />
       <path d="M7.6 6.7a7 7 0 1 0 8.8 0" />
+    </>
+  ),
+  calendar: (
+    <>
+      <rect x="3.5" y="5" width="17" height="15" rx="2" />
+      <path d="M3.5 9.5h17" />
+      <path d="M8 3.5V6M16 3.5V6" />
+    </>
+  ),
+  download: (
+    <>
+      <path d="M12 4v9" />
+      <path d="m7.8 9.5 4.2 4.2 4.2-4.2" />
+      <path d="M4.5 20h15" />
     </>
   ),
 };

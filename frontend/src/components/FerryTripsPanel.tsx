@@ -3,6 +3,7 @@ import { api, getToken } from '../api';
 import { Badge, Button, Card, Empty, Input, NumberField, Select, Table } from './ui';
 import { Modal } from './Modal';
 import { ConfirmDialog } from './ConfirmDialog';
+import { NavGlyph } from './NavIcons';
 import { toast } from './Toast';
 import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
 
@@ -266,7 +267,16 @@ export function FerryTripsPanel({
               Reset
             </Button>
             <Button variant="ghost" onClick={exportCsv} disabled={exporting}>
-              {exporting ? 'Exporting…' : '⬇ CSV'}
+              <span className="inline-flex items-center gap-1.5">
+                {exporting ? (
+                  'Exporting…'
+                ) : (
+                  <>
+                    <NavGlyph name="download" className="w-3.5 h-3.5 shrink-0" />
+                    <span>CSV</span>
+                  </>
+                )}
+              </span>
             </Button>
           </div>
         </div>

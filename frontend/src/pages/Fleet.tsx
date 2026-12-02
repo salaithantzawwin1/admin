@@ -11,6 +11,7 @@ import { FleetDocumentsModal, FleetDocType } from '../components/FleetDocumentsM
 import { DriverTripHistoryModal } from '../components/DriverTripHistoryModal';
 import { DriverDiscipline } from '../components/DriverDiscipline';
 import { FerryTripsPanel } from '../components/FerryTripsPanel';
+import { NavGlyph } from '../components/NavIcons';
 import { VehiclePhotosModal, VehiclePhotoMeta, useVehiclePhotoBlob } from '../components/VehiclePhotosModal';
 
 interface Driver {
@@ -570,48 +571,59 @@ export default function Fleet() {
         {(['main', 'absences'] as const).map((t) => (
           <button
             key={t}
-            className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
               fleetTab === t ? 'bg-yellow-50 border-yellow-300 text-yellow-800' : 'border-gray-200 text-gray-500 hover:bg-gray-50'
             }`}
             onClick={() => setFleetTab(t)}
           >
-            {t === 'main' ? 'Vehicles & Drivers' : `🗓 Driver Absences (${absences.filter((a) => a.status === 'ACTIVE').length})`}
+            {t === 'main' ? (
+              'Vehicles & Drivers'
+            ) : (
+              <>
+                <NavGlyph name="calendar" className="w-3.5 h-3.5 shrink-0" />
+                <span>{`Driver Absences (${absences.filter((a) => a.status === 'ACTIVE').length})`}</span>
+              </>
+            )}
           </button>
         ))}
         <button
-          className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
             fleetTab === 'unavail' ? 'bg-yellow-50 border-yellow-300 text-yellow-800' : 'border-gray-200 text-gray-500 hover:bg-gray-50'
           }`}
           onClick={() => setFleetTab('unavail')}
         >
-          {`🛠 Vehicle Blocks (${vUnavails.filter((u) => u.status === 'ACTIVE').length})`}
+          <NavGlyph name="wrench" className="w-3.5 h-3.5 shrink-0" />
+          <span>{`Vehicle Blocks (${vUnavails.filter((u) => u.status === 'ACTIVE').length})`}</span>
         </button>
         <button
-          className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
             fleetTab === 'misses' ? 'bg-yellow-50 border-yellow-300 text-yellow-800' : 'border-gray-200 text-gray-500 hover:bg-gray-50'
           }`}
           onClick={() => setFleetTab('misses')}
         >
-          📋 Driver discipline
+          <NavGlyph name="clipboard" className="w-3.5 h-3.5 shrink-0" />
+          <span>Driver discipline</span>
         </button>
         {canFerry && (
           <button
-            className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
               fleetTab === 'ferry' ? 'bg-yellow-50 border-yellow-300 text-yellow-800' : 'border-gray-200 text-gray-500 hover:bg-gray-50'
             }`}
             onClick={() => setFleetTab('ferry')}
           >
-            ⛴ Ferry trips
+            <NavGlyph name="ship" className="w-3.5 h-3.5 shrink-0" />
+            <span>Ferry trips</span>
           </button>
         )}
         {canSetup && (
           <button
-            className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
               fleetTab === 'setup' ? 'bg-yellow-50 border-yellow-300 text-yellow-800' : 'border-gray-200 text-gray-500 hover:bg-gray-50'
             }`}
             onClick={() => setFleetTab('setup')}
           >
-            ⚙ Setup
+            <NavGlyph name="gear" className="w-3.5 h-3.5 shrink-0" />
+            <span>Setup</span>
           </button>
         )}
       </div>
