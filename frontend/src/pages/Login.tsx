@@ -1,7 +1,19 @@
 import { FormEvent, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { api, setSession } from '../api';
 import { Input } from '../components/ui';
+
+/**
+ * Where to land after signing in: the page RequireAuth bounced the user from
+ * (it passes `state={{ from: location }}`), else the dashboard. Only in-app
+ * paths are honoured — a state object can never send the browser off-site.
+ */
+function returnTo(state: unknown): string {
+  const from = (state as { from?: { pathname?: string; search?: string } } | null)?.from;
+  const path = typeof from?.pathname === 'string' ? from.pathname : '';
+  if (!path.startsWith('/') || path.startsWith('//') || path === '/login') return '/';
+  return `${path}${typeof from?.search === 'string' ? from.search : ''}`;
+}
 
 export default function Login() {
   const [username, setUsername] = useState('');
@@ -9,19 +21,21 @@ export default function Login() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
     setLoading(true);
     try {
+      // a stray space from copy/paste is invisible but makes the lookup miss
       const res = await api<{ accessToken: string; user: never; permissions?: string[] }>('/auth/login', {
         method: 'POST',
-        body: { username, password },
+        body: { username: username.trim(), password },
       });
       // store the user payload with fresh roles + permissions from the login response
       setSession(res.accessToken, { ...(res.user as object), permissions: res.permissions } as never);
-      navigate('/');
+      navigate(returnTo(location.state), { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed');
     } finally {
@@ -43,6 +57,15 @@ export default function Login() {
           <div>
             <label htmlFor="login-username" className="block text-sm text-gray-600 mb-1">Username</label>
             <Input id="login-username"
+              name="username"
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              required
+              minLength={3}
+              maxLength={64}
+              disabled={loading}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="username"
@@ -52,14 +75,22 @@ export default function Login() {
           <div>
             <label htmlFor="login-password" className="block text-sm text-gray-600 mb-1">Password</label>
             <Input id="login-password"
+              name="password"
               type="password"
+              autoComplete="current-password"
+              required
+              minLength={6}
+              maxLength={128}
+              disabled={loading}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
             />
           </div>
 
-          {error && <div className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>}
+          {error && (
+            <div role="alert" className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>
+          )}
 
           <button
             type="submit"
