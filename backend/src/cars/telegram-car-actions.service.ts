@@ -400,9 +400,16 @@ export class TelegramCarActionsService {
     // looking at, and repaint a DIFFERENT message, so the tap would look dead
     // while quietly wiping their answers. Nudge them to the live card instead —
     // same guard the assignment flow uses.
-    if (messageId && CAR_FORM_ACTIONS.includes(action)) {
+    if (CAR_FORM_ACTIONS.includes(action)) {
       const live = this.carCardMessages.get(chatId);
-      if (live && messageId !== live) {
+      const stale = !!(messageId && live && messageId !== live);
+      // One line per card tap: which button, which card, and whether that card
+      // was already replaced by a newer one — enough to answer "the button did
+      // nothing" without dumping the whole update.
+      this.logger.log(
+        `car card tap action=${action} card=${messageId ?? 'unknown'} stale=${stale ? 'yes' : 'no'}${stale ? ` live=${live}` : ''}`,
+      );
+      if (stale) {
         await this.telegram.answer(callbackId, '⚠️ ဒီကဒ်က ဟောင်းသွားပါပြီ — အသစ်ဆုံး ကားတောင်းခံမှု ကဒ်ကို သုံးပါ (သို့) /car ပြန်ရိုက်ပါ');
         return true;
       }
