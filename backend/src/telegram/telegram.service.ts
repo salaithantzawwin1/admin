@@ -99,6 +99,16 @@ export type InboundHandledBy =
   | 'ETA'
   | 'COMMAND';
 
+/**
+ * A kilo typed as a photo's caption ("180145", "180,145"). Telegram delivers the
+ * photo and that text as one message, so the number must count as the reading —
+ * dropping it made the driver retype a number he had already sent. null = none.
+ */
+function captionKmOf(caption: string | undefined): number | null {
+  const digits = (caption ?? '').replace(/[,\s]/g, '');
+  return /^\d{1,7}$/.test(digits) ? Number(digits) : null;
+}
+
 @Injectable()
 export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(TelegramService.name);
@@ -143,7 +153,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   ferryRef?: {
     handleCommand(chatId: string): Promise<boolean>;
     handleCallback(data: string, chatId: string): Promise<boolean>;
-    handlePhoto(chatId: string, photo: { buffer: Buffer; size: number }): Promise<boolean>;
+    handlePhoto(chatId: string, photo: { buffer: Buffer; size: number }, captionKm?: number | null): Promise<boolean>;
     handleText(chatId: string, text: string): Promise<boolean>;
     handleCancel(chatId: string): Promise<boolean>;
     hasOpenTrip(chatId: string): Promise<boolean>;
@@ -366,6 +376,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const chatId = u.message?.chat?.id != null ? String(u.message.chat.id) : null;
     if (!chatId) return;
     const text = (u.message?.text ?? u.message?.caption)?.trim();
+    const captionKm = captionKmOf(u.message?.caption);
     // 📥 Store every subscriber message FIRST — text and photos, consumed by a
     // flow or not (plan §6 / P4). Insert-only: it never changes what the update
     // does next, and it never throws into the poll loop.
@@ -384,7 +395,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // (the photo was just stored too — R2: consumed ≠ lost)
     if (u.message?.photo?.length && this.pendingOdo.has(chatId)) {
       await this.markInbound(rec?.id, 'ODOMETER');
-      await this.handleOdoPhoto(chatId, u.message.photo).catch((err) =>
+      await this.handleOdoPhoto(chatId, u.message.photo, captionKm).catch((err) =>
         this.logger.warn(`odometer photo failed: ${(err as Error).message}`),
       );
       return;
@@ -398,7 +409,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (resumed) {
         this.armOdo(chatId, resumed.assignmentId, resumed.stage);
         await this.markInbound(rec?.id, 'ODOMETER');
-        await this.handleOdoPhoto(chatId, u.message.photo).catch((err) =>
+        await this.handleOdoPhoto(chatId, u.message.photo, captionKm).catch((err) =>
           this.logger.warn(`odometer photo failed: ${(err as Error).message}`),
         );
         return;
@@ -412,7 +423,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         const photo = best ? await this.fetchPhoto(best.file_id).catch(() => null) : null;
         if (photo) {
           const handled = await this.ferryRef
-            .handlePhoto(chatId, { buffer: photo.buffer, size: photo.buffer.length })
+            .handlePhoto(chatId, { buffer: photo.buffer, size: photo.buffer.length }, captionKm)
             .catch(() => false);
           if (handled) {
             await this.markInbound(rec?.id, 'ODOMETER');
@@ -1625,8 +1636,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return /^\d{4,7}$/.test(digits) ? Number(digits) : null;
   }
 
-  /** Driver sent the dashboard photo: keep it until the number arrives. */
-  private async handleOdoPhoto(chatId: string, photos: { file_id: string; file_size?: number }[]) {
+  /**
+   * Driver sent the dashboard photo: keep it until the number arrives — unless the
+   * number came with it as the caption, in which case the reading is recorded now.
+   */
+  private async handleOdoPhoto(
+    chatId: string,
+    photos: { file_id: string; file_size?: number }[],
+    captionKm: number | null = null,
+  ) {
     const pending = this.pendingOdo.get(chatId);
     if (!pending) return;
     const best = [...photos].sort((a, b) => (b.file_size ?? 0) - (a.file_size ?? 0))[0];
@@ -1646,6 +1664,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       this.odoPhotoRef?.afterStore?.(pending.assignmentId, photo);
     } catch {
       /* the reader is an observer — it must never break the capture */
+    }
+    if (pending.km == null && captionKm != null) {
+      await this.recordOdoReading(chatId, pending, captionKm, photo);
+      return;
     }
     this.armOdo(chatId, pending.assignmentId, pending.stage, photo, pending.km);
     if (pending.km != null) {
@@ -1785,7 +1807,20 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.call('sendMessage', { chat_id: chatId, text: '🔢 ဂဏန်းသက်သက် ရိုက်ထည့်ပါ (ဥပမာ: 45210)' });
       return true;
     }
-    const km = Number(clean);
+    await this.recordOdoReading(chatId, pending, Number(clean), photo);
+    return true;
+  }
+
+  /**
+   * The photo and the number are both in hand — one path for "number typed after
+   * the photo" and "number sent as the photo's caption" so the two cannot drift.
+   */
+  private async recordOdoReading(
+    chatId: string,
+    pending: OdoPending,
+    km: number,
+    photo: { buffer: Buffer; size: number },
+  ) {
     this.pendingOdo.delete(chatId);
     try {
       if (!this.odoRef) throw new Error('Odometer handler not ready');
@@ -1808,7 +1843,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         text: `⚠️ ${(e as Error).message || 'မှတ်တမ်းတင် မရပါ'} — ဂဏန်း ပြန်ရိုက်ထည့်ပါ သို့မဟုတ် /cancel`,
       });
     }
-    return true;
   }
 
   /** Core stage machine shared by the Telegram callback and the manual admin override. */

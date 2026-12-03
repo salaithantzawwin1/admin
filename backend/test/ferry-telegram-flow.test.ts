@@ -279,6 +279,40 @@ async function main() {
     assert.strictEqual(h2.db.trips[0].startOdoKm, 7000, 'the earlier number is not thrown away');
   });
 
+  await test('a photo with the number as its caption records both halves at once, with no re-ask', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length }, 180010);
+    const trip = h.db.trips[0];
+    assert.strictEqual(trip.startOdoKm, 180010, 'the caption is the departure reading');
+    assert.ok(trip.startOdoPhoto, 'and the photo is kept with it');
+    assert.match(h.last().text, /180,010 km/);
+    assert.doesNotMatch(h.last().text, /ဂဏန်း/, 'the driver is not asked for the number he already sent');
+
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length }, 180145);
+    assert.strictEqual(trip.endOdoKm, 180145);
+    assert.strictEqual(trip.status, 'CLOSED');
+    assert.ok(trip.endedAt, 'the return caption + photo closes the trip');
+    assert.strictEqual(h.db.vehicles[0].status, 'AVAILABLE');
+    assert.doesNotMatch(h.last().text, /ဂဏန်း/);
+  });
+
+  await test('a photo without a caption still asks for the number (the old path is intact)', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length }, null);
+    assert.strictEqual(h.db.trips[0].startOdoKm, null);
+    assert.match(h.last().text, /ဂဏန်း/);
+  });
+
   await test('the Administration card is claimed once and never re-sent', async () => {
     const h = makeHarness((db) => {
       db.driver(CHAT);

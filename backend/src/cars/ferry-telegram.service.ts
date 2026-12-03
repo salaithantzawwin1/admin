@@ -50,7 +50,7 @@ export class FerryTelegramService {
     this.telegram.ferryRef = {
       handleCommand: (chatId) => this.handleCommand(chatId),
       handleCallback: (data, chatId) => this.handleCallback(data, chatId),
-      handlePhoto: (chatId, photo) => this.handlePhoto(chatId, photo),
+      handlePhoto: (chatId, photo, captionKm) => this.handlePhoto(chatId, photo, captionKm),
       handleText: (chatId, text) => this.handleText(chatId, text),
       handleCancel: (chatId) => this.handleCancel(chatId),
       hasOpenTrip: (chatId) => this.hasOpenTrip(chatId),
@@ -127,8 +127,12 @@ export class FerryTelegramService {
     return true;
   }
 
-  /** A dashboard photo for whichever leg is waiting for one (start or return). */
-  async handlePhoto(chatId: string, photo: { buffer: Buffer; size: number }): Promise<boolean> {
+  /**
+   * A dashboard photo for whichever leg is waiting for one (start or return).
+   * `captionKm` is a kilo typed as the photo's caption — Telegram delivers the two
+   * together, so taking only the photo made the driver retype a number he already sent.
+   */
+  async handlePhoto(chatId: string, photo: { buffer: Buffer; size: number }, captionKm?: number | null): Promise<boolean> {
     const driver = await this.driverOf(chatId);
     if (!driver) return false;
     const trip = await this.openTripOf(driver.id);
@@ -137,10 +141,12 @@ export class FerryTelegramService {
     const startDone = trip.startOdoKm != null && !!trip.startOdoPhoto;
     if (startDone ? trip.endOdoPhoto : trip.startOdoPhoto) return false; // that file is already on the row
 
+    const leg: { photo: { buffer: Buffer; size: number }; km?: number } =
+      captionKm != null ? { photo, km: captionKm } : { photo };
     try {
       const result = startDone
-        ? await this.ferry.attachEnd(trip.id, { photo }, DRIVER_ACTOR, driver.id)
-        : await this.ferry.attachStart(trip.id, { photo }, DRIVER_ACTOR, driver.id);
+        ? await this.ferry.attachEnd(trip.id, leg, DRIVER_ACTOR, driver.id)
+        : await this.ferry.attachStart(trip.id, leg, DRIVER_ACTOR, driver.id);
       if (!result.complete) {
         await this.say(chatId, ASK_NUMBER);
         return true;

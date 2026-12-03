@@ -119,6 +119,57 @@ async function main() {
     }
   });
 
+  await test('a number sent as the photo caption is recorded with the photo, no re-ask', async () => {
+    const h = build();
+    try {
+      h.svc.pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'BACK', at: Date.now() });
+      const caption = { ...photoUpdate, message: { ...photoUpdate.message, caption: '341,363' } };
+      await h.svc.handleUpdate(caption);
+      assert.strictEqual(h.captures.length, 1, 'caption + photo is one complete reading');
+      assert.strictEqual(h.captures[0].km, 341363);
+      assert.strictEqual(h.captures[0].stage, 'BACK');
+      assert.ok(h.captures[0].photo?.buffer?.length, 'the same photo is the evidence');
+      assert.strictEqual(h.row.pendingOdoStage, null, 'the capture is done');
+      assert.ok(h.replies().some((t) => /341,363 km မှတ်တမ်းတင်ပြီး/.test(t)));
+      assert.ok(!h.replies().some((t) => /ဂဏန်း/.test(t)), 'the driver is not asked again');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('photo alone, then the number as its own message, still records (no caption needed)', async () => {
+    const h = build();
+    try {
+      h.svc.pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'READY', at: Date.now() });
+      await h.svc.handleUpdate(photoUpdate);
+      assert.strictEqual(h.captures.length, 0, 'the photo alone records nothing yet');
+      assert.ok(h.replies().some((t) => /ဂဏန်း/.test(t)), 'the number is asked for');
+
+      await h.svc.handleUpdate(textUpdate('341,363'));
+      assert.strictEqual(h.captures.length, 1, 'the follow-up text completes the capture');
+      assert.strictEqual(h.captures[0].km, 341363);
+      assert.strictEqual(h.captures[0].stage, 'READY');
+      assert.ok(h.captures[0].photo?.buffer?.length, 'the earlier photo is used, not re-requested');
+      assert.strictEqual(h.row.pendingOdoStage, null, 'the capture is done');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('a caption that is not a bare number still asks (a note must not become a reading)', async () => {
+    const h = build();
+    try {
+      h.svc.pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'BACK', at: Date.now() });
+      const caption = { ...photoUpdate, message: { ...photoUpdate.message, caption: '341363 km ပါ' } };
+      await h.svc.handleUpdate(caption);
+      assert.strictEqual(h.captures.length, 0);
+      assert.strictEqual(h.row.pendingOdoKm, null);
+      assert.ok(h.replies().some((t) => /ဂဏန်း/.test(t)), 'the driver is asked for a clean number');
+    } finally {
+      h.restore();
+    }
+  });
+
   await test('a number typed before the photo is kept and confirmed, never auto-recorded', async () => {
     const h = build();
     try {
