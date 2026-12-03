@@ -41,8 +41,16 @@ const LIST_SELECT = {
  * Best-effort client platform from the recorded user agent. It is a label for
  * humans reading the trail, never an authorisation signal.
  */
-export function platformFromUserAgent(ua?: string | null): 'Desktop' | 'Mobile' | 'Tablet' | 'Bot' | 'Unknown' {
-  if (!ua) return 'Unknown';
+export function platformFromUserAgent(
+  ua?: string | null,
+  actor?: string | null,
+): 'Desktop' | 'Mobile' | 'Tablet' | 'Bot' | 'Unknown' {
+  if (!ua) {
+    // driver-telegram / *-telegram are the bot's own writes: they carry no user
+    // agent, and calling them "Unknown" made a machine action look unaccounted for
+    if (actor && /(^|-)(telegram|bot|system)$/i.test(actor)) return 'Bot';
+    return 'Unknown';
+  }
   const s = ua.toLowerCase();
   if (/bot|crawler|spider|curl\/|wget|python-|node-fetch|postmanruntime/.test(s)) return 'Bot';
   if (/ipad|tablet|playbook|silk|kindle/.test(s)) return 'Tablet';
@@ -123,7 +131,7 @@ export class AuditController {
       this.prisma.auditLog.count({ where }),
     ]);
     return {
-      items: items.map((r) => ({ ...r, platform: platformFromUserAgent(r.userAgent) })),
+      items: items.map((r) => ({ ...r, platform: platformFromUserAgent(r.userAgent, r.username) })),
       total,
       page,
       pageSize,
@@ -169,7 +177,7 @@ export class AuditController {
           r.recordId ?? '',
           r.severity,
           r.ipAddress ?? '',
-          platformFromUserAgent(r.userAgent),
+          platformFromUserAgent(r.userAgent, r.username),
           // the UA is long and the sheet only needs enough to identify the device
           (r.userAgent ?? '').slice(0, 120),
         ]),
@@ -190,6 +198,6 @@ export class AuditController {
     }
     const row = await this.prisma.auditLog.findUnique({ where: { id } });
     if (!row) throw new NotFoundException('Audit entry not found');
-    return { ...row, platform: platformFromUserAgent(row.userAgent) };
+    return { ...row, platform: platformFromUserAgent(row.userAgent, row.username) };
   }
 }

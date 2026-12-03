@@ -40,6 +40,32 @@ interface Filters {
 }
 
 const EMPTY: Filters = { from: '', to: '', user: '', action: '', severity: '', ip: '', q: '' };
+
+/**
+ * Actions are stored as stable codes (FERRY_TRIP_CLOSED) so filters and exports
+ * never depend on wording. The trail is read by people, so known codes get a
+ * plain-language label; anything else falls back to the code in sentence case
+ * instead of an opaque ALL_CAPS token. The raw code stays visible underneath.
+ */
+const ACTION_LABELS: Record<string, string> = {
+  FERRY_TRIP_STARTED: 'Ferry trip opened',
+  FERRY_START_RECORDED: 'Ferry start reading recorded',
+  FERRY_END_RECORDED: 'Ferry return reading recorded',
+  FERRY_TRIP_CLOSED: 'Ferry trip closed',
+  FERRY_TRIP_CANCELLED: 'Ferry trip cancelled',
+  FERRY_TRIP_CORRECTED: 'Ferry trip corrected',
+  FERRY_TRIP_CORRECTION_NOTE_FIXED: 'Ferry correction note fixed',
+  FERRY_START_STALLED: 'Ferry start stalled',
+};
+
+const actionLabel = (code: string): string =>
+  ACTION_LABELS[code] ??
+  code
+    .toLowerCase()
+    .split('_')
+    .filter(Boolean)
+    .map((w) => w[0].toUpperCase() + w.slice(1))
+    .join(' ');
 const PAGE_SIZES = [25, 50, 100];
 
 const platformColor = (p: string): 'blue' | 'green' | 'teal' | 'gray' =>
@@ -202,7 +228,7 @@ export default function AuditLogs() {
             <label htmlFor="audit-action" className="block text-xs text-gray-500 mb-1">Action</label>
             <Select id="audit-action" value={draft.action} onChange={(e) => applySelect({ action: e.target.value })}>
               <option value="">All actions</option>
-              {options.actions.map((a) => <option key={a} value={a}>{a}</option>)}
+              {options.actions.map((a) => <option key={a} value={a}>{actionLabel(a)}</option>)}
             </Select>
           </div>
           <div>
@@ -269,8 +295,11 @@ export default function AuditLogs() {
                 <td className="px-4 py-2.5 text-gray-500 whitespace-nowrap">{fmtDateTime(r.createdAt)}</td>
                 <td className="px-4 py-2.5">{r.username ?? '—'}</td>
                 <td className="px-4 py-2.5 font-medium text-gray-800">
-                  {r.action}
-                  {r.recordId && <div className="text-[10px] font-normal font-mono text-gray-400 truncate max-w-[180px]">{r.recordId}</div>}
+                  <span title={r.action}>{actionLabel(r.action)}</span>
+                  <div className="text-[10px] font-normal font-mono text-gray-400 truncate max-w-[200px]">
+                    {r.action}
+                    {r.recordId ? ` · ${r.recordId}` : ''}
+                  </div>
                 </td>
                 <td className="px-4 py-2.5"><Badge>{r.module}</Badge></td>
                 <td className="px-4 py-2.5 text-gray-500 font-mono text-xs">{r.ipAddress ?? '—'}</td>

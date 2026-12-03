@@ -18,7 +18,7 @@ const { ForbiddenException } = require('@nestjs/common');
 const { APP_GUARD } = require('@nestjs/core');
 const { PERMISSIONS } = require('../src/auth/permissions');
 const { PermissionsGuard, PERMISSIONS_KEY } = require('../src/auth/permissions.guard');
-const { AuditController } = require('../src/audit/audit.controller');
+const { AuditController, platformFromUserAgent } = require('../src/audit/audit.controller');
 const { AppModule } = require('../src/app.module');
 
 let passed = 0;
@@ -107,6 +107,16 @@ const HANDLERS = ['findAll', 'filters', 'exportCsv', 'findOne'];
     );
     assert.strictEqual(await guard.canActivate(ctx('findAll', null)), false);
     assert.strictEqual(looked, false, 'anonymous request must not reach PermissionsService');
+  });
+
+  await test('a bot-written row is platform Bot, not Unknown (ferry actions)', async () => {
+    assert.strictEqual(platformFromUserAgent(null, 'driver-telegram'), 'Bot');
+    assert.strictEqual(platformFromUserAgent(null, 'system'), 'Bot');
+    assert.strictEqual(platformFromUserAgent(null, 'sysadmin'), 'Unknown', 'a human row without a UA stays Unknown');
+    assert.strictEqual(
+      platformFromUserAgent('Mozilla/5.0 (Windows NT 10.0) Chrome/120', 'sysadmin'),
+      'Desktop',
+    );
   });
 
   const summary = failures.length ? `\nFAILED (${failures.length}): ${failures.join(' | ')}` : `\n${passed} passed, 0 failed`;
