@@ -380,6 +380,30 @@ export class TelegramCarActionsService {
   private pendingRejects = new Map<string, { requestId: string; docNumber: string; messageId?: number; at: number }>();
   private static readonly REJECT_TTL_MS = 10 * 60 * 1000;
 
+  /** The request a card button acts on: the uuid itself, or the pick token's payload. */
+  private requestIdOf(action: string, arg1?: string): string | undefined {
+    if (action === 'av' || action === 'pv' || action === 'pd') return this.pickTokens.get(arg1 ?? '')?.requestId;
+    // approve / ashift / rej / noop carry the request id as their argument
+    if (action === 'approve' || action === 'ashift' || action === 'rej' || action === 'noop') return arg1 || undefined;
+    return undefined;
+  }
+
+  /** docNumber for the tap log — cached; a lookup failure never blocks the tap. */
+  private docNumbers = new Map<string, string>();
+  private async docNumberOf(requestId: string): Promise<string | undefined> {
+    const hit = this.docNumbers.get(requestId);
+    if (hit) return hit;
+    try {
+      const doc = await this.prisma.requestDocument.findUnique({ where: { id: requestId }, select: { docNumber: true } });
+      if (!doc) return undefined;
+      if (this.docNumbers.size > 500) this.docNumbers.clear(); // bounded, like other state
+      this.docNumbers.set(requestId, doc.docNumber);
+      return doc.docNumber;
+    } catch {
+      return undefined;
+    }
+  }
+
   private newToken(payload: { requestId: string; vehicleId?: string; driverId?: string }): string {
     if (this.pickTokens.size > 1000) this.pickTokens.clear(); // bounded — pickers are transient
     const token = Math.random().toString(16).slice(2, 10) + Date.now().toString(36).slice(-3); // 11 chars → `wfa:pd:<token>` = 18 bytes
@@ -401,8 +425,12 @@ export class TelegramCarActionsService {
     // live-draft guard, so stale is '-' (no such notion) for the other cards.
     const liveCarCard = CAR_FORM_ACTIONS.includes(action) ? this.carCardMessages.get(chatId) : undefined;
     const stale = !!(messageId && liveCarCard && messageId !== liveCarCard);
+    // Approve/assign/reject taps act on a request — name it (and its doc number)
+    // so a log line answers "what did this button do" without the chat.
+    const tapRequestId = this.requestIdOf(action, arg1);
+    const tapDoc = tapRequestId ? await this.docNumberOf(tapRequestId) : undefined;
     this.logger.log(
-      `card tap action=${action} card=${messageId ?? 'unknown'} stale=${liveCarCard ? (stale ? 'yes' : 'no') : '-'}${stale ? ` live=${liveCarCard}` : ''}`,
+      `card tap action=${action} card=${messageId ?? 'unknown'} stale=${liveCarCard ? (stale ? 'yes' : 'no') : '-'}${stale ? ` live=${liveCarCard}` : ''}${tapRequestId ? ` req=${tapRequestId}` : ''}${tapDoc ? ` doc=${tapDoc}` : ''}`,
     );
     // /car cards stay tappable in the chat history forever, but only the newest
     // card drives the live draft. Acting from an older card (a 🆕 / ↩️ / Submit
