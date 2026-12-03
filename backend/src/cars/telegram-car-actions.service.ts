@@ -43,7 +43,8 @@ export class TelegramCarActionsService {
   /** Called by CarsModule bootstrap: hook the poll loop + the submit mirror. */
   wire() {
     this.telegram.approvals = {
-      handleAction: (data, chatId, callbackId) => this.handleAction(data, chatId, callbackId),
+      // messageId must travel through — the /car stale-card guard and the tap log
+      handleAction: (data, chatId, callbackId, messageId) => this.handleAction(data, chatId, callbackId, messageId),
     };
     this.telegram.commands = {
       handleText: (text, chatId) => this.handleCommand(text, chatId),
@@ -394,25 +395,24 @@ export class TelegramCarActionsService {
       await this.telegram.answer(callbackId, 'Open AMS in your browser to view details');
       return true;
     }
+    // One line for every inline-button tap on a bot card — approve/assign/reject
+    // as well as the /car form — with the button, the message it was pressed on,
+    // and whether that message had been replaced. Only /car form buttons have a
+    // live-draft guard, so stale is '-' (no such notion) for the other cards.
+    const liveCarCard = CAR_FORM_ACTIONS.includes(action) ? this.carCardMessages.get(chatId) : undefined;
+    const stale = !!(messageId && liveCarCard && messageId !== liveCarCard);
+    this.logger.log(
+      `card tap action=${action} card=${messageId ?? 'unknown'} stale=${liveCarCard ? (stale ? 'yes' : 'no') : '-'}${stale ? ` live=${liveCarCard}` : ''}`,
+    );
     // /car cards stay tappable in the chat history forever, but only the newest
     // card drives the live draft. Acting from an older card (a 🆕 / ↩️ / Submit
     // tap on a card sent earlier) would reset or submit a form the user is not
     // looking at, and repaint a DIFFERENT message, so the tap would look dead
     // while quietly wiping their answers. Nudge them to the live card instead —
     // same guard the assignment flow uses.
-    if (CAR_FORM_ACTIONS.includes(action)) {
-      const live = this.carCardMessages.get(chatId);
-      const stale = !!(messageId && live && messageId !== live);
-      // One line per card tap: which button, which card, and whether that card
-      // was already replaced by a newer one — enough to answer "the button did
-      // nothing" without dumping the whole update.
-      this.logger.log(
-        `car card tap action=${action} card=${messageId ?? 'unknown'} stale=${stale ? 'yes' : 'no'}${stale ? ` live=${live}` : ''}`,
-      );
-      if (stale) {
-        await this.telegram.answer(callbackId, '⚠️ ဒီကဒ်က ဟောင်းသွားပါပြီ — အသစ်ဆုံး ကားတောင်းခံမှု ကဒ်ကို သုံးပါ (သို့) /car ပြန်ရိုက်ပါ');
-        return true;
-      }
+    if (stale) {
+      await this.telegram.answer(callbackId, '⚠️ ဒီကဒ်က ဟောင်းသွားပါပြီ — အသစ်ဆုံး ကားတောင်းခံမှု ကဒ်ကို သုံးပါ (သို့) /car ပြန်ရိုက်ပါ');
+      return true;
     }
     // /car form buttons — slot pick, quick time, extra fields toggle, submit, cancel.
     // Any form-mode tap settles the chooser stage into that form.
