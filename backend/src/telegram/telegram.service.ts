@@ -113,7 +113,7 @@ function captionKmOf(caption: string | undefined): number | null {
 export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(TelegramService.name);
   /** Wired by TelegramModule after both services exist (avoids constructor cycle). */
-  approvals?: { handleAction(data: string, chatId: string, callbackId: string): Promise<boolean> };
+  approvals?: { handleAction(data: string, chatId: string, callbackId: string, messageId?: number): Promise<boolean> };
   /** Slash-command surface (wired by CarsModule) — returns true when the text was handled. */
   commands?: { handleText(text: string, chatId: string): Promise<boolean> };
   /**
@@ -346,7 +346,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }
       // Telegram-approval flow (wfa:*) first — driver acks and others fall through
       if (u.callback_query.data.startsWith('wfa:')) {
-        await this.approvals?.handleAction(u.callback_query.data, String(u.callback_query.from.id), u.callback_query.id).catch(() => undefined);
+        // the tapped message id lets /car refuse taps on cards older than the
+        // live one instead of silently acting on a form the user cannot see
+        await this.approvals
+          ?.handleAction(
+            u.callback_query.data,
+            String(u.callback_query.from.id),
+            u.callback_query.id,
+            u.callback_query.message?.message_id,
+          )
+          .catch(() => undefined);
         return;
       }
       // announcement acknowledge buttons (anack:<announcementId>)

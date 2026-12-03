@@ -16,6 +16,17 @@ import { yangonNow, yangonShort, yangonShortPadded, yangonClock } from '../util/
  * (role checks, separation of duties, overlap checks, audit — nothing bypassed).
  * Lives in CarsModule (needs CarsService); wires into TelegramService's poll loop.
  */
+/** Inline buttons that act on the live /car draft — only the newest card may drive it. */
+const CAR_FORM_ACTIONS = [
+  'carslot',
+  'carquick',
+  'carextra',
+  'carback',
+  'carnew',
+  'carsubmit',
+  'carcancel',
+];
+
 @Injectable()
 export class TelegramCarActionsService {
   private readonly logger = new Logger(TelegramCarActionsService.name);
@@ -376,12 +387,25 @@ export class TelegramCarActionsService {
   }
 
   /** Entry point for wfa:* callbacks coming from the poll loop (prefix pre-checked). */
-  async handleAction(data: string, chatId: string, callbackId: string): Promise<boolean> {
+  async handleAction(data: string, chatId: string, callbackId: string, messageId?: number): Promise<boolean> {
     const [prefix, action, arg1] = data.split(':');
     if (prefix !== 'wfa') return false; // defensive — poll loop already filtered
     if (action === 'noop') {
       await this.telegram.answer(callbackId, 'Open AMS in your browser to view details');
       return true;
+    }
+    // /car cards stay tappable in the chat history forever, but only the newest
+    // card drives the live draft. Acting from an older card (a 🆕 / ↩️ / Submit
+    // tap on a card sent earlier) would reset or submit a form the user is not
+    // looking at, and repaint a DIFFERENT message, so the tap would look dead
+    // while quietly wiping their answers. Nudge them to the live card instead —
+    // same guard the assignment flow uses.
+    if (messageId && CAR_FORM_ACTIONS.includes(action)) {
+      const live = this.carCardMessages.get(chatId);
+      if (live && messageId !== live) {
+        await this.telegram.answer(callbackId, '⚠️ ဒီကဒ်က ဟောင်းသွားပါပြီ — အသစ်ဆုံး ကားတောင်းခံမှု ကဒ်ကို သုံးပါ (သို့) /car ပြန်ရိုက်ပါ');
+        return true;
+      }
     }
     // /car form buttons — slot pick, quick time, extra fields toggle, submit, cancel.
     // Any form-mode tap settles the chooser stage into that form.

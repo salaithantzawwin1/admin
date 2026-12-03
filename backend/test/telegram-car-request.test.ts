@@ -129,11 +129,14 @@ const allText = () => apiLog.filter((l) => l.method === 'sendMessage' || l.metho
 // with the live-card UX the newest card content may arrive as an EDIT — read both
 const lastText = () => { const m = apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText'); return m.length ? String(m[m.length-1].payload?.text ?? '') : ''; };
 
-async function tap(data: string, callbackId: string) {
+async function tap(data: string, callbackId: string, messageId?: number) {
   // register the callback's host message (handleUpdate does this in production) so
   // editCallbackMessage knows which bubble to paint
-  (telegram as any).callbackMessages?.set(`${CHAT}:${callbackId}`, 900 + apiLog.length);
-  await (svc as any).handleAction(data, CHAT, callbackId);
+  // production taps the LIVE card; default to it so the stale-card guard is a
+  // no-op unless a test explicitly passes an older message id
+  const hostId = messageId ?? (svc as any).carCardMessages?.get(CHAT) ?? 900 + apiLog.length;
+  (telegram as any).callbackMessages?.set(`${CHAT}:${callbackId}`, hostId);
+  await (svc as any).handleAction(data, CHAT, callbackId, hostId);
 }
 
 // bare /car now lands on the two-button CHOOSER — every existing test wants the
@@ -160,6 +163,20 @@ async function main() {
   check(fullCard.includes('ကားတောင်းခံမှု — New car request'), 'choosing 🆕 opens the FULL form');
   check(JSON.stringify(apiLog.map((l) => l.payload?.reply_markup ?? [])).includes('wfa:carsubmit'), 'full form keyboard has Submit');
   check((svc.pendingCarRequests.get(CHAT) as any).draft.choose == null, 'chooser stage cleared after the pick');
+
+  // 1a2. a tap on an OLDER /car card must NOT reset the live draft (every card
+  // stays tappable in history, so a stale 🆕 would quietly wipe the form)
+  apiLog.length = 0;
+  await svc.handleCarCommand('/car', CHAT); // fresh chooser, live card
+  const liveCardId = (svc as any).carCardMessages.get(CHAT);
+  apiLog.length = 0;
+  await tap('wfa:carnew', 'cb-stale-new', liveCardId - 1);
+  check((svc.pendingCarRequests.get(CHAT) as any).draft.choose === 1, 'stale 🆕 tap leaves the live chooser draft untouched');
+  check(!apiLog.some((l) => l.method === 'sendMessage' || l.method === 'editMessageText'), 'stale 🆕 tap does not repaint the live card');
+  check(apiLog.some((l) => l.method === 'answerCallbackQuery' && /ဟောင်း/.test(String(l.payload?.text ?? ''))), 'stale tap answers with a use-the-newest-card hint');
+  apiLog.length = 0;
+  await tap('wfa:carnew', 'cb-live-new', liveCardId);
+  check((lastText()).includes('New car request'), 'the live card still opens the full form');
 
   // 1b. /car <destination> skips the chooser (intent already stated)
   await svc.handleCarCommand('/car မန္တလေး', CHAT);
