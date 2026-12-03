@@ -945,14 +945,20 @@ export class TelegramCarActionsService {
     if (!entry) return;
     if (Date.now() - entry.at > TelegramCarActionsService.CAR_TTL_MS) {
       this.pendingCarRequests.delete(chatId);
+      await this.sendRawCard(chatId, '⌛ ကားတောင်းခံမှု form က အချိန်ကုန်သွားပါပြီ — /car ကို ပြန်ရိုက်ပါ။ (The form expired — send /car again.)', {
+        keyboard: 'none',
+      });
       this.carCardMessages.delete(chatId); // conversation over — next /car posts a FRESH card
-      await this.sendRawCard(chatId, '⌛ ကားတောင်းခံမှု form က အချိန်ကုန်သွားပါပြီ — /car ကို ပြန်ရိုက်ပါ။ (The form expired — send /car again.)');
       return;
     }
     if (text === '/cancel') {
       this.pendingCarRequests.delete(chatId);
+      // repaint the live card as the notice with no buttons, so the old form
+      // keyboard cannot be tapped into a second "cancelled" round
+      await this.sendRawCard(chatId, '↩️ ကားတောင်းခံမှု ပယ်ဖျက်လိုက်ပါပြီ။ (Request cancelled — nothing was submitted.)', {
+        keyboard: 'none',
+      });
       this.carCardMessages.delete(chatId); // conversation over — next /car posts a FRESH card
-      await this.sendRawCard(chatId, '↩️ ကားတောင်းခံမှု ပယ်ဖျက်လိုက်ပါပြီ။ (Request cancelled — nothing was submitted.)');
       return;
     }
     // re-issuing /car while the form is open re-opens a FRESH form (same as the
@@ -1433,10 +1439,22 @@ export class TelegramCarActionsService {
   }
 
   private async actCarCancel(chatId: string, callbackId: string): Promise<void> {
+    // a tap on the buttons of an ALREADY-cancelled card: acknowledge, send nothing.
+    // Without this every later tap posted the notice again (with a fresh form
+    // keyboard), which read as the request box coming back after Cancel.
+    if (!this.pendingCarRequests.has(chatId)) {
+      this.carCardMessages.delete(chatId);
+      await this.telegram.answer(callbackId, 'ပယ်ဖျက်ပြီးသား — /car ဖြင့် အသစ် တောင်းနိုင်ပါသည်');
+      return;
+    }
     this.pendingCarRequests.delete(chatId);
-    this.carCardMessages.delete(chatId); // conversation over — next /car posts a FRESH card
     await this.telegram.answer(callbackId, 'ပယ်ဖျက်လိုက်ပါသည်');
-    await this.sendRawCard(chatId, '↩️ ကားတောင်းခံမှု ပယ်ဖျက်လိုက်ပါပြီ။ (Request cancelled — nothing was submitted.)');
+    // the tracked card is repainted IN PLACE as the notice, and its keyboard is
+    // emptied — cancel must not leave Submit/slot buttons to bring a form back
+    await this.sendRawCard(chatId, '↩️ ကားတောင်းခံမှု ပယ်ဖျက်လိုက်ပါပြီ။ (Request cancelled — nothing was submitted.)', {
+      keyboard: 'none',
+    });
+    this.carCardMessages.delete(chatId); // conversation over — next /car posts a FRESH card
   }
 
   /** Half-day End clock via CarsService's Time Table lookup — the same source
@@ -1631,8 +1649,17 @@ export class TelegramCarActionsService {
   /** The live form card — EDIT the tracked message when we have it, send a new
    *  one only as a fallback (first render, deleted message, other-chat glitch).
    *  Keeps the whole conversation at ONE card, never a pile of stale cards. */
-  private async sendRawCard(chatId: string, text: string): Promise<void> {
-    const keyboard = this.carKeyboard(this.pendingCarRequests.get(chatId)?.draft ?? {});
+  private async sendRawCard(
+    chatId: string,
+    text: string,
+    opts: { keyboard?: 'form' | 'none' } = {},
+  ): Promise<void> {
+    // 'none' = a closing notice: no form buttons at all (an empty inline_keyboard
+    // also CLEARS the keyboard of the card this message edits in place)
+    const clearKeyboard = opts.keyboard === 'none';
+    const keyboard = clearKeyboard
+      ? { inline_keyboard: [] as Array<Array<{ text: string; callback_data: string }>> }
+      : this.carKeyboard(this.pendingCarRequests.get(chatId)?.draft ?? {});
     const tracked = this.carCardMessages.get(chatId);
     if (tracked) {
       // editMessage resolves true when the edit landed OR the card already shows
@@ -1645,7 +1672,7 @@ export class TelegramCarActionsService {
       if (landed) return;
       this.carCardMessages.delete(chatId);
     }
-    await this.telegram.sendRaw(chatId, text, { reply_markup: keyboard });
+    await this.telegram.sendRaw(chatId, text, clearKeyboard ? {} : { reply_markup: keyboard });
     // sendRaw hides the sendMessage result — capture the message id via the bot API
     // response mirror kept by TelegramService is unavailable, so track via lastCall hook:
     const last = (this.telegram as unknown as { lastSentMessageId?: number }).lastSentMessageId;

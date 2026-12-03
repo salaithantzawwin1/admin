@@ -261,6 +261,31 @@ async function main() {
   await svc.handleCarText('/cancel', CHAT);
   check(!svc.pendingCarRequests.has(CHAT), '/cancel clears the conversation');
 
+  // 10b. the ❌ Cancel BUTTON cancels once and never brings the form back
+  apiLog.length = 0;
+  await openFullForm();
+  await tap('wfa:carcancel', 'cb-cancel-1');
+  check(!svc.pendingCarRequests.has(CHAT), 'the Cancel button clears the conversation');
+  const cancelLog = apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText');
+  const cancelNotice = cancelLog[cancelLog.length - 1];
+  check(String(cancelNotice?.payload?.text ?? '').includes('Request cancelled'), 'the Cancel button confirms the cancellation');
+  check(
+    !JSON.stringify(cancelNotice?.payload?.reply_markup ?? {}).includes('wfa:carsubmit'),
+    'the notice carries no form keyboard (no Submit/time buttons to tap)',
+  );
+  check(
+    JSON.stringify(cancelNotice?.payload?.reply_markup?.inline_keyboard ?? 'missing') === '[]',
+    'the live card is edited in place and its old keyboard is emptied',
+  );
+
+  // a second tap on the now-dead buttons is only acknowledged — no notice, no form
+  apiLog.length = 0;
+  await tap('wfa:carcancel', 'cb-cancel-2');
+  check(
+    apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText').length === 0,
+    'a second Cancel tap sends nothing (the request box does not come back)',
+  );
+
   // 11. TTL expiry
   await openFullForm();
   (svc.pendingCarRequests.get(CHAT) as any).at = Date.now() - 16 * 60 * 1000;
