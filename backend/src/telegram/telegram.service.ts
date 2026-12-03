@@ -2699,7 +2699,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     chatId: string,
     messageId: number,
     text: string,
-    keyboard?: { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> },
+    // a markup row carries either a callback (our buttons) or a url ("Open in AMS")
+    keyboard?: { inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>> },
   ): Promise<boolean> {
     const res = await this.call('editMessageText', {
       chat_id: chatId,

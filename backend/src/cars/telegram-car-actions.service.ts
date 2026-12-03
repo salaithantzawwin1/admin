@@ -1421,16 +1421,24 @@ export class TelegramCarActionsService {
         docNumber = doc.docNumber;
       }
       this.pendingCarRequests.delete(chatId);
+      await this.telegram.answer(callbackId, 'တောင်းခံလိုက်ပါပြီ');
+      // retire the live form card IN PLACE as the success card: its slot/time/
+      // Submit buttons must not survive a submitted request (a later tap only
+      // bounced "Expired", leaving a dead form sitting in the chat). Only the
+      // "Open in AMS" row remains.
+      const opened = await this.openInAmsRow(`/requests/${draftId}`);
+      const openMarkup = opened?.reply_markup as
+        | { inline_keyboard: Array<Array<{ text: string; url?: string }>> }
+        | undefined;
+      await this.sendRawCard(
+        chatId,
+        `✅ တောင်းခံလိုက်ပါပြီ — <b>${escapeHtml(docNumber ?? draftId)}</b> — ခွင့်ပြုချက် စောင့်နေပါသည်။\n(Submitted — waiting for approval.)`,
+        { keyboard: openMarkup ?? 'none' },
+      );
       // the conversation is OVER — forget the card id too, or the NEXT /car
       // would silently EDIT this scroll-away message instead of posting a fresh
       // card at the bottom (looked like the bot ignoring the second request)
       this.carCardMessages.delete(chatId);
-      await this.telegram.answer(callbackId, 'တောင်းခံလိုက်ပါပြီ');
-      await this.telegram.sendRaw(
-        chatId,
-        `✅ တောင်းခံလိုက်ပါပြီ — <b>${escapeHtml(docNumber ?? draftId)}</b> — ခွင့်ပြုချက် စောင့်နေပါသည်။\n(Submitted — waiting for approval.)`,
-        await this.openInAmsRow(`/requests/${draftId}`),
-      );
     } catch (e) {
       // creation/validation errors stay on the card; the conversation stays open for fixing
       await this.telegram.answer(callbackId, 'မအောင်မြင်ပါ — စစ်ကြည့်ပါ');
@@ -1652,14 +1660,21 @@ export class TelegramCarActionsService {
   private async sendRawCard(
     chatId: string,
     text: string,
-    opts: { keyboard?: 'form' | 'none' } = {},
+    opts: {
+      keyboard?:
+        | 'form'
+        | 'none'
+        | { inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>> };
+    } = {},
   ): Promise<void> {
     // 'none' = a closing notice: no form buttons at all (an empty inline_keyboard
-    // also CLEARS the keyboard of the card this message edits in place)
+    // also CLEARS the keyboard of the card this message edits in place); a markup
+    // object is used verbatim (e.g. the submitted card's single "Open in AMS" row)
     const clearKeyboard = opts.keyboard === 'none';
+    const custom = typeof opts.keyboard === 'object' ? opts.keyboard : null;
     const keyboard = clearKeyboard
       ? { inline_keyboard: [] as Array<Array<{ text: string; callback_data: string }>> }
-      : this.carKeyboard(this.pendingCarRequests.get(chatId)?.draft ?? {});
+      : custom ?? this.carKeyboard(this.pendingCarRequests.get(chatId)?.draft ?? {});
     const tracked = this.carCardMessages.get(chatId);
     if (tracked) {
       // editMessage resolves true when the edit landed OR the card already shows

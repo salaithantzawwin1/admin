@@ -237,12 +237,32 @@ async function main() {
   check(createdRequests[0].data.passengers, 1, 'passengers default 1');
   check(createdRequests[0].actor.userId, 'u1', 'request created AS THE BOUND USER');
   check(submittedIds.length === 1 && submittedIds[0].actor.userId === 'u1', 'workflow.submit called as the bound user');
-  check(sent('CAR-202609-00').length >= 1, 'success card carries doc number');
+  check(allText().includes('CAR-202609-00'), 'success card carries doc number');
+  const successCards = apiLog.filter(
+    (l) =>
+      (l.method === 'sendMessage' || l.method === 'editMessageText') &&
+      String(l.payload?.text ?? '').includes('Submitted'),
+  );
+  check(successCards.length === 1, 'exactly one success card (the form is repainted, not duplicated)');
   assert.ok(
-    JSON.stringify(apiLog.filter((l) => l.method === 'sendMessage').map((l) => l.payload?.reply_markup ?? [])).includes('Open in AMS'),
+    JSON.stringify(successCards.map((l) => l.payload?.reply_markup ?? {})).includes('Open in AMS'),
     'success card has Open in AMS',
   );
+  check(
+    !JSON.stringify(successCards.map((l) => l.payload?.reply_markup ?? {})).includes('wfa:carsubmit'),
+    'the submitted card keeps no form buttons',
+  );
   check(!svc.pendingCarRequests.has(CHAT), 'conversation cleared after submit');
+
+  // 8b. tapping the dead form buttons after Submit never brings the form back
+  apiLog.length = 0;
+  for (const dead of ['wfa:carsubmit', 'wfa:carslot:FULL_DAY', 'wfa:carextra', 'wfa:carcancel']) {
+    await tap(dead, `cb-dead-${dead}`);
+  }
+  check(
+    apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText').length === 0,
+    'no card or form is sent after a submitted request',
+  );
 
   // 9. submit failure keeps the conversation open with the error echoed
   cars.createCarRequest = async () => { throw new Error('Invalid dates'); };
