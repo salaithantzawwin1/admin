@@ -281,6 +281,33 @@ async function main() {
     'no card or form is sent after a submitted request',
   );
 
+  // 8c. a DOUBLE-TAP on Submit (a re-delivered callback, or two thumbs) used to
+  // run create+submit twice: both live taps saw an empty draft.createdId and
+  // filed two documents for one trip. The second tap is now a toast.
+  await openFullForm();
+  await svc.handleCarText('Destination: Double tap trip\nStart: 2026-12-20 09:00', CHAT);
+  createdRequests.length = 0;
+  submittedIds.length = 0;
+  apiLog.length = 0;
+  const realCreate = cars.createCarRequest;
+  let releaseCreate!: () => void;
+  const createGate = new Promise<void>((r) => { releaseCreate = r; });
+  cars.createCarRequest = async (data: any, actor: any) => { await createGate; return realCreate(data, actor); };
+  const firstTap = tap('wfa:carsubmit', 'cb-dbl-1');
+  await new Promise((r) => setTimeout(r, 10));
+  const secondTap = tap('wfa:carsubmit', 'cb-dbl-2');
+  await new Promise((r) => setTimeout(r, 10));
+  check(
+    apiLog.some((l) => l.method === 'answerCallbackQuery' && String(l.payload?.text ?? '').includes('ပို့နေဆဲ')),
+    'the second tap is answered with "still sending", not run',
+  );
+  releaseCreate();
+  await Promise.all([firstTap, secondTap]);
+  cars.createCarRequest = realCreate;
+  check(createdRequests.length === 1, 'double-tap Submit creates exactly ONE car request');
+  check(submittedIds.length === 1, 'and submits it exactly once');
+  check(!svc.pendingCarRequests.has(CHAT), 'the finished conversation is cleared');
+
   // 9. submit failure keeps the conversation open with the error echoed
   cars.createCarRequest = async () => { throw new Error('Invalid dates'); };
   await openFullForm();

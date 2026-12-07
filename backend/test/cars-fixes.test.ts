@@ -297,6 +297,8 @@ async function main() {
       vehicleUnavailability: { findFirst: async () => null },
       driverAbsence: { findFirst: async () => null },
       carRequest: { findFirst: async () => clash },
+      // the replacement vehicle is free (no Step-1 hold) — the driver clash is the block
+      carAssignment: { findMany: async () => [] },
       $transaction: async () => { wrote = true; throw new Error('must not reach the write'); },
     };
     const svcRe: any = new CarsService(prismaRe, {} as any, {} as any, {} as any, { log: async () => {} } as any, {} as any);
@@ -304,6 +306,110 @@ async function main() {
     try { await svcRe.reassign('r1', { vehicleId: 'v2', driverId: 'd-naing' }, { userId: 'u9', username: 'admin' }); } catch (e: any) { msg = e.message; }
     assert.ok(msg.includes('CAR-202610-0081'), `reassign must name the clashing trip, got: ${msg}`);
     assert.strictEqual(wrote, false, 'nothing is written when the driver is busy');
+  });
+
+  await test('checkAvailability(): an unparseable window is a 400, not a Prisma 500', async () => {
+    const svcBad: any = new CarsService({} as any, {} as any, {} as any, {} as any, {} as any, {} as any);
+    let msg = '';
+    try { await svcBad.checkAvailability('v1', 'not-a-date', '2026-10-30T10:00:00Z'); } catch (e: any) { msg = e.message; }
+    assert.strictEqual(msg, 'Invalid window');
+    let msg2 = '';
+    try { await svcBad.checkAvailability('v1', '2026-10-30T10:00:00Z', '2026-10-30T10:00:00Z'); } catch (e: any) { msg2 = e.message; }
+    assert.strictEqual(msg2, 'Invalid window', 'an empty window is refused too');
+  });
+
+  await test('assign(): a car whose trip is running LATE is not handed out again', async () => {
+    // CAR-LATE was planned 08:00 → 10:00 and the driver reported a 12:00 ETA.
+    // The NEW trip starts 11:00: the planned window no longer reaches it, but the
+    // car is provably still on the road — the transaction's overlap net must see
+    // the ETA exactly like overlaps() does (the planned-only rule double-booked).
+    let eta: Date | null = new Date('2026-10-30T12:00:00Z');
+    let upserts = 0;
+    const tx = {
+      carAssignment: { upsert: async () => { upserts++; return { id: 'a1' }; }, findMany: async () => [] },
+      carRequest: {
+        update: async () => {},
+        findMany: async () => [{
+          startDate: new Date('2026-10-30T08:00:00Z'),
+          endDate: new Date('2026-10-30T10:00:00Z'),
+          request: { docNumber: 'CAR-LATE' },
+          assignment: { estimatedReturnAt: eta },
+        }],
+      },
+      requestDocument: { update: async () => {} },
+      vehicle: { update: async () => {} },
+      driver: { update: async () => {} },
+    };
+    const prismaLate: any = {
+      carAssignment: { findMany: async () => [] },
+      requestDocument: {
+        findUnique: async () => ({
+          id: 'r1', docNumber: 'CAR-NEW', docType: 'CAR_REQUEST', status: 'APPROVED', requesterId: 'u1',
+          carRequest: {
+            id: 'cr1', requestId: 'r1', sharedTripId: null, assignment: null,
+            startDate: new Date('2026-10-30T11:00:00Z'), endDate: new Date('2026-10-30T14:00:00Z'),
+          },
+        }),
+      },
+      vehicle: { findUnique: async () => ({ id: 'v1', vehicleNo: '2P2942', brandModel: 'Probox', status: 'AVAILABLE' }) },
+      vehicleUnavailability: { findFirst: async () => null },
+      driverAbsence: { findFirst: async () => null },
+      driver: { findUnique: async () => ({ name: 'Kyaw Thiha Maw' }), update: async () => {} },
+      carRequest: { findFirst: async () => null },
+      $transaction: async (fn: any) => fn(tx),
+    };
+    const svcLate: any = new CarsService(
+      prismaLate, { usersWithPermissions: async () => [] } as any, {} as any,
+      { notify: async () => {}, notifyMany: async () => {} } as any,
+      { log: async () => {} } as any,
+      { sendAssignment: async () => {}, forgetOdometer: () => {} } as any,
+      {} as any, { publish: () => undefined } as any,
+    );
+
+    let msg = '';
+    try { await svcLate.assign('r1', { vehicleId: 'v1', driverId: 'd1' }, { userId: 'u9', username: 'admin' }); } catch (e: any) { msg = e.message; }
+    assert.ok(msg.includes('CAR-LATE'), `the ETA-clashing trip must be named, got: ${msg}`);
+    assert.ok(msg.includes('12:00'), 'the message shows the ETA-extended end, not the stale planned end');
+    assert.strictEqual(upserts, 0, 'a late car is not assigned twice');
+
+    // the SAME row with an ETA that already passed the new start is free again
+    eta = new Date('2026-10-30T10:30:00Z');
+    await svcLate.assign('r1', { vehicleId: 'v1', driverId: 'd1' }, { userId: 'u9', username: 'admin' });
+    assert.strictEqual(upserts, 1, 'a car that is really back is assignable');
+  });
+
+  await test('reassign(): a car still out on an overdue trip cannot be picked as the replacement', async () => {
+    // "Change vehicle / driver" only checked the car it was moving AWAY from, so
+    // an overdue ride's car (Step-1 hold) could be handed the request.
+    let wrote = false;
+    const prismaHeld: any = {
+      requestDocument: {
+        findUnique: async () => ({
+          id: 'r1', docNumber: 'CAR-NEW', docType: 'CAR_REQUEST', status: 'IN_PROGRESS', requesterId: 'u1',
+          carRequest: {
+            id: 'cr1', requestId: 'r1', sharedTripId: null,
+            startDate: new Date('2026-10-30T11:00:00Z'), endDate: new Date('2026-10-30T14:00:00Z'),
+            vehicle: { vehicleNo: '2P2942', brandModel: 'Probox' },
+            assignment: {
+              id: 'a1', vehicleId: 'v1', driverId: 'd-other', releasedAt: null,
+              driverBackAtOfficeAt: null, endOdoAt: null, startOdoKm: null, startOdoAt: null,
+              driverArrivedAt: null, trip: null, driver: { name: 'Other' }, vehicle: { vehicleNo: '2P2942' },
+            },
+          },
+        }),
+      },
+      vehicle: { findUnique: async () => ({ id: 'v2', vehicleNo: '6P5997', brandModel: 'Starex', status: 'AVAILABLE' }) },
+      carAssignment: { findMany: async () => [{ id: 'held' }] }, // the NEW car is still out
+      vehicleUnavailability: { findFirst: async () => null },
+      driverAbsence: { findFirst: async () => null },
+      $transaction: async () => { wrote = true; throw new Error('must not reach the write'); },
+    };
+    const svcHeld: any = new CarsService(prismaHeld, {} as any, {} as any, {} as any, { log: async () => {} } as any, {} as any);
+    let msg = '';
+    try { await svcHeld.reassign('r1', { vehicleId: 'v2' }, { userId: 'u9', username: 'admin' }); } catch (e: any) { msg = e.message; }
+    assert.ok(msg.includes('6P5997'), `must name the held car, got: ${msg}`);
+    assert.ok(/out on an overdue trip/i.test(msg), 'reason must be the Step-1 hold');
+    assert.strictEqual(wrote, false, 'nothing is written onto a held car');
   });
 
   // Odometer readings belong to ONE car: swapping car/driver must drop the OCR
@@ -381,7 +487,7 @@ async function main() {
       driverAbsence: { findFirst: async () => null },
       driver: { findUnique: async () => ({ name: 'New Driver', employee: null }), update: async () => {} },
       carRequest: { findFirst: async () => null },
-      carAssignment: { findUnique: async () => row },
+      carAssignment: { findUnique: async () => row, findMany: async () => [] },
       $transaction: async (fn: any) => fn(tx),
     };
     const svcReOcr: any = new CarsService(

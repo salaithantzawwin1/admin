@@ -1418,11 +1418,23 @@ export class TelegramCarActionsService {
       const yangonEnd = Date.UTC(yangonDay.getUTCFullYear(), yangonDay.getUTCMonth(), yangonDay.getUTCDate(), endH, endM) - 6.5 * 3600 * 1000;
       endIso = new Date(Math.max(yangonEnd, new Date(startIso).getTime() + 2 * 3600 * 1000)).toISOString();
     }
+    // a window that already ENDED stays accepted on purpose — a rider may be
+    // filing a late entry that Administration will shift. (The web form asks for
+    // a confirmation in the same case; the chat form has nowhere to ask.)
     if (problems.length > 0) {
       await this.telegram.answer(callbackId, 'ဖြည့်စွက်ရန် လိုအပ်သေးသည်');
       await this.sendRawCard(chatId, `${problems.map((p) => `• ${p}`).join('\n')}\n\n${this.renderCarCard(chatId)}`);
       return;
     }
+
+    // a double-tap (or a re-delivered callback) used to run create+submit twice —
+    // two live callbacks both saw an empty draft.createdId and wrote two documents
+    // for one trip. One submit at a time per chat; a tap while it runs is a toast.
+    if (entry.draft.submitting) {
+      await this.telegram.answer(callbackId, 'ပို့နေဆဲပါ — ခဏစောင့်ပါ');
+      return;
+    }
+    entry.draft.submitting = 1;
 
     const actor = { userId: user.id, username: user.username };
     try {
@@ -1499,6 +1511,7 @@ export class TelegramCarActionsService {
       // card at the bottom (looked like the bot ignoring the second request)
       this.carCardMessages.delete(chatId);
     } catch (e) {
+      delete entry.draft.submitting; // let the rider fix the field and tap Submit again
       // creation/validation errors stay on the card; the conversation stays open for fixing
       await this.telegram.answer(callbackId, 'မအောင်မြင်ပါ — စစ်ကြည့်ပါ');
       await this.sendRawCard(chatId, `⚠️ ${escapeHtml((e as Error).message || 'Submit failed')}\n\n${this.renderCarCard(chatId)}`);

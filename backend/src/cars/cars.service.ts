@@ -565,6 +565,11 @@ export class CarsService {
   async checkAvailability(vehicleId: string, startDate: string, endDate: string, excludeRequestId?: string) {
     const start = new Date(startDate);
     const end = new Date(endDate);
+    // an unparseable query used to reach Prisma as an Invalid Date and surface as
+    // a 500 from the picker; it is a bad request, not a server failure
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) {
+      throw new BadRequestException('Invalid window');
+    }
     return this.overlaps(vehicleId, start, end, excludeRequestId);
   }
 
@@ -884,13 +889,28 @@ export class CarsService {
           // base document status (single source of truth) — CarRequest.status is a mirror
           request: { status: { in: ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'] as WorkflowStatus[] } },
           startDate: { lt: end },
-          endDate: { gt: start },
+          // a ⏰ Delay report stretches a booking past its planned end, so the net
+          // is widened exactly like overlaps(): planned end OR the driver's ETA.
+          // Without this a car still out on a reported-late trip was handed to the
+          // next request because its PLANNED window had already closed.
+          OR: [{ endDate: { gt: start } }, { assignment: { estimatedReturnAt: { gt: start } } }],
+        },
+        select: {
+          startDate: true,
+          endDate: true,
+          request: { select: { docNumber: true } },
+          assignment: { select: { estimatedReturnAt: true } },
         },
       });
+      // effective end (planned vs ETA) decides: an ETA-clash whose planned window
+      // already closed still holds the car
+      const stillRiding = conflicts.filter(
+        (c) => this.effectiveEnd(c.endDate, c.assignment?.estimatedReturnAt) > start,
+      );
       // shared trips skip the overlap block — the admin explicitly linked the rides
-      if (conflicts.length > 0 && !share) {
+      if (stillRiding.length > 0 && !share) {
         throw new ConflictException(
-          `Vehicle ${vehicle.vehicleNo} is already booked ${conflicts[0].startDate.toISOString()} → ${conflicts[0].endDate.toISOString()}`,
+          `Vehicle ${vehicle.vehicleNo} is already booked ${stillRiding[0].startDate.toISOString()} → ${this.effectiveEnd(stillRiding[0].endDate, stillRiding[0].assignment?.estimatedReturnAt).toISOString()}${stillRiding[0].request ? ` on ${stillRiding[0].request.docNumber}` : ''}`,
         );
       }
 
@@ -1791,6 +1811,12 @@ export class CarsService {
     // rules as the original assignment
     await this.assertDispatchCompliant(vehicle, data.driverId ?? assignment.driverId, 'assign');
     // planned-unavailability guard for the replacement vehicle (same rule as assign)
+    // a ride that left the office and never came back is not a free car — the
+    // SAME Step-1 hold assign() enforces. reassign() only looked at the vehicle
+    // it was moving AWAY from, so "Change vehicle" could hand a request to a car
+    // that is provably still out on an overdue trip.
+    await this.assertVehicleNotHeld(this.prisma, data.vehicleId, vehicle.vehicleNo);
+    // planned-unavailability guard for the replacement vehicle (same rule as assign)
     const blockedRe = await this.prisma.vehicleUnavailability.findFirst({
       where: { vehicleId: data.vehicleId, status: 'ACTIVE', startsAt: { lt: request.carRequest.endDate }, endsAt: { gt: request.carRequest.startDate } },
       select: { startsAt: true, endsAt: true, reason: true },
@@ -1857,11 +1883,15 @@ export class CarsService {
           // base document status (single source of truth) — CarRequest.status is a mirror
           request: { status: { in: activeStates } },
           startDate: { lt: carReq.endDate },
-          endDate: { gt: carReq.startDate },
+          // ⏰ Delay stretch — same window rule as assign()/overlaps()
+          OR: [{ endDate: { gt: carReq.startDate } }, { assignment: { estimatedReturnAt: { gt: carReq.startDate } } }],
         },
-        select: { requestId: true },
+        select: { requestId: true, endDate: true, assignment: { select: { estimatedReturnAt: true } } },
       });
-      if (conflicts.length > 0) {
+      const stillRiding = conflicts.filter(
+        (c) => this.effectiveEnd(c.endDate, c.assignment?.estimatedReturnAt) > carReq.startDate,
+      );
+      if (stillRiding.length > 0) {
         throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is already booked in this window — pick another`);
       }
 
