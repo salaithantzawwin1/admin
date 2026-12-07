@@ -1,6 +1,6 @@
 #!/bin/bash
 # Run on 192.168.100.117 — verify the SSE endpoint end-to-end on the TESTING stack.
-# 1. subscribe to /api/events?token=<JWT> with curl
+# 1. subscribe to /api/events with curl and the Authorization header
 # 2. trigger a notification (announcement is heavy; simpler: publish via a real user action)
 # 3. confirm the stream receives the initial ping + an event frame
 set -e
@@ -14,7 +14,7 @@ echo "== 1. no token → 401 =="
 curl -s -o /dev/null -w '%{http_code}\n' --max-time 3 "$BASE/events" || true
 
 echo "== 2. subscribe with token (6s window) =="
-(timeout 6 curl -sN "$BASE/events?token=$TOK" > /tmp/sse.out 2>&1 &) 
+(timeout 6 curl -sN -H "Authorization: Bearer $TOK" "$BASE/events" > /tmp/sse.out 2>&1 &) 
 sleep 2
 
 echo "== 3. trigger a real notification (announce to sysadmin via bell) =="

@@ -10,6 +10,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { fmtDate, fmtDateTime } from '../util/yangonTime';
 import { useLiveReload } from '../hooks/useLiveReload';
 import { NavGlyph } from '../components/NavIcons';
+import { TicketLink } from '../components/TicketMedia';
 
 const STATUS_COLORS: Record<string, 'gray' | 'green' | 'red' | 'blue' | 'yellow' | 'teal'> = {
   DRAFT: 'gray',
@@ -305,7 +306,7 @@ export default function RequestDetail() {
         <ul className="space-y-2 mb-4">
           {detail.attachments.map((a) => (
             <li key={a.id} className="flex items-center justify-between text-sm">
-              <a href={`/api/attachments/${a.id}/download`} className="text-blue-600 hover:underline truncate min-w-0 mr-2">{a.filename}</a>
+              <TicketLink path={`/api/attachments/${a.id}/download`} className="text-blue-600 hover:underline truncate min-w-0 mr-2">{a.filename}</TicketLink>
               <span className="text-gray-400 shrink-0 whitespace-nowrap">{(a.size / 1024).toFixed(1)} KB</span>
             </li>
           ))}

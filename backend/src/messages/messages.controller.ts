@@ -56,9 +56,9 @@ export class MessagesController {
    * The photo bytes themselves.
    *
    * The inbound log stores only Telegram's file id, so the image is pulled from
-   * the Bot API on demand. `JwtAuthGuard` already accepts `?token=` for this
-   * exact case (an <img> cannot send an Authorization header), same as
-   * /attachments/:id/download.
+   * the Bot API on demand. An <img> cannot send an Authorization header, so the
+   * client mints a short-lived single-use ticket (POST /auth/media-ticket) and
+   * sends it as ?ticket= - same as /attachments/:id/download.
    */
   @Get(':id/photo')
   async photo(@Param('id') id: string, @Res() res: Response) {

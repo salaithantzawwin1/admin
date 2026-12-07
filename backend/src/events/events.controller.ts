@@ -3,11 +3,14 @@ import { map, Observable } from 'rxjs';
 import { EventsService, AmsEvent } from './events.service';
 
 /**
- * SSE endpoint — GET /events?token=<JWT>
+ * SSE endpoint - GET /events, authenticated by the Authorization: Bearer
+ * header like every other API call.
  *
- * The global JwtAuthGuard lifts the `token` query parameter into the
- * Authorization header (same mechanism inventory image tags already use),
- * because EventSource cannot send custom headers.
+ * The client reads the stream with fetch() and a streaming body rather than
+ * EventSource, which cannot set headers: that keeps the session JWT out of the
+ * URL, where nginx logs, history and Referer headers would keep a copy. Media
+ * URLs that cannot send a header carry a short-lived single-use ticket
+ * instead (POST /auth/media-ticket).
  *
  * Payloads are lightweight signals (no row data):
  *   { type: 'assignment.updated', requestId }

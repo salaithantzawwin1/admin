@@ -503,3 +503,7 @@ curl -s http://127.0.0.1:3000/api/health
   lists, alignment — script/style/event handlers stripped server-side), notification and
   Telegram bodies now plain text, photo-first attachments (image grid + zoom, docs as
   download cards), 10-file per-announcement cap, admin detail view.
+- 2026-12-07 — media URLs no longer carry the session JWT: `<img>`/`<a>` URLs get a
+  60-second single-use ticket bound to one path from `POST /auth/media-ticket`
+  (`?ticket=`), the guard rejects `?token=` outright, and the SSE stream moved to
+  `fetch()` with an Authorization header. `npm test` now runs `media-ticket`.

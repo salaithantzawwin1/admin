@@ -13,7 +13,7 @@ DID=$($ADB "SELECT id FROM drivers WHERE status='AVAILABLE' ORDER BY \"createdAt
 DATE=$(TZ=Asia/Yangon date -d '+2 day' +%F)
 
 echo "== subscribe sysadmin to /events (background, 25s) =="
-(timeout 25 curl -sN "$BASE/events?token=$TOK" > /tmp/sse-live.out 2>&1 &)
+(timeout 25 curl -sN -H "Authorization: Bearer $TOK" "$BASE/events" > /tmp/sse-live.out 2>&1 &)
 sleep 2
 
 echo "== trigger: record driver absence (sends notification to fleet.manage holders) =="
