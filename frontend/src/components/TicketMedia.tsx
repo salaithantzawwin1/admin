@@ -8,15 +8,15 @@ import { api } from '../api';
  * JWT, which would be copied into access logs, history and Referer headers.
  *
  * A ticket is only good for a minute, which is shorter than a page stays open,
- * so nothing is minted in the background: the same link is left alone until the
- * user shows intent (hover, keyboard focus, context menu, middle button) and a
- * plain left click mints one and follows THAT, so a tab forgotten for an hour
- * still downloads on the first click instead of a 401. A page that is merely
- * open therefore sends no ticket requests at all.
+ * so nothing is minted in the background: the link is left alone until the user
+ * shows intent (hover, keyboard focus, context menu, middle button). A plain
+ * click with a fresh ticket is not intercepted at all — the browser follows the
+ * href itself — and only a ticket near the end of its life is replaced before
+ * navigating. A page that is merely open therefore sends no ticket requests.
  */
 const TTL_MS = 60_000;
-/** A ticket older than this is not worth spending on a click. */
-const TRUST_FOR_MS = 30_000;
+/** At this age a ticket is too close to expiry to be worth a click or a new tab. */
+const STALE_AFTER_MS = TTL_MS - 15_000;
 
 const mint = (path: string) =>
   api<{ url: string }>('/auth/media-ticket', { method: 'POST', body: { path } }).then((res) => res.url);
@@ -113,9 +113,9 @@ type TicketLinkProps = Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href'> & {
  *
  * Nothing is minted while the link just sits there. Hover, focus, the context
  * menu and the middle button mint one so the browser has a usable href for
- * "open in new tab"; a plain left click mints a fresh ticket and follows that,
- * so the age of the page does not matter. A spent ticket is dropped, because
- * the backend accepts each one once.
+ * "open in new tab"; a plain left click on a fresh ticket is left entirely to
+ * the browser, and only a ticket that is near its expiry (or spent, or missing)
+ * makes the click mint a new one and navigate to it.
  */
 export function TicketLink({
   path,
@@ -139,7 +139,7 @@ export function TicketLink({
   /** mint only when there is no usable href left (one POST per intent, not per tick) */
   const ensureHref = useCallback(() => {
     if (!path || inflight.current) return;
-    if (ticket && Date.now() - ticket.mintedAt < TTL_MS) return;
+    if (ticket && Date.now() - ticket.mintedAt < STALE_AFTER_MS) return;
     inflight.current = true;
     mint(path)
       .then((url) => setTicket({ url, mintedAt: Date.now() }))
@@ -160,13 +160,14 @@ export function TicketLink({
       ensureHref();
       return;
     }
-    e.preventDefault();
-    if (ticket && Date.now() - ticket.mintedAt < TRUST_FOR_MS) {
-      // young enough to spend
-      window.location.assign(ticket.url);
-      setTicket(null);
+    if (ticket && Date.now() - ticket.mintedAt < STALE_AFTER_MS) {
+      // fresh enough: no preventDefault, no redirect — the browser follows the
+      // href exactly like any other link. The backend accepts a ticket once, so
+      // drop it after the default action has read it (a timer cannot run sooner).
+      window.setTimeout(() => setTicket(null), 0);
       return;
     }
+    e.preventDefault();
     setBusy(true);
     try {
       window.location.assign(await mint(path));

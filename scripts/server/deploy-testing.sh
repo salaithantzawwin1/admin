@@ -88,6 +88,15 @@ if !  bash "$DIR/scripts/server/verify-sse.sh" > "$GATE_LOG" 2>&1; then
   rm -f "$GATE_LOG"
   echo "ERROR: /api/events did not stream with an Authorization header on testing."
   echo "       The stack is up, but the deploy is NOT accepted — fix the SSE auth path."
+  echo
+  echo "       Nothing was rolled back for you: the new build is LIVE on this stack right now."
+  echo "       To go back by hand — first find the last commit that passed this gate:"
+  echo "         git log --oneline -5"
+  echo "         git revert --no-edit $NEW_HEAD        # or: git checkout <good-commit>"
+  echo "         NO_PULL=1 bash scripts/server/deploy-testing.sh"
+  echo "       (the revert is a local commit, so the stack is rebuilt from it; the gate runs again)"
+  echo "       If only the gate is broken and the code is fine: repair the SSE path, then re-run"
+  echo "         bash scripts/server/deploy-testing.sh"
   exit 1
 fi
 grep -E "^(   401|PASS)" "$GATE_LOG" || true
