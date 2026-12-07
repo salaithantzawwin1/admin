@@ -146,6 +146,16 @@ Rules:
   bound user drives /car via the bot API against :3011, asserts the doc
   number arrives and the request lands as PENDING_APPROVAL with the correct
   window.
+- **Real-bot E2E (scripts/server/verify-tg-car-realbot.sh)** — run after every
+  /car change once the testing stack is deployed:
+  `TG_CHAT=<chat id> bash scripts/server/verify-tg-car-realbot.sh`. The testing
+  stack has no bot token, so this runs its compiled services against the TEST
+  database and feeds updates into the real `TelegramService` router, while the
+  cards go out through the live bot. 14 checks: /car + ↩️ cards, a typed
+  "8/12 09:00" filling the fetch time with the ETA pushed after it, quick times
+  switching the label between (ဒီနေ့) and (မနက်ဖြန်), and the +30 repaint still
+  showing ⭐ Special. It links one test user and creates one `CAR-E2E-…`
+  request, then removes both; the production database is never touched.
 
 ## 5. Out of scope (deliberate)
 
