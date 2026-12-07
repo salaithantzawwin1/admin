@@ -463,6 +463,25 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return;
       }
     }
+    // 🔢 A bare number with NO capture waiting used to vanish in silence: the driver
+    // typed his kilo, saw no reply, and the trip kept no reading. Keep the number
+    // (it is in the inbound log, and the next Ready / Back tap picks it up) and say
+    // what is missing.
+    if (bareNumber && !this.pendingOdo.has(chatId)) {
+      const driver = await this.prisma.driver
+        .findFirst({ where: { telegramChatId: chatId }, select: { id: true } })
+        .catch(() => null);
+      if (driver) {
+        await this.markInbound(rec?.id, 'ODOMETER');
+        await this.call('sendMessage', {
+          chat_id: chatId,
+          text:
+            `🔢 ဂဏန်း ${text.replace(/[,\s]/g, '')} ကို မှတ်ထားပါတယ် — ဒါပေမယ့် odometer မှတ်တမ်းတင်ဖို့ "🚦 Ready" သို့မဟုတ် "🏁 Back at Office" ကို အရင်နှိပ်ပါ။\n` +
+            `ပြီးရင် ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷 (ဂဏန်း ပြန်ရိုက်စရာ မလိုပါ)`,
+        });
+        return;
+      }
+    }
     // an in-progress reject conversation — the next text IS the reason (or /cancel aborts).
     // Any OTHER slash command aborts the conversation first, then runs normally
     // (so /assign etc. are never swallowed as a "reason").
@@ -1372,6 +1391,30 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // lost (sent 09:29, Ready tapped 09:30, never recorded). A prefilled number turns
     // the photo into the one-tap confirmation below instead of a two-part answer.
     const recentKm = await this.recentOdoNumber(chatId, a).catch(() => null);
+    // Both halves may already be in the chat: the driver sent the dashboard photo
+    // with the kilo as its caption BEFORE tapping (the common habit). Keep both and
+    // ask for one tap of confirmation instead of making him retype the number.
+    if (recentKm != null) {
+      const recentPhoto = await this.recentOdoPhoto(chatId, assignmentId).catch(() => null);
+      if (recentPhoto) {
+        this.armOdo(chatId, assignmentId, stage, recentPhoto, recentKm);
+        await this.call('sendMessage', {
+          chat_id: chatId,
+          text:
+            `📷 ${a.request.docNumber} — သင်ပို့ထားတဲ့ ဓာတ်ပုံနှင့် ဂဏန်း ${recentKm.toLocaleString()} ကို မှတ်ထားပါတယ်။\n` +
+            `ကိုက်ညီပါသလား? ✓ နှိပ်လိုက်ရင် ${stage === 'READY' ? '"Ready"' : '"Back at Office"'} ကို မှတ်တမ်းတင်မည်။`,
+          reply_markup: {
+            inline_keyboard: [
+              [
+                { text: '✓ မှန်တယ် — မှတ်တမ်းတင်', callback_data: `odo:ok:${assignmentId}` },
+                { text: '✏️ ဂဏန်း ပြင်', callback_data: `odo:fix:${assignmentId}` },
+              ],
+            ],
+          },
+        });
+        return;
+      }
+    }
     this.armOdo(chatId, assignmentId, stage, undefined, recentKm ?? undefined);
     const head =
       stage === 'READY'
@@ -1393,7 +1436,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * closes the request. Best-effort on purpose: a Telegram or notification
    * hiccup must never undo a reading that is already on disk.
    */
-  async finishKiloGate(assignmentId: string, stage: 'READY' | 'BACK') {
+  async finishKiloGate(
+    assignmentId: string,
+    stage: 'READY' | 'BACK',
+    actor?: { userId?: string; username: string },
+  ) {
     try {
       const a = await this.prisma.carAssignment.findUnique({ where: { id: assignmentId } });
       if (!a) return;
@@ -1431,10 +1478,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         action: action === 'arrived' ? 'DRIVER_ARRIVED' : 'DRIVER_RETURNED',
         module: 'CARS',
         recordId: updated.request.id,
-        username: updated.driver?.name ?? 'driver',
+        // who moved the stage: the Administration user when the kilo came from the
+        // AMS OdometerBox, the driver's chat otherwise
+        ...(actor?.userId ? { userId: actor.userId } : {}),
+        username: actor?.username ?? updated.driver?.name ?? 'driver',
         newValue: {
           ...patch,
           kiloGated: true,
+          recordedBy: actor?.username ?? 'driver-telegram',
           ...(stage === 'READY' ? { startOdoKm: a.startOdoKm } : { endOdoKm: a.endOdoKm }),
         },
       });
@@ -1731,7 +1782,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       .findFirst({
         where: {
           chatId,
-          kind: 'TEXT',
+          // TEXT and PHOTO: a caption ("180145") is stored as the photo message's
+          // text, and a driver who captioned the dashboard photo was made to retype
+          // a number he had already sent.
+          kind: { in: ['TEXT', 'PHOTO'] },
           announcementId: null,
           text: { not: null },
           receivedAt: { gte: new Date(Math.max(...floor)) },

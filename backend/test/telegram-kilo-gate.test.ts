@@ -69,10 +69,17 @@ function build(row: Row = baseRow()) {
   const armed: Array<{ id: string; stage: string }> = [];
   const freed: string[] = [];
   const completed: string[] = [];
+  const marks: string[] = [];
   const prisma: any = {
     carAssignment: {
       findUnique: async () => row,
       update: async (args: any) => Object.assign(row, args.data),
+    },
+    driver: { findFirst: async () => ({ id: 'd-1' }) },
+    // the inbound log the bot reads back: a kilo typed in the chat, and a photo
+    // sent earlier (the reopen of a caption/pre-photo capture)
+    telegramInboundMessage: {
+      findFirst: async (args: any) => (args?.where?.kind === 'PHOTO' ? { photoFileId: 'file-9' } : { text: '1,000' }),
     },
   };
   const svc: any = new TelegramService(prisma, {} as any, {} as any, { log: async (e: Row) => audits.push(e) });
@@ -97,7 +104,12 @@ function build(row: Row = baseRow()) {
   };
   // the update-level tests drive the REAL photo/text handlers (download + file on disk)
   const photos: Row[] = [];
-  svc.inbound = { capture: async () => ({ id: 'in-1', announcementId: null }), markHandled: async () => undefined };
+  svc.inbound = {
+    capture: async () => ({ id: 'in-1', announcementId: null }),
+    markHandled: async (_id: string, by: string) => {
+      marks.push(by);
+    },
+  };
   svc.config = async () => ({ token: 'test-token', enabled: true });
   svc.odoRef = {
     capture: async (id: string, data: Row) => {
@@ -114,6 +126,11 @@ function build(row: Row = baseRow()) {
     svc,
     row,
     photos,
+    marks,
+    // the real askOdometer, for the "sent it before tapping" cases (the tap path
+    // itself is stubbed above so its message can be asserted without the prisma
+    // lookups it needs in production)
+    realAsk: (id: string, stage: string) => TelegramService.prototype.askOdometer.call(svc, id, stage),
     stamps,
     audits,
     calls,
@@ -265,6 +282,49 @@ async function main() {
     await h.svc.manualAck(ASSIGN, 'arrived', { userId: 'u-9', username: 'admin1' });
     assert.strictEqual(h.audits[0].action, 'DRIVER_ARRIVED');
     assert.strictEqual(h.audits[0].newValue.kiloOverride, undefined);
+  });
+
+  await test('a kilo typed with no capture waiting is answered, not swallowed in silence', async () => {
+    const h = build();
+    await h.svc.handleUpdate(textUpdate('45210'));
+    assert.deepStrictEqual(h.marks, ['ODOMETER'], 'filed as a kilo, not a stray message');
+    const reply = h.messages().join(' | ');
+    assert.match(reply, /45210/, 'the number is echoed back');
+    assert.match(reply, /Ready/, 'it says which button to tap');
+    assert.match(reply, /ဓာတ်ပုံ/, 'and that the photo is what is missing');
+  });
+
+  await test('a photo captioned with the kilo BEFORE the tap is confirmed, never re-asked', async () => {
+    const h = build(); // no reading on the row yet
+    const realFetch = global.fetch;
+    global.fetch = (async () => ({ ok: true, arrayBuffer: async () => Buffer.from('jpeg-bytes') })) as any;
+    try {
+      await h.realAsk(ASSIGN, 'READY');
+      const sent = h.calls.filter((c) => c.method === 'sendMessage');
+      assert.strictEqual(sent.length, 1, 'one message, not "send the photo" + "type the number"');
+      const buttons = sent[0].reply_markup.inline_keyboard.flat().map((b: any) => b.callback_data);
+      assert.deepStrictEqual(buttons, [`odo:ok:${ASSIGN}`, `odo:fix:${ASSIGN}`], 'one tap confirms both halves');
+      assert.match(String(sent[0].text), /1,000/, 'the caption number is kept');
+
+      // the ✓ tap records it and the gate stamps Ready in the same breath
+      await h.svc.handleOdoCallback(`odo:ok:${ASSIGN}`, CHAT, 'cb-9');
+      assert.strictEqual(h.photos.length, 1);
+      assert.strictEqual(h.photos[0].km, 1000);
+      assert.ok(h.photos[0].photo?.buffer?.length, 'the photo sent before the tap is the evidence');
+      assert.strictEqual(h.stamps.length, 1, 'and Ready is stamped');
+    } finally {
+      global.fetch = realFetch;
+    }
+  });
+
+  await test('the gate audit names the AMS user who recorded the kilo', async () => {
+    const h = build();
+    await h.svc.finishKiloGate(ASSIGN, 'READY', { userId: 'u-9', username: 'admin1' });
+    const entry = h.audits.find((a) => a.action === 'DRIVER_ARRIVED');
+    assert.ok(entry);
+    assert.strictEqual(entry.username, 'admin1', 'the audit says who entered the reading');
+    assert.strictEqual(entry.userId, 'u-9');
+    assert.strictEqual(entry.newValue.recordedBy, 'admin1');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

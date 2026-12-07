@@ -1134,7 +1134,10 @@ export class CarsService {
     else if (stage === 'BACK' && !a.driverBackAtOfficeAt) stamped = 'BACK';
     if (stamped) {
       try {
-        await this.telegram.finishKiloGate(assignmentId, stage);
+        await this.telegram.finishKiloGate(assignmentId, stage, {
+          ...(actor.userId ? { userId: actor.userId } : {}),
+          username: actor.username,
+        });
       } catch {
         // the reading is already saved — a notification hiccup must not undo it
         stamped = null;
