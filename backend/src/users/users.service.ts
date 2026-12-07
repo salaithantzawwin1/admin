@@ -18,7 +18,7 @@ export class UsersService {
         take: pageSize,
         select: {
           id: true, username: true, fullName: true, email: true, status: true,
-          lastLoginAt: true, createdAt: true,
+          lastLoginAt: true, createdAt: true, mustChangePassword: true,
           telegramChatId: true, telegramUsername: true,
           userRoles: { select: { role: { select: { name: true } } } },
         },
@@ -75,7 +75,7 @@ export class UsersService {
     return { success: true };
   }
 
-  async create(data: { username: string; password: string; fullName: string; email?: string; roles: RoleName[] }, actor: { userId: string; username: string }) {
+  async create(data: { username: string; password: string; fullName: string; email?: string; roles: RoleName[]; mustChangePassword?: boolean }, actor: { userId: string; username: string }) {
     assertStrongPassword(data.password);
     const exists = await this.prisma.user.findUnique({ where: { username: data.username } });
     if (exists) throw new BadRequestException('Username already exists');
@@ -87,13 +87,16 @@ export class UsersService {
         email: data.email,
         passwordHash: await bcrypt.hash(data.password, 10),
         passwordChangedAt: new Date(),
+        // an account created by an administrator carries a handed-out password:
+        // its owner replaces it at the first sign-in (opt out explicitly)
+        mustChangePassword: data.mustChangePassword !== false,
         userRoles: { create: data.roles.map((name) => ({ role: { connect: { name } } })) },
       },
     });
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'USER_CREATED', module: 'USERS', recordId: user.id,
-      newValue: { username: user.username, roles: data.roles },
+      newValue: { username: user.username, roles: data.roles, mustChangePassword: user.mustChangePassword },
     });
     return { id: user.id, username: user.username };
   }
@@ -142,7 +145,7 @@ export class UsersService {
     return { id, status };
   }
 
-  async resetPassword(id: string, newPassword: string, actor: { userId: string; username: string }) {
+  async resetPassword(id: string, newPassword: string, actor: { userId: string; username: string }, mustChangePassword = true) {
     const user = await this.prisma.user.findUnique({ where: { id } });
     if (!user) throw new NotFoundException('User not found');
     assertStrongPassword(newPassword);
@@ -151,6 +154,8 @@ export class UsersService {
       data: {
         passwordHash: await bcrypt.hash(newPassword, 10),
         passwordChangedAt: new Date(),
+        // an administrator chose this password, so the owner must replace it
+        mustChangePassword,
       },
     });
     // an administrator reset is usually the cure for a suspected compromise:
@@ -159,6 +164,7 @@ export class UsersService {
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'USER_PASSWORD_RESET', module: 'USERS', recordId: id,
+      newValue: { mustChangePassword },
       severity: 'WARNING',
     });
     return { success: true };

@@ -35,7 +35,8 @@ class DepartmentUpdateDto {
 }
 
 class EmployeeDto {
-  @IsString() @MinLength(4) @MaxLength(32) employeeNo!: string;
+  /** blank/omitted → the server assigns the next EMP-#### (GET employees/next-number) */
+  @IsOptional() @IsString() @MinLength(4) @MaxLength(32) employeeNo?: string;
   @IsString() @MinLength(2) @MaxLength(128) fullName!: string;
   @IsOptional() @IsEmail() email?: string;
   @IsOptional() @IsString() @MaxLength(32) phone?: string;
@@ -47,6 +48,8 @@ class EmployeeDto {
   @IsOptional() @IsString() @MinLength(8) @MaxLength(128) password?: string;
   @IsOptional() @IsArray() @IsIn(Object.values(RoleName), { each: true }) roles?: RoleName[];
   @IsOptional() @IsIn(['LOCAL', 'AD']) authSource?: 'LOCAL' | 'AD';
+  /** LOCAL account: force a new password at the first sign-in (default yes) */
+  @IsOptional() @IsBoolean() mustChangePassword?: boolean;
 }
 
 class EmployeeUpdateDto {
@@ -121,6 +124,13 @@ export class OrgController {
   @Patch('departments/:id')
   updateDepartment(@Req() req, @Param('id') id: string, @Body() dto: DepartmentUpdateDto) {
     return this.org.updateDepartment(id, dto, this.actor(req));
+  }
+
+  /** The number the next New Employee would receive — the dialog shows it as the auto value. */
+  @AnyPermission([PERMISSIONS.ORG_MANAGE], [PERMISSIONS.EMPLOYEES_MANAGE])
+  @Get('employees/next-number')
+  nextEmployeeNo() {
+    return this.org.nextEmployeeNo();
   }
 
   @AnyPermission([PERMISSIONS.ORG_MANAGE], [PERMISSIONS.EMPLOYEES_MANAGE])

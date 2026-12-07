@@ -31,6 +31,13 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
         throw new UnauthorizedException('Your password changed — sign in again');
       }
     }
-    return { id: user.id, username: user.username, fullName: user.fullName, roles: user.userRoles.map((ur) => ur.role) };
+    return {
+      id: user.id,
+      username: user.username,
+      fullName: user.fullName,
+      roles: user.userRoles.map((ur) => ur.role),
+      // carried to the guard: a flagged account may only change its password
+      mustChangePassword: user.mustChangePassword,
+    };
   }
 }

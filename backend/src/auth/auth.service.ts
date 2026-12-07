@@ -81,6 +81,8 @@ export class AuthService {
         username: u.username,
         fullName: u.fullName,
         roles: roles.map((r) => r.name),
+        // the client sends them to the change-password screen before anything else
+        mustChangePassword: u.mustChangePassword,
       },
     };
   }
@@ -97,6 +99,8 @@ export class AuthService {
         passwordHash: await bcrypt.hash(newPassword, 10),
         // ends every session opened before this moment (jwt.strategy)
         passwordChangedAt: new Date(),
+        // the owner has now chosen their own password
+        mustChangePassword: false,
       },
     });
     await this.audit.log({
@@ -106,7 +110,20 @@ export class AuthService {
       module: 'AUTH',
       severity: 'WARNING',
     });
-    return { success: true };
+    // every token minted before this moment is refused from here on (the
+    // iat check in jwt.strategy), so the person who just chose a new password
+    // would be logged out on their very next request without this one
+    const fresh = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { userRoles: { include: { role: true } } },
+    });
+    const roles = fresh?.userRoles.map((ur) => ur.role) ?? [];
+    const accessToken = await this.jwt.signAsync({
+      sub: userId,
+      username: fresh?.username ?? user.username,
+      roles: roles.map((r) => r.name),
+    });
+    return { success: true, accessToken };
   }
 
   async profile(userId: string) {
@@ -118,6 +135,7 @@ export class AuthService {
         fullName: true,
         email: true,
         lastLoginAt: true,
+        mustChangePassword: true,
         userRoles: { select: { role: { select: { name: true } } } },
       },
     });

@@ -20,12 +20,24 @@ interface UserRow {
   telegram?: { linked: boolean; username: string | null };
   /** login lockout (Too Many Attempts) — seconds remaining, null/undefined = not locked */
   lockedSeconds?: number | null;
+  /** the owner must set a new password before using the app */
+  mustChangePassword?: boolean;
 }
 
 const ALL_ROLES = [
   'SYSTEM_ADMIN', 'ADMINISTRATION', 'DEPARTMENT_HEAD', 'PURCHASING',
   'FINANCE', 'MANAGEMENT', 'MAINTENANCE_COORDINATOR', 'EMPLOYEE',
 ];
+
+/** Blank "New user" form — one object, so the dialog and its reset cannot drift. */
+const NEW_USER = {
+  username: '',
+  fullName: '',
+  email: '',
+  password: '',
+  roles: ['EMPLOYEE'] as string[],
+  mustChangePassword: true,
+};
 
 /** Friendly badge labels — raw codes (DEPARTMENT_HEAD) read like error dumps in a table. */
 const ROLE_LABELS: Record<string, string> = {
@@ -61,7 +73,7 @@ export default function Users() {
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState('');
   const [modalError, setModalError] = useState(''); // submit errors show inside the dialog, not on the page
-  const [form, setForm] = useState({ username: '', fullName: '', password: '', roles: ['EMPLOYEE'] as string[] });
+  const [form, setForm] = useState({ ...NEW_USER });
   const [unbindFor, setUnbindFor] = useState<UserRow | null>(null); // in-app confirm (replaces window.confirm)
 
   // edit state
@@ -69,6 +81,7 @@ export default function Users() {
   const [editRoles, setEditRoles] = useState<string[]>([]);
   const [resetFor, setResetFor] = useState<UserRow | null>(null);
   const [newPassword, setNewPassword] = useState('');
+  const [forceChange, setForceChange] = useState(true); // a reset password is a hand-out too
   const [confirmDelete, setConfirmDelete] = useState<UserRow | null>(null);
   const [confirmText, setConfirmText] = useState('');
 
@@ -83,9 +96,13 @@ export default function Users() {
   const createUser = async () => {
     setModalError('');
     try {
-      await api('/users', { method: 'POST', body: form });
+      await api('/users', {
+        method: 'POST',
+        // an untouched email field is '' — the DTO's @IsEmail rejects that, so omit it
+        body: { ...form, username: form.username.trim(), email: form.email.trim() || undefined },
+      });
       setShowForm(false);
-      setForm({ username: '', fullName: '', password: '', roles: ['EMPLOYEE'] });
+      setForm({ ...NEW_USER });
       toast('User created');
       load();
     } catch (e) {
@@ -96,7 +113,7 @@ export default function Users() {
   const openEdit = (u: UserRow) => {
     setEdit(u);
     setEditRoles(u.roles);
-    setError('');
+    setModalError('');
   };
 
   const saveEdit = async () => {
@@ -131,10 +148,12 @@ export default function Users() {
     if (!resetFor) return;
     setModalError('');
     try {
-      await api(`/users/${resetFor.id}/password`, { method: 'PATCH', body: { newPassword } });
+      await api(`/users/${resetFor.id}/password`, { method: 'PATCH', body: { newPassword, mustChangePassword: forceChange } });
       setResetFor(null);
       setNewPassword('');
-      toast('Password reset');
+      setForceChange(true);
+      toast(forceChange ? 'Password reset — they must choose a new one at the next sign-in' : 'Password reset');
+      load();
     } catch (e) {
       setModalError(e instanceof Error ? e.message : 'Failed');
     }
@@ -173,7 +192,7 @@ export default function Users() {
       <PageHeader
         title="Users"
         subtitle="User accounts and role assignment"
-        actions={<Button onClick={() => { setForm({ username: '', fullName: '', password: '', roles: ['EMPLOYEE'] }); setModalError(''); setShowForm(true); }}>+ New User</Button>}
+        actions={<Button onClick={() => { setForm({ ...NEW_USER }); setModalError(''); setShowForm(true); }}>+ New User</Button>}
       />
 
       {error && <div className="mb-4 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>}
@@ -190,6 +209,10 @@ export default function Users() {
             <div>
               <label htmlFor="users-full-name" className="block text-xs text-gray-500 mb-1">Full name *</label>
               <Input id="users-full-name" placeholder="e.g. U Aung Kyaw" value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} />
+            </div>
+            <div>
+              <label htmlFor="users-email-new" className="block text-xs text-gray-500 mb-1">Email <span className="text-gray-400">(optional)</span></label>
+              <Input id="users-email-new" type="email" placeholder="name@company.com" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
             </div>
             <div>
               <label htmlFor="users-password-min-10" className="block text-xs text-gray-500 mb-1">Password (min 10, letter + number) *</label>
@@ -221,6 +244,18 @@ export default function Users() {
                 })}
               </div>
             </div>
+            <label className="flex items-start gap-2 text-sm text-gray-700 border-t border-gray-100 pt-3">
+              <input
+                type="checkbox"
+                checked={form.mustChangePassword}
+                onChange={(e) => setForm({ ...form, mustChangePassword: e.target.checked })}
+                className="w-4 h-4 mt-0.5 accent-yellow-600"
+              />
+              <span>
+                Change password at next login
+                <span className="block text-xs text-gray-500">The user must set their own password before they can use AMS.</span>
+              </span>
+            </label>
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="ghost" onClick={() => setShowForm(false)}>Cancel</Button>
               <Button onClick={createUser} disabled={!form.username || !form.fullName || form.password.length < 10 || !/[A-Za-z]/.test(form.password) || !/[0-9]/.test(form.password) || form.roles.length === 0}>
@@ -252,6 +287,11 @@ export default function Users() {
             <td className="px-4 py-3 text-center">
               <div className="flex items-center justify-center gap-1.5">
                 <Badge color={statusColor(u.status)}>{u.status}</Badge>
+                {u.mustChangePassword && (
+                  <Badge color="yellow" title="The owner must set a new password at the next sign-in">
+                    <NavGlyph name="key" className="mr-1 inline-block h-3.5 w-3.5 align-[-2px]" />Must change
+                  </Badge>
+                )}
                 {(u.lockedSeconds ?? 0) > 0 && (
                   <Badge color="red" title={`Too many failed logins — locked for ${Math.ceil((u.lockedSeconds ?? 0) / 60)} more minute(s)`}>
                     <NavGlyph name="lock" className="mr-1 inline-block h-3.5 w-3.5 align-[-2px]" />{Math.ceil((u.lockedSeconds ?? 0) / 60)}m
@@ -270,7 +310,7 @@ export default function Users() {
             <td className="px-4 py-3 text-center">
               <div className="flex flex-wrap justify-center gap-1.5">
                 <button className="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50" onClick={() => openEdit(u)}>Edit</button>
-                <button className="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50" onClick={() => { setResetFor(u); setNewPassword(''); }}>Password</button>
+                <button className="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50" onClick={() => { setResetFor(u); setNewPassword(''); setForceChange(true); setModalError(''); }}>Password</button>
                 {(u.lockedSeconds ?? 0) > 0 && (
                   <button
                     className="text-xs px-2 py-1 rounded border border-blue-300 text-blue-700 hover:bg-blue-50"
@@ -354,6 +394,18 @@ export default function Users() {
               <Input type="password" placeholder="New password (min 10, letter + number)" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
               <PasswordStrength value={newPassword} />
             </div>
+            <label className="flex items-start gap-2 text-sm text-gray-700">
+              <input
+                type="checkbox"
+                checked={forceChange}
+                onChange={(e) => setForceChange(e.target.checked)}
+                className="w-4 h-4 mt-0.5 accent-yellow-600"
+              />
+              <span>
+                Change password at next login
+                <span className="block text-xs text-gray-500">Recommended — a password you typed is known to you too.</span>
+              </span>
+            </label>
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={() => setResetFor(null)}>Cancel</Button>
               <Button onClick={doReset} disabled={newPassword.length < 10 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)}>Reset Password</Button>

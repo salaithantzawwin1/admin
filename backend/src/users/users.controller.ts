@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { RoleName, UserStatus } from '@prisma/client';
 import { UsersService } from './users.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -14,6 +14,8 @@ export class CreateUserDto {
   @IsString() @MinLength(1) @MaxLength(128) fullName!: string;
   @IsOptional() @IsEmail() email?: string;
   @IsArray() @IsIn(Object.values(RoleName), { each: true }) roles!: RoleName[];
+  /** true (default): the owner must set a new password at the first sign-in */
+  @IsOptional() @IsBoolean() mustChangePassword?: boolean;
 }
 
 export class UpdateUserDto {
@@ -28,6 +30,8 @@ export class SetStatusDto {
 
 export class ResetPasswordDto {
   @IsString() @MinLength(10) @MaxLength(128) newPassword!: string;
+  /** true (default): the reset password must be replaced at the next sign-in */
+  @IsOptional() @IsBoolean() mustChangePassword?: boolean;
 }
 
 @ApiTags('users')
@@ -82,7 +86,7 @@ export class UsersController {
   @Patch(':id/password')
   @RequirePermissions(PERMISSIONS.USERS_MANAGE)
   resetPassword(@Req() req, @Param('id') id: string, @Body() dto: ResetPasswordDto) {
-    return this.users.resetPassword(id, dto.newPassword, this.actor(req));
+    return this.users.resetPassword(id, dto.newPassword, this.actor(req), dto.mustChangePassword ?? true);
   }
 
   @Get('roles')

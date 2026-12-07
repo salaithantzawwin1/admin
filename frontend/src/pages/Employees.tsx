@@ -48,13 +48,29 @@ interface IssuedItem {
 
 const ROLES = ['SYSTEM_ADMIN', 'ADMINISTRATION', 'DEPARTMENT_HEAD', 'PURCHASING', 'FINANCE', 'MANAGEMENT', 'MAINTENANCE_COORDINATOR', 'EMPLOYEE'];
 
+/** Friendly labels — raw codes (DEPARTMENT_HEAD) read like error dumps in a chip. */
+const ROLE_LABELS: Record<string, string> = {
+  SYSTEM_ADMIN: 'System Admin',
+  ADMINISTRATION: 'Administration',
+  DEPARTMENT_HEAD: 'Dept Head',
+  PURCHASING: 'Purchasing',
+  FINANCE: 'Finance',
+  MANAGEMENT: 'Management',
+  MAINTENANCE_COORDINATOR: 'Maintenance',
+  EMPLOYEE: 'Employee',
+};
+const roleLabel = (r: string) => ROLE_LABELS[r] ?? r;
+
 const EMPTY: {
   employeeNo: string; fullName: string; position: string; phone: string;
   email: string; hiredAt: string; departmentId: string; branchId: string;
   createLogin: boolean; username: string; password: string; roles: string[]; authSource: 'LOCAL' | 'AD';
+  mustChangePassword: boolean;
 } = {
+  // blank = the server assigns the next EMP-#### (the dialog pre-fills it)
   employeeNo: '', fullName: '', position: '', phone: '', email: '', hiredAt: '', departmentId: '', branchId: '',
   createLogin: false, username: '', password: '', roles: ['EMPLOYEE'], authSource: 'LOCAL',
+  mustChangePassword: true,
 };
 
 export default function Employees() {
@@ -104,22 +120,31 @@ export default function Employees() {
   const create = async () => {
     setFormError('');
     try {
-      await api('/org/employees', {
+      const created = await api<{ employeeNo: string }>('/org/employees', {
         method: 'POST',
         body: {
-          employeeNo: form.employeeNo,
+          // blank lets the server assign the next number (EMP-0016 after EMP-0015)
+          employeeNo: form.employeeNo.trim() || undefined,
           fullName: form.fullName,
           position: form.position || undefined,
           phone: form.phone || undefined,
           email: form.email || undefined,
           departmentId: form.departmentId || undefined,
           branchId: form.branchId || undefined,
-          ...(form.createLogin ? { username: form.username, password: form.password || undefined, roles: form.roles, authSource: form.authSource } : {}),
+          ...(form.createLogin
+            ? {
+                username: form.username.trim(),
+                password: form.password || undefined,
+                roles: form.roles,
+                authSource: form.authSource,
+                mustChangePassword: form.mustChangePassword,
+              }
+            : {}),
         },
       });
       setShowForm(false);
       setForm({ ...EMPTY });
-      toast('Employee created');
+      toast(`Employee ${created.employeeNo} created`);
       load();
     } catch (e) {
       setFormError(e instanceof Error ? e.message : 'Failed');
@@ -213,7 +238,7 @@ export default function Employees() {
   // The footer says WHY Create/Save is grey instead of leaving the admin to
   // guess: the same checks that gate the button, password rule included.
   const createIssue = (() => {
-    if (form.employeeNo.length < 4) return 'Employee No needs at least 4 characters';
+    if (form.employeeNo.trim() && form.employeeNo.trim().length < 4) return 'Employee No needs at least 4 characters (or leave it blank to auto-assign)';
     if (form.fullName.length < 2) return 'Full name is required';
     if (!form.createLogin) return null;
     if (form.username.length < 3) return 'Username needs at least 3 characters';
@@ -232,13 +257,23 @@ export default function Employees() {
     return null;
   })();
 
+  /** Open the dialog already showing the number it would get — nothing to type. */
+  const openCreate = () => {
+    setForm({ ...EMPTY });
+    setFormError('');
+    setShowForm(true);
+    api<{ employeeNo: string }>('/org/employees/next-number')
+      .then((r) => setForm((f) => (f.employeeNo ? f : { ...f, employeeNo: r.employeeNo })))
+      .catch(() => undefined);
+  };
+
   return (
     <div>
       <PageHeader
         title="Employees"
         subtitle="Employee master data — departments route requests to the right approvers"
         actions={
-          canManage ? <Button onClick={() => { setForm({ ...EMPTY }); setFormError(''); setShowForm(true); }}>+ New Employee</Button> : undefined
+          canManage ? <Button onClick={openCreate}>+ New Employee</Button> : undefined
         }
       />
 
@@ -251,8 +286,17 @@ export default function Employees() {
             <div className="text-xs text-gray-500">Employee master data — the department decides where their requests route for approval. A login account is optional and can be added later via Edit.</div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label htmlFor="employees-employee-no" className="block text-xs text-gray-500 mb-1">Employee No *</label>
-                <Input id="employees-employee-no" placeholder="e.g. EMP-001" value={form.employeeNo} onChange={(e) => setForm({ ...form, employeeNo: e.target.value })} />
+                <label htmlFor="employees-employee-no" className="block text-xs text-gray-500 mb-1">
+                  Employee No <span className="text-gray-400">(auto)</span>
+                </label>
+                <Input
+                  id="employees-employee-no"
+                  placeholder="Auto"
+                  value={form.employeeNo}
+                  onChange={(e) => setForm({ ...form, employeeNo: e.target.value.toUpperCase() })}
+                  title="Assigned automatically — type a number only to override it"
+                />
+                <div className="mt-1 text-[11px] text-gray-400">Next free number — assigned on save if left blank.</div>
               </div>
               <div>
                 <label htmlFor="employees-full-name" className="block text-xs text-gray-500 mb-1">Full name *</label>
@@ -342,12 +386,26 @@ export default function Employees() {
                               setForm({ ...form, roles: on ? form.roles.filter((x) => x !== r) : [...form.roles, r] })
                             }
                           >
-                            {r}
+                            {roleLabel(r)}
                           </button>
                         );
                       })}
                     </div>
                   </div>
+                  {form.authSource === 'LOCAL' && (
+                    <label className="flex items-start gap-2 text-sm text-gray-700">
+                      <input
+                        type="checkbox"
+                        checked={form.mustChangePassword}
+                        onChange={(e) => setForm({ ...form, mustChangePassword: e.target.checked })}
+                        className="w-4 h-4 mt-0.5 accent-yellow-600"
+                      />
+                      <span>
+                        Change password at next login
+                        <span className="block text-xs text-gray-500">The account must set its own password before it can use AMS.</span>
+                      </span>
+                    </label>
+                  )}
                   {form.authSource === 'AD' && (
                     <div className="text-xs text-gray-500">Name, department, branch and position above are stored now — the account works as soon as the person signs in with their Windows credentials.</div>
                   )}

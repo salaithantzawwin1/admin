@@ -4,6 +4,7 @@ import { RoleName } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { assertStrongPassword } from '../util/password-policy';
+import { nextEmployeeNo as computeNextEmployeeNo } from './employee-no';
 
 /** Unusable bcrypt hash — AD accounts never authenticate with a local password. */
 const AD_UNUSABLE_HASH = '$2a$10$disabled$account$uses$ad$auth$0000000000000000000000';
@@ -74,17 +75,41 @@ export class OrgService {
     };
   }
 
+  /** Every existing number — the source for the next auto value. */
+  private async allEmployeeNos(): Promise<string[]> {
+    const rows = await this.prisma.employee.findMany({ select: { employeeNo: true } });
+    return rows.map((r) => r.employeeNo);
+  }
+
+  /** The number the next New Employee would get (EMP-0015 exists → EMP-0016). */
+  async nextEmployeeNo() {
+    return { employeeNo: computeNextEmployeeNo(await this.allEmployeeNos()) };
+  }
+
   /**
    * Create an employee, optionally creating the linked login account in
    * the same transaction (A: Employee + login in one step).
    */
   async createEmployee(data: {
-    employeeNo: string; fullName: string; email?: string; phone?: string; position?: string;
+    /** blank → the next free EMP-#### (see nextEmployeeNo) */
+    employeeNo?: string; fullName: string; email?: string; phone?: string; position?: string;
     departmentId?: string; branchId?: string;
     // login account (optional) — LOCAL validates the password here, AD delegates it to the directory
     username?: string; password?: string; roles?: RoleName[]; authSource?: 'LOCAL' | 'AD';
+    /** LOCAL account: force a new password at the first sign-in (default yes) */
+    mustChangePassword?: boolean;
   }, actor: Actor) {
     const wantsLogin = !!data.username;
+    // no number typed → the next free one, so HR never has to look it up
+    const typedNo = data.employeeNo?.trim();
+    const employeeNo = typedNo || computeNextEmployeeNo(await this.allEmployeeNos());
+    if (await this.prisma.employee.findUnique({ where: { employeeNo } })) {
+      throw new ConflictException(
+        typedNo
+          ? `Employee No ${employeeNo} is already used`
+          : `Employee No ${employeeNo} was just taken — press Create again`,
+      );
+    }
     const isAd = data.authSource === 'AD';
     if (wantsLogin && !isAd && !data.password) {
       throw new BadRequestException('Password is required for a local account');
@@ -109,6 +134,8 @@ export class OrgService {
             passwordHash: isAd ? AD_UNUSABLE_HASH : await bcrypt.hash(data.password!, 10),
             passwordChangedAt: isAd ? null : new Date(),
             authSource: isAd ? 'AD' : 'LOCAL',
+            // an administrator set this password: its owner replaces it at sign-in
+            mustChangePassword: !isAd && data.mustChangePassword !== false,
             userRoles: { create: (data.roles ?? []).map((name) => ({ role: { connect: { name } } })) },
           },
         });
@@ -116,7 +143,7 @@ export class OrgService {
       }
       return tx.employee.create({
         data: {
-          employeeNo: data.employeeNo,
+          employeeNo,
           fullName: data.fullName,
           email: data.email,
           phone: data.phone,
@@ -185,6 +212,8 @@ export class OrgService {
           passwordHash: isAd ? AD_UNUSABLE_HASH : await bcrypt.hash(data.password!, 10),
           passwordChangedAt: isAd ? null : new Date(),
           authSource: isAd ? 'AD' : 'LOCAL',
+          // an administrator set this password: its owner replaces it at sign-in
+          mustChangePassword: !isAd,
           userRoles: { create: data.roles!.map((name) => ({ role: { connect: { name } } })) },
         },
       });

@@ -50,6 +50,7 @@ const SUITES = [
   'procurement-visibility',
   'procurement-finance-review',
   'media-ticket',
+  'force-password',
 ];
 
 const results = [];

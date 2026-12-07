@@ -1,8 +1,9 @@
-import { ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import { ExecutionContext, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
 import { IS_PUBLIC_KEY } from './public.decorator';
 import { MediaTicketService } from './media-ticket.service';
+import { PASSWORD_CHANGE_REQUIRED, passwordChangeIsAllowed } from './password-change-gate';
 
 /**
  * Global JWT guard.
@@ -18,7 +19,7 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     super();
   }
 
-  canActivate(context: ExecutionContext) {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
       context.getHandler(),
       context.getClass(),
@@ -38,6 +39,19 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
       req.user = { id: userId };
       return true;
     }
-    return super.canActivate(context);
+    const activated = await (super.canActivate(context) as boolean | Promise<boolean>);
+    if (!activated) return false;
+    this.enforcePasswordChange(req);
+    return true;
+  }
+
+  /**
+   * A password an administrator issued is a one-time key: until its owner
+   * replaces it, every route except the change-password pair is refused.
+   */
+  private enforcePasswordChange(req: any) {
+    if (!req.user?.mustChangePassword) return;
+    if (passwordChangeIsAllowed(String(req.path ?? ''))) return;
+    throw new ForbiddenException(PASSWORD_CHANGE_REQUIRED);
   }
 }

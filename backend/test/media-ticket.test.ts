@@ -90,7 +90,7 @@ const request = (over: any = {}) => ({
 });
 
 (async () => {
-  await test('mint names the path and a ticket, and redeems to that user', () => {
+  await test('mint names the path and a ticket, and redeems to that user', async () => {
     const svc = new MediaTicketService();
     const { url, expiresAt } = svc.issue('user-1', PATH_A);
     assert.ok(url.startsWith(`${PATH_A}?ticket=`), `url shape: ${url}`);
@@ -101,21 +101,21 @@ const request = (over: any = {}) => ({
     assert.strictEqual(svc.consume(ticket, PATH_A), 'user-1');
   });
 
-  await test('a path that already has a query gets &ticket=, not a second ?', () => {
+  await test('a path that already has a query gets &ticket=, not a second ?', async () => {
     const svc = new MediaTicketService();
     const { url } = svc.issue('user-1', '/api/reports/summary.csv?from=2026-01-01');
     assert.ok(url.startsWith('/api/reports/summary.csv?from=2026-01-01&ticket='), url);
     assert.strictEqual(ticketOf(url), url.split('ticket=')[1]);
   });
 
-  await test('single use: the second redemption fails', () => {
+  await test('single use: the second redemption fails', async () => {
     const svc = new MediaTicketService();
     const ticket = ticketOf(svc.issue('user-1', PATH_A).url);
     assert.strictEqual(svc.consume(ticket, PATH_A), 'user-1');
     assert.strictEqual(svc.consume(ticket, PATH_A), null, 'a ticket must not survive its first use');
   });
 
-  await test('expiry: a ticket older than 60s fails and stays spent', () => {
+  await test('expiry: a ticket older than 60s fails and stays spent', async () => {
     const realNow = Date.now;
     const base = realNow();
     try {
@@ -130,20 +130,20 @@ const request = (over: any = {}) => ({
     }
   });
 
-  await test('path binding: a ticket for one file cannot fetch another', () => {
+  await test('path binding: a ticket for one file cannot fetch another', async () => {
     const svc = new MediaTicketService();
     const ticket = ticketOf(svc.issue('user-1', PATH_A).url);
     assert.strictEqual(svc.consume(ticket, PATH_B), null, 'a ticket must not travel to another path');
     assert.strictEqual(svc.consume(ticket, PATH_A), null, 'the wrong-path attempt still burns it');
   });
 
-  await test('guard: a valid ticket on GET admits its user without any header', () => {
+  await test('guard: a valid ticket on GET admits its user without any header', async () => {
     installPassportStandIn();
     try {
       const guard = new JwtAuthGuard(reflector);
       const ticket = ticketOf(MediaTicketService.shared.issue('user-2', PATH_A).url);
       const req = request({ query: { ticket } });
-      assert.strictEqual(guard.canActivate(guardCtx(req)), true);
+      assert.strictEqual(await guard.canActivate(guardCtx(req)), true);
       assert.strictEqual((req as any).user.id, 'user-2');
       assert.strictEqual(delegated, 0, 'a redeemed ticket must not reach passport');
     } finally {
@@ -151,39 +151,39 @@ const request = (over: any = {}) => ({
     }
   });
 
-  await test('guard: HEAD is allowed too (a download probe is harmless)', () => {
+  await test('guard: HEAD is allowed too (a download probe is harmless)', async () => {
     installPassportStandIn();
     try {
       const guard = new JwtAuthGuard(reflector);
       const ticket = ticketOf(MediaTicketService.shared.issue('user-2', PATH_A).url);
       const req = request({ method: 'HEAD', query: { ticket } });
-      assert.strictEqual(guard.canActivate(guardCtx(req)), true);
+      assert.strictEqual(await guard.canActivate(guardCtx(req)), true);
     } finally {
       restorePassport();
     }
   });
 
-  await test('guard: the second pass on one request does not spend the ticket again', () => {
+  await test('guard: the second pass on one request does not spend the ticket again', async () => {
     installPassportStandIn();
     try {
       // global APP_GUARD and a controller's @UseGuards both run on the same request
       const guard = new JwtAuthGuard(reflector);
       const ticket = ticketOf(MediaTicketService.shared.issue('user-3', PATH_A).url);
       const req = request({ query: { ticket } });
-      assert.strictEqual(guard.canActivate(guardCtx(req)), true);
-      assert.strictEqual(guard.canActivate(guardCtx(req)), true, 'the already-redeemed request keeps its user');
+      assert.strictEqual(await guard.canActivate(guardCtx(req)), true);
+      assert.strictEqual(await guard.canActivate(guardCtx(req)), true, 'the already-redeemed request keeps its user');
       assert.strictEqual((req as any).user.id, 'user-3');
     } finally {
       restorePassport();
     }
   });
 
-  await test('guard: ?token= is never accepted — a JWT in a URL does not authenticate', () => {
+  await test('guard: ?token= is never accepted — a JWT in a URL does not authenticate', async () => {
     installPassportStandIn();
     try {
       const guard = new JwtAuthGuard(reflector);
       const req = request({ query: { token: 'header.payload.signature' } });
-      assert.throws(() => guard.canActivate(guardCtx(req)), (e: any) => e instanceof UnauthorizedException);
+      await assert.rejects(() => guard.canActivate(guardCtx(req)), (e: any) => e instanceof UnauthorizedException);
       assert.strictEqual(delegated, 1, 'the token is not looked at; the request goes to passport and fails there');
       assert.deepStrictEqual((req as any).user, undefined);
     } finally {
@@ -191,12 +191,12 @@ const request = (over: any = {}) => ({
     }
   });
 
-  await test('guard: a ticket cannot authenticate a write (POST)', () => {
+  await test('guard: a ticket cannot authenticate a write (POST)', async () => {
     installPassportStandIn();
     try {
       const guard = new JwtAuthGuard(reflector);
       const ticket = ticketOf(MediaTicketService.shared.issue('user-3', PATH_A).url);
-      assert.throws(
+      await assert.rejects(
         () => guard.canActivate(guardCtx(request({ method: 'POST', query: { ticket } }))),
         (e: any) => e instanceof UnauthorizedException,
       );
@@ -205,17 +205,17 @@ const request = (over: any = {}) => ({
     }
   });
 
-  await test('guard: an unknown or spent ticket is refused', () => {
+  await test('guard: an unknown or spent ticket is refused', async () => {
     installPassportStandIn();
     try {
       const guard = new JwtAuthGuard(reflector);
-      assert.throws(
+      await assert.rejects(
         () => guard.canActivate(guardCtx(request({ query: { ticket: 'not-a-real-ticket' } }))),
         (e: any) => e instanceof UnauthorizedException && /expired/.test(e.message),
       );
       const ticket = ticketOf(MediaTicketService.shared.issue('user-3', PATH_A).url);
-      guard.canActivate(guardCtx(request({ query: { ticket } })));
-      assert.throws(
+      await guard.canActivate(guardCtx(request({ query: { ticket } })));
+      await assert.rejects(
         () => guard.canActivate(guardCtx(request({ query: { ticket } }))),
         (e: any) => e instanceof UnauthorizedException,
         'a spent ticket cannot be replayed',
@@ -225,27 +225,27 @@ const request = (over: any = {}) => ({
     }
   });
 
-  await test('guard: a header session wins, and the unused ticket stays usable', () => {
+  await test('guard: a header session wins, and the unused ticket stays usable', async () => {
     installPassportStandIn();
     try {
       const guard = new JwtAuthGuard(reflector);
       const ticket = ticketOf(MediaTicketService.shared.issue('user-4', PATH_A).url);
       const req = request({ headers: { authorization: 'Bearer header.jwt.here' }, query: { ticket } });
-      assert.strictEqual(guard.canActivate(guardCtx(req)), true);
+      assert.strictEqual(await guard.canActivate(guardCtx(req)), true);
       assert.strictEqual((req as any).user.id, 'header-user');
       assert.strictEqual(delegated, 1);
       // the browser kept that URL for an <img>: it must still work once
-      assert.strictEqual(guard.canActivate(guardCtx(request({ query: { ticket } }))), true);
+      assert.strictEqual(await guard.canActivate(guardCtx(request({ query: { ticket } }))), true);
     } finally {
       restorePassport();
     }
   });
 
-  await test('mint is authenticated, not @Public', () => {
+  await test('mint is authenticated, not @Public', async () => {
     installPassportStandIn();
     try {
       const guard = new JwtAuthGuard(reflector);
-      assert.throws(
+      await assert.rejects(
         () => guard.canActivate(guardCtx(request({ method: 'POST', path: '/api/auth/media-ticket' }))),
         (e: any) => e instanceof UnauthorizedException,
         'minting without a session must fail',

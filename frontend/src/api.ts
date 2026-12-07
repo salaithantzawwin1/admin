@@ -8,6 +8,8 @@ export interface AuthUser {
   fullName: string;
   roles: string[];
   permissions?: string[];
+  /** an administrator issued this password — the owner must replace it */
+  mustChangePassword?: boolean;
 }
 
 export function getPermissions(): string[] {

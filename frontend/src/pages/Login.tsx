@@ -34,8 +34,10 @@ export default function Login() {
         body: { username: username.trim(), password },
       });
       // store the user payload with fresh roles + permissions from the login response
+      const user = res.user as unknown as { mustChangePassword?: boolean };
       setSession(res.accessToken, { ...(res.user as object), permissions: res.permissions } as never);
-      navigate(returnTo(location.state), { replace: true });
+      // an administrator-issued password is replaced before anything else
+      navigate(user?.mustChangePassword ? '/change-password' : returnTo(location.state), { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed');
     } finally {

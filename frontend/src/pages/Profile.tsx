@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { api, getUser } from '../api';
+import { api, getUser, refreshSession, setSession } from '../api';
 import { Badge, Button, Card, Input, PageHeader } from '../components/ui';
 import { fmtDateTime } from '../util/yangonTime';
 import { NavGlyph } from '../components/NavIcons';
@@ -61,7 +61,10 @@ export default function Profile() {
     setMsg('');
     setError('');
     try {
-      await api('/auth/change-password', { method: 'POST', body: { currentPassword: current, newPassword: next } });
+      const res = await api<{ accessToken?: string }>('/auth/change-password', { method: 'POST', body: { currentPassword: current, newPassword: next } });
+      // the change ends every older session token — keep the one it returns
+      if (res.accessToken) setSession(res.accessToken, getUser()!);
+      await refreshSession();
       setMsg('Password changed successfully.');
       setCurrent('');
       setNext('');

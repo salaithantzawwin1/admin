@@ -51,6 +51,9 @@ model User {
   passwordHash String
   /// set whenever the password changes — tokens issued before it are refused
   passwordChangedAt DateTime?
+  /// an administrator issued/reset this password — the owner must replace it
+  /// at the next sign-in (see auth/password-change-gate.ts)
+  mustChangePassword Boolean    @default(false)
   fullName     String
   status       UserStatus @default(ACTIVE)
   authSource   String     @default("LOCAL")

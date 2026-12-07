@@ -38,6 +38,7 @@ const Spending = lazy(() => import('./pages/Spending'));
 const Payments = lazy(() => import('./pages/Payments'));
 const RbacMatrix = lazy(() => import('./pages/RbacMatrix'));
 const Settings = lazy(() => import('./pages/Settings'));
+const ForcePasswordChange = lazy(() => import('./pages/ForcePasswordChange'));
 
 export default function App() {
   return (
@@ -46,6 +47,15 @@ export default function App() {
     <Suspense fallback={<PageLoader />}>
       <Routes>
         <Route path="/login" element={<Login />} />
+        {/* held outside Layout until an administrator-issued password is replaced */}
+        <Route
+          path="/change-password"
+          element={
+            <RequireAuth>
+              <ForcePasswordChange />
+            </RequireAuth>
+          }
+        />
         <Route
           path="/"
           element={
