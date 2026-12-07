@@ -3049,6 +3049,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (e instanceof BadRequestException) {
       const msg = (e.message ?? '').toLowerCase();
       if (msg.includes('closed')) return 'ခရီးစဉ် ပြီးသွားပါပြီ — delay မှတ်လို့ မရတော့ပါ';
+      if (msg.includes('not arrived')) return 'ကား မ‌ရောက်သေးပါ — ဒရိုင်ဘာ ရောက်ပြီးမှ စောင့်ခိုင်းနိုင်ပါသည်';
       return 'မမှန်ကန်သော delay တောင်းခံမှု — ၁၅ သို့မဟုတ် ၃၀ မိနစ်သာ ရွေးနိုင်ပါသည်';
     }
     return 'မှတ်တမ်းတင်၍ မရပါ — ခဏနေမှ ပြန်ကြိုးစားပါ';
@@ -3097,6 +3098,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     if (a.releasedAt || a.driverBackAtOfficeAt || a.request.status !== 'IN_PROGRESS') {
       throw new BadRequestException('The trip is already closed — a delay can no longer be recorded');
+    }
+    // somebody is only kept waiting by a car that is actually there: reporting a
+    // delay before the Ready tap is noise (spec §8 #15)
+    if (!a.driverArrivedAt) {
+      throw new BadRequestException('The car has not arrived yet — a delay can only be reported once the driver is there');
     }
     const until = new Date(Date.now() + minutes * 60_000);
     const doc = a.request.docNumber;
