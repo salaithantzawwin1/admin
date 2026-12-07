@@ -1330,7 +1330,7 @@ async function main() {
       // no other trip for this driver → the delay is recorded without a clash flag
       carRequest: { findFirst: async () => null },
     };
-    const notifications = { notifyMany: async (ids: string[], data: any) => { ops.push(['notifyMany', { ids, type: data.type, title: data.title }]); return {}; } };
+    const notifications = { notifyMany: async (ids: string[], data: any) => { ops.push(['notifyMany', { ids, type: data.type, title: data.title, body: data.body }]); return {}; } };
     const audit = { log: async () => ({}) };
     const permissions = { usersWithPermissions: async () => ['u-admin1', 'u-admin2'] };
     const telegram = { mirrorToUser: async () => ({}), sendAssignment: async () => ({}) };
@@ -1342,7 +1342,12 @@ async function main() {
     assert.ok(eta.getTime() > Date.now() + 25 * 60_000 && eta.getTime() <= Date.now() + 31 * 60_000, 'quick +30m stores now+30min');
     const notice = ops.find((o) => o[0] === 'notifyMany')![1];
     assert.deepStrictEqual(notice.ids.sort(), ['u-admin1', 'u-admin2', 'u-req'], 'Administration (cars.assign) AND the requester are notified');
-    assert.ok(notice.title.includes('⏰'), 'the notice carries the delay marker');
+    // Headings have been plain text since 37dbe84: notification-title-emoji-guard
+    // bans the ⏰ prefix, so the delay has to be recognisable from the words.
+    assert.strictEqual(notice.type, 'CAR_ETA_SET', 'the notice is the ETA/delay type, not a generic one');
+    assert.match(notice.title, /^Delay reported — CAR-ETA$/, 'the heading names the delay and the trip it belongs to');
+    assert.ok(notice.body.includes('will be back around'), 'the body states the reported return time');
+    assert.ok(notice.body.includes('planned:'), 'and the planned end it is measured against');
   });
 
   await test('setEstimatedReturn: rejects past ETAs and assignments without an active row', async () => {
