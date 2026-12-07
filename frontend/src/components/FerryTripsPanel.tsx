@@ -309,12 +309,28 @@ export function FerryTripsPanel({
               <div className="font-medium">{t.vehicle?.vehicleNo ?? '—'}</div>
               {t.vehicle?.brandModel && <div className="text-[10px] text-gray-400">{t.vehicle.brandModel}</div>}
             </td>
-            <td className="px-4 py-2.5 text-right tabular-nums">{t.startOdoKm ?? '—'}</td>
+            <td className="px-4 py-2.5 text-right tabular-nums">
+              {t.startOdoKm != null ? (
+                t.startOdoKm.toLocaleString()
+              ) : t.startOdoPhoto ? (
+                // the photo arrived but the number never did — saying "—" here
+                // hid the only evidence the trip has (see the drawer)
+                <span className="text-xs text-amber-700" title="Dashboard photo on file — the departure number is still missing">
+                  📷 photo · number missing
+                </span>
+              ) : (
+                '—'
+              )}
+            </td>
             <td className="px-4 py-2.5 text-right tabular-nums">{t.endOdoKm ?? '—'}</td>
             <td className="px-4 py-2.5 text-right tabular-nums">
               {t.distanceKm != null ? `${t.distanceKm} km` : (
                 <span className="text-xs text-amber-700">
-                  {t.status === 'OPEN' ? `waiting for the return reading · ${waitingFor(t.startedAt)}` : '—'}
+                  {t.status !== 'OPEN'
+                    ? '—'
+                    : t.startOdoKm == null
+                      ? `start reading incomplete · ${waitingFor(t.startedAt)}`
+                      : `waiting for the return reading · ${waitingFor(t.startedAt)}`}
                 </span>
               )}
             </td>
@@ -346,10 +362,17 @@ export function FerryTripsPanel({
               <span>{fmtDateTime(opened.startedAt)}</span>
               {opened.endedAt && <span>→ {fmtDateTime(opened.endedAt)}</span>}
               <span className="tabular-nums">
-                {opened.startOdoKm ?? '—'} → {opened.endOdoKm ?? '—'} km
+                {(opened.startOdoKm ?? '—').toLocaleString()} → {(opened.endOdoKm ?? '—').toLocaleString()} km
                 {opened.distanceKm != null && ` (${opened.distanceKm} km)`}
               </span>
-              {opened.status === 'OPEN' && (
+              {opened.status === 'OPEN' && opened.startOdoKm == null && (
+                <span className="text-xs text-amber-700">
+                  start reading incomplete{opened.startOdoPhoto ? ' — dashboard photo on file, number missing' : ' — photo + number missing'}
+                  {' · '}
+                  {waitingFor(opened.startedAt)}
+                </span>
+              )}
+              {opened.status === 'OPEN' && opened.startOdoKm != null && (
                 <span className="text-xs text-amber-700">waiting for the return reading · {waitingFor(opened.startedAt)}</span>
               )}
             </div>

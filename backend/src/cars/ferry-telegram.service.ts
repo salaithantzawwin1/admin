@@ -139,7 +139,19 @@ export class FerryTelegramService {
     if (!trip) return false;
 
     const startDone = trip.startOdoKm != null && !!trip.startOdoPhoto;
-    if (startDone ? trip.endOdoPhoto : trip.startOdoPhoto) return false; // that file is already on the row
+    // start photo on file, number still missing → the leg is waiting for the
+    // NUMBER, not another picture. Returning false here dropped the message in
+    // silence (a driver re-sent his dashboard photo and the trip looked frozen),
+    // so say what is missing — and, when he is really sending the return photo
+    // early, that it has to wait for the start number.
+    if (!startDone && trip.startOdoPhoto) {
+      await this.say(
+        chatId,
+        '🔢 Start ဂဏန်း မရောက်သေးပါ — ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210) · ပြီးမှ ရုံးပြန်လာချိန် ဓာတ်ပုံ ပို့ပါ',
+      );
+      return true;
+    }
+    if (startDone && trip.endOdoPhoto) return false; // that file is already on the row
 
     const leg: { photo: { buffer: Buffer; size: number }; km?: number } =
       captionKm != null ? { photo, km: captionKm } : { photo };
