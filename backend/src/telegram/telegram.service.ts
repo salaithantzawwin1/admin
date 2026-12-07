@@ -2902,11 +2902,25 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         text: `✅ Driver ကို ${minutes} မိနစ် စောင့်ပါ လို့ အသိပေးလိုက်ပြီ`,
       });
     } catch (e) {
+      // the shared method throws English (it also backs the web endpoint) —
+      // Telegram always answers in Burmese
       await this.call('answerCallbackQuery', {
         callback_query_id: callbackId,
-        text: e instanceof Error ? e.message : 'မှတ်တမ်းတင်၍ မရပါ',
+        text: this.delayErrorText(e),
       });
     }
+  }
+
+  /** Burmese answer for a failed ⏰ delay report (the web endpoint keeps the English one). */
+  private delayErrorText(e: unknown): string {
+    if (e instanceof ForbiddenException) return 'ခွင့်ပြုချက် မရှိပါ — ဒီခရီးစဉ်ရဲ့ တောင်းခံသူ မဟုတ်ပါ';
+    if (e instanceof NotFoundException) return 'ခရီးစဉ် တာဝန်ပေးမှု မတွေ့ပါ';
+    if (e instanceof BadRequestException) {
+      const msg = (e.message ?? '').toLowerCase();
+      if (msg.includes('closed')) return 'ခရီးစဉ် ပြီးသွားပါပြီ — delay မှတ်လို့ မရတော့ပါ';
+      return 'မမှန်ကန်သော delay တောင်းခံမှု — ၁၅ သို့မဟုတ် ၃၀ မိနစ်သာ ရွေးနိုင်ပါသည်';
+    }
+    return 'မှတ်တမ်းတင်၍ မရပါ — ခဏနေမှ ပြန်ကြိုးစားပါ';
   }
 
   /**
