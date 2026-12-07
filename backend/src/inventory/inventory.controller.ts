@@ -137,10 +137,11 @@ export class InventoryController {
 
   /**
    * Item thumbnails render in plain <img> tags (no custom headers possible),
-   * so auth happens via ?token=<JWT> picked up by JwtAuthGuard — no longer public.
+   * so the client swaps in a short-lived single-use ticket from
+   * POST /auth/media-ticket (?ticket=) - the JWT never enters a URL.
    */
   @Get('items/:id/image')
-  getImage(@Param('id') id: string, @Query('token') _token?: string, @Res() res?: Response) {
+  getImage(@Param('id') id: string, @Res() res?: Response) {
     return this.inventory.getImage(id).then(({ filePath, mime }) => {
       res!.setHeader('Content-Type', mime);
       res!.setHeader('Cache-Control', 'private, max-age=300');

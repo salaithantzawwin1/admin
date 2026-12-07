@@ -6,6 +6,7 @@ import { toast } from '../components/Toast';
 import { useLiveReload } from '../hooks/useLiveReload';
 import { fmtDate, fmtTime } from '../util/yangonTime';
 import { NavGlyph } from '../components/NavIcons';
+import { TicketImg, TicketLink } from '../components/TicketMedia';
 
 /**
  * The Messages inbox (plan §7–§8 / P5) — the only inbox in the app.
@@ -242,8 +243,9 @@ function Bubble({
   focused: boolean;
   onFocusBubble: (id: string) => void;
 }) {
-  // the proxy accepts ?token= because an <img> cannot send a header
-  const photoUrl = `/api/messages/${m.id}/photo?token=${encodeURIComponent(localStorage.getItem('ams_token') ?? '')}`;
+  // an <img>/<a> cannot send a header — each element mints its own short-lived
+  // single-use ticket instead of putting the session JWT in the URL
+  const photoPath = `/api/messages/${m.id}/photo`;
   const out = m.direction === 'OUT';
   // the server masks the password line of a login template before storing it;
   // say so on the row instead of leaving a quietly shortened message
@@ -309,8 +311,8 @@ function Bubble({
             }`}
             aria-label={`Open photo from ${m.sender.name ?? 'subscriber'} larger`}
           >
-            <img
-              src={photoUrl}
+            <TicketImg
+              path={photoPath}
               alt={`Photo from ${m.sender.name ?? 'subscriber'}`}
               className="block h-auto w-full"
               loading="lazy"
@@ -346,15 +348,15 @@ function Bubble({
                   >
                     {actualSize ? 'Fit to screen' : 'Actual size'}
                   </button>
-                  <a
-                    href={photoUrl}
+                  <TicketLink
+                    path={photoPath}
                     target="_blank"
                     rel="noreferrer"
                     onClick={(e) => e.stopPropagation()}
                     className="rounded-full border border-white/30 px-2.5 py-1 text-[11px] font-semibold text-white/90 hover:bg-white/10"
                   >
                     Open original
-                  </a>
+                  </TicketLink>
                   <button
                     type="button"
                     onClick={(e) => {
@@ -369,8 +371,8 @@ function Bubble({
                 </div>
               </div>
               <div className="min-h-0 flex-1 overflow-auto">
-                <img
-                  src={photoUrl}
+                <TicketImg
+                  path={photoPath}
                   alt={`Photo from ${m.sender.name ?? 'subscriber'}`}
                   onClick={(e) => e.stopPropagation()}
                   className={
@@ -386,13 +388,13 @@ function Bubble({
         </>
       )}
       {m.kind === 'DOCUMENT' && (
-        <a
-          href={photoUrl}
+        <TicketLink
+          path={photoPath}
           className="mt-2 inline-flex max-w-full items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700"
         >
           <span aria-hidden="true"><NavGlyph name="fileText" className="h-4 w-4" /></span>
           <span className="truncate">{m.documentName ?? 'Document'}</span>
-        </a>
+        </TicketLink>
       )}
       {loginMasked && (
         <span className="mt-2 inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">

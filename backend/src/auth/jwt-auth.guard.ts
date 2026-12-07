@@ -1,12 +1,16 @@
-import { ExecutionContext, Injectable } from '@nestjs/common';
+import { ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
 import { IS_PUBLIC_KEY } from './public.decorator';
+import { MediaTicketService } from './media-ticket.service';
 
 /**
- * Global JWT guard. Besides the Authorization: Bearer header, it accepts a
- * `token` query parameter — used only by <img> tags (e.g. inventory item
- * thumbnails) which cannot set custom headers.
+ * Global JWT guard.
+ *
+ * A session JWT travels in the Authorization: Bearer header ONLY. Media URLs
+ * (<img>, download links) cannot set headers, so they carry a short-lived,
+ * single-use ticket minted by POST /auth/media-ticket — never the JWT itself,
+ * which would be copied into access logs, browser history and Referer headers.
  */
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
@@ -21,13 +25,18 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     ]);
     if (isPublic) return true;
     const req = context.switchToHttp().getRequest();
-    // <img>/EventSource cannot send headers, so a read-only request may carry
-    // the token in the query. Never for a mutating verb: a token in a URL ends
-    // up in logs, history and referrers, so it must not be able to change data.
+    // one request can hit this guard twice (global APP_GUARD + controller @UseGuards);
+    // the ticket was already redeemed on the first pass
+    if (req.user?.id) return true;
     const method = String(req.method ?? 'GET').toUpperCase();
     const readOnly = method === 'GET' || method === 'HEAD';
-    if (readOnly && !req.headers?.authorization && typeof req.query?.token === 'string') {
-      req.headers.authorization = `Bearer ${req.query.token}`;
+    if (readOnly && !req.headers?.authorization && typeof req.query?.ticket === 'string') {
+      // redeem against the exact path it was minted for; a ticket is single use
+      const userId = MediaTicketService.shared.consume(req.query.ticket, String(req.path ?? ''));
+      if (!userId) throw new UnauthorizedException('This media link expired — reload the page');
+      // the ticket proves WHO asked; PermissionsGuard still checks WHAT they may read
+      req.user = { id: userId };
+      return true;
     }
     return super.canActivate(context);
   }

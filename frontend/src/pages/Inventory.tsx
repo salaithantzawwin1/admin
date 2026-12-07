@@ -7,6 +7,7 @@ import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
 import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, Select, Textarea } from '../components/ui';
 import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
+import { TicketImg } from '../components/TicketMedia';
 
 interface Item {
   id: string;
@@ -169,9 +170,9 @@ async function resizeToJpeg(file: File, maxDim = 512, quality = 0.82): Promise<B
   });
 }
 
-// item images are JWT-protected now — <img> tags pass the token via query param
-const itemImageUrl = (i: Item) =>
-  `/api/inventory/items/${i.id}/image?v=${encodeURIComponent(i.updatedAt ?? '')}&token=${encodeURIComponent(getToken() ?? '')}`;
+// item images are JWT-protected — an <img> cannot send the header, so TicketImg
+// mints a short-lived single-use ticket for the path (never the JWT itself)
+const itemImagePath = (i: Item) => `/api/inventory/items/${i.id}/image`;
 
 /** Free stock = shelf minus what other approved requests have already claimed. */
 const freeOf = (item?: { available?: number; balance?: number } | null) => item?.available ?? item?.balance ?? 0;
@@ -357,7 +358,7 @@ export default function Inventory() {
     setImageFor(i);
     setImageFile(null);
     setImageRemove(false);
-    setImagePreview(i.imageStoredName ? itemImageUrl(i) : '');
+    setImagePreview(''); // blob preview only — the stored image is rendered by TicketImg
     setImgError('');
   };
 
@@ -954,8 +955,8 @@ export default function Inventory() {
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         {i.imageStoredName ? (
-                          <img
-                            src={itemImageUrl(i)}
+                          <TicketImg
+                            path={itemImagePath(i)}
                             alt={i.name}
                             title="Click to preview"
                             className="w-9 h-9 rounded object-cover flex-shrink-0 cursor-zoom-in hover:ring-2 hover:ring-yellow-400"
@@ -1033,8 +1034,8 @@ export default function Inventory() {
                 <Card key={i.id} className={`p-3 flex flex-col ${i.isActive ? '' : 'opacity-50'}`}>
                   <div className="relative mb-2">
                     {i.imageStoredName ? (
-                      <img
-                        src={itemImageUrl(i)}
+                      <TicketImg
+                        path={itemImagePath(i)}
                         alt={i.name}
                         title="Click to preview"
                         className="w-full h-36 object-cover rounded-lg cursor-zoom-in hover:ring-2 hover:ring-yellow-400"
@@ -1479,8 +1480,8 @@ export default function Inventory() {
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         {i.imageStoredName ? (
-                          <img
-                            src={itemImageUrl(i)}
+                          <TicketImg
+                            path={itemImagePath(i)}
                             alt={i.name}
                             title="Click to preview"
                             className="w-9 h-9 rounded object-cover flex-shrink-0 cursor-zoom-in hover:ring-2 hover:ring-yellow-400"
@@ -1664,8 +1665,8 @@ export default function Inventory() {
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         {i.imageStoredName ? (
-                          <img
-                            src={itemImageUrl(i)}
+                          <TicketImg
+                            path={itemImagePath(i)}
                             alt={i.name}
                             title="Click to preview"
                             className="w-9 h-9 rounded object-cover flex-shrink-0 cursor-zoom-in hover:ring-2 hover:ring-yellow-400"
@@ -2115,7 +2116,7 @@ export default function Inventory() {
               </div>
               <button className="text-gray-400 hover:text-gray-600 text-2xl leading-none" onClick={() => setPreviewFor(null)}>×</button>
             </div>
-            <img src={itemImageUrl(previewFor)} alt={previewFor.name} className="w-full max-h-[60vh] object-contain rounded-lg bg-gray-50" />
+            <TicketImg path={itemImagePath(previewFor)} alt={previewFor.name} className="w-full max-h-[60vh] object-contain rounded-lg bg-gray-50" />
             {canManage && (
               <div className="mt-3 flex justify-end">
                 <Button
@@ -2142,6 +2143,8 @@ export default function Inventory() {
             <div className="mb-3 flex items-center justify-center h-40 rounded-lg border border-dashed border-gray-300 bg-gray-50 overflow-hidden">
               {imagePreview ? (
                 <img src={imagePreview} alt="" className="h-full object-contain" />
+              ) : !imageRemove && imageFor.imageStoredName ? (
+                <TicketImg path={itemImagePath(imageFor)} alt="" className="h-full object-contain" />
               ) : (
                 <span className="text-xs text-gray-400">No image selected</span>
               )}

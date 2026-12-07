@@ -1,10 +1,11 @@
 import { Controller, Body, Get, Patch, Post, Req, UseGuards, Param } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsIn, IsString, MinLength } from 'class-validator';
+import { IsArray, IsIn, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import { RoleName } from '@prisma/client';
 import { AuthService } from './auth.service';
 import { PermissionsService } from './permissions.service';
 import { LoginThrottleService } from './login-throttle.service';
+import { MediaTicketService } from './media-ticket.service';
 import { Public } from './public.decorator';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { Roles } from './roles.decorator';
@@ -15,6 +16,14 @@ import { ChangePasswordDto } from './dto/change-password.dto';
 
 export class SetRolePermissionsDto {
   @IsArray() @IsString({ each: true }) @IsIn(ALL_PERMISSION_CODES, { each: true }) permissions!: string[];
+}
+
+/** One media path to mint a ticket for (<img>/<a> cannot send a header). */
+export class MediaTicketDto {
+  @IsString()
+  @MaxLength(512)
+  @Matches(/^\/api\/[^?#\s]*$/)
+  path!: string;
 }
 
 export class PreviewPermissionsDto {
@@ -48,6 +57,18 @@ export class AuthController {
     const profile = await this.auth.profile(req.user.id);
     const permissions = await this.permissionsService.forUser(req.user.id);
     return { ...profile, permissions };
+  }
+
+  /**
+   * Mint a 60-second, single-use URL for one media path. The session JWT stays
+   * in the Authorization header; only this ticket travels in the URL, so an
+   * access-log line is worthless to anyone who reads it later.
+   */
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Post('media-ticket')
+  mediaTicket(@Body() dto: MediaTicketDto, @Req() req) {
+    return MediaTicketService.shared.issue(req.user.id, dto.path);
   }
 
   @ApiBearerAuth()

@@ -11,6 +11,7 @@ import { fmtDate as fmtDateYgn, fmtDateTime as fmtDateTimeYgn, fmtDateTimeInput 
 import { useLiveReload } from '../hooks/useLiveReload';
 import type { ThreadsResponse } from './Messages';
 import { NavGlyph } from '../components/NavIcons';
+import { TicketImg, TicketLink, useMediaUrl } from '../components/TicketMedia';
 
 const CATEGORIES = ['GENERAL', 'OFFICE', 'FACILITY', 'TRANSPORT', 'MEETING_ROOM', 'MAINTENANCE', 'SAFETY', 'HOLIDAY', 'IT', 'EMERGENCY', 'OTHER'];
 const PRIORITIES = ['NORMAL', 'IMPORTANT', 'URGENT', 'EMERGENCY'];
@@ -233,14 +234,18 @@ function Lightbox({ photos, index, onClose, onIndex }: { photos: Attachment[]; i
     return () => window.removeEventListener('keydown', onKey);
   }, [index, photos.length, onClose, onIndex]);
   if (!f) return null;
-  const src = `/api/attachments/${f.id}/download?token=${encodeURIComponent(getToken() ?? '')}`;
+  // <img>/<a> cannot send the token header — each element gets its own
+  // short-lived single-use ticket instead of a session JWT in the URL
+  const imagePath = `/api/attachments/${f.id}/download`;
+  const imgSrc = useMediaUrl(imagePath);
+  const downloadHref = useMediaUrl(imagePath);
   return (
     <div className="fixed inset-0 z-[60] bg-black/90 flex flex-col" onClick={onClose}>
       <div className="flex items-center justify-between px-4 py-3 text-white/90 text-sm" onClick={(e) => e.stopPropagation()}>
         <span className="font-mono text-xs truncate">{f.filename}</span>
         <div className="flex items-center gap-3">
           <span>{index + 1} / {photos.length}</span>
-          <a href={src} download className="hover:text-white" title="Download"><NavGlyph name="download" className="mr-1 inline-block h-4 w-4 align-[-2px]" /></a>
+          <a href={downloadHref ?? undefined} download className="hover:text-white" title="Download"><NavGlyph name="download" className="mr-1 inline-block h-4 w-4 align-[-2px]" /></a>
           <button onClick={onClose} className="hover:text-white text-lg leading-none" title="Close (Esc)">×</button>
         </div>
       </div>
@@ -252,12 +257,14 @@ function Lightbox({ photos, index, onClose, onIndex }: { photos: Attachment[]; i
             title="Previous (←)"
           >‹</button>
         )}
-        <img
-          src={src}
-          alt={f.filename}
-          className="max-w-full max-h-full object-contain rounded shadow-2xl"
-          onClick={(e) => e.stopPropagation()}
-        />
+        {imgSrc && (
+          <img
+            src={imgSrc}
+            alt={f.filename}
+            className="max-w-full max-h-full object-contain rounded shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          />
+        )}
         {index < photos.length - 1 && (
           <button
             className="absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 hover:bg-white/25 text-white text-xl transition-colors"
@@ -268,9 +275,9 @@ function Lightbox({ photos, index, onClose, onIndex }: { photos: Attachment[]; i
       </div>
       <div className="h-16 shrink-0 flex items-center justify-center gap-2" onClick={(e) => e.stopPropagation()}>
         {photos.map((p, i) => (
-          <img
+          <TicketImg
             key={p.id}
-            src={`/api/attachments/${p.id}/download?token=${encodeURIComponent(getToken() ?? '')}`}
+            path={`/api/attachments/${p.id}/download`}
             alt=""
             onClick={() => onIndex(i)}
             className={`h-10 w-14 object-cover rounded cursor-pointer transition-all ${i === index ? 'ring-2 ring-white opacity-100' : 'opacity-50 hover:opacity-80'}`}
@@ -291,9 +298,9 @@ function AttachmentSections({ files, className = '' }: { files: Attachment[]; cl
       {photos.length > 0 && (
         <div className="ann-gallery mt-3">
           {photos.map((f, i) => (
-            <img
+            <TicketImg
               key={f.id}
-              src={`/api/attachments/${f.id}/download?token=${encodeURIComponent(getToken() ?? '')}`}
+              path={`/api/attachments/${f.id}/download`}
               alt={f.filename}
               onClick={() => setLightbox(i)}
             />
@@ -305,13 +312,13 @@ function AttachmentSections({ files, className = '' }: { files: Attachment[]; cl
           <div className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-2">Attachments</div>
           <div className="space-y-1">
             {docs.map((f) => (
-              <a
+              <TicketLink
                 key={f.id}
-                href={`/api/attachments/${f.id}/download?token=${encodeURIComponent(getToken() ?? '')}`}
+                path={`/api/attachments/${f.id}/download`}
                 className="flex items-center gap-2 text-sm text-blue-600 hover:underline"
               >
-                <NavGlyph name="folder" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {f.filename} <span className="text-xs text-gray-400">({fmtSize(f.size)})</span>
-              </a>
+                                  <NavGlyph name="folder" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {f.filename} <span className="text-xs text-gray-400">({fmtSize(f.size)})</span>
+                </TicketLink>
             ))}
           </div>
         </div>
@@ -380,9 +387,9 @@ function PhotoStrip({ photos, onOpen, dim }: { photos: Attachment[]; onOpen: () 
     <div className="mt-2 flex items-center gap-2">
       <div className="flex gap-1">
         {photos.slice(0, 4).map((f) => (
-          <img
+          <TicketImg
             key={f.id}
-            src={`/api/attachments/${f.id}/download?token=${encodeURIComponent(getToken() ?? '')}`}
+            path={`/api/attachments/${f.id}/download`}
             alt={f.filename}
             loading="lazy"
             className={`w-14 h-14 object-cover rounded-lg border border-gray-200 cursor-pointer transition-opacity ${dim ? 'opacity-60' : 'hover:opacity-80'}`}
