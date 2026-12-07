@@ -5,6 +5,7 @@ import { hasPermission } from '../api';
 import { Modal } from '../components/Modal';
 import { PasswordStrength, passwordHint } from '../components/PasswordStrength';
 import { toast } from '../components/Toast';
+import { NavGlyph } from '../components/NavIcons';
 import { fmtDate, fmtTime } from '../util/yangonTime';
 
 interface DepartmentLite {
@@ -438,7 +439,18 @@ export default function Employees() {
             <td className="px-4 py-3 font-medium text-gray-800">{e0.fullName}</td>
             <td className="px-4 py-3">{e0.department?.name ?? '—'}</td>
             <td className="px-4 py-3">{e0.position || '—'}</td>
-            <td className="px-4 py-3 text-gray-500">{e0.user?.username ?? '—'}</td>
+            <td className="px-4 py-3 text-gray-500">
+              {e0.user ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono text-xs">{e0.user.username}</span>
+                  {e0.user.mustChangePassword && (
+                    <Badge color="yellow" title="The owner must set a new password at the next sign-in">
+                      <NavGlyph name="key" className="mr-1 inline-block h-3.5 w-3.5 align-[-2px]" />Must change
+                    </Badge>
+                  )}
+                </div>
+              ) : '—'}
+            </td>
             <td className="px-4 py-3">
               {e0.roles && e0.roles.length > 0
                 ? <div className="flex flex-wrap gap-1">{e0.roles.map((r) => <Badge key={r} color="blue">{r}</Badge>)}</div>
