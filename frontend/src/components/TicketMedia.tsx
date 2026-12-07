@@ -8,15 +8,13 @@ import { api } from '../api';
  * JWT, which would be copied into access logs, history and Referer headers.
  *
  * A ticket is only good for a minute, which is shorter than a page stays open,
- * so two things keep a link working:
- *   - the href is re-minted shortly before it would expire, which covers
- *     middle-click, "open in new tab" and the context menu;
- *   - a plain left click mints a fresh one and follows THAT, so a tab left open
- *     for an hour still downloads on the first click instead of a 401.
+ * so nothing is minted in the background: the same link is left alone until the
+ * user shows intent (hover, keyboard focus, context menu, middle button) and a
+ * plain left click mints one and follows THAT, so a tab forgotten for an hour
+ * still downloads on the first click instead of a 401. A page that is merely
+ * open therefore sends no ticket requests at all.
  */
 const TTL_MS = 60_000;
-/** Re-mint while the page is open, leaving room for the request to land. */
-const REFRESH_AFTER_MS = TTL_MS - 15_000;
 /** A ticket older than this is not worth spending on a click. */
 const TRUST_FOR_MS = 30_000;
 
@@ -32,9 +30,10 @@ export interface MediaTicket {
 }
 
 /**
- * The ticket for one path, kept fresh while the component is mounted.
- * `attempt` re-mints on demand (a failed image load), `refresh()` does the same
- * without clearing the current URL.
+ * The ticket for one path, minted once per mount and re-minted on demand.
+ * `attempt` re-mints (a failed image load), `refresh()` does the same without
+ * clearing the current URL. There is deliberately no timer: a ticket that is
+ * never used costs nothing, and a link mints when the user reaches for it.
  */
 export function useMediaTicket(path: string | null | undefined, attempt = 0): MediaTicket {
   const [ticket, setTicket] = useState<{ url: string | null; mintedAt: number; path: string | null }>({
@@ -64,13 +63,6 @@ export function useMediaTicket(path: string | null | undefined, attempt = 0): Me
       alive = false;
     };
   }, [path, attempt, refreshKey]);
-
-  // the page can sit open far longer than a ticket lives
-  useEffect(() => {
-    if (!ticket.url) return;
-    const id = window.setTimeout(refresh, REFRESH_AFTER_MS);
-    return () => window.clearTimeout(id);
-  }, [ticket.url, ticket.mintedAt, refresh]);
 
   return { url: ticket.url, mintedAt: ticket.mintedAt, refresh };
 }
@@ -119,47 +111,102 @@ type TicketLinkProps = Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href'> & {
 /**
  * <a> for a download / "open original".
  *
- * Left click: mint a new ticket and follow that, so the age of the page does
- * not matter. Modified clicks (new tab/window, middle button) cannot wait for a
- * POST, so they keep the href — which the refresh timer keeps valid.
+ * Nothing is minted while the link just sits there. Hover, focus, the context
+ * menu and the middle button mint one so the browser has a usable href for
+ * "open in new tab"; a plain left click mints a fresh ticket and follows that,
+ * so the age of the page does not matter. A spent ticket is dropped, because
+ * the backend accepts each one once.
  */
-export function TicketLink({ path, children, onClick, ...rest }: TicketLinkProps) {
-  const { url: href, mintedAt, refresh } = useMediaTicket(path);
+export function TicketLink({
+  path,
+  children,
+  onClick,
+  onPointerEnter,
+  onPointerDown,
+  onFocus,
+  onContextMenu,
+  ...rest
+}: TicketLinkProps) {
+  const [ticket, setTicket] = useState<{ url: string; mintedAt: number } | null>(null);
+  const inflight = useRef(false);
   const [busy, setBusy] = useState(false);
+
+  // a ticket is bound to one path — never offer it for another file
+  useEffect(() => {
+    setTicket(null);
+  }, [path]);
+
+  /** mint only when there is no usable href left (one POST per intent, not per tick) */
+  const ensureHref = useCallback(() => {
+    if (!path || inflight.current) return;
+    if (ticket && Date.now() - ticket.mintedAt < TTL_MS) return;
+    inflight.current = true;
+    mint(path)
+      .then((url) => setTicket({ url, mintedAt: Date.now() }))
+      .catch(() => {
+        /* the click path mints again; a hover has no way to report failure */
+      })
+      .finally(() => {
+        inflight.current = false;
+      });
+  }, [path, ticket]);
 
   const handleClick = async (e: MouseEvent<HTMLAnchorElement>) => {
     onClick?.(e);
     if (e.defaultPrevented || !path) return;
     const plainClick = e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
     if (!plainClick) {
-      // the browser opens the href itself; leave a fresh one behind for next time
-      refresh();
+      // the browser opens the href itself — keep one ready for the next attempt
+      ensureHref();
       return;
     }
     e.preventDefault();
-    if (href && Date.now() - mintedAt < TRUST_FOR_MS) {
-      // young enough to spend, and the browser can follow it normally
-      window.location.assign(href);
-      refresh();
+    if (ticket && Date.now() - ticket.mintedAt < TRUST_FOR_MS) {
+      // young enough to spend
+      window.location.assign(ticket.url);
+      setTicket(null);
       return;
     }
     setBusy(true);
     try {
       window.location.assign(await mint(path));
     } catch {
-      if (href) window.location.assign(href);
+      if (ticket) window.location.assign(ticket.url);
     } finally {
       setBusy(false);
-      refresh();
+      // single use: the href that was just followed is dead
+      setTicket(null);
     }
   };
 
   return (
     <a
       {...rest}
-      href={href ?? undefined}
-      aria-disabled={href || busy ? undefined : true}
+      href={ticket?.url}
+      // no href until the user reaches for it, and an <a> without one is dropped
+      // from the tab order — keep the link reachable; focusing it mints the
+      // ticket that Enter then follows
+      tabIndex={ticket ? undefined : 0}
+      aria-disabled={busy || undefined}
       aria-busy={busy || undefined}
+      onPointerEnter={(e) => {
+        ensureHref();
+        onPointerEnter?.(e);
+      }}
+      onPointerDown={(e) => {
+        // middle button: the browser opens a tab before any async work can land,
+        // so make sure a usable href is already there
+        if (e.button === 1) ensureHref();
+        onPointerDown?.(e);
+      }}
+      onFocus={(e) => {
+        ensureHref();
+        onFocus?.(e);
+      }}
+      onContextMenu={(e) => {
+        ensureHref();
+        onContextMenu?.(e);
+      }}
       onClick={handleClick}
     >
       {children}
