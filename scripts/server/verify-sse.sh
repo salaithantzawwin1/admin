@@ -1,38 +1,60 @@
 #!/bin/bash
-# Run on 192.168.100.117 — verify the SSE endpoint end-to-end on the TESTING stack.
-# 1. subscribe to /api/events with curl and the Authorization header
-# 2. trigger a notification (announcement is heavy; simpler: publish via a real user action)
-# 3. confirm the stream receives the initial ping + an event frame
-set -e
-BASE=http://127.0.0.1:3011/api
-ADB="docker exec ams-test-db-1 psql -U ams -d ams -tAc"
+# Verify the SSE endpoint end-to-end: an Authorization header alone must be
+# enough to open the stream and receive frames. The session JWT never travels
+# in the URL, so this is the check that keeps that promise honest.
+#
+# Used as a DEPLOY GATE: deploy-testing.sh and deploy-prod.sh run it after the
+# health check and exit non-zero when it fails, so a change that quietly breaks
+# the header-based stream cannot ship.
+#
+# Stack under test — defaults are the TESTING stack; the deploy scripts pass
+# their own (production: 127.0.0.1:3000 / ams-db-1 / ams-backend-1):
+#   SSE_BASE=http://127.0.0.1:3011/api SSE_DB=ams-test-db-1 \
+#     SSE_BACKEND=ams-test-backend-1 bash scripts/server/verify-sse.sh
+set -u
+BASE="${SSE_BASE:-http://127.0.0.1:3011/api}"
+DB="${SSE_DB:-ams-test-db-1}"
+BACKEND="${SSE_BACKEND:-ams-test-backend-1}"
+OUT="$(mktemp /tmp/ams-sse.XXXXXX)"
+trap 'rm -f "$OUT"' EXIT
 
-SYSID=$($ADB "SELECT id FROM users WHERE username='sysadmin' LIMIT 1" | tr -d '\r\n')
-TOK=$(docker exec ams-test-backend-1 node -e "const jwt=require('jsonwebtoken');console.log(jwt.sign({sub:process.argv[1],username:'sysadmin'},process.env.JWT_SECRET,{expiresIn:'10m'}))" "$SYSID")
+echo "== SSE auth check ($BASE via $BACKEND) =="
 
-echo "== 1. no token → 401 =="
-curl -s -o /dev/null -w '%{http_code}\n' --max-time 3 "$BASE/events" || true
+echo "== 1. no session → 401 =="
+ANON=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$BASE/events" || true)
+if [ "$ANON" != "401" ]; then
+  echo "FAIL — /events answered '$ANON' without an Authorization header (expected 401)"
+  exit 1
+fi
+echo "   401 without a session"
 
-echo "== 2. subscribe with the Authorization header (6s window) =="
-(timeout 6 curl -sN -H "Authorization: Bearer $TOK" "$BASE/events" > /tmp/sse.out 2>&1 &) 
-sleep 2
-
-echo "== 3. trigger a real notification (announce to sysadmin via bell) =="
-# a generic-request draft submit would need approvals; simplest real push:
-# create an announcement addressed to everyone? Heavy. Instead: mark a notification
-# write directly — use the notifications API path: workflow notify fires on submit.
-# Pragmatic trigger: the SSE heartbeat arrives within 25s, and the OPENING ping
-# arrives immediately — assert the opening frame now.
-sleep 4
-# Frames are default `message` events (the payload rides on `data:`), so the
-# check is for a data buffer — grep 'event:' would look for a named event that
-# @Sse never emits (see EventsController's WIRE FORMAT note).
-if grep -q '^data:' /tmp/sse.out; then
-  echo "STREAM FRAMES RECEIVED:"
-  cat /tmp/sse.out
-  echo "PASS — /events streams frames to an Authorization header"
-else
-  echo "FAIL — no frames on /events"; cat /tmp/sse.out; exit 1
+SYSID=$(docker exec "$DB" psql -U ams -d ams -tAc \
+  "SELECT id FROM users WHERE username='sysadmin' LIMIT 1" 2>/dev/null | tr -d '\r\n')
+if [ -z "${SYSID:-}" ]; then
+  echo "FAIL — no sysadmin row in $DB, so the check cannot open a session"
+  exit 1
+fi
+TOK=$(docker exec "$BACKEND" node -e \
+  "const jwt=require('jsonwebtoken');console.log(jwt.sign({sub:process.argv[1],username:'sysadmin'},process.env.JWT_SECRET,{expiresIn:'5m'}))" \
+  "$SYSID" 2>/dev/null | tr -d '\r\n')
+if [ -z "${TOK:-}" ]; then
+  echo "FAIL — could not sign a session token inside $BACKEND (JWT_SECRET?)"
+  exit 1
 fi
 
-echo "== 4. auth check passed + frames =="
+echo "== 2. subscribe with the Authorization header (6s window) =="
+(timeout 6 curl -sN -H "Authorization: Bearer $TOK" "$BASE/events" > "$OUT" 2>&1 &)
+sleep 5
+
+echo "== 3. frames =="
+# Frames are default `message` events — the payload rides on `data:`. Looking for
+# `event:` would wait for a named event that @Sse never emits (see the WIRE
+# FORMAT note in EventsController).
+if grep -q '^data:' "$OUT"; then
+  head -4 "$OUT"
+  echo "PASS — /events streams frames to an Authorization header"
+  exit 0
+fi
+echo "FAIL — no frames on /events within 6s"
+cat "$OUT"
+exit 1

@@ -79,6 +79,21 @@ if [ "$BACK_STAMP" != "$NEW_HEAD" ] || [ "$FRONT_STAMP" != "$NEW_HEAD" ]; then
   exit 1
 fi
 echo "   OK — both images built from this checkout"
+echo "== 5. SSE auth smoke test (deploy gate) =="
+# The stream moved to fetch + Authorization header; this fails the deploy
+# instead of letting a broken live-update path ship quietly.
+GATE_LOG="$(mktemp /tmp/ams-sse-gate.XXXXXX)"
+if !  bash "$DIR/scripts/server/verify-sse.sh" > "$GATE_LOG" 2>&1; then
+  cat "$GATE_LOG"
+  rm -f "$GATE_LOG"
+  echo "ERROR: /api/events did not stream with an Authorization header on testing."
+  echo "       The stack is up, but the deploy is NOT accepted — fix the SSE auth path."
+  exit 1
+fi
+grep -E "^(   401|PASS)" "$GATE_LOG" || true
+rm -f "$GATE_LOG"
+echo "   OK — live updates stream with the Authorization header"
+
 
 echo
 echo "DONE — TESTING UI: http://192.168.100.117:8030  (PRODUCTION on :80; Ctrl+Shift+R in the browser after deploys!)"
