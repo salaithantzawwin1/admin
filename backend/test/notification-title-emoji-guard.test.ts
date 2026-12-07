@@ -15,6 +15,11 @@
  *   - every `const title = …` / `let title = …`, because several call sites
  *     build the heading first and pass the variable on.
  *
+ *
+ * The policy binds the suite as well: a test that still expects a banned emoji
+ * in a notification title (the old cars-fixes `title.includes('⏰')`) is listed
+ * here by file:line, so a policy change and the stale expectation behind it
+ * cannot sit red for weeks without saying why.
  * Run:  cd backend && node -r ts-node/register/transpile-only test/notification-title-emoji-guard.test.ts
  */
 const assert = require('assert');
@@ -24,6 +29,8 @@ const ts = require('typescript');
 
 const BACKEND = path.join(__dirname, '..');
 const SRC = path.join(BACKEND, 'src');
+/** The suite is held to the same plain-text rule. */
+const TESTS = path.join(BACKEND, 'test');
 /** The prefixes this guard exists for (🛣 matches 🛣️ with the variation selector too). */
 const BANNED = ['🛣', '⏰', '⌛', '📢'];
 
@@ -167,6 +174,38 @@ test('no notification heading carries 🛣️, ⏰, ⌛ or 📢', () => {
   );
 });
 
+/**
+ * Assertions in the suite that tie a notification title to a banned emoji.
+ *
+ * A title is plain text since 37dbe84, so such an assertion describes the old
+ * contract: it goes red the moment the emoji is dropped and then keeps the
+ * whole suite red for a reason nobody reads. Only assertion lines count (a
+ * fixture, a mock row or a comment may mention the emoji freely).
+ */
+function titleEmojiAssertions(): Heading[] {
+  const found: Heading[] = [];
+  for (const file of sourceFiles(TESTS)) {
+    const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+    lines.forEach((text, index) => {
+      const trimmed = text.trim();
+      if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return;
+      if (!/\btitle\b/.test(text)) return;
+      if (!/(assert|expect)\s*[.(]/.test(text)) return;
+      if (!hasBannedEmoji(text)) return;
+      found.push({ file, line: index + 1, text: trimmed });
+    });
+  }
+  return found;
+}
+
+test('the suite may not assert a banned emoji in a notification title', () => {
+  const violations = titleEmojiAssertions();
+  assert.deepStrictEqual(
+    violations.map((v) => `${path.relative(BACKEND, v.file)}:${v.line}  ${v.text}`),
+    [],
+    'headings are plain text since 37dbe84 — a test expecting 🛣️/⏰/⌛/📢 in a title fails here on purpose; assert the notification type and the words instead',
+  );
+});
 const summary = failures.length ? `\nFAILED (${failures.length}): ${failures.join(' | ')}` : `\n${passed} passed, 0 failed`;
 console.log(summary);
 process.exitCode = failures.length ? 1 : 0;
