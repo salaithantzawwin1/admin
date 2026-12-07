@@ -334,12 +334,9 @@ export class TelegramCarActionsService {
       const dest = `\n🗺 ${cr.destination}${cr.pickupLocation ? ` (Pickup: ${cr.pickupLocation})` : ''}${cr.passengers ? ` · 👥 ${cr.passengers}` : ''}`;
       const why = request.description ? `\n📝 ${escapeHtml(request.description)}` : '';
       const special = cr.specialRequest ? `\n⭐ Special: ${escapeHtml(cr.specialRequest)}` : '';
-      // ⌛ decision-time warning: the trip window is already in the past — approving
-      // a dead window only makes sense for rides that actually happened, otherwise
-      // the request should be rejected/cancelled (stale windows auto-expire >24h)
-      const pastWarn = new Date(cr.endDate).getTime() < Date.now()
-        ? '\n⌛ <b>Window already passed</b> — approve only if this trip still happened; otherwise reject it (stale windows auto-expire 2 hours after the window ends).'
-        : '';
+      // ⌛ decision-time warning: approving a dead window only makes sense for
+      // rides that actually happened; otherwise the request should be rejected
+      const pastWarn = TelegramCarActionsService.pastWindowWarn(cr.endDate);
       const text = `🆕 <b>New car request — ${escapeHtml(request.docNumber)}</b>\n${escapeHtml(request.title)}\n👤 ${escapeHtml(request.requester.fullName)}${when}${pastWarn}${dest}${special}${why}`;
       for (const a of approvers) {
         if (!a.telegramChatId) continue;
@@ -602,10 +599,12 @@ export class TelegramCarActionsService {
         const dest = `\n🗺 ${escapeHtml(c.destination)}${c.pickupLocation ? ` (Pickup: ${escapeHtml(c.pickupLocation)})` : ''}${c.passengers ? ` · 👥 ${c.passengers}` : ''}`;
         const special = c.specialRequest ? `\n⭐ Special: ${escapeHtml(c.specialRequest)}` : '';
         const why = fresh.description ? `\n📝 ${escapeHtml(fresh.description)}` : '';
+        // the repaint carries EVERYTHING the first card showed — the ⭐ Special line
+        // and the ⌛ warning were dropped the moment the time was shifted
         await this.telegram.editCallbackMessage(
           chatId,
           callbackId,
-          `🆕 <b>New car request — ${escapeHtml(fresh.docNumber)}</b>\n${escapeHtml(fresh.title)}\n👤 ${escapeHtml(fresh.requester.fullName)}${when}${dest}${why}`,
+          `🆕 <b>New car request — ${escapeHtml(fresh.docNumber)}</b>\n${escapeHtml(fresh.title)}\n👤 ${escapeHtml(fresh.requester.fullName)}${when}${TelegramCarActionsService.pastWindowWarn(c.endDate)}${dest}${special}${why}`,
           {
             inline_keyboard: [[
               { text: '✅ Approve', callback_data: `wfa:approve:${requestId}` },
@@ -1068,9 +1067,7 @@ export class TelegramCarActionsService {
           continue;
         }
         if (TelegramCarActionsService.parseCarDateStatic(line)) {
-          // second bare date only fills End when Custom hours are on — otherwise
-          // the End value would silently change the meaning of a Full-day request
-          this.setCarField(entry.draft, entry.draft.slot === 'CUSTOM_HOURS' && entry.draft.start ? 'end' : 'start', line);
+          this.applyBareDate(entry.draft, line);
           continue;
         }
         if (!entry.draft.destination) {
@@ -1103,7 +1100,7 @@ export class TelegramCarActionsService {
           continue;
         }
         if (TelegramCarActionsService.parseCarDateStatic(line)) {
-          this.setCarField(entry.draft, entry.draft.slot === 'CUSTOM_HOURS' && entry.draft.start ? 'end' : 'start', line);
+          this.applyBareDate(entry.draft, line);
           continue;
         }
         // "1:30 PM / 3 / Fortune Office" — the colon is the TIME separator;
@@ -1134,6 +1131,19 @@ export class TelegramCarActionsService {
       );
     }
     await this.sendRawCard(chatId, (fieldWarnings.length > 0 ? `${fieldWarnings.join('\n')}\n\n` : '') + this.renderCarCard(chatId));
+  }
+
+  /**
+   * A typed bare date ("5/10 09:00") — one rule, shared by both parse branches.
+   * The full form fills Start, then End once Custom hours are on (a second date
+   * must not silently change a Full-day request); a RETURN draft has ONE time
+   * field — the fetch time — so there it is always Start. It used to land in End,
+   * and Submit then died on "endDate must be after startDate".
+   */
+  private applyBareDate(draft: Record<string, string | number | undefined>, line: string): void {
+    const field = draft.returnTrip === 1 || !(draft.slot === 'CUSTOM_HOURS' && draft.start) ? 'start' : 'end';
+    this.setCarField(draft, field, line);
+    if (field === 'start') TelegramCarActionsService.ensureEndAfterStart(draft);
   }
 
   /** Returns an optional warning line — silently ignored values were a UX trap. */
@@ -1572,28 +1582,26 @@ export class TelegramCarActionsService {
       HALF_DAY_PM: 'Half PM',
       CUSTOM_HOURS: 'Custom',
     };
-    const startLabel = draft.returnTrip === 1 ? 'ကားလာခေါ်မယ့်အချိန်' : 'ထွက်မယ့်အချိန်';
+    // return drafts never reach this card (renderReturnCard handles them), so the
+    // old returnTrip ternaries here were dead branches
+    const startLabel = 'ထွက်မယ့်အချိန်';
     // how the End is decided for non-custom slots: half-days follow the Company
     // Time Table (clock computed at submit), Full day keeps the 17:00 fallback
     const endHint =
       draft.slot === 'HALF_DAY_AM' || draft.slot === 'HALF_DAY_PM'
         ? ' (ပြန်ရောက်ချိန် — Company Time Table အတိုင်း ပြီးပါတယ်; ခန့်မှန်းသာ၊ Back at Office နှိပ်တာနဲ့ အမှန်ဖြစ်မည်)'
         : ' (ပြန်ရောက်ချိန် မထည့်ရင် 17:00 — ခန့်မှန်းသာ၊ ကားသည် Back at Office နှိပ်တာနဲ့ အမှန်ဖြစ်မည်)';
-    const returnEta = draft.returnTrip === 1 && draft.slot === 'CUSTOM_HOURS' && endOk
-      ? `\n• ပြန်ရောက်မည့်အချိန် (ETA): ${escapeHtml(String(endRaw))} — အဲ့ဒီအချိန် ကား ပြန်အသုံးပြုနိုင်ပါမယ်`
-      : '';
     const required = [
       '🚗 <b>ကားတောင်းခံမှု — New car request</b>',
       '────────────────',
       draft.destination ? `✅ သွားမယ့်နေရာ: ${escapeHtml(String(draft.destination))}` : '1️⃣ သွားမယ့်နေရာ — ဒီ chat မှာ ရေးပါ (ဥပမာ မန္တလေး)',
-      draft.start ? (startOk ? `✅ ${startLabel}: ${escapeHtml(startRaw)}${draft.returnTrip === 1 ? ' (ဒီနေ့)' : ''}` : bad(startLabel)) : `2️⃣ ${startLabel} — အောက်က ခလုတ်နှိပ် / ရေးပါ (ဥပမာ 5/10 09:00)`,
+      draft.start ? (startOk ? `✅ ${startLabel}: ${escapeHtml(startRaw)}` : bad(startLabel)) : `2️⃣ ${startLabel} — အောက်က ခလုတ်နှိပ် / ရေးပါ (ဥပမာ 5/10 09:00)`,
       `• အချိန်အပိုင်းအခြား: ${draft.slot ? slotLabel[String(draft.slot)] : 'Full day'}${draft.slot === 'CUSTOM_HOURS' ? (endOk ? ` (✅ ပြန်ရောက်: ${escapeHtml(endRaw)})` : ' (❌ ပြန်ရောက်ချိန် လိုအပ်)') : endHint}`,
-      ...(returnEta ? [returnEta] : []),
     ];
     const optional = [
       ok('လိုက်ပါသူ', draft.passengers ?? 1),
       draft.vehicle ? `✅ ကားအမျိုးအစား: ${escapeHtml(String(draft.vehicle))}` : '➖ ကားအမျိုးအစား: —',
-      draft.pickup ? `✅ ${draft.returnTrip === 1 ? 'ကားလာခေါ်ရမဲ့နေရာ' : 'တက်မည့်နေရာ'}: ${escapeHtml(String(draft.pickup))}` : `➖ ${draft.returnTrip === 1 ? 'ကားလာခေါ်ရမဲ့နေရာ' : 'တက်မည့်နေရာ'}: — (ဥပမာ "1:30 PM / 3 / Fortune Office" ထဲမှာ ပါဝင်အောင် ရေးပါ)`,
+      draft.pickup ? `✅ တက်မည့်နေရာ: ${escapeHtml(String(draft.pickup))}` : '➖ တက်မည့်နေရာ: — (ဥပမာ "1:30 PM / 3 / Fortune Office" ထဲမှာ ပါဝင်အောင် ရေးပါ)',
       draft.purpose ? `✅ ရည်ရွယ်ချက်: ${escapeHtml(String(draft.purpose))}` : '➖ ရည်ရွယ်ချက်: —',
       draft.notes ? `✅ မှတ်ချက်: ${escapeHtml(String(draft.notes))}` : '➖ မှတ်ချက်: —',
     ];
@@ -1604,9 +1612,7 @@ export class TelegramCarActionsService {
       '────────────────',
       ...(showExtra ? optional : ['➕ ကားအမျိုးအစား / တက်မည့်နေရာ / ရည်ရွယ်ချက် / မှတ်ချက် ထပ်ဖြည့်ချင်ရင် — အောက်က [➕ ထပ်ဖြည့်မယ်] နှိပ်ပါ']),
       '────────────────',
-      draft.returnTrip === 1
-        ? 'ရေးရန် — "1:30 PM / 3 / Fortune Office" (အချိန် / လိုက်ပါသူ / လာခေါ်မည့်နေရာ)'
-        : 'ရိုးရိုးရေးလည်းရ — "မန္တလေး" (နေရာ) · "5/10 09:00" (အချိန်) · "full day" · "ပြန်မယ်" (ရုံးချုပ်ပြန်)',
+      'ရိုးရိုးရေးလည်းရ — "မန္တလေး" (နေရာ) · "5/10 09:00" (အချိန်) · "full day" · "ပြန်မယ်" (ရုံးချုပ်ပြန်)',
       '<i>အမြန်စတင် — /car မန္တလေး</i>',
     ];
     return lines.join('\n');
@@ -1628,12 +1634,12 @@ export class TelegramCarActionsService {
    *  Three rows (time, place, pax) + one ETA line + one hint. */
   private renderReturnCard(draft: Record<string, string | number | undefined>): string {
     const startRaw = typeof draft.start === 'string' ? draft.start : '';
-    const startOk = startRaw ? TelegramCarActionsService.parseCarDateStatic(startRaw) != null : false;
+    const startIso = startRaw ? TelegramCarActionsService.parseCarDateStatic(startRaw) : null;
     const lines = [
       '🚗 <b>ရုံးချုပ် ပြန်တောင်းခံမှု</b> — Return to Head Office',
       '────────────────',
       draft.start
-        ? (startOk ? `✅ ကားလာခေါ်မယ့်အချိန်: ${escapeHtml(startRaw)} (ဒီနေ့)` : '❌ ကားလာခေါ်မယ့်အချိန်: (မမှန်ပါ)')
+        ? (startIso ? `✅ ကားလာခေါ်မယ့်အချိန်: ${escapeHtml(startRaw)}${TelegramCarActionsService.dayLabelStatic(startIso)}` : '❌ ကားလာခေါ်မယ့်အချိန်: (မမှန်ပါ)')
         : '1️⃣ ကားလာခေါ်မယ့်အချိန် — အောက်က ခလုတ်နှိပ် / ရေးပါ',
       draft.pickup ? `✅ ကားလာခေါ်ရမဲ့နေရာ: ${escapeHtml(String(draft.pickup))}` : '2️⃣ ကားလာခေါ်ရမဲ့နေရာ — ရေးပါ (ဥပမာ Fortune Office)',
       `✅ လိုက်ပါသူ: ${draft.passengers ?? 1}`,
@@ -1781,6 +1787,26 @@ export class TelegramCarActionsService {
     return TelegramCarActionsService.shortYangonStatic(yangonNow()).split(' ')[0];
   }
 
+  /** " (ဒီနေ့)" / " (မနက်ဖြန်)" for a parsed INSTANT, else '' — the return card
+   *  used to hardcode "(ဒီနေ့)", so a rider who picked tomorrow's quick time was
+   *  told the car comes today. */
+  private static dayLabelStatic(iso: string | null): string {
+    if (!iso) return '';
+    const day = TelegramCarActionsService.shortYangonStatic(new Date(new Date(iso).getTime() + 6.5 * 3600 * 1000)).split(' ')[0];
+    if (day === TelegramCarActionsService.todayYangonStatic()) return ' (ဒီနေ့)';
+    const tomorrow = TelegramCarActionsService.shortYangonStatic(new Date(yangonNow().getTime() + 24 * 3600 * 1000)).split(' ')[0];
+    return day === tomorrow ? ' (မနက်ဖြန်)' : '';
+  }
+
+  /** ⌛ warning for a card whose window has already closed — ONE wording for the
+   *  approval card and for its repaint after a time shift. */
+  private static pastWindowWarn(end: Date | string | null | undefined): string {
+    const t = end ? new Date(end).getTime() : NaN;
+    return Number.isNaN(t) || t >= Date.now()
+      ? ''
+      : '\n⌛ <b>Window already passed</b> — approve only if this trip still happened; otherwise reject it (stale windows auto-expire 2 hours after the window ends).';
+  }
+
   /** "1:30 PM / 3 / Fortune Office" → { time '13:30', pax 3, pickup 'Fortune Office' } —
    *  one line = TIME [/ PAX] [/ PICKUP], 12h or 24h. A lone number ("3") or plain
    *  words NEVER match — those stay destination/pickup answers. The date-only
@@ -1819,9 +1845,13 @@ export class TelegramCarActionsService {
     const m = t.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):?(\d{2})?$/);
     if (m) {
       const [, y, mo, d, h, mi] = m;
-      const hour = Math.min(23, Number(h));
+      const hour = Number(h);
       const minute = Number(mi ?? '0');
       if (Number(mo) < 1 || Number(mo) > 12 || Number(d) < 1 || Number(d) > 31) return null;
+      // a clock typo must be REPORTED (the card shows "(မမှန်ပါ)"), never clamped:
+      // "2026-12-20 25:00" silently became 23:00 and filed a wrong trip.
+      // (A bad minute needs no guard — "09:75" is simply not a valid instant.)
+      if (hour > 23) return null;
       const dt = new Date(`${y}-${mo}-${d}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00+06:30`);
       return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
     }
@@ -1840,8 +1870,9 @@ export class TelegramCarActionsService {
       if (month < 1 || month > 12 || day < 1 || day > 31) return null;
       let year = yRaw ? Number(yRaw) : new Date().getFullYear();
       if (year < 100) year += 2000;
-      const hour = hRaw != null ? Math.min(23, Number(hRaw)) : 9;
+      const hour = hRaw != null ? Number(hRaw) : 9;
       const minute = miRaw != null ? Number(miRaw) : 0;
+      if (hour > 23) return null; // "5/10 25:30" is a typo, not 23:30
       const dt = new Date(`${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00+06:30`);
       return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
     }

@@ -923,7 +923,7 @@ async function approvalCardTests() {
     requesterId: 'u1',
     requester: { fullName: 'Salai' },
     description: 'Return trip',
-    carRequest: carRows[where.id] ? { ...carRows[where.id], destination: 'Head Office', pickupLocation: 'Chan Yin', passengers: 2 } : null,
+    carRequest: carRows[where.id] ? { ...carRows[where.id], destination: 'Head Office', pickupLocation: 'Chan Yin', passengers: 2, specialRequest: 'ပစ္စည်းသယ်မည်' } : null,
   });
   const shifted: any[] = [];
   (svc as any).cars.adminShiftTime = async (id: string, data: any) => {
@@ -942,6 +942,7 @@ async function approvalCardTests() {
   const asCard = apiLog.filter((l) => l.method === 'editMessageText').map((l) => String(l.payload?.text ?? '')).join('\n');
   check(asCard.includes('+30 min'), 'approval card repaints with the new window');
   check(asCard.includes('wfa:approve') || JSON.stringify(apiLog.map((l) => l.payload?.reply_markup ?? [])).includes('wfa:approve'), 'Approve button still present after the shift');
+  check(asCard.includes('⭐ Special: ပစ္စည်းသယ်မည်'), 'the shifted card keeps the requester\'s ⭐ Special line');
 
   // 23b1. shift guard — a bound chat WITHOUT cars.assign is refused, exactly like
   // the web endpoint (@RequirePermissions(cars.assign) on /admin-shift)
@@ -1139,6 +1140,34 @@ async function shorthandTests() {
   check(!sent('မသိပါသော အကွက်များ').length, 'carnew sends no unknown-field error');
   await svc.handleCarText('/cancel', CHAT);
 
+  // 22i. a clock typo is REJECTED, not silently clamped
+  const Svc3 = TelegramCarActionsMod.TelegramCarActionsService;
+  check(Svc3.parseCarDateStatic('2026-12-20 25:00') === null, 'hour 25 in a full date is rejected (was clamped to 23:00)');
+  check(Svc3.parseCarDateStatic('5/10 25:30') === null, 'hour 25 in a short date is rejected (was clamped to 23:30)');
+  check(Svc3.parseCarDateStatic('2026-12-20 08:75') === null, 'minute 75 is rejected');
+  check(!!Svc3.parseCarDateStatic('2026-12-20 23:59'), 'a real late clock still parses');
+
+  // 22j. RETURN draft: a typed date is the FETCH time (Start), never the ETA
+  // (it used to land in End, and Submit then died on "endDate must be after startDate")
+  await openFullForm();
+  await tap('wfa:carback', 'cb-ret-1');
+  await svc.handleCarText('8/12 09:00', CHAT);
+  const dRet = (svc.pendingCarRequests.get(CHAT) as any).draft;
+  check(String(dRet.start).includes('8/12'), 'typed date on a return draft fills the fetch time (Start)');
+  const retS = Svc3.parseCarDateStatic(String(dRet.start));
+  const retE = Svc3.parseCarDateStatic(String(dRet.end));
+  check(!!retS && !!retE && new Date(retE).getTime() > new Date(retS).getTime(), 'the return ETA is dragged after the new fetch time');
+
+  // 22k. the return card names the REAL day — it used to hardcode "(ဒီနေ့)", so a
+  // rider who picked tomorrow's quick time was told the car comes today
+  await tap('wfa:carquick:tomorrow|09:00', 'cb-ret-2');
+  apiLog.length = 0;
+  await svc.handleCarText('  ', CHAT);
+  const retCard = lastText();
+  check(retCard.includes('မနက်ဖြန်'), 'return card labels a tomorrow fetch as (မနက်ဖြန်)');
+  check(!retCard.includes('(ဒီနေ့)'), 'return card no longer claims (ဒီနေ့) for a tomorrow start');
+  await svc.handleCarText('/cancel', CHAT);
+
   console.log(`\n${checks} checks, ${failures.length} failed`);
   if (failures.length > 0) {
     for (const f of failures) console.error(`  ✗ ${f}`);
@@ -1151,7 +1180,6 @@ main()
   .then(() => returnTripTests())
   .then(() => myTripsTests())
   .then(() => shorthandTests())
-  .then(() => approvalCardTests())
   .then(() => approvalCardTests())
   .catch((e) => {
     console.error('HARNESS ERROR:', e);
