@@ -11,7 +11,7 @@ import { fmtDate as fmtDateYgn, fmtDateTime as fmtDateTimeYgn, fmtDateTimeInput 
 import { useLiveReload } from '../hooks/useLiveReload';
 import type { ThreadsResponse } from './Messages';
 import { NavGlyph } from '../components/NavIcons';
-import { TicketImg, TicketLink, useMediaUrl } from '../components/TicketMedia';
+import { TicketImg, TicketLink } from '../components/TicketMedia';
 
 const CATEGORIES = ['GENERAL', 'OFFICE', 'FACILITY', 'TRANSPORT', 'MEETING_ROOM', 'MAINTENANCE', 'SAFETY', 'HOLIDAY', 'IT', 'EMERGENCY', 'OTHER'];
 const PRIORITIES = ['NORMAL', 'IMPORTANT', 'URGENT', 'EMERGENCY'];
@@ -234,18 +234,16 @@ function Lightbox({ photos, index, onClose, onIndex }: { photos: Attachment[]; i
     return () => window.removeEventListener('keydown', onKey);
   }, [index, photos.length, onClose, onIndex]);
   if (!f) return null;
-  // <img>/<a> cannot send the token header — each element gets its own
-  // short-lived single-use ticket instead of a session JWT in the URL
+  // <img>/<a> cannot send the auth header — TicketImg/TicketLink mint a
+  // short-lived single-use ticket instead, and renew it while the modal is open
   const imagePath = `/api/attachments/${f.id}/download`;
-  const imgSrc = useMediaUrl(imagePath);
-  const downloadHref = useMediaUrl(imagePath);
   return (
     <div className="fixed inset-0 z-[60] bg-black/90 flex flex-col" onClick={onClose}>
       <div className="flex items-center justify-between px-4 py-3 text-white/90 text-sm" onClick={(e) => e.stopPropagation()}>
         <span className="font-mono text-xs truncate">{f.filename}</span>
         <div className="flex items-center gap-3">
           <span>{index + 1} / {photos.length}</span>
-          <a href={downloadHref ?? undefined} download className="hover:text-white" title="Download"><NavGlyph name="download" className="mr-1 inline-block h-4 w-4 align-[-2px]" /></a>
+          <TicketLink path={imagePath} download className="hover:text-white" title="Download"><NavGlyph name="download" className="mr-1 inline-block h-4 w-4 align-[-2px]" /></TicketLink>
           <button onClick={onClose} className="hover:text-white text-lg leading-none" title="Close (Esc)">×</button>
         </div>
       </div>
@@ -257,14 +255,12 @@ function Lightbox({ photos, index, onClose, onIndex }: { photos: Attachment[]; i
             title="Previous (←)"
           >‹</button>
         )}
-        {imgSrc && (
-          <img
-            src={imgSrc}
-            alt={f.filename}
-            className="max-w-full max-h-full object-contain rounded shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          />
-        )}
+        <TicketImg
+          path={imagePath}
+          alt={f.filename}
+          className="max-w-full max-h-full object-contain rounded shadow-2xl"
+          onClick={(e) => e.stopPropagation()}
+        />
         {index < photos.length - 1 && (
           <button
             className="absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 hover:bg-white/25 text-white text-xl transition-colors"
