@@ -36,6 +36,9 @@ const TYPE_META: Record<string, { icon: NavIconName; cls: string }> = {
   CAR_DRIVER_RETURNED: { icon: 'refresh', cls: 'bg-gray-100 text-gray-600' },
   // the driver says the requester never showed up — a decision for Administration
   CAR_NO_SHOW: { icon: 'bell', cls: 'bg-red-100 text-red-600' },
+  // ⏰ a wait that is still running: the requester's own "I'm 15/30 min late"
+  // report and a driver ETA both land here — amber, never the grey fallback
+  CAR_ETA_SET: { icon: 'clock', cls: 'bg-amber-100 text-amber-700' },
   // scheduled start arrived with approval still outstanding (or no car assigned)
   START_PASSED: { icon: 'clock', cls: 'bg-amber-100 text-amber-700' },
   // meetings

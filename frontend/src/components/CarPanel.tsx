@@ -140,7 +140,8 @@ function RequesterDelayLine({
       : Math.max(0, Math.round((released.getTime() - askedAt.getTime()) / 60_000));
     return (
       <div className="text-gray-400">
-        ✓ {fmtTime(untilAt)} အထိ စောင့်ခဲ့{waited != null ? ` · ${waited} min` : ''}
+        ✓ {minutes ?? '—'} မိနစ် တောင်းခံခဲ့ · {fmtTime(untilAt)} အထိ စောင့်ခဲ့
+        {waited != null ? ` · ${waited} min` : ''}
       </div>
     );
   }
