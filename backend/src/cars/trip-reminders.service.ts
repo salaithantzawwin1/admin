@@ -111,7 +111,9 @@ export class TripRemindersService {
         where: {
           releasedAt: null,
           pendingOdoStage: { not: null },
-          pendingOdoAt: { lte: new Date(now - KILO_NUDGE_AFTER_MS) },
+          // waited at least 15 min, but not for days: an ancient half-capture is a
+          // data-cleanup job, not something to wake the driver about
+          pendingOdoAt: { lte: new Date(now - KILO_NUDGE_AFTER_MS), gte: new Date(now - 24 * 3600_000) },
           driver: { telegramChatId: { not: null } },
           // only the stage the driver actually tapped and that is still missing
           OR: [

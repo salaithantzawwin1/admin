@@ -85,6 +85,8 @@ async function main() {
     const w = h.queries[0].where;
     const waited = Date.now() - new Date(w.pendingOdoAt.lte).getTime();
     assert.ok(waited >= 14.5 * 60_000 && waited <= 16 * 60_000, 'pendingOdoAt is cut at about 15 minutes');
+    const oldest = Date.now() - new Date(w.pendingOdoAt.gte).getTime();
+    assert.ok(oldest >= 23.5 * 3600_000 && oldest <= 24.5 * 3600_000, 'a day-old half-capture is not nudged');
     assert.strictEqual(w.releasedAt, null, 'a released trip is not nudged');
     assert.strictEqual(w.pendingOdoStage.not, null, 'only an armed capture');
     assert.deepStrictEqual(w.OR, [
