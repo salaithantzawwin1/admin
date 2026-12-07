@@ -1,4 +1,4 @@
-import { AnchorHTMLAttributes, ImgHTMLAttributes, MouseEvent, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { AnchorHTMLAttributes, ImgHTMLAttributes, KeyboardEvent, MouseEvent, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 
 /**
@@ -10,18 +10,23 @@ import { api } from '../api';
  * A ticket is only good for a minute, which is shorter than a page stays open,
  * so nothing is minted in the background: the link is left alone until the user
  * shows intent (hover, keyboard focus, context menu, middle button). A plain
- * click with a fresh ticket is not intercepted at all — the browser follows the
- * href itself — and only a ticket near the end of its life is replaced before
- * navigating. A page that is merely open therefore sends no ticket requests.
+ * click or an Enter on a fresh ticket is not intercepted at all — the browser
+ * follows the href itself — and only a ticket near the end of its life is
+ * replaced before navigating. A page that is merely open therefore sends no
+ * ticket requests.
  */
 const TTL_MS = 60_000;
 /** At this age a ticket is too close to expiry to be worth a click or a new tab. */
 const STALE_AFTER_MS = TTL_MS - 15_000;
 
+/** true when the ticket may still be spent (fresh enough to be worth using) */
+const usable = (ticket: { mintedAt: number } | null): boolean =>
+  !!ticket && Date.now() - ticket.mintedAt < STALE_AFTER_MS;
+
 const mint = (path: string) =>
   api<{ url: string }>('/auth/media-ticket', { method: 'POST', body: { path } }).then((res) => res.url);
 
-export interface MediaTicket {
+interface MediaTicket {
   url: string | null;
   /** when `url` was minted — anything older than the TTL must not be used */
   mintedAt: number;
@@ -35,7 +40,7 @@ export interface MediaTicket {
  * clearing the current URL. There is deliberately no timer: a ticket that is
  * never used costs nothing, and a link mints when the user reaches for it.
  */
-export function useMediaTicket(path: string | null | undefined, attempt = 0): MediaTicket {
+function useMediaTicket(path: string | null | undefined, attempt = 0): MediaTicket {
   const [ticket, setTicket] = useState<{ url: string | null; mintedAt: number; path: string | null }>({
     url: null,
     mintedAt: 0,
@@ -65,11 +70,6 @@ export function useMediaTicket(path: string | null | undefined, attempt = 0): Me
   }, [path, attempt, refreshKey]);
 
   return { url: ticket.url, mintedAt: ticket.mintedAt, refresh };
-}
-
-/** The URL alone, for call sites that render it themselves. */
-export function useMediaUrl(path: string | null | undefined, attempt = 0): string | null {
-  return useMediaTicket(path, attempt).url;
 }
 
 type TicketImgProps = Omit<ImgHTMLAttributes<HTMLImageElement>, 'src'> & { path: string | null | undefined };
@@ -113,9 +113,11 @@ type TicketLinkProps = Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href'> & {
  *
  * Nothing is minted while the link just sits there. Hover, focus, the context
  * menu and the middle button mint one so the browser has a usable href for
- * "open in new tab"; a plain left click on a fresh ticket is left entirely to
- * the browser, and only a ticket that is near its expiry (or spent, or missing)
- * makes the click mint a new one and navigate to it.
+ * "open in new tab"; a plain left click or Enter on a fresh ticket is left
+ * entirely to the browser. A ticket that is near its expiry (or spent, or
+ * missing) makes the click, or the Enter, mint a new one and navigate to it —
+ * so a keyboard user who tabs to the link and hits Enter before the first mint
+ * has landed still gets the file on that first attempt.
  */
 export function TicketLink({
   path,
@@ -124,34 +126,58 @@ export function TicketLink({
   onPointerEnter,
   onPointerDown,
   onFocus,
+  onKeyDown,
   onContextMenu,
   ...rest
 }: TicketLinkProps) {
   const [ticket, setTicket] = useState<{ url: string; mintedAt: number } | null>(null);
-  const inflight = useRef(false);
   const [busy, setBusy] = useState(false);
+  // one POST at a time per link: focus and a fast Enter share the same request
+  const inflight = useRef<Promise<string> | null>(null);
 
   // a ticket is bound to one path — never offer it for another file
   useEffect(() => {
     setTicket(null);
+    inflight.current = null;
+  }, [path]);
+
+  const mintOnce = useCallback((): Promise<string> | null => {
+    if (!path) return null;
+    if (!inflight.current) {
+      inflight.current = mint(path).finally(() => {
+        inflight.current = null;
+      });
+    }
+    return inflight.current;
   }, [path]);
 
   /** mint only when there is no usable href left (one POST per intent, not per tick) */
   const ensureHref = useCallback(() => {
-    if (!path || inflight.current) return;
-    if (ticket && Date.now() - ticket.mintedAt < STALE_AFTER_MS) return;
-    inflight.current = true;
-    mint(path)
-      .then((url) => setTicket({ url, mintedAt: Date.now() }))
+    if (!path || usable(ticket)) return;
+    mintOnce()
+      ?.then((url) => setTicket({ url, mintedAt: Date.now() }))
       .catch(() => {
         /* the click path mints again; a hover has no way to report failure */
-      })
-      .finally(() => {
-        inflight.current = false;
       });
-  }, [path, ticket]);
+  }, [path, ticket, mintOnce]);
 
-  const handleClick = async (e: MouseEvent<HTMLAnchorElement>) => {
+  /** the ticket is stale or missing: mint one and follow it */
+  const navigateFresh = useCallback(async () => {
+    const pending = mintOnce();
+    if (!pending) return;
+    setBusy(true);
+    try {
+      window.location.assign(await pending);
+    } catch {
+      if (ticket) window.location.assign(ticket.url);
+    } finally {
+      setBusy(false);
+      // single use: the href that was just followed is dead
+      setTicket(null);
+    }
+  }, [ticket, mintOnce]);
+
+  const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
     onClick?.(e);
     if (e.defaultPrevented || !path) return;
     const plainClick = e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
@@ -160,7 +186,7 @@ export function TicketLink({
       ensureHref();
       return;
     }
-    if (ticket && Date.now() - ticket.mintedAt < STALE_AFTER_MS) {
+    if (usable(ticket)) {
       // fresh enough: no preventDefault, no redirect — the browser follows the
       // href exactly like any other link. The backend accepts a ticket once, so
       // drop it after the default action has read it (a timer cannot run sooner).
@@ -168,16 +194,18 @@ export function TicketLink({
       return;
     }
     e.preventDefault();
-    setBusy(true);
-    try {
-      window.location.assign(await mint(path));
-    } catch {
-      if (ticket) window.location.assign(ticket.url);
-    } finally {
-      setBusy(false);
-      // single use: the href that was just followed is dead
-      setTicket(null);
-    }
+    void navigateFresh();
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLAnchorElement>) => {
+    onKeyDown?.(e);
+    if (e.defaultPrevented || !path) return;
+    // Enter on an <a> with no href does nothing at all, and the mint that focus
+    // started may not have landed yet — so it is handled here instead
+    if (e.key !== 'Enter') return;
+    if (usable(ticket)) return; // the browser activates the link itself
+    e.preventDefault();
+    void navigateFresh();
   };
 
   return (
@@ -204,6 +232,7 @@ export function TicketLink({
         ensureHref();
         onFocus?.(e);
       }}
+      onKeyDown={handleKeyDown}
       onContextMenu={(e) => {
         ensureHref();
         onContextMenu?.(e);
