@@ -2127,7 +2127,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const a = await this.prisma.carAssignment.findUnique({
       where: { id: assignmentId },
       select: {
-        vehicleId: true, driverId: true, estimatedReturnAt: true, requesterDelayUntil: true,
+        vehicleId: true, driverId: true, estimatedReturnAt: true,
         carRequest: { select: { sharedTripId: true } },
       },
     });
@@ -2162,14 +2162,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (a.driverId && !blocking.some((o) => o.driverId === a.driverId)) {
       await this.prisma.driver.update({ where: { id: a.driverId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
     }
-    // Back at Office is the physical truth — clear any ⏰ ETA so the car's
-    // availability math falls back to the planned window immediately
-    if (a.estimatedReturnAt != null || a.requesterDelayUntil != null) {
+    // Back at Office is the physical truth — clear the driver's ⏰ ETA so the
+    // car's availability math falls back to the planned window immediately.
+    // The REQUESTER-delay record is kept: it is history the Car Panel reports
+    // ("waited 15 min"), not a hold — availability already stops at the release,
+    // and wiping it here is what made a closed trip forget the wait (Stage 1).
+    if (a.estimatedReturnAt != null) {
       await this.prisma.carAssignment.update({
         where: { id: assignmentId },
-        // the car is physically back — neither a driver ETA nor a requester wait
-        // may stretch the hold any further
-        data: { estimatedReturnAt: null, requesterDelayUntil: null, requesterDelayMinutes: null },
+        data: { estimatedReturnAt: null },
       }).catch(() => undefined);
     }
   }
