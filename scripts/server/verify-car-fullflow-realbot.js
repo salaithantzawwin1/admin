@@ -120,7 +120,11 @@ const sign = (user) => jwt.sign({ sub: user.id, username: user.username }, proce
   const admin = await prisma.user.findFirst({ where: { username: 'sysadmin' }, select: { id: true, username: true } });
   if (!admin) throw new Error('sysadmin not found');
 
-  let driver = await prisma.driver.findFirst({ orderBy: { createdAt: 'asc' }, select: { id: true, name: true, status: true, telegramChatId: true } });
+  let driver = await prisma.driver.findFirst({
+    where: process.env.DRIVER_NAME ? { name: process.env.DRIVER_NAME } : {},
+    orderBy: { createdAt: 'asc' },
+    select: { id: true, name: true, status: true, telegramChatId: true },
+  });
   let driverTemporary = false;
   if (!driver) {
     driver = await prisma.driver.create({ data: { name: 'E2E driver' }, select: { id: true, name: true, status: true, telegramChatId: true } });
@@ -129,6 +133,25 @@ const sign = (user) => jwt.sign({ sub: user.id, username: user.username }, proce
 
   const vehicle = await prisma.vehicle.findFirst({ where: { status: 'AVAILABLE' }, select: { id: true, vehicleNo: true, status: true } });
   if (!vehicle) throw new Error('no AVAILABLE vehicle');
+
+  // the odometer guard refuses a reading below the last return recorded for this
+  // CAR or this DRIVER — start above whichever is higher so the numbers stay
+  // valid on any database (the testing seed sits near zero, production does not)
+  const [vehLast, drvLast] = await Promise.all([
+    prisma.carAssignment.findFirst({
+      where: { vehicleId: vehicle.id, endOdoKm: { not: null } },
+      orderBy: { endOdoAt: 'desc' },
+      select: { endOdoKm: true },
+    }),
+    prisma.carAssignment.findFirst({
+      where: { driverId: driver.id, endOdoKm: { not: null } },
+      orderBy: { endOdoAt: 'desc' },
+      select: { endOdoKm: true },
+    }),
+  ]);
+  const odoBase = Math.max(vehLast?.endOdoKm ?? 0, drvLast?.endOdoKm ?? 0, 0);
+  const startKm = odoBase + 100;
+  const endKm = startKm + 70;
 
   const rToken = sign(requester);
   const aToken = sign(admin);
@@ -279,34 +302,51 @@ const sign = (user) => jwt.sign({ sub: user.id, username: user.username }, proce
     });
     check(!!asgNotif, 'the requester is told a car was assigned', asgNotif ? `${asgNotif.type} · ${asgNotif.title}` : 'none');
     if (!asg) throw new Error('no assignment — cannot continue');
+    // the driver's card message id: the live backend sent that card to this chat,
+    // and a tap on any OTHER message is refused as stale
+    const driverCardId = async () =>
+      (await prisma.carAssignment.findUnique({ where: { id: asg }, select: { telegramMessageId: true } }))?.telegramMessageId ?? 1;
 
     // ───────────────────────────────────────── 3a. Noted
     stage('3a', 'Noted → Ready (kilo photo + number)');
-    let out = await tap(`noted:${asg}`, 1);
+    let out = await tap(`noted:${asg}`, await driverCardId());
     const noted = await prisma.carAssignment.findUnique({ where: { id: asg }, select: { driverNotedAt: true } });
     check(!!noted.driverNotedAt, 'the driver taps Noted → driverNotedAt stamped', noted.driverNotedAt ? noted.driverNotedAt.toISOString() : 'null');
     check(sent.some((s) => s.method === 'sendMessage'), 'the requester hears about it', lastText(out).split('\n')[0]);
 
     // ───────────────────────────────────────── 3b. Ready → kilo gate
-    out = await tap(`arrived:${asg}`, 2);
-    const readyPrompt = lastText(out);
-    const beforeReady = await prisma.carAssignment.findUnique({ where: { id: asg }, select: { driverArrivedAt: true, startOdoKm: true } });
-    check(readyPrompt.includes('odometer') || readyPrompt.includes('ဓာတ်ပုံ'), 'Ready asks for the dashboard photo first', readyPrompt.split('\n')[1] || readyPrompt.split('\n')[0]);
-    check(!beforeReady.driverArrivedAt && beforeReady.startOdoKm == null, 'the tap alone does NOT stamp Ready (kilo gate)', `arrivedAt ${beforeReady.driverArrivedAt}`);
+    /**
+     * Tap the stage, send the dashboard photo, then the number. Which sentence
+     * comes first depends on what the chat already holds (a number typed a few
+     * seconds earlier shortens the prompt), so this checks the state, not one
+     * exact wording.
+     */
+    const captureKilo = async (cb, label) => {
+      let list = await tap(cb, await driverCardId());
+      const prompts = list.filter((s) => s.method === 'sendMessage').map((s) => String(s.payload.text || ''));
+      const ready = cb.startsWith('arrived');
+      const col = ready ? 'driverArrivedAt' : 'driverBackAtOfficeAt';
+      const kmCol = ready ? 'startOdoKm' : 'endOdoKm';
+      check(
+        prompts.some((t) => t.includes('ဓာတ်ပုံ') || t.includes('odometer') || t.includes('/cancel')),
+        `${label} asks for the kilo evidence`,
+        (prompts[0] || '').split('\n')[0],
+      );
+      const pre = await prisma.carAssignment.findUnique({ where: { id: asg }, select: { [col]: true, [kmCol]: true } });
+      check(!pre[col] && pre[kmCol] == null, `the ${label} tap alone does NOT stamp it (kilo gate)`, `${col} ${pre[col] || 'null'}`);
+      const file = await uploadPhoto();
+      list = await photo(file);
+      list = await text(String(ready ? startKm : endKm));
+      return list;
+    };
 
-    const startFile = await uploadPhoto();
-    out = await photo(startFile);
-
-    const askNumber = lastText(out);
-    check(askNumber.includes('ဂဏန်း'), 'the photo is kept, the number is asked for', askNumber.split('\n')[0]);
-
-    out = await text('45210');
+    out = await captureKilo(`arrived:${asg}`, 'Ready');
     const startDone = lastText(out);
     const afterReady = await prisma.carAssignment.findUnique({
       where: { id: asg },
       select: { driverArrivedAt: true, startOdoKm: true, startOdoAt: true, startOdoPhoto: true },
     });
-    check(afterReady.startOdoKm === 45210, 'the typed number is recorded', `startOdoKm ${afterReady.startOdoKm}`);
+    check(afterReady.startOdoKm === startKm, 'the typed number is recorded', `startOdoKm ${afterReady.startOdoKm}`);
     check(!!afterReady.driverArrivedAt, 'photo + number together stamp Ready', afterReady.driverArrivedAt ? afterReady.driverArrivedAt.toISOString() : 'null');
     check(startDone.includes('Odometer'), 'the driver gets the confirmation', startDone.split('\n')[0]);
     const inProgress = await prisma.requestDocument.findUnique({ where: { id: docId }, select: { status: true } });
@@ -351,23 +391,13 @@ const sign = (user) => jwt.sign({ sub: user.id, username: user.username }, proce
 
     // ───────────────────────────────────────── 3c. Back at Office → kilo gate
     stage('3b', 'Back at Office (kilo photo + number)');
-    out = await tap(`returned:${asg}`, 2);
-    const backPrompt = lastText(out);
-    const beforeBack = await prisma.carAssignment.findUnique({ where: { id: asg }, select: { driverBackAtOfficeAt: true, endOdoKm: true } });
-    check(backPrompt.includes('odometer') || backPrompt.includes('ဓာတ်ပုံ'), 'Back at Office asks for the return photo', backPrompt.split('\n')[1] || '');
-    check(!beforeBack.driverBackAtOfficeAt && beforeBack.endOdoKm == null, 'the tap alone does NOT close the trip (kilo gate)');
-
-    const endFile = await uploadPhoto();
-    out = await photo(endFile);
-    check(lastText(out).includes('ဂဏန်း'), 'the return photo is kept, the number is asked for', lastText(out).split('\n')[0]);
-
-    out = await text('45480');
+    out = await captureKilo(`returned:${asg}`, 'Back at Office');
     const backDone = lastText(out);
     const afterBack = await prisma.carAssignment.findUnique({
       where: { id: asg },
       select: { driverBackAtOfficeAt: true, endOdoKm: true, endOdoAt: true, endOdoPhoto: true, startOdoPhoto: true, requesterDelayUntil: true, requesterDelayMinutes: true },
     });
-    check(afterBack.endOdoKm === 45480, 'the return number is recorded', `endOdoKm ${afterBack.endOdoKm}`);
+    check(afterBack.endOdoKm === endKm, 'the return number is recorded', `endOdoKm ${afterBack.endOdoKm} (start ${startKm})`);
     check(!!afterBack.driverBackAtOfficeAt, 'photo + number close the trip', afterBack.driverBackAtOfficeAt ? afterBack.driverBackAtOfficeAt.toISOString() : 'null');
     check(backDone.includes('Back at Office'), 'the driver is told the trip closed', backDone.split('\n').pop());
     check(
