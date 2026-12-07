@@ -2198,7 +2198,9 @@ export class CarsService {
       if (request.carRequest?.assignment && request.carRequest.assignment.releasedAt === null) {
         await tx.carAssignment.update({
           where: { id: request.carRequest.assignment.id },
-          data: { releasedAt: new Date(), estimatedReturnAt: null, requesterDelayUntil: null, requesterDelayMinutes: null },
+          // the requester's wait stays on the row: CANCELLED is read by no
+          // conflict/availability query — nothing has to be cleared for it
+          data: { releasedAt: new Date(), estimatedReturnAt: null },
         });
       }
       // clear vehicle links + mirror the new status on the CarRequest row so
@@ -2733,7 +2735,9 @@ export class CarsService {
       // deliberately skips rows whose trip is COMPLETED, so nothing else would).
       await tx.carAssignment.update({
         where: { id: assignment.id },
-        data: { releasedAt: new Date(), estimatedReturnAt: null, requesterDelayUntil: null, requesterDelayMinutes: null },
+        // requesterDelay* deliberately kept: the ride is COMPLETED, which no
+        // availability query reads, and the panel still shows what was waited
+        data: { releasedAt: new Date(), estimatedReturnAt: null },
       });
       await tx.carRequest.update({ where: { requestId }, data: { status: 'COMPLETED' } });
       await tx.requestDocument.update({ where: { id: requestId }, data: { status: 'COMPLETED' } });
@@ -2856,9 +2860,8 @@ export class CarsService {
           endOdoAt: now,
           releasedAt: now,
           estimatedReturnAt: null,
-          // the ride is over — a requester wait can no longer hold the car
-          requesterDelayUntil: null,
-          requesterDelayMinutes: null,
+          // the requester's wait stays on the row (history): the ride is closed,
+          // so nothing reads it for availability any more
           // deliberately NOT driverBackAtOfficeAt — see the method comment
         },
       });

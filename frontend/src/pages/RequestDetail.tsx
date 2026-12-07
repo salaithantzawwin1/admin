@@ -39,7 +39,6 @@ interface Detail {
   requester: { username: string; fullName: string };
   department?: { name: string } | null;
   isOwner: boolean;
-  canViewCar?: boolean;
   currentStep?: { roleName: string } | null;
   actions: {
     id: string; level: number; action: string; comment?: string;
@@ -265,8 +264,13 @@ export default function RequestDetail() {
         </aside>
 
         <div className="lg:order-1 min-w-0">
+          {/* A car request always renders its panel. The backend never sent a
+              canViewCar flag (so the old canView={detail.canViewCar} was always
+              undefined and never hid anything), and hiding it client-side would
+              be guesswork: who may read the car row is decided by
+              GET /cars/requests/:id, which answers 403 and leaves the panel empty. */}
           {detail.docType === 'CAR_REQUEST' && (
-            <CarPanel requestId={detail.id} status={detail.status} isOwner={detail.isOwner} canView={detail.canViewCar} />
+            <CarPanel requestId={detail.id} status={detail.status} isOwner={detail.isOwner} />
           )}
 
           {detail.docType === 'MEETING_ROOM_REQUEST' && (

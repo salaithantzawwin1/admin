@@ -48,6 +48,10 @@ interface CarRequest {
     driverNotedAt?: string | null;
     driverArrivedAt?: string | null;
     driverBackAtOfficeAt?: string | null;
+    /** requester asked the driver to wait N minutes — kept on the row after the
+     *  trip closes, so the panel can still show what was waited */
+    requesterDelayUntil?: string | null;
+    requesterDelayMinutes?: number | null;
     estimatedReturnAt?: string | null;
     /** car kilo at the "Ready" tap (departure) — with its dashboard photo */
     startOdoKm?: number | null;
@@ -112,6 +116,48 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
   );
 }
 
+/** Requester wait recorded on the trip — amber while it runs, red once its time
+ *  passed, muted once the ride closed. Render-only: the requester sets it on
+ *  Telegram today, and the row survives the trip (Stage 1 keeps the two columns). */
+function RequesterDelayLine({
+  until,
+  minutes,
+  releasedAt,
+}: {
+  until?: string | null;
+  minutes?: number | null;
+  releasedAt?: string | null;
+}) {
+  if (!until) return null;
+  const untilAt = new Date(until);
+  if (Number.isNaN(untilAt.getTime())) return null;
+  // the ask time is not stored on its own — it comes off the two columns
+  const askedAt = new Date(untilAt.getTime() - (minutes ?? 0) * 60_000);
+  if (releasedAt) {
+    const released = new Date(releasedAt);
+    const waited = Number.isNaN(released.getTime())
+      ? null
+      : Math.max(0, Math.round((released.getTime() - askedAt.getTime()) / 60_000));
+    return (
+      <div className="text-gray-400">
+        ✓ {fmtTime(untilAt)} အထိ စောင့်ခဲ့{waited != null ? ` · ${waited} min` : ''}
+      </div>
+    );
+  }
+  if (untilAt.getTime() > Date.now()) {
+    return (
+      <div className="text-amber-700">
+        ⏰ Requester asked to wait {minutes ?? '—'} min · asked {fmtTime(askedAt)} · until {fmtTime(untilAt)}
+      </div>
+    );
+  }
+  return (
+    <div className="text-red-600">
+      🔴 {fmtTime(untilAt)} ကျော်ပြီ — မ‌ရောက်သေး
+    </div>
+  );
+}
+
 /** One acknowledgement stamp: filled (who · when), or "not recorded" while a record button sits beside it. */
 function AckLine({
   label,
@@ -146,12 +192,10 @@ export function CarPanel({
   requestId,
   status,
   isOwner,
-  canView = true,
 }: {
   requestId: string;
   status: string;
   isOwner: boolean;
-  canView?: boolean;
 }) {
   const [car, setCar] = useState<CarRequest | null>(null);
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
@@ -263,13 +307,6 @@ export function CarPanel({
   };
 
   if (!car) return null;
-  if (!canView) {
-    return (
-      <Card className="p-5 mb-5 text-sm text-gray-500">
-        Car details are visible to the requester and the Administration team.
-      </Card>
-    );
-  }
 
   const assignment = car.assignment;
   const trip = assignment?.trip;
@@ -605,7 +642,9 @@ export function CarPanel({
           DEPARTMENT MANAGER's optional FYI ack — never the same thing, and one can
           be missing while the other is in. Shown together so the desk sees which;
           on a released booking only the manager ack is left, so that alone opens it. */}
-      {(liveAssignment || car.managerAckAt) && (
+      {/* the requester's wait outlives the trip (releasedAt set), so it keeps this
+          block — and its ⏰/✓ line — open on a COMPLETED request too */}
+      {(liveAssignment || car.managerAckAt || assignment?.requesterDelayUntil) && (
         <div className="border-t border-gray-100 pt-4 mt-4">
           <div className="text-xs font-semibold text-gray-500 uppercase mb-2">Acknowledgements</div>
           <div className="space-y-1.5 text-sm">
@@ -620,6 +659,11 @@ export function CarPanel({
               at={assignment?.driverArrivedAt ?? car.sharedRide?.arrivedAt}
               by={assignment?.driver?.name ?? car.driver?.name ?? car.sharedRide?.driverName}
               action={canOverrideReady ? { label: '🚦 Override Ready', onClick: () => setConfirmKiloOverride('arrived') } : null}
+            />
+            <RequesterDelayLine
+              until={assignment?.requesterDelayUntil}
+              minutes={assignment?.requesterDelayMinutes}
+              releasedAt={assignment?.releasedAt}
             />
             <AckLine
               label="Driver Back at office (kilo)"
