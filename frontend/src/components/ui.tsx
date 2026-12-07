@@ -260,10 +260,19 @@ const RIGHT_COLS = new Set(['COST (MMK)', 'AMOUNT (MMK)', 'TOTAL', 'PAID', 'BALA
 
 /** `className` reaches the <table> itself — e.g. `!min-w-0` opts a short table
  *  out of the global mobile min-width:640px scroll rule in index.css. */
-export function Table({ head, children, className = '' }: { head: string[]; children: ReactNode; className?: string }) {
+export function Table({ head, children, className = '', minWidth }: {
+  head: string[];
+  children: ReactNode;
+  className?: string;
+  /** keep the columns readable on narrow screens — the card scrolls instead of squeezing them */
+  minWidth?: number;
+}) {
   return (
     <Card>
-      <table className={`w-full text-sm ${className}`}>
+      <table
+        className={`w-full text-sm ${className}`}
+        style={minWidth ? { minWidth: `${minWidth}px` } : undefined}
+      >
         <thead>
           <tr className="border-b border-gray-200 text-left text-xs text-gray-500 uppercase tracking-wider bg-gray-50/70">
             {head.map((h) => (

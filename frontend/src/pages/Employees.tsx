@@ -431,18 +431,21 @@ export default function Employees() {
         </Modal>
       )}
 
-      <Table head={['No', 'Name', 'Department', 'Position', 'Linked User', 'Roles', 'Status', 'Actions']}>
+      <Table
+        head={['No', 'Name', 'Department', 'Position', 'Linked User', 'Roles', 'Status', 'Actions']}
+        minWidth={1000}
+      >
         {rows.length === 0 && <tr><td colSpan={8}><Empty /></td></tr>}
         {rows.map((e0) => (
           <tr key={e0.id} className={`hover:bg-gray-50 ${e0.status !== 'ACTIVE' ? 'opacity-60' : ''}`}>
-            <td className="px-4 py-3 font-mono text-xs text-gray-600">{e0.employeeNo}</td>
+            <td className="px-4 py-3 font-mono text-xs text-gray-600 whitespace-nowrap">{e0.employeeNo}</td>
             <td className="px-4 py-3 font-medium text-gray-800">{e0.fullName}</td>
             <td className="px-4 py-3">{e0.department?.name ?? '—'}</td>
             <td className="px-4 py-3">{e0.position || '—'}</td>
             <td className="px-4 py-3 text-gray-500">
               {e0.user ? (
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-mono text-xs">{e0.user.username}</span>
+                  <span className="font-mono text-xs whitespace-nowrap">{e0.user.username}</span>
                   {e0.user.mustChangePassword && (
                     <Badge color="yellow" title="The owner must set a new password at the next sign-in">
                       <NavGlyph name="key" className="mr-1 inline-block h-3.5 w-3.5 align-[-2px]" />Must change
@@ -453,7 +456,7 @@ export default function Employees() {
             </td>
             <td className="px-4 py-3">
               {e0.roles && e0.roles.length > 0
-                ? <div className="flex flex-wrap gap-1">{e0.roles.map((r) => <Badge key={r} color="blue">{r}</Badge>)}</div>
+                ? <div className="flex flex-wrap gap-1">{e0.roles.map((r) => <Badge key={r} color="blue" title={r}>{roleLabel(r)}</Badge>)}</div>
                 : <span className="text-gray-400">—</span>}
             </td>
             <td className="px-4 py-3 text-center"><Badge color={statusColor(e0.status)}>{e0.status}</Badge></td>

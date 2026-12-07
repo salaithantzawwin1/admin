@@ -271,13 +271,16 @@ export default function Users() {
         </Modal>
       )}
 
-      <Table head={['Username', 'Full Name', 'Roles', 'Status', 'Telegram', 'Last Login', 'Actions']}>
+      <Table
+        head={['Username', 'Full Name', 'Roles', 'Status', 'Telegram', 'Last Login', 'Actions']}
+        minWidth={960}
+      >
         {rows.length === 0 && (
           <tr><td colSpan={7}><Empty /></td></tr>
         )}
         {rows.map((u) => (
           <tr key={u.id} className="hover:bg-gray-50">
-            <td className="px-4 py-3 font-medium text-gray-800">
+            <td className="px-4 py-3 font-medium text-gray-800 whitespace-nowrap">
               {u.username}
               {u.username === me?.username && <span className="ml-1 text-xs text-gray-400">(you)</span>}
             </td>
@@ -311,7 +314,7 @@ export default function Users() {
                 <span className="text-gray-400">—</span>
               )}
             </td>
-            <td className="px-4 py-3 text-gray-500">{u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : '—'}</td>
+            <td className="px-4 py-3 text-gray-500 whitespace-nowrap">{u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : '—'}</td>
             <td className="px-4 py-3 text-center">
               <div className="flex flex-wrap justify-center gap-1.5">
                 <button className="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50" onClick={() => openEdit(u)}>Edit</button>
