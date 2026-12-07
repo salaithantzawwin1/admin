@@ -1082,6 +1082,116 @@ async function main() {
     assert.strictEqual(adminPings.length, 1, 'the admin ping is once per request, ever');
   });
 
+  // A shared trip is a GROUP. When a member leaves (release / cancel / moved off
+  // the car) the survivor used to keep the group id — a "group" of one, which
+  // still badged the panel as shared and handed overlaps() a group exemption.
+  const releaseMock = (members: Array<{ requestId: string }>, carUpdates: any[]) => {
+    const tx = {
+      carAssignment: { update: async () => ({}) },
+      carRequest: {
+        update: async (a: any) => { carUpdates.push(a); return {}; },
+        count: async () => 0,
+        findMany: async () => members,
+      },
+      requestDocument: { update: async () => ({}) },
+      vehicle: { update: async () => ({}) },
+      driver: { update: async () => ({}) },
+    };
+    return {
+      carAssignment: {
+        findUnique: async () => ({
+          id: 'a1', requestId: 'r1', vehicleId: 'v1', driverId: 'd1', releasedAt: null,
+          trip: null, driverBackAtOfficeAt: null, endOdoAt: null, startOdoKm: null,
+          startOdoAt: null, driverArrivedAt: null,
+          request: { status: 'IN_PROGRESS', carRequest: { sharedTripId: 'g1' } },
+        }),
+      },
+      $transaction: async (fn: any) => fn(tx),
+    } as any;
+  };
+
+  await test('release(): the partner left alone in a shared trip loses its group stamp', async () => {
+    const carUpdates: any[] = [];
+    const svcRel: any = new CarsService(
+      releaseMock([{ requestId: 'r2' }], carUpdates), {} as any, {} as any, {} as any,
+      { log: async () => ({}) } as any, {} as any,
+    );
+    await svcRel.release('r1', { userId: 'u9', username: 'admin' });
+    const pruned = carUpdates.filter((u) => u.where?.requestId === 'r2' && u.data?.sharedTripId === null);
+    assert.strictEqual(pruned.length, 1, 'the lone survivor must be stamped back to a plain booking');
+    const own = carUpdates.find((u) => u.where?.requestId === 'r1');
+    assert.strictEqual(own?.data?.sharedTripId, null, 'the released row is cleared as before');
+  });
+
+  await test('release(): a group that still has two riders keeps its stamp', async () => {
+    const carUpdates: any[] = [];
+    const svcRel: any = new CarsService(
+      releaseMock([{ requestId: 'r2' }, { requestId: 'r3' }], carUpdates), {} as any, {} as any, {} as any,
+      { log: async () => ({}) } as any, {} as any,
+    );
+    await svcRel.release('r1', { userId: 'u9', username: 'admin' });
+    const touched = carUpdates.filter((u) => ['r2', 'r3'].includes(u.where?.requestId));
+    assert.deepStrictEqual(touched, [], 'remaining members stay in their group');
+  });
+
+  await test('adminCancelApproved(): the surviving rider stops being shared when its partner is cancelled', async () => {
+    const carUpdates: any[] = [];
+    const tx = {
+      carRequest: {
+        count: async () => 0,
+        update: async (a: any) => { carUpdates.push(a); return {}; },
+        findMany: async () => [{ requestId: 'r2' }],
+      },
+      vehicle: { update: async () => ({}) },
+      driver: { update: async () => ({}) },
+      carAssignment: { update: async () => ({}) },
+      requestDocument: { update: async () => ({}) },
+    };
+    const prismaCancel: any = {
+      requestDocument: {
+        findUnique: async () => ({
+          id: 'r1', docNumber: 'CAR-1', docType: 'CAR_REQUEST', status: 'IN_PROGRESS', requesterId: 'u1',
+          carRequest: {
+            id: 'cr1', requestId: 'r1', vehicleId: 'v1', driverId: 'd1', sharedTripId: 'g1',
+            assignment: { id: 'a1', releasedAt: null, trip: null },
+          },
+        }),
+      },
+      $transaction: async (fn: any) => fn(tx),
+    };
+    const svcCancel: any = new CarsService(
+      prismaCancel, {} as any, {} as any,
+      { notify: async () => ({}), notifyMany: async () => ({}) } as any,
+      { log: async () => ({}) } as any,
+      { notifyDriverOfCancellation: async () => ({}) } as any,
+    );
+    await svcCancel.adminCancelApproved('r1', 'no longer needed', { userId: 'u9', username: 'admin' });
+    const pruned = carUpdates.filter((u) => u.where?.requestId === 'r2' && u.data?.sharedTripId === null);
+    assert.strictEqual(pruned.length, 1, 'the survivor must lose the group stamp');
+  });
+
+  await test('janitor: orphaned single-member shared-trip stamps are cleared', async () => {
+    const ops: any[] = [];
+    const prismaOrphan: any = {
+      carRequest: {
+        groupBy: async () => [
+          { sharedTripId: 'g-lone', _count: { _all: 1 } },
+          { sharedTripId: 'g-pair', _count: { _all: 2 } },
+        ],
+        updateMany: async (a: any) => { ops.push(a); return { count: 1 }; },
+      },
+    };
+    const svcOrphan: any = new TripRemindersService(
+      prismaOrphan,
+      { notify: async () => ({}), notifyMany: async () => ({}) } as any,
+      {} as any,
+      {} as any,
+    );
+    await (svcOrphan as any).pruneOrphanSharedGroups();
+    assert.deepStrictEqual(ops[0]?.where?.sharedTripId?.in, ['g-lone'], 'only the one-member group is stamped out');
+    assert.strictEqual(ops[0]?.data?.sharedTripId, null);
+  });
+
   await test('renormalizeVehicleStatuses: stale IN_USE vehicle → AVAILABLE + audit; live claims untouched', async () => {
     const ops: Array<[string, any]> = [];
     const prismaRenorm: any = {

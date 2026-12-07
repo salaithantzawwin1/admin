@@ -322,6 +322,33 @@ export class CarsService {
     if (held) throw new ConflictException(`Vehicle ${vehicleNo} is still out on an overdue trip — close that trip first`);
   }
 
+  /**
+   * A "shared trip" is a GROUP of requests riding one car+driver. When a member
+   * leaves the group (released, cancelled, or moved onto another car) the rest
+   * keep the group id — correct. But a group that is left with ONE member is no
+   * longer shared: the stale stamp kept that row looking like a convoy member
+   * (panel badge, "same group" exemptions inside overlaps()/driverClash), long
+   * after its partner was gone. The last member is stamped back to a plain
+   * single booking here, inside the same transaction that removed the partner.
+   */
+  private async pruneSharedGroup(
+    tx: {
+      carRequest: {
+        findMany: (args: unknown) => PromiseLike<Array<{ requestId: string }>>;
+        update: (args: unknown) => PromiseLike<unknown>;
+      };
+    },
+    sharedTripId: string | null | undefined,
+  ) {
+    if (!sharedTripId) return;
+    const members = await tx.carRequest.findMany({
+      where: { sharedTripId },
+      select: { requestId: true },
+    });
+    if (members.length !== 1) return; // still a real group (or already empty)
+    await tx.carRequest.update({ where: { requestId: members[0].requestId }, data: { sharedTripId: null } });
+  }
+
   /** Administration-configured hand-back buffer (Settings → Fleet), default 30 min.
    *  Falls back silently when the settings module is absent (unit-test mocks). */
   private async bufferMinutes(): Promise<number> {
@@ -1950,9 +1977,12 @@ export class CarsService {
       await tx.carRequest.update({
         where: { requestId },
         // moving off the shared car+driver clears the group stamp — this ride
-        // becomes a normal single booking again (re-assign as share to re-link)
+        // becomes a normal single booking again (re-assign as share to relink)
         data: { vehicleId: data.vehicleId, driverId: data.driverId ?? null, sharedTripId: null },
       });
+      // the members left behind were riding with this row — a single survivor is
+      // no longer a shared trip
+      await this.pruneSharedGroup(tx, carReq.sharedTripId);
       await tx.vehicle.update({ where: { id: data.vehicleId }, data: { status: 'IN_USE' } });
       if (data.driverId) {
         await tx.driver.update({ where: { id: data.driverId }, data: { status: 'ON_TRIP' } }).catch(() => undefined);
@@ -2013,7 +2043,10 @@ export class CarsService {
   async release(requestId: string, actor: Actor) {
     const assignment = await this.prisma.carAssignment.findUnique({
       where: { requestId },
-      include: { trip: true, request: { select: { status: true } } },
+      include: {
+        trip: true,
+        request: { select: { status: true, carRequest: { select: { sharedTripId: true } } } },
+      },
     });
     if (!assignment) throw new NotFoundException('No assignment for this request');
     // A released row is history. Calling release again (or on a request that has
@@ -2038,6 +2071,8 @@ export class CarsService {
     await this.prisma.$transaction(async (tx) => {
       await tx.carAssignment.update({ where: { id: assignment.id }, data: { releasedAt: new Date(), estimatedReturnAt: null } });
       await tx.carRequest.update({ where: { requestId }, data: { vehicleId: null, driverId: null, sharedTripId: null, status: 'APPROVED' } });
+      // the partner that was riding with this one is now alone in its group
+      await this.pruneSharedGroup(tx, assignment.request.carRequest?.sharedTripId ?? null);
       await tx.requestDocument.update({ where: { id: requestId }, data: { status: 'APPROVED' } });
       // the car may still be held by another LIVE booking (a shared convoy member,
       // or the next trip the fleet already gave it) — hand it to the pool only
@@ -2127,6 +2162,8 @@ export class CarsService {
         where: { requestId },
         data: { vehicleId: null, driverId: null, sharedTripId: null, status: 'CANCELLED' },
       });
+      // a cancelled member leaves its partner alone → the survivor stops being shared
+      await this.pruneSharedGroup(tx, request.carRequest?.sharedTripId ?? null);
       await tx.requestDocument.update({ where: { id: requestId }, data: { status: 'CANCELLED' } });
       // (mirrored in the same transaction above)
     });

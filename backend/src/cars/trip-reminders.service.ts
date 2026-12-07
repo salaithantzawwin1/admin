@@ -505,6 +505,7 @@ export class TripRemindersService {
     }
     await this.freeOrphanedDrivers();
     await this.renormalizeVehicleStatuses();
+    await this.pruneOrphanSharedGroups();
   }
 
   /**
@@ -661,6 +662,35 @@ export class TripRemindersService {
       }
     } catch (e) {
       this.logger.warn(`renormalizeVehicleStatuses failed: ${(e as Error).message}`);
+    }
+  }
+
+  /**
+   * Self-heal for shared-trip stamps: a group is a GROUP of requests riding one
+   * car+driver, so a stamp left on a single row is meaningless. CarService prunes
+   * its own groups inside the release/cancel/reassign transaction; this sweep
+   * covers what those paths (or older data) could not — every group whose member
+   * count dropped to one loses its stamp, so the panel stops badging a plain
+   * booking as shared and overlaps() stops handing it group exemptions.
+   */
+  private async pruneOrphanSharedGroups() {
+    try {
+      const groups = await this.prisma.carRequest.groupBy({
+        by: ['sharedTripId'],
+        where: { sharedTripId: { not: null } },
+        _count: { _all: true },
+      });
+      const lone = groups
+        .filter((g) => g._count._all === 1 && g.sharedTripId)
+        .map((g) => g.sharedTripId as string);
+      if (lone.length === 0) return;
+      const cleared = await this.prisma.carRequest.updateMany({
+        where: { sharedTripId: { in: lone } },
+        data: { sharedTripId: null },
+      });
+      this.logger.log(`cleared ${cleared.count} orphaned shared-trip stamp(s) (group left with one member)`);
+    } catch (e) {
+      this.logger.warn(`pruneOrphanSharedGroups failed: ${(e as Error).message}`);
     }
   }
 
