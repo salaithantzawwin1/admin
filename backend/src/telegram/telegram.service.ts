@@ -1234,6 +1234,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // — completing two requests from one tap must never be a single accidental press.
     // (AFTER the driver-binding check above — closing trips is a driver-only power.)
     if (action === 'b2b') {
+      // 🛣️ Kilo gate — closing BOTH rides still needs the return photo + number
+      // first (one reading covers the shared car). No stamp, no vehicle release.
+      if (assignment.endOdoKm == null) {
+        await this.askOdometer(assignmentId, 'BACK').catch(() => undefined);
+        await this.call('answerCallbackQuery', {
+          callback_query_id: callbackId,
+          text: '🛣️ ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ — ပြီးမှ BOTH နှိပ်ပါ',
+        });
+        return;
+      }
       if (this.pendingCombinedBack.get(fromChatId) === assignmentId) {
         this.pendingCombinedBack.delete(fromChatId);
         try {
@@ -1260,6 +1270,38 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       });
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'အချိန်ကို ရိုက်ထည့်ပါ' });
       return;
+    }
+    // 🛣️ KILO GATE — "Ready" and "Back at Office" are only stamped once the
+    // driver's dashboard PHOTO and the NUMBER are both recorded. A tap alone arms
+    // the capture (persisted on the row) and answers with the prompt; the confirm
+    // card finishes it and finishKiloGate() stamps the stage at that moment.
+    // A trip whose reading is already on the row (older data, or Administration
+    // entered it in AMS) keeps the old one-tap behaviour — never lock a driver
+    // out of a stage the evidence already proves.
+    if (action === 'arrived' || action === 'returned') {
+      const stage: 'READY' | 'BACK' = action === 'arrived' ? 'READY' : 'BACK';
+      const stampDone = stage === 'READY' ? !!assignment.driverArrivedAt : !!assignment.driverBackAtOfficeAt;
+      const captured = stage === 'READY' ? assignment.startOdoKm != null : assignment.endOdoKm != null;
+      // Closing a trip whose DEPARTURE reading was never recorded would leave a
+      // return number with nothing to subtract it from — finish Ready first.
+      if (!stampDone && stage === 'BACK' && assignment.startOdoKm == null && !assignment.driverArrivedAt) {
+        await this.call('answerCallbackQuery', {
+          callback_query_id: callbackId,
+          text: '🛣️ မထွက်ခွာမီ odometer ဓာတ်ပုံ + ဂဏန်း (Ready) အရင်ပြီးပါ — ပြီးမှ Back at Office',
+        });
+        return;
+      }
+      if (!stampDone && !captured) {
+        await this.askOdometer(assignment.id, stage).catch(() => undefined);
+        await this.call('answerCallbackQuery', {
+          callback_query_id: callbackId,
+          text:
+            stage === 'READY'
+              ? '🛣️ Ready မမှတ်ရသေးပါ — odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ'
+              : '🏁 မပြီးသေးပါ — ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ',
+        });
+        return;
+      }
     }
     // Stage machine: each action only fires from its own stage (or later, filling gaps)
     const now = new Date();
@@ -1295,10 +1337,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       username: updated.driver?.name ?? 'driver',
       newValue: { driverNotedAt: updated.driverNotedAt, driverArrivedAt: updated.driverArrivedAt, driverBackAtOfficeAt: updated.driverBackAtOfficeAt },
     });
-    // 🛣️ straight after the tap: ask for the dashboard photo, then the kilo
-    if (action === 'arrived' || action === 'returned') {
-      await this.askOdometer(updated.id, action === 'arrived' ? 'READY' : 'BACK').catch(() => undefined);
-    }
   }
 
   // ------------------------------------------------------------------
@@ -1306,9 +1344,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   // ------------------------------------------------------------------
 
   /**
-   * Arm the capture for one assignment and ask the driver for the photo. The
-   * stage itself was already stamped (the vehicle is free, the request closes);
-   * this only fills in the distance so a forgotten photo can never stall a trip.
+   * Arm the capture for one assignment and ask the driver for the photo.
+   *
+   * 2026-12: this is the GATE, not an afterthought — a Ready / Back tap no longer
+   * stamps the stage, it only arms this capture. The stage moves when the photo
+   * AND the number are recorded (finishKiloGate). The persisted `pendingOdo*`
+   * columns mean a deploy in between still knows which trip is waiting.
    */
   private async askOdometer(assignmentId: string, stage: 'READY' | 'BACK') {
     const a = await this.prisma.carAssignment.findUnique({
@@ -1334,8 +1375,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     this.armOdo(chatId, assignmentId, stage, undefined, recentKm ?? undefined);
     const head =
       stage === 'READY'
-        ? `🚦 Ready ✓ — ${a.request.docNumber}\nကားမထွက်ခွာမီ odometer (ကီလိုမီတာ) ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷`
-        : `🏁 ရုံးပြန်ရောက် ✓ — ${a.request.docNumber}\nပြန်ရောက်ချိန် odometer ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷`;
+        ? `🚦 Ready — ${a.request.docNumber}\nခရီးမစရသေးပါ — ကားမထွက်ခွာမီ odometer (ကီလိုမီတာ) ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷\n(ဓာတ်ပုံ + ဂဏန်း နှစ်ခုလုံး ပြီးမှ "Ready" မှတ်တမ်းတင်မည်)`
+        : `🏁 ရုံးပြန်ရောက် — ${a.request.docNumber}\nပြန်ရောက်ချိန် odometer ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷\n(ဓာတ်ပုံ + ဂဏန်း နှစ်ခုလုံး ပြီးမှ ခရီးစဉ် ပိတ်မည်)`;
     await this.call('sendMessage', {
       chat_id: chatId,
       text:
@@ -1343,6 +1384,52 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           ? `${head}\nဂဏန်း ${recentKm.toLocaleString()} ကို မှတ်ထားပြီးပါပြီ — ဓာတ်ပုံပဲ ပို့ပါ (မှားရင် /cancel နှိပ်ပြီး ပြန်ရိုက်ပါ)`
           : `${head}\nပြီးရင် ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210)။ /cancel ဖြင့် ပယ်ဖျက်နိုင်သည်။`,
     });
+  }
+
+  /**
+   * The photo AND the number are recorded — NOW the stage the driver tapped is
+   * stamped (at confirm time, as agreed) and its normal side effects run:
+   * Ready notifies the requester/Administration; Back at Office frees the car and
+   * closes the request. Best-effort on purpose: a Telegram or notification
+   * hiccup must never undo a reading that is already on disk.
+   */
+  private async finishKiloGate(assignmentId: string, stage: 'READY' | 'BACK') {
+    try {
+      const a = await this.prisma.carAssignment.findUnique({ where: { id: assignmentId } });
+      if (!a) return;
+      const action = stage === 'READY' ? 'arrived' : 'returned';
+      // already moved (a second confirm tap, or an admin override landed first)
+      if (stage === 'READY' ? !!a.driverArrivedAt : !!a.driverBackAtOfficeAt) return;
+      const now = new Date();
+      const patch: Record<string, Date> = {};
+      if (stage === 'READY') {
+        patch.driverArrivedAt = now;
+        if (!a.driverNotedAt) patch.driverNotedAt = now;
+      } else {
+        patch.driverBackAtOfficeAt = now;
+        if (!a.driverNotedAt) patch.driverNotedAt = now;
+        if (!a.driverArrivedAt) patch.driverArrivedAt = now;
+      }
+      const updated = await this.applyAckStage(assignmentId, patch, action);
+      if (action === 'returned') {
+        await this.freeVehicle(assignmentId);
+        await this.completeAfterReturn(a.requestId);
+      }
+      await this.editStageMessage(updated);
+      await this.audit.log({
+        action: action === 'arrived' ? 'DRIVER_ARRIVED' : 'DRIVER_RETURNED',
+        module: 'CARS',
+        recordId: updated.request.id,
+        username: updated.driver?.name ?? 'driver',
+        newValue: {
+          ...patch,
+          kiloGated: true,
+          ...(stage === 'READY' ? { startOdoKm: a.startOdoKm } : { endOdoKm: a.endOdoKm }),
+        },
+      });
+    } catch (e) {
+      this.logger.warn(`kilo gate could not stamp ${stage} on ${assignmentId}: ${(e as Error).message}`);
+    }
   }
 
   /**
@@ -1543,6 +1630,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     try {
       if (!this.odoRef) throw new Error('Odometer handler not ready');
       await this.odoRef.capture(assignmentId, { stage: pending.stage, km, photo }, { username: 'driver-telegram' });
+      // 🛣️ the gate: the tap only armed this capture — the stage moves NOW
+      await this.finishKiloGate(assignmentId, pending.stage);
       await this.clearPending(assignmentId);
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'မှတ်တမ်းတင်ပြီး' });
       await this.editCallbackMessage(chatId, callbackId, `✅ Odometer ${km.toLocaleString()} km မှတ်တမ်းတင်ပြီး`);
@@ -1838,11 +1927,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         { stage: pending.stage, km, photo },
         { username: 'driver-telegram' },
       );
+      // 🛣️ the gate: the tap only armed this capture — the stage moves NOW
+      await this.finishKiloGate(pending.assignmentId, pending.stage);
       // the reading landed — the kept photo and the pending row are done
       await this.clearPending(pending.assignmentId);
       await this.call('sendMessage', {
         chat_id: chatId,
-        text: `✅ Odometer ${km.toLocaleString()} km မှတ်တမ်းတင်ပြီး — ကျေးဇူးတင်ပါသည်`,
+        text:
+          `✅ Odometer ${km.toLocaleString()} km မှတ်တမ်းတင်ပြီး — ကျေးဇူးတင်ပါသည်` +
+          (pending.stage === 'READY' ? '\n🚦 ခရီးစဉ် စတင်ပြီး (Ready) ' : '\n🏁 ရုံးပြန်ရောက် မှတ်တမ်းတင်ပြီး (Back at Office)'),
       });
     } catch (e) {
       // keep the capture armed so the driver can correct the number
@@ -1885,7 +1978,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * (e.g. the driver confirmed by phone and Telegram is down). Same routing
    * and vehicle-freeing effects as the driver's Telegram buttons.
    */
-  async manualAck(assignmentId: string, action: 'noted' | 'arrived' | 'returned', actor: { userId: string; username: string }) {
+  async manualAck(
+    assignmentId: string,
+    action: 'noted' | 'arrived' | 'returned',
+    actor: { userId: string; username: string },
+    opts: { override?: boolean } = {},
+  ) {
     const assignment = await this.prisma.carAssignment.findUnique({ where: { id: assignmentId } });
     if (!assignment) return null;
     const now = new Date();
@@ -1907,10 +2005,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     await this.audit.log({
       userId: actor.userId, username: actor.username,
-      action: action === 'noted' ? 'DRIVER_NOTED' : action === 'arrived' ? 'DRIVER_ARRIVED' : 'DRIVER_RETURNED',
+      action:
+        action === 'noted'
+          ? 'DRIVER_NOTED'
+          : opts.override
+            ? action === 'arrived' ? 'DRIVER_ARRIVED_OVERRIDE' : 'DRIVER_RETURNED_OVERRIDE'
+            : action === 'arrived' ? 'DRIVER_ARRIVED' : 'DRIVER_RETURNED',
       module: 'CARS',
       recordId: updated.request.id,
-      newValue: { manual: true, via: actor.username, ...patch },
+      newValue: { manual: true, via: actor.username, ...(opts.override ? { kiloOverride: true } : {}), ...patch },
     });
     return updated;
   }

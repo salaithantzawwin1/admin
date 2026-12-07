@@ -177,6 +177,9 @@ export function CarPanel({
   // back without cancelling the booking (both endpoints exist in the API)
   const [confirmRelease, setConfirmRelease] = useState(false);
   const [confirmNoted, setConfirmNoted] = useState(false);
+  // Admin kilo override — Ready / Back at office without the driver's dashboard
+  // photo + number (camera failure, phone call). Audit-logged as an override.
+  const [confirmKiloOverride, setConfirmKiloOverride] = useState<'arrived' | 'returned' | null>(null);
   const [confirmManagerAck, setConfirmManagerAck] = useState(false);
   // Administration manual close of an overdue ride (departure recorded, return
   // missing) — the only way out of the hold: release/reassign are refused.
@@ -297,6 +300,10 @@ export function CarPanel({
   // Noted is the driver's own tap; Administration records it when the driver
   // phoned instead — only while the stamp is still missing.
   const canRecordNoted = canManageAssignment && !assignment?.driverNotedAt;
+  // Kilo gate: Ready / Back at office only move once the driver's odometer photo
+  // AND number are recorded, so the desk's way out is this explicit override.
+  const canOverrideReady = canManageAssignment && !assignment?.driverArrivedAt && assignment?.startOdoKm == null;
+  const canOverrideBack = canManageAssignment && !assignment?.driverBackAtOfficeAt && assignment?.endOdoKm == null;
   // The department manager's FYI ack: an eligible head, or a superuser recording
   // it on their behalf (managerAck() allows a SYSTEM_ADMIN).
   const canRecordManagerAck = !car.managerAckAt && (canManagerAck || (canAssign && sysAdmin));
@@ -609,6 +616,18 @@ export function CarPanel({
               action={canRecordNoted ? { label: '✓ Record Noted', onClick: () => setConfirmNoted(true) } : null}
             />
             <AckLine
+              label="Driver Ready (kilo)"
+              at={assignment?.driverArrivedAt ?? car.sharedRide?.arrivedAt}
+              by={assignment?.driver?.name ?? car.driver?.name ?? car.sharedRide?.driverName}
+              action={canOverrideReady ? { label: '🚦 Override Ready', onClick: () => setConfirmKiloOverride('arrived') } : null}
+            />
+            <AckLine
+              label="Driver Back at office (kilo)"
+              at={assignment?.driverBackAtOfficeAt ?? car.sharedRide?.backAtOfficeAt}
+              by={assignment?.driver?.name ?? car.driver?.name ?? car.sharedRide?.driverName}
+              action={canOverrideBack ? { label: '🏁 Override Back', onClick: () => setConfirmKiloOverride('returned') } : null}
+            />
+            <AckLine
               label="Department manager ack"
               at={car.managerAckAt}
               by={car.managerAckBy?.fullName}
@@ -616,7 +635,9 @@ export function CarPanel({
             />
           </div>
           <p className="text-[11px] text-gray-400 mt-2">
-            Both are optional and never delay the trip. Administration records either one when it arrives by phone.
+            Ready and Back at office normally wait for the driver's odometer photo + number on Telegram — the override
+            records the stage without them and is written to the audit trail. Noted and the department manager ack are
+            optional and never delay the trip; Administration records them when they arrive by phone.
           </p>
         </div>
       )}
@@ -886,6 +907,34 @@ export function CarPanel({
             load();
           }}
           onClose={() => setConfirmNoted(false)}
+        />
+      )}
+
+      {confirmKiloOverride && assignment && (
+        <ConfirmDialog
+          title={confirmKiloOverride === 'arrived' ? 'Record Ready without the Kilo?' : 'Record Back at office without the Kilo?'}
+          description={
+            <>
+              {confirmKiloOverride === 'arrived'
+                ? 'Stamps Ready and tells the requester the car is ready'
+                : 'Stamps Back at office, frees the car and closes the request'}
+              {' '}for <b>{assignment.driver?.name ?? car.driver?.name ?? 'the driver'}</b> even though the odometer photo
+              and number were never recorded. This is the exception, not the rule — it is recorded in the audit log as an
+              override, and the trip keeps its missing reading for the usage report.
+            </>
+          }
+          confirmLabel="Override & record"
+          onConfirm={async () => {
+            const action = confirmKiloOverride;
+            await api('/cars/assignments/simulate-ack', {
+              method: 'POST',
+              body: { assignmentId: assignment.id, action, override: true },
+            });
+            setConfirmKiloOverride(null);
+            toast('Recorded without the Kilo — logged in the audit trail');
+            load();
+          }}
+          onClose={() => setConfirmKiloOverride(null)}
         />
       )}
 

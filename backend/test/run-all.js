@@ -18,6 +18,7 @@ const SUITES = [
   'delegations-override',
   'rbac-deny-memory',
   'telegram-car-request',
+  'telegram-kilo-gate',
   'telegram-joins',
   'ferry-telegram-flow',
   'ferry-corrections',

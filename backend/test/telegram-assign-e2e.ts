@@ -460,6 +460,10 @@ const tap = (data: string, callbackId: string, msgId: number, chatId: number = N
   const fullAssignment = (id: string, driver = { id: 'd1', name: 'U Kyaw', telegramChatId: DRIVER_CHAT }) => ({
     id, requestId: 'r1', vehicleId: 'v1', driverId: driver.id, assignedById: 'u1',
     driverNotedAt: null, driverArrivedAt: null, driverBackAtOfficeAt: null, telegramMessageId: '555',
+    // readings already on the row: the taps below test the STAGE MACHINE, not the
+    // kilo gate (that lives in telegram-kilo-gate.test.ts) — a captured reading
+    // keeps the one-tap path
+    startOdoKm: 1000, endOdoKm: 2000,
     driver,
     vehicle: { id: 'v1', vehicleNo: 'YC-1234', brandModel: 'Toyota Hiace' },
     carRequest: { destination: 'Testing Place', pickupLocation: 'Head Office', startDate: new Date(), endDate: new Date(), timeSlot: 'AM', purpose: null },
@@ -529,8 +533,8 @@ const tap = (data: string, callbackId: string, msgId: number, chatId: number = N
     { id: 'rB', docNumber: 'CAR-202609-0051', docType: 'CAR_REQUEST', status: 'IN_PROGRESS', requester: { fullName: 'Second Rider' }, carRequest: { id: 'crB', requestId: 'rB', destination: 'Office Run', pickupLocation: 'Fortune', startDate: new Date(), endDate: new Date(), timeSlot: 'AM', purpose: null, sharedTripId: GROUP, passengers: 1 } },
   ];
   const sharedAssignments: Record<string, any> = {
-    aA: { id: 'aA', requestId: 'rA', vehicleId: 'v1', driverId: 'd9', assignedById: 'u1', driverNotedAt: null, driverArrivedAt: null, driverBackAtOfficeAt: null, telegramMessageId: '8001', driver: { id: 'd9', name: 'Shared Driver', telegramChatId: DRIVER_CHAT }, vehicle: { id: 'v1', vehicleNo: 'YC-1234', brandModel: 'Toyota Hiace' }, carRequest: sharedDocs[0].carRequest, request: { id: 'rA', docNumber: 'CAR-202609-0050', requesterId: 'rqA', requester: { fullName: 'First Rider', employee: null } } },
-    aB: { id: 'aB', requestId: 'rB', vehicleId: 'v1', driverId: 'd9', assignedById: 'u1', driverNotedAt: null, driverArrivedAt: null, driverBackAtOfficeAt: null, telegramMessageId: '8002', driver: { id: 'd9', name: 'Shared Driver', telegramChatId: DRIVER_CHAT }, vehicle: { id: 'v1', vehicleNo: 'YC-1234', brandModel: 'Toyota Hiace' }, carRequest: sharedDocs[1].carRequest, request: { id: 'rB', docNumber: 'CAR-202609-0051', requesterId: 'rqB', requester: { fullName: 'Second Rider', employee: null } } },
+    aA: { id: 'aA', requestId: 'rA', vehicleId: 'v1', driverId: 'd9', assignedById: 'u1', driverNotedAt: null, driverArrivedAt: null, driverBackAtOfficeAt: null, telegramMessageId: '8001', startOdoKm: 1000, endOdoKm: 2000, driver: { id: 'd9', name: 'Shared Driver', telegramChatId: DRIVER_CHAT }, vehicle: { id: 'v1', vehicleNo: 'YC-1234', brandModel: 'Toyota Hiace' }, carRequest: sharedDocs[0].carRequest, request: { id: 'rA', docNumber: 'CAR-202609-0050', requesterId: 'rqA', requester: { fullName: 'First Rider', employee: null } } },
+    aB: { id: 'aB', requestId: 'rB', vehicleId: 'v1', driverId: 'd9', assignedById: 'u1', driverNotedAt: null, driverArrivedAt: null, driverBackAtOfficeAt: null, telegramMessageId: '8002', startOdoKm: 1000, endOdoKm: 2000, driver: { id: 'd9', name: 'Shared Driver', telegramChatId: DRIVER_CHAT }, vehicle: { id: 'v1', vehicleNo: 'YC-1234', brandModel: 'Toyota Hiace' }, carRequest: sharedDocs[1].carRequest, request: { id: 'rB', docNumber: 'CAR-202609-0051', requesterId: 'rqB', requester: { fullName: 'Second Rider', employee: null } } },
   };
   const sharedUpdateCalls: string[] = [];
   const sharedSave = prisma.carAssignment;

@@ -56,6 +56,11 @@ const ACTION_LABELS: Record<string, string> = {
   FERRY_TRIP_CORRECTED: 'Ferry trip corrected',
   FERRY_TRIP_CORRECTION_NOTE_FIXED: 'Ferry correction note fixed',
   FERRY_START_STALLED: 'Ferry start stalled',
+  DRIVER_NOTED: 'Driver noted the assignment',
+  DRIVER_ARRIVED: 'Driver ready — car departed',
+  DRIVER_RETURNED: 'Driver back at office',
+  DRIVER_ARRIVED_OVERRIDE: 'Driver ready — recorded without the kilo',
+  DRIVER_RETURNED_OVERRIDE: 'Driver back at office — recorded without the kilo',
 };
 
 const actionLabel = (code: string): string =>
