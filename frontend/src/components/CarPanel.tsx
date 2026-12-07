@@ -117,8 +117,10 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
 }
 
 /** Requester wait recorded on the trip — amber while it runs, red once its time
- *  passed, muted once the ride closed. Render-only: the requester sets it on
- *  Telegram today, and the row survives the trip (Stage 1 keeps the two columns). */
+ *  passed, muted once the ride closed (ask + promised deadline + when the car
+ *  was released; nobody records when the requester actually turned up).
+ *  Render-only: the requester sets it on Telegram today, and the row survives
+ *  the trip (Stage 1 keeps the two columns). */
 function RequesterDelayLine({
   until,
   minutes,
@@ -138,10 +140,14 @@ function RequesterDelayLine({
     const waited = Number.isNaN(released.getTime())
       ? null
       : Math.max(0, Math.round((released.getTime() - askedAt.getTime()) / 60_000));
+    // closed trip: the requested wait and the promised deadline are what the
+    // requester *said* (nothing records their actual arrival), and the only
+    // observed fact is when the car came back — so say those two things.
     return (
       <div className="text-gray-400">
-        ✓ Requester asked {minutes ?? '—'} min · {fmtTime(untilAt)} အထိ စောင့်ခဲ့
-        {waited != null ? ` · ${waited} min` : ''}
+        ✓ Asked {minutes ?? '—'} min · promised by {fmtTime(untilAt)} · no arrival recorded · car released{' '}
+        {fmtTime(released)}
+        {waited != null ? ` · ${waited} min after the ask` : ''}
       </div>
     );
   }
