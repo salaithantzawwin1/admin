@@ -1123,18 +1123,21 @@ export class CarsService {
       }
     }
 
-    // stamp the stage only when it is still missing — a reading added later must
-    // not move a tap that already happened, and a departure reading entered after
-    // the car already came back must not stamp a Ready later than the return
+    // 🛣️ The kilo IS the proof — recording it (AMS OdometerBox, or the driver's
+    // Telegram capture through this same path) moves the stage exactly as the
+    // driver's confirm card does: Ready starts the trip, Back at office frees the
+    // car and closes the request. Idempotent, so a reading added after the tap
+    // never moves a stamp that already happened, and a departure reading entered
+    // after the car came back never stamps a Ready later than the return.
     let stamped: 'READY' | 'BACK' | null = null;
-    if (actor.userId) {
-      const who = { userId: actor.userId, username: actor.username };
-      if (stage === 'READY' && !a.driverArrivedAt && !a.driverBackAtOfficeAt) {
-        await this.telegram.manualAck(assignmentId, 'arrived', who);
-        stamped = 'READY';
-      } else if (stage === 'BACK' && !a.driverBackAtOfficeAt) {
-        await this.telegram.manualAck(assignmentId, 'returned', who);
-        stamped = 'BACK';
+    if (stage === 'READY' && !a.driverArrivedAt && !a.driverBackAtOfficeAt) stamped = 'READY';
+    else if (stage === 'BACK' && !a.driverBackAtOfficeAt) stamped = 'BACK';
+    if (stamped) {
+      try {
+        await this.telegram.finishKiloGate(assignmentId, stage);
+      } catch {
+        // the reading is already saved — a notification hiccup must not undo it
+        stamped = null;
       }
     }
 

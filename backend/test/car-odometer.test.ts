@@ -66,6 +66,9 @@ function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?
       findMany: async () => opts.usageRows ?? [],
     },
     carExpense: { findMany: async () => opts.fuelRows ?? [] },
+    // the usage report also folds in ferry legs (added to the service after this
+    // suite was written) — an empty fleet keeps these cases to car trips only
+    ferryTrip: { findMany: async () => [] },
     vehicle: {
       update: async (args: any) => {
         vehicleUpdates.push(args);
@@ -75,8 +78,10 @@ function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?
   };
   const audit: any = { log: async (payload: any) => audits.push(payload) };
   const telegram: any = {
-    manualAck: async (id: string, action: string) => {
-      ackCalls.push({ id, action });
+    // the capture path stamps through the kilo gate (same effect as the driver's
+    // confirm card: Ready starts the trip, Back frees the car and closes it)
+    finishKiloGate: async (id: string, stage: string) => {
+      ackCalls.push({ id, action: stage === 'READY' ? 'arrived' : 'returned' });
       return {};
     },
   };
@@ -123,7 +128,16 @@ async function main() {
     );
   });
 
-  await test('captureOdometer: saving BACK stamps the stage through the driver-ack path and reports usage', async () => {
+  await test('captureOdometer: saving READY in AMS stamps Ready (no separate override)', async () => {
+    const { svc, ackCalls } = build({
+      row: assignment({ startOdoPhoto: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg' }),
+    });
+    const res = await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'READY', km: 45210 }, undefined, ACTOR);
+    assert.strictEqual(res.stamped, 'READY', 'the kilo itself moves the stage');
+    assert.deepStrictEqual(ackCalls, [{ id: ASSIGNMENT_ID, action: 'arrived' }]);
+  });
+
+  await test('captureOdometer: saving BACK stamps the stage through the kilo gate and reports usage', async () => {
     const { svc, updates, audits, ackCalls } = build({
       row: assignment({
         startOdoKm: 45210,
@@ -137,7 +151,7 @@ async function main() {
     const res = await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'BACK', km: 45268 }, undefined, ACTOR);
     assert.strictEqual(res.usageKm, 58, 'usage = return - departure');
     assert.strictEqual(res.stamped, 'BACK', 'a missing Back-at-office tap is stamped by the same save');
-    assert.deepStrictEqual(ackCalls, [{ id: ASSIGNMENT_ID, action: 'returned' }]);
+    assert.deepStrictEqual(ackCalls, [{ id: ASSIGNMENT_ID, action: 'returned' }], 'the save itself closes the stage');
     assert.strictEqual(updates.length, 1);
     assert.strictEqual(updates[0].data.endOdoKm, 45268);
     assert.ok(audits.some((a: any) => a.action === 'CAR_ODOMETER_RECORDED' && a.newValue.km === 45268));
@@ -527,6 +541,7 @@ async function main() {
         },
       },
       carExpense: { findMany: async () => [] },
+      ferryTrip: { findMany: async () => [] },
     };
     const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, { log: async () => undefined }, {} as any, {} as any, { publish: () => undefined } as any);
     const res = await svc.vehicleUsage('2026-11');

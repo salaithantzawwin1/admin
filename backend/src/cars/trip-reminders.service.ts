@@ -18,6 +18,9 @@ const REMINDER_TYPE = 'REMINDER' as never; // existing NotificationType enum val
  *  passed" as if they were still waiting for a car (CAR-202611-0004). */
 const STALE_AFTER_MS = 2 * 3600 * 1000;
 
+/** An armed kilo capture waits this long before the driver gets one reminder. */
+const KILO_NUDGE_AFTER_MS = 15 * 60 * 1000;
+
 /**
  * Reminders for upcoming car trips (Plan §20): when a week's worth of requests
  * exists, requesters get a bell reminder 24h before their trip starts.   * Idempotent — at most one REMINDER per request (checked before sending).
@@ -25,6 +28,8 @@ const STALE_AFTER_MS = 2 * 3600 * 1000;
 @Injectable()
 export class TripRemindersService {
   private readonly logger = new Logger(TripRemindersService.name);
+  /** capture key → when its one nudge went out (see nudgePendingKilo) */
+  private readonly kiloNudged = new Map<string, number>();
 
   constructor(
     private prisma: PrismaService,
@@ -84,6 +89,86 @@ export class TripRemindersService {
   async daily() {
     const sent = await this.runOnce();
     if (sent > 0) console.log(`[cars] sent ${sent} trip reminder(s)`);
+  }
+
+  /**
+   * KILO nudge — the driver tapped Ready / Back at office but the odometer photo
+   * and number never arrived, so the stage is not stamped and the trip is either
+   * not started or not closed. One reminder per capture (15 min after the tap),
+   * pointing at the exact button that is waiting.
+   *
+   * In-memory dedupe on purpose: the capture row itself stays untouched (its
+   * `pendingOdoAt` is the capture's own clock) and a restart can only cost one
+   * extra reminder, never a loop of them.
+   */
+  @Cron('0 */5 * * * *') // every 5 min; only captures that waited 15+ min qualify
+  async nudgePendingKilo(): Promise<number> {
+    const now = Date.now();
+    for (const [key, at] of this.kiloNudged) if (now - at > 24 * 3600_000) this.kiloNudged.delete(key);
+    let rows: any[] = [];
+    try {
+      rows = await this.prisma.carAssignment.findMany({
+        where: {
+          releasedAt: null,
+          pendingOdoStage: { not: null },
+          pendingOdoAt: { lte: new Date(now - KILO_NUDGE_AFTER_MS) },
+          driver: { telegramChatId: { not: null } },
+          // only the stage the driver actually tapped and that is still missing
+          OR: [
+            { pendingOdoStage: 'READY', driverArrivedAt: null },
+            { pendingOdoStage: 'BACK', driverBackAtOfficeAt: null },
+          ],
+        },
+        orderBy: { pendingOdoAt: 'asc' },
+        take: 50,
+        select: {
+          id: true,
+          pendingOdoStage: true,
+          pendingOdoAt: true,
+          driver: { select: { telegramChatId: true } },
+          request: { select: { docNumber: true, status: true } },
+        },
+      });
+    } catch {
+      return 0; // a lookup failure must never break the scheduler
+    }
+    let sent = 0;
+    for (const row of rows) {
+      const chatId: string | null = row.driver?.telegramChatId ?? null;
+      const status: string = row.request?.status ?? '';
+      if (!chatId || !row.pendingOdoAt) continue;
+      // a finished or dropped request has nothing left to nudge
+      if (['COMPLETED', 'CANCELLED', 'REJECTED'].includes(status)) continue;
+      const key = `${row.id}:${new Date(row.pendingOdoAt).toISOString()}`;
+      if (this.kiloNudged.has(key)) continue;
+      const doc = escapeHtml(row.request?.docNumber ?? '');
+      const stage = row.pendingOdoStage === 'READY' ? 'READY' : 'BACK';
+      const text =
+        stage === 'READY'
+          ? [
+              `⏳ <b>သတိပေးချက် — ${doc}</b>`,
+              `odometer (kilo) ဓာတ်ပုံနှင့် ဂဏန်း မပို့ရသေးပါ။`,
+              `ဒါကြောင့် <b>"🚦 Ready"</b> ကို မမှတ်ရသေးဘဲ ခရီးစဉ် မစရသေးပါ။`,
+              ``,
+              `odometer ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷 ပြီးရင် ဂဏန်း ရိုက်ထည့်ပါ။`,
+              `(မလုပ်တော့ရင် /cancel — Administration က ဆက်လုပ်နိုင်ပါတယ်)`,
+            ].join('\n')
+          : [
+              `⏳ <b>သတိပေးချက် — ${doc}</b>`,
+              `ပြန်ရောက် odometer (kilo) ဓာတ်ပုံနှင့် ဂဏန်း မပို့ရသေးပါ။`,
+              `ဒါကြောင့် <b>"🏁 Back at Office"</b> ကို မမှတ်ရသေးဘဲ ခရီးစဉ် မပိတ်ရသေးပါ။`,
+              ``,
+              `odometer ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷 ပြီးရင် ဂဏန်း ရိုက်ထည့်ပါ။`,
+              `(မလုပ်တော့ရင် /cancel — Administration က ဆက်လုပ်နိုင်ပါတယ်)`,
+            ].join('\n');
+      const ok = await this.telegram.sendRaw(chatId, text).catch(() => false);
+      if (ok) {
+        this.kiloNudged.set(key, now);
+        sent++;
+        this.logger.log(`[cars] kilo nudge sent — ${row.request?.docNumber ?? row.id} (${stage})`);
+      }
+    }
+    return sent;
   }
 
   /**

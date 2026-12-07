@@ -1393,10 +1393,21 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * closes the request. Best-effort on purpose: a Telegram or notification
    * hiccup must never undo a reading that is already on disk.
    */
-  private async finishKiloGate(assignmentId: string, stage: 'READY' | 'BACK') {
+  async finishKiloGate(assignmentId: string, stage: 'READY' | 'BACK') {
     try {
       const a = await this.prisma.carAssignment.findUnique({ where: { id: assignmentId } });
       if (!a) return;
+      // a closed or dropped request has nothing left to move — an odometer entered
+      // later is a correction, not a stage
+      try {
+        const doc = await this.prisma.requestDocument.findUnique({
+          where: { id: a.requestId },
+          select: { status: true },
+        });
+        if (doc && ['COMPLETED', 'CANCELLED', 'REJECTED'].includes(doc.status)) return;
+      } catch {
+        /* older callers mock prisma without requestDocument — carry on */
+      }
       const action = stage === 'READY' ? 'arrived' : 'returned';
       // already moved (a second confirm tap, or an admin override landed first)
       if (stage === 'READY' ? !!a.driverArrivedAt : !!a.driverBackAtOfficeAt) return;
