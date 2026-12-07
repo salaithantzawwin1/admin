@@ -60,6 +60,8 @@ class EmployeeUpdateDto {
   @IsOptional() @IsString() departmentId?: string;
   @IsOptional() @IsString() branchId?: string;
   @IsOptional() @IsIn(['ACTIVE', 'INACTIVE']) status?: 'ACTIVE' | 'INACTIVE';
+  /** the linked login account: "Change password at next login" */
+  @IsOptional() @IsBoolean() mustChangePassword?: boolean;
 }
 
 @ApiTags('org')

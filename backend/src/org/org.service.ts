@@ -61,7 +61,7 @@ export class OrgService {
         orderBy: { employeeNo: 'asc' },
         skip: (page - 1) * pageSize,
         take: pageSize,
-        include: { department: true, branch: true, user: { select: { username: true, userRoles: { select: { role: { select: { name: true } } } } } } },
+        include: { department: true, branch: true, user: { select: { username: true, mustChangePassword: true, userRoles: { select: { role: { select: { name: true } } } } } } },
       }),
       this.prisma.employee.count({ where }),
     ]);
@@ -69,7 +69,7 @@ export class OrgService {
       items: items.map((e) => ({
         ...e,
         roles: e.user?.userRoles?.map((ur) => ur.role.name) ?? [],
-        user: e.user ? { username: e.user.username } : null,
+        user: e.user ? { username: e.user.username, mustChangePassword: e.user.mustChangePassword } : null,
       })),
       total, page, pageSize,
     };
@@ -254,7 +254,12 @@ export class OrgService {
       include: { user: { include: { userRoles: { select: { role: { select: { name: true } } } } } } },
     });
     if (!employee) throw new NotFoundException('Employee not found');
-    return { employeeId: id, username: employee.user?.username, roles: employee.user?.userRoles.map((ur) => ur.role.name) ?? [] };
+    return {
+      employeeId: id,
+      username: employee.user?.username,
+      roles: employee.user?.userRoles.map((ur) => ur.role.name) ?? [],
+      mustChangePassword: employee.user?.mustChangePassword ?? false,
+    };
   }
 
   /** Replace the linked user's roles (role chips on the Employee page). */
@@ -285,16 +290,23 @@ export class OrgService {
   async updateEmployee(id: string, data: {
     fullName?: string; email?: string; phone?: string; position?: string;
     departmentId?: string; branchId?: string; status?: 'ACTIVE' | 'INACTIVE';
+    /** the linked login account: force / drop the next-login password change */
+    mustChangePassword?: boolean;
   }, actor: Actor) {
     const old = await this.mustFindEmployee(id);
+    // the flag belongs to the user row, not the employee row
+    const { mustChangePassword, ...employeeData } = data;
     // keep the linked account's name/email in sync with the employee master record
     const sync: { fullName?: string; email?: string | null } = {};
     if (data.fullName && data.fullName !== old.fullName) sync.fullName = data.fullName;
     if (data.email !== undefined && data.email !== old.email) sync.email = data.email || null;
     const employee = await this.prisma.$transaction(async (tx) => {
-      const updated = await tx.employee.update({ where: { id }, data });
+      const updated = await tx.employee.update({ where: { id }, data: employeeData });
       if (updated.userId && Object.keys(sync).length > 0) {
         await tx.user.update({ where: { id: updated.userId }, data: sync }).catch(() => undefined);
+      }
+      if (updated.userId && mustChangePassword !== undefined) {
+        await tx.user.update({ where: { id: updated.userId }, data: { mustChangePassword } });
       }
       return updated;
     });

@@ -122,7 +122,12 @@ export default function Users() {
     try {
       await api(`/users/${edit.id}`, {
         method: 'PATCH',
-        body: { fullName: edit.fullName, email: edit.email || undefined, roles: editRoles },
+        body: {
+          fullName: edit.fullName,
+          email: edit.email || undefined,
+          roles: editRoles,
+          mustChangePassword: edit.mustChangePassword,
+        },
       });
       setEdit(null);
       toast('User updated');
@@ -378,6 +383,18 @@ export default function Users() {
                 ))}
               </div>
             </div>
+            <label className="flex items-start gap-2 text-sm text-gray-700 border-t border-gray-100 pt-3">
+              <input
+                type="checkbox"
+                checked={!!edit.mustChangePassword}
+                onChange={(e) => setEdit({ ...edit, mustChangePassword: e.target.checked })}
+                className="w-4 h-4 mt-0.5 accent-yellow-600"
+              />
+              <span>
+                Change password at next login
+                <span className="block text-xs text-gray-500">Takes effect at their next sign-in; the current password stays valid until then.</span>
+              </span>
+            </label>
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="ghost" onClick={() => setEdit(null)}>Cancel</Button>
               <Button onClick={saveEdit} disabled={!edit.fullName}>Save Changes</Button>

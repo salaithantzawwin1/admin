@@ -22,6 +22,8 @@ export class UpdateUserDto {
   @IsOptional() @IsString() @MinLength(1) @MaxLength(128) fullName?: string;
   @IsOptional() @IsEmail() email?: string;
   @IsOptional() @IsArray() @IsIn(Object.values(RoleName), { each: true }) roles?: RoleName[];
+  /** "Change password at next login" — set or cleared without touching the password */
+  @IsOptional() @IsBoolean() mustChangePassword?: boolean;
 }
 
 export class SetStatusDto {

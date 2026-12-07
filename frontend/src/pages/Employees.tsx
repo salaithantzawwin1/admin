@@ -24,7 +24,7 @@ interface EmployeeRow {
   hiredAt?: string;
   department?: DepartmentLite | null;
   branch?: { id: string; name: string } | null;
-  user?: { username: string; roles?: string[] } | null;
+  user?: { username: string; roles?: string[]; mustChangePassword?: boolean } | null;
   roles?: string[];
 }
 
@@ -178,6 +178,8 @@ export default function Employees() {
           phone: edit.phone || undefined,
           email: edit.email || undefined,
           departmentId: edit.department?.id,
+          // the linked account's "Change password at next login" toggle
+          ...(edit.user ? { mustChangePassword: !!edit.user.mustChangePassword } : {}),
         },
       });
       if (edit.user) {
@@ -455,8 +457,12 @@ export default function Employees() {
                       setLinkUserId('');
                       setNewLogin({ username: '', password: '', roles: ['EMPLOYEE'], authSource: 'LOCAL' });
                       if (e0.user) {
-                        api<{ roles: string[] }>(`/org/employees/${e0.id}/roles`)
-                          .then((r) => setEditRoles(r.roles))
+                        api<{ roles: string[]; mustChangePassword?: boolean }>(`/org/employees/${e0.id}/roles`)
+                          .then((r) => {
+                            setEditRoles(r.roles);
+                            const flag = !!r.mustChangePassword;
+                            setEdit((prev) => (prev?.user ? { ...prev, user: { ...prev.user, mustChangePassword: flag } } : prev));
+                          })
                           .catch(() => undefined);
                       } else {
                         loadLinkableUsers();
@@ -551,8 +557,20 @@ export default function Employees() {
                   value={editRoles}
                   onChange={(e) => setEditRoles(Array.from(e.target.selectedOptions).map((o) => o.value))}
                 >
-                  {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+                  {ROLES.map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
                 </Select>
+                <label className="flex items-start gap-2 text-sm text-gray-700 mt-3">
+                  <input
+                    type="checkbox"
+                    checked={!!edit.user.mustChangePassword}
+                    onChange={(e) => setEdit({ ...edit, user: { ...edit.user!, mustChangePassword: e.target.checked } })}
+                    className="w-4 h-4 mt-0.5 accent-yellow-600"
+                  />
+                  <span>
+                    Change password at next login
+                    <span className="block text-xs text-gray-500">Takes effect at their next sign-in; the current password stays valid until then.</span>
+                  </span>
+                </label>
               </div>
             ) : (
               <div className="border border-dashed border-gray-300 rounded-lg p-3">

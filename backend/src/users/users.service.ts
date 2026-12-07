@@ -101,14 +101,14 @@ export class UsersService {
     return { id: user.id, username: user.username };
   }
 
-  async update(id: string, data: { fullName?: string; email?: string; roles?: RoleName[] }, actor: { userId: string; username: string }) {
+  async update(id: string, data: { fullName?: string; email?: string; roles?: RoleName[]; mustChangePassword?: boolean }, actor: { userId: string; username: string }) {
     const user = await this.prisma.user.findUnique({ where: { id } });
     if (!user) throw new NotFoundException('User not found');
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const u = await tx.user.update({
         where: { id },
-        data: { fullName: data.fullName, email: data.email },
+        data: { fullName: data.fullName, email: data.email, mustChangePassword: data.mustChangePassword },
       });
       if (data.roles) {
         await tx.userRole.deleteMany({ where: { userId: id } });
@@ -123,8 +123,8 @@ export class UsersService {
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'USER_UPDATED', module: 'USERS', recordId: id,
-      oldValue: { fullName: user.fullName, email: user.email },
-      newValue: { fullName: updated.fullName, email: updated.email, roles: data.roles },
+      oldValue: { fullName: user.fullName, email: user.email, mustChangePassword: user.mustChangePassword },
+      newValue: { fullName: updated.fullName, email: updated.email, roles: data.roles, mustChangePassword: updated.mustChangePassword },
     });
     return { id: updated.id };
   }
