@@ -13,7 +13,7 @@ TOK=$(docker exec ams-test-backend-1 node -e "const jwt=require('jsonwebtoken');
 echo "== 1. no token → 401 =="
 curl -s -o /dev/null -w '%{http_code}\n' --max-time 3 "$BASE/events" || true
 
-echo "== 2. subscribe with token (6s window) =="
+echo "== 2. subscribe with the Authorization header (6s window) =="
 (timeout 6 curl -sN -H "Authorization: Bearer $TOK" "$BASE/events" > /tmp/sse.out 2>&1 &) 
 sleep 2
 
@@ -24,10 +24,13 @@ echo "== 3. trigger a real notification (announce to sysadmin via bell) =="
 # Pragmatic trigger: the SSE heartbeat arrives within 25s, and the OPENING ping
 # arrives immediately — assert the opening frame now.
 sleep 4
-if grep -q 'event:' /tmp/sse.out; then
+# Frames are default `message` events (the payload rides on `data:`), so the
+# check is for a data buffer — grep 'event:' would look for a named event that
+# @Sse never emits (see EventsController's WIRE FORMAT note).
+if grep -q '^data:' /tmp/sse.out; then
   echo "STREAM FRAMES RECEIVED:"
   cat /tmp/sse.out
-  echo "PASS — /events streams frames"
+  echo "PASS — /events streams frames to an Authorization header"
 else
   echo "FAIL — no frames on /events"; cat /tmp/sse.out; exit 1
 fi

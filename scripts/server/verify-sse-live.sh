@@ -25,9 +25,9 @@ echo "== wait up to 8s for the notification frame =="
 FOUND=no
 for i in $(seq 1 8); do
   sleep 1
-  if grep -q 'event: notification' /tmp/sse-live.out; then FOUND=yes; break; fi
+  if grep -q '"type":"notification"' /tmp/sse-live.out; then FOUND=yes; break; fi
 done
-FRAMES=$(grep -c 'event:' /tmp/sse-live.out || true)
+FRAMES=$(grep -c '^data:' /tmp/sse-live.out || true)
 echo "frames received: $FRAMES (found notification event: $FOUND)"
 echo "--- stream ---"; cat /tmp/sse-live.out
 
