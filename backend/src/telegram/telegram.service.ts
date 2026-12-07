@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit, BadRequestException, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -2864,19 +2864,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     const a = await this.prisma.carAssignment.findUnique({
       where: { id: assignmentId },
-      include: {
-        driver: true,
-        vehicle: true,
-        request: {
-          select: {
-            id: true,
-            docNumber: true,
-            status: true,
-            requesterId: true,
-            requester: { select: { fullName: true, telegramChatId: true } },
-          },
-        },
-      },
+      select: { request: { select: { id: true, requesterId: true, requester: { select: { telegramChatId: true } } } } },
     });
     if (!a) {
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခရီးစဉ် တာဝန်ပေးမှု မတွေ့ပါ' });
@@ -2887,21 +2875,92 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခွင့်ပြုချက် မရှိပါ' });
       return;
     }
-    if (a.releasedAt || a.driverBackAtOfficeAt || a.request.status !== 'IN_PROGRESS') {
+    try {
+      const { until, docNumber } = await this.applyRequesterDelay(
+        a.request.id,
+        minutes,
+        { userId: a.request.requesterId, username: 'requester-telegram' },
+        'telegram',
+      );
+      // the tapped card becomes the confirmation (its buttons drop away)
+      if (tappedMessageId) {
+        await this.call('editMessageText', {
+          chat_id: fromChatId,
+          message_id: tappedMessageId,
+          text:
+            `🚗 <b>ကား အသင့်ဖြစ်ပါပြီ — ${escapeHtml(docNumber)}</b>
+` +
+            `⏰ <b>${minutes} မိနစ် နောက်ကျမည်</b> — ${fmtTime(until)} အထိ
+` +
+            `✅ Driver ကို အသိပေးပြီး · Administration လည်း သိပါပြီ`,
+          parse_mode: 'HTML',
+          reply_markup: { inline_keyboard: [] },
+        }).catch(() => undefined);
+      }
       await this.call('answerCallbackQuery', {
         callback_query_id: callbackId,
-        text: 'ခရီးစဉ် ပြီးသွားပါပြီ — delay မှတ်လို့ မရတော့ပါ',
+        text: `✅ Driver ကို ${minutes} မိနစ် စောင့်ပါ လို့ အသိပေးလိုက်ပြီ`,
       });
-      return;
+    } catch (e) {
+      await this.call('answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: e instanceof Error ? e.message : 'မှတ်တမ်းတင်၍ မရပါ',
+      });
+    }
+  }
+
+  /**
+   * ⏰ "I'm 15/30 minutes late" — ONE implementation for both entries: the
+   * requester's Telegram card (handleRequesterDelay) and the web
+   * POST /cars/requests/:id/requester-delay for accounts with no bound chat.
+   *
+   * Owner check, trip-state check, the column write, the driver message, the
+   * Administration bell and the audit all live here so the two entries can never
+   * drift apart. Telegram-only concerns (chat identity, the tapped card) stay in
+   * handleRequesterDelay.
+   */
+  async applyRequesterDelay(
+    requestId: string,
+    minutes: number,
+    actor: { userId: string; username: string },
+    source: 'web' | 'telegram',
+  ): Promise<{ until: Date; docNumber: string; requesterName: string }> {
+    if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 120) {
+      throw new BadRequestException('A requester wait must be 15 or 30 minutes');
+    }
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { requestId },
+      include: {
+        driver: true,
+        request: {
+          select: {
+            id: true,
+            docNumber: true,
+            status: true,
+            requesterId: true,
+            requester: { select: { fullName: true } },
+          },
+        },
+      },
+    });
+    if (!a) throw new NotFoundException('This request has no car assignment');
+    // who may speak for the trip: the requester, and nobody else. The eta
+    // endpoint learned this the hard way (a finance account could set someone
+    // else's ETA), so the rule lives in the service, not in the controller.
+    if (a.request.requesterId !== actor.userId) {
+      throw new ForbiddenException('Only the requester can report this trip’s delay');
+    }
+    if (a.releasedAt || a.driverBackAtOfficeAt || a.request.status !== 'IN_PROGRESS') {
+      throw new BadRequestException('The trip is already closed — a delay can no longer be recorded');
     }
     const until = new Date(Date.now() + minutes * 60_000);
     const doc = a.request.docNumber;
     // PERSIST the wait — a chat message alone is forgettable: the Car Panel kept
     // showing the car free and the next trip could be dispatched into the
-    // driver's wait. effectiveEnd() now takes this column, so availability,
-    // assign, reassign and the driver-clash guard all see the stretch.
+    // driver's wait. effectiveEnd() reads this column, so availability, assign,
+    // reassign and the driver-clash guard all see the stretch.
     await this.prisma.carAssignment.update({
-      where: { id: assignmentId },
+      where: { id: a.id },
       data: { requesterDelayUntil: until, requesterDelayMinutes: minutes },
     });
     const who = a.request.requester.fullName;
@@ -2910,10 +2969,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.call('sendMessage', {
         chat_id: a.driver.telegramChatId,
         text:
-          `⏰ <b>တောင်းခံသူ ${minutes} မိနစ် နောက်ကျမည် — ${escapeHtml(doc)}</b>\n` +
+          `⏰ <b>တောင်းခံသူ ${minutes} မိနစ် နောက်ကျမည် — ${escapeHtml(doc)}</b>
+` +
           `👤 ${escapeHtml(who)} · ခန့်မှန်း ${fmtTime(until)} အထိ စောင့်ပါ။`,
         parse_mode: 'HTML',
-      });
+      }).catch(() => undefined);
     }
     // …then Administration (bell + Telegram where bound)
     const adminIds = await this.permissions.usersWithPermissions(['cars.assign']).catch(() => [] as string[]);
@@ -2939,25 +2999,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         ).catch(() => undefined);
       }
     }
-    // the tapped card becomes the confirmation (its buttons drop away)
-    if (tappedMessageId) {
-      await this.call('editMessageText', {
-        chat_id: fromChatId,
-        message_id: tappedMessageId,
-        text:
-          `🚗 <b>ကား အသင့်ဖြစ်ပါပြီ — ${escapeHtml(doc)}</b>\n` +
-          `⏰ <b>${minutes} မိနစ် နောက်ကျမည်</b> — ${fmtTime(until)} အထိ\n` +
-          `✅ Driver ကို အသိပေးပြီး · Administration လည်း သိပါပြီ`,
-        parse_mode: 'HTML',
-        reply_markup: { inline_keyboard: [] },
-      }).catch(() => undefined);
-    }
     await this.audit.log({
       action: 'CAR_REQUESTER_DELAY_REPORTED',
       module: 'CARS',
       recordId: a.request.id,
-      username: 'requester-telegram',
-      newValue: { minutes, until: until.toISOString(), chatId: fromChatId, docNumber: doc, persisted: 'carAssignment.requesterDelayUntil' },
+      username: actor.username,
+      newValue: { minutes, until: until.toISOString(), source, docNumber: doc, persisted: 'carAssignment.requesterDelayUntil' },
     });
     try {
       this.events?.publish?.('assignment.updated', { requestId: a.request.id });
@@ -2965,10 +3012,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     } catch {
       /* SSE push is best-effort */
     }
-    await this.call('answerCallbackQuery', {
-      callback_query_id: callbackId,
-      text: `✅ Driver ကို ${minutes} မိနစ် စောင့်ပါ လို့ အသိပေးလိုက်ပြီ`,
-    });
+    return { until, docNumber: doc, requesterName: who };
   }
 
   /** Raw HTML message with an arbitrary keyboard — used by the Telegram-approval flow. */

@@ -80,6 +80,12 @@ class ExpenseDto {
   @IsOptional() @IsDateString() expenseDate?: string;
 }
 
+/** The two waits a requester may ask for (⏰ 15 / ⏰ 30) — the same pair the
+ *  Telegram card offers. A free-text minute count is deliberately NOT accepted. */
+class RequesterDelayDto {
+  @IsInt() @IsIn([15, 30]) minutes!: number;
+}
+
 @ApiTags('cars')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
@@ -283,6 +289,20 @@ export class CarsController {
   @Post('requests/:requestId/eta')
   setEta(@Req() req, @Param('requestId') requestId: string, @Body() body: { minutes?: number; eta?: string }) {
     return this.cars.setEstimatedReturn(requestId, { minutes: body.minutes, eta: body.eta }, this.actor(req));
+  }
+
+  /**
+   * ⏰ The requester's own "I'll be 15/30 minutes late" from the web — the twin of
+   * the Telegram rlate button, for accounts with no bound chat (they had no way to
+   * report at all, so the driver's wait stayed invisible to everyone).
+   *
+   * Deliberately NO @RequirePermissions: a requester does not hold cars.assign, and
+   * the guard that matters is the owner check inside applyRequesterDelay() — the
+   * same method the Telegram path calls.
+   */
+  @Post('requests/:requestId/requester-delay')
+  requesterDelay(@Req() req, @Param('requestId') requestId: string, @Body() dto: RequesterDelayDto) {
+    return this.telegram.applyRequesterDelay(requestId, dto.minutes, this.actor(req), 'web');
   }
 
   @RequirePermissions(PERMISSIONS.CARS_ASSIGN)

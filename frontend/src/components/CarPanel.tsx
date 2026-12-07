@@ -233,6 +233,8 @@ export function CarPanel({
   const [etaMinutes, setEtaMinutes] = useState('30');
   // optional manager ack (Department Head FYI — never blocks)
   const [canManagerAck, setCanManagerAck] = useState(false);
+  // ⏰ requester's own wait report (web twin of the Telegram rlate button)
+  const [delayBusy, setDelayBusy] = useState(false);
   // requester corrections (destination / passengers / pickup …) while the request
   // is still awaiting approval — the create flow submits immediately, so this is
   // the only moment a request can actually be corrected
@@ -306,6 +308,15 @@ export function CarPanel({
     }
   };
 
+  const reportDelay = async (minutes: number) => {
+    setDelayBusy(true);
+    const ok = await act(() =>
+      api(`/cars/requests/${requestId}/requester-delay`, { method: 'POST', body: { minutes } }),
+    );
+    if (ok) toast(`Driver & Administration told — waiting ${minutes} more minutes`);
+    setDelayBusy(false);
+  };
+
   if (!car) return null;
 
   const assignment = car.assignment;
@@ -345,6 +356,10 @@ export function CarPanel({
   // it on their behalf (managerAck() allows a SYSTEM_ADMIN).
   const canRecordManagerAck = !car.managerAckAt && (canManagerAck || (canAssign && sysAdmin));
   const canComplete = canAssign && trip?.status === 'STARTED';
+  // ⏰ owner-only: ask the already-waiting driver to hold longer. The driver must
+  // have arrived (a wait before that means nothing) and the ride must be live —
+  // the server re-checks ownership and trip state in applyRequesterDelay().
+  const canReportDelay = isOwner && status === 'IN_PROGRESS' && !!liveAssignment?.driverArrivedAt;
   // Overdue return = departure recorded (Ready tap / departure km / a STARTED
   // trip), no return yet, and the EFFECTIVE end (the driver's ⏰ ETA wins when
   // it is later than the planned end) already passed. Same rule the server's
@@ -581,6 +596,22 @@ export function CarPanel({
           )}
         </div>
       </div>
+
+      {/* ⏰ owner-only: the requester alone may report their own lateness — the
+          Telegram card is the other entry, and both land in applyRequesterDelay(). */}
+      {canReportDelay && (
+        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-amber-900">⏰ Driver is waiting — how much longer do you need?</span>
+            <Button variant="ghost" disabled={delayBusy} onClick={() => void reportDelay(15)}>⏰ 15 min</Button>
+            <Button variant="ghost" disabled={delayBusy} onClick={() => void reportDelay(30)}>⏰ 30 min</Button>
+          </div>
+          <p className="mt-1 text-[11px] text-amber-700/80">
+            The driver is told to wait and Administration is notified. Only you (the requester) can report this while the
+            trip runs; choosing again replaces the previous wait.
+          </p>
+        </div>
+      )}
 
       {/* requester corrections — destination / passengers / pickup while the request
           is still awaiting approval. There was no edit path at all: the backend
