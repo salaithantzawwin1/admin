@@ -358,6 +358,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           .catch(() => undefined);
         return;
       }
+      // ⚠️ the driver, parked and waiting, says the requester never showed up —
+      // informational only: the bell rings, nothing about the trip changes
+      if (u.callback_query.data.startsWith('drvnoshow:')) {
+        await this.handleDriverNoShow(
+          u.callback_query.data,
+          String(u.callback_query.from.id),
+          u.callback_query.id,
+          u.callback_query.message?.message_id,
+        ).catch((err) => this.logger.warn(`driver no-show failed: ${(err as Error).message}`));
+        return;
+      }
       // ⏰ the requester's own "I'm 15/30 minutes late" tap on the "car is ready"
       // card — answered here so it never falls through to the driver acks
       if (u.callback_query.data.startsWith('rlate:')) {
@@ -2911,6 +2922,126 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * ⚠️ The driver, parked and waiting, reports that the requester never showed up.
+   *
+   * Informational only: no status, no assignment field, no cancel — Administration
+   * decides (release / cancel / manual close) from the bell. A separate
+   * notification type (CAR_NO_SHOW) keeps it apart from CAR_ETA_SET, and a second
+   * tap is a no-op so the bell cannot ring twice for the same wait.
+   */
+  private async handleDriverNoShow(data: string, fromChatId: string, callbackId: string, tappedMessageId?: number) {
+    const [, assignmentId] = data.split(':');
+    if (!assignmentId) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'မမှန်ကန်သော တောင်းခံမှု' });
+      return;
+    }
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { id: assignmentId },
+      include: {
+        driver: true,
+        vehicle: true,
+        request: {
+          select: {
+            id: true,
+            docNumber: true,
+            status: true,
+            requesterId: true,
+            requester: { select: { fullName: true } },
+          },
+        },
+      },
+    });
+    if (!a) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခရီးစဉ် တာဝန်ပေးမှု မ‌တွေ့ပါ' });
+      return;
+    }
+    // security: only the driver of THIS trip (their bound chat) may report it
+    if (!a.driver?.telegramChatId || a.driver.telegramChatId !== fromChatId) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခွင့်ပြုချက် မ‌ရှိပါ' });
+      return;
+    }
+    if (a.releasedAt || a.driverBackAtOfficeAt || a.request.status !== 'IN_PROGRESS') {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခရီးစဉ် ပြီးသွားပါပြီ' });
+      return;
+    }
+    // a no-show only means something while somebody is actually being waited for
+    if (!a.requesterDelayUntil) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ဒီခရီးစဉ်မှာ စောင့်ခိုင်းမှု မ‌ရှိပါ' });
+      return;
+    }
+    const until = a.requesterDelayUntil;
+    const doc = a.request.docNumber;
+    const who = a.request.requester.fullName;
+    // idempotent — AuditService has no read method: one row, compared in JS
+    // (no JSON-path filter, no Postgres JSON operator)
+    const last = await this.prisma.auditLog.findFirst({
+      where: { action: 'CAR_NO_SHOW_FLAGGED', recordId: a.request.id },
+      orderBy: { createdAt: 'desc' },
+      select: { newValue: true },
+    });
+    const alreadyFlagged = (last?.newValue as { assignmentId?: string } | null)?.assignmentId === assignmentId;
+    if (!alreadyFlagged) {
+      const driverName = a.driver.name;
+      const adminIds = await this.permissions.usersWithPermissions(['cars.assign']).catch(() => [] as string[]);
+      if (adminIds.length) {
+        await this.prisma.notification
+          .createMany({
+            data: adminIds.map((userId) => ({
+              userId,
+              type: 'CAR_NO_SHOW' as const,
+              title: `⚠️ Requester မ‌လာဘူး — ${doc}`,
+              body:
+                `${driverName} က စောင့်နေရင်း ${who} မ‌ရောက်ကြောင်း အသိပေးတယ် · စောင့်ဆုံးချိန် ${fmtTime(until)}` +
+                ' — ဆုံးဖြတ်ရန်: ဆက်စောင့် / ခရီးစဉ် ပယ်ဖျက်',
+              link: `/requests/${a.request.id}`,
+              requestId: a.request.id,
+            })),
+          })
+          .catch(() => undefined);
+        for (const userId of adminIds) {
+          await this.mirrorToUser(
+            userId,
+            `⚠️ Requester မ‌လာဘူး — ${doc}`,
+            `${driverName} က ${who} မ‌ရောက်ကြောင်း အသိပေးတယ်။`,
+            `/requests/${a.request.id}`,
+          ).catch(() => undefined);
+        }
+      }
+      await this.audit.log({
+        action: 'CAR_NO_SHOW_FLAGGED',
+        module: 'CARS',
+        recordId: a.request.id,
+        username: 'driver-telegram',
+        newValue: {
+          assignmentId,
+          driverId: a.driverId,
+          docNumber: doc,
+          requesterDelayUntil: until.toISOString(),
+          minutes: a.requesterDelayMinutes,
+          chatId: fromChatId,
+          source: 'telegram-driver',
+        },
+      });
+    }
+    // drop the button from the tapped card so a second tap cannot ring again
+    if (tappedMessageId) {
+      await this.call('editMessageText', {
+        chat_id: fromChatId,
+        message_id: tappedMessageId,
+        text:
+          `⚠️ <b>Requester မ‌လာကြောင်း Administration ကို အသိပေးပြီး — ${escapeHtml(doc)}</b>\n` +
+          `<i>ဒီနေရာမှာ စောင့်နေပါ — ဆက်လုပ်မလား ဆုံးဖြတ်ချက် Administration ဆီက လာပါမယ်။</i>`,
+        parse_mode: 'HTML',
+        reply_markup: { inline_keyboard: [] },
+      }).catch(() => undefined);
+    }
+    await this.call('answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: alreadyFlagged ? '⚠️ မှတ်တမ်းတင်ပြီးသား' : '⚠️ Administration ကို အသိပေးလိုက်ပြီ',
+    });
+  }
+
   /** Burmese answer for a failed ⏰ delay report (the web endpoint keeps the English one). */
   private delayErrorText(e: unknown): string {
     if (e instanceof ForbiddenException) return 'ခွင့်ပြုချက် မရှိပါ — ဒီခရီးစဉ်ရဲ့ တောင်းခံသူ မဟုတ်ပါ';
@@ -2987,6 +3118,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 ` +
           `👤 ${escapeHtml(who)} · ခန့်မှန်း ${fmtTime(until)} အထိ စောင့်ပါ။`,
         parse_mode: 'HTML',
+        // the driver is parked and waiting — the only person who can see that the
+        // requester never turned up (spec 6.1). Administration decides what follows.
+        reply_markup: {
+          inline_keyboard: [[{ text: '⚠️ Requester မ‌လာဘူး', callback_data: `drvnoshow:${a.id}` }]],
+        },
       }).catch(() => undefined);
     }
     // …then Administration (bell + Telegram where bound)

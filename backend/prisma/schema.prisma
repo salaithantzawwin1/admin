@@ -331,6 +331,8 @@ enum NotificationType {
   CAR_DRIVER_ARRIVED
   CAR_DRIVER_RETURNED
   CAR_ETA_SET
+  /// the driver reports the requester never showed up at the pickup point
+  CAR_NO_SHOW
   WINDOW_ENDING
   START_PASSED
   TELEGRAM_JOIN_REQUESTED
