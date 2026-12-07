@@ -19,6 +19,8 @@ const SUITES = [
   'rbac-deny-memory',
   'telegram-car-request',
   'telegram-kilo-gate',
+  'telegram-requester-late',
+  'requester-delay-window',
   'kilo-nudge',
   'telegram-joins',
   'ferry-telegram-flow',

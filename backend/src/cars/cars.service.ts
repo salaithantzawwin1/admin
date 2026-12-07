@@ -296,12 +296,17 @@ export class CarsService {
   }
 
   /**
-   * Effective end of a booking window = the later of the planned end and the
-   * driver-reported ETA (⏰ Delay). A driver running past the planned window
-   * keeps the car occupied — the fleet card and every conflict check use this.
+   * Effective end of a booking window = the latest of the planned end, the
+   * driver-reported ETA (⏰ Delay) and the requester's own short delay (⏰ 15/30
+   * on the "car is ready" message — the driver waits at the pickup point, so the
+   * car is still taken that long). The fleet card and every conflict check use
+   * this, so a re-assign cannot land inside the wait.
    */
-  private effectiveEnd(plannedEnd: Date, eta?: Date | null): Date {
-    return eta && eta > plannedEnd ? eta : plannedEnd;
+  private effectiveEnd(plannedEnd: Date, eta?: Date | null, requesterDelayUntil?: Date | null): Date {
+    let end = plannedEnd;
+    if (eta && eta > end) end = eta;
+    if (requesterDelayUntil && requesterDelayUntil > end) end = requesterDelayUntil;
+    return end;
   }
 
   /**
@@ -420,6 +425,7 @@ export class CarsService {
           assignment: {
             select: {
               estimatedReturnAt: true,
+              requesterDelayUntil: true,
               driver: { select: { name: true } },
             },
           },
@@ -455,14 +461,17 @@ export class CarsService {
     // completeTrip) — the same exemption the conflict checks apply.
     const liveRides = await this.prisma.carAssignment.findMany({
       where: liveRideWhere,
-      select: { vehicleId: true, estimatedReturnAt: true, trip: { select: { status: true } }, request: { select: { carRequest: { select: { endDate: true } } } } },
+      select: { vehicleId: true, estimatedReturnAt: true, requesterDelayUntil: true, trip: { select: { status: true } }, request: { select: { carRequest: { select: { endDate: true } } } } },
     });
     // running-late map carries the EFFECTIVE end (planned end vs driver ETA —
     // whichever is later) so a delayed ride keeps covering "now" that long
     const runningLate = new Map(
       liveRides
         .filter((t) => t.request.carRequest)
-        .map((t) => [t.vehicleId, this.effectiveEnd(new Date(t.request.carRequest!.endDate), t.estimatedReturnAt)] as const),
+        .map(
+          (t) =>
+            [t.vehicleId, this.effectiveEnd(new Date(t.request.carRequest!.endDate), t.estimatedReturnAt, t.requesterDelayUntil)] as const,
+        ),
     );
     // A held ride (departure recorded, no return) has every window in the past,
     // so lateEnd is too and the badge would fall through to AVAILABLE. The hold
@@ -500,8 +509,13 @@ export class CarsService {
             startDate: b.startDate,
             endDate: b.endDate,
             estimatedReturnAt: b.assignment?.estimatedReturnAt ?? null,
+            // requester-reported wait — the availability card names it so nobody
+            // promises this car to the next trip while the driver is still waiting
+            requesterDelayUntil: b.assignment?.requesterDelayUntil ?? null,
             driverName: b.assignment?.driver?.name ?? null,
-            likelyFreeFrom: new Date(this.effectiveEnd(b.endDate, b.assignment?.estimatedReturnAt).getTime() + buf * 60_000),
+            likelyFreeFrom: new Date(
+              this.effectiveEnd(b.endDate, b.assignment?.estimatedReturnAt, b.assignment?.requesterDelayUntil).getTime() + buf * 60_000,
+            ),
           })),
           // blocked windows surface on the same card (reason = the booking label)
           ...blocks
@@ -539,7 +553,7 @@ export class CarsService {
         // Back-at-Office trim + driver-ETA extension: a driver who signalled
         // "Back at Office" freed the vehicle at that moment — the alert must not
         // cover time after it; a ⏰ Delay report extends the window instead.
-        assignment: { select: { driverBackAtOfficeAt: true, estimatedReturnAt: true } },
+        assignment: { select: { driverBackAtOfficeAt: true, estimatedReturnAt: true, requesterDelayUntil: true } },
         request: { select: { docNumber: true } },
       },
       orderBy: { startDate: 'asc' },
@@ -562,7 +576,7 @@ export class CarsService {
         const planned = c.endDate;
         const back = c.assignment?.driverBackAtOfficeAt;
         // no Back at Office yet → the driver's ⏰ ETA (when later) holds the car
-        const late = !back ? this.effectiveEnd(planned, c.assignment?.estimatedReturnAt) : planned;
+        const late = !back ? this.effectiveEnd(planned, c.assignment?.estimatedReturnAt, c.assignment?.requesterDelayUntil) : planned;
         // effective end = the earlier of the ETA-extended end and the driver's return
         return {
           ...c,
@@ -643,15 +657,24 @@ export class CarsService {
         // plans the car) — CarRequest.status is only a mirror
         request: { status: { in: ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'] as WorkflowStatus[] } },
         startDate: { lt: end },
-        // a ⏰ Delay report stretches a booking past its planned end, so the SQL net
-        // is widened: planned end OR the driver-reported ETA may still reach `start`
-        OR: [{ endDate: { gt: start } }, { assignment: { estimatedReturnAt: { gt: start } } }],
+        // a ⏰ Delay / requester wait stretches a booking past its planned end, so
+        // the SQL net is widened: planned end OR either reported time may still
+        // reach `start`
+        OR: [
+          { endDate: { gt: start } },
+          { assignment: { estimatedReturnAt: { gt: start } } },
+          { assignment: { requesterDelayUntil: { gt: start } } },
+        ],
       },
-      select: { requestId: true, sharedTripId: true, startDate: true, endDate: true, request: { select: { docNumber: true } }, assignment: { select: { estimatedReturnAt: true } } },
+      select: {
+        requestId: true, sharedTripId: true, startDate: true, endDate: true,
+        request: { select: { docNumber: true } },
+        assignment: { select: { estimatedReturnAt: true, requesterDelayUntil: true } },
+      },
     });
-    // effective end (planned end vs ETA — whichever is later) decides the clash
+    // effective end (planned end vs either report — whichever is latest) decides
     const stretched = conflicts
-      .filter((c) => this.effectiveEnd(c.endDate, c.assignment?.estimatedReturnAt) > start)
+      .filter((c) => this.effectiveEnd(c.endDate, c.assignment?.estimatedReturnAt, c.assignment?.requesterDelayUntil) > start)
       .map(({ assignment: _assignment, ...rest }) => rest);
     // A ride that left the office and never came back is not free, whatever its
     // windows say: refuse a booking that starts inside the hand-back buffer. Only
@@ -723,6 +746,7 @@ export class CarsService {
         OR: [
           { endDate: { gt: window.start } },
           { assignment: { estimatedReturnAt: { gt: window.start } } },
+          { assignment: { requesterDelayUntil: { gt: window.start } } },
           // provably still out: no return on the ride at all, so no window of it
           // can be trusted to be free (a departed ride always starts before `end`)
           { assignment: outOnRoadWhere },
@@ -734,7 +758,7 @@ export class CarsService {
         endDate: true,
         sharedTripId: true,
         request: { select: { docNumber: true } },
-        assignment: { select: { estimatedReturnAt: true } },
+        assignment: { select: { estimatedReturnAt: true, requesterDelayUntil: true } },
       },
     });
     // convoy members share one driver on purpose — a same-group row is not a clash
@@ -867,7 +891,7 @@ export class CarsService {
       const clash = await this.driverClash(data.driverId, { start, end }, { excludeRequestId: requestId });
       if (clash) {
         throw new ConflictException(
-          `Driver is already assigned to ${clash.request.docNumber} ${clash.startDate.toISOString()} → ${this.effectiveEnd(clash.endDate, clash.assignment?.estimatedReturnAt).toISOString()} — pick another driver, or join that trip as a shared one`,
+          `Driver is already assigned to ${clash.request.docNumber} ${clash.startDate.toISOString()} → ${this.effectiveEnd(clash.endDate, clash.assignment?.estimatedReturnAt, clash.assignment?.requesterDelayUntil).toISOString()} — pick another driver, or join that trip as a shared one`,
         );
       }
     }
@@ -916,28 +940,32 @@ export class CarsService {
           // base document status (single source of truth) — CarRequest.status is a mirror
           request: { status: { in: ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'] as WorkflowStatus[] } },
           startDate: { lt: end },
-          // a ⏰ Delay report stretches a booking past its planned end, so the net
-          // is widened exactly like overlaps(): planned end OR the driver's ETA.
-          // Without this a car still out on a reported-late trip was handed to the
-          // next request because its PLANNED window had already closed.
-          OR: [{ endDate: { gt: start } }, { assignment: { estimatedReturnAt: { gt: start } } }],
+          // a ⏰ Delay / requester wait stretches a booking past its planned end,
+          // so the net is widened exactly like overlaps(): planned end OR either
+          // reported time. Without this a car still out on a reported-late trip
+          // was handed to the next request because its PLANNED window had closed.
+          OR: [
+            { endDate: { gt: start } },
+            { assignment: { estimatedReturnAt: { gt: start } } },
+            { assignment: { requesterDelayUntil: { gt: start } } },
+          ],
         },
         select: {
           startDate: true,
           endDate: true,
           request: { select: { docNumber: true } },
-          assignment: { select: { estimatedReturnAt: true } },
+          assignment: { select: { estimatedReturnAt: true, requesterDelayUntil: true } },
         },
       });
-      // effective end (planned vs ETA) decides: an ETA-clash whose planned window
-      // already closed still holds the car
+      // effective end (planned vs either report) decides: a stretched clash whose
+      // planned window already closed still holds the car
       const stillRiding = conflicts.filter(
-        (c) => this.effectiveEnd(c.endDate, c.assignment?.estimatedReturnAt) > start,
+        (c) => this.effectiveEnd(c.endDate, c.assignment?.estimatedReturnAt, c.assignment?.requesterDelayUntil) > start,
       );
       // shared trips skip the overlap block — the admin explicitly linked the rides
       if (stillRiding.length > 0 && !share) {
         throw new ConflictException(
-          `Vehicle ${vehicle.vehicleNo} is already booked ${stillRiding[0].startDate.toISOString()} → ${this.effectiveEnd(stillRiding[0].endDate, stillRiding[0].assignment?.estimatedReturnAt).toISOString()}${stillRiding[0].request ? ` on ${stillRiding[0].request.docNumber}` : ''}`,
+          `Vehicle ${vehicle.vehicleNo} is already booked ${stillRiding[0].startDate.toISOString()} → ${this.effectiveEnd(stillRiding[0].endDate, stillRiding[0].assignment?.estimatedReturnAt, stillRiding[0].assignment?.requesterDelayUntil).toISOString()}${stillRiding[0].request ? ` on ${stillRiding[0].request.docNumber}` : ''}`,
         );
       }
 
@@ -1887,7 +1915,7 @@ export class CarsService {
       );
       if (clash) {
         throw new ConflictException(
-          `Driver is already assigned to ${clash.request.docNumber} ${clash.startDate.toISOString()} → ${this.effectiveEnd(clash.endDate, clash.assignment?.estimatedReturnAt).toISOString()} — pick another driver`,
+          `Driver is already assigned to ${clash.request.docNumber} ${clash.startDate.toISOString()} → ${this.effectiveEnd(clash.endDate, clash.assignment?.estimatedReturnAt, clash.assignment?.requesterDelayUntil).toISOString()} — pick another driver`,
         );
       }
     }
@@ -1910,13 +1938,20 @@ export class CarsService {
           // base document status (single source of truth) — CarRequest.status is a mirror
           request: { status: { in: activeStates } },
           startDate: { lt: carReq.endDate },
-          // ⏰ Delay stretch — same window rule as assign()/overlaps()
-          OR: [{ endDate: { gt: carReq.startDate } }, { assignment: { estimatedReturnAt: { gt: carReq.startDate } } }],
+          // ⏰ Delay / requester wait — same window rule as assign()/overlaps()
+          OR: [
+            { endDate: { gt: carReq.startDate } },
+            { assignment: { estimatedReturnAt: { gt: carReq.startDate } } },
+            { assignment: { requesterDelayUntil: { gt: carReq.startDate } } },
+          ],
         },
-        select: { requestId: true, endDate: true, assignment: { select: { estimatedReturnAt: true } } },
+        select: {
+          requestId: true, endDate: true,
+          assignment: { select: { estimatedReturnAt: true, requesterDelayUntil: true } },
+        },
       });
       const stillRiding = conflicts.filter(
-        (c) => this.effectiveEnd(c.endDate, c.assignment?.estimatedReturnAt) > carReq.startDate,
+        (c) => this.effectiveEnd(c.endDate, c.assignment?.estimatedReturnAt, c.assignment?.requesterDelayUntil) > carReq.startDate,
       );
       if (stillRiding.length > 0) {
         throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is already booked in this window — pick another`);
@@ -1951,6 +1986,10 @@ export class CarsService {
           // away past the new window and stretched the conflict window)
           releasedAt: null,
           estimatedReturnAt: null,
+          // a requester wait belonged to the OLD car+driver — the waiting driver is
+          // not on this row any more, so the stretch must not follow the new one
+          requesterDelayUntil: null,
+          requesterDelayMinutes: null,
           driverNotedAt: null,
           driverArrivedAt: null,
           driverBackAtOfficeAt: null,
@@ -2069,7 +2108,10 @@ export class CarsService {
     }
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.carAssignment.update({ where: { id: assignment.id }, data: { releasedAt: new Date(), estimatedReturnAt: null } });
+      await tx.carAssignment.update({
+        where: { id: assignment.id },
+        data: { releasedAt: new Date(), estimatedReturnAt: null, requesterDelayUntil: null, requesterDelayMinutes: null },
+      });
       await tx.carRequest.update({ where: { requestId }, data: { vehicleId: null, driverId: null, sharedTripId: null, status: 'APPROVED' } });
       // the partner that was riding with this one is now alone in its group
       await this.pruneSharedGroup(tx, assignment.request.carRequest?.sharedTripId ?? null);
@@ -2154,7 +2196,10 @@ export class CarsService {
       }
       // release the assignment row (if any) so its booking window no longer blocks others
       if (request.carRequest?.assignment && request.carRequest.assignment.releasedAt === null) {
-        await tx.carAssignment.update({ where: { id: request.carRequest.assignment.id }, data: { releasedAt: new Date(), estimatedReturnAt: null } });
+        await tx.carAssignment.update({
+          where: { id: request.carRequest.assignment.id },
+          data: { releasedAt: new Date(), estimatedReturnAt: null, requesterDelayUntil: null, requesterDelayMinutes: null },
+        });
       }
       // clear vehicle links + mirror the new status on the CarRequest row so
       // availability checks / fleet overview immediately stop counting this booking
@@ -2185,7 +2230,9 @@ export class CarsService {
       link: `/requests/${requestId}`, requestId,
     });
     // the assigned driver doesn't hold an AMS account — reply to their Telegram directly
-    await this.telegram.notifyDriverOfCancellation(requestId, request.docNumber, comment);
+    // origin travels with the notice: the driver must read "cancelled by the
+    // requester" when that is what happened, not be told Administration did it
+    await this.telegram.notifyDriverOfCancellation(requestId, request.docNumber, comment, origin);
     this.push(requestId); // status + freed car repaint everywhere
     return { success: true };
   }
@@ -2245,7 +2292,7 @@ export class CarsService {
       );
       if (clash) {
         throw new ConflictException(
-          `The driver is already on ${clash.request.docNumber} ${yangonShort(clash.startDate)} → ${yangonShort(this.effectiveEnd(clash.endDate, clash.assignment?.estimatedReturnAt))} — pick a window that does not overlap, or change the driver first`,
+          `The driver is already on ${clash.request.docNumber} ${yangonShort(clash.startDate)} → ${yangonShort(this.effectiveEnd(clash.endDate, clash.assignment?.estimatedReturnAt, clash.assignment?.requesterDelayUntil))} — pick a window that does not overlap, or change the driver first`,
         );
       }
     }
@@ -2384,7 +2431,7 @@ export class CarsService {
         ? {
             docNumber: driverClash.request.docNumber,
             startDate: driverClash.startDate,
-            endDate: this.effectiveEnd(driverClash.endDate, driverClash.assignment?.estimatedReturnAt),
+            endDate: this.effectiveEnd(driverClash.endDate, driverClash.assignment?.estimatedReturnAt, driverClash.assignment?.requesterDelayUntil),
           }
         : null,
     };
@@ -2416,6 +2463,9 @@ export class CarsService {
       .map((a) => {
         const plannedEnd = new Date(a.request.carRequest!.endDate);
         const eta = a.estimatedReturnAt ? new Date(a.estimatedReturnAt) : null;
+        // the next shift sees the whole hold: planned end, driver ETA, and the
+        // requester's own "I'm 15/30 min late" — the latest of the three
+        const late = this.effectiveEnd(plannedEnd, eta, a.requesterDelayUntil);
         return {
           requestId: a.request.id,
           docNumber: a.request.docNumber,
@@ -2424,8 +2474,10 @@ export class CarsService {
           destination: a.request.carRequest!.destination,
           plannedEnd,
           estimatedReturnAt: a.estimatedReturnAt,
+          requesterDelayUntil: a.requesterDelayUntil,
+          requesterDelayMinutes: a.requesterDelayMinutes,
           tripStarted: a.trip?.status === 'STARTED',
-          overdue: (eta ?? plannedEnd) < now,
+          overdue: late < now,
         };
       });
 
@@ -2444,7 +2496,12 @@ export class CarsService {
         destination: true,
         vehicle: { select: { vehicleNo: true } },
         driver: { select: { name: true } },
-        assignment: { select: { driverNotedAt: true, driverArrivedAt: true, driverBackAtOfficeAt: true, estimatedReturnAt: true } },
+        assignment: {
+          select: {
+            driverNotedAt: true, driverArrivedAt: true, driverBackAtOfficeAt: true,
+            estimatedReturnAt: true, requesterDelayUntil: true, requesterDelayMinutes: true,
+          },
+        },
         request: { select: { id: true, docNumber: true, status: true } },
       },
     });
@@ -2471,6 +2528,9 @@ export class CarsService {
         readyAt: t.assignment?.driverArrivedAt ?? null,
         backAt: t.assignment?.driverBackAtOfficeAt ?? null,
         estimatedReturnAt: t.assignment?.estimatedReturnAt ?? null,
+        // requester-reported wait (⏰ 15/30 from the "car is ready" card)
+        requesterDelayUntil: t.assignment?.requesterDelayUntil ?? null,
+        requesterDelayMinutes: t.assignment?.requesterDelayMinutes ?? null,
       })),
       blocked: blocked.map((u) => ({
         vehicle: u.vehicle?.vehicleNo ?? '—',
@@ -2584,6 +2644,7 @@ export class CarsService {
         },
         select: {
           estimatedReturnAt: true,
+          requesterDelayUntil: true,
           trip: { select: { status: true } },
           request: {
             select: {
@@ -2599,11 +2660,11 @@ export class CarsService {
         if (mine?.sharedTripId && other.sharedTripId === mine.sharedTripId) return false;
         if (o.trip?.status === 'STARTED') return true;
         if (!mine) return false;
-        return other.startDate < mine.endDate && this.effectiveEnd(other.endDate, o.estimatedReturnAt) > mine.startDate;
+        return other.startDate < mine.endDate && this.effectiveEnd(other.endDate, o.estimatedReturnAt, o.requesterDelayUntil) > mine.startDate;
       });
       if (blocker) {
         const other = blocker.request.carRequest!;
-        const until = this.effectiveEnd(other.endDate, blocker.estimatedReturnAt);
+        const until = this.effectiveEnd(other.endDate, blocker.estimatedReturnAt, blocker.requesterDelayUntil);
         throw new ConflictException(
           `Driver is still on ${blocker.request.docNumber} (until ${until.toISOString()}) — close it with "Back at Office" or reassign a driver before dispatching`,
         );
@@ -2672,7 +2733,7 @@ export class CarsService {
       // deliberately skips rows whose trip is COMPLETED, so nothing else would).
       await tx.carAssignment.update({
         where: { id: assignment.id },
-        data: { releasedAt: new Date(), estimatedReturnAt: null },
+        data: { releasedAt: new Date(), estimatedReturnAt: null, requesterDelayUntil: null, requesterDelayMinutes: null },
       });
       await tx.carRequest.update({ where: { requestId }, data: { status: 'COMPLETED' } });
       await tx.requestDocument.update({ where: { id: requestId }, data: { status: 'COMPLETED' } });
@@ -2782,7 +2843,7 @@ export class CarsService {
 
     const now = new Date();
     const planned = assignment.carRequest?.endDate ?? now;
-    const effectiveEnd = this.effectiveEnd(planned, assignment.estimatedReturnAt);
+    const effectiveEnd = this.effectiveEnd(planned, assignment.estimatedReturnAt, assignment.requesterDelayUntil);
     const minutesOver = Math.max(0, Math.round((now.getTime() - effectiveEnd.getTime()) / 60_000));
 
     await this.prisma.$transaction(async (tx) => {
@@ -2795,6 +2856,9 @@ export class CarsService {
           endOdoAt: now,
           releasedAt: now,
           estimatedReturnAt: null,
+          // the ride is over — a requester wait can no longer hold the car
+          requesterDelayUntil: null,
+          requesterDelayMinutes: null,
           // deliberately NOT driverBackAtOfficeAt — see the method comment
         },
       });

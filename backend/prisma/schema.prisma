@@ -1547,6 +1547,13 @@ model CarAssignment {
   /// and extends the booking's effective end = max(endDate, estimatedReturnAt)
   /// for the fleet card, conflict pre-warning and availability checks.
   estimatedReturnAt    DateTime?
+  /// Requester-reported short delay (Telegram ⏰ 15/30 on the "car is ready"
+  /// card): when they say they will reach the pickup point. Never a plan edit —
+  /// effectiveEnd() stretches the hold so the car is not promised to the next
+  /// trip while the driver is waiting.
+  requesterDelayUntil   DateTime?
+  /// the option they tapped (15 / 30), kept for the Car Panel label
+  requesterDelayMinutes Int?
   /// Odometer captured at the driver's "Ready" tap (car leaving the office):
   /// the photo of the dashboard is the evidence, the number is what the
   /// per-trip usage (endOdoKm - startOdoKm) and the monthly vehicle total are

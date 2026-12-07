@@ -358,6 +358,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           .catch(() => undefined);
         return;
       }
+      // ⏰ the requester's own "I'm 15/30 minutes late" tap on the "car is ready"
+      // card — answered here so it never falls through to the driver acks
+      if (u.callback_query.data.startsWith('rlate:')) {
+        await this.handleRequesterDelay(
+          u.callback_query.data,
+          String(u.callback_query.from.id),
+          u.callback_query.id,
+          u.callback_query.message?.message_id,
+        ).catch((err) => this.logger.warn(`requester delay failed: ${(err as Error).message}`));
+        return;
+      }
       // announcement acknowledge buttons (anack:<announcementId>)
       if (u.callback_query.data.startsWith('anack:')) {
         await this.handleAnnouncementAck(u.callback_query.data.slice('anack:'.length), String(u.callback_query.from.id), u.callback_query.id).catch((err) =>
@@ -2021,7 +2032,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         driver: true,
         vehicle: true,
         carRequest: { select: { destination: true, pickupLocation: true, startDate: true, endDate: true, timeSlot: true, purpose: true } },
-        request: { select: { id: true, docNumber: true, requesterId: true, requester: { select: { fullName: true, employee: { select: { phone: true } } } } } },
+        request: {
+          select: {
+            id: true,
+            docNumber: true,
+            requesterId: true,
+            requester: { select: { fullName: true, telegramChatId: true, employee: { select: { phone: true } } } },
+          },
+        },
       },
     })) as PrismaCarAssignment;
     await this.notifyStage(updated, action as 'noted' | 'arrived' | 'returned');
@@ -2097,7 +2115,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private async freeVehicle(assignmentId: string) {
     const a = await this.prisma.carAssignment.findUnique({
       where: { id: assignmentId },
-      select: { vehicleId: true, driverId: true, estimatedReturnAt: true, carRequest: { select: { sharedTripId: true } } },
+      select: {
+        vehicleId: true, driverId: true, estimatedReturnAt: true, requesterDelayUntil: true,
+        carRequest: { select: { sharedTripId: true } },
+      },
     });
     if (!a) return;
     // Another LIVE assignment may still hold this car or driver — a stale driver
@@ -2132,8 +2153,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     // Back at Office is the physical truth — clear any ⏰ ETA so the car's
     // availability math falls back to the planned window immediately
-    if (a.estimatedReturnAt != null) {
-      await this.prisma.carAssignment.update({ where: { id: assignmentId }, data: { estimatedReturnAt: null } }).catch(() => undefined);
+    if (a.estimatedReturnAt != null || a.requesterDelayUntil != null) {
+      await this.prisma.carAssignment.update({
+        where: { id: assignmentId },
+        // the car is physically back — neither a driver ETA nor a requester wait
+        // may stretch the hold any further
+        data: { estimatedReturnAt: null, requesterDelayUntil: null, requesterDelayMinutes: null },
+      }).catch(() => undefined);
     }
   }
 
@@ -2302,7 +2328,31 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           requestId: a.request.id,
         },
       });
-      await this.mirrorToUser(a.request.requesterId, `🚗 Car is ready — ${doc}`, requesterBody, link).catch(() => undefined);
+      // …with a one-tap way to say they are 15/30 minutes late: the requester
+      // stands at the pickup point and the driver is already waiting, so the
+      // message they get IS the place to report it (no phone call needed)
+      const requesterChat = a.request.requester.telegramChatId;
+      if (requesterChat) {
+        await this.call('sendMessage', {
+          chat_id: requesterChat,
+          text: [
+            `🚗 <b>ကား အသင့်ဖြစ်ပါပြီ — ${escapeHtml(doc)}</b>`,
+            escapeHtml(requesterBody),
+            '',
+            '⏰ ကိုယ်တိုင် နောက်ကျမည်ဆိုရင် အောက်က ခလုတ် နှိပ်ပြီး driver ကို အသိပေးပါ — ကားက စောင့်ပါမည်။',
+          ].join('\n'),
+          parse_mode: 'HTML',
+          link_preview_options: { is_disabled: true },
+          reply_markup: {
+            inline_keyboard: [[
+              { text: '⏰ ၁၅ မိနစ်', callback_data: `rlate:15:${a.id}` },
+              { text: '⏰ ၃၀ မိနစ်', callback_data: `rlate:30:${a.id}` },
+            ]],
+          },
+        });
+      } else {
+        await this.mirrorToUser(a.request.requesterId, `🚗 Car is ready — ${doc}`, requesterBody, link).catch(() => undefined);
+      }
       // …and Administration sees the driver's Ready report too (fleet oversight)
       const userIds = recipients;
       await this.prisma.notification.createMany({
@@ -2709,31 +2759,216 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * driver's Telegram chat (they don't hold an AMS account) so they know the
    * trip is off and can plan the rest of their day.
    */
-  async notifyDriverOfCancellation(requestId: string, docNumber: string, comment?: string) {
+  async notifyDriverOfCancellation(
+    requestId: string,
+    docNumber: string,
+    comment?: string,
+    origin: 'administration' | 'requester' = 'administration',
+  ) {
     try {
       const a = await this.prisma.carAssignment.findFirst({
         where: { requestId },
         orderBy: { assignedAt: 'desc' },
-        include: { driver: true, vehicle: true },
+        include: {
+          driver: true,
+          vehicle: true,
+          carRequest: {
+            select: {
+              destination: true, pickupLocation: true, startDate: true, endDate: true,
+              timeSlot: true, purpose: true, specialRequest: true, sharedTripId: true, passengers: true,
+            },
+          },
+          request: { select: { docNumber: true, requester: { select: { fullName: true, employee: { select: { phone: true } } } } } },
+        },
       });
       if (!a?.driver?.telegramChatId) return;
-      const lines = [
-        `❌ <b>${escapeHtml(docNumber)} was cancelled by Administration</b>`,
-        `Vehicle ${escapeHtml(a.vehicle?.vehicleNo ?? '-')} — no longer needed.`,
-      ];
-      if (comment) lines.push(`Reason: ${escapeHtml(comment)}`);
-      await this.call('sendMessage', {
-        chat_id: a.driver.telegramChatId,
-        text: lines.join('\n'),
-        parse_mode: 'HTML',
-      });
+      const byWhom = origin === 'requester' ? 'တောင်းခံသူ ကိုယ်တိုင်' : 'Administration က';
+      // Close the live card FIRST: leaving Ready/Back buttons under a cancelled
+      // trip let a stray tap stamp stages and ring "car is ready" / "car
+      // available" to Administration and the requester for a trip that is gone.
+      const cardClosed = await this.closeCancelledCard(a, docNumber, byWhom, comment);
+      if (!cardClosed) {
+        // no card to close (never sent, or the edit was rejected) — a plain notice
+        // still has to reach the driver
+        const lines = [
+          `❌ <b>${escapeHtml(docNumber)} was cancelled by ${origin === 'requester' ? 'the requester' : 'Administration'}</b>`,
+          `Vehicle ${escapeHtml(a.vehicle?.vehicleNo ?? '-')} — no longer needed.`,
+        ];
+        if (comment) lines.push(`Reason: ${escapeHtml(comment)}`);
+        await this.call('sendMessage', {
+          chat_id: a.driver.telegramChatId,
+          text: lines.join('\n'),
+          parse_mode: 'HTML',
+        });
+      }
       await this.audit.log({
         action: 'TELEGRAM_DRIVER_CANCEL_NOTIFIED', module: 'CARS', recordId: requestId,
-        newValue: { driver: a.driver.name, chatId: a.driver.telegramChatId },
+        newValue: { driver: a.driver.name, chatId: a.driver.telegramChatId, origin, cardClosed },
       });
     } catch (e) {
       this.logger.warn(`driver cancel notice failed: ${(e as Error).message}`);
     }
+  }
+
+  /**
+   * Repaint the driver's live assignment card as CANCELLED and drop its buttons.
+   * Telegram cannot delete what the driver already has, so the card is edited in
+   * place: same route/vehicle details, one ❌ banner, no live stage buttons.
+   * Returns false when there is no card to edit (the caller then sends a notice).
+   */
+  private async closeCancelledCard(
+    a: {
+      telegramMessageId?: string | null;
+      driver?: { telegramChatId: string | null } | null;
+      driverNotedAt?: Date | null;
+      driverArrivedAt?: Date | null;
+      driverBackAtOfficeAt?: Date | null;
+      request: { docNumber: string; requester: { fullName: string; employee?: { phone: string | null } | null } };
+      vehicle?: { brandModel: string; vehicleNo: string } | null;
+      carRequest?: {
+        destination: string; pickupLocation: string | null; startDate: Date; endDate: Date;
+        timeSlot: string; purpose: string | null; specialRequest?: string | null; passengers?: number | null;
+      } | null;
+      estimatedReturnAt?: Date | null;
+    },
+    docNumber: string,
+    byWhom: string,
+    comment?: string,
+  ): Promise<boolean> {
+    const chatId = a.driver?.telegramChatId;
+    if (!a.telegramMessageId || !chatId) return false;
+    const body = this.assignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, null);
+    const banner =
+      `❌ <b>ပယ်ဖျက်လိုက်ပါပြီ — ${escapeHtml(docNumber)}</b>\n` +
+      `<i>${byWhom} ပယ်ဖျက်လိုက်သည်${comment ? ` — ${escapeHtml(comment)}` : ''}</i>\n` +
+      `<i>ဒီ card ရဲ့ ခလုတ်တွေ အသုံးမပြုတော့ပါ — ကား ပြန်လွှတ်ပြီးပါပြီ။</i>\n\n`;
+    return this.editMessage(chatId, Number(a.telegramMessageId), `${banner}${body}`, { inline_keyboard: [] }).catch(() => false);
+  }
+
+  /**
+   * ⏰ Requester's own "I'm 15/30 minutes late" report — data = rlate:<minutes>:<assignmentId>.
+   *
+   * The driver is already parked and waiting, so the person who knows is the
+   * requester, and their bound chat is the identity (no AMS account, no binding
+   * row). The driver is told to wait, Administration's bell rings, and the card
+   * the requester tapped turns into the confirmation. Nothing about the booking
+   * window changes here: the plan is still the plan — this is information, not a
+   * plan edit (Administration keeps ＋30/＋1h for that).
+   */
+  private async handleRequesterDelay(data: string, fromChatId: string, callbackId: string, tappedMessageId?: number) {
+    const [, minsRaw, assignmentId] = data.split(':');
+    const minutes = Number(minsRaw);
+    if (!assignmentId || !Number.isFinite(minutes) || minutes <= 0 || minutes > 180) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'မမှန်ကန်သော delay တောင်းခံမှု' });
+      return;
+    }
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { id: assignmentId },
+      include: {
+        driver: true,
+        vehicle: true,
+        request: {
+          select: {
+            id: true,
+            docNumber: true,
+            status: true,
+            requesterId: true,
+            requester: { select: { fullName: true, telegramChatId: true } },
+          },
+        },
+      },
+    });
+    if (!a) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခရီးစဉ် တာဝန်ပေးမှု မတွေ့ပါ' });
+      return;
+    }
+    // security: only the requester's own chat may report their delay
+    if (!a.request.requester.telegramChatId || a.request.requester.telegramChatId !== fromChatId) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခွင့်ပြုချက် မရှိပါ' });
+      return;
+    }
+    if (a.releasedAt || a.driverBackAtOfficeAt || a.request.status !== 'IN_PROGRESS') {
+      await this.call('answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: 'ခရီးစဉ် ပြီးသွားပါပြီ — delay မှတ်လို့ မရတော့ပါ',
+      });
+      return;
+    }
+    const until = new Date(Date.now() + minutes * 60_000);
+    const doc = a.request.docNumber;
+    // PERSIST the wait — a chat message alone is forgettable: the Car Panel kept
+    // showing the car free and the next trip could be dispatched into the
+    // driver's wait. effectiveEnd() now takes this column, so availability,
+    // assign, reassign and the driver-clash guard all see the stretch.
+    await this.prisma.carAssignment.update({
+      where: { id: assignmentId },
+      data: { requesterDelayUntil: until, requesterDelayMinutes: minutes },
+    });
+    const who = a.request.requester.fullName;
+    // the driver is the one waiting in the car — tell them first
+    if (a.driver?.telegramChatId) {
+      await this.call('sendMessage', {
+        chat_id: a.driver.telegramChatId,
+        text:
+          `⏰ <b>တောင်းခံသူ ${minutes} မိနစ် နောက်ကျမည် — ${escapeHtml(doc)}</b>\n` +
+          `👤 ${escapeHtml(who)} · ခန့်မှန်း ${fmtTime(until)} အထိ စောင့်ပါ။`,
+        parse_mode: 'HTML',
+      });
+    }
+    // …then Administration (bell + Telegram where bound)
+    const adminIds = await this.permissions.usersWithPermissions(['cars.assign']).catch(() => [] as string[]);
+    if (adminIds.length) {
+      await this.prisma.notification
+        .createMany({
+          data: adminIds.map((userId) => ({
+            userId,
+            type: 'CAR_ETA_SET' as const,
+            title: `⏰ Requester ${minutes} min late — ${doc}`,
+            body: `${who} asked the driver to wait about ${minutes} minutes (until ${fmtTime(until)}).`,
+            link: `/requests/${a.request.id}`,
+            requestId: a.request.id,
+          })),
+        })
+        .catch(() => undefined);
+      for (const userId of adminIds) {
+        await this.mirrorToUser(
+          userId,
+          `⏰ Requester ${minutes} min late — ${doc}`,
+          `${who} asked the driver to wait about ${minutes} minutes.`,
+          `/requests/${a.request.id}`,
+        ).catch(() => undefined);
+      }
+    }
+    // the tapped card becomes the confirmation (its buttons drop away)
+    if (tappedMessageId) {
+      await this.call('editMessageText', {
+        chat_id: fromChatId,
+        message_id: tappedMessageId,
+        text:
+          `🚗 <b>ကား အသင့်ဖြစ်ပါပြီ — ${escapeHtml(doc)}</b>\n` +
+          `⏰ <b>${minutes} မိနစ် နောက်ကျမည်</b> — ${fmtTime(until)} အထိ\n` +
+          `✅ Driver ကို အသိပေးပြီး · Administration လည်း သိပါပြီ`,
+        parse_mode: 'HTML',
+        reply_markup: { inline_keyboard: [] },
+      }).catch(() => undefined);
+    }
+    await this.audit.log({
+      action: 'CAR_REQUESTER_DELAY_REPORTED',
+      module: 'CARS',
+      recordId: a.request.id,
+      username: 'requester-telegram',
+      newValue: { minutes, until: until.toISOString(), chatId: fromChatId, docNumber: doc, persisted: 'carAssignment.requesterDelayUntil' },
+    });
+    try {
+      this.events?.publish?.('assignment.updated', { requestId: a.request.id });
+      this.events?.publish?.('request.updated', { requestId: a.request.id });
+    } catch {
+      /* SSE push is best-effort */
+    }
+    await this.call('answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: `✅ Driver ကို ${minutes} မိနစ် စောင့်ပါ လို့ အသိပေးလိုက်ပြီ`,
+    });
   }
 
   /** Raw HTML message with an arbitrary keyboard — used by the Telegram-approval flow. */
@@ -2952,7 +3187,7 @@ type PrismaCarAssignment = {
     id: string;
     docNumber: string;
     requesterId: string;
-    requester: { fullName: string; employee?: { phone: string | null } | null };
+    requester: { fullName: string; telegramChatId?: string | null; employee?: { phone: string | null } | null };
   };
 };
 

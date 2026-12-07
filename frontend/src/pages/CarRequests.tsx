@@ -21,6 +21,8 @@ interface FleetVehicle {
     startDate: string;
     endDate: string;
     estimatedReturnAt?: string | null;
+    /** requester-reported wait (⏰ 15/30 on the "car is ready" card) */
+    requesterDelayUntil?: string | null;
     likelyFreeFrom?: string | null;
     /** assigned driver, when Administration has already picked one */
     driverName?: string | null;
@@ -227,6 +229,7 @@ interface Handover {
   onRoad: {
     requestId: string; docNumber: string; vehicle: string; driver?: string | null;
     destination: string; plannedEnd: string; estimatedReturnAt?: string | null;
+    requesterDelayUntil?: string | null; requesterDelayMinutes?: number | null;
     tripStarted: boolean; overdue: boolean;
   }[];
   delayedCount: number;
@@ -234,6 +237,7 @@ interface Handover {
     requestId: string; docNumber: string; status: string; startDate: string; endDate: string;
     destination: string; vehicle: string; driver?: string | null;
     notedAt?: string | null; readyAt?: string | null; backAt?: string | null; estimatedReturnAt?: string | null;
+    requesterDelayUntil?: string | null; requesterDelayMinutes?: number | null;
   }[];
   blocked: { vehicle: string; brandModel: string; startsAt: string; endsAt: string; reason: string }[];
   generatedAt: string;
@@ -485,6 +489,11 @@ export default function CarRequests() {
                           {b.estimatedReturnAt && new Date(b.estimatedReturnAt) > new Date(b.endDate) && (
                             <span className="text-red-600 font-medium"> · <NavGlyph name="clock" className="w-3.5 h-3.5 inline align-[-2px]" /> ETA {fmtShort(b.estimatedReturnAt)}</span>
                           )}
+                          {!blocked && b.requesterDelayUntil && new Date(b.requesterDelayUntil) > new Date() && (
+                            // the requester said they are 15/30 min late — the car is
+                            // waiting at the pickup point, so it is not free to re-book
+                            <span className="text-amber-700 font-medium"> · <NavGlyph name="clock" className="w-3.5 h-3.5 inline align-[-2px]" /> requester late ~{fmtShort(b.requesterDelayUntil)}</span>
+                          )}
                           {!blocked && b.likelyFreeFrom && (
                             // teal = forecast (when we expect the car back), kept distinct
                             // from the orange window text and the red ETA clock above it
@@ -726,8 +735,17 @@ export default function CarRequests() {
                   <td className="px-3 py-2">
                     {t.estimatedReturnAt ? (
                       <EtaChip eta={t.estimatedReturnAt} plannedEnd={t.plannedEnd} />
+                    ) : t.requesterDelayUntil ? (
+                      <span className="text-amber-700 text-xs font-medium">
+                        <NavGlyph name="clock" className="w-3.5 h-3.5 inline align-[-2px]" /> requester late ~{fmtShort(t.requesterDelayUntil)}
+                      </span>
                     ) : (
                       <span className="text-gray-400 text-xs">—</span>
+                    )}
+                    {t.estimatedReturnAt && t.requesterDelayUntil && new Date(t.requesterDelayUntil) > new Date() && (
+                      <span className="text-amber-700 text-xs font-medium block">
+                        <NavGlyph name="clock" className="w-3.5 h-3.5 inline align-[-2px]" /> requester late ~{fmtShort(t.requesterDelayUntil)}
+                      </span>
                     )}
                   </td>
                 </tr>
@@ -757,6 +775,11 @@ export default function CarRequests() {
                   <span className="text-sky-700 font-medium" title="Assigned driver"><NavGlyph name="user" className="w-3.5 h-3.5 inline align-[-2px]" /> {t.driver}</span>
                 )}
                 {t.estimatedReturnAt && <EtaChip eta={t.estimatedReturnAt} plannedEnd={t.endDate} />}
+                {t.requesterDelayUntil && new Date(t.requesterDelayUntil) > new Date() && (
+                  <span className="text-amber-700 text-xs font-medium" title="Requester reported they will be late — the car is waiting">
+                    <NavGlyph name="clock" className="w-3.5 h-3.5 inline align-[-2px]" /> requester late ~{fmtShort(t.requesterDelayUntil)}
+                  </span>
+                )}
               </div>
             ))}
           </div>

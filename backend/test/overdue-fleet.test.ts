@@ -207,8 +207,10 @@ async function main() {
     assert.ok(hit, 'a driver still on the road cannot take next week either');
     const where = args[0].where;
     assert.ok(where.startDate.lt instanceof Date, 'the window net stays open-ended on the start side');
-    assert.strictEqual(where.OR.length, 3);
-    assert.deepStrictEqual(where.OR[2].assignment.OR, outOnRoadWhere.OR, 'the last arm is the hold, not another window');
+    // planned end, driver ⏰ ETA, requester delay (⏰ 15/30 on the ready card), hold
+    assert.strictEqual(where.OR.length, 4);
+    assert.deepStrictEqual(where.OR[2].assignment.requesterDelayUntil.gt, start, 'a requester wait reaches the window too');
+    assert.deepStrictEqual(where.OR[3].assignment.OR, outOnRoadWhere.OR, 'the last arm is the hold, not another window');
   });
 
   // ------------------------------------------------- 4) assign / reassign guard
