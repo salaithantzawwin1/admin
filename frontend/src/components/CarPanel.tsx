@@ -52,6 +52,9 @@ interface CarRequest {
      *  trip closes, so the panel can still show what was waited */
     requesterDelayUntil?: string | null;
     requesterDelayMinutes?: number | null;
+    /** the driver's "✅ Requester ရောက်ပြီ" stamp — the only record of the
+     *  requester actually turning up (offered only while a wait was asked for) */
+    requesterArrivedAt?: string | null;
     estimatedReturnAt?: string | null;
     /** car kilo at the "Ready" tap (departure) — with its dashboard photo */
     startOdoKm?: number | null;
@@ -117,18 +120,20 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
 }
 
 /** Requester wait recorded on the trip — amber while it runs, red once its time
- *  passed, muted once the ride closed (ask + promised deadline + when the car
- *  was released; nobody records when the requester actually turned up).
- *  Render-only: the requester sets it on Telegram today, and the row survives
- *  the trip (Stage 1 keeps the two columns). */
+ *  passed, muted once the ride closed (what was asked, what was promised, and
+ *  the driver's ✅ arrival stamp where there is one). Render-only: the requester
+ *  sets the ask on Telegram and the driver stamps the arrival there; the row
+ *  survives the trip (Stage 1 keeps the columns). */
 function RequesterDelayLine({
   until,
   minutes,
   releasedAt,
+  arrivedAt,
 }: {
   until?: string | null;
   minutes?: number | null;
   releasedAt?: string | null;
+  arrivedAt?: string | null;
 }) {
   if (!until) return null;
   const untilAt = new Date(until);
@@ -140,9 +145,21 @@ function RequesterDelayLine({
     const waited = Number.isNaN(released.getTime())
       ? null
       : Math.max(0, Math.round((released.getTime() - askedAt.getTime()) / 60_000));
-    // closed trip: the requested wait and the promised deadline are what the
-    // requester *said* (nothing records their actual arrival), and the only
-    // observed fact is when the car came back — so say those two things.
+    // closed trip: what was asked, what was promised, then the driver's ✅
+    // arrival stamp — which is the only thing that can say whether the ask was
+    // accurate. No stamp (nobody was waiting on a delay, or the driver never
+    // tapped) says so plainly instead of pretending 16:23 was the arrival.
+    const arrived = arrivedAt ? new Date(arrivedAt) : null;
+    if (arrived && !Number.isNaN(arrived.getTime())) {
+      const diffMin = Math.round((arrived.getTime() - untilAt.getTime()) / 60_000);
+      const verdict = diffMin > 0 ? `${diffMin} min late` : diffMin < 0 ? `${-diffMin} min early` : 'on time';
+      return (
+        <div className="text-gray-400">
+          ✓ Asked {minutes ?? '—'} min · promised by {fmtTime(untilAt)} · arrived {fmtTime(arrived)} ({verdict}) · car
+          released {fmtTime(released)}
+        </div>
+      );
+    }
     return (
       <div className="text-gray-400">
         ✓ Asked {minutes ?? '—'} min · promised by {fmtTime(untilAt)} · no arrival recorded · car released{' '}
@@ -702,6 +719,7 @@ export function CarPanel({
               until={assignment?.requesterDelayUntil}
               minutes={assignment?.requesterDelayMinutes}
               releasedAt={assignment?.releasedAt}
+              arrivedAt={assignment?.requesterArrivedAt}
             />
             <AckLine
               label="Driver Back at office (kilo)"

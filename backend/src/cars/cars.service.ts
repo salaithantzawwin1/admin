@@ -1990,6 +1990,9 @@ export class CarsService {
           // not on this row any more, so the stretch must not follow the new one
           requesterDelayUntil: null,
           requesterDelayMinutes: null,
+          // …and the arrival stamped against that ask: a different car/driver
+          // has not observed this requester turn up
+          requesterArrivedAt: null,
           driverNotedAt: null,
           driverArrivedAt: null,
           driverBackAtOfficeAt: null,

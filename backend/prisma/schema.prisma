@@ -333,6 +333,8 @@ enum NotificationType {
   CAR_ETA_SET
   /// the driver reports the requester never showed up at the pickup point
   CAR_NO_SHOW
+  /// the requester who asked for a wait actually turned up (driver stamp)
+  CAR_REQUESTER_ARRIVED
   WINDOW_ENDING
   START_PASSED
   TELEGRAM_JOIN_REQUESTED
@@ -1556,6 +1558,12 @@ model CarAssignment {
   requesterDelayUntil   DateTime?
   /// the option they tapped (15 / 30), kept for the Car Panel label
   requesterDelayMinutes Int?
+  /// When the requester ACTUALLY turned up — stamped by the driver's "✅
+  /// Requester ရောက်ပြီ" tap on the trip card (offered only while a
+  /// requester-reported ⏰ wait is on the row). Nothing else observes the
+  /// pickup point, so this is the only evidence the Car Panel can judge the ask
+  /// against: asked 15 min · promised by 16:23 · arrived 16:31 (8 min late).
+  requesterArrivedAt    DateTime?
   /// Odometer captured at the driver's "Ready" tap (car leaving the office):
   /// the photo of the dashboard is the evidence, the number is what the
   /// per-trip usage (endOdoKm - startOdoKm) and the monthly vehicle total are

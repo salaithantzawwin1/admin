@@ -369,6 +369,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         ).catch((err) => this.logger.warn(`driver no-show failed: ${(err as Error).message}`));
         return;
       }
+      // ✅ the driver says the requester who asked for a wait has turned up —
+      // the only record of the actual arrival (spec 6.2)
+      if (u.callback_query.data.startsWith('reqin:')) {
+        await this.handleRequesterArrived(
+          u.callback_query.data,
+          String(u.callback_query.from.id),
+          u.callback_query.id,
+          u.callback_query.message?.message_id,
+        ).catch((err) => this.logger.warn(`requester arrival failed: ${(err as Error).message}`));
+        return;
+      }
       // ⏰ the requester's own "I'm 15/30 minutes late" tap on the "car is ready"
       // card — answered here so it never falls through to the driver acks
       if (u.callback_query.data.startsWith('rlate:')) {
@@ -2406,7 +2417,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * layout the driver sees never changes shape (only grays out stage by stage).
    */
   private assignmentKeyboard(
-    a: { driverNotedAt?: Date | null; driverArrivedAt?: Date | null; driverBackAtOfficeAt?: Date | null },
+    a: {
+      driverNotedAt?: Date | null;
+      driverArrivedAt?: Date | null;
+      driverBackAtOfficeAt?: Date | null;
+      requesterDelayUntil?: Date | null;
+      requesterArrivedAt?: Date | null;
+    },
     assignmentId: string,
     sharedCtx?: { sharedTripId: string | null },
   ) {
@@ -2424,6 +2441,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // are notified and the car stays blocked until the ETA (or Back at Office).
     if (!a.driverBackAtOfficeAt) {
       rows.push([{ text: '⏰ နောက်ကျ', callback_data: `eta:0:${assignmentId}` }]);
+    }
+    // ✅ Requester ရောက်ပြီ — offered ONLY while a requester-reported ⏰ wait is
+    // on the row: nobody else observes the requester turning up, and with no
+    // ask there is nothing to measure the arrival against (spec 6.2). Once
+    // stamped it stays as a ✅ label so the card keeps its shape.
+    if (a.requesterArrivedAt) {
+      rows.push([{ text: `✅ Requester ရောက်ပြီ · ${fmtTime(a.requesterArrivedAt)}`, callback_data: 'noop' }]);
+    } else if (a.requesterDelayUntil && !a.driverBackAtOfficeAt) {
+      rows.push([{ text: '✅ Requester ရောက်ပြီ', callback_data: `reqin:${assignmentId}` }]);
     }
     // shared trip: a one-tap way to close BOTH rides at once (two-tap confirm).
     // Only until this card's own Back is pressed — after that the peer keeps its
@@ -2924,6 +2950,125 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * ✅ The driver, waiting on a requester-reported ⏰ delay, says the requester
+   * has now turned up — data = reqin:<assignmentId>.
+   *
+   * This stamp is the ONLY record of the actual arrival (nobody else watches the
+   * pickup point), and it exists so the Car Panel can judge the ask: "asked 15
+   * min · promised by 16:23 · arrived 16:31 (8 min late)". Only meaningful while
+   * a delay is on the row — with no ask there is nothing to compare against, so
+   * a stale tap is refused in Burmese and nothing is written.
+   */
+  private async handleRequesterArrived(data: string, fromChatId: string, callbackId: string, tappedMessageId?: number) {
+    const [, assignmentId] = data.split(':');
+    if (!assignmentId) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'မမှန်ကန်သော တောင်းခံမှု' });
+      return;
+    }
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { id: assignmentId },
+      include: {
+        driver: true,
+        request: {
+          select: {
+            id: true,
+            docNumber: true,
+            status: true,
+            requester: { select: { fullName: true } },
+          },
+        },
+      },
+    });
+    if (!a) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခရီးစဉ် တာဝန်ပေးမှု မ‌တွေ့ပါ' });
+      return;
+    }
+    // security: only the driver of THIS trip (their bound chat) may stamp it
+    if (!a.driver?.telegramChatId || a.driver.telegramChatId !== fromChatId) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခွင့်ပြုချက် မ‌ရှိပါ' });
+      return;
+    }
+    if (a.releasedAt || a.driverBackAtOfficeAt || a.request.status !== 'IN_PROGRESS') {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခရီးစဉ် ပြီးသွားပါပြီ' });
+      return;
+    }
+    // no ⏰ ask → nobody was waiting on a promise, so there is nothing to record
+    if (!a.requesterDelayUntil) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ဒီခရီးစဉ်မှာ စောင့်ခိုင်းမှု မ‌ရှိပါ' });
+      return;
+    }
+    if (a.requesterArrivedAt) {
+      if (tappedMessageId) await this.sendAssignment(a.id, true).catch(() => undefined);
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: '✅ မှတ်တမ်းတင်ပြီးသား' });
+      return;
+    }
+    const arrivedAt = new Date();
+    const until = a.requesterDelayUntil;
+    const doc = a.request.docNumber;
+    const who = a.request.requester.fullName;
+    const minutes = a.requesterDelayMinutes;
+    // signed: >0 = later than the promised time, <0 = earlier, 0 = on time
+    const lateMin = Math.round((arrivedAt.getTime() - until.getTime()) / 60_000);
+    await this.prisma.carAssignment.update({
+      where: { id: a.id },
+      data: { requesterArrivedAt: arrivedAt },
+    });
+    const verdict = lateMin > 0 ? `${lateMin} မိနစ် နောက်ကျ` : lateMin < 0 ? `${-lateMin} မိနစ် စော` : 'အချိန်မှန်';
+    // Administration keeps the verdict in the bell (the panel shows it too)
+    const adminIds = await this.permissions.usersWithPermissions(['cars.assign']).catch(() => [] as string[]);
+    if (adminIds.length) {
+      await this.prisma.notification
+        .createMany({
+          data: adminIds.map((userId) => ({
+            userId,
+            type: 'CAR_REQUESTER_ARRIVED' as const,
+            title: `✅ Requester ရောက်ပြီ — ${doc}`,
+            body: `${who} က ${minutes ?? '—'} မိနစ် တောင်းခံထားတာ → ${fmtTime(arrivedAt)} ရောက်တယ် (${verdict})`,
+            link: `/requests/${a.request.id}`,
+            requestId: a.request.id,
+          })),
+        })
+        .catch(() => undefined);
+      for (const userId of adminIds) {
+        await this.mirrorToUser(
+          userId,
+          `✅ Requester ရောက်ပြီ — ${doc}`,
+          `${who} က ${minutes ?? '—'} မိနစ် တောင်းခံထားတာ → ${fmtTime(arrivedAt)} ရောက်တယ် (${verdict})`,
+          `/requests/${a.request.id}`,
+        ).catch(() => undefined);
+      }
+    }
+    await this.audit.log({
+      action: 'CAR_REQUESTER_ARRIVED',
+      module: 'CARS',
+      recordId: a.request.id,
+      username: 'driver-telegram',
+      newValue: {
+        assignmentId: a.id,
+        docNumber: doc,
+        minutes,
+        until: until.toISOString(),
+        arrivedAt: arrivedAt.toISOString(),
+        lateMin,
+        chatId: fromChatId,
+        source: 'telegram-driver',
+      },
+    });
+    // the card becomes the ✅ record (button drops, label takes its place)
+    if (tappedMessageId) await this.sendAssignment(a.id, true).catch(() => undefined);
+    try {
+      this.events?.publish?.('assignment.updated', { requestId: a.request.id });
+      this.events?.publish?.('request.updated', { requestId: a.request.id });
+    } catch {
+      /* SSE push is best-effort */
+    }
+    await this.call('answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: `✅ မှတ်တမ်းတင်ပြီး — ${verdict}`,
+    });
+  }
+
+  /**
    * ⚠️ The driver, parked and waiting, reports that the requester never showed up.
    *
    * Informational only: no status, no assignment field, no cancel — Administration
@@ -3131,6 +3276,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           inline_keyboard: [[{ text: '⚠️ Requester မ‌လာဘူး', callback_data: `drvnoshow:${a.id}` }]],
         },
       }).catch(() => undefined);
+      // …and the trip card itself gains the ✅ Requester ရောက်ပြီ row — the wait
+      // is the only state that offers it (assignmentKeyboard), so the card has
+      // to be repainted the moment the ask lands, not at the next stage tap.
+      await this.sendAssignment(a.id, true).catch(() => undefined);
     }
     // …then Administration (bell + Telegram where bound)
     const adminIds = await this.permissions.usersWithPermissions(['cars.assign']).catch(() => [] as string[]);
