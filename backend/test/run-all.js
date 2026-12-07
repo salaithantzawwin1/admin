@@ -49,6 +49,7 @@ const SUITES = [
   'messages-send',
   'procurement-visibility',
   'procurement-finance-review',
+  'media-ticket',
 ];
 
 const results = [];
