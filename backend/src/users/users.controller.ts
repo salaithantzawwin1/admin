@@ -49,8 +49,29 @@ export class UsersController {
 
   @Get()
   @RequirePermissions(PERMISSIONS.USERS_READ)
-  list(@Query('page') page?: string, @Query('pageSize') pageSize?: string) {
-    return this.users.list(Number(page || 1), Math.min(100, Number(pageSize || 25)));
+  list(
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('q') q?: string,
+    @Query('role') role?: string,
+    @Query('status') status?: string,
+    @Query('unlinked') unlinked?: string,
+  ) {
+    const roles: string[] = Object.values(RoleName);
+    const statuses: string[] = Object.values(UserStatus);
+    return this.users.list(
+      // NaN from a hand-typed ?page= would otherwise reach Prisma as skip: NaN
+      Math.max(1, Number(page) || 1),
+      Math.min(100, Math.max(1, Number(pageSize) || 25)),
+      {
+        // a blank box is "no search", not "match everything"
+        q: q?.trim() || undefined,
+        // unknown values are dropped instead of reaching Prisma as enum errors
+        role: role && roles.includes(role) ? (role as RoleName) : undefined,
+        status: status && statuses.includes(status) ? (status as UserStatus) : undefined,
+        unlinked: unlinked === '1' || unlinked === 'true',
+      },
+    );
   }
 
   @Post()

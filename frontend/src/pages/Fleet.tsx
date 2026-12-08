@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { api, hasPermission } from '../api';
+import { api, fetchAll, hasPermission } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
@@ -278,8 +278,9 @@ export default function Fleet() {
       api<TgBinding[]>('/fleet/drivers/telegram-bindings')
         .then((list) => setBindings(Object.fromEntries(list.map((b) => [b.id, b]))))
         .catch(() => {});
-      api<{ items?: { id: string; employeeNo: string; fullName: string }[] }>('/org/employees?pageSize=200')
-        .then((r) => setEmpOptions(r.items ?? []))
+      // every employee, not the first page — a later one must still be pickable
+      fetchAll<{ id: string; employeeNo: string; fullName: string }>('/org/employees')
+        .then(setEmpOptions)
         .catch(() => {});
       api<DeptOption[] | { items?: DeptOption[] }>('/org/departments')
         .then((r) => setDeptOptions(Array.isArray(r) ? r : (r.items ?? [])))

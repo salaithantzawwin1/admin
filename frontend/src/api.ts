@@ -54,6 +54,27 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Every row of a paginated list endpoint, page by page — for dropdown pickers,
+ * which must offer the WHOLE table. One call used to ask for pageSize=100/200/500,
+ * so any record past that cap could never be picked. The server clamps pageSize
+ * to 100, so ask for that and follow `total` until the last page.
+ */
+export async function fetchAll<T>(path: string, params: Record<string, string> = {}): Promise<T[]> {
+  const PAGE_SIZE = 100;
+  const out: T[] = [];
+  for (let page = 1; page <= 1000; page++) {
+    const query = new URLSearchParams({ ...params, page: String(page), pageSize: String(PAGE_SIZE) });
+    const sep = path.includes('?') ? '&' : '?';
+    const res = await api<{ items?: T[]; total?: number } | T[]>(`${path}${sep}${query}`);
+    const items = Array.isArray(res) ? res : (res.items ?? []);
+    out.push(...items);
+    const total = Array.isArray(res) ? items.length : (res.total ?? out.length);
+    if (items.length === 0 || out.length >= total) break;
+  }
+  return out;
+}
+
 export async function api<T = unknown>(
   path: string,
   options: { method?: string; body?: unknown } = {},

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, hasPermission } from '../api';
+import { api, fetchAll, hasPermission } from '../api';
 import { Badge, Button, Empty, Input, PageHeader, Table } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
@@ -23,6 +23,21 @@ interface DepartmentRow {
   _count?: { employees: number };
 }
 
+interface EmployeeOption {
+  id: string;
+  employeeNo: string;
+  fullName: string;
+}
+
+/** The department edit dialog's working copy — name/branch/head are saved together. */
+interface DeptEdit {
+  id: string;
+  code: string;
+  name: string;
+  branchId: string;
+  headEmployeeId: string;
+}
+
 type Mode =
   | { kind: 'editBranch'; row: Branch }
   | { kind: 'delBranch'; row: Branch; reason: string }
@@ -40,6 +55,9 @@ export default function Departments() {
   const [bForm, setBForm] = useState({ code: '', name: '', address: '', phone: '' });
   const [showDeptForm, setShowDeptForm] = useState(false);
   const [dForm, setDForm] = useState({ code: '', name: '', branchId: '' });
+  // Department edit (rename / branch / head assignment)
+  const [deptEdit, setDeptEdit] = useState<DeptEdit | null>(null);
+  const [employees, setEmployees] = useState<EmployeeOption[]>([]);
 
   const load = useCallback(() => {
     api<Branch[]>('/org/branches')
@@ -48,7 +66,14 @@ export default function Departments() {
     api<DepartmentRow[]>('/org/departments')
       .then(setDepts)
       .catch((e) => setError(e.message));
-  }, []);
+    // head picker: the whole directory, page by page (a capped page left later
+    // employees unbindable as head)
+    if (canManage) {
+      fetchAll<EmployeeOption>('/org/employees')
+        .then(setEmployees)
+        .catch(() => setEmployees([]));
+    }
+  }, [canManage]);
 
   useEffect(load, [load]);
 
@@ -72,6 +97,27 @@ export default function Departments() {
       setShowDeptForm(false);
       setDForm({ code: '', name: '', branchId: '' });
       toast('Department created');
+      load();
+    } catch (e) {
+      setModalError(e instanceof Error ? e.message : 'Failed');
+    }
+  };
+
+  const saveDept = async () => {
+    if (!deptEdit) return;
+    setModalError('');
+    try {
+      await api(`/org/departments/${deptEdit.id}`, {
+        method: 'PATCH',
+        body: {
+          name: deptEdit.name.trim(),
+          // null clears the link — an unset branch/head is a real state, not "leave as is"
+          branchId: deptEdit.branchId || null,
+          headEmployeeId: deptEdit.headEmployeeId || null,
+        },
+      });
+      setDeptEdit(null);
+      toast('Department updated');
       load();
     } catch (e) {
       setModalError(e instanceof Error ? e.message : 'Failed');
@@ -226,6 +272,21 @@ export default function Departments() {
             <td className="px-4 py-3 text-center">
               {canManage && (
                 <div className="flex flex-wrap justify-center gap-1.5">
+                  <button
+                    className="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50"
+                    onClick={() => {
+                      setModalError('');
+                      setDeptEdit({
+                        id: d.id,
+                        code: d.code,
+                        name: d.name,
+                        branchId: d.branch?.id ?? '',
+                        headEmployeeId: d.headEmployee?.id ?? '',
+                      });
+                    }}
+                  >
+                    Edit
+                  </button>
                   <button className="text-xs px-2 py-1 rounded border border-yellow-300 text-yellow-700 hover:bg-yellow-50" onClick={() => toggleDept(d)}>
                     {d.isActive ? 'Deactivate' : 'Activate'}
                   </button>
@@ -261,6 +322,55 @@ export default function Departments() {
           </tr>
         ))}
       </Table>
+
+      {/* Edit department — rename, move branch, bind a head employee */}
+      {deptEdit && (
+        <Modal title={`Edit department — ${deptEdit.code}`} error={modalError} onClose={() => { setDeptEdit(null); setModalError(''); }}>
+          <div className="space-y-3">
+            <div>
+              <label htmlFor="departments-dept-code" className="block text-xs text-gray-500 mb-1">Code (immutable)</label>
+              <Input id="departments-dept-code" value={deptEdit.code} disabled />
+            </div>
+            <div>
+              <label htmlFor="departments-dept-name-2" className="block text-xs text-gray-500 mb-1">Department name *</label>
+              <Input id="departments-dept-name-2" value={deptEdit.name} onChange={(e) => setDeptEdit({ ...deptEdit, name: e.target.value })} />
+            </div>
+            <div>
+              <label htmlFor="departments-dept-branch" className="block text-xs text-gray-500 mb-1">Branch</label>
+              <select
+                id="departments-dept-branch"
+                className="border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-gold/60 focus:border-gold w-full"
+                value={deptEdit.branchId}
+                onChange={(e) => setDeptEdit({ ...deptEdit, branchId: e.target.value })}
+              >
+                <option value="">— No branch —</option>
+                {branches.filter((b) => b.isActive || b.id === deptEdit.branchId).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="departments-dept-head" className="block text-xs text-gray-500 mb-1">Department head</label>
+              <select
+                id="departments-dept-head"
+                className="border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-gold/60 focus:border-gold w-full"
+                value={deptEdit.headEmployeeId}
+                onChange={(e) => setDeptEdit({ ...deptEdit, headEmployeeId: e.target.value })}
+              >
+                <option value="">— No head assigned —</option>
+                {employees.map((emp) => (
+                  <option key={emp.id} value={emp.id}>{emp.employeeNo} — {emp.fullName}</option>
+                ))}
+              </select>
+              <p className="text-xs text-gray-400 mt-1.5">
+                The head is the department's approving manager — they see this department's requests in their approval inbox.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="ghost" onClick={() => setDeptEdit(null)}>Cancel</Button>
+              <Button onClick={saveDept} disabled={deptEdit.name.trim().length < 2}>Save Changes</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
 
       {/* Edit branch modal */}
       {mode?.kind === 'editBranch' && (

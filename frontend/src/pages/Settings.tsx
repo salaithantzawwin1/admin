@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { api, getToken, hasPermission } from '../api';
+import { api, fetchAll, getToken, hasPermission } from '../api';
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
@@ -533,7 +533,7 @@ export default function Settings() {
       .catch(() => {});
     loadJoins();
     if (tab === 'telegram' || tab === 'joins') {
-      api<PickUser[]>('/users?pageSize=100').then((r) => setJoinUsers((r as { items?: PickUser[] }).items ?? (r as unknown as PickUser[]))).catch(() => {});
+      fetchAll<PickUser>('/users').then(setJoinUsers).catch(() => {});
       api<PickDriver[]>('/fleet/drivers').then(setJoinDrivers).catch(() => {});
     }
   }, [loadJoins, tab]);

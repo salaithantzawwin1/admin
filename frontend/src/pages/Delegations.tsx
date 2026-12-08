@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, getUser } from '../api';
+import { api, fetchAll, getUser } from '../api';
 import { fmtDateTime } from '../util/yangonTime';
 import { Badge, Button, Card, Empty, Input, PageHeader, Select } from '../components/ui';
 import { NavGlyph } from '../components/NavIcons';
@@ -39,8 +39,9 @@ export default function Delegations() {
 
   useEffect(() => {
     load();
-    api<{ items: UserRow[] }>('/users?pageSize=100')
-      .then((r) => setUsers(r.items))
+    // every account — one page of 100 left the rest unpickable
+    fetchAll<UserRow>('/users')
+      .then(setUsers)
       .catch(() => {});
   }, [load]);
 

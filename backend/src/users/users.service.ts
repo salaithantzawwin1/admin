@@ -3,16 +3,38 @@ import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { LoginThrottleService } from '../auth/login-throttle.service';
-import { RoleName, UserStatus } from '@prisma/client';
+import { Prisma, RoleName, UserStatus } from '@prisma/client';
 import { assertStrongPassword } from '../util/password-policy';
 
 @Injectable()
 export class UsersService {
   constructor(private prisma: PrismaService, private audit: AuditService, private loginThrottle: LoginThrottleService) {}
 
-  async list(page = 1, pageSize = 25) {
+  async list(
+    page = 1,
+    pageSize = 25,
+    filters: { q?: string; role?: RoleName; status?: UserStatus; unlinked?: boolean } = {},
+  ) {
+    const { q, role, status, unlinked } = filters;
+    // Filtered in SQL over the whole table: the page is only a window, so a
+    // search never misses matches that live past the first page.
+    const where: Prisma.UserWhereInput = {
+      ...(status ? { status } : {}),
+      ...(unlinked ? { employee: null } : {}),
+      ...(role ? { userRoles: { some: { role: { name: role } } } } : {}),
+      ...(q
+        ? {
+            OR: [
+              { username: { contains: q, mode: 'insensitive' } },
+              { fullName: { contains: q, mode: 'insensitive' } },
+              { email: { contains: q, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
     const [items, total] = await this.prisma.$transaction([
       this.prisma.user.findMany({
+        where,
         orderBy: { username: 'asc' },
         skip: (page - 1) * pageSize,
         take: pageSize,
@@ -23,7 +45,7 @@ export class UsersService {
           userRoles: { select: { role: { select: { name: true } } } },
         },
       }),
-      this.prisma.user.count(),
+      this.prisma.user.count({ where }),
     ]);
     return {
       items: items.map((u) => ({

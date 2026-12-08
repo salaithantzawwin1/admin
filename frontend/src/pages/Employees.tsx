@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
-import { api } from '../api';
-import { Badge, Button, Empty, Input, PageHeader, Select, Table, statusColor } from '../components/ui';
-import { hasPermission } from '../api';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api, fetchAll, hasPermission } from '../api';
+import { Badge, Button, Card, Empty, Input, PageHeader, Select, Table, statusColor } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { PasswordStrength, passwordHint } from '../components/PasswordStrength';
 import { toast } from '../components/Toast';
@@ -48,6 +47,9 @@ interface IssuedItem {
 }
 
 const ROLES = ['SYSTEM_ADMIN', 'ADMINISTRATION', 'DEPARTMENT_HEAD', 'PURCHASING', 'FINANCE', 'MANAGEMENT', 'MAINTENANCE_COORDINATOR', 'EMPLOYEE'];
+
+/** One page of the directory — a view size, not a ceiling on the head-count. */
+const PAGE_SIZE = 25;
 
 /** Friendly labels — raw codes (DEPARTMENT_HEAD) read like error dumps in a chip. */
 const ROLE_LABELS: Record<string, string> = {
@@ -97,26 +99,77 @@ export default function Employees() {
   const [confirmText, setConfirmText] = useState('');
   const [error, setError] = useState('');
   const [modalError, setModalError] = useState(''); // submit errors show inside the dialog, not on the page
+  // Directory filters run ON THE SERVER: the API returns one page (25 rows), so a
+  // filter has to narrow the WHOLE directory — filtering just the loaded page
+  // made every record past the page size unreachable.
+  const [q, setQ] = useState('');
+  const [debouncedQ, setDebouncedQ] = useState('');
+  const [deptFilter, setDeptFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
 
-  const load = useCallback(() => {
-    api<{ items: EmployeeRow[] }>('/org/employees?pageSize=100')
-      .then((r) => setRows(r.items))
-      .catch((e) => setError(e.message));
+  // one request per pause, not one per keystroke
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQ(q.trim()), 300);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  // a new filter starts at page 1 — page 3 of the old result set is meaningless
+  useEffect(() => { setPage(1); }, [debouncedQ, deptFilter, statusFilter]);
+
+  // pickers load once — a page change must not refetch them
+  const loadMaster = useCallback(() => {
+    // every department, active or not: its employees are still in the directory
     api<DepartmentLite[]>('/org/departments')
-      .then((r) => setDepts(r.filter((d) => d.isActive)))
+      .then((r) => setDepts(r))
       .catch(() => undefined);
     api<BranchLite[]>('/org/branches')
       .then((r) => setBranches(r.filter((b) => b.isActive)))
       .catch(() => undefined);
   }, []);
 
-  useEffect(load, [load]);
+  const load = useCallback(() => {
+    setLoading(true);
+    const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
+    if (debouncedQ) params.set('q', debouncedQ);
+    if (deptFilter) params.set('departmentId', deptFilter);
+    if (statusFilter) params.set('status', statusFilter);
+    api<{ items: EmployeeRow[]; total: number }>(`/org/employees?${params}`)
+      .then((r) => { setRows(r.items); setTotal(r.total); })
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false));
+  }, [page, debouncedQ, deptFilter, statusFilter]);
 
-  /** User accounts without an employee link — candidates for "Link existing user". */
-  const loadLinkableUsers = () =>
-    api<{ items: { id: string; username: string; fullName: string }[] }>('/users?pageSize=100')
-      .then((r) => setAllUsers(r.items ?? []))
-      .catch(() => setAllUsers([]));
+  useEffect(load, [load]);
+  useEffect(loadMaster, [loadMaster]);
+
+  // a page past the end (delete/filter race) snaps back to the last real one
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  useEffect(() => { if (page > pageCount) setPage(pageCount); }, [page, pageCount]);
+
+  const deptOptions = useMemo(
+    () => depts
+      .map((d) => [d.id, d.name] as [string, string])
+      .sort((a, b) => a[1].localeCompare(b[1])),
+    [depts],
+  );
+
+  const filtersOn = !!(q.trim() || deptFilter || statusFilter);
+
+  /**
+   * Accounts with no employee yet — candidates for "Link existing user".
+   * Every page of them: the picker used to stop at the first 100 accounts, so
+   * later ones could never be linked from here.
+   */
+  const loadLinkableUsers = async () => {
+    try {
+      setAllUsers(await fetchAll<{ id: string; username: string; fullName: string }>('/users', { unlinked: '1' }));
+    } catch {
+      setAllUsers([]);
+    }
+  };
 
   const create = async () => {
     setFormError('');
@@ -313,7 +366,7 @@ export default function Employees() {
                 <label htmlFor="employees-department" className="block text-xs text-gray-500 mb-1">Department</label>
                 <Select id="employees-department" value={form.departmentId} onChange={(e) => setForm({ ...form, departmentId: e.target.value })}>
                   <option value="">— Department —</option>
-                  {depts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  {depts.filter((d) => d.isActive).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </Select>
               </div>
               <div>
@@ -431,13 +484,49 @@ export default function Employees() {
         </Modal>
       )}
 
+      {/* filters — search covers number, name, role, contact, login and department */}
+      <Card className="p-4 mb-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <Input
+            placeholder="Search no / name / position / phone / username…"
+            aria-label="Search employees"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+          <Select value={deptFilter} aria-label="Filter employees by department" onChange={(e) => setDeptFilter(e.target.value)}>
+            <option value="">All departments</option>
+            {deptOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </Select>
+          <Select value={statusFilter} aria-label="Filter employees by status" onChange={(e) => setStatusFilter(e.target.value)}>
+            <option value="">All statuses</option>
+            <option value="ACTIVE">ACTIVE</option>
+            <option value="INACTIVE">INACTIVE</option>
+          </Select>
+        </div>
+        {filtersOn && (
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-gray-500">
+            <span>{total} employee{total === 1 ? '' : 's'} match</span>
+            <button
+              type="button"
+              className="text-yellow-700 hover:underline"
+              onClick={() => { setQ(''); setDeptFilter(''); setStatusFilter(''); }}
+            >
+              Clear filters
+            </button>
+          </div>
+        )}
+      </Card>
+
       <Table
         head={['No', 'Name', 'Department', 'Position', 'Linked User', 'Roles', 'Status', 'Actions']}
         minWidth={1000}
       >
-        {rows.length === 0 && <tr><td colSpan={8}><Empty /></td></tr>}
+        {loading && rows.length === 0 && <tr><td colSpan={8}><Empty label="Loading…" /></td></tr>}
+        {!loading && rows.length === 0 && (
+          <tr><td colSpan={8}><Empty label={filtersOn ? 'No employees match the filters' : 'No employees yet'} /></td></tr>
+        )}
         {rows.map((e0) => (
-          <tr key={e0.id} className={`hover:bg-gray-50 ${e0.status !== 'ACTIVE' ? 'opacity-60' : ''}`}>
+          <tr key={e0.id} className={`hover:bg-gray-50 align-middle [&>td]:h-14 ${e0.status !== 'ACTIVE' ? 'opacity-60' : ''}`}>
             <td className="px-4 py-3 font-mono text-xs text-gray-600 whitespace-nowrap">{e0.employeeNo}</td>
             <td className="px-4 py-3 font-medium text-gray-800">{e0.fullName}</td>
             <td className="px-4 py-3">{e0.department?.name ?? '—'}</td>
@@ -462,7 +551,7 @@ export default function Employees() {
             <td className="px-4 py-3 text-center"><Badge color={statusColor(e0.status)}>{e0.status}</Badge></td>
             <td className="px-4 py-3 text-center">
               {canManage && (
-                <div className="flex flex-wrap justify-center gap-1.5">
+                <div className="flex flex-nowrap justify-center gap-1.5">
                   <button
                     className="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50"
                     onClick={() => {
@@ -512,6 +601,18 @@ export default function Employees() {
           </tr>
         ))}
       </Table>
+
+      {(total > 0 || filtersOn) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
+          <span className="text-xs text-gray-400">
+            Page {page} of {pageCount} — {total} employee{total === 1 ? '' : 's'}
+          </span>
+          <div className="flex gap-2">
+            <Button variant="ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>‹ Prev</Button>
+            <Button variant="ghost" disabled={page >= pageCount} onClick={() => setPage(page + 1)}>Next ›</Button>
+          </div>
+        </div>
+      )}
 
       {/* Edit modal */}
       {edit && (

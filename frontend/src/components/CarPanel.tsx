@@ -76,6 +76,9 @@ interface Vehicle {
   vehicleNo: string;
   brandModel: string;
   status: string;
+  /** used by the assign-time type / capacity warning */
+  vehicleType?: string;
+  capacity?: number;
   /** departure recorded, no return yet — the server holds the car IN_USE */
   overdueReturn?: boolean;
 }
@@ -845,6 +848,16 @@ export function CarPanel({
 
       {showAssign && (() => {
         // tripStart/tripEnd/busyDrivers come from the unconditional top-level hook call
+        const picked = vehicles.find((v) => v.id === assignForm.vehicleId);
+        // Warnings mirror the server's assign() rule: a substitute type or more
+        // passengers than the car seats is allowed, but must be seen first.
+        const typeWarning = picked && car.vehicleTypeRequired && car.vehicleTypeRequired !== 'Any'
+          && picked.vehicleType && picked.vehicleType !== car.vehicleTypeRequired
+          ? `This is a ${picked.vehicleType}; the request asked for ${car.vehicleTypeRequired}.`
+          : '';
+        const paxWarning = picked && picked.capacity != null && (car.passengers ?? 1) > picked.capacity
+          ? `${car.passengers} passengers exceed ${picked.vehicleNo}'s ${picked.capacity} seats.`
+          : '';
         return (
         <div className="border-t border-gray-100 pt-4 mt-4">
           <div className="text-xs font-semibold text-gray-500 uppercase mb-2">Assign vehicle (Administration)</div>
@@ -852,7 +865,9 @@ export function CarPanel({
             <Select className="!w-56" value={assignForm.vehicleId} onChange={(e) => setAssignForm({ ...assignForm, vehicleId: e.target.value })}>
               <option value="">— Vehicle —</option>
               {vehicles.filter((v) => (v.status === 'AVAILABLE' || v.status === 'IN_USE') && !v.overdueReturn).map((v) => (
-                <option key={v.id} value={v.id}>{v.vehicleNo} — {v.brandModel} ({v.status})</option>
+                <option key={v.id} value={v.id}>
+                  {v.vehicleNo} — {v.brandModel} ({v.status}){v.capacity != null ? ` · ${v.capacity} seats` : ''}
+                </option>
               ))}
             </Select>
             <Select className="!w-48" value={assignForm.driverId} onChange={(e) => setAssignForm({ ...assignForm, driverId: e.target.value })}>
@@ -882,6 +897,12 @@ export function CarPanel({
               Assign
             </Button>
           </div>
+          {(typeWarning || paxWarning) && (
+            <div className="mt-2 space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status">
+              {typeWarning && <div>⚠ {typeWarning} Assign only if this substitute is intended.</div>}
+              {paxWarning && <div>⚠ {paxWarning}</div>}
+            </div>
+          )}
           {/* Shared trip (convoy): same car+driver as an overlapping request.
               The overlap error only appears WITHOUT the flag — with it, the
               group is stamped server-side and the driver sees both riders. */}

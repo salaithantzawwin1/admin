@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, getUser } from '../api';
-import { Badge, Button, Empty, Input, PageHeader, Table, statusColor } from '../components/ui';
+import { Badge, Button, Card, Empty, Input, PageHeader, Select, Table, statusColor } from '../components/ui';
 import { fmtDateTime } from '../util/yangonTime';
 import { Modal } from '../components/Modal';
 import { PasswordStrength } from '../components/PasswordStrength';
@@ -61,6 +61,10 @@ const sortedRoles = (roles: string[]) =>
 
 /** One hue per meaning: yellow = superuser, blue = admin office, green = leadership,
  *  gray = regular roles. (red stays reserved for Disable/Delete/status badges.) */
+/** One page of accounts — the server slices the WHOLE table, so this is a view
+ *  size, not a ceiling on how many accounts exist. */
+const PAGE_SIZE = 25;
+
 const ROLE_COLORS: Record<string, 'gray' | 'green' | 'red' | 'blue' | 'yellow'> = {
   SYSTEM_ADMIN: 'yellow',
   ADMINISTRATION: 'blue',
@@ -75,6 +79,25 @@ export default function Users() {
   const [modalError, setModalError] = useState(''); // submit errors show inside the dialog, not on the page
   const [form, setForm] = useState({ ...NEW_USER });
   const [unbindFor, setUnbindFor] = useState<UserRow | null>(null); // in-app confirm (replaces window.confirm)
+  // Filters run ON THE SERVER: the API returns one page (25 rows), so a filter
+  // has to narrow the WHOLE account table — filtering only the loaded page made
+  // every account past the page size unreachable.
+  const [q, setQ] = useState('');
+  const [debouncedQ, setDebouncedQ] = useState('');
+  const [roleFilter, setRoleFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+
+  // one request per pause, not one per keystroke
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQ(q.trim()), 300);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  // a new filter starts at page 1 — page 3 of the old result set is meaningless
+  useEffect(() => { setPage(1); }, [debouncedQ, roleFilter, statusFilter]);
 
   // edit state
   const [edit, setEdit] = useState<UserRow | null>(null);
@@ -86,12 +109,24 @@ export default function Users() {
   const [confirmText, setConfirmText] = useState('');
 
   const load = useCallback(() => {
-    api<{ items: UserRow[] }>('/users?pageSize=100')
-      .then((r) => setRows(r.items))
-      .catch((e) => setError(e.message));
-  }, []);
+    setLoading(true);
+    const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
+    if (debouncedQ) params.set('q', debouncedQ);
+    if (roleFilter) params.set('role', roleFilter);
+    if (statusFilter) params.set('status', statusFilter);
+    api<{ items: UserRow[]; total: number }>(`/users?${params}`)
+      .then((r) => { setRows(r.items); setTotal(r.total); })
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false));
+  }, [page, debouncedQ, roleFilter, statusFilter]);
 
   useEffect(load, [load]);
+
+  // a page past the end (delete/filter race) snaps back to the last real one
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  useEffect(() => { if (page > pageCount) setPage(pageCount); }, [page, pageCount]);
+
+  const filtersOn = !!(q.trim() || roleFilter || statusFilter);
 
   const createUser = async () => {
     setModalError('');
@@ -271,15 +306,51 @@ export default function Users() {
         </Modal>
       )}
 
+      {/* filters — search covers username, name, email and role */}
+      <Card className="p-4 mb-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <Input
+            placeholder="Search username / name / email…"
+            aria-label="Search users"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+          <Select value={roleFilter} aria-label="Filter users by role" onChange={(e) => setRoleFilter(e.target.value)}>
+            <option value="">All roles</option>
+            {ALL_ROLES.map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
+          </Select>
+          <Select value={statusFilter} aria-label="Filter users by status" onChange={(e) => setStatusFilter(e.target.value)}>
+            <option value="">All statuses</option>
+            <option value="ACTIVE">ACTIVE</option>
+            <option value="DISABLED">DISABLED</option>
+          </Select>
+        </div>
+        {filtersOn && (
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-gray-500">
+            <span>{total} user{total === 1 ? '' : 's'} match</span>
+            <button
+              type="button"
+              className="text-yellow-700 hover:underline"
+              onClick={() => { setQ(''); setRoleFilter(''); setStatusFilter(''); }}
+            >
+              Clear filters
+            </button>
+          </div>
+        )}
+      </Card>
+
       <Table
         head={['Username', 'Full Name', 'Roles', 'Status', 'Telegram', 'Last Login', 'Actions']}
-        minWidth={960}
+        minWidth={1120}
       >
-        {rows.length === 0 && (
-          <tr><td colSpan={7}><Empty /></td></tr>
+        {loading && rows.length === 0 && (
+          <tr><td colSpan={7}><Empty label="Loading…" /></td></tr>
+        )}
+        {!loading && rows.length === 0 && (
+          <tr><td colSpan={7}><Empty label={filtersOn ? 'No users match the filters' : 'No users yet'} /></td></tr>
         )}
         {rows.map((u) => (
-          <tr key={u.id} className="hover:bg-gray-50">
+          <tr key={u.id} className="hover:bg-gray-50 align-middle [&>td]:h-14">
             <td className="px-4 py-3 font-medium text-gray-800 whitespace-nowrap">
               {u.username}
               {u.username === me?.username && <span className="ml-1 text-xs text-gray-400">(you)</span>}
@@ -316,7 +387,7 @@ export default function Users() {
             </td>
             <td className="px-4 py-3 text-gray-500 whitespace-nowrap">{u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : '—'}</td>
             <td className="px-4 py-3 text-center">
-              <div className="flex flex-wrap justify-center gap-1.5">
+              <div className="flex flex-nowrap justify-center gap-1.5">
                 <button className="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50" onClick={() => openEdit(u)}>Edit</button>
                 <button className="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50" onClick={() => { setResetFor(u); setNewPassword(''); setForceChange(true); setModalError(''); }}>Password</button>
                 {(u.lockedSeconds ?? 0) > 0 && (
@@ -356,6 +427,18 @@ export default function Users() {
           </tr>
         ))}
       </Table>
+
+      {(total > 0 || filtersOn) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
+          <span className="text-xs text-gray-400">
+            Page {page} of {pageCount} — {total} user{total === 1 ? '' : 's'}
+          </span>
+          <div className="flex gap-2">
+            <Button variant="ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>‹ Prev</Button>
+            <Button variant="ghost" disabled={page >= pageCount} onClick={() => setPage(page + 1)}>Next ›</Button>
+          </div>
+        </div>
+      )}
 
       {/* Edit modal */}
       {edit && (

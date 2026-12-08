@@ -29,8 +29,9 @@ class DepartmentDto {
 
 class DepartmentUpdateDto {
   @IsOptional() @IsString() @MinLength(2) @MaxLength(128) name?: string;
-  @IsOptional() @IsString() branchId?: string;
-  @IsOptional() @IsString() headEmployeeId?: string;
+  // null clears the link ("no branch" / "no head") — @IsOptional lets null through
+  @IsOptional() @IsString() branchId?: string | null;
+  @IsOptional() @IsString() headEmployeeId?: string | null;
   @IsOptional() @IsBoolean() isActive?: boolean;
 }
 
@@ -99,8 +100,22 @@ export class OrgController {
   // org.read was an OR-leg here, so roles like FINANCE (legacy org.read seed)
   // saw the full employee list despite Employees being unticked in the matrix.
   @RequirePermissions(PERMISSIONS.EMPLOYEES_READ)
-  employees(@Query('page') page?: string, @Query('pageSize') pageSize?: string, @Query('departmentId') departmentId?: string) {
-    return this.org.listEmployees(Number(page || 1), Math.min(100, Number(pageSize || 25)), departmentId);
+  employees(
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('departmentId') departmentId?: string,
+    @Query('q') q?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.org.listEmployees(
+      // NaN from a hand-typed ?page= would otherwise reach Prisma as skip: NaN
+      Math.max(1, Number(page) || 1),
+      Math.min(100, Math.max(1, Number(pageSize) || 25)),
+      departmentId || undefined,
+      // a blank box is "no search", not "match everything"
+      q?.trim() || undefined,
+      status === 'ACTIVE' || status === 'INACTIVE' ? status : undefined,
+    );
   }
 
   // ----- write: SYSTEM_ADMIN or ADMINISTRATION -----

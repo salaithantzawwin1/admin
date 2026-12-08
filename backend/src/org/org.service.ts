@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
-import { RoleName } from '@prisma/client';
+import { Prisma, RoleName } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { assertStrongPassword } from '../util/password-policy';
@@ -45,16 +45,64 @@ export class OrgService {
     return dept;
   }
 
-  async updateDepartment(id: string, data: { name?: string; branchId?: string; headEmployeeId?: string; isActive?: boolean }, actor: Actor) {
+  async updateDepartment(id: string, data: { name?: string; branchId?: string | null; headEmployeeId?: string | null; isActive?: boolean }, actor: Actor) {
     const old = await this.mustFindDepartment(id);
+    // binding a head that does not exist would only fail later, in Prisma
+    if (data.headEmployeeId) await this.mustFindEmployee(data.headEmployeeId);
     const dept = await this.prisma.department.update({ where: { id }, data });
     await this.audit.log({ ...actor, action: 'DEPARTMENT_UPDATED', module: 'ORG', recordId: id, oldValue: old, newValue: data });
     return dept;
   }
 
   // ---------- Employees ----------
-  async listEmployees(page = 1, pageSize = 25, departmentId?: string) {
-    const where = departmentId ? { departmentId } : {};
+  async listEmployees(
+    page = 1,
+    pageSize = 25,
+    departmentId?: string,
+    q?: string,
+    status?: 'ACTIVE' | 'INACTIVE',
+  ) {
+    // Every filter is applied in SQL across the WHOLE directory, not the loaded
+    // page — otherwise a match on page 2 would read as "no results" and any
+    // record past the page size would be unreachable from the UI.
+    // Role names are an enum, so "dept head" cannot be matched with contains:
+    // readable labels map back to the enum values the directory stores.
+    const qLower = (q ?? '').toLowerCase();
+    const ROLE_ALIASES: [string, RoleName][] = [
+      ['system admin', 'SYSTEM_ADMIN'],
+      ['administration', 'ADMINISTRATION'],
+      ['department head', 'DEPARTMENT_HEAD'],
+      ['dept head', 'DEPARTMENT_HEAD'],
+      ['purchasing', 'PURCHASING'],
+      ['finance', 'FINANCE'],
+      ['management', 'MANAGEMENT'],
+      ['maintenance', 'MAINTENANCE_COORDINATOR'],
+      ['employee', 'EMPLOYEE'],
+    ];
+    const roleHits = qLower
+      ? ROLE_ALIASES.filter(([label]) => label.includes(qLower)).map(([, role]) => role)
+      : [];
+    const where: Prisma.EmployeeWhereInput = {
+      ...(departmentId ? { departmentId } : {}),
+      ...(status ? { status } : {}),
+      ...(q
+        ? {
+            OR: [
+              { employeeNo: { contains: q, mode: 'insensitive' } },
+              { fullName: { contains: q, mode: 'insensitive' } },
+              { position: { contains: q, mode: 'insensitive' } },
+              { email: { contains: q, mode: 'insensitive' } },
+              { phone: { contains: q, mode: 'insensitive' } },
+              { department: { name: { contains: q, mode: 'insensitive' } } },
+              { branch: { name: { contains: q, mode: 'insensitive' } } },
+              { user: { username: { contains: q, mode: 'insensitive' } } },
+              ...(roleHits.length > 0
+                ? [{ user: { userRoles: { some: { role: { name: { in: roleHits } } } } } }]
+                : []),
+            ],
+          }
+        : {}),
+    };
     const [items, total] = await this.prisma.$transaction([
       this.prisma.employee.findMany({
         where,

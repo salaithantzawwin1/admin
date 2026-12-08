@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ApiError, api, getToken, hasPermission } from '../api';
+import { ApiError, api, fetchAll, getToken, hasPermission } from '../api';
 import { Badge, Button, Card, Empty, Input, PageHeader, Select } from '../components/ui';
 import { RichTextEditor } from '../components/RichTextEditor';
 import { Modal } from '../components/Modal';
@@ -850,8 +850,9 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
     if (!hasPermission('announcements.manage')) return;
     api<{ id: string; name: string }[]>('/org/departments').then((r) => setOrg((o) => ({ ...o, departments: r }))).catch(() => {});
     api<{ id: string; name: string }[]>('/org/branches').then((r) => setOrg((o) => ({ ...o, branches: r }))).catch(() => {});
-    api<{ items: { id: string; fullName: string; username: string }[] }>('/users?pageSize=500')
-      .then((r) => setOrg((o) => ({ ...o, users: r.items ?? [] }))).catch(() => {});
+    // every account, page by page — a single capped page hid the rest from the picker
+    fetchAll<{ id: string; fullName: string; username: string }>('/users')
+      .then((users) => setOrg((o) => ({ ...o, users }))).catch(() => {});
   }, []);
   useEffect(loadOrg, [loadOrg]);
 
