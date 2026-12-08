@@ -191,7 +191,7 @@ A trip started and returned on the same day appears in both **Started** and **Re
 
 *Re-verified against the code at `b8a5739` on 2026-12-08. The corrections folded into the steps below (vehicle index is required, the start claim cannot be status-based, the release path must respect a future booking, `expireStaleRequests()` needs no change, `share` partner state) are part of the plan, not separate findings.*
 
-*Status: Step 1 shipped in `b8a5739`, Step 2 (ferry eligibility, vehicle index, release path) shipped in `d04ff2a`, Step 3 (share, caption, convoy ETA and double-approve guards, tests green) committed in `1d502a9` and not yet deployed at the time of this note.*
+*Status: Step 1 shipped in `b8a5739`, Step 2 (ferry eligibility, vehicle index, release path) shipped in `d04ff2a`, Step 3 (share, caption, convoy ETA and double-approve guards) committed in `1d502a9`, Step 4 (data correctness and copy) committed in `d4c02bb` — Steps 3-4 are not yet deployed at the time of this note.*
 
 ### Step 1 — Protect an armed odometer capture and its requester delay (P1-1, P1-4) — **DONE in `b8a5739`**
 
@@ -226,7 +226,7 @@ The checks below are kept as the record of what shipped; each was verified in th
 - `WorkflowService.approve()`: make the `requestDocument.update` inside the existing `$transaction` conditional — `updateMany({ where: { id, status: 'PENDING_APPROVAL', currentLevel: request.currentLevel }, data: … })` — and throw `ConflictException` when `count === 0` **inside** that transaction, so the `ApprovalAction` row and `mirrorStatus()` write roll back too. Returning a conflict after the transaction would leave a second approval on record. `autoSignAdministration()` should be re-read after the conditional write rather than reusing the pre-check; add a test with two concurrent approvals.
 - Tests: share without a partner refused; caption-number accepted; convoy ETA has no clash; double approve writes one action.
 
-### Step 4 — Data correctness and copy (P2-6, P3-1, P3-4)
+### Step 4 — Data correctness and copy (P2-6, P3-1, P3-4) — **DONE in `d4c02bb` (not yet deployed)**
 
 - `endByAdmin()`: bump/recompute mileage and stamp `endOdoAt` from an existing `endOdoKm`.
 - Ferry start-card body: drop "Photo attached.".
