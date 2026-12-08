@@ -1,8 +1,8 @@
 # Car Request / Approve + Ferry — End-to-End Audit and Fix Plan
 
-**Date:** 2026-12-08 · **Build audited:** `e211c83` (production and testing in sync) · **Author:** audit run against the live backend and PostgreSQL
+**Date:** 2026-12-08 · **Build audited:** `b8a5739` (production and testing in sync) · **Author:** audit run against the live backend and PostgreSQL
 **Scope:** Car Request from creation through approval, assignment, driver acknowledgment, odometer gate, return and close-out; Ferry from `/ferry` pick through the start and return legs, corrections and admin close-out.
-**Method:** full read of the state machines and guards in `cars.service.ts`, `telegram.service.ts`, `trip-reminders.service.ts`, `ferry.service.ts`, `ferry-telegram.service.ts`, `ferry-reminders.service.ts`, `telegram-car-actions.service.ts`, `workflow.service.ts`, `overdue.util.ts`, `cars.module.ts`, both controllers; plus 13 invariant queries against the live DB.
+**Method:** full read of the state machines and guards in `cars.service.ts`, `telegram.service.ts`, `trip-reminders.service.ts`, `ferry.service.ts`, `ferry-telegram.service.ts`, `ferry-reminders.service.ts`, `telegram-car-actions.service.ts`, `workflow.service.ts`, `overdue.util.ts`, `cars.module.ts`, both controllers; plus 12 invariant checks against the live DB.
 
 **Not covered:** the React front-end screens (only the copy audited earlier), Telegram transport itself, and load/concurrency testing beyond code inspection. No production data was modified.
 
@@ -55,12 +55,12 @@
 | Odometer reading without its photo | **0** |
 | Live assignment without a driver | **0** |
 | `CarRequest` vehicle/driver differing from its live assignment | **0** |
-| `car_assignments` | 97 total, 0 live, 10 with start km, 11 with end km |
+| `car_assignments` | 100 total, 3 live, 13 with start km, 14 with end km |
 | `car_trips` | **0 rows** |
 | Ferry trips | 5, all CLOSED, 4 with both readings |
-| Last 30 days | 29 assignments, 19 Ready taps, only 10 with a departure reading |
+| Last 30 days | 32 assignments, 22 Ready taps, only 13 with a departure reading |
 
-The invariants are clean: no half-released car, no double-held vehicle, no negative distance. The weak spot is not the stored state but **how often trips carry readings**: 9 of 19 Ready taps in 30 days have no departure km, and `car_trips` is never written by the Telegram path.
+The invariants are clean: no half-released car, no double-held vehicle, no negative distance. The weak spot is not the stored state but **how often trips carry readings**: 9 of 22 Ready taps in 30 days have no departure km (~41%), and `car_trips` is never written by the Telegram path.
 
 ---
 
@@ -68,7 +68,7 @@ The invariants are clean: no half-released car, no double-held vehicle, no negat
 
 Severity: **P1** = can free/close a car while it is physically out (safety/availability); **P2** = wrong data or a check that can be bypassed; **P3** = copy, consistency, or low-probability edge.
 
-### P1-1 — A Ready tap leaves no departure evidence until the odometer capture finishes
+### P1-1 — A Ready tap leaves no departure evidence until the odometer capture finishes — **SHIPPED in `b8a5739`**
 
 `askOdometer()` arms the capture and persists `pendingOdoStage = 'READY'`, but does **not** set `driverArrivedAt`, `startOdoKm` or `startOdoAt`. Every "is the car out?" predicate ignores the armed capture:
 
@@ -82,10 +82,10 @@ So for a driver who taps **Ready** (car physically gone) and has not yet sent th
 - `expireStaleRequests()` then cancels the re-queued request 24 h later ("unserved");
 - `assertVehicleNotHeld()` cannot block a new assignment of that car.
 
-Evidence this is not theoretical: 29 assignments in the last 30 days, **19 Ready stamps but only 10 departure readings** (47% of Ready taps have no km), and the janitor produced 7 `VEHICLE_AUTO_FREED`, 4 `DRIVER_AUTO_FREED`, 2 `CAR_TRIP_WINDOW_RELEASED`, 2 `REQUEST_AUTO_EXPIRED` and 4 `REQUEST_AUTO_COMPLETED` in 7 days. The gate deliberately stops the stage from being stamped on tap; the safety predicates were not taught about the new "armed" middle state.
+Evidence this was not theoretical: 32 assignments in the last 30 days, **22 Ready stamps but only 13 departure readings** (41% of Ready taps have no km), and the janitor produced 7 `VEHICLE_AUTO_FREED`, 4 `DRIVER_AUTO_FREED`, 2 `CAR_TRIP_WINDOW_RELEASED`, 2 `REQUEST_AUTO_EXPIRED` and 4 `REQUEST_AUTO_COMPLETED` in 7 days. The gate deliberately stops the stage from being stamped on tap; the safety predicates were not taught about the new "armed" middle state.
 
 **Impact:** a car on the road can be offered to the next requester, and the driver's real trip can be cancelled as "unserved". This is the same failure class as CAR-202611-0039 that the overdue guard exists to prevent.
-**Fix:** treat an armed READY capture — `pendingOdoStage === 'READY'` only, never `BACK` — as departure evidence in every predicate (see Plan step 1) without stamping the stage. `expireStaleRequests()` needs no change: its `APPROVED` branch already skips any request whose assignment has `releasedAt: null`, so stopping the release also stops the expiry.
+**Fix (shipped in `b8a5739`):** `outOnRoadWhere` and `isOutOnRoad()` now count `pendingOdoStage: 'READY'` as departure evidence (never `BACK`), `renormalizeVehicleStatuses()` imports `liveRideWhere` instead of copying the rule, and `releaseExpired()` holds such a row. `expireStaleRequests()` needed no change: its `APPROVED` branch already skips any request whose assignment has `releasedAt: null`, so stopping the release also stops the expiry.
 
 ### P1-2 — The ferry picker refuses cars that are only reserved for a later car trip
 
@@ -98,7 +98,7 @@ Evidence this is not theoretical: 29 assignments in the last 30 days, **19 Ready
 `startForDriver()` runs four independent reads (driver trip, driver ride, vehicle ride, vehicle ferry) and then a transaction that creates the row and updates statuses without re-checking or conditioning on `vehicle.status`. The only DB uniqueness is `ferry_one_open_per_driver` — a hand-written partial index in `prisma/migrations/20261201120000_ferry_trips/migration.sql`; there is **no** vehicle counterpart, even though the code comment above the `P2002` catch calls "the partial unique index" the real guard (it can only fire for the driver). Two drivers picking the same car at the same moment both pass and create two OPEN trips; the second `IN_USE` write is a no-op, and the first return releases the car while the second trip is still "open".
 **Fix:** inside the transaction, re-check the car's `liveRideWhere` and claim it with the partial unique index `ferry_trips(vehicleId) WHERE status = 'OPEN'` (required, hand-written migration), aborting on `P2002`. A status-conditional `updateMany` cannot be the guard once P1-2 lets a car that is `IN_USE` for a later booking start a ferry trip.
 
-### P1-4 — A requester delay cannot be recorded while the Ready capture is armed, and the janitor ignores the delay column
+### P1-4 — A requester delay cannot be recorded while the Ready capture is armed, and the janitor ignores the delay column — **SHIPPED in `b8a5739`**
 
 The requester's ⏰ 15/30-minute delay is the safety net for exactly the P1-1 window (driver parked, car out, plan about to expire), and in that window it cannot be used:
 
@@ -112,7 +112,7 @@ Independently, the janitor never reads the delay column: `releaseExpired()` (`tr
 Data: the four rows still carrying a `pendingOdoStage` (READY 2, BACK 2) all have `releasedAt` set and `requesterDelayUntil` null.
 
 **Impact:** the one lever the requester is given for a late pickup is unavailable precisely when the trip is unprotected, and it would not extend the janitor's window even if it were recorded.
-**Fix:** treat an armed READY capture as arrival for the delay guard, send the delay card when the capture is armed (not only when it completes), and give `releaseExpired()` the same effective end the pickers use (see Plan step 1).
+**Fix (shipped in `b8a5739`):** `applyRequesterDelay()` accepts the report on an armed READY capture (`pendingOdoStage === 'READY'` and not released/back); the `rlate:*` card moved into `sendRequesterReadyCard()`, sent on the Ready tap and again (deduped per assignment) when the capture completes; `releaseExpired()` skips a row while `requesterDelayUntil` has not passed; and a delay on a released row now says "released — re-assign" rather than "trip already closed".
 
 ### P2-1 — `share: true` bypasses every overlap check, even when nothing overlaps
 
@@ -133,7 +133,7 @@ The branch runs **before** the `captionKm` is considered, so a driver who alread
 
 ### P2-3 — `attachEnd()` can close a ferry trip with no departure reading
 
-`complete = nextKm != null && !!stored`; there is no requirement that `startOdoKm` exists. The return response then computes `(nextKm as number) - (trip.startOdoKm as number)` → `NaN`, and the trip becomes CLOSED with half a record. The Telegram routing normally prevents this (END is only chosen once the start is complete), but the service is also reachable from admin flows and is the module's contract boundary.
+`complete = nextKm != null && !!stored`; there is no requirement that `startOdoKm` exists. The trip is then CLOSED with half a record, and `distanceKm` is computed as `nextKm - startOdoKm` where `startOdoKm` is null — JS coerces null to 0, so the reported distance is the **whole odometer reading** (not `NaN`, and not a small wrong number). The Telegram routing normally prevents this (END is only chosen once the start is complete), but the service is also reachable from admin flows and is the module's contract boundary.
 **Fix:** require a recorded departure before an END leg can complete (`ConflictException` otherwise), and compute distance defensively.
 
 ### P2-4 — A convoy delay is reported as a "driver clash"
@@ -168,8 +168,11 @@ The branch runs **before** the `captionKm` is considered, so a driver who alread
 
 ### P3-4 — Ferry digest quirks
 
-A trip started and returned on the same day appears in both **Started** and **Returned** (the Started query includes CLOSED trips) — counts are honest but the trip reads twice. `quietHours` is `hour < 7 || hour > 18`, i.e. 18:00–19:00 is treated as quiet while the comment says 07:00–19:00. Neither affects data.
-**Fix:** exclude CLOSED from the Started list (or label it "Departed"), and use `hour >= 19`.
+A trip started and returned on the same day appears in both **Started** and **Returned** (the Started query includes CLOSED trips) — counts are honest but the trip reads twice.
+
+*(Correction: the quiet-hours code is NOT a bug. `yangonNow().getUTCHours()` is an integer Yangon hour and `hour < 7 || hour > 18` leaves 07:00–18:59 active, which matches the comment's 07:00–19:00 window. An earlier draft claimed 18:00–19:00 was silent; it is not.)*
+
+**Fix:** exclude CLOSED from the Started list (or label it "Departed").
 
 ### P3-5 — Ferry `/cancel` is destructive past the mis-start case
 
@@ -186,9 +189,13 @@ A trip started and returned on the same day appears in both **Started** and **Re
 
 ## 4. Fix plan
 
-*Re-verified against the code at `e211c83` on 2026-12-08. The corrections folded into the steps below (vehicle index is required, the start claim cannot be status-based, the release path must respect a future booking, `expireStaleRequests()` needs no change, `share` partner state) are part of the plan, not separate findings.*
+*Re-verified against the code at `b8a5739` on 2026-12-08. The corrections folded into the steps below (vehicle index is required, the start claim cannot be status-based, the release path must respect a future booking, `expireStaleRequests()` needs no change, `share` partner state) are part of the plan, not separate findings.*
 
-### Step 1 — Protect an armed odometer capture and its requester delay (P1-1, P1-4) — highest priority, small diff
+*Status: Step 1 shipped in `b8a5739`, Step 2 (ferry eligibility, vehicle index, release path) shipped in `d04ff2a`, Step 3 (share, caption, convoy ETA and double-approve guards, tests green) committed in `1d502a9` and not yet deployed at the time of this note.*
+
+### Step 1 — Protect an armed odometer capture and its requester delay (P1-1, P1-4) — **DONE in `b8a5739`**
+
+The checks below are kept as the record of what shipped; each was verified in the deployed `b8a5739` build.
 
 - Add a shared predicate in `overdue.util.ts`, e.g. `departureArmedWhere = { pendingOdoStage: 'READY', driverBackAtOfficeAt: null, releasedAt: null }`, and include it in `outOnRoadWhere`'s OR and in `isOutOnRoad()` (`pendingOdoStage === 'READY'`).
 - `renormalizeVehicleStatuses()`: it does not import the shared predicate — replace its inline OR (`trip-reminders.service.ts:638`) with `liveRideWhere`, so the armed capture arrives with the rest instead of being a sixth copy of the rule.
@@ -200,7 +207,7 @@ A trip started and returned on the same day appears in both **Started** and **Re
 - When a delay is refused on a row that is already `releasedAt`, answer "released / re-assign", not "trip already closed".
 - Tests: `odo-pending-sweep`/`overdue-return` additions — armed READY is held, not freed; Noted-only still auto-completes; armed BACK still holds; a delay is accepted on an armed READY row but not before it; the janitor holds a row whose `requesterDelayUntil` has not passed.
 
-### Step 2 — Ferry eligibility, start race, END contract (P1-2, P1-3, P2-3)
+### Step 2 — Ferry eligibility, start race, END contract (P1-2, P1-3, P2-3) — **DONE in `d04ff2a`**
 
 - One eligibility rule in `ferry-telegram.service.ts` `freeCars()`, `ferry.service.ts` `startForDriver()` and `correct()`: no `liveRideWhere` assignment for the car, no OPEN ferry trip, status not `UNDER_MAINTENANCE`/`OUT_OF_SERVICE`. **Do not require `status: 'AVAILABLE'`** — `assign()` sets `IN_USE` for a future booking, which is exactly the car P1-2 wants to allow. (The web ferry controller has no car picker; the two entry points above are the whole surface.)
 - The start claim **cannot** be `updateMany({ where: { id, status: 'AVAILABLE' } })`: a car reserved for a later car trip is `IN_USE`, so that claim would abort the start the new rule just allowed. Enforce one OPEN trip per car with a hand-written partial unique index and abort on its `P2002`:
@@ -211,7 +218,7 @@ A trip started and returned on the same day appears in both **Started** and **Re
 - `attachEnd()`: refuse to complete when `startOdoKm == null` (the bot only offers END after a complete START, but the service is the contract boundary and admin flows reach it directly); guard `distanceKm` for null.
 - Tests: two concurrent starts on one car (one wins), ferry start on a car with a later car booking, ending that ferry trip leaves the car `IN_USE` for the booking, START-missing END refused.
 
-### Step 3 — Close the bypasses (P2-1, P2-2, P2-4, P2-5)
+### Step 3 — Close the bypasses (P2-1, P2-2, P2-4, P2-5) — **DONE in `1d502a9` (not yet deployed)**
 
 - `assign()`: `share` requires an overlapping partner on the same car whose document is `APPROVED` **or** `IN_PROGRESS` — today the lookup requires `IN_PROGRESS`, so sharing with a booking that has not started finds no partner and stamps a fresh `sharedTripId` on a single row (an orphan group the janitor later clears) — and the same driver when both are set; otherwise `BadRequestException`. Do not stamp a group id when no partner was found; only then may the driver-clash skip (`!share` / `!carReq.sharedTripId` both bypass it today) stand.
 - `handlePhoto()`: use `captionKm` before the "number missing" reply on both legs.
@@ -241,7 +248,9 @@ A trip started and returned on the same day appears in both **Started** and **Re
 
 ---
 
-## 5. Queries used (re-runnable)
+## 5. Queries used (re-runnable — four representative checks)
+
+The table in §2 is twelve `count(*)` checks; the four below cover the shapes they use. Run them all against the same database and every figure in §2 can be re-derived.
 
 ```sql
 -- no car held without a live claim
