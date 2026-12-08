@@ -1967,6 +1967,86 @@ async function main() {
     assert.strictEqual(got, trip, 'the existing STARTED trip is returned as-is');
   });
 
+  // ------------------------------------- 11) Audit #1 — assign-time mismatch warnings
+  const assignHarness = (carReq: any, vehicle: any) => {
+    const audits: any[] = [];
+    const tx = {
+      carAssignment: { upsert: async () => ({ id: 'a1' }), findMany: async () => [] },
+      carRequest: { update: async () => {}, findMany: async () => [] },
+      requestDocument: { update: async () => {} },
+      vehicle: { update: async () => {} },
+      driver: { update: async () => {} },
+    };
+    const prisma: any = {
+      carAssignment: { findMany: async () => [] },
+      requestDocument: {
+        findUnique: async () => ({
+          id: 'r1', docNumber: 'CAR-WARN', docType: 'CAR_REQUEST', status: 'APPROVED', requesterId: 'u1',
+          carRequest: { id: 'cr1', requestId: 'r1', sharedTripId: null, assignment: null, ...carReq },
+        }),
+      },
+      vehicle: { findUnique: async () => ({ id: 'v1', vehicleNo: '2P2942', brandModel: 'Probox', status: 'AVAILABLE', ...vehicle }) },
+      vehicleUnavailability: { findFirst: async () => null },
+      driverAbsence: { findFirst: async () => null },
+      driver: { findUnique: async () => null },
+      carRequest: { findFirst: async () => null },
+      $transaction: async (fn: any) => fn(tx),
+    };
+    const svc: any = new CarsService(
+      prisma, {} as any, {} as any, { notify: async () => {} },
+      { log: async (p: any) => { audits.push(p); } } as any,
+      { sendAssignment: async () => {}, repaintDriverCards: async () => {} } as any,
+    );
+    return { svc, audits };
+  };
+
+  await test('assign(): a different vehicle type and too many passengers are WARNED, not blocked', async () => {
+    const { svc, audits } = assignHarness(
+      {
+        passengers: 6, vehicleTypeRequired: 'VAN',
+        startDate: new Date('2026-12-09T01:00:00Z'), endDate: new Date('2026-12-09T10:00:00Z'),
+      },
+      { vehicleType: 'SEDAN', capacity: 4 },
+    );
+    const res = await svc.assign('r1', { vehicleId: 'v1' }, { userId: 'u9', username: 'admin' });
+    assert.strictEqual(res.warnings.length, 2, `both mismatches must be reported, got: ${JSON.stringify(res.warnings)}`);
+    assert.ok(res.warnings.some((w: string) => w.includes('SEDAN') && w.includes('VAN')), 'type mismatch is named');
+    assert.ok(res.warnings.some((w: string) => w.includes('capacity')), 'over-capacity is named');
+    const log = audits.find((a) => a.action === 'CAR_ASSIGNED');
+    assert.deepStrictEqual(log.newValue.warnings, res.warnings, 'the audit row keeps the warnings for review');
+  });
+
+  await test('assign(): a matching type and enough seats carry no warning', async () => {
+    const { svc, audits } = assignHarness(
+      {
+        passengers: 3, vehicleTypeRequired: 'VAN',
+        startDate: new Date('2026-12-09T01:00:00Z'), endDate: new Date('2026-12-09T10:00:00Z'),
+      },
+      { vehicleType: 'VAN', capacity: 7 },
+    );
+    const res = await svc.assign('r1', { vehicleId: 'v1' }, { userId: 'u9', username: 'admin' });
+    assert.deepStrictEqual(res.warnings, []);
+    const log = audits.find((a) => a.action === 'CAR_ASSIGNED');
+    assert.strictEqual(log.newValue.warnings, undefined, 'no warning key on a clean assignment');
+  });
+
+  await test('createCarRequest(): a 0 / negative / over-60 passenger count is clamped to a real seat count', async () => {
+    const created: any[] = [];
+    const prismaCreate: any = {
+      requestDocument: { create: async () => ({ id: 'r1', docNumber: 'CAR-202612-0001' }) },
+      carRequest: { create: async (args: any) => { created.push(args.data); return args.data; } },
+      employee: { findFirst: async () => null },
+    };
+    const numbering = { next: async () => 'CAR-202612-0001' };
+    const svc: any = new CarsService(prismaCreate, {} as any, numbering as any, {} as any, { log: async () => {} } as any, {} as any);
+    const base = { destination: 'Taunggyi', startDate: '2026-12-09T01:00:00Z', endDate: '2026-12-09T10:00:00Z' };
+    await svc.createCarRequest({ ...base, passengers: 0 }, { userId: 'u1', username: 'u' });
+    await svc.createCarRequest({ ...base, passengers: -4 }, { userId: 'u1', username: 'u' });
+    await svc.createCarRequest({ ...base, passengers: 99 }, { userId: 'u1', username: 'u' });
+    await svc.createCarRequest({ ...base }, { userId: 'u1', username: 'u' });
+    assert.deepStrictEqual(created.map((d) => d.passengers), [1, 1, 60, 1]);
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length > 0) {
     console.error(failures.map((f) => `  ✗ ${f}`).join('\n'));

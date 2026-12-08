@@ -122,7 +122,9 @@ export class CarsService {
       data: {
         requestId: request.id,
         vehicleTypeRequired: data.vehicleTypeRequired as never,
-        passengers: data.passengers,
+        // the web form and Telegram already send ≥ 1, but a direct API call could
+        // carry 0/negative/garbage — the seat count is what Administration plans by
+        passengers: Math.min(60, Math.max(1, Math.floor(Number(data.passengers) || 1))),
         destination: data.destination,
         purpose: data.purpose,
         specialRequest: data.specialRequest,
@@ -276,7 +278,9 @@ export class CarsService {
       data: {
         destination: data.destination,
         purpose: data.purpose,
-        passengers: data.passengers,
+        passengers: data.passengers === undefined
+          ? undefined
+          : Math.min(60, Math.max(1, Math.floor(Number(data.passengers) || 1))),
         vehicleTypeRequired: data.vehicleTypeRequired as never,
         timeSlot: data.timeSlot as never,
         pickupLocation: data.pickupLocation,
@@ -836,6 +840,18 @@ export class CarsService {
 
     const vehicle = await this.prisma.vehicle.findUnique({ where: { id: data.vehicleId } });
     if (!vehicle) throw new NotFoundException('Vehicle not found');
+    // Audit #1: assign() never compared the request with the car it picked. A
+    // different vehicle type or a seat count over the car's capacity is a
+    // WARNING, not a block — Administration may deliberately substitute a car —
+    // but it must reach the desk in the reply and in the audit row.
+    const warnings: string[] = [];
+    const passengers = Math.max(1, carReq.passengers ?? 1);
+    if (carReq.vehicleTypeRequired && carReq.vehicleTypeRequired !== vehicle.vehicleType) {
+      warnings.push(`Vehicle type ${vehicle.vehicleType} differs from the requested ${carReq.vehicleTypeRequired}`);
+    }
+    if (passengers > vehicle.capacity) {
+      warnings.push(`${passengers} passengers exceed ${vehicle.vehicleNo}'s capacity of ${vehicle.capacity}`);
+    }
     if (vehicle.status === 'OUT_OF_SERVICE' || vehicle.status === 'UNDER_MAINTENANCE') {
       throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is ${vehicle.status}`);
     }
@@ -1084,14 +1100,20 @@ export class CarsService {
     }    await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'CAR_ASSIGNED', module: 'CARS', recordId: requestId,
-      newValue: { vehicleId: data.vehicleId, driverId: data.driverId, ...(share ? { sharedTrip: true } : {}) },
+      newValue: {
+        vehicleId: data.vehicleId, driverId: data.driverId,
+        ...(share ? { sharedTrip: true } : {}),
+        // a substitute car / tight seat count stays visible for later review
+        ...(warnings.length ? { warnings } : {}),
+      },
     });
     // a half-finished odometer capture belongs to the PREVIOUS car — drop it
     this.telegram.forgetOdometer?.(assignment.id);
     // the requester's panel is already open in another tab — show the car now
     // (the DOCUMENT went APPROVED → IN_PROGRESS too, so the header badge moves)
     this.push(requestId);
-    return assignment;
+    // warnings ride along (the panel shows them) but never block the assignment
+    return { ...assignment, warnings };
   }
 
   // ------------------------------------------------------------------

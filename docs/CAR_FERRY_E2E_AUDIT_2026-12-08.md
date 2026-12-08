@@ -166,6 +166,8 @@ The branch runs **before** the `captionKm` is considered, so a driver who alread
 `createCarRequest()` accepts a start in the past, `passengers` is not range-checked (the web/Telegram forms don't send negatives, the API does), and `assign()` never compares `vehicleTypeRequired` or passenger count with the chosen vehicle's type/capacity. The Telegram `/car` form deliberately allows a past window ("a rider may be filing a late entry"), so this is a policy gap rather than a clear bug — but the API and the assign step have no guard at all.
 **Fix:** clamp `passengers ≥ 1`, warn (not block) on a past start, and surface a mismatch warning at assign when the vehicle type differs from the request.
 
+**Status (2026-12-08): the passenger + assign half is shipped** — `createCarRequest()` / `updateCarRequest()` clamp `passengers` to 1–60 in the service (not only the DTO), and `assign()` returns a `warnings[]` list (and writes it to the `CAR_ASSIGNED` audit row) when the picked vehicle's type differs from `vehicleTypeRequired` or its `capacity` is below the passenger count. The Car Panel shows the same two warnings, in amber, under the assign picker: the assignment is allowed, never blocked. Pinned in `backend/test/cars-fixes.test.ts` (type mismatch, over-capacity, clean match, 0/negative/over-60 clamp). The past-start warning stays a Telegram policy choice.
+
 ### P3-4 — Ferry digest quirks
 
 A trip started and returned on the same day appears in both **Started** and **Returned** (the Started query includes CLOSED trips) — counts are honest but the trip reads twice.
@@ -246,7 +248,7 @@ Shipped: `backend/src/cars/trip-mirror.ts` (`syncTripMirror`, idempotent upsert 
 
 Verified: `tsc --noEmit` exit 0; 183 tests across the affected suites; live 8030 E2E — Ready → `STARTED` (+`driverArrivedAt`), Back → `COMPLETED` (+ request `COMPLETED`, car freed), a corrected departure keeps `COMPLETED` and updates `startMileage`, and a convoy writes two mirror rows.
 
-Still open from the table below: #1 (`passengers ≥ 1` + vehicle-type warning).
+Also done since: #1 — `passengers` is clamped to 1–60 in the service and `assign()` warns (audit + API reply + panel) on a vehicle-type mismatch or a seat count over the car's capacity, without blocking the assignment.
 
 Done since: #8/#9 verified on 8030 with real rows — the `releaseExpired` filter excludes a `STARTED` trip, so a READY-only ride is never swept, and `liveRideWhere` is one `OR` filter, so a row matching both arms is counted once (both pinned in `overdue-return.test.ts`); #10 de-duped in `172cd4a`; #11 verified (`canManageAssignment` already excludes a trip, and the Back override now follows the live assignment instead — `6119aa0`); #12 expanded in `6119aa0` (`trip-mirror` BACK-without-READY, panel-start-after-Telegram, STARTED-trip sweep exclusion, convoy 360 de-dupe).
 
