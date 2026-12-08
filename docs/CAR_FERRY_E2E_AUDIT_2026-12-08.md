@@ -233,17 +233,47 @@ The checks below are kept as the record of what shipped; each was verified in th
 - Digest: Started excludes CLOSED (or relabel); quiet hours `hour >= 19`.
 - `/cancel` UX: if the start is complete, explain that the return leg can simply be re-sent.
 
-### Step 5 — Decide the trip-record strategy (P3-2, P3-3)
+### Step 5 — Decide the trip-record strategy (P3-2, P3-3) — **DECIDED: option (b)**
 
-- Choose one: (a) retire the panel `startTrip`/`completeTrip` form and let the odometer gate be the only trip close-out, or (b) create/update `car_trips` from the Telegram Ready/Back flow. Whichever is chosen, `completeAfterReturn()` and `release()` must agree with it.
+**Decision: option (b)** — the Telegram Ready/Back odometer gate writes and closes the `car_trips` row, so one trip record serves both close-out paths. Option (a) (retire the panel form) is rejected: `CarExpense.tripId` is a `NOT NULL` FK to `CarTrip` (`schema.prisma` L1630), so (a) forces a schema migration to re-anchor expenses — a larger, riskier change than (b), for a table that is empty today (`car_trips` 0 rows, hence 0 expenses). The monthly report already reads `car_assignments` readings (`vehicleUsage()` L1358+), so neither option touches it.
+
 - Add `passengers ≥ 1` validation and a vehicle-type mismatch warning at assign.
 - Consider a small "trips without a departure reading" report: 9/19 Ready taps in 30 days have none, so this is an adoption problem as much as a code problem.
+
+#### (b) — files and functions to change
+
+| # | File | Function / line | Change |
+|---|------|-----------------|--------|
+| 1 | `backend/src/cars/cars.service.ts` | new `syncTripMirror(assignmentId, stage)` near `captureOdometer` L1119 / `closeTripRow` L2805 | One transactional writer: `carTrip.upsert({ where: { assignmentId } })` — READY → `status: STARTED, startMileage: a.startOdoKm, startedAt`; BACK → `status: COMPLETED, endMileage: a.endOdoKm, completedAt`. Idempotent; skip when the leg's km is null (never invent a reading). |
+| 2 | `backend/src/telegram/telegram.service.ts` | `finishKiloGate()` L1493 | After the gate confirms photo + number, call `syncTripMirror` **inside the same `$transaction` as the stage stamp**, then run the existing side effects (free vehicle, complete request). |
+| 3 | `backend/src/telegram/telegram.service.ts` | `applyAckStage()` L2027 | Fold the assignment `update` and the trip mirror into one `this.prisma.$transaction` so a crash cannot stamp the stage without the trip row (or write the mirror without the stamp). |
+| 4 | `backend/src/telegram/telegram.service.ts` | `completeAfterReturn()` L2219, guard L2252 | Change `if (trip.status === 'STARTED') return null` to `if (trip?.status === 'STARTED' && trip.endMileage == null) return null` — a BACK that closed the trip lets auto-complete run; a READY-only ride still waits for admin. |
+| 5 | `backend/src/cars/cars.service.ts` | `captureOdometer()` L1119 | After writing the assignment reading, also upsert/refresh the mirror with the same numbers, so OdometerBox and any correction keep `car_trips` in sync; the shared-sibling loop copies the same reading to each member's mirror. |
+| 6 | `backend/src/cars/cars.service.ts` | `startTrip()` L2625 / `completeTrip()` L2724 | Reconcile with a Telegram-created trip: `startTrip` returns the existing trip (idempotent) instead of `409` when it is already `STARTED`; `completeTrip` only closes a `STARTED` trip and is a no-op/`409` once `COMPLETED`. |
+| 7 | `backend/src/cars/cars.service.ts` | `closeTripRow()` L2805 | Reuse as the single close-out (Telegram BACK and admin complete) so the two cannot drift; `closeTripManually` keeps its "no trip row" path. |
+| 8 | `backend/src/cars/trip-reminders.service.ts` | `releaseExpired()` L380 / nightly digest L1162–1193 | No filter change (a `STARTED` trip is already excluded); verify the P1-1 armed-READY hold still wins when a mirror row is `STARTED`, and that the "Mileage open" digest now lists real rows. |
+| 9 | `backend/src/cars/overdue.util.ts` | `liveRideWhere` / `isHeldRide` L44–55 | No logic change; confirm `trip STARTED` and `outOnRoadWhere` do not double-count once mirror rows exist. |
+| 10 | `backend/src/fleet/fleet.service.ts` | vehicle detail `carTrip.findMany` L1252 | Rows now populate; de-dupe a convoy's identical mirror rows for display (by `sharedTripId`/time). |
+| 11 | `frontend/src/components/CarPanel.tsx` | `canManageAssignment` L371, Start/Complete UI L1102–1118 | Hide "Start trip" when `assignment.trip` is already `STARTED`/`COMPLETED`; show the mirror status instead of offering a second start. |
+| 12 | `backend/test/{cars-fixes,overdue-return,fleet-documents}.test.ts` + new | — | Update assertions that assume no trip row; add Ready→STARTED, Back→COMPLETED, READY-only→STARTED+hold, correction keeps the mirror, convoy mirror, panel-start-after-Telegram. |
+
+#### (b) — step-by-step implementation plan
+
+1. **Add the mirror writer.** `CarsService.syncTripMirror(assignmentId, stage)` runs in a `$transaction`: load the assignment's `startOdoKm`/`endOdoKm`, then `upsert` the `carTrip` keyed on `assignmentId`. READY sets `STARTED` + `startMileage`/`startedAt`; BACK sets `COMPLETED` + `endMileage`/`completedAt`. Guard: if the leg's km is null, do not create a row (never invent a reading). Idempotent for retries.
+2. **Make the stage stamp and the mirror atomic.** Refactor `applyAckStage()` to do `prisma.$transaction(tx => { assignment.update(patch); syncTripMirrorTx(tx, …) })`, and call it from `finishKiloGate()` after the gate confirms photo + number. This is the "transaction အတွင်း trip mirror" the plan depends on — no stamp without its trip row.
+3. **Fix the BACK close order.** In `finishKiloGate()` when `stage === 'BACK'`: (a) stamp `driverBackAtOfficeAt` and **close the mirror to `COMPLETED` in the same transaction**; (b) then `freeVehicle()`; (c) then `completeAfterReturn()`. Because the trip is already `COMPLETED` (endMileage set), the relaxed guard (step 4) lets the request auto-complete. If the close is skipped, `completeAfterReturn` returns null and the request stays `IN_PROGRESS` — the bug this ordering prevents.
+4. **Relax the deferral guard.** `completeAfterReturn()` returns null only for a `STARTED` trip with `endMileage == null` (a READY-only ride the admin must still close). A `COMPLETED` mirror passes through.
+5. **Mirror every reading source.** Route `captureOdometer()` (Telegram, OdometerBox, corrections) through the same upsert so `startMileage`/`endMileage` never lag the assignment columns; on a completed trip, a later corrected return updates `endMileage` and re-runs the `Math.max` mileage bump (never lowers `vehicle.currentMileage`).
+6. **Convoy.** `car_trips.assignmentId` is `@unique`, so a shared ride writes **one mirror row per assignment** (same numbers via the existing sibling copy in `captureOdometer`). Keep it that way: primary-only would leave partner assignments "not started" to `release()`/`completeAfterReturn()` and risk re-queuing a live car. De-dupe the N identical rows in the fleet detail view.
+7. **Correction path.** OdometerBox and re-sent Telegram readings both go through `captureOdometer` (step 5). Verify a corrected start after a completed trip updates `startMileage` without producing a negative `endMileage − startMileage`; keep the existing "below last return" refusal (`captureOdometer` L1141–1157).
+8. **Panel reconciliation.** `startTrip()` becomes idempotent (return the existing `STARTED`/`COMPLETED` trip); CarPanel hides the Start button when a trip exists and shows its status. `completeTrip()` refuses a non-`STARTED` trip.
+9. **Tests + verification.** Unit: Ready→STARTED, Back→COMPLETED, READY-only→STARTED + `releaseExpired` hold, correction keeps the mirror, convoy N rows, panel-start-after-Telegram. Then `npx tsc --noEmit`, the full suite (`node test/run-all.js`), and the §2 invariant queries (all must stay 0) on the testing stack before any production deploy.
 
 ### Suggested order and verification
 
 1. Steps 1–2 (safety), deploy, watch `VEHICLE_AUTO_FREED` / `REQUEST_AUTO_COMPLETED` counts for a day.
 2. Steps 3–4 (bypasses, data, copy), with the new tests.
-3. Step 5 decision with the business owner.
+3. Step 5 is decided (option b) — implement per the plan above.
 4. After each deploy: `npx tsc --noEmit`, the full 69-suite run (`node test/run-all.js`), then the live invariant query set from §2 (all ten must stay at 0).
 
 ---

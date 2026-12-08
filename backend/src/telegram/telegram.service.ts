@@ -2220,7 +2220,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (!requestId) return;
     try {
       const done = await this.prisma.$transaction(async (tx: {
-        requestDocument: { findUnique: (a: unknown) => Promise<{ status: string; docNumber: string; requesterId: string; carRequest?: { endDate?: Date | null } | null; carAssignment?: { releasedAt?: Date | null; driverBackAtOfficeAt?: Date | null; vehicleId?: string | null; driverId?: string | null; trip?: { status: string } | null } | null } | null>; update: (a: unknown) => Promise<unknown> };
+        requestDocument: { findUnique: (a: unknown) => Promise<{ status: string; docNumber: string; requesterId: string; carRequest?: { endDate?: Date | null } | null; carAssignment?: { releasedAt?: Date | null; driverBackAtOfficeAt?: Date | null; vehicleId?: string | null; driverId?: string | null; trip?: { status: string; endMileage?: number | null } | null } | null } | null>; update: (a: unknown) => Promise<unknown> };
         carRequest: { update: (a: unknown) => Promise<unknown> };
       }) => {
         const r = await tx.requestDocument.findUnique({
@@ -2229,7 +2229,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             status: true, docNumber: true, requesterId: true,
             carRequest: { select: { endDate: true } },
             carAssignment: {
-              select: { releasedAt: true, driverBackAtOfficeAt: true, vehicleId: true, driverId: true, trip: { select: { status: true } } },
+              select: { releasedAt: true, driverBackAtOfficeAt: true, vehicleId: true, driverId: true, trip: { select: { status: true, endMileage: true } } },
             },
           },
         });
@@ -2249,7 +2249,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         const releasedButReturned =
           r.status === 'APPROVED' && r.carAssignment?.driverBackAtOfficeAt != null && windowEnded;
         if (r.status !== 'IN_PROGRESS' && !releasedButReturned) return null;
-        if (r.carAssignment?.trip?.status === 'STARTED') return null; // mileage open — Admin completes via the trip form
+        // Option (b): a STARTED trip with no return reading is genuinely open
+        // (Ready captured, Back not yet) — leave it for the admin. A trip the
+        // BACK gate already closed (COMPLETED, endMileage set) lets the request
+        // auto-complete, which is why the BACK close must land before this runs.
+        if (r.carAssignment?.trip?.status === 'STARTED' && r.carAssignment.trip.endMileage == null) return null;
         await tx.carRequest.update({
           where: { requestId },
           data: {

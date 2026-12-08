@@ -17,6 +17,7 @@ import { Actor } from '../org/org.service';
 import { FleetComplianceService } from '../fleet/compliance.service';
 import { isHeldRide, isOutOnRoad, liveRideWhere, outOnRoadWhere } from './overdue.util';
 import { OdometerCaptureService } from './odometer-capture.service';
+import { syncTripMirror } from './trip-mirror';
 
 @Injectable()
 export class CarsService {
@@ -1179,7 +1180,13 @@ export class CarsService {
       stage === 'READY'
         ? { startOdoKm: km, startOdoPhoto: stored, startOdoAt: now }
         : { endOdoKm: km, endOdoPhoto: stored, endOdoAt: now };
-    await this.prisma.carAssignment.update({ where: { id: assignmentId }, data: fields });
+    // Option (b): the reading and its car_trips mirror commit together, so the
+    // trip table never lags the odometer columns. syncTripMirror is idempotent
+    // and never invents a reading or re-opens a COMPLETED trip (correction path).
+    await this.prisma.$transaction(async (tx) => {
+      await tx.carAssignment.update({ where: { id: assignmentId }, data: fields });
+      await syncTripMirror(tx, assignmentId, stage);
+    });
 
     // The car's own odometer is what the usage card's "since service" position
     // and the dispatch guard (startMileage >= current odometer) read — and it was
@@ -1212,6 +1219,9 @@ export class CarsService {
       }).catch(() => []);
       for (const s of siblings) {
         await this.prisma.carAssignment.update({ where: { id: s.id }, data: fields }).catch(() => undefined);
+        // option (b): every member keeps its own car_trips row (assignmentId is
+        // unique) so no convoy partner is left looking "not started"
+        await syncTripMirror(this.prisma, s.id, stage).catch(() => undefined);
         this.push(s.requestId); // a convoy member's panel shows the same reading
       }
     }
@@ -2639,7 +2649,9 @@ export class CarsService {
     if (assignment.releasedAt) {
       throw new ConflictException('This assignment was released — assign a vehicle first');
     }
-    if (assignment.trip) throw new ConflictException('Trip already exists for this assignment');
+    // Option (b): the Telegram Ready gate may have created the trip row already.
+    // Starting again is not an error — hand back the trip that already exists.
+    if (assignment.trip) return assignment.trip;
     if (data.startMileage < assignment.vehicle.currentMileage) {
       throw new BadRequestException(
         `Start mileage (${data.startMileage}) cannot be less than current odometer (${assignment.vehicle.currentMileage})`,
@@ -2727,6 +2739,9 @@ export class CarsService {
       include: { vehicle: true, trip: true },
     });
     if (!assignment?.trip) throw new NotFoundException('Trip not started for this request');
+    // Option (b): the Telegram BACK gate may have closed the trip already —
+    // completing again returns the closed row instead of a false 400.
+    if (assignment.trip.status === 'COMPLETED') return assignment.trip;
     if (assignment.trip.status !== 'STARTED') {
       throw new BadRequestException(`Cannot complete trip from status ${assignment.trip.status}`);
     }

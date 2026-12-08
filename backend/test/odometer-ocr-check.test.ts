@@ -57,6 +57,9 @@ function build(readKm: number | null) {
       },
       count: async () => 0,
     },
+    // option (b): captureOdometer() mirrors the reading onto the trip row
+    carTrip: { upsert: async () => ({}), findUnique: async () => null },
+    $transaction: async (fn: any) => fn(prisma),
     vehicle: { update: async (args: any) => (updates.push(args), {}) },
   };
   const svc: any = new CarsService(

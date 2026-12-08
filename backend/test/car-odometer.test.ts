@@ -66,6 +66,9 @@ function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?
       findMany: async () => opts.usageRows ?? [],
     },
     carExpense: { findMany: async () => opts.fuelRows ?? [] },
+    // option (b): captureOdometer() mirrors the reading onto the trip row
+    carTrip: { upsert: async () => ({}), findUnique: async () => null },
+    $transaction: async (fn: any) => fn(prisma),
     // the usage report also folds in ferry legs (added to the service after this
     // suite was written) — an empty fleet keeps these cases to car trips only
     ferryTrip: { findMany: async () => [] },
@@ -225,6 +228,8 @@ async function main() {
         findMany: async (args: any) => (args?.where?.carRequest ? [{ id: 'sibling-1', requestId: 'req-2' }] : []),
         count: async () => 1,
       },
+      carTrip: { upsert: async () => ({}), findUnique: async () => null },
+      $transaction: async (fn: any) => fn(prisma),
     };
     const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, { log: async () => undefined }, { manualAck: async () => ({}) }, {} as any, { publish: () => undefined });
     await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'BACK', km: 45268 }, undefined, ACTOR);
