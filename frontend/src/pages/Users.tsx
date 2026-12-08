@@ -350,20 +350,20 @@ export default function Users() {
           <tr><td colSpan={7}><Empty label={filtersOn ? 'No users match the filters' : 'No users yet'} /></td></tr>
         )}
         {rows.map((u) => (
-          <tr key={u.id} className="hover:bg-gray-50 align-middle [&>td]:h-14">
+          <tr key={u.id} className="hover:bg-gray-50 align-middle [&>td]:h-16">
             <td className="px-4 py-3 font-medium text-gray-800 whitespace-nowrap">
               {u.username}
               {u.username === me?.username && <span className="ml-1 text-xs text-gray-400">(you)</span>}
             </td>
             <td className="px-4 py-3">{u.fullName}</td>
-            <td className="px-4 py-3">
-              <div className="flex flex-wrap gap-1">
+            <td className="px-4 py-3 whitespace-nowrap">
+              <div className="flex flex-nowrap gap-1">
                 {sortedRoles(u.roles).map((r) => (
                   <Badge key={r} color={ROLE_COLORS[r] ?? 'gray'} title={r}>{roleLabel(r)}</Badge>
                 ))}
               </div>
             </td>
-            <td className="px-4 py-3 text-center">
+            <td className="px-4 py-3 text-center whitespace-nowrap">
               <div className="flex items-center justify-center gap-1.5">
                 <Badge color={statusColor(u.status)}>{u.status}</Badge>
                 {u.mustChangePassword && (
