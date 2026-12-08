@@ -25,6 +25,84 @@ export function sniffImageType(buf: Buffer): SniffedImage | null {
   return null;
 }
 
+export interface ImageSize {
+  width: number;
+  height: number;
+}
+
+/**
+ * Pixel dimensions read from the file header — no decode, no dependency.
+ * null when the header is not a JPEG / PNG / WebP we can read.
+ */
+export function imageSize(buf: Buffer): ImageSize | null {
+  if (!buf || buf.length < 24) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8) return jpegSize(buf);
+  if (buf.subarray(0, 8).equals(PNG_SIGNATURE)) {
+    if (buf.length < 24 || buf.subarray(12, 16).toString('ascii') !== 'IHDR') return null;
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  }
+  if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') {
+    return webpSize(buf);
+  }
+  return null;
+}
+
+function jpegSize(buf: Buffer): ImageSize | null {
+  let i = 2;
+  while (i + 9 <= buf.length) {
+    if (buf[i] !== 0xff) return null;
+    const marker = buf[i + 1];
+    if (marker === 0xff) {
+      i += 1;
+      continue;
+    }
+    // standalone markers: SOI, TEM, RSTn — no length field
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      i += 2;
+      continue;
+    }
+    // EOI / start of scan before any frame header: dimensions unknown
+    if (marker === 0xd9 || marker === 0xda) return null;
+    const len = buf.readUInt16BE(i + 2);
+    if (len < 2 || i + 2 + len > buf.length) return null;
+    // SOF0..SOF15 carry the frame size, except DHT (C4), JPG (C8) and DAC (CC)
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      return { height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7) };
+    }
+    i += 2 + len;
+  }
+  return null;
+}
+
+function webpSize(buf: Buffer): ImageSize | null {
+  if (buf.length < 30) return null;
+  const chunk = buf.subarray(12, 16).toString('ascii');
+  if (chunk === 'VP8X') {
+    return {
+      width: 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16)),
+      height: 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16)),
+    };
+  }
+  if (chunk === 'VP8 ') {
+    // key-frame start code, then two 14-bit little-endian dimensions
+    if (buf[23] !== 0x9d || buf[24] !== 0x01 || buf[25] !== 0x2a) return null;
+    return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+  }
+  if (chunk === 'VP8L') {
+    // 0x2f signature, then 14-bit (width-1) and (height-1) bit-packed
+    if (buf[20] !== 0x2f) return null;
+    const b1 = buf[21];
+    const b2 = buf[22];
+    const b3 = buf[23];
+    const b4 = buf[24];
+    return {
+      width: 1 + (((b2 & 0x3f) << 8) | b1),
+      height: 1 + (((b4 & 0x0f) << 10) | (b3 << 2) | ((b2 & 0xc0) >> 6)),
+    };
+  }
+  return null;
+}
+
 /** Any image an attachment may carry (GIF is allowed there, not for photos). */
 export function sniffAnyImage(buf: Buffer): string | null {
   const photo = sniffImageType(buf);

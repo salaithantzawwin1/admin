@@ -2,7 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { sniffImageType } from '../util/image-sniff';
+import { imageSize, sniffImageType } from '../util/image-sniff';
 import { stripPhotoMetadata } from '../assets/photo-metadata';
 import { ODO_FILE_NAME } from './odometer-files';
 
@@ -64,6 +64,32 @@ const DIRS: Record<OdoEntity, string> = { assignment: 'odometer', ferry: 'ferry'
 /** 5 MB — a dashboard photo straight off a phone is well under this */
 const MAX_BYTES = 5 * 1024 * 1024;
 
+/**
+ * Evidence has to be a real dashboard photo, not a test image.
+ * A phone picture is tens of kilobytes wide-screen; a 96×96 test gradient is
+ * 786 bytes. Both floors are far below any genuine capture, so a correct photo
+ * is never refused.
+ */
+const MIN_BYTES = 10 * 1024;
+const MIN_EDGE = 400;
+
+function assertRealPhoto(buffer: Buffer) {
+  if (buffer.length < MIN_BYTES) {
+    throw new BadRequestException(
+      'That image is too small to be an odometer photo (' +
+        Math.round(buffer.length / 1024) +
+        ' KB) — send the dashboard picture itself, not a thumbnail or a test image',
+    );
+  }
+  const size = imageSize(buffer);
+  if (!size || size.width < MIN_EDGE || size.height < MIN_EDGE) {
+    const got = size ? ' (this one is ' + size.width + '×' + size.height + ')' : '';
+    throw new BadRequestException(
+      'The odometer photo must be at least ' + MIN_EDGE + '×' + MIN_EDGE + ' pixels' + got,
+    );
+  }
+}
+
 @Injectable()
 export class OdometerCaptureService {
   private readonly root = process.env.UPLOAD_PATH || '/app/uploads';
@@ -111,6 +137,7 @@ export class OdometerCaptureService {
     if (buffer.length > MAX_BYTES) throw new BadRequestException('Photo too large (max 5 MB)');
     const type = sniffImageType(buffer);
     if (!type) throw new BadRequestException('The odometer photo must be a JPEG, PNG or WebP image');
+    assertRealPhoto(buffer);
     stored = `${crypto.randomUUID()}.${type.ext}`;
     fs.writeFileSync(path.join(this.dir(entity), stored), stripPhotoMetadata(buffer, type.mime), { mode: 0o600 });
     // a replaced photo is dead weight on the volume — drop the old file, but only

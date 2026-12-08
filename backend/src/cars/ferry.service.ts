@@ -277,9 +277,9 @@ export class FerryService {
   async attachStart(tripId: string, input: FerryLegInput, actor: FerryActor, driverId?: string) {
     const trip = await this.loadForLeg(tripId, driverId);
     const km = this.kmOf(input.km);
-    const stored = input.photo?.buffer?.length ? await this.storePhoto(input.photo, trip.startOdoPhoto) : trip.startOdoPhoto;
+    const hasPhoto = !!input.photo?.buffer?.length;
 
-    if (km == null && stored === trip.startOdoPhoto && trip.startOdoKm == null) {
+    if (km == null && !hasPhoto && trip.startOdoKm == null) {
       throw new BadRequestException('Send the odometer photo and the number to record the departure');
     }
     const nextKm = km ?? trip.startOdoKm;
@@ -303,6 +303,8 @@ export class FerryService {
       }
     }
 
+    // only now touch the volume: a number the guards reject must leave no file
+    const stored = hasPhoto ? await this.storePhoto(input.photo as { buffer: Buffer }, trip.startOdoPhoto) : trip.startOdoPhoto;
     const complete = nextKm != null && !!stored;
     await this.prisma.ferryTrip.update({
       where: { id: trip.id },
@@ -324,10 +326,10 @@ export class FerryService {
   async attachEnd(tripId: string, input: FerryLegInput, actor: FerryActor, driverId?: string) {
     const trip = await this.loadForLeg(tripId, driverId);
     const km = this.kmOf(input.km);
-    if (km == null && !input.photo?.buffer?.length) {
+    const hasPhoto = !!input.photo?.buffer?.length;
+    if (km == null && !hasPhoto) {
       throw new BadRequestException('Send the odometer photo and the number to record the return');
     }
-    const stored = input.photo?.buffer?.length ? await this.storePhoto(input.photo, trip.endOdoPhoto) : trip.endOdoPhoto;
     const nextKm = km ?? trip.endOdoKm;
 
     if (nextKm != null && trip.startOdoKm != null && nextKm < trip.startOdoKm) {
@@ -339,6 +341,9 @@ export class FerryService {
           ' km)',
       );
     }
+
+    // only now touch the volume: a number the guard rejects must leave no file
+    const stored = hasPhoto ? await this.storePhoto(input.photo as { buffer: Buffer }, trip.endOdoPhoto) : trip.endOdoPhoto;
 
     const complete = nextKm != null && !!stored;
     const now = new Date();

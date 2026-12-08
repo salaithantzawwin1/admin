@@ -174,9 +174,13 @@ function makeWorld() {
   };
 
   const audit = { log: async (entry: any) => void world.audit.push(entry) };
+  let photoCalls = 0;
   const capture = {
     kmOf: (km: any) => Number(km),
-    storePhoto: async () => ({ stored: 'unused.jpg' }),
+    storePhoto: async () => {
+      photoCalls += 1;
+      return { stored: 'unused.jpg' };
+    },
     stageOf: (s: string) => s,
   };
   const telegram = {
@@ -188,6 +192,7 @@ function makeWorld() {
 
   world.prisma = prisma;
   world.svc = new FerryService(prisma, audit, capture, telegram);
+  world.photoCalls = () => photoCalls;
   return world;
 }
 
@@ -451,6 +456,68 @@ async function main() {
     await assert.rejects(() => w.svc.endByAdmin(w.trip0.id, 'already back', ACTOR), /already closed/);
     w.trip0.status = 'CANCELLED';
     await assert.rejects(() => w.svc.endByAdmin(w.trip0.id, 'wrong state', ACTOR), /cannot be ended/);
+  });
+
+  // ---------------------------------------------------------------- no orphan photos
+  await test('a departure number below the last reading is refused before its photo is written', async () => {
+    const w = world();
+    const open = w.trip({
+      driverId: 'd1',
+      vehicleId: 'a',
+      status: 'OPEN',
+      startedAt: ago(1),
+      endedAt: null,
+      startOdoKm: null,
+      endOdoKm: null,
+      startOdoPhoto: null,
+    });
+
+    await assert.rejects(
+      () => w.svc.attachStart(open.id, { km: 100, photo: { buffer: Buffer.from('photo') } }, ACTOR),
+      /below the last recorded return/,
+    );
+    assert.strictEqual(w.photoCalls(), 0, 'the rejected photo never reaches the volume');
+    assert.strictEqual(open.startOdoPhoto, null, 'and the row is untouched');
+  });
+
+  await test('a return below the departure is refused before its photo is written', async () => {
+    const w = world();
+    const open = w.trip({
+      driverId: 'd1',
+      vehicleId: 'a',
+      status: 'OPEN',
+      startedAt: ago(1),
+      endedAt: null,
+      startOdoKm: 1000,
+      startOdoPhoto: 'start.jpg',
+      endOdoKm: null,
+      endOdoPhoto: null,
+    });
+
+    await assert.rejects(
+      () => w.svc.attachEnd(open.id, { km: 900, photo: { buffer: Buffer.from('photo') } }, ACTOR),
+      /cannot be less than the departure reading/,
+    );
+    assert.strictEqual(w.photoCalls(), 0, 'the rejected photo never reaches the volume');
+    assert.strictEqual(open.endOdoPhoto, null);
+  });
+
+  await test('a leg that passes the guard still stores its photo', async () => {
+    const w = world();
+    const open = w.trip({
+      driverId: 'd1',
+      vehicleId: 'a',
+      status: 'OPEN',
+      startedAt: ago(1),
+      endedAt: null,
+      startOdoKm: null,
+      endOdoKm: null,
+      startOdoPhoto: null,
+    });
+
+    await w.svc.attachStart(open.id, { km: 2000, photo: { buffer: Buffer.from('photo') } }, ACTOR);
+    assert.strictEqual(w.photoCalls(), 1);
+    assert.strictEqual(open.startOdoPhoto, 'unused.jpg');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);
