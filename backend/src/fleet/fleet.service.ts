@@ -1249,10 +1249,26 @@ export class FleetService {
         take: 20,
         include: { request: { include: { requester: { select: { fullName: true } } } }, trip: true },
       }),
+      // A convoy writes one mirror row per assignment with the same numbers and a
+      // shared group id, so a 360 would list the same trip twice. Collapse each
+      // group to its newest row (rows arrive newest-first); solo trips stay.
       this.prisma.carTrip.findMany({
         where: { assignment: { vehicleId: id } },
         orderBy: { createdAt: 'desc' },
-        take: 20,
+        take: 40,
+        include: { assignment: { select: { carRequest: { select: { sharedTripId: true } } } } },
+      }).then((rows) => {
+        const seen = new Set<string>();
+        return rows
+          .filter((r) => {
+            const group = r.assignment?.carRequest?.sharedTripId;
+            if (!group) return true;
+            if (seen.has(group)) return false;
+            seen.add(group);
+            return true;
+          })
+          .slice(0, 20)
+          .map(({ assignment, ...trip }) => trip);
       }),
       this.prisma.carExpense.findMany({
         where: { vehicleId: id },
