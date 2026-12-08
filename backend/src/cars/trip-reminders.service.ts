@@ -314,6 +314,11 @@ export class TripRemindersService {
             ],
           },
           { OR: [{ trip: null }, { trip: { status: 'NOT_STARTED' } }] },
+          // A requester-reported ⏰ wait is a hold the janitor must honour: the
+          // pickers already treat it as the effective end (effectiveEnd()), but
+          // this sweep only looked at the planned end / driver ETA, so a 30-minute
+          // wait was cut short by the fixed 15-minute grace (audit P1-4).
+          { OR: [{ requesterDelayUntil: null }, { requesterDelayUntil: { lt: releaseAfter } }] },
         ],
       },        include: {
         vehicle: { select: { vehicleNo: true } },
@@ -635,17 +640,10 @@ export class TripRemindersService {
           // a held ride is live too: releasedAt/back/return are all empty and the
           // sweep already excluded a STARTED trip, so without the ride-evidence
           // arm this self-heal would free the held car every 30 minutes (and log
-          // a VEHICLE_AUTO_FREED for it).
+          // a VEHICLE_AUTO_FREED for it). The predicate is imported, not copied:
+          // the armed READY capture (P1-1) has to arrive here with the rest.
           assignments: {
-            where: {
-              releasedAt: null, driverBackAtOfficeAt: null, endOdoAt: null,
-              OR: [
-                { startOdoKm: { not: null } },
-                { startOdoAt: { not: null } },
-                { driverArrivedAt: { not: null } },
-                { trip: { status: 'STARTED' } },
-              ],
-            },
+            where: liveRideWhere,
             select: { id: true },
           },
         },

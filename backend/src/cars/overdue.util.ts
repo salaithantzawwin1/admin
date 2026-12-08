@@ -14,6 +14,13 @@
  * Back tap, no return reading, and proof the car left (Ready tap, or a departure
  * km with its timestamp — `startOdoKm` is the number, `startOdoAt` the capture
  * time, and captureOdometer writes both).
+ *
+ * Since the kilo gate (2026-12) a Ready tap no longer stamps `driverArrivedAt`:
+ * it ARMS a capture (`pendingOdoStage = 'READY'`) and the stamp lands when the
+ * photo and the number do. A car whose driver tapped Ready is therefore already
+ * on the road — without this arm the janitor freed it at window end while the
+ * driver was driving (audit P1-1). `BACK` is never evidence of being out: it is
+ * the return tap, so only READY counts.
  */
 export const outOnRoadWhere = {
   releasedAt: null,
@@ -23,6 +30,7 @@ export const outOnRoadWhere = {
     { startOdoKm: { not: null } },
     { startOdoAt: { not: null } },
     { driverArrivedAt: { not: null } },
+    { pendingOdoStage: 'READY' },
   ],
 };
 
@@ -54,7 +62,14 @@ export function isOutOnRoad(a: {
   startOdoKm: number | null;
   startOdoAt: Date | null;
   driverArrivedAt: Date | null;
+  /** an armed READY capture is the Ready tap — see outOnRoadWhere */
+  pendingOdoStage?: string | null;
 }): boolean {
   if (a.releasedAt != null || a.driverBackAtOfficeAt != null || a.endOdoAt != null) return false;
-  return a.startOdoKm != null || a.startOdoAt != null || a.driverArrivedAt != null;
+  return (
+    a.startOdoKm != null ||
+    a.startOdoAt != null ||
+    a.driverArrivedAt != null ||
+    a.pendingOdoStage === 'READY'
+  );
 }

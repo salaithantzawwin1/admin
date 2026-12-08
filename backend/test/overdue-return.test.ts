@@ -32,7 +32,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 
 const { TripRemindersService } = require('../src/cars/trip-reminders.service');
 const { CarsService } = require('../src/cars/cars.service');
-const { isOutOnRoad, outOnRoadWhere } = require('../src/cars/overdue.util');
+const { isOutOnRoad, outOnRoadWhere, liveRideWhere } = require('../src/cars/overdue.util');
 
 const endedAgo = (mins: number) => new Date(Date.now() - mins * 60 * 1000);
 
@@ -127,7 +127,27 @@ async function main() {
     assert.strictEqual(isOutOnRoad(row({ driverArrivedAt: null })), false);
   });
 
-  await test('outOnRoadWhere: one filter carries all three nulls and both evidence arms', () => {
+  await test('isOutOnRoad: an ARMED Ready capture counts, its AWAITED stamp does not', () => {
+    // P1-1: the kilo gate arms pendingOdoStage='READY' on the tap and stamps
+    // driverArrivedAt only when the photo + number land.
+    assert.strictEqual(
+      isOutOnRoad(row({ driverArrivedAt: null, driverNotedAt: null, pendingOdoStage: 'READY' })),
+      true,
+      'the driver tapped Ready — the car is on the road',
+    );
+    assert.strictEqual(
+      isOutOnRoad(row({ driverArrivedAt: null, driverNotedAt: null, pendingOdoStage: 'BACK' })),
+      false,
+      'BACK is the return tap, never evidence of being out',
+    );
+    assert.strictEqual(
+      isOutOnRoad(row({ driverArrivedAt: null, pendingOdoStage: 'READY', releasedAt: new Date() })),
+      false,
+      'a released row is history',
+    );
+  });
+
+  await test('outOnRoadWhere: one filter carries the three nulls and all three evidence arms', () => {
     assert.strictEqual(outOnRoadWhere.releasedAt, null);
     assert.strictEqual(outOnRoadWhere.driverBackAtOfficeAt, null);
     assert.strictEqual(outOnRoadWhere.endOdoAt, null);
@@ -135,6 +155,7 @@ async function main() {
       { startOdoKm: { not: null } },
       { startOdoAt: { not: null } },
       { driverArrivedAt: { not: null } },
+      { pendingOdoStage: 'READY' },
     ]);
   });
 
@@ -163,6 +184,29 @@ async function main() {
     assert.strictEqual(v.driverId, 'd1');
     assert.ok(v.minutesOver >= 178 && v.minutesOver <= 182, `minutesOver ~180 (got ${v.minutesOver})`);
     assert.strictEqual(v.auto, true);
+  });
+
+  await test('releaseExpired: an ARMED Ready capture is HELD — the car is on the road', async () => {
+    // the exact P1-1 row: Ready tapped, photo/number still missing, so no
+    // driverArrivedAt and no startOdoKm — and Noted was tapped earlier
+    const t = sweep({ driverNotedAt: endedAgo(200), driverArrivedAt: null, startOdoKm: null, startOdoAt: null, pendingOdoStage: 'READY' });
+    await t.svc.releaseExpired();
+    assert.strictEqual(writes(t, 'carAssignment').length, 0, 'the row must stay live');
+    assert.strictEqual(writes(t, 'requestDocument').length, 0, 'the request must not be auto-completed or re-queued');
+    assert.strictEqual(writes(t, 'driver').length, 0, 'the driver is still out');
+    assert.ok(writes(t, 'vehicle').some((w: any) => w[1].status === 'IN_USE'), 'the car stays IN_USE');
+    assert.strictEqual(auditsOf(t, 'CAR_OVERDUE_RETURN_HELD').length, 1, 'the hold is audited');
+  });
+
+  await test('releaseExpired: a requester wait still ahead keeps the row out of the sweep', async () => {
+    const t = sweep({ pendingOdoStage: null, driverArrivedAt: endedAgo(190) });
+    await t.svc.releaseExpired();
+    const where = t.sweepWhere();
+    const future = row({ pendingOdoStage: null, requesterDelayUntil: new Date(Date.now() + 20 * 60_000) });
+    const past = row({ pendingOdoStage: null, requesterDelayUntil: new Date(Date.now() - 30 * 60_000) });
+    assert.strictEqual(matchesWhere(future, where), false, 'a 30-minute wait is not cut short by the 15-minute grace');
+    assert.strictEqual(matchesWhere(past, where), true, 'once the wait has passed the normal window applies');
+    assert.strictEqual(matchesWhere(row({ pendingOdoStage: null }), where), true, 'no delay → unchanged');
   });
 
   await test('releaseExpired: a departure km without the Ready tap still holds the car', async () => {
@@ -233,19 +277,17 @@ async function main() {
   });
 
   // ------------------------------------ 5) self-heal must not free the held car
-  await test('renormalizeVehicleStatuses: the query counts a held ride as live', async () => {
+  await test('renormalizeVehicleStatuses: the query is the shared live-ride predicate', async () => {
     const t = sweep();
     await t.svc.renormalizeVehicleStatuses();
     const q = t.vehicleQuery().select.assignments;
-    assert.strictEqual(q.where.releasedAt, null);
-    assert.strictEqual(q.where.driverBackAtOfficeAt, null);
-    assert.strictEqual(q.where.endOdoAt, null);
-    assert.deepStrictEqual(q.where.OR, [
-      { startOdoKm: { not: null } },
-      { startOdoAt: { not: null } },
-      { driverArrivedAt: { not: null } },
-      { trip: { status: 'STARTED' } },
-    ]);
+    // imported, not copied: a sixth hand-written copy is how the armed capture
+    // got missed in the first place (P1-1)
+    assert.deepStrictEqual(q.where, liveRideWhere);
+    assert.ok(
+      q.where.OR[1].OR.some((arm: any) => arm.pendingOdoStage === 'READY'),
+      'an armed Ready capture keeps the car IN_USE',
+    );
   });
 
   await test('renormalizeVehicleStatuses: a held IN_USE car stays IN_USE (no VEHICLE_AUTO_FREED)', async () => {

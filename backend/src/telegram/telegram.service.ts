@@ -1412,13 +1412,34 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         startOdoAt: true,
         endOdoAt: true,
         assignedAt: true,
-        driver: { select: { telegramChatId: true } },
-        request: { select: { docNumber: true } },
+        driver: { select: { name: true, telegramChatId: true } },
+        vehicle: { select: { brandModel: true, vehicleNo: true } },
+        carRequest: { select: { pickupLocation: true, destination: true } },
+        request: {
+          select: {
+            docNumber: true,
+            requesterId: true,
+            requester: { select: { telegramChatId: true } },
+          },
+        },
       },
     });
     const chatId = a?.driver?.telegramChatId;
     if (!a || !chatId) return;
     if (stage === 'READY' ? a.startOdoKm != null : a.endOdoKm != null) return; // already captured
+    // The car is ready NOW: the driver is at it and only the kilo stamp is
+    // deferred. The requester's ⏰ 15/30 card goes out on this tap, not at the
+    // confirmation — the capture can lag for hours and that wait is exactly what
+    // the card is for (audit P1-4). Idempotent: a second tap sends nothing.
+    if (stage === 'READY' && a.request.requester.telegramChatId) {
+      await this.sendRequesterReadyCard(
+        assignmentId,
+        a.assignedAt,
+        a.request.requester.telegramChatId,
+        a.request.docNumber,
+        this.readyBody(a),
+      ).catch(() => undefined);
+    }
     // Keep a kilo the driver typed a few seconds BEFORE this tap. It is already in
     // the inbound log, and asking for it again is how 341,626 on CAR-202611-0039 was
     // lost (sent 09:29, Ready tapped 09:30, never recorded). A prefilled number turns
@@ -2289,6 +2310,66 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: label });
   }
 
+  /**
+   * Assignments whose requester already holds the ⏰ 15/30 "car is ready" card,
+   * keyed `assignmentId:assignedAt` (a re-assigned row starts a new ack cycle).
+   * In-memory like the other tap guards: a deploy between the Ready tap and the
+   * kilo confirmation can cost one duplicate card, never a loop of them.
+   */
+  private requesterReadyCard = new Map<string, number>();
+
+  /** The English line both the bell and the card carry. */
+  private readyBody(a: {
+    driver?: { name: string | null } | null;
+    vehicle?: { brandModel: string | null; vehicleNo: string } | null;
+    carRequest?: { pickupLocation: string | null; destination: string | null } | null;
+  }): string {
+    return `Driver ${a.driver?.name ?? 'Driver'} (${a.vehicle?.brandModel ?? 'vehicle'} · ${a.vehicle?.vehicleNo ?? '-'}) is ready. Pickup: ${a.carRequest?.pickupLocation || '-'} → ${a.carRequest?.destination ?? ''}.`;
+  }
+
+  /**
+   * The requester's one-tap ⏰ 15/30 card. Sent the moment the car is ready —
+   * on the Ready tap (an armed kilo capture counts: the driver is at the car and
+   * only the stamp is deferred) and from notifyStage() when the capture
+   * completes, whichever happens first. The guard stops the second moment from
+   * repeating a card the requester already has.
+   */
+  private async sendRequesterReadyCard(
+    assignmentId: string,
+    assignedAt: Date | string,
+    chatId: string,
+    doc: string,
+    body: string,
+  ): Promise<boolean> {
+    const key = `${assignmentId}:${new Date(assignedAt).getTime()}`;
+    const now = Date.now();
+    for (const [k, at] of this.requesterReadyCard) {
+      if (now - at > 24 * 3600_000) this.requesterReadyCard.delete(k);
+    }
+    if (this.requesterReadyCard.has(key)) return false;
+    const ok = await this.call('sendMessage', {
+      chat_id: chatId,
+      text: [
+        `🚗 <b>ကား အသင့်ဖြစ်ပါပြီ — ${escapeHtml(doc)}</b>`,
+        escapeHtml(body),
+        '',
+        '⏰ ကိုယ်တိုင် နောက်ကျမည်ဆိုရင် အောက်က ခလုတ် နှိပ်ပြီး driver ကို အသိပေးပါ — ကားက စောင့်ပါမည်။',
+      ].join('\n'),
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+      reply_markup: {
+        inline_keyboard: [[
+          { text: '⏰ ၁၅ မိနစ်', callback_data: `rlate:15:${assignmentId}` },
+          { text: '⏰ ၃၀ မိနစ်', callback_data: `rlate:30:${assignmentId}` },
+        ]],
+      },
+    })
+      .then(() => true)
+      .catch(() => false);
+    if (ok) this.requesterReadyCard.set(key, now);
+    return ok;
+  }
+
   private async notifyStage(
     a: PrismaCarAssignment,
     action: 'noted' | 'arrived' | 'returned',
@@ -2356,23 +2437,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // message they get IS the place to report it (no phone call needed)
       const requesterChat = a.request.requester.telegramChatId;
       if (requesterChat) {
-        await this.call('sendMessage', {
-          chat_id: requesterChat,
-          text: [
-            `🚗 <b>ကား အသင့်ဖြစ်ပါပြီ — ${escapeHtml(doc)}</b>`,
-            escapeHtml(requesterBody),
-            '',
-            '⏰ ကိုယ်တိုင် နောက်ကျမည်ဆိုရင် အောက်က ခလုတ် နှိပ်ပြီး driver ကို အသိပေးပါ — ကားက စောင့်ပါမည်။',
-          ].join('\n'),
-          parse_mode: 'HTML',
-          link_preview_options: { is_disabled: true },
-          reply_markup: {
-            inline_keyboard: [[
-              { text: '⏰ ၁၅ မိနစ်', callback_data: `rlate:15:${a.id}` },
-              { text: '⏰ ၃၀ မိနစ်', callback_data: `rlate:30:${a.id}` },
-            ]],
-          },
-        });
+        // the same card the Ready tap already sent — only if it did not
+        await this.sendRequesterReadyCard(a.id, a.assignedAt, requesterChat, doc, requesterBody);
       } else {
         await this.mirrorToUser(a.request.requesterId, `🚗 Car is ready — ${doc}`, requesterBody, link).catch(() => undefined);
       }
@@ -3198,6 +3264,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (e instanceof NotFoundException) return 'ခရီးစဉ် တာဝန်ပေးမှု မတွေ့ပါ';
     if (e instanceof BadRequestException) {
       const msg = (e.message ?? '').toLowerCase();
+      if (msg.includes('released')) return 'ကား ပြန်လွှတ်ပြီးပါပြီ — ခရီးစဉ် ပြန်တာဝန်ပေးမှသာ delay မှတ်နိုင်ပါသည်';
       if (msg.includes('closed')) return 'ခရီးစဉ် ပြီးသွားပါပြီ — delay မှတ်လို့ မရတော့ပါ';
       if (msg.includes('not arrived')) return 'ကား မ‌ရောက်သေးပါ — ဒရိုင်ဘာ ရောက်ပြီးမှ စောင့်ခိုင်းနိုင်ပါသည်';
       return 'မမှန်ကန်သော delay တောင်းခံမှု — ၁၅ သို့မဟုတ် ၃၀ မိနစ်သာ ရွေးနိုင်ပါသည်';
@@ -3247,11 +3314,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       throw new ForbiddenException('Only the requester can report this trip’s delay');
     }
     if (a.releasedAt || a.driverBackAtOfficeAt || a.request.status !== 'IN_PROGRESS') {
-      throw new BadRequestException('The trip is already closed — a delay can no longer be recorded');
+      throw new BadRequestException(
+        a.releasedAt
+          ? 'The booking was released — a delay can no longer be recorded; re-assign the car first'
+          : 'The trip is already closed — a delay can no longer be recorded',
+      );
     }
     // somebody is only kept waiting by a car that is actually there: reporting a
-    // delay before the Ready tap is noise (spec §8 #15)
-    if (!a.driverArrivedAt) {
+    // delay before the Ready tap is noise (spec §8 #15). An ARMED Ready capture
+    // IS that tap — the kilo gate only defers the stamp, so refusing here left
+    // the requester without the one lever they have (audit P1-4).
+    const armedReady =
+      a.pendingOdoStage === 'READY' && !a.releasedAt && !a.driverBackAtOfficeAt;
+    if (!a.driverArrivedAt && !armedReady) {
       throw new BadRequestException('The car has not arrived yet — a delay can only be reported once the driver is there');
     }
     const until = new Date(Date.now() + minutes * 60_000);
@@ -3531,6 +3606,7 @@ type PrismaCarAssignment = {
   vehicleId: string;
   telegramMessageId: string | null;
   assignedById: string;
+  assignedAt: Date;
   driverNotedAt: Date | null;
   driverArrivedAt: Date | null;
   driverBackAtOfficeAt: Date | null;

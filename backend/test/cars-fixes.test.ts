@@ -955,7 +955,10 @@ async function main() {
     const w = t.where();
     assert.deepStrictEqual(w.AND[1].OR, [{ trip: null }, { trip: { status: 'NOT_STARTED' } }], 'STARTED trips must be excluded from the auto-close query');
     // window-ended + no ETA, OR an expired ETA — either way the car is overdue
-    assert.ok(Array.isArray(w.AND) && w.AND.length === 2, 'window/ETA conditions ride in an AND branch');
+    assert.ok(Array.isArray(w.AND) && w.AND.length === 3, 'window/ETA, trip-state and requester-wait arms ride in AND');
+    // a requester-reported ⏰ wait still ahead keeps the row out of the sweep (P1-4)
+    assert.ok(w.AND[2].OR.some((o: any) => o.requesterDelayUntil === null));
+    assert.ok(w.AND[2].OR.some((o: any) => o.requesterDelayUntil?.lt instanceof Date));
     const overdue = w.AND[0].OR;
     assert.ok(overdue.some((o: any) => o.request?.carRequest?.endDate?.lt instanceof Date && o.estimatedReturnAt === null), 'ended window without ETA is targeted');
     assert.ok(overdue.some((o: any) => o.estimatedReturnAt?.lt instanceof Date), 'an expired ETA is targeted');
