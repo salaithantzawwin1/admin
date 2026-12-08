@@ -5,6 +5,7 @@ import { PermissionsService } from '../auth/permissions.service';
 import { TelegramService } from '../telegram/telegram.service';
 import { FerryActor, FerryService } from './ferry.service';
 import { liveRideWhere } from './overdue.util';
+import { ferryServiceableWhere } from './ferry-eligibility';
 import { yangonShort } from '../util/yangon-time';
 
 /**
@@ -250,7 +251,12 @@ export class FerryTelegramService {
     });
   }
 
-  /** Cars the picker may show: available, no live assignment, no open ferry (§7 D4). */
+  /**
+   * Cars the picker may show: in service, no live assignment, no open ferry
+   * (§7 D4). NOT `status = AVAILABLE`: a car reserved for a later car trip is
+   * IN_USE from the moment it is assigned, and it is still standing in the yard
+   * (audit P1-2 — the picker and startForDriver share this rule).
+   */
   private async freeCars() {
     const [rides, ferries] = await Promise.all([
       this.prisma.carAssignment.findMany({ where: liveRideWhere, select: { vehicleId: true } }),
@@ -258,7 +264,7 @@ export class FerryTelegramService {
     ]);
     const taken = [...new Set([...rides.map((r) => r.vehicleId), ...ferries.map((f) => f.vehicleId)])];
     return this.prisma.vehicle.findMany({
-      where: { status: 'AVAILABLE', ...(taken.length ? { id: { notIn: taken } } : {}) },
+      where: { ...ferryServiceableWhere, ...(taken.length ? { id: { notIn: taken } } : {}) },
       orderBy: { vehicleNo: 'asc' },
       select: { id: true, vehicleNo: true, brandModel: true, currentMileage: true },
     });

@@ -21,6 +21,9 @@ const STALE_AFTER_MS = 2 * 3600 * 1000;
 /** An armed kilo capture waits this long before the driver gets one reminder. */
 const KILO_NUDGE_AFTER_MS = 15 * 60 * 1000;
 
+/** An armed Ready capture that never completes waits this long before Admin is told. */
+const KILO_STALL_AFTER_MS = 60 * 60 * 1000;
+
 /**
  * Reminders for upcoming car trips (Plan §20): when a week's worth of requests
  * exists, requesters get a bell reminder 24h before their trip starts.   * Idempotent — at most one REMINDER per request (checked before sending).
@@ -169,6 +172,90 @@ export class TripRemindersService {
         sent++;
         this.logger.log(`[cars] kilo nudge sent — ${row.request?.docNumber ?? row.id} (${stage})`);
       }
+    }
+    return sent;
+  }
+
+  /**
+   * A capture that never completes is the ONE hold with no exit of its own.
+   *
+   * `outOnRoadWhere` counts an armed Ready as departure (audit P1-1), so the
+   * janitor deliberately refuses to free such a car — it may be on the road, and
+   * freeing it is the CAR-202611-0039 double-booking. But the driver's single
+   * 15-minute nudge can be missed, and `escalateOverdueRunning` only speaks after
+   * the booking window ends (+2 h). For a multi-day booking that leaves the car
+   * reserved and silent for days: nobody can see that the capture died.
+   *
+   * So tell Administration once (repeat at most every 12 h): the reading or a
+   * manual close is their call. Do NOT auto-release — that would hand a car that
+   * is probably still out to the next requester.
+   */
+  @Cron('0 20 * * * *') // hourly, just after escalateOverdueRunning
+  async escalateStalledCapture(): Promise<number> {
+    let rows: any[] = [];
+    try {
+      rows = await this.prisma.carAssignment.findMany({
+        where: {
+          releasedAt: null,
+          pendingOdoStage: 'READY',
+          driverArrivedAt: null,
+          driverBackAtOfficeAt: null,
+          endOdoAt: null,
+          pendingOdoAt: { lte: new Date(Date.now() - KILO_STALL_AFTER_MS) },
+        },
+        orderBy: { pendingOdoAt: 'asc' },
+        take: 50,
+        select: {
+          id: true,
+          requestId: true,
+          pendingOdoAt: true,
+          driver: { select: { name: true } },
+          vehicle: { select: { vehicleNo: true } },
+          request: { select: { docNumber: true, status: true } },
+        },
+      });
+    } catch {
+      return 0; // a lookup failure must never break the scheduler
+    }
+    let sent = 0;
+    const now = new Date();
+    for (const row of rows) {
+      // a finished or dropped request has nothing left to escalate
+      if (row.request?.status !== 'IN_PROGRESS' || !row.pendingOdoAt) continue;
+      const recent = await this.prisma.auditLog
+        .findFirst({
+          where: {
+            action: 'CAR_CAPTURE_STALLED',
+            recordId: row.requestId,
+            createdAt: { gte: new Date(now.getTime() - 12 * 3600 * 1000) },
+          },
+          select: { id: true },
+        })
+        .catch(() => null);
+      if (recent) continue;
+      const adminIds = await this.permissions.usersWithPermissions(['cars.assign']).catch(() => [] as string[]);
+      if (!adminIds.length) continue; // nothing written — retry next tick
+      const waited = Math.round((now.getTime() - new Date(row.pendingOdoAt).getTime()) / 60000);
+      const doc = row.request.docNumber;
+      await this.notifications.notifyMany(adminIds, {
+        type: 'ESCALATED' as never,
+        title: `Odometer not captured — ${doc}`,
+        body: `${row.driver?.name ?? 'The driver'} tapped Ready ${waited} min ago but the dashboard photo + number never arrived, so the trip is not started. ${row.vehicle?.vehicleNo ?? 'The car'} is treated as out on the road and stays reserved. Get the reading, or close the trip manually from the request page.`,
+        link: `/requests/${row.requestId}`,
+        requestId: row.requestId,
+      });
+      await this.prisma.auditLog
+        .create({
+          data: {
+            action: 'CAR_CAPTURE_STALLED',
+            module: 'CARS',
+            recordId: row.requestId,
+            newValue: { assignmentId: row.id, minutesWaiting: waited, auto: true },
+          },
+        })
+        .catch(() => undefined);
+      sent++;
+      this.logger.log(`[cars] stalled capture escalated — ${doc} (${waited} min)`);
     }
     return sent;
   }

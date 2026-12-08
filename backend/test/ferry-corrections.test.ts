@@ -163,6 +163,8 @@ function makeWorld() {
         return { count: rows.length };
       },
     },
+    // releaseVehicle now asks whether the car is still booked for a later trip
+    carRequest: { findFirst: async () => null },
     driver: {
       findUnique: async ({ where }: any) => world.drivers.find((d: any) => d.id === where.id) ?? null,
       updateMany: async ({ where, data }: any) => {

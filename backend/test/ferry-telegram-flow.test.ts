@@ -66,7 +66,11 @@ function makeDb() {
     },
     vehicle: {
       findMany: async ({ where, orderBy }: any) => {
-        let rows = db.vehicles.filter((v) => v.status === where.status);
+        // the picker now filters with `status: { notIn: [...] }` (audit P1-2)
+        const blocked: string[] = where.status?.notIn ?? [];
+        let rows = db.vehicles.filter((v) =>
+          where.status?.notIn ? !blocked.includes(v.status) : v.status === where.status,
+        );
         const notIn = where.id?.notIn ?? [];
         if (notIn.length) rows = rows.filter((v) => !notIn.includes(v.id));
         if (orderBy?.vehicleNo === 'asc') rows = [...rows].sort((a, b) => a.vehicleNo.localeCompare(b.vehicleNo));
@@ -236,7 +240,13 @@ async function main() {
     });
     await h.bot.handleCommand(CHAT);
     const rows = h.last().extra.reply_markup.inline_keyboard;
-    assert.deepStrictEqual(rows.map((r: any[]) => r[0].callback_data), ['ferry:pick:veh-CAR-1', 'ferry:pick:veh-CAR-2']);
+    // CAR-3 is IN_USE only because it is booked for a later car trip — it is
+    // standing in the yard and must be offered (audit P1-2); CAR-4 is off the road.
+    assert.deepStrictEqual(rows.map((r: any[]) => r[0].callback_data), [
+      'ferry:pick:veh-CAR-1',
+      'ferry:pick:veh-CAR-2',
+      'ferry:pick:veh-CAR-3',
+    ]);
 
     const empty = makeHarness((db) => db.driver(CHAT));
     await empty.bot.handleCommand(CHAT);

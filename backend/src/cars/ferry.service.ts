@@ -8,6 +8,7 @@ import { TelegramService } from '../telegram/telegram.service';
 import { OdometerCaptureService } from './odometer-capture.service';
 import { ODO_FILE_NAME } from './odometer-files';
 import { liveRideWhere } from './overdue.util';
+import { ferryOffRoadReason } from './ferry-eligibility';
 
 /**
  * Driver-initiated ferry trips (docs/FERRY_TRIP_PLAN.md §12 P2).
@@ -237,22 +238,38 @@ export class FerryService {
       throw new ConflictException(driver.name + ' still has an open ferry trip (started ' + since + ' UTC) — finish or cancel it first');
     }
     if (driverRide) throw new ConflictException(driver.name + ' is on a car assignment right now — finish that trip first');
-    if (vehicle.status !== 'AVAILABLE') {
-      throw new ConflictException(vehicle.vehicleNo + ' is ' + vehicle.status + ', not available for a ferry trip');
-    }
+    // NOT `status = AVAILABLE`: assign() sets IN_USE for a booking that starts
+    // tomorrow, so the old guard refused a car standing in the yard all morning
+    // (audit P1-2). In service + nothing LIVE holding it is the whole rule.
+    const offRoad = ferryOffRoadReason(vehicle.status);
+    if (offRoad) throw new ConflictException(vehicle.vehicleNo + ' ' + offRoad + ' — pick a car that is in service');
     if (vehicleRide) throw new ConflictException(vehicle.vehicleNo + ' is out on an assignment right now');
     if (vehicleTrip) throw new ConflictException(vehicle.vehicleNo + ' is already out on another ferry trip');
 
     const trip = await this.prisma
       .$transaction(async (tx) => {
+        // the four reads above are a snapshot: another driver can claim the car
+        // in between. Re-check the live ride inside the transaction; the OPEN
+        // trip race is the partial unique index's job (P2002 below).
+        const stillRiding = await tx.carAssignment.findFirst({
+          where: { vehicleId, ...liveRideWhere },
+          select: { id: true },
+        });
+        if (stillRiding) {
+          throw new ConflictException(vehicle.vehicleNo + ' just went out on an assignment — pick another car');
+        }
         const row = await tx.ferryTrip.create({ data: { driverId, vehicleId } });
         await tx.vehicle.update({ where: { id: vehicleId }, data: { status: 'IN_USE' } });
         await tx.driver.update({ where: { id: driverId }, data: { status: 'ON_TRIP' } }).catch(() => undefined);
         return row;
       })
       .catch((e: unknown) => {
-        // the partial unique index is the real guard against two taps at once
+        // the partial unique indexes are the real guard against two taps at once
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+          const target = String((e.meta as { target?: unknown } | undefined)?.target ?? '');
+          if (target.includes('vehicle')) {
+            throw new ConflictException(vehicle.vehicleNo + ' just started another ferry trip — only one open trip per car');
+          }
           throw new ConflictException(driver.name + ' just started another ferry trip — only one open trip is allowed');
         }
         throw e;
@@ -583,10 +600,15 @@ export class FerryService {
     if (vehicleChanged) {
       await this.recomputeMileage(newVehicleId);
       await this.releaseVehicle(trip.vehicleId);
-      if (trip.status === 'OPEN' && target.status === 'AVAILABLE') {
-        // the run is still out: the car that owns it must not also be offered
+      if (trip.status === 'OPEN') {
+        // the run is still out: the car that owns it must not also be offered.
+        // Not just `AVAILABLE` — a corrected car may already be IN_USE for a
+        // later booking, and any in-service status has to become IN_USE (P1-2).
         await this.prisma.vehicle
-          .updateMany({ where: { id: newVehicleId, status: 'AVAILABLE' }, data: { status: 'IN_USE' } })
+          .updateMany({
+            where: { id: newVehicleId, status: { notIn: ['IN_USE', 'UNDER_MAINTENANCE', 'OUT_OF_SERVICE'] } },
+            data: { status: 'IN_USE' },
+          })
           .catch(() => undefined);
       }
     }
@@ -731,13 +753,33 @@ export class FerryService {
     }
   }
 
-  /** Free the car only when nothing else holds it (assignment or another ferry). */
+  /**
+   * Free the car only when nothing else holds it: a live assignment, another
+   * OPEN ferry, or a car request still booked for it. `assign()` sets IN_USE at
+   * assignment time, so without the booking arm ending a ferry trip on a car
+   * with a 15:00 request would flip it to AVAILABLE and offer it again (P1-2).
+   */
   private async releaseVehicle(vehicleId: string) {
-    const [ride, open] = await Promise.all([
+    const [ride, open, booked] = await Promise.all([
       this.prisma.carAssignment.findFirst({ where: { vehicleId, ...liveRideWhere }, select: { id: true } }),
       this.prisma.ferryTrip.findFirst({ where: { vehicleId, status: 'OPEN' }, select: { id: true } }),
+      this.prisma.carRequest.findFirst({
+        where: {
+          vehicleId,
+          request: { status: { in: ['APPROVED', 'IN_PROGRESS'] as never } },
+          endDate: { gte: new Date() },
+        },
+        select: { requestId: true },
+      }),
     ]);
     if (ride || open) return;
+    if (booked) {
+      // still committed to a later trip — keep it reserved, never "free"
+      await this.prisma.vehicle
+        .updateMany({ where: { id: vehicleId, status: 'AVAILABLE' }, data: { status: 'IN_USE' } })
+        .catch(() => undefined);
+      return;
+    }
     await this.prisma.vehicle
       .updateMany({ where: { id: vehicleId, status: 'IN_USE' }, data: { status: 'AVAILABLE' } })
       .catch(() => undefined);
