@@ -769,10 +769,18 @@ export class WorkflowService {
     const nextLevel = isLastLevel ? request.currentLevel : request.currentLevel + 1;
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      const r = await tx.requestDocument.update({
-        where: { id },
+      // ONE approver wins: the read above is a snapshot, so two approvers (or a
+      // double-delivered Telegram tap) both passed it, both wrote an
+      // ApprovalAction and both advanced the chain (audit P2-5). The conditional
+      // write is the guard; a lost race rolls back this whole transaction, so the
+      // second signature leaves no trace.
+      const claim = await tx.requestDocument.updateMany({
+        where: { id, status: 'PENDING_APPROVAL', currentLevel: request.currentLevel },
         data: { status: newStatus, currentLevel: nextLevel },
       });
+      if (claim.count === 0) {
+        throw new ConflictException('Another approver already acted on this request — reload it');
+      }
       await tx.approvalAction.create({
         data: {
           requestId: id, level: request.currentLevel,           approverId: actor.userId,
@@ -785,7 +793,7 @@ export class WorkflowService {
       });
       // module status mirror — same transaction as the document update
       await this.mirrorStatus(request.docType as RequestDocType, id, newStatus, tx);
-      return r;
+      return (await tx.requestDocument.findUnique({ where: { id } })) ?? request;
     });
 
     await this.audit.log({

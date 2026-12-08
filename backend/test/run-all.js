@@ -21,6 +21,7 @@ const SUITES = [
   'telegram-kilo-gate',
   'telegram-requester-late',
   'requester-delay-window',
+  'step3-guards',
   'kilo-nudge',
   'kilo-stall',
   'telegram-joins',

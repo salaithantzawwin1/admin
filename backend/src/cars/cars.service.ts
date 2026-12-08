@@ -914,15 +914,33 @@ export class CarsService {
           where: {
             vehicleId: data.vehicleId,
             requestId: { not: requestId },
-            request: { status: 'IN_PROGRESS' },
+            // a booking that starts later is a partner too — requiring
+            // IN_PROGRESS found nothing and stamped an orphan group (audit P2-1)
+            request: { status: { in: ['APPROVED', 'IN_PROGRESS'] as WorkflowStatus[] } },
+            // one convoy = one car AND one driver: a partner driven by somebody
+            // else would put two drivers behind one wheel.
+            ...(data.driverId ? { driverId: data.driverId } : {}),
             startDate: { lt: end },
-            endDate: { gt: start },
+            OR: [
+              { endDate: { gt: start } },
+              { assignment: { estimatedReturnAt: { gt: start } } },
+              { assignment: { requesterDelayUntil: { gt: start } } },
+            ],
           },
           orderBy: { startDate: 'asc' },
           select: { requestId: true, sharedTripId: true },
         });
-        sharedTripId = group?.sharedTripId ?? crypto.randomUUID();
-        if (group && !group.sharedTripId) {
+        // A "shared" flag with nothing to share used to stamp a fresh group on a
+        // single row (an orphan group the janitor later cleared) and step aside
+        // for BOTH the overlap and driver-clash guards. Sharing is a JOIN, not an
+        // override: no partner, no shared trip.
+        if (!group) {
+          throw new BadRequestException(
+            'A shared trip must join an overlapping booking on the same car and driver — assign this ride separately instead',
+          );
+        }
+        sharedTripId = group.sharedTripId ?? crypto.randomUUID();
+        if (!group.sharedTripId) {
           // first member of a new group gets its stamp here (B carries the same id below)
           await tx.carRequest.update({ where: { requestId: group.requestId }, data: { sharedTripId } });
         }
@@ -2373,7 +2391,9 @@ export class CarsService {
       ? await this.driverClash(
           assignment.driverId,
           { start: now, end: eta },
-          { excludeRequestId: assignment.requestId },
+          // convoy members share one driver on purpose — without the group the
+          // ETA on a shared trip reported a false "driver clash" (audit P2-4)
+          { excludeRequestId: assignment.requestId, sharedTripId: assignment.carRequest?.sharedTripId ?? null },
         )
       : null;
 

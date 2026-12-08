@@ -140,31 +140,24 @@ export class FerryTelegramService {
     if (!trip) return false;
 
     const startDone = trip.startOdoKm != null && !!trip.startOdoPhoto;
-    // start photo on file, number still missing → the leg is waiting for the
-    // NUMBER, not another picture. Returning false here dropped the message in
-    // silence (a driver re-sent his dashboard photo and the trip looked frozen),
-    // so say what is missing — and, when he is really sending the return photo
-    // early, that it has to wait for the start number.
-    if (!startDone && trip.startOdoPhoto) {
+    const leg: { photo: { buffer: Buffer; size: number }; km?: number } =
+      captionKm != null ? { photo, km: captionKm } : { photo };
+    // A leg whose photo is already on the row is waiting for its NUMBER. Saying
+    // so (rather than returning false in silence) is what stopped re-sent photos
+    // from looking frozen — but a photo whose CAPTION is the number is that
+    // number arriving, so it must be recorded, not answered (audit P2-2).
+    const endComplete = startDone && !!trip.endOdoPhoto && trip.endOdoKm != null;
+    if (endComplete) return false;
+    const waitingNumber = startDone ? !!trip.endOdoPhoto : !!trip.startOdoPhoto;
+    if (waitingNumber && captionKm == null) {
       await this.say(
         chatId,
-        '🔢 Start ဂဏန်း မရောက်သေးပါ — ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210) · ပြီးမှ ရုံးပြန်လာချိန် ဓာတ်ပုံ ပို့ပါ',
+        startDone
+          ? ASK_NUMBER
+          : '🔢 Start ဂဏန်း မရောက်သေးပါ — ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210) · ပြီးမှ ရုံးပြန်လာချိန် ဓာတ်ပုံ ပို့ပါ',
       );
       return true;
     }
-    // the return photo is already on the row → the leg is waiting for its NUMBER.
-    // Returning false here dropped the message in silence, the same way the start
-    // leg once did, and the driver could not tell the trip was still open.
-    if (startDone && trip.endOdoPhoto) {
-      if (trip.endOdoKm == null) {
-        await this.say(chatId, ASK_NUMBER);
-        return true;
-      }
-      return false;
-    }
-
-    const leg: { photo: { buffer: Buffer; size: number }; km?: number } =
-      captionKm != null ? { photo, km: captionKm } : { photo };
     try {
       const result = startDone
         ? await this.ferry.attachEnd(trip.id, leg, DRIVER_ACTOR, driver.id)

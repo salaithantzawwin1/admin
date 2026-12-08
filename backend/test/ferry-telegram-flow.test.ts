@@ -403,6 +403,38 @@ async function main() {
     assert.strictEqual(h.db.notifications.length, cards, 'a return never sends the start card');
   });
 
+  await test('a caption number finishes a leg whose photo is already on the row (start)', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    // photo first, without a number
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    assert.strictEqual(h.db.trips[0].startOdoKm, null);
+    // a second photo carries the number as its caption — it must be used, not dropped
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length }, 45210);
+    assert.strictEqual(h.db.trips[0].startOdoKm, 45210, 'the caption is the start number');
+    assert.match(h.last().text, /45,210 km/);
+    assert.doesNotMatch(h.last().text, /ဂဏန်း မရောက်သေးပါ/, 'the driver is not told the number is missing');
+  });
+
+  await test('a caption number finishes a return leg whose photo is already on the row', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length }, 45210); // start complete
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length }); // return photo, no number
+    assert.strictEqual(h.db.trips[0].endOdoKm, null);
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length }, 45266);
+    assert.strictEqual(h.db.trips[0].endOdoKm, 45266, 'the caption is the return number');
+    assert.strictEqual(h.db.trips[0].status, 'CLOSED');
+  });
+
   await test('a second return photo asks for the number instead of staying silent', async () => {
     const h = makeHarness((db) => {
       db.driver(CHAT);
