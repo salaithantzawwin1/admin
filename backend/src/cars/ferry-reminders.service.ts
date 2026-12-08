@@ -215,7 +215,9 @@ export class FerryRemindersService {
 
       const [started, returned, open, corrected, cancelled] = await Promise.all([
         this.prisma.ferryTrip.findMany({
-          where: { startedAt: { gte: dayStart, lte: now }, startOdoKm: { not: null } },
+          // P3-4: a trip that started and returned today belongs to 🏁 Returned
+          // only — listing it here as well made one trip read twice
+          where: { startedAt: { gte: dayStart, lte: now }, startOdoKm: { not: null }, status: { not: 'CLOSED' } },
           orderBy: { startedAt: 'asc' },
           include: { driver: { select: { name: true } }, vehicle: { select: { vehicleNo: true } } },
         }),

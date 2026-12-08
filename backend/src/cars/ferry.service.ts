@@ -457,17 +457,25 @@ export class FerryService {
 
     const now = new Date();
     const noteLine = 'Ended by Administration: ' + text;
+    // a number the driver typed without a photo (FERRY_END_RECORDED) is still a
+    // real reading — it gets its stamp and the car learns it (P2-6)
+    const endKm = trip.endOdoKm;
     await this.prisma.ferryTrip.update({
       where: { id: trip.id },
       data: {
         status: 'CLOSED',
         endedAt: now,
+        ...(endKm != null ? { endOdoAt: now } : {}),
         // keep any existing free-text note; the reason is appended, never lost
         note: [trip.note, noteLine].filter(Boolean).join('\n'),
       },
     });
     await this.releaseVehicle(trip.vehicleId);
     await this.releaseDriver(trip.driverId);
+    // the same rule attachEnd() applies: a reading is the newest truth for that
+    // car, so closing with one must not leave currentMileage on the older number
+    // (service due and the "below last reading" guard read it)
+    if (endKm != null) await this.bumpMileage(trip.vehicleId, endKm);
 
     await this.audit.log({
       userId: actor.userId,
@@ -483,6 +491,7 @@ export class FerryService {
         startOdoKm: trip.startOdoKm,
         endOdoKm: trip.endOdoKm,
         readingAdded: false,
+        mileageBumped: endKm != null,
       },
     });
     await this.notifyDriver(

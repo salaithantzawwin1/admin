@@ -33,6 +33,9 @@ const ASK_PHOTO = '📷 မထွက်ခွာမီ odometer ဓာတ်ပ�
 const ASK_NUMBER = '🔢 ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210) · /cancel ဖြင့် ပယ်ဖျက်';
 const ASK_RETURN_PHOTO = '🏁 ရုံးပြန်ရောက် — odometer ဓာတ်ပုံကို ပို့ပါ';
 const NO_CARS = '🚫 ယခု အားနေသော ကား မရှိပါ — Administration ကို အကြောင်းကြားပါ';
+const CANCEL_AFTER_START =
+  'ℹ️ ဖယ်ရီ စတင်မှု ပြီးစီးထားပြီ — ရုံးပြန်ရောက် ဓာတ်ပုံ သို့မဟုတ် ဂဏန်းကို ပြန်ပို့ပါ။ မှားယွင်းမှုရှိပါက Administration ကို အကြောင်းကြားပါ';
+
 
 @Injectable()
 export class FerryTelegramService {
@@ -177,7 +180,7 @@ export class FerryTelegramService {
 
   /** A bare number for whichever leg is waiting for one (number-first is fine on both). */
   async handleText(chatId: string, text: string): Promise<boolean> {
-    if (text === '/cancel') return this.handleCancel(chatId);
+    if (text === '/cancel') return this.cancelOrExplain(chatId);
     const digits = text.replace(/[,\s]/g, '');
     if (!/^\d{1,7}$/.test(digits)) return false;
 
@@ -209,6 +212,23 @@ export class FerryTelegramService {
       await this.say(chatId, '⛔ ' + escapeHtml((e as Error).message));
       return true;
     }
+  }
+
+  /**
+   * `/cancel` (P3-5): a trip whose start is complete is evidence of a real drive,
+   * so the command explains how to re-send the return leg instead of throwing the
+   * miles away. The ✖️ on the 12 h card stays a deliberate cancel.
+   */
+  private async cancelOrExplain(chatId: string): Promise<boolean> {
+    const driver = await this.driverOf(chatId);
+    if (!driver) return false;
+    const trip = await this.openTripOf(driver.id);
+    if (!trip) return false;
+    if (trip.startOdoKm != null && trip.startOdoPhoto) {
+      await this.say(chatId, CANCEL_AFTER_START);
+      return true;
+    }
+    return this.handleCancel(chatId);
   }
 
   /** `/cancel` — the driver clears his own mis-start; the row stays as evidence. */
@@ -353,7 +373,7 @@ export class FerryTelegramService {
       .notifyMany(userIds, {
         type: 'FERRY_STARTED',
         title: `🚐 Ferry started — ${car}`,
-        body: `${trip.driver.name} took ${trip.vehicle.brandModel} (${car}) at ${yangonShort(trip.startedAt)} with ${km} km. Photo attached.`,
+        body: `${trip.driver.name} took ${trip.vehicle.brandModel} (${car}) at ${yangonShort(trip.startedAt)} with ${km} km. Photo on the trip (Fleet → Ferry trips).`,
         link: '/fleet?tab=ferry',
       })
       .catch((err) => this.logger.warn(`ferry start notification failed: ${(err as Error).message}`));

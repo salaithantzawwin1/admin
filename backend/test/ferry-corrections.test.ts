@@ -460,6 +460,40 @@ async function main() {
     await assert.rejects(() => w.svc.endByAdmin(w.trip0.id, 'wrong state', ACTOR), /cannot be ended/);
   });
 
+  await test('ending a trip that already holds a return number stamps endOdoAt and moves the car’s mileage', async () => {
+    const w = world();
+    w.trip0.status = 'OPEN';
+    w.trip0.endedAt = null;
+    w.trip0.endOdoKm = 1050; // typed without a photo: FERRY_END_RECORDED
+    w.trip0.endOdoPhoto = null;
+    const car = w.vehicles.find((v: any) => v.id === 'a');
+    car.currentMileage = 1042;
+
+    const saved = await w.svc.endByAdmin(w.trip0.id, 'return number was typed, no photo', ACTOR);
+
+    assert.strictEqual(saved.status, 'CLOSED');
+    assert.strictEqual(saved.endOdoKm, 1050, 'the reading it already held is kept');
+    assert.ok(saved.endOdoAt instanceof Date, 'the reading gets its stamp');
+    assert.strictEqual(car.currentMileage, 1050, 'the car learns the newest reading');
+    assert.strictEqual(w.audit.at(-1).newValue.mileageBumped, true);
+  });
+
+  await test('ending without a return number invents none and never moves the mileage', async () => {
+    const w = world();
+    w.trip0.status = 'OPEN';
+    w.trip0.endedAt = null;
+    w.trip0.endOdoKm = null;
+    w.trip0.endOdoPhoto = null;
+    const car = w.vehicles.find((v: any) => v.id === 'a');
+    car.currentMileage = 1042;
+
+    const saved = await w.svc.endByAdmin(w.trip0.id, 'phone died, no return sent', ACTOR);
+
+    assert.strictEqual(saved.endOdoKm, null);
+    assert.ok(saved.endOdoAt == null, 'no reading → no stamp');
+    assert.strictEqual(car.currentMileage, 1042, 'nothing to learn');
+  });
+
   // ---------------------------------------------------------------- no orphan photos
   await test('a departure number below the last reading is refused before its photo is written', async () => {
     const w = world();

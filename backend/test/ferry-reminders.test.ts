@@ -368,6 +368,18 @@ async function main() {
     assert.match(text, /✖️ Cancelled \(1\)/);
   });
 
+  await test('a trip that started and returned today is listed once — 🏁 Returned, never also 🚀 Started', async () => {
+    const w = world({
+      trips: [
+        { driverId: 'd2', vehicleId: 'v2', status: 'CLOSED', startOdoKm: 1000, endOdoKm: 1060, startedAt: ago(4 * HOUR), endedAt: ago(2 * HOUR), lastActivityAt: ago(2 * HOUR) },
+      ],
+    });
+    await w.service.ferryDailyDigest();
+    const text = w.sent[0].text;
+    assert.match(text, /🏁 Returned \(1\)/);
+    assert.ok(!/🚀 Started/.test(text), 'the closed trip is not counted as a start as well');
+  });
+
   await test('an empty day stays silent', async () => {
     const w = world();
     await w.service.ferryDailyDigest();

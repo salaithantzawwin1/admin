@@ -552,6 +552,27 @@ async function main() {
     assert.strictEqual(h.db.trips[1].status, 'OPEN');
   });
 
+  await test('/cancel after a complete start points at the return leg instead of discarding the reading', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    await h.bot.handleText(CHAT, '45210');
+    assert.strictEqual(h.db.trips[0].startOdoKm, 45210, 'the start is complete');
+
+    await h.bot.handleText(CHAT, '/cancel');
+    assert.strictEqual(h.db.trips[0].status, 'OPEN', 'the trip and its readings survive');
+    assert.match(h.last().text, /ရုံးပြန်ရောက်/, 'the driver is told how to finish it');
+    assert.strictEqual(h.db.vehicles[0].status, 'IN_USE', 'the car stays with the trip');
+
+    // the ✖️ on the 12 h card is still a deliberate cancel
+    assert.strictEqual(await h.bot.handleCancel(CHAT), true);
+    assert.strictEqual(h.db.trips[0].status, 'CANCELLED');
+  });
+
   await test('hasOpenTrip is what the poll loop asks before routing a photo/number here (R2)', async () => {
     const h = makeHarness((db) => {
       db.driver(CHAT);
