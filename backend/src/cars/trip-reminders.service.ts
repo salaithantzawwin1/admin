@@ -933,7 +933,7 @@ export class TripRemindersService {
           `ခရီးစဉ်အတွက် ယူထားသော အချိန် (booking window) သည် ${escapeHtml(when)} မှာ ကုန်ဆုံးပါမယ်။`,
           ``,
           `အချိန်မီ ပြန်ရောက်နိုင်မှာလား?`,
-          `• ရောက်နိုင်တယ် — ပြန်ရောက်တာနဲ့ သင့်အတွက် သတ်မှတ်ထားတဲ့ ခရီးစဉ်ပေါ်က <b>"🏁 Back at Office"</b> ကို နှိပ်ပါ။`,
+          `• ရောက်နိုင်တယ် — ပြန်ရောက်တာနဲ့ သင့်အတွက် သတ်မှတ်ထားတဲ့ ခရီးစဉ်ပေါ်က <b>"🏁 Back at Office"</b> ကို နှိပ်ပြီး ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။`,
           `• နောက်ကျမယ် — <b>"⏰ နောက်ကျ"</b> ကို နှိပ်ပြီး ပြန်ရောက်နိုင်မယ့် အချိန်အသစ်ကို အသိပေးပါ၊ ဒါမှ Administration က ကား အပြင်မှာ ရှိနေတုန်းဆိုတာ သိပါမယ်။`,
         ].join('\n');
         if (a.driver?.telegramChatId) {
@@ -1108,7 +1108,7 @@ export class TripRemindersService {
         lines.push('', '<b>🧮 Mileage open (trip STARTED — complete the trip form):</b>');
         for (const a of mileageOpen) lines.push(`• ${escapeHtml(a.request.docNumber)} — ${escapeHtml(a.driver?.name ?? '—')} · ${escapeHtml(a.vehicle?.vehicleNo ?? '—')}`);
       }
-      lines.push('', '<i>Ask drivers to tap 🏁 Back at Office right when they return — the car frees instantly.</i>');
+      lines.push('', '<i>Ask drivers to tap 🏁 Back at Office right when they return and send the return odometer photo + km — the trip closes and the car frees once both are in.</i>');
       const text = lines.join('\n');
       const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
       const admins = await this.prisma.user.findMany({

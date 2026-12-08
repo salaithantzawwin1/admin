@@ -151,7 +151,16 @@ export class FerryTelegramService {
       );
       return true;
     }
-    if (startDone && trip.endOdoPhoto) return false; // that file is already on the row
+    // the return photo is already on the row → the leg is waiting for its NUMBER.
+    // Returning false here dropped the message in silence, the same way the start
+    // leg once did, and the driver could not tell the trip was still open.
+    if (startDone && trip.endOdoPhoto) {
+      if (trip.endOdoKm == null) {
+        await this.say(chatId, ASK_NUMBER);
+        return true;
+      }
+      return false;
+    }
 
     const leg: { photo: { buffer: Buffer; size: number }; km?: number } =
       captionKm != null ? { photo, km: captionKm } : { photo };
@@ -184,7 +193,12 @@ export class FerryTelegramService {
     if (!trip) return false;
 
     const startDone = trip.startOdoKm != null && !!trip.startOdoPhoto;
-    if (startDone ? trip.endOdoKm != null : trip.startOdoKm != null) return false; // that reading is already there
+    // that reading is already on the row — the leg is waiting for its PHOTO, so
+    // say so instead of leaving the driver's message unanswered
+    if (startDone ? trip.endOdoKm != null : trip.startOdoKm != null) {
+      await this.say(chatId, startDone ? ASK_RETURN_PHOTO : ASK_PHOTO);
+      return true;
+    }
 
     try {
       const result = startDone

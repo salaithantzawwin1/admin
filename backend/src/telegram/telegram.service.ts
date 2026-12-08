@@ -561,7 +561,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (this.pendingOdo.has(chatId)) {
         await this.call('sendMessage', {
           chat_id: chatId,
-          text: '⚠️ Odometer မှတ်တမ်း မပြီးသေးပါ — ဂဏန်း ရိုက်ထည့်ပါ သို့မဟုတ် /cancel',
+          text: '⚠️ Odometer မှတ်တမ်း မပြီးသေးပါ — ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (ပြီးမှ /ferry)၊ ဒါမှမဟုတ် /cancel',
           parse_mode: 'HTML',
         });
         return;
@@ -2508,7 +2508,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${pickup} to ${cr.destination}`)}`;
     // Burmese guidance — the #1 operational failure is a driver who never taps
     // "🏁 Back at Office" (the car then blocks until the auto-close cron fires)
-    const guide = '<i>📌 Trip ပြီးရင် ရုံးပြန်ရောက်ချိန်မှာ "🏁 Back at Office" နှိပ်ပါ — မနှိပ်ဘဲထားခဲ့ရင် window ကုန်ပြီး မကြာမီ အလိုအလျောက် ပိတ်သွားမည်။</i>';
+    const guide =
+      '<i>📌 ထွက်ခွာမီ "🚦 Ready" နှိပ်ပြီး odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။ ' +
+      'ရုံးပြန်ရောက်ရင် "🏁 Back at Office" နှိပ်ပြီး ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။ ' +
+      'ဓာတ်ပုံနဲ့ ဂဏန်း နှစ်ခုလုံး ပြီးမှ အဆင့် မှတ်တမ်းတင်မည်။ ' +
+      'မနှိပ်ဘဲထားခဲ့ရင် window ကုန်ပြီး မကြာမီ အလိုအလျောက် ပိတ်သွားမည်။</i>';
     if (stages) {
       if (stages.noted) lines.push(`✓ လက်ခံပြီး · ${fmtTime(stages.noted)}`);
       if (stages.arrived) lines.push(`🚦 ကား အသင့် · ${fmtTime(stages.arrived)}`);

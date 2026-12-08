@@ -393,6 +393,41 @@ async function main() {
     assert.strictEqual(h.db.notifications.length, cards, 'a return never sends the start card');
   });
 
+  await test('a second return photo asks for the number instead of staying silent', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    await h.bot.handleText(CHAT, '45210');
+
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    assert.match(h.last().text, /ဂဏန်း/, 'the first return photo asks for the number');
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    assert.match(h.last().text, /ဂဏန်း/, 'a second one still asks for it — never silence');
+    assert.strictEqual(h.db.trips[0].status, 'OPEN');
+  });
+
+  await test('retyping the return number asks for the photo instead of staying silent', async () => {
+    const h = makeHarness((db) => {
+      db.driver(CHAT);
+      db.car('CAR-1');
+    });
+    await h.bot.handleCommand(CHAT);
+    await h.bot.handleCallback('ferry:pick:veh-CAR-1', CHAT);
+    await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
+    await h.bot.handleText(CHAT, '45210');
+
+    await h.bot.handleText(CHAT, '45268');
+    assert.match(h.last().text, /ဓာတ်ပုံ/, 'the number alone asks for the photo');
+    await h.bot.handleText(CHAT, '45269');
+    assert.match(h.last().text, /ဓာတ်ပုံ/, 'the photo is still what is missing');
+    assert.strictEqual(h.db.trips[0].endOdoKm, 45268, 'the recorded number is not overwritten');
+    assert.strictEqual(h.db.trips[0].status, 'OPEN');
+  });
+
   await test('a return below the departure is refused and the trip stays open', async () => {
     const h = makeHarness((db) => {
       db.driver(CHAT);
