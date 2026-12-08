@@ -13,6 +13,32 @@ import { Actor } from '../org/org.service';
 import { FleetComplianceService, ComplianceViolation } from './compliance.service';
 import { VehiclePhotosService } from './vehicle-photos.service';
 import { isHeldRide, liveRideWhere, outOnRoadWhere } from '../cars/overdue.util';
+
+/**
+ * A convoy writes one `car_trips` row per assignment (same numbers, one shared
+ * group id), so a vehicle 360 would list the same journey twice. Collapse each
+ * group to its newest row — callers pass rows newest-first — and leave solo
+ * trips alone. `assignment` is a join used only for grouping, never displayed.
+ */
+export function collapseConvoyTrips<
+  T extends { assignment?: { carRequest?: { sharedTripId?: string | null } | null } | null },
+>(rows: T[]): Array<Omit<T, 'assignment'>> {
+  const seen = new Set<string>();
+  return rows
+    .filter((r) => {
+      const group = r.assignment?.carRequest?.sharedTripId ?? null;
+      if (!group) return true;
+      if (seen.has(group)) return false;
+      seen.add(group);
+      return true;
+    })
+    .slice(0, 20)
+    .map((r) => {
+      const copy: Record<string, unknown> = { ...r };
+      delete copy.assignment;
+      return copy as unknown as Omit<T, 'assignment'>;
+    });
+}
 import { EXPIRY_WARNING_DAYS, ExpiryStatus, expiryStatus, daysUntilExpiry, ymd } from './expiry';
 
 // Phase A helpers moved to ./expiry.ts in Phase B — re-exported so existing
@@ -1257,19 +1283,7 @@ export class FleetService {
         orderBy: { createdAt: 'desc' },
         take: 40,
         include: { assignment: { select: { carRequest: { select: { sharedTripId: true } } } } },
-      }).then((rows) => {
-        const seen = new Set<string>();
-        return rows
-          .filter((r) => {
-            const group = r.assignment?.carRequest?.sharedTripId;
-            if (!group) return true;
-            if (seen.has(group)) return false;
-            seen.add(group);
-            return true;
-          })
-          .slice(0, 20)
-          .map(({ assignment, ...trip }) => trip);
-      }),
+      }).then((rows) => collapseConvoyTrips(rows)),
       this.prisma.carExpense.findMany({
         where: { vehicleId: id },
         orderBy: { expenseDate: 'desc' },

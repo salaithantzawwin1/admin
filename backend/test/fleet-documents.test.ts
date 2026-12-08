@@ -21,7 +21,7 @@
  * Run:  cd backend && node -r ts-node/register/transpile-only test/fleet-documents.test.ts
  */
 import assert from 'assert';
-import { FleetService } from '../src/fleet/fleet.service';
+import { FleetService, collapseConvoyTrips } from '../src/fleet/fleet.service';
 import { FleetComplianceService } from '../src/fleet/compliance.service';
 import { CarsService } from '../src/cars/cars.service';
 
@@ -470,6 +470,17 @@ async function main() {
     const res = await fleet.runExpiryAlerts(NOW);
     assert.strictEqual(res.sent, 0, 'second sweep silent');
     assert.strictEqual(notifyCalls.length, before);
+  });
+
+  await test('collapseConvoyTrips: a convoy shows one trip in the 360, solo trips all stay', () => {
+    const rows = [
+      { id: 't1', status: 'STARTED', assignment: { carRequest: { sharedTripId: 'g1' } } },
+      { id: 't2', status: 'STARTED', assignment: { carRequest: { sharedTripId: 'g1' } } },
+      { id: 't3', status: 'COMPLETED', assignment: { carRequest: { sharedTripId: null } } },
+    ];
+    const out = collapseConvoyTrips(rows as any);
+    assert.deepStrictEqual(out.map((r: any) => r.id), ['t1', 't3'], 'newest of the group + the solo trip');
+    assert.ok(!('assignment' in out[0]), 'the join used for grouping is not displayed');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

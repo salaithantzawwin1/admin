@@ -246,7 +246,11 @@ Shipped: `backend/src/cars/trip-mirror.ts` (`syncTripMirror`, idempotent upsert 
 
 Verified: `tsc --noEmit` exit 0; 183 tests across the affected suites; live 8030 E2E — Ready → `STARTED` (+`driverArrivedAt`), Back → `COMPLETED` (+ request `COMPLETED`, car freed), a corrected departure keeps `COMPLETED` and updates `startMileage`, and a convoy writes two mirror rows.
 
-Still open from the table below: #1 (`passengers ≥ 1` + vehicle-type warning), #8/#9 (confirm the `releaseExpired` hold still wins and `liveRideWhere` does not double-count with real rows), #10 (de-dupe a convoy's identical rows in the fleet detail), #11 (CarPanel hide/relabel Start when a trip exists), #12 (expand the suite for the panel paths).
+Still open from the table below: #1 (`passengers ≥ 1` + vehicle-type warning).
+
+Done since: #8/#9 verified on 8030 with real rows — the `releaseExpired` filter excludes a `STARTED` trip, so a READY-only ride is never swept, and `liveRideWhere` is one `OR` filter, so a row matching both arms is counted once (both pinned in `overdue-return.test.ts`); #10 de-duped in `172cd4a`; #11 verified (`canManageAssignment` already excludes a trip, and the Back override now follows the live assignment instead — `6119aa0`); #12 expanded in `6119aa0` (`trip-mirror` BACK-without-READY, panel-start-after-Telegram, STARTED-trip sweep exclusion, convoy 360 de-dupe).
+
+**BACK with no departure reading — accepted, no desk alert.** A BACK capture on a ride whose departure was never recorded (no `startOdoKm`, no panel-started trip) closes the request **without** writing a `car_trips` row: a `COMPLETED` row with a null start is a distance that can never be computed. No extra alert is added — `CAR_ODOMETER_RECORDED` already logs the stage with `usageKm: null`, the Car Panel's OdometerBox shows the blank departure, and `vehicleUsage()` reports the gap. A panel-started trip (its own `startMileage`) still closes normally.
 
 #### (b) — files and functions to change
 

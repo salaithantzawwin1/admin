@@ -670,6 +670,24 @@ async function main() {
   });
 
   // ------------------------------------------------------------------ summary
+  // ------------------------------------------- 6) #8/#9 with real mirror rows
+  await test('releaseExpired: the sweep filter excludes a STARTED trip — a READY-only ride waits for admin', async () => {
+    // Once Ready writes the mirror row, the ride must never be swept: the
+    // janitor's filter only considers trip null / NOT_STARTED.
+    const t = sweep();
+    await t.svc.releaseExpired();
+    const w: any = t.sweepWhere();
+    const tripArm = (w.AND as any[]).find((c) => c.OR?.some((o: any) => 'trip' in o));
+    assert.deepStrictEqual(tripArm, { OR: [{ trip: null }, { trip: { status: 'NOT_STARTED' } }] });
+  });
+
+  await test('liveRideWhere: STARTED trip and out-on-road are ONE filter, never two counts', () => {
+    assert.strictEqual(liveRideWhere.releasedAt, null);
+    assert.strictEqual(liveRideWhere.OR.length, 2, 'one OR — a row matching both arms is still one row');
+    assert.deepStrictEqual(liveRideWhere.OR[0], { trip: { status: 'STARTED' } });
+    assert.strictEqual(liveRideWhere.OR[1], outOnRoadWhere, 'the evidence arm is the shared object, not a copy');
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length > 0) {
     console.error(failures.map((f) => `  ✗ ${f}`).join('\n'));

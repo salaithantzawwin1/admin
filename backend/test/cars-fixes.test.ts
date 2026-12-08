@@ -1947,6 +1947,26 @@ async function main() {
   });
 
   // ------------------------------------------------------------------ summary
+  await test('startTrip(): a Telegram Ready already started the trip — hand it back, never 409', async () => {
+    // Option (b): the Ready gate writes the mirror row, so the panel's Start
+    // arrives second. It must return that trip (idempotent), not open a second.
+    const trip = { id: 't-tg', assignmentId: 'a-tg', status: 'STARTED', startMileage: 46480 };
+    const prismaTG: any = {
+      carAssignment: {
+        findUnique: async () => ({
+          id: 'a-tg', requestId: 'r-tg', vehicleId: 'v-tg', driverId: null, releasedAt: null,
+          vehicle: { currentMileage: 47000 },
+          trip,
+          carRequest: { startDate: new Date(), endDate: new Date(), sharedTripId: null },
+        }),
+      },
+    };
+    const svcTG: any = new CarsService(prismaTG, {} as any, {} as any, {} as any, { log: async () => {} } as any, {} as any);
+    // the mileage is BELOW the odometer on purpose: the short-circuit must win
+    const got = await svcTG.startTrip('r-tg', { startMileage: 46000 }, { userId: 'u9', username: 'admin' });
+    assert.strictEqual(got, trip, 'the existing STARTED trip is returned as-is');
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length > 0) {
     console.error(failures.map((f) => `  ✗ ${f}`).join('\n'));
