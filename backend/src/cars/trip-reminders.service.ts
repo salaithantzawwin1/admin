@@ -1559,31 +1559,47 @@ export class TripRemindersService {
    * Every writer that replaces or forgets a photo clears the row without touching
    * the file: assign()/reassign() null startOdoPhoto/endOdoPhoto, clearPending()
    * the armed capture, and a crash between the row write and the unlink loses the
-   * file too. Left alone these JPEGs sit on the uploads volume for ever, so every
-   * 6 h a file in odometer/ or odometer/pending/ goes when (a) its name is one
-   * this service wrote, (b) no car_assignments row names it, and (c) it is older
-   * than the capture lifetime — a capture still in flight is never destroyed.
+   * file too. A ferry leg wrote its photo before the number guard ran, so a
+   * refused reading left a file no ferry_trips row ever named. Left alone these
+   * JPEGs sit on the uploads volume for ever, so every 6 h a file in odometer/,
+   * odometer/pending/ or ferry/ goes when (a) its name is one this service wrote,
+   * (b) no car_assignments or ferry_trips row names it, and (c) it is older than
+   * the capture lifetime — a capture still in flight is never destroyed.
    *
    * Never throws: a missing volume or a failing query must not stop the janitor.
    */
   @Cron('0 15 */6 * * *')
   async sweepOrphanedOdoPhotos(): Promise<number> {
     try {
-      const rows = await this.prisma.carAssignment.findMany({
-        select: { pendingOdoPhoto: true, startOdoPhoto: true, endOdoPhoto: true },
-      });
+      const [rows, ferryRows] = await Promise.all([
+        this.prisma.carAssignment.findMany({
+          select: { pendingOdoPhoto: true, startOdoPhoto: true, endOdoPhoto: true },
+        }),
+        this.prisma.ferryTrip.findMany({ select: { startOdoPhoto: true, endOdoPhoto: true } }),
+      ]);
       const referenced = new Set<string>();
       for (const r of rows) {
         for (const name of [r.pendingOdoPhoto, r.startOdoPhoto, r.endOdoPhoto]) if (name) referenced.add(name);
       }
+      // a ferry photo is evidence too — never mistake it for an orphan
+      for (const r of ferryRows) {
+        for (const name of [r.startOdoPhoto, r.endOdoPhoto]) if (name) referenced.add(name);
+      }
       const removed =
-        this.reclaimOdoFiles(odoPath(ODO_PENDING_DIR), referenced) + this.reclaimOdoFiles(odoPath(), referenced);
+        this.reclaimOdoFiles(odoPath(ODO_PENDING_DIR), referenced) +
+        this.reclaimOdoFiles(odoPath(), referenced) +
+        this.reclaimOdoFiles(this.ferryPhotoDir(), referenced);
       if (removed > 0) this.logger.log(`reclaimed ${removed} orphaned odometer photo(s)`);
       return removed;
     } catch (e) {
       this.logger.warn(`odometer photo sweep failed: ${(e as Error).message}`);
       return 0;
     }
+  }
+
+  /** Ferry legs keep their photos beside the odometer tree, not inside it. */
+  private ferryPhotoDir(): string {
+    return path.join(process.env.UPLOAD_PATH || '/app/uploads', 'ferry');
   }
 
   /** Unlink the capture-named files in `dir` that no row names and that are past the TTL. */

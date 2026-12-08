@@ -4,8 +4,9 @@
  * assign()/reassign() clear startOdoPhoto/endOdoPhoto and clearPending() clears the
  * armed capture, but none of them deletes the file — so a re-assigned booking leaves
  * a saved reading behind, and a crash between the row write and an unlink leaves a
- * capture behind. The 6-hourly sweep must reclaim exactly those, in both
- * odometer/ and odometer/pending/: never a file a row still names, never one inside
+ * capture behind, and a ferry leg used to write its photo before the number guard
+ * ran. The 6-hourly sweep must reclaim exactly those, in odometer/,
+ * odometer/pending/ and ferry/: never a file a row still names, never one inside
  * the TTL, never anything this service did not write.
  *
  * Run:  cd backend && node -r ts-node/register/transpile-only test/odo-pending-sweep.test.ts
@@ -38,7 +39,11 @@ const REFERENCED = '33333333-3333-3333-3333-333333333333.jpg';
 const NOT_OURS = 'notes.txt';
 const HOUR = 3600 * 1000;
 
-function build(rows: Partial<Record<'pendingOdoPhoto' | 'startOdoPhoto' | 'endOdoPhoto', string>>[] = [], rowsThrow = false) {
+function build(
+  rows: Partial<Record<'pendingOdoPhoto' | 'startOdoPhoto' | 'endOdoPhoto', string>>[] = [],
+  rowsThrow = false,
+  ferryRows: Partial<Record<'startOdoPhoto' | 'endOdoPhoto', string>>[] = [],
+) {
   const prisma: any = {
     carAssignment: {
       findMany: async () => {
@@ -46,6 +51,7 @@ function build(rows: Partial<Record<'pendingOdoPhoto' | 'startOdoPhoto' | 'endOd
         return rows;
       },
     },
+    ferryTrip: { findMany: async () => ferryRows },
   };
   const svc: any = new TripRemindersService(
     prisma,
@@ -57,16 +63,18 @@ function build(rows: Partial<Record<'pendingOdoPhoto' | 'startOdoPhoto' | 'endOd
   return svc;
 }
 
-/** A throwaway upload volume: <root>/odometer[/pending], wired through UPLOAD_PATH. */
-async function withVolume(fn: (dirs: { saved: string; pending: string }) => Promise<void>) {
+/** A throwaway upload volume: <root>/odometer[/pending], <root>/ferry, wired through UPLOAD_PATH. */
+async function withVolume(fn: (dirs: { saved: string; pending: string; ferry: string }) => Promise<void>) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-odo-sweep-'));
   const saved = path.join(root, 'odometer');
   const pending = path.join(saved, 'pending');
+  const ferry = path.join(root, 'ferry');
   fs.mkdirSync(pending, { recursive: true });
+  fs.mkdirSync(ferry, { recursive: true });
   const prev = process.env.UPLOAD_PATH;
   process.env.UPLOAD_PATH = root;
   try {
-    await fn({ saved, pending });
+    await fn({ saved, pending, ferry });
   } finally {
     if (prev === undefined) delete process.env.UPLOAD_PATH;
     else process.env.UPLOAD_PATH = prev;
@@ -122,6 +130,33 @@ async function main() {
       assert.strictEqual(fs.existsSync(foreign), true, 'a foreign file is not ours to delete');
       assert.strictEqual(fs.existsSync(sub), true, 'a folder is not a capture');
       assert.strictEqual(fs.existsSync(pending), true);
+    });
+  });
+
+  await test('a rejected ferry leg’s photo is reclaimed, a named one is kept', async () => {
+    await withVolume(async ({ ferry }) => {
+      const orphan = write(ferry, OLD_SAVED, 48 * HOUR);
+      const kept = write(ferry, REFERENCED, 48 * HOUR);
+      const removed = await build([], false, [{ startOdoPhoto: REFERENCED }]).sweepOrphanedOdoPhotos();
+      assert.strictEqual(removed, 1, 'exactly the unreferenced ferry photo goes');
+      assert.strictEqual(fs.existsSync(orphan), false);
+      assert.strictEqual(fs.existsSync(kept), true, 'a photo the trip names is evidence, not an orphan');
+    });
+  });
+
+  await test('a ferry return photo is protected by endOdoPhoto too', async () => {
+    await withVolume(async ({ ferry }) => {
+      const kept = write(ferry, OLD_CAPTURE, 48 * HOUR);
+      assert.strictEqual(await build([], false, [{ endOdoPhoto: OLD_CAPTURE }]).sweepOrphanedOdoPhotos(), 0);
+      assert.strictEqual(fs.existsSync(kept), true);
+    });
+  });
+
+  await test('a ferry photo inside the TTL is never touched', async () => {
+    await withVolume(async ({ ferry }) => {
+      const fresh = write(ferry, OLD_SAVED, 10 * 60 * 1000);
+      assert.strictEqual(await build().sweepOrphanedOdoPhotos(), 0);
+      assert.strictEqual(fs.existsSync(fresh), true);
     });
   });
 
