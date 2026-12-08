@@ -36,7 +36,6 @@ const NO_CARS = '🚫 ယခု အားနေသော ကား မရှိ�
 const CANCEL_AFTER_START =
   'ℹ️ ဖယ်ရီ စတင်မှု ပြီးစီးထားပြီ — ရုံးပြန်ရောက် ဓာတ်ပုံ သို့မဟုတ် ဂဏန်းကို ပြန်ပို့ပါ။ မှားယွင်းမှုရှိပါက Administration ကို အကြောင်းကြားပါ';
 
-
 @Injectable()
 export class FerryTelegramService {
   private readonly logger = new Logger(FerryTelegramService.name);
@@ -180,7 +179,9 @@ export class FerryTelegramService {
 
   /** A bare number for whichever leg is waiting for one (number-first is fine on both). */
   async handleText(chatId: string, text: string): Promise<boolean> {
-    if (text === '/cancel') return this.cancelOrExplain(chatId);
+    // P3-5: `/cancel` on a completed start explains the return leg instead of
+    // dropping its readings; the 12 h card's ✖️ stays a deliberate cancel
+    if (text === '/cancel') return this.handleCancel(chatId, { explainAfterStart: true });
     const digits = text.replace(/[,\s]/g, '');
     if (!/^\d{1,7}$/.test(digits)) return false;
 
@@ -214,29 +215,18 @@ export class FerryTelegramService {
     }
   }
 
-  /**
-   * `/cancel` (P3-5): a trip whose start is complete is evidence of a real drive,
-   * so the command explains how to re-send the return leg instead of throwing the
-   * miles away. The ✖️ on the 12 h card stays a deliberate cancel.
-   */
-  private async cancelOrExplain(chatId: string): Promise<boolean> {
+  /** `/cancel` — the driver clears his own mis-start; the row stays as evidence. */
+  async handleCancel(chatId: string, opts: { explainAfterStart?: boolean } = {}): Promise<boolean> {
     const driver = await this.driverOf(chatId);
     if (!driver) return false;
     const trip = await this.openTripOf(driver.id);
     if (!trip) return false;
-    if (trip.startOdoKm != null && trip.startOdoPhoto) {
+    // a completed start is evidence of a real drive — throwing it away loses the
+    // miles, so the typed command points at the return leg instead (P3-5)
+    if (opts.explainAfterStart && trip.startOdoKm != null && trip.startOdoPhoto) {
       await this.say(chatId, CANCEL_AFTER_START);
       return true;
     }
-    return this.handleCancel(chatId);
-  }
-
-  /** `/cancel` — the driver clears his own mis-start; the row stays as evidence. */
-  async handleCancel(chatId: string): Promise<boolean> {
-    const driver = await this.driverOf(chatId);
-    if (!driver) return false;
-    const trip = await this.openTripOf(driver.id);
-    if (!trip) return false;
     await this.ferry.cancelForDriver(trip.id, driver.id, DRIVER_ACTOR);
     await this.say(chatId, `🚫 ဖယ်ရီ ခရီးစဉ် ပယ်ဖျက်ပြီး — ${escapeHtml(trip.vehicle.vehicleNo)}`);
     return true;
