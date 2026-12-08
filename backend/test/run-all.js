@@ -55,6 +55,36 @@ const SUITES = [
   'procurement-finance-review',
   'media-ticket',
   'force-password',
+  // Test files that existed but were never listed here, so `npm test` skipped
+  // them silently — including the odometer sweep and evidence guards. Added
+  // 2026-12-08 after a full-directory run.
+  'announcement-chat-sends',
+  'announcement-escalation',
+  'announcement-inbound-capture',
+  'announcement-list-order',
+  'announcement-read-stats',
+  'announcement-scheduled-publish',
+  'car-lifecycle',
+  'car-list-shared-acks',
+  'car-odometer',
+  'invoice-attachments',
+  'messages-api',
+  'odo-pending-sweep',
+  'odometer-7seg',
+  'odometer-evidence-guard',
+  'odometer-ocr-check',
+  'odometer-ocr-shadow',
+  'payments',
+  'petty-cash-link',
+  'procurement-pr-pricing',
+  'purchase-types',
+  'reports-summary',
+  'rfq-quotation-edit',
+  'rfq-recorded',
+  'telegram-inbound-routing',
+  'telegram-odometer-evidence',
+  'telegram-odometer-pending',
+  'telegram-odometer-resume',
 ];
 
 const results = [];

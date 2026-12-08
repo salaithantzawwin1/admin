@@ -34,8 +34,8 @@ const lastMonth = new Date(thisMonth.getTime() - 30 * DAY);
 function makeEnv() {
   const invoices: any[] = [];
   const pos: any[] = [];
-  const poItems: any[] = [];
-  const invoiceItems: any[] = [];
+  const assets: any[] = [];
+  const assetCosts: any[] = [];
 
   const prisma: any = {
     $transaction: async (ops: any[]) => Promise.all(ops),
@@ -54,16 +54,23 @@ function makeEnv() {
         return list;
       },
     },
-    purchaseOrderItem: {
+    // §39: acquisition cost comes from the asset register, related spend from
+    // asset_costs — the PO-line/invoice-item join was replaced by these.
+    asset: {
       findMany: async ({ where }: any) =>
-        poItems.filter((it) => {
-          if (where?.assetId?.not === null && it.assetId == null) return false;
-          const w = where?.purchaseOrder?.orderDate ?? {};
-          return (!w.gte || it.orderDate >= w.gte) && (!w.lt || it.orderDate < w.lt);
+        assets.filter((a) => {
+          if (where?.purchaseCost?.gt != null && !(a.purchaseCost > where.purchaseCost.gt)) return false;
+          if (a.purchaseDate == null) return false;
+          const w = where?.purchaseDate ?? {};
+          return (!w.gte || a.purchaseDate >= w.gte) && (!w.lt || a.purchaseDate < w.lt);
         }),
     },
-    invoiceItem: {
-      findMany: async () => invoiceItems,
+    assetCost: {
+      findMany: async ({ where }: any) =>
+        assetCosts.filter((c) => {
+          const w = where?.date ?? {};
+          return (!w.gte || c.date >= w.gte) && (!w.lt || c.date < w.lt);
+        }),
     },
     invoice: {
       aggregate: async ({ where }: any) => {
@@ -114,7 +121,21 @@ function makeEnv() {
     return row;
   };
 
-  return { prisma, invoices, pos, poItems, invoiceItems, seedInvoice, seedPo };
+  const seedAsset = (o: Partial<any> = {}) => {
+    const row = {
+      id: `ast-${assets.length + 1}`, assetCode: `AST-00${assets.length + 1}`, name: 'Asset',
+      purchaseCost: 0, purchaseDate: thisMonth, poItems: [] as any[], ...o,
+    };
+    assets.push(row);
+    return row;
+  };
+  const seedCost = (asset: any, amount: number, date: Date = thisMonth) => {
+    const row = { asset, amount, date };
+    assetCosts.push(row);
+    return row;
+  };
+
+  return { prisma, invoices, pos, assets, assetCosts, seedInvoice, seedPo, seedAsset, seedCost };
 }
 
 const { ReportsService } = require('../src/reports/reports.service');
@@ -163,27 +184,30 @@ async function main() {
 
   console.log('\n== §W3 purchase by asset ==');
 
-  await test('merges PO-line acquisition cost with invoice-item related spend', async () => {
+  await test('merges the asset register cost with its recorded-cost rows', async () => {
     const { svc, env } = makeSvc();
-    // acquisition: PO line that registered the asset (migration-54 provenance)
-    env.poItems.push({ assetId: 'ast-1', quantity: 1, unitPrice: 5000000, orderDate: thisMonth, asset: { id: 'ast-1', assetCode: 'AST-001', name: 'Server' } });
-    // related: invoice line later tagged to the same asset (e.g. warranty service)
-    env.invoiceItems.push({ asset: { id: 'ast-1', assetCode: 'AST-001', name: 'Server' }, quantity: 1, unitPrice: 150000 });
+    // acquisition: the asset itself carries its purchase cost and date (§39)
+    const server = { id: 'ast-1', assetCode: 'AST-001', name: 'Server' };
+    env.seedAsset({ ...server, purchaseCost: 5000000, poItems: [{ id: 'poi-1' }, { id: 'poi-2' }] });
+    // related: a later cost row tagged to the same asset (e.g. warranty service)
+    env.seedCost(server, 150000);
     const rows = await svc.purchaseByAsset();
     assert.strictEqual(rows.length, 1);
     const r = rows[0];
     assert.strictEqual(r.purchaseCost, 5000000);
-    assert.strictEqual(r.invoiceCost, 150000);
-    assert.strictEqual(r.total, 5150000, 'total reconciles = purchase + related');
-    assert.strictEqual(r.poLineCount, 1);
-    assert.strictEqual(r.invoiceLineCount, 1);
+    assert.strictEqual(r.recordedCost, 150000);
+    assert.strictEqual(r.total, 5150000, 'total reconciles = purchase + recorded');
+    assert.strictEqual(r.poLineCount, 2, 'both PO lines that registered a unit count');
+    assert.strictEqual(r.costRowCount, 1);
   });
 
-  await test('rows sorted by total desc; period filter respected on PO side', async () => {
+  await test('rows sorted by total desc; the period filters both sides', async () => {
     const { svc, env } = makeSvc();
-    env.poItems.push({ assetId: 'ast-a', quantity: 1, unitPrice: 100, orderDate: thisMonth, asset: { id: 'ast-a', assetCode: 'A', name: 'A' } });
-    env.poItems.push({ assetId: 'ast-b', quantity: 1, unitPrice: 900, orderDate: thisMonth, asset: { id: 'ast-b', assetCode: 'B', name: 'B' } });
-    env.poItems.push({ assetId: 'ast-old', quantity: 1, unitPrice: 99999, orderDate: lastMonth, asset: { id: 'ast-old', assetCode: 'OLD', name: 'OLD' } });
+    env.seedAsset({ id: 'ast-a', assetCode: 'A', name: 'A', purchaseCost: 100 });
+    env.seedAsset({ id: 'ast-b', assetCode: 'B', name: 'B', purchaseCost: 900 });
+    env.seedAsset({ id: 'ast-old', assetCode: 'OLD', name: 'OLD', purchaseCost: 99999, purchaseDate: lastMonth });
+    // a cost row outside the window must not pull its asset in either
+    env.seedCost({ id: 'ast-c', assetCode: 'C', name: 'C' }, 50000, lastMonth);
     const fromStr = thisMonth.toISOString();
     const rows = await svc.purchaseByAsset(fromStr, undefined);
     assert.deepStrictEqual(rows.map((r: any) => r.assetId), ['ast-b', 'ast-a'], 'sorted desc, last-month excluded');
