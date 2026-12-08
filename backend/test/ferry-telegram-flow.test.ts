@@ -291,14 +291,14 @@ async function main() {
     assert.strictEqual(trip.startOdoKm, 180010, 'the caption is the departure reading');
     assert.ok(trip.startOdoPhoto, 'and the photo is kept with it');
     assert.match(h.last().text, /180,010 km/);
-    assert.doesNotMatch(h.last().text, /ဂဏန်း/, 'the driver is not asked for the number he already sent');
+    assert.doesNotMatch(h.last().text, /ရိုက်ထည့်ပါ/, 'the driver is not asked to type the number he already sent');
 
     await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length }, 180145);
     assert.strictEqual(trip.endOdoKm, 180145);
     assert.strictEqual(trip.status, 'CLOSED');
     assert.ok(trip.endedAt, 'the return caption + photo closes the trip');
     assert.strictEqual(h.db.vehicles[0].status, 'AVAILABLE');
-    assert.doesNotMatch(h.last().text, /ဂဏန်း/);
+    assert.doesNotMatch(h.last().text, /ရိုက်ထည့်ပါ/);
   });
 
   await test('a photo without a caption still asks for the number (the old path is intact)', async () => {

@@ -148,7 +148,7 @@ export class FerryRemindersService {
       const ok = await this.telegram
         .sendRaw(
           chatId,
-          `🏁 ${escapeHtml(trip.vehicle?.vehicleNo ?? '—')} ဖြင့် ထွက်ထားတာ ${hours} နာရီ ရှိပါပြီ — ပြန်ရောက် odometer (ဓာတ်ပုံ + ဂဏန်း) ပို့ပါ၊ ဒါမှမဟုတ် /ferry ရိုက်ပါ။`,
+          `🏁 ${escapeHtml(trip.vehicle?.vehicleNo ?? '—')} ဖြင့် ထွက်ထားတာ ${hours} နာရီ ရှိပါပြီ — ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (/ferry ထပ်ရိုက်ဖို့ မလို)။`,
         )
         .catch(() => false);
       if (!ok) continue; // stays NULL → the next tick retries (same rule as driverNudgeAt)

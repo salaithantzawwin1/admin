@@ -307,7 +307,7 @@ export class FerryTelegramService {
     const km = (trip.startOdoKm ?? 0).toLocaleString();
     await this.say(
       chatId,
-      `✅ မှတ်တမ်းတင်ပြီး — ${escapeHtml(trip.vehicle.vehicleNo)} · ထွက်ခွာ ${km} km\nပြန်ရောက်ရင် /ferry ထပ်ရိုက်ပါ`,
+      `✅ မှတ်တမ်းတင်ပြီး — ${escapeHtml(trip.vehicle.vehicleNo)} · ထွက်ခွာ ${km} km\nရုံးပြန်ရောက်ရင် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (/ferry ထပ်ရိုက်ဖို့ မလို)`,
     );
     await this.adminStartCard(trip).catch((err) =>
       this.logger.warn(`ferry start card failed: ${(err as Error).message}`),
