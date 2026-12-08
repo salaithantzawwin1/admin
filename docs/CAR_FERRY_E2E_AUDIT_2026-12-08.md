@@ -233,12 +233,20 @@ The checks below are kept as the record of what shipped; each was verified in th
 - Digest: Started excludes CLOSED (or relabel); quiet hours `hour >= 19`.
 - `/cancel` UX: if the start is complete, explain that the return leg can simply be re-sent.
 
-### Step 5 — Decide the trip-record strategy (P3-2, P3-3) — **DECIDED: option (b)**
+### Step 5 — Decide the trip-record strategy (P3-2, P3-3) — **DECIDED: option (b) — IMPLEMENTED in c346515**
 
 **Decision: option (b)** — the Telegram Ready/Back odometer gate writes and closes the `car_trips` row, so one trip record serves both close-out paths. Option (a) (retire the panel form) is rejected: `CarExpense.tripId` is a `NOT NULL` FK to `CarTrip` (`schema.prisma` L1630), so (a) forces a schema migration to re-anchor expenses — a larger, riskier change than (b), for a table that is empty today (`car_trips` 0 rows, hence 0 expenses). The monthly report already reads `car_assignments` readings (`vehicleUsage()` L1358+), so neither option touches it.
 
 - Add `passengers ≥ 1` validation and a vehicle-type mismatch warning at assign.
 - Consider a small "trips without a departure reading" report: 9/19 Ready taps in 30 days have none, so this is an adoption problem as much as a code problem.
+
+**Status (2026-12-08): implemented in `c346515`** (testing build; live 8030 E2E passed).
+
+Shipped: `backend/src/cars/trip-mirror.ts` (`syncTripMirror`, idempotent upsert — never invents a reading, never re-opens a `COMPLETED` trip); `captureOdometer()` writes the reading and the mirror in one `$transaction` and mirrors each convoy sibling; `startTrip()` / `completeTrip()` return the existing trip instead of `409`; `completeAfterReturn()` defers only a `STARTED` trip with `endMileage == null`.
+
+Verified: `tsc --noEmit` exit 0; 183 tests across the affected suites; live 8030 E2E — Ready → `STARTED` (+`driverArrivedAt`), Back → `COMPLETED` (+ request `COMPLETED`, car freed), a corrected departure keeps `COMPLETED` and updates `startMileage`, and a convoy writes two mirror rows.
+
+Still open from the table below: #1 (`passengers ≥ 1` + vehicle-type warning), #8/#9 (confirm the `releaseExpired` hold still wins and `liveRideWhere` does not double-count with real rows), #10 (de-dupe a convoy's identical rows in the fleet detail), #11 (CarPanel hide/relabel Start when a trip exists), #12 (expand the suite for the panel paths).
 
 #### (b) — files and functions to change
 
@@ -273,7 +281,7 @@ The checks below are kept as the record of what shipped; each was verified in th
 
 1. Steps 1–2 (safety), deploy, watch `VEHICLE_AUTO_FREED` / `REQUEST_AUTO_COMPLETED` counts for a day.
 2. Steps 3–4 (bypasses, data, copy), with the new tests.
-3. Step 5 is decided (option b) — implement per the plan above.
+3. Step 5 — done: option (b) shipped in `c346515` (status above); its remaining table rows are listed there.
 4. After each deploy: `npx tsc --noEmit`, the full 69-suite run (`node test/run-all.js`), then the live invariant query set from §2 (all ten must stay at 0).
 
 ---
