@@ -39,12 +39,22 @@ export async function syncTripMirror(
 
   // BACK
   if (a.endOdoKm == null) return;
+  const existing = await db.carTrip.findUnique({
+    where: { assignmentId },
+    select: { startMileage: true },
+  });
+  // A return with no departure reading anywhere would close a COMPLETED row with
+  // a null startMileage: a journey whose distance can never be computed and a
+  // permanent data error in the usage report. Never invent one — skip the mirror.
+  // A panel-started trip already carries its own startMileage, so it still closes.
+  const startMileage = a.startOdoKm ?? existing?.startMileage ?? null;
+  if (startMileage == null) return;
   await db.carTrip.upsert({
     where: { assignmentId },
     create: {
       assignmentId,
       status: 'COMPLETED',
-      startMileage: a.startOdoKm ?? undefined,
+      startMileage,
       endMileage: a.endOdoKm,
       startedAt: a.startOdoAt ?? undefined,
       completedAt: new Date(),
@@ -53,7 +63,7 @@ export async function syncTripMirror(
       status: 'COMPLETED',
       endMileage: a.endOdoKm,
       completedAt: new Date(),
-      ...(a.startOdoKm != null ? { startMileage: a.startOdoKm } : {}),
+      startMileage,
     },
   });
 }

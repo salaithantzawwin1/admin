@@ -24,6 +24,7 @@ function makeDb(row: Record<string, any>, trips: Record<string, any> = {}) {
   const db: any = {
     carAssignment: { findUnique: async () => row },
     carTrip: {
+      findUnique: async (args: any) => trips[args.where.assignmentId] ?? null,
       upsert: async (args: any) => {
         const key = args.where.assignmentId;
         if (trips[key]) { trips[key] = { ...trips[key], ...args.update }; return trips[key]; }
@@ -84,6 +85,22 @@ async function main() {
     const back = makeDb({ startOdoKm: 45210, endOdoKm: null });
     await syncTripMirror(back.db, 'a-1', 'BACK');
     assert.strictEqual(back.trips['a-1'], undefined);
+  });
+
+  await test('BACK with no departure reading anywhere creates no trip', async () => {
+    const { db, trips } = makeDb({ startOdoKm: null, endOdoKm: 45320 });
+    await syncTripMirror(db, 'a-1', 'BACK');
+    assert.strictEqual(trips['a-1'], undefined, 'no COMPLETED row with a null start');
+  });
+
+  await test('BACK closes a panel-started trip that carries its own startMileage', async () => {
+    const { db, trips } = makeDb({ startOdoKm: null, endOdoKm: 45320 }, {
+      'a-1': { assignmentId: 'a-1', status: 'STARTED', startMileage: 45200 },
+    });
+    await syncTripMirror(db, 'a-1', 'BACK');
+    assert.strictEqual(trips['a-1'].status, 'COMPLETED');
+    assert.strictEqual(trips['a-1'].startMileage, 45200);
+    assert.strictEqual(trips['a-1'].endMileage, 45320);
   });
 
   await test('a convoy writes one mirror row per assignment, never sharing one', async () => {

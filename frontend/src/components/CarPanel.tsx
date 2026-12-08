@@ -375,7 +375,10 @@ export function CarPanel({
   // Kilo gate: Ready / Back at office only move once the driver's odometer photo
   // AND number are recorded, so the desk's way out is this explicit override.
   const canOverrideReady = canManageAssignment && !assignment?.driverArrivedAt && assignment?.startOdoKm == null;
-  const canOverrideBack = canManageAssignment && !assignment?.driverBackAtOfficeAt && assignment?.endOdoKm == null;
+  // Back override survives a STARTED trip: the car_trips mirror row exists as
+  // soon as Ready lands, and keying this on canManageAssignment (!trip) left the
+  // desk unable to record a return whose own photo/number never arrived.
+  const canOverrideBack = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && !assignment?.driverBackAtOfficeAt && assignment?.endOdoKm == null;
   // The department manager's FYI ack: an eligible head, or a superuser recording
   // it on their behalf (managerAck() allows a SYSTEM_ADMIN).
   const canRecordManagerAck = !car.managerAckAt && (canManagerAck || (canAssign && sysAdmin));
