@@ -99,4 +99,11 @@ export class FerryController {
   cancel(@Req() req, @Param('id') id: string, @Body() dto: FerryCancelDto) {
     return this.ferry.cancel(id, dto.note, this.actor(req));
   }
+
+  /** End an OPEN trip the driver never closed — no reading invented, note required. */
+  @RequirePermissions(PERMISSIONS.FERRY_MANAGE)
+  @Post(':id/end')
+  end(@Req() req, @Param('id') id: string, @Body() dto: FerryCancelDto) {
+    return this.ferry.endByAdmin(id, dto.note, this.actor(req));
+  }
 }

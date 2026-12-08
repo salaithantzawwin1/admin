@@ -418,6 +418,41 @@ async function main() {
     await assert.rejects(() => w.svc.cancel('nope', 'duplicate start', ACTOR), /Ferry trip not found/);
   });
 
+  // ---------------------------------------------------------------- end by admin
+  await test('Administration can end an OPEN trip without inventing a reading', async () => {
+    const w = world();
+    w.driver('d1', { status: 'ON_TRIP' });
+    w.trip0.status = 'OPEN';
+    w.trip0.endedAt = null;
+    w.trip0.endOdoKm = null;
+    w.trip0.endOdoPhoto = null;
+
+    const saved = await w.svc.endByAdmin(w.trip0.id, 'driver went home, no return sent', ACTOR);
+
+    assert.strictEqual(saved.status, 'CLOSED');
+    assert.strictEqual(saved.endOdoKm, null, 'no return reading is invented');
+    assert.strictEqual(saved.startOdoKm, 1000, 'the real start reading is kept');
+    assert.ok(saved.endedAt instanceof Date);
+    assert.ok(String(saved.note).includes('driver went home, no return sent'));
+    assert.strictEqual(w.vehicles.find((v: any) => v.id === 'a').status, 'AVAILABLE', 'the car is freed');
+    assert.strictEqual(w.drivers[0].status, 'AVAILABLE', 'the driver is freed');
+    const entry = w.audit.at(-1);
+    assert.strictEqual(entry.action, 'FERRY_TRIP_ENDED');
+    assert.strictEqual(entry.newValue.note, 'driver went home, no return sent');
+    assert.strictEqual(entry.newValue.readingAdded, false);
+    assert.strictEqual(w.sent[0].chat, 'chat-d1');
+    assert.ok(w.sent[0].text.includes('ပိတ်'), 'the driver is told in Burmese');
+  });
+
+  await test('end needs a note and refuses a closed or cancelled trip', async () => {
+    const w = world();
+    await assert.rejects(() => w.svc.endByAdmin(w.trip0.id, ' ', ACTOR), /needs a short note/);
+    // trip0 is CLOSED by default
+    await assert.rejects(() => w.svc.endByAdmin(w.trip0.id, 'already back', ACTOR), /already closed/);
+    w.trip0.status = 'CANCELLED';
+    await assert.rejects(() => w.svc.endByAdmin(w.trip0.id, 'wrong state', ACTOR), /cannot be ended/);
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     failures.forEach((f) => console.error(` - ${f}`));

@@ -129,11 +129,13 @@ function RequesterDelayLine({
   minutes,
   releasedAt,
   arrivedAt,
+  backAtOfficeAt,
 }: {
   until?: string | null;
   minutes?: number | null;
   releasedAt?: string | null;
   arrivedAt?: string | null;
+  backAtOfficeAt?: string | null;
 }) {
   if (!until) return null;
   const untilAt = new Date(until);
@@ -141,30 +143,28 @@ function RequesterDelayLine({
   // the ask time is not stored on its own — it comes off the two columns
   const askedAt = new Date(untilAt.getTime() - (minutes ?? 0) * 60_000);
   if (releasedAt) {
-    const released = new Date(releasedAt);
-    const waited = Number.isNaN(released.getTime())
-      ? null
-      : Math.max(0, Math.round((released.getTime() - askedAt.getTime()) / 60_000));
-    // closed trip: what was asked, what was promised, then the driver's ✅
-    // arrival stamp — which is the only thing that can say whether the ask was
-    // accurate. No stamp (nobody was waiting on a delay, or the driver never
-    // tapped) says so plainly instead of pretending 16:23 was the arrival.
-    const arrived = arrivedAt ? new Date(arrivedAt) : null;
-    if (arrived && !Number.isNaN(arrived.getTime())) {
-      const diffMin = Math.round((arrived.getTime() - untilAt.getTime()) / 60_000);
+    // Closed trip: measure to the physical return — the requester's ✅ arrival
+    // when the driver recorded one, otherwise the driver's Back at office
+    // stamp. releasedAt is only the close-out (the janitor stamps 18:00), so it
+    // must never be used as "when the ride came back".
+    const arrivedDate = arrivedAt ? new Date(arrivedAt) : null;
+    const backDate = backAtOfficeAt ? new Date(backAtOfficeAt) : null;
+    const arrived = arrivedDate && !Number.isNaN(arrivedDate.getTime()) ? arrivedDate : null;
+    const back = backDate && !Number.isNaN(backDate.getTime()) ? backDate : null;
+    const reached = arrived ?? back;
+    if (reached) {
+      const diffMin = Math.round((reached.getTime() - untilAt.getTime()) / 60_000);
       const verdict = diffMin > 0 ? `${diffMin} min late` : diffMin < 0 ? `${-diffMin} min early` : 'on time';
       return (
         <div className="text-gray-400">
-          ✓ Asked {minutes ?? '—'} min · promised by {fmtTime(untilAt)} · arrived {fmtTime(arrived)} ({verdict}) · car
-          released {fmtTime(released)}
+          ✓ Asked {minutes ?? '—'} min · promised by {fmtTime(untilAt)} · {arrived ? 'arrived' : 'back at office'}{' '}
+          {fmtTime(reached)} ({verdict})
         </div>
       );
     }
     return (
       <div className="text-gray-400">
-        ✓ Asked {minutes ?? '—'} min · promised by {fmtTime(untilAt)} · no arrival recorded · car released{' '}
-        {fmtTime(released)}
-        {waited != null ? ` · ${waited} min after the ask` : ''}
+        ✓ Asked {minutes ?? '—'} min · promised by {fmtTime(untilAt)} · no arrival or back-at-office stamp recorded
       </div>
     );
   }
@@ -720,6 +720,7 @@ export function CarPanel({
               minutes={assignment?.requesterDelayMinutes}
               releasedAt={assignment?.releasedAt}
               arrivedAt={assignment?.requesterArrivedAt}
+              backAtOfficeAt={assignment?.driverBackAtOfficeAt}
             />
             <AckLine
               label="Driver Back at office (kilo)"

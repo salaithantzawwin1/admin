@@ -127,7 +127,7 @@ export function FerryTripsPanel({
   const [error, setError] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
-  const [dialog, setDialog] = useState<'car' | 'km' | 'cancel' | null>(null);
+  const [dialog, setDialog] = useState<'car' | 'km' | 'cancel' | 'end' | null>(null);
   const [newCar, setNewCar] = useState('');
   const [kmDraft, setKmDraft] = useState<{ start: number | null; end: number | null }>({ start: null, end: null });
 
@@ -220,6 +220,14 @@ export function FerryTripsPanel({
     if (!opened) return;
     await api(`/cars/ferry/${opened.id}/cancel`, { method: 'POST', body: { note } });
     toast('Trip cancelled — the note is in the audit trail');
+    setDialog(null);
+    load();
+  };
+
+  const endTrip = async (note: string) => {
+    if (!opened) return;
+    await api(`/cars/ferry/${opened.id}/end`, { method: 'POST', body: { note } });
+    toast('Trip ended by Administration — the note is in the audit trail');
     setDialog(null);
     load();
   };
@@ -402,6 +410,9 @@ export function FerryTripsPanel({
               >
                 Edit km
               </Button>
+              {opened.status === 'OPEN' && (
+                <Button variant="ghost" onClick={() => setDialog('end')}>End trip</Button>
+              )}
               {opened.status !== 'CANCELLED' && (
                 <Button variant="danger" onClick={() => setDialog('cancel')}>Cancel trip</Button>
               )}
@@ -467,6 +478,19 @@ export function FerryTripsPanel({
             <p className="text-[11px] text-gray-400">The return leg has not arrived yet — only the start km can be corrected.</p>
           )}
         </ConfirmDialog>
+      )}
+
+      {dialog === 'end' && opened && (
+        <ConfirmDialog
+          title="End this ferry trip"
+          description="Closes an open trip the driver never finished. No odometer reading is invented: the start and return kilometres stay exactly as captured (the distance stays blank without a return leg). The note is required, recorded in the audit trail, and the driver is told in Telegram."
+          confirmLabel="End the trip"
+          withNote
+          noteRequired
+          notePlaceholder="Why Administration is ending it (required — goes into the audit trail)"
+          onConfirm={endTrip}
+          onClose={() => setDialog(null)}
+        />
       )}
 
       {dialog === 'cancel' && opened && (

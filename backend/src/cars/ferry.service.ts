@@ -419,6 +419,57 @@ export class FerryService {
     return this.getOne(trip.id);
   }
 
+  /**
+   * Administration ends an OPEN trip the driver never brought back (phone ran
+   * out, forgot the return, wrong car). This closes the row WITHOUT inventing a
+   * reading: the start/return kilometres stay exactly as captured, the distance
+   * stays blank when the return leg is missing, and the reason is required,
+   * audited and sent to the driver. It is never automatic.
+   */
+  async endByAdmin(tripId: string, note: string, actor: FerryActor) {
+    const text = (note ?? '').trim();
+    if (text.length < 2) throw new BadRequestException('Ending a ferry trip needs a short note');
+    const trip = await this.findTrip(tripId);
+    if (trip.status === 'CLOSED') throw new ConflictException('This ferry trip is already closed');
+    if (trip.status === 'CANCELLED') throw new ConflictException('A cancelled ferry trip cannot be ended');
+
+    const now = new Date();
+    const noteLine = 'Ended by Administration: ' + text;
+    await this.prisma.ferryTrip.update({
+      where: { id: trip.id },
+      data: {
+        status: 'CLOSED',
+        endedAt: now,
+        // keep any existing free-text note; the reason is appended, never lost
+        note: [trip.note, noteLine].filter(Boolean).join('\n'),
+      },
+    });
+    await this.releaseVehicle(trip.vehicleId);
+    await this.releaseDriver(trip.driverId);
+
+    await this.audit.log({
+      userId: actor.userId,
+      username: actor.username,
+      action: 'FERRY_TRIP_ENDED',
+      module: 'CARS',
+      recordId: trip.id,
+      oldValue: { status: trip.status, startOdoKm: trip.startOdoKm, endOdoKm: trip.endOdoKm },
+      newValue: {
+        status: 'CLOSED',
+        endedAt: now,
+        note: text,
+        startOdoKm: trip.startOdoKm,
+        endOdoKm: trip.endOdoKm,
+        readingAdded: false,
+      },
+    });
+    await this.notifyDriver(
+      trip.driverId,
+      '🏁 သင့်ဖယ်ရီ ခရီးစဉ်ကို Administration က ရုံးပြန်ရောက်အဖြစ် ပိတ်လိုက်သည် — ' + text,
+    );
+    return this.getOne(trip.id);
+  }
+
   /** P5.1/P5.2: wrong car or wrong kilo — photos travel, both cars' mileage is re-derived. */
   async correct(tripId: string, input: FerryCorrectInput, actor: FerryActor) {
     const note = (input.note ?? '').trim();
