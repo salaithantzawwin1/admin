@@ -1,4 +1,5 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { api, getUser, hasPermission, clearSession, AuthUser } from '../api';
 import { NotificationBell } from './NotificationBell';
@@ -130,6 +131,16 @@ function NavItem({
   collapsed: boolean;
   onNavigate?: () => void;
 }) {
+  // Collapsed rail: the label is the only thing missing, so a fast tooltip
+  // replaces the browser's title bubble (which waited about a second and was
+  // clipped by the scrolling rail). It is drawn in a portal so the rail's
+  // overflow cannot cut it.
+  const [tipTop, setTipTop] = useState<number | null>(null);
+  const showTip = (el: HTMLElement) => {
+    if (!collapsed) return;
+    const r = el.getBoundingClientRect();
+    setTipTop(Math.min(Math.max(12, r.top + r.height / 2), window.innerHeight - 12));
+  };
   return (
     <Link
       to={item.to}
@@ -137,7 +148,11 @@ function NavItem({
       aria-current={active ? 'page' : undefined}
       // always the label: the icon is aria-hidden, so this is the link's only name
       aria-label={item.label}
-      title={collapsed ? item.label : undefined}
+      title={!collapsed ? item.label : undefined}
+      onMouseEnter={(e) => showTip(e.currentTarget)}
+      onMouseLeave={() => setTipTop(null)}
+      onFocus={(e) => showTip(e.currentTarget)}
+      onBlur={() => setTipTop(null)}
       className={[
         'relative rounded-lg text-sm transition-colors',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/60 focus-visible:ring-offset-1',
@@ -165,6 +180,17 @@ function NavItem({
         >
           {count > 99 ? '99+' : count}
         </span>
+      )}
+      {collapsed && tipTop !== null && createPortal(
+        <div
+          role="tooltip"
+          style={{ top: tipTop }}
+          className="fixed left-[4.25rem] z-[70] -translate-y-1/2 pointer-events-none whitespace-nowrap rounded-md bg-gray-900/95 px-2 py-1 text-xs font-medium text-white shadow-lg"
+        >
+          {item.label}
+          {count > 0 && <span className="ml-1 text-yellow-300">{count > 99 ? '99+' : count}</span>}
+        </div>,
+        document.body,
       )}
     </Link>
   );
