@@ -790,7 +790,8 @@ export default function Employees() {
                 )}
               </div>
             )}
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+            {/* stays in view while the account panel makes the dialog taller than the screen */}
+            <div className="sticky bottom-0 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 mt-3 bg-white border-t border-gray-100 flex flex-wrap items-center justify-end gap-2">
               {editIssue && <div className="mr-auto text-xs text-amber-700" role="status">{editIssue}</div>}
               <Button variant="ghost" onClick={() => setEdit(null)}>Cancel</Button>
               <Button
