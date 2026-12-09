@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, fetchAll, hasPermission } from '../api';
-import { Badge, Button, Card, Empty, Input, PageHeader, RowMenu, Select, Table, statusColor } from '../components/ui';
+import { Badge, Button, Card, Empty, Input, PageHeader, RowMenu, SearchPicker, Select, Table, statusColor } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { PasswordStrength, passwordHint } from '../components/PasswordStrength';
 import { toast } from '../components/Toast';
@@ -704,14 +704,19 @@ export default function Employees() {
                 {linkMode === 'link' && (
                   <div>
                     <label htmlFor="employees-user-account-to-link" className="block text-xs text-gray-500 mb-1">User account to link</label>
-                    <Select id="employees-user-account-to-link"
+                    <SearchPicker
+                      id="employees-user-account-to-link"
+                      items={allUsers}
                       value={linkUserId}
-                      invalid={!!modalError && linkMode === 'link'}
-                      onChange={(e) => setLinkUserId(e.target.value)}
-                    >
-                      <option value="">— choose an account —</option>
-                      {allUsers.map((u) => <option key={u.id} value={u.id}>{u.username} — {u.fullName}</option>)}
-                    </Select>
+                      onChange={setLinkUserId}
+                      keyOf={(u) => u.id}
+                      label={(u) => u.fullName}
+                      sublabel={(u) => u.username}
+                      placeholder="Type a username or name…"
+                      emptyLabel="No account chosen"
+                      notFound="No account matches."
+                      error={!!modalError && linkMode === 'link' ? modalError : undefined}
+                    />
                     <div className="text-xs text-gray-400 mt-1">Accounts already linked to another employee are not shown here; linking keeps the account's existing roles.</div>
                   </div>
                 )}

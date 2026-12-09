@@ -1617,18 +1617,20 @@ export default function Settings() {
                           />
                         </div>
                       ) : (
-                        <select
-                          className="border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white min-w-[260px]"
-                          value={pick.id}
-                          onChange={(e) => setJoinPick({ ...joinPick, [j.id]: { ...pick, id: e.target.value } })}
-                        >
-                          <option value="">— Pick driver —</option>
-                          {joinDrivers.map((d) => (
-                            <option key={d.id} value={d.id} disabled={driverTaken(d)}>
-                              {d.name}{d.vehicles?.length ? ` · ${d.vehicles.map((v) => v.vehicleNo).join(', ')}` : ''}{driverTaken(d) ? ' · already linked' : ''}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="w-full sm:w-[320px]">
+                          <SearchPicker
+                            items={joinDrivers}
+                            value={pick.id}
+                            onChange={(id) => setJoinPick({ ...joinPick, [j.id]: { ...pick, id } })}
+                            keyOf={(d) => d.id}
+                            label={(d) => `${d.name}${d.vehicles?.length ? ` · ${d.vehicles.map((v) => v.vehicleNo).join(', ')}` : ''}`}
+                            placeholder="Type a driver name…"
+                            emptyLabel="No driver selected"
+                            notFound="No driver matches."
+                            isDisabled={(d) => driverTaken(d)}
+                            hint={(d) => (driverTaken(d) ? '· already linked' : undefined)}
+                          />
+                        </div>
                       )}
                     </div>
                     {pickError && (

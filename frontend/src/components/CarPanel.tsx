@@ -4,7 +4,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { Disclosure } from './Disclosure';
 import { CloseTripModal } from './CloseTripModal';
 import { OdometerBox } from './OdometerBox';
-import { Badge, Button, Card, Empty, Input, Select } from './ui';
+import { Badge, Button, Card, Empty, Input, SearchPicker, Select } from './ui';
 import { toast } from './Toast';
 import { useLiveReload } from '../hooks/useLiveReload';
 import { fmtDateTime, fmtTime } from '../util/yangonTime';
@@ -870,18 +870,23 @@ export function CarPanel({
                 </option>
               ))}
             </Select>
-            <Select className="!w-48" value={assignForm.driverId} onChange={(e) => setAssignForm({ ...assignForm, driverId: e.target.value })}>
-              <option value="">— Driver (optional) —</option>
-              {drivers.map((d) => {
-                const absent = d.absences?.some((a) => new Date(a.startsAt) < tripEnd && new Date(a.endsAt) > tripStart);
-                const onTrip = busyDrivers.includes(d.id);
-                return (
-                  <option key={d.id} value={d.id} disabled={absent || (!share && onTrip)}>
-                    {d.name}{onTrip ? ' · on the way (busy)' : absent ? ' · on planned absence' : ''}
-                  </option>
-                );
-              })}
-            </Select>
+            <div className="w-56">
+              <SearchPicker
+                items={drivers}
+                value={assignForm.driverId}
+                onChange={(id) => setAssignForm({ ...assignForm, driverId: id })}
+                keyOf={(d) => d.id}
+                label={(d) => d.name}
+                placeholder="Type a driver name…"
+                emptyLabel="No driver (optional)"
+                notFound="No driver matches."
+                isDisabled={(d) =>
+                  !!d.absences?.some((a) => new Date(a.startsAt) < tripEnd && new Date(a.endsAt) > tripStart)
+                  || (!share && busyDrivers.includes(d.id))
+                }
+                hint={(d) => (busyDrivers.includes(d.id) ? '· on the way (busy)' : d.absences?.some((a) => new Date(a.startsAt) < tripEnd && new Date(a.endsAt) > tripStart) ? '· on planned absence' : undefined)}
+              />
+            </div>
             <Button
               disabled={!assignForm.vehicleId}
               onClick={() => {
@@ -951,20 +956,23 @@ export function CarPanel({
                   <option key={v.id} value={v.id}>{v.vehicleNo} — {v.brandModel}{v.id === car.vehicle?.id ? ' (current)' : ''}</option>
                 ))}
             </Select>
-            <Select className="!w-48" value={reassignForm.driverId} onChange={(e) => setReassignForm({ ...reassignForm, driverId: e.target.value })}>
-              <option value="">— Driver (optional) —</option>
-              {drivers
-                .filter((d) => d.status === 'AVAILABLE' || d.id === car.driver?.id)
-                .map((d) => {
-                  const onOtherTrip = busyDrivers.includes(d.id) && d.id !== car.driver?.id;
-                  const absent = d.absences?.some((a) => new Date(a.startsAt) < tripEnd && new Date(a.endsAt) > tripStart) && d.id !== car.driver?.id;
-                  return (
-                    <option key={d.id} value={d.id} disabled={onOtherTrip || absent}>
-                      {d.name}{d.id === car.driver?.id ? ' (current)' : onOtherTrip ? ' · on the way (busy)' : absent ? ' · on planned absence' : ''}
-                    </option>
-                  );
-                })}
-            </Select>
+            <div className="w-56">
+              <SearchPicker
+                items={drivers.filter((d) => d.status === 'AVAILABLE' || d.id === car.driver?.id)}
+                value={reassignForm.driverId}
+                onChange={(id) => setReassignForm({ ...reassignForm, driverId: id })}
+                keyOf={(d) => d.id}
+                label={(d) => d.name}
+                placeholder="Type a driver name…"
+                emptyLabel="No driver (optional)"
+                notFound="No driver matches."
+                isDisabled={(d) =>
+                  (busyDrivers.includes(d.id) && d.id !== car.driver?.id)
+                  || (d.id !== car.driver?.id && !!d.absences?.some((a) => new Date(a.startsAt) < tripEnd && new Date(a.endsAt) > tripStart))
+                }
+                hint={(d) => (d.id === car.driver?.id ? '· current' : busyDrivers.includes(d.id) ? '· on the way (busy)' : undefined)}
+              />
+            </div>
             <Button
               variant="ghost"
               disabled={!reassignForm.vehicleId || (reassignForm.vehicleId === car.vehicle?.id && (reassignForm.driverId || '') === (car.driver?.id || ''))}

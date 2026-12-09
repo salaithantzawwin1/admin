@@ -884,12 +884,17 @@ export default function Fleet() {
             <div className="text-xs text-gray-500">The driver is skipped in assign pickers and auto-set to ON_LEAVE during the window — status returns to Available after the End Time.</div>
             <div>
               <label htmlFor="fleet-driver" className="block text-xs text-gray-500 mb-1">Driver *</label>
-              <Select id="fleet-driver" value={absenceForm.driverId} onChange={(e) => setAbsenceForm({ ...absenceForm, driverId: e.target.value })}>
-                <option value="">— Driver —</option>
-                {drivers.filter((d) => d.status !== 'INACTIVE').map((d) => (
-                  <option key={d.id} value={d.id}>{d.name}</option>
-                ))}
-              </Select>
+              <SearchPicker
+                id="fleet-driver"
+                items={drivers.filter((d) => d.status !== 'INACTIVE')}
+                value={absenceForm.driverId}
+                onChange={(id) => setAbsenceForm({ ...absenceForm, driverId: id })}
+                keyOf={(d) => d.id}
+                label={(d) => d.name}
+                placeholder="Type a driver name…"
+                emptyLabel="No driver selected"
+                notFound="No driver matches."
+              />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -1077,10 +1082,17 @@ export default function Fleet() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label htmlFor="fleet-default-driver" className="block text-xs text-gray-500 mb-1">Default driver</label>
-                <Select id="fleet-default-driver" value={vForm.driverId} onChange={(e) => setVForm({ ...vForm, driverId: e.target.value })}>
-                  <option value="">— Driver —</option>
-                  {drivers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                </Select>
+                <SearchPicker
+                  id="fleet-default-driver"
+                  items={drivers}
+                  value={String(vForm.driverId)}
+                  onChange={(id) => setVForm({ ...vForm, driverId: id })}
+                  keyOf={(d) => d.id}
+                  label={(d) => d.name}
+                  placeholder="Type a driver name…"
+                  emptyLabel="No driver selected"
+                  notFound="No driver matches."
+                />
               </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1193,10 +1205,17 @@ export default function Fleet() {
               </div>
               <div>
                 <label htmlFor="fleet-default-driver-2" className="block text-xs text-gray-500 mb-1">Default driver</label>
-                <Select id="fleet-default-driver-2" value={vForm.driverId} onChange={(e) => setVForm({ ...vForm, driverId: e.target.value })}>
-                  <option value="">— Driver —</option>
-                  {drivers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                </Select>
+                <SearchPicker
+                  id="fleet-default-driver-2"
+                  items={drivers}
+                  value={String(vForm.driverId)}
+                  onChange={(id) => setVForm({ ...vForm, driverId: id })}
+                  keyOf={(d) => d.id}
+                  label={(d) => d.name}
+                  placeholder="Type a driver name…"
+                  emptyLabel="No driver selected"
+                  notFound="No driver matches."
+                />
               </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
