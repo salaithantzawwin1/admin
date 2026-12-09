@@ -503,7 +503,7 @@ export function Layout() {
       {mobileNav && (
         <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="Menu">
           <div className="absolute inset-0 bg-black/40" onClick={() => setMobileNav(false)} />
-          <div className="absolute left-0 top-0 h-full w-72 max-w-[85vw] bg-white border-r border-gray-200 shadow-xl overflow-y-auto px-3 py-3">
+          <div className="nav-scroll absolute left-0 top-0 h-full w-72 max-w-[85vw] bg-white border-r border-gray-200 shadow-xl overflow-y-auto px-3 py-3">
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-semibold uppercase tracking-wide text-gray-400">Menu</span>
               <button
@@ -561,7 +561,7 @@ export function Layout() {
       <div className="flex">
         <aside
           style={{ top: headerH, maxHeight: `calc(100vh - ${headerH}px)` }}
-          className={`hidden md:flex ${collapsed ? 'w-16' : 'w-64'} transition-all duration-200 sticky self-start overflow-y-auto bg-white border-r border-gray-200 py-3 flex-col shrink-0`}
+          className={`nav-scroll hidden md:flex ${collapsed ? 'w-16' : 'w-64'} transition-all duration-200 sticky self-start overflow-y-auto bg-white border-r border-gray-200 py-3 flex-col shrink-0`}
         >
           {/* pinned: the rail scrolls (27 rows do not fit on a laptop), and the
               toggle used to scroll away with them */}
