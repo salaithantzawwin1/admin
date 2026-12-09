@@ -341,7 +341,7 @@ export default function Users() {
 
       <Table
         head={['Username', 'Full Name', 'Roles', 'Status', 'Telegram', 'Last Login', 'Actions']}
-        minWidth={1120}
+        minWidth={1040}
       >
         {loading && rows.length === 0 && (
           <tr><td colSpan={7}><Empty label="Loading…" /></td></tr>
@@ -357,10 +357,14 @@ export default function Users() {
             </td>
             <td className="px-4 py-3">{u.fullName}</td>
             <td className="px-4 py-3 whitespace-nowrap">
-              <div className="flex flex-nowrap gap-1">
-                {sortedRoles(u.roles).map((r) => (
+              {/* two chips + "+N" keep the column narrow on small screens; the title lists all roles */}
+              <div className="flex flex-nowrap items-center gap-1" title={sortedRoles(u.roles).map(roleLabel).join(', ')}>
+                {sortedRoles(u.roles).slice(0, 2).map((r) => (
                   <Badge key={r} color={ROLE_COLORS[r] ?? 'gray'} title={r}>{roleLabel(r)}</Badge>
                 ))}
+                {u.roles.length > 2 && (
+                  <Badge color="gray" title={sortedRoles(u.roles).map(roleLabel).join(', ')}>+{u.roles.length - 2}</Badge>
+                )}
               </div>
             </td>
             <td className="px-4 py-3 text-center whitespace-nowrap">

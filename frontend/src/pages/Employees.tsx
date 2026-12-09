@@ -519,7 +519,7 @@ export default function Employees() {
 
       <Table
         head={['No', 'Name', 'Department', 'Position', 'Linked User', 'Roles', 'Status', 'Actions']}
-        minWidth={1000}
+        minWidth={960}
       >
         {loading && rows.length === 0 && <tr><td colSpan={8}><Empty label="Loading…" /></td></tr>}
         {!loading && rows.length === 0 && (
@@ -544,8 +544,14 @@ export default function Employees() {
               ) : '—'}
             </td>
             <td className="px-4 py-3 whitespace-nowrap">
+              {/* two chips + "+N" keep the column narrow on small screens; the title lists all roles */}
               {e0.roles && e0.roles.length > 0
-                ? <div className="flex flex-nowrap gap-1">{e0.roles.map((r) => <Badge key={r} color="blue" title={r}>{roleLabel(r)}</Badge>)}</div>
+                ? (
+                  <div className="flex flex-nowrap items-center gap-1" title={e0.roles.map(roleLabel).join(', ')}>
+                    {e0.roles.slice(0, 2).map((r) => <Badge key={r} color="blue" title={r}>{roleLabel(r)}</Badge>)}
+                    {e0.roles.length > 2 && <Badge color="gray" title={e0.roles.map(roleLabel).join(', ')}>+{e0.roles.length - 2}</Badge>}
+                  </div>
+                )
                 : <span className="text-gray-400">—</span>}
             </td>
             <td className="px-4 py-3 text-center"><Badge color={statusColor(e0.status)}>{e0.status}</Badge></td>
