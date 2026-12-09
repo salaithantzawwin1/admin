@@ -1859,7 +1859,7 @@ export class CarsService {
   async myPendingManagerAcks(userId: string) {
     // departments this manager heads, including every sub-department and
     // every department of a branch they head
-    const scoped = this.heads ? await this.heads.scopeDepartmentIds(userId) : [];
+    const scoped = this.heads ? await this.heads.headDepartmentIds(userId) : [];
     const employee = await this.prisma.employee.findFirst({ where: { userId }, select: { departmentId: true, headedDepartments: { select: { id: true } } } });
     if (!employee && scoped.length === 0) return [];
     const deptIds = [...new Set([

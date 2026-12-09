@@ -180,10 +180,11 @@ async function main() {
       { userId: 'u-head', username: 'tpt1' },
     );
     const or = orClauses(where);
-    assert.ok(
-      or.some((c) => c.docType === 'GENERIC_REQUEST' && c.departmentId === 'dept-a'),
-      'the head step must be filtered to the head\u2019s own department',
-    );
+    // the fallback resolver (no DepartmentHeadsService in this harness) scopes
+    // the head step to exactly the actor's own department
+    const head = or.find((c) => c.docType === 'GENERIC_REQUEST');
+    assert.ok(head, 'the head step must be listed');
+    assert.deepStrictEqual(head.departmentId, { in: ['dept-a'] }, 'the head step must be filtered to the head\u2019s own department');
   });
 
   await test('Administration sees Department Head steps across every department', async () => {

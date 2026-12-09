@@ -32,6 +32,7 @@ const SUITES = [
   'procurement-pr',
   'workflow-amount-routing',
   'workflow-inbox',
+  'department-heads',
   'purchase-orders',
   'invoices',
   'budget',

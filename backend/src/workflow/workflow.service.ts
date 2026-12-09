@@ -297,9 +297,9 @@ export class WorkflowService {
     return [...new Set([...holderIds, ...delegates.map((d) => d.toUserId)])].filter((id) => id !== request.requesterId);
   }
 
-  /** Departments this head may sign for (own department subtree, headed departments, headed branches). */
+  /** Departments this head may sign for — every department where they are the resolved head. */
   private async headScopeDepartmentIds(userId: string): Promise<string[]> {
-    if (this.heads) return this.heads.scopeDepartmentIds(userId);
+    if (this.heads) return this.heads.headDepartmentIds(userId);
     const mine = await this.userDepartmentId(userId);
     return mine ? [mine] : [];
   }
@@ -750,15 +750,25 @@ export class WorkflowService {
     const roles = await this.userRoleNames(actor.userId);
     const now = new Date();
 
-    // Department Head steps are also signable by the Administration office,
-    // which signs on that department's head's behalf (audited as such).
+    // A Department Head step is signed by the chosen head of the requester's
+    // department (parent / branch fallback included) — no DEPARTMENT_HEAD role
+    // needed — or by the Administration office on that head's behalf.
+    const isHeadStep = step.roleName === 'DEPARTMENT_HEAD';
     const isAdministration = roles.includes('ADMINISTRATION');
     const isSuperadmin = roles.includes('SYSTEM_ADMIN');
-    const actsForHead = step.roleName === 'DEPARTMENT_HEAD' && isAdministration;
-    const isDirect = roles.includes(step.roleName) || isSuperadmin || actsForHead;
+    const isChosenHead = isHeadStep && (await this.isHeadOf(actor.userId, request.departmentId));
+    const actsForHead = isHeadStep && isAdministration && !isChosenHead && !isSuperadmin;
     let actingFor: string | null = null; // delegation: approve on behalf of
     let onBehalfOfDepartment: string | null = null;
     let onBehalfDeptName: string | null = null;
+    if (actsForHead && request.departmentId) {
+      // Administration signing another department's head step: on-behalf
+      onBehalfOfDepartment = request.departmentId;
+      onBehalfDeptName = (await this.prisma.department.findUnique({ where: { id: request.departmentId }, select: { name: true } }))?.name ?? null;
+      actingFor = (await this.departmentHeadUserIds(request.departmentId))[0] ?? null;
+    }
+
+    const isDirect = isSuperadmin || isChosenHead || actsForHead || roles.includes(step.roleName);
     if (!isDirect) {
       const delegations = await this.resolveDelegation(actor.userId, now);
       const delegateUserRoles = await this.prisma.userRole.findMany({
@@ -774,20 +784,9 @@ export class WorkflowService {
       } else {
         throw new ForbiddenException(`Requires role ${step.roleName} (or a delegation)`);
       }
-    } else if (step.roleName === 'DEPARTMENT_HEAD' && !isSuperadmin) {
-      const isDepartmentHead = await this.isHeadOf(actor.userId, request.departmentId);
-      if (!isDepartmentHead) {
-        if (!isAdministration) {
-          throw new ForbiddenException('Department Head approval is limited to your own department \u2014 Administration signs on the head\u2019s behalf');
-        }
-        // Administration signing another department's head step: on-behalf
-        const headDepartmentId = request.departmentId;
-        if (headDepartmentId) {
-          onBehalfOfDepartment = headDepartmentId;
-          onBehalfDeptName = (await this.prisma.department.findUnique({ where: { id: headDepartmentId }, select: { name: true } }))?.name ?? null;
-          actingFor = (await this.departmentHeadUserIds(headDepartmentId))[0] ?? null;
-        }
-      }
+    } else if (isHeadStep && !isSuperadmin && !isAdministration && !isChosenHead) {
+      // a DEPARTMENT_HEAD holder based in another department
+      throw new ForbiddenException('Department Head approval is limited to your own department \u2014 Administration signs on the head\u2019s behalf');
     }
 
     const isLastLevel = request.currentLevel >= request.totalLevels;
@@ -880,13 +879,14 @@ export class WorkflowService {
     const roles = await this.userRoleNames(actor.userId);
     const isSuperadmin = roles.includes('SYSTEM_ADMIN');
     const isAdministration = roles.includes('ADMINISTRATION');
-    // Department Head steps are department-scoped (including parent and branch
-    // heads); Administration signs on behalf.
-    const headScoped = step.roleName === 'DEPARTMENT_HEAD' && !isSuperadmin && !isAdministration;
-    const inDepartment = async () => this.isHeadOf(actor.userId, request.departmentId);
+    // Department Head steps are department-scoped (parent and branch heads
+    // included) and signable without the DEPARTMENT_HEAD role;
+    // Administration signs on the head's behalf.
+    const isHeadStep = step.roleName === 'DEPARTMENT_HEAD';
+    const isChosenHead = isHeadStep && (await this.isHeadOf(actor.userId, request.departmentId));
 
-    if (isSuperadmin || roles.includes(step.roleName) || (step.roleName === 'DEPARTMENT_HEAD' && isAdministration)) {
-      if (headScoped && !(await inDepartment())) {
+    if (isSuperadmin || isChosenHead || (isHeadStep && isAdministration) || roles.includes(step.roleName)) {
+      if (isHeadStep && !isSuperadmin && !isAdministration && !isChosenHead) {
         throw new ForbiddenException('Department Head approval is limited to your own department \u2014 Administration signs on the head\u2019s behalf');
       }
       return;
