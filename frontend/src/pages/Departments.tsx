@@ -358,7 +358,6 @@ export default function Departments() {
                 label={(emp) => emp.fullName}
                 sublabel={(emp) => emp.employeeNo}
                 placeholder="Type a name or employee no to search…"
-                emptyLabel="No head assigned"
                 notFound="No employee matches."
               />
               <p className="text-xs text-gray-400 mt-1.5">

@@ -1610,7 +1610,6 @@ export default function Settings() {
                             keyOf={(u) => u.id}
                             label={(u) => `${u.fullName} (${u.username})${u.userRoles?.length ? ` · ${roleLabel(u)}` : ''}`}
                             placeholder="Type a name or username…"
-                            emptyLabel="No user selected"
                             notFound="No user matches."
                             isDisabled={(u) => userTaken(u)}
                             hint={(u) => (userTaken(u) ? '· already linked' : undefined)}
@@ -1625,7 +1624,6 @@ export default function Settings() {
                             keyOf={(d) => d.id}
                             label={(d) => `${d.name}${d.vehicles?.length ? ` · ${d.vehicles.map((v) => v.vehicleNo).join(', ')}` : ''}`}
                             placeholder="Type a driver name…"
-                            emptyLabel="No driver selected"
                             notFound="No driver matches."
                             isDisabled={(d) => driverTaken(d)}
                             hint={(d) => (driverTaken(d) ? '· already linked' : undefined)}

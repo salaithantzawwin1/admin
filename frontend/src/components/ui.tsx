@@ -315,7 +315,6 @@ export function SearchPicker<T>({
   sublabel,
   id,
   placeholder = 'Type a name to search…',
-  emptyLabel = 'Nothing selected',
   notFound = 'No match.',
   max = 20,
   error,
@@ -331,7 +330,6 @@ export function SearchPicker<T>({
   sublabel?: (item: T) => string;
   id?: string;
   placeholder?: string;
-  emptyLabel?: string;
   notFound?: string;
   max?: number;
   error?: string;
@@ -349,13 +347,14 @@ export function SearchPicker<T>({
 
   return (
     <div>
-      <div className="flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 mb-2">
-        <span className="text-sm text-gray-800 truncate">
-          {selected
-            ? <>{sublabel && <span className="font-mono text-xs text-gray-500 mr-2">{sublabel(selected)}</span>}{label(selected)}</>
-            : <span className="text-gray-400">{value ? 'Current value is not in the list' : emptyLabel}</span>}
-        </span>
-        {value && (
+      {/* the chosen person, if any — with nothing chosen the search box alone is the field */}
+      {value !== '' && (
+        <div className="flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 mb-2">
+          <span className="text-sm text-gray-800 truncate">
+            {selected
+              ? <>{sublabel && <span className="font-mono text-xs text-gray-500 mr-2">{sublabel(selected)}</span>}{label(selected)}</>
+              : <span className="text-gray-400">Current value is not in the list</span>}
+          </span>
           <button
             type="button"
             className="ml-auto shrink-0 text-xs px-2 py-1 rounded border border-gray-300 bg-white hover:bg-gray-50"
@@ -363,8 +362,8 @@ export function SearchPicker<T>({
           >
             Clear
           </button>
-        )}
-      </div>
+        </div>
+      )}
       <Input
         id={id}
         placeholder={placeholder}

@@ -110,7 +110,6 @@ export default function Delegations() {
               keyOf={(u) => u.id}
               label={(u) => `${u.fullName} (${u.username})`}
               placeholder="Type a name or username…"
-              emptyLabel="No user selected"
               notFound="No user matches."
               error={userFieldError}
             />

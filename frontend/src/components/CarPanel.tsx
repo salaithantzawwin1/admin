@@ -878,7 +878,6 @@ export function CarPanel({
                 keyOf={(d) => d.id}
                 label={(d) => d.name}
                 placeholder="Type a driver name…"
-                emptyLabel="No driver (optional)"
                 notFound="No driver matches."
                 isDisabled={(d) =>
                   !!d.absences?.some((a) => new Date(a.startsAt) < tripEnd && new Date(a.endsAt) > tripStart)
@@ -964,7 +963,6 @@ export function CarPanel({
                 keyOf={(d) => d.id}
                 label={(d) => d.name}
                 placeholder="Type a driver name…"
-                emptyLabel="No driver (optional)"
                 notFound="No driver matches."
                 isDisabled={(d) =>
                   (busyDrivers.includes(d.id) && d.id !== car.driver?.id)

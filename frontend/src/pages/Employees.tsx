@@ -713,7 +713,6 @@ export default function Employees() {
                       label={(u) => u.fullName}
                       sublabel={(u) => u.username}
                       placeholder="Type a username or name…"
-                      emptyLabel="No account chosen"
                       notFound="No account matches."
                       error={!!modalError && linkMode === 'link' ? modalError : undefined}
                     />
@@ -733,12 +732,37 @@ export default function Employees() {
                       </label>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <Input placeholder="Username (AD: same as Windows)" invalid={!!modalError && linkMode === 'create'} error={editUsernameError} value={newLogin.username} onChange={(e) => setNewLogin({ ...newLogin, username: e.target.value })} />
-                      {newLogin.authSource === 'LOCAL' ? (
-                        <Input placeholder="Password (min 10, letter + number)" type="password" invalid={!!modalError && linkMode === 'create' && !editUsernameError} value={newLogin.password} onChange={(e) => setNewLogin({ ...newLogin, password: e.target.value })} />
-                      ) : (
-                        <div className="text-xs text-gray-500 self-center">No password here — AD verifies the Windows password at sign-in.</div>
-                      )}
+                      <div>
+                        <label htmlFor="employees-new-username" className="block text-xs text-gray-500 mb-1">
+                          Username {newLogin.authSource === 'AD' ? '(same as Windows login)' : '*'}
+                        </label>
+                        <Input
+                          id="employees-new-username"
+                          placeholder="e.g. aung.kyaw"
+                          invalid={!!modalError && linkMode === 'create'}
+                          error={editUsernameError}
+                          value={newLogin.username}
+                          onChange={(e) => setNewLogin({ ...newLogin, username: e.target.value })}
+                        />
+                      </div>
+                      <div>
+                        {newLogin.authSource === 'LOCAL' ? (
+                          <>
+                            <label htmlFor="employees-new-password" className="block text-xs text-gray-500 mb-1">Password (min 10, letter + number) *</label>
+                            <Input
+                              id="employees-new-password"
+                              type="password"
+                              placeholder="Min 10 characters"
+                              invalid={!!modalError && linkMode === 'create' && !editUsernameError}
+                              value={newLogin.password}
+                              onChange={(e) => setNewLogin({ ...newLogin, password: e.target.value })}
+                            />
+                            <PasswordStrength value={newLogin.password} />
+                          </>
+                        ) : (
+                          <div className="text-xs text-gray-500 h-10 flex items-center">No password here — AD verifies the Windows password at sign-in.</div>
+                        )}
+                      </div>
                     </div>
                     <div>
                       <div className="block text-xs text-gray-500 mb-1">Roles</div>

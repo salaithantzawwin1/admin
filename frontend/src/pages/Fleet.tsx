@@ -892,7 +892,6 @@ export default function Fleet() {
                 keyOf={(d) => d.id}
                 label={(d) => d.name}
                 placeholder="Type a driver name…"
-                emptyLabel="No driver selected"
                 notFound="No driver matches."
               />
             </div>
@@ -1090,7 +1089,6 @@ export default function Fleet() {
                   keyOf={(d) => d.id}
                   label={(d) => d.name}
                   placeholder="Type a driver name…"
-                  emptyLabel="No driver selected"
                   notFound="No driver matches."
                 />
               </div>
@@ -1213,7 +1211,6 @@ export default function Fleet() {
                   keyOf={(d) => d.id}
                   label={(d) => d.name}
                   placeholder="Type a driver name…"
-                  emptyLabel="No driver selected"
                   notFound="No driver matches."
                 />
               </div>
@@ -1649,7 +1646,6 @@ export default function Fleet() {
               label={(o) => o.fullName}
               sublabel={(o) => o.employeeNo}
               placeholder="Type a name or employee no to search…"
-              emptyLabel="No employee chosen"
               notFound="No employee matches."
             />
             <div className="flex justify-end gap-2 pt-2">
