@@ -325,7 +325,21 @@ export default function Employees() {
 
       {/* New employee — dialog (errors show inside) */}
       {showForm && (
-        <Modal title="New employee" error={formError && !usernameError ? formError : null} wide onClose={() => { setShowForm(false); setFormError(''); }}>
+        <Modal
+          title="New employee"
+          error={formError && !usernameError ? formError : null}
+          wide
+          onClose={() => { setShowForm(false); setFormError(''); }}
+          footer={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {createIssue && <div className="mr-auto text-xs text-amber-700" role="status">{createIssue}</div>}
+              <Button variant="ghost" onClick={() => setShowForm(false)}>Cancel</Button>
+              <Button onClick={create} disabled={!!createIssue} title={createIssue ?? undefined}>
+                Create Employee
+              </Button>
+            </div>
+          }
+        >
           <div className="space-y-3">
             <div className="text-xs text-gray-500">Employee master data — the department decides where their requests route for approval. A login account is optional and can be added later via Edit.</div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -376,46 +390,83 @@ export default function Employees() {
 
             {/* Login account (optional, same step) */}
             <div className="border-t border-gray-100 pt-3">
-              <label className="flex items-center gap-2 text-sm text-gray-700 mb-2">
+              <label className="flex cursor-pointer items-start justify-between gap-3 rounded-lg border border-gray-200 px-3 py-2.5 transition-colors hover:bg-gray-50">
+                <span>
+                  <span className="block text-sm font-medium text-gray-800">Create login account</span>
+                  <span className="block text-xs text-gray-500">Optional — gives this person a sign-in to AMS. You can also add one later with Edit.</span>
+                </span>
                 <input
                   type="checkbox"
                   checked={form.createLogin}
                   onChange={(e) => setForm({ ...form, createLogin: e.target.checked })}
-                  className="w-4 h-4 accent-yellow-600"
+                  className="mt-1 h-4 w-4 shrink-0 accent-yellow-600"
                 />
-                Create login account (username + password + role)
               </label>
               {form.createLogin && (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center gap-4">
-                    <label className="flex items-center gap-1.5 text-sm text-gray-700">
-                      <input type="radio" checked={form.authSource === 'LOCAL'} onChange={() => setForm({ ...form, authSource: 'LOCAL' })} className="accent-yellow-600" />
-                      Local account (password stored here)
-                    </label>
-                    <label className="flex items-center gap-1.5 text-sm text-gray-700">
-                      <input type="radio" checked={form.authSource === 'AD'} onChange={() => setForm({ ...form, authSource: 'AD' })} className="accent-yellow-600" />
-                      Windows AD account (password checked by the directory)
-                    </label>
+                <div className="mt-3 space-y-3 rounded-lg border border-gray-200 bg-gray-50/60 p-3">
+                  <div>
+                    <div className="mb-1.5 text-xs text-gray-500">Sign-in type</div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {(['LOCAL', 'AD'] as const).map((src) => {
+                        const on = form.authSource === src;
+                        return (
+                          <button
+                            key={src}
+                            type="button"
+                            aria-pressed={on}
+                            onClick={() => setForm({ ...form, authSource: src })}
+                            className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                              on ? 'border-gold bg-white' : 'border-gray-200 bg-white hover:border-gray-300'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 text-sm font-medium text-gray-800">
+                              <span
+                                aria-hidden="true"
+                                className={`inline-block h-3.5 w-3.5 shrink-0 rounded-full ${on ? 'border-[5px] border-yellow-600' : 'border border-gray-300'}`}
+                              />
+                              {src === 'LOCAL' ? 'Local account' : 'Windows AD account'}
+                            </span>
+                            <span className="mt-0.5 block pl-[22px] text-xs text-gray-500">
+                              {src === 'LOCAL' ? 'Password is stored in AMS' : 'Password is checked by the Windows directory'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label htmlFor="employees-username-form-authsource-ad-same" className="block text-xs text-gray-500 mb-1">Username {form.authSource === 'AD' ? '(same as Windows login)' : '*'}</label>
                       <Input id="employees-username-form-authsource-ad-same" placeholder="e.g. aung.kyaw" invalid={!!formError} error={usernameError} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
                     </div>
-                    <div>
-                      <label className="block text-xs text-gray-500 mb-1">Password {form.authSource === 'LOCAL' ? '(min 10, letter + number) *' : ''}</label>
-                      {form.authSource === 'LOCAL' ? (
-                        <>
-                          <Input type="password" placeholder="Min 10 characters" invalid={!!formError && !usernameError} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-                          <PasswordStrength value={form.password} />
-                        </>
-                      ) : (
-                        <div className="text-xs text-gray-500 h-9 flex items-center">No password here — the user signs in with their Windows password; AD verifies it.</div>
-                      )}
-                    </div>
+                    {form.authSource === 'LOCAL' ? (
+                      <div>
+                        <label htmlFor="employees-password-new" className="block text-xs text-gray-500 mb-1">Password *</label>
+                        <Input
+                          id="employees-password-new"
+                          type="password"
+                          placeholder="Min 10 characters"
+                          invalid={!!formError && !usernameError}
+                          value={form.password}
+                          onChange={(e) => setForm({ ...form, password: e.target.value })}
+                        />
+                        <PasswordStrength value={form.password} />
+                      </div>
+                    ) : (
+                      <div className="flex items-end">
+                        <div className="w-full rounded-lg border border-dashed border-gray-300 bg-white px-3 py-2 text-xs text-gray-500">
+                          No password here — the person signs in with their Windows password.
+                        </div>
+                      </div>
+                    )}
                   </div>
                   <div>
-                    <label className="block text-xs text-gray-500 mb-1">Roles *</label>
+                    <div className="mb-1 flex items-baseline justify-between gap-2">
+                      <span className="text-xs text-gray-500">Roles *</span>
+                      <span className="text-[11px] text-gray-400">
+                        {form.roles.length === 0 ? 'Pick at least one' : `${form.roles.length} picked`}
+                      </span>
+                    </div>
                     <div className="flex flex-wrap gap-2">
                       {ROLES.map((r) => {
                         const on = form.roles.includes(r);
@@ -423,6 +474,7 @@ export default function Employees() {
                           <button
                             key={r}
                             type="button"
+                            aria-pressed={on}
                             className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
                               on ? 'bg-yellow-600 border-yellow-600 text-white' : 'bg-white border-gray-200 text-gray-600 hover:border-yellow-400'
                             }`}
@@ -430,6 +482,7 @@ export default function Employees() {
                               setForm({ ...form, roles: on ? form.roles.filter((x) => x !== r) : [...form.roles, r] })
                             }
                           >
+                            {on && <span aria-hidden="true" className="mr-1">✓</span>}
                             {roleLabel(r)}
                           </button>
                         );
@@ -457,17 +510,6 @@ export default function Employees() {
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
-              {createIssue && <div className="mr-auto text-xs text-amber-700" role="status">{createIssue}</div>}
-              <Button variant="ghost" onClick={() => setShowForm(false)}>Cancel</Button>
-              <Button
-                onClick={create}
-                disabled={!!createIssue}
-                title={createIssue ?? undefined}
-              >
-                Create Employee
-              </Button>
-            </div>
           </div>
         </Modal>
       )}
