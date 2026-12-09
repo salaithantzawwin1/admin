@@ -33,22 +33,40 @@ function test(name: string, fn: () => void | Promise<void>) {
 //            └─ C (no head)
 // D (no head, same branch)   X = unrelated DEPARTMENT_HEAD in D
 const DEPARTMENTS = [
-  { id: 'A', parentId: null, branchId: 'br1', headEmployeeId: 'eA' },
-  { id: 'B', parentId: 'A', branchId: 'br1', headEmployeeId: 'eB' },
-  { id: 'C', parentId: 'A', branchId: 'br1', headEmployeeId: null },
-  { id: 'D', parentId: null, branchId: 'br1', headEmployeeId: null },
-  { id: 'E', parentId: 'B', branchId: 'br1', headEmployeeId: null },
+  { id: 'A', parentId: null, branchId: 'br1', headEmployeeId: 'eA', headList: [] },
+  { id: 'B', parentId: 'A', branchId: 'br1', headEmployeeId: 'eB', headList: [] },
+  { id: 'C', parentId: 'A', branchId: 'br1', headEmployeeId: null, headList: [] },
+  { id: 'D', parentId: null, branchId: 'br1', headEmployeeId: null, headList: [] },
+  { id: 'E', parentId: 'B', branchId: 'br1', headEmployeeId: null, headList: [] },
   // F has no head and no role holder — only the branch head can sign
-  { id: 'F', parentId: null, branchId: 'br1', headEmployeeId: null },
+  { id: 'F', parentId: null, branchId: 'br1', headEmployeeId: null, headList: [] },
+  // G: two backup heads, no primary — priority order must be kept
+  { id: 'G', parentId: null, branchId: 'br1', headEmployeeId: null, headList: [{ employeeId: 'eG1' }, { employeeId: 'eG2' }] },
+  // H: old single head plus one backup
+  { id: 'H', parentId: null, branchId: 'br1', headEmployeeId: 'eH', headList: [{ employeeId: 'eH2' }] },
+  // I: the first backup has no active account, the second must take over
+  { id: 'I', parentId: null, branchId: 'br2', headEmployeeId: null, headList: [{ employeeId: 'eOff' }, { employeeId: 'eI2' }] },
+  // J: no head at all, branch br2 has two heads
+  { id: 'J', parentId: null, branchId: 'br2', headEmployeeId: null, headList: [] },
 ];
 const EMPLOYEES = [
   { id: 'eA', userId: 'uA', user: { status: 'ACTIVE' } },
   { id: 'eB', userId: 'uB', user: { status: 'ACTIVE' } },
   { id: 'eBR', userId: 'uBR', user: { status: 'ACTIVE' } },
+  { id: 'eG1', userId: 'uG1', user: { status: 'ACTIVE' } },
+  { id: 'eG2', userId: 'uG2', user: { status: 'ACTIVE' } },
+  { id: 'eH', userId: 'uH', user: { status: 'ACTIVE' } },
+  { id: 'eH2', userId: 'uH2', user: { status: 'ACTIVE' } },
+  { id: 'eI2', userId: 'uI2', user: { status: 'ACTIVE' } },
+  { id: 'eBR1', userId: 'uBR1', user: { status: 'ACTIVE' } },
+  { id: 'eBR2', userId: 'uBR2', user: { status: 'ACTIVE' } },
   // a chosen head with no linked user account must not resolve to anyone
   { id: 'eOff', userId: null, user: null },
 ];
-const BRANCHES = [{ id: 'br1', headEmployee: { userId: 'uBR', user: { status: 'ACTIVE' } } }];
+const BRANCHES = [
+  { id: 'br1', headEmployeeId: 'eBR', headList: [] },
+  { id: 'br2', headEmployeeId: 'eBR1', headList: [{ employeeId: 'eBR2' }] },
+];
 // role holders: uX is DEPARTMENT_HEAD based in D (unrelated); uA/uB/uBR hold no role
 const ROLE_HOLDERS = [{ userId: 'uX', user: { employee: { departmentId: 'D' } } }];
 
@@ -134,6 +152,22 @@ async function main() {
     assert.deepStrictEqual(await heads.headUserIds('A'), ['uA']);
     const roleRows = await prisma.userRole.findMany({ where: { userId: 'uA' } });
     assert.strictEqual(roleRows.length, 0, 'fixture: uA holds no role');
+  });
+
+  await test('two heads keep priority order', async () => {
+    assert.deepStrictEqual(await heads.headUserIds('G'), ['uG1', 'uG2']);
+  });
+
+  await test('the old single head stays primary, with a backup after it', async () => {
+    assert.deepStrictEqual(await heads.headUserIds('H'), ['uH', 'uH2']);
+  });
+
+  await test('a head with no active account is skipped for the next one', async () => {
+    assert.deepStrictEqual(await heads.headUserIds('I'), ['uI2']);
+  });
+
+  await test('branch heads are returned in priority order as the last fallback', async () => {
+    assert.deepStrictEqual(await heads.headUserIds('J'), ['uBR1', 'uBR2']);
   });
 
   await test('an unrelated head is not a head of this department', async () => {

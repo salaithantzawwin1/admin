@@ -180,10 +180,30 @@ model Branch {
   updatedAt DateTime @updatedAt
 
   headEmployee Employee?     @relation("BranchHead", fields: [headEmployeeId], references: [id])
+  /// backup heads, in priority order (the primary head stays in headEmployeeId)
+  headList     BranchHead[]
   departments Department[]
   employees   Employee[]
 
   @@map("branches")
+}
+
+/// One backup branch head. The primary head is Branch.headEmployeeId, so
+/// existing single-head data keeps working; these rows are priority 2, 3, …
+model BranchHead {
+  id         String   @id @default(uuid()) @db.Uuid
+  branchId   String   @db.Uuid
+  employeeId String   @db.Uuid
+  /// 2 = first backup, 3 = second backup
+  priority   Int      @default(2)
+  createdAt  DateTime @default(now())
+
+  branch   Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  employee Employee @relation("BranchHeadMember", fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([branchId, employeeId])
+  @@index([branchId, priority])
+  @@map("branch_heads")
 }
 
 model Department {
@@ -202,6 +222,8 @@ model Department {
   parent       Department?       @relation("DeptTree", fields: [parentId], references: [id])
   children     Department[]      @relation("DeptTree")
   headEmployee Employee?         @relation("DeptHead", fields: [headEmployeeId], references: [id])
+  /// backup heads, in priority order (the primary head stays in headEmployeeId)
+  headList     DepartmentHead[]
   employees    Employee[]        @relation("DeptEmployees")
   requestDocs  RequestDocument[]
   quotationRequests QuotationRequest[]
@@ -209,6 +231,24 @@ model Department {
   drivers      Driver[]          @relation("DriverDepartment")
 
   @@map("departments")
+}
+
+/// One backup department head. The primary head is Department.headEmployeeId,
+/// so existing single-head data keeps working; these rows are priority 2, 3, …
+model DepartmentHead {
+  id           String   @id @default(uuid()) @db.Uuid
+  departmentId String   @db.Uuid
+  employeeId   String   @db.Uuid
+  /// 2 = first backup, 3 = second backup
+  priority     Int      @default(2)
+  createdAt    DateTime @default(now())
+
+  department Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  employee   Employee   @relation("DeptHeadMember", fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([departmentId, employeeId])
+  @@index([departmentId, priority])
+  @@map("department_heads")
 }
 
 model Employee {
@@ -231,6 +271,8 @@ model Employee {
   user              User?              @relation(fields: [userId], references: [id])
   headedDepartments Department[]       @relation("DeptHead")
   headedBranches    Branch[]           @relation("BranchHead")
+  deptHeadRoles     DepartmentHead[]   @relation("DeptHeadMember")
+  branchHeadRoles   BranchHead[]       @relation("BranchHeadMember")
   drivers           Driver[]           @relation("DriverEmployee")
   issuedStockTx     StockTransaction[] @relation("StockTxIssuedTo")
 

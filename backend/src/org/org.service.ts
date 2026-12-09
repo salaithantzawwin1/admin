@@ -17,22 +17,45 @@ export class OrgService {
   listBranches() {
     return this.prisma.branch.findMany({
       orderBy: { code: 'asc' },
-      include: { headEmployee: { select: { id: true, fullName: true } } },
+      include: {
+        headEmployee: { select: { id: true, fullName: true } },
+        headList: { orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }], include: { employee: { select: { id: true, fullName: true } } } },
+      },
     });
   }
 
-  async createBranch(data: { code: string; name: string; address?: string; phone?: string; headEmployeeId?: string }, actor: Actor) {
-    // a head that does not exist would only fail later, in Prisma
-    if (data.headEmployeeId) await this.mustFindEmployee(data.headEmployeeId);
-    const branch = await this.prisma.branch.create({ data });
-    await this.audit.log({ ...actor, action: 'BRANCH_CREATED', module: 'ORG', recordId: branch.id, newValue: data });
+  async createBranch(data: { code: string; name: string; address?: string; phone?: string; headEmployeeId?: string; headEmployeeIds?: string[] }, actor: Actor) {
+    const { headEmployeeIds, ...rest } = data;
+    const ids = headEmployeeIds ? await this.cleanHeadIds(headEmployeeIds) : rest.headEmployeeId ? await this.cleanHeadIds([rest.headEmployeeId]) : [];
+    const branch = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.branch.create({ data: { ...rest, headEmployeeId: ids[0] ?? null } });
+      for (let i = 1; i < ids.length; i++) {
+        await tx.branchHead.create({ data: { branchId: created.id, employeeId: ids[i], priority: i + 1 } });
+      }
+      return created;
+    });
+    await this.audit.log({ ...actor, action: 'BRANCH_CREATED', module: 'ORG', recordId: branch.id, newValue: { ...data, headEmployeeIds: ids } });
     return branch;
   }
 
-  async updateBranch(id: string, data: { name?: string; address?: string; phone?: string; headEmployeeId?: string | null; isActive?: boolean }, actor: Actor) {
+  async updateBranch(id: string, data: { name?: string; address?: string; phone?: string; headEmployeeId?: string | null; headEmployeeIds?: string[]; isActive?: boolean }, actor: Actor) {
     const old = await this.mustFindBranch(id);
-    if (data.headEmployeeId) await this.mustFindEmployee(data.headEmployeeId);
-    const branch = await this.prisma.branch.update({ where: { id }, data });
+    const { headEmployeeIds, ...rest } = data;
+    const ids = headEmployeeIds ? await this.cleanHeadIds(headEmployeeIds) : undefined;
+    if (rest.headEmployeeId) await this.mustFindEmployee(rest.headEmployeeId);
+    const branch = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.branch.update({ where: { id }, data: ids ? { ...rest, headEmployeeId: ids[0] ?? null } : rest });
+      if (ids) {
+        await tx.branchHead.deleteMany({ where: { branchId: id } });
+        for (let i = 1; i < ids.length; i++) {
+          await tx.branchHead.create({ data: { branchId: id, employeeId: ids[i], priority: i + 1 } });
+        }
+      } else if (rest.headEmployeeId) {
+        // the same person cannot be both primary and backup
+        await tx.branchHead.deleteMany({ where: { branchId: id, employeeId: rest.headEmployeeId } });
+      }
+      return updated;
+    });
     await this.audit.log({ ...actor, action: 'BRANCH_UPDATED', module: 'ORG', recordId: id, oldValue: old, newValue: data });
     return branch;
   }
@@ -45,30 +68,60 @@ export class OrgService {
         branch: true,
         parent: { select: { id: true, code: true, name: true } },
         headEmployee: true,
+        headList: { orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }], include: { employee: { select: { id: true, fullName: true } } } },
         _count: { select: { employees: true, children: true } },
       },
     });
   }
 
-  async createDepartment(data: { code: string; name: string; branchId?: string; parentId?: string; headEmployeeId?: string }, actor: Actor) {
-    if (data.parentId) await this.mustFindDepartment(data.parentId);
-    if (data.headEmployeeId) await this.mustFindEmployee(data.headEmployeeId);
-    const dept = await this.prisma.department.create({ data });
-    await this.audit.log({ ...actor, action: 'DEPARTMENT_CREATED', module: 'ORG', recordId: dept.id, newValue: data });
+  async createDepartment(data: { code: string; name: string; branchId?: string; parentId?: string; headEmployeeId?: string; headEmployeeIds?: string[] }, actor: Actor) {
+    const { headEmployeeIds, ...rest } = data;
+    if (rest.parentId) await this.mustFindDepartment(rest.parentId);
+    const ids = headEmployeeIds ? await this.cleanHeadIds(headEmployeeIds) : rest.headEmployeeId ? await this.cleanHeadIds([rest.headEmployeeId]) : [];
+    const dept = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.department.create({ data: { ...rest, headEmployeeId: ids[0] ?? null } });
+      for (let i = 1; i < ids.length; i++) {
+        await tx.departmentHead.create({ data: { departmentId: created.id, employeeId: ids[i], priority: i + 1 } });
+      }
+      return created;
+    });
+    await this.audit.log({ ...actor, action: 'DEPARTMENT_CREATED', module: 'ORG', recordId: dept.id, newValue: { ...data, headEmployeeIds: ids } });
     return dept;
   }
 
-  async updateDepartment(id: string, data: { name?: string; branchId?: string | null; parentId?: string | null; headEmployeeId?: string | null; isActive?: boolean }, actor: Actor) {
+  async updateDepartment(id: string, data: { name?: string; branchId?: string | null; parentId?: string | null; headEmployeeId?: string | null; headEmployeeIds?: string[]; isActive?: boolean }, actor: Actor) {
     const old = await this.mustFindDepartment(id);
+    const { headEmployeeIds, ...rest } = data;
+    const ids = headEmployeeIds ? await this.cleanHeadIds(headEmployeeIds) : undefined;
     // binding a head that does not exist would only fail later, in Prisma
-    if (data.headEmployeeId) await this.mustFindEmployee(data.headEmployeeId);
-    if (data.parentId) {
-      await this.mustFindDepartment(data.parentId);
-      await this.assertNotDescendant(id, data.parentId);
+    if (rest.headEmployeeId) await this.mustFindEmployee(rest.headEmployeeId);
+    if (rest.parentId) {
+      await this.mustFindDepartment(rest.parentId);
+      await this.assertNotDescendant(id, rest.parentId);
     }
-    const dept = await this.prisma.department.update({ where: { id }, data });
+    const dept = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.department.update({ where: { id }, data: ids ? { ...rest, headEmployeeId: ids[0] ?? null } : rest });
+      if (ids) {
+        await tx.departmentHead.deleteMany({ where: { departmentId: id } });
+        for (let i = 1; i < ids.length; i++) {
+          await tx.departmentHead.create({ data: { departmentId: id, employeeId: ids[i], priority: i + 1 } });
+        }
+      } else if (rest.headEmployeeId) {
+        // the same person cannot be both primary and backup
+        await tx.departmentHead.deleteMany({ where: { departmentId: id, employeeId: rest.headEmployeeId } });
+      }
+      return updated;
+    });
     await this.audit.log({ ...actor, action: 'DEPARTMENT_UPDATED', module: 'ORG', recordId: id, oldValue: old, newValue: data });
     return dept;
+  }
+
+  /** At most three heads, no duplicates, every employee must exist. */
+  private async cleanHeadIds(ids: string[]): Promise<string[]> {
+    const clean = [...new Set(ids.filter(Boolean))];
+    if (clean.length > 3) throw new BadRequestException('A department or branch can have at most 3 heads');
+    for (const id of clean) await this.mustFindEmployee(id);
+    return clean;
   }
 
   /** A department may not become its own parent or sit below one of its children. */
@@ -430,11 +483,12 @@ export class OrgService {
     const requests = employee.userId
       ? await this.prisma.requestDocument.count({ where: { requesterId: employee.userId } })
       : 0;
-    const [heads, branches] = await Promise.all([
+    const [heads, branches, backupHeads] = await Promise.all([
       this.prisma.department.count({ where: { headEmployeeId: id } }),
       this.prisma.branch.count({ where: { headEmployeeId: id } }),
+      this.prisma.departmentHead.count({ where: { employeeId: id } }).then(async (n) => n + await this.prisma.branchHead.count({ where: { employeeId: id } })),
     ]);
-    if (requests > 0 || heads > 0 || branches > 0) {
+    if (requests > 0 || heads > 0 || branches > 0 || backupHeads > 0) {
       throw new ConflictException(
         `Employee has ${requests} request(s) or heads ${heads} department(s) / ${branches} branch(es) — set INACTIVE instead.`,
       );

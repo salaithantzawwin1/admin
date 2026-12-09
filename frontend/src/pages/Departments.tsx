@@ -12,6 +12,10 @@ interface Branch {
   phone?: string;
   headEmployeeId?: string | null;
   headEmployee?: { id: string; fullName: string } | null;
+  /** backup heads in priority order (the primary head is headEmployee) */
+  headList?: { id: string; priority: number; employee: { id: string; fullName: string } }[];
+  /** client-side working copy of the ordered head list */
+  headEmployeeIds?: string[];
   isActive: boolean;
 }
 
@@ -24,6 +28,8 @@ interface DepartmentRow {
   /** parent department — Finance for ChanYin / Mining */
   parent?: { id: string; code: string; name: string } | null;
   headEmployee?: { id: string; fullName: string } | null;
+  /** backup heads in priority order (the primary head is headEmployee) */
+  headList?: { id: string; priority: number; employee: { id: string; fullName: string } }[];
   _count?: { employees: number; children: number };
 }
 
@@ -40,7 +46,99 @@ interface DeptEdit {
   name: string;
   branchId: string;
   parentId: string;
-  headEmployeeId: string;
+  /** ordered heads: first = primary, the rest are backups */
+  headEmployeeIds: string[];
+}
+
+/** Ordered head ids: the primary head first, then the backups. */
+function headIdsOf(row: {
+  headEmployee?: { id: string } | null;
+  headList?: { priority: number; employee: { id: string } }[];
+}): string[] {
+  const backups = [...(row.headList ?? [])].sort((a, b) => a.priority - b.priority).map((h) => h.employee.id);
+  return [...new Set([row.headEmployee?.id, ...backups].filter((id): id is string => Boolean(id)))];
+}
+
+/** The first head approves; the others are backups and can also approve. */
+function HeadListEditor({ id, items, value, onChange }: {
+  id: string;
+  items: EmployeeOption[];
+  value: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const setAt = (index: number, employeeId: string) => onChange(value.map((v, i) => (i === index ? employeeId : v)));
+  const move = (index: number, step: number) => {
+    const next = [...value];
+    const target = index + step;
+    if (target < 0 || target >= next.length) return;
+    [next[index], next[target]] = [next[target], next[index]];
+    onChange(next);
+  };
+  return (
+    <div className="space-y-2">
+      {value.map((employeeId, index) => (
+        <div key={index} className="flex items-start gap-2">
+          <span className="mt-2.5 w-4 text-xs font-medium text-gray-400">{index + 1}</span>
+          <div className="min-w-0 flex-1">
+            <SearchPicker
+              id={`${id}-${index}`}
+              items={items}
+              value={employeeId}
+              onChange={(next) => setAt(index, next)}
+              keyOf={(emp) => emp.id}
+              label={(emp) => emp.fullName}
+              sublabel={(emp) => emp.employeeNo}
+              placeholder={index === 0 ? 'Primary head — type a name…' : 'Backup head — type a name…'}
+              notFound="No employee matches."
+            />
+          </div>
+          <button
+            type="button"
+            aria-label={`Move head ${index + 1} up`}
+            disabled={index === 0}
+            onClick={() => move(index, -1)}
+            className="mt-1 rounded-md border border-gray-200 px-2 py-1 text-xs text-gray-500 disabled:opacity-30 hover:bg-gray-50"
+          >↑</button>
+          <button
+            type="button"
+            aria-label={`Move head ${index + 1} down`}
+            disabled={index === value.length - 1}
+            onClick={() => move(index, 1)}
+            className="mt-1 rounded-md border border-gray-200 px-2 py-1 text-xs text-gray-500 disabled:opacity-30 hover:bg-gray-50"
+          >↓</button>
+          <button
+            type="button"
+            aria-label={`Remove head ${index + 1}`}
+            onClick={() => onChange(value.filter((_, i) => i !== index))}
+            className="mt-1 rounded-md border border-gray-200 px-2 py-1 text-xs text-gray-500 hover:bg-gray-50"
+          >✕</button>
+        </div>
+      ))}
+      {value.length < 3 && (
+        <Button variant="ghost" onClick={() => onChange([...value, ''])}>+ Add backup head</Button>
+      )}
+      <p className="text-xs text-gray-400">
+        The first head approves. The others are backups and can also approve. Up to three heads.
+      </p>
+    </div>
+  );
+}
+
+/** Primary head plus a count of backups, for the table cell. */
+function HeadCell({ row }: {
+  row: { headEmployee?: { fullName: string } | null; headList?: { priority: number; employee: { fullName: string } }[] };
+}) {
+  const names = [
+    row.headEmployee?.fullName,
+    ...[...(row.headList ?? [])].sort((a, b) => a.priority - b.priority).map((h) => h.employee.fullName),
+  ].filter((name): name is string => Boolean(name));
+  if (names.length === 0) return <>—</>;
+  return (
+    <span title={names.join(' → ')}>
+      {names[0]}
+      {names.length > 1 && <span className="text-xs text-gray-400"> +{names.length - 1}</span>}
+    </span>
+  );
 }
 
 type Mode =
@@ -57,9 +155,9 @@ export default function Departments() {
   const [mode, setMode] = useState<Mode | null>(null);
   const [error, setError] = useState('');
   const [modalError, setModalError] = useState(''); // submit errors show inside the dialog, not on the page
-  const [bForm, setBForm] = useState({ code: '', name: '', address: '', phone: '', headEmployeeId: '' });
+  const [bForm, setBForm] = useState({ code: '', name: '', address: '', phone: '', headEmployeeIds: [] as string[] });
   const [showDeptForm, setShowDeptForm] = useState(false);
-  const [dForm, setDForm] = useState({ code: '', name: '', branchId: '', parentId: '', headEmployeeId: '' });
+  const [dForm, setDForm] = useState({ code: '', name: '', branchId: '', parentId: '', headEmployeeIds: [] as string[] });
   // Department edit (rename / branch / head assignment)
   const [deptEdit, setDeptEdit] = useState<DeptEdit | null>(null);
   const [employees, setEmployees] = useState<EmployeeOption[]>([]);
@@ -131,9 +229,9 @@ export default function Departments() {
   const createBranch = async () => {
     setModalError('');
     try {
-      await api('/org/branches', { method: 'POST', body: { ...bForm, headEmployeeId: bForm.headEmployeeId || undefined } });
+      await api('/org/branches', { method: 'POST', body: { ...bForm, headEmployeeIds: bForm.headEmployeeIds.filter(Boolean) } });
       setShowBranchForm(false);
-      setBForm({ code: '', name: '', address: '', phone: '', headEmployeeId: '' });
+      setBForm({ code: '', name: '', address: '', phone: '', headEmployeeIds: [] });
       toast('Branch created');
       load();
     } catch (e) {
@@ -151,11 +249,11 @@ export default function Departments() {
           name: dForm.name,
           branchId: dForm.branchId || undefined,
           parentId: dForm.parentId || undefined,
-          headEmployeeId: dForm.headEmployeeId || undefined,
+          headEmployeeIds: dForm.headEmployeeIds.filter(Boolean),
         },
       });
       setShowDeptForm(false);
-      setDForm({ code: '', name: '', branchId: '', parentId: '', headEmployeeId: '' });
+      setDForm({ code: '', name: '', branchId: '', parentId: '', headEmployeeIds: [] });
       toast('Department created');
       load();
     } catch (e) {
@@ -174,7 +272,7 @@ export default function Departments() {
           // null clears the link — an unset branch/parent/head is a real state, not "leave as is"
           branchId: deptEdit.branchId || null,
           parentId: deptEdit.parentId || null,
-          headEmployeeId: deptEdit.headEmployeeId || null,
+          headEmployeeIds: deptEdit.headEmployeeIds.filter(Boolean),
         },
       });
       setDeptEdit(null);
@@ -195,7 +293,7 @@ export default function Departments() {
           name: mode.row.name,
           address: mode.row.address || undefined,
           phone: mode.row.phone || undefined,
-          headEmployeeId: mode.row.headEmployeeId || null,
+          headEmployeeIds: (mode.row.headEmployeeIds ?? []).filter(Boolean),
         },
       });
       setMode(null);
@@ -251,8 +349,8 @@ export default function Departments() {
         actions={
           canManage ? (
             <>
-              <Button onClick={() => { setDForm({ code: '', name: '', branchId: '', parentId: '', headEmployeeId: '' }); setModalError(''); setShowDeptForm(true); }}>+ Department</Button>
-              <Button onClick={() => { setBForm({ code: '', name: '', address: '', phone: '', headEmployeeId: '' }); setModalError(''); setShowBranchForm(true); }}>+ Branch</Button>
+              <Button onClick={() => { setDForm({ code: '', name: '', branchId: '', parentId: '', headEmployeeIds: [] }); setModalError(''); setShowDeptForm(true); }}>+ Department</Button>
+              <Button onClick={() => { setBForm({ code: '', name: '', address: '', phone: '', headEmployeeIds: [] }); setModalError(''); setShowBranchForm(true); }}>+ Branch</Button>
             </>
           ) : undefined
         }
@@ -284,20 +382,15 @@ export default function Departments() {
               </div>
             </div>
             <div>
-              <label htmlFor="departments-branch-head" className="block text-xs text-gray-500 mb-1">Branch head / manager</label>
-              <SearchPicker
+              <label className="block text-xs text-gray-500 mb-1">Branch heads / managers</label>
+              <HeadListEditor
                 id="departments-branch-head"
                 items={employees}
-                value={bForm.headEmployeeId}
-                onChange={(id) => setBForm({ ...bForm, headEmployeeId: id })}
-                keyOf={(emp) => emp.id}
-                label={(emp) => emp.fullName}
-                sublabel={(emp) => emp.employeeNo}
-                placeholder="Type a name or employee no to search…"
-                notFound="No employee matches."
+                value={bForm.headEmployeeIds}
+                onChange={(ids) => setBForm({ ...bForm, headEmployeeIds: ids })}
               />
               <p className="text-xs text-gray-400 mt-1.5">
-                The branch head signs for a department only when neither that department nor its parent has a head.
+                A branch head signs for a department only when neither that department nor its parent has a head.
               </p>
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -347,17 +440,12 @@ export default function Departments() {
                 </select>
               </div>
               <div className="sm:col-span-2">
-                <label htmlFor="departments-new-head" className="block text-xs text-gray-500 mb-1">Department head / manager</label>
-                <SearchPicker
+                <label className="block text-xs text-gray-500 mb-1">Department heads / managers</label>
+                <HeadListEditor
                   id="departments-new-head"
                   items={employees}
-                  value={dForm.headEmployeeId}
-                  onChange={(id) => setDForm({ ...dForm, headEmployeeId: id })}
-                  keyOf={(emp) => emp.id}
-                  label={(emp) => emp.fullName}
-                  sublabel={(emp) => emp.employeeNo}
-                  placeholder="Type a name or employee no to search…"
-                  notFound="No employee matches."
+                  value={dForm.headEmployeeIds}
+                  onChange={(ids) => setDForm({ ...dForm, headEmployeeIds: ids })}
                 />
               </div>
             </div>
@@ -382,7 +470,7 @@ export default function Departments() {
             </td>
             <td className="px-4 py-3 text-gray-500">{d.code}</td>
             <td className="px-4 py-3">{d.branch?.name ?? '—'}</td>
-            <td className="px-4 py-3">{d.headEmployee?.fullName ?? '—'}</td>
+            <td className="px-4 py-3"><HeadCell row={d} /></td>
             <td className="px-4 py-3">{d._count?.employees ?? 0}</td>
             <td className="px-4 py-3 text-center"><Badge color={d.isActive ? 'green' : 'red'}>{d.isActive ? 'ACTIVE' : 'INACTIVE'}</Badge></td>
             <td className="px-4 py-3 text-center">
@@ -400,7 +488,7 @@ export default function Departments() {
                           name: d.name,
                           branchId: d.branch?.id ?? '',
                           parentId: d.parent?.id ?? '',
-                          headEmployeeId: d.headEmployee?.id ?? '',
+                          headEmployeeIds: headIdsOf(d),
                         });
                       },
                     },
@@ -423,14 +511,14 @@ export default function Departments() {
             <td className="px-4 py-3 font-medium text-gray-800">{b.name}</td>
             <td className="px-4 py-3 text-gray-500">{b.address || '—'}</td>
             <td className="px-4 py-3 text-gray-500">{b.phone || '—'}</td>
-            <td className="px-4 py-3">{b.headEmployee?.fullName ?? '—'}</td>
+            <td className="px-4 py-3"><HeadCell row={b} /></td>
             <td className="px-4 py-3 text-center"><Badge color={b.isActive ? 'green' : 'red'}>{b.isActive ? 'ACTIVE' : 'INACTIVE'}</Badge></td>
             <td className="px-4 py-3 text-center">
               {canManage && (
                 <RowMenu
                   label={`Actions for ${b.name}`}
                   items={[
-                    { label: 'Edit branch', onClick: () => setMode({ kind: 'editBranch', row: { ...b } }) },
+                    { label: 'Edit branch', onClick: () => setMode({ kind: 'editBranch', row: { ...b, headEmployeeIds: headIdsOf(b) } }) },
                     { label: b.isActive ? 'Deactivate branch' : 'Activate branch', onClick: () => toggleBranch(b) },
                     { label: 'Delete branch', danger: true, onClick: () => setMode({ kind: 'delBranch', row: { ...b }, reason: '' }) },
                   ]}
@@ -481,20 +569,15 @@ export default function Departments() {
               </p>
             </div>
             <div>
-              <label htmlFor="departments-dept-head-search" className="block text-xs text-gray-500 mb-1">Department head</label>
-              <SearchPicker
+              <label className="block text-xs text-gray-500 mb-1">Department heads / managers</label>
+              <HeadListEditor
                 id="departments-dept-head-search"
                 items={employees}
-                value={deptEdit.headEmployeeId}
-                onChange={(id) => setDeptEdit({ ...deptEdit, headEmployeeId: id })}
-                keyOf={(emp) => emp.id}
-                label={(emp) => emp.fullName}
-                sublabel={(emp) => emp.employeeNo}
-                placeholder="Type a name or employee no to search…"
-                notFound="No employee matches."
+                value={deptEdit.headEmployeeIds}
+                onChange={(ids) => setDeptEdit({ ...deptEdit, headEmployeeIds: ids })}
               />
               <p className="text-xs text-gray-400 mt-1.5">
-                The head is the department's approving manager — they see this department's requests in their approval inbox.
+                The first head is the approving manager — they see this department's requests in their approval inbox. The others are backups.
               </p>
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -526,17 +609,12 @@ export default function Departments() {
               <Input id="departments-phone-2" value={mode.row.phone ?? ''} onChange={(e) => setMode({ ...mode, row: { ...mode.row, phone: e.target.value } })} />
             </div>
             <div>
-              <label htmlFor="departments-edit-branch-head" className="block text-xs text-gray-500 mb-1">Branch head / manager</label>
-              <SearchPicker
+              <label className="block text-xs text-gray-500 mb-1">Branch heads / managers</label>
+              <HeadListEditor
                 id="departments-edit-branch-head"
                 items={employees}
-                value={mode.row.headEmployeeId ?? ''}
-                onChange={(id) => setMode({ ...mode, row: { ...mode.row, headEmployeeId: id } })}
-                keyOf={(emp) => emp.id}
-                label={(emp) => emp.fullName}
-                sublabel={(emp) => emp.employeeNo}
-                placeholder="Type a name or employee no to search…"
-                notFound="No employee matches."
+                value={mode.row.headEmployeeIds ?? []}
+                onChange={(ids) => setMode({ ...mode, row: { ...mode.row, headEmployeeIds: ids } })}
               />
             </div>
             <div className="flex justify-end gap-2 pt-2">

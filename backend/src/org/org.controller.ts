@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { RoleName } from '@prisma/client';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AnyPermission, RequirePermissions } from '../auth/permissions.guard';
@@ -14,6 +14,8 @@ class BranchDto {
   @IsOptional() @IsString() @MaxLength(32) phone?: string;
   /** the branch head/manager — fallback approver for its departments */
   @IsOptional() @IsString() headEmployeeId?: string;
+  /** up to three heads in priority order (first = primary) */
+  @IsOptional() @IsArray() @ArrayMaxSize(3) @IsString({ each: true }) headEmployeeIds?: string[];
 }
 
 class BranchUpdateDto {
@@ -21,6 +23,7 @@ class BranchUpdateDto {
   @IsOptional() @IsString() @MaxLength(255) address?: string;
   @IsOptional() @IsString() @MaxLength(32) phone?: string;
   @IsOptional() @IsString() headEmployeeId?: string | null;
+  @IsOptional() @IsArray() @ArrayMaxSize(3) @IsString({ each: true }) headEmployeeIds?: string[];
   @IsOptional() @IsBoolean() isActive?: boolean;
 }
 
@@ -31,6 +34,8 @@ class DepartmentDto {
   /** parent department — a sub-department such as ChanYin under Finance */
   @IsOptional() @IsString() parentId?: string;
   @IsOptional() @IsString() headEmployeeId?: string;
+  /** up to three heads in priority order (first = primary) */
+  @IsOptional() @IsArray() @ArrayMaxSize(3) @IsString({ each: true }) headEmployeeIds?: string[];
 }
 
 class DepartmentUpdateDto {
@@ -39,6 +44,7 @@ class DepartmentUpdateDto {
   @IsOptional() @IsString() branchId?: string | null;
   @IsOptional() @IsString() parentId?: string | null;
   @IsOptional() @IsString() headEmployeeId?: string | null;
+  @IsOptional() @IsArray() @ArrayMaxSize(3) @IsString({ each: true }) headEmployeeIds?: string[];
   @IsOptional() @IsBoolean() isActive?: boolean;
 }
 
