@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, getToken } from '../api';
-import { Badge, Button, Card, Empty, Input, PageHeader, Select } from '../components/ui';
+import { Badge, Button, Card, Empty, Input, PageHeader, SearchPicker, Select } from '../components/ui';
 import { fmtDateTime } from '../util/yangonTime';
 import { NavGlyph } from '../components/NavIcons';
+import { roleLabel } from '../components/Roles';
 
 interface AuditRow {
   id: string;
@@ -93,14 +94,116 @@ function queryString(f: Filters, page: number, pageSize: number) {
   return p.toString();
 }
 
-function JsonBlock({ label, value }: { label: string; value: unknown }) {
-  if (value == null) return <span className="text-xs text-gray-400">{label}: —</span>;
+/** Field names that are worth spelling out; anything else falls back to a
+ *  spaced version of the stored key (brandModel → Brand model). */
+const KEY_LABELS: Record<string, string> = {
+  employeeNo: 'Employee No',
+  fullName: 'Full name',
+  docNumber: 'Document',
+  km: 'Odometer (km)',
+  startOdoKm: 'Start odometer (km)',
+  kiloGated: 'Needs the kilo reading',
+  photo: 'Photo attached',
+  stamped: 'Stage stamped',
+  recordedBy: 'Recorded by',
+  driverNotedAt: 'Driver noted at',
+  driverArrivedAt: 'Driver ready at',
+  driverBackAtOfficeAt: 'Driver back at office',
+  mustChangePassword: 'Must change password',
+  departmentId: 'Department ID',
+  branchId: 'Branch ID',
+  userId: 'User account ID',
+  hiredAt: 'Hired on',
+  createdAt: 'Created at',
+  updatedAt: 'Updated at',
+};
+
+const humanKey = (k: string): string =>
+  KEY_LABELS[k] ?? k.replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
+
+const isUuid = (v: string): boolean => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/i.test(v);
+const isIsoDate = (v: string): boolean => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v) && !Number.isNaN(Date.parse(v));
+
+/** One value as a person would write it. */
+function FieldValue({ value, field }: { value: unknown; field?: string }) {
+  if (value === null || value === undefined || value === '') return <span className="text-gray-400">—</span>;
+  if (Array.isArray(value)) {
+    if (value.length === 0) return <span className="text-gray-400">None</span>;
+    return <span>{value.map((v) => (field === 'roles' ? roleLabel(String(v)) : String(v))).join(', ')}</span>;
+  }
+  if (typeof value === 'boolean') return <span>{value ? 'Yes' : 'No'}</span>;
+  if (typeof value === 'number') return <span>{value.toLocaleString()}</span>;
+  if (typeof value === 'string') {
+    if (isIsoDate(value)) return <span>{fmtDateTime(value)}</span>;
+    if (isUuid(value)) return <span className="font-mono text-[11px]">{value}</span>;
+    return <span className="break-words">{value}</span>;
+  }
+  return <span className="font-mono text-[11px] break-all">{JSON.stringify(value)}</span>;
+}
+
+const asRecord = (v: unknown): Record<string, unknown> | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+
+const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/**
+ * The stored payload shown as Field / Before / After instead of raw JSON.
+ * When the entry carries only the new record (a recorded event), the "Before"
+ * column stays empty; when it carries only the old record (a deletion), the
+ * "After" column does. Old keys that the update did not send are not listed:
+ * they were not deleted, they were simply not part of the change.
+ */
+function ChangeList({ oldValue, newValue }: { oldValue: unknown; newValue: unknown }) {
+  const before = asRecord(oldValue);
+  const after = asRecord(newValue);
+
+  if (!before && !after) {
+    return (
+      <div className="text-sm text-gray-700">
+        {newValue !== null && newValue !== undefined
+          ? <FieldValue value={newValue} />
+          : <FieldValue value={oldValue} />}
+      </div>
+    );
+  }
+
+  const keys = after && Object.keys(after).length > 0
+    ? Object.keys(after)
+    : Object.keys(before ?? {});
+
+  if (keys.length === 0) return <div className="text-sm text-gray-400">No values were recorded with this entry.</div>;
+
   return (
-    <div>
-      <div className="text-[11px] font-medium text-gray-500 uppercase tracking-wide mb-1">{label}</div>
-      <pre className="max-h-48 overflow-auto rounded-md bg-gray-50 border border-gray-200 p-2 text-[11px] leading-relaxed text-gray-700">
-        {JSON.stringify(value, null, 2)}
-      </pre>
+    <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
+      <div className="hidden sm:grid sm:grid-cols-[10rem_1fr_1fr] gap-3 bg-gray-50 px-3 py-1.5 text-[11px] uppercase tracking-wide text-gray-400">
+        <span>Field</span><span>Before</span><span>After</span>
+      </div>
+      {keys.map((k) => {
+        const b = before?.[k];
+        const a = after?.[k];
+        const changed = !sameValue(b, a);
+        return (
+          <div
+            key={k}
+            className={`grid grid-cols-1 gap-0.5 px-3 py-2 text-sm sm:grid-cols-[10rem_1fr_1fr] sm:gap-3 sm:items-baseline ${
+              changed ? 'border-l-2 border-gold/70' : 'border-l-2 border-transparent'
+            }`}
+          >
+            <div className="font-medium text-gray-700">{humanKey(k)}</div>
+            <div className="text-gray-500">
+              <span className="mr-1 text-[11px] text-gray-400 sm:hidden">Before:</span>
+              <span className={changed ? 'line-through decoration-gray-300' : ''}><FieldValue field={k} value={b} /></span>
+            </div>
+            <div className={changed ? 'font-medium text-gray-800' : 'text-gray-500'}>
+              <span className="mr-1 text-[11px] text-gray-400 sm:hidden">After:</span>
+              <FieldValue field={k} value={a} />
+            </div>
+          </div>
+        );
+      })}
+      <div className="border-t border-gray-100 bg-gray-50/60 px-3 py-1.5 text-[11px] text-gray-400">
+        Gold edge = changed · strike-through = previous value
+      </div>
     </div>
   );
 }
@@ -224,10 +327,17 @@ export default function AuditLogs() {
           </div>
           <div>
             <label htmlFor="audit-user" className="block text-xs text-gray-500 mb-1">User</label>
-            <Select id="audit-user" value={draft.user} onChange={(e) => applySelect({ user: e.target.value })}>
-              <option value="">All users</option>
-              {options.users.map((u) => <option key={u} value={u}>{u}</option>)}
-            </Select>
+            {/* every user who ever wrote a line is in this list — type to narrow it */}
+            <SearchPicker
+              id="audit-user"
+              items={options.users}
+              value={draft.user}
+              onChange={(u) => applySelect({ user: u })}
+              keyOf={(u) => u}
+              label={(u) => u}
+              placeholder="All users — type a name"
+              notFound="No user matches."
+            />
           </div>
           <div>
             <label htmlFor="audit-action" className="block text-xs text-gray-500 mb-1">Action</label>
@@ -322,28 +432,62 @@ export default function AuditLogs() {
                 </td>
               </tr>
             ))}
-            {expanded && (
+            {expanded && (() => {
+              const row = rows.find((x) => x.id === expanded);
+              return (
               <tr className="bg-gray-50/70">
                 <td colSpan={colCount} className="px-4 py-3">
-                  {detailError && <div className="text-sm text-red-600">{detailError}</div>}
-                  {!detail && !detailError && <div className="text-xs text-gray-400">Loading entry…</div>}
+                  {/* Who / What / When first: the question a reader actually asks */}
+                  {row && (
+                    <div className="mb-3 grid gap-2 sm:grid-cols-3">
+                      <div className="rounded-lg border border-gray-200 bg-white p-2.5">
+                        <div className="text-[11px] uppercase tracking-wide text-gray-400">Who</div>
+                        <div className="text-sm font-medium text-gray-800">{row.username ?? 'Unknown user'}</div>
+                        <div className="text-xs text-gray-500">
+                          {row.platform}{row.ipAddress ? ` · ${row.ipAddress}` : ''}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-gray-200 bg-white p-2.5">
+                        <div className="text-[11px] uppercase tracking-wide text-gray-400">What</div>
+                        <div className="text-sm font-medium text-gray-800">{actionLabel(row.action)}</div>
+                        <div className="text-xs text-gray-500">
+                          {row.module}{row.recordId ? ` · record ${row.recordId.slice(0, 8)}…` : ''}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-gray-200 bg-white p-2.5">
+                        <div className="text-[11px] uppercase tracking-wide text-gray-400">When</div>
+                        <div className="text-sm font-medium text-gray-800">{fmtDateTime(row.createdAt)}</div>
+                        <div className="text-xs text-gray-500">Yangon time</div>
+                      </div>
+                    </div>
+                  )}
+                  {detailError && <div className="mb-2 text-sm text-red-600">{detailError}</div>}
+                  {!detail && !detailError && <div className="text-xs text-gray-400">Loading the recorded values…</div>}
                   {detail && (
                     <div className="space-y-3">
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs text-gray-600">
-                        <div><span className="text-gray-400">Record:</span> <span className="font-mono">{detail.recordId ?? '—'}</span></div>
-                        <div><span className="text-gray-400">IP:</span> <span className="font-mono">{detail.ipAddress ?? '—'}</span></div>
-                        <div><span className="text-gray-400">Platform:</span> {detail.platform}</div>
-                        <div className="sm:col-span-3 truncate"><span className="text-gray-400">User agent:</span> {detail.userAgent ?? '—'}</div>
+                      <div>
+                        <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">Recorded change</div>
+                        <ChangeList oldValue={detail.oldValue} newValue={detail.newValue} />
                       </div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        <JsonBlock label="Before" value={detail.oldValue} />
-                        <JsonBlock label="After" value={detail.newValue} />
-                      </div>
+                      <details className="rounded-lg border border-gray-200 bg-white px-3 py-2">
+                        <summary className="cursor-pointer select-none text-xs text-gray-500">Technical details</summary>
+                        <div className="mt-2 grid grid-cols-1 gap-1.5 text-xs text-gray-600 sm:grid-cols-2">
+                          <div className="break-all"><span className="text-gray-400">Record ID:</span> <span className="font-mono text-[11px]">{detail.recordId ?? '—'}</span></div>
+                          <div><span className="text-gray-400">IP address:</span> <span className="font-mono">{detail.ipAddress ?? '—'}</span></div>
+                          <div><span className="text-gray-400">Platform:</span> {detail.platform}</div>
+                          <div className="break-all"><span className="text-gray-400">Action code:</span> <span className="font-mono text-[11px]">{detail.action}</span></div>
+                          <div className="break-words sm:col-span-2"><span className="text-gray-400">Device:</span> {detail.userAgent ?? '—'}</div>
+                        </div>
+                        <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-gray-50 border border-gray-200 p-2 text-[11px] leading-relaxed text-gray-700">
+                          {JSON.stringify({ before: detail.oldValue, after: detail.newValue }, null, 2)}
+                        </pre>
+                      </details>
                     </div>
                   )}
                 </td>
               </tr>
-            )}
+              );
+            })()}
           </tbody>
         </table>
       </Card>
