@@ -331,12 +331,14 @@ export default function Employees() {
           wide
           onClose={() => { setShowForm(false); setFormError(''); }}
           footer={
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              {createIssue && <div className="mr-auto text-xs text-amber-700" role="status">{createIssue}</div>}
-              <Button variant="ghost" onClick={() => setShowForm(false)}>Cancel</Button>
-              <Button onClick={create} disabled={!!createIssue} title={createIssue ?? undefined}>
-                Create Employee
-              </Button>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              {createIssue && <div className="text-xs text-amber-700 sm:mr-auto" role="status">{createIssue}</div>}
+              <div className="flex justify-end gap-2">
+                <Button variant="ghost" onClick={() => setShowForm(false)}>Cancel</Button>
+                <Button onClick={create} disabled={!!createIssue} title={createIssue ?? undefined}>
+                  Create Employee
+                </Button>
+              </div>
             </div>
           }
         >
@@ -646,12 +648,14 @@ export default function Employees() {
           wide
           onClose={() => { setEdit(null); setModalError(''); }}
           footer={
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              {editIssue && <div className="mr-auto text-xs text-amber-700" role="status">{editIssue}</div>}
-              <Button variant="ghost" onClick={() => setEdit(null)}>Cancel</Button>
-              <Button onClick={saveEdit} disabled={!!editIssue} title={editIssue ?? undefined}>
-                Save Changes
-              </Button>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              {editIssue && <div className="text-xs text-amber-700 sm:mr-auto" role="status">{editIssue}</div>}
+              <div className="flex justify-end gap-2">
+                <Button variant="ghost" onClick={() => setEdit(null)}>Cancel</Button>
+                <Button onClick={saveEdit} disabled={!!editIssue} title={editIssue ?? undefined}>
+                  Save Changes
+                </Button>
+              </div>
             </div>
           }
         >
