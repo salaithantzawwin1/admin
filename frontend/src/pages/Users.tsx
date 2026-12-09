@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, getUser } from '../api';
-import { Badge, Button, Card, Empty, Input, PageHeader, Select, Table, statusColor } from '../components/ui';
+import { Badge, Button, Card, Empty, Input, PageHeader, RowMenu, Select, Table, statusColor } from '../components/ui';
 import { fmtDateTime } from '../util/yangonTime';
 import { Modal } from '../components/Modal';
 import { PasswordStrength } from '../components/PasswordStrength';
@@ -341,7 +341,7 @@ export default function Users() {
 
       <Table
         head={['Username', 'Full Name', 'Roles', 'Status', 'Telegram', 'Last Login', 'Actions']}
-        minWidth={1040}
+        minWidth={900}
       >
         {loading && rows.length === 0 && (
           <tr><td colSpan={7}><Empty label="Loading…" /></td></tr>
@@ -394,42 +394,33 @@ export default function Users() {
             </td>
             <td className="px-4 py-3 text-gray-500 whitespace-nowrap">{u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : '—'}</td>
             <td className="px-4 py-3 text-center">
-              <div className="flex flex-nowrap items-center justify-center gap-1.5 whitespace-nowrap">
-                <button className="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50" onClick={() => openEdit(u)}>Edit</button>
-                <button className="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50" onClick={() => { setResetFor(u); setNewPassword(''); setForceChange(true); setModalError(''); }}>Password</button>
-                {(u.lockedSeconds ?? 0) > 0 && (
-                  <button
-                    className="text-xs px-2 py-1 rounded border border-blue-300 text-blue-700 hover:bg-blue-50"
-                    title={`Too many failed logins — unlock so they can sign in again immediately`}
-                    onClick={() => doUnlock(u)}
-                  >
-                    <NavGlyph name="key" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Unlock
-                  </button>
-                )}
-                <button
-                  className={`text-xs px-2 py-1 rounded border ${u.status === 'ACTIVE' ? 'border-yellow-300 text-yellow-700 hover:bg-yellow-50' : 'border-green-300 text-green-700 hover:bg-green-50'}`}
-                  disabled={u.username === me?.username}
-                  onClick={() => toggleStatus(u)}
-                >
-                  {u.status === 'ACTIVE' ? 'Disable' : 'Enable'}
-                </button>
-                {u.telegram?.linked && (
-                  <button
-                    className="text-xs px-2 py-1 rounded border border-orange-300 text-orange-700 hover:bg-orange-50"
-                    title="Remove the user's Telegram link — they stop receiving notifications in Telegram"
-                    onClick={() => setUnbindFor(u)}
-                  >
-                    Unbind
-                  </button>
-                )}
-                <button
-                  className="text-xs px-2 py-1 rounded border border-red-300 text-red-600 hover:bg-red-50 disabled:opacity-40"
-                  disabled={u.username === me?.username}
-                  onClick={() => { setConfirmDelete(u); setConfirmText(''); }}
-                >
-                  Delete
-                </button>
-              </div>
+              {/* one "⋯" button keeps the table narrow on small screens */}
+              <RowMenu
+                label={`Actions for ${u.username}`}
+                items={[
+                  { label: 'Edit', onClick: () => openEdit(u) },
+                  { label: 'Reset password', onClick: () => { setResetFor(u); setNewPassword(''); setForceChange(true); setModalError(''); } },
+                  ...((u.lockedSeconds ?? 0) > 0
+                    ? [{ label: 'Unlock account', onClick: () => doUnlock(u), title: 'Too many failed logins — unlock so they can sign in again immediately' }]
+                    : []),
+                  {
+                    label: u.status === 'ACTIVE' ? 'Disable account' : 'Enable account',
+                    onClick: () => toggleStatus(u),
+                    disabled: u.username === me?.username,
+                    title: u.username === me?.username ? 'You cannot disable your own account' : undefined,
+                  },
+                  ...(u.telegram?.linked
+                    ? [{ label: 'Unbind Telegram', onClick: () => setUnbindFor(u), title: "Remove the user's Telegram link — they stop receiving notifications in Telegram" }]
+                    : []),
+                  {
+                    label: 'Delete user',
+                    danger: true,
+                    onClick: () => { setConfirmDelete(u); setConfirmText(''); },
+                    disabled: u.username === me?.username,
+                    title: u.username === me?.username ? 'You cannot delete your own account' : undefined,
+                  },
+                ]}
+              />
             </td>
           </tr>
         ))}

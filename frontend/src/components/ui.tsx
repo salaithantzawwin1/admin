@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import { ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
   return (
@@ -287,6 +288,100 @@ export function Table({ head, children, className = '', minWidth }: {
         <tbody className="divide-y divide-gray-100">{children}</tbody>
       </table>
     </Card>
+  );
+}
+
+/** One row action in a `RowMenu`. */
+export interface RowMenuItem {
+  label: string;
+  onClick: () => void;
+  /** destructive action — shown in red */
+  danger?: boolean;
+  disabled?: boolean;
+  title?: string;
+}
+
+/**
+ * Compact row actions: a single "⋯" button opens the action list.
+ *
+ * A full row of buttons made the whole table wider than a narrow window, so
+ * the user had to scroll sideways just to reach Edit/Delete. The menu is fixed
+ * to the viewport and drawn in a portal, because the table card clips overflow.
+ */
+export function RowMenu({ items, label = 'Row actions' }: { items: RowMenuItem[]; label?: string }) {
+  const MENU_W = 184;
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const place = () => {
+    const r = btnRef.current?.getBoundingClientRect();
+    if (!r) return;
+    const height = items.length * 36 + 8;
+    const top = window.innerHeight - r.bottom < height + 8 ? Math.max(8, r.top - height - 4) : r.bottom + 4;
+    setPos({ top, left: Math.max(8, Math.min(r.right - MENU_W, window.innerWidth - MENU_W - 8)) });
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (btnRef.current?.contains(t) || menuRef.current?.contains(t)) return;
+      close();
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [open]);
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={label}
+        onClick={() => { if (open) setOpen(false); else { place(); setOpen(true); } }}
+        className="inline-flex h-8 w-8 items-center justify-center rounded border border-gray-300 text-gray-600 hover:bg-gray-50 align-middle"
+      >
+        <span aria-hidden="true" className="text-base leading-none">⋯</span>
+      </button>
+      {open && pos && createPortal(
+        <div
+          ref={menuRef}
+          role="menu"
+          style={{ position: 'fixed', top: pos.top, left: pos.left, width: MENU_W }}
+          className="z-50 rounded-lg border border-gray-200 bg-white py-1 shadow-lg"
+        >
+          {items.map((it) => (
+            <button
+              key={it.label}
+              type="button"
+              role="menuitem"
+              disabled={it.disabled}
+              title={it.title}
+              onClick={() => { setOpen(false); it.onClick(); }}
+              className={`block w-full px-3 py-2 text-left text-sm hover:bg-gray-50 disabled:opacity-40 disabled:hover:bg-transparent ${it.danger ? 'text-red-600' : 'text-gray-700'}`}
+            >
+              {it.label}
+            </button>
+          ))}
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }
 

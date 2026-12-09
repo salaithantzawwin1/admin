@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, fetchAll, hasPermission } from '../api';
-import { Badge, Button, Card, Empty, Input, PageHeader, Select, Table, statusColor } from '../components/ui';
+import { Badge, Button, Card, Empty, Input, PageHeader, RowMenu, Select, Table, statusColor } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { PasswordStrength, passwordHint } from '../components/PasswordStrength';
 import { toast } from '../components/Toast';
@@ -519,7 +519,7 @@ export default function Employees() {
 
       <Table
         head={['No', 'Name', 'Department', 'Position', 'Linked User', 'Roles', 'Status', 'Actions']}
-        minWidth={960}
+        minWidth={900}
       >
         {loading && rows.length === 0 && <tr><td colSpan={8}><Empty label="Loading…" /></td></tr>}
         {!loading && rows.length === 0 && (
@@ -559,51 +559,45 @@ export default function Employees() {
             <td className="px-4 py-3 text-center"><Badge color={statusColor(e0.status)}>{e0.status}</Badge></td>
             <td className="px-4 py-3 text-center">
               {canManage && (
-                <div className="flex flex-nowrap items-center justify-center gap-1.5 whitespace-nowrap">
-                  <button
-                    className="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50"
-                    onClick={() => {
-                      setEdit({ ...e0 });
-                      setEditRoles(e0.roles ?? []);
-                      setLinkMode('none');
-                      setLinkUserId('');
-                      setNewLogin({ username: '', password: '', roles: ['EMPLOYEE'], authSource: 'LOCAL' });
-                      if (e0.user) {
-                        api<{ roles: string[]; mustChangePassword?: boolean }>(`/org/employees/${e0.id}/roles`)
-                          .then((r) => {
-                            setEditRoles(r.roles);
-                            const flag = !!r.mustChangePassword;
-                            setEdit((prev) => (prev?.user ? { ...prev, user: { ...prev.user, mustChangePassword: flag } } : prev));
-                          })
-                          .catch(() => undefined);
-                      } else {
-                        loadLinkableUsers();
-                      }
-                    }}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    className={`text-xs px-2 py-1 rounded border ${e0.status === 'ACTIVE' ? 'border-yellow-300 text-yellow-700 hover:bg-yellow-50' : 'border-green-300 text-green-700 hover:bg-green-50'}`}
-                    onClick={() => toggle(e0)}
-                  >
-                    {e0.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}
-                  </button>
-                  <button
-                    className="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50"
-                    title="Supplies issued to this employee"
-                    onClick={() => {
-                      setIssuedFor(e0);
-                      setIssuedRows(null);
-                      api<IssuedItem[]>(`/inventory/employees/${e0.id}/issued-items`)
-                        .then(setIssuedRows)
-                        .catch(() => setIssuedRows([]));
-                    }}
-                  >
-                    Issued
-                  </button>
-                  <button className="text-xs px-2 py-1 rounded border border-red-300 text-red-600 hover:bg-red-50" onClick={() => { setConfirmDelete(e0); setConfirmText(''); }}>Delete</button>
-                </div>
+                <RowMenu
+                  label={`Actions for ${e0.fullName}`}
+                  items={[
+                    {
+                      label: 'Edit employee',
+                      onClick: () => {
+                        setEdit({ ...e0 });
+                        setEditRoles(e0.roles ?? []);
+                        setLinkMode('none');
+                        setLinkUserId('');
+                        setNewLogin({ username: '', password: '', roles: ['EMPLOYEE'], authSource: 'LOCAL' });
+                        if (e0.user) {
+                          api<{ roles: string[]; mustChangePassword?: boolean }>(`/org/employees/${e0.id}/roles`)
+                            .then((r) => {
+                              setEditRoles(r.roles);
+                              const flag = !!r.mustChangePassword;
+                              setEdit((prev) => (prev?.user ? { ...prev, user: { ...prev.user, mustChangePassword: flag } } : prev));
+                            })
+                            .catch(() => undefined);
+                        } else {
+                          loadLinkableUsers();
+                        }
+                      },
+                    },
+                    { label: e0.status === 'ACTIVE' ? 'Deactivate employee' : 'Activate employee', onClick: () => toggle(e0) },
+                    {
+                      label: 'Issued supplies',
+                      title: 'Supplies issued to this employee',
+                      onClick: () => {
+                        setIssuedFor(e0);
+                        setIssuedRows(null);
+                        api<IssuedItem[]>(`/inventory/employees/${e0.id}/issued-items`)
+                          .then(setIssuedRows)
+                          .catch(() => setIssuedRows([]));
+                      },
+                    },
+                    { label: 'Delete employee', danger: true, onClick: () => { setConfirmDelete(e0); setConfirmText(''); } },
+                  ]}
+                />
               )}
             </td>
           </tr>
