@@ -136,6 +136,15 @@ function NavItem({
   // clipped by the scrolling rail). It is drawn in a portal so the rail's
   // overflow cannot cut it.
   const [tipTop, setTipTop] = useState<number | null>(null);
+  // Any scroll moves the row away from a fixed bubble, so the bubble closes
+  // instead of pointing at the wrong item. Capture catches the rail's own
+  // scroll as well as the window: the rail scrolls without bubbling to window.
+  useEffect(() => {
+    if (tipTop === null) return;
+    const hide = () => setTipTop(null);
+    window.addEventListener('scroll', hide, true);
+    return () => window.removeEventListener('scroll', hide, true);
+  }, [tipTop]);
   const showTip = (el: HTMLElement) => {
     if (!collapsed) return;
     const r = el.getBoundingClientRect();

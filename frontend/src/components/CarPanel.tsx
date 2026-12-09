@@ -861,8 +861,10 @@ export function CarPanel({
         return (
         <div className="border-t border-gray-100 pt-4 mt-4">
           <div className="text-xs font-semibold text-gray-500 uppercase mb-2">Assign vehicle (Administration)</div>
-          <div className="flex flex-wrap gap-2 items-center">
-            <Select className="!w-56" value={assignForm.vehicleId} onChange={(e) => setAssignForm({ ...assignForm, vehicleId: e.target.value })}>
+          {/* phones: each control takes the full row, so a 224px box never sits
+              half outside a 390px screen */}
+          <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+            <Select className="!w-full sm:!w-56" value={assignForm.vehicleId} onChange={(e) => setAssignForm({ ...assignForm, vehicleId: e.target.value })}>
               <option value="">— Vehicle —</option>
               {vehicles.filter((v) => (v.status === 'AVAILABLE' || v.status === 'IN_USE') && !v.overdueReturn).map((v) => (
                 <option key={v.id} value={v.id}>
@@ -870,7 +872,7 @@ export function CarPanel({
                 </option>
               ))}
             </Select>
-            <div className="w-56">
+            <div className="w-full sm:w-56">
               <SearchPicker
                 items={drivers}
                 value={assignForm.driverId}
@@ -946,8 +948,8 @@ export function CarPanel({
         // tripStart/tripEnd/busyDrivers come from the unconditional top-level hook call
         return (
         <Disclosure title="Change vehicle / driver">
-          <div className="flex flex-wrap gap-2 items-center">
-            <Select className="!w-56" value={reassignForm.vehicleId} onChange={(e) => setReassignForm({ ...reassignForm, vehicleId: e.target.value, driverId: e.target.value === reassignForm.driverId ? '' : reassignForm.driverId })}>
+          <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+            <Select className="!w-full sm:!w-56" value={reassignForm.vehicleId} onChange={(e) => setReassignForm({ ...reassignForm, vehicleId: e.target.value, driverId: e.target.value === reassignForm.driverId ? '' : reassignForm.driverId })}>
               <option value="">— Vehicle —</option>
               {vehicles
                 .filter((v) => ((v.status === 'AVAILABLE' || v.status === 'IN_USE') && !v.overdueReturn) || v.id === car.vehicle?.id)
@@ -955,7 +957,7 @@ export function CarPanel({
                   <option key={v.id} value={v.id}>{v.vehicleNo} — {v.brandModel}{v.id === car.vehicle?.id ? ' (current)' : ''}</option>
                 ))}
             </Select>
-            <div className="w-56">
+            <div className="w-full sm:w-56">
               <SearchPicker
                 items={drivers.filter((d) => d.status === 'AVAILABLE' || d.id === car.driver?.id)}
                 value={reassignForm.driverId}
