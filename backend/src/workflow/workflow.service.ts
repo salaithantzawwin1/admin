@@ -1111,11 +1111,19 @@ export class WorkflowService {
     // queue and signs Department Head steps on that head's behalf.
     const isAdministration = allRoles.includes('ADMINISTRATION');
     const seesAllDepartments = isSuperadmin || isAdministration;
-    // a head sees their own department plus every sub-department, the
-    // departments they head, and every department of a branch they head
+    // Departments where this user is the resolved head — their own head picks
+    // and any department they are delegated for. A chosen head does not need
+    // the DEPARTMENT_HEAD role, so this scope is what puts their head step in
+    // the inbox; the same scope keeps other departments out.
     let myHeadScopes: string[] | undefined;
     const headScopes = async () => {
-      if (myHeadScopes === undefined) myHeadScopes = await this.headScopeDepartmentIds(actor.userId);
+      if (myHeadScopes === undefined) {
+        const ids = new Set<string>();
+        for (const owner of [actor.userId, ...delegations.map((d) => d.fromUserId)]) {
+          for (const dept of await this.headScopeDepartmentIds(owner)) ids.add(dept);
+        }
+        myHeadScopes = [...ids];
+      }
       return myHeadScopes;
     };
 
@@ -1137,7 +1145,9 @@ export class WorkflowService {
         const viaRole = allRoles.includes(role);
         // Administration covers Department Head steps — signed on the head's behalf.
         const viaAdministration = role === 'DEPARTMENT_HEAD' && isAdministration;
-        if (!(isSuperadmin || viaRole || viaAdministration)) continue;
+        // a chosen head signs without the role, so their head step belongs here
+        const viaHead = role === 'DEPARTMENT_HEAD' && !seesAllDepartments && (await headScopes()).length > 0;
+        if (!(isSuperadmin || viaRole || viaAdministration || viaHead)) continue;
         // Department-level approval is scoped to the request's own department,
         // so the TPT head never sees (or signs) a CY request.
         if (role === 'DEPARTMENT_HEAD' && !seesAllDepartments) {
@@ -1166,7 +1176,8 @@ export class WorkflowService {
         const role = step.roleName as string;
         const viaRole = allRoles.includes(role);
         const viaAdministration = role === 'DEPARTMENT_HEAD' && isAdministration;
-        if (!(isSuperadmin || viaRole || viaAdministration)) continue;
+        const viaHead = role === 'DEPARTMENT_HEAD' && !seesAllDepartments && (await headScopes()).length > 0;
+        if (!(isSuperadmin || viaRole || viaAdministration || viaHead)) continue;
         if (role === 'DEPARTMENT_HEAD' && !seesAllDepartments) {
           const scopes = await headScopes();
           if (!doc.departmentId || !scopes.includes(doc.departmentId)) continue;

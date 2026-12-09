@@ -52,6 +52,8 @@ const BRANCHES = [{ id: 'br1', headEmployee: { userId: 'uBR', user: { status: 'A
 // role holders: uX is DEPARTMENT_HEAD based in D (unrelated); uA/uB/uBR hold no role
 const ROLE_HOLDERS = [{ userId: 'uX', user: { employee: { departmentId: 'D' } } }];
 
+let inboxWhere: any;
+
 function makePrisma() {
   return {
     department: { findMany: async () => DEPARTMENTS },
@@ -85,6 +87,12 @@ function makePrisma() {
     purchaseRequest: { findUnique: async () => null },
     approvalStep: { findFirstOrThrow: async () => ({ level: 1, roleName: 'DEPARTMENT_HEAD' }) },
     requestDocument: {
+      findMany: async (args: any) => {
+        if (args?.distinct) return [{ docType: 'GENERIC_REQUEST' }];
+        if (args?.include) inboxWhere = args.where;
+        return [];
+      },
+      count: async () => 0,
       findUnique: async () => ({
         id: 'r1', docNumber: 'GEN-1', title: 'Test', docType: 'GENERIC_REQUEST',
         status: 'PENDING_APPROVAL', currentLevel: 1, totalLevels: 1,
@@ -94,6 +102,7 @@ function makePrisma() {
       }),
     },
     approvalDelegation: { findMany: async () => [] },
+    $transaction: async (ops: any[]) => Promise.all(ops),
   };
 }
 
@@ -169,6 +178,22 @@ async function main() {
       (e: unknown) => e instanceof ForbiddenException,
       'approve() must refuse a head from another department',
     );
+  });
+
+  await test('a chosen branch head without the role gets the head-step rows in the inbox', async () => {
+    inboxWhere = undefined;
+    await svc.inbox({ userId: 'uBR', username: 'br' }, 1, 20);
+    const head = (inboxWhere?.OR ?? []).find((c: any) => c.docType === 'GENERIC_REQUEST');
+    assert.ok(head, 'the branch head must get a head-step row');
+    assert.deepStrictEqual(head.departmentId, { in: ['F'] }, 'scoped to the department the branch head signs for');
+  });
+
+  await test('an unrelated head inbox scope does not include the department', async () => {
+    inboxWhere = undefined;
+    await svc.inbox({ userId: 'uX', username: 'x' }, 1, 20);
+    const head = (inboxWhere?.OR ?? []).find((c: any) => c.docType === 'GENERIC_REQUEST');
+    assert.ok(head, 'a role holder still gets their own head-step row');
+    assert.deepStrictEqual(head.departmentId, { in: ['D'] });
   });
 
   await test('the chosen head is accepted by the same check (reaches the transaction)', async () => {
