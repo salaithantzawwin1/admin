@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, getToken } from '../api';
 import { Badge, Button, Card, Empty, Input, PageHeader, SearchPicker, Select } from '../components/ui';
+import { Modal } from '../components/Modal';
 import { fmtDateTime } from '../util/yangonTime';
 import { NavGlyph } from '../components/NavIcons';
 import { roleLabel } from '../components/Roles';
@@ -427,70 +428,75 @@ export default function AuditLogs() {
                     aria-expanded={expanded === r.id}
                     onClick={() => void toggleDetail(r)}
                   >
-                    {expanded === r.id ? 'Hide' : 'View'}
+                    View
                   </button>
                 </td>
               </tr>
             ))}
-            {expanded && (() => {
-              const row = rows.find((x) => x.id === expanded);
-              return (
-              <tr className="bg-gray-50/70">
-                <td colSpan={colCount} className="px-4 py-3">
-                  {/* Who / What / When first: the question a reader actually asks */}
-                  {row && (
-                    <div className="mb-3 grid gap-2 sm:grid-cols-3">
-                      <div className="rounded-lg border border-gray-200 bg-white p-2.5">
-                        <div className="text-[11px] uppercase tracking-wide text-gray-400">Who</div>
-                        <div className="text-sm font-medium text-gray-800">{row.username ?? 'Unknown user'}</div>
-                        <div className="text-xs text-gray-500">
-                          {row.platform}{row.ipAddress ? ` · ${row.ipAddress}` : ''}
-                        </div>
-                      </div>
-                      <div className="rounded-lg border border-gray-200 bg-white p-2.5">
-                        <div className="text-[11px] uppercase tracking-wide text-gray-400">What</div>
-                        <div className="text-sm font-medium text-gray-800">{actionLabel(row.action)}</div>
-                        <div className="text-xs text-gray-500">
-                          {row.module}{row.recordId ? ` · record ${row.recordId.slice(0, 8)}…` : ''}
-                        </div>
-                      </div>
-                      <div className="rounded-lg border border-gray-200 bg-white p-2.5">
-                        <div className="text-[11px] uppercase tracking-wide text-gray-400">When</div>
-                        <div className="text-sm font-medium text-gray-800">{fmtDateTime(row.createdAt)}</div>
-                        <div className="text-xs text-gray-500">Yangon time</div>
-                      </div>
-                    </div>
-                  )}
-                  {detailError && <div className="mb-2 text-sm text-red-600">{detailError}</div>}
-                  {!detail && !detailError && <div className="text-xs text-gray-400">Loading the recorded values…</div>}
-                  {detail && (
-                    <div className="space-y-3">
-                      <div>
-                        <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">Recorded change</div>
-                        <ChangeList oldValue={detail.oldValue} newValue={detail.newValue} />
-                      </div>
-                      <details className="rounded-lg border border-gray-200 bg-white px-3 py-2">
-                        <summary className="cursor-pointer select-none text-xs text-gray-500">Technical details</summary>
-                        <div className="mt-2 grid grid-cols-1 gap-1.5 text-xs text-gray-600 sm:grid-cols-2">
-                          <div className="break-all"><span className="text-gray-400">Record ID:</span> <span className="font-mono text-[11px]">{detail.recordId ?? '—'}</span></div>
-                          <div><span className="text-gray-400">IP address:</span> <span className="font-mono">{detail.ipAddress ?? '—'}</span></div>
-                          <div><span className="text-gray-400">Platform:</span> {detail.platform}</div>
-                          <div className="break-all"><span className="text-gray-400">Action code:</span> <span className="font-mono text-[11px]">{detail.action}</span></div>
-                          <div className="break-words sm:col-span-2"><span className="text-gray-400">Device:</span> {detail.userAgent ?? '—'}</div>
-                        </div>
-                        <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-gray-50 border border-gray-200 p-2 text-[11px] leading-relaxed text-gray-700">
-                          {JSON.stringify({ before: detail.oldValue, after: detail.newValue }, null, 2)}
-                        </pre>
-                      </details>
-                    </div>
-                  )}
-                </td>
-              </tr>
-              );
-            })()}
           </tbody>
         </table>
       </Card>
+
+      {/* Details open in their own dialog: the table is 900px wide, so an expanded
+          row was cut off on the right for anything narrower */}
+      {expanded && (() => {
+        const row = rows.find((x) => x.id === expanded);
+        if (!row) return null;
+        return (
+          <Modal
+            title={`Audit entry — ${actionLabel(row.action)}`}
+            wide
+            onClose={() => { setExpanded(null); setDetail(null); setDetailError(''); }}
+          >
+            <div className="space-y-3">
+              <div className="grid gap-2 sm:grid-cols-3">
+                <div className="rounded-lg border border-gray-200 p-2.5">
+                  <div className="text-[11px] uppercase tracking-wide text-gray-400">Who</div>
+                  <div className="text-sm font-medium text-gray-800">{row.username ?? 'Unknown user'}</div>
+                  <div className="text-xs text-gray-500">
+                    {row.platform}{row.ipAddress ? ` · ${row.ipAddress}` : ''}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-gray-200 p-2.5">
+                  <div className="text-[11px] uppercase tracking-wide text-gray-400">What</div>
+                  <div className="text-sm font-medium text-gray-800">{actionLabel(row.action)}</div>
+                  <div className="text-xs text-gray-500">
+                    {row.module}{row.recordId ? ` · record ${row.recordId.slice(0, 8)}…` : ''}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-gray-200 p-2.5">
+                  <div className="text-[11px] uppercase tracking-wide text-gray-400">When</div>
+                  <div className="text-sm font-medium text-gray-800">{fmtDateTime(row.createdAt)}</div>
+                  <div className="text-xs text-gray-500">Yangon time</div>
+                </div>
+              </div>
+              {detailError && <div className="text-sm text-red-600">{detailError}</div>}
+              {!detail && !detailError && <div className="text-xs text-gray-400">Loading the recorded values…</div>}
+              {detail && (
+                <>
+                  <div>
+                    <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">Recorded change</div>
+                    <ChangeList oldValue={detail.oldValue} newValue={detail.newValue} />
+                  </div>
+                  <details className="rounded-lg border border-gray-200 px-3 py-2">
+                    <summary className="cursor-pointer select-none text-xs text-gray-500">Technical details</summary>
+                    <div className="mt-2 grid grid-cols-1 gap-1.5 text-xs text-gray-600 sm:grid-cols-2">
+                      <div className="break-all"><span className="text-gray-400">Record ID:</span> <span className="font-mono text-[11px]">{detail.recordId ?? '—'}</span></div>
+                      <div><span className="text-gray-400">IP address:</span> <span className="font-mono">{detail.ipAddress ?? '—'}</span></div>
+                      <div><span className="text-gray-400">Platform:</span> {detail.platform}</div>
+                      <div className="break-all"><span className="text-gray-400">Action code:</span> <span className="font-mono text-[11px]">{detail.action}</span></div>
+                      <div className="break-words sm:col-span-2"><span className="text-gray-400">Device:</span> {detail.userAgent ?? '—'}</div>
+                    </div>
+                    <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-gray-50 border border-gray-200 p-2 text-[11px] leading-relaxed text-gray-700">
+                      {JSON.stringify({ before: detail.oldValue, after: detail.newValue }, null, 2)}
+                    </pre>
+                  </details>
+                </>
+              )}
+            </div>
+          </Modal>
+        );
+      })()}
 
       <div className="flex flex-wrap items-center justify-between gap-3 mt-4 text-sm text-gray-500">
         <div className="flex items-center gap-2">
