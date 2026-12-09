@@ -1021,7 +1021,17 @@ export default function Fleet() {
       )}
 
       {showD && (
-        <Modal title="Add driver" error={modalError} onClose={() => { setShowD(false); setModalError(''); }}>
+        <Modal
+          title="Add driver"
+          error={modalError}
+          onClose={() => { setShowD(false); setModalError(''); }}
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setShowD(false)}>Cancel</Button>
+              <Button onClick={createDriver} disabled={!dForm.name}>Add Driver</Button>
+            </div>
+          }
+        >
           <div className="space-y-3">
             <div>
               <label htmlFor="fleet-driver-name" className="block text-xs text-gray-500 mb-1">Driver name *</label>
@@ -1049,10 +1059,6 @@ export default function Fleet() {
                   {deptOptions.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </Select>
               </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="ghost" onClick={() => setShowD(false)}>Cancel</Button>
-              <Button onClick={createDriver} disabled={!dForm.name}>Add Driver</Button>
             </div>
           </div>
         </Modal>
@@ -1319,7 +1325,17 @@ export default function Fleet() {
       )}
 
       {editingD && (
-        <Modal title={`Edit driver — ${editingD.name}`} error={modalError} onClose={() => { setEditingD(null); setModalError(''); }}>
+        <Modal
+          title={`Edit driver — ${editingD.name}`}
+          error={modalError}
+          onClose={() => { setEditingD(null); setModalError(''); }}
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setEditingD(null)}>Cancel</Button>
+              <Button onClick={saveDriver} disabled={!dForm.name}>Save</Button>
+            </div>
+          }
+        >
           <div className="space-y-3">
             <div>
               <label htmlFor="fleet-driver-name-2" className="block text-xs text-gray-500 mb-1">Driver name *</label>
@@ -1353,10 +1369,6 @@ export default function Fleet() {
                   {deptOptions.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </Select>
               </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="ghost" onClick={() => setEditingD(null)}>Cancel</Button>
-              <Button onClick={saveDriver} disabled={!dForm.name}>Save</Button>
             </div>
           </div>
         </Modal>
