@@ -4,7 +4,7 @@ import { api, ApiError, hasPermission } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
-import { Badge, Button, Card, Empty, Input, PageHeader, Select, Textarea } from '../components/ui';
+import { Badge, Button, Card, Empty, Input, PageHeader, RowMenu, Select, Textarea } from '../components/ui';
 import { fmtDate } from '../util/yangonTime';
 import { NavGlyph } from '../components/NavIcons';
 
@@ -297,19 +297,19 @@ export default function Suppliers() {
                     <Badge color={s.isActive ? 'green' : 'gray'}>{s.isActive ? 'ACTIVE' : 'INACTIVE'}</Badge>
                   </td>
                   <td className="px-4 py-3 text-center whitespace-nowrap">
-                    <button
-                      className="text-blue-600 hover:underline mr-3"
-                      onClick={() => { setHistFrom(''); setHistTo(''); openHistory(s, '', ''); }}
-                    >
-                      History
-                    </button>
-                    {canManage && (
-                      <>
-                        <button className="text-blue-600 hover:underline mr-3" title="Contacts + PO drafts" onClick={() => openVendor(s)}>Manage</button>
-                        <button className="text-blue-600 hover:underline mr-3" onClick={() => { setForm({ ...s }); setModalError(''); }}>Edit</button>
-                        <button className="text-red-600 hover:underline" onClick={() => setDeleting(s)}>Delete</button>
-                      </>
-                    )}
+                    <RowMenu
+                      label={`Actions for ${s.name}`}
+                      items={[
+                        { label: 'History', onClick: () => { setHistFrom(''); setHistTo(''); openHistory(s, '', ''); } },
+                        ...(canManage
+                          ? [
+                              { label: 'Manage contacts and PO drafts', onClick: () => openVendor(s) },
+                              { label: 'Edit supplier', onClick: () => { setForm({ ...s }); setModalError(''); } },
+                              { label: 'Delete supplier', danger: true, onClick: () => setDeleting(s) },
+                            ]
+                          : []),
+                      ]}
+                    />
                   </td>
                 </tr>
               ))}

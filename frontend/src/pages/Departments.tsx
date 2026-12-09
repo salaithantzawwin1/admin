@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, fetchAll, hasPermission } from '../api';
-import { Badge, Button, Empty, Input, PageHeader, SearchPicker, Table } from '../components/ui';
+import { Badge, Button, Empty, Input, PageHeader, RowMenu, SearchPicker, Table } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
 
@@ -271,27 +271,26 @@ export default function Departments() {
             <td className="px-4 py-3 text-center"><Badge color={d.isActive ? 'green' : 'red'}>{d.isActive ? 'ACTIVE' : 'INACTIVE'}</Badge></td>
             <td className="px-4 py-3 text-center">
               {canManage && (
-                <div className="flex flex-wrap justify-center gap-1.5">
-                  <button
-                    className="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50"
-                    onClick={() => {
-                      setModalError('');
-                      setDeptEdit({
-                        id: d.id,
-                        code: d.code,
-                        name: d.name,
-                        branchId: d.branch?.id ?? '',
-                        headEmployeeId: d.headEmployee?.id ?? '',
-                      });
-                    }}
-                  >
-                    Edit
-                  </button>
-                  <button className="text-xs px-2 py-1 rounded border border-yellow-300 text-yellow-700 hover:bg-yellow-50" onClick={() => toggleDept(d)}>
-                    {d.isActive ? 'Deactivate' : 'Activate'}
-                  </button>
-                  <button className="text-xs px-2 py-1 rounded border border-red-300 text-red-600 hover:bg-red-50" onClick={() => setMode({ kind: 'delDept', row: { ...d }, reason: '' })}>Delete</button>
-                </div>
+                <RowMenu
+                  label={`Actions for ${d.name}`}
+                  items={[
+                    {
+                      label: 'Edit department',
+                      onClick: () => {
+                        setModalError('');
+                        setDeptEdit({
+                          id: d.id,
+                          code: d.code,
+                          name: d.name,
+                          branchId: d.branch?.id ?? '',
+                          headEmployeeId: d.headEmployee?.id ?? '',
+                        });
+                      },
+                    },
+                    { label: d.isActive ? 'Deactivate department' : 'Activate department', onClick: () => toggleDept(d) },
+                    { label: 'Delete department', danger: true, onClick: () => setMode({ kind: 'delDept', row: { ...d }, reason: '' }) },
+                  ]}
+                />
               )}
             </td>
           </tr>
@@ -310,13 +309,14 @@ export default function Departments() {
             <td className="px-4 py-3 text-center"><Badge color={b.isActive ? 'green' : 'red'}>{b.isActive ? 'ACTIVE' : 'INACTIVE'}</Badge></td>
             <td className="px-4 py-3 text-center">
               {canManage && (
-                <div className="flex flex-wrap justify-center gap-1.5">
-                  <button className="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50" onClick={() => setMode({ kind: 'editBranch', row: { ...b } })}>Edit</button>
-                  <button className="text-xs px-2 py-1 rounded border border-yellow-300 text-yellow-700 hover:bg-yellow-50" onClick={() => toggleBranch(b)}>
-                    {b.isActive ? 'Deactivate' : 'Activate'}
-                  </button>
-                  <button className="text-xs px-2 py-1 rounded border border-red-300 text-red-600 hover:bg-red-50" onClick={() => setMode({ kind: 'delBranch', row: { ...b }, reason: '' })}>Delete</button>
-                </div>
+                <RowMenu
+                  label={`Actions for ${b.name}`}
+                  items={[
+                    { label: 'Edit branch', onClick: () => setMode({ kind: 'editBranch', row: { ...b } }) },
+                    { label: b.isActive ? 'Deactivate branch' : 'Activate branch', onClick: () => toggleBranch(b) },
+                    { label: 'Delete branch', danger: true, onClick: () => setMode({ kind: 'delBranch', row: { ...b }, reason: '' }) },
+                  ]}
+                />
               )}
             </td>
           </tr>

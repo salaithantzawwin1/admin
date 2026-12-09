@@ -4,7 +4,7 @@ import { api, fetchAll, hasPermission } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
-import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, SearchPicker, Select } from '../components/ui';
+import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, RowMenu, SearchPicker, Select } from '../components/ui';
 import { useLiveReload } from '../hooks/useLiveReload';
 import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
 import { FleetDocumentsModal, FleetDocType } from '../components/FleetDocumentsModal';
@@ -1561,52 +1561,53 @@ export default function Fleet() {
                 </td>
                 {canManage && (
                   <td className="px-4 py-3 text-center whitespace-nowrap">
-                    <button
-                      className="text-blue-600 hover:underline mr-3"
-                      onClick={() => {
-                        setEditingD(d);
+                    <RowMenu
+                      label={`Actions for ${d.name}`}
+                      items={[
+                        {
+                          label: 'Edit driver',
+                          onClick: () => {
+                            setEditingD(d);
                         setEditingV(null);
                         setShowV(false);
                         setShowD(false);
-                        setDForm({
-                          name: d.name,
-                          phone: d.phone ?? '',
-                          licenseNo: d.licenseNo ?? '',
-                          licenseExpiry: d.licenseExpiry ? d.licenseExpiry.slice(0, 10) : '',
-                          status: d.status,
-                          departmentId: d.departmentId ?? '',
-                        });
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      className="text-blue-600 hover:underline mr-3"
-                      onClick={async () => {
-                        try {
-                          const res = await api<{ code: string }>(`/fleet/drivers/${d.id}/telegram-bind-code`, { method: 'POST' });
-                          setBindCodeFor(`${d.name}|${res.code}`);
-                          load();
-                        } catch { /* surfaced by reload */ }
-                      }}
-                    >
-                      {d.telegramChatId ? 'Re-link' : 'Link Telegram'}
-                    </button>
-                    <button className="text-red-600 hover:underline" onClick={() => setDeletingD(d)}>Delete</button>
-                    {d.employee && (
-                      <button
-                        className="text-gray-500 hover:underline ml-3"
-                        onClick={async () => {
-                          setError('');
-                          try {
-                            await api(`/fleet/drivers/${d.id}/employee`, { method: 'DELETE' });
-                            flash('Employee unlinked');
-                            load();
-                          } catch (e) { setError(e instanceof Error ? e.message : 'Unlink failed'); }
-                        }}
-                      >Unlink employee</button>
-                    )}
+                            setDForm({
+                              name: d.name,
+                              phone: d.phone ?? '',
+                              licenseNo: d.licenseNo ?? '',
+                              licenseExpiry: d.licenseExpiry ? d.licenseExpiry.slice(0, 10) : '',
+                              status: d.status,
+                              departmentId: d.departmentId ?? '',
+                            });
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          },
+                        },
+                        {
+                          label: d.telegramChatId ? 'Re-link Telegram' : 'Link Telegram',
+                          onClick: async () => {
+                            try {
+                              const res = await api<{ code: string }>(`/fleet/drivers/${d.id}/telegram-bind-code`, { method: 'POST' });
+                              setBindCodeFor(`${d.name}|${res.code}`);
+                              load();
+                            } catch { /* surfaced by reload */ }
+                          },
+                        },
+                        ...(d.employee
+                          ? [{
+                              label: 'Unlink employee',
+                              onClick: async () => {
+                                setError('');
+                                try {
+                                  await api(`/fleet/drivers/${d.id}/employee`, { method: 'DELETE' });
+                                  flash('Employee unlinked');
+                                  load();
+                                } catch (e) { setError(e instanceof Error ? e.message : 'Unlink failed'); }
+                              },
+                            }]
+                          : []),
+                        { label: 'Delete driver', danger: true, onClick: () => setDeletingD(d) },
+                      ]}
+                    />
                   </td>
                 )}
               </tr>
@@ -1975,31 +1976,30 @@ export default function Fleet() {
                   <td className="px-4 py-2.5 text-center"><Badge color={t.active ? 'green' : 'gray'}>{t.active ? 'ACTIVE' : 'HIDDEN'}</Badge></td>
                   {canSetup && (
                     <td className="px-4 py-2.5 text-center whitespace-nowrap text-xs">
-                      <button
-                        className="text-blue-600 hover:underline mr-2"
-                        onClick={() => {
-                          setEditingDt(t);
-                          setDtForm({
-                            code: t.code, name: t.name, vehicleType: t.vehicleType ?? '',
-                            mandatoryForDispatch: t.mandatoryForDispatch, allowNoExpiry: t.allowNoExpiry,
-                            warningDays: t.warningDays.length ? t.warningDays.join(', ') : '',
-                          });
-                          setDtError('');
-                        }}
-                      >
-                        Edit
-                      </button>
-                      <button
-                        className={`mr-2 hover:underline ${t.mandatoryForDispatch ? 'text-amber-600' : 'text-red-600'}`}
-                        title={t.mandatoryForDispatch ? 'Stop blocking dispatch for this document' : 'Expired/missing records will block assign & dispatch (§6.5)'}
-                        onClick={() => patchDocType(t, { mandatoryForDispatch: !t.mandatoryForDispatch })}
-                      >
-                        {t.mandatoryForDispatch ? 'Unmark' : 'Make mandatory'}
-                      </button>
-                      <button className="text-blue-600 hover:underline mr-2" onClick={() => patchDocType(t, { active: !t.active })}>
-                        {t.active ? 'Hide' : 'Show'}
-                      </button>
-                      <button className="text-red-600 hover:underline" onClick={() => deleteDocType(t)}>Delete</button>
+                      <RowMenu
+                        label={`Actions for ${t.name}`}
+                        items={[
+                          {
+                            label: 'Edit document type',
+                            onClick: () => {
+                              setEditingDt(t);
+                              setDtForm({
+                                code: t.code, name: t.name, vehicleType: t.vehicleType ?? '',
+                                mandatoryForDispatch: t.mandatoryForDispatch, allowNoExpiry: t.allowNoExpiry,
+                                warningDays: t.warningDays.length ? t.warningDays.join(', ') : '',
+                              });
+                              setDtError('');
+                            },
+                          },
+                          {
+                            label: t.mandatoryForDispatch ? 'Stop blocking dispatch' : 'Make mandatory for dispatch',
+                            title: t.mandatoryForDispatch ? 'Stop blocking dispatch for this document' : 'Expired/missing records will block assign & dispatch (§6.5)',
+                            onClick: () => patchDocType(t, { mandatoryForDispatch: !t.mandatoryForDispatch }),
+                          },
+                          { label: t.active ? 'Hide' : 'Show', onClick: () => patchDocType(t, { active: !t.active }) },
+                          { label: 'Delete document type', danger: true, onClick: () => deleteDocType(t) },
+                        ]}
+                      />
                     </td>
                   )}
                 </tr>

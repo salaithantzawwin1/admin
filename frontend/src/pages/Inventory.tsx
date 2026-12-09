@@ -5,7 +5,7 @@ import { api, ApiError, getToken, hasPermission } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
-import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, Select, Textarea } from '../components/ui';
+import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, RowMenu, Select, Textarea } from '../components/ui';
 import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
 import { TicketImg } from '../components/TicketMedia';
 
@@ -1497,10 +1497,15 @@ export default function Inventory() {
                     <td className="px-4 py-3">{i.balance}</td>
                     <td className="px-4 py-3 text-gray-500">{i.minStock}</td>
                     <td className="px-4 py-3 text-center whitespace-nowrap">
-                      <button className="text-blue-600 hover:underline mr-3" onClick={() => openImageModal(i)}>Photo</button>
-                      <button className="text-blue-600 hover:underline mr-3" onClick={() => { setEditingItem(i); setItemForm({ ...i }); }}>Edit</button>
-                      <button className="text-gray-500 hover:underline mr-3" onClick={() => openHistory(i)}>Ledger</button>
-                      <button className="text-red-600 hover:underline" onClick={() => setDeletingItem(i)}>Delete</button>
+                      <RowMenu
+                        label={`Actions for ${i.name}`}
+                        items={[
+                          { label: 'Photo', onClick: () => openImageModal(i) },
+                          { label: 'Edit item', onClick: () => { setEditingItem(i); setItemForm({ ...i }); } },
+                          { label: 'Stock ledger', onClick: () => openHistory(i) },
+                          { label: 'Delete item', danger: true, onClick: () => setDeletingItem(i) },
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))}
@@ -1682,10 +1687,15 @@ export default function Inventory() {
                     <td className="px-4 py-3">{i.balance}</td>
                     <td className="px-4 py-3 text-gray-500">{i.minStock}</td>
                     <td className="px-4 py-3 text-center whitespace-nowrap">
-                      <button className="text-blue-600 hover:underline mr-3" onClick={() => openImageModal(i)}>Photo</button>
-                      <button className="text-blue-600 hover:underline mr-3" onClick={() => { setEditingItem(i); setItemForm({ ...i }); }}>Edit</button>
-                      <button className="text-gray-500 hover:underline mr-3" onClick={() => openHistory(i)}>Ledger</button>
-                      <button className="text-red-600 hover:underline" onClick={() => setDeletingItem(i)}>Delete</button>
+                      <RowMenu
+                        label={`Actions for ${i.name}`}
+                        items={[
+                          { label: 'Photo', onClick: () => openImageModal(i) },
+                          { label: 'Edit item', onClick: () => { setEditingItem(i); setItemForm({ ...i }); } },
+                          { label: 'Stock ledger', onClick: () => openHistory(i) },
+                          { label: 'Delete item', danger: true, onClick: () => setDeletingItem(i) },
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))}
