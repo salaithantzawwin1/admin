@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, fetchAll, hasPermission } from '../api';
 import { Badge, Button, Empty, Input, PageHeader, RowMenu, SearchPicker, Table } from '../components/ui';
 import { Modal } from '../components/Modal';
@@ -10,6 +10,8 @@ interface Branch {
   name: string;
   address?: string;
   phone?: string;
+  headEmployeeId?: string | null;
+  headEmployee?: { id: string; fullName: string } | null;
   isActive: boolean;
 }
 
@@ -19,8 +21,10 @@ interface DepartmentRow {
   name: string;
   isActive: boolean;
   branch: Branch | null;
+  /** parent department — Finance for ChanYin / Mining */
+  parent?: { id: string; code: string; name: string } | null;
   headEmployee?: { id: string; fullName: string } | null;
-  _count?: { employees: number };
+  _count?: { employees: number; children: number };
 }
 
 interface EmployeeOption {
@@ -35,6 +39,7 @@ interface DeptEdit {
   code: string;
   name: string;
   branchId: string;
+  parentId: string;
   headEmployeeId: string;
 }
 
@@ -52,9 +57,9 @@ export default function Departments() {
   const [mode, setMode] = useState<Mode | null>(null);
   const [error, setError] = useState('');
   const [modalError, setModalError] = useState(''); // submit errors show inside the dialog, not on the page
-  const [bForm, setBForm] = useState({ code: '', name: '', address: '', phone: '' });
+  const [bForm, setBForm] = useState({ code: '', name: '', address: '', phone: '', headEmployeeId: '' });
   const [showDeptForm, setShowDeptForm] = useState(false);
-  const [dForm, setDForm] = useState({ code: '', name: '', branchId: '' });
+  const [dForm, setDForm] = useState({ code: '', name: '', branchId: '', parentId: '', headEmployeeId: '' });
   // Department edit (rename / branch / head assignment)
   const [deptEdit, setDeptEdit] = useState<DeptEdit | null>(null);
   const [employees, setEmployees] = useState<EmployeeOption[]>([]);
@@ -77,12 +82,58 @@ export default function Departments() {
 
   useEffect(load, [load]);
 
+  /** Departments grouped under their parent and flattened in display order
+   *  (a loop in old data must not repeat rows, so each id is visited once). */
+  const deptTree = useMemo(() => {
+    const ids = new Set(depts.map((d) => d.id));
+    const byParent = new Map<string, DepartmentRow[]>();
+    for (const d of depts) {
+      const key = d.parent && ids.has(d.parent.id) ? d.parent.id : '';
+      byParent.set(key, [...(byParent.get(key) ?? []), d]);
+    }
+    const out: { row: DepartmentRow; depth: number; hasChildren: boolean }[] = [];
+    const seen = new Set<string>();
+    const walk = (key: string, depth: number) => {
+      for (const d of byParent.get(key) ?? []) {
+        if (seen.has(d.id)) continue;
+        seen.add(d.id);
+        const children = byParent.get(d.id) ?? [];
+        out.push({ row: d, depth, hasChildren: children.length > 0 });
+        walk(d.id, depth + 1);
+      }
+    };
+    walk('', 0);
+    // anything left (a parent that is missing from the list) still shows
+    for (const d of depts) if (!seen.has(d.id)) out.push({ row: d, depth: 0, hasChildren: false });
+    return out;
+  }, [depts]);
+
+  /** Every department below this one — cannot be picked as its own parent. */
+  const descendantIds = useCallback((rootId: string) => {
+    const out = new Set<string>();
+    const walk = (id: string) => {
+      if (out.has(id)) return;
+      out.add(id);
+      for (const d of depts) if (d.parent?.id === id) walk(d.id);
+    };
+    walk(rootId);
+    return out;
+  }, [depts]);
+
+  /** Options for a parent picker, indented by depth. */
+  const parentOptions = (excludeId?: string) => {
+    const blocked = excludeId ? descendantIds(excludeId) : new Set<string>();
+    return deptTree
+      .filter(({ row }) => !blocked.has(row.id))
+      .map(({ row, depth }) => ({ id: row.id, label: `${'\u00a0\u00a0'.repeat(depth)}${depth > 0 ? '\u21b3 ' : ''}${row.name}` }));
+  };
+
   const createBranch = async () => {
     setModalError('');
     try {
-      await api('/org/branches', { method: 'POST', body: bForm });
+      await api('/org/branches', { method: 'POST', body: { ...bForm, headEmployeeId: bForm.headEmployeeId || undefined } });
       setShowBranchForm(false);
-      setBForm({ code: '', name: '', address: '', phone: '' });
+      setBForm({ code: '', name: '', address: '', phone: '', headEmployeeId: '' });
       toast('Branch created');
       load();
     } catch (e) {
@@ -93,9 +144,18 @@ export default function Departments() {
   const createDept = async () => {
     setModalError('');
     try {
-      await api('/org/departments', { method: 'POST', body: dForm });
+      await api('/org/departments', {
+        method: 'POST',
+        body: {
+          code: dForm.code,
+          name: dForm.name,
+          branchId: dForm.branchId || undefined,
+          parentId: dForm.parentId || undefined,
+          headEmployeeId: dForm.headEmployeeId || undefined,
+        },
+      });
       setShowDeptForm(false);
-      setDForm({ code: '', name: '', branchId: '' });
+      setDForm({ code: '', name: '', branchId: '', parentId: '', headEmployeeId: '' });
       toast('Department created');
       load();
     } catch (e) {
@@ -111,8 +171,9 @@ export default function Departments() {
         method: 'PATCH',
         body: {
           name: deptEdit.name.trim(),
-          // null clears the link — an unset branch/head is a real state, not "leave as is"
+          // null clears the link — an unset branch/parent/head is a real state, not "leave as is"
           branchId: deptEdit.branchId || null,
+          parentId: deptEdit.parentId || null,
           headEmployeeId: deptEdit.headEmployeeId || null,
         },
       });
@@ -130,7 +191,12 @@ export default function Departments() {
     try {
       await api(`/org/branches/${mode.row.id}`, {
         method: 'PATCH',
-        body: { name: mode.row.name, address: mode.row.address || undefined, phone: mode.row.phone || undefined },
+        body: {
+          name: mode.row.name,
+          address: mode.row.address || undefined,
+          phone: mode.row.phone || undefined,
+          headEmployeeId: mode.row.headEmployeeId || null,
+        },
       });
       setMode(null);
       toast('Branch updated');
@@ -185,8 +251,8 @@ export default function Departments() {
         actions={
           canManage ? (
             <>
-              <Button onClick={() => { setDForm({ code: '', name: '', branchId: '' }); setModalError(''); setShowDeptForm(true); }}>+ Department</Button>
-              <Button onClick={() => { setBForm({ code: '', name: '', address: '', phone: '' }); setModalError(''); setShowBranchForm(true); }}>+ Branch</Button>
+              <Button onClick={() => { setDForm({ code: '', name: '', branchId: '', parentId: '', headEmployeeId: '' }); setModalError(''); setShowDeptForm(true); }}>+ Department</Button>
+              <Button onClick={() => { setBForm({ code: '', name: '', address: '', phone: '', headEmployeeId: '' }); setModalError(''); setShowBranchForm(true); }}>+ Branch</Button>
             </>
           ) : undefined
         }
@@ -217,6 +283,23 @@ export default function Departments() {
                 <Input id="departments-phone" placeholder="Optional" value={bForm.phone} onChange={(e) => setBForm({ ...bForm, phone: e.target.value })} />
               </div>
             </div>
+            <div>
+              <label htmlFor="departments-branch-head" className="block text-xs text-gray-500 mb-1">Branch head / manager</label>
+              <SearchPicker
+                id="departments-branch-head"
+                items={employees}
+                value={bForm.headEmployeeId}
+                onChange={(id) => setBForm({ ...bForm, headEmployeeId: id })}
+                keyOf={(emp) => emp.id}
+                label={(emp) => emp.fullName}
+                sublabel={(emp) => emp.employeeNo}
+                placeholder="Type a name or employee no to search…"
+                notFound="No employee matches."
+              />
+              <p className="text-xs text-gray-400 mt-1.5">
+                The branch head signs for a department only when neither that department nor its parent has a head.
+              </p>
+            </div>
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="ghost" onClick={() => setShowBranchForm(false)}>Cancel</Button>
               <Button onClick={createBranch} disabled={bForm.code.length < 2 || bForm.name.length < 2}>Create Branch</Button>
@@ -239,9 +322,10 @@ export default function Departments() {
                 <label htmlFor="departments-department-name" className="block text-xs text-gray-500 mb-1">Department name *</label>
                 <Input id="departments-department-name" placeholder="e.g. IT Department" value={dForm.name} onChange={(e) => setDForm({ ...dForm, name: e.target.value })} />
               </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs text-gray-500 mb-1">Branch</label>
+              <div>
+                <label htmlFor="departments-new-branch" className="block text-xs text-gray-500 mb-1">Branch</label>
                 <select
+                  id="departments-new-branch"
                   className="border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-gold/60 focus:border-gold w-full"
                   value={dForm.branchId}
                   onChange={(e) => setDForm({ ...dForm, branchId: e.target.value })}
@@ -249,6 +333,32 @@ export default function Departments() {
                   <option value="">— Branch (optional) —</option>
                   {branches.filter((b) => b.isActive).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                 </select>
+              </div>
+              <div>
+                <label htmlFor="departments-new-parent" className="block text-xs text-gray-500 mb-1">Parent department</label>
+                <select
+                  id="departments-new-parent"
+                  className="border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-gold/60 focus:border-gold w-full"
+                  value={dForm.parentId}
+                  onChange={(e) => setDForm({ ...dForm, parentId: e.target.value })}
+                >
+                  <option value="">— Top level —</option>
+                  {parentOptions().map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="departments-new-head" className="block text-xs text-gray-500 mb-1">Department head / manager</label>
+                <SearchPicker
+                  id="departments-new-head"
+                  items={employees}
+                  value={dForm.headEmployeeId}
+                  onChange={(id) => setDForm({ ...dForm, headEmployeeId: id })}
+                  keyOf={(emp) => emp.id}
+                  label={(emp) => emp.fullName}
+                  sublabel={(emp) => emp.employeeNo}
+                  placeholder="Type a name or employee no to search…"
+                  notFound="No employee matches."
+                />
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -261,9 +371,15 @@ export default function Departments() {
 
       <Table head={['Department', 'Code', 'Branch', 'Head', 'Employees', 'Status', 'Actions']}>
         {depts.length === 0 && <tr><td colSpan={7}><Empty /></td></tr>}
-        {depts.map((d) => (
+        {deptTree.map(({ row: d, depth, hasChildren }) => (
           <tr key={d.id} className={`hover:bg-gray-50 ${!d.isActive ? 'opacity-60' : ''}`}>
-            <td className="px-4 py-3 font-medium text-gray-800">{d.name}</td>
+            <td className="px-4 py-3 font-medium text-gray-800">
+              <span className="inline-flex items-center gap-1.5" style={{ paddingLeft: depth * 18 }}>
+                {depth > 0 && <span className="text-gray-300">↳</span>}
+                <span className={hasChildren ? 'font-semibold' : undefined}>{d.name}</span>
+              </span>
+              {d.parent && <div className="text-xs text-gray-400">under {d.parent.name}</div>}
+            </td>
             <td className="px-4 py-3 text-gray-500">{d.code}</td>
             <td className="px-4 py-3">{d.branch?.name ?? '—'}</td>
             <td className="px-4 py-3">{d.headEmployee?.fullName ?? '—'}</td>
@@ -283,6 +399,7 @@ export default function Departments() {
                           code: d.code,
                           name: d.name,
                           branchId: d.branch?.id ?? '',
+                          parentId: d.parent?.id ?? '',
                           headEmployeeId: d.headEmployee?.id ?? '',
                         });
                       },
@@ -298,14 +415,15 @@ export default function Departments() {
       </Table>
 
       <h3 className="font-semibold text-gray-800 mt-8 mb-2">Branches</h3>
-      <Table head={['Code', 'Branch', 'Address', 'Phone', 'Status', 'Actions']}>
-        {branches.length === 0 && <tr><td colSpan={6}><Empty /></td></tr>}
+      <Table head={['Code', 'Branch', 'Address', 'Phone', 'Head', 'Status', 'Actions']}>
+        {branches.length === 0 && <tr><td colSpan={7}><Empty /></td></tr>}
         {branches.map((b) => (
           <tr key={b.id} className={`hover:bg-gray-50 ${!b.isActive ? 'opacity-60' : ''}`}>
             <td className="px-4 py-3 font-mono text-xs text-gray-600">{b.code}</td>
             <td className="px-4 py-3 font-medium text-gray-800">{b.name}</td>
             <td className="px-4 py-3 text-gray-500">{b.address || '—'}</td>
             <td className="px-4 py-3 text-gray-500">{b.phone || '—'}</td>
+            <td className="px-4 py-3">{b.headEmployee?.fullName ?? '—'}</td>
             <td className="px-4 py-3 text-center"><Badge color={b.isActive ? 'green' : 'red'}>{b.isActive ? 'ACTIVE' : 'INACTIVE'}</Badge></td>
             <td className="px-4 py-3 text-center">
               {canManage && (
@@ -346,6 +464,21 @@ export default function Departments() {
                 <option value="">— No branch —</option>
                 {branches.filter((b) => b.isActive || b.id === deptEdit.branchId).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
               </select>
+            </div>
+            <div>
+              <label htmlFor="departments-dept-parent" className="block text-xs text-gray-500 mb-1">Parent department</label>
+              <select
+                id="departments-dept-parent"
+                className="border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-gold/60 focus:border-gold w-full"
+                value={deptEdit.parentId}
+                onChange={(e) => setDeptEdit({ ...deptEdit, parentId: e.target.value })}
+              >
+                <option value="">— Top level —</option>
+                {parentOptions(deptEdit.id).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+              </select>
+              <p className="text-xs text-gray-400 mt-1.5">
+                A sub-department can use its parent's head when it has no head of its own.
+              </p>
             </div>
             <div>
               <label htmlFor="departments-dept-head-search" className="block text-xs text-gray-500 mb-1">Department head</label>
@@ -391,6 +524,20 @@ export default function Departments() {
             <div>
               <label htmlFor="departments-phone-2" className="block text-xs text-gray-500 mb-1">Phone</label>
               <Input id="departments-phone-2" value={mode.row.phone ?? ''} onChange={(e) => setMode({ ...mode, row: { ...mode.row, phone: e.target.value } })} />
+            </div>
+            <div>
+              <label htmlFor="departments-edit-branch-head" className="block text-xs text-gray-500 mb-1">Branch head / manager</label>
+              <SearchPicker
+                id="departments-edit-branch-head"
+                items={employees}
+                value={mode.row.headEmployeeId ?? ''}
+                onChange={(id) => setMode({ ...mode, row: { ...mode.row, headEmployeeId: id } })}
+                keyOf={(emp) => emp.id}
+                label={(emp) => emp.fullName}
+                sublabel={(emp) => emp.employeeNo}
+                placeholder="Type a name or employee no to search…"
+                notFound="No employee matches."
+              />
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="ghost" onClick={() => setMode(null)}>Cancel</Button>

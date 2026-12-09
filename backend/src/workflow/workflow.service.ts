@@ -7,6 +7,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { AuditService } from '../audit/audit.service';
 import { EventsService } from '../events/events.service';
 import { Actor } from '../org/org.service';
+import { DepartmentHeadsService } from '../org/department-heads.service';
 
 const DOC_PREFIX: Record<string, string> = {
   GENERIC_REQUEST: 'GEN',
@@ -45,6 +46,8 @@ export class WorkflowService {
     private notifications: NotificationsService,
     private audit: AuditService,
     private events?: EventsService, // optional: unit tests build this service directly
+    // department tree + head resolution (parent department / branch head fallback)
+    private heads?: DepartmentHeadsService,
   ) {}
 
   /**
@@ -134,8 +137,14 @@ export class WorkflowService {
     return employee?.departmentId ?? null;
   }
 
-  /** Active Department Head users of one department (used for on-behalf records). */
+  /**
+   * Head users of one department — the configured head first, then active
+   * DEPARTMENT_HEAD holders of that department, then the parent department,
+   * then the branch head. One helper keeps notify, approve, reject and the
+   * inbox on the same rule.
+   */
   private async departmentHeadUserIds(departmentId: string): Promise<string[]> {
+    if (this.heads) return this.heads.headUserIds(departmentId);
     const holders = await this.prisma.userRole.findMany({
       where: { role: { name: 'DEPARTMENT_HEAD' }, user: { status: 'ACTIVE' } },
       select: { userId: true },
@@ -286,6 +295,23 @@ export class WorkflowService {
         })
       : [];
     return [...new Set([...holderIds, ...delegates.map((d) => d.toUserId)])].filter((id) => id !== request.requesterId);
+  }
+
+  /** Departments this head may sign for (own department subtree, headed departments, headed branches). */
+  private async headScopeDepartmentIds(userId: string): Promise<string[]> {
+    if (this.heads) return this.heads.scopeDepartmentIds(userId);
+    const mine = await this.userDepartmentId(userId);
+    return mine ? [mine] : [];
+  }
+
+  /**
+   * May this user sign as the head of that department? Covers the configured
+   * head, a DEPARTMENT_HEAD based in the department, the nearest parent
+   * department head, and the branch head.
+   */
+  private async isHeadOf(userId: string, departmentId: string | null | undefined): Promise<boolean> {
+    if (!departmentId) return false;
+    return (await this.departmentHeadUserIds(departmentId)).includes(userId);
   }
 
   // ---------- CRUD ----------
@@ -741,7 +767,7 @@ export class WorkflowService {
       if (delegateUserRoles.length > 0) {
         const delegatorId = delegateUserRoles[0].userId;
         // a delegated head keeps that head's department scope
-        if (step.roleName === 'DEPARTMENT_HEAD' && (await this.userDepartmentId(delegatorId)) !== request.departmentId) {
+        if (step.roleName === 'DEPARTMENT_HEAD' && !(await this.isHeadOf(delegatorId, request.departmentId))) {
           throw new ForbiddenException('Department Head approval is limited to that head\u2019s own department');
         }
         actingFor = delegatorId;
@@ -749,8 +775,8 @@ export class WorkflowService {
         throw new ForbiddenException(`Requires role ${step.roleName} (or a delegation)`);
       }
     } else if (step.roleName === 'DEPARTMENT_HEAD' && !isSuperadmin) {
-      const myDepartment = await this.userDepartmentId(actor.userId);
-      if (myDepartment !== request.departmentId) {
+      const isDepartmentHead = await this.isHeadOf(actor.userId, request.departmentId);
+      if (!isDepartmentHead) {
         if (!isAdministration) {
           throw new ForbiddenException('Department Head approval is limited to your own department \u2014 Administration signs on the head\u2019s behalf');
         }
@@ -854,9 +880,10 @@ export class WorkflowService {
     const roles = await this.userRoleNames(actor.userId);
     const isSuperadmin = roles.includes('SYSTEM_ADMIN');
     const isAdministration = roles.includes('ADMINISTRATION');
-    // Department Head steps are department-scoped; Administration signs on behalf.
+    // Department Head steps are department-scoped (including parent and branch
+    // heads); Administration signs on behalf.
     const headScoped = step.roleName === 'DEPARTMENT_HEAD' && !isSuperadmin && !isAdministration;
-    const inDepartment = async () => (await this.userDepartmentId(actor.userId)) === request.departmentId;
+    const inDepartment = async () => this.isHeadOf(actor.userId, request.departmentId);
 
     if (isSuperadmin || roles.includes(step.roleName) || (step.roleName === 'DEPARTMENT_HEAD' && isAdministration)) {
       if (headScoped && !(await inDepartment())) {
@@ -871,7 +898,7 @@ export class WorkflowService {
         where: { userId: { in: delegations }, role: { name: step.roleName } },
       });
       if (delegateUserRoles.length > 0) {
-        if (step.roleName === 'DEPARTMENT_HEAD' && (await this.userDepartmentId(delegateUserRoles[0].userId)) !== request.departmentId) {
+        if (step.roleName === 'DEPARTMENT_HEAD' && !(await this.isHeadOf(delegateUserRoles[0].userId, request.departmentId))) {
           throw new ForbiddenException('Department Head approval is limited to that head\u2019s own department');
         }
         return;
@@ -1084,10 +1111,12 @@ export class WorkflowService {
     // queue and signs Department Head steps on that head's behalf.
     const isAdministration = allRoles.includes('ADMINISTRATION');
     const seesAllDepartments = isSuperadmin || isAdministration;
-    let myDepartmentId: string | null | undefined; // resolved lazily (one employee lookup)
-    const departmentId = async () => {
-      if (myDepartmentId === undefined) myDepartmentId = await this.userDepartmentId(actor.userId);
-      return myDepartmentId;
+    // a head sees their own department plus every sub-department, the
+    // departments they head, and every department of a branch they head
+    let myHeadScopes: string[] | undefined;
+    const headScopes = async () => {
+      if (myHeadScopes === undefined) myHeadScopes = await this.headScopeDepartmentIds(actor.userId);
+      return myHeadScopes;
     };
 
     // resolve the applicable workflow per docType, then match (docType, level) pairs
@@ -1112,9 +1141,9 @@ export class WorkflowService {
         // Department-level approval is scoped to the request's own department,
         // so the TPT head never sees (or signs) a CY request.
         if (role === 'DEPARTMENT_HEAD' && !seesAllDepartments) {
-          const mine = await departmentId();
-          if (!mine) continue;
-          or.push({ docType: docType as RequestDocType, currentLevel: step.level, departmentId: mine });
+          const scopes = await headScopes();
+          if (scopes.length === 0) continue;
+          or.push({ docType: docType as RequestDocType, currentLevel: step.level, departmentId: { in: scopes } });
         } else {
           or.push({ docType: docType as RequestDocType, currentLevel: step.level });
         }
@@ -1138,7 +1167,10 @@ export class WorkflowService {
         const viaRole = allRoles.includes(role);
         const viaAdministration = role === 'DEPARTMENT_HEAD' && isAdministration;
         if (!(isSuperadmin || viaRole || viaAdministration)) continue;
-        if (role === 'DEPARTMENT_HEAD' && !seesAllDepartments && doc.departmentId !== (await departmentId())) continue;
+        if (role === 'DEPARTMENT_HEAD' && !seesAllDepartments) {
+          const scopes = await headScopes();
+          if (!doc.departmentId || !scopes.includes(doc.departmentId)) continue;
+        }
         or.push({ id: doc.id });
       }
     }

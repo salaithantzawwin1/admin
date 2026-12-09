@@ -7,6 +7,7 @@ import { TelegramService } from '../telegram/telegram.service';
 import { WorkflowModule, WorkflowService } from '../workflow/workflow.module';
 import { SettingsModule } from '../settings/settings.module';
 import { FleetComplianceModule } from '../fleet/compliance.module';
+import { OrgModule } from '../org/org.module';
 import { CarsController } from './cars.controller';
 import { CarsService } from './cars.service';
 import { TripRemindersService } from './trip-reminders.service';
@@ -28,6 +29,8 @@ export { CarsService } from './cars.service';
     TelegramModule,
     WorkflowModule,
     SettingsModule,
+    // DepartmentHeadsService — a department manager may ack a car request
+    OrgModule,
     FleetComplianceModule,
     // odometer photos are sniffed in memory before anything is written
     MulterModule.register({ storage: memoryStorage() }),

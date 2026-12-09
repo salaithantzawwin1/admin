@@ -173,10 +173,13 @@ model Branch {
   name      String
   address   String?
   phone     String?
+  /// the branch head/manager — first fallback for Department Head approvals
+  headEmployeeId String? @db.Uuid
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  headEmployee Employee?     @relation("BranchHead", fields: [headEmployeeId], references: [id])
   departments Department[]
   employees   Employee[]
 
@@ -188,12 +191,16 @@ model Department {
   code           String   @unique
   name           String
   branchId       String?  @db.Uuid
+  /// parent department — e.g. "ChanYin" sits under "Finance"
+  parentId       String?  @db.Uuid
   headEmployeeId String?  @db.Uuid
   isActive       Boolean  @default(true)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
   branch       Branch?           @relation(fields: [branchId], references: [id])
+  parent       Department?       @relation("DeptTree", fields: [parentId], references: [id])
+  children     Department[]      @relation("DeptTree")
   headEmployee Employee?         @relation("DeptHead", fields: [headEmployeeId], references: [id])
   employees    Employee[]        @relation("DeptEmployees")
   requestDocs  RequestDocument[]
@@ -223,6 +230,7 @@ model Employee {
   branch            Branch?            @relation(fields: [branchId], references: [id])
   user              User?              @relation(fields: [userId], references: [id])
   headedDepartments Department[]       @relation("DeptHead")
+  headedBranches    Branch[]           @relation("BranchHead")
   drivers           Driver[]           @relation("DriverEmployee")
   issuedStockTx     StockTransaction[] @relation("StockTxIssuedTo")
 

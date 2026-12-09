@@ -12,12 +12,15 @@ class BranchDto {
   @IsString() @MinLength(2) @MaxLength(128) name!: string;
   @IsOptional() @IsString() @MaxLength(255) address?: string;
   @IsOptional() @IsString() @MaxLength(32) phone?: string;
+  /** the branch head/manager — fallback approver for its departments */
+  @IsOptional() @IsString() headEmployeeId?: string;
 }
 
 class BranchUpdateDto {
   @IsOptional() @IsString() @MinLength(2) @MaxLength(128) name?: string;
   @IsOptional() @IsString() @MaxLength(255) address?: string;
   @IsOptional() @IsString() @MaxLength(32) phone?: string;
+  @IsOptional() @IsString() headEmployeeId?: string | null;
   @IsOptional() @IsBoolean() isActive?: boolean;
 }
 
@@ -25,12 +28,16 @@ class DepartmentDto {
   @IsString() @MinLength(2) @MaxLength(16) code!: string;
   @IsString() @MinLength(2) @MaxLength(128) name!: string;
   @IsOptional() @IsString() branchId?: string;
+  /** parent department — a sub-department such as ChanYin under Finance */
+  @IsOptional() @IsString() parentId?: string;
+  @IsOptional() @IsString() headEmployeeId?: string;
 }
 
 class DepartmentUpdateDto {
   @IsOptional() @IsString() @MinLength(2) @MaxLength(128) name?: string;
-  // null clears the link ("no branch" / "no head") — @IsOptional lets null through
+  // null clears the link ("no branch" / "no parent" / "no head") — @IsOptional lets null through
   @IsOptional() @IsString() branchId?: string | null;
+  @IsOptional() @IsString() parentId?: string | null;
   @IsOptional() @IsString() headEmployeeId?: string | null;
   @IsOptional() @IsBoolean() isActive?: boolean;
 }

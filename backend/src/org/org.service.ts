@@ -15,17 +15,23 @@ export class OrgService {
 
   // ---------- Branches ----------
   listBranches() {
-    return this.prisma.branch.findMany({ orderBy: { code: 'asc' } });
+    return this.prisma.branch.findMany({
+      orderBy: { code: 'asc' },
+      include: { headEmployee: { select: { id: true, fullName: true } } },
+    });
   }
 
-  async createBranch(data: { code: string; name: string; address?: string; phone?: string }, actor: Actor) {
+  async createBranch(data: { code: string; name: string; address?: string; phone?: string; headEmployeeId?: string }, actor: Actor) {
+    // a head that does not exist would only fail later, in Prisma
+    if (data.headEmployeeId) await this.mustFindEmployee(data.headEmployeeId);
     const branch = await this.prisma.branch.create({ data });
     await this.audit.log({ ...actor, action: 'BRANCH_CREATED', module: 'ORG', recordId: branch.id, newValue: data });
     return branch;
   }
 
-  async updateBranch(id: string, data: { name?: string; address?: string; phone?: string; isActive?: boolean }, actor: Actor) {
+  async updateBranch(id: string, data: { name?: string; address?: string; phone?: string; headEmployeeId?: string | null; isActive?: boolean }, actor: Actor) {
     const old = await this.mustFindBranch(id);
+    if (data.headEmployeeId) await this.mustFindEmployee(data.headEmployeeId);
     const branch = await this.prisma.branch.update({ where: { id }, data });
     await this.audit.log({ ...actor, action: 'BRANCH_UPDATED', module: 'ORG', recordId: id, oldValue: old, newValue: data });
     return branch;
@@ -35,23 +41,45 @@ export class OrgService {
   listDepartments() {
     return this.prisma.department.findMany({
       orderBy: { code: 'asc' },
-      include: { branch: true, headEmployee: true, _count: { select: { employees: true } } },
+      include: {
+        branch: true,
+        parent: { select: { id: true, code: true, name: true } },
+        headEmployee: true,
+        _count: { select: { employees: true, children: true } },
+      },
     });
   }
 
-  async createDepartment(data: { code: string; name: string; branchId?: string }, actor: Actor) {
+  async createDepartment(data: { code: string; name: string; branchId?: string; parentId?: string; headEmployeeId?: string }, actor: Actor) {
+    if (data.parentId) await this.mustFindDepartment(data.parentId);
+    if (data.headEmployeeId) await this.mustFindEmployee(data.headEmployeeId);
     const dept = await this.prisma.department.create({ data });
     await this.audit.log({ ...actor, action: 'DEPARTMENT_CREATED', module: 'ORG', recordId: dept.id, newValue: data });
     return dept;
   }
 
-  async updateDepartment(id: string, data: { name?: string; branchId?: string | null; headEmployeeId?: string | null; isActive?: boolean }, actor: Actor) {
+  async updateDepartment(id: string, data: { name?: string; branchId?: string | null; parentId?: string | null; headEmployeeId?: string | null; isActive?: boolean }, actor: Actor) {
     const old = await this.mustFindDepartment(id);
     // binding a head that does not exist would only fail later, in Prisma
     if (data.headEmployeeId) await this.mustFindEmployee(data.headEmployeeId);
+    if (data.parentId) {
+      await this.mustFindDepartment(data.parentId);
+      await this.assertNotDescendant(id, data.parentId);
+    }
     const dept = await this.prisma.department.update({ where: { id }, data });
     await this.audit.log({ ...actor, action: 'DEPARTMENT_UPDATED', module: 'ORG', recordId: id, oldValue: old, newValue: data });
     return dept;
+  }
+
+  /** A department may not become its own parent or sit below one of its children. */
+  private async assertNotDescendant(id: string, parentId: string) {
+    if (id === parentId) throw new BadRequestException('A department cannot be its own parent');
+    let cursor: string | null = parentId;
+    for (let guard = 0; cursor && guard < 50; guard++) {
+      if (cursor === id) throw new BadRequestException('A department cannot sit under its own sub-department');
+      const row: { parentId: string | null } | null = await this.prisma.department.findUnique({ where: { id: cursor }, select: { parentId: true } });
+      cursor = row?.parentId ?? null;
+    }
   }
 
   // ---------- Employees ----------
@@ -382,11 +410,14 @@ export class OrgService {
 
   async deleteDepartment(id: string, actor: Actor) {
     const dept = await this.mustFindDepartment(id);
-    const employees = await this.prisma.employee.count({ where: { departmentId: id } });
-    const requests = await this.prisma.requestDocument.count({ where: { departmentId: id } });
-    if (employees > 0 || requests > 0) {
+    const [employees, requests, children] = await Promise.all([
+      this.prisma.employee.count({ where: { departmentId: id } }),
+      this.prisma.requestDocument.count({ where: { departmentId: id } }),
+      this.prisma.department.count({ where: { parentId: id } }),
+    ]);
+    if (employees > 0 || requests > 0 || children > 0) {
       throw new ConflictException(
-        `Department has ${employees} employee(s) and ${requests} request(s) — reassign or deactivate instead.`,
+        `Department has ${employees} employee(s), ${requests} request(s) and ${children} sub-department(s) — reassign or deactivate instead.`,
       );
     }
     await this.prisma.department.delete({ where: { id } });
@@ -399,10 +430,13 @@ export class OrgService {
     const requests = employee.userId
       ? await this.prisma.requestDocument.count({ where: { requesterId: employee.userId } })
       : 0;
-    const heads = await this.prisma.department.count({ where: { headEmployeeId: id } });
-    if (requests > 0 || heads > 0) {
+    const [heads, branches] = await Promise.all([
+      this.prisma.department.count({ where: { headEmployeeId: id } }),
+      this.prisma.branch.count({ where: { headEmployeeId: id } }),
+    ]);
+    if (requests > 0 || heads > 0 || branches > 0) {
       throw new ConflictException(
-        `Employee has ${requests} request(s) or heads ${heads} department(s) — set INACTIVE instead.`,
+        `Employee has ${requests} request(s) or heads ${heads} department(s) / ${branches} branch(es) — set INACTIVE instead.`,
       );
     }
     await this.prisma.employee.delete({ where: { id } });

@@ -15,6 +15,7 @@ import { EventsService } from '../events/events.service';
 import { yangonShort } from '../util/yangon-time';
 import { Actor } from '../org/org.service';
 import { FleetComplianceService } from '../fleet/compliance.service';
+import { DepartmentHeadsService } from '../org/department-heads.service';
 import { isHeldRide, isOutOnRoad, liveRideWhere, outOnRoadWhere } from './overdue.util';
 import { OdometerCaptureService } from './odometer-capture.service';
 import { syncTripMirror } from './trip-mirror';
@@ -35,6 +36,8 @@ export class CarsService {
     @Optional() private compliance?: FleetComplianceService,
     /** 🛣️ the shared capture engine (car trips + ferry legs) — optional for tests */
     @Optional() private odoCapture?: OdometerCaptureService,
+    /** department tree head resolution (parent department / branch head) — optional for tests */
+    @Optional() private heads?: DepartmentHeadsService,
   ) {}
 
   /** Tests build this service by hand; the engine is stateless, so it is made lazily. */
@@ -1811,6 +1814,13 @@ export class CarsService {
     // departments the requester belongs to + departments they head (either counts)
     const deptIds = [...new Set([employee.departmentId, ...employee.headedDepartments.map((d) => d.id)].filter(Boolean) as string[])];
     if (deptIds.length === 0) return [];
+    if (this.heads) {
+      // the same resolver approvals use: department head, parent department
+      // head, then branch head
+      const ids = new Set<string>();
+      for (const id of deptIds) for (const userId of await this.heads.headUserIds(id)) ids.add(userId);
+      return [...ids];
+    }
     const heads = await this.prisma.userRole.findMany({
       where: {
         role: { name: 'DEPARTMENT_HEAD' },
@@ -1847,9 +1857,15 @@ export class CarsService {
 
   /** Pending manager acks — the requester's department(s) I manage (bell inbox helper). */
   async myPendingManagerAcks(userId: string) {
+    // departments this manager heads, including every sub-department and
+    // every department of a branch they head
+    const scoped = this.heads ? await this.heads.scopeDepartmentIds(userId) : [];
     const employee = await this.prisma.employee.findFirst({ where: { userId }, select: { departmentId: true, headedDepartments: { select: { id: true } } } });
-    if (!employee) return [];
-    const deptIds = [...new Set([employee.departmentId, ...employee.headedDepartments.map((d) => d.id)].filter(Boolean) as string[])];
+    if (!employee && scoped.length === 0) return [];
+    const deptIds = [...new Set([
+      ...scoped,
+      ...(employee ? [employee.departmentId, ...employee.headedDepartments.map((d) => d.id)] : []),
+    ].filter(Boolean) as string[])];
     if (deptIds.length === 0) return [];
     return this.prisma.requestDocument.findMany({
       where: {
