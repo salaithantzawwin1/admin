@@ -318,6 +318,9 @@ export function SearchPicker<T>({
   emptyLabel = 'Nothing selected',
   notFound = 'No match.',
   max = 20,
+  error,
+  isDisabled,
+  hint,
 }: {
   items: T[];
   value: string;
@@ -331,6 +334,11 @@ export function SearchPicker<T>({
   emptyLabel?: string;
   notFound?: string;
   max?: number;
+  error?: string;
+  /** rows that cannot be picked (e.g. an account that is already linked) */
+  isDisabled?: (item: T) => boolean;
+  /** short reason shown next to a row (e.g. "already linked") */
+  hint?: (item: T) => string | undefined;
 }) {
   const [query, setQuery] = useState('');
   const selected = items.find((it) => keyOf(it) === value);
@@ -361,22 +369,28 @@ export function SearchPicker<T>({
         id={id}
         placeholder={placeholder}
         value={query}
+        error={error}
         onChange={(e) => setQuery(e.target.value)}
       />
       {needle !== '' && (
         <div className="mt-1 max-h-44 overflow-y-auto border border-gray-200 rounded-lg divide-y divide-gray-100">
           {matches.length === 0 && <div className="px-3 py-2 text-xs text-gray-400">{notFound}</div>}
-          {matches.map((it) => (
-            <button
-              key={keyOf(it)}
-              type="button"
-              className={`w-full text-left px-3 py-2 text-sm hover:bg-yellow-50 ${keyOf(it) === value ? 'bg-yellow-50 font-medium' : ''}`}
-              onClick={() => { onChange(keyOf(it)); setQuery(''); }}
-            >
-              {sublabel && <span className="font-mono text-xs text-gray-500 mr-2">{sublabel(it)}</span>}
-              {label(it)}
-            </button>
-          ))}
+          {matches.map((it) => {
+            const off = isDisabled?.(it) ?? false;
+            return (
+              <button
+                key={keyOf(it)}
+                type="button"
+                disabled={off}
+                className={`w-full text-left px-3 py-2 text-sm hover:bg-yellow-50 disabled:cursor-not-allowed disabled:text-gray-400 disabled:hover:bg-transparent ${keyOf(it) === value ? 'bg-yellow-50 font-medium' : ''}`}
+                onClick={() => { onChange(keyOf(it)); setQuery(''); }}
+              >
+                {sublabel && <span className="font-mono text-xs text-gray-500 mr-2">{sublabel(it)}</span>}
+                {label(it)}
+                {hint?.(it) && <span className="ml-1 text-xs text-gray-400">{hint(it)}</span>}
+              </button>
+            );
+          })}
           {matches.length === max && (
             <div className="px-3 py-2 text-xs text-gray-400">More matches — type more letters.</div>
           )}

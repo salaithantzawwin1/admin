@@ -4,7 +4,7 @@ import { api, fetchAll, getToken, hasPermission } from '../api';
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
-import { Badge, Button, Empty, Input, NumberField, PageHeader, Select, Textarea } from '../components/ui';
+import { Badge, Button, Empty, Input, NumberField, PageHeader, SearchPicker, Select, Textarea } from '../components/ui';
 import { fmtDate, fmtDateTime } from '../util/yangonTime';
 import { NavGlyph, type NavIconName } from '../components/NavIcons';
 // trained a tab at a time, next to the fleet whose dashboards it reads — lazy so
@@ -1602,18 +1602,20 @@ export default function Settings() {
                         <option value="driver">Driver</option>
                       </select>
                       {pick.kind === 'user' ? (
-                        <select
-                          className="border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white min-w-[260px]"
-                          value={pick.id}
-                          onChange={(e) => setJoinPick({ ...joinPick, [j.id]: { ...pick, id: e.target.value } })}
-                        >
-                          <option value="">— Pick user —</option>
-                          {joinUsers.map((u) => (
-                            <option key={u.id} value={u.id} disabled={userTaken(u)}>
-                              {u.fullName} ({u.username}){u.userRoles?.length ? ` · ${roleLabel(u)}` : ''}{userTaken(u) ? ' · already linked' : ''}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="w-full sm:w-[320px]">
+                          <SearchPicker
+                            items={joinUsers}
+                            value={pick.id}
+                            onChange={(id) => setJoinPick({ ...joinPick, [j.id]: { ...pick, id } })}
+                            keyOf={(u) => u.id}
+                            label={(u) => `${u.fullName} (${u.username})${u.userRoles?.length ? ` · ${roleLabel(u)}` : ''}`}
+                            placeholder="Type a name or username…"
+                            emptyLabel="No user selected"
+                            notFound="No user matches."
+                            isDisabled={(u) => userTaken(u)}
+                            hint={(u) => (userTaken(u) ? '· already linked' : undefined)}
+                          />
+                        </div>
                       ) : (
                         <select
                           className="border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white min-w-[260px]"

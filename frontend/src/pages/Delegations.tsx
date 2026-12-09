@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, fetchAll, getUser } from '../api';
 import { fmtDateTime } from '../util/yangonTime';
-import { Badge, Button, Card, Empty, Input, PageHeader, Select } from '../components/ui';
+import { Badge, Button, Card, Empty, Input, PageHeader, SearchPicker } from '../components/ui';
 import { NavGlyph } from '../components/NavIcons';
 
 interface Delegation {
@@ -102,16 +102,18 @@ export default function Delegations() {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label htmlFor="delegations-delegate-to" className="block text-xs text-gray-500 mb-1">Delegate to</label>
-            <Select id="delegations-delegate-to"
-              error={userFieldError}
+            <SearchPicker
+              id="delegations-delegate-to"
+              items={users.filter((u) => u.username !== me?.username)}
               value={form.toUserId}
-              onChange={(e) => setForm({ ...form, toUserId: e.target.value })}
-            >
-              <option value="">— Select user —</option>
-              {users.filter((u) => u.username !== me?.username).map((u) => (
-                <option key={u.id} value={u.id}>{u.fullName} ({u.username})</option>
-              ))}
-            </Select>
+              onChange={(id) => setForm({ ...form, toUserId: id })}
+              keyOf={(u) => u.id}
+              label={(u) => `${u.fullName} (${u.username})`}
+              placeholder="Type a name or username…"
+              emptyLabel="No user selected"
+              notFound="No user matches."
+              error={userFieldError}
+            />
           </div>
           <div>
             <label htmlFor="delegations-reason" className="block text-xs text-gray-500 mb-1">Reason</label>
