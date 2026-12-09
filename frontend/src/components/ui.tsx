@@ -221,6 +221,8 @@ export function Select({ invalid, error, describe, className, id, ...props }: Re
   );
 }
 
+export type BadgeColor = 'gray' | 'green' | 'red' | 'blue' | 'yellow' | 'orange' | 'teal';
+
 export function Badge({
   children,
   color = 'gray',
@@ -228,7 +230,7 @@ export function Badge({
   className,
 }: {
   children: ReactNode;
-  color?: 'gray' | 'green' | 'red' | 'blue' | 'yellow' | 'orange' | 'teal';
+  color?: BadgeColor;
   title?: string;
   className?: string;
 }) {
@@ -294,6 +296,93 @@ export function Table({ head, children, className = '', minWidth }: {
         <tbody className="divide-y divide-gray-100">{children}</tbody>
       </table>
     </Card>
+  );
+}
+
+/**
+ * Type-ahead picker for a long list of people (employees, users).
+ *
+ * A plain <select> of a few hundred names cannot be searched — the caller types
+ * part of a name or number, then clicks the match. The chosen item stays visible
+ * above the box with a Clear button.
+ */
+export function SearchPicker<T>({
+  items,
+  value,
+  onChange,
+  keyOf,
+  label,
+  sublabel,
+  id,
+  placeholder = 'Type a name to search…',
+  emptyLabel = 'Nothing selected',
+  notFound = 'No match.',
+  max = 20,
+}: {
+  items: T[];
+  value: string;
+  onChange: (id: string) => void;
+  keyOf: (item: T) => string;
+  label: (item: T) => string;
+  /** short prefix shown before the label (e.g. an employee number) */
+  sublabel?: (item: T) => string;
+  id?: string;
+  placeholder?: string;
+  emptyLabel?: string;
+  notFound?: string;
+  max?: number;
+}) {
+  const [query, setQuery] = useState('');
+  const selected = items.find((it) => keyOf(it) === value);
+  const needle = query.trim().toLowerCase();
+  const matches = needle === ''
+    ? []
+    : items.filter((it) => `${label(it)} ${sublabel?.(it) ?? ''}`.toLowerCase().includes(needle)).slice(0, max);
+
+  return (
+    <div>
+      <div className="flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 mb-2">
+        <span className="text-sm text-gray-800 truncate">
+          {selected
+            ? <>{sublabel && <span className="font-mono text-xs text-gray-500 mr-2">{sublabel(selected)}</span>}{label(selected)}</>
+            : <span className="text-gray-400">{value ? 'Current value is not in the list' : emptyLabel}</span>}
+        </span>
+        {value && (
+          <button
+            type="button"
+            className="ml-auto shrink-0 text-xs px-2 py-1 rounded border border-gray-300 bg-white hover:bg-gray-50"
+            onClick={() => { onChange(''); setQuery(''); }}
+          >
+            Clear
+          </button>
+        )}
+      </div>
+      <Input
+        id={id}
+        placeholder={placeholder}
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      {needle !== '' && (
+        <div className="mt-1 max-h-44 overflow-y-auto border border-gray-200 rounded-lg divide-y divide-gray-100">
+          {matches.length === 0 && <div className="px-3 py-2 text-xs text-gray-400">{notFound}</div>}
+          {matches.map((it) => (
+            <button
+              key={keyOf(it)}
+              type="button"
+              className={`w-full text-left px-3 py-2 text-sm hover:bg-yellow-50 ${keyOf(it) === value ? 'bg-yellow-50 font-medium' : ''}`}
+              onClick={() => { onChange(keyOf(it)); setQuery(''); }}
+            >
+              {sublabel && <span className="font-mono text-xs text-gray-500 mr-2">{sublabel(it)}</span>}
+              {label(it)}
+            </button>
+          ))}
+          {matches.length === max && (
+            <div className="px-3 py-2 text-xs text-gray-400">More matches — type more letters.</div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

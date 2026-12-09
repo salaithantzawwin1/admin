@@ -5,6 +5,7 @@ import { Modal } from '../components/Modal';
 import { PasswordStrength, passwordHint } from '../components/PasswordStrength';
 import { toast } from '../components/Toast';
 import { NavGlyph } from '../components/NavIcons';
+import { RoleChips, roleLabel } from '../components/Roles';
 import { fmtDate, fmtTime } from '../util/yangonTime';
 
 interface DepartmentLite {
@@ -50,19 +51,6 @@ const ROLES = ['SYSTEM_ADMIN', 'ADMINISTRATION', 'DEPARTMENT_HEAD', 'PURCHASING'
 
 /** One page of the directory — a view size, not a ceiling on the head-count. */
 const PAGE_SIZE = 25;
-
-/** Friendly labels — raw codes (DEPARTMENT_HEAD) read like error dumps in a chip. */
-const ROLE_LABELS: Record<string, string> = {
-  SYSTEM_ADMIN: 'System Admin',
-  ADMINISTRATION: 'Administration',
-  DEPARTMENT_HEAD: 'Dept Head',
-  PURCHASING: 'Purchasing',
-  FINANCE: 'Finance',
-  MANAGEMENT: 'Management',
-  MAINTENANCE_COORDINATOR: 'Maintenance',
-  EMPLOYEE: 'Employee',
-};
-const roleLabel = (r: string) => ROLE_LABELS[r] ?? r;
 
 const EMPTY: {
   employeeNo: string; fullName: string; position: string; phone: string;
@@ -546,15 +534,7 @@ export default function Employees() {
               ) : '—'}
             </td>
             <td className="px-4 py-3 whitespace-nowrap">
-              {/* two chips + "+N" keep the column narrow on small screens; the title lists all roles */}
-              {e0.roles && e0.roles.length > 0
-                ? (
-                  <div className="flex flex-nowrap items-center gap-1" title={e0.roles.map(roleLabel).join(', ')}>
-                    {e0.roles.slice(0, 2).map((r) => <Badge key={r} color="blue" title={r}>{roleLabel(r)}</Badge>)}
-                    {e0.roles.length > 2 && <Badge color="gray" title={e0.roles.map(roleLabel).join(', ')}>+{e0.roles.length - 2}</Badge>}
-                  </div>
-                )
-                : <span className="text-gray-400">—</span>}
+              <RoleChips roles={e0.roles ?? []} />
             </td>
             <td className="px-4 py-3 text-center"><Badge color={statusColor(e0.status)}>{e0.status}</Badge></td>
             <td className="px-4 py-3 text-center sticky right-0 bg-inherit border-l border-gray-100">

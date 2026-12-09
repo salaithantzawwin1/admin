@@ -8,6 +8,7 @@ import { PasswordStrength } from '../components/PasswordStrength';
 import { toast } from '../components/Toast';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { NavGlyph } from '../components/NavIcons';
+import { ROLE_COLORS, RoleChips, roleLabel } from '../components/Roles';
 
 interface UserRow {
   id: string;
@@ -39,37 +40,9 @@ const NEW_USER = {
   mustChangePassword: true,
 };
 
-/** Friendly badge labels — raw codes (DEPARTMENT_HEAD) read like error dumps in a table. */
-const ROLE_LABELS: Record<string, string> = {
-  SYSTEM_ADMIN: 'System Admin',
-  ADMINISTRATION: 'Administration',
-  DEPARTMENT_HEAD: 'Dept Head',
-  PURCHASING: 'Purchasing',
-  FINANCE: 'Finance',
-  MANAGEMENT: 'Management',
-  MAINTENANCE_COORDINATOR: 'Maintenance',
-  EMPLOYEE: 'Employee',
-};
-const roleLabel = (r: string) => ROLE_LABELS[r] ?? r;
-
-/** Stable badge order (power first, Employee last) so every row reads the same way.
- *  The API returns roles in unpredictable insertion order — EMPLOYEE occasionally
- *  landed before DEPARTMENT_HEAD on one row but not the next. */
-const ROLE_ORDER = ['SYSTEM_ADMIN', 'ADMINISTRATION', 'DEPARTMENT_HEAD', 'MANAGEMENT', 'FINANCE', 'PURCHASING', 'MAINTENANCE_COORDINATOR', 'EMPLOYEE'];
-const sortedRoles = (roles: string[]) =>
-  [...roles].sort((a, b) => (ROLE_ORDER.indexOf(a) + 1 || 99) - (ROLE_ORDER.indexOf(b) + 1 || 99) || a.localeCompare(b));
-
-/** One hue per meaning: yellow = superuser, blue = admin office, green = leadership,
- *  gray = regular roles. (red stays reserved for Disable/Delete/status badges.) */
 /** One page of accounts — the server slices the WHOLE table, so this is a view
  *  size, not a ceiling on how many accounts exist. */
 const PAGE_SIZE = 25;
-
-const ROLE_COLORS: Record<string, 'gray' | 'green' | 'red' | 'blue' | 'yellow'> = {
-  SYSTEM_ADMIN: 'yellow',
-  ADMINISTRATION: 'blue',
-  DEPARTMENT_HEAD: 'green',
-};
 
 export default function Users() {
   const me = getUser();
@@ -360,15 +333,7 @@ export default function Users() {
               <div className="line-clamp-2" title={u.fullName}>{u.fullName}</div>
             </td>
             <td className="px-4 py-3 whitespace-nowrap">
-              {/* two chips + "+N" keep the column narrow on small screens; the title lists all roles */}
-              <div className="flex flex-nowrap items-center gap-1" title={sortedRoles(u.roles).map(roleLabel).join(', ')}>
-                {sortedRoles(u.roles).slice(0, 2).map((r) => (
-                  <Badge key={r} color={ROLE_COLORS[r] ?? 'gray'} title={r}>{roleLabel(r)}</Badge>
-                ))}
-                {u.roles.length > 2 && (
-                  <Badge color="gray" title={sortedRoles(u.roles).map(roleLabel).join(', ')}>+{u.roles.length - 2}</Badge>
-                )}
-              </div>
+              <RoleChips roles={u.roles} colors={ROLE_COLORS} />
             </td>
             <td className="px-4 py-3 text-center whitespace-nowrap">
               <div className="flex items-center justify-center gap-1.5">

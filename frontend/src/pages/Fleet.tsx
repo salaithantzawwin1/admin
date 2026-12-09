@@ -4,7 +4,7 @@ import { api, fetchAll, hasPermission } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
-import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, Select } from '../components/ui';
+import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, SearchPicker, Select } from '../components/ui';
 import { useLiveReload } from '../hooks/useLiveReload';
 import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
 import { FleetDocumentsModal, FleetDocType } from '../components/FleetDocumentsModal';
@@ -211,8 +211,9 @@ export default function Fleet() {
   const [editingDt, setEditingDt] = useState<FleetDocType | null>(null);
   const [dtError, setDtError] = useState('');
   const [cancelingAbsence, setCancelingAbsence] = useState<Absence | null>(null);
-  // employee link picker state (driverId → employeeId or '')
-  const [empPick, setEmpPick] = useState<Record<string, string>>({});
+  // link a driver to an employee record (searchable dialog)
+  const [linkEmpFor, setLinkEmpFor] = useState<Driver | null>(null);
+  const [linkEmpId, setLinkEmpId] = useState('');
   const [historyFor, setHistoryFor] = useState<Driver | null>(null);
   const [empOptions, setEmpOptions] = useState<{ id: string; employeeNo: string; fullName: string; linkedDriver?: string | null }[]>([]);
   // planned absences (leave) — list + form state
@@ -1514,29 +1515,13 @@ export default function Fleet() {
                   {d.employee ? (
                     <span className="text-gray-700">{d.employee.fullName} <span className="text-gray-400">({d.employee.employeeNo})</span></span>
                   ) : canManage ? (
-                    <div className="flex items-center gap-1">
-                      <select
-                        className="border border-gray-300 rounded-lg px-1.5 py-1 text-xs bg-white max-w-40"
-                        value={empPick[d.id] || ''}
-                        onChange={(e) => setEmpPick((p) => ({ ...p, [d.id]: e.target.value }))}
-                      >
-                        <option value="">— link employee —</option>
-                        {empOptions.map((o) => <option key={o.id} value={o.id}>{o.fullName} ({o.employeeNo})</option>)}
-                      </select>
-                      <button
-                        className="text-blue-600 hover:underline text-xs disabled:text-gray-300 disabled:no-underline"
-                        disabled={!empPick[d.id]}
-                        onClick={async () => {
-                          setError('');
-                          try {
-                            await api(`/fleet/drivers/${d.id}/employee`, { method: 'PUT', body: { employeeId: empPick[d.id] } });
-                            flash('Employee linked');
-                            setEmpPick((p) => ({ ...p, [d.id]: '' }));
-                            load();
-                          } catch (e) { setError(e instanceof Error ? e.message : 'Link failed'); }
-                        }}
-                      >link</button>
-                    </div>
+                    <button
+                      type="button"
+                      className="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50"
+                      onClick={() => { setLinkEmpFor(d); setLinkEmpId(''); }}
+                    >
+                      Link employee
+                    </button>
                   ) : (
                     <span className="text-gray-400">—</span>
                   )}
@@ -1629,6 +1614,44 @@ export default function Fleet() {
           </tbody>
         </table>
       </Card>
+
+      {/* Link a driver to an employee — type-search, because the directory is long */}
+      {linkEmpFor && (
+        <Modal title={`Link employee — ${linkEmpFor.name}`} onClose={() => setLinkEmpFor(null)}>
+          <div className="space-y-3">
+            <div className="text-xs text-gray-500">The driver's leave windows and Telegram reports then follow this employee record.</div>
+            <SearchPicker
+              id="fleet-link-employee"
+              items={empOptions}
+              value={linkEmpId}
+              onChange={setLinkEmpId}
+              keyOf={(o) => o.id}
+              label={(o) => o.fullName}
+              sublabel={(o) => o.employeeNo}
+              placeholder="Type a name or employee no to search…"
+              emptyLabel="No employee chosen"
+              notFound="No employee matches."
+            />
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="ghost" onClick={() => setLinkEmpFor(null)}>Cancel</Button>
+              <Button
+                disabled={!linkEmpId}
+                onClick={async () => {
+                  setError('');
+                  try {
+                    await api(`/fleet/drivers/${linkEmpFor.id}/employee`, { method: 'PUT', body: { employeeId: linkEmpId } });
+                    flash('Employee linked');
+                    setLinkEmpFor(null);
+                    load();
+                  } catch (e) { setError(e instanceof Error ? e.message : 'Link failed'); }
+                }}
+              >
+                Link
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
       </>
       )}      </>
       )}

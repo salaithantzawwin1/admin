@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, fetchAll, hasPermission } from '../api';
-import { Badge, Button, Empty, Input, PageHeader, Table } from '../components/ui';
+import { Badge, Button, Empty, Input, PageHeader, SearchPicker, Table } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
 
@@ -58,8 +58,6 @@ export default function Departments() {
   // Department edit (rename / branch / head assignment)
   const [deptEdit, setDeptEdit] = useState<DeptEdit | null>(null);
   const [employees, setEmployees] = useState<EmployeeOption[]>([]);
-  // head picker: type-ahead filter over the directory (a plain select of 300+ names is unusable)
-  const [headQuery, setHeadQuery] = useState('');
 
   const load = useCallback(() => {
     api<Branch[]>('/org/branches')
@@ -278,7 +276,6 @@ export default function Departments() {
                     className="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50"
                     onClick={() => {
                       setModalError('');
-                      setHeadQuery('');
                       setDeptEdit({
                         id: d.id,
                         code: d.code,
@@ -352,55 +349,18 @@ export default function Departments() {
             </div>
             <div>
               <label htmlFor="departments-dept-head-search" className="block text-xs text-gray-500 mb-1">Department head</label>
-              {/* current head — shown as a chip so the field stays short */}
-              <div className="flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 mb-2">
-                <span className="text-sm text-gray-800 truncate">
-                  {(() => {
-                    const head = employees.find((emp) => emp.id === deptEdit.headEmployeeId);
-                    if (!deptEdit.headEmployeeId) return <span className="text-gray-400">No head assigned</span>;
-                    return head ? `${head.employeeNo} — ${head.fullName}` : 'Current head (not in the directory list)';
-                  })()}
-                </span>
-                {deptEdit.headEmployeeId && (
-                  <button
-                    type="button"
-                    className="ml-auto shrink-0 text-xs px-2 py-1 rounded border border-gray-300 bg-white hover:bg-gray-50"
-                    onClick={() => { setDeptEdit({ ...deptEdit, headEmployeeId: '' }); setHeadQuery(''); }}
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-              <Input
+              <SearchPicker
                 id="departments-dept-head-search"
+                items={employees}
+                value={deptEdit.headEmployeeId}
+                onChange={(id) => setDeptEdit({ ...deptEdit, headEmployeeId: id })}
+                keyOf={(emp) => emp.id}
+                label={(emp) => emp.fullName}
+                sublabel={(emp) => emp.employeeNo}
                 placeholder="Type a name or employee no to search…"
-                value={headQuery}
-                onChange={(e) => setHeadQuery(e.target.value)}
+                emptyLabel="No head assigned"
+                notFound="No employee matches."
               />
-              {headQuery.trim() !== '' && (() => {
-                const s = headQuery.trim().toLowerCase();
-                const matches = employees
-                  .filter((emp) => emp.fullName.toLowerCase().includes(s) || emp.employeeNo.toLowerCase().includes(s))
-                  .slice(0, 20);
-                return (
-                  <div className="mt-1 max-h-44 overflow-y-auto border border-gray-200 rounded-lg divide-y divide-gray-100">
-                    {matches.length === 0 && <div className="px-3 py-2 text-xs text-gray-400">No employee matches.</div>}
-                    {matches.map((emp) => (
-                      <button
-                        key={emp.id}
-                        type="button"
-                        className={`w-full text-left px-3 py-2 text-sm hover:bg-yellow-50 ${emp.id === deptEdit.headEmployeeId ? 'bg-yellow-50 font-medium' : ''}`}
-                        onClick={() => { setDeptEdit({ ...deptEdit, headEmployeeId: emp.id }); setHeadQuery(''); }}
-                      >
-                        <span className="font-mono text-xs text-gray-500 mr-2">{emp.employeeNo}</span>{emp.fullName}
-                      </button>
-                    ))}
-                    {matches.length === 20 && (
-                      <div className="px-3 py-2 text-xs text-gray-400">More matches — type more letters.</div>
-                    )}
-                  </div>
-                );
-              })()}
               <p className="text-xs text-gray-400 mt-1.5">
                 The head is the department's approving manager — they see this department's requests in their approval inbox.
               </p>
