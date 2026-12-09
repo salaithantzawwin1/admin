@@ -139,7 +139,8 @@ function NavItem({
   const showTip = (el: HTMLElement) => {
     if (!collapsed) return;
     const r = el.getBoundingClientRect();
-    setTipTop(Math.min(Math.max(12, r.top + r.height / 2), window.innerHeight - 12));
+    // keep the whole bubble on screen, even for the last row of the rail
+    setTipTop(Math.min(Math.max(20, r.top + r.height / 2), window.innerHeight - 20));
   };
   return (
     <Link
