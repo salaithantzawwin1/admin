@@ -350,7 +350,7 @@ export default function Users() {
           <tr><td colSpan={7}><Empty label={filtersOn ? 'No users match the filters' : 'No users yet'} /></td></tr>
         )}
         {rows.map((u) => (
-          <tr key={u.id} className="hover:bg-gray-50 align-middle [&>td]:h-16">
+          <tr key={u.id} className="bg-white hover:bg-gray-50 align-middle [&>td]:h-16">
             <td className="px-4 py-3 font-medium text-gray-800 whitespace-nowrap">
               {u.username}
               {u.username === me?.username && <span className="ml-1 text-xs text-gray-400">(you)</span>}
@@ -393,7 +393,7 @@ export default function Users() {
               )}
             </td>
             <td className="px-4 py-3 text-gray-500 whitespace-nowrap">{u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : '—'}</td>
-            <td className="px-4 py-3 text-center">
+            <td className="px-4 py-3 text-center sticky right-0 bg-inherit border-l border-gray-100">
               {/* one "⋯" button keeps the table narrow on small screens */}
               <RowMenu
                 label={`Actions for ${u.username}`}

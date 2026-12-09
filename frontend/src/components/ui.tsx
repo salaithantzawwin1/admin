@@ -279,7 +279,13 @@ export function Table({ head, children, className = '', minWidth }: {
             {head.map((h) => (
               // STATUS badges and ACTIONS buttons are centred so a short pill / small
               // button group doesn't sit flush against the left edge of a wide column.
-              <th key={h} className={`px-4 py-3 font-semibold first:pl-5 last:pr-5 ${CENTERED_COLS.has(h.trim().toUpperCase()) ? 'text-center' : RIGHT_COLS.has(h.trim().toUpperCase()) ? 'text-right' : ''}`}>
+              <th
+                key={h}
+                className={`px-4 py-3 font-semibold first:pl-5 last:pr-5 ${CENTERED_COLS.has(h.trim().toUpperCase()) ? 'text-center' : RIGHT_COLS.has(h.trim().toUpperCase()) ? 'text-right' : ''} ${
+                  // the action column stays put while the rest scrolls sideways
+                  h.trim().toUpperCase() === 'ACTIONS' ? 'sticky right-0 z-10 bg-gray-50 border-l border-gray-200/70' : ''
+                }`}
+              >
                 {h}
               </th>
             ))}

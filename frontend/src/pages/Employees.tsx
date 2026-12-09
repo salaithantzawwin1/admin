@@ -526,7 +526,7 @@ export default function Employees() {
           <tr><td colSpan={8}><Empty label={filtersOn ? 'No employees match the filters' : 'No employees yet'} /></td></tr>
         )}
         {rows.map((e0) => (
-          <tr key={e0.id} className={`hover:bg-gray-50 align-middle [&>td]:h-16 ${e0.status !== 'ACTIVE' ? 'opacity-60' : ''}`}>
+          <tr key={e0.id} className={`bg-white hover:bg-gray-50 align-middle [&>td]:h-16 ${e0.status !== 'ACTIVE' ? 'opacity-60' : ''}`}>
             <td className="px-4 py-3 font-mono text-xs text-gray-600 whitespace-nowrap">{e0.employeeNo}</td>
             <td className="px-4 py-3 font-medium text-gray-800 min-w-[160px]">
               <div className="line-clamp-2" title={e0.fullName}>{e0.fullName}</div>
@@ -557,7 +557,7 @@ export default function Employees() {
                 : <span className="text-gray-400">—</span>}
             </td>
             <td className="px-4 py-3 text-center"><Badge color={statusColor(e0.status)}>{e0.status}</Badge></td>
-            <td className="px-4 py-3 text-center">
+            <td className="px-4 py-3 text-center sticky right-0 bg-inherit border-l border-gray-100">
               {canManage && (
                 <RowMenu
                   label={`Actions for ${e0.fullName}`}
