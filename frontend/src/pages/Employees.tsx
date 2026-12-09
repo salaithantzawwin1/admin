@@ -598,7 +598,7 @@ export default function Employees() {
 
       {/* Edit modal */}
       {edit && (
-        <Modal title={`Edit employee — ${edit.employeeNo}`} error={modalError && !editUsernameError ? modalError : null} onClose={() => { setEdit(null); setModalError(''); }}>
+        <Modal title={`Edit employee — ${edit.employeeNo}`} error={modalError && !editUsernameError ? modalError : null} wide onClose={() => { setEdit(null); setModalError(''); }}>
           <div className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -621,16 +621,17 @@ export default function Employees() {
                 <label htmlFor="employees-email-2" className="block text-xs text-gray-500 mb-1">Email</label>
                 <Input id="employees-email-2" type="email" value={edit.email ?? ''} onChange={(e) => setEdit({ ...edit, email: e.target.value })} />
               </div>
-            </div>
-            <div>
-              <label htmlFor="employees-department" className="block text-xs text-gray-500 mb-1">Department</label>
-              <Select
-                value={edit.department?.id ?? ''}
-                onChange={(e) => setEdit({ ...edit, department: depts.find((d) => d.id === e.target.value) ?? null })}
-              >
-                <option value="">— None —</option>
-                {depts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-              </Select>
+              <div>
+                <label htmlFor="employees-department-2" className="block text-xs text-gray-500 mb-1">Department</label>
+                <Select
+                  id="employees-department-2"
+                  value={edit.department?.id ?? ''}
+                  onChange={(e) => setEdit({ ...edit, department: depts.find((d) => d.id === e.target.value) ?? null })}
+                >
+                  <option value="">— None —</option>
+                  {depts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </Select>
+              </div>
             </div>
             {edit.user ? (
               <div className="border border-gray-200 rounded-lg p-3">
@@ -647,16 +648,27 @@ export default function Employees() {
                     Unlink user
                   </button>
                 </div>
-                <label htmlFor="employees-roles-ctrl-click-for-multiple" className="block text-xs text-gray-500 mb-1">Roles</label>
-                <Select id="employees-roles-ctrl-click-for-multiple"
-                  multiple
-                  className="h-28"
-                  describe="Ctrl+click for multiple"
-                  value={editRoles}
-                  onChange={(e) => setEditRoles(Array.from(e.target.selectedOptions).map((o) => o.value))}
-                >
-                  {ROLES.map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
-                </Select>
+                <div className="block text-xs text-gray-500 mb-1">Roles</div>
+                {/* toggle chips — a Ctrl+click multi-select hid the chosen roles and was hard to use */}
+                <div className="flex flex-wrap gap-2">
+                  {ROLES.map((r) => {
+                    const on = editRoles.includes(r);
+                    return (
+                      <button
+                        key={r}
+                        type="button"
+                        aria-pressed={on}
+                        title={r}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
+                          on ? 'bg-yellow-600 border-yellow-600 text-white' : 'bg-white border-gray-200 text-gray-600 hover:border-yellow-400'
+                        }`}
+                        onClick={() => setEditRoles(on ? editRoles.filter((x) => x !== r) : [...editRoles, r])}
+                      >
+                        {roleLabel(r)}
+                      </button>
+                    );
+                  })}
+                </div>
                 <label className="flex items-start gap-2 text-sm text-gray-700 mt-3">
                   <input
                     type="checkbox"
@@ -723,14 +735,28 @@ export default function Employees() {
                         <div className="text-xs text-gray-500 self-center">No password here — AD verifies the Windows password at sign-in.</div>
                       )}
                     </div>
-                    <Select
-                      multiple
-                      className="h-24"
-                      value={newLogin.roles}
-                      onChange={(e) => setNewLogin({ ...newLogin, roles: Array.from(e.target.selectedOptions).map((o) => o.value) })}
-                    >
-                      {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
-                    </Select>
+                    <div>
+                      <div className="block text-xs text-gray-500 mb-1">Roles</div>
+                      <div className="flex flex-wrap gap-2">
+                        {ROLES.map((r) => {
+                          const on = newLogin.roles.includes(r);
+                          return (
+                            <button
+                              key={r}
+                              type="button"
+                              aria-pressed={on}
+                              title={r}
+                              className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
+                                on ? 'bg-yellow-600 border-yellow-600 text-white' : 'bg-white border-gray-200 text-gray-600 hover:border-yellow-400'
+                              }`}
+                              onClick={() => setNewLogin({ ...newLogin, roles: on ? newLogin.roles.filter((x) => x !== r) : [...newLogin.roles, r] })}
+                            >
+                              {roleLabel(r)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
