@@ -1960,7 +1960,7 @@ export default function Fleet() {
               {docTypes.map((t) => (
                 <tr key={t.id} className="hover:bg-gray-50">
                   <td className="px-4 py-2.5">
-                    <div className="font-medium line-clamp-2" title={t.name}>{t.name}</div>
+                    <div className="font-medium truncate" title={t.name}>{t.name}</div>
                     <div className="text-[10px] font-mono text-gray-400">{t.code}</div>
                   </td>
                   <td className="px-4 py-2.5 text-xs">{t.vehicleType ?? <span className="text-gray-500">All vehicle types</span>}</td>
