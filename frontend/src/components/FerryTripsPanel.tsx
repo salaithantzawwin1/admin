@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, getToken } from '../api';
-import { Badge, Button, Card, Empty, Input, NumberField, Select, Table } from './ui';
+import { Badge, Button, Card, Empty, Input, NumberField, SearchPicker, Select, Table } from './ui';
 import { Modal } from './Modal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { NavGlyph } from './NavIcons';
@@ -244,13 +244,22 @@ export function FerryTripsPanel({
             To
             <Input type="date" className="!w-40 mt-1" value={to} onChange={(e) => setTo(e.target.value)} />
           </label>
-          <label className="text-xs text-gray-500">
-            Driver
-            <Select className="!w-48 mt-1" value={driverId} onChange={(e) => setDriverId(e.target.value)}>
-              <option value="">All drivers</option>
-              {drivers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </Select>
-          </label>
+          <div className="text-xs text-gray-500">
+            <label htmlFor="ferry-driver-filter">Driver</label>
+            {/* no filter = every driver; the placeholder says so while the box is empty */}
+            <div className="w-48 mt-1">
+              <SearchPicker
+                id="ferry-driver-filter"
+                items={drivers}
+                value={driverId}
+                onChange={setDriverId}
+                keyOf={(d) => d.id}
+                label={(d) => d.name}
+                placeholder="All drivers — type to search"
+                notFound="No driver matches."
+              />
+            </div>
+          </div>
           <label className="text-xs text-gray-500">
             Car
             <Select className="!w-40 mt-1" value={vehicleId} onChange={(e) => setVehicleId(e.target.value)}>
