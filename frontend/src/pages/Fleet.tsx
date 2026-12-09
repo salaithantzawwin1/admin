@@ -1188,7 +1188,17 @@ export default function Fleet() {
       )}
 
       {editingV && (
-        <Modal title={`Edit vehicle — ${editingV.vehicleNo}`} error={vehicleBanner} onClose={() => { setEditingV(null); setModalError(''); }}>
+        <Modal
+          title={`Edit vehicle — ${editingV.vehicleNo}`}
+          error={vehicleBanner}
+          onClose={() => { setEditingV(null); setModalError(''); }}
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setEditingV(null)}>Cancel</Button>
+              <Button onClick={saveVehicle} disabled={!vForm.brandModel}>Save</Button>
+            </div>
+          }
+        >
           <div className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -1304,10 +1314,6 @@ export default function Fleet() {
                 </div>
               </div>
             </details>
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="ghost" onClick={() => setEditingV(null)}>Cancel</Button>
-              <Button onClick={saveVehicle} disabled={!vForm.brandModel}>Save</Button>
-            </div>
           </div>
         </Modal>
       )}
