@@ -1457,7 +1457,8 @@ export default function Settings() {
                 if (d) return { kind: 'driver' as const, id: d.id };
                 return { kind: 'user' as const, id: '' };
               })();
-              const autoPicked = !joinPick[j.id] && !!pick.id; // shown unless the user overrides
+              // only a pending draft is pre-picked; an approved chat is already linked
+              const autoPicked = j.status === 'PENDING' && !joinPick[j.id] && !!pick.id;
               const editing = !!joinEditing[j.id]; // pickers stay hidden until the admin clicks Assign / Re-assign
               const same = !!j.bound && j.bound.kind === pick.kind && j.bound.id === pick.id;
               const isReassign = j.status === 'APPROVED';
