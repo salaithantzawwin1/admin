@@ -391,7 +391,7 @@ export default function Users() {
             </td>
             <td className="px-4 py-3 text-gray-500 whitespace-nowrap">{u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : '—'}</td>
             <td className="px-4 py-3 text-center">
-              <div className="flex flex-nowrap justify-center gap-1.5">
+              <div className="flex flex-nowrap items-center justify-center gap-1.5 whitespace-nowrap">
                 <button className="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50" onClick={() => openEdit(u)}>Edit</button>
                 <button className="text-xs px-2 py-1 rounded border border-gray-300 hover:bg-gray-50" onClick={() => { setResetFor(u); setNewPassword(''); setForceChange(true); setModalError(''); }}>Password</button>
                 {(u.lockedSeconds ?? 0) > 0 && (
@@ -416,7 +416,7 @@ export default function Users() {
                     title="Remove the user's Telegram link — they stop receiving notifications in Telegram"
                     onClick={() => setUnbindFor(u)}
                   >
-                    Unbind TG
+                    Unbind
                   </button>
                 )}
                 <button
