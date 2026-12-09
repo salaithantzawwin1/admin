@@ -355,7 +355,10 @@ export default function Users() {
               {u.username}
               {u.username === me?.username && <span className="ml-1 text-xs text-gray-400">(you)</span>}
             </td>
-            <td className="px-4 py-3">{u.fullName}</td>
+            <td className="px-4 py-3">
+              {/* two lines at most: a three-line name made its row taller than the rest */}
+              <div className="line-clamp-2" title={u.fullName}>{u.fullName}</div>
+            </td>
             <td className="px-4 py-3 whitespace-nowrap">
               {/* two chips + "+N" keep the column narrow on small screens; the title lists all roles */}
               <div className="flex flex-nowrap items-center gap-1" title={sortedRoles(u.roles).map(roleLabel).join(', ')}>
