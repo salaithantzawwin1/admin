@@ -1059,7 +1059,17 @@ export default function Fleet() {
       )}
 
       {showV && (
-        <Modal title="Add vehicle" error={vehicleBanner} onClose={() => { setShowV(false); setModalError(''); }}>
+        <Modal
+          title="Add vehicle"
+          error={vehicleBanner}
+          onClose={() => { setShowV(false); setModalError(''); }}
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setShowV(false)}>Cancel</Button>
+              <Button onClick={createVehicle} disabled={!vForm.vehicleNo || !vForm.brandModel || !vForm.vehicleType}>Add Vehicle</Button>
+            </div>
+          }
+        >
           <div className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -1173,10 +1183,6 @@ export default function Fleet() {
                 </div>
               </div>
             </details>
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="ghost" onClick={() => setShowV(false)}>Cancel</Button>
-              <Button onClick={createVehicle} disabled={!vForm.vehicleNo || !vForm.brandModel || !vForm.vehicleType}>Add Vehicle</Button>
-            </div>
           </div>
         </Modal>
       )}
