@@ -528,7 +528,7 @@ export default function Employees() {
         {rows.map((e0) => (
           <tr key={e0.id} className={`hover:bg-gray-50 align-middle [&>td]:h-16 ${e0.status !== 'ACTIVE' ? 'opacity-60' : ''}`}>
             <td className="px-4 py-3 font-mono text-xs text-gray-600 whitespace-nowrap">{e0.employeeNo}</td>
-            <td className="px-4 py-3 font-medium text-gray-800">
+            <td className="px-4 py-3 font-medium text-gray-800 min-w-[160px]">
               <div className="line-clamp-2" title={e0.fullName}>{e0.fullName}</div>
             </td>
             <td className="px-4 py-3"><div className="line-clamp-2" title={e0.department?.name}>{e0.department?.name ?? '—'}</div></td>
