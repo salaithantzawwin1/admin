@@ -219,7 +219,10 @@ async function main() {
     await svc.inbox({ userId: 'uBR', username: 'br' }, 1, 20);
     const head = (inboxWhere?.OR ?? []).find((c: any) => c.docType === 'GENERIC_REQUEST');
     assert.ok(head, 'the branch head must get a head-step row');
-    assert.deepStrictEqual(head.departmentId, { in: ['F'] }, 'scoped to the department the branch head signs for');
+    // the head branch is now an OR of "on turn for me" and "not routed yet"
+    const onTurn = (head.OR ?? []).find((c: any) => c.headTurnUserId?.in);
+    assert.deepStrictEqual(onTurn?.departmentId, { in: ['F'] }, 'scoped to the department the branch head signs for');
+    assert.deepStrictEqual(onTurn?.headTurnUserId.in, ['uBR'], 'and to the reader while they are on turn');
   });
 
   await test('an unrelated head inbox scope does not include the department', async () => {
@@ -227,7 +230,8 @@ async function main() {
     await svc.inbox({ userId: 'uX', username: 'x' }, 1, 20);
     const head = (inboxWhere?.OR ?? []).find((c: any) => c.docType === 'GENERIC_REQUEST');
     assert.ok(head, 'a role holder still gets their own head-step row');
-    assert.deepStrictEqual(head.departmentId, { in: ['D'] });
+    const onTurn = (head.OR ?? []).find((c: any) => c.headTurnUserId?.in);
+    assert.deepStrictEqual(onTurn?.departmentId, { in: ['D'] });
   });
 
   await test('the chosen head is accepted by the same check (reaches the transaction)', async () => {

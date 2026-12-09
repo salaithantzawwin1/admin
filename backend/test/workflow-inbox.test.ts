@@ -184,7 +184,13 @@ async function main() {
     // the head step to exactly the actor's own department
     const head = or.find((c) => c.docType === 'GENERIC_REQUEST');
     assert.ok(head, 'the head step must be listed');
-    assert.deepStrictEqual(head.departmentId, { in: ['dept-a'] }, 'the head step must be filtered to the head\u2019s own department');
+    // sequential routing: the head step is "this department AND I am on turn",
+    // or "this department and not routed yet"
+    const onTurn = (head.OR ?? []).find((c: any) => c.headTurnUserId?.in);
+    const unrouted = (head.OR ?? []).find((c: any) => c.headTurnUserId === null);
+    assert.deepStrictEqual(onTurn?.departmentId, { in: ['dept-a'] }, 'the head step must be filtered to the head\u2019s own department');
+    assert.deepStrictEqual(onTurn?.headTurnUserId.in, ['u-head'], 'and to the reader while they hold the step');
+    assert.deepStrictEqual(unrouted?.departmentId, { in: ['dept-a'] }, 'an unrouted row still reaches the head of the department');
   });
 
   await test('Administration sees Department Head steps across every department', async () => {

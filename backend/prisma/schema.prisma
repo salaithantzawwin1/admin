@@ -623,6 +623,10 @@ model RequestDocument {
   currentLevel Int            @default(0)
   totalLevels  Int            @default(0)
   escalated    Boolean        @default(false)
+  /// sequential head routing: the head who holds the current Department Head step
+  headTurnUserId String?      @db.Uuid
+  /// when that head received the step — the handoff clock starts here
+  headTurnAt     DateTime?
   submittedAt  DateTime?
   archivedAt   DateTime? // soft archive — cancelled >30d are hidden from default lists
   createdAt    DateTime       @default(now())
@@ -642,6 +646,7 @@ model RequestDocument {
 
   @@index([status])
   @@index([requesterId])
+  @@index([headTurnUserId])
   @@map("request_documents")
 }
 

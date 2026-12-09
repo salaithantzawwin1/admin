@@ -158,6 +158,21 @@ export class WorkflowService {
     return employees.map((e) => e.userId).filter((id): id is string => Boolean(id));
   }
 
+  /**
+   * The head who holds this request's Department Head step right now.
+   *
+   * A department or branch can name up to three heads in priority order, but
+   * only one of them holds the step: the first head with an active account.
+   * The others are backups — advanceHeadTurns() passes the step on when the
+   * holder does not act. A null stamp means "not routed yet", so the first
+   * head holds it; that keeps single-head and old in-flight data unchanged.
+   */
+  private async headHolder(departmentId: string | null | undefined, stamped: string | null | undefined): Promise<string | null> {
+    const heads = departmentId ? await this.departmentHeadUserIds(departmentId) : [];
+    if (stamped && heads.includes(stamped)) return stamped;
+    return heads[0] ?? null;
+  }
+
   private async userRoleNames(userId: string): Promise<string[]> {
     const rows = await this.prisma.userRole.findMany({
       where: { userId, role: { name: { not: undefined } } },
@@ -225,17 +240,26 @@ export class WorkflowService {
       this.logger.warn(`notifyApprovers: no step at level ${level} for ${request?.docType} ${requestId}`);
       return;
     }
-    // A Department Head step belongs to the requester's own department, so only
-    // that head (and the Administration office, which signs on their behalf) is
-    // notified — not every head in the organisation.
+    // A Department Head step belongs to the requester's own department, and only
+    // ONE head holds it: the first head with an active account. The backups are
+    // told only when advanceHeadTurns() passes the step on. Administration keeps
+    // its on-behalf coverage.
     let holderIds: string[];
     if (step.roleName === 'DEPARTMENT_HEAD') {
       const heads = request?.departmentId ? await this.departmentHeadUserIds(request.departmentId) : [];
+      // stamp the turn so the handoff clock has a start (a request that already
+      // carries a valid holder keeps it — this is the same body for that person)
+      if (request?.departmentId) {
+        await this.prisma.requestDocument.update({
+          where: { id: requestId },
+          data: { headTurnUserId: heads[0] ?? null, headTurnAt: new Date() },
+        });
+      }
       const administration = await this.prisma.userRole.findMany({
         where: { role: { name: 'ADMINISTRATION' }, user: { status: 'ACTIVE' } },
         select: { userId: true },
       });
-      holderIds = [...heads, ...administration.map((u) => u.userId)];
+      holderIds = [...(heads[0] ? [heads[0]] : []), ...administration.map((u) => u.userId)];
     } else {
       const usersWithRole = await this.prisma.userRole.findMany({
         where: { role: { name: step.roleName }, user: { status: 'ACTIVE' } },
@@ -268,7 +292,7 @@ export class WorkflowService {
   async approverUserIds(requestId: string): Promise<string[]> {
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
-      select: { docType: true, currentLevel: true, requesterId: true, departmentId: true },
+      select: { docType: true, currentLevel: true, requesterId: true, departmentId: true, headTurnUserId: true },
     });
     if (!request) return [];
     const workflow = await this.workflowFor(request.docType as string, await this.amountFor(requestId, request.docType as string));
@@ -276,9 +300,13 @@ export class WorkflowService {
     if (!step) return [];
     // Department Head steps are department-scoped: only that department's head,
     // plus Administration (on-behalf) and SYSTEM_ADMIN, can act.
+    // only the head on turn can act, so only that head's card is fanned out
+    const headOnTurn = step.roleName === 'DEPARTMENT_HEAD'
+      ? await this.headHolder(request.departmentId, request.headTurnUserId)
+      : null;
     const holderIds: string[] = step.roleName === 'DEPARTMENT_HEAD'
       ? [
-          ...(request.departmentId ? await this.departmentHeadUserIds(request.departmentId) : []),
+          ...(headOnTurn ? [headOnTurn] : []),
           ...(await this.prisma.userRole.findMany({
             where: { role: { name: { in: ['ADMINISTRATION', 'SYSTEM_ADMIN'] } }, user: { status: 'ACTIVE' } },
             select: { userId: true },
@@ -756,8 +784,16 @@ export class WorkflowService {
     const isHeadStep = step.roleName === 'DEPARTMENT_HEAD';
     const isAdministration = roles.includes('ADMINISTRATION');
     const isSuperadmin = roles.includes('SYSTEM_ADMIN');
-    const isChosenHead = isHeadStep && (await this.isHeadOf(actor.userId, request.departmentId));
+    // Sequential head routing: one head holds the step at a time. The first head
+    // with an active account holds it; a backup holds it only after the handoff
+    // clock passed it on, so a backup cannot sign early.
+    const onTurn = isHeadStep ? await this.headHolder(request.departmentId, request.headTurnUserId) : null;
+    const isChosenHead = isHeadStep && onTurn !== null && onTurn === actor.userId;
     const actsForHead = isHeadStep && isAdministration && !isChosenHead && !isSuperadmin;
+    // a resolved head who is not on turn yet gets a clear reason, not "requires role"
+    if (isHeadStep && !isSuperadmin && !isAdministration && !isChosenHead && (await this.isHeadOf(actor.userId, request.departmentId))) {
+      throw new ForbiddenException('Another head holds this step right now — it passes to you if they do not act');
+    }
     let actingFor: string | null = null; // delegation: approve on behalf of
     let onBehalfOfDepartment: string | null = null;
     let onBehalfDeptName: string | null = null;
@@ -765,7 +801,7 @@ export class WorkflowService {
       // Administration signing another department's head step: on-behalf
       onBehalfOfDepartment = request.departmentId;
       onBehalfDeptName = (await this.prisma.department.findUnique({ where: { id: request.departmentId }, select: { name: true } }))?.name ?? null;
-      actingFor = (await this.departmentHeadUserIds(request.departmentId))[0] ?? null;
+      actingFor = onTurn;
     }
 
     const isDirect = isSuperadmin || isChosenHead || actsForHead || roles.includes(step.roleName);
@@ -779,6 +815,10 @@ export class WorkflowService {
         // a delegated head keeps that head's department scope
         if (step.roleName === 'DEPARTMENT_HEAD' && !(await this.isHeadOf(delegatorId, request.departmentId))) {
           throw new ForbiddenException('Department Head approval is limited to that head\u2019s own department');
+        }
+        // a delegation is only good while the delegator holds the step
+        if (step.roleName === 'DEPARTMENT_HEAD' && onTurn !== delegatorId) {
+          throw new ForbiddenException('Only the head who holds this step can delegate it right now');
         }
         actingFor = delegatorId;
       } else {
@@ -866,7 +906,7 @@ export class WorkflowService {
    * current workflow step's role (or act via an active delegation). Used by the
    * reject/return paths which the controller-level guards cannot scope per-request.
    */
-  private async assertApproverForStep(request: { id: string; docType: string; currentLevel: number; requesterId?: string; departmentId?: string | null }, actor: Actor) {
+  private async assertApproverForStep(request: { id: string; docType: string; currentLevel: number; requesterId?: string; departmentId?: string | null; headTurnUserId?: string | null }, actor: Actor) {
     // separation of duties: a requester can never act on their own request
     if (request.requesterId === actor.userId) {
       throw new ForbiddenException('You cannot act on your own request');
@@ -883,7 +923,12 @@ export class WorkflowService {
     // included) and signable without the DEPARTMENT_HEAD role;
     // Administration signs on the head's behalf.
     const isHeadStep = step.roleName === 'DEPARTMENT_HEAD';
-    const isChosenHead = isHeadStep && (await this.isHeadOf(actor.userId, request.departmentId));
+    // only the head on turn may reject or return the request
+    const onTurn = isHeadStep ? await this.headHolder(request.departmentId, request.headTurnUserId) : null;
+    const isChosenHead = isHeadStep && onTurn !== null && onTurn === actor.userId;
+    if (isHeadStep && !isSuperadmin && !isAdministration && !isChosenHead && (await this.isHeadOf(actor.userId, request.departmentId))) {
+      throw new ForbiddenException('Another head holds this step right now — it passes to you if they do not act');
+    }
 
     if (isSuperadmin || isChosenHead || (isHeadStep && isAdministration) || roles.includes(step.roleName)) {
       if (isHeadStep && !isSuperadmin && !isAdministration && !isChosenHead) {
@@ -900,6 +945,10 @@ export class WorkflowService {
       if (delegateUserRoles.length > 0) {
         if (step.roleName === 'DEPARTMENT_HEAD' && !(await this.isHeadOf(delegateUserRoles[0].userId, request.departmentId))) {
           throw new ForbiddenException('Department Head approval is limited to that head\u2019s own department');
+        }
+        // a delegation is only good while the delegator holds the step
+        if (step.roleName === 'DEPARTMENT_HEAD' && onTurn !== delegateUserRoles[0].userId) {
+          throw new ForbiddenException('Only the head who holds this step can delegate it right now');
         }
         return;
       }
@@ -1009,9 +1058,10 @@ export class WorkflowService {
         // Department Head steps belong to the requester's own department: only
         // that head and the Administration office (which signs on their behalf)
         // are told — other departments' heads never had this request anyway.
+        const onTurn = step.roleName === 'DEPARTMENT_HEAD' ? await this.headHolder(request.departmentId, request.headTurnUserId) : null;
         const holderIds: string[] = step.roleName === 'DEPARTMENT_HEAD'
           ? [
-              ...(request.departmentId ? await this.departmentHeadUserIds(request.departmentId) : []),
+              ...(onTurn ? [onTurn] : []),
               ...(await this.prisma.userRole.findMany({
                 where: { role: { name: 'ADMINISTRATION' }, user: { status: 'ACTIVE' } },
                 select: { userId: true },
@@ -1126,6 +1176,10 @@ export class WorkflowService {
       }
       return myHeadScopes;
     };
+    // Who can be on turn for this reader: themselves and any head they hold an
+    // active delegation for. A head step shows in the inbox only for that id —
+    // a backup sees it after advanceHeadTurns() passes the step on.
+    const onTurnIds = [actor.userId, ...delegations.map((d) => d.fromUserId)];
 
     // resolve the applicable workflow per docType, then match (docType, level) pairs
     // by role — prevents cross-workflow level leakage (e.g. head seeing CAR requests)
@@ -1153,7 +1207,16 @@ export class WorkflowService {
         if (role === 'DEPARTMENT_HEAD' && !seesAllDepartments) {
           const scopes = await headScopes();
           if (scopes.length === 0) continue;
-          or.push({ docType: docType as RequestDocType, currentLevel: step.level, departmentId: { in: scopes } });
+          or.push({
+            docType: docType as RequestDocType,
+            currentLevel: step.level,
+            // sequential routing: only the head on turn (or an unrouted row) sees
+            // the head step, so a backup's inbox stays empty until its turn
+            OR: [
+              { departmentId: { in: scopes }, headTurnUserId: { in: onTurnIds } },
+              { departmentId: { in: scopes }, headTurnUserId: null },
+            ],
+          });
         } else {
           or.push({ docType: docType as RequestDocType, currentLevel: step.level });
         }
@@ -1167,7 +1230,7 @@ export class WorkflowService {
     if (amountRoutedTypes.length > 0) {
       const amountRoutedPending = await this.prisma.requestDocument.findMany({
         where: { status: 'PENDING_APPROVAL', docType: { in: amountRoutedTypes as RequestDocType[] } },
-        select: { id: true, docType: true, currentLevel: true, departmentId: true },
+        select: { id: true, docType: true, currentLevel: true, departmentId: true, headTurnUserId: true },
       });
       for (const doc of amountRoutedPending) {
         const wf = await this.workflowFor(doc.docType as string, await this.amountFor(doc.id, doc.docType as string));
@@ -1181,6 +1244,8 @@ export class WorkflowService {
         if (role === 'DEPARTMENT_HEAD' && !seesAllDepartments) {
           const scopes = await headScopes();
           if (!doc.departmentId || !scopes.includes(doc.departmentId)) continue;
+          // sequential routing: a backup sees it only after the step passes on
+          if (doc.headTurnUserId && !onTurnIds.includes(doc.headTurnUserId)) continue;
         }
         or.push({ id: doc.id });
       }
@@ -1249,6 +1314,82 @@ export class WorkflowService {
       });
     }
     if (stale.length > 0) console.log(`[workflow] escalated ${stale.length} stale request(s)`);
+  }
+
+  /**
+   * Sequential head routing: a Department Head step sits with one head at a
+   * time. When the head on turn does not act within HEAD_HANDOFF_AFTER_HOURS
+   * (default 24), the step passes to the next head in priority order and that
+   * head is notified. The last head keeps it — the Management escalation above
+   * still applies. Runs hourly, so the real wait is the limit plus up to 1h.
+   */
+  @Cron(CronExpression.EVERY_HOUR)
+  async advanceHeadTurns() {
+    const hours = Number(process.env.HEAD_HANDOFF_AFTER_HOURS || 24);
+    const cutoff = new Date(Date.now() - hours * 3600 * 1000);
+    const waiting = await this.prisma.requestDocument.findMany({
+      where: { status: 'PENDING_APPROVAL', headTurnAt: { lt: cutoff } },
+      select: { id: true, docNumber: true, docType: true, currentLevel: true, departmentId: true, headTurnUserId: true },
+      take: 100,
+    });
+    let moved = 0;
+    for (const request of waiting) {
+      const wf = await this.workflowFor(request.docType as string, await this.amountFor(request.id, request.docType as string));
+      const step = wf?.steps.find((s) => s.level === request.currentLevel);
+      if (!step || step.roleName !== 'DEPARTMENT_HEAD') continue;
+      const heads = request.departmentId ? await this.departmentHeadUserIds(request.departmentId) : [];
+      const current = request.headTurnUserId && heads.includes(request.headTurnUserId) ? request.headTurnUserId : heads[0];
+      if (!current) continue;
+      const next = heads[heads.indexOf(current) + 1];
+      const now = new Date();
+      if (!next) {
+        // the last head keeps the step; re-stamp so this row stops being scanned
+        await this.prisma.requestDocument.update({ where: { id: request.id }, data: { headTurnUserId: current, headTurnAt: now } });
+        continue;
+      }
+      await this.prisma.requestDocument.update({ where: { id: request.id }, data: { headTurnUserId: next, headTurnAt: now } });
+      moved++;
+      await this.notifications.notify({
+        userId: next, type: 'SUBMITTED',
+        title: `Request ${request.docNumber} needs approval`,
+        body: `${hours}h with no decision at the head step — it passed to you as the next head`,
+        link: `/requests/${request.id}`, requestId: request.id,
+      });
+      await this.audit.log({
+        action: 'HEAD_STEP_PASSED', module: 'WORKFLOW', recordId: request.id,
+        oldValue: { head: current }, newValue: { head: next, afterHours: hours },
+      });
+    }
+    if (moved > 0) this.logger.log(`passed ${moved} head step(s) to the next head after ${hours}h`);
+  }
+
+  /**
+   * One-time backfill for requests that were already waiting at a Department
+   * Head step before sequential routing existed. Stamp the first head with an
+   * active account and start the handoff clock, so only that head holds the
+   * step. Idempotent — a row that already carries a stamp is left alone.
+   */
+  async backfillHeadTurns() {
+    const pending = await this.prisma.requestDocument.findMany({
+      where: { status: 'PENDING_APPROVAL', headTurnUserId: null },
+      select: { id: true, docType: true, currentLevel: true, departmentId: true },
+    });
+    let stamped = 0;
+    for (const request of pending) {
+      if (!request.departmentId) continue;
+      const wf = await this.workflowFor(request.docType as string, await this.amountFor(request.id, request.docType as string));
+      const step = wf?.steps.find((s) => s.level === request.currentLevel);
+      if (!step || step.roleName !== 'DEPARTMENT_HEAD') continue;
+      const heads = await this.departmentHeadUserIds(request.departmentId);
+      if (!heads[0]) continue;
+      await this.prisma.requestDocument.update({
+        where: { id: request.id },
+        data: { headTurnUserId: heads[0], headTurnAt: new Date() },
+      });
+      stamped++;
+    }
+    this.logger.log(`stamped ${stamped} pending head step(s) with the first head`);
+    return stamped;
   }
 
   private async mustFind(id: string) {
