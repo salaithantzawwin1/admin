@@ -598,7 +598,21 @@ export default function Employees() {
 
       {/* Edit modal */}
       {edit && (
-        <Modal title={`Edit employee — ${edit.employeeNo}`} error={modalError && !editUsernameError ? modalError : null} wide onClose={() => { setEdit(null); setModalError(''); }}>
+        <Modal
+          title={`Edit employee — ${edit.employeeNo}`}
+          error={modalError && !editUsernameError ? modalError : null}
+          wide
+          onClose={() => { setEdit(null); setModalError(''); }}
+          footer={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {editIssue && <div className="mr-auto text-xs text-amber-700" role="status">{editIssue}</div>}
+              <Button variant="ghost" onClick={() => setEdit(null)}>Cancel</Button>
+              <Button onClick={saveEdit} disabled={!!editIssue} title={editIssue ?? undefined}>
+                Save Changes
+              </Button>
+            </div>
+          }
+        >
           <div className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -790,18 +804,6 @@ export default function Employees() {
                 )}
               </div>
             )}
-            {/* stays in view while the account panel makes the dialog taller than the screen */}
-            <div className="sticky bottom-0 -mx-4 sm:-mx-5 px-4 sm:px-5 py-3 mt-3 bg-white border-t border-gray-100 flex flex-wrap items-center justify-end gap-2">
-              {editIssue && <div className="mr-auto text-xs text-amber-700" role="status">{editIssue}</div>}
-              <Button variant="ghost" onClick={() => setEdit(null)}>Cancel</Button>
-              <Button
-                onClick={saveEdit}
-                disabled={!!editIssue}
-                title={editIssue ?? undefined}
-              >
-                Save Changes
-              </Button>
-            </div>
           </div>
         </Modal>
       )}
