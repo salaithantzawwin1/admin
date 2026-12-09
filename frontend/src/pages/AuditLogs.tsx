@@ -136,7 +136,7 @@ function FieldValue({ value, field }: { value: unknown; field?: string }) {
   if (typeof value === 'number') return <span>{value.toLocaleString()}</span>;
   if (typeof value === 'string') {
     if (isIsoDate(value)) return <span>{fmtDateTime(value)}</span>;
-    if (isUuid(value)) return <span className="font-mono text-[11px]">{value}</span>;
+    if (isUuid(value)) return <span className="font-mono text-[11px]" title={value}>{value.slice(0, 8)}…</span>;
     return <span className="break-words">{value}</span>;
   }
   return <span className="font-mono text-[11px] break-all">{JSON.stringify(value)}</span>;
