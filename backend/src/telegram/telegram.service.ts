@@ -2871,6 +2871,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const chatId = user.telegramChatId;
+    // Same silence problem as no-chat, from the config side: with Telegram
+    // disabled (or no bot token) call() returns null without a warn, so a
+    // skipped mirror again looked exactly like a delivered one. Log the
+    // skip with its reason before attempting the send.
+    const { token, enabled } = await this.config();
+    if (!token || !enabled) {
+      this.logger.log(
+        `telegram mirror skipped user=${userId} type=${type ?? '-'} reason=${!token ? 'no-token' : 'disabled'} chatId=${chatId} title=${JSON.stringify(title)}`,
+      );
+      return;
+    }
     const sent = await this.sendToChat(chatId, title, body, link);
     // Success proof in the log: before this, a delivered mirror left NO trace
     // and the only evidence was the absence of a `Telegram sendMessage failed` warn.

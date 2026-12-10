@@ -9,6 +9,12 @@
  *
  *   telegram mirror sent user=<id> type=<type|- > chatId=<id> messageId=<id> title="..."
  *
+ * Skips log too, with the reason, so a mirror that never left the server is
+ * distinguishable from one Telegram accepted:
+ *
+ *   telegram mirror skipped user=<id> type=<type|- > reason=no-chat title="..."
+ *   telegram mirror skipped user=<id> type=<type|- > reason=no-token|disabled chatId=<id> title="..."
+ *
  * Mock Prisma + stubbed fetch, REAL TelegramService.mirrorToUser / sendToChat
  * / call. No DB, no real Telegram.
  *
@@ -38,13 +44,22 @@ const { TelegramService } = require('../src/telegram/telegram.service');
 const USER = 'user-1';
 const CHAT = '815361868';
 
-function build(opts: { bound?: boolean; ok?: boolean; messageId?: number; fetchThrows?: boolean } = {}) {
+function build(opts: {
+  bound?: boolean;
+  ok?: boolean;
+  messageId?: number;
+  fetchThrows?: boolean;
+  token?: string | null;
+  enabled?: boolean;
+} = {}) {
   const prisma: any = {
     systemSetting: {
-      findMany: async () => [
-        { key: 'telegram.bot_token', value: 'test-token' },
-        { key: 'telegram.enabled', value: 'true' },
-      ],
+      findMany: async () => {
+        const rows: Array<{ key: string; value: string }> = [];
+        if (opts.token !== null) rows.push({ key: 'telegram.bot_token', value: opts.token ?? 'test-token' });
+        rows.push({ key: 'telegram.enabled', value: String(opts.enabled ?? true) });
+        return rows;
+      },
       findUnique: async () => null,
     },
     user: {
@@ -88,6 +103,7 @@ function build(opts: { bound?: boolean; ok?: boolean; messageId?: number; fetchT
     warns,
     sentPayloads,
     mirrorLogs: () => logs.filter((l) => l.includes('telegram mirror sent')),
+    skippedLogs: () => logs.filter((l) => l.includes('telegram mirror skipped')),
     restore: () => {
       global.fetch = realFetch;
     },
@@ -251,6 +267,51 @@ async function main() {
       assert.strictEqual(skipped.length, 1);
       assert.ok(skipped[0].includes('type=-'), 'type falls back to -');
       assert.ok(skipped[0].includes('reason=no-chat'));
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('disabled Telegram logs a skipped line with reason=disabled and sends nothing', async () => {
+    const h = build({ enabled: false });
+    try {
+      await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'CAR_ADMIN_EDITED');
+      assert.strictEqual(h.sentPayloads.length, 0, 'no Telegram call while disabled');
+      assert.strictEqual(h.mirrorLogs().length, 0, 'no false success log');
+      const skipped = h.skippedLogs();
+      assert.strictEqual(skipped.length, 1, 'exactly one skipped line');
+      assert.ok(skipped[0].includes(`user=${USER}`), 'user in skipped log');
+      assert.ok(skipped[0].includes('type=CAR_ADMIN_EDITED'), 'type in skipped log');
+      assert.ok(skipped[0].includes('reason=disabled'), 'reason in skipped log');
+      assert.ok(skipped[0].includes(`chatId=${CHAT}`), 'chatId in skipped log');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('a missing bot token logs a skipped line with reason=no-token', async () => {
+    const h = build({ token: null });
+    try {
+      await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'TRIP_COMPLETED');
+      assert.strictEqual(h.sentPayloads.length, 0, 'no Telegram call without a token');
+      assert.strictEqual(h.mirrorLogs().length, 0);
+      const skipped = h.skippedLogs();
+      assert.strictEqual(skipped.length, 1);
+      assert.ok(skipped[0].includes('reason=no-token'), 'reason in skipped log');
+      assert.ok(skipped[0].includes('type=TRIP_COMPLETED'));
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('no token while disabled reports reason=no-token (token checked first)', async () => {
+    const h = build({ token: null, enabled: false });
+    try {
+      await h.svc.mirrorToUser(USER, 'Title');
+      const skipped = h.skippedLogs();
+      assert.strictEqual(skipped.length, 1);
+      assert.ok(skipped[0].includes('reason=no-token'));
+      assert.ok(skipped[0].includes('type=-'), 'type falls back to -');
     } finally {
       h.restore();
     }
