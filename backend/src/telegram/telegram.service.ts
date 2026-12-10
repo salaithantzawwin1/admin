@@ -249,6 +249,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       return json.result ?? null;
     } catch (err) {
       this.logger.warn(`Telegram ${method} error: ${(err as Error).message}`);
+      // The request never reached Telegram (network), unlike a refusal above —
+      // keep the distinction for callers that log per-message: tagged below.
+      this.lastCallNetworkError = true;
       return null;
     }
   }
@@ -2882,7 +2885,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       );
       return;
     }
-    const sent = await this.sendToChat(chatId, title, body, link);
+    const { result: sent, networkError } = await this.sendToChat(chatId, title, body, link);
     // Success proof in the log: before this, a delivered mirror left NO trace
     // and the only evidence was the absence of a `Telegram sendMessage failed` warn.
     if (sent) {
@@ -2891,12 +2894,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       );
       return;
     }
-    // Telegram refused the send (chat not found, user blocked the bot, ...).
-    // call() already warns with its own description; this line ties that
-    // refusal to the user/type/title that caused it, so a rejected mirror is
-    // findable next to the sent/skipped lines instead of only in a bare warn.
+    // Why the mirror did not land, in the same line shape as the other skips:
+    //  - networkError: fetch threw, Telegram never answered (also covers a
+    //    body-read failure);
+    //  - rejected: Telegram answered ok:false (chat not found, user blocked
+    //    the bot, ...) — call() already warns with its own description.
+    // Tying either to user/type/title here keeps every mirror outcome findable
+    // on one grep, instead of network failures hiding in a bare error warn.
     this.logger.log(
-      `telegram mirror skipped user=${userId} type=${type ?? '-'} reason=rejected chatId=${chatId} title=${JSON.stringify(title)}`,
+      `telegram mirror skipped user=${userId} type=${type ?? '-'} reason=${networkError ? 'network-error' : 'rejected'} chatId=${chatId} title=${JSON.stringify(title)}`,
     );
   }
 
@@ -3612,6 +3618,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    */
   odoPhotoRef?: { afterStore: (assignmentId: string, photo: { buffer: Buffer; size: number }) => void };
 
+  /** Set by call()'s catch: the last API attempt died on the network, not a refusal. Reset per send. */
+  private lastCallNetworkError = false;
+
   /** Shared notification payload — text plus an optional "Open in AMS" deep link. */
   private async sendToChat(chatId: string, title: string, body?: string, link?: string) {
     const lines = [`🔔 ${escapeHtml(title)}`];
@@ -3622,12 +3631,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       : undefined;
     // Telegram's result (message_id) on success, null on failure/disabled —
     // callers must not treat "no throw" as proof the message was sent.
-    return this.call<{ message_id?: number }>('sendMessage', {
+    // networkError separates a transport failure (fetch threw, Telegram never
+    // answered) from an ok:false refusal, so callers can log them apart.
+    this.lastCallNetworkError = false;
+    const result = await this.call<{ message_id?: number }>('sendMessage', {
       chat_id: chatId,
       text: lines.join('\n'),
       link_preview_options: { is_disabled: true },
       ...(keyboard ? { reply_markup: keyboard } : {}),
     });
+    return result ? { result, networkError: false } : { result: null, networkError: this.lastCallNetworkError };
   }
 
   /** Optional public AMS URL for deep links (system setting telegram.web_url). */

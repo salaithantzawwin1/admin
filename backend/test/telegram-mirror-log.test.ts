@@ -16,9 +16,10 @@
  *   telegram mirror skipped user=<id> type=<type|- > reason=no-token|disabled chatId=<id> title="..."
  *   telegram mirror skipped user=<id> type=<type|- > reason=rejected chatId=<id> title="..."
  *
- * `rejected` means the send was attempted and Telegram refused it (chat not
- * found, the user blocked the bot, ...). call() still warns with Telegram's
- * own description; the rejected line carries the user/type/title.
+ * `rejected` means Telegram answered ok:false (chat not found, the user
+ * blocked the bot, ...); call() still warns with Telegram's own description.
+ * `network-error` means fetch threw and Telegram never answered, so the two
+ * are told apart in the log instead of both reading as a refusal.
  *
  * Mock Prisma + stubbed fetch, REAL TelegramService.mirrorToUser / sendToChat
  * / call. No DB, no real Telegram.
@@ -244,12 +245,18 @@ async function main() {
     }
   });
 
-  await test('a network throw logs NO success line', async () => {
+  await test('a network throw logs NO success line but a skipped line with reason=network-error (error warn kept)', async () => {
     const h = build({ fetchThrows: true });
     try {
       await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'CAR_ADMIN_EDITED');
       assert.strictEqual(h.mirrorLogs().length, 0);
       assert.ok(h.warns.some((w) => w.includes('sendMessage error')), 'error warn kept');
+      const skipped = h.skippedLogs();
+      assert.strictEqual(skipped.length, 1, 'exactly one network-error line');
+      assert.ok(skipped[0].includes(`user=${USER}`), 'user in network-error log');
+      assert.ok(skipped[0].includes('type=CAR_ADMIN_EDITED'), 'type in network-error log');
+      assert.ok(skipped[0].includes('reason=network-error'), 'reason=network-error, not rejected');
+      assert.ok(skipped[0].includes(`chatId=${CHAT}`), 'chatId in network-error log');
     } finally {
       h.restore();
     }
