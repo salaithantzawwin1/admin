@@ -269,6 +269,12 @@ export default function CarRequests() {
   const [ackingId, setAckingId] = useState('');
   const navigate = useNavigate();
   const canAssign = hasPermission('cars.assign');
+  // Each filter reads another module's data, and the backend guards it there:
+  // /fleet/drivers needs fleet.read, /org/departments needs departments.read.
+  // A cars.assign holder without them used to get an EMPTY dropdown (the 403
+  // was swallowed by .catch) — show only the filters whose data they can read.
+  const canFilterByDriver = hasPermission('fleet.read');
+  const canFilterByDept = hasPermission('departments.read');
 
   const load = useCallback(() => {
     // cars.assign holders (Administration) see every car request; requesters see their own only
@@ -315,9 +321,13 @@ export default function CarRequests() {
   // people who can see them load the lists (a requester keeps the search box).
   useEffect(() => {
     if (!canAssign) return;
-    api<{ id: string; name: string }[]>('/org/departments').then(setDeptOptions).catch(() => setDeptOptions([]));
-    api<{ id: string; name: string }[]>('/fleet/drivers').then(setDriverOptions).catch(() => setDriverOptions([]));
-  }, [canAssign]);
+    if (canFilterByDept) {
+      api<{ id: string; name: string }[]>('/org/departments').then(setDeptOptions).catch(() => setDeptOptions([]));
+    }
+    if (canFilterByDriver) {
+      api<{ id: string; name: string }[]>('/fleet/drivers').then(setDriverOptions).catch(() => setDriverOptions([]));
+    }
+  }, [canAssign, canFilterByDept, canFilterByDriver]);
 
   // Split the Administration queue: trips that can still be served, versus trips
   // whose window already ended with no car ever assigned. The stale ones stay in
@@ -606,6 +616,7 @@ export default function CarRequests() {
                 aria-label="Search car requests"
               />
             </div>
+            {canFilterByDept && (
             <div className="sm:w-52">
               <Select
                 value={filters.departmentId}
@@ -621,6 +632,8 @@ export default function CarRequests() {
                 ))}
               </Select>
             </div>
+            )}
+            {canFilterByDriver && (
             <div className="sm:w-52">
               <Select
                 value={filters.driverId}
@@ -636,6 +649,7 @@ export default function CarRequests() {
                 ))}
               </Select>
             </div>
+            )}
             {(filters.q || filters.departmentId || filters.driverId) && (
               <button
                 type="button"
