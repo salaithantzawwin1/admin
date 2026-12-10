@@ -150,12 +150,30 @@ async function main() {
     }
   });
 
-  await test('an unbound user sends nothing and logs nothing', async () => {
+  await test('an unbound user sends nothing but logs a skipped line with user and type', async () => {
     const h = build({ bound: false });
     try {
       await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'CAR_ADMIN_EDITED');
       assert.strictEqual(h.sentPayloads.length, 0, 'no Telegram call without a chat id');
-      assert.strictEqual(h.mirrorLogs().length, 0);
+      assert.strictEqual(h.mirrorLogs().length, 0, 'no false success log');
+      const skipped = h.logs.filter((l: string) => l.includes('telegram mirror skipped'));
+      assert.strictEqual(skipped.length, 1, 'exactly one skipped line');
+      assert.ok(skipped[0].includes(`user=${USER}`), 'user in skipped log');
+      assert.ok(skipped[0].includes('type=CAR_ADMIN_EDITED'), 'type in skipped log');
+      assert.ok(skipped[0].includes('reason=no-chat'), 'reason in skipped log');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('an unbound user without a type logs type=- in the skipped line', async () => {
+    const h = build({ bound: false });
+    try {
+      await h.svc.mirrorToUser(USER, 'Title');
+      const skipped = h.logs.filter((l: string) => l.includes('telegram mirror skipped'));
+      assert.strictEqual(skipped.length, 1);
+      assert.ok(skipped[0].includes('type=-'), 'type falls back to -');
+      assert.ok(skipped[0].includes('reason=no-chat'));
     } finally {
       h.restore();
     }

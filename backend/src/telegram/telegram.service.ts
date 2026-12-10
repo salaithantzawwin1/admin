@@ -2862,7 +2862,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    */
   async mirrorToUser(userId: string, title: string, body?: string, link?: string, type?: string) {
     const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { telegramChatId: true } });
-    if (!user?.telegramChatId) return;
+    if (!user?.telegramChatId) {
+      // Proof of the skip too: without this line a skipped mirror is
+      // indistinguishable from a delivered one (no sent log, no fail warn).
+      this.logger.log(
+        `telegram mirror skipped user=${userId} type=${type ?? '-'} reason=no-chat title=${JSON.stringify(title)}`,
+      );
+      return;
+    }
     const chatId = user.telegramChatId;
     const sent = await this.sendToChat(chatId, title, body, link);
     // Success proof in the log: before this, a delivered mirror left NO trace
