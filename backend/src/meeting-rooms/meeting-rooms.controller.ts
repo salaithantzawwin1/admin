@@ -118,7 +118,10 @@ export class MeetingRoomsController {
     return this.rooms.adminShiftTime(requestId, body, this.actor(req));
   }
 
-  @RequirePermissions(PERMISSIONS.MEETING_ROOMS_ASSIGN)
+  // END on the web: the requester ends their OWN live meeting early, and
+  // Administration (meeting-rooms.assign) ends any live one — the service
+  // re-checks both, so the permission guard below is only the first gate
+  // for admins; the requester passes it through the service rule.
   @Post('requests/:requestId/complete')
   complete(@Req() req, @Param('requestId') requestId: string) {
     return this.rooms.complete(requestId, this.actor(req));

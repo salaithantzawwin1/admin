@@ -2,6 +2,7 @@ import { Module, OnModuleInit } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { WorkflowModule, WorkflowService } from '../workflow/workflow.module';
 import { TelegramModule } from '../telegram/telegram.module';
+import { TelegramService } from '../telegram/telegram.service';
 import { MeetingRoomsController } from './meeting-rooms.controller';
 import { MeetingRoomsService } from './meeting-rooms.service';
 
@@ -11,7 +12,11 @@ import { MeetingRoomsService } from './meeting-rooms.service';
   providers: [MeetingRoomsService],
 })
 export class MeetingRoomsModule implements OnModuleInit {
-  constructor(private rooms: MeetingRoomsService, private workflow: WorkflowService) {}
+  constructor(
+    private rooms: MeetingRoomsService,
+    private workflow: WorkflowService,
+    private telegram: TelegramService,
+  ) {}
 
   /** Requester-initiated cancel of an approved meeting → module cleanup + notifications. */
   onModuleInit() {
@@ -22,5 +27,11 @@ export class MeetingRoomsModule implements OnModuleInit {
     this.workflow.registerFinalApproveHook('MEETING_ROOM_REQUEST', (requestId) =>
       this.rooms.notifySupportTeams(requestId),
     );
+    // 🏁 Telegram "End meeting" card button (mtgend:<requestId>) — same wired
+    // ref pattern as cars' approvals/etaRef, avoiding a module cycle.
+    this.telegram.meetingEndRef = {
+      complete: (requestId, actor) => this.rooms.complete(requestId, actor),
+      canComplete: (requestId, actor) => this.rooms.canComplete(requestId, actor),
+    };
   }
 }

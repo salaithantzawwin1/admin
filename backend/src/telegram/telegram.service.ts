@@ -160,6 +160,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   };
   /** AnnouncementsService (wired by AnnouncementsModule) — audience checks for ack buttons. */
   announcementsRef?: { listMine(actor: { userId: string; username: string }): Promise<Array<{ id: string }>> };
+  /** 🏁 Meeting "End meeting" button (wired by MeetingRoomsModule → MeetingRoomsService.complete). */
+  meetingEndRef?: {
+    complete(requestId: string, actor: { userId: string; username: string }): Promise<unknown>;
+    canComplete(requestId: string, actor: { userId: string; username: string }): Promise<boolean>;
+  };
   private polling = false;
   private loop: Promise<void> | null = null;
   private lastConfigCheck = 0;
@@ -397,6 +402,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           u.callback_query.id,
           u.callback_query.message?.message_id,
         ).catch((err) => this.logger.warn(`requester delay failed: ${(err as Error).message}`));
+        return;
+      }
+      // 🏁 meeting "End meeting" button (mtgend:<requestId>) — the requester
+      // taps it when the meeting actually ends; the service re-checks owner/admin
+      if (u.callback_query.data.startsWith('mtgend:')) {
+        await this.handleMeetingEnd(u.callback_query.data.slice('mtgend:'.length), String(u.callback_query.from.id), u.callback_query.id).catch((err) =>
+          this.logger.warn(`meeting end failed: ${(err as Error).message}`),
+        );
         return;
       }
       // announcement acknowledge buttons (anack:<announcementId>)
@@ -1153,6 +1166,58 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * must be bound to a user who is in the announcement's audience — upserts
    * the ack timestamp, repaints the button, and tells Administration in-app.
    */
+  /**
+   * 🏁 "End meeting" on the room-assigned card (mtgend:<requestId>). The chat
+   * must be bound to the requester (or a user with meeting-rooms.assign);
+   * MeetingRoomsService.complete re-checks the same rule, so a forwarded tap
+   * cannot end someone else's meeting. On success the room frees at once.
+   */
+  private async handleMeetingEnd(requestId: string, fromChatId: string, callbackId: string) {
+    const reply = (text: string) => this.call('answerCallbackQuery', { callback_query_id: callbackId, text });
+    if (!this.meetingEndRef) {
+      await reply('Meeting handler not ready');
+      return;
+    }
+    const user = await this.prisma.user.findFirst({ where: { telegramChatId: fromChatId }, select: { id: true, fullName: true } });
+    if (!user) {
+      await reply('This Telegram chat is not linked to an AMS account');
+      return;
+    }
+    const actor = { userId: user.id, username: user.fullName };
+    const req = await this.prisma.requestDocument.findUnique({
+      where: { id: requestId },
+      select: { status: true, docNumber: true },
+    });
+    if (!req) {
+      await reply('Meeting request not found');
+      return;
+    }
+    if (req.status !== 'IN_PROGRESS') {
+      await reply(req.status === 'COMPLETED' ? 'This meeting has already ended ✓' : 'This meeting is not live right now');
+      return;
+    }
+    if (!(await this.meetingEndRef.canComplete(requestId, actor))) {
+      await reply('Only the requester or Administration can end this meeting');
+      return;
+    }
+    try {
+      await this.meetingEndRef.complete(requestId, actor);
+    } catch (e) {
+      await reply((e as Error).message || 'Could not end the meeting');
+      return;
+    }
+    // repaint the card button as done, like the announcement ack
+    const msgId = this.callbackMessages.get(`${fromChatId}:${callbackId}`);
+    if (msgId) {
+      await this.call('editMessageReplyMarkup', {
+        chat_id: fromChatId,
+        message_id: msgId,
+        reply_markup: { inline_keyboard: [[{ text: '✅ Meeting ended', callback_data: 'noop' }]] },
+      }).catch(() => undefined);
+    }
+    await reply(`✓ Meeting ${req.docNumber} ended — room freed`);
+  }
+
   private async handleAnnouncementAck(announcementId: string, fromChatId: string, callbackId: string) {
     const user = await this.prisma.user.findFirst({ where: { telegramChatId: fromChatId }, select: { id: true, fullName: true } });
     if (!user) {

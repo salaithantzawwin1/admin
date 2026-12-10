@@ -277,9 +277,9 @@ export class MeetingRoomsService {
     return `https://calendar.google.com/calendar/render?${params.toString()}`;
   }
 
-  /** Telegram HTML card for a room assignment — details + Add-to-calendar button. */
+  /** Telegram HTML card for a room assignment — details + Add-to-calendar link. */
   private meetingCalendarCard(
-    request: { docNumber: string; requester: { telegramChatId: string | null } },
+    request: { id: string; docNumber: string; requester: { telegramChatId: string | null } },
     mr: { title: string; startTime: Date; endTime: Date; attendees: number },
     room: { name: string; location: string | null },
   ): string {
@@ -390,10 +390,19 @@ export class MeetingRoomsService {
       link: `/requests/${requestId}`, requestId,
     });
 
-    // Telegram card gets a one-tap "Add to calendar" button — fewer no-shows
-    await this.telegram
-      .sendRaw(request.requester.telegramChatId ?? '', this.meetingCalendarCard(request, mr, room))
-      .catch(() => undefined);
+    // Telegram card: Add-to-calendar link in the body + a live "End meeting"
+    // button (mtgend:<requestId>) the requester taps the moment the meeting
+    // actually ends, instead of the room sitting IN_USE until auto-complete.
+    // Only sent to a bound requester — an unbound chat id would fail anyway.
+    if (request.requester.telegramChatId) {
+      await this.telegram
+        .sendRaw(request.requester.telegramChatId, this.meetingCalendarCard(request, mr, room), {
+          reply_markup: {
+            inline_keyboard: [[{ text: '🏁 End meeting', callback_data: `mtgend:${request.id}` }]],
+          },
+        })
+        .catch(() => undefined);
+    }
 
     await this.audit.log({
       userId: actor.userId, username: actor.username,
@@ -467,6 +476,25 @@ export class MeetingRoomsService {
     return { success: true };
   }
 
+  /**
+   * May this actor END (complete) the meeting? The requester ends their OWN
+   * meeting early (the room frees the moment the meeting actually ends, not
+   * at the booked endTime); anyone with meeting-rooms.assign may end any
+   * live meeting. The system auto-complete actor (userId '' / username
+   * 'system') is allowed internally. Shared by the web endpoint and the
+   * Telegram `mtgend:` callback so both enforce the same rule.
+   */
+  async canComplete(requestId: string, actor: Actor): Promise<boolean> {
+    if (!actor.userId && actor.username === 'system') return true;
+    const request = await this.prisma.requestDocument.findUnique({
+      where: { id: requestId },
+      select: { requesterId: true },
+    });
+    if (!request) return false;
+    if (request.requesterId === actor.userId) return true;
+    return this.permissions.userHas(actor.userId, 'meeting-rooms.assign').catch(() => false);
+  }
+
   /** Mark a live meeting as COMPLETED and free the assigned room. */
   async complete(requestId: string, actor: Actor) {
     const request = await this.prisma.requestDocument.findUnique({
@@ -476,6 +504,11 @@ export class MeetingRoomsService {
     if (!request || !request.meetingRequest) throw new NotFoundException('Meeting request not found');
     if (request.status !== 'IN_PROGRESS') {
       throw new BadRequestException(`Only IN_PROGRESS meetings can be completed (current: ${request.status})`);
+    }
+    // the requester may end their OWN meeting; Administration (with
+    // meeting-rooms.assign) may end any live one — nobody else
+    if (!(await this.canComplete(requestId, actor))) {
+      throw new ForbiddenException('Only the requester or Administration can end this meeting');
     }
 
     const mr = request.meetingRequest;

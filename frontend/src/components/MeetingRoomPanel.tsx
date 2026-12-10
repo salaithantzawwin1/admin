@@ -32,9 +32,11 @@ interface Room {
 export function MeetingRoomPanel({
   requestId,
   status,
+  isOwner,
 }: {
   requestId: string;
   status: string;
+  isOwner?: boolean;
 }) {
   const [mr, setMr] = useState<MeetingRequest | null>(null);
   const [rooms, setRooms] = useState<Room[]>([]);
@@ -79,6 +81,9 @@ export function MeetingRoomPanel({
   // back to the APPROVED unassigned queue — backend reverts the doc status)
   const showChangeRoom = canAssign && status === 'IN_PROGRESS' && !!mr.room;
   const showComplete = canAssign && status === 'IN_PROGRESS';
+  // The requester ends their OWN live meeting early — visible outside the
+  // Administration disclosure, so END is never buried behind admin controls.
+  const showEndMine = !!isOwner && status === 'IN_PROGRESS';
 
   return (
     <Card className="p-5 mb-5">
@@ -154,6 +159,14 @@ export function MeetingRoomPanel({
           </div>
         </div>
       </div>
+
+      {showEndMine && (
+        <div className="flex flex-wrap gap-2 items-center border-t border-gray-100 pt-4 mt-4">
+          <div className="text-xs font-semibold text-gray-500 uppercase">Your meeting</div>
+          <Button onClick={() => setConfirmComplete(true)}>🏁 End meeting</Button>
+          <span className="text-xs text-gray-400">Ends the meeting now and frees the room for others.</span>
+        </div>
+      )}
 
       {showAdminControls && (
         <Disclosure title="Administration — plan change">

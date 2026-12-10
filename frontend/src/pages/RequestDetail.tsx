@@ -330,7 +330,7 @@ export default function RequestDetail() {
           )}
 
           {detail.docType === 'MEETING_ROOM_REQUEST' && (
-            <MeetingRoomPanel requestId={detail.id} status={detail.status} />
+            <MeetingRoomPanel requestId={detail.id} status={detail.status} isOwner={detail.isOwner} />
           )}
 
           {detail.docType === 'PURCHASE_REQUEST' && <PurchaseRequestPanel requestId={detail.id} />}
