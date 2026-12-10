@@ -73,6 +73,7 @@ export type NavIconName =
   | 'x'
   | 'check'
   | 'star'
+  | 'pencil'
   | 'trash';
 
 const glyphs: Record<NavIconName, ReactNode> = {
@@ -360,6 +361,12 @@ const glyphs: Record<NavIconName, ReactNode> = {
     <>
       <path d="M20 12a8 8 0 1 1-2.4-5.7" />
       <path d="M20 3.5V8h-4.5" />
+    </>
+  ),
+  pencil: (
+    <>
+      <path d="M16.8 3.8a2.2 2.2 0 0 1 3.1 0l.2.2a2.2 2.2 0 0 1 0 3.1L8.6 18.6l-4.3 1.1 1.1-4.3z" />
+      <path d="m14.7 5.9 3.1 3.2" />
     </>
   ),
   undo: (

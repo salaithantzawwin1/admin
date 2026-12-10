@@ -41,6 +41,8 @@ const TYPE_META: Record<string, { icon: NavIconName; cls: string }> = {
   // ⏰ a wait that is still running: the requester's own "I'm 15/30 min late"
   // report and a driver ETA both land here — amber, never the grey fallback
   CAR_ETA_SET: { icon: 'clock', cls: 'bg-amber-100 text-amber-700' },
+  // ✏️ Administration changed the trip's own words on a live trip
+  CAR_ADMIN_EDITED: { icon: 'pencil', cls: 'bg-amber-100 text-amber-700' },
   // scheduled start arrived with approval still outstanding (or no car assigned)
   START_PASSED: { icon: 'clock', cls: 'bg-amber-100 text-amber-700' },
   // meetings

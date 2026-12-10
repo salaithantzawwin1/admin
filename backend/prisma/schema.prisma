@@ -381,6 +381,8 @@ enum NotificationType {
   CAR_DRIVER_ARRIVED
   CAR_DRIVER_RETURNED
   CAR_ETA_SET
+  /// Administration changed the trip's own words (destination / purpose / passengers)
+  CAR_ADMIN_EDITED
   /// the driver reports the requester never showed up at the pickup point
   CAR_NO_SHOW
   /// the requester who asked for a wait actually turned up (driver stamp)

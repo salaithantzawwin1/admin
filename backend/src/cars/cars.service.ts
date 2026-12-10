@@ -420,7 +420,7 @@ export class CarsService {
     // the old place.
     if (request.status !== 'COMPLETED') {
       await this.notifications.notify({
-        userId: request.requesterId, type: 'RETURNED' as never,
+        userId: request.requesterId, type: 'CAR_ADMIN_EDITED' as never,
         title: `Request ${request.docNumber} updated by Administration`,
         body: changes.map((c) => `${c.field}: ${c.from} → ${c.to}`).join(' · '),
         link: `/requests/${requestId}`, requestId,
@@ -2615,7 +2615,7 @@ export class CarsService {
       newValue: { start, end },
     });
     await this.notifications.notify({
-      userId: request.requesterId, type: 'RETURNED' as never,
+      userId: request.requesterId, type: 'CAR_ADMIN_EDITED' as never,
       title: `Request ${request.docNumber} time changed by Administration`,
       body: `New schedule: ${yangonShort(start)} → ${yangonShort(end)}.${data.comment ? ` Note: ${data.comment}` : ''}`,
       link: `/requests/${requestId}`, requestId,
