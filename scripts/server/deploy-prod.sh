@@ -9,6 +9,7 @@
 #   bash scripts/server/deploy-prod.sh              # pull + rebuild + health
 #   NO_PULL=1 bash scripts/server/deploy-prod.sh    # deploy local edits
 #   REBUILD=0 bash scripts/server/deploy-prod.sh    # up without rebuild
+#   NIGHT_HOUR=23:30 bash scripts/server/deploy-prod.sh  # night gate at another hour
 # =============================================================
 set -euo pipefail
 
@@ -60,6 +61,35 @@ else
     echo "   archive: $(ls frontend/asset-archive/assets | wc -l) chunks kept (pulled from the outgoing container)"
   else
     echo "   nothing running to archive yet"
+  fi
+fi
+
+echo "== 1c. Night-clock test gate (one night hour) =="
+# A test that reads the wall clock passes all afternoon and fails at night —
+# telegram-car-request and ferry-reminders shipped that way. Before the prod
+# stack is touched, replay the whole suite once with the clock moved to 03:00
+# Yangon (test/run-hours.js). A red hour stops the deploy HERE, so :80 keeps
+# serving the previous build. NIGHT_HOUR=23:30 picks another hour;
+# NIGHT_HOUR=skip skips the gate (say why, in the deploy note).
+NIGHT_HOUR="${NIGHT_HOUR:-03:00}"
+if [ "$NIGHT_HOUR" = "skip" ]; then
+  echo "   NIGHT_HOUR=skip — night gate SKIPPED by the operator"
+else
+  GATE_IMAGE="${GATE_IMAGE:-ams-backend:latest}"
+  docker image inspect "$GATE_IMAGE" >/dev/null 2>&1 || {
+    echo "ERROR: $GATE_IMAGE not found — run a build first (REBUILD=1) or set GATE_IMAGE"; exit 1; }
+  if timeout 900 docker run --rm --network none \
+      -v "$DIR/backend/src:/app/src:ro" \
+      -v "$DIR/backend/test:/app/test:ro" \
+      -v "$DIR/backend/tsconfig.json:/app/tsconfig.json:ro" \
+      -w /app "$GATE_IMAGE" \
+      sh -c 'node test/run-hours.js --hours "$1"' sh "$NIGHT_HOUR"; then
+    echo "   OK — suite green at $NIGHT_HOUR Yangon"
+  else
+    echo ""
+    echo "DEPLOY ABORTED — the suite is RED at $NIGHT_HOUR Yangon."
+    echo "Pin the clock in that test (test/fake-clock.js) or fix the code, then deploy again."
+    exit 1
   fi
 fi
 
