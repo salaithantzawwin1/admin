@@ -2906,9 +2906,96 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     //    the bot, ...) — call() already warns with its own description.
     // Tying either to user/type/title here keeps every mirror outcome findable
     // on one grep, instead of network failures hiding in a bare error warn.
+    const reason = networkError ? 'network-error' : 'rejected';
     this.logger.log(
-      `telegram mirror skipped user=${userId} type=${type ?? '-'} reason=${networkError ? 'network-error' : 'rejected'} chatId=${chatId} title=${JSON.stringify(title)}`,
+      `telegram mirror skipped user=${userId} type=${type ?? '-'} reason=${reason} chatId=${chatId} title=${JSON.stringify(title)}`,
     );
+    // Accumulate failures; when this reason crosses the threshold inside the
+    // window, sysadmins get ONE in-app alert (see maybeAlertMirrorFailures).
+    // The alert's own mirror is excluded so it can never feed the counter.
+    if (type !== 'TELEGRAM_MIRROR_FAILURE') this.noteMirrorFailure(reason);
+  }
+
+  /**
+   * Mirror-failure alert state: rejected/network-error timestamps in a
+   * rolling window. In-memory on purpose — a restart re-arms the counter,
+   * which is fine: an alert is a nudge, not an audit trail (the skipped log
+   * lines and the fail warns remain the record).
+   */
+  private mirrorFailures: Array<{ at: number; reason: 'rejected' | 'network-error' }> = [];
+  private mirrorAlertInFlight = false;
+  private static readonly MIRROR_ALERT_THRESHOLD = 5;
+  private static readonly MIRROR_ALERT_WINDOW_MS = 60 * 60_000;
+  private static readonly MIRROR_ALERT_COOLDOWN_MS = 60 * 60_000;
+
+  private noteMirrorFailure(reason: 'rejected' | 'network-error') {
+    const now = Date.now();
+    this.mirrorFailures = this.mirrorFailures.filter((f) => now - f.at < TelegramService.MIRROR_ALERT_WINDOW_MS);
+    this.mirrorFailures.push({ at: now, reason });
+    this.maybeAlertMirrorFailures().catch((e) =>
+      this.logger.warn(`mirror failure alert failed: ${(e as Error).message}`),
+    );
+  }
+
+  /**
+   * ONE in-app notification to active SYSTEM_ADMIN users once failures pile
+   * up (≥5 in the last hour), then a 1 h cooldown so a broken bot does not
+   * bell every sysadmin on every mirror. The alert itself is created
+   * directly (not via NotificationsService) and mirrored to Telegram only
+   * when the sysadmin has a chat — a failed alert mirror must not re-arm the
+   * counter, hence the type guard below and the in-flight flag.
+   */
+  private async maybeAlertMirrorFailures() {
+    if (this.mirrorAlertInFlight) return;
+    if (this.mirrorFailures.length < TelegramService.MIRROR_ALERT_THRESHOLD) return;
+    this.mirrorAlertInFlight = true;
+    try {
+      const now = Date.now();
+      const inWindow = this.mirrorFailures.filter(
+        (f) => now - f.at < TelegramService.MIRROR_ALERT_WINDOW_MS,
+      );
+      const failCount = inWindow.length;
+      if (failCount < TelegramService.MIRROR_ALERT_THRESHOLD) return;
+      const rejected = inWindow.filter((f) => f.reason === 'rejected').length;
+      const network = failCount - rejected;
+      const admins = await this.prisma.userRole.findMany({
+        where: { role: { name: 'SYSTEM_ADMIN' }, user: { status: 'ACTIVE' } },
+        select: { userId: true },
+      });
+      // Cooldown starts whether or not anyone is alertable: failures are
+      // counted from now, so the next alert needs a fresh pile-up.
+      this.mirrorFailures = [];
+      if (!admins.length) return;
+      const title = `⚠️ Telegram mirror failures: ${failCount} in the last hour`;
+      const body =
+        `${failCount} notification mirrors did not reach Telegram in the last hour ` +
+        `(${rejected} rejected by Telegram, ${network} network errors). ` +
+        `Check Settings → Telegram (bot token / enabled) and the backend log ` +
+        `('telegram mirror skipped ... reason=rejected|network-error').`;
+      const data = admins.map((a) => ({
+        userId: a.userId,
+        type: 'TELEGRAM_MIRROR_FAILURE' as const,
+        title,
+        body,
+      }));
+      await this.prisma.notification.createMany({ data });
+      this.events.publish('notification', { userIds: admins.map((a) => a.userId) });
+      this.logger.warn(`telegram mirror failure alert sent to ${admins.length} sysadmin(s): ${body}`);
+      // Best-effort Telegram copy for sysadmins who bound a chat. Type guard:
+      // a TELEGRAM_MIRROR_FAILURE mirror failure must never feed the counter.
+      for (const a of admins) {
+        const chatRow = await this.prisma.user
+          .findUnique({ where: { id: a.userId }, select: { telegramChatId: true } })
+          .catch(() => null);
+        if (chatRow?.telegramChatId) {
+          await this.mirrorToUser(a.userId, title, body, undefined, 'TELEGRAM_MIRROR_FAILURE').catch(
+            () => undefined,
+          );
+        }
+      }
+    } finally {
+      this.mirrorAlertInFlight = false;
+    }
   }
 
   /**

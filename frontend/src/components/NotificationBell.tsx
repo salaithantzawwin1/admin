@@ -52,6 +52,7 @@ const TYPE_META: Record<string, { icon: NavIconName; cls: string }> = {
   LOW_STOCK: { icon: 'box', cls: 'bg-amber-100 text-amber-600' },
   // telegram / announcements
   TELEGRAM_JOIN_REQUESTED: { icon: 'users', cls: 'bg-purple-100 text-purple-600' },
+  TELEGRAM_MIRROR_FAILURE: { icon: 'bell', cls: 'bg-red-100 text-red-600' },
   ANNOUNCEMENT: { icon: 'megaphone', cls: 'bg-amber-100 text-amber-700' },
   REMINDER: { icon: 'clock', cls: 'bg-amber-100 text-amber-600' },
   // fleet / VMS document expiry (spec §6.4)

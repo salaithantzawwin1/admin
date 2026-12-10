@@ -409,6 +409,8 @@ enum NotificationType {
   FERRY_STARTED
   /// picked car never got its start photo/number — one card per trip (§11.2)
   FERRY_START_STALLED
+  /// Telegram mirror failures piled up (rejected/network-error) — sysadmin alert
+  TELEGRAM_MIRROR_FAILURE
 }
 
 enum RequestDocType {

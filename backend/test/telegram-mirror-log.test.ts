@@ -21,6 +21,11 @@
  * `network-error` means fetch threw and Telegram never answered, so the two
  * are told apart in the log instead of both reading as a refusal.
  *
+ * Failures also accumulate: at 5 rejected/network-error mirrors within an
+ * hour, active SYSTEM_ADMIN users get ONE in-app TELEGRAM_MIRROR_FAILURE
+ * notification (bell + SSE), then the counter resets (1 h cooldown before
+ * another pile-up can alert). Counts are in-memory.
+ *
  * Mock Prisma + stubbed fetch, REAL TelegramService.mirrorToUser / sendToChat
  * / call. No DB, no real Telegram.
  *
@@ -50,6 +55,8 @@ const { TelegramService } = require('../src/telegram/telegram.service');
 const USER = 'user-1';
 const CHAT = '815361868';
 
+const SYSADMINS = ['sysadmin-1', 'sysadmin-2'];
+
 function build(opts: {
   bound?: boolean;
   ok?: boolean;
@@ -58,7 +65,13 @@ function build(opts: {
   token?: string | null;
   enabled?: boolean;
   concurrent?: { networkChat: string; delayMs?: number };
+  sysadmins?: string[] | null;
+  sysadminChatIds?: Record<string, string | null>;
+  failAlertOnce?: boolean;
 } = {}) {
+  const notifications: any[] = [];
+  const published: any[] = [];
+  let alertSentCount = 0;
   const prisma: any = {
     systemSetting: {
       findMany: async () => {
@@ -71,13 +84,32 @@ function build(opts: {
     },
     user: {
       findUnique: async (args: any) => {
+        const id = String(args?.where?.id ?? '');
+        if (opts.sysadminChatIds && id in opts.sysadminChatIds) {
+          return { telegramChatId: opts.sysadminChatIds[id] };
+        }
         if (opts.bound === false) return { telegramChatId: null };
-        if (opts.concurrent) return { telegramChatId: String(args?.where?.id).replace('user-', 'chat-') };
+        if (opts.concurrent) return { telegramChatId: id.replace('user-', 'chat-') };
         return { telegramChatId: CHAT };
       },
     },
+    userRole: {
+      findMany: async () => {
+        const ids = opts.sysadmins === null ? [] : (opts.sysadmins ?? SYSADMINS);
+        return ids.map((userId) => ({ userId }));
+      },
+    },
+    notification: {
+      createMany: async (args: any) => {
+        // failAlertOnce: the FIRST alert create throws, later ones succeed —
+        // models a transient DB hiccup on the alert write itself.
+        if (opts.failAlertOnce && alertSentCount++ === 0) throw new Error('alert create failed');
+        notifications.push(...(args.data ?? []));
+        return { count: (args.data ?? []).length };
+      },
+    },
   };
-  const svc: any = new TelegramService(prisma, {} as any, {} as any, {} as any);
+  const svc: any = new TelegramService(prisma, {} as any, {} as any, { publish: (...a: any[]) => published.push(a) } as any);
   svc.invalidateConfig();
 
   const logs: string[] = [];
@@ -129,8 +161,11 @@ function build(opts: {
     logs,
     warns,
     sentPayloads,
+    notifications,
+    published,
     mirrorLogs: () => logs.filter((l) => l.includes('telegram mirror sent')),
     skippedLogs: () => logs.filter((l) => l.includes('telegram mirror skipped')),
+    alerts: () => notifications.filter((n) => n.type === 'TELEGRAM_MIRROR_FAILURE'),
     restore: () => {
       global.fetch = realFetch;
     },
@@ -379,6 +414,101 @@ async function main() {
       } finally {
         h.restore();
       }
+    }
+  });
+
+  const flushAlert = () => new Promise((r) => setTimeout(r, 40));
+
+  await test('sysadmin alert fires after 5 failures: one notification per sysadmin, no spam below threshold, cooldown after send', async () => {
+    const h = build({ ok: false, sysadminChatIds: { 'sysadmin-1': CHAT, 'sysadmin-2': null } });
+    try {
+      for (let i = 0; i < 4; i++) {
+        await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'CANCELLED');
+        await flushAlert();
+      }
+      assert.strictEqual(h.alerts().length, 0, 'no alert below threshold');
+      await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'CANCELLED');
+      await flushAlert();
+      const alerts = h.alerts();
+      assert.strictEqual(alerts.length, 2, 'one alert per sysadmin');
+      assert.deepStrictEqual(alerts.map((a) => a.userId).sort(), [...SYSADMINS].sort());
+      assert.ok(alerts[0].title.includes('5'), 'alert title carries the count');
+      assert.ok(alerts[0].body.includes('rejected'), 'alert body names the reasons');
+      assert.ok(h.published.some((p) => p[0] === 'notification'), 'SSE push for open tabs');
+      // cooldown: the counter restarted, so one more failure must not re-alert
+      await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'CANCELLED');
+      await flushAlert();
+      assert.strictEqual(h.alerts().length, 2, 'no second alert without a fresh pile-up');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('mixed rejected + network-error failures count together in one alert', async () => {
+    const h = build({ ok: false, sysadmins: ['sysadmin-1'] });
+    try {
+      // three refusals...
+      for (let i = 0; i < 3; i++) {
+        await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'TRIP_COMPLETED');
+        await flushAlert();
+      }
+      // ...then the network goes down for two more
+      const realFetch = global.fetch;
+      global.fetch = (async () => { throw new Error('network down'); }) as any;
+      for (let i = 0; i < 2; i++) {
+        await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'TRIP_COMPLETED');
+        await flushAlert();
+      }
+      global.fetch = realFetch;
+      const alerts = h.alerts();
+      assert.strictEqual(alerts.length, 1, 'one alert for the mixed pile-up');
+      assert.ok(alerts[0].body.includes('3 rejected'), 'body counts rejected');
+      assert.ok(alerts[0].body.includes('2 network'), 'body counts network errors');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('no sysadmins: failures still accumulate but create nothing and do not throw', async () => {
+    const h = build({ ok: false, sysadmins: null });
+    try {
+      for (let i = 0; i < 6; i++) {
+        await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'CANCELLED');
+        await flushAlert();
+      }
+      assert.strictEqual(h.notifications.length, 0, 'no notifications without sysadmins');
+      assert.strictEqual(h.mirrorLogs().length, 0);
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('an alert-create failure is swallowed, warned, and the counter still resets', async () => {
+    const h = build({ ok: false, failAlertOnce: true });
+    try {
+      for (let i = 0; i < 5; i++) {
+        await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'CANCELLED');
+        await flushAlert();
+      }
+      assert.ok(h.warns.some((w) => w.includes('mirror failure alert failed')), 'failure warned, not thrown');
+      assert.strictEqual(h.alerts().length, 0, 'nothing created');
+      await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'CANCELLED');
+      await flushAlert();
+      assert.strictEqual(h.alerts().length, 0, 'no immediate retry alert after the failed create');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('the alert mirror itself never feeds the counter (TELEGRAM_MIRROR_FAILURE guard)', async () => {
+    const h = build({ ok: false });
+    try {
+      for (let i = 0; i < 5; i++) await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'TELEGRAM_MIRROR_FAILURE');
+      await flushAlert();
+      assert.strictEqual(h.alerts().length, 0, 'alert-type mirrors never count');
+      assert.strictEqual(h.skippedLogs().filter((l) => l.includes('reason=rejected')).length, 5, 'still logged as rejected');
+    } finally {
+      h.restore();
     }
   });
 
