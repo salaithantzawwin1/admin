@@ -47,6 +47,12 @@ class UpdateCarRequestDto {
   @IsOptional() @IsString() @MaxLength(500) specialRequest?: string;
 }
 
+class AdminEditCarRequestDto {
+  @IsOptional() @IsString() @MinLength(2) @MaxLength(200) destination?: string;
+  @IsOptional() @IsString() @MaxLength(500) purpose?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(60) passengers?: number;
+}
+
 class AssignDto {
   @IsString() vehicleId!: string;
   @IsOptional() @IsString() driverId?: string;
@@ -267,6 +273,15 @@ export class CarsController {
   @Post('requests/:requestId/admin-cancel')
   adminCancel(@Req() req, @Param('requestId') requestId: string, @Body() body: { comment?: string }) {
     return this.cars.adminCancelApproved(requestId, body.comment, this.actor(req));
+  }
+
+  /** Administration may correct destination / purpose / passengers of a trip that
+   *  is already approved — even one that COMPLETED (the desk fixes it when the
+   *  requester phones in a change). Who + when + what lands in the audit trail. */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Patch('requests/:requestId/admin-edit')
+  adminEdit(@Req() req, @Param('requestId') requestId: string, @Body() dto: AdminEditCarRequestDto) {
+    return this.cars.adminEditCarRequest(requestId, dto, this.actor(req));
   }
 
   /** Administration: shift the time window of an APPROVED/PENDING car request. */

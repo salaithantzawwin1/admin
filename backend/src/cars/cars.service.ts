@@ -248,27 +248,59 @@ export class CarsService {
     // so the panel names the person next to the stage instead of forcing the desk
     // to leave for the audit screen. A driver's own Telegram tap carries no
     // username, so only rows WITH a username describe an Administration edit.
-    let manualLog: Array<{ action: string; username: string | null; createdAt: Date; newValue: unknown }> = [];
+    let manualLog: Array<{ action: string; username: string | null; createdAt: Date; newValue: unknown; oldValue: unknown }> = [];
     try {
       manualLog = await this.prisma.auditLog.findMany({
         where: {
           recordId: requestId,
           action: {
-            in: ['DRIVER_NOTED', 'DRIVER_ARRIVED_OVERRIDE', 'DRIVER_RETURNED_OVERRIDE', 'CAR_ODOMETER_RECORDED'],
+            in: [
+              'DRIVER_NOTED', 'DRIVER_ARRIVED_OVERRIDE', 'DRIVER_RETURNED_OVERRIDE', 'CAR_ODOMETER_RECORDED',
+              // the desk's other edits belong on the trip too: a delay it recorded and
+              // a destination/purpose/passenger fix it made after the trip closed
+              'CAR_ETA_SET', 'CAR_REQUEST_ADMIN_EDITED',
+            ],
           },
         },
         orderBy: { createdAt: 'asc' },
-        select: { action: true, username: true, createdAt: true, newValue: true },
+        select: { action: true, username: true, createdAt: true, newValue: true, oldValue: true },
       });
     } catch {
       // the panel must still open when the audit read fails — the log is extra
     }
     // Walk EVERY reading (the driver's own taps included) so a correction added
     // after this fix still shows what it replaced: 2,351,107 -> 235,107.
+    type TripLogRow = {
+      action: string;
+      by: string;
+      at: Date;
+      km: number | null;
+      previousKm: number | null;
+      stage: 'READY' | 'BACK' | null;
+      /** a later reading replaced this one — the strip dims it and marks it corrected */
+      superseded?: boolean;
+      /** CAR_ETA_SET: the promised return and the plan it was measured against */
+      eta?: Date | null;
+      plannedEnd?: Date | null;
+      /** CAR_REQUEST_ADMIN_EDITED: which fields changed, from what to what */
+      changes?: { field: string; from: string; to: string }[];
+    };
+    const asDate = (x: unknown): Date | null => {
+      if (typeof x !== 'string' && !(x instanceof Date)) return null;
+      const d = new Date(x as string);
+      return Number.isNaN(d.getTime()) ? null : d;
+    };
     const lastKm: { READY?: number; BACK?: number } = {};
-    (car as typeof car & { tripLog?: unknown[] }).tripLog = manualLog
+    // Walk EVERY row first: a driver's own Telegram reading (no username) is not
+    // an Administration edit, but it IS the number a later desk correction replaced
+    // — filtering before this walk lost the 2,351,107 → 235,107 story.
+    const walked: TripLogRow[] = manualLog
       .map((r) => {
-        const v = (r.newValue ?? {}) as { km?: unknown; stage?: unknown; previousKm?: unknown };
+        const v = (r.newValue ?? {}) as {
+          km?: unknown; stage?: unknown; previousKm?: unknown;
+          estimatedReturnAt?: unknown; changes?: unknown;
+        };
+        const old = (r.oldValue ?? {}) as { plannedEnd?: unknown };
         const km = typeof v.km === 'number' ? v.km : null;
         const stage = v.stage === 'READY' || v.stage === 'BACK' ? v.stage : null;
         let previousKm = typeof v.previousKm === 'number' ? v.previousKm : null;
@@ -277,6 +309,15 @@ export class CarsService {
           if (previousKm == null && before != null && before !== km) previousKm = before;
           lastKm[stage] = km;
         }
+        const changes = Array.isArray(v.changes)
+          ? (v.changes as { field?: unknown; from?: unknown; to?: unknown }[])
+              .filter((c) => typeof c.field === 'string')
+              .map((c) => ({
+                field: String(c.field),
+                from: String(c.from ?? '—'),
+                to: String(c.to ?? '—'),
+              }))
+          : undefined;
         return {
           action: r.action,
           by: r.username as string,
@@ -284,11 +325,21 @@ export class CarsService {
           km,
           previousKm: previousKm != null && previousKm !== km ? previousKm : null,
           stage,
-          isAdmin: !!r.username,
+          eta: asDate(v.estimatedReturnAt),
+          plannedEnd: asDate(old.plannedEnd),
+          changes,
         };
-      })
-      .filter((r) => r.isAdmin)
-      .map(({ isAdmin: _isAdmin, ...rest }) => rest);
+      });
+    // only rows written by a person in the web app describe an Administration edit
+    const rows = walked.filter((r) => r.by && r.by !== 'driver-telegram');
+    // A corrected reading leaves BOTH rows on the trail — the wrong one is history,
+    // but next to the fix it read as if it were still true. Mark the replaced row so
+    // the panel can say "corrected" and dim it.
+    rows.forEach((row, i) => {
+      if (row.km == null || !row.stage) return;
+      if (rows.some((later, j) => j > i && later.km != null && later.stage === row.stage)) row.superseded = true;
+    });
+    (car as typeof car & { tripLog?: TripLogRow[] }).tripLog = rows;
 
     // the panel paints the ack button from this — one answer from the server, so
     // the button can never appear for someone the POST would refuse
@@ -296,6 +347,81 @@ export class CarsService {
       !car.managerAckAt && (isSystemAdmin || ackByPermission || ackManagers.includes(actor.userId));
 
     return car;
+  }
+
+  /**
+   * Administration edit of the trip's own words — destination, purpose and
+   * passenger count — allowed AFTER approval and after the trip is COMPLETED.
+   *
+   * The requester path (updateCarRequest) stops at PENDING_APPROVAL on purpose:
+   * the booking belongs to the desk once it is approved. But the desk had no
+   * endpoint to fix a wrong destination the requester phoned in, so a COMPLETED
+   * trip kept a name that never happened. Every save writes who + when + what
+   * into the audit trail, which the trip's Administration changes strip shows.
+   */
+  async adminEditCarRequest(
+    requestId: string,
+    data: { destination?: string; purpose?: string; passengers?: number },
+    actor: Actor,
+  ) {
+    const request = await this.prisma.requestDocument.findUnique({
+      where: { id: requestId },
+      include: { carRequest: true },
+    });
+    if (!request || request.docType !== 'CAR_REQUEST' || !request.carRequest) {
+      throw new NotFoundException('Car request not found');
+    }
+    if (['REJECTED', 'CANCELLED', 'RETURNED'].includes(request.status)) {
+      throw new BadRequestException(`Cannot edit a ${request.status.toLowerCase()} request`);
+    }
+    const car = request.carRequest;
+    if (data.destination === undefined && data.purpose === undefined && data.passengers === undefined) {
+      throw new BadRequestException('Nothing to change — send destination, purpose or passengers');
+    }
+    const destination = data.destination !== undefined ? data.destination.trim() : car.destination;
+    if (destination.length < 2) throw new BadRequestException('Destination is required');
+    if (destination.length > 200) throw new BadRequestException('Destination is too long (200 characters max)');
+    const purpose = data.purpose !== undefined ? (data.purpose.trim() || null) : car.purpose;
+    if (purpose && purpose.length > 500) throw new BadRequestException('Purpose is too long (500 characters max)');
+    const passengers = data.passengers !== undefined
+      ? Math.min(60, Math.max(1, Math.floor(Number(data.passengers) || 1)))
+      : car.passengers;
+
+    const changes: { field: string; from: string; to: string }[] = [];
+    if (destination !== car.destination) {
+      changes.push({ field: 'Destination', from: car.destination, to: destination });
+    }
+    if ((purpose ?? '') !== (car.purpose ?? '')) {
+      changes.push({ field: 'Purpose', from: car.purpose ?? '—', to: purpose ?? '—' });
+    }
+    if (passengers !== car.passengers) {
+      changes.push({ field: 'Passengers', from: String(car.passengers), to: String(passengers) });
+    }
+    if (changes.length === 0) return { success: true, changed: 0 };
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.carRequest.update({ where: { requestId }, data: { destination, purpose, passengers } });
+      // the document title IS "Car to <destination>" — leaving it behind shows the
+      // old place in lists and on the page header
+      if (destination !== car.destination) {
+        await tx.requestDocument.update({ where: { id: requestId }, data: { title: `Car to ${destination}` } });
+      }
+    });
+
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'CAR_REQUEST_ADMIN_EDITED', module: 'CARS', recordId: requestId,
+      oldValue: { destination: car.destination, purpose: car.purpose, passengers: car.passengers },
+      newValue: { destination, purpose, passengers, changes },
+    });
+    await this.notifications.notify({
+      userId: request.requesterId, type: 'RETURNED' as never,
+      title: `Request ${request.docNumber} updated by Administration`,
+      body: changes.map((c) => `${c.field}: ${c.from} → ${c.to}`).join(' · '),
+      link: `/requests/${requestId}`, requestId,
+    }).catch(() => undefined);
+    this.push(requestId);
+    return { success: true, changed: changes.length, changes };
   }
 
   /**

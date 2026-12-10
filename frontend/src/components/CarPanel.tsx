@@ -40,6 +40,13 @@ interface CarRequest {
     /** the number this stage held before a correction, so the change is visible */
     previousKm: number | null;
     stage: 'READY' | 'BACK' | null;
+    /** a later reading replaced this one — shown dimmed and marked "corrected" */
+    superseded?: boolean;
+    /** the delay the desk recorded: promised return + the plan it beat */
+    eta?: string | null;
+    plannedEnd?: string | null;
+    /** the fields an Administration edit changed, old → new */
+    changes?: { field: string; from: string; to: string }[];
   }[];
   sharedRiders?: { requestId: string; docNumber: string; requester: string }[];
   /** the car the shared group rode, when this member's own vehicle link was cleared
@@ -228,28 +235,89 @@ function AckLine({
   );
 }
 
-/** One readable line per Administration edit on this trip: icon + what changed. */
+/** One readable line per Administration edit on this trip: icon + what changed.
+ *  A corrected kilo carries a "corrected" chip (the row that was replaced is
+ *  dimmed and struck through), so the wrong number never reads as current. */
 function tripLogEntry(e: {
   action: string;
   km: number | null;
   previousKm?: number | null;
   stage: 'READY' | 'BACK' | null;
+  superseded?: boolean;
+  eta?: string | null;
+  plannedEnd?: string | null;
+  changes?: { field: string; from: string; to: string }[];
 }): {
   icon: string;
   text: string;
+  superseded?: boolean;
+  badge?: 'corrected' | 'late';
+  note?: string;
 } {
-  const km = e.km != null ? ` ${e.km.toLocaleString()} km` : '';
-  // a correction shows BOTH numbers: 2,351,107 -> 235,107 is the point
-  const was = e.previousKm != null && e.previousKm !== e.km ? ` (was ${e.previousKm.toLocaleString()} km)` : '';
+  const fmtKm = (n: number) => `${n.toLocaleString()} km`;
+  const km = e.km != null ? ` ${fmtKm(e.km)}` : '';
   if (e.action === 'CAR_ODOMETER_RECORDED') {
-    return e.stage === 'BACK'
-      ? { icon: '🏁', text: `Return kilo${km}${was} recorded` }
-      : { icon: '🛣️', text: `Departure kilo${km}${was} recorded` };
+    const label = e.stage === 'BACK' ? 'Return kilo' : 'Departure kilo';
+    const icon = e.stage === 'BACK' ? '🏁' : '🛣️';
+    if (e.superseded) {
+      return { icon, text: `${label}${km} recorded`, superseded: true, badge: 'corrected', note: 'replaced by a later reading' };
+    }
+    const fixed = e.previousKm != null && e.km != null && e.previousKm !== e.km;
+    return {
+      icon,
+      text: `${label}${km} recorded`,
+      badge: fixed ? 'corrected' : undefined,
+      note: fixed && e.previousKm != null ? `corrected from ${fmtKm(e.previousKm)}` : undefined,
+    };
   }
   if (e.action === 'DRIVER_RETURNED_OVERRIDE') return { icon: '🏁', text: 'Back at Office recorded (driver did not tap)' };
   if (e.action === 'DRIVER_ARRIVED_OVERRIDE') return { icon: '🚗', text: 'Ready recorded (driver did not tap)' };
   if (e.action === 'DRIVER_NOTED') return { icon: '📝', text: '“Driver Noted” recorded' };
+  if (e.action === 'CAR_ETA_SET') {
+    const when = e.eta ? fmtTime(e.eta) : '—';
+    const late = !!(e.eta && e.plannedEnd && new Date(e.eta) > new Date(e.plannedEnd));
+    return {
+      icon: '⏰',
+      text: `ETA set to ${when}${e.plannedEnd ? ` · planned ${fmtTime(e.plannedEnd)}` : ''}${late ? ' · late' : ''}`,
+      badge: late ? 'late' : undefined,
+    };
+  }
+  if (e.action === 'CAR_REQUEST_ADMIN_EDITED' && e.changes && e.changes.length > 0) {
+    return {
+      icon: '✏️',
+      text: e.changes.map((c) => `${c.field}: ${c.from} → ${c.to}`).join(' · '),
+    };
+  }
+  if (e.action === 'CAR_REQUEST_ADMIN_EDITED') return { icon: '✏️', text: 'Request details edited' };
   return { icon: '•', text: e.action };
+}
+
+/** Start / end kilo that were corrected: old → new, by whom, when. Null when the
+ *  trip has no corrected reading, so the panel adds no empty line. */
+function fixLine(log?: CarRequest['tripLog']): ReactNode {
+  const fixes = (log ?? []).filter(
+    (e) => e.action === 'CAR_ODOMETER_RECORDED' && e.km != null && e.previousKm != null && e.previousKm !== e.km,
+  );
+  if (fixes.length === 0) return null;
+  const last = (stage: 'READY' | 'BACK') => [...fixes].reverse().find((e) => e.stage === stage);
+  const ready = last('READY');
+  const back = last('BACK');
+  return (
+    <div className="mt-1 space-y-0.5 text-[11px] text-amber-800">
+      {ready && (
+        <div>
+          🛣️ Start kilo {(ready.previousKm as number).toLocaleString()} → {(ready.km as number).toLocaleString()} km ·{' '}
+          {ready.by} · {fmtDateTime(ready.at)}
+        </div>
+      )}
+      {back && (
+        <div>
+          🏁 End kilo {(back.previousKm as number).toLocaleString()} → {(back.km as number).toLocaleString()} km ·{' '}
+          {back.by} · {fmtDateTime(back.at)}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function CarPanel({
@@ -306,6 +374,10 @@ export function CarPanel({
   const [editForm, setEditForm] = useState<{
     destination: string; purpose: string; passengers: string; pickupLocation: string; specialRequest: string;
   } | null>(null);
+  // Administration edit of destination / purpose / passengers — allowed after
+  // approval and on a COMPLETED trip (the desk fixes what the requester phoned in)
+  const [adminEditing, setAdminEditing] = useState(false);
+  const [adminForm, setAdminForm] = useState<{ destination: string; purpose: string; passengers: string } | null>(null);
   const sysAdmin = hasRole(getUser(), 'SYSTEM_ADMIN');
   const canAssign = hasPermission('cars.assign');
   // SYSTEM_ADMIN may record the department manager's acknowledgement on their
@@ -487,6 +559,31 @@ export function CarPanel({
     if (ok) setEditing(false);
   };
 
+  const openAdminEdit = () => {
+    setAdminForm({
+      destination: car.destination ?? '',
+      purpose: car.purpose ?? '',
+      passengers: String(car.passengers ?? 1),
+    });
+    setAdminEditing(true);
+  };
+
+  const saveAdminEdit = async () => {
+    if (!adminForm) return;
+    const ok = await act(() => api(`/cars/requests/${requestId}/admin-edit`, {
+      method: 'PATCH',
+      body: {
+        destination: adminForm.destination.trim(),
+        purpose: adminForm.purpose.trim(),
+        passengers: Math.max(1, Math.floor(Number(adminForm.passengers) || 1)),
+      },
+    }));
+    if (ok) {
+      setAdminEditing(false);
+      toast('Trip details updated — logged in Administration changes');
+    }
+  };
+
   return (
     <Card className="p-4 mb-4">
       <h2 className="font-semibold text-gray-800 mb-3 text-sm uppercase tracking-wide">Car Request Details</h2>
@@ -656,6 +753,9 @@ export function CarPanel({
           {odoAssignment && (
             <OdometerBox assignment={odoAssignment} canManage={canAssign} onSaved={() => load()} />
           )}
+          {/* a corrected kilo names the old number, the new one, who and when right
+              here: "2,351,107 → 235,107" is the whole story */}
+          {fixLine(car.tripLog)}
           {car.sharedTripId && car.sharedRiders && car.sharedRiders.length > 0 && (
             <div className="mt-1 text-xs text-purple-700 bg-purple-50 border border-purple-200 rounded px-2 py-1">
               🧑‍🤝‍🧑 Shared trip with {car.sharedRiders.map((r) => `${r.docNumber} (${r.requester})`).join(', ')}
@@ -686,7 +786,26 @@ export function CarPanel({
                   <span className="w-4 shrink-0 text-center" aria-hidden>
                     {entry.icon}
                   </span>
-                  <span className="min-w-0 flex-1 break-words text-gray-700">{entry.text}</span>
+                  <span className="min-w-0 flex-1 break-words">
+                    <span className={entry.superseded ? 'text-gray-400 line-through' : 'text-gray-700'}>
+                      {entry.text}
+                    </span>
+                    {entry.badge === 'corrected' && (
+                      <span className="ml-1.5 inline-block rounded bg-amber-100 px-1.5 align-middle text-[10px] font-semibold uppercase tracking-wide text-amber-800">
+                        corrected
+                      </span>
+                    )}
+                    {entry.badge === 'late' && (
+                      <span className="ml-1.5 inline-block rounded bg-red-100 px-1.5 align-middle text-[10px] font-semibold uppercase tracking-wide text-red-700">
+                        late
+                      </span>
+                    )}
+                    {entry.note && (
+                      <span className={entry.superseded ? 'block text-[11px] text-gray-400' : 'block text-[11px] text-amber-700'}>
+                        {entry.note}
+                      </span>
+                    )}
+                  </span>
                   <span
                     className="ml-auto whitespace-nowrap text-[11px] tabular-nums text-gray-500"
                     title={fmtDateTime(e.at)}
@@ -767,6 +886,63 @@ export function CarPanel({
           </div>
           <p className="text-xs text-gray-400 mt-1.5">
             Times and slots are changed by Administration (Shift time). Once the request is approved it can no longer be edited here.
+          </p>
+        </div>
+      )}
+
+      {/* Administration may fix the trip's own words after it is approved — even
+          after it COMPLETED (the requester phoned in a change). The save is written
+          to the Administration changes strip with who, when and what. */}
+      {canAssign && ['APPROVED', 'IN_PROGRESS', 'COMPLETED'].includes(status) && !adminEditing && (
+        <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-gray-500">Wrong destination, purpose or passenger count?</span>
+          <Button variant="ghost" onClick={openAdminEdit}>✏️ Edit trip details</Button>
+        </div>
+      )}
+
+      {adminEditing && adminForm && (
+        <div className="border-t border-gray-100 pt-4 mt-4 mb-4">
+          <div className="text-xs font-semibold text-gray-500 uppercase mb-2">
+            Administration edit — saved with who, when and what
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label htmlFor="car-admin-destination" className="block text-xs text-gray-500 mb-1">Destination *</label>
+              <Input
+                id="car-admin-destination"
+                value={adminForm.destination}
+                onChange={(e) => setAdminForm({ ...adminForm, destination: e.target.value })}
+              />
+            </div>
+            <div>
+              <label htmlFor="car-admin-purpose" className="block text-xs text-gray-500 mb-1">Purpose</label>
+              <Input
+                id="car-admin-purpose"
+                value={adminForm.purpose}
+                onChange={(e) => setAdminForm({ ...adminForm, purpose: e.target.value })}
+              />
+            </div>
+            <div>
+              <label htmlFor="car-admin-passengers" className="block text-xs text-gray-500 mb-1">Passengers</label>
+              <Input
+                id="car-admin-passengers"
+                type="number"
+                min={1}
+                max={60}
+                value={adminForm.passengers}
+                onChange={(e) => setAdminForm({ ...adminForm, passengers: e.target.value })}
+                onBlur={() => setAdminForm((f) => (f ? { ...f, passengers: String(Math.max(1, Math.floor(Number(f.passengers) || 1))) } : f))}
+                describe="1–60"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 mt-4">
+            <Button variant="ghost" onClick={() => setAdminEditing(false)}>Cancel</Button>
+            <Button disabled={adminForm.destination.trim().length < 2} onClick={() => void saveAdminEdit()}>Save change</Button>
+          </div>
+          <p className="text-xs text-gray-400 mt-1.5">
+            The requester is notified. Only Administration sees this button, and every save stays in the trip's
+            Administration changes list.
           </p>
         </div>
       )}
