@@ -23,8 +23,10 @@
  *
  * Failures also accumulate: at 5 rejected/network-error mirrors within an
  * hour, active SYSTEM_ADMIN users get ONE in-app TELEGRAM_MIRROR_FAILURE
- * notification (bell + SSE), then the counter resets (1 h cooldown before
- * another pile-up can alert). Counts are in-memory.
+ * notification (bell + SSE). A 1 h cooldown then suppresses further alerts
+ * (failures during cooldown are kept and reported by the next alert, which
+ * fires on the first failure after the cooldown) — including after a FAILED
+ * alert create, which starts the cooldown too. Counts are in-memory.
  *
  * Mock Prisma + stubbed fetch, REAL TelegramService.mirrorToUser / sendToChat
  * / call. No DB, no real Telegram.
@@ -483,7 +485,7 @@ async function main() {
     }
   });
 
-  await test('an alert-create failure is swallowed, warned, and the counter still resets', async () => {
+  await test('an alert-create failure is swallowed, warned, and the cooldown still starts (no immediate retry)', async () => {
     const h = build({ ok: false, failAlertOnce: true });
     try {
       for (let i = 0; i < 5; i++) {
@@ -492,9 +494,45 @@ async function main() {
       }
       assert.ok(h.warns.some((w) => w.includes('mirror failure alert failed')), 'failure warned, not thrown');
       assert.strictEqual(h.alerts().length, 0, 'nothing created');
+      // 5 more failures inside the cooldown window must NOT retry the broken
+      // create — the counter accumulates, the alert waits.
+      for (let i = 0; i < 5; i++) {
+        await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'CANCELLED');
+        await flushAlert();
+      }
+      assert.strictEqual(h.alerts().length, 0, 'cooldown blocks the retry after a failed create');
+      // cooldown over + one more failure → the accumulated pile-up alerts (create now succeeds)
+      h.svc.lastMirrorAlertAt = 0;
       await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'CANCELLED');
       await flushAlert();
-      assert.strictEqual(h.alerts().length, 0, 'no immediate retry alert after the failed create');
+      assert.ok(h.alerts().length > 0, 'alert sends once the cooldown expires');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('cooldown suppresses a second pile-up alert until it expires, then the accumulated failures alert', async () => {
+    const h = build({ ok: false, sysadmins: ['sysadmin-1'] });
+    try {
+      for (let i = 0; i < 5; i++) {
+        await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'CANCELLED');
+        await flushAlert();
+      }
+      assert.strictEqual(h.alerts().length, 1, 'first alert sent');
+      assert.ok(h.svc.lastMirrorAlertAt > 0, 'attempt timestamp recorded');
+      // a full fresh pile-up DURING cooldown: still no second bell
+      for (let i = 0; i < 6; i++) {
+        await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'CANCELLED');
+        await flushAlert();
+      }
+      assert.strictEqual(h.alerts().length, 1, 'cooldown blocks the second alert');
+      // cooldown expires → the very next failure releases the accumulated count
+      h.svc.lastMirrorAlertAt = 0;
+      await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'CANCELLED');
+      await flushAlert();
+      const alerts = h.alerts();
+      assert.strictEqual(alerts.length, 2, 'second alert after cooldown');
+      assert.ok(alerts[1].body.includes('7 '), 'second alert counts the failures kept during cooldown');
     } finally {
       h.restore();
     }

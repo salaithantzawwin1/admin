@@ -2924,14 +2924,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    */
   private mirrorFailures: Array<{ at: number; reason: 'rejected' | 'network-error' }> = [];
   private mirrorAlertInFlight = false;
+  /** Last alert ATTEMPT (sent or failed) — the cooldown runs from here. */
+  private lastMirrorAlertAt = 0;
   private static readonly MIRROR_ALERT_THRESHOLD = 5;
   private static readonly MIRROR_ALERT_WINDOW_MS = 60 * 60_000;
   private static readonly MIRROR_ALERT_COOLDOWN_MS = 60 * 60_000;
 
   private noteMirrorFailure(reason: 'rejected' | 'network-error') {
     const now = Date.now();
+    // During cooldown failures still accumulate (so the next alert reports a
+    // true count), but the alert itself is suppressed until it expires.
     this.mirrorFailures = this.mirrorFailures.filter((f) => now - f.at < TelegramService.MIRROR_ALERT_WINDOW_MS);
     this.mirrorFailures.push({ at: now, reason });
+    if (now - this.lastMirrorAlertAt < TelegramService.MIRROR_ALERT_COOLDOWN_MS) return;
     this.maybeAlertMirrorFailures().catch((e) =>
       this.logger.warn(`mirror failure alert failed: ${(e as Error).message}`),
     );
@@ -2939,16 +2944,21 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * ONE in-app notification to active SYSTEM_ADMIN users once failures pile
-   * up (≥5 in the last hour), then a 1 h cooldown so a broken bot does not
-   * bell every sysadmin on every mirror. The alert itself is created
-   * directly (not via NotificationsService) and mirrored to Telegram only
-   * when the sysadmin has a chat — a failed alert mirror must not re-arm the
-   * counter, hence the type guard below and the in-flight flag.
+   * up (≥5 in the last hour), suppressed for 1 h after each attempt
+   * (lastMirrorAlertAt — set before the write, so a failed create still
+   * cools down instead of retrying on the next mirror). The alert itself is
+   * created directly (not via NotificationsService) and mirrored to
+   * Telegram only when the sysadmin has a chat — a failed alert mirror must
+   * not re-arm the counter, hence the type guard below and the in-flight flag.
    */
   private async maybeAlertMirrorFailures() {
     if (this.mirrorAlertInFlight) return;
+    if (Date.now() - this.lastMirrorAlertAt < TelegramService.MIRROR_ALERT_COOLDOWN_MS) return;
     if (this.mirrorFailures.length < TelegramService.MIRROR_ALERT_THRESHOLD) return;
     this.mirrorAlertInFlight = true;
+    // The attempt itself starts the cooldown — even if the write below fails
+    // or no sysadmin exists, the next mirror must not retry immediately.
+    this.lastMirrorAlertAt = Date.now();
     try {
       const now = Date.now();
       const inWindow = this.mirrorFailures.filter(
@@ -2962,8 +2972,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         where: { role: { name: 'SYSTEM_ADMIN' }, user: { status: 'ACTIVE' } },
         select: { userId: true },
       });
-      // Cooldown starts whether or not anyone is alertable: failures are
-      // counted from now, so the next alert needs a fresh pile-up.
+      // Counted failures are consumed by this attempt: the next alert needs
+      // a fresh pile-up after the cooldown (failures during cooldown are
+      // kept and reported then).
       this.mirrorFailures = [];
       if (!admins.length) return;
       const title = `⚠️ Telegram mirror failures: ${failCount} in the last hour`;
