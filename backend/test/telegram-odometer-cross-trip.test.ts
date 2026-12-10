@@ -101,7 +101,13 @@ function build(rows: any[]) {
     driver: { findFirst: async () => ({ id: DRIVER }) },
     telegramInboundMessage: { findFirst: async () => null },
     carAssignment: {
-      findUnique: async (args: any) => store[args?.where?.id] ?? null,
+      findUnique: async (args: any) => {
+        const row = store[args?.where?.id] ?? null;
+        if (!row || !args?.select) return row;
+        const picked: any = {};
+        for (const k of Object.keys(args.select)) picked[k] = row[k];
+        return picked;
+      },
       // loadPending(): newest armed row wins — the mock honours the orderBy
       // it is given, so a wrong order in the service fails here.
       findFirst: async (args: any) => {
@@ -135,7 +141,15 @@ function build(rows: any[]) {
     },
   };
 
-  const svc: any = new TelegramService(prisma, {} as any, { usersWithPermissions: async () => [] } as any, {} as any);
+  // audit + events spies (optional sinks the service may write to)
+  const audits: any[] = [];
+  const published: any[] = [];
+  const svc: any = new TelegramService(
+    prisma,
+    { log: async (p: any) => { audits.push(p); } } as any,
+    { usersWithPermissions: async () => [] } as any,
+    { publish: (topic: string, payload: any) => { published.push({ topic, payload }); } } as any,
+  );
   svc.inbound = {
     capture: async () => ({ id: 'row-1', announcementId: null }),
     markHandled: async (id: string, by: string) => {
@@ -187,6 +201,8 @@ function build(rows: any[]) {
     restore: () => {
       global.fetch = realFetch;
     },
+    audits,
+    published,
   };
 }
 
@@ -597,6 +613,70 @@ async function main() {
       assert.deepStrictEqual(h.gateCalls, [{ assignmentId: B, stage: 'READY' }]);
       assert.strictEqual(h.store[B].startOdoKm, 45210, 'B carries its departure reading');
       assert.strictEqual(snap(h.store[A]), beforeA, 'trip A byte-for-byte untouched');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('a rejected reading (BACK < start) writes CAR_ODOMETER_REJECTED and re-arms for a correction', async () => {
+    // CAR-202612-0029: start typo 253,195 recorded; the driver's true 235,211
+    // BACK reading was refused. The ⚠️ reached the driver but left no trail:
+    // Administration could not see why the trip sat IN_PROGRESS. The refusal
+    // must now land as a CAR_ODOMETER_REJECTED audit row (stage/km/reason),
+    // the driver still gets his ⚠️, and the capture stays armed so he can
+    // re-send once the desk fixes the start kilo.
+    const a = tripRow(A, {
+      startOdoKm: 253195,
+      driverArrivedAt: new Date(now - 2 * HOUR),
+      driverBackAtOfficeAt: new Date(now - HOUR),
+    });
+    a.requestId = 'req-0029';
+    const h = build([a]);
+    try {
+      // arm a BACK capture and send a number below the recorded start
+      await h.svc.handleUpdate(photoUpdate);
+      await flush();
+      const pending = h.svc.pendingOdo.get(CHAT);
+      assert.ok(pending && pending.stage === 'BACK', 'photo arms the BACK capture');
+      const reason = 'Return reading (235,211 km) cannot be less than the departure reading (253,195 km)';
+      h.svc.odoRef.capture = async () => { throw new Error(reason); };
+
+      await h.svc.handleUpdate(textUpdate('235211'));
+      await flush();
+
+      const rejected = h.audits.filter((x: any) => x.action === 'CAR_ODOMETER_REJECTED');
+      assert.strictEqual(rejected.length, 1, 'exactly one rejection audit row');
+      assert.strictEqual(rejected[0].username, 'driver-telegram');
+      assert.strictEqual(rejected[0].recordId, 'req-0029');
+      assert.strictEqual(rejected[0].severity, 'WARNING');
+      assert.strictEqual(rejected[0].newValue.stage, 'BACK');
+      assert.strictEqual(rejected[0].newValue.km, 235211);
+      assert.strictEqual(rejected[0].newValue.reason, reason);
+      assert.strictEqual(rejected[0].newValue.via, 'telegram');
+      assert.ok(h.published.some((p: any) => p.topic === 'request.updated' && p.payload.requestId === 'req-0029'), 'open panels repaint at once');
+      assert.ok(h.replies().some((t) => t.includes('⚠️')), 'the driver still gets his warning');
+      const rearmed = h.svc.pendingOdo.get(CHAT);
+      assert.ok(rearmed, 'capture re-armed so the driver can correct the number');
+      assert.strictEqual(h.store[A].endOdoKm, null, 'nothing recorded for the rejected reading');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('a successful reading writes NO rejection audit', async () => {
+    const a = tripRow(A, {
+      driverArrivedAt: new Date(now - 2 * HOUR),
+      driverBackAtOfficeAt: new Date(now - HOUR),
+    });
+    a.requestId = 'req-ok';
+    const h = build([a]);
+    try {
+      await h.svc.handleUpdate(photoUpdate);
+      await flush();
+      await h.svc.handleUpdate(textUpdate('45210'));
+      await flush();
+      assert.strictEqual(h.captures.length, 1, 'reading recorded');
+      assert.strictEqual(h.audits.filter((x: any) => x.action === 'CAR_ODOMETER_REJECTED').length, 0, 'no rejection row on success');
     } finally {
       h.restore();
     }

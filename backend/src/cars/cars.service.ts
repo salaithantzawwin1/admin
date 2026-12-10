@@ -255,7 +255,7 @@ export class CarsService {
           recordId: requestId,
           action: {
             in: [
-              'DRIVER_NOTED', 'DRIVER_ARRIVED_OVERRIDE', 'DRIVER_RETURNED_OVERRIDE', 'CAR_ODOMETER_RECORDED',
+              'DRIVER_NOTED', 'DRIVER_ARRIVED_OVERRIDE', 'DRIVER_RETURNED_OVERRIDE', 'CAR_ODOMETER_RECORDED', 'CAR_ODOMETER_REJECTED',
               // the desk's other edits belong on the trip too: a delay it recorded and
               // a destination/purpose/passenger fix it made after the trip closed
               'CAR_ETA_SET', 'CAR_REQUEST_ADMIN_EDITED',
@@ -279,6 +279,10 @@ export class CarsService {
       stage: 'READY' | 'BACK' | null;
       /** a later reading replaced this one — the strip dims it and marks it corrected */
       superseded?: boolean;
+      /** CAR_ODOMETER_REJECTED: why the driver's reading was refused (the ⚠️ he saw) */
+      reason?: string;
+      /** CAR_ODOMETER_REJECTED: the rejected reading still recorded later (driver re-sent after a fix) */
+      resolved?: boolean;
       /** CAR_ETA_SET: the promised return and the plan it was measured against */
       eta?: Date | null;
       plannedEnd?: Date | null;
@@ -297,7 +301,7 @@ export class CarsService {
     const walked: TripLogRow[] = manualLog
       .map((r) => {
         const v = (r.newValue ?? {}) as {
-          km?: unknown; stage?: unknown; previousKm?: unknown;
+          km?: unknown; stage?: unknown; previousKm?: unknown; reason?: unknown;
           estimatedReturnAt?: unknown; changes?: unknown;
         };
         const old = (r.oldValue ?? {}) as { plannedEnd?: unknown };
@@ -328,10 +332,27 @@ export class CarsService {
           eta: asDate(v.estimatedReturnAt),
           plannedEnd: asDate(old.plannedEnd),
           changes,
+          reason: typeof v.reason === 'string' && v.reason ? v.reason : undefined,
+          resolved: false,
         };
       });
     // only rows written by a person in the web app describe an Administration edit
-    const rows = walked.filter((r) => r.by && r.by !== 'driver-telegram');
+    // — except a rejected driver reading: the desk must see what the driver was
+    // told (CAR-202612-0029), so CAR_ODOMETER_REJECTED rows pass through too.
+    const rows = walked.filter(
+      (r) => (r.by && r.by !== 'driver-telegram') || r.action === 'CAR_ODOMETER_REJECTED',
+    );
+    // a rejection is resolved once the same stage records successfully afterwards.
+    // Check against the walked history, not the filtered rows: the driver's own
+    // Telegram recording carries no username and is filtered out above, yet it
+    // is exactly the re-send that resolves the rejection.
+    rows.forEach((row) => {
+      if (row.action !== 'CAR_ODOMETER_REJECTED' || !row.stage) return;
+      const idx = walked.indexOf(row);
+      if (idx >= 0 && walked.some((later, j) => j > idx && later.action === 'CAR_ODOMETER_RECORDED' && later.stage === row.stage)) {
+        row.resolved = true;
+      }
+    });
     // A corrected reading leaves BOTH rows on the trail — the wrong one is history,
     // but next to the fix it read as if it were still true. Mark the replaced row so
     // the panel can say "corrected" and dim it.

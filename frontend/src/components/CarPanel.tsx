@@ -42,6 +42,10 @@ interface CarRequest {
     stage: 'READY' | 'BACK' | null;
     /** a later reading replaced this one — shown dimmed and marked "corrected" */
     superseded?: boolean;
+    /** a rejected driver reading: why it was refused (the ⚠️ he saw in Telegram) */
+    reason?: string;
+    /** the rejected reading recorded successfully later — the driver re-sent after the fix */
+    resolved?: boolean;
     /** the delay the desk recorded: promised return + the plan it beat */
     eta?: string | null;
     plannedEnd?: string | null;
@@ -244,6 +248,8 @@ function tripLogEntry(e: {
   previousKm?: number | null;
   stage: 'READY' | 'BACK' | null;
   superseded?: boolean;
+  reason?: string;
+  resolved?: boolean;
   eta?: string | null;
   plannedEnd?: string | null;
   changes?: { field: string; from: string; to: string }[];
@@ -251,7 +257,8 @@ function tripLogEntry(e: {
   icon: string;
   text: string;
   superseded?: boolean;
-  badge?: 'corrected' | 'late';
+  rejected?: boolean;
+  badge?: 'corrected' | 'late' | 'rejected' | 'resolved';
   note?: string;
 } {
   const fmtKm = (n: number) => `${n.toLocaleString()} km`;
@@ -268,6 +275,16 @@ function tripLogEntry(e: {
       text: `${label}${km} recorded`,
       badge: fixed ? 'corrected' : undefined,
       note: fixed && e.previousKm != null ? `corrected from ${fmtKm(e.previousKm)}` : undefined,
+    };
+  }
+  if (e.action === 'CAR_ODOMETER_REJECTED') {
+    const label = e.stage === 'BACK' ? 'Return kilo' : 'Departure kilo';
+    return {
+      icon: '⚠️',
+      text: `Driver's ${label.toLowerCase()}${km} was rejected — not recorded`,
+      rejected: true,
+      badge: e.resolved ? 'resolved' : 'rejected',
+      note: e.reason || undefined,
     };
   }
   if (e.action === 'DRIVER_RETURNED_OVERRIDE') return { icon: '🏁', text: 'Back at Office recorded (driver did not tap)' };
@@ -787,7 +804,7 @@ export function CarPanel({
                     {entry.icon}
                   </span>
                   <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
-                    <span className={entry.superseded ? 'text-gray-400 line-through' : 'text-gray-700'}>
+                    <span className={entry.superseded ? 'text-gray-400 line-through' : entry.rejected ? 'text-red-700' : 'text-gray-700'}>
                       {entry.text}
                     </span>
                     {entry.badge === 'corrected' && (
@@ -798,6 +815,16 @@ export function CarPanel({
                     {entry.badge === 'late' && (
                       <span className="ml-1.5 inline-block rounded bg-red-100 px-1.5 align-middle text-[10px] font-semibold uppercase tracking-wide text-red-700">
                         late
+                      </span>
+                    )}
+                    {entry.badge === 'rejected' && (
+                      <span className="ml-1.5 inline-block rounded bg-red-100 px-1.5 align-middle text-[10px] font-semibold uppercase tracking-wide text-red-700">
+                        rejected
+                      </span>
+                    )}
+                    {entry.badge === 'resolved' && (
+                      <span className="ml-1.5 inline-block rounded bg-green-100 px-1.5 align-middle text-[10px] font-semibold uppercase tracking-wide text-green-800">
+                        resolved
                       </span>
                     )}
                     {entry.note && (

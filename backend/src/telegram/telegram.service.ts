@@ -2075,6 +2075,40 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     } catch (e) {
       // keep the capture armed so the driver can correct the number
       this.armOdo(chatId, pending.assignmentId, pending.stage, photo);
+      // The driver saw this ⚠️ in Telegram — now Administration must see it too:
+      // without a trail the desk learned about a stuck capture only when the
+      // driver phoned (CAR-202612-0029: 235,211 rejected against the typo'd
+      // 253,195 departure, trip parked IN_PROGRESS with nobody knowing why).
+      // Best-effort like every audit write: a failure here must never break the
+      // driver's reply below, and the capture stays armed either way.
+      try {
+        const row = await this.prisma.carAssignment
+          .findUnique({ where: { id: pending.assignmentId }, select: { requestId: true } })
+          .catch(() => null);
+        if (row?.requestId) {
+          await this.audit.log({
+            username: 'driver-telegram',
+            action: 'CAR_ODOMETER_REJECTED',
+            module: 'CARS',
+            recordId: row.requestId,
+            severity: 'WARNING',
+            newValue: {
+              stage: pending.stage,
+              km,
+              reason: (e as Error).message || 'မှတ်တမ်းတင် မရပါ',
+              via: 'telegram',
+            } as never,
+          });
+          // repaint open panels at once — the desk sees the rejection without a reload
+          try {
+            this.events.publish('request.updated', { requestId: row.requestId });
+          } catch {
+            /* SSE push is best-effort */
+          }
+        }
+      } catch {
+        /* the audit trail must never break the driver reply */
+      }
       await this.call('sendMessage', {
         chat_id: chatId,
         text: `⚠️ ${(e as Error).message || 'မှတ်တမ်းတင် မရပါ'} — ဂဏန်း ပြန်ရိုက်ထည့်ပါ သို့မဟုတ် /cancel`,

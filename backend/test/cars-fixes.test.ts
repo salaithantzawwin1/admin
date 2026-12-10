@@ -1804,6 +1804,63 @@ async function main() {
     assert.ok(carTL.tripLog[0].at instanceof Date, 'the time of the edit is carried');
   });
 
+  await test('findByRequest(): a rejected driver reading reaches tripLog (CAR_ODOMETER_REJECTED)', async () => {
+    // CAR-202612-0029: the driver sent 235,211 against the typo'd 253,195
+    // departure. He saw the ⚠️ in Telegram; the desk saw nothing — the panel
+    // must carry the rejection (stage, km, reason) so the desk knows to fix
+    // the start kilo before the driver re-sends. Once the same stage records
+    // successfully the rejection flips to resolved.
+    const at = new Date('2026-12-10T07:50:36Z');
+    const reason = 'Return reading (235,211 km) cannot be less than the departure reading (253,195 km)';
+    const prismaRej: any = {
+      carRequest: { findUnique: async () => ({ requestId: 'r1', sharedTripId: null, vehicle: null, driver: null, assignment: null }) },
+      userRole: { findFirst: async () => null },
+      requestDocument: { findUnique: async () => ({ requesterId: 'u1' }) },
+      auditLog: {
+        findMany: async (args: any) => {
+          assert.ok(args.where.action.in.includes('CAR_ODOMETER_REJECTED'), 'rejections are queried');
+          return [
+            { action: 'CAR_ODOMETER_RECORDED', username: 'driver-telegram', createdAt: at, newValue: { stage: 'READY', km: 253195 } },
+            { action: 'CAR_ODOMETER_REJECTED', username: 'driver-telegram', createdAt: at, newValue: { stage: 'BACK', km: 235211, reason, via: 'telegram' } },
+          ];
+        },
+      },
+    };
+    const perms = { forUser: async () => ['cars.assign'], userHas: async () => true };
+    const svcRej: any = new CarsService(prismaRej, perms as any, {} as any, {} as any, {} as any, {} as any);
+    const carRej = await svcRej.findByRequest('r1', { userId: 'u1', username: 'employee1' });
+    assert.strictEqual(carRej.tripLog.length, 1, 'the rejection passes the admin-edit filter; the driver own reading does not');
+    const rej = carRej.tripLog[0];
+    assert.strictEqual(rej.action, 'CAR_ODOMETER_REJECTED');
+    assert.strictEqual(rej.stage, 'BACK');
+    assert.strictEqual(rej.km, 235211);
+    assert.strictEqual(rej.reason, reason, 'the ⚠️ text is carried for the panel');
+    assert.strictEqual(rej.resolved, false, 'unresolved until the BACK reading records');
+  });
+
+  await test('findByRequest(): a rejection is resolved once the same stage records later', async () => {
+    const at = new Date('2026-12-10T07:50:36Z');
+    const later = new Date('2026-12-10T08:15:00Z');
+    const prismaRes: any = {
+      carRequest: { findUnique: async () => ({ requestId: 'r1', sharedTripId: null, vehicle: null, driver: null, assignment: null }) },
+      userRole: { findFirst: async () => null },
+      requestDocument: { findUnique: async () => ({ requesterId: 'u1' }) },
+      auditLog: {
+        findMany: async () => [
+          { action: 'CAR_ODOMETER_REJECTED', username: 'driver-telegram', createdAt: at, newValue: { stage: 'BACK', km: 235211, reason: 'cannot be less', via: 'telegram' } },
+          { action: 'CAR_ODOMETER_RECORDED', username: 'driver-telegram', createdAt: later, newValue: { stage: 'BACK', km: 235211 } },
+          { action: 'CAR_ODOMETER_REJECTED', username: 'driver-telegram', createdAt: later, newValue: { stage: 'READY', km: 5, reason: 'another one', via: 'telegram' } },
+        ],
+      },
+    };
+    const perms = { forUser: async () => ['cars.assign'], userHas: async () => true };
+    const svcRes: any = new CarsService(prismaRes, perms as any, {} as any, {} as any, {} as any, {} as any);
+    const carRes = await svcRes.findByRequest('r1', { userId: 'u1', username: 'employee1' });
+    assert.strictEqual(carRes.tripLog.length, 2, 'both rejections are shown');
+    assert.strictEqual(carRes.tripLog[0].resolved, true, 'BACK resolved by the later BACK recording');
+    assert.strictEqual(carRes.tripLog[1].resolved, false, 'a later READY recording does not resolve a READY rejection that came after it… and a BACK record never resolves READY');
+  });
+
   await test('managerAckUserIds(): a MANAGEMENT manager of the requester department may ack', async () => {
     let call = 0;
     const prismaMA: any = {
