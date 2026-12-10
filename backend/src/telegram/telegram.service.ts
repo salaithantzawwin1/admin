@@ -224,7 +224,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async call<T = unknown>(method: string, payload?: Record<string, unknown>, opts?: { notModifiedIsOk?: boolean }): Promise<T | null> {
+  private async call<T = unknown>(
+    method: string,
+    payload?: Record<string, unknown>,
+    opts?: { notModifiedIsOk?: boolean; onNetworkError?: () => void },
+  ): Promise<T | null> {
     const { token, enabled } = await this.config();
     if (!token || !enabled) return null;
     try {
@@ -249,9 +253,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       return json.result ?? null;
     } catch (err) {
       this.logger.warn(`Telegram ${method} error: ${(err as Error).message}`);
-      // The request never reached Telegram (network), unlike a refusal above —
-      // keep the distinction for callers that log per-message: tagged below.
-      this.lastCallNetworkError = true;
+      // The request never reached Telegram (network), unlike a refusal above.
+      // Reported through this call's own opts callback only — a shared service
+      // flag would let one in-flight mirror steal another mirror's outcome.
+      opts?.onNetworkError?.();
       return null;
     }
   }
@@ -3618,9 +3623,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    */
   odoPhotoRef?: { afterStore: (assignmentId: string, photo: { buffer: Buffer; size: number }) => void };
 
-  /** Set by call()'s catch: the last API attempt died on the network, not a refusal. Reset per send. */
-  private lastCallNetworkError = false;
-
   /** Shared notification payload — text plus an optional "Open in AMS" deep link. */
   private async sendToChat(chatId: string, title: string, body?: string, link?: string) {
     const lines = [`🔔 ${escapeHtml(title)}`];
@@ -3632,15 +3634,22 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // Telegram's result (message_id) on success, null on failure/disabled —
     // callers must not treat "no throw" as proof the message was sent.
     // networkError separates a transport failure (fetch threw, Telegram never
-    // answered) from an ok:false refusal, so callers can log them apart.
-    this.lastCallNetworkError = false;
-    const result = await this.call<{ message_id?: number }>('sendMessage', {
-      chat_id: chatId,
-      text: lines.join('\n'),
-      link_preview_options: { is_disabled: true },
-      ...(keyboard ? { reply_markup: keyboard } : {}),
-    });
-    return result ? { result, networkError: false } : { result: null, networkError: this.lastCallNetworkError };
+    // answered) from an ok:false refusal, so callers can log them apart. It
+    // is captured per send in this closure: mirrors run concurrently, so a
+    // service-level flag set/reset here would cross-talk between them (one
+    // mirror's network failure marking another's refusal, or vice versa).
+    let networkError = false;
+    const result = await this.call<{ message_id?: number }>(
+      'sendMessage',
+      {
+        chat_id: chatId,
+        text: lines.join('\n'),
+        link_preview_options: { is_disabled: true },
+        ...(keyboard ? { reply_markup: keyboard } : {}),
+      },
+      { onNetworkError: () => { networkError = true; } },
+    );
+    return result ? { result, networkError: false } : { result: null, networkError };
   }
 
   /** Optional public AMS URL for deep links (system setting telegram.web_url). */

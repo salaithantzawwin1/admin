@@ -57,6 +57,7 @@ function build(opts: {
   fetchThrows?: boolean;
   token?: string | null;
   enabled?: boolean;
+  concurrent?: { networkChat: string; delayMs?: number };
 } = {}) {
   const prisma: any = {
     systemSetting: {
@@ -69,7 +70,11 @@ function build(opts: {
       findUnique: async () => null,
     },
     user: {
-      findUnique: async () => ({ telegramChatId: opts.bound === false ? null : CHAT }),
+      findUnique: async (args: any) => {
+        if (opts.bound === false) return { telegramChatId: null };
+        if (opts.concurrent) return { telegramChatId: String(args?.where?.id).replace('user-', 'chat-') };
+        return { telegramChatId: CHAT };
+      },
     },
   };
   const svc: any = new TelegramService(prisma, {} as any, {} as any, {} as any);
@@ -91,6 +96,22 @@ function build(opts: {
   const realFetch = global.fetch;
   const sentPayloads: any[] = [];
   global.fetch = (async (_url: string, init: any) => {
+    // concurrent mode: decide per chat id, and delay the NETWORK failure so
+    // it lands after a concurrent refusal has already been sent/answered
+    if (opts.concurrent) {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      sentPayloads.push(body);
+      const chat = String(body.chat_id);
+      if (chat === opts.concurrent.networkChat) {
+        await new Promise((r) => setTimeout(r, opts.concurrent.delayMs ?? 30));
+        throw new Error('network down');
+      }
+      return {
+        ok: false,
+        status: 400,
+        json: async () => ({ ok: false, description: 'chat not found' }),
+      };
+    }
     if (opts.fetchThrows) throw new Error('network down');
     sentPayloads.push(JSON.parse(String(init?.body ?? '{}')));
     return {
@@ -333,6 +354,31 @@ async function main() {
       assert.ok(skipped[0].includes('type=-'), 'type falls back to -');
     } finally {
       h.restore();
+    }
+  });
+
+  await test('concurrent mirrors keep their own outcome: one rejected, one network-error, in both orders', async () => {
+    const lineFor = (lines: string[], user: string) => lines.find((l) => l.includes(`user=${user}`));
+    for (const order of ['net-first', 'rej-first'] as const) {
+      const h = build({ concurrent: { networkChat: 'chat-net', delayMs: 30 } });
+      try {
+        const net = h.svc.mirrorToUser('user-net', 'NetTitle', undefined, undefined, 'TRIP_COMPLETED');
+        const rej = h.svc.mirrorToUser('user-rej', 'RejTitle', undefined, undefined, 'CANCELLED');
+        await Promise.all(order === 'net-first' ? [net, rej] : [rej, net]);
+        assert.strictEqual(h.mirrorLogs().length, 0, `${order}: no success line`);
+        const skipped = h.skippedLogs();
+        assert.strictEqual(skipped.length, 2, `${order}: exactly two skipped lines`);
+        const netLine = lineFor(skipped, 'user-net');
+        const rejLine = lineFor(skipped, 'user-rej');
+        assert.ok(netLine, `${order}: network mirror logged`);
+        assert.ok(rejLine, `${order}: rejected mirror logged`);
+        assert.ok(netLine.includes('reason=network-error'), `${order}: network mirror is network-error`);
+        assert.ok(netLine.includes('type=TRIP_COMPLETED'), `${order}: network type kept`);
+        assert.ok(rejLine.includes('reason=rejected'), `${order}: refused mirror stays rejected (no cross-talk)`);
+        assert.ok(rejLine.includes('type=CANCELLED'), `${order}: rejected type kept`);
+      } finally {
+        h.restore();
+      }
     }
   });
 
