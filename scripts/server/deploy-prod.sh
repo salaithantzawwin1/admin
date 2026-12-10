@@ -64,20 +64,40 @@ else
   fi
 fi
 
-echo "== 1c. Night-clock test gate (one night hour) =="
+echo "== 2. Build the PRODUCTION images (project: ams — UI :80) =="
+PC_PROD="docker compose -f compose.yaml -f compose.prod.yaml --env-file .env.prod"
+BUILD_FLAG="--build"
+if [ "${REBUILD:-1}" = "1" ]; then
+  $PC_PROD build
+else
+  echo "   REBUILD=0 — reusing the images already on this host"
+  BUILD_FLAG=""
+fi
+
+echo "== 2b. Night-clock test gate (one night hour, on the image just built) =="
 # A test that reads the wall clock passes all afternoon and fails at night —
-# telegram-car-request and ferry-reminders shipped that way. Before the prod
-# stack is touched, replay the whole suite once with the clock moved to 03:00
-# Yangon (test/run-hours.js). A red hour stops the deploy HERE, so :80 keeps
-# serving the previous build. NIGHT_HOUR=23:30 picks another hour;
-# NIGHT_HOUR=skip skips the gate (say why, in the deploy note).
+# telegram-car-request and ferry-reminders shipped that way. Before anything is
+# swapped, replay the whole suite once with the clock moved to 03:00 Yangon
+# (test/run-hours.js) ON THE IMAGE BUILT ABOVE: the gate then uses the same
+# node_modules and Prisma client this release ships, not the previous build's.
+# A red hour stops here, and :80 keeps serving the previous build.
+# NIGHT_HOUR=23:30 picks another hour; NIGHT_HOUR=skip skips the gate.
 NIGHT_HOUR="${NIGHT_HOUR:-03:00}"
+GATE_IMAGE="${GATE_IMAGE:-ams-backend:latest}"
 if [ "$NIGHT_HOUR" = "skip" ]; then
   echo "   NIGHT_HOUR=skip — night gate SKIPPED by the operator"
 else
-  GATE_IMAGE="${GATE_IMAGE:-ams-backend:latest}"
   docker image inspect "$GATE_IMAGE" >/dev/null 2>&1 || {
-    echo "ERROR: $GATE_IMAGE not found — run a build first (REBUILD=1) or set GATE_IMAGE"; exit 1; }
+    echo "ERROR: $GATE_IMAGE not found — the build step above must produce it (or set GATE_IMAGE)"; exit 1; }
+  # The gate is only worth its minute if it ran on THIS checkout's build: the
+  # Dockerfile stamps the commit into /app/dist/BUILD_COMMIT at build time.
+  IMG_COMMIT="$(timeout 60 docker run --rm --entrypoint sh "$GATE_IMAGE" -c 'cat /app/dist/BUILD_COMMIT 2>/dev/null' 2>/dev/null | tr -d '[:space:]')"
+  if [ "${REBUILD:-1}" = "1" ] && [ "$IMG_COMMIT" != "$NEW_HEAD" ]; then
+    echo "ERROR: $GATE_IMAGE was built from ${IMG_COMMIT:-unknown}, this checkout is $NEW_HEAD"
+    echo "       the gate would test the wrong build — read the build output above"
+    exit 1
+  fi
+  echo "   image $GATE_IMAGE (BUILD_COMMIT ${IMG_COMMIT:-unknown}), hour $NIGHT_HOUR Yangon"
   if timeout 900 docker run --rm --network none \
       -v "$DIR/backend/src:/app/src:ro" \
       -v "$DIR/backend/test:/app/test:ro" \
@@ -89,16 +109,15 @@ else
     echo ""
     echo "DEPLOY ABORTED — the suite is RED at $NIGHT_HOUR Yangon."
     echo "Pin the clock in that test (test/fake-clock.js) or fix the code, then deploy again."
+    echo "Nothing was swapped: :80 still serves the previous build."
     exit 1
   fi
 fi
 
-echo "== 2. Deploy PRODUCTION stack (project: ams — UI :80) =="
-BUILD_FLAG="--build"
-[ "${REBUILD:-1}" = "1" ] || BUILD_FLAG=""
-docker compose -f compose.yaml -f compose.prod.yaml --env-file .env.prod up -d $BUILD_FLAG
+echo "== 2c. Deploy PRODUCTION stack (project: ams — UI :80) =="
+$PC_PROD up -d $BUILD_FLAG
 
-echo "== 2b. Uploads volume guard =="
+echo "== 2d. Uploads volume guard =="
 # A volume that is not actually mounted is worse than no backup: the files are
 # written into the container's writable layer, survive until the next recreate and
 # then vanish (29 uploads were lost exactly this way on 2026-11-30). The image
