@@ -489,6 +489,13 @@ export function CarPanel({
   // every employee opening a request fires two calls that only come back 403 —
   // the selects are rendered for Administration only, so skip the fetch entirely.
   const canSeeFleet = hasPermission('fleet.read');
+  // Picking a car or a driver needs BOTH: cars.assign runs the action, and
+  // fleet.read supplies the two lists the picker draws (the backend guards
+  // /fleet/vehicles and /fleet/drivers with it). A cars.assign holder without
+  // fleet.read used to get the Assign form with two EMPTY selects — a form that
+  // can never be submitted. Start trip / Release stay on canAssign alone: they
+  // need no fleet list.
+  const canPickCarOrDriver = canAssign && canSeeFleet;
 
   const load = useCallback(() => {
     api<CarRequest | null>(`/cars/requests/${requestId}`)
@@ -573,7 +580,7 @@ export function CarPanel({
     (assignment.startOdoKm != null || assignment.startOdoPhoto || assignment.endOdoKm != null || assignment.endOdoPhoto)
     ? assignment
     : null);
-  const showAssign = canAssign && status === 'APPROVED' && !liveAssignment;
+  const showAssign = canPickCarOrDriver && status === 'APPROVED' && !liveAssignment;
   // A COMPLETED (or cancelled) request keeps an unreleased assignment row, so
   // gating on the row alone offered Start trip / Change assignment on a trip that
   // is already closed — the click then failed with "Only IN_PROGRESS assignments
@@ -1336,7 +1343,7 @@ export function CarPanel({
         />
       )}
 
-      {canManageAssignment && (() => {
+      {canManageAssignment && canSeeFleet && (() => {
         // tripStart/tripEnd/busyDrivers come from the unconditional top-level hook call
         return (
         <Disclosure title="Change vehicle / driver">
@@ -1585,6 +1592,12 @@ export function CarPanel({
 
       {!liveAssignment && !canAssign && (
         <div className="mt-2 text-xs text-gray-400">Vehicle assignment appears here after Administration assigns a car (requires APPROVED status).</div>
+      )}
+      {!liveAssignment && canAssign && !canSeeFleet && (
+        <div className="mt-2 text-xs text-amber-600">
+          Assigning a car needs the <b>fleet.read</b> permission — the vehicle and driver lists come from Fleet.
+          Ask an administrator to grant it for this role.
+        </div>
       )}
     </Card>
   );
