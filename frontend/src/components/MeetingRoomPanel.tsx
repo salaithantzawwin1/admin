@@ -80,7 +80,11 @@ export function MeetingRoomPanel({
   // wrong room assigned? Administration can swap it or free it (request goes
   // back to the APPROVED unassigned queue — backend reverts the doc status)
   const showChangeRoom = canAssign && status === 'IN_PROGRESS' && !!mr.room;
-  const showComplete = canAssign && status === 'IN_PROGRESS';
+  // One END button only: an owner who is also Administration (e.g. sysadmin
+  // as requester) sees "End meeting" outside the disclosure and must NOT see
+  // a second "Mark Completed" inside it. The admin button stays for any
+  // other Administration user ending someone else's meeting.
+  const showComplete = canAssign && status === 'IN_PROGRESS' && !isOwner;
   // The requester ends their OWN live meeting early — visible outside the
   // Administration disclosure, so END is never buried behind admin controls.
   const showEndMine = !!isOwner && status === 'IN_PROGRESS';
