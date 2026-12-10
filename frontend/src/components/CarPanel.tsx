@@ -28,6 +28,15 @@ interface CarRequest {
   vehicle?: { id: string; vehicleNo: string; brandModel: string } | null;
   driver?: { id: string; name: string } | null;
   sharedTripId?: string | null;
+  /** Administration's own edits (Back at Office / Ready overrides, kilo entries):
+   *  who did it and when — the desk's changes stay visible on the trip itself */
+  tripLog?: {
+    action: string;
+    by: string;
+    at: string;
+    km: number | null;
+    stage: 'READY' | 'BACK' | null;
+  }[];
   sharedRiders?: { requestId: string; docNumber: string; requester: string }[];
   /** the car the shared group rode, when this member's own vehicle link was cleared
    *  (the group's driver taps count for this member too — same car, same driver) */
@@ -213,6 +222,18 @@ function AckLine({
       )}
     </div>
   );
+}
+
+/** One readable line per Administration edit on this trip. */
+function tripLogText(e: { action: string; km: number | null; stage: 'READY' | 'BACK' | null }): string {
+  const km = e.km != null ? ` ${e.km.toLocaleString()} km` : '';
+  if (e.action === 'CAR_ODOMETER_RECORDED') {
+    return e.stage === 'BACK' ? `🏁 Return kilo${km} recorded` : `🛣️ Departure kilo${km} recorded`;
+  }
+  if (e.action === 'DRIVER_RETURNED_OVERRIDE') return '🏁 Back at Office recorded (driver did not tap)';
+  if (e.action === 'DRIVER_ARRIVED_OVERRIDE') return '🚗 Ready recorded (driver did not tap)';
+  if (e.action === 'DRIVER_NOTED') return '📝 “Driver Noted” recorded';
+  return e.action;
 }
 
 export function CarPanel({
@@ -618,6 +639,19 @@ export function CarPanel({
               evidence photo; Administration records it here when the driver phoned */}
           {odoAssignment && (
             <OdometerBox assignment={odoAssignment} canManage={canAssign} onSaved={() => load()} />
+          )}
+          {car.tripLog && car.tripLog.length > 0 && (
+            <div className="mt-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-600">
+              <div className="font-medium text-gray-700">✍️ Administration changes</div>
+              <ul className="mt-1 space-y-0.5">
+                {car.tripLog.map((e, i) => (
+                  <li key={`${e.action}-${e.at}-${i}`}>
+                    {tripLogText(e)}
+                    <span className="text-gray-400"> — {e.by} · {fmtDateTime(e.at)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           {car.sharedTripId && car.sharedRiders && car.sharedRiders.length > 0 && (
             <div className="mt-1 text-xs text-purple-700 bg-purple-50 border border-purple-200 rounded px-2 py-1">

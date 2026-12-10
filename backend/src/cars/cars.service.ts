@@ -240,6 +240,40 @@ export class CarsService {
           : null;
       }
     }
+
+    // "Who moved this trip, and when?" — Administration's manual stamps and the
+    // kilo entries they typed are audit rows already. Attach them to the payload
+    // so the panel names the person next to the stage instead of forcing the desk
+    // to leave for the audit screen. A driver's own Telegram tap carries no
+    // username, so only rows WITH a username describe an Administration edit.
+    let manualLog: Array<{ action: string; username: string | null; createdAt: Date; newValue: unknown }> = [];
+    try {
+      manualLog = await this.prisma.auditLog.findMany({
+        where: {
+          recordId: requestId,
+          action: {
+            in: ['DRIVER_NOTED', 'DRIVER_ARRIVED_OVERRIDE', 'DRIVER_RETURNED_OVERRIDE', 'CAR_ODOMETER_RECORDED'],
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+        select: { action: true, username: true, createdAt: true, newValue: true },
+      });
+    } catch {
+      // the panel must still open when the audit read fails — the log is extra
+    }
+    (car as typeof car & { tripLog?: unknown[] }).tripLog = manualLog
+      .filter((r) => !!r.username)
+      .map((r) => {
+        const v = (r.newValue ?? {}) as { km?: unknown; stage?: unknown };
+        return {
+          action: r.action,
+          by: r.username as string,
+          at: r.createdAt,
+          km: typeof v.km === 'number' ? v.km : null,
+          stage: v.stage === 'READY' || v.stage === 'BACK' ? v.stage : null,
+        };
+      });
+
     return car;
   }
 

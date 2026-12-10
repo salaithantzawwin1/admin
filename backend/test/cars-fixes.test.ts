@@ -1776,6 +1776,31 @@ async function main() {
     assert.strictEqual(h.blocked[0].reason, 'Service');
   });
 
+  await test('findByRequest(): Administration edits carry who + when (tripLog)', async () => {
+    const at = new Date('2026-12-09T08:08:00Z');
+    const prismaTL: any = {
+      carRequest: { findUnique: async () => ({ requestId: 'r1', sharedTripId: null, vehicle: null, driver: null, assignment: null }) },
+      userRole: { findFirst: async () => null },
+      requestDocument: { findUnique: async () => ({ requesterId: 'u1' }) },
+      auditLog: {
+        findMany: async () => [
+          { action: 'DRIVER_NOTED', username: 'phoopyae', createdAt: at, newValue: { manual: true } },
+          { action: 'CAR_ODOMETER_RECORDED', username: 'phoopyae', createdAt: at, newValue: { stage: 'READY', km: 235107 } },
+          // the driver's own Telegram reading carries no username — not an admin edit
+          { action: 'CAR_ODOMETER_RECORDED', username: null, createdAt: at, newValue: { stage: 'BACK', km: 1 } },
+        ],
+      },
+    };
+    const perms = { forUser: async () => ['cars.assign'], userHas: async () => true };
+    const svcTL: any = new CarsService(prismaTL, perms as any, {} as any, {} as any, {} as any, {} as any);
+    const carTL = await svcTL.findByRequest('r1', { userId: 'u1', username: 'employee1' });
+    assert.strictEqual(carTL.tripLog.length, 2, 'only rows with a username are Administration edits');
+    assert.strictEqual(carTL.tripLog[1].km, 235107, 'the kilo the desk typed is shown');
+    assert.strictEqual(carTL.tripLog[1].stage, 'READY', 'stage carried so the panel can name departure vs return');
+    assert.strictEqual(carTL.tripLog[0].by, 'phoopyae', 'the person who edited is named');
+    assert.ok(carTL.tripLog[0].at instanceof Date, 'the time of the edit is carried');
+  });
+
   // ------------------------------------------ 6) trip close-out lifecycle
   // completeTrip() used to leave releasedAt=null: the janitor deliberately skips
   // rows whose trip is COMPLETED, so nothing ever closed them — handover/digests
