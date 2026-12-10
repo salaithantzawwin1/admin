@@ -517,7 +517,7 @@ export function CarPanel({
             ETA controls all live here — a 1/4-width column used to cram them into an
             unreadable stack. The tinted box reads as "this ride has a car". */}
         <div
-          className={`col-span-2 sm:col-span-3 rounded-lg border px-3 py-2 ${
+          className={`col-span-full rounded-lg border px-3 py-2 ${
             car.vehicle ? 'border-blue-100 bg-blue-50/50' : 'border-dashed border-gray-200 bg-gray-50/50'
           }`}
         >
