@@ -645,37 +645,6 @@ export function CarPanel({
           {odoAssignment && (
             <OdometerBox assignment={odoAssignment} canManage={canAssign} onSaved={() => load()} />
           )}
-          {car.tripLog && car.tripLog.length > 0 && (
-            <div className="mt-2 w-full overflow-hidden rounded-lg border border-gray-200 bg-white">
-              <div className="flex items-center justify-between gap-2 border-b border-gray-100 bg-gray-50 px-3 py-1.5">
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">
-                  ✍️ Administration changes
-                </span>
-                <span className="rounded-full bg-gray-200 px-1.5 text-[10px] font-semibold leading-4 text-gray-600">
-                  {car.tripLog.length}
-                </span>
-              </div>
-              <ul className="divide-y divide-gray-100 px-3">
-                {car.tripLog.map((e, i) => {
-                  const entry = tripLogEntry(e);
-                  return (
-                    <li key={`${e.action}-${e.at}-${i}`} className="flex flex-wrap items-baseline gap-x-2 py-1.5 text-xs">
-                      <span className="w-4 shrink-0 text-center" aria-hidden>
-                        {entry.icon}
-                      </span>
-                      <span className="min-w-0 flex-1 break-words text-gray-700">{entry.text}</span>
-                      <span
-                        className="ml-auto whitespace-nowrap text-[11px] tabular-nums text-gray-500"
-                        title={fmtDateTime(e.at)}
-                      >
-                        {e.by} · {fmtDate(e.at)}, {fmtTime(e.at)}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
           {car.sharedTripId && car.sharedRiders && car.sharedRiders.length > 0 && (
             <div className="mt-1 text-xs text-purple-700 bg-purple-50 border border-purple-200 rounded px-2 py-1">
               🧑‍🤝‍🧑 Shared trip with {car.sharedRiders.map((r) => `${r.docNumber} (${r.requester})`).join(', ')}
@@ -683,6 +652,42 @@ export function CarPanel({
           )}
         </div>
       </div>
+
+      {/* Who changed the trip from AMS: Administration's own stamps and kilo
+          entries. Outside the details grid so the strip spans the card — inside
+          the "Assigned" column it was squeezed to half width on tablets. */}
+      {car.tripLog && car.tripLog.length > 0 && (
+        <div className="mt-4 overflow-hidden rounded-lg border border-gray-200">
+          <div className="flex items-center justify-between gap-2 border-b border-gray-100 bg-gray-50 px-3 py-2">
+            <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">✍️ Administration changes</span>
+            <span className="rounded-full bg-gray-200 px-2 text-[10px] font-semibold leading-4 text-gray-600">
+              {car.tripLog.length}
+            </span>
+          </div>
+          <ul className="divide-y divide-gray-100 px-3">
+            {car.tripLog.map((e, i) => {
+              const entry = tripLogEntry(e);
+              return (
+                <li
+                  key={`${e.action}-${e.at}-${i}`}
+                  className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2 text-xs"
+                >
+                  <span className="w-4 shrink-0 text-center" aria-hidden>
+                    {entry.icon}
+                  </span>
+                  <span className="min-w-0 flex-1 break-words text-gray-700">{entry.text}</span>
+                  <span
+                    className="ml-auto whitespace-nowrap text-[11px] tabular-nums text-gray-500"
+                    title={fmtDateTime(e.at)}
+                  >
+                    {e.by} · {fmtDate(e.at)}, {fmtTime(e.at)}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
 
       {/* ⏰ owner-only: the requester alone may report their own lateness — the
           Telegram card is the other entry, and both land in applyRequesterDelay(). */}
