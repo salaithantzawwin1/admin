@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { Response } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
@@ -72,14 +72,14 @@ export class FerryController {
 
   @RequirePermissions(PERMISSIONS.FERRY_MANAGE)
   @Get(':id')
-  getOne(@Param('id') id: string) {
+  getOne(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.ferry.getOne(id);
   }
 
   /** The dashboard photo of one leg (START | END) — private cache, like the car one. */
   @RequirePermissions(PERMISSIONS.FERRY_MANAGE)
   @Get(':id/photo/:stage')
-  async photo(@Param('id') id: string, @Param('stage') stage: string, @Res() res: Response) {
+  async photo(@Param('id', new ParseUUIDPipe()) id: string, @Param('stage') stage: string, @Res() res: Response) {
     const { filePath, mime } = await this.ferry.photo(id, stage);
     res.setHeader('Content-Type', mime);
     res.setHeader('Cache-Control', 'private, max-age=60');
@@ -89,21 +89,21 @@ export class FerryController {
   /** Correction: wrong car, wrong kilo — audited, both cars' mileage re-derived (P5). */
   @RequirePermissions(PERMISSIONS.FERRY_MANAGE)
   @Patch(':id')
-  correct(@Req() req, @Param('id') id: string, @Body() dto: FerryCorrectDto) {
+  correct(@Req() req, @Param('id', new ParseUUIDPipe()) id: string, @Body() dto: FerryCorrectDto) {
     return this.ferry.correct(id, dto, this.actor(req));
   }
 
   /** A mis-started / duplicated trip is cancelled, never deleted (D5, P5.3). */
   @RequirePermissions(PERMISSIONS.FERRY_MANAGE)
   @Post(':id/cancel')
-  cancel(@Req() req, @Param('id') id: string, @Body() dto: FerryCancelDto) {
+  cancel(@Req() req, @Param('id', new ParseUUIDPipe()) id: string, @Body() dto: FerryCancelDto) {
     return this.ferry.cancel(id, dto.note, this.actor(req));
   }
 
   /** End an OPEN trip the driver never closed — no reading invented, note required. */
   @RequirePermissions(PERMISSIONS.FERRY_MANAGE)
   @Post(':id/end')
-  end(@Req() req, @Param('id') id: string, @Body() dto: FerryCancelDto) {
+  end(@Req() req, @Param('id', new ParseUUIDPipe()) id: string, @Body() dto: FerryCancelDto) {
     return this.ferry.endByAdmin(id, dto.note, this.actor(req));
   }
 }

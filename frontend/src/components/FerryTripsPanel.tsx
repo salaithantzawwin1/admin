@@ -339,7 +339,9 @@ export function FerryTripsPanel({
                 '—'
               )}
             </td>
-            <td className="px-4 py-2.5 text-right tabular-nums">{t.endOdoKm ?? '—'}</td>
+            <td className="px-4 py-2.5 text-right tabular-nums">
+              {t.endOdoKm != null ? t.endOdoKm.toLocaleString() : '—'}
+            </td>
             <td className="px-4 py-2.5 text-right tabular-nums">
               {t.distanceKm != null ? `${t.distanceKm} km` : (
                 <span className="text-xs text-amber-700">
@@ -355,7 +357,9 @@ export function FerryTripsPanel({
               <Badge color={STATUS_COLOR[t.status]}>{t.status}</Badge>
             </td>
             <td className="px-4 py-2.5 text-center">
-              {t.correctedAt && (
+              {/* a cancellation also stamps correctedAt/correctionNote — the
+                  row already says CANCELLED, so it must not read as a correction */}
+              {t.correctedAt && t.status !== 'CANCELLED' && (
                 <Badge color="orange" title={`${fmtDateTime(t.correctedAt)} — ${t.correctionNote ?? ''}`.trim()}>
                   ⚠️ corrected
                 </Badge>
@@ -401,24 +405,32 @@ export function FerryTripsPanel({
 
             {opened.correctedAt && (
               <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                ⚠️ Corrected {fmtDateTime(opened.correctedAt)} — {opened.correctionNote}
+                {opened.status === 'CANCELLED' ? '✖️ Cancelled' : '⚠️ Corrected'} {fmtDateTime(opened.correctedAt)}
+                {' — '}
+                {opened.correctionNote}
               </div>
             )}
             {opened.note && <div className="text-sm text-gray-600">Note: {opened.note}</div>}
 
             <div className="flex flex-wrap justify-end gap-2 pt-1">
-              <Button
-                variant="ghost"
-                onClick={() => { setNewCar(opened.vehicle?.id ?? ''); setDialog('car'); }}
-              >
-                Edit car
-              </Button>
-              <Button
-                variant="ghost"
-                onClick={() => { setKmDraft({ start: opened.startOdoKm, end: opened.endOdoKm }); setDialog('km'); }}
-              >
-                Edit km
-              </Button>
+              {/* a cancelled trip can no longer be corrected (the API refuses it),
+                  so the drawer does not offer the two correction buttons */}
+              {opened.status !== 'CANCELLED' && (
+                <>
+                  <Button
+                    variant="ghost"
+                    onClick={() => { setNewCar(opened.vehicle?.id ?? ''); setDialog('car'); }}
+                  >
+                    Edit car
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    onClick={() => { setKmDraft({ start: opened.startOdoKm, end: opened.endOdoKm }); setDialog('km'); }}
+                  >
+                    Edit km
+                  </Button>
+                </>
+              )}
               {opened.status === 'OPEN' && (
                 <Button variant="ghost" onClick={() => setDialog('end')}>End trip</Button>
               )}
