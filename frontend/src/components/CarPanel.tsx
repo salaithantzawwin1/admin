@@ -136,6 +136,95 @@ interface Expense {
   expenseDate: string;
 }
 
+/**
+ * Expenses body for RequestDetail's Expenses tab — extracted from CarPanel so
+ * the list + total + add form render INSIDE the tab card instead of being
+ * gated from inside the trip panel (which read as "see the panel above").
+ * CarPanel fetches the rows (same endpoint, same load/submit wiring) and
+ * passes them down; this component only draws them.
+ */
+export function ExpenseList({
+  expenses,
+  expenseForm,
+  setExpenseForm,
+  canAdd,
+  onAdd,
+  hasTrip,
+}: {
+  expenses: Expense[];
+  expenseForm: { type: string; amount: string; litres: string; description: string };
+  setExpenseForm: (f: { type: string; amount: string; litres: string; description: string }) => void;
+  canAdd: boolean;
+  onAdd: () => void;
+  /** expenses hang off the trip record — without one the form always fails */
+  hasTrip: boolean;
+}) {
+  if (!hasTrip) {
+    return <p className="text-sm text-gray-400">Expenses appear here once the trip has started.</p>;
+  }
+  return (
+    <>
+      {expenses.length > 0 && (
+        <div className="mb-3 flex items-baseline gap-2 text-sm">
+          <span className="text-gray-400">Total</span>
+          <span className="font-semibold text-gray-800">{expenses.reduce((s, x) => s + Number(x.amount || 0), 0).toLocaleString()} MMK</span>
+          <span className="text-gray-400">· {expenses.length} entr{expenses.length === 1 ? 'y' : 'ies'}</span>
+        </div>
+      )}
+      {expenses.length === 0 && <div className="text-xs text-gray-400 mb-2">No expenses recorded.</div>}
+      {expenses.length > 0 && (
+        <ul className="mb-3 space-y-1 text-sm">
+          {expenses.map((x) => (
+            <li key={x.id} className="flex justify-between">
+              <span>
+                {x.type}{x.description ? ` — ${x.description}` : ''}
+                {x.litres && Number(x.litres) > 0 && (
+                  <span className="text-gray-400">
+                    {' '}· {Number(x.litres).toLocaleString()} L · {(Number(x.amount) / Number(x.litres)).toLocaleString(undefined, { maximumFractionDigits: 0 })} MMK/L
+                  </span>
+                )}
+              </span>
+              <span className="font-medium">{Number(x.amount) || 0} MMK</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {canAdd && (
+        <div className="flex flex-wrap gap-2 items-center">
+          <Select className="!w-32" value={expenseForm.type} onChange={(e) => setExpenseForm({ ...expenseForm, type: e.target.value })}>
+            <option value="FUEL">Fuel</option>
+            <option value="TOLL">Toll</option>
+            <option value="PARKING">Parking</option>
+            <option value="REPAIR">Repair</option>
+            <option value="OTHER">Other</option>
+          </Select>
+          <Input className="!w-36" type="number" min={0} placeholder="Amount" value={expenseForm.amount} onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })} />
+          {expenseForm.type === 'FUEL' && (
+            <Input
+              className="!w-28"
+              type="number"
+              min={0}
+              step="0.01"
+              placeholder="Litres"
+              title="Litres on the receipt — the price per litre is worked out from the amount"
+              value={expenseForm.litres}
+              onChange={(e) => setExpenseForm({ ...expenseForm, litres: e.target.value })}
+            />
+          )}
+          <Input className="!w-52" placeholder="Description (optional)" value={expenseForm.description} onChange={(e) => setExpenseForm({ ...expenseForm, description: e.target.value })} />
+          <Button
+            variant="ghost"
+            disabled={!expenseForm.amount}
+            onClick={onAdd}
+          >
+            Add Expense
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+
 /** One boxed fact of the request: tiny label, value under it. */
 function DetailField({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -341,35 +430,54 @@ export function CarPanel({
   requestId,
   status,
   isOwner,
+  expenses,
+  expenseForm: expenseFormProp,
+  setExpenseForm: setExpenseFormProp,
+  onAddExpense,
   onExpenseCount,
-  activeTab,
-  onTabChange,
 }: {
   requestId: string;
   status: string;
   isOwner: boolean;
-  /** Expenses tab badge lives in RequestDetail (it owns the tab bar) — CarPanel
-   *  reports its count up and renders the Expenses body only when the tab is open */
-  // tab badge is driven by onExpenseCount (the count also renders inside the tab body)
+  /** tab mode (RequestDetail owns the tab bar): expenses + form live in the
+   *  Expenses tab — CarPanel only FETCHES and holds them, ExpenseList draws */
+  expenses?: Expense[];
+  expenseForm?: { type: string; amount: string; litres: string; description: string };
+  setExpenseForm?: (f: { type: string; amount: string; litres: string; description: string }) => void;
+  onAddExpense?: () => void;
+  /** notifies the parent's badge whenever the local list changes */
   onExpenseCount?: (n: number) => void;
-  /** null (default) = standalone usage (bottom of the panel, as before) */
-  activeTab?: 'expenses' | 'history' | 'attachments';
-  onTabChange?: (tab: 'expenses' | 'history' | 'attachments') => void;
 }) {
-  const tabbed = activeTab != null;
   const [car, setCar] = useState<CarRequest | null>(null);
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
-  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [expList, setExpList] = useState<Expense[]>([]);
+  // local copy when standalone; in tab mode the parent owns the rows via props
+  const expenseRows = expenses ?? expList;
+  const setExpenseRows = setExpList;
+  // tab mode: the parent holds the rows — mirror prop changes down kept local
+  useEffect(() => { if (expenses) setExpList(expenses); }, [expenses]);
   // report the count up so RequestDetail's Expenses tab badge stays in step
-  useEffect(() => { onExpenseCount?.(expenses.length); }, [expenses.length, onExpenseCount]);
+  useEffect(() => { onExpenseCount?.(expenseRows.length); }, [expenseRows.length, onExpenseCount]);
   const [error, setError] = useState('');
   const [assignForm, setAssignForm] = useState({ vehicleId: '', driverId: '' });
   // shared-trip opt-in: allow assigning the same car+driver as an overlapping request
   const [share, setShare] = useState(false);
   const [shiftForm, setShiftForm] = useState({ startDate: '', endDate: '' });
   const [tripForm, setTripForm] = useState({ startMileage: '', endMileage: '', remarks: '' });
-  const [expenseForm, setExpenseForm] = useState({ type: 'FUEL', amount: '', litres: '', description: '' });
+  const [localExpenseForm, setLocalExpenseForm] = useState({ type: 'FUEL', amount: '', litres: '', description: '' });
+  // tab mode: the parent (RequestDetail) owns the form state so the tab card
+  // can draw ExpenseList; standalone mode keeps the local copy
+  const expenseForm = expenseFormProp ?? localExpenseForm;
+  const setExpenseForm = setExpenseFormProp ?? setLocalExpenseForm;
+  const addExpense = onAddExpense ?? (() => act(() => api(`/cars/requests/${requestId}/expenses`, {
+    method: 'POST',
+    body: {
+      ...expenseForm,
+      amount: Number(expenseForm.amount),
+      litres: expenseForm.type === 'FUEL' && expenseForm.litres ? Number(expenseForm.litres) : undefined,
+    },
+  })));
   // in-app dialogs (replace browser confirm/prompt)
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [confirmShift, setConfirmShift] = useState(false);
@@ -422,7 +530,7 @@ export function CarPanel({
     api<CarRequest | null>(`/cars/requests/${requestId}`)
       .then((c) => {
         setCar(c);
-        if (c?.assignment) api<Expense[]>(`/cars/requests/${requestId}/expenses`).then(setExpenses).catch(() => {});
+        if (c?.assignment) api<Expense[]>(`/cars/requests/${requestId}/expenses`).then(setExpenseRows).catch(() => {});
       })
       .catch(() => setCar(null));
     if (canSeeFleet) {
@@ -1509,78 +1617,19 @@ export function CarPanel({
         </div>
       )}
 
-      {/* expenses hang off the trip record — without one, Add Expense always fails
-          with "Trip not started for this request" (released/stale rows included).
-          Tabbed mode: RequestDetail renders the Expenses tab (with badge) around
-          this panel, so the body is shown only while that tab is active — the
-          Add Expense form must stay reachable, so an empty tab still shows it. */}
-      {trip && (!tabbed || activeTab === 'expenses') && (
-        <div className={`${tabbed ? '' : 'mt-4 border-t border-gray-100 pt-4'}`}>
-          {!tabbed && <div className="text-xs font-semibold text-gray-500 uppercase mb-2">Expenses (fuel, toll, parking…)</div>}
-          {expenses.length > 0 && (
-            <div className="mb-3 flex items-baseline gap-2 text-sm">
-              <span className="text-gray-400">Total</span>
-              <span className="font-semibold text-gray-800">{expenses.reduce((s, x) => s + Number(x.amount || 0), 0).toLocaleString()} MMK</span>
-              <span className="text-gray-400">· {expenses.length} entr{expenses.length === 1 ? 'y' : 'ies'}</span>
-            </div>
-          )}
-          {expenses.length === 0 && <div className="text-xs text-gray-400 mb-2">No expenses recorded.</div>}
-          {expenses.length > 0 && (
-            <ul className="mb-3 space-y-1 text-sm">
-              {expenses.map((x) => (
-                <li key={x.id} className="flex justify-between">
-                  <span>
-                    {x.type}{x.description ? ` — ${x.description}` : ''}
-                    {x.litres && Number(x.litres) > 0 && (
-                      <span className="text-gray-400">
-                        {' '}· {Number(x.litres).toLocaleString()} L · {(Number(x.amount) / Number(x.litres)).toLocaleString(undefined, { maximumFractionDigits: 0 })} MMK/L
-                      </span>
-                    )}
-                  </span>
-                  <span className="font-medium">{Number(x.amount).toLocaleString()} MMK</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {(canAssign || isOwner) && (
-            <div className="flex flex-wrap gap-2 items-center">
-              <Select className="!w-32" value={expenseForm.type} onChange={(e) => setExpenseForm({ ...expenseForm, type: e.target.value })}>
-                <option value="FUEL">Fuel</option>
-                <option value="TOLL">Toll</option>
-                <option value="PARKING">Parking</option>
-                <option value="REPAIR">Repair</option>
-                <option value="OTHER">Other</option>
-              </Select>
-              <Input className="!w-36" type="number" min={0} placeholder="Amount" value={expenseForm.amount} onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })} />
-              {expenseForm.type === 'FUEL' && (
-                <Input
-                  className="!w-28"
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  placeholder="Litres"
-                  title="Litres on the receipt — the price per litre is worked out from the amount"
-                  value={expenseForm.litres}
-                  onChange={(e) => setExpenseForm({ ...expenseForm, litres: e.target.value })}
-                />
-              )}
-              <Input className="!w-52" placeholder="Description (optional)" value={expenseForm.description} onChange={(e) => setExpenseForm({ ...expenseForm, description: e.target.value })} />
-              <Button
-                variant="ghost"
-                disabled={!expenseForm.amount}
-                onClick={() => act(() => api(`/cars/requests/${requestId}/expenses`, {
-                  method: 'POST',
-                  body: {
-                    ...expenseForm,
-                    amount: Number(expenseForm.amount),
-                    litres: expenseForm.type === 'FUEL' && expenseForm.litres ? Number(expenseForm.litres) : undefined,
-                  },
-                }))}
-              >
-                Add Expense
-              </Button>
-            </div>
-          )}
+      {/* standalone mode only: in tab mode RequestDetail draws ExpenseList
+          inside its Expenses tab, so the panel must not repeat the body */}
+      {!expenses && trip && (
+        <div className="mt-4 border-t border-gray-100 pt-4">
+          <div className="text-xs font-semibold text-gray-500 uppercase mb-2">Expenses (fuel, toll, parking…)</div>
+          <ExpenseList
+            expenses={expenseRows}
+            expenseForm={expenseForm}
+            setExpenseForm={setExpenseForm}
+            canAdd={canAssign || isOwner}
+            onAdd={addExpense}
+            hasTrip={!!trip}
+          />
         </div>
       )}
 

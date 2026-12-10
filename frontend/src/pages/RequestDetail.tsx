@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { api, hasPermission } from '../api';
 import { Badge, Button, Card, Empty, Input, PageHeader } from '../components/ui';
-import { CarPanel } from '../components/CarPanel';
+import { CarPanel, ExpenseList } from '../components/CarPanel';
 import { MeetingRoomPanel } from '../components/MeetingRoomPanel';
 import { PurchaseRequestPanel } from '../components/PurchaseRequestPanel';
 import { BudgetBlockedModal, budgetBlockFrom, type BudgetBlock } from '../components/BudgetBlockedModal';
@@ -11,6 +11,11 @@ import { fmtDate, fmtDateTime } from '../util/yangonTime';
 import { useLiveReload } from '../hooks/useLiveReload';
 import { NavGlyph } from '../components/NavIcons';
 import { TicketLink } from '../components/TicketMedia';
+
+interface ExpenseRow {
+  id: string; type: string; amount: string;
+  litres?: string | null; description?: string; expenseDate: string;
+}
 
 const STATUS_COLORS: Record<string, 'gray' | 'green' | 'red' | 'blue' | 'yellow' | 'teal'> = {
   DRAFT: 'gray',
@@ -60,10 +65,54 @@ export default function RequestDetail() {
   const [file, setFile] = useState<File | null>(null);
   // detail tabs under the trip panel: Expenses / Approval History / Attachments.
   // Default: Expenses once the trip started, Approval History while pending.
+  // The default is recomputed for EVERY request (reset below) — a stale pick
+  // from the previous request must never carry over.
   const [tab, setTab] = useState<'expenses' | 'history' | 'attachments'>('history');
-  const [expenseCount, setExpenseCount] = useState(0);
-  const tabTouched = useRef(false);
-  const selectTab = (t: 'expenses' | 'history' | 'attachments') => { tabTouched.current = true; setTab(t); };
+  const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
+  const [expenseForm, setExpenseForm] = useState({ type: 'FUEL', amount: '', litres: '', description: '' });
+  const hasActiveTripRef = useRef(false);
+  const selectTab = (t: 'expenses' | 'history' | 'attachments') => { setTab(t); };
+  // reset: a new request id (or a fresh status while the trip is still closed)
+  // always re-derives the default tab — IN_PROGRESS / COMPLETED car trip →
+  // Expenses, everything else → Approval History. Runs on every detail load
+  // of a NEW id only, so an in-page status change keeps the user's pick.
+  const tabForRequest = useRef<string | null>(null);
+  useEffect(() => {
+    if (!id || !detail) return;
+    if (tabForRequest.current === id) return;
+    tabForRequest.current = id;
+    hasActiveTripRef.current = false;
+    setExpenses([]);
+    setExpenseForm({ type: 'FUEL', amount: '', litres: '', description: '' });
+    setTab(detail.docType === 'CAR_REQUEST' && ['IN_PROGRESS', 'COMPLETED'].includes(detail.status) ? 'expenses' : 'history');
+  }, [id, detail?.docType, detail?.status]);
+  // expenses ride on the CAR row (CarPanel fetches them today) — mirror the
+  // same list here so the Expenses tab can draw ExpenseList directly. CarPanel
+  // still fetches + submits; we only read its rows back through onExpenseCount
+  // for the badge, and re-fetch here for the body when the tab opens.
+  const loadExpenses = useCallback(() => {
+    if (!id || detail?.docType !== 'CAR_REQUEST') return;
+    api<ExpenseRow[]>(`/cars/requests/${id}/expenses`).then(setExpenses).catch(() => {});
+  }, [id, detail?.docType]);
+  useEffect(() => { if (tab === 'expenses') loadExpenses(); }, [tab, loadExpenses]);
+  const addExpense = async () => {
+    if (!id || !expenseForm.amount) return;
+    setError('');
+    try {
+      await api(`/cars/requests/${id}/expenses`, {
+        method: 'POST',
+        body: {
+          ...expenseForm,
+          amount: Number(expenseForm.amount),
+          litres: expenseForm.type === 'FUEL' && expenseForm.litres ? Number(expenseForm.litres) : undefined,
+        },
+      });
+      setExpenseForm({ type: 'FUEL', amount: '', litres: '', description: '' });
+      loadExpenses();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed');
+    }
+  };
   // §9 budget block — friendly explain modal instead of a raw 409 message
   const [budgetBlock, setBudgetBlock] = useState<BudgetBlock | null>(null);
   // ⌛ past-window guard: approving a car request whose trip window already ended
@@ -78,15 +127,6 @@ export default function RequestDetail() {
   }, [id]);
 
   useEffect(load, [load]);
-
-  // default tab follows the request once detail lands (until the user picks one):
-  // a started trip opens on Expenses (where money is recorded), a pending one on
-  // Approval History (where the decision is watched)
-  useEffect(() => {
-    if (!detail || tabTouched.current) return;
-    if (detail.docType === 'CAR_REQUEST' && ['IN_PROGRESS', 'COMPLETED'].includes(detail.status)) setTab('expenses');
-    else setTab('history');
-  }, [detail?.id, detail?.status, detail?.docType]);
 
   // auto-refresh: status/assignment changes appear without manual reload
   useEffect(() => {
@@ -285,7 +325,16 @@ export default function RequestDetail() {
               be guesswork: who may read the car row is decided by
               GET /cars/requests/:id, which answers 403 and leaves the panel empty. */}
           {detail.docType === 'CAR_REQUEST' && (
-            <CarPanel requestId={detail.id} status={detail.status} isOwner={detail.isOwner} activeTab={tab} onTabChange={selectTab} onExpenseCount={setExpenseCount} />
+            <CarPanel
+              requestId={detail.id}
+              status={detail.status}
+              isOwner={detail.isOwner}
+              expenses={expenses}
+              expenseForm={expenseForm}
+              setExpenseForm={setExpenseForm}
+              onAddExpense={addExpense}
+              onExpenseCount={() => {}}
+            />
           )}
 
           {detail.docType === 'MEETING_ROOM_REQUEST' && (
@@ -297,13 +346,12 @@ export default function RequestDetail() {
       {/* Expenses / Approval History / Attachments as three badged tabs — the
           page used to run three full cards deep below the trip panel, so the
           money and the paperwork sat a long scroll away. Badges carry the
-          counts; the active tab is underlined. For car requests the Expenses
-          body still lives in CarPanel (it owns the trip + expense form) and is
-          shown here while its tab is active. */}
+          counts; the active tab is underlined. The Expenses body (list, total,
+          add form) renders directly inside this tab via ExpenseList. */}
       <Card className="p-0 mb-5 overflow-hidden">
         <div role="tablist" aria-label="Request records" className="flex border-b border-gray-200">
           {[
-            { k: 'expenses' as const, label: 'Expenses', count: expenseCount, hide: detail.docType !== 'CAR_REQUEST' },
+            { k: 'expenses' as const, label: 'Expenses', count: expenses.length, hide: detail.docType !== 'CAR_REQUEST' },
             { k: 'history' as const, label: 'Approval History', count: detail.actions.length, hide: false },
             { k: 'attachments' as const, label: 'Attachments', count: detail.attachments.length, hide: false },
           ].filter((t) => !t.hide).map((t) => (
@@ -325,10 +373,14 @@ export default function RequestDetail() {
         </div>
         <div className="p-5">
           {tab === 'expenses' && detail.docType === 'CAR_REQUEST' && (
-            <>
-              {expenseCount === 0 && <p className="text-sm text-gray-400 mb-3">No expenses recorded yet.</p>}
-              <p className="text-xs text-gray-400">Expenses are listed inside the trip panel above — add fuel, toll or parking there.</p>
-            </>
+            <ExpenseList
+              expenses={expenses}
+              expenseForm={expenseForm}
+              setExpenseForm={setExpenseForm}
+              canAdd={hasPermission('cars.assign') || detail.isOwner}
+              onAdd={addExpense}
+              hasTrip={['IN_PROGRESS', 'COMPLETED'].includes(detail.status)}
+            />
           )}
           {tab === 'history' && (
             detail.actions.length === 0 ? (
