@@ -414,12 +414,18 @@ export class CarsService {
       oldValue: { destination: car.destination, purpose: car.purpose, passengers: car.passengers },
       newValue: { destination, purpose, passengers, changes },
     });
-    await this.notifications.notify({
-      userId: request.requesterId, type: 'RETURNED' as never,
-      title: `Request ${request.docNumber} updated by Administration`,
-      body: changes.map((c) => `${c.field}: ${c.from} → ${c.to}`).join(' · '),
-      link: `/requests/${requestId}`, requestId,
-    }).catch(() => undefined);
+    // a finished trip needs no bell and no Telegram card: the requester reads the
+    // change in the trip's Administration changes list, which keeps who, when and
+    // what. A live trip still needs the warning — the car may be on its way to
+    // the old place.
+    if (request.status !== 'COMPLETED') {
+      await this.notifications.notify({
+        userId: request.requesterId, type: 'RETURNED' as never,
+        title: `Request ${request.docNumber} updated by Administration`,
+        body: changes.map((c) => `${c.field}: ${c.from} → ${c.to}`).join(' · '),
+        link: `/requests/${requestId}`, requestId,
+      }).catch(() => undefined);
+    }
     this.push(requestId);
     return { success: true, changed: changes.length, changes };
   }
