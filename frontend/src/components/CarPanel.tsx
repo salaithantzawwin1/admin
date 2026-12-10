@@ -748,7 +748,7 @@ export function CarPanel({
               </div>
               <div className="mt-2 flex flex-nowrap items-center gap-1.5">
                 <span className="shrink-0 whitespace-nowrap text-gray-400">Custom</span>
-                <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                <span className="flex min-w-0 items-center gap-1.5">
                   <Input
                     type="number"
                     inputMode="numeric"
