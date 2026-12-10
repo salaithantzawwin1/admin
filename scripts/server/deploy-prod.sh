@@ -75,44 +75,17 @@ else
 fi
 
 echo "== 2b. Night-clock test gate (one night hour, on the image just built) =="
-# A test that reads the wall clock passes all afternoon and fails at night —
-# telegram-car-request and ferry-reminders shipped that way. Before anything is
-# swapped, replay the whole suite once with the clock moved to 03:00 Yangon
-# (test/run-hours.js) ON THE IMAGE BUILT ABOVE: the gate then uses the same
-# node_modules and Prisma client this release ships, not the previous build's.
-# A red hour stops here, and :80 keeps serving the previous build.
-# NIGHT_HOUR=23:30 picks another hour; NIGHT_HOUR=skip skips the gate.
-NIGHT_HOUR="${NIGHT_HOUR:-03:00}"
-GATE_IMAGE="${GATE_IMAGE:-ams-backend:latest}"
-if [ "$NIGHT_HOUR" = "skip" ]; then
-  echo "   NIGHT_HOUR=skip — night gate SKIPPED by the operator"
+# The whole suite once at 03:00 Yangon, inside the image built above — see
+# scripts/server/night-gate.sh. Red → this script stops here and :80 keeps
+# serving the previous build. NIGHT_HOUR=23:30 picks another hour.
+if [ "${REBUILD:-1}" = "1" ]; then
+  GATE_ALLOW_STALE=0
 else
-  docker image inspect "$GATE_IMAGE" >/dev/null 2>&1 || {
-    echo "ERROR: $GATE_IMAGE not found — the build step above must produce it (or set GATE_IMAGE)"; exit 1; }
-  # The gate is only worth its minute if it ran on THIS checkout's build: the
-  # Dockerfile stamps the commit into /app/dist/BUILD_COMMIT at build time.
-  IMG_COMMIT="$(timeout 60 docker run --rm --entrypoint sh "$GATE_IMAGE" -c 'cat /app/dist/BUILD_COMMIT 2>/dev/null' 2>/dev/null | tr -d '[:space:]')"
-  if [ "${REBUILD:-1}" = "1" ] && [ "$IMG_COMMIT" != "$NEW_HEAD" ]; then
-    echo "ERROR: $GATE_IMAGE was built from ${IMG_COMMIT:-unknown}, this checkout is $NEW_HEAD"
-    echo "       the gate would test the wrong build — read the build output above"
-    exit 1
-  fi
-  echo "   image $GATE_IMAGE (BUILD_COMMIT ${IMG_COMMIT:-unknown}), hour $NIGHT_HOUR Yangon"
-  if timeout 900 docker run --rm --network none \
-      -v "$DIR/backend/src:/app/src:ro" \
-      -v "$DIR/backend/test:/app/test:ro" \
-      -v "$DIR/backend/tsconfig.json:/app/tsconfig.json:ro" \
-      -w /app "$GATE_IMAGE" \
-      sh -c 'node test/run-hours.js --hours "$1"' sh "$NIGHT_HOUR"; then
-    echo "   OK — suite green at $NIGHT_HOUR Yangon"
-  else
-    echo ""
-    echo "DEPLOY ABORTED — the suite is RED at $NIGHT_HOUR Yangon."
-    echo "Pin the clock in that test (test/fake-clock.js) or fix the code, then deploy again."
-    echo "Nothing was swapped: :80 still serves the previous build."
-    exit 1
-  fi
+  echo "   REBUILD=0 — the gate runs on the existing image (its node_modules predate this checkout)"
+  GATE_ALLOW_STALE=1
 fi
+GATE_ALLOW_STALE="$GATE_ALLOW_STALE" bash "$DIR/scripts/server/night-gate.sh" \
+  "${GATE_IMAGE:-ams-backend:latest}" "$NEW_HEAD" ":80"
 
 echo "== 2c. Deploy PRODUCTION stack (project: ams — UI :80) =="
 $PC_PROD up -d $BUILD_FLAG
