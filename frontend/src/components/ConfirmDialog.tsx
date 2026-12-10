@@ -24,6 +24,7 @@ export function ConfirmDialog({
   withNote = false,
   noteRequired = false,
   notePlaceholder = 'Reason / note for the requester (optional)',
+  confirmDisabled = false,
   onConfirm,
   onClose,
 }: {
@@ -37,6 +38,8 @@ export function ConfirmDialog({
   withNote?: boolean;
   /** the note is a required reason — confirm stays disabled while it is empty */
   noteRequired?: boolean;
+  /** the form itself is still a no-op (e.g. the same car is still chosen) */
+  confirmDisabled?: boolean;
   notePlaceholder?: string;
   onConfirm: (note: string) => Promise<void> | void;
   onClose: () => void;
@@ -94,7 +97,7 @@ export function ConfirmDialog({
           )}
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="ghost" disabled={busy} onClick={onClose}>{cancelLabel}</Button>
-            <Button variant={variant} disabled={busy || (noteRequired && !note.trim())} onClick={run}>
+            <Button variant={variant} disabled={busy || confirmDisabled || (noteRequired && !note.trim())} onClick={run}>
               {busy ? 'Working…' : confirmLabel}
             </Button>
           </div>

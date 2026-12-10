@@ -62,6 +62,10 @@ export interface FerryCorrectInput extends FerryLegInput {
 /** D5: a correction may not reach further back than this. */
 const CORRECTION_WINDOW_DAYS = 30;
 
+/** One page of the web table; the CSV is the surface that carries the whole range. */
+const LIST_PAGE_SIZE = 100;
+const LIST_PAGE_MAX = 200;
+
 /** Photos of the ferry tree (UPLOAD_PATH/ferry) — same rules as the car ones. */
 const PHOTO_DIR = 'ferry';
 
@@ -91,18 +95,32 @@ export class FerryService {
 
   // ---------- reads (the web table) ----------
 
-  /** Trips for the Administration table, newest first. */
-  async list(filter: FerryListFilter = {}) {
-    const rows = await this.prisma.ferryTrip.findMany({
-      where: this.whereOf(filter),
-      orderBy: { startedAt: 'desc' },
-      take: 500,
-      include: {
-        driver: { select: { id: true, name: true } },
-        vehicle: { select: { id: true, vehicleNo: true, brandModel: true } },
-      },
-    });
-    return rows.map((t) => ({ ...t, distanceKm: distanceOf(t) }));
+  /**
+   * One page of the Administration table, newest first, with the `total` of the
+   * whole filtered set. The old hard `take: 500` cut the record off without a
+   * word: the 501st trip back was simply not in the table the office reads.
+   * `csv()` below stays the unpaged one — an export is the full file.
+   */
+  async list(filter: FerryListFilter = {}, page = 1, pageSize = LIST_PAGE_SIZE) {
+    const p = Number.isFinite(page) && page >= 1 ? Math.floor(page) : 1;
+    const size = Number.isFinite(pageSize) && pageSize >= 1
+      ? Math.min(LIST_PAGE_MAX, Math.floor(pageSize))
+      : LIST_PAGE_SIZE;
+    const where = this.whereOf(filter);
+    const [rows, total] = await Promise.all([
+      this.prisma.ferryTrip.findMany({
+        where,
+        orderBy: { startedAt: 'desc' },
+        skip: (p - 1) * size,
+        take: size,
+        include: {
+          driver: { select: { id: true, name: true } },
+          vehicle: { select: { id: true, vehicleNo: true, brandModel: true } },
+        },
+      }),
+      this.prisma.ferryTrip.count({ where }),
+    ]);
+    return { items: rows.map((t) => ({ ...t, distanceKm: distanceOf(t) })), total, page: p, pageSize: size };
   }
 
   /** The table's filter → Prisma where — the CSV export uses the very same rules. */

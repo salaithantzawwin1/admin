@@ -39,7 +39,13 @@ export class FerryController {
     return { userId: req.user.id, username: req.user.username };
   }
 
-  /** List with filters: `from`, `to` (YYYY-MM-DD on the start date), driver, car, status. */
+  /**
+   * One page of the table with filters: `from`, `to` (YYYY-MM-DD on the start
+   * date), driver, car, status, plus `page` / `pageSize` (default 1 / 100,
+   * clamped to 200). The response is `{ items, total, page, pageSize }`, so the
+   * table can say what it has not loaded yet — it used to stop at 500 rows in
+   * silence.
+   */
   @RequirePermissions(PERMISSIONS.FERRY_MANAGE)
   @Get()
   list(
@@ -48,8 +54,11 @@ export class FerryController {
     @Query('driverId') driverId?: string,
     @Query('vehicleId') vehicleId?: string,
     @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
   ) {
-    return this.ferry.list({ from, to, driverId, vehicleId, status });
+    // a junk page is NaN here and the service falls back to page 1 / 100 rows
+    return this.ferry.list({ from, to, driverId, vehicleId, status }, Number(page), Number(pageSize));
   }
 
   /** The table's CSV export — same filters as the list, the whole range. */

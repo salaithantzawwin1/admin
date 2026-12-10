@@ -31,6 +31,18 @@ interface FerryTrip {
 
 const STATUS_COLOR = { OPEN: 'yellow', CLOSED: 'green', CANCELLED: 'gray' } as const;
 
+/** Rows per request — the page size the API defaults to. */
+const LIST_PAGE_SIZE = 100;
+
+/** D5: the API corrects or cancels only a trip younger than this. */
+const CORRECTION_DAYS = 30;
+
+/** The same window the drawer applies, so a button that is certain to fail is
+ *  never offered (the API refuses anything older, not just over 30 days). */
+function isCorrectable(trip: { startedAt: string }) {
+  return Date.now() - new Date(trip.startedAt).getTime() <= CORRECTION_DAYS * 86_400_000;
+}
+
 /** "3 h 12 min" — how long an OPEN trip has been waiting for its return leg. */
 function waitingFor(iso: string) {
   const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
@@ -123,7 +135,10 @@ export function FerryTripsPanel({
   const [vehicleId, setVehicleId] = useState('');
   const [status, setStatus] = useState('');
   const [rows, setRows] = useState<FerryTrip[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -141,20 +156,37 @@ export function FerryTripsPanel({
     return q.toString();
   }, [from, to, driverId, vehicleId, status]);
 
-  const load = useCallback(() => {
-    setLoading(true);
-    api<FerryTrip[]>(`/cars/ferry?${query()}`)
-      .then((list) => {
-        setRows(list);
+  /**
+   * The table pages: the list used to stop dead at 500 rows, so everything past
+   * it was missing from the record without a word. `total` is what the footer
+   * reports and the button loads the next page; the CSV keeps the whole range.
+   */
+  const loadPage = useCallback((p: number, append: boolean) => {
+    if (append) setLoadingMore(true);
+    else setLoading(true);
+    const q = new URLSearchParams(query());
+    q.set('page', String(p));
+    q.set('pageSize', String(LIST_PAGE_SIZE));
+    api<{ items: FerryTrip[]; total: number; page: number; pageSize: number }>(`/cars/ferry?${q.toString()}`)
+      .then((res) => {
+        setRows((prev) => (append ? [...prev, ...res.items] : res.items));
+        setTotal(res.total);
+        setPage(res.page);
         setError('');
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'Could not load the ferry trips'))
-      .finally(() => setLoading(false));
+      .finally(() => {
+        setLoading(false);
+        setLoadingMore(false);
+      });
   }, [query]);
 
-  useEffect(load, [load]);
+  useEffect(() => {
+    loadPage(1, false);
+  }, [loadPage]);
 
   const opened = rows.find((r) => r.id === openId) ?? null;
+  const correctable = !!opened && isCorrectable(opened);
 
   /**
    * A ferry day usually has two runs (morning pick-up, evening drop-off) and the
@@ -197,12 +229,20 @@ export function FerryTripsPanel({
     }
   };
 
+  /**
+   * A correction answers with the saved row, so the table and the open drawer
+   * update in place — reloading page 1 would drop every older page the operator
+   * had already loaded.
+   */
+  const replaceTrip = (trip: FerryTrip) =>
+    setRows((rs) => rs.map((r) => (r.id === trip.id ? { ...r, ...trip } : r)));
+
   const saveCar = async (note: string) => {
     if (!opened || !newCar) return;
-    await api(`/cars/ferry/${opened.id}`, { method: 'PATCH', body: { vehicleId: newCar, note } });
+    const saved = await api<FerryTrip>(`/cars/ferry/${opened.id}`, { method: 'PATCH', body: { vehicleId: newCar, note } });
     toast('Car corrected — the change is recorded in the audit trail');
     setDialog(null);
-    load();
+    replaceTrip(saved);
   };
 
   const saveKm = async (note: string) => {
@@ -210,26 +250,26 @@ export function FerryTripsPanel({
     const body: { note: string; startOdoKm?: number; endOdoKm?: number } = { note };
     if (kmDraft.start != null) body.startOdoKm = kmDraft.start;
     if (kmDraft.end != null) body.endOdoKm = kmDraft.end;
-    await api(`/cars/ferry/${opened.id}`, { method: 'PATCH', body });
+    const saved = await api<FerryTrip>(`/cars/ferry/${opened.id}`, { method: 'PATCH', body });
     toast('Kilometres corrected — both cars’ mileage is re-derived');
     setDialog(null);
-    load();
+    replaceTrip(saved);
   };
 
   const cancelTrip = async (note: string) => {
     if (!opened) return;
-    await api(`/cars/ferry/${opened.id}/cancel`, { method: 'POST', body: { note } });
+    const saved = await api<FerryTrip>(`/cars/ferry/${opened.id}/cancel`, { method: 'POST', body: { note } });
     toast('Trip cancelled — the note is in the audit trail');
     setDialog(null);
-    load();
+    replaceTrip(saved);
   };
 
   const endTrip = async (note: string) => {
     if (!opened) return;
-    await api(`/cars/ferry/${opened.id}/end`, { method: 'POST', body: { note } });
+    const saved = await api<FerryTrip>(`/cars/ferry/${opened.id}/end`, { method: 'POST', body: { note } });
     toast('Trip ended by Administration — the note is in the audit trail');
     setDialog(null);
-    load();
+    replaceTrip(saved);
   };
 
   return (
@@ -369,6 +409,19 @@ export function FerryTripsPanel({
         ))}
       </Table>
 
+      {rows.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 mt-2 text-xs text-gray-500">
+          <span>
+            Showing {rows.length.toLocaleString()} of {total.toLocaleString()} trip{total === 1 ? '' : 's'}
+          </span>
+          {rows.length < total && (
+            <Button variant="ghost" disabled={loadingMore} onClick={() => loadPage(page + 1, true)}>
+              {loadingMore ? 'Loading…' : 'Load older trips'}
+            </Button>
+          )}
+        </div>
+      )}
+
       {/* the confirmation sits above the drawer: hiding the drawer while it is
           open keeps one Escape from closing both, and the drawer comes back */}
       {opened && !dialog && (
@@ -412,10 +465,16 @@ export function FerryTripsPanel({
             )}
             {opened.note && <div className="text-sm text-gray-600">Note: {opened.note}</div>}
 
+            {!correctable && (
+              <div className="text-xs text-gray-500">
+                Older than {CORRECTION_DAYS} days — this trip can no longer be corrected or cancelled (D5).
+              </div>
+            )}
+
             <div className="flex flex-wrap justify-end gap-2 pt-1">
-              {/* a cancelled trip can no longer be corrected (the API refuses it),
-                  so the drawer does not offer the two correction buttons */}
-              {opened.status !== 'CANCELLED' && (
+              {/* a cancelled trip cannot be corrected (the API refuses it), and
+                  neither can a trip past D5's 30 days — offer neither button */}
+              {opened.status !== 'CANCELLED' && correctable && (
                 <>
                   <Button
                     variant="ghost"
@@ -434,7 +493,7 @@ export function FerryTripsPanel({
               {opened.status === 'OPEN' && (
                 <Button variant="ghost" onClick={() => setDialog('end')}>End trip</Button>
               )}
-              {opened.status !== 'CANCELLED' && (
+              {opened.status !== 'CANCELLED' && correctable && (
                 <Button variant="danger" onClick={() => setDialog('cancel')}>Cancel trip</Button>
               )}
             </div>
@@ -447,6 +506,7 @@ export function FerryTripsPanel({
           title="Edit the car of this trip"
           description="The trip moves to the chosen car and both cars’ mileage is re-derived. This correction is recorded (audit log) and the driver is told."
           confirmLabel="Save correction"
+          confirmDisabled={!newCar || newCar === (opened.vehicle?.id ?? '')}
           withNote
           noteRequired
           notePlaceholder="Why the car is wrong (required — goes into the audit trail)"
@@ -465,6 +525,7 @@ export function FerryTripsPanel({
           title="Edit the kilometres of this trip"
           description="A reading may only move forward within its trip; the car’s odometer is re-derived from the remaining readings. This correction is recorded (audit log) and the driver is told."
           confirmLabel="Save correction"
+          confirmDisabled={kmDraft.start === opened.startOdoKm && kmDraft.end === opened.endOdoKm}
           withNote
           noteRequired
           notePlaceholder="Why the kilometre is wrong (required — goes into the audit trail)"

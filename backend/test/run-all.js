@@ -28,6 +28,7 @@ const SUITES = [
   'ferry-telegram-flow',
   'ferry-corrections',
   'ferry-eligibility',
+  'ferry-list',
   'ferry-reminders',
   'procurement-pr',
   'workflow-amount-routing',
