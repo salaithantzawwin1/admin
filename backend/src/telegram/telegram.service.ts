@@ -130,6 +130,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     handleText(text: string, chatId: string): Promise<void>;
     hasPending(chatId: string): boolean;
   };
+  /** /meeting request-form conversation (wired by MeetingRoomsModule). */
+  meetingRequests?: {
+    /** true when the text was a /meeting command (or consumed by the form). */
+    handleCommand(text: string, chatId: string): Promise<boolean>;
+    handleText(text: string, chatId: string): Promise<void>;
+    hasPending(chatId: string): boolean;
+    /** mtgf:* form buttons — only the newest card may drive the draft. */
+    handleCallback(data: string, chatId: string, callbackId: string, messageId?: number): Promise<boolean>;
+  };
   /** /car request-form conversation (wired by CarsModule). */
   carRequests?: {
     /** true when the text was a /car command (or consumed by the form). */
@@ -404,6 +413,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         ).catch((err) => this.logger.warn(`requester delay failed: ${(err as Error).message}`));
         return;
       }
+      // 📅 /meeting form buttons (mtgf:*) — quick times / toggles / Submit; the
+      // wired service owns the draft, and only the newest card may drive it
+      if (u.callback_query.data.startsWith('mtgf:')) {
+        await this.meetingRequests
+          ?.handleCallback(
+            u.callback_query.data,
+            String(u.callback_query.from.id),
+            u.callback_query.id,
+            u.callback_query.message?.message_id,
+          )
+          .catch((err) => this.logger.warn(`meeting form callback failed: ${(err as Error).message}`));
+        return;
+      }
       // 🏁 meeting "End meeting" button (mtgend:<requestId>) — the requester
       // taps it when the meeting actually ends; the service re-checks owner/admin
       if (u.callback_query.data.startsWith('mtgend:')) {
@@ -563,6 +585,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }
       this.pendingEtaCustom.delete(chatId); // any other slash command aborts the ETA entry
     }
+    // an open /meeting form — the next text is field answers (or /cancel aborts).
+    // Runs BEFORE the /car form block: two forms are never open in one chat at
+    // once in practice, and /meeting while a /car draft is open must start
+    // fresh rather than be swallowed as a car field answer.
+    if (this.meetingRequests?.hasPending(chatId)) {
+      if (text === '/cancel' || /^\/meeting(@\w+)?(\s|$)/i.test(text) || !text.startsWith('/')) {
+        await this.markInbound(rec?.id, text.startsWith('/') ? 'COMMAND' : 'CAR_FORM');
+        await this.meetingRequests.handleText(text, chatId).catch(() => undefined);
+        return;
+      }
+      await this.markInbound(rec?.id, 'COMMAND');
+      await this.meetingRequests.handleText('/cancel', chatId).catch(() => undefined);
+    }
     // an open /car form — the next text is field answers (or /cancel aborts).
     // Runs BEFORE the slash-command fallback so /car itself opens/refreshes
     // the form while it is already open, and other commands still abort it.
@@ -593,6 +628,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       });
       if (!handled) {
         await this.sendRaw(chatId, '⛔ /ferry ကို ယာဉ်မောင်း အကောင့်သာ အသုံးပြုနိုင်သည်').catch(() => undefined);
+      }
+      return;
+    }
+    // 📅 /meeting — a bound user files a meeting-room request with the same
+    // card form as /car (wired by MeetingRoomsModule)
+    if (/^\/meeting(@\w+)?(\s|$)/i.test(text)) {
+      await this.markInbound(rec?.id, 'COMMAND');
+      const handled = await this.meetingRequests?.handleCommand(text, chatId).catch((err) => {
+        this.logger.warn(`meeting command failed: ${(err as Error).message}`);
+        return false;
+      });
+      if (!handled) {
+        await this.sendRaw(chatId, '⛔ /meeting ကို AMS အကောင့် ချိတ်ထားသူသာ အသုံးပြုနိုင်သည်').catch(() => undefined);
       }
       return;
     }

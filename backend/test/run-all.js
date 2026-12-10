@@ -92,6 +92,7 @@ const SUITES = [
   'telegram-odometer-cross-trip',
   'telegram-mirror-log',
   'meeting-end',
+  'telegram-meeting-request',
 ];
 
 const results = [];

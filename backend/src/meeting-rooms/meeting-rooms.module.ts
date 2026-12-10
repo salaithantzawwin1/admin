@@ -5,17 +5,19 @@ import { TelegramModule } from '../telegram/telegram.module';
 import { TelegramService } from '../telegram/telegram.service';
 import { MeetingRoomsController } from './meeting-rooms.controller';
 import { MeetingRoomsService } from './meeting-rooms.service';
+import { TelegramMeetingActionsService } from './telegram-meeting-actions.service';
 
 @Module({
   imports: [AuthModule, WorkflowModule, TelegramModule],
   controllers: [MeetingRoomsController],
-  providers: [MeetingRoomsService],
+  providers: [MeetingRoomsService, TelegramMeetingActionsService],
 })
 export class MeetingRoomsModule implements OnModuleInit {
   constructor(
     private rooms: MeetingRoomsService,
     private workflow: WorkflowService,
     private telegram: TelegramService,
+    private meetingActions: TelegramMeetingActionsService,
   ) {}
 
   /** Requester-initiated cancel of an approved meeting → module cleanup + notifications. */
@@ -33,5 +35,8 @@ export class MeetingRoomsModule implements OnModuleInit {
       complete: (requestId, actor) => this.rooms.complete(requestId, actor),
       canComplete: (requestId, actor) => this.rooms.canComplete(requestId, actor),
     };
+    // 📅 /meeting form (mtgf:*) — same card-form pattern as /car, wired here
+    // so it can call MeetingRoomsService.create without a module cycle.
+    this.meetingActions.wire();
   }
 }
