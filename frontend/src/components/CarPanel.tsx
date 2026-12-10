@@ -7,7 +7,7 @@ import { OdometerBox } from './OdometerBox';
 import { Badge, Button, Card, Empty, Input, SearchPicker, Select } from './ui';
 import { toast } from './Toast';
 import { useLiveReload } from '../hooks/useLiveReload';
-import { fmtDateTime, fmtTime } from '../util/yangonTime';
+import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
 
 interface CarRequest {
   id: string;
@@ -224,16 +224,21 @@ function AckLine({
   );
 }
 
-/** One readable line per Administration edit on this trip. */
-function tripLogText(e: { action: string; km: number | null; stage: 'READY' | 'BACK' | null }): string {
+/** One readable line per Administration edit on this trip: icon + what changed. */
+function tripLogEntry(e: { action: string; km: number | null; stage: 'READY' | 'BACK' | null }): {
+  icon: string;
+  text: string;
+} {
   const km = e.km != null ? ` ${e.km.toLocaleString()} km` : '';
   if (e.action === 'CAR_ODOMETER_RECORDED') {
-    return e.stage === 'BACK' ? `🏁 Return kilo${km} recorded` : `🛣️ Departure kilo${km} recorded`;
+    return e.stage === 'BACK'
+      ? { icon: '🏁', text: `Return kilo${km} recorded` }
+      : { icon: '🛣️', text: `Departure kilo${km} recorded` };
   }
-  if (e.action === 'DRIVER_RETURNED_OVERRIDE') return '🏁 Back at Office recorded (driver did not tap)';
-  if (e.action === 'DRIVER_ARRIVED_OVERRIDE') return '🚗 Ready recorded (driver did not tap)';
-  if (e.action === 'DRIVER_NOTED') return '📝 “Driver Noted” recorded';
-  return e.action;
+  if (e.action === 'DRIVER_RETURNED_OVERRIDE') return { icon: '🏁', text: 'Back at Office recorded (driver did not tap)' };
+  if (e.action === 'DRIVER_ARRIVED_OVERRIDE') return { icon: '🚗', text: 'Ready recorded (driver did not tap)' };
+  if (e.action === 'DRIVER_NOTED') return { icon: '📝', text: '“Driver Noted” recorded' };
+  return { icon: '•', text: e.action };
 }
 
 export function CarPanel({
@@ -641,15 +646,33 @@ export function CarPanel({
             <OdometerBox assignment={odoAssignment} canManage={canAssign} onSaved={() => load()} />
           )}
           {car.tripLog && car.tripLog.length > 0 && (
-            <div className="mt-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-600">
-              <div className="font-medium text-gray-700">✍️ Administration changes</div>
-              <ul className="mt-1 space-y-0.5">
-                {car.tripLog.map((e, i) => (
-                  <li key={`${e.action}-${e.at}-${i}`}>
-                    {tripLogText(e)}
-                    <span className="text-gray-400"> — {e.by} · {fmtDateTime(e.at)}</span>
-                  </li>
-                ))}
+            <div className="mt-2 w-full overflow-hidden rounded-lg border border-gray-200 bg-white">
+              <div className="flex items-center justify-between gap-2 border-b border-gray-100 bg-gray-50 px-3 py-1.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                  ✍️ Administration changes
+                </span>
+                <span className="rounded-full bg-gray-200 px-1.5 text-[10px] font-semibold leading-4 text-gray-600">
+                  {car.tripLog.length}
+                </span>
+              </div>
+              <ul className="divide-y divide-gray-100 px-3">
+                {car.tripLog.map((e, i) => {
+                  const entry = tripLogEntry(e);
+                  return (
+                    <li key={`${e.action}-${e.at}-${i}`} className="flex flex-wrap items-baseline gap-x-2 py-1.5 text-xs">
+                      <span className="w-4 shrink-0 text-center" aria-hidden>
+                        {entry.icon}
+                      </span>
+                      <span className="min-w-0 flex-1 break-words text-gray-700">{entry.text}</span>
+                      <span
+                        className="ml-auto whitespace-nowrap text-[11px] tabular-nums text-gray-500"
+                        title={fmtDateTime(e.at)}
+                      >
+                        {e.by} · {fmtDate(e.at)}, {fmtTime(e.at)}
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           )}
