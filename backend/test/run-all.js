@@ -88,6 +88,7 @@ const SUITES = [
   'rfq-recorded',
   'telegram-inbound-routing',
   'telegram-assign-e2e',
+  'requests-list-filters',
   'telegram-odometer-evidence',
   'telegram-odometer-pending',
   'telegram-odometer-resume',

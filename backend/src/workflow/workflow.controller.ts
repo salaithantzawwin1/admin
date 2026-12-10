@@ -84,6 +84,11 @@ export class WorkflowController {
     @Query('scope') scope?: string,
     @Query('docType') docType?: string,
     @Query('archived') archived?: string,
+    // Requests tab search/filter: free text (requester, driver, destination,
+    // doc no) plus an exact department and driver
+    @Query('q') q?: string,
+    @Query('departmentId') departmentId?: string,
+    @Query('driverId') driverId?: string,
   ) {
     // RBAC: the office-wide (unscoped) list needs requests.read.all — callers
     // without it are silently scoped down to their own requests instead of 403
@@ -99,6 +104,9 @@ export class WorkflowController {
       status,
       docType,
       archived,
+      q: (q ?? '').trim().slice(0, 80) || undefined,
+      departmentId: departmentId || undefined,
+      driverId: driverId || undefined,
       mine: effectiveScope === 'mine',
       dept: effectiveScope === 'dept',
     }, this.actor(req));

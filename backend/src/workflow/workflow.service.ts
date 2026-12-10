@@ -388,7 +388,7 @@ export class WorkflowService {
     return updated;
   }
 
-  async list(params: { page: number; pageSize: number; status?: string; mine?: boolean; dept?: boolean; docType?: string; archived?: string }, actor: Actor) {
+  async list(params: { page: number; pageSize: number; status?: string; mine?: boolean; dept?: boolean; docType?: string; archived?: string; q?: string; departmentId?: string; driverId?: string }, actor: Actor) {
     const where: Prisma.RequestDocumentWhereInput = {};
     if (params.mine) where.requesterId = actor.userId;
     if (params.status) where.status = params.status as WorkflowStatus;
@@ -401,6 +401,39 @@ export class WorkflowService {
       const employee = await this.prisma.employee.findFirst({ where: { userId: actor.userId } });
       if (employee?.departmentId) where.departmentId = employee.departmentId;
       else where.requesterId = actor.userId; // no employee/department record → fall back to own requests
+    }
+    // Requests-tab filters. The desk searches by the person and the car, not
+    // only by document number: free text covers requester, driver (the car's
+    // driver or the one on a released booking), destination, vehicle and the
+    // doc number. The car relation clauses are added only for CAR_REQUEST so
+    // the same query stays valid for every other doc type.
+    if (params.departmentId) where.departmentId = params.departmentId;
+    if (params.q) {
+      const text = { contains: params.q, mode: 'insensitive' as const };
+      where.OR = [
+        { docNumber: text },
+        { title: text },
+        { requester: { fullName: text } },
+        ...(params.docType === 'CAR_REQUEST'
+          ? [
+              { carRequest: { destination: text } },
+              { carRequest: { vehicle: { vehicleNo: text } } },
+              { carRequest: { driver: { name: text } } },
+              { carRequest: { assignment: { driver: { name: text } } } },
+            ]
+          : []),
+      ];
+    }
+    // Driver filter = the current driver OR the driver the booking was made for
+    // (a released booking keeps the name on the assignment row only).
+    if (params.driverId) {
+      const driverClause: any = {
+        OR: [
+          { carRequest: { driverId: params.driverId } },
+          { carRequest: { assignment: { driverId: params.driverId } } },
+        ],
+      };
+      where.AND = Array.isArray(where.AND) ? [...where.AND, driverClause] : driverClause;
     }
 
     const [items, total] = await this.prisma.$transaction([

@@ -253,6 +253,13 @@ export default function CarRequests() {
   const [rows, setRows] = useState<RequestRow[]>([]);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
+  // Requests-tab search/filter: free text (requester, driver, destination, doc
+  // no) plus an exact department and driver — the desk thinks in people and
+  // cars, not document numbers.
+  const [qInput, setQInput] = useState('');
+  const [filters, setFilters] = useState({ q: '', departmentId: '', driverId: '' });
+  const [deptOptions, setDeptOptions] = useState<{ id: string; name: string }[]>([]);
+  const [driverOptions, setDriverOptions] = useState<{ id: string; name: string }[]>([]);
   const [queue, setQueue] = useState<QueueRow[]>([]);
   const [acks, setAcks] = useState<ManagerAckRow[]>([]);
   const [fleet, setFleet] = useState<FleetVehicle[]>([]);
@@ -265,8 +272,13 @@ export default function CarRequests() {
 
   const load = useCallback(() => {
     // cars.assign holders (Administration) see every car request; requesters see their own only
+    const fq = new URLSearchParams();
+    if (filters.q) fq.set('q', filters.q);
+    if (filters.departmentId) fq.set('departmentId', filters.departmentId);
+    if (filters.driverId) fq.set('driverId', filters.driverId);
+    const filterQs = fq.toString();
     api<{ items: RequestRow[]; total: number }>(
-      `/requests?page=${page}&pageSize=${CAR_PAGE_SIZE}&docType=CAR_REQUEST${canAssign ? '' : '&scope=mine'}`,
+      `/requests?page=${page}&pageSize=${CAR_PAGE_SIZE}&docType=CAR_REQUEST${canAssign ? '' : '&scope=mine'}${filterQs ? `&${filterQs}` : ''}`,
     )
       .then((r) => {
         setRows(r.items);
@@ -286,9 +298,26 @@ export default function CarRequests() {
       // shift-handover summary (next Administration shift picks up from here)
       api<Handover>('/cars/handover').then(setHandover).catch(() => setHandover(null));
     }
-  }, [page, canAssign]);
+  }, [page, canAssign, filters.q, filters.departmentId, filters.driverId]);
 
   useEffect(load, [load]);
+
+  // Search box: debounce typing, so one keystroke is not one request
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setFilters((f) => (f.q === qInput.trim() ? f : { ...f, q: qInput.trim() }));
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [qInput]);
+
+  // Filter options — Administration filters across every request, so only the
+  // people who can see them load the lists (a requester keeps the search box).
+  useEffect(() => {
+    if (!canAssign) return;
+    api<{ id: string; name: string }[]>('/org/departments').then(setDeptOptions).catch(() => setDeptOptions([]));
+    api<{ id: string; name: string }[]>('/fleet/drivers').then(setDriverOptions).catch(() => setDriverOptions([]));
+  }, [canAssign]);
 
   // Split the Administration queue: trips that can still be served, versus trips
   // whose window already ended with no car ever assigned. The stale ones stay in
@@ -567,6 +596,61 @@ export default function CarRequests() {
       {/* ============ Tab: Requests (the list) ============ */}
       {tab === 'requests' && (
       <Card>
+        {canAssign && (
+          <div className="flex flex-col sm:flex-row gap-2 px-4 py-3 border-b border-gray-100">
+            <div className="flex-1">
+              <Input
+                value={qInput}
+                onChange={(e) => setQInput(e.target.value)}
+                placeholder="Search requester, driver, destination, doc no…"
+                aria-label="Search car requests"
+              />
+            </div>
+            <div className="sm:w-52">
+              <Select
+                value={filters.departmentId}
+                onChange={(e) => {
+                  setFilters((f) => ({ ...f, departmentId: e.target.value }));
+                  setPage(1);
+                }}
+                aria-label="Filter by department"
+              >
+                <option value="">All departments</option>
+                {deptOptions.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </Select>
+            </div>
+            <div className="sm:w-52">
+              <Select
+                value={filters.driverId}
+                onChange={(e) => {
+                  setFilters((f) => ({ ...f, driverId: e.target.value }));
+                  setPage(1);
+                }}
+                aria-label="Filter by driver"
+              >
+                <option value="">All drivers</option>
+                {driverOptions.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </Select>
+            </div>
+            {(filters.q || filters.departmentId || filters.driverId) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQInput('');
+                  setFilters({ q: '', departmentId: '', driverId: '' });
+                  setPage(1);
+                }}
+                className="px-3 h-10 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 text-sm"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        )}
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-gray-200 text-left text-xs text-gray-500 uppercase tracking-wide">
@@ -579,7 +663,13 @@ export default function CarRequests() {
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {rows.length === 0 && <tr><td colSpan={canAssign ? 6 : 5}><Empty label="No car requests yet" /></td></tr>}
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={canAssign ? 6 : 5}>
+                  <Empty label={filters.q || filters.departmentId || filters.driverId ? 'No requests match this search' : 'No car requests yet'} />
+                </td>
+              </tr>
+            )}
             {rows.map((r) => (
               <tr key={r.id} className="hover:bg-gray-50">
                 <td className="px-4 py-3 font-medium">
