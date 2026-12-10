@@ -190,10 +190,22 @@ git add <files> && git commit -m "..." && git push
 
 ```bash
 cd /opt/admin
-bash scripts/server/deploy-testing.sh        # pull + rebuild + health + bundle-freshness check
+bash scripts/server/deploy-testing.sh        # pull + rebuild + night gate + up + health check
 # NO_PULL=1 bash scripts/server/deploy-testing.sh   # deploy local edits without pulling
+# NIGHT_HOUR=23:30 bash scripts/server/deploy-testing.sh   # night gate at another hour
+# NIGHT_HOUR=skip  bash scripts/server/deploy-testing.sh   # skip the night gate (say why)
 ```
 
+- Step order: `2 build` → `2b night gate` → `2c up` → `2d uploads guard` → health →
+  build provenance → SSE check.
+- Step 2b is the **night gate** (`scripts/server/night-gate.sh`): the whole test suite
+  runs once with the clock at **03:00 Yangon** (`backend/test/run-hours.js`) inside the
+  image just built. A test that passes in the afternoon and fails at night stops the
+  deploy **before** `up`, so `:8030` keeps the previous build.
+- The gate also stops the deploy when the image's `BUILD_COMMIT` is not this checkout,
+  so it never runs against an old build.
+- `NIGHT_HOUR=skip` skips the gate for one deploy. Use it only when you understand the
+  red test, and tell the team why.
 - `--build` needed when code changed; plain `up -d` suffices for port/env-only changes.
 - Migrations + seed run automatically on backend start (idempotent).
 - Health: `curl -s http://127.0.0.1:3011/api/health` → `{"status":"ok","db":"up","env":"testing"}`
@@ -315,7 +327,7 @@ The gaps, in order of risk:
 
 ```bash
 cd /opt/admin
-bash scripts/server/deploy-prod.sh           # pull + build + up + health check
+bash scripts/server/deploy-prod.sh           # pull + build + night gate + up + health
 REBUILD=0 bash scripts/server/deploy-prod.sh # up without rebuild
 # equivalent manual command:
 docker compose -f compose.yaml -f compose.prod.yaml --env-file .env.prod up -d --build
@@ -325,6 +337,16 @@ docker compose -f compose.yaml -f compose.prod.yaml --env-file .env.prod up -d -
 - UI: **`http://192.168.100.117/`** (plain port 80) — header badge shows **Production**.
 - **This is the live-data stack** — migrations run automatically on boot; matrix
   edits here are the authoritative RBAC state (deny-memory protects them).
+- Step order: `2 build` → `2b night gate` → `2c up` → `2d uploads guard` → health →
+  build provenance → SSE check.
+- Step 2b runs the whole test suite at **03:00 Yangon** inside the image just built
+  (`scripts/server/night-gate.sh`, `backend/test/run-hours.js`). A red suite stops the
+  deploy **before** `up`, so `:80` keeps the previous build.
+- `NIGHT_HOUR=23:30 bash scripts/server/deploy-prod.sh` — gate at another hour;
+  `NIGHT_HOUR=skip bash scripts/server/deploy-prod.sh` — skip the gate for one deploy.
+  Use it only when you understand the red test, and tell the team why.
+- `REBUILD=0` reuses the images already on the host; the gate then runs on those and
+  prints `GATE_ALLOW_STALE=1`, because their `node_modules` are not this checkout's.
 - Production containers: `ams-backend-1`, `ams-db-1`, `ams-frontend-1`.
 - Deploy order: verify on testing (`:8030`) first, then deploy prod (`:80`).
 
