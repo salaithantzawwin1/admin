@@ -15,8 +15,8 @@ const DEFAULT_GRANTS: Record<string, string[]> = {
   // any other role can be given it from the RBAC matrix.
   ADMINISTRATION: ['inventory.read', 'inventory.manage', 'suppliers.read', 'suppliers.manage', 'procurement.read', 'procurement.manage', 'assets.read', 'assets.manage', 'maintenance.read', 'maintenance.manage', 'pettycash.read', 'announcements.read', 'announcements.manage', 'messages.read', 'messages.reply', 'fleet.types.manage', 'meeting-rooms.facilities.manage', 'ferry.manage', 'org.read', 'departments.manage', 'employees.manage'],
   EMPLOYEE: ['inventory.read', 'announcements.read'],
-  DEPARTMENT_HEAD: ['inventory.read', 'announcements.read'],
-  MANAGEMENT: ['inventory.read', 'announcements.read', 'assets.read', 'maintenance.read', 'pettycash.read', 'payments.read'],
+  DEPARTMENT_HEAD: ['inventory.read', 'announcements.read', 'cars.manager-ack'],
+  MANAGEMENT: ['inventory.read', 'announcements.read', 'assets.read', 'maintenance.read', 'pettycash.read', 'payments.read', 'cars.manager-ack'],
   MAINTENANCE_COORDINATOR: ['inventory.read', 'announcements.read', 'assets.read', 'maintenance.read', 'maintenance.manage'],
   // PURCHASING/FINANCE browse the catalog to raise purchase requests (Plan §6);
   // PURCHASING also owns the vendor master. Procurement (Design §41): PURCHASING

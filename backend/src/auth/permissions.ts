@@ -17,6 +17,11 @@ export const PERMISSIONS = {
   FLEET_READ: 'fleet.read',
   FLEET_MANAGE: 'fleet.manage',
   CARS_ASSIGN: 'cars.assign',
+  // The FYI acknowledgement a department manager/head gives on a car request.
+  // Separate from approvals.act (that decides) and from the org-tree scope the
+  // service already applies: this code is the manual escape hatch for a manager
+  // who is not linked to an Employee row or a department.
+  CARS_MANAGER_ACK: 'cars.manager-ack',
   // driver-initiated ferry trips (Telegram `/ferry`). There is deliberately no
   // `ferry.use`: a driver is a Driver row with no User account, so RBAC cannot
   // grant him anything — the Telegram chat binding is his authorisation.

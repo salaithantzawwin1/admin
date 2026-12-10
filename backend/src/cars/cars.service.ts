@@ -179,12 +179,14 @@ export class CarsService {
     // RBAC-native: approver-level access = approvals.act permission (was hard-coded role ADMINISTRATION)
     const isApprover = await this.permissions.userHas(actor.userId, 'approvals.act');
 
-    if (!isOwner && !isSystemAdmin && !canAssign && !isApprover) {
-      // last chance: the requester's department manager opens this panel to give
-      // the optional ack (the workflow detail page grants them the same via the
-      // CAR_REQUEST viewer hook — one eligibility query, never a wider grant).
-      const isAckManager = (await this.managerAckUserIds(requestId)).includes(actor.userId);
-      if (!isAckManager) throw new ForbiddenException('No access');
+    // Who may give the optional FYI ack on this request: the org-tree manager of
+    // the requester, or any holder of cars.manager-ack (a manager with no
+    // Employee/department link has no tree scope, so the grant is their way in).
+    const ackManagers = await this.managerAckUserIds(requestId).catch(() => [] as string[]);
+    const ackByPermission = granted.includes('cars.manager-ack');
+    const isAckManager = ackManagers.includes(actor.userId) || ackByPermission;
+    if (!isOwner && !isSystemAdmin && !canAssign && !isApprover && !isAckManager) {
+      throw new ForbiddenException('No access');
     }
     // shared trip: the other riders of the same car+driver (panel badge + Telegram card)
     // COMPLETED members are included — a shared trip that has finished is still a
@@ -287,6 +289,11 @@ export class CarsService {
       })
       .filter((r) => r.isAdmin)
       .map(({ isAdmin: _isAdmin, ...rest }) => rest);
+
+    // the panel paints the ack button from this — one answer from the server, so
+    // the button can never appear for someone the POST would refuse
+    (car as typeof car & { canManagerAck?: boolean }).canManagerAck =
+      !car.managerAckAt && (isSystemAdmin || ackByPermission || ackManagers.includes(actor.userId));
 
     return car;
   }
@@ -1909,7 +1916,10 @@ export class CarsService {
   async managerAck(requestId: string, actor: Actor) {
     const allowed = await this.managerAckUserIds(requestId);
     const isSuper = await this.prisma.userRole.findFirst({ where: { userId: actor.userId, role: { name: 'SYSTEM_ADMIN' } } });
-    if (!isSuper && !allowed.includes(actor.userId)) {
+    // cars.manager-ack is the explicit grant for a manager the org tree cannot
+    // place (no Employee row / no department) — the matrix decides who holds it
+    const byPermission = await this.permissions.userHas(actor.userId, 'cars.manager-ack');
+    if (!isSuper && !byPermission && !allowed.includes(actor.userId)) {
       throw new ForbiddenException('Only a department manager of the requester can acknowledge');
     }
     const car = await this.prisma.carRequest.findUnique({ where: { requestId } });

@@ -25,6 +25,8 @@ interface CarRequest {
   vehicleTypeRequired?: string;
   managerAckAt?: string | null;
   managerAckBy?: { fullName: string } | null;
+  /** server verdict: this viewer may record the FYI ack (org-tree manager or cars.manager-ack) */
+  canManagerAck?: boolean;
   vehicle?: { id: string; vehicleNo: string; brandModel: string } | null;
   driver?: { id: string; name: string } | null;
   sharedTripId?: string | null;
@@ -419,7 +421,7 @@ export function CarPanel({
   const canOverrideBack = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && !assignment?.driverBackAtOfficeAt && assignment?.endOdoKm == null;
   // The department manager's FYI ack: an eligible head, or a superuser recording
   // it on their behalf (managerAck() allows a SYSTEM_ADMIN).
-  const canRecordManagerAck = !car.managerAckAt && (canManagerAck || (canAssign && sysAdmin));
+  const canRecordManagerAck = !car.managerAckAt && (car.canManagerAck === true || canManagerAck || (canAssign && sysAdmin));
   const canComplete = canAssign && trip?.status === 'STARTED';
   // ⏰ owner-only: ask the already-waiting driver to hold longer. The driver must
   // have arrived (a wait before that means nothing) and the ride must be live —
