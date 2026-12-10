@@ -1783,6 +1783,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       select: { id: true },
     }).catch(() => null);
     if (!driver) return null;
+    // A persisted pending capture (P8) outranks tap-inference: the photo belongs
+    // to the trip whose capture is still armed in its row. Taking the newest
+    // trip by assignedAt instead filed a NEWER trip's READY photo as the OLDER
+    // trip's BACK reading (live, testing 2026-12-10: Trip B's READY photo
+    // landed on Trip A's BACK because A was assigned after B). Newest pending
+    // row wins, exactly like loadPending().
+    const pending = await this.loadPending(chatId).catch(() => null);
+    if (pending) return { assignmentId: pending.assignmentId, stage: pending.stage };
     // only the day's trips: an old unfinished row must not turn a receipt photo
     // sent today into yesterday's odometer evidence
     const since = new Date(Date.now() - 24 * 60 * 60_000);

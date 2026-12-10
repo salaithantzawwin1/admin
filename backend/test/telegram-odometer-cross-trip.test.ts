@@ -330,6 +330,49 @@ async function main() {
     }
   });
 
+  await test("live regression: newest ASSIGNED trip is A's BACK, but B's READY capture is still armed in its row — a photo must land on B, never A", async () => {
+    // The exact live shape (testing, 2026-12-10): B was assigned first and its
+    // READY capture armed; A was assigned later and waits at BACK. Tap-inference
+    // (newest assignedAt first) picked A — the persisted pending row must win.
+    const b = tripRow(B, {
+      assignedAt: new Date(now - 2 * HOUR),
+      startOdoKm: 341330,
+      driverArrivedAt: new Date(now - 2 * HOUR),
+      pendingOdoStage: 'READY',
+      pendingOdoAt: new Date(now - 5 * 60_000),
+    });
+    const a = tripRow(A, {
+      assignedAt: new Date(now - 1 * HOUR),
+      startOdoKm: 341326,
+      driverArrivedAt: new Date(now - 1 * HOUR),
+      driverBackAtOfficeAt: new Date(now - 30 * 60_000),
+      endOdoKm: null,
+      pendingOdoStage: 'BACK',
+      pendingOdoAt: new Date(now - 10 * 60_000),
+    });
+    const h = build([b, a]);
+    try {
+      const beforeA = snap(h.store[A]);
+      await h.svc.handleUpdate(photoUpdate);
+      await flush();
+      const pending = h.svc.pendingOdo.get(CHAT);
+      assert.ok(pending, 'a capture is armed');
+      assert.strictEqual(pending.assignmentId, B, 'armed for the trip whose capture is in its row (B), not the newest assigned (A)');
+      assert.strictEqual(pending.stage, 'READY', 'B still needs its departure reading');
+      await h.svc.handleUpdate(textUpdate('341355'));
+      await flush();
+      assert.strictEqual(h.captures.length, 1, 'one reading recorded');
+      assert.strictEqual(h.captures[0].assignmentId, B, 'recorded against B');
+      assert.strictEqual(h.captures[0].stage, 'READY');
+      assert.strictEqual(h.captures[0].km, 341355);
+      assert.strictEqual(h.store[B].startOdoKm, 341355, 'B carries the reading');
+      assert.strictEqual(h.store[A].endOdoKm, null, 'A still waits for its BACK reading');
+      assert.strictEqual(snap(h.store[A]), beforeA, 'trip A byte-for-byte untouched');
+    } finally {
+      h.restore();
+    }
+  });
+
   await test('three trips same day: C READY reading lands on C only (A BACK, B READY pending)', async () => {
     const a = tripRow(A, {
       assignedAt: new Date(now - 6 * HOUR),
