@@ -160,6 +160,20 @@ async function main() {
     assert.ok(audits.some((a: any) => a.action === 'CAR_ODOMETER_RECORDED' && a.newValue.km === 45268));
   });
 
+  await test('captureOdometer: a correction keeps the previous kilo in the audit trail', async () => {
+    const { svc, audits } = build({
+      row: assignment({
+        startOdoKm: 2351107,
+        startOdoPhoto: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg',
+      }),
+    });
+    await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'READY', km: 235107 }, undefined, ACTOR);
+    const row = audits.find((a: any) => a.action === 'CAR_ODOMETER_RECORDED');
+    assert.ok(row, 'the reading is audited');
+    assert.strictEqual(row.newValue.km, 235107, 'the new number');
+    assert.strictEqual(row.newValue.previousKm, 2351107, 'the number it replaced is kept, not lost');
+  });
+
   await test('captureOdometer: a reading added after the tap does not move the tap', async () => {
     const { svc, ackCalls } = build({
       row: assignment({

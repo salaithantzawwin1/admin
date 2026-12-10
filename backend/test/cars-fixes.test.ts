@@ -1785,6 +1785,8 @@ async function main() {
       auditLog: {
         findMany: async () => [
           { action: 'DRIVER_NOTED', username: 'phoopyae', createdAt: at, newValue: { manual: true } },
+          // the driver's own (wrong) departure reading — no username
+          { action: 'CAR_ODOMETER_RECORDED', username: null, createdAt: at, newValue: { stage: 'READY', km: 2351107 } },
           { action: 'CAR_ODOMETER_RECORDED', username: 'phoopyae', createdAt: at, newValue: { stage: 'READY', km: 235107 } },
           // the driver's own Telegram reading carries no username — not an admin edit
           { action: 'CAR_ODOMETER_RECORDED', username: null, createdAt: at, newValue: { stage: 'BACK', km: 1 } },
@@ -1796,9 +1798,27 @@ async function main() {
     const carTL = await svcTL.findByRequest('r1', { userId: 'u1', username: 'employee1' });
     assert.strictEqual(carTL.tripLog.length, 2, 'only rows with a username are Administration edits');
     assert.strictEqual(carTL.tripLog[1].km, 235107, 'the kilo the desk typed is shown');
+    assert.strictEqual(carTL.tripLog[1].previousKm, 2351107, 'the reading it corrected is kept, so 2,351,107 -> 235,107 is visible');
     assert.strictEqual(carTL.tripLog[1].stage, 'READY', 'stage carried so the panel can name departure vs return');
     assert.strictEqual(carTL.tripLog[0].by, 'phoopyae', 'the person who edited is named');
     assert.ok(carTL.tripLog[0].at instanceof Date, 'the time of the edit is carried');
+  });
+
+  await test('managerAckUserIds(): a MANAGEMENT manager of the requester department may ack', async () => {
+    let call = 0;
+    const prismaMA: any = {
+      requestDocument: { findUnique: async () => ({ requester: { employee: { departmentId: 'd1', headedDepartments: [] } } }) },
+      userRole: {
+        findMany: async () => {
+          call += 1;
+          // 1st query = DEPARTMENT_HEAD holders (none here); 2nd = department managers
+          return call === 1 ? [] : [{ userId: 'm1' }];
+        },
+      },
+    };
+    const svcMA: any = new CarsService(prismaMA, {} as any, {} as any, {} as any, {} as any, {} as any);
+    const ids = await svcMA.managerAckUserIds('r1');
+    assert.ok(ids.includes('m1'), 'a manager in the requester\'s own department can give the FYI ack');
   });
 
   // ------------------------------------------ 6) trip close-out lifecycle

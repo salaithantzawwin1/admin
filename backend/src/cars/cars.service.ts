@@ -261,18 +261,32 @@ export class CarsService {
     } catch {
       // the panel must still open when the audit read fails — the log is extra
     }
+    // Walk EVERY reading (the driver's own taps included) so a correction added
+    // after this fix still shows what it replaced: 2,351,107 -> 235,107.
+    const lastKm: { READY?: number; BACK?: number } = {};
     (car as typeof car & { tripLog?: unknown[] }).tripLog = manualLog
-      .filter((r) => !!r.username)
       .map((r) => {
-        const v = (r.newValue ?? {}) as { km?: unknown; stage?: unknown };
+        const v = (r.newValue ?? {}) as { km?: unknown; stage?: unknown; previousKm?: unknown };
+        const km = typeof v.km === 'number' ? v.km : null;
+        const stage = v.stage === 'READY' || v.stage === 'BACK' ? v.stage : null;
+        let previousKm = typeof v.previousKm === 'number' ? v.previousKm : null;
+        if (km != null && stage) {
+          const before = lastKm[stage];
+          if (previousKm == null && before != null && before !== km) previousKm = before;
+          lastKm[stage] = km;
+        }
         return {
           action: r.action,
           by: r.username as string,
           at: r.createdAt,
-          km: typeof v.km === 'number' ? v.km : null,
-          stage: v.stage === 'READY' || v.stage === 'BACK' ? v.stage : null,
+          km,
+          previousKm: previousKm != null && previousKm !== km ? previousKm : null,
+          stage,
+          isAdmin: !!r.username,
         };
-      });
+      })
+      .filter((r) => r.isAdmin)
+      .map(({ isAdmin: _isAdmin, ...rest }) => rest);
 
     return car;
   }
@@ -1197,6 +1211,9 @@ export class CarsService {
       },
     });
     if (!a) throw new NotFoundException('Assignment not found');
+    // the number this stage already held — a correction must leave a trail, or
+    // "2,351,107 -> 235,107" looks like the desk only ever typed 235,107
+    const previousKm = stage === 'READY' ? a.startOdoKm : a.endOdoKm;
 
     if (stage === 'BACK' && a.startOdoKm != null && km < a.startOdoKm) {
       throw new BadRequestException(
@@ -1312,7 +1329,11 @@ export class CarsService {
       action: 'CAR_ODOMETER_RECORDED',
       module: 'CARS',
       recordId: a.requestId,
-      newValue: { stage, km, photo: !!stored, replaced: existing === stored ? undefined : existing ?? undefined, stamped, docNumber: a.request.docNumber },
+      newValue: {
+        stage, km,
+        previousKm: previousKm ?? undefined,
+        photo: !!stored, replaced: existing === stored ? undefined : existing ?? undefined, stamped, docNumber: a.request.docNumber,
+      },
     });
 
     // 🛣️ OCR shadow check (docs/ODOMETER_OCR_PLAN.md): the reader never decides,
@@ -1848,21 +1869,37 @@ export class CarsService {
     // departments the requester belongs to + departments they head (either counts)
     const deptIds = [...new Set([employee.departmentId, ...employee.headedDepartments.map((d) => d.id)].filter(Boolean) as string[])];
     if (deptIds.length === 0) return [];
+    const ids = new Set<string>();
     if (this.heads) {
       // the same resolver approvals use: department head, parent department
       // head, then branch head
-      const ids = new Set<string>();
       for (const id of deptIds) for (const userId of await this.heads.headUserIds(id)) ids.add(userId);
-      return [...ids];
+    } else {
+      const heads = await this.prisma.userRole.findMany({
+        where: {
+          role: { name: 'DEPARTMENT_HEAD' },
+          user: { status: 'ACTIVE', employee: { OR: [{ departmentId: { in: deptIds } }, { headedDepartments: { some: { id: { in: deptIds } } } }] } },
+        },
+        select: { userId: true },
+      });
+      for (const h of heads) ids.add(h.userId);
     }
-    const heads = await this.prisma.userRole.findMany({
+    // "Manager" is the MANAGEMENT role, and a manager does not always head the
+    // department. A manager sitting IN the requester's department gives the same
+    // FYI ack, scoped to that department: no new permission, and approval routing
+    // (DepartmentHeadsService) is untouched — that stays head-only.
+    const managers = await this.prisma.userRole.findMany({
       where: {
-        role: { name: 'DEPARTMENT_HEAD' },
-        user: { status: 'ACTIVE', employee: { OR: [{ departmentId: { in: deptIds } }, { headedDepartments: { some: { id: { in: deptIds } } } }] } },
+        role: { name: { in: ['MANAGEMENT', 'DEPARTMENT_HEAD'] } },
+        user: {
+          status: 'ACTIVE',
+          employee: { OR: [{ departmentId: { in: deptIds } }, { headedDepartments: { some: { id: { in: deptIds } } } }] },
+        },
       },
       select: { userId: true },
     });
-    return [...new Set(heads.map((h) => h.userId))];
+    for (const m of managers) ids.add(m.userId);
+    return [...ids];
   }
 
   /**

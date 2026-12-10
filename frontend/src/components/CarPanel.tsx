@@ -35,6 +35,8 @@ interface CarRequest {
     by: string;
     at: string;
     km: number | null;
+    /** the number this stage held before a correction, so the change is visible */
+    previousKm: number | null;
     stage: 'READY' | 'BACK' | null;
   }[];
   sharedRiders?: { requestId: string; docNumber: string; requester: string }[];
@@ -225,15 +227,22 @@ function AckLine({
 }
 
 /** One readable line per Administration edit on this trip: icon + what changed. */
-function tripLogEntry(e: { action: string; km: number | null; stage: 'READY' | 'BACK' | null }): {
+function tripLogEntry(e: {
+  action: string;
+  km: number | null;
+  previousKm?: number | null;
+  stage: 'READY' | 'BACK' | null;
+}): {
   icon: string;
   text: string;
 } {
   const km = e.km != null ? ` ${e.km.toLocaleString()} km` : '';
+  // a correction shows BOTH numbers: 2,351,107 -> 235,107 is the point
+  const was = e.previousKm != null && e.previousKm !== e.km ? ` (was ${e.previousKm.toLocaleString()} km)` : '';
   if (e.action === 'CAR_ODOMETER_RECORDED') {
     return e.stage === 'BACK'
-      ? { icon: '🏁', text: `Return kilo${km} recorded` }
-      : { icon: '🛣️', text: `Departure kilo${km} recorded` };
+      ? { icon: '🏁', text: `Return kilo${km}${was} recorded` }
+      : { icon: '🛣️', text: `Departure kilo${km}${was} recorded` };
   }
   if (e.action === 'DRIVER_RETURNED_OVERRIDE') return { icon: '🏁', text: 'Back at Office recorded (driver did not tap)' };
   if (e.action === 'DRIVER_ARRIVED_OVERRIDE') return { icon: '🚗', text: 'Ready recorded (driver did not tap)' };
@@ -767,7 +776,7 @@ export function CarPanel({
           on a released booking only the manager ack is left, so that alone opens it. */}
       {/* the requester's wait outlives the trip (releasedAt set), so it keeps this
           block — and its ⏰/✓ line — open on a COMPLETED request too */}
-      {(liveAssignment || car.managerAckAt || assignment?.requesterDelayUntil) && (
+      {(liveAssignment || car.managerAckAt || assignment?.requesterDelayUntil || canRecordManagerAck) && (
         <div className="border-t border-gray-100 pt-4 mt-4">
           <div className="text-xs font-semibold text-gray-500 uppercase mb-2">Acknowledgements</div>
           <div className="space-y-1.5 text-sm">
