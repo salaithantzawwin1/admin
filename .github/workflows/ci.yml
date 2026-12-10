@@ -26,6 +26,12 @@ jobs:
       - name: Run check suites
         run: npm test
         working-directory: backend
+      # A test that reads the wall clock passes in the afternoon and fails at
+      # night. Replay the suite at six Yangon hours (00:05, 03:00, 05:45,
+      # 07:05, 17:45, 23:30) so a clock-dependent test is caught in the PR.
+      - name: Night-hour replay
+        run: npm run test:hours
+        working-directory: backend
 
   frontend:
     name: Frontend — typecheck + build
