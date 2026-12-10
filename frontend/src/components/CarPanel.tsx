@@ -278,7 +278,7 @@ function tripLogEntry(e: {
     const late = !!(e.eta && e.plannedEnd && new Date(e.eta) > new Date(e.plannedEnd));
     return {
       icon: '⏰',
-      text: `ETA set to ${when}${e.plannedEnd ? ` · planned ${fmtTime(e.plannedEnd)}` : ''}${late ? ' · late' : ''}`,
+      text: `ETA set to ${when}${e.plannedEnd ? ` · planned ${fmtTime(e.plannedEnd)}` : ''}`,
       badge: late ? 'late' : undefined,
     };
   }
