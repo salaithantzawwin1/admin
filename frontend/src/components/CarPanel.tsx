@@ -746,9 +746,9 @@ export function CarPanel({
                 </button>
               ))}
               </div>
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <span className="shrink-0 text-gray-400">Custom</span>
-                <span className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none">
+              <div className="mt-2 flex flex-nowrap items-center gap-1.5">
+                <span className="shrink-0 whitespace-nowrap text-gray-400">Custom</span>
+                <span className="flex min-w-0 flex-1 items-center gap-1.5">
                   <Input
                     type="number"
                     inputMode="numeric"
@@ -756,11 +756,11 @@ export function CarPanel({
                     max={4320}
                     value={etaMinutes}
                     onChange={(e) => setEtaMinutes(e.target.value)}
-                    className="!h-9 !w-24 shrink-0 !py-1.5 !text-[13px]"
+                    className="!h-9 !w-24 min-w-0 shrink !py-1.5 !text-[13px]"
                     placeholder="30"
                     aria-label="ETA minutes from now"
                   />
-                  <span className="shrink-0 text-gray-400">min</span>
+                  <span className="shrink-0 whitespace-nowrap text-gray-400">min</span>
                 </span>
                 <Button
                 variant="ghost"
