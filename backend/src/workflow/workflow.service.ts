@@ -414,6 +414,8 @@ export class WorkflowService {
         { docNumber: text },
         { title: text },
         { requester: { fullName: text } },
+        // the department is how the desk names a request too ("the IT trip")
+        { department: { name: text } },
         ...(params.docType === 'CAR_REQUEST'
           ? [
               { carRequest: { destination: text } },

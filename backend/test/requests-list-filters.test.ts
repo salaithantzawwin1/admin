@@ -5,8 +5,9 @@
  * requester name, department and driver. This drives the REAL WorkflowService
  * list() with a fake Prisma that records the `where` it received, so the
  * contract is checked without a database:
- *   - `q` searches requester, driver, destination, vehicle and doc number,
- *     case-insensitively, and only adds car-relation clauses for CAR_REQUEST;
+ *   - `q` searches requester, driver, department, destination, vehicle and doc
+ *     number, case-insensitively, and only adds car-relation clauses for
+ *     CAR_REQUEST;
  *   - `departmentId` narrows to one department;
  *   - `driverId` matches the car's current driver OR the driver the booking was
  *     made for (a released booking keeps only the assignment row);
@@ -101,6 +102,16 @@ async function main() {
     assert.ok(all.includes('"vehicle":{"vehicleNo":{"contains":"bago","mode":"insensitive"}}'), 'vehicleNo');
     assert.ok(all.includes('"docNumber":{"contains":"bago","mode":"insensitive"}'), 'docNumber');
     assert.ok(all.includes('"title":{"contains":"bago","mode":"insensitive"}'), 'title');
+  });
+
+  await test('q also matches the department name (any doc type)', async () => {
+    const car = textPaths(await where({ q: 'IT' })).join(' ');
+    assert.ok(
+      car.includes('"department":{"name":{"contains":"IT","mode":"insensitive"}}'),
+      'department name must be searchable: ' + car,
+    );
+    const generic = textPaths(await where({ q: 'IT', docType: 'GENERIC_REQUEST' })).join(' ');
+    assert.ok(generic.includes('"department":{"name"'), 'department search works for every doc type');
   });
 
   await test('a non-car docType never gets car-relation clauses (valid query for every type)', async () => {
