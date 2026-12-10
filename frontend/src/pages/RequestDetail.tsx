@@ -68,33 +68,34 @@ export default function RequestDetail() {
   // The default is recomputed for EVERY request (reset below) — a stale pick
   // from the previous request must never carry over.
   const [tab, setTab] = useState<'expenses' | 'history' | 'attachments'>('history');
+  // Expenses are fetched in exactly one place — here. CarPanel never touches
+  // the endpoint in tab mode, so the badge shows the true count before the
+  // Expenses tab is ever opened, and the tab body reads the same state.
   const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
   const [expenseForm, setExpenseForm] = useState({ type: 'FUEL', amount: '', litres: '', description: '' });
-  const hasActiveTripRef = useRef(false);
   const selectTab = (t: 'expenses' | 'history' | 'attachments') => { setTab(t); };
-  // reset: a new request id (or a fresh status while the trip is still closed)
-  // always re-derives the default tab — IN_PROGRESS / COMPLETED car trip →
-  // Expenses, everything else → Approval History. Runs on every detail load
-  // of a NEW id only, so an in-page status change keeps the user's pick.
+  // reset: a new request id always re-derives the default tab — IN_PROGRESS /
+  // COMPLETED car trip → Expenses, everything else → Approval History. Runs on
+  // every detail load of a NEW id only, so an in-page status change keeps the
+  // user's pick.
   const tabForRequest = useRef<string | null>(null);
   useEffect(() => {
     if (!id || !detail) return;
     if (tabForRequest.current === id) return;
     tabForRequest.current = id;
-    hasActiveTripRef.current = false;
     setExpenses([]);
     setExpenseForm({ type: 'FUEL', amount: '', litres: '', description: '' });
     setTab(detail.docType === 'CAR_REQUEST' && ['IN_PROGRESS', 'COMPLETED'].includes(detail.status) ? 'expenses' : 'history');
   }, [id, detail?.docType, detail?.status]);
-  // expenses ride on the CAR row (CarPanel fetches them today) — mirror the
-  // same list here so the Expenses tab can draw ExpenseList directly. CarPanel
-  // still fetches + submits; we only read its rows back through onExpenseCount
-  // for the badge, and re-fetch here for the body when the tab opens.
+  // the single expenses fetch: on mount / request change for car requests
+  // (NOT gated on the tab) so the badge is right from the first paint, and
+  // again after every add. No assignment yet → the endpoint just errors and
+  // the list stays empty.
   const loadExpenses = useCallback(() => {
     if (!id || detail?.docType !== 'CAR_REQUEST') return;
     api<ExpenseRow[]>(`/cars/requests/${id}/expenses`).then(setExpenses).catch(() => {});
   }, [id, detail?.docType]);
-  useEffect(() => { if (tab === 'expenses') loadExpenses(); }, [tab, loadExpenses]);
+  useEffect(() => { loadExpenses(); }, [loadExpenses]);
   const addExpense = async () => {
     if (!id || !expenseForm.amount) return;
     setError('');
@@ -329,11 +330,9 @@ export default function RequestDetail() {
               requestId={detail.id}
               status={detail.status}
               isOwner={detail.isOwner}
-              expenses={expenses}
               expenseForm={expenseForm}
               setExpenseForm={setExpenseForm}
               onAddExpense={addExpense}
-              onExpenseCount={() => {}}
             />
           )}
 

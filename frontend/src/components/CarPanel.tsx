@@ -430,35 +430,29 @@ export function CarPanel({
   requestId,
   status,
   isOwner,
-  expenses,
   expenseForm: expenseFormProp,
   setExpenseForm: setExpenseFormProp,
   onAddExpense,
-  onExpenseCount,
 }: {
   requestId: string;
   status: string;
   isOwner: boolean;
-  /** tab mode (RequestDetail owns the tab bar): expenses + form live in the
-   *  Expenses tab — CarPanel only FETCHES and holds them, ExpenseList draws */
-  expenses?: Expense[];
+  /** tab mode (RequestDetail owns the tab bar): the parent fetches the rows
+   *  and passes the form + submit callback down — CarPanel just wires the
+   *  act() below and draws nothing for expenses here. Without them the
+   *  panel falls back to its own local list + form (standalone usage). */
   expenseForm?: { type: string; amount: string; litres: string; description: string };
   setExpenseForm?: (f: { type: string; amount: string; litres: string; description: string }) => void;
   onAddExpense?: () => void;
-  /** notifies the parent's badge whenever the local list changes */
-  onExpenseCount?: (n: number) => void;
 }) {
+  const tabbed = onAddExpense != null;
   const [car, setCar] = useState<CarRequest | null>(null);
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
+  // standalone mode only: RequestDetail (tab mode) fetches expenses itself
+  // so the badge is correct before the tab opens — this list is used solely
+  // by the inline body below when no parent owns the data.
   const [expList, setExpList] = useState<Expense[]>([]);
-  // local copy when standalone; in tab mode the parent owns the rows via props
-  const expenseRows = expenses ?? expList;
-  const setExpenseRows = setExpList;
-  // tab mode: the parent holds the rows — mirror prop changes down kept local
-  useEffect(() => { if (expenses) setExpList(expenses); }, [expenses]);
-  // report the count up so RequestDetail's Expenses tab badge stays in step
-  useEffect(() => { onExpenseCount?.(expenseRows.length); }, [expenseRows.length, onExpenseCount]);
   const [error, setError] = useState('');
   const [assignForm, setAssignForm] = useState({ vehicleId: '', driverId: '' });
   // shared-trip opt-in: allow assigning the same car+driver as an overlapping request
@@ -530,7 +524,7 @@ export function CarPanel({
     api<CarRequest | null>(`/cars/requests/${requestId}`)
       .then((c) => {
         setCar(c);
-        if (c?.assignment) api<Expense[]>(`/cars/requests/${requestId}/expenses`).then(setExpenseRows).catch(() => {});
+        if (c?.assignment && !tabbed) api<Expense[]>(`/cars/requests/${requestId}/expenses`).then(setExpList).catch(() => {});
       })
       .catch(() => setCar(null));
     if (canSeeFleet) {
@@ -1619,11 +1613,11 @@ export function CarPanel({
 
       {/* standalone mode only: in tab mode RequestDetail draws ExpenseList
           inside its Expenses tab, so the panel must not repeat the body */}
-      {!expenses && trip && (
+      {!tabbed && trip && (
         <div className="mt-4 border-t border-gray-100 pt-4">
           <div className="text-xs font-semibold text-gray-500 uppercase mb-2">Expenses (fuel, toll, parking…)</div>
           <ExpenseList
-            expenses={expenseRows}
+            expenses={expList}
             expenseForm={expenseForm}
             setExpenseForm={setExpenseForm}
             canAdd={canAssign || isOwner}
