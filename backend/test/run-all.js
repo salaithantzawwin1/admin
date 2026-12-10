@@ -89,6 +89,7 @@ const SUITES = [
   'telegram-odometer-evidence',
   'telegram-odometer-pending',
   'telegram-odometer-resume',
+  'telegram-odometer-cross-trip',
 ];
 
 const results = [];
