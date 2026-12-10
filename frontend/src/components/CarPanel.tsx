@@ -505,14 +505,14 @@ export function CarPanel({
         )}
         {car.purpose?.trim() && <DetailField label="Purpose">{car.purpose.trim()}</DetailField>}
         {car.specialRequest && (
-          <div className="col-span-2 sm:col-span-3">
+          <div className="col-span-full">
             <Badge color="yellow">⭐ {car.specialRequest}</Badge>
           </div>
         )}
         {/* the requester's own words — the one place Administration reads WHY the
             car is needed. Skipped when empty: the title is already the page subtitle. */}
         {car.request?.description?.trim() && (
-          <div className="col-span-2 sm:col-span-3 rounded-lg border border-gray-100 bg-gray-50/50 px-2.5 py-1.5">
+          <div className="col-span-full rounded-lg border border-gray-100 bg-gray-50/50 px-2.5 py-1.5">
             <div className="text-gray-400 text-[11px] uppercase tracking-wide">Details</div>
             <div className="mt-0.5 whitespace-pre-wrap break-words">{car.request.description.trim()}</div>
           </div>
@@ -1376,7 +1376,7 @@ export function TripProgress({
     </span>
   );
   return (
-    <div className="col-span-2 sm:col-span-4 rounded-lg border border-gray-100 bg-gray-50/50 px-3 py-2 space-y-1.5">
+    <div className="col-span-full rounded-lg border border-gray-100 bg-gray-50/50 px-3 py-2 space-y-1.5">
       <div className="text-gray-400 text-xs uppercase tracking-wide">Trip progress</div>
       <div className="flex flex-wrap items-center gap-2">
         <span className="w-28 shrink-0 text-[11px] uppercase tracking-wide text-gray-400">Administration</span>
