@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { api, hasPermission } from '../api';
 import { Badge, Button, Card, Empty, Input, PageHeader } from '../components/ui';
@@ -58,6 +58,12 @@ export default function RequestDetail() {
   const [error, setError] = useState('');
   const [comment, setComment] = useState('');
   const [file, setFile] = useState<File | null>(null);
+  // detail tabs under the trip panel: Expenses / Approval History / Attachments.
+  // Default: Expenses once the trip started, Approval History while pending.
+  const [tab, setTab] = useState<'expenses' | 'history' | 'attachments'>('history');
+  const [expenseCount, setExpenseCount] = useState(0);
+  const tabTouched = useRef(false);
+  const selectTab = (t: 'expenses' | 'history' | 'attachments') => { tabTouched.current = true; setTab(t); };
   // §9 budget block — friendly explain modal instead of a raw 409 message
   const [budgetBlock, setBudgetBlock] = useState<BudgetBlock | null>(null);
   // ⌛ past-window guard: approving a car request whose trip window already ended
@@ -72,6 +78,15 @@ export default function RequestDetail() {
   }, [id]);
 
   useEffect(load, [load]);
+
+  // default tab follows the request once detail lands (until the user picks one):
+  // a started trip opens on Expenses (where money is recorded), a pending one on
+  // Approval History (where the decision is watched)
+  useEffect(() => {
+    if (!detail || tabTouched.current) return;
+    if (detail.docType === 'CAR_REQUEST' && ['IN_PROGRESS', 'COMPLETED'].includes(detail.status)) setTab('expenses');
+    else setTab('history');
+  }, [detail?.id, detail?.status, detail?.docType]);
 
   // auto-refresh: status/assignment changes appear without manual reload
   useEffect(() => {
@@ -270,7 +285,7 @@ export default function RequestDetail() {
               be guesswork: who may read the car row is decided by
               GET /cars/requests/:id, which answers 403 and leaves the panel empty. */}
           {detail.docType === 'CAR_REQUEST' && (
-            <CarPanel requestId={detail.id} status={detail.status} isOwner={detail.isOwner} />
+            <CarPanel requestId={detail.id} status={detail.status} isOwner={detail.isOwner} activeTab={tab} onTabChange={selectTab} onExpenseCount={setExpenseCount} />
           )}
 
           {detail.docType === 'MEETING_ROOM_REQUEST' && (
@@ -279,49 +294,86 @@ export default function RequestDetail() {
 
           {detail.docType === 'PURCHASE_REQUEST' && <PurchaseRequestPanel requestId={detail.id} />}
 
-      <Card className="p-5 mb-5">
-        <h2 className="font-semibold text-gray-800 mb-3 text-sm uppercase tracking-wide">Approval History</h2>
-        {detail.actions.length === 0 ? (
-          <p className="text-sm text-gray-400">No actions yet.</p>
-        ) : (
-          <ol className="space-y-3">
-            {/* phones: level + action share a line, the comment and date go
-                underneath — three fixed columns squeezed a comment to 3 words */}
-            {detail.actions.map((a) => (
-              <li key={a.id} className="flex flex-col sm:flex-row gap-1 sm:gap-3 text-sm">
-                <div className="flex items-center gap-2 sm:contents">
-                  <span className="sm:w-10 text-gray-400">L{a.level}</span>
-                  <span className="font-medium sm:w-28">{a.action}</span>
-                </div>
-                <span className="text-gray-600 flex-1 min-w-0 break-words">
-                  {a.approver?.fullName ?? '—'}
-                  {a.comment && <span className="text-gray-400"> — “{a.comment}”</span>}
-                </span>
-                <span className="text-gray-400 whitespace-nowrap">{fmtDateTime(a.createdAt)}</span>
-              </li>
-            ))}
-          </ol>
-        )}
-      </Card>
-
-      <Card className="p-5">
-        <h2 className="font-semibold text-gray-800 mb-3 text-sm uppercase tracking-wide">Attachments</h2>
-        {detail.attachments.length === 0 && <p className="text-sm text-gray-400 mb-3">No attachments yet.</p>}
-        <ul className="space-y-2 mb-4">
-          {detail.attachments.map((a) => (
-            <li key={a.id} className="flex items-center justify-between text-sm">
-              <TicketLink path={`/api/attachments/${a.id}/download`} className="text-blue-600 hover:underline truncate min-w-0 mr-2">{a.filename}</TicketLink>
-              <span className="text-gray-400 shrink-0 whitespace-nowrap">{(a.size / 1024).toFixed(1)} KB</span>
-            </li>
+      {/* Expenses / Approval History / Attachments as three badged tabs — the
+          page used to run three full cards deep below the trip panel, so the
+          money and the paperwork sat a long scroll away. Badges carry the
+          counts; the active tab is underlined. For car requests the Expenses
+          body still lives in CarPanel (it owns the trip + expense form) and is
+          shown here while its tab is active. */}
+      <Card className="p-0 mb-5 overflow-hidden">
+        <div role="tablist" aria-label="Request records" className="flex border-b border-gray-200">
+          {[
+            { k: 'expenses' as const, label: 'Expenses', count: expenseCount, hide: detail.docType !== 'CAR_REQUEST' },
+            { k: 'history' as const, label: 'Approval History', count: detail.actions.length, hide: false },
+            { k: 'attachments' as const, label: 'Attachments', count: detail.attachments.length, hide: false },
+          ].filter((t) => !t.hide).map((t) => (
+            <button
+              key={t.k}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.k}
+              onClick={() => selectTab(t.k)}
+              className={`relative flex items-center gap-1.5 px-4 py-2.5 text-[13px] font-medium whitespace-nowrap transition-colors ${tab === t.k ? 'text-gray-900' : 'text-gray-400 hover:text-gray-600'}`}
+            >
+              {t.label}
+              <span className={`inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold leading-none ${tab === t.k ? 'bg-gold text-gray-900' : 'bg-gray-100 text-gray-500'}`}>
+                {t.count}
+              </span>
+              {tab === t.k && <span className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-gold" aria-hidden />}
+            </button>
           ))}
-        </ul>
-        {detail.isOwner && (
-          <div className="flex gap-2 items-center">
-            <input type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-sm" />
-            <Button variant="ghost" onClick={upload} disabled={!file}>Upload</Button>
-          </div>
-        )}
-          </Card>
+        </div>
+        <div className="p-5">
+          {tab === 'expenses' && detail.docType === 'CAR_REQUEST' && (
+            <>
+              {expenseCount === 0 && <p className="text-sm text-gray-400 mb-3">No expenses recorded yet.</p>}
+              <p className="text-xs text-gray-400">Expenses are listed inside the trip panel above — add fuel, toll or parking there.</p>
+            </>
+          )}
+          {tab === 'history' && (
+            detail.actions.length === 0 ? (
+              <p className="text-sm text-gray-400">No actions yet.</p>
+            ) : (
+              <ol className="space-y-3">
+                {/* phones: level + action share a line, the comment and date go
+                    underneath — three fixed columns squeezed a comment to 3 words */}
+                {detail.actions.map((a) => (
+                  <li key={a.id} className="flex flex-col sm:flex-row gap-1 sm:gap-3 text-sm">
+                    <div className="flex items-center gap-2 sm:contents">
+                      <span className="sm:w-10 text-gray-400">L{a.level}</span>
+                      <span className="font-medium sm:w-28">{a.action}</span>
+                    </div>
+                    <span className="text-gray-600 flex-1 min-w-0 break-words">
+                      {a.approver?.fullName ?? '—'}
+                      {a.comment && <span className="text-gray-400"> — “{a.comment}”</span>}
+                    </span>
+                    <span className="text-gray-400 whitespace-nowrap">{fmtDateTime(a.createdAt)}</span>
+                  </li>
+                ))}
+              </ol>
+            )
+          )}
+          {tab === 'attachments' && (
+            <>
+              {detail.attachments.length === 0 && <p className="text-sm text-gray-400 mb-3">No attachments yet.</p>}
+              <ul className="space-y-2 mb-4">
+                {detail.attachments.map((a) => (
+                  <li key={a.id} className="flex items-center justify-between text-sm">
+                    <TicketLink path={`/api/attachments/${a.id}/download`} className="text-blue-600 hover:underline truncate min-w-0 mr-2">{a.filename}</TicketLink>
+                    <span className="text-gray-400 shrink-0 whitespace-nowrap">{(a.size / 1024).toFixed(1)} KB</span>
+                  </li>
+                ))}
+              </ul>
+              {detail.isOwner && (
+                <div className="flex gap-2 items-center">
+                  <input type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-sm" />
+                  <Button variant="ghost" onClick={upload} disabled={!file}>Upload</Button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </Card>
         </div>
       </div>
     </div>

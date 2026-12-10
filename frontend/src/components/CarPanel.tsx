@@ -341,15 +341,28 @@ export function CarPanel({
   requestId,
   status,
   isOwner,
+  onExpenseCount,
+  activeTab,
+  onTabChange,
 }: {
   requestId: string;
   status: string;
   isOwner: boolean;
+  /** Expenses tab badge lives in RequestDetail (it owns the tab bar) — CarPanel
+   *  reports its count up and renders the Expenses body only when the tab is open */
+  // tab badge is driven by onExpenseCount (the count also renders inside the tab body)
+  onExpenseCount?: (n: number) => void;
+  /** null (default) = standalone usage (bottom of the panel, as before) */
+  activeTab?: 'expenses' | 'history' | 'attachments';
+  onTabChange?: (tab: 'expenses' | 'history' | 'attachments') => void;
 }) {
+  const tabbed = activeTab != null;
   const [car, setCar] = useState<CarRequest | null>(null);
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  // report the count up so RequestDetail's Expenses tab badge stays in step
+  useEffect(() => { onExpenseCount?.(expenses.length); }, [expenses.length, onExpenseCount]);
   const [error, setError] = useState('');
   const [assignForm, setAssignForm] = useState({ vehicleId: '', driverId: '' });
   // shared-trip opt-in: allow assigning the same car+driver as an overlapping request
@@ -1497,10 +1510,20 @@ export function CarPanel({
       )}
 
       {/* expenses hang off the trip record — without one, Add Expense always fails
-          with "Trip not started for this request" (released/stale rows included) */}
-      {trip && (
-        <div className="mt-4 border-t border-gray-100 pt-4">
-          <div className="text-xs font-semibold text-gray-500 uppercase mb-2">Expenses (fuel, toll, parking…)</div>
+          with "Trip not started for this request" (released/stale rows included).
+          Tabbed mode: RequestDetail renders the Expenses tab (with badge) around
+          this panel, so the body is shown only while that tab is active — the
+          Add Expense form must stay reachable, so an empty tab still shows it. */}
+      {trip && (!tabbed || activeTab === 'expenses') && (
+        <div className={`${tabbed ? '' : 'mt-4 border-t border-gray-100 pt-4'}`}>
+          {!tabbed && <div className="text-xs font-semibold text-gray-500 uppercase mb-2">Expenses (fuel, toll, parking…)</div>}
+          {expenses.length > 0 && (
+            <div className="mb-3 flex items-baseline gap-2 text-sm">
+              <span className="text-gray-400">Total</span>
+              <span className="font-semibold text-gray-800">{expenses.reduce((s, x) => s + Number(x.amount || 0), 0).toLocaleString()} MMK</span>
+              <span className="text-gray-400">· {expenses.length} entr{expenses.length === 1 ? 'y' : 'ies'}</span>
+            </div>
+          )}
           {expenses.length === 0 && <div className="text-xs text-gray-400 mb-2">No expenses recorded.</div>}
           {expenses.length > 0 && (
             <ul className="mb-3 space-y-1 text-sm">
