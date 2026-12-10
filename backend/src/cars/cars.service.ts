@@ -998,7 +998,7 @@ export class CarsService {
     });
     // dispatchers also live in Telegram — mirror the same line there
     for (const userId of admins) {
-      await this.telegram.mirrorToUser(userId, title, body, '/car-requests').catch(() => undefined);
+      await this.telegram.mirrorToUser(userId, title, body, '/car-requests', 'APPROVED').catch(() => undefined);
     }
     this.push(requestId);
   }
@@ -2727,7 +2727,7 @@ export class CarsService {
     });
     // mirror into the linked Telegram chats (Administration + requester)
     for (const userId of recipients) {
-      await this.telegram.mirrorToUser(userId, title, body, `/requests/${assignment.requestId}`).catch(() => undefined);
+      await this.telegram.mirrorToUser(userId, title, body, `/requests/${assignment.requestId}`, 'CAR_ETA_SET').catch(() => undefined);
     }
     // the driver's own trip card shows the ETA line (editStageMessage repaints it)
     await this.telegram.sendAssignment(assignment.id, true).catch(() => undefined);
@@ -3258,7 +3258,7 @@ export class CarsService {
     // the other dispatchers need to see the close, not just the one who did it
     const adminIds = (await this.permissions.usersWithPermissions(['cars.assign'])).filter((id) => id !== actor.userId);
     for (const userId of adminIds) {
-      await this.telegram.mirrorToUser(userId, title, body, `/requests/${requestId}`).catch(() => undefined);
+      await this.telegram.mirrorToUser(userId, title, body, `/requests/${requestId}`, 'TRIP_COMPLETED').catch(() => undefined);
     }
 
     this.push(requestId);

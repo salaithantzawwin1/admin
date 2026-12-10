@@ -633,7 +633,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           data: userIds.map((userId) => ({ userId, type: 'TELEGRAM_JOIN_REQUESTED' as const, title, body, link })),
         });
         for (const userId of userIds) {
-          await this.mirrorToUser(userId, title, body, link).catch(() => undefined);
+          await this.mirrorToUser(userId, title, body, link, 'TELEGRAM_JOIN_REQUESTED').catch(() => undefined);
         }
       }
     } catch (e) {
@@ -2295,7 +2295,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           requestId,
         },
       });
-      await this.mirrorToUser(done.requesterId, `✅ Trip completed — ${done.docNumber}`, 'Driver is back at office — the car request was closed automatically.', `/requests/${requestId}`).catch(() => undefined);
+      await this.mirrorToUser(done.requesterId, `✅ Trip completed — ${done.docNumber}`, 'Driver is back at office — the car request was closed automatically.', `/requests/${requestId}`, 'TRIP_COMPLETED').catch(() => undefined);
     } catch {
       /* best-effort — freeing the vehicle must never fail the driver's ack */
     }
@@ -2408,7 +2408,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         })),
       });
       for (const userId of userIds) {
-        await this.mirrorToUser(userId, `✓ ${driverName} noted ${doc}`, 'Driver acknowledged the car assignment.', link).catch(() => undefined);
+        await this.mirrorToUser(userId, `✓ ${driverName} noted ${doc}`, 'Driver acknowledged the car assignment.', link, 'CAR_DRIVER_NOTED').catch(() => undefined);
       }
       // the requester also learns their trip is acknowledged — with WHO is coming
       const notedBody = `Driver ${driverName} (${a.vehicle?.brandModel ?? 'vehicle'} · ${a.vehicle?.vehicleNo ?? '-'}) acknowledged the trip and is on the way. Pickup: ${a.carRequest?.pickupLocation || '-'} → ${a.carRequest?.destination ?? ''}.`;
@@ -2422,7 +2422,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           requestId: a.request.id,
         },
       });
-      await this.mirrorToUser(a.request.requesterId, `✓ Driver noted — ${doc}`, notedBody, link).catch(() => undefined);
+      await this.mirrorToUser(a.request.requesterId, `✓ Driver noted — ${doc}`, notedBody, link, 'CAR_DRIVER_NOTED').catch(() => undefined);
     } else if (action === 'arrived') {
       // requester gets the rich "your car is ready" message…
       const requesterBody = `Driver ${driverName} (${a.vehicle?.brandModel ?? 'vehicle'} · ${a.vehicle?.vehicleNo ?? '-'}) is ready. Pickup: ${a.carRequest?.pickupLocation || '-'} → ${a.carRequest?.destination ?? ''}.`;
@@ -2444,7 +2444,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         // the same card the Ready tap already sent — only if it did not
         await this.sendRequesterReadyCard(a.id, a.assignedAt, requesterChat, doc, requesterBody);
       } else {
-        await this.mirrorToUser(a.request.requesterId, `🚗 Car is ready — ${doc}`, requesterBody, link).catch(() => undefined);
+        await this.mirrorToUser(a.request.requesterId, `🚗 Car is ready — ${doc}`, requesterBody, link, 'CAR_DRIVER_ARRIVED').catch(() => undefined);
       }
       // …and Administration sees the driver's Ready report too (fleet oversight)
       const userIds = recipients;
@@ -2459,7 +2459,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         })),
       });
       for (const userId of userIds) {
-        await this.mirrorToUser(userId, `🚦 ${driverName} ready — ${doc}`, 'Driver reports the car is ready — the requester has been notified.', link).catch(() => undefined);
+        await this.mirrorToUser(userId, `🚦 ${driverName} ready — ${doc}`, 'Driver reports the car is ready — the requester has been notified.', link, 'CAR_DRIVER_ARRIVED').catch(() => undefined);
       }
     } else {
       const userIds = recipients;
@@ -2474,7 +2474,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         })),
       });
       for (const userId of userIds) {
-        await this.mirrorToUser(userId, `🏁 Car available — ${doc}`, `${driverName} is back at office — ${a.vehicle?.vehicleNo ?? 'vehicle'} is available for the next trip.`, link).catch(() => undefined);
+        await this.mirrorToUser(userId, `🏁 Car available — ${doc}`, `${driverName} is back at office — ${a.vehicle?.vehicleNo ?? 'vehicle'} is available for the next trip.`, link, 'CAR_DRIVER_RETURNED').catch(() => undefined);
       }
     }
   }
@@ -3124,6 +3124,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           `✅ Requester ရောက်ပြီ — ${doc}`,
           `${who} က ${minutes ?? '—'} မိနစ် တောင်းခံထားတာ → ${fmtTime(arrivedAt)} ရောက်တယ် (${verdict})`,
           `/requests/${a.request.id}`,
+          'CAR_REQUESTER_ARRIVED',
         ).catch(() => undefined);
       }
     }
@@ -3240,6 +3241,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             `⚠️ Requester မ‌လာဘူး — ${doc}`,
             `${driverName} က ${who} မ‌ရောက်ကြောင်း အသိပေးတယ်။`,
             `/requests/${a.request.id}`,
+            'CAR_NO_SHOW',
           ).catch(() => undefined);
         }
       }
@@ -3400,6 +3402,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           `⏰ Requester ${minutes} min late — ${doc}`,
           `${who} asked the driver to wait about ${minutes} minutes.`,
           `/requests/${a.request.id}`,
+          'CAR_ETA_SET',
         ).catch(() => undefined);
       }
     }

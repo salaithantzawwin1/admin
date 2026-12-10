@@ -94,6 +94,83 @@ function build(opts: { bound?: boolean; ok?: boolean; messageId?: number; fetchT
   };
 }
 
+// Every direct mirrorToUser caller must pass a type label, so the sent/skipped
+// log lines stay useful (no `type=-` holes). NotificationsService already
+// passes its NotificationType; this guard covers the direct call sites.
+function sourceGuard() {
+  const fs = require('fs');
+  const path = require('path');
+  const srcRoot = path.join(__dirname, '..', 'src');
+  const files: string[] = [];
+  (function walk(dir: string) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith('.ts')) files.push(p);
+    }
+  })(srcRoot);
+  const missing: string[] = [];
+  // scan for call sites directly (a regex stops at the first ')' — often one
+  // inside a template literal `${...}`, which would truncate the arguments)
+  for (const file of files) {
+    const text = fs.readFileSync(file, 'utf8');
+    let at = 0;
+    while (true) {
+      const idx = text.indexOf('mirrorToUser(', at);
+      if (idx < 0) break;
+      at = idx + 'mirrorToUser('.length;
+      // the definition itself (`async mirrorToUser(`) is not a call site
+      const before = text.slice(Math.max(0, idx - 12), idx);
+      if (/async\s*$/.test(before)) continue;
+      // capture the balanced argument list, honouring strings and templates
+      let depth = 1;
+      let inStr: string | null = null;
+      const tmplDepths: number[] = [];
+      let commas = 0;
+      let end = -1;
+      for (let i = at; i < text.length; i++) {
+        const ch = text[i];
+        if (inStr === '`') {
+          if (ch === '\\') i++;
+          else if (ch === '`') inStr = null;
+          else if (ch === '$' && text[i + 1] === '{') {
+            tmplDepths.push(depth);
+            depth++;
+            inStr = null;
+            i++;
+          }
+          continue;
+        }
+        if (inStr) {
+          if (ch === '\\') i++;
+          else if (ch === inStr) inStr = null;
+          continue;
+        }
+        if (ch === "'" || ch === '"' || ch === '`') inStr = ch;
+        else if (ch === '(' || ch === '[' || ch === '{') depth++;
+        else if (ch === ')' || ch === ']') {
+          depth--;
+          if (depth === 0) { end = i; break; }
+        } else if (ch === '}') {
+          depth--;
+          if (tmplDepths.length && depth === tmplDepths[tmplDepths.length - 1]) {
+            tmplDepths.pop();
+            inStr = '`';
+          }
+        } else if (ch === ',' && depth === 1) commas++;
+      }
+      if (end < 0) continue;
+      at = end + 1;
+      if (commas < 4) {
+        const args = text.slice(idx + 'mirrorToUser('.length, end);
+        const rel = path.relative(srcRoot, file);
+        missing.push(`${rel}: ${args.replace(/\s+/g, ' ').slice(0, 80)}`);
+      }
+    }
+  }
+  return missing;
+}
+
 async function main() {
   console.log('telegram mirror success log');
 
@@ -177,6 +254,11 @@ async function main() {
     } finally {
       h.restore();
     }
+  });
+
+  await test('every direct mirrorToUser caller passes a type label (no type=- holes)', async () => {
+    const missing = sourceGuard();
+    assert.deepStrictEqual(missing, [], 'direct callers without a type argument');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

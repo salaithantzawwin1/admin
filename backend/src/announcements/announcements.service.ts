@@ -493,7 +493,7 @@ export class AnnouncementsService {
             // F9 dropped the text mirror, so the card is the only Telegram copy
             // of this notice: if it fails, fall back to plain text rather than
             // leaving that chat with nothing at all.
-            await this.telegram.mirrorToUser(u.id, `📢 ${a.title}`, body.slice(0, 300), '/announcements')
+            await this.telegram.mirrorToUser(u.id, `📢 ${a.title}`, body.slice(0, 300), '/announcements', 'ANNOUNCEMENT')
               .catch(() => undefined);
           }
         }

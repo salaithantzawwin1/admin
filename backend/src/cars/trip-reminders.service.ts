@@ -542,7 +542,7 @@ export class TripRemindersService {
         }).catch(() => undefined);
         // same Telegram mirror the Back-at-Office completion sends (best-effort)
         await this.telegram
-          .mirrorToUser(a.request.requesterId, `✅ Trip completed — ${a.request.docNumber}`, 'The trip window ended, so the request was closed automatically.', `/requests/${a.requestId}`)
+          .mirrorToUser(a.request.requesterId, `✅ Trip completed — ${a.request.docNumber}`, 'The trip window ended, so the request was closed automatically.', `/requests/${a.requestId}`, 'TRIP_COMPLETED')
           .catch(() => undefined);
         // Administration learns IMMEDIATELY (not only at the 17:30 digest) that
         // the driver never tapped "🏁 Back at Office" and the ride was auto-closed
@@ -940,7 +940,7 @@ export class TripRemindersService {
           },
         }).catch(() => undefined);
         await this.telegram
-          .mirrorToUser(r.requesterId, `⌛ Request expired — ${r.docNumber}`, 'The trip window passed without the request being used, so it was closed automatically. /car နဲ့ အသစ်ပြန်တောင်းနိုင်ပါတယ်။', `/requests/${r.id}`)
+          .mirrorToUser(r.requesterId, `⌛ Request expired — ${r.docNumber}`, 'The trip window passed without the request being used, so it was closed automatically. /car နဲ့ အသစ်ပြန်တောင်းနိုင်ပါတယ်။', `/requests/${r.id}`, 'CANCELLED')
           .catch(() => undefined);
         // Administration learns too: an unserved window is a dispatch miss to review
         try {
