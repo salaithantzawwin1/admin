@@ -775,7 +775,7 @@ export function CarPanel({
               {car.tripLog.length}
             </span>
           </div>
-          <ul className="divide-y divide-gray-100 px-3">
+          <ul className="divide-y divide-gray-100 px-3 pb-1">
             {car.tripLog.map((e, i) => {
               const entry = tripLogEntry(e);
               return (
@@ -786,7 +786,7 @@ export function CarPanel({
                   <span className="w-4 shrink-0 text-center" aria-hidden>
                     {entry.icon}
                   </span>
-                  <span className="min-w-0 flex-1 break-words">
+                  <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
                     <span className={entry.superseded ? 'text-gray-400 line-through' : 'text-gray-700'}>
                       {entry.text}
                     </span>
@@ -807,7 +807,7 @@ export function CarPanel({
                     )}
                   </span>
                   <span
-                    className="ml-auto whitespace-nowrap text-[11px] tabular-nums text-gray-500"
+                    className="ml-auto w-full text-right text-[11px] tabular-nums text-gray-500 sm:w-auto sm:whitespace-nowrap"
                     title={fmtDateTime(e.at)}
                   >
                     {e.by} · {fmtDate(e.at)}, {fmtTime(e.at)}
@@ -893,15 +893,19 @@ export function CarPanel({
       {/* Administration may fix the trip's own words after it is approved — even
           after it COMPLETED (the requester phoned in a change). The save is written
           to the Administration changes strip with who, when and what. */}
+      {/* its own row outside the Administration changes list: the button must not
+          sit on the last changed line, and on a phone it takes the full width */}
       {canAssign && ['APPROVED', 'IN_PROGRESS', 'COMPLETED'].includes(status) && !adminEditing && (
-        <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-gray-500">Wrong destination, purpose or passenger count?</span>
-          <Button variant="ghost" onClick={openAdminEdit}>✏️ Edit trip details</Button>
+        <div className="mt-3 mb-4 flex flex-col gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm sm:flex-row sm:flex-wrap sm:items-center">
+          <span className="text-gray-600 sm:flex-1">Wrong destination, purpose or passenger count?</span>
+          <Button variant="ghost" className="w-full shrink-0 sm:w-auto" onClick={openAdminEdit}>
+            ✏️ Edit trip details
+          </Button>
         </div>
       )}
 
       {adminEditing && adminForm && (
-        <div className="border-t border-gray-100 pt-4 mt-4 mb-4">
+        <div className="mb-4 mt-3 rounded-lg border border-gray-200 bg-white px-3 py-3">
           <div className="text-xs font-semibold text-gray-500 uppercase mb-2">
             Administration edit — saved with who, when and what
           </div>
@@ -936,9 +940,17 @@ export function CarPanel({
               />
             </div>
           </div>
-          <div className="flex justify-end gap-2 mt-4">
-            <Button variant="ghost" onClick={() => setAdminEditing(false)}>Cancel</Button>
-            <Button disabled={adminForm.destination.trim().length < 2} onClick={() => void saveAdminEdit()}>Save change</Button>
+          <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button variant="ghost" className="w-full sm:w-auto" onClick={() => setAdminEditing(false)}>
+              Cancel
+            </Button>
+            <Button
+              className="w-full sm:w-auto"
+              disabled={adminForm.destination.trim().length < 2}
+              onClick={() => void saveAdminEdit()}
+            >
+              Save change
+            </Button>
           </div>
           <p className="text-xs text-gray-400 mt-1.5">
             The requester is notified. Only Administration sees this button, and every save stays in the trip's
