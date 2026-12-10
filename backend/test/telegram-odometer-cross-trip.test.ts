@@ -1,6 +1,6 @@
 /**
- * Odometer cross-trip check — two trips for the SAME driver on the SAME day
- * must never swap readings.
+ * Odometer cross-trip check — several trips for the SAME driver on the SAME
+ * day must never swap readings.
  *
  * Checked live (unit level) on 2026-12-10, then kept here permanently:
  *  1. Trip B's departure (READY) photo + number lands on B only; trip A is
@@ -12,6 +12,20 @@
  *  4. A dashboard photo with nothing armed re-arms from the newest trip
  *     first (resumeOdometerCapture), so B's photo cannot become A's BACK
  *     reading.
+ *  5. THREE trips same day: A's BACK and B's READY are both still pending
+ *     in the rows while C's READY reading is captured — it lands on C only.
+ *  6. READY/BACK mix, other direction: the newest trip needs BACK while the
+ *     older trips still need READY — a photo arms BACK for the newest only
+ *     and the reading lands in its endOdoKm, nobody's startOdoKm.
+ *  7. Expiry + restart, inside the DB window: the in-memory window (3 h) is
+ *     long gone and the process restarted, but the persisted pending row is
+ *     under a day old (ODO_FILE_TTL_MS), so loadPending() resumes it and the
+ *     reading still finishes on the right trip.
+ *  8. Expiry, past the DB window: a pending row older than a day is refused
+ *     by loadPending() and a bare number is NOT consumed by the dead capture.
+ *  9. Expired pending row, fresh taps: the row is too old to resume, but the
+ *     trip's own taps this day prove the stage, so a photo re-arms from the
+ *     taps (resumeOdometerCapture) and lands on that trip.
  *
  * Mock Prisma with an in-memory assignment store, REAL TelegramService
  * routing (photo → number → confirm card → resume). The capture executor is
@@ -46,6 +60,7 @@ const CHAT = '4242';
 const DRIVER = 'drv-1';
 const A = 'as-trip-a';
 const B = 'as-trip-b';
+const C = 'as-trip-c';
 const now = Date.now();
 const HOUR = 3600_000;
 
@@ -310,6 +325,235 @@ async function main() {
       assert.ok(h.replies().some((t: string) => /ဂဏန်း/.test(t)), 'the driver is asked for the number');
       assert.strictEqual(h.store[A].pendingOdoStage, null, 'no pending capture written to A');
       assert.strictEqual(snap(h.store[A]), beforeA, 'trip A untouched');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('three trips same day: C READY reading lands on C only (A BACK, B READY pending)', async () => {
+    const a = tripRow(A, {
+      assignedAt: new Date(now - 6 * HOUR),
+      startOdoKm: 1000,
+      driverArrivedAt: new Date(now - 5 * HOUR),
+      driverBackAtOfficeAt: new Date(now - 4 * HOUR),
+      endOdoKm: null,
+      pendingOdoStage: 'BACK',
+      pendingOdoAt: new Date(now - 2 * HOUR),
+    });
+    const b = tripRow(B, {
+      assignedAt: new Date(now - 3 * HOUR),
+      driverArrivedAt: new Date(now - 2 * HOUR),
+      startOdoKm: null,
+      pendingOdoStage: 'READY',
+      pendingOdoAt: new Date(now - 1 * HOUR),
+    });
+    const c = tripRow(C, {
+      assignedAt: new Date(now - 30 * 60_000),
+      driverArrivedAt: new Date(now - 20 * 60_000),
+      startOdoKm: null,
+    });
+    const h = build([a, b, c]);
+    try {
+      const beforeA = snap(h.store[A]);
+      const beforeB = snap(h.store[B]);
+      h.svc.armOdo(CHAT, C, 'READY');
+      await flush();
+      await h.svc.handleUpdate(photoUpdate);
+      await h.svc.handleUpdate(textUpdate('47000'));
+      await flush();
+
+      assert.strictEqual(h.captures.length, 1, 'one reading recorded');
+      assert.strictEqual(h.captures[0].assignmentId, C, 'recorded against the newest trip C');
+      assert.strictEqual(h.captures[0].stage, 'READY');
+      assert.strictEqual(h.captures[0].km, 47000);
+      assert.strictEqual(h.store[C].startOdoKm, 47000, 'C carries its departure reading');
+      assert.strictEqual(h.store[C].endOdoKm, null, 'C has no return reading yet');
+      assert.deepStrictEqual(h.gateCalls, [{ assignmentId: C, stage: 'READY' }], 'only C is stamped Ready');
+      assert.strictEqual(h.store[C].pendingOdoStage, null, 'C capture cleared');
+      assert.strictEqual(h.store[A].endOdoKm, null, 'A still waits for its BACK reading');
+      assert.strictEqual(h.store[A].pendingOdoStage, 'BACK', 'A capture still armed in its row');
+      assert.strictEqual(h.store[B].startOdoKm, null, 'B still waits for its READY reading');
+      assert.strictEqual(h.store[B].pendingOdoStage, 'READY', 'B capture still armed in its row');
+      assert.strictEqual(snap(h.store[A]), beforeA, 'trip A byte-for-byte untouched');
+      assert.strictEqual(snap(h.store[B]), beforeB, 'trip B byte-for-byte untouched');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('READY/BACK mix: newest trip needs BACK, older trips need READY — photo arms BACK on newest only', async () => {
+    const a = tripRow(A, {
+      assignedAt: new Date(now - 5 * HOUR),
+      driverArrivedAt: new Date(now - 4 * HOUR),
+      startOdoKm: null,
+    });
+    const b = tripRow(B, {
+      assignedAt: new Date(now - 3 * HOUR),
+      driverArrivedAt: new Date(now - 2 * HOUR),
+      startOdoKm: null,
+    });
+    const c = tripRow(C, {
+      assignedAt: new Date(now - 1 * HOUR),
+      driverArrivedAt: new Date(now - 1 * HOUR),
+      startOdoKm: 2000,
+      driverBackAtOfficeAt: new Date(now - 30 * 60_000),
+      endOdoKm: null,
+    });
+    const h = build([a, b, c]);
+    try {
+      const beforeA = snap(h.store[A]);
+      const beforeB = snap(h.store[B]);
+      await h.svc.handleUpdate(photoUpdate);
+      await flush();
+
+      const pending = h.svc.pendingOdo.get(CHAT);
+      assert.ok(pending, 'the capture is armed');
+      assert.strictEqual(pending.assignmentId, C, 'armed for the newest trip, not an older READY trip');
+      assert.strictEqual(pending.stage, 'BACK', 'the newest trip already came back — BACK, not READY');
+      assert.strictEqual(h.captures.length, 0, 'photo alone records nothing yet');
+
+      await h.svc.handleUpdate(textUpdate('46000'));
+      await flush();
+
+      assert.strictEqual(h.captures.length, 1, 'one reading recorded');
+      assert.strictEqual(h.captures[0].assignmentId, C);
+      assert.strictEqual(h.captures[0].stage, 'BACK');
+      assert.strictEqual(h.captures[0].km, 46000);
+      assert.strictEqual(h.store[C].endOdoKm, 46000, 'C carries the return reading');
+      assert.strictEqual(h.store[C].startOdoKm, 2000, 'C departure reading unchanged');
+      assert.deepStrictEqual(h.gateCalls, [{ assignmentId: C, stage: 'BACK' }], 'only C is stamped Back');
+      assert.strictEqual(h.store[A].startOdoKm, null, 'A still needs its READY reading');
+      assert.strictEqual(h.store[B].startOdoKm, null, 'B still needs its READY reading');
+      assert.strictEqual(snap(h.store[A]), beforeA, 'trip A byte-for-byte untouched');
+      assert.strictEqual(snap(h.store[B]), beforeB, 'trip B byte-for-byte untouched');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('window expired + restart: DB pending under a day old resumes and finishes on B', async () => {
+    // armed 4 h ago: past the 3 h in-memory window, well inside the 24 h DB
+    // resume window. Fresh process = empty pendingOdo map.
+    const a = tripRow(A, {
+      assignedAt: new Date(now - 6 * HOUR),
+      startOdoKm: 1000,
+      driverArrivedAt: new Date(now - 5 * HOUR),
+      pendingOdoStage: 'BACK',
+      pendingOdoAt: new Date(now - 5 * HOUR),
+    });
+    const b = tripRow(B, {
+      assignedAt: new Date(now - 5 * HOUR),
+      driverArrivedAt: new Date(now - 4 * HOUR),
+      startOdoKm: null,
+      pendingOdoStage: 'READY',
+      pendingOdoAt: new Date(now - 4 * HOUR),
+    });
+    const h = build([a, b]);
+    try {
+      const beforeA = snap(h.store[A]);
+      assert.ok(!h.svc.pendingOdo.has(CHAT), 'restarted process: memory empty (window expired)');
+
+      // the driver types the number first — loadPending must rebuild the capture
+      const consumed = await h.svc.handleOdoText(CHAT, '45210');
+      await flush();
+      assert.strictEqual(consumed, true, 'the resumed capture consumes the number');
+      assert.strictEqual(h.svc.pendingOdo.get(CHAT)?.assignmentId, B, 'resumed for B, the newest armed row');
+      assert.strictEqual(h.svc.pendingOdo.get(CHAT)?.stage, 'READY');
+      assert.strictEqual(h.store[B].pendingOdoKm, 45210, 'the number is kept on trip B');
+      assert.strictEqual(h.captures.length, 0, 'no photo yet → nothing recorded');
+
+      // photo arrives → confirm card → driver taps ✓ — finishes on B only
+      await h.svc.handleUpdate(photoUpdate);
+      await flush();
+      await h.svc.handleOdoCallback(`odo:ok:${B}`, CHAT, 'cb-restart');
+      await flush();
+
+      assert.strictEqual(h.captures.length, 1, 'one reading recorded after restart');
+      assert.strictEqual(h.captures[0].assignmentId, B);
+      assert.strictEqual(h.captures[0].stage, 'READY');
+      assert.strictEqual(h.captures[0].km, 45210);
+      assert.deepStrictEqual(h.gateCalls, [{ assignmentId: B, stage: 'READY' }]);
+      assert.strictEqual(h.store[B].startOdoKm, 45210, 'B carries its departure reading');
+      assert.strictEqual(h.store[B].pendingOdoStage, null, 'B capture cleared');
+      assert.strictEqual(snap(h.store[A]), beforeA, 'trip A byte-for-byte untouched');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('pending older than a day: loadPending refuses it and a bare number is not consumed', async () => {
+    const a = tripRow(A, {
+      assignedAt: new Date(now - 30 * HOUR),
+      startOdoKm: 1000,
+      driverArrivedAt: new Date(now - 29 * HOUR),
+      pendingOdoStage: 'BACK',
+      pendingOdoAt: new Date(now - 25 * HOUR),
+    });
+    const b = tripRow(B, {
+      assignedAt: new Date(now - 28 * HOUR),
+      driverArrivedAt: new Date(now - 27 * HOUR),
+      startOdoKm: null,
+      pendingOdoStage: 'READY',
+      pendingOdoAt: new Date(now - 25 * HOUR - 30 * 60_000),
+    });
+    const h = build([a, b]);
+    try {
+      const beforeA = snap(h.store[A]);
+      const beforeB = snap(h.store[B]);
+      assert.ok(!h.svc.pendingOdo.has(CHAT), 'nothing in memory');
+
+      const pending = await h.svc.loadPending(CHAT);
+      assert.strictEqual(pending, null, 'a pending row past the day window is not resumed');
+      assert.ok(!h.svc.pendingOdo.has(CHAT), 'the dead capture is not re-armed in memory');
+
+      const consumed = await h.svc.handleOdoText(CHAT, '45210');
+      assert.strictEqual(consumed, false, 'the number is not swallowed by a dead capture');
+
+      const resumed = await h.svc.resumeOdometerCapture(CHAT);
+      assert.strictEqual(resumed, null, 'yesterday taps do not resurrect a capture either');
+
+      assert.strictEqual(h.captures.length, 0, 'nothing recorded');
+      assert.strictEqual(h.gateCalls.length, 0, 'no stage stamped');
+      assert.strictEqual(snap(h.store[A]), beforeA, 'trip A untouched (stale row left as-is)');
+      assert.strictEqual(snap(h.store[B]), beforeB, 'trip B untouched (stale row left as-is)');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('expired pending row but fresh taps: a photo re-arms from the taps and lands on B', async () => {
+    const a = tripRow(A, {
+      assignedAt: new Date(now - 40 * HOUR),
+      startOdoKm: 1000,
+      driverArrivedAt: new Date(now - 39 * HOUR),
+    });
+    const b = tripRow(B, {
+      assignedAt: new Date(now - 30 * HOUR),
+      driverArrivedAt: new Date(now - 1 * HOUR),
+      startOdoKm: null,
+      pendingOdoStage: 'READY',
+      pendingOdoAt: new Date(now - 25 * HOUR),
+    });
+    const h = build([a, b]);
+    try {
+      const beforeA = snap(h.store[A]);
+      assert.strictEqual(await h.svc.loadPending(CHAT), null, 'the day-old pending row itself is refused');
+
+      await h.svc.handleUpdate(photoUpdate);
+      await flush();
+      const pending = h.svc.pendingOdo.get(CHAT);
+      assert.ok(pending, 'the taps re-arm a capture for the photo');
+      assert.strictEqual(pending.assignmentId, B, 're-armed for the trip whose tap is fresh');
+      assert.strictEqual(pending.stage, 'READY');
+
+      await h.svc.handleUpdate(textUpdate('45210'));
+      await flush();
+      assert.strictEqual(h.captures.length, 1, 'one reading recorded');
+      assert.strictEqual(h.captures[0].assignmentId, B);
+      assert.strictEqual(h.captures[0].stage, 'READY');
+      assert.deepStrictEqual(h.gateCalls, [{ assignmentId: B, stage: 'READY' }]);
+      assert.strictEqual(h.store[B].startOdoKm, 45210, 'B carries its departure reading');
+      assert.strictEqual(snap(h.store[A]), beforeA, 'trip A byte-for-byte untouched');
     } finally {
       h.restore();
     }
