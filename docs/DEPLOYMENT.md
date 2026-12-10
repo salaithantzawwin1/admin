@@ -507,3 +507,10 @@ curl -s http://127.0.0.1:3000/api/health
   60-second single-use ticket bound to one path from `POST /auth/media-ticket`
   (`?ticket=`), the guard rejects `?token=` outright, and the SSE stream moved to
   `fetch()` with an Authorization header. `npm test` now runs `media-ticket`.
+- 2026-12-10 — the two clock-dependent Telegram suites no longer fail at night: they
+  run on a pinned instant (`test/fake-clock.js`), which also fixed a check that broke
+  whenever now+2h happened to be 13:00. `head-handoff`, `trip-mirror` and
+  `telegram-assign-e2e` joined `npm test` (81 suites; the last one needed two missing
+  fakes, not a rewrite). New `npm run test:hours` (`test/run-hours.js`) re-runs the
+  suite at six simulated Yangon hours — 00:05, 03:00, 05:45, 07:05, 17:45, 23:30 —
+  so a new clock-dependent test is caught when it lands.
