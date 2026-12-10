@@ -5,6 +5,9 @@
  * and a spy telegram.call() — same harness style as telegram-assign-e2e.ts.
  * No DB, no HTTP.
  *
+ * The clock is pinned (test/fake-clock.js) at 11:00 Yangon: "today" prefills,
+ * quick times and ETAs give the same answer at any hour of the run.
+ *
  * Run:  cd backend && node -r ts-node/register/transpile-only test/telegram-car-request.test.ts
  */
 const assert = require('assert');
@@ -100,6 +103,11 @@ const permissions: any = {
   forUser: async (userId: string) => (userId === 'u1' ? ['requests.create', 'cars.assign'] : ['requests.create']),
   usersWithPermissions: async () => ['u2'],
 };
+
+// Every "today" below (return prefill, quick times, ETA, time/pax shorthand) is
+// relative to now — pin it, so a late-evening run answers like a morning one.
+const clock = require('./fake-clock');
+clock.useFixedClock('2026-12-10T11:00:00+06:30');
 
 // TelegramService with a recorded call() — same trick as telegram-assign-e2e
 const TelegramServiceMod = require('../src/telegram/telegram.service');
@@ -699,7 +707,18 @@ async function returnTripTests() {
   await svc.handleCarText('  ', CHAT); // re-render card to read the keyboard
   const qKb = JSON.stringify(apiLog.filter((l) => l.method === 'editMessageText' || l.method === 'sendMessage').map((l) => l.payload?.reply_markup ?? []));
   check(!qKb.includes('carquick:now'), 'removed [⚡ အခု] button is gone');
-  check(!qKb.includes('today|09:00') && !qKb.includes('today|13:00'), 'fixed 09:00/13:00 rows replaced by dynamic times');
+  // The rows are now now+1h / now+2h, not the old fixed 09:00/13:00 pair. Assert
+  // the LABELS themselves: "13:00 must be absent" broke whenever now+2h happened
+  // to BE 13:00 (any run between 11:00 and 11:59).
+  const quickLabel = (h: number) => {
+    const d = new Date(Date.now() + 6.5 * 3600e3 + h * 3600e3);
+    return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+  };
+  check(
+    (qKb.includes(`carquick:today|${quickLabel(1)}`) && qKb.includes(`carquick:today|${quickLabel(2)}`)) ||
+      qKb.includes('carquick:tomorrow|09:00'),
+    `quick rows are now+1h / now+2h (${quickLabel(1)}, ${quickLabel(2)}), not a fixed pair`,
+  );
   check(qKb.includes('carquick:today|') || qKb.includes('carquick:tomorrow|'), 'dynamic quick buttons present (today or tomorrow fallback)');
   // tapping the FIRST quick button must fill Start = now+1h (±1 min), or tomorrow-09:00 when past close
   const firstQuick = /carquick:(today\|\d{2}:\d{2}|tomorrow\|09:00)/.exec(qKb);

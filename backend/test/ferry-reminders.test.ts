@@ -17,6 +17,10 @@
  *    never also ✏️), stays silent on an empty day, writes no bell rows, and one
  *    failing chat does not stop the others.
  *
+ * The clock is pinned (test/fake-clock.js) at 11:00 Yangon on one fixed day:
+ * the 07:00–19:00 rule, the 15-minute stall and "today's" digest are provable
+ * at any hour, including a night run.
+ *
  * Run:  cd backend && node -r ts-node/register/transpile-only test/ferry-reminders.test.ts
  */
 const assert = require('assert');
@@ -39,6 +43,10 @@ function test(name: string, fn: () => void | Promise<void>) {
 
 const { FerryRemindersService } = require('../src/cars/ferry-reminders.service');
 const { yangonClock } = require('../src/util/yangon-time');
+const clock = require('./fake-clock');
+
+/** 11:00 Yangon — inside office hours, so the stall card is allowed by default. */
+const CLOCK_ISO = '2026-12-10T11:00:00+06:30';
 
 const MIN = 60_000;
 const HOUR = 3_600_000;
@@ -191,6 +199,10 @@ function world(overrides: { trips?: Record<string, any>[]; users?: any[] } = {})
 }
 
 async function main() {
+  // Every rule below is about "now" (15 quiet minutes, 12 h, 07:00–19:00 Yangon,
+  // today's digest). Pin it so the answer never depends on the hour of the run.
+  clock.useFixedClock(CLOCK_ISO);
+
   // ---------------------------------------------------------------- §11.2
   await test('two stalled starts get one card each — and a second tick sends nothing', async () => {
     const w = world({
@@ -238,21 +250,18 @@ async function main() {
   });
 
   await test('the card waits for 07:00–19:00 Yangon; the driver reminder does not', async () => {
+    // picked at 03:00 Yangon — outside the card's window
+    clock.setClock(clock.yangonDayAt(3));
     const w = world({ trips: [{ driverId: 'd1', vehicleId: 'v1' }] });
-    const real = Date.now;
-    const shift = ((3 - new Date(real() + 6.5 * HOUR).getUTCHours() + 24) % 24) * HOUR;
-    Date.now = () => real() + shift;
-    try {
-      await w.service.ferryStallGuard();
-    } finally {
-      Date.now = real;
-    }
+    await w.service.ferryStallGuard();
     assert.strictEqual(w.notifications.length, 0, 'held outside office hours');
     assert.strictEqual(w.trips[0].adminStallAt, null, 'no claim either');
     assert.strictEqual(w.sent.length, 1, 'the driver is still reminded');
 
+    // the same trip, the next tick inside 07:00–19:00
+    clock.setClock(CLOCK_ISO);
     await w.service.ferryStallGuard();
-    assert.strictEqual(w.notifications.length, 1, 'the next in-hours tick sends it');
+    assert.strictEqual(w.notifications.length, 1, 'the in-hours tick sends it');
   });
 
   await test('a reminder that did not leave leaves driverNudgeAt NULL and retries', async () => {
