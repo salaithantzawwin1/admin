@@ -2860,10 +2860,18 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * Used by NotificationsService so every AMS notification also reaches Telegram.
    * With `telegram.web_url` configured, a link path becomes an "Open in AMS" button.
    */
-  async mirrorToUser(userId: string, title: string, body?: string, link?: string) {
+  async mirrorToUser(userId: string, title: string, body?: string, link?: string, type?: string) {
     const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { telegramChatId: true } });
     if (!user?.telegramChatId) return;
-    await this.sendToChat(user.telegramChatId, title, body, link);
+    const chatId = user.telegramChatId;
+    const sent = await this.sendToChat(chatId, title, body, link);
+    // Success proof in the log: before this, a delivered mirror left NO trace
+    // and the only evidence was the absence of a `Telegram sendMessage failed` warn.
+    if (sent) {
+      this.logger.log(
+        `telegram mirror sent user=${userId} type=${type ?? '-'} chatId=${chatId} messageId=${sent.message_id ?? '-'} title=${JSON.stringify(title)}`,
+      );
+    }
   }
 
   /**
@@ -3583,7 +3591,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const keyboard = webUrl && link?.startsWith('/')
       ? { inline_keyboard: [[{ text: 'Open in AMS', url: `${webUrl.replace(/\/$/, '')}${link}` }]] }
       : undefined;
-    await this.call('sendMessage', {
+    // Telegram's result (message_id) on success, null on failure/disabled —
+    // callers must not treat "no throw" as proof the message was sent.
+    return this.call<{ message_id?: number }>('sendMessage', {
       chat_id: chatId,
       text: lines.join('\n'),
       link_preview_options: { is_disabled: true },

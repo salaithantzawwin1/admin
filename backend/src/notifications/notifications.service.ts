@@ -23,7 +23,7 @@ export class NotificationsService {
   }) {
     const created = await this.prisma.notification.create({ data: params });
     // best-effort Telegram mirror — DB write stays authoritative, Telegram must never fail the flow
-    this.telegram.mirrorToUser(params.userId, params.title, params.body, params.link)
+    this.telegram.mirrorToUser(params.userId, params.title, params.body, params.link, params.type)
       .catch((e) => this.logger.warn(`telegram mirror failed: ${(e as Error).message}`));
     // live push for open tabs — best-effort, never fails the write
     try {
@@ -57,7 +57,7 @@ export class NotificationsService {
     this.events.publish('notification', { userIds, requestId: data.requestId });
     if (skipTelegram) return;
     for (const userId of userIds) {
-      this.telegram.mirrorToUser(userId, data.title, data.body, data.link)
+      this.telegram.mirrorToUser(userId, data.title, data.body, data.link, data.type)
         .catch((e) => this.logger.warn(`telegram mirror failed: ${(e as Error).message}`));
     }
   }
