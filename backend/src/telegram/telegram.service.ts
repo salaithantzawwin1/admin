@@ -2889,7 +2889,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       this.logger.log(
         `telegram mirror sent user=${userId} type=${type ?? '-'} chatId=${chatId} messageId=${sent.message_id ?? '-'} title=${JSON.stringify(title)}`,
       );
+      return;
     }
+    // Telegram refused the send (chat not found, user blocked the bot, ...).
+    // call() already warns with its own description; this line ties that
+    // refusal to the user/type/title that caused it, so a rejected mirror is
+    // findable next to the sent/skipped lines instead of only in a bare warn.
+    this.logger.log(
+      `telegram mirror skipped user=${userId} type=${type ?? '-'} reason=rejected chatId=${chatId} title=${JSON.stringify(title)}`,
+    );
   }
 
   /**
