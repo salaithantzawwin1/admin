@@ -2573,6 +2573,8 @@ export class CarsService {
           select: {
             driverNotedAt: true, driverArrivedAt: true, driverBackAtOfficeAt: true,
             estimatedReturnAt: true, requesterDelayUntil: true, requesterDelayMinutes: true,
+            // a COMPLETED trip is closed even when nobody tapped Back at Office
+            trip: { select: { status: true } },
           },
         },
         request: { select: { id: true, docNumber: true, status: true } },
@@ -2588,7 +2590,14 @@ export class CarsService {
     return {
       onRoad,
       delayedCount: onRoad.filter((t) => t.estimatedReturnAt && new Date(t.estimatedReturnAt) > t.plannedEnd).length,
-      today: today.map((t) => ({
+      // A ride whose car is already back is DONE, not "still to come": the query
+      // above only knows the request window, so a trip that returned early (or
+      // was closed by Administration) stayed in this list until midnight. Drop
+      // it as soon as Back at Office is stamped (any channel, incl. the
+      // Administration override) or its trip is COMPLETED.
+      today: today
+        .filter((t) => !t.assignment?.driverBackAtOfficeAt && t.assignment?.trip?.status !== 'COMPLETED')
+        .map((t) => ({
         requestId: t.request.id,
         docNumber: t.request.docNumber,
         status: t.request.status,

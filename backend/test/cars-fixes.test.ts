@@ -1735,6 +1735,20 @@ async function main() {
             destination: 'Pyay', vehicle: { vehicleNo: 'V-2' }, driver: { name: 'Ko Ko' },
             assignment: null, request: { id: 'r2', docNumber: 'CAR-H2', status: 'APPROVED' },
           },
+          {
+            // the driver brought the car back (Back at Office) — the ride is DONE
+            requestId: 'r4', startDate: new Date(now.getTime() - 3 * 3600 * 1000), endDate: new Date(now.getTime() - 3600 * 1000),
+            destination: 'Bago', vehicle: { vehicleNo: 'V-4' }, driver: { name: 'Aye' },
+            assignment: { driverNotedAt: now, driverArrivedAt: now, driverBackAtOfficeAt: now, trip: { status: 'COMPLETED' } },
+            request: { id: 'r4', docNumber: 'CAR-H4', status: 'IN_PROGRESS' },
+          },
+          {
+            // closed by Administration without a Back at Office tap (end kilo uploaded)
+            requestId: 'r5', startDate: new Date(now.getTime() - 2 * 3600 * 1000), endDate: new Date(now.getTime() - 1800 * 1000),
+            destination: 'Mandalay', vehicle: { vehicleNo: 'V-5' }, driver: { name: 'Tun' },
+            assignment: { driverNotedAt: now, driverArrivedAt: now, driverBackAtOfficeAt: null, trip: { status: 'COMPLETED' } },
+            request: { id: 'r5', docNumber: 'CAR-H5', status: 'IN_PROGRESS' },
+          },
         ],
       },
       vehicleUnavailability: {
@@ -1755,6 +1769,9 @@ async function main() {
     assert.strictEqual(h.delayedCount, 1, 'ETA later than planned end counts as delayed');
     assert.strictEqual(h.today.length, 1, 'today\'s remaining trips listed');
     assert.strictEqual(h.today[0].docNumber, 'CAR-H2');
+    // CAR-202612-0021 regression: a returned / closed ride is not "still to come"
+    assert.ok(!h.today.some((t: any) => t.docNumber === 'CAR-H4'), 'a trip with Back at Office stamped is DONE, not upcoming');
+    assert.ok(!h.today.some((t: any) => t.docNumber === 'CAR-H5'), 'a COMPLETED trip is DONE even without a Back at Office tap');
     assert.strictEqual(h.blocked.length, 1, 'active vehicle blocks listed');
     assert.strictEqual(h.blocked[0].reason, 'Service');
   });
