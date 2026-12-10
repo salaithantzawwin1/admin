@@ -3,7 +3,7 @@
  *
  * Pure-logic tests run the REAL overlap / window-conflict rules; service-level
  * tests drive the REAL CarsService / TripRemindersService / TelegramCarActionsService
- * with a mock Prisma — the same spy-style harness as test/telegram-assign-e2e.ts.
+ * with a mock Prisma — the same spy-style harness as test/telegram-assign-e2e.test.ts.
  * No DB, no HTTP.
  *
  * Written in CommonJS-style TS (require + async main) so Node's module detection

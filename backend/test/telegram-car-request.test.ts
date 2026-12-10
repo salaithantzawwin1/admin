@@ -2,7 +2,7 @@
  * Unit tests for the Telegram /car conversational request flow.
  *
  * Drives the REAL TelegramCarActionsService /car handlers with a mock Prisma
- * and a spy telegram.call() — same harness style as telegram-assign-e2e.ts.
+ * and a spy telegram.call() — same harness style as telegram-assign-e2e.test.ts.
  * No DB, no HTTP.
  *
  * The clock is pinned (test/fake-clock.js) at 11:00 Yangon: "today" prefills,

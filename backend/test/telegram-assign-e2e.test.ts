@@ -6,7 +6,7 @@
  * by a spy — so message payloads and callback payloads are exactly what Telegram
  * would receive. No DB, no HTTP.
  *
- * Run:  cd backend && node -r ts-node/register/transpile-only test/telegram-assign-e2e.ts
+ * Run:  cd backend && node -r ts-node/register/transpile-only test/telegram-assign-e2e.test.ts
  */
 import { TelegramService } from '../src/telegram/telegram.service';
 import { TelegramCarActionsService } from '../src/cars/telegram-car-actions.service';
@@ -60,7 +60,15 @@ const prisma: any = {
   user: {
     findFirst: async ({ where }: any) => USERS.find((u) => u.telegramChatId === where.telegramChatId && u.status === where.status) ?? null,
   },
-  systemSetting: { findMany: async () => [] },
+  // A configured bot from the start. config() caches this for a minute, so a
+  // token stubbed later in the run never reaches the first mirror: every stage
+  // mirror then took the "no-token" skip path and looked like a missing send.
+  systemSetting: {
+    findMany: async () => [
+      { key: 'telegram.bot_token', value: 'TEST-TOKEN' },
+      { key: 'telegram.enabled', value: 'true' },
+    ],
+  },
   requestDocument: {
     findFirst: async ({ where }: any) => docs.find((d) => d.docNumber === where.docNumber && d.docType === where.docType) ?? null,
     findUnique: async ({ where }: any) => docs.find((d) => d.id === where.id) ?? null,
@@ -71,7 +79,10 @@ const prisma: any = {
   // no Administration block windows in the base fixture (offerAssignVehicle/assign
   // query these on every pick)
   vehicleUnavailability: { findMany: async () => [], findFirst: async () => null },
-  carRequest: { findMany: async () => [], findUnique: async () => null }, // no busy vehicles in-window; null endDate → expired-window pre-check skips
+  carRequest: { findMany: async () => [], findUnique: async () => null },
+  // the picker and assign() read the assignments still out on the road; without
+  // this the whole /assign path threw "Cannot read properties of undefined"
+  carAssignment: { findMany: async () => [] }, // no busy vehicles in-window; null endDate → expired-window pre-check skips
   vehicle: {
     findMany: async ({ where, take }: any) => {
       const notIn: string[] = where?.id?.notIn ?? [];
