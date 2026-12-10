@@ -103,7 +103,7 @@ export class CarsModule implements OnModuleInit, OnApplicationBootstrap {
     // neither own nor approve — they are the ones asked for the optional ack.
     // Their eligibility is exactly managerAckUserIds() (same query the
     // manager-ack endpoint authorizes with), so the grant can never outgrow it.
-    this.workflow.registerViewerHook('CAR_REQUEST', (requestId) => this.cars.managerAckUserIds(requestId));
+    this.workflow.registerViewerHook('CAR_REQUEST', (requestId) => this.cars.managerAckViewerIds(requestId));
   }
 
   /** Telegram approve/assign surface — wires into the Telegram poll loop. */

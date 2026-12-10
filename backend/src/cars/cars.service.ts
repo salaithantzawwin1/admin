@@ -1910,6 +1910,29 @@ export class CarsService {
   }
 
   /**
+   * Everyone the request page must OPEN for: the org-tree managers of the
+   * requester plus every holder of cars.manager-ack. A manager with no Employee
+   * row has no tree scope, so the grant is the only way in — and the ack button
+   * is useless if the page itself answers "No access".
+   */
+  async managerAckViewerIds(requestId: string): Promise<string[]> {
+    const ids = new Set(await this.managerAckUserIds(requestId).catch(() => [] as string[]));
+    try {
+      const holders = await this.prisma.userRole.findMany({
+        where: {
+          role: { permissions: { some: { permission: { code: 'cars.manager-ack' } } } },
+          user: { status: 'ACTIVE' },
+        },
+        select: { userId: true },
+      });
+      for (const h of holders) ids.add(h.userId);
+    } catch {
+      // a failed lookup must neither widen nor block access
+    }
+    return [...ids];
+  }
+
+  /**
    * OPTIONAL manager acknowledgement of a car request — pure FYI for the
    * department manager, never blocks the workflow or the assignment.
    */
