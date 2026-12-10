@@ -703,18 +703,31 @@ export function CarPanel({
               </span>
             </div>
           )}
-          {/* Administration ⏰ ETA control — record a delay the driver reported by phone */}            {canAssign && liveAssignment && !assignment?.driverBackAtOfficeAt && (
-              <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-xs text-gray-500">
+          {/* Administration ⏰ ETA control — record a delay the driver reported by phone.
+              Layout: label + hint on their own line, then quick-pick chips and the
+              custom row each on full-width lines, so nothing wraps mid-button on a
+              narrow panel and every control is at least 36 px tall (touch target). */}
+          {canAssign && liveAssignment && !assignment?.driverBackAtOfficeAt && (
+            <div className="mt-2 rounded-md border border-gray-200 bg-white px-3 py-2.5 text-xs text-gray-500">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 <span className="font-medium text-gray-600">⏰ Set ETA</span>
+                <span className="text-gray-400">driver returns in…</span>
+                {assignment?.estimatedReturnAt && (
+                  <span className="text-gray-400">· current {fmtTime(assignment.estimatedReturnAt)}</span>
+                )}
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
                 {[
-                  { label: '+30 မ', m: 30 },
-                  { label: '+1 န', m: 60 },
-                  { label: '+3 န', m: 180 },
+                  { label: '+30 မိနစ်', m: 30 },
+                  { label: '+1 နာရီ', m: 60 },
+                  { label: '+3 နာရီ', m: 180 },
                 ].map((q) => (
                   <button
                     key={q.m}
-                    title={`Driver returns ${q.m} minutes from now`}
-                    className="px-2 py-0.5 rounded-full border border-gray-200 text-gray-600 hover:border-gold hover:text-yellow-800 hover:bg-yellow-50 disabled:opacity-40 transition-colors"
+                    type="button"
+                    title={`Driver returns in ${q.m} minutes (around ${fmtTime(new Date(Date.now() + q.m * 60_000).toISOString())})`}
+                    aria-label={`ETA in ${q.m} minutes`}
+                    className="min-h-9 shrink-0 whitespace-nowrap rounded-full border border-gray-300 bg-white px-3.5 py-1.5 text-[13px] font-medium text-gray-700 hover:border-gold hover:text-yellow-800 hover:bg-yellow-50 disabled:opacity-40 transition-colors"
                     disabled={etaBusy}
                   onClick={async () => {
                     setEtaBusy(true); setError('');
@@ -732,19 +745,26 @@ export function CarPanel({
                   {q.label}
                 </button>
               ))}
-              <span className="flex items-center gap-1.5">
-                <Input
-                  type="number"
-                  min={1}
-                  max={4320}
-                  value={etaMinutes}
-                  onChange={(e) => setEtaMinutes(e.target.value)}
-                  className="!w-16 !py-0.5 !text-xs"
-                  placeholder="min"
-                  aria-label="ETA minutes from now"
-                />
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <span className="shrink-0 text-gray-400">Custom</span>
+                <span className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none">
+                  <Input
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={4320}
+                    value={etaMinutes}
+                    onChange={(e) => setEtaMinutes(e.target.value)}
+                    className="!h-9 !w-24 shrink-0 !py-1.5 !text-[13px]"
+                    placeholder="30"
+                    aria-label="ETA minutes from now"
+                  />
+                  <span className="shrink-0 text-gray-400">min</span>
+                </span>
                 <Button
                 variant="ghost"
+                className="!h-9 shrink-0 whitespace-nowrap px-3.5 !text-[13px] font-medium"
                 disabled={etaBusy || !Number(etaMinutes)}
                 onClick={async () => {
                   setEtaBusy(true); setError('');
@@ -762,7 +782,7 @@ export function CarPanel({
               >
                 Save
               </Button>
-              </span>
+              </div>
             </div>
           )}
           {/* 🛣️ car kilo at Ready / Back at office — the trip's distance and the
