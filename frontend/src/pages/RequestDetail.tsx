@@ -326,14 +326,7 @@ export default function RequestDetail() {
               be guesswork: who may read the car row is decided by
               GET /cars/requests/:id, which answers 403 and leaves the panel empty. */}
           {detail.docType === 'CAR_REQUEST' && (
-            <CarPanel
-              requestId={detail.id}
-              status={detail.status}
-              isOwner={detail.isOwner}
-              expenseForm={expenseForm}
-              setExpenseForm={setExpenseForm}
-              onAddExpense={addExpense}
-            />
+            <CarPanel requestId={detail.id} status={detail.status} isOwner={detail.isOwner} />
           )}
 
           {detail.docType === 'MEETING_ROOM_REQUEST' && (

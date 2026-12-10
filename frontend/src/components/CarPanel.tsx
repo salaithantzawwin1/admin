@@ -137,11 +137,9 @@ interface Expense {
 }
 
 /**
- * Expenses body for RequestDetail's Expenses tab — extracted from CarPanel so
- * the list + total + add form render INSIDE the tab card instead of being
- * gated from inside the trip panel (which read as "see the panel above").
- * CarPanel fetches the rows (same endpoint, same load/submit wiring) and
- * passes them down; this component only draws them.
+ * Expenses body for RequestDetail's Expenses tab — the list + total + add
+ * form drawn inside the tab card. RequestDetail owns the fetch and the
+ * submit; this component only draws what it is handed.
  */
 export function ExpenseList({
   expenses,
@@ -430,48 +428,20 @@ export function CarPanel({
   requestId,
   status,
   isOwner,
-  expenseForm: expenseFormProp,
-  setExpenseForm: setExpenseFormProp,
-  onAddExpense,
 }: {
   requestId: string;
   status: string;
   isOwner: boolean;
-  /** tab mode (RequestDetail owns the tab bar): the parent fetches the rows
-   *  and passes the form + submit callback down — CarPanel just wires the
-   *  act() below and draws nothing for expenses here. Without them the
-   *  panel falls back to its own local list + form (standalone usage). */
-  expenseForm?: { type: string; amount: string; litres: string; description: string };
-  setExpenseForm?: (f: { type: string; amount: string; litres: string; description: string }) => void;
-  onAddExpense?: () => void;
 }) {
-  const tabbed = onAddExpense != null;
   const [car, setCar] = useState<CarRequest | null>(null);
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
-  // standalone mode only: RequestDetail (tab mode) fetches expenses itself
-  // so the badge is correct before the tab opens — this list is used solely
-  // by the inline body below when no parent owns the data.
-  const [expList, setExpList] = useState<Expense[]>([]);
   const [error, setError] = useState('');
   const [assignForm, setAssignForm] = useState({ vehicleId: '', driverId: '' });
   // shared-trip opt-in: allow assigning the same car+driver as an overlapping request
   const [share, setShare] = useState(false);
   const [shiftForm, setShiftForm] = useState({ startDate: '', endDate: '' });
   const [tripForm, setTripForm] = useState({ startMileage: '', endMileage: '', remarks: '' });
-  const [localExpenseForm, setLocalExpenseForm] = useState({ type: 'FUEL', amount: '', litres: '', description: '' });
-  // tab mode: the parent (RequestDetail) owns the form state so the tab card
-  // can draw ExpenseList; standalone mode keeps the local copy
-  const expenseForm = expenseFormProp ?? localExpenseForm;
-  const setExpenseForm = setExpenseFormProp ?? setLocalExpenseForm;
-  const addExpense = onAddExpense ?? (() => act(() => api(`/cars/requests/${requestId}/expenses`, {
-    method: 'POST',
-    body: {
-      ...expenseForm,
-      amount: Number(expenseForm.amount),
-      litres: expenseForm.type === 'FUEL' && expenseForm.litres ? Number(expenseForm.litres) : undefined,
-    },
-  })));
   // in-app dialogs (replace browser confirm/prompt)
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [confirmShift, setConfirmShift] = useState(false);
@@ -524,7 +494,6 @@ export function CarPanel({
     api<CarRequest | null>(`/cars/requests/${requestId}`)
       .then((c) => {
         setCar(c);
-        if (c?.assignment && !tabbed) api<Expense[]>(`/cars/requests/${requestId}/expenses`).then(setExpList).catch(() => {});
       })
       .catch(() => setCar(null));
     if (canSeeFleet) {
@@ -1611,21 +1580,8 @@ export function CarPanel({
         </div>
       )}
 
-      {/* standalone mode only: in tab mode RequestDetail draws ExpenseList
-          inside its Expenses tab, so the panel must not repeat the body */}
-      {!tabbed && trip && (
-        <div className="mt-4 border-t border-gray-100 pt-4">
-          <div className="text-xs font-semibold text-gray-500 uppercase mb-2">Expenses (fuel, toll, parking…)</div>
-          <ExpenseList
-            expenses={expList}
-            expenseForm={expenseForm}
-            setExpenseForm={setExpenseForm}
-            canAdd={canAssign || isOwner}
-            onAdd={addExpense}
-            hasTrip={!!trip}
-          />
-        </div>
-      )}
+      {/* expenses live in RequestDetail's Expenses tab (ExpenseList above);
+          the panel fetches nothing for them — one fetch, one owner */}
 
       {!liveAssignment && !canAssign && (
         <div className="mt-2 text-xs text-gray-400">Vehicle assignment appears here after Administration assigns a car (requires APPROVED status).</div>
