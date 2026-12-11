@@ -196,6 +196,17 @@ const OWNER = { userId: 'rq-1', username: 'dawhla' };
     assert.strictEqual(abs.writes.length, 0, 'no write on refusal');
   });
 
+  await test('overdue plan: minutes extend from now, not from the past planned end', async () => {
+    const row = assignmentRow();
+    row.carRequest.endDate = iso(-60); // trip already ran an hour past the plan
+    const { svc, writes } = build(row);
+    const before = Date.now();
+    const res = await svc.applyRequesterEta('r-1', { minutes: 30 }, OWNER, 'web');
+    assert.strictEqual(writes.length, 1, 'past the plan still extends — no 400');
+    const etaMs = res.estimatedReturnAt.getTime();
+    assert(etaMs >= before + 29 * MIN && etaMs <= Date.now() + 31 * MIN, 'now + 30m, not planned + 30m (which is already past)');
+  });
+
   await test('owner check: another user is refused and nothing is written or sent', async () => {
     const { svc, calls, writes } = build();
     await assert.rejects(

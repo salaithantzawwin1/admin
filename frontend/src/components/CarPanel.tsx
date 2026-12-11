@@ -835,7 +835,7 @@ export function CarPanel({
                   <button
                     key={q.m}
                     type="button"
-                    title={`Move ETA forward ${q.m} minutes from ${fmtTime(assignment?.estimatedReturnAt ?? car.endDate)} (to around ${fmtTime(new Date(new Date(assignment?.estimatedReturnAt ?? car.endDate).getTime() + q.m * 60_000).toISOString())})`}
+                    title={`Move ETA forward ${q.m} minutes from ${fmtTime(new Date(Math.max(new Date(assignment?.estimatedReturnAt ?? car.endDate).getTime(), Date.now())).toISOString())} (to around ${fmtTime(new Date(Math.max(new Date(assignment?.estimatedReturnAt ?? car.endDate).getTime(), Date.now()) + q.m * 60_000).toISOString())})`}
                     aria-label={`ETA plus ${q.m} minutes`}
                     className="min-h-9 shrink-0 whitespace-nowrap rounded-full border border-gray-300 bg-white px-3.5 py-1.5 text-[13px] font-medium text-gray-700 hover:border-gold hover:text-yellow-800 hover:bg-yellow-50 disabled:opacity-40 transition-colors"
                     disabled={etaBusy}

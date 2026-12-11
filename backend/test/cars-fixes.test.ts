@@ -1649,6 +1649,31 @@ async function main() {
     assert.ok(Math.abs(eta.getTime() - (existingEta.getTime() + 30 * 60_000)) < 5000, '+30m adds onto the existing ETA, not now and not the plan');
   });
 
+  await test('setEstimatedReturn: when the planned end is already past, minutes extend from now', async () => {
+    const plannedEnd = new Date(Date.now() - 3600 * 1000); // an hour ago
+    const ops: Array<[string, any]> = [];
+    const prismaEta3: any = {
+      carAssignment: {
+        findUnique: async () => ({
+          id: 'a1', requestId: 'r1', releasedAt: null, estimatedReturnAt: null,
+          vehicle: { vehicleNo: 'V-3', brandModel: 'Probox' }, driver: { name: 'Kyaw' },
+          request: { docNumber: 'CAR-ETA3', requesterId: 'u-req', status: 'IN_PROGRESS' },
+          carRequest: { endDate: plannedEnd, sharedTripId: null },
+        }),
+        update: async (p: any) => { ops.push(['ca.update', p.data]); return { estimatedReturnAt: p.data.estimatedReturnAt }; },
+      },
+    };
+    const notifications = { notifyMany: async (_ids: string[], _data: any) => undefined };
+    const audit = { log: async () => undefined };
+    const permissions = { usersWithPermissions: async () => ['u-admin1'] };
+    const telegram3 = { mirrorToUser: async () => ({}), sendAssignment: async () => ({}) };
+    const svcEta3: any = new CarsService(prismaEta3, permissions, {} as any, notifications, audit, telegram3, {} as any, { publish: () => undefined });
+    const before = Date.now();
+    await svcEta3.setEstimatedReturn('r1', { minutes: 30 });
+    const eta = ops.find((o) => o[0] === 'ca.update')![1].estimatedReturnAt as Date;
+    assert.ok(eta.getTime() >= before + 29 * 60_000 && eta.getTime() <= Date.now() + 31 * 60_000, 'now + 30m, not a past time');
+  });
+
   await test('checkWindowConflicts: a ⏰ ETA past the planned end warns the new window', async () => {
     const late: any[] = [
       {

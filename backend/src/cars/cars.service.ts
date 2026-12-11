@@ -2705,10 +2705,13 @@ export class CarsService {
     const planned = assignment.carRequest ? new Date(assignment.carRequest.endDate) : new Date();
     const now = new Date();
     // quick buttons (+30 / +60 / +120) move forward FROM the current ETA —
-    // the ETA already on the row if set, otherwise the planned end — so a
-    // tap always extends and never lands before the plan. Absolute timestamps
-    // (Telegram custom clock time) are taken as given and checked below.
-    const currentEta = assignment.estimatedReturnAt ? new Date(assignment.estimatedReturnAt) : planned;
+    // the ETA already on the row if set, otherwise the planned end — but
+    // never from the past: if the trip already ran past its current ETA the
+    // base is now, so a tap still extends instead of earning a 400.
+    // Absolute timestamps (Telegram custom clock time) are taken as given
+    // and checked below.
+    const currentEta = [assignment.estimatedReturnAt ? new Date(assignment.estimatedReturnAt) : planned, now]
+      .reduce((x, y) => (y > x ? y : x));
     let eta: Date;
     if (data.eta) {
       eta = new Date(data.eta);

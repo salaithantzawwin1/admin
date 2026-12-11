@@ -4004,10 +4004,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const previous = a.estimatedReturnAt ? new Date(a.estimatedReturnAt) : null;
     // only extend. Quick buttons (+30 / +60 / +120) move forward FROM the
     // current ETA — the ETA already on the row if set, otherwise the planned
-    // end — so a tap always extends and never trips the extend-only guard.
+    // end — but never from the past: if the trip already ran past its current
+    // ETA the base is now, so a tap extends instead of tripping the guard.
     // An absolute clock time (typed "15:30") is taken as given and must still
     // land after now, the plan and any earlier ETA.
-    const currentEta = [planned, ...(previous ? [previous] : [])].reduce((x, y) => (y > x ? y : x));
+    const currentEta = [now, planned, ...(previous ? [previous] : [])].reduce((x, y) => (y > x ? y : x));
     const base = [now, planned, ...(previous ? [previous] : [])].reduce((x, y) => (y > x ? y : x));
     let eta: Date;
     if (data.eta) {
