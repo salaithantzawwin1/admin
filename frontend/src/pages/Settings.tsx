@@ -1587,7 +1587,7 @@ export default function Settings() {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="text-base font-semibold text-gray-900">Telegram — Join Requests</h2>
-                <p className="mt-1 max-w-4xl text-sm leading-6 text-gray-500">
+                <p className="mt-1 max-w-none text-sm leading-6 text-gray-500">
                   Anyone who opens <span className="font-medium text-gray-700">@glgadmin_bot</span> in Telegram and sends /start lands here as a draft.
                   Approve to link their chat to a system user (or a driver) — until then they receive nothing.
                   Made a wrong link? Open <button type="button" className="font-medium text-blue-700 underline-offset-2 hover:underline" onClick={() => { setJoinStatus('APPROVED'); setJoinPage(1); }}>Approved</button> and
