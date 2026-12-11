@@ -247,6 +247,13 @@ export function RichTextEditor({
   };
 
   const onImgKeyDown = (e: React.KeyboardEvent) => {
+    // typing in the Caption box (or picking a Font) must never delete the image
+    const t = e.target as HTMLElement;
+    if (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA') return;
+    if (e.key === 'Escape' && selectedImg) {
+      selectImage(null);
+      return;
+    }
     if ((e.key === 'Delete' || e.key === 'Backspace') && selectedImg) {
       e.preventDefault();
       deleteImage();
@@ -271,7 +278,7 @@ export function RichTextEditor({
 
   return (
     <div className="border border-gray-300 rounded-lg focus-within:border-blue-400 bg-white" onKeyDown={onImgKeyDown}>
-      <div className="flex items-center gap-0.5 flex-wrap px-1.5 py-1 border-b border-gray-200 bg-gray-50">
+      <div className="sticky top-0 z-10 flex items-center gap-0.5 flex-wrap px-1.5 py-1 border-b border-gray-200 bg-gray-50 rounded-t-lg">
         <ToolBtn label={<b>B</b>} title="Bold" onClick={() => cmd('bold')} />
         <ToolBtn label={<i>I</i>} title="Italic" onClick={() => cmd('italic')} />
         <ToolBtn label={<u>U</u>} title="Underline" onClick={() => cmd('underline')} />
@@ -280,6 +287,29 @@ export function RichTextEditor({
         <ToolBtn label="H2" title="Heading 2" onClick={() => cmd('formatBlock', '<h2>')} />
         <ToolBtn label="H3" title="Heading 3" onClick={() => cmd('formatBlock', '<h3>')} />
         <ToolBtn label="¶" title="Normal text" onClick={() => cmd('formatBlock', '<p>')} />
+        {fonts ? (
+          <>
+            <span className="w-px h-5 bg-gray-200 mx-1" />
+            <select
+              aria-label="Font"
+              title="အရင် စာကို ရွေးပါ — ရွေးထားသော စာပိုက်၏ Font ကို ပြောင်းရန်"
+              defaultValue=""
+              className="rounded border border-gray-300 px-1 py-1 text-sm bg-white text-gray-700"
+              onMouseDown={(e) => e.stopPropagation()}
+              onChange={(e) => {
+                if (e.target.value) applyFont(e.target.value);
+                e.target.value = '';
+              }}
+            >
+              <option value="">Aa Font…</option>
+              {MANUAL_FONTS.map((f) => (
+                <option key={f.value} value={f.value} style={{ fontFamily: f.value }}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </>
+        ) : null}
         <span className="w-px h-5 bg-gray-200 mx-1" />
         <ToolBtn label="•—" title="Bullet list" onClick={() => cmd('insertUnorderedList')} />
         <ToolBtn label="1—" title="Numbered list" onClick={() => cmd('insertOrderedList')} />
@@ -291,63 +321,58 @@ export function RichTextEditor({
         <span className="w-px h-5 bg-gray-200 mx-1" />
         <ToolBtn label="↺" title="Undo" onClick={() => cmd('undo')} />
         <ToolBtn label="↻" title="Redo" onClick={() => cmd('redo')} />
-        {fonts ? (
-          <>
-            <span className="w-px h-5 bg-gray-200 mx-1" />
-            <select
-              aria-label="Font"
-              title="ရွေးထားသော စာ၏ Font ကို ပြောင်းရန်"
-              defaultValue=""
-              className="rounded border border-gray-300 px-1 py-1 text-sm bg-white text-gray-700"
-              onMouseDown={(e) => e.stopPropagation()}
-              onChange={(e) => {
-                if (e.target.value) applyFont(e.target.value);
-                e.target.value = '';
-              }}
-            >
-              <option value="">Font…</option>
-              {MANUAL_FONTS.map((f) => (
-                <option key={f.value} value={f.value} style={{ fontFamily: f.value }}>
-                  {f.label}
-                </option>
-              ))}
-            </select>
-          </>
-        ) : null}
       </div>
       {selectedImg ? (
-        <div className="flex items-center gap-1.5 flex-wrap px-2 py-1.5 border-b border-blue-100 bg-blue-50 text-xs text-gray-700">
-          <span className="font-medium text-blue-800">ပုံ</span>
-          <input
-            key={selectedImg.dataset.srcPath ?? selectedImg.src}
-            type="text"
-            defaultValue={selectedImg.closest('figure')?.querySelector('figcaption')?.textContent ?? selectedImg.alt}
-            placeholder="Caption — ပုံအောက် စာထည့်ရန်"
-            className="min-w-[180px] flex-1 rounded border border-gray-300 px-2 py-1 text-sm bg-white"
-            onMouseDown={(e) => e.stopPropagation()}
-            onChange={(e) => setCaption(e.target.value)}
-          />
-          <ToolBtn label="⬅ စာဘေး" title="ပုံကို ဘယ်ဘက်မှာ ထား၍ စာကို ပုံဘေးတွင် ပတ်စေရန်" onClick={() => setFloat('left')} />
-          <ToolBtn label="စာဘေး ➡" title="ပုံကို ညာဘက်မှာ ထား၍ စာကို ပုံဘေးတွင် ပတ်စေရန်" onClick={() => setFloat('right')} />
-          <ToolBtn label="⬌ အလယ်" title="စာကို ပုံဘေးမှ ဖယ်ပြီး ပုံကို အလယ်တွင် ပြန်ထားရန်" onClick={() => setFloat(null)} />
-          <ToolBtn label="⏎ စာပြန်စရန်" title="ပုံအောက်၌ စာအသစ် ပြန်စရန် (ပုံကို ဘယ်/ညာ ပတ်ထားလျှင် အောက်စာပိုက်ကို ပုံအောက် ဆင်းစေရန်)" onClick={restartTextBelow} />
-          <span className="flex items-center gap-1" title="ပုံ အကျယ် (%)">
-            <span>အကျယ်</span>
+        <div className="border-b border-blue-100 bg-blue-50 px-2 py-1.5 text-xs text-gray-700" aria-label="ပုံ ကိရိယာများ">
+          <div className="flex items-center gap-1.5">
+            <span className="shrink-0 font-medium text-blue-800">🖼 ပုံ</span>
             <input
-              type="range"
-              min={10}
-              max={100}
-              step={5}
-              value={currentWidth()}
-              aria-label="Image width percent"
-              className="w-24 accent-blue-600"
+              key={selectedImg.dataset.srcPath ?? selectedImg.src}
+              type="text"
+              defaultValue={selectedImg.closest('figure')?.querySelector('figcaption')?.textContent ?? selectedImg.alt}
+              placeholder="ပုံအောက် Caption စာ ရေးပါ — ဥပမာ: QR Code"
+              aria-label="Caption"
+              className="min-w-[160px] flex-1 rounded border border-gray-300 px-2 py-1 text-sm bg-white"
               onMouseDown={(e) => e.stopPropagation()}
-              onChange={(e) => setWidth(Number(e.target.value))}
+              onChange={(e) => setCaption(e.target.value)}
             />
-            <span className="w-9 text-right tabular-nums">{currentWidth()}%</span>
-            <ToolBtn label="100%" title="အပြည့် အကျယ် ပြန်ထားရန်" onClick={() => setWidth(100)} />
-          </span>
-          <ToolBtn label="🗑" title="ပုံကို ဖျက်ရန်" onClick={deleteImage} />
+            <button
+              type="button"
+              title="ပုံ ရွေးချယ်မှုကို ပိတ်ရန် (Escape လည်း ရသည်)"
+              aria-label="ပုံ ရွေးချယ်မှု ပိတ်ရန်"
+              className="shrink-0 rounded px-1.5 py-1 text-gray-500 hover:bg-blue-100 hover:text-gray-800"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => selectImage(null)}
+            >
+              ✕
+            </button>
+          </div>
+          <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+            <span className="font-medium text-blue-800">စာပတ်:</span>
+            <ToolBtn label="⬅ ဘယ်" title="ပုံကို ဘယ်ဘက်မှာ ထား၍ စာကို ပုံဘေးတွင် ပတ်စေရန်" onClick={() => setFloat('left')} />
+            <ToolBtn label="ညာ ➡" title="ပုံကို ညာဘက်မှာ ထား၍ စာကို ပုံဘေးတွင် ပတ်စေရန်" onClick={() => setFloat('right')} />
+            <ToolBtn label="⬌ အလယ်" title="စာကို ပုံဘေးမှ ဖယ်ပြီး ပုံကို အလယ်တွင် ပြန်ထားရန်" onClick={() => setFloat(null)} />
+            <ToolBtn label="⏎ စာပြန်စရန်" title="ပုံအောက်၌ စာအသစ် ပြန်စရန် — ပုံဘေးတွင် ပတ်နေသော စာကို ပုံအောက်သို့ ဆင်းစေရန်" onClick={restartTextBelow} />
+            <span className="w-px h-5 bg-blue-200 mx-0.5" />
+            <span className="flex items-center gap-1" title="ပုံ အကျယ် (%)">
+              <span className="font-medium text-blue-800">အကျယ်</span>
+              <input
+                type="range"
+                min={10}
+                max={100}
+                step={5}
+                value={currentWidth()}
+                aria-label="Image width percent"
+                className="w-24 accent-blue-600"
+                onMouseDown={(e) => e.stopPropagation()}
+                onChange={(e) => setWidth(Number(e.target.value))}
+              />
+              <span className="w-9 text-right tabular-nums">{currentWidth()}%</span>
+              <ToolBtn label="100%" title="အပြည့် အကျယ် ပြန်ထားရန်" onClick={() => setWidth(100)} />
+            </span>
+            <ToolBtn label="🗑 ဖျက်ရန်" title="ပုံကို ဖျက်ရန်" onClick={deleteImage} />
+          </div>
+          <p className="mt-1 text-blue-900/70">ပုံနောက် စာပိုဒ်တွင် ရိုက်ပါ — စာသည် ပုံဘေးတွင် ပတ်နေမည်။ ပုံမရွေးချင်တော့လျှင် ✕ သို့မဟုတ် Esc ကို နှိပ်ပါ။</p>
         </div>
       ) : null}
       <div

@@ -110,7 +110,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       editorApi.current?.insertHtml(
         `<figure><img src="${preview || path}" data-src-path="${path}" alt="${alt}" width="100%" /><figcaption>${alt}</figcaption></figure><p></p>`,
       );
-      toast('Screenshot added — click the image to caption it or put text beside it');
+      toast('ပုံ ထည့်ပြီးပါပြီ — ပုံကို နှိပ်ပြီး Caption ရေးပါ / စာဘေးတွင် ပတ်စေပါ');
     } catch (e) {
       setError((e as Error).message || 'Upload failed');
     } finally {
@@ -201,7 +201,9 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
             <span className="mb-1 block text-xs font-medium text-gray-600">Content</span>
             <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} fonts />
             <p className="mt-1.5 rounded-md bg-blue-50 px-2.5 py-1.5 text-xs leading-5 text-blue-900">
-              ပုံကို နှိပ်လျှင် <strong>Caption</strong>၊ <strong>အကျယ်</strong>၊ <strong>စာဘေး (ဘယ်/ညာ)</strong>၊ <strong>စာပြန်စရန်</strong> ခလုတ်များ ပေါ်လာမည်။ ပုံဘေးတွင် စာထည့်ရန် ပုံ၏ နောက်၌ စာပိုက် ရှိရမည်။ စာကို ရွေးပြီး <strong>Font</strong> ကို နှိပ်လျှင် ထိုစာပိုက်၏ Font ပြောင်းမည်။
+              <strong>ပုံ:</strong> ပုံကို နှိပ်လျှင် Caption / စာပတ် (ဘယ်·ညာ·အလယ်) / စာပြန်စရန် / အကျယ် ပေါ်လာမည်။ ပုံနောက် စာပိုဒ်တွင် ရိုက်လျှင် စာသည် ပုံဘေးတွင် ပတ်နေမည်။
+              <br />
+              <strong>Font:</strong> စာကို အရင် ရွေးပါ၊ ပြီးနောက် toolbar ထိပ်ရှိ <strong>Aa Font</strong> မှ ရွေးပါ — ထိုစာပိုက်၏ Font ပြောင်းမည်။
             </p>
           </div>
         </div>
