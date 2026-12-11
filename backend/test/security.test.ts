@@ -115,6 +115,17 @@ function test(name: string, fn: () => void | Promise<void>) {
     assert.ok(!sanitizeHtml(`<img src="${src}" width="60%" />`).includes('width='), 'announcements never carry a width');
   });
 
+  await test('sanitizer keeps a clear: both restart marker in a manual only', () => {
+    const body = '<p style="clear: both"><br></p><p>next</p>';
+    const manual = sanitizeHtml(body, { images: true });
+    assert.ok(manual.includes('<p style="clear: both">'), `clear lost: ${manual}`);
+    const plain = sanitizeHtml(body);
+    assert.ok(!/clear\s*:/i.test(plain), `announcement gained clear: ${plain}`);
+    const dirty = sanitizeHtml('<p style="clear: both; position:fixed; color:red">x</p>', { images: true });
+    assert.ok(!/position:|color:/i.test(dirty), `raw CSS survived: ${dirty}`);
+    assert.ok(!/clear\s*:/i.test(sanitizeHtml('<h2 style="clear: both">H</h2>', { images: true })), 'headings never clear');
+  });
+
   await test('sanitizer escapes a stray "<" instead of passing it to the browser', () => {
     const out = sanitizeHtml('a < b and 1<2 <not a tag');
     assert.ok(!out.includes('< b'));

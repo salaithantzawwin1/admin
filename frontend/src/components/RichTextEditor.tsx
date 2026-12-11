@@ -161,6 +161,34 @@ export function RichTextEditor({
     emit();
   };
 
+  const restartTextBelow = () => {
+    if (!selectedImg) return;
+    const fig = wrapFigure(selectedImg);
+    // next block after the figure, skipping other empty blocks
+    let node: HTMLElement | null = fig.nextElementSibling as HTMLElement | null;
+    while (node && node.tagName !== 'FIGURE' && node.textContent?.trim() === '' && !node.querySelector('img')) {
+      node = node.nextElementSibling as HTMLElement | null;
+    }
+    let target: HTMLElement;
+    if (node && node.tagName !== 'FIGURE') {
+      target = node.tagName === 'P' || node.tagName === 'DIV' ? node : document.createElement('p');
+      if (target !== node) fig.after(target);
+    } else {
+      target = document.createElement('p');
+      fig.after(target);
+    }
+    target.style.clear = 'both';
+    target.setAttribute('style', 'clear: both');
+    if (target.textContent?.trim() === '') target.append(document.createElement('br'));
+    ref.current?.focus();
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    const range = document.createRange();
+    range.setStart(target, 0);
+    sel?.addRange(range);
+    emit();
+  };
+
   /** Current width % of the selected figure (100 = full width when unset). */
   const currentWidth = (): number => {
     if (!selectedImg) return 100;
@@ -251,6 +279,7 @@ export function RichTextEditor({
           <ToolBtn label="⬅ စာဘေး" title="ပုံကို ဘယ်ဘက်မှာ ထား၍ စာကို ပုံဘေးတွင် ပတ်စေရန်" onClick={() => setFloat('left')} />
           <ToolBtn label="စာဘေး ➡" title="ပုံကို ညာဘက်မှာ ထား၍ စာကို ပုံဘေးတွင် ပတ်စေရန်" onClick={() => setFloat('right')} />
           <ToolBtn label="⬌ အလယ်" title="စာကို ပုံဘေးမှ ဖယ်ပြီး ပုံကို အလယ်တွင် ပြန်ထားရန်" onClick={() => setFloat(null)} />
+          <ToolBtn label="⏎ စာပြန်စရန်" title="ပုံအောက်၌ စာအသစ် ပြန်စရန် (ပုံကို ဘယ်/ညာ ပတ်ထားလျှင် အောက်စာပိုက်ကို ပုံအောက် ဆင်းစေရန်)" onClick={restartTextBelow} />
           <span className="flex items-center gap-1" title="ပုံ အကျယ် (%)">
             <span>အကျယ်</span>
             <input

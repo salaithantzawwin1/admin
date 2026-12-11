@@ -236,6 +236,24 @@ html::-webkit-scrollbar-thumb:hover {
 
 .rich-content figure:has(> img[width]) { width: fit-content !important; max-width: 100% !important; margin-left: auto !important; margin-right: auto !important; }
 
+/* "Restart text below" marker (editor button): the next block starts under
+   a floated figure instead of wrapping beside it. No space of its own. */
+.rich-content p[style*="clear: both"], .rich-content div[style*="clear: both"] { clear: both; margin-top: 0; margin-bottom: 0; font-size: 0; line-height: 0; }
+
+/* Phones: a wrapped (floated) screenshot would squeeze the text beside it
+   to a sliver, so on narrow screens every figure goes full-width and the
+   text below it starts underneath — the saved width float still wins on
+   wide screens. */
+@media (max-width: 767px) {
+  .rich-content figure[style*="float: left"], .rich-content figure[style*="float: right"] {
+    float: none !important;
+    max-width: 100% !important;
+    margin: 0.75em auto !important;
+  }
+  .rich-content figure[style*="float: left"] img, .rich-content figure[style*="float: right"] img,
+  .rich-content figure > img { width: 100% !important; }
+}
+
 /* Photo grid in announcement detail views */
 .ann-gallery {
   display: grid;

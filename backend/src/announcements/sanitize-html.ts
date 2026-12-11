@@ -88,13 +88,16 @@ function safeImageAttributes(tag: string): string {
  * buttons produce (Chrome writes it as a style, Firefox as an `align`
  * attribute); `float` is how a manual screenshot sits beside its text, and
  * it is kept only where `images` is on — announcements never float.
+ * `clear` is what the editor's "restart text below" button writes: it ends
+ * the wrap so the next paragraph starts under the picture again. Same rule:
+ * manual blocks only.
  */
 const pickAttr = (tag: string, name: string) => {
   const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag);
   return (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim();
 };
 
-function safeStyle(tag: string, allowFloat: boolean): string {
+function safeStyle(tag: string, allowFloat: boolean, allowClear = false): string {
   const decls: string[] = [];
   const style = pickAttr(tag, 'style').toLowerCase();
   const align = pickAttr(tag, 'align').toLowerCase();
@@ -106,6 +109,7 @@ function safeStyle(tag: string, allowFloat: boolean): string {
     const float = /float\s*:\s*(left|right)\b/.exec(style)?.[1];
     if (float) decls.push(`float: ${float}`);
   }
+  if (allowClear && /clear\s*:\s*both\b/.test(style)) decls.push('clear: both');
   return decls.length ? ` style="${decls.join('; ')}"` : '';
 }
 
@@ -132,7 +136,7 @@ function renderTag(tag: string, images = false): string {
     name === 'a'
       ? safeAnchorAttributes(tag)
       : ALIGNABLE.has(name)
-        ? safeStyle(tag, images && name === 'figure')
+        ? safeStyle(tag, images && name === 'figure', images && (name === 'p' || name === 'div'))
         : '';
   return `<${name}${attrs}${selfClosing ? ' /' : ''}>`;
 }
