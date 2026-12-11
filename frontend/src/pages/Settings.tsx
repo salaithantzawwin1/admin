@@ -1587,7 +1587,7 @@ export default function Settings() {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="text-base font-semibold text-gray-900">Telegram — Join Requests</h2>
-                <p className="mt-1 max-w-2xl text-sm leading-6 text-gray-500">
+                <p className="mt-1 max-w-4xl text-sm leading-6 text-gray-500">
                   Anyone who opens <span className="font-medium text-gray-700">@glgadmin_bot</span> in Telegram and sends /start lands here as a draft.
                   Approve to link their chat to a system user (or a driver) — until then they receive nothing.
                   Made a wrong link? Open <button type="button" className="font-medium text-blue-700 underline-offset-2 hover:underline" onClick={() => { setJoinStatus('APPROVED'); setJoinPage(1); }}>Approved</button> and
@@ -1786,7 +1786,7 @@ export default function Settings() {
                         <div className="flex shrink-0 flex-wrap items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => { setHistChat({ chatId: j.chatId, name: j.displayName ?? j.chatId }); setHistRows(null); setHistError(''); }}
+                            onClick={() => { setHistChat({ chatId: j.chatId, name: j.displayName ?? j.chatId }); setHistRows(null); setHistError(''); api<ChatHistoryRow[]>(`/settings/telegram/chats/${encodeURIComponent(j.chatId)}/history`).then((rows) => setHistRows(Array.isArray(rows) ? rows : [])).catch((e) => setHistError(e instanceof Error ? e.message : 'Failed to load bind history')); }}
                             className="rounded-md px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                           >
                             History
@@ -1970,6 +1970,7 @@ export default function Settings() {
               <Button variant="ghost" onClick={() => setHistChat(null)}><NavGlyph name="x" className="h-4 w-4" /></Button>
             </div>
             {histError && <div className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{histError}</div>}
+            {!histError && !histRows && <div className="py-10 text-center text-sm text-gray-400" role="status">Loading bind history…</div>}
             {histRows && histRows.length === 0 && <Empty label="No binding events recorded for this chat yet" />}
             {histRows && histRows.length > 0 && (() => {
               const rows = [...histRows].reverse(); // newest first — the modal answers "what changed recently?"
