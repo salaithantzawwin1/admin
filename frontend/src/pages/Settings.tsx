@@ -1608,7 +1608,7 @@ export default function Settings() {
                   )}
                 </div>
                 <Button variant="ghost" onClick={() => { loadJoins(); loadJoinCounts(); }} disabled={joinsLoading}>
-                  <NavGlyph name="refresh" className={joinsLoading ? 'animate-spin' : undefined} />
+                  <NavGlyph name="refresh" className={`h-4 w-4 ${joinsLoading ? 'animate-spin' : ''}`} />
                   {joinsLoading ? 'Refreshing…' : 'Refresh'}
                 </Button>
               </div>
@@ -1810,7 +1810,7 @@ export default function Settings() {
                             disabled={busy}
                             onClick={() => setJoinEditing((p) => ({ ...p, [j.id]: true }))}
                           >
-                            <NavGlyph name="transfer" />
+                            <NavGlyph name="transfer" className="h-4 w-4" />
                             {j.status === 'APPROVED'
                               ? `Re-assign this chat${j.bound ? ` — currently ${j.bound.name}` : ''}…`
                               : `Assign to ${pick.id ? (pick.kind === 'user' ? joinUsers.find((u) => u.id === pick.id)?.fullName : joinDrivers.find((d) => d.id === pick.id)?.name) : 'system'}…`}

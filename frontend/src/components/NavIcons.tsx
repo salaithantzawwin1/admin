@@ -490,7 +490,7 @@ export function NavGlyph({ name, className }: { name: NavIconName; className?: s
       strokeLinejoin="round"
       aria-hidden="true"
       focusable="false"
-      className={className}
+      className={`h-4 w-4 shrink-0 ${className ?? ''}`}
     >
       {glyphs[name]}
     </svg>
