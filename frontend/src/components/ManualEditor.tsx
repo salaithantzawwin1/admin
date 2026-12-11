@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, getToken } from '../api';
 import { Button, Input, Select } from '../components/ui';
 import { Modal } from '../components/Modal';
@@ -9,10 +9,38 @@ import { toast } from '../components/Toast';
  * Edit one manual page (manual.manage).
  *
  * The body is edited with the same composer announcements use. Screenshots go
- * through the normal attachment upload with `manualSectionId`, and the stored
- * download URL is inserted into the text at the cursor — the server keeps only
- * attachment-backed images (sanitizeHtml({ images: true })).
+ * through the manual's own upload route (manual.manage only — no
+ * attachments.use needed) and are inserted at the caret as a figure, so the
+ * editor can caption them and float them beside the text.
+ *
+ * Preview needs a media ticket (an <img> cannot send the session header).
+ * Ticketed URLs are swapped back to stored paths before save, and again on
+ * load, so the server only ever sees /api/attachments/<id>/download — a
+ * ticketed URL in the body would be dropped by the sanitizer.
  */
+
+/** @ticketed URL we minted for display → the stored path it points at. */
+const ticketed = new Map<string, string>();
+
+/** Swap ticketed preview URLs (Editor DOM) back to stored attachment paths. */
+function restorePaths(html: string): string {
+  if (!ticketed.size) return html;
+  const doc = document.createElement('div');
+  doc.innerHTML = html;
+  for (const img of doc.querySelectorAll('img')) {
+    const path = ticketed.get(img.getAttribute('src') ?? '') ?? img.dataset?.srcPath;
+    if (path) {
+      img.src = path;
+      delete (img as HTMLElement).dataset.srcPath;
+    }
+  }
+  doc.querySelectorAll('[data-src-path]').forEach((el) => el.removeAttribute('data-src-path'));
+  return doc.innerHTML;
+}
+
+/** Short-lived preview URL for one stored attachment path. */
+const previewUrl = (path: string) =>
+  api<{ url: string }>('/auth/media-ticket', { method: 'POST', body: { path } }).then((res) => res.url);
 
 interface EditableSection {
   id: string;
@@ -35,6 +63,11 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const [uploading, setUploading] = useState(false);
   const editorApi = useRef<{ insertHtml: (html: string) => void } | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
+  const onImageSrc = useCallback(async (path: string) => {
+    const url = await previewUrl(path);
+    ticketed.set(url, path);
+    return url;
+  }, []);
 
   useEffect(() => {
     api<EditableSection>(`/manual/manage/sections/${encodeURIComponent(slug)}`)
@@ -66,9 +99,15 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
         throw new Error(detail?.message || `Upload failed (${res.status})`);
       }
       const saved = (await res.json()) as { id: string; filename: string };
+      const path = `/api/attachments/${saved.id}/download`;
       const alt = saved.filename.replace(/["<>]/g, '');
-      editorApi.current?.insertHtml(`<p><img src="/api/attachments/${saved.id}/download" alt="${alt}" /></p>`);
-      toast('Screenshot added — it shows on the page after you save');
+      // preview in the editor too — asking for a ticket now keeps the swap-back
+      // map warm, and the editor's own pass covers images loaded from the page
+      ticketed.set(await previewUrl(path).catch(() => ''), path);
+      editorApi.current?.insertHtml(
+        `<figure><img src="${path}" alt="${alt}" /><figcaption>${alt}</figcaption></figure><p></p>`,
+      );
+      toast('Screenshot added — click the image to caption it or put text beside it');
     } catch (e) {
       setError((e as Error).message || 'Upload failed');
     } finally {
@@ -83,7 +122,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     try {
       await api(`/manual/manage/sections/${encodeURIComponent(slug)}`, {
         method: 'PATCH',
-        body: { titleEn, titleMm, bodyHtml: body, status },
+        body: { titleEn, titleMm, bodyHtml: restorePaths(body), status },
       });
       toast(status === 'PUBLISHED' ? 'Saved and published' : 'Saved as draft');
       onSaved();
@@ -157,9 +196,9 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           </div>
           <div>
             <span className="mb-1 block text-xs font-medium text-gray-600">Content</span>
-            <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} />
+            <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} />
             <p className="mt-1 text-xs text-gray-500">
-              Screenshot ကို Save ပြီးမှ စာမျက်နှာတွင် မြင်ရမည်။ (Editor ထဲတွင် ပုံအညွှန်း ပေါ်မည် မဟုတ်ပါ။)
+              ပုံကို နှိပ်လျှင် Caption စာ ရိုက်ရန်၊ စာကို ပုံဘေးတွင် ပတ်စေရန် (ဘယ်/ညာ) ခလုတ်များ ပေါ်လာမည်။
             </p>
           </div>
         </div>

@@ -27,6 +27,10 @@ const ALLOWED_TAGS = new Set([
   'h2', 'h3', 'br', 'p', 'div', 'span',
   'ul', 'ol', 'li',
   'a',
+  // <figure>/<figcaption> wrap a manual screenshot + its caption. The image
+  // itself still only survives with `images: true` (see renderTag), so an
+  // announcement carrying a bare <figure> caption renders as plain text.
+  'figure', 'figcaption',
 ]);
 
 /** Tags whose entire content is discarded (never render their inner text). */
@@ -69,6 +73,37 @@ function safeImageAttributes(tag: string): string {
   return ` src="${esc(src)}" alt="${esc(alt)}"`;
 }
 
+/**
+ * The only style we ever emit, rebuilt from an enum — never copied raw, so a
+ * value like `url(javascript:…)` or `position:fixed` cannot ride along.
+ * `text-align` (left/center/right/justify) is what the composer's alignment
+ * buttons produce (Chrome writes it as a style, Firefox as an `align`
+ * attribute); `float` is how a manual screenshot sits beside its text, and
+ * it is kept only where `images` is on — announcements never float.
+ */
+const pickAttr = (tag: string, name: string) => {
+  const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag);
+  return (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim();
+};
+
+function safeStyle(tag: string, allowFloat: boolean): string {
+  const decls: string[] = [];
+  const style = pickAttr(tag, 'style').toLowerCase();
+  const align = pickAttr(tag, 'align').toLowerCase();
+  const textAlign =
+    /text-align\s*:\s*(justify|left|center|right)\b/.exec(style)?.[1] ??
+    (['justify', 'left', 'center', 'right'].includes(align) ? align : null);
+  if (textAlign) decls.push(`text-align: ${textAlign}`);
+  if (allowFloat) {
+    const float = /float\s*:\s*(left|right)\b/.exec(style)?.[1];
+    if (float) decls.push(`float: ${float}`);
+  }
+  return decls.length ? ` style="${decls.join('; ')}"` : '';
+}
+
+/** Inline text styling is alignment only; headings/lists get the same treatment. */
+const ALIGNABLE = new Set(['p', 'div', 'h2', 'h3', 'li', 'figure', 'figcaption']);
+
 /** Rebuild one `<…>` run: allow-listed tag or nothing at all. */
 function renderTag(tag: string, images = false): string {
   const parsed = /^<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9]*)/.exec(tag);
@@ -85,7 +120,13 @@ function renderTag(tag: string, images = false): string {
   if (!ALLOWED_TAGS.has(name)) return '';
   if (closing) return `</${name}>`;
   const selfClosing = /\/\s*>$/.test(tag);
-  return `<${name}${name === 'a' ? safeAnchorAttributes(tag) : ''}${selfClosing ? ' /' : ''}>`;
+  const attrs =
+    name === 'a'
+      ? safeAnchorAttributes(tag)
+      : ALIGNABLE.has(name)
+        ? safeStyle(tag, images && name === 'figure')
+        : '';
+  return `<${name}${attrs}${selfClosing ? ' /' : ''}>`;
 }
 
 /**
@@ -124,7 +165,7 @@ export function htmlToText(input: string): string {
   let text = sanitizeHtml(input);
   text = text
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|h2|h3|li)>/gi, '\n')
+    .replace(/<\/(p|div|h2|h3|li|figure|figcaption)>/gi, '\n')
     .replace(/<li[^>]*>/gi, '• ')
     .replace(/<[^>]+>/g, '');
   return text

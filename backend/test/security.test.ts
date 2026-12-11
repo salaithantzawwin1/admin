@@ -80,6 +80,30 @@ function test(name: string, fn: () => void | Promise<void>) {
     assert.ok(out.includes('<p>text</p>'));
   });
 
+  await test('sanitizer keeps alignment (justify/center) but rebuilds the style', () => {
+    const out = sanitizeHtml(
+      '<p style="text-align: justify">j</p><p align="center">c</p><p style="text-align:right">r</p>' +
+        '<p style="color:red; text-align: justify; position:fixed">dirty</p>' +
+        '<p style="text-align: url(javascript:alert(1))">evil</p>',
+    );
+    assert.ok(out.includes('<p style="text-align: justify">j</p>'), `justify lost: ${out}`);
+    assert.ok(out.includes('<p style="text-align: center">c</p>'), `center lost: ${out}`);
+    assert.ok(out.includes('<p style="text-align: right">r</p>'), `right lost: ${out}`);
+    assert.ok(!/color:|position:|javascript:/i.test(out), `raw CSS survived: ${out}`);
+  });
+
+  await test('sanitizer keeps a manual figure (float + caption) only with images', () => {
+    const body =
+      '<figure style="float: left"><img src="/api/attachments/3f7c2b1a-1111-4222-8333-444455556666/download" alt="x" />' +
+      '<figcaption>Dance steps</figcaption></figure><p>after</p>';
+    const manual = sanitizeHtml(body, { images: true });
+    assert.ok(manual.includes('<figure style="float: left">'), `float lost: ${manual}`);
+    assert.ok(manual.includes('<figcaption>Dance steps</figcaption>'), `caption lost: ${manual}`);
+    const plain = sanitizeHtml(body);
+    assert.ok(!/float:|<img/i.test(plain), `announcement gained a floated image: ${plain}`);
+    assert.ok(plain.includes('<figcaption>Dance steps</figcaption>'), 'the caption text itself is harmless');
+  });
+
   await test('sanitizer escapes a stray "<" instead of passing it to the browser', () => {
     const out = sanitizeHtml('a < b and 1<2 <not a tag');
     assert.ok(!out.includes('< b'));

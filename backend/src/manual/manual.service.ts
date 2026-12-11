@@ -137,7 +137,10 @@ export class ManualService {
     }));
   }
 
-  /** Plain-text window around the first match. */
+  /**
+   * Plain-text window around the first match. Captions are part of the body,
+   * so a word in a caption finds its page too.`
+   */
   private static snippet(bodyHtml: string, term: string): string {
     const text = ManualService.toText(bodyHtml);
     const at = text.toLowerCase().indexOf(term.toLowerCase());

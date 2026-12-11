@@ -78,7 +78,7 @@ function ManualBody({ html }: { html: string }) {
   return (
     <div
       ref={ref}
-      className="rich-content mt-4 text-[15px] leading-7 text-gray-800 [&_img]:my-3 [&_img]:max-w-full [&_img]:rounded-lg [&_img]:ring-1 [&_img]:ring-gray-200"
+      className="rich-content mt-4 text-[15px] leading-7 text-gray-800 [&_img]:my-3 [&_figure_img]:my-0 [&_img]:max-w-full [&_img]:rounded-lg [&_img]:ring-1 [&_img]:ring-gray-200 [overflow-wrap:anywhere]"
       // sanitized on write (allow-list + attachment-only images)
       dangerouslySetInnerHTML={{ __html: html }}
     />
