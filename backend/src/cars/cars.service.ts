@@ -1451,13 +1451,18 @@ export class CarsService {
           carRequest: { sharedTripId },
           ...(stage === 'READY' ? { startOdoKm: null } : { endOdoKm: null }),
         },
-        select: { id: true, requestId: true },
+        select: { id: true, requestId: true, driverBackAtOfficeAt: true },
       }).catch(() => []);
       for (const s of siblings) {
         await this.prisma.carAssignment.update({ where: { id: s.id }, data: fields }).catch(() => undefined);
         // option (b): every member keeps its own car_trips row (assignmentId is
         // unique) so no convoy partner is left looking "not started"
         await syncTripMirror(this.prisma, s.id, stage).catch(() => undefined);
+        // a partner whose Back-at-Office already stamped but whose reading came
+        // late needs the same close as the own row (see below)
+        if (stage === 'BACK' && s.driverBackAtOfficeAt) {
+          await this.telegram.completeAfterReturn(s.requestId).catch(() => undefined);
+        }
         this.push(s.requestId); // a convoy member's panel shows the same reading
       }
     }
@@ -1480,6 +1485,22 @@ export class CarsService {
       } catch {
         // the reading is already saved — a notification hiccup must not undo it
         stamped = null;
+      }
+    }
+
+    // The reading can arrive AFTER the driver's "Back at Office" was already
+    // stamped (a manual override by Administration, or a Telegram photo that
+    // came late). Then the kilo gate above is skipped — the stamp already
+    // exists — and the one step that closes the request never runs: the mirror
+    // closes the trip row while the document stays IN_PROGRESS with
+    // releasedAt null for ever (CAR-202612-0021, CAR-202612-0029). The stamp is
+    // proof of the return, so let the same auto-complete decide; it still
+    // refuses an open STARTED trip and a request that is already closed.
+    if (stage === 'BACK' && a.driverBackAtOfficeAt) {
+      try {
+        await this.telegram.completeAfterReturn(a.requestId);
+      } catch {
+        // the reading is saved — a close hiccup must not undo it
       }
     }
 

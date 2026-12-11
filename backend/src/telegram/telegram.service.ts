@@ -2372,6 +2372,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Auto-complete the request once the driver signalled "Back at Office".
+   *
+   * Public because the RETURN ODOMETER can arrive after the stamp and must be
+   * able to run this too: a trip whose reading came late left the document
+   * IN_PROGRESS with a COMPLETED trip (CAR-202612-0021, CAR-202612-0029).
    * Previously only the vehicle/driver were freed while the document stayed
    * IN_PROGRESS until Administration manually completed (or cancelled) it —
    * list views showed a physically finished trip as still running.
@@ -2379,7 +2383,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * Administration trip form (completeTrip); anything not live is untouched.
    * Best-effort — the driver's ack must never fail because of this.
    */
-  private async completeAfterReturn(requestId: string | undefined) {
+  async completeAfterReturn(requestId: string | undefined) {
     if (!requestId) return;
     try {
       const done = await this.prisma.$transaction(async (tx: {

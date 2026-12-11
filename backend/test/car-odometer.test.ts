@@ -80,6 +80,7 @@ function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?
     },
   };
   const audit: any = { log: async (payload: any) => audits.push(payload) };
+  const doneCalls: string[] = [];
   const telegram: any = {
     // the capture path stamps through the kilo gate (same effect as the driver's
     // confirm card: Ready starts the trip, Back frees the car and closes it)
@@ -87,9 +88,14 @@ function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?
       ackCalls.push({ id, action: stage === 'READY' ? 'arrived' : 'returned' });
       return {};
     },
+    // the return reading can arrive after the tap — the same close must run
+    completeAfterReturn: async (requestId: string) => {
+      doneCalls.push(requestId);
+      return {};
+    },
   };
   const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, audit, telegram, {} as any, { publish: () => undefined } as any);
-  return { svc, updates, audits, ackCalls, vehicleUpdates };
+  return { svc, updates, audits, ackCalls, doneCalls, vehicleUpdates };
 }
 
 async function main() {
@@ -187,6 +193,52 @@ async function main() {
     const res = await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'BACK', km: 45300 }, undefined, ACTOR);
     assert.strictEqual(res.stamped, null);
     assert.deepStrictEqual(ackCalls, [], 'the stage was already stamped — manualAck must not run again');
+  });
+
+  await test('captureOdometer: a return reading that lands after the tap closes the request', async () => {
+    // CAR-202612-0029: "Back at Office" was stamped by hand while the trip had
+    // no return reading, so the auto-complete correctly refused. The reading
+    // arrived later and only closed the trip row — the request stayed
+    // IN_PROGRESS with releasedAt null for ever. The late reading must run the
+    // same close once the mileage exists.
+    const { svc, ackCalls, doneCalls } = build({
+      row: assignment({
+        startOdoKm: 45210,
+        startOdoPhoto: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg',
+        endOdoPhoto: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jpg',
+        driverArrivedAt: new Date('2026-11-02T08:00:00Z'),
+        driverBackAtOfficeAt: new Date('2026-11-02T16:00:00Z'),
+      }),
+    });
+    await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'BACK', km: 45300 }, undefined, ACTOR);
+    assert.deepStrictEqual(ackCalls, [], 'the tap is not stamped a second time');
+    assert.deepStrictEqual(doneCalls, [REQUEST_ID], 'the request is closed with the late reading');
+  });
+
+  await test('captureOdometer: a return reading with no tap only stamps, never closes twice', async () => {
+    const { svc, ackCalls, doneCalls } = build({
+      row: assignment({
+        startOdoKm: 45210,
+        startOdoPhoto: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg',
+        endOdoPhoto: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jpg',
+        driverArrivedAt: new Date('2026-11-02T08:00:00Z'),
+      }),
+    });
+    const res = await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'BACK', km: 45300 }, undefined, ACTOR);
+    assert.strictEqual(res.stamped, 'BACK');
+    assert.deepStrictEqual(ackCalls, [{ id: ASSIGNMENT_ID, action: 'returned' }]);
+    assert.deepStrictEqual(doneCalls, [], 'the kilo gate path already closes it — no second close');
+  });
+
+  await test('captureOdometer: a departure reading never closes the request', async () => {
+    const { svc, doneCalls } = build({
+      row: assignment({
+        startOdoPhoto: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg',
+        driverBackAtOfficeAt: new Date('2026-11-02T16:00:00Z'),
+      }),
+    });
+    await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'READY', km: 45210 }, undefined, ACTOR);
+    assert.deepStrictEqual(doneCalls, []);
   });
 
   await test('vehicleUsage: sums completed trips per vehicle and flags a trip with no return reading', async () => {
