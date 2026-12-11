@@ -396,10 +396,10 @@ export default function Manual() {
                   <div className="mt-0.5 text-sm text-gray-500">{page.section.titleEn}</div>
                 )}
                 <ManualBody html={page.section.bodyHtml} />
-                <div className="mt-6 border-t border-gray-100 pt-3 text-xs text-gray-400">
-                  နောက်ဆုံး ပြင်ဆင်ချိန် — {fmtDateTime(page.section.updatedAt)}
-                  {page.section.updatedByName ? ` · ${page.section.updatedByName}` : ''}
-                </div>
+                <footer className="mt-8 clear-both border-t border-gray-200 pt-3 text-xs text-gray-400">
+                  <span>နောက်ဆုံး ပြင်ဆင်ချိန် — {fmtDateTime(page.section.updatedAt)}</span>
+                  {page.section.updatedByName ? <span> · {page.section.updatedByName}</span> : null}
+                </footer>
               </Card>
 
               <div className="mt-3 flex items-center justify-between gap-2 print:hidden">

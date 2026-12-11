@@ -188,8 +188,8 @@ html::-webkit-scrollbar-thumb:hover {
 .rich-content figure { margin: 0.75em auto; max-width: 100%; }
 .rich-content figure img { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 0.5rem; }
 .rich-content figcaption { margin-top: 0.35em; text-align: center; font-size: 0.8125rem; color: #6b7280; }
-.rich-content figure[style*="float: left"] { float: left; max-width: 45%; margin: 0.25em 1em 0.5em 0; }
-.rich-content figure[style*="float: right"] { float: right; max-width: 45%; margin: 0.25em 0 0.5em 1em; }
+.rich-content figure[style*="float: left"] { float: left; max-width: 45%; margin: 0.25em 1.75em 0.75em 0; }
+.rich-content figure[style*="float: right"] { float: right; max-width: 45%; margin: 0.25em 0 0.75em 1.75em; }
 /* a chosen width wins over the float cap, whatever order the declarations are in */
 .rich-content figure[style*="float"][style*="width:"] { max-width: none; }
 .rich-content figure[style*="float"] img { width: 100%; }
@@ -248,8 +248,8 @@ html::-webkit-scrollbar-thumb:hover {
    centre any figure carrying a width attribute, so floated ones opt out —
    otherwise the following paragraph starts under the picture, not beside it. */
 .rich-content figure[style*="float: left"]:has(> img[width]), .rich-content figure[style*="float: right"]:has(> img[width]) { margin-left: 0 !important; margin-right: 0 !important; }
-.rich-content figure[style*="float: left"]:has(> img[width]) { margin-right: 1em !important; }
-.rich-content figure[style*="float: right"]:has(> img[width]) { margin-left: 1em !important; }
+.rich-content figure[style*="float: left"]:has(> img[width]) { margin-right: 1.75em !important; }
+.rich-content figure[style*="float: right"]:has(> img[width]) { margin-left: 1.75em !important; }
 /* A floated figure must shrink to its picture: the width-fit rule above makes
    it as wide as the caption text, which pushes following text below it. */
 .rich-content figure[style*="float: left"] > img[width], .rich-content figure[style*="float: right"] > img[width] { margin-left: 0 !important; margin-right: 0 !important; }
