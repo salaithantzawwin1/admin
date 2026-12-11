@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, fetchAll, getToken, hasPermission } from '../api';
 import { Modal } from '../components/Modal';
@@ -541,6 +541,114 @@ export default function Settings() {
     }
   }, [loadJoins, tab]);
 
+  // Driver wording groups: Group -> Sub-group -> fields. Keys/labels/rows match the
+  // backend DRIVER_TEMPLATES keys in telegram/driver-templates (grouping only).
+  const DRIVER_GROUPS: { group: string; hint: string; subs: { sub: string; fields: [string, string, number][] }[] }[] = [
+    {
+      group: 'Odometer — CAR trips',
+      hint: 'For a normal car assignment (Ready / Back at Office).',
+      subs: [
+        { sub: 'Ask — photo + number prompts', fields: [
+          ['askReadyHead', 'Ready head (before departure)', 4],
+          ['askBackHead', 'Back head (return)', 4],
+          ['askNumberFirst', 'Then: send the number', 2],
+          ['askNumberKnown', 'Number already known — photo only', 2],
+        ] },
+        { sub: 'Confirm — photo matches number', fields: [
+          ['askConfirmPhotoNumber', 'Confirm card text', 3],
+          ['askConfirmButtonOk', 'Button: correct — record', 1],
+          ['askConfirmButtonFix', 'Button: fix number', 1],
+        ] },
+        { sub: 'Number first', fields: [
+          ['askNumberKept', 'Number kept — send photo', 2],
+          ['askSendNumberOnly', 'Number only, no photo yet', 2],
+          ['askNumberOnlyWithPhoto', 'Number only — photo present', 1],
+          ['bareNumberKept', 'Bare number, no tap yet', 3],
+        ] },
+        { sub: 'Photo received', fields: [
+          ['photoReceivedAskNumber', 'Photo received — ask number', 1],
+          ['photoConfirmText', 'Photo confirm text', 2],
+          ['photoTooBig', 'Photo too large', 1],
+          ['photoGetFailed', 'Photo could not be fetched', 1],
+        ] },
+      ],
+    },
+    {
+      group: 'Recorded, Cancel & Fix',
+      hint: 'Wording after the driver records, cancels, or must retry.',
+      subs: [
+        { sub: 'Recorded', fields: [
+          ['recordSuccessReady', 'Recorded: Ready', 3],
+          ['recordSuccessBack', 'Recorded: Back at Office', 3],
+          ['confirmRecorded', 'Confirm card after record', 1],
+        ] },
+        { sub: 'Cancel & retry', fields: [
+          ['cancelDone', 'Cancelled', 1],
+          ['fixNumberPrompt', 'Fix: type the correct number', 2],
+          ['rejectRetryPrompt', 'Retry after refusal', 1],
+        ] },
+        { sub: 'Toasts', fields: [
+          ['fixNumberToast', 'Fix toast', 1],
+          ['confirmExpiredToast', 'Confirm expired toast', 1],
+          ['confirmNoNumberToast', 'No number toast', 1],
+          ['confirmDoneToast', 'Done toast', 1],
+          ['confirmFailedToast', 'Failed toast', 1],
+        ] },
+      ],
+    },
+    {
+      group: 'Stage Gates & Button Acks',
+      hint: 'Short pop-up toasts when a tap is blocked, and button acknowledgements.',
+      subs: [
+        { sub: 'Stage gates', fields: [
+          ['gateReadyFirstToast', 'Finish Ready first', 1],
+          ['gateReadyToast', 'Ready — send photo + number', 1],
+          ['gateBackToast', 'Back — send photo + number', 1],
+          ['bothNeedOdoToast', 'BOTH trips need the reading', 1],
+          ['bothDoneToast', 'BOTH trips done', 1],
+          ['bothConfirmToast', 'BOTH trips confirm', 1],
+        ] },
+        { sub: 'Button acknowledgements', fields: [
+          ['ackNoted', 'Toast: Noted', 1],
+          ['ackReady', 'Toast: Ready', 1],
+          ['ackBack', 'Toast: Back at Office', 1],
+        ] },
+      ],
+    },
+    {
+      group: '/ferry — driver trip',
+      hint: 'For the /ferry short trip flow (separate from CAR trips).',
+      subs: [
+        { sub: 'Start', fields: [
+          ['ferryCommandWhileOdoPending', '/ferry while odometer pending', 1],
+          ['ferryNotDriver', 'Not a driver', 1],
+          ['ferryAskPhoto', 'Ask photo (start)', 1],
+          ['ferryAskNumber', 'Ask number', 1],
+          ['ferryPickCar', 'Pick a car', 1],
+          ['ferryNoCars', 'No cars free', 1],
+          ['ferryDriverBlocked', 'Driver blocked', 1],
+        ] },
+        { sub: 'Return', fields: [
+          ['ferryAskReturnPhoto', 'Ask photo (return)', 1],
+          ['ferryStartNumberMissing', 'Start number missing', 2],
+          ['ferryReturnHead', 'Return head', 1],
+          ['ferryLongOpen', 'Long-open note', 1],
+          ['ferryReturnDone', 'Return done', 2],
+          ['ferryReturnNewTrip', 'New trip hint', 1],
+        ] },
+        { sub: 'Done & errors', fields: [
+          ['ferryStartDone', 'Start done', 2],
+          ['ferryCancelled', 'Ferry cancelled', 1],
+          ['ferryCancelAfterStart', 'Cancel after start', 2],
+          ['ferryError', 'Error prefix', 1],
+        ] },
+      ],
+    },
+  ];
+  const [dmOpenGroups, setDmOpenGroups] = useState<Record<string, boolean>>({ 'Odometer — CAR trips': true });
+  const [dmOpenSubs, setDmOpenSubs] = useState<Record<string, boolean>>({});
+  const [dmSearch, setDmSearch] = useState('');
+  const [dmPreviewKey, setDmPreviewKey] = useState<string | null>(null);
   const DRIVERSAMPLE: Record<string, string> = { docNumber: 'CAR-202612-0036', km: '342,429', stageAction: '"Ready"', reason: 'Return reading cannot be less', name: 'U Aung Kyaw', vehicleNo: 'YGN-1234', from: '342,423', to: '342,429', kmPart: ' (6 km)', timePart: '', hours: '3' };
   const previewDriver = (key: string) => {
     const raw = tgCfg?.driverTemplates?.[key] ?? '';
@@ -554,6 +662,17 @@ export default function Settings() {
     setTgMsg('Driver wording reset to built-in defaults — press Save settings to apply.');
     setTgError('');
   };
+
+  const dmChangedKeys = useMemo(() => {
+    const t = tgCfg?.driverTemplates ?? {};
+    return Object.keys(t).filter((k) => (t[k] ?? '').trim() !== '');
+  }, [tgCfg?.driverTemplates]);
+  const dmHasChanges = dmChangedKeys.length > 0;
+  const dmSearchLc = dmSearch.trim().toLowerCase();
+  const dmMatches = (key: string, label: string) =>
+    !dmSearchLc || key.toLowerCase().includes(dmSearchLc) || label.toLowerCase().includes(dmSearchLc);
+  const toggleDmGroup = (g: string) => setDmOpenGroups((p) => ({ ...p, [g]: !p[g] }));
+  const toggleDmSub = (k: string) => setDmOpenSubs((p) => ({ ...p, [k]: !(p[k] ?? true) }));
 
   const saveTelegram = async () => {
     if (!tgCfg) return;
@@ -1787,111 +1906,132 @@ export default function Settings() {
 
       {tab === 'driver-messages' && tgCfg && (
       <div className="bg-white rounded-xl border border-gray-200/80 shadow-card p-5 mb-5">
-        <div className="flex items-center justify-between mb-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
           <h2 className="font-semibold text-gray-800">Driver Messages — Telegram wording</h2>
-          <Badge color="gray">EDITABLE</Badge>
+          <div className="flex items-center gap-2">
+            {dmHasChanges && <Badge color="yellow">{dmChangedKeys.length} changed</Badge>}
+            <Badge color="gray">EDITABLE</Badge>
+          </div>
         </div>
         <p className="text-sm text-gray-500 mb-1">
           Every message the bot sends to a driver. Edit the text, then Save settings. Blank fields fall back to the built-in wording.
         </p>
-        <p className="text-xs text-gray-400 mb-4">
+        <p className="text-xs text-gray-400">
           Placeholders: {'{docNumber}'}, {'{km}'}, {'{stageAction}'}, {'{reason}'}, {'{name}'}, {'{vehicleNo}'}, {'{from}'}, {'{to}'}, {'{kmPart}'}, {'{timePart}'}, {'{hours}'}.
-          A mistyped {'{name}'} stays visible in the message — it is never silently dropped. Leave <b>Open in AMS</b> and the assignment card layout unchanged: this tab only changes wording.
+          A mistyped {'{name}'} stays visible in the message — it is never silently dropped. This tab changes wording only; the assignment card layout is unchanged.
         </p>
 
-        {([
-          ['Ask — Ready / Back prompts', [
-            ['askReadyHead', 'Ask: Ready head', 4],
-            ['askBackHead', 'Ask: Back head', 4],
-            ['askConfirmPhotoNumber', 'Confirm: photo + number match?', 3],
-            ['askConfirmButtonOk', 'Confirm button: OK', 1],
-            ['askConfirmButtonFix', 'Confirm button: Fix number', 1],
-            ['askNumberKnown', 'After ask: number already known', 2],
-            ['askNumberFirst', 'After ask: send the number', 2],
-          ]],
-          ['Number handling', [
-            ['askNumberKept', 'Number kept, photo next', 2],
-            ['askSendNumberOnly', 'Send number only (no photo yet)', 2],
-            ['askNumberOnlyWithPhoto', 'Number only — photo present', 1],
-            ['bareNumberKept', 'Bare number, no tap yet', 3],
-          ]],
-          ['Recorded / cancelled', [
-            ['recordSuccessReady', 'Recorded: Ready', 3],
-            ['recordSuccessBack', 'Recorded: Back at Office', 3],
-            ['confirmRecorded', 'Confirm card after record', 1],
-            ['cancelDone', 'Cancelled', 1],
-          ]],
-          ['Photo problems', [
-            ['photoTooBig', 'Photo too large', 1],
-            ['photoGetFailed', 'Photo could not be fetched', 1],
-            ['photoReceivedAskNumber', 'Photo received — ask number', 1],
-            ['photoConfirmText', 'Photo confirm text', 2],
-          ]],
-          ['Fix / retry', [
-            ['fixNumberPrompt', 'Fix: type the correct number', 2],
-            ['fixNumberToast', 'Fix toast', 1],
-            ['confirmExpiredToast', 'Confirm expired toast', 1],
-            ['confirmNoNumberToast', 'No number toast', 1],
-            ['confirmDoneToast', 'Done toast', 1],
-            ['confirmFailedToast', 'Failed toast', 1],
-            ['rejectRetryPrompt', 'Retry after refusal', 1],
-          ]],
-          ['Stage gate toasts', [
-            ['gateReadyFirstToast', 'Finish Ready first', 1],
-            ['gateReadyToast', 'Ready — send photo + number', 1],
-            ['gateBackToast', 'Back — send photo + number', 1],
-            ['bothNeedOdoToast', 'BOTH trips need the reading', 1],
-            ['bothDoneToast', 'BOTH trips done', 1],
-            ['bothConfirmToast', 'BOTH trips confirm', 1],
-          ]],
-          ['Button acknowledgements', [
-            ['ackNoted', 'Toast: Noted', 1],
-            ['ackReady', 'Toast: Ready', 1],
-            ['ackBack', 'Toast: Back at Office', 1],
-          ]],
-          ['/ferry — driver trip', [
-            ['ferryCommandWhileOdoPending', '/ferry while odometer pending', 1],
-            ['ferryNotDriver', 'Not a driver', 1],
-            ['ferryAskPhoto', 'Ask photo (start)', 1],
-            ['ferryAskNumber', 'Ask number', 1],
-            ['ferryAskReturnPhoto', 'Ask photo (return)', 1],
-            ['ferryNoCars', 'No cars free', 1],
-            ['ferryCancelAfterStart', 'Cancel after start', 2],
-            ['ferryPickCar', 'Pick a car', 1],
-            ['ferryDriverBlocked', 'Driver blocked', 1],
-            ['ferryStartNumberMissing', 'Start number missing', 2],
-            ['ferryCancelled', 'Ferry cancelled', 1],
-            ['ferryReturnHead', 'Return head', 1],
-            ['ferryLongOpen', 'Long-open note', 1],
-            ['ferryReturnDone', 'Return done', 2],
-            ['ferryReturnNewTrip', 'New trip hint', 1],
-            ['ferryStartDone', 'Start done', 2],
-            ['ferryError', 'Error prefix', 1],
-          ]],
-        ] as [string, [string, string, number][]][]).map(([section, fields]) => (
-          <div key={section} className="mt-5 border-t border-gray-100 pt-4">
-            <h3 className="text-sm font-semibold text-gray-800 mb-3">{section}</h3>
-            <div className="space-y-3">
-              {fields.map(([key, label, rows]) => (
-                <div key={key}>
-                  <label htmlFor={`settings-driver-${key}`} className="block text-xs text-gray-500 mb-1">{label}</label>
-                  <Textarea
-                    id={`settings-driver-${key}`}
-                    rows={rows}
-                    value={tgCfg.driverTemplates?.[key] ?? ''}
-                    onChange={(e) => setTgCfg({ ...tgCfg, driverTemplates: { ...(tgCfg.driverTemplates ?? {}), [key]: e.target.value } })}
-                  />
-                  <p className="mt-1 text-xs text-gray-400">Preview: {previewDriver(key)}</p>
-                  <p className="text-xs text-gray-300">Built-in default is used when this field is empty. #{key}</p>
-                </div>
-              ))}
-            </div>
+        <div className="flex flex-wrap items-center gap-2 mt-4 mb-1">
+          <div className="flex-1 min-w-[220px]">
+            <Input
+              id="settings-driver-search"
+              value={dmSearch}
+              onChange={(e) => setDmSearch(e.target.value)}
+              placeholder="Search messages… (e.g. ferry, number, cancel)"
+            />
           </div>
-        ))}
+          <Button variant="ghost" onClick={() => { setDmOpenGroups(Object.fromEntries(DRIVER_GROUPS.map((g) => [g.group, true]))); setDmOpenSubs({}); }} disabled={tgBusy}>Expand all</Button>
+          <Button variant="ghost" onClick={() => setDmOpenGroups({})} disabled={tgBusy}>Collapse all</Button>
+        </div>
+
+        <div className="space-y-3 mt-3">
+          {DRIVER_GROUPS.map(({ group, hint, subs }) => {
+            const visibleSubs = subs
+              .map((sub) => ({ ...sub, fields: sub.fields.filter(([k, l]) => dmMatches(k, l)) }))
+              .filter((sub) => sub.fields.length > 0);
+            if (visibleSubs.length === 0) return null;
+            const total = subs.reduce((n, x) => n + x.fields.length, 0);
+            const changed = subs.flatMap((x) => x.fields.map(([k]) => k)).filter((k) => dmChangedKeys.includes(k)).length;
+            const open = dmSearchLc ? true : !!dmOpenGroups[group];
+            const skey = (sub: string) => group + '::' + sub;
+            return (
+              <section key={group} className="border border-gray-200 rounded-xl overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => toggleDmGroup(group)}
+                  aria-expanded={open}
+                  className="w-full flex items-center justify-between gap-3 px-4 py-3 bg-gray-50 hover:bg-gray-100 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                >
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold text-gray-800">{group}</span>
+                    <span className="block text-xs text-gray-500">{hint}</span>
+                  </span>
+                  <span className="flex items-center gap-2 shrink-0">
+                    {changed > 0 && <Badge color="yellow">{changed} changed</Badge>}
+                    <span className="text-xs text-gray-400">{total}</span>
+                    <span aria-hidden="true" className={'text-gray-500 transition-transform ' + (open ? 'rotate-180' : '')}>▾</span>
+                  </span>
+                </button>
+                {open && (
+                <div className="divide-y divide-gray-100">
+                  {visibleSubs.map((sub) => {
+                    const subOpen = dmSearchLc ? true : (dmOpenSubs[skey(sub.sub)] ?? true);
+                    const subChanged = sub.fields.filter(([k]) => dmChangedKeys.includes(k)).length;
+                    return (
+                      <div key={sub.sub}>
+                        <button
+                          type="button"
+                          onClick={() => toggleDmSub(skey(sub.sub))}
+                          aria-expanded={subOpen}
+                          className="w-full flex items-center justify-between gap-3 px-4 py-2.5 bg-white hover:bg-gray-50 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                        >
+                          <span className="text-sm font-medium text-gray-700">{sub.sub}</span>
+                          <span className="flex items-center gap-2 shrink-0">
+                            {subChanged > 0 && <Badge color="yellow">{subChanged} changed</Badge>}
+                            <span className="text-xs text-gray-400">{sub.fields.length}</span>
+                            <span aria-hidden="true" className={'text-gray-400 transition-transform ' + (subOpen ? 'rotate-180' : '')}>▾</span>
+                          </span>
+                        </button>
+                        {subOpen && (
+                        <div className="px-4 pb-4 space-y-3">
+                          {sub.fields.map(([key, label, rows]) => {
+                            const isChanged = dmChangedKeys.includes(key);
+                            const isPreview = dmPreviewKey === key;
+                            return (
+                            <div key={key} className={'rounded-lg border p-3 ' + (isChanged ? 'border-yellow-300 bg-yellow-50/40' : 'border-gray-100')}>
+                              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                                <label htmlFor={`settings-driver-${key}`} className="text-xs font-medium text-gray-600">{label}</label>
+                                <span className="flex items-center gap-2">
+                                  {isChanged && <Badge color="yellow">changed</Badge>}
+                                  <span className="text-[11px] text-gray-300">#{key}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDmPreviewKey(isPreview ? null : key)}
+                                    aria-expanded={isPreview}
+                                    className="text-xs text-blue-600 hover:text-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded px-1"
+                                  >{isPreview ? 'Hide preview' : 'Preview'}</button>
+                                </span>
+                              </div>
+                              <Textarea
+                                id={`settings-driver-${key}`}
+                                rows={rows}
+                                value={tgCfg.driverTemplates?.[key] ?? ''}
+                                onChange={(e) => setTgCfg({ ...tgCfg, driverTemplates: { ...(tgCfg.driverTemplates ?? {}), [key]: e.target.value } })}
+                              />
+                              <p className="mt-1 text-xs text-gray-400">Empty = built-in default.</p>
+                              {isPreview && <p className="mt-1 text-xs text-gray-600 bg-white border border-gray-100 rounded p-2 whitespace-pre-wrap">Preview: {previewDriver(key)}</p>}
+                            </div>
+                            );
+                          })}
+                        </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
+        {dmSearchLc && DRIVER_GROUPS.every((g) => g.subs.every((sub) => sub.fields.every(([k, l]) => !dmMatches(k, l)))) && (
+          <p className="mt-4 text-sm text-gray-500">No messages match “{dmSearch}”. Clear the search to see all groups.</p>
+        )}
 
         {tgMsg && <div className="mt-4 text-sm text-green-700 bg-green-50 rounded-lg px-3 py-2">{tgMsg}</div>}
         {tgError && <div className="mt-4 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{tgError}</div>}
-        <div className="flex justify-end gap-2 mt-4">
+        <div className="flex flex-wrap justify-end items-center gap-2 mt-4">
+          <span className="text-xs text-gray-400 mr-auto">{dmHasChanges ? dmChangedKeys.length + ' field(s) differ from the built-in wording. Save to apply.' : 'No changes yet. Empty fields use the built-in wording.'}</span>
           <Button variant="ghost" onClick={resetDriverDefaults} disabled={tgBusy || !tgCfg.driverTemplates || Object.keys(tgCfg.driverTemplates).length === 0}>Reset to defaults</Button>
           <Button onClick={saveTelegram} disabled={tgBusy}>{tgBusy ? 'Saving…' : 'Save settings'}</Button>
         </div>
