@@ -22,6 +22,7 @@ const CarRequests = lazy(() => import('./pages/CarRequests'));
 const MeetingRooms = lazy(() => import('./pages/MeetingRooms'));
 const Inventory = lazy(() => import('./pages/Inventory'));
 const Announcements = lazy(() => import('./pages/Announcements'));
+const Manual = lazy(() => import('./pages/Manual'));
 const Messages = lazy(() => import('./pages/Messages'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const Suppliers = lazy(() => import('./pages/Suppliers'));
@@ -78,6 +79,9 @@ export default function App() {
           <Route path="meeting-rooms" element={<MeetingRooms />} />
           <Route path="inventory" element={<Inventory />} />
           <Route path="announcements" element={<Announcements />} />
+          {/* User Manual — every signed-in user reads; no permission gate */}
+          <Route path="manual" element={<Manual />} />
+          <Route path="manual/:slug" element={<Manual />} />
           <Route path="messages" element={<Messages />} />
           <Route path="notifications" element={<Notifications />} />
           <Route path="suppliers" element={<Suppliers />} />

@@ -53,6 +53,8 @@ export const PERMISSIONS = {
   ANNOUNCEMENTS_MANAGE: 'announcements.manage',
   MESSAGES_READ: 'messages.read',
   MESSAGES_REPLY: 'messages.reply',
+  // User Manual pages: everyone reads (session only), IT / System Admin edits
+  MANUAL_MANAGE: 'manual.manage',
   AUDIT_READ: 'audit.read',
   ATTACHMENTS_USE: 'attachments.use',
 } as const;

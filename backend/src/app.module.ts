@@ -21,6 +21,7 @@ import { CarsModule } from './cars/cars.module';
 import { MeetingRoomsModule } from './meeting-rooms/meeting-rooms.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { AnnouncementsModule } from './announcements/announcements.module';
+import { ManualModule } from './manual/manual.module';
 import { MessagesModule } from './messages/messages.module';
 import { SuppliersModule } from './suppliers/suppliers.module';
 import { LicensesModule } from './licenses/licenses.module';
@@ -60,6 +61,7 @@ import { BuildController } from './health/build.controller';
     MeetingRoomsModule,
     InventoryModule,
     AnnouncementsModule,
+    ManualModule,
     MessagesModule,
     SuppliersModule,
     LicensesModule,

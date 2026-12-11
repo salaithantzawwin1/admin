@@ -26,6 +26,8 @@ const navGroups: Array<{ title: string; items: NavItemDef[] }> = [
       { to: '/announcements', label: 'Announcements', icon: 'megaphone', show: () => hasPermission('announcements.read') },
       // the subscriber inbox — reading it is its own permission, not a notice one
       { to: '/messages', label: 'Messages', icon: 'chat', show: () => hasPermission('messages.read') },
+      // User Manual — read by every signed-in user, no permission needed
+      { to: '/manual', label: 'User Manual', icon: 'fileText', show: () => true },
     ],
   },
   {

@@ -781,6 +781,33 @@ enum AnnouncementTargetType {
   BRANCH
 }
 
+/// User Manual (Phase 1). A small tree: chapters (parentId = null) and their
+/// sub-sections. Only PUBLISHED rows are served by ManualService; the admin
+/// editor (Phase 2) writes through the same table. Bodies are sanitized with
+/// the announcements allow-list because the page renders them as HTML.
+model ManualSection {
+  id            String   @id @default(uuid()) @db.Uuid
+  slug          String   @unique
+  parentId      String?  @db.Uuid
+  titleEn       String
+  titleMm       String?
+  bodyHtml      String   @db.Text
+  order         Int      @default(0)
+  status        String   @default("PUBLISHED") // DRAFT | PUBLISHED
+  keywords      String?  @db.Text // extra search terms the page body does not contain
+  updatedById   String?  @db.Uuid
+  updatedByName String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  parent   ManualSection?  @relation("ManualTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children ManualSection[] @relation("ManualTree")
+
+  @@index([parentId, order])
+  @@index([status])
+  @@map("manual_sections")
+}
+
 model Announcement {
   id          String               @id @default(uuid()) @db.Uuid
   code        String               @unique // ANN-2026-0001 (NumberingService)
