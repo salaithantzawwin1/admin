@@ -1522,6 +1522,16 @@ model FerryTrip {
   /// §11.3 filters today's cancellations/corrections on this
   updatedAt DateTime @updatedAt
 
+  /// A reading the guards refused: the number the driver sent, why it was not
+  /// used and when. Kept so the trip panel shows the same evidence the car
+  /// panel keeps in pendingOdo* — never a silent drop.
+  rejectedOdoStage  String?
+  rejectedOdoKm     Int?
+  rejectedOdoReason String?
+  rejectedOdoAt     DateTime?
+  /// the reading was recorded successfully later (the driver re-sent after the fix)
+  rejectedOdoResolvedAt DateTime?
+
   /// who fixed the car, when, and why (D5: audit + a note, never a silent edit)
   correctedById  String?   @db.Uuid
   correctedAt    DateTime?

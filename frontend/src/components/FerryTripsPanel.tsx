@@ -25,6 +25,12 @@ interface FerryTrip {
   note: string | null;
   correctedAt: string | null;
   correctionNote: string | null;
+  /** a driver reading the guards refused — shown like the car panel's pending kilo */
+  rejectedOdoStage: string | null;
+  rejectedOdoKm: number | null;
+  rejectedOdoReason: string | null;
+  rejectedOdoAt: string | null;
+  rejectedOdoResolvedAt: string | null;
   driver?: { id: string; name: string } | null;
   vehicle?: { id: string; vehicleNo: string; brandModel?: string | null } | null;
 }
@@ -455,6 +461,32 @@ export function FerryTripsPanel({
               <LegPhoto trip={opened} stage="START" />
               <LegPhoto trip={opened} stage="END" />
             </div>
+
+            {opened.rejectedOdoKm != null && (
+              <div
+                className={`rounded-lg border px-3 py-2 text-sm ${
+                  opened.rejectedOdoResolvedAt
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-rose-200 bg-rose-50 text-rose-800'
+                }`}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <NavGlyph name="alert" className="h-4 w-4 shrink-0" />
+                  <span className="font-medium">
+                    Driver's {opened.rejectedOdoStage === 'START' ? 'departure' : 'return'} kilo{' '}
+                    {opened.rejectedOdoKm.toLocaleString()} km was rejected — not recorded
+                  </span>
+                  <Badge color={opened.rejectedOdoResolvedAt ? 'green' : 'red'}>
+                    {opened.rejectedOdoResolvedAt ? 'resolved' : 'rejected'}
+                  </Badge>
+                </div>
+                {opened.rejectedOdoReason && <div className="mt-1 text-xs">{opened.rejectedOdoReason}</div>}
+                <div className="mt-1 text-xs opacity-80">
+                  {opened.rejectedOdoAt ? fmtDateTime(opened.rejectedOdoAt) : ''}
+                  {opened.rejectedOdoResolvedAt && ` · recorded later ${fmtDateTime(opened.rejectedOdoResolvedAt)}`}
+                </div>
+              </div>
+            )}
 
             {opened.correctedAt && (
               <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">

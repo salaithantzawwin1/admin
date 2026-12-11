@@ -319,22 +319,25 @@ export class FerryService {
     }
     const nextKm = km ?? trip.startOdoKm;
     if (nextKm != null && trip.endOdoKm != null && nextKm > trip.endOdoKm) {
-      throw new BadRequestException('Departure reading cannot be above the return reading already recorded');
+      const reason = 'Departure reading cannot be above the return reading already recorded';
+      if (km != null) await this.recordRejected(trip.id, 'START', km, reason);
+      throw new BadRequestException(reason);
     }
     if (km != null) {
       const last = await this.lastReading(trip.vehicleId, trip.id);
       if (last != null && km < last.km) {
-        throw new BadRequestException(
+        const reason =
           'Departure reading (' +
-            km.toLocaleString() +
-            ' km) is below the last recorded return of ' +
-            trip.vehicle.vehicleNo +
-            ' (' +
-            last.km.toLocaleString() +
-            ' km on ' +
-            last.at.toISOString().slice(0, 10) +
-            ') — check the number, or correct that earlier entry first',
-        );
+          km.toLocaleString() +
+          ' km) is below the last recorded return of ' +
+          trip.vehicle.vehicleNo +
+          ' (' +
+          last.km.toLocaleString() +
+          ' km on ' +
+          last.at.toISOString().slice(0, 10) +
+          ') — check the number, or correct that earlier entry first';
+        await this.recordRejected(trip.id, 'START', km, reason);
+        throw new BadRequestException(reason);
       }
     }
 
@@ -343,7 +346,13 @@ export class FerryService {
     const complete = nextKm != null && !!stored;
     await this.prisma.ferryTrip.update({
       where: { id: trip.id },
-      data: { startOdoKm: nextKm, startOdoPhoto: stored, lastActivityAt: new Date() },
+      data: {
+        startOdoKm: nextKm,
+        startOdoPhoto: stored,
+        lastActivityAt: new Date(),
+        // a refused reading that now went through is "resolved", not "rejected"
+        ...(km != null && trip.rejectedOdoKm != null ? { rejectedOdoResolvedAt: new Date() } : {}),
+      },
     });
     await this.audit.log({
       userId: actor.userId,
@@ -368,13 +377,14 @@ export class FerryService {
     const nextKm = km ?? trip.endOdoKm;
 
     if (nextKm != null && trip.startOdoKm != null && nextKm < trip.startOdoKm) {
-      throw new BadRequestException(
+      const reason =
         'Return reading (' +
-          nextKm.toLocaleString() +
-          ' km) cannot be less than the departure reading (' +
-          trip.startOdoKm.toLocaleString() +
-          ' km)',
-      );
+        nextKm.toLocaleString() +
+        ' km) cannot be less than the departure reading (' +
+        trip.startOdoKm.toLocaleString() +
+        ' km)';
+      await this.recordRejected(trip.id, 'END', nextKm, reason);
+      throw new BadRequestException(reason);
     }
 
     // only now touch the volume: a number the guard rejects must leave no file
@@ -388,6 +398,8 @@ export class FerryService {
         endOdoKm: nextKm,
         endOdoPhoto: stored,
         lastActivityAt: now,
+        // a refused reading that now went through is "resolved", not "rejected"
+        ...(km != null && trip.rejectedOdoKm != null ? { rejectedOdoResolvedAt: now } : {}),
         ...(complete ? { status: 'CLOSED' as const, endedAt: now } : {}),
       },
     });
@@ -673,6 +685,26 @@ export class FerryService {
   }
 
   // ---------- helpers ----------
+
+  /**
+   * A reading the guards refused is kept on the row — number, reason and time —
+   * so the trip panel shows what the driver sent and why it was not used. The
+   * row itself is otherwise untouched: no photo is written and no mileage moves.
+   */
+  private async recordRejected(tripId: string, stage: FerryStage, km: number, reason: string) {
+    await this.prisma.ferryTrip
+      .update({
+        where: { id: tripId },
+        data: {
+          rejectedOdoStage: stage,
+          rejectedOdoKm: km,
+          rejectedOdoReason: reason,
+          rejectedOdoAt: new Date(),
+          rejectedOdoResolvedAt: null,
+        },
+      })
+      .catch(() => undefined);
+  }
 
   private stageOf(stage: string): FerryStage {
     if (stage === 'START' || stage === 'END') return stage;

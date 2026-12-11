@@ -556,6 +556,79 @@ async function main() {
     assert.strictEqual(open.startOdoPhoto, 'unused.jpg');
   });
 
+  // ------------------------------------------------- refused readings stay visible
+  await test('a refused return reading is kept on the row with its reason and time', async () => {
+    const w = world();
+    const open = w.trip({
+      driverId: 'd1',
+      vehicleId: 'a',
+      status: 'OPEN',
+      startedAt: ago(1),
+      endedAt: null,
+      startOdoKm: 1000,
+      startOdoPhoto: 'start.jpg',
+      endOdoKm: null,
+      endOdoPhoto: null,
+    });
+
+    await assert.rejects(
+      () => w.svc.attachEnd(open.id, { km: 900, photo: { buffer: Buffer.from('photo') } }, ACTOR),
+      /cannot be less than the departure reading/,
+    );
+    assert.strictEqual(open.rejectedOdoStage, 'END');
+    assert.strictEqual(open.rejectedOdoKm, 900, 'the number the driver sent is kept');
+    assert.match(open.rejectedOdoReason, /cannot be less than the departure reading/);
+    assert.ok(open.rejectedOdoAt instanceof Date, 'and when it arrived');
+    assert.strictEqual(open.rejectedOdoResolvedAt, null, 'still unresolved');
+    assert.strictEqual(open.endOdoKm, null, 'the trip itself is untouched');
+  });
+
+  await test('a refused departure reading is kept the same way', async () => {
+    const w = world();
+    const open = w.trip({
+      driverId: 'd1',
+      vehicleId: 'a',
+      status: 'OPEN',
+      startedAt: ago(1),
+      endedAt: null,
+      startOdoKm: null,
+      endOdoKm: null,
+      startOdoPhoto: null,
+    });
+
+    await assert.rejects(
+      () => w.svc.attachStart(open.id, { km: 100, photo: { buffer: Buffer.from('photo') } }, ACTOR),
+      /below the last recorded return/,
+    );
+    assert.strictEqual(open.rejectedOdoStage, 'START');
+    assert.strictEqual(open.rejectedOdoKm, 100);
+    assert.ok(open.rejectedOdoAt instanceof Date);
+  });
+
+  await test('a reading recorded after the fix marks the refusal resolved', async () => {
+    const w = world();
+    const open = w.trip({
+      driverId: 'd1',
+      vehicleId: 'a',
+      status: 'OPEN',
+      startedAt: ago(1),
+      endedAt: null,
+      startOdoKm: 1000,
+      startOdoPhoto: 'start.jpg',
+      endOdoKm: null,
+      endOdoPhoto: null,
+    });
+
+    await assert.rejects(
+      () => w.svc.attachEnd(open.id, { km: 900, photo: { buffer: Buffer.from('photo') } }, ACTOR),
+      /cannot be less than the departure reading/,
+    );
+    await w.svc.attachEnd(open.id, { km: 1200, photo: { buffer: Buffer.from('photo') } }, ACTOR);
+    assert.strictEqual(open.endOdoKm, 1200);
+    assert.ok(open.rejectedOdoResolvedAt instanceof Date, 'the refusal is now resolved');
+    assert.strictEqual(open.rejectedOdoKm, 900, 'and the refused number stays on the record');
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     failures.forEach((f) => console.error(` - ${f}`));
