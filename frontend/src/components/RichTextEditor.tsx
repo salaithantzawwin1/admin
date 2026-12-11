@@ -270,7 +270,7 @@ export function RichTextEditor({
   }, [apiRef]);
 
   return (
-    <div className="border border-gray-300 rounded-lg overflow-hidden focus-within:border-blue-400 bg-white" onKeyDown={onImgKeyDown}>
+    <div className="border border-gray-300 rounded-lg focus-within:border-blue-400 bg-white" onKeyDown={onImgKeyDown}>
       <div className="flex items-center gap-0.5 flex-wrap px-1.5 py-1 border-b border-gray-200 bg-gray-50">
         <ToolBtn label={<b>B</b>} title="Bold" onClick={() => cmd('bold')} />
         <ToolBtn label={<i>I</i>} title="Italic" onClick={() => cmd('italic')} />

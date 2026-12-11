@@ -200,9 +200,15 @@ export function sanitizeHtml(input: string, opts: { images?: boolean } = {}): st
   }
   result += escapeText(out.slice(last));
 
-  return result;
+  // 3) typing while an image is selected often lands text inside a <figure>
+  // (between <img> and <figcaption>); move it after the figure so it wraps
+  // beside a floated picture instead of hiding inside it. Only our own emitted
+  // tags are matched here, so nothing new can enter.
+  return result.replace(
+    /(<figure[^>]*>[\s\S]*?<img[^>]*>)([^<]+)(<figcaption>[\s\S]*?<\/figcaption><\/figure>)/gi,
+    (m, open, stray, close) => (stray.trim() ? `${open}${close}<p>${stray.trim()}</p>` : m),
+  );
 }
-
 /** Reduce sanitized HTML to plain text (Telegram mirror / notification body). */
 export function htmlToText(input: string): string {
   if (!input) return '';

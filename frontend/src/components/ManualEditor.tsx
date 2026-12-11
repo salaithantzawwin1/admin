@@ -200,8 +200,8 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           <div>
             <span className="mb-1 block text-xs font-medium text-gray-600">Content</span>
             <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} fonts />
-            <p className="mt-1 text-xs text-gray-500">
-              ပုံကို နှိပ်လျှင် Caption စာ ရိုက်ရန်၊ ပုံ အကျယ် (slider) နှင့် စာကို ပုံဘေးတွင် ပတ်စေရန် (ဘယ်/ညာ) ခလုတ်များ ပေါ်လာမည်။
+            <p className="mt-1.5 rounded-md bg-blue-50 px-2.5 py-1.5 text-xs leading-5 text-blue-900">
+              ပုံကို နှိပ်လျှင် <strong>Caption</strong>၊ <strong>အကျယ်</strong>၊ <strong>စာဘေး (ဘယ်/ညာ)</strong>၊ <strong>စာပြန်စရန်</strong> ခလုတ်များ ပေါ်လာမည်။ ပုံဘေးတွင် စာထည့်ရန် ပုံ၏ နောက်၌ စာပိုက် ရှိရမည်။ စာကို ရွေးပြီး <strong>Font</strong> ကို နှိပ်လျှင် ထိုစာပိုက်၏ Font ပြောင်းမည်။
             </p>
           </div>
         </div>

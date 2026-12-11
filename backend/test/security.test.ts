@@ -145,6 +145,15 @@ function test(name: string, fn: () => void | Promise<void>) {
     assert.ok(both.includes('text-align: justify') && both.includes("font-family: 'Padauk'"), `both lost: ${both}`);
   });
 
+  await test('sanitizer moves stray text out of a figure to sit beside it', () => {
+    const src = '/api/attachments/3f7c2b1a-1111-4222-8333-444455556666/download';
+    const body = `<figure style="float: left"><img src="${src}" alt="QR" width="30%" />side note<figcaption>cap</figcaption></figure>`;
+    const out = sanitizeHtml(body, { images: true });
+    assert.ok(out.includes('</figure><p>side note</p>'), `stray not moved: ${out}`);
+    assert.ok(!/<img[^>]*>side/.test(out), `text still inside figure: ${out}`);
+    assert.ok(out.includes('<figcaption>cap</figcaption>'), `caption lost: ${out}`);
+  });
+
   await test('sanitizer escapes a stray "<" instead of passing it to the browser', () => {
     const out = sanitizeHtml('a < b and 1<2 <not a tag');
     assert.ok(!out.includes('< b'));

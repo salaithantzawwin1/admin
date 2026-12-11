@@ -59,6 +59,21 @@ function ManualBody({ html }: { html: string }) {
   useEffect(() => {
     const root = ref.current;
     if (!root) return;
+    // a stray text node typed while an image was selected lands inside the
+    // <figure> (between <img> and <figcaption>); move it after the figure
+    // so it wraps beside a floated picture instead of hiding inside it
+    for (const fig of [...root.querySelectorAll('figure')]) {
+      const strays: Node[] = [];
+      for (const node of [...fig.childNodes]) {
+        if (node.nodeType === Node.TEXT_NODE && node.textContent?.trim()) strays.push(node);
+      }
+      if (strays.length) {
+        const p = document.createElement('p');
+        for (const n of strays) p.append(n.cloneNode(true));
+        fig.after(p);
+        for (const n of strays) n.parentNode?.removeChild(n);
+      }
+    }
     let alive = true;
     const shots = [...root.querySelectorAll('img')].filter((img) =>
       (img.getAttribute('src') ?? '').startsWith('/api/attachments/'),
