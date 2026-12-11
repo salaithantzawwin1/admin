@@ -1,0 +1,155 @@
+/**
+ * Driver odometer-refusal wording is editable in Settings → Telegram (sysadmin):
+ *  - the default text is byte-identical to the hard-coded Burmese sentences
+ *    CAR-202612-0036 shipped with (BACK below departure, READY below last
+ *    return, generic refusal) — storage must not change the wording;
+ *  - a saved template (system_settings `telegram.odo_reject.templates`) is what
+ *    the driver receives: {stage} {km} {startKm} {lastReturnKm} {lastReturnDate}
+ *    {reason} are filled, unknown placeholders stay visible;
+ *  - TelegramConfigService normalises (blank/missing → default) and persists
+ *    merges, and the Settings DTO carries the nested odoReject object.
+ *
+ * Run: cd backend && node -r ts-node/register/transpile-only test/telegram-odo-reject-templates.test.ts
+ */
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+let passed = 0;
+const failures: string[] = [];
+function test(name: string, fn: () => void | Promise<void>) {
+  return Promise.resolve()
+    .then(fn)
+    .then(() => { passed++; console.log(`  ✓ ${name}`); })
+    .catch((e: unknown) => {
+      failures.push(`${name}: ${e instanceof Error ? e.stack : e}`);
+      console.error(`  ✗ ${name}\n    ${e instanceof Error ? e.stack : e}`);
+    });
+}
+
+const { TelegramService } = require('../src/telegram/telegram.service');
+const {
+  TelegramConfigService,
+  DEFAULT_ODO_REJECT_TEMPLATES,
+  ODO_REJECT_KEY,
+  fillTemplate,
+  normalizeOdoReject,
+} = require('../src/settings/telegram-config.service');
+
+const BACK_REASON = 'Return reading (342,329 km) cannot be less than the departure reading (342,423 km)';
+const READY_REASON = 'Departure reading (235,211 km) is below the last recorded return of ABC-123 (253,195 km on 2026-12-05) — check the number, or correct that earlier entry first';
+
+const EXPECTED_BACK = "⚠️ End (ရုံးပြန်ရောက်) Kilo 342,329 km ကို မှတ်တမ်းတင် မရပါ\nStart Kilo က \"342,423 km\" ဖြစ်ပြီး END Kilo က \"342,329 km\" ဖြစ်နေလို့ END Kilo ကို စစ်ပြီး ပြန်ပို့ပါ။\nဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ (ဥပမာ: 342500) သို့မဟုတ် /cancel\n(Return reading (342,329 km) cannot be less than the departure reading (342,423 km))";
+
+const EXPECTED_READY = "⚠️ Start (ထွက်ခွာ) Kilo 235,211 km ကို မှတ်တမ်းတင် မရပါ\nဒီကားရဲ့ နောက်ဆုံး မှတ်တမ်းတင်ထားတဲ့ ပြန်ရောက် Kilo က \"253,195 km\" (2026-12-05) ဖြစ်လို့ Start Kilo ကို စစ်ပြီး ပြန်ပို့ပါ။\nဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ (ဥပမာ: 342500) သို့မဟုတ် /cancel\n(Departure reading (235,211 km) is below the last recorded return of ABC-123 (253,195 km on 2026-12-05) — check the number, or correct that earlier entry first)";
+
+const EXPECTED_GENERIC = "⚠️ End (ရုံးပြန်ရောက်) Kilo 100 km ကို မှတ်တမ်းတင် မရပါ — Attach a photo of the odometer\nဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းကို စစ်ပြီး ပြန်ရိုက်ထည့်ပါ သို့မဟုတ် /cancel";
+
+(async () => {
+  const svc: any = Object.create(TelegramService.prototype);
+
+  await test('default wording is unchanged (BACK below departure, CAR-202612-0036)', async () => {
+    const t = svc.odoRejectedText('BACK', 342329, BACK_REASON);
+    assert.strictEqual(t, EXPECTED_BACK);
+  });
+
+  await test('default wording is unchanged (READY below last return)', async () => {
+    const t = svc.odoRejectedText('READY', 235211, READY_REASON);
+    assert.strictEqual(t, EXPECTED_READY);
+  });
+
+  await test('default wording is unchanged (generic refusal)', async () => {
+    const t = svc.odoRejectedText('BACK', 100, 'Attach a photo of the odometer');
+    assert.strictEqual(t, EXPECTED_GENERIC);
+  });
+
+  await test('a saved template replaces the wording, placeholders filled, unknown kept visible', async () => {
+    const custom = {
+      belowDeparture: 'NOTICE {stage} {km} vs {startKm} {reason} {bogus}',
+      generic: 'GEN {km} {reason}',
+    };
+    const t = svc.odoRejectedText('BACK', 342329, BACK_REASON, custom);
+    assert.strictEqual(t, `NOTICE End (ရုံးပြန်ရောက်) 342,329 vs 342,423 ${BACK_REASON} {bogus}`);
+    const g = svc.odoRejectedText('BACK', 100, 'Attach a photo of the odometer', custom);
+    assert.strictEqual(g, 'GEN 100 Attach a photo of the odometer');
+    // fillTemplate leaves an unknown slot untouched (a typo must stay visible)
+    assert.strictEqual(fillTemplate('x {km} {nope}', { km: '1' }), 'x 1 {nope}');
+  });
+
+  await test('blank/missing template fields fall back to the defaults', async () => {
+    assert.deepStrictEqual(normalizeOdoReject(null), DEFAULT_ODO_REJECT_TEMPLATES);
+    assert.deepStrictEqual(normalizeOdoReject(undefined), DEFAULT_ODO_REJECT_TEMPLATES);
+    assert.deepStrictEqual(normalizeOdoReject({ belowDeparture: '   ', generic: '' }), DEFAULT_ODO_REJECT_TEMPLATES);
+    assert.deepStrictEqual(
+      normalizeOdoReject({ belowDeparture: 'X' }),
+      { belowDeparture: 'X', belowLastReturn: DEFAULT_ODO_REJECT_TEMPLATES.belowLastReturn, generic: DEFAULT_ODO_REJECT_TEMPLATES.generic },
+    );
+  });
+
+  await test('TelegramConfigService persists a merge and returns the effective wording', async () => {
+    const store = new Map<string, string>();
+    const prisma: any = {
+      systemSetting: {
+        findMany: async ({ where }: any) => {
+          const keys = where.key.in as string[];
+          return keys.filter((k) => store.has(k)).map((k) => ({ key: k, value: store.get(k) }));
+        },
+        findUnique: async ({ where }: any) => (store.has(where.key) ? { key: where.key, value: store.get(where.key) } : null),
+        upsert: async ({ where, create }: any) => { store.set(where.key, create.value); },
+      },
+    };
+    const cfg: any = Object.create(TelegramConfigService.prototype);
+    cfg.prisma = prisma;
+    cfg.audit = { log: async () => undefined };
+    cfg.telegram = { invalidateConfig: () => undefined };
+
+    // nothing stored → built-in wording
+    assert.deepStrictEqual(await cfg.getOdoRejectTemplates(), DEFAULT_ODO_REJECT_TEMPLATES);
+
+    // save only one field → the other keeps the current (default) text; stored as one JSON row
+    const saved = await cfg.setConfig(
+      { odoReject: { belowDeparture: 'MINE {km}' } },
+      { userId: 'u-1', username: 'sysadmin' },
+    );
+    assert.strictEqual(saved.odoReject.belowDeparture, 'MINE {km}');
+    assert.strictEqual(saved.odoReject.generic, DEFAULT_ODO_REJECT_TEMPLATES.generic);
+    assert.ok(store.has(ODO_REJECT_KEY), 'templates row written');
+    const row = JSON.parse(store.get(ODO_REJECT_KEY) as string);
+    assert.strictEqual(row.belowDeparture, 'MINE {km}');
+
+    // an empty patch does not clobber the saved wording, and the driver gets it verbatim
+    await cfg.setConfig({}, { userId: 'u-1', username: 'sysadmin' });
+    const effective = await cfg.getOdoRejectTemplates();
+    assert.strictEqual(effective.belowDeparture, 'MINE {km}');
+    const msg = svc.odoRejectedText('BACK', 342329, BACK_REASON, effective);
+    assert.strictEqual(msg, `MINE 342,329`);
+  });
+
+  await test('source pins: Settings UI edits + saves the templates; DTO carries the nested object', async () => {
+    const candidates = [
+      process.env.FRONTEND_SRC,
+      path.join(__dirname, '../../frontend/src'),
+      '/fe/src',
+    ].filter(Boolean) as string[];
+    let settingsSrc = '';
+    for (const c of candidates) {
+      try { settingsSrc = fs.readFileSync(path.join(c, 'pages/Settings.tsx'), 'utf8'); break; } catch { /* next */ }
+    }
+    assert.ok(settingsSrc, 'Settings.tsx found');
+    assert.ok(settingsSrc.includes('settings-odo-reject-below'), 'below-departure textarea');
+    assert.ok(settingsSrc.includes('settings-odo-reject-below-return'), 'below-last-return textarea');
+    assert.ok(settingsSrc.includes('settings-odo-reject-generic'), 'generic textarea');
+    assert.ok(settingsSrc.includes('odoReject: tgCfg.odoReject'), 'telegram save sends the templates');
+
+    const ctrl = fs.readFileSync(path.join(__dirname, '../src/settings/settings.controller.ts'), 'utf8');
+    assert.ok(ctrl.includes('class OdoRejectDto'), 'OdoRejectDto');
+    assert.ok(ctrl.includes('@ValidateNested()') && ctrl.includes('odoReject?: OdoRejectDto'), 'DTO nested odoReject');
+
+    const tg = fs.readFileSync(path.join(__dirname, '../src/telegram/telegram.service.ts'), 'utf8');
+    assert.ok(tg.includes('await this.odoRejectTemplates()'), 'reply path loads saved templates');
+    assert.ok(tg.includes('ODO_REJECT_KEY'), 'reply path reads the settings key');
+  });
+
+  console.log(`\n${passed} passed, ${failures.length} failed`);
+  if (failures.length) process.exit(1);
+})();

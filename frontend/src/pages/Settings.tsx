@@ -32,6 +32,8 @@ interface TelegramConfig {
   botTokenSet?: boolean;
   enabled: boolean;
   webUrl: string;
+  /** driver-facing odometer-refusal wording (see Settings → Telegram) */
+  odoReject?: { belowDeparture: string; belowLastReturn: string; generic: string };
 }
 
 interface TgJoin {
@@ -546,7 +548,7 @@ export default function Settings() {
       const saved = await api<TelegramConfig>('/settings/telegram', {
         method: 'PATCH',
         // an empty field means "keep the stored token" — never blank it by accident
-        body: { enabled: tgCfg.enabled, ...(typed ? { botToken: typed } : {}) },
+        body: { enabled: tgCfg.enabled, ...(typed ? { botToken: typed } : {}), ...(tgCfg.odoReject ? { odoReject: tgCfg.odoReject } : {}) },
       });
       setTgCfg({ ...saved, botToken: '' });
       setTgMsg('Telegram settings saved');
@@ -1814,6 +1816,42 @@ export default function Settings() {
             <div className="mt-1 text-xs text-gray-500">
               Set this to the address users type in their browser — Telegram notifications then get an
               <b> Open in AMS</b> button that jumps straight to the related request.
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-4 border-t border-gray-100 pt-4">
+          <h3 className="text-sm font-semibold text-gray-800 mb-1">Driver odometer message — edit the wording</h3>
+          <p className="text-xs text-gray-500 mb-3">
+            Shown to the driver in Telegram when his kilo is refused. Placeholders: {'{stage}'}, {'{km}'}, {'{startKm}'}, {'{lastReturnKm}'}, {'{lastReturnDate}'}, {'{reason}'}.
+          </p>
+          <div className="space-y-3">
+            <div>
+              <label htmlFor="settings-odo-reject-below" className="block text-xs text-gray-500 mb-1">Number below the last/start kilo</label>
+              <Textarea
+                id="settings-odo-reject-below"
+                rows={4}
+                value={tgCfg.odoReject?.belowDeparture ?? ''}
+                onChange={(e) => setTgCfg({ ...tgCfg, odoReject: { belowDeparture: e.target.value, belowLastReturn: tgCfg.odoReject?.belowLastReturn ?? '', generic: tgCfg.odoReject?.generic ?? '' } })}
+              />
+            </div>
+            <div>
+              <label htmlFor="settings-odo-reject-below-return" className="block text-xs text-gray-500 mb-1">Start number below the last recorded return</label>
+              <Textarea
+                id="settings-odo-reject-below-return"
+                rows={4}
+                value={tgCfg.odoReject?.belowLastReturn ?? ''}
+                onChange={(e) => setTgCfg({ ...tgCfg, odoReject: { belowLastReturn: e.target.value, belowDeparture: tgCfg.odoReject?.belowDeparture ?? '', generic: tgCfg.odoReject?.generic ?? '' } })}
+              />
+            </div>
+            <div>
+              <label htmlFor="settings-odo-reject-generic" className="block text-xs text-gray-500 mb-1">Other refusals</label>
+              <Textarea
+                id="settings-odo-reject-generic"
+                rows={3}
+                value={tgCfg.odoReject?.generic ?? ''}
+                onChange={(e) => setTgCfg({ ...tgCfg, odoReject: { generic: e.target.value, belowDeparture: tgCfg.odoReject?.belowDeparture ?? '', belowLastReturn: tgCfg.odoReject?.belowLastReturn ?? '' } })}
+              />
             </div>
           </div>
         </div>

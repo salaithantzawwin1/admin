@@ -8,6 +8,7 @@ import { PermissionsService } from '../auth/permissions.service';
 import { EventsService } from '../events/events.service';
 import { yangonShort, yangonClock } from '../util/yangon-time';
 import { ODO_FILE_TTL_MS, ODO_PENDING_DIR, odoPath } from '../cars/odometer-files';
+import { DEFAULT_ODO_REJECT_TEMPLATES, fillTemplate, normalizeOdoReject, ODO_REJECT_KEY, type OdoRejectTemplates } from '../settings/telegram-config.service';
 
 /**
  * Telegram driver-notification bot (Plan: Car assignment → Noted/Arrived/Back flow).
@@ -2194,6 +2195,21 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return true;
   }
 
+  /** Editable refusal wording from system_settings (Settings \u2192 Telegram); built-in text when unset. */
+  private lastTplCheck = 0;
+  private cachedTpl: OdoRejectTemplates | null = null;
+  private async odoRejectTemplates(): Promise<OdoRejectTemplates> {
+    const now = Date.now();
+    if (!this.cachedTpl || now - this.lastTplCheck > CONFIG_REFRESH_MS) {
+      try {
+        const row = await this.prisma.systemSetting.findUnique({ where: { key: ODO_REJECT_KEY } });
+        this.cachedTpl = normalizeOdoReject(row?.value ? (JSON.parse(row.value) as Partial<OdoRejectTemplates>) : null);
+        this.lastTplCheck = now;
+      } catch { /* keep last known wording */ }
+    }
+    return this.cachedTpl ?? DEFAULT_ODO_REJECT_TEMPLATES;
+  }
+
   /**
    * The Burmese wording for a refused odometer number. The English reason still
    * rides along in brackets for the audit trail / Administration, but the driver
@@ -2201,30 +2217,27 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * dashboard photo and send the number again — the photo itself is already
    * saved, so he does not need to send it twice.
    */
-  odoRejectedText(stage: 'READY' | 'BACK', km: number, reason: string): string {
+  odoRejectedText(stage: 'READY' | 'BACK', km: number, reason: string, tpl: Partial<OdoRejectTemplates> = DEFAULT_ODO_REJECT_TEMPLATES): string {
     const stageWord = stage === 'READY' ? 'Start (ထွက်ခွာ)' : 'End (ရုံးပြန်ရောက်)';
+    const templates = normalizeOdoReject(tpl);
+    const base = { stage: stageWord, km: km.toLocaleString(), reason };
     const m = /\((\d[\d,]*) km\) cannot be less than the departure reading \((\d[\d,]*) km\)/.exec(reason);
     const below = /below the last recorded return of \S+ \((\d[\d,]*) km on ([^)]+)\)/.exec(reason);
     if (m) {
-      return (
-        `⚠️ ${stageWord} Kilo ${Number(m[1].replace(/,/g, '')).toLocaleString()} km ကို မှတ်တမ်းတင် မရပါ\n` +
-        `Start Kilo က "${Number(m[2].replace(/,/g, '')).toLocaleString()} km" ဖြစ်ပြီး END Kilo က "${km.toLocaleString()} km" ဖြစ်နေလို့ END Kilo ကို စစ်ပြီး ပြန်ပို့ပါ။\n` +
-        `ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ (ဥပမာ: 342500) သို့မဟုတ် /cancel\n` +
-        `(${reason})`
-      );
+      const refused = Number(m[1].replace(/,/g, ''));
+      const startKm = Number(m[2].replace(/,/g, ''));
+      return fillTemplate(templates.belowDeparture, {
+        ...base, km: refused.toLocaleString(), startKm: startKm.toLocaleString(),
+        lastReturnKm: startKm.toLocaleString(), lastReturnDate: '', exampleKm: '342500',
+      });
     }
     if (below) {
-      return (
-        `⚠️ ${stageWord} Kilo ${km.toLocaleString()} km ကို မှတ်တမ်းတင် မရပါ\n` +
-        `ဒီကားရဲ့ နောက်ဆုံး မှတ်တမ်းတင်ထားတဲ့ ပြန်ရောက် Kilo က "${Number(below[1].replace(/,/g, '')).toLocaleString()} km" (${below[2]}) ဖြစ်လို့ Start Kilo ကို စစ်ပြီး ပြန်ပို့ပါ။\n` +
-        `ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ (ဥပမာ: 342500) သို့မဟုတ် /cancel\n` +
-        `(${reason})`
-      );
+      const lastReturnKm = Number(below[1].replace(/,/g, '')).toLocaleString();
+      return fillTemplate(templates.belowLastReturn, {
+        ...base, startKm: lastReturnKm, lastReturnKm, lastReturnDate: below[2], exampleKm: '342500',
+      });
     }
-    return (
-      `⚠️ ${stageWord} Kilo ${km.toLocaleString()} km ကို မှတ်တမ်းတင် မရပါ — ${reason}\n` +
-      `ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းကို စစ်ပြီး ပြန်ရိုက်ထည့်ပါ သို့မဟုတ် /cancel`
-    );
+    return fillTemplate(templates.generic, { ...base, startKm: '', lastReturnKm: '', lastReturnDate: '', exampleKm: '342500' });
   }
 
   /**
@@ -2294,7 +2307,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }
       await this.call('sendMessage', {
         chat_id: chatId,
-        text: this.odoRejectedText(pending.stage, km, (e as Error).message || 'မှတ်တမ်းတင် မရပါ'),
+        text: this.odoRejectedText(pending.stage, km, (e as Error).message || 'မှန်တမ်တင် မဋညအု', await this.odoRejectTemplates()),
       });
     }
   }

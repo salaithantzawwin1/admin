@@ -75,6 +75,7 @@ const SUITES = [
   'car-list-shared-acks',
   'car-odometer',
   'car-odometer-pending-photo',
+  'telegram-odo-reject-templates',
   'invoice-attachments',
   'messages-api',
   'odo-pending-sweep',

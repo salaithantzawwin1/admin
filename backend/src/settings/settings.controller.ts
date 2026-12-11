@@ -1,6 +1,7 @@
 import { Body, Controller, ConflictException, Delete, Get, Param, Patch, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsInt, IsOptional, IsString, MaxLength, Max, Min } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsArray, IsBoolean, IsInt, IsOptional, IsString, MaxLength, Max, Min, ValidateNested } from 'class-validator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RequirePermissions } from '../auth/permissions.guard';
 import { PERMISSIONS } from '../auth/permissions';
@@ -31,10 +32,17 @@ class HolidayListDto {
   holidays?: Holiday[];
 }
 
+class OdoRejectDto {
+  @IsOptional() @IsString() @MaxLength(2000) belowDeparture?: string;
+  @IsOptional() @IsString() @MaxLength(2000) belowLastReturn?: string;
+  @IsOptional() @IsString() @MaxLength(2000) generic?: string;
+}
+
 class TelegramConfigDto {
   @IsOptional() @IsString() @MaxLength(255) botToken?: string;
   @IsOptional() @IsBoolean() enabled?: boolean;
   @IsOptional() @IsString() @MaxLength(255) webUrl?: string;
+  @IsOptional() @ValidateNested() @Type(() => OdoRejectDto) odoReject?: OdoRejectDto;
 }
 
 class TelegramTestDto {
