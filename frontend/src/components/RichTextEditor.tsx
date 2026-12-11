@@ -198,7 +198,16 @@ export function RichTextEditor({
     target.setAttribute('style', 'clear: both');
     target.setAttribute('data-below-hint', '');
     target.append(document.createElement('br'));
-    fig.after(target);
+    // insert after every following block that is not already a below-image
+    // block, so existing beside text stays beside the picture and the new
+    // paragraph really sits below it
+    let anchor: HTMLElement = fig;
+    let sib = fig.nextElementSibling as HTMLElement | null;
+    while (sib && sib.tagName !== 'FIGURE' && !(sib.getAttribute('style') || '').includes('clear: both')) {
+      anchor = sib;
+      sib = sib.nextElementSibling as HTMLElement | null;
+    }
+    anchor.after(target);
     target.scrollIntoView({ block: 'center' });
     ref.current?.focus();
     const sel = window.getSelection();
