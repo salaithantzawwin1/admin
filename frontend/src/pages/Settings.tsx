@@ -4,7 +4,7 @@ import { api, fetchAll, getToken, hasPermission } from '../api';
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
-import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, SearchPicker, Select, Textarea } from '../components/ui';
+import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, RowMenu, SearchPicker, Select, Textarea } from '../components/ui';
 import { fmtDate, fmtDateTime } from '../util/yangonTime';
 import { NavGlyph, type NavIconName } from '../components/NavIcons';
 // trained a tab at a time, next to the fleet whose dashboards it reads — lazy so
@@ -1766,9 +1766,9 @@ export default function Settings() {
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <span className="truncate text-sm font-semibold text-gray-900">{j.displayName ?? 'Unknown Telegram user'}</span>
                             {j.tgUsername ? (
-                              <span className="rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-700">@{j.tgUsername}</span>
+                              <span className="text-green-700" title="Telegram username recorded on this join request"><NavGlyph name="check" className="mr-1 inline-block h-4 w-4 align-[-2px]" />@{j.tgUsername}</span>
                             ) : (
-                              <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-500">no @username</span>
+                              <span className="text-gray-400">—</span>
                             )}
                             <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${statusMeta.cls}`}>{statusMeta.label}</span>
                           </div>
@@ -1782,47 +1782,42 @@ export default function Settings() {
                             <span>{relTime(j.createdAt)}</span>
                           </div>
                           <p className="mt-1.5 text-sm text-gray-600">{boundInfo}</p>
+                          {j.status === 'APPROVED' && j.bound && (
+                            <p className="mt-1 text-sm" title="Live Telegram link for this chat">
+                              {j.tgUsername ? (
+                                <span className="text-green-700"><NavGlyph name="check" className="mr-1 inline-block h-4 w-4 align-[-2px]" />@{j.tgUsername}</span>
+                              ) : (
+                                <span className="text-green-700"><NavGlyph name="check" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Linked</span>
+                              )}
+                            </p>
+                          )}
                         </div>
                         <div className="flex shrink-0 flex-wrap items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => { setHistChat({ chatId: j.chatId, name: j.displayName ?? j.chatId }); setHistRows(null); setHistError(''); api<ChatHistoryRow[]>(`/settings/telegram/chats/${encodeURIComponent(j.chatId)}/history`).then((rows) => setHistRows(Array.isArray(rows) ? rows : [])).catch((e) => setHistError(e instanceof Error ? e.message : 'Failed to load bind history')); }}
-                            className="rounded-md px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                          >
-                            History
-                          </button>
-                          {j.status !== 'APPROVED' && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => setDeleteJoin(j)}
-                              className="rounded-md px-2 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
-                            >
-                              Delete
-                            </button>
-                          )}
+                          <RowMenu
+                            label={`Actions for ${j.displayName ?? j.chatId}`}
+                            items={[
+                              {
+                                label: 'History',
+                                onClick: () => { setHistChat({ chatId: j.chatId, name: j.displayName ?? j.chatId }); setHistRows(null); setHistError(''); api<ChatHistoryRow[]>(`/settings/telegram/chats/${encodeURIComponent(j.chatId)}/history`).then((rows) => setHistRows(Array.isArray(rows) ? rows : [])).catch((e) => setHistError(e instanceof Error ? e.message : 'Failed to load bind history')); },
+                              },
+                              ...((j.status === 'PENDING' || j.status === 'APPROVED') && !editing
+                                ? [{
+                                    label: j.status === 'APPROVED' ? 'Re-assign' : 'Assign',
+                                    disabled: busy,
+                                    onClick: () => setJoinEditing((p) => ({ ...p, [j.id]: true })),
+                                  }]
+                                : []),
+                              ...(j.status === 'APPROVED'
+                                ? [{ label: 'Unbind Telegram', disabled: busy, title: 'Release this chat from its account — they stop receiving notifications in Telegram', onClick: () => setUnbindJoin(j) }]
+                                : []),
+                              ...(j.status !== 'APPROVED'
+                                ? [{ label: 'Delete', danger: true, disabled: busy, onClick: () => setDeleteJoin(j) }]
+                                : []),
+                            ]}
+                          />
                         </div>
                       </div>
 
-                      {(j.status === 'PENDING' || j.status === 'APPROVED') && !editing && (
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
-                          <Button
-                            className="px-3 py-1.5 text-xs"
-                            disabled={busy}
-                            onClick={() => setJoinEditing((p) => ({ ...p, [j.id]: true }))}
-                          >
-                            <NavGlyph name="transfer" className="h-4 w-4" />
-                            {j.status === 'APPROVED'
-                              ? `Re-assign this chat${j.bound ? ` — currently ${j.bound.name}` : ''}…`
-                              : `Assign to ${pick.id ? (pick.kind === 'user' ? joinUsers.find((u) => u.id === pick.id)?.fullName : joinDrivers.find((d) => d.id === pick.id)?.name) : 'system'}…`}
-                          </Button>
-                          {j.status === 'APPROVED' && (
-                            <Button variant="danger" className="px-3 py-1.5 text-xs" disabled={busy} onClick={() => setUnbindJoin(j)}>
-                              Unbind
-                            </Button>
-                          )}
-                        </div>
-                      )}
 
                       {editing && (
                         <div className="mt-3 space-y-2 rounded-lg border border-gray-200 bg-gray-50/70 p-3">
