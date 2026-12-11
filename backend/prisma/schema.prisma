@@ -1659,6 +1659,11 @@ model CarAssignment {
   /// pickup point, so this is the only evidence the Car Panel can judge the ask
   /// against: asked 15 min · promised by 16:23 · arrived 16:31 (8 min late).
   requesterArrivedAt    DateTime?
+  /// When the requester's ⏰ 15/30 ready card was sent (persisted so a restart
+  /// between the Ready tap and the kilo confirm cannot re-send it).
+  requesterReadyAt      DateTime?
+  /// When the requester's return-ETA card was sent (persisted for the same reason).
+  requesterEtaCardSentAt DateTime?
   /// Odometer captured at the driver's "Ready" tap (car leaving the office):
   /// the photo of the dashboard is the evidence, the number is what the
   /// per-trip usage (endOdoKm - startOdoKm) and the monthly vehicle total are

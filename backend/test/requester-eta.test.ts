@@ -96,6 +96,7 @@ function build(row: Row = assignmentRow(), opts: { adminIds?: string[] } = {}) {
       update: async (args: Row) => {
         writes.push('carAssignment.update');
         writeArgs.push(args);
+        Object.assign(row, args.data ?? {});
         return row;
       },
     },
@@ -131,7 +132,7 @@ function build(row: Row = assignmentRow(), opts: { adminIds?: string[] } = {}) {
   };
   // sendAssignment repaints the driver's card; keep it out of these assertions
   svc.sendAssignment = async () => true;
-  return { svc, calls, audits, notes, created, writes, writeArgs };
+  return { svc, calls, audits, notes, created, writes, writeArgs, row };
 }
 
 const tap = (svc: any, data: string, from: string, messageId = 900) =>
@@ -310,6 +311,37 @@ const OWNER = { userId: 'rq-1', username: 'dawhla' };
     unbound.request.requester.telegramChatId = null;
     const noChat = build(unbound);
     assert.strictEqual(await noChat.svc.sendRequesterEtaCard(ASSIGN), false, 'silent with no bound chat');
+
+    // restart simulation: the send stamp lives on the ROW, so a brand-new
+    // service instance (empty memory) still must not repeat the card.
+    const first = build(assignmentRow());
+    assert.strictEqual(await first.svc.sendRequesterEtaCard(ASSIGN), true);
+    assert(first.row.requesterEtaCardSentAt, 'ETA card stamp persisted on the row');
+    const afterRestart = build(first.row);
+    assert.strictEqual(await afterRestart.svc.sendRequesterEtaCard(ASSIGN), false, 'restart does not resend the ETA card');
+    assert.strictEqual(afterRestart.calls.filter((c) => c.method === 'sendMessage').length, 0, 'no Telegram send after restart');
+  });
+
+  await test('ready card: ⏰ 15/30 buttons once; stamp persists across a restart', async () => {
+    const first = build(assignmentRow());
+    const sendReady = first.svc['sendRequesterReadyCard'].bind(first.svc);
+    assert.strictEqual(await sendReady(ASSIGN, first.row.assignedAt, REQ_CHAT, 'CAR-202612-0001', 'Driver is ready.'), true);
+    const toReq = first.calls.filter((c) => c.method === 'sendMessage' && String(c.chat_id) === REQ_CHAT);
+    assert.strictEqual(toReq.length, 1, 'one ready card');
+    const datas = toReq[0].reply_markup.inline_keyboard.flat().map((b: Row) => b.callback_data);
+    assert.deepStrictEqual(datas, [`rlate:15:${ASSIGN}`, `rlate:30:${ASSIGN}`]);
+    assert(first.row.requesterReadyAt, 'ready card stamp persisted on the row');
+    assert.strictEqual(await sendReady(ASSIGN, first.row.assignedAt, REQ_CHAT, 'CAR-202612-0001', 'Driver is ready.'), false, 'not repeated in-process');
+
+    // restart simulation: fresh instance, same row — the stamp must hold.
+    const afterRestart = build(first.row);
+    const sendReady2 = afterRestart.svc['sendRequesterReadyCard'].bind(afterRestart.svc);
+    assert.strictEqual(await sendReady2(ASSIGN, first.row.assignedAt, REQ_CHAT, 'CAR-202612-0001', 'Driver is ready.'), false, 'restart does not resend the ready card');
+    assert.strictEqual(afterRestart.calls.filter((c) => c.method === 'sendMessage').length, 0, 'no Telegram send after restart');
+
+    // a re-assigned row clears the stamp → the next cycle sends once again.
+    first.row.requesterReadyAt = null;
+    assert.strictEqual(await sendReady(ASSIGN, first.row.assignedAt, REQ_CHAT, 'CAR-202612-0001', 'Driver is ready.'), true, 'new cycle sends again');
   });
 
   const failed = failures.length;

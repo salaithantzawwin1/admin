@@ -89,6 +89,9 @@ function build(row: Row = assignmentRow(), opts: { adminIds?: string[] } = {}) {
       update: async (args: Row) => {
         writes.push('carAssignment.update');
         writeArgs.push(args);
+        // like a real DB write: the requester-ready stamp must land on the row
+        // so the second send attempt (kilo confirm) sees it and stays silent
+        Object.assign(row, args.data ?? {});
         return row;
       },
     },

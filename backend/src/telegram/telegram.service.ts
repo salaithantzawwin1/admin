@@ -2533,14 +2533,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: label });
   }
 
-  /**
-   * Assignments whose requester already holds the ⏰ 15/30 "car is ready" card,
-   * keyed `assignmentId:assignedAt` (a re-assigned row starts a new ack cycle).
-   * In-memory like the other tap guards: a deploy between the Ready tap and the
-   * kilo confirmation can cost one duplicate card, never a loop of them.
-   */
-  private requesterReadyCard = new Map<string, number>();
-
   /** The English line both the bell and the card carry. */
   private readyBody(a: {
     driver?: { name: string | null } | null;
@@ -2559,17 +2551,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    */
   private async sendRequesterReadyCard(
     assignmentId: string,
-    assignedAt: Date | string,
+    _assignedAt: Date | string,
     chatId: string,
     doc: string,
     body: string,
   ): Promise<boolean> {
-    const key = `${assignmentId}:${new Date(assignedAt).getTime()}`;
-    const now = Date.now();
-    for (const [k, at] of this.requesterReadyCard) {
-      if (now - at > 24 * 3600_000) this.requesterReadyCard.delete(k);
-    }
-    if (this.requesterReadyCard.has(key)) return false;
+    // Guard first (DB truth): a stamp means this cycle already sent the card.
+    // (Persisted on the row, so a restart cannot forget it — re-assign clears it.)
+    const row = await this.prisma.carAssignment
+      .findUnique({ where: { id: assignmentId }, select: { requesterReadyAt: true } })
+      .catch(() => null);
+    if (row?.requesterReadyAt) return false;
     const ok = await this.call('sendMessage', {
       chat_id: chatId,
       text: [
@@ -2589,7 +2581,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     })
       .then(() => true)
       .catch(() => false);
-    if (ok) this.requesterReadyCard.set(key, now);
+    if (ok) {
+      try {
+        await this.prisma.carAssignment.update({
+          where: { id: assignmentId },
+          data: { requesterReadyAt: new Date() },
+        });
+      } catch {
+        /* stamp write failed — card already sent; a retry may duplicate once */
+      }
+    }
     return ok;
   }
 
@@ -2598,16 +2599,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * car is on the road). Three quick extensions and a typed time; both land in
    * applyRequesterEta(), which enforces owner + STARTED + extend-only. Silent
    * no-op when the requester has no bound chat or the trip is already closed.
-   * One card per assignment (remembered like the ready card) so a second Ready
-   * confirm never repeats it.
+   * One card per assignment — persisted on the row (`requesterEtaCardSentAt`)
+   * so a restart after the first send does not resend it on the next Ready tap.
    */
-  private requesterEtaCard = new Map<string, number>();
   async sendRequesterEtaCard(assignmentId: string): Promise<boolean> {
-    const now = Date.now();
-    for (const [k, at] of this.requesterEtaCard) {
-      if (now - at > 24 * 3600_000) this.requesterEtaCard.delete(k);
-    }
-    if (this.requesterEtaCard.has(assignmentId)) return false;
     const a = await this.prisma.carAssignment.findUnique({
       where: { id: assignmentId },
       select: {
@@ -2615,6 +2610,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         releasedAt: true,
         driverBackAtOfficeAt: true,
         estimatedReturnAt: true,
+        requesterEtaCardSentAt: true,
         request: {
           select: {
             docNumber: true,
@@ -2626,6 +2622,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     });
     const chatId = a?.request?.requester?.telegramChatId;
     if (!a || !chatId || a.releasedAt || a.driverBackAtOfficeAt) return false;
+    // already sent this cycle (stamp survives a restart — unlike the old map)
+    if (a.requesterEtaCardSentAt) return false;
     const plannedEnd = a.request.carRequest ? new Date(a.request.carRequest.endDate) : null;
     const eta = a.estimatedReturnAt ? new Date(a.estimatedReturnAt) : plannedEnd;
     return this.call('sendMessage', {
@@ -2653,8 +2651,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       },
     })
       .then((sent) => !!sent)
-      .then((ok) => {
-        if (ok) this.requesterEtaCard.set(assignmentId, Date.now());
+      .then(async (ok) => {
+        if (ok) {
+          try {
+            await this.prisma.carAssignment.update({
+              where: { id: assignmentId },
+              data: { requesterEtaCardSentAt: new Date() },
+            });
+          } catch {
+            /* card sent; stamp may retry on next call */
+          }
+        }
         return ok;
       })
       .catch(() => false);

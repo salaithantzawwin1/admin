@@ -1318,6 +1318,11 @@ export class CarsService {
           // Noted/Arrived/Back timestamps and Telegram message must not leak)
           driverNotedAt: null,
           driverArrivedAt: null,
+          // requester cards belong to the old cycle: a fresh assignment may
+          // send the ⏰ ready/ETA cards again (stamps also gate re-sends after
+          // a backend restart — see TelegramService)
+          requesterReadyAt: null,
+          requesterEtaCardSentAt: null,
           driverBackAtOfficeAt: null,
           telegramMessageId: null,
           // ...and neither may its odometer: those kilos belong to the car that
@@ -2419,6 +2424,11 @@ export class CarsService {
           requesterArrivedAt: null,
           driverNotedAt: null,
           driverArrivedAt: null,
+          // requester cards belong to the old cycle: a fresh assignment may
+          // send the ⏰ ready/ETA cards again (stamps also gate re-sends after
+          // a backend restart — see TelegramService)
+          requesterReadyAt: null,
+          requesterEtaCardSentAt: null,
           driverBackAtOfficeAt: null,
           telegramMessageId: null,
           // a different car starts its own kilo history — keeping the old
