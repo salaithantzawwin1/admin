@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, fetchAll, getToken, hasPermission } from '../api';
 import { Modal } from '../components/Modal';
@@ -7,6 +7,7 @@ import { toast } from '../components/Toast';
 import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, RowMenu, SearchPicker, Select, Textarea } from '../components/ui';
 import { fmtDate, fmtDateTime } from '../util/yangonTime';
 import { NavGlyph, type NavIconName } from '../components/NavIcons';
+import { useLatestRequest } from '../util/latestRequest';
 // trained a tab at a time, next to the fleet whose dashboards it reads — lazy so
 // the Settings chunk (everyone's page) does not carry the training screen
 const OdometerTraining = lazy(() => import('./OdometerTraining'));
@@ -269,22 +270,24 @@ export default function Settings() {
   const [histChat, setHistChat] = useState<{ chatId: string; name: string } | null>(null);
   const [histRows, setHistRows] = useState<ChatHistoryRow[] | null>(null);
   const [histError, setHistError] = useState('');
-  const histSeqRef = useRef(0); // only the newest History request may write rows/errors
-  const joinsSeqRef = useRef(0); // only the newest Joins list request may write rows/total/error
-  const budgetsSeqRef = useRef(0); // only the newest year/month request may write budget rows
-  const holidaysSeqRef = useRef(0); // only the newest holiday year may write the list
-  const countsSeqRef = useRef(0); // only the newest join-counts request may write the badges
-  const workflowsSeqRef = useRef(0); // only the newest workflow load may write the table
-  const accountsSeqRef = useRef(0); // only the newest account load may write the table
-  const tgCfgSeqRef = useRef(0); // a newer load or a save wins over an older load
-  const tgBotSeqRef = useRef(0); // bot identity — same rule
-  const pickersSeqRef = useRef(0); // user/driver pickers — same rule
+  // Every loader below can start again before the previous answer arrives (a tab,
+  // a search box, a month picker, a History dialog). Only the newest request may
+  // write its state — see util/latestRequest.
+  const histLatest = useLatestRequest();
+  const joinsLatest = useLatestRequest();
+  const budgetsLatest = useLatestRequest();
+  const holidaysLatest = useLatestRequest();
+  const countsLatest = useLatestRequest();
+  const workflowsLatest = useLatestRequest();
+  const accountsLatest = useLatestRequest();
+  const tgCfgLatest = useLatestRequest();
+  const tgBotLatest = useLatestRequest();
+  const pickersLatest = useLatestRequest();
 
   const loadJoinCounts = useCallback(() => {
-    const seq = countsSeqRef.current + 1;
-    countsSeqRef.current = seq;
+    const still = countsLatest.begin();
     api<JoinCounts>('/settings/telegram/joins/counts')
-      .then((c) => { if (countsSeqRef.current === seq) setJoinCounts(c); })
+      .then((c) => { if (still()) setJoinCounts(c); })
       .catch(() => {});
   }, []);
 
@@ -292,18 +295,17 @@ export default function Settings() {
     // always pass the status explicitly — omitting it makes the backend default to PENDING,
     // which broke the "All" tab (it silently showed only pending rows)
     setJoinsLoading(true);
-    const seq = joinsSeqRef.current + 1;
-    joinsSeqRef.current = seq;
+    const still = joinsLatest.begin();
     const qs = new URLSearchParams({ status: joinStatus, page: String(joinPage), pageSize: String(joinPageSize) });
     if (joinSearchQ) qs.set('q', joinSearchQ);
     api<JoinsPage>(`/settings/telegram/joins?${qs.toString()}`)
-      .then((pg) => { if (joinsSeqRef.current === seq) { setJoins(pg.rows); setJoinTotal(pg.total); } })
+      .then((pg) => { if (still()) { setJoins(pg.rows); setJoinTotal(pg.total); } })
       .catch((e) => {
-        if (joinsSeqRef.current !== seq) return;
+        if (!still()) return;
         setJoins([]);
         setJoinError(e instanceof Error ? e.message : 'Failed to load join requests');
       })
-      .finally(() => { if (joinsSeqRef.current === seq) setJoinsLoading(false); });
+      .finally(() => { if (still()) setJoinsLoading(false); });
   }, [joinStatus, joinPage, joinPageSize, joinSearchQ]);
 
   const load = useCallback(() => {
@@ -351,15 +353,14 @@ export default function Settings() {
   // ---------- Approval Workflows (amount bands, design §8) ----------
   const loadWorkflows = useCallback(() => {
     setWfLoading(true); setWfError('');
-    const seq = workflowsSeqRef.current + 1;
-    workflowsSeqRef.current = seq;
+    const still = workflowsLatest.begin();
     Promise.all([
       api<Wf[]>('/workflows'),
       api<string[]>('/workflows/modules'),
     ])
-      .then(([wfs, mods]) => { if (workflowsSeqRef.current === seq) { setWorkflows(wfs); setWfModules(mods); } })
-      .catch((e) => { if (workflowsSeqRef.current === seq) setWfError(e instanceof Error ? e.message : 'Failed to load workflows'); })
-      .finally(() => { if (workflowsSeqRef.current === seq) setWfLoading(false); });
+      .then(([wfs, mods]) => { if (still()) { setWorkflows(wfs); setWfModules(mods); } })
+      .catch((e) => { if (still()) setWfError(e instanceof Error ? e.message : 'Failed to load workflows'); })
+      .finally(() => { if (still()) setWfLoading(false); });
   }, []);
 
   useEffect(() => {
@@ -369,11 +370,10 @@ export default function Settings() {
 
   // ---------- Monthly budgets (R7, §9) loader ----------
   const loadBudgets = useCallback(() => {
-    const seq = budgetsSeqRef.current + 1;
-    budgetsSeqRef.current = seq;
+    const still = budgetsLatest.begin();
     api<BudgetRow[]>(`/budgets?year=${budgetYear}&month=${budgetMonth}`)
-      .then((rows) => { if (budgetsSeqRef.current === seq) setBudgets(rows); })
-      .catch((e) => { if (budgetsSeqRef.current === seq) setBudgetError(e.message); });
+      .then((rows) => { if (still()) setBudgets(rows); })
+      .catch((e) => { if (still()) setBudgetError(e.message); });
   }, [budgetYear, budgetMonth]);
 
   /** CSV export of the visible month — same pattern as the Inventory
@@ -413,13 +413,12 @@ export default function Settings() {
   // ---------- Chart of accounts (Account master CRUD) ----------
   const loadAccounts = useCallback(() => {
     setAcctLoading(true);
-    const seq = accountsSeqRef.current + 1;
-    accountsSeqRef.current = seq;
+    const still = accountsLatest.begin();
     // ?all=1 includes inactive rows — the management table must show them
     api<AcctRow[]>('/procurement/accounts?all=1')
-      .then((rows) => { if (accountsSeqRef.current === seq) setAccts(rows); })
-      .catch((e) => { if (accountsSeqRef.current === seq) setAcctError(e.message); })
-      .finally(() => { if (accountsSeqRef.current === seq) setAcctLoading(false); });
+      .then((rows) => { if (still()) setAccts(rows); })
+      .catch((e) => { if (still()) setAcctError(e.message); })
+      .finally(() => { if (still()) setAcctLoading(false); });
   }, []);
 
   useEffect(() => {
@@ -586,20 +585,20 @@ export default function Settings() {
   useEffect(() => {
     // the token is masked in the response; the field starts empty so nothing is
     // saved back unless the admin actually types a new one
-    const cfgSeq = tgCfgSeqRef.current + 1; tgCfgSeqRef.current = cfgSeq;
-    const botSeq = tgBotSeqRef.current + 1; tgBotSeqRef.current = botSeq;
-    const pickSeq = pickersSeqRef.current + 1; pickersSeqRef.current = pickSeq;
+    const stillCfg = tgCfgLatest.begin();
+    const stillBot = tgBotLatest.begin();
+    const stillPick = pickersLatest.begin();
     api<TelegramConfig>('/settings/telegram')
-      .then((c) => { if (tgCfgSeqRef.current === cfgSeq) { setTgCfg({ ...c, botToken: '' }); setDmBaseline({ ...(c.driverTemplates ?? {}) }); } })
-      .catch((e) => { if (tgCfgSeqRef.current === cfgSeq) setTgError(e.message); });
+      .then((c) => { if (stillCfg()) { setTgCfg({ ...c, botToken: '' }); setDmBaseline({ ...(c.driverTemplates ?? {}) }); } })
+      .catch((e) => { if (stillCfg()) setTgError(e.message); });
     api<{ botUsername: string | null; configured: boolean }>('/telegram/me')
-      .then((b) => { if (tgBotSeqRef.current === botSeq) setTgBot({ botUsername: b.botUsername, configured: b.configured }); })
+      .then((b) => { if (stillBot()) setTgBot({ botUsername: b.botUsername, configured: b.configured }); })
       .catch(() => {});
     loadJoins();
     if (tab === 'joins') loadJoinCounts();
     if (tab === 'telegram' || tab === 'joins') {
-      fetchAll<PickUser>('/users').then((u) => { if (pickersSeqRef.current === pickSeq) setJoinUsers(u); }).catch(() => {});
-      api<PickDriver[]>('/fleet/drivers').then((d) => { if (pickersSeqRef.current === pickSeq) setJoinDrivers(d); }).catch(() => {});
+      fetchAll<PickUser>('/users').then((u) => { if (stillPick()) setJoinUsers(u); }).catch(() => {});
+      api<PickDriver[]>('/fleet/drivers').then((d) => { if (stillPick()) setJoinDrivers(d); }).catch(() => {});
     }
   }, [loadJoins, loadJoinCounts, tab]);
 
@@ -753,7 +752,7 @@ export default function Settings() {
         // an empty field means "keep the stored token" — never blank it by accident
         body: { enabled: tgCfg.enabled, ...(typed ? { botToken: typed } : {}), ...(tgCfg.odoReject ? { odoReject: tgCfg.odoReject } : {}), ...(tgCfg.driverTemplates ? { driverTemplates: tgCfg.driverTemplates } : {}) },
       });
-      tgCfgSeqRef.current += 1; // a load that started before the save must not overwrite it
+      tgCfgLatest.cancel(); // a load that started before the save must not overwrite it
       setTgCfg({ ...saved, botToken: '' });
       setDmBaseline({ ...(saved.driverTemplates ?? {}) });
       setTgMsg('Telegram settings saved');
@@ -784,11 +783,10 @@ export default function Settings() {
     setHolDirty(false);
     setHolMsg('');
     setHolError('');
-    const seq = holidaysSeqRef.current + 1;
-    holidaysSeqRef.current = seq;
+    const still = holidaysLatest.begin();
     api<Holiday[]>(`/settings/holidays/${holYear}`)
-      .then((list) => { if (holidaysSeqRef.current === seq) setHolidays(list); })
-      .catch((e) => { if (holidaysSeqRef.current === seq) setHolError(e instanceof Error ? e.message : 'Failed to load holidays'); });
+      .then((list) => { if (still()) setHolidays(list); })
+      .catch((e) => { if (still()) setHolError(e instanceof Error ? e.message : 'Failed to load holidays'); });
   }, [holYear]);
 
   useEffect(loadHolidays, [loadHolidays]);
@@ -1829,7 +1827,15 @@ export default function Settings() {
                             items={[
                               {
                                 label: 'History',
-                                onClick: () => { const seq = histSeqRef.current + 1; histSeqRef.current = seq; setHistChat({ chatId: j.chatId, name: j.displayName ?? j.chatId }); setHistRows(null); setHistError(''); api<ChatHistoryRow[]>(`/settings/telegram/chats/${encodeURIComponent(j.chatId)}/history`).then((rows) => { if (histSeqRef.current === seq) setHistRows(Array.isArray(rows) ? rows : []); }).catch((e) => { if (histSeqRef.current === seq) setHistError(e instanceof Error ? e.message : 'Failed to load bind history'); }); },
+                                onClick: () => {
+                                  setHistChat({ chatId: j.chatId, name: j.displayName ?? j.chatId });
+                                  setHistRows(null);
+                                  setHistError('');
+                                  const still = histLatest.begin();
+                                  api<ChatHistoryRow[]>(`/settings/telegram/chats/${encodeURIComponent(j.chatId)}/history`)
+                                    .then((rows) => { if (still()) setHistRows(Array.isArray(rows) ? rows : []); })
+                                    .catch((e) => { if (still()) setHistError(e instanceof Error ? e.message : 'Failed to load bind history'); });
+                                },
                               },
                               ...((j.status === 'PENDING' || j.status === 'APPROVED') && !editing
                                 ? [{
@@ -1989,11 +1995,11 @@ export default function Settings() {
       )}
 
         {histChat && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => { histSeqRef.current += 1; setHistChat(null); }}>
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => { histLatest.cancel(); setHistChat(null); }}>
           <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full max-h-[85vh] overflow-auto p-5" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-3">
               <h3 className="font-semibold text-gray-800">Bind history — {histChat.name} <span className="text-gray-400 font-normal text-sm">chat {histChat.chatId}</span></h3>
-              <Button variant="ghost" onClick={() => { histSeqRef.current += 1; setHistChat(null); }}><NavGlyph name="x" className="h-4 w-4" /></Button>
+              <Button variant="ghost" onClick={() => { histLatest.cancel(); setHistChat(null); }}><NavGlyph name="x" className="h-4 w-4" /></Button>
             </div>
             {histError && <div className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{histError}</div>}
             {!histError && !histRows && <div className="py-10 text-center text-sm text-gray-400" role="status">Loading bind history…</div>}
