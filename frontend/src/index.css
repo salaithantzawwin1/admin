@@ -285,7 +285,7 @@ html::-webkit-scrollbar-thumb:hover {
     max-width: 100% !important;
     margin: 0.75em auto !important;
   }
-  .rich-content figure[style*="float: left"], .rich-content figure[style*="float: right"] { width: auto !important; }
+  .rich-content figure[style*="float: left"]:has(> img[width]), .rich-content figure[style*="float: right"]:has(> img[width]) { width: 100% !important; }
   .rich-content figure[style*="float: left"] img, .rich-content figure[style*="float: right"] img,
   .rich-content figure > img { width: 100% !important; }
 }
