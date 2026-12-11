@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, getUser } from '../api';
 import { Badge, Button, Card, Empty, Input, PageHeader, RowMenu, Select, Table, statusColor } from '../components/ui';
 import { fmtDateTime } from '../util/yangonTime';
@@ -62,6 +62,7 @@ export default function Users() {
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const loadSeqRef = useRef(0); // only the newest search/filter/page request may write the table
 
   // one request per pause, not one per keystroke
   useEffect(() => {
@@ -83,14 +84,16 @@ export default function Users() {
 
   const load = useCallback(() => {
     setLoading(true);
+    const seq = loadSeqRef.current + 1;
+    loadSeqRef.current = seq;
     const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
     if (debouncedQ) params.set('q', debouncedQ);
     if (roleFilter) params.set('role', roleFilter);
     if (statusFilter) params.set('status', statusFilter);
     api<{ items: UserRow[]; total: number }>(`/users?${params}`)
-      .then((r) => { setRows(r.items); setTotal(r.total); })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+      .then((r) => { if (loadSeqRef.current === seq) { setRows(r.items); setTotal(r.total); } })
+      .catch((e) => { if (loadSeqRef.current === seq) setError(e.message); })
+      .finally(() => { if (loadSeqRef.current === seq) setLoading(false); });
   }, [page, debouncedQ, roleFilter, statusFilter]);
 
   useEffect(load, [load]);

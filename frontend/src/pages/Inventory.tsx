@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { NavGlyph, type NavIconName } from '../components/NavIcons';
 import { api, ApiError, getToken, hasPermission } from '../api';
@@ -317,15 +317,21 @@ export default function Inventory() {
   const [imgBusy, setImgBusy] = useState(false);
   const [imgError, setImgError] = useState('');
 
+  const itemsSeqRef = useRef(0); // only the newest item load may write the lists
+  const spendSeqRef = useRef(0); // only the newest spend month may write the chart
+  const useSeqRef = useRef(0); // only the newest usage month may write the usage tab
+
   const load = useCallback(() => {
-    api<Item[]>('/inventory/items').then(setItems).catch((e) => setError(e.message));
+    const seq = itemsSeqRef.current + 1;
+    itemsSeqRef.current = seq;
+    api<Item[]>('/inventory/items').then((v) => { if (itemsSeqRef.current === seq) setItems(v); }).catch((e) => { if (itemsSeqRef.current === seq) setError(e.message); });
     if (canReadOwn) {
-      api<MyRequest[]>('/inventory/requests/mine').then(setMine).catch(() => setMine([]));
+      api<MyRequest[]>('/inventory/requests/mine').then((v) => { if (itemsSeqRef.current === seq) setMine(v); }).catch(() => { if (itemsSeqRef.current === seq) setMine([]); });
     } else {
       setMine([]);
     }
     if (hasPermission('inventory.manage')) {
-      api<PendingRequest[]>('/inventory/requests/pending').then(setPending).catch(() => setPending([]));
+      api<PendingRequest[]>('/inventory/requests/pending').then((v) => { if (itemsSeqRef.current === seq) setPending(v); }).catch(() => { if (itemsSeqRef.current === seq) setPending([]); });
     }
   }, [canReadOwn]);
   useEffect(load, [load]);
@@ -333,15 +339,19 @@ export default function Inventory() {
   useEffect(() => {
     if (!canManage) return;
     const w = spendWindow(spendMonth);
-    api<Spending>(`/inventory/spending?start=${w.start}&end=${w.end}`).then(setSpending).catch(() => setSpending(null));
-    api<ReorderRow[]>('/inventory/reorder-suggestions').then(setReorder).catch(() => setReorder([]));
+    const seq = spendSeqRef.current + 1;
+    spendSeqRef.current = seq;
+    api<Spending>(`/inventory/spending?start=${w.start}&end=${w.end}`).then((v) => { if (spendSeqRef.current === seq) setSpending(v); }).catch(() => { if (spendSeqRef.current === seq) setSpending(null); });
+    api<ReorderRow[]>('/inventory/reorder-suggestions').then((v) => { if (spendSeqRef.current === seq) setReorder(v); }).catch(() => { if (spendSeqRef.current === seq) setReorder([]); });
   }, [spendMonth, canManage]);
 
   // supply consumption for the management "Usage" tab — loaded on demand
   useEffect(() => {
     if (!canManage || mgmtTab !== 'usage') return;
     const w = spendWindow(useMonth);
-    api<Consumption>(`/inventory/consumption?start=${w.start}&end=${w.end}`).then(setConsumption).catch(() => setConsumption(null));
+    const seq = useSeqRef.current + 1;
+    useSeqRef.current = seq;
+    api<Consumption>(`/inventory/consumption?start=${w.start}&end=${w.end}`).then((v) => { if (useSeqRef.current === seq) setConsumption(v); }).catch(() => { if (useSeqRef.current === seq) setConsumption(null); });
   }, [useMonth, mgmtTab, canManage]);
 
   // accounts feed the purchase's budget classification — optional, so a

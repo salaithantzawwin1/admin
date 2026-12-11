@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, fetchAll, hasPermission } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -267,24 +267,29 @@ export default function Fleet() {
   const mainSub: 'vehicles' | 'drivers' = searchParams.get('sub') === 'drivers' ? 'drivers' : 'vehicles';
   const setMainSub = (sub: 'vehicles' | 'drivers') => setSearchParams(sub === 'vehicles' ? {} : { tab: 'main', sub }, { replace: false });
 
+  const fleetSeqRef = useRef(0); // only the newest fleet load (manual or live push) may write
+
   const load = useCallback(() => {
-    api<Vehicle[]>('/fleet/vehicles').then(setVehicles).catch((e) => setError(e.message));
-    api<Driver[]>('/fleet/drivers').then(setDrivers).catch(() => {});
-    api<Absence[]>('/fleet/absences').then(setAbsences).catch(() => {});
-    api<VUnavail[]>('/fleet/vehicles/unavailabilities').then(setVUnavails).catch(() => {});
-    api<VehicleTypeRow[]>('/fleet/vehicle-types').then(setTypes).catch(() => {});
-    api<FleetDocType[]>('/fleet/document-types?all=true').then(setDocTypes).catch(() => {});
-    api<Timetable>('/settings/timetable').then(setTimetable).catch(() => {});
+    const seq = fleetSeqRef.current + 1;
+    fleetSeqRef.current = seq;
+    const ok = () => fleetSeqRef.current === seq;
+    api<Vehicle[]>('/fleet/vehicles').then((v) => { if (ok()) setVehicles(v); }).catch((e) => { if (ok()) setError(e.message); });
+    api<Driver[]>('/fleet/drivers').then((v) => { if (ok()) setDrivers(v); }).catch(() => {});
+    api<Absence[]>('/fleet/absences').then((v) => { if (ok()) setAbsences(v); }).catch(() => {});
+    api<VUnavail[]>('/fleet/vehicles/unavailabilities').then((v) => { if (ok()) setVUnavails(v); }).catch(() => {});
+    api<VehicleTypeRow[]>('/fleet/vehicle-types').then((v) => { if (ok()) setTypes(v); }).catch(() => {});
+    api<FleetDocType[]>('/fleet/document-types?all=true').then((v) => { if (ok()) setDocTypes(v); }).catch(() => {});
+    api<Timetable>('/settings/timetable').then((v) => { if (ok()) setTimetable(v); }).catch(() => {});
     if (hasPermission('fleet.manage')) {
       api<TgBinding[]>('/fleet/drivers/telegram-bindings')
-        .then((list) => setBindings(Object.fromEntries(list.map((b) => [b.id, b]))))
+        .then((list) => { if (ok()) setBindings(Object.fromEntries(list.map((b) => [b.id, b]))); })
         .catch(() => {});
       // every employee, not the first page — a later one must still be pickable
       fetchAll<{ id: string; employeeNo: string; fullName: string }>('/org/employees')
-        .then(setEmpOptions)
+        .then((v) => { if (ok()) setEmpOptions(v); })
         .catch(() => {});
       api<DeptOption[] | { items?: DeptOption[] }>('/org/departments')
-        .then((r) => setDeptOptions(Array.isArray(r) ? r : (r.items ?? [])))
+        .then((r) => { if (ok()) setDeptOptions(Array.isArray(r) ? r : (r.items ?? [])); })
         .catch(() => {});
     }
   }, []);

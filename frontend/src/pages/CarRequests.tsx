@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { NavGlyph } from '../components/NavIcons';
 import { api, getToken, hasPermission } from '../api';
@@ -281,7 +281,11 @@ export default function CarRequests() {
   const canSeeFleet = hasPermission('fleet.read');
   const canSeeQueue = canAssign && canSeeFleet;
 
+  const loadSeqRef = useRef(0); // only the newest search/filter/page request may write the lists
+
   const load = useCallback(() => {
+    const seq = loadSeqRef.current + 1;
+    loadSeqRef.current = seq;
     // cars.assign holders (Administration) see every car request; requesters see their own only
     const fq = new URLSearchParams();
     if (filters.q) fq.set('q', filters.q);
@@ -292,22 +296,23 @@ export default function CarRequests() {
       `/requests?page=${page}&pageSize=${CAR_PAGE_SIZE}&docType=CAR_REQUEST${canAssign ? '' : '&scope=mine'}${filterQs ? `&${filterQs}` : ''}`,
     )
       .then((r) => {
+        if (loadSeqRef.current !== seq) return;
         setRows(r.items);
         setTotal(r.total ?? r.items.length);
         // the last row of a page can disappear (cancel / complete elsewhere) — step back
         if (r.items.length === 0 && page > 1) setPage((p) => Math.max(1, p - 1));
       })
-      .catch((e) => setError(e.message));
-    api<FleetVehicle[]>('/cars/fleet-overview').then(setFleet).catch(() => setFleet([]));
+      .catch((e) => { if (loadSeqRef.current === seq) setError(e.message); });
+    api<FleetVehicle[]>('/cars/fleet-overview').then((v) => { if (loadSeqRef.current === seq) setFleet(v); }).catch(() => { if (loadSeqRef.current === seq) setFleet([]); });
     // optional manager ack — the backend returns rows only for the requester's
     // department manager, so an empty list renders nothing for everyone else
-    api<ManagerAckRow[]>('/cars/manager-acks/pending').then(setAcks).catch(() => setAcks([]));
+    api<ManagerAckRow[]>('/cars/manager-acks/pending').then((v) => { if (loadSeqRef.current === seq) setAcks(v); }).catch(() => { if (loadSeqRef.current === seq) setAcks([]); });
     if (canAssign && canSeeFleet) {
       api<QueueRow[]>('/cars/requests/approved-unassigned')
-        .then(setQueue)
-        .catch(() => setQueue([]));
+        .then((v) => { if (loadSeqRef.current === seq) setQueue(v); })
+        .catch(() => { if (loadSeqRef.current === seq) setQueue([]); });
       // shift-handover summary (next Administration shift picks up from here)
-      api<Handover>('/cars/handover').then(setHandover).catch(() => setHandover(null));
+      api<Handover>('/cars/handover').then((v) => { if (loadSeqRef.current === seq) setHandover(v); }).catch(() => { if (loadSeqRef.current === seq) setHandover(null); });
     }
   }, [page, canAssign, canSeeFleet, filters.q, filters.departmentId, filters.driverId]);
 
