@@ -368,6 +368,9 @@ function PricingModal({ row, onClose, onDone }: { row: PrRow; onClose: () => voi
 }
 
 function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
+  // the OSR link list is /inventory/requests/mine (`requests.read.own` on the
+  // backend) — a buyer without it must not fire a request that answers 403
+  const canReadOwn = hasPermission('requests.read.own');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [priority, setPriority] = useState('NORMAL');
@@ -392,6 +395,7 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
 
   // my approved supply requests still waiting for items — candidates for the link
   useEffect(() => {
+    if (!canReadOwn) return;
     api<any[]>('/inventory/requests/mine')
       .then((rows) => setOsrOptions(
         (rows ?? [])
@@ -405,7 +409,7 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
           })),
       ))
       .catch(() => setOsrOptions([]));
-  }, []);
+  }, [canReadOwn]);
 
   useEffect(() => {
     api<CatalogItem[]>('/inventory/items')
@@ -612,7 +616,13 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
             </div>
           )}
         </div>
-        {osrOptions.length > 0 && (
+        {!canReadOwn && (
+          <p className="text-xs text-amber-600">
+            Linking this purchase to an office supply request needs the <b>requests.read.own</b> permission —
+            the list shows your own approved supply requests.
+          </p>
+        )}
+        {canReadOwn && osrOptions.length > 0 && (
           <div>
             <label htmlFor="pr-supply-request" className="text-xs text-gray-500 block mb-1">Buying for an office supply request (optional)</label>
             <Select id="pr-supply-request" value={sourceOsr} onChange={(e) => setSourceOsr(e.target.value)}>

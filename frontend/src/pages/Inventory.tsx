@@ -209,6 +209,10 @@ const fmtMoney = (n: number) => n.toLocaleString(undefined, { maximumFractionDig
 
 export default function Inventory() {
   const canManage = hasPermission('inventory.manage');
+  // /inventory/requests/mine is `requests.read.own` on the backend — a role
+  // with inventory.read need not hold it, so the list is asked for only when
+  // it can succeed.
+  const canReadOwn = hasPermission('requests.read.own');
   // active tab lives in the URL (?tab=purchases) so refresh / back / shared links keep it
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab') as Tab | null;
@@ -315,11 +319,15 @@ export default function Inventory() {
 
   const load = useCallback(() => {
     api<Item[]>('/inventory/items').then(setItems).catch((e) => setError(e.message));
-    api<MyRequest[]>('/inventory/requests/mine').then(setMine).catch(() => setMine([]));
+    if (canReadOwn) {
+      api<MyRequest[]>('/inventory/requests/mine').then(setMine).catch(() => setMine([]));
+    } else {
+      setMine([]);
+    }
     if (hasPermission('inventory.manage')) {
       api<PendingRequest[]>('/inventory/requests/pending').then(setPending).catch(() => setPending([]));
     }
-  }, []);
+  }, [canReadOwn]);
   useEffect(load, [load]);
 
   useEffect(() => {
@@ -1105,7 +1113,12 @@ export default function Inventory() {
 
           <Card>
             <h2 className="font-semibold text-gray-800 mb-3 text-sm uppercase tracking-wide px-5 pt-5">My supply requests</h2>
-            {mine.length === 0 ? (
+            {!canReadOwn ? (
+              <div className="px-5 pb-5 text-xs text-amber-600">
+                Your own supply requests need the <b>requests.read.own</b> permission — ask an administrator
+                to grant it to see this list.
+              </div>
+            ) : mine.length === 0 ? (
               <Empty label="No supply requests yet" />
             ) : (
               <table className="w-full text-sm">

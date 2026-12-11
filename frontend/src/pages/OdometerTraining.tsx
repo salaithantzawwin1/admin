@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, getToken } from '../api';
+import { api, getToken, hasPermission } from '../api';
 import { PageHeader, Card, Button, Badge } from '../components/ui';
 
 /**
@@ -70,6 +70,11 @@ function normalize(a: { x: number; y: number }, b: { x: number; y: number }): Bo
 }
 
 export default function OdometerTraining({ embedded = false }: { embedded?: boolean } = {}) {
+  // The training routes are `cars.assign` on the backend: without it both
+  // fetches answer 403, so do not call them at all (the Settings tab that
+  // holds this screen is hidden by the same permission, but a bookmarked
+  // ?tab=odometer URL still mounts it).
+  const canTrain = hasPermission('cars.assign');
   const [stats, setStats] = useState<Stats | null>(null);
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [selected, setSelected] = useState<Photo | null>(null);
@@ -83,17 +88,19 @@ export default function OdometerTraining({ embedded = false }: { embedded?: bool
   const dragFrom = useRef<{ x: number; y: number } | null>(null);
 
   const load = useCallback(async () => {
+    if (!canTrain) return;
     const [s, p] = await Promise.all([
       api<Stats>('/cars/odometer/training/stats'),
       api<Photo[]>('/cars/odometer/training/photos?limit=40'),
     ]);
     setStats(s);
     setPhotos(p);
-  }, []);
+  }, [canTrain]);
 
   useEffect(() => {
+    if (!canTrain) return;
     load().catch((e: Error) => setError(e.message));
-  }, [load]);
+  }, [load, canTrain]);
 
   // The photo endpoint is Bearer-protected, so an <img src> gets a 401: fetch the
   // bytes with the session token and show them from an object URL instead.
@@ -203,6 +210,23 @@ export default function OdometerTraining({ embedded = false }: { embedded?: bool
 
   const digits = analysis?.digits ?? [];
   const glyphCount = digits.length;
+
+  if (!canTrain) {
+    return (
+      <div>
+        {!embedded && (
+          <PageHeader
+            title="Odometer training"
+            subtitle="Teach the offline reader this fleet's seven-segment displays — no API key, no internet."
+          />
+        )}
+        <Card className="p-5 text-xs text-amber-600">
+          The odometer training screen needs the <b>cars.assign</b> permission — it labels the dashboard
+          photos that teach the offline reader.
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div>
