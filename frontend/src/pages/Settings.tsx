@@ -529,7 +529,7 @@ export default function Settings() {
     // the token is masked in the response; the field starts empty so nothing is
     // saved back unless the admin actually types a new one
     api<TelegramConfig>('/settings/telegram')
-      .then((c) => setTgCfg({ ...c, botToken: '' }))
+      .then((c) => { setTgCfg({ ...c, botToken: '' }); setDmBaseline({ ...(c.driverTemplates ?? {}) }); })
       .catch((e) => setTgError(e.message));
     api<{ botUsername: string | null; configured: boolean }>('/telegram/me')
       .then((b) => setTgBot({ botUsername: b.botUsername, configured: b.configured }))
@@ -663,10 +663,16 @@ export default function Settings() {
     setTgError('');
   };
 
+  // The API returns all 52 built-in lines merged over any saved overrides, so a
+  // non-empty line alone does not mean "custom". A field counts as changed only
+  // when its text differs from the line as first loaded (dmBaseline).
+  const [dmBaseline, setDmBaseline] = useState<Record<string, string>>({});
+  const dmBaselineRef = useMemo(() => dmBaseline, [dmBaseline]);
   const dmChangedKeys = useMemo(() => {
     const t = tgCfg?.driverTemplates ?? {};
-    return Object.keys(t).filter((k) => (t[k] ?? '').trim() !== '');
-  }, [tgCfg?.driverTemplates]);
+    const keys = DRIVER_GROUPS.flatMap((g) => g.subs.flatMap((x) => x.fields.map(([k]) => k)));
+    return keys.filter((k) => (t[k] ?? '') !== (dmBaselineRef[k] ?? ''));
+  }, [tgCfg?.driverTemplates, dmBaselineRef]);
   const dmHasChanges = dmChangedKeys.length > 0;
   const dmSearchLc = dmSearch.trim().toLowerCase();
   const dmMatches = (key: string, label: string) =>
@@ -685,6 +691,7 @@ export default function Settings() {
         body: { enabled: tgCfg.enabled, ...(typed ? { botToken: typed } : {}), ...(tgCfg.odoReject ? { odoReject: tgCfg.odoReject } : {}), ...(tgCfg.driverTemplates ? { driverTemplates: tgCfg.driverTemplates } : {}) },
       });
       setTgCfg({ ...saved, botToken: '' });
+      setDmBaseline({ ...(saved.driverTemplates ?? {}) });
       setTgMsg('Telegram settings saved');
     } catch (e) {
       setTgError(e instanceof Error ? e.message : 'Failed to save Telegram settings');
