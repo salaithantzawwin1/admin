@@ -273,9 +273,19 @@ export default function Settings() {
   const joinsSeqRef = useRef(0); // only the newest Joins list request may write rows/total/error
   const budgetsSeqRef = useRef(0); // only the newest year/month request may write budget rows
   const holidaysSeqRef = useRef(0); // only the newest holiday year may write the list
+  const countsSeqRef = useRef(0); // only the newest join-counts request may write the badges
+  const workflowsSeqRef = useRef(0); // only the newest workflow load may write the table
+  const accountsSeqRef = useRef(0); // only the newest account load may write the table
+  const tgCfgSeqRef = useRef(0); // a newer load or a save wins over an older load
+  const tgBotSeqRef = useRef(0); // bot identity — same rule
+  const pickersSeqRef = useRef(0); // user/driver pickers — same rule
 
   const loadJoinCounts = useCallback(() => {
-    api<JoinCounts>('/settings/telegram/joins/counts').then(setJoinCounts).catch(() => {});
+    const seq = countsSeqRef.current + 1;
+    countsSeqRef.current = seq;
+    api<JoinCounts>('/settings/telegram/joins/counts')
+      .then((c) => { if (countsSeqRef.current === seq) setJoinCounts(c); })
+      .catch(() => {});
   }, []);
 
   const loadJoins = useCallback(() => {
@@ -341,13 +351,15 @@ export default function Settings() {
   // ---------- Approval Workflows (amount bands, design §8) ----------
   const loadWorkflows = useCallback(() => {
     setWfLoading(true); setWfError('');
+    const seq = workflowsSeqRef.current + 1;
+    workflowsSeqRef.current = seq;
     Promise.all([
       api<Wf[]>('/workflows'),
       api<string[]>('/workflows/modules'),
     ])
-      .then(([wfs, mods]) => { setWorkflows(wfs); setWfModules(mods); })
-      .catch((e) => setWfError(e instanceof Error ? e.message : 'Failed to load workflows'))
-      .finally(() => setWfLoading(false));
+      .then(([wfs, mods]) => { if (workflowsSeqRef.current === seq) { setWorkflows(wfs); setWfModules(mods); } })
+      .catch((e) => { if (workflowsSeqRef.current === seq) setWfError(e instanceof Error ? e.message : 'Failed to load workflows'); })
+      .finally(() => { if (workflowsSeqRef.current === seq) setWfLoading(false); });
   }, []);
 
   useEffect(() => {
@@ -401,11 +413,13 @@ export default function Settings() {
   // ---------- Chart of accounts (Account master CRUD) ----------
   const loadAccounts = useCallback(() => {
     setAcctLoading(true);
+    const seq = accountsSeqRef.current + 1;
+    accountsSeqRef.current = seq;
     // ?all=1 includes inactive rows — the management table must show them
     api<AcctRow[]>('/procurement/accounts?all=1')
-      .then(setAccts)
-      .catch((e) => setAcctError(e.message))
-      .finally(() => setAcctLoading(false));
+      .then((rows) => { if (accountsSeqRef.current === seq) setAccts(rows); })
+      .catch((e) => { if (accountsSeqRef.current === seq) setAcctError(e.message); })
+      .finally(() => { if (accountsSeqRef.current === seq) setAcctLoading(false); });
   }, []);
 
   useEffect(() => {
@@ -572,17 +586,20 @@ export default function Settings() {
   useEffect(() => {
     // the token is masked in the response; the field starts empty so nothing is
     // saved back unless the admin actually types a new one
+    const cfgSeq = tgCfgSeqRef.current + 1; tgCfgSeqRef.current = cfgSeq;
+    const botSeq = tgBotSeqRef.current + 1; tgBotSeqRef.current = botSeq;
+    const pickSeq = pickersSeqRef.current + 1; pickersSeqRef.current = pickSeq;
     api<TelegramConfig>('/settings/telegram')
-      .then((c) => { setTgCfg({ ...c, botToken: '' }); setDmBaseline({ ...(c.driverTemplates ?? {}) }); })
-      .catch((e) => setTgError(e.message));
+      .then((c) => { if (tgCfgSeqRef.current === cfgSeq) { setTgCfg({ ...c, botToken: '' }); setDmBaseline({ ...(c.driverTemplates ?? {}) }); } })
+      .catch((e) => { if (tgCfgSeqRef.current === cfgSeq) setTgError(e.message); });
     api<{ botUsername: string | null; configured: boolean }>('/telegram/me')
-      .then((b) => setTgBot({ botUsername: b.botUsername, configured: b.configured }))
+      .then((b) => { if (tgBotSeqRef.current === botSeq) setTgBot({ botUsername: b.botUsername, configured: b.configured }); })
       .catch(() => {});
     loadJoins();
     if (tab === 'joins') loadJoinCounts();
     if (tab === 'telegram' || tab === 'joins') {
-      fetchAll<PickUser>('/users').then(setJoinUsers).catch(() => {});
-      api<PickDriver[]>('/fleet/drivers').then(setJoinDrivers).catch(() => {});
+      fetchAll<PickUser>('/users').then((u) => { if (pickersSeqRef.current === pickSeq) setJoinUsers(u); }).catch(() => {});
+      api<PickDriver[]>('/fleet/drivers').then((d) => { if (pickersSeqRef.current === pickSeq) setJoinDrivers(d); }).catch(() => {});
     }
   }, [loadJoins, loadJoinCounts, tab]);
 
@@ -736,6 +753,7 @@ export default function Settings() {
         // an empty field means "keep the stored token" — never blank it by accident
         body: { enabled: tgCfg.enabled, ...(typed ? { botToken: typed } : {}), ...(tgCfg.odoReject ? { odoReject: tgCfg.odoReject } : {}), ...(tgCfg.driverTemplates ? { driverTemplates: tgCfg.driverTemplates } : {}) },
       });
+      tgCfgSeqRef.current += 1; // a load that started before the save must not overwrite it
       setTgCfg({ ...saved, botToken: '' });
       setDmBaseline({ ...(saved.driverTemplates ?? {}) });
       setTgMsg('Telegram settings saved');
