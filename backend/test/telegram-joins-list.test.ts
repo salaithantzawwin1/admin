@@ -255,6 +255,24 @@ const expectedPending = JOINS.filter((j) => j.status === 'PENDING').length;
     await new Promise((res) => setTimeout(res, 50));
     assert.ok(calls > before, 'the background refresh still runs');
   });
+
+  await test('rows that already have a display name never trigger a background refresh', async () => {
+    let calls = 0;
+    const named = genJoins(4).map((j) => ({ ...j, tgUsername: null, displayName: `Named ${j.chatId}` }));
+    const svc3: any = makeService(named, [], []);
+    svc3.refreshJoinProfile = async () => { calls++; return null; };
+    const r: any = await svc3.listJoins('ALL', { page: 1, pageSize: 50 });
+    await new Promise((res) => setTimeout(res, 50));
+    assert.strictEqual(r.rows.length, 4);
+    assert.strictEqual(calls, 0, 'no getChat when displayName already exists, even if tgUsername is null');
+    // the name-less rows still get the background refresh, and only once each
+    const mixed = [...named, { ...genJoins(1)[0], id: '00000000-0000-4000-8000-000000009999', tgUsername: null, displayName: null }];
+    const svc4: any = makeService(mixed, [], []);
+    svc4.refreshJoinProfile = async () => { calls++; return null; };
+    await svc4.listJoins('ALL', { page: 1, pageSize: 50 });
+    await new Promise((res) => setTimeout(res, 50));
+    assert.strictEqual(calls, 1, 'only the row without a display name is refreshed');
+  });
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) process.exit(1);
 })();

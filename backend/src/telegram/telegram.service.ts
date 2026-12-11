@@ -751,7 +751,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     tgUsername: string | null;
     displayName: string | null;
   }) {
-    if (j.tgUsername && j.displayName) return null;
+    if (j.displayName) return null;
     try {
       const chat = await this.call<{
         username?: string;
@@ -844,7 +844,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     let budget = 20;
     void Promise.all(
       rows.map(async (j) => {
-        if ((j.tgUsername && j.displayName) || budget <= 0) return;
+        if (j.displayName || budget <= 0) return;
         budget -= 1;
         await this.refreshJoinProfile(j);
       }),
