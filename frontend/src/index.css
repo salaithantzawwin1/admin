@@ -234,6 +234,8 @@ html::-webkit-scrollbar-thumb:hover {
 .rich-content figure > img[width="95%"] { width: 95% !important; }
 .rich-content figure > img[width="100%"] { width: 100% !important; }
 
+.rich-content figure:has(> img[width]) { width: fit-content !important; max-width: 100% !important; margin-left: auto !important; margin-right: auto !important; }
+
 /* Photo grid in announcement detail views */
 .ann-gallery {
   display: grid;
