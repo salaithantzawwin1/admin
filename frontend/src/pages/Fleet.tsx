@@ -1441,7 +1441,7 @@ export default function Fleet() {
                       className="flex items-center gap-1 text-[10px] font-semibold text-red-600 whitespace-nowrap"
                       title={v.dispatchBlockReason ?? ''}
                     >
-                      <NavGlyph name="ban" className="w-3 h-3 shrink-0" />
+                      <NavGlyph name="ban" className="w-3.5 h-3.5 shrink-0" />
                       <span>blocked</span>
                     </div>
                   )}
@@ -1457,7 +1457,7 @@ export default function Fleet() {
                   ].filter(Boolean).join(' · ') || '—'}
                   {v.vin ? (
                     <span className="inline-flex items-center gap-1 align-middle" title={`VIN: ${v.vin}`}>
-                      · <NavGlyph name="idCard" className="w-3 h-3" />
+                      · <NavGlyph name="idCard" className="w-3.5 h-3.5" />
                     </span>
                   ) : null}
                 </td>
@@ -1471,7 +1471,7 @@ export default function Fleet() {
                   {v.overdueReturn && (
                     <div className="mt-1" title="Departure recorded, no return yet — close the trip to free the car">
                       <Badge color="red" className="inline-flex items-center gap-1">
-                        <NavGlyph name="alert" className="w-3 h-3 shrink-0" />
+                        <NavGlyph name="alert" className="w-3.5 h-3.5 shrink-0" />
                         <span>Overdue return</span>
                       </Badge>
                     </div>
@@ -1588,7 +1588,7 @@ export default function Fleet() {
                   )}
                   {d.activeEta && (
                     <span className="ml-1 inline-flex items-center gap-1 text-[10px] text-red-700 bg-red-50 border border-red-200 rounded-full px-1.5 py-0.5" title={`Driver-reported ETA ${fmtDateTime(d.activeEta)}`}>
-                      <NavGlyph name="clock" className="w-3 h-3 shrink-0" />
+                      <NavGlyph name="clock" className="w-3.5 h-3.5 shrink-0" />
                       <span>{fmtTime(d.activeEta)}</span>
                     </span>
                   )}
