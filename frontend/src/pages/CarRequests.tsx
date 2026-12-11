@@ -275,6 +275,11 @@ export default function CarRequests() {
   // was swallowed by .catch) — show only the filters whose data they can read.
   const canFilterByDriver = hasPermission('fleet.read');
   const canFilterByDept = hasPermission('departments.read');
+  // The Administration queue and the handover summary are guarded by fleet.read
+  // (they carry requester names, destinations and fleet status). cars.assign
+  // alone used to call both and swallow the 403s, showing an empty queue.
+  const canSeeFleet = hasPermission('fleet.read');
+  const canSeeQueue = canAssign && canSeeFleet;
 
   const load = useCallback(() => {
     // cars.assign holders (Administration) see every car request; requesters see their own only
@@ -297,14 +302,14 @@ export default function CarRequests() {
     // optional manager ack — the backend returns rows only for the requester's
     // department manager, so an empty list renders nothing for everyone else
     api<ManagerAckRow[]>('/cars/manager-acks/pending').then(setAcks).catch(() => setAcks([]));
-    if (hasPermission('cars.assign')) {
+    if (canAssign && canSeeFleet) {
       api<QueueRow[]>('/cars/requests/approved-unassigned')
         .then(setQueue)
         .catch(() => setQueue([]));
       // shift-handover summary (next Administration shift picks up from here)
       api<Handover>('/cars/handover').then(setHandover).catch(() => setHandover(null));
     }
-  }, [page, canAssign, filters.q, filters.departmentId, filters.driverId]);
+  }, [page, canAssign, canSeeFleet, filters.q, filters.departmentId, filters.driverId]);
 
   useEffect(load, [load]);
 
@@ -439,7 +444,7 @@ export default function CarRequests() {
         >
           Requests ({total || rows.length})
         </button>
-        {canAssign && (
+        {canSeeQueue && (
         <button
           className={`px-4 py-2 text-sm font-medium rounded-t-lg -mb-px border-b-2 transition-colors ${
             tab === 'handover'
@@ -549,7 +554,14 @@ export default function CarRequests() {
         )}
       </Card>
 
-      {canAssign && (
+      {canAssign && !canSeeFleet && (
+        <Card className="mb-5 p-5 text-xs text-amber-600">
+          The assignment queue and the handover summary need the <b>fleet.read</b> permission — they list
+          requester names, destinations and fleet status. Ask an administrator to grant it for this role.
+        </Card>
+      )}
+
+      {canSeeQueue && (
         <Card className="mb-5 p-5">
           <h2 className="font-semibold text-gray-800 mb-1 text-sm uppercase tracking-wide">
             Approved — waiting for vehicle assignment ({liveQueue.length})
@@ -786,7 +798,14 @@ export default function CarRequests() {
         (canAssign ? <VehicleUsageTab /> : <Card className="p-5 text-sm text-gray-500">Vehicle usage is visible to Administration.</Card>)}
 
       {/* ============ Tab: Shift Handover (Administration) ============ */}
-      {tab === 'handover' && canAssign && (
+      {tab === 'handover' && canAssign && !canSeeFleet && (
+        <Card className="p-5 text-xs text-amber-600">
+          The handover summary needs the <b>fleet.read</b> permission — it reports trips on the road, today's
+          remaining trips and blocked vehicles.
+        </Card>
+      )}
+
+      {tab === 'handover' && canSeeQueue && (
       <>
       <p className="text-xs text-gray-400 mb-3">
         What the next shift inherits — trips on the road (delays flagged), today's remaining trips and blocked
