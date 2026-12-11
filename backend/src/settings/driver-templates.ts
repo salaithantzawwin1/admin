@@ -1,0 +1,147 @@
+/**
+ * Driver-facing Telegram wording (editable, see Settings -> Driver Messages).
+ *
+ * Kept in its own module so TelegramService / FerryTelegramService can import
+ * it without a cycle (telegram-config.service already depends on
+ * TelegramService). Stored in system_settings under
+ * `telegram.driver.templates` (JSON); a sysadmin edits it in Settings ->
+ * Driver Messages. Blank/missing fields fall back to the built-in defaults
+ * below, which are byte-identical to the sentences that used to be hard-coded
+ * in TelegramService / FerryTelegramService.
+ *
+ * Placeholders (filled per message, unknown ones stay visible):
+ *  {docNumber} {km} {stageAction} {reason} {name} {vehicleNo} {from} {to}
+ *  {kmPart} {timePart} {hours}
+ *
+ * NOTE: the assignment CARD body (route/vehicle/stages/buttons) is NOT here —
+ * it is data-driven layout, not wording, and tests pin its shape. Only the
+ * driver's odometer ask/record/cancel/fail prompts and the /ferry prompts are
+ * editable. The odometer-refusal templates live in odo-reject-templates.ts.
+ */
+
+export interface DriverTemplates {
+  askReadyHead: string;
+  askBackHead: string;
+  askConfirmPhotoNumber: string;
+  askConfirmButtonOk: string;
+  askConfirmButtonFix: string;
+  askNumberKnown: string;
+  askNumberFirst: string;
+  askNumberKept: string;
+  askSendNumberOnly: string;
+  askNumberOnlyWithPhoto: string;
+  bareNumberKept: string;
+  recordSuccessReady: string;
+  recordSuccessBack: string;
+  confirmRecorded: string;
+  cancelDone: string;
+  photoTooBig: string;
+  photoGetFailed: string;
+  photoReceivedAskNumber: string;
+  photoConfirmText: string;
+  fixNumberPrompt: string;
+  fixNumberToast: string;
+  confirmExpiredToast: string;
+  confirmNoNumberToast: string;
+  confirmDoneToast: string;
+  confirmFailedToast: string;
+  rejectRetryPrompt: string;
+  gateReadyFirstToast: string;
+  gateReadyToast: string;
+  gateBackToast: string;
+  bothNeedOdoToast: string;
+  bothDoneToast: string;
+  bothConfirmToast: string;
+  ackNoted: string;
+  ackReady: string;
+  ackBack: string;
+  ferryCommandWhileOdoPending: string;
+  ferryNotDriver: string;
+  ferryAskPhoto: string;
+  ferryAskNumber: string;
+  ferryAskReturnPhoto: string;
+  ferryNoCars: string;
+  ferryCancelAfterStart: string;
+  ferryPickCar: string;
+  ferryDriverBlocked: string;
+  ferryStartNumberMissing: string;
+  ferryCancelled: string;
+  ferryReturnHead: string;
+  ferryLongOpen: string;
+  ferryReturnDone: string;
+  ferryReturnNewTrip: string;
+  ferryStartDone: string;
+  ferryError: string;
+}
+
+export const DRIVER_TEMPLATES_KEY = 'telegram.driver.templates';
+
+/** Built-in wording — used until a sysadmin saves their own in Settings. */
+export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
+  askReadyHead: "🚦 Ready — {docNumber}\nခရီးမစရသေးပါ — ကားမထွက်ခွာမီ odometer (ကီလိုမီတာ) ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷\n(ဓာတ်ပုံ + ဂဏန်း နှစ်ခုလုံး ပြီးမှ \"Ready\" မှတ်တမ်းတင်မည်)",
+  askBackHead: "🏁 ရုံးပြန်ရောက် — {docNumber}\nပြန်ရောက်ချိန် odometer ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷\n(ဓာတ်ပုံ + ဂဏန်း နှစ်ခုလုံး ပြီးမှ ခရီးစဉ် ပိတ်မည်)",
+  askConfirmPhotoNumber: "📷 {docNumber} — သင်ပို့ထားတဲ့ ဓာတ်ပုံနှင့် ဂဏန်း {km} ကို မှတ်ထားပါတယ်။\nကိုက်ညီပါသလား? ✓ နှိပ်လိုက်ရင် {stageAction} ကို မှတ်တမ်းတင်မည်။",
+  askConfirmButtonOk: "✓ မှန်တယ် — မှတ်တမ်းတင်",
+  askConfirmButtonFix: "✏️ ဂဏန်း ပြင်",
+  askNumberKnown: "ဂဏန်း {km} ကို မှတ်ထားပြီးပါပြီ — ဓာတ်ပုံပဲ ပို့ပါ (မှားရင် /cancel နှိပ်ပြီး ပြန်ရိုက်ပါ)",
+  askNumberFirst: "ပြီးရင် ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210)။ /cancel ဖြင့် ပယ်ဖျက်နိုင်သည်။",
+  askNumberKept: "🔢 ဂဏန်း {km} ကို မှတ်ထားပါတယ် — ယခု odometer ဓာတ်ပုံကို ပို့ပါ 📷\n(ဓာတ်ပုံ မပို့နိုင်ရင် Administration က နောက်မှ ဖြည့်နိုင်သည် — ဂဏန်း မပျောက်ပါ)",
+  askSendNumberOnly: "🔢 ဂဏန်းသက်သက် ရိုက်ထည့်ပါ သို့မဟုတ် odometer ဓာတ်ပုံကို ပို့ပါ (/cancel ဖြင့် ပယ်ဖျက်)",
+  askNumberOnlyWithPhoto: "🔢 ဂဏန်းသက်သက် ရိုက်ထည့်ပါ (ဥပမာ: 45210)",
+  bareNumberKept: "🔢 ဂဏန်း {km} ကို မှတ်ထားပါတယ် — ဒါပေမယ့် odometer မှတ်တမ်းတင်ဖို့ \"🚦 Ready\" သို့မဟုတ် \"🏁 Back at Office\" ကို အရင်နှိပ်ပါ။\nပြီးရင် ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷 (ဂဏန်း ပြန်ရိုက်စရာ မလိုပါ)",
+  recordSuccessReady: "✅ Odometer {km} km မှတ်တမ်းတင်ပြီး — ကျေးဇူးတင်ပါသည်\n🚦 ခရီးစဉ် စတင်ပြီး (Ready) ",
+  recordSuccessBack: "✅ Odometer {km} km မှတ်တမ်းတင်ပြီး — ကျေးဇူးတင်ပါသည်\n🏁 ရုံးပြန်ရောက် မှတ်တမ်းတင်ပြီး (Back at Office)",
+  confirmRecorded: "✅ Odometer {km} km မှတ်တမ်းတင်ပြီး",
+  cancelDone: "🛣️ Odometer ထည့်သွင်းမှု ပယ်ဖျက်ပြီး — Administration မှ နောက်မှ ထည့်နိုင်သည်",
+  photoTooBig: "⚠️ ဓာတ်ပုံ ကြီးလွန်းသည် (အများဆုံး 5 MB) — သေးငယ်သော ဓာတ်ပုံ ပြန်ပို့ပါ",
+  photoGetFailed: "⚠️ ဓာတ်ပုံ မရယူနိုင်ပါ — ထပ်ပို့ပါ",
+  photoReceivedAskNumber: "✅ ဓာတ်ပုံ ရပါပြီ — ယခု odometer ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210)",
+  photoConfirmText: "📷 ဓာတ်ပုံ ရပါပြီ — သင်ရိုက်ထည့်ထားတဲ့ ဂဏန်း {km} နှင့် ဒီဓာတ်ပုံ ကိုက်ညီပါသလား?",
+  fixNumberPrompt: "🔢 မှန်ကန်တဲ့ odometer ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210) — ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ",
+  fixNumberToast: "ဂဏန်း ပြန်ရိုက်ပါ",
+  confirmExpiredToast: "အချိန်ကုန်သွားပြီ — ဂဏန်း ပြန်ရိုက်ပါ",
+  confirmNoNumberToast: "မှတ်တမ်းတင် မရပါ — ဂဏန်း ပြန်ရိုက်ပါ",
+  confirmDoneToast: "မှတ်တမ်းတင်ပြီး",
+  confirmFailedToast: "မှတ်တမ်းတင် မရပါ",
+  rejectRetryPrompt: "⚠️ {reason} — ဂဏန်း ပြန်ရိုက်ပါ သို့မဟုတ် /cancel",
+  gateReadyFirstToast: "🛣️ မထွက်ခွာမီ odometer ဓာတ်ပုံ + ဂဏန်း (Ready) အရင်ပြီးပါ — ပြီးမှ Back at Office",
+  gateReadyToast: "🛣️ Ready မမှတ်ရသေးပါ — odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ",
+  gateBackToast: "🏁 မပြီးသေးပါ — ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ",
+  bothNeedOdoToast: "🛣️ ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ — ပြီးမှ BOTH နှိပ်ပါ",
+  bothDoneToast: "✅ ရုံးပြန်ရောက် — ခရီးစဉ် နှစ်ခုလုံး ပြီးပါပြီ",
+  bothConfirmToast: "ခရီးစဉ် နှစ်ခုလုံး ပြီးကြောင်း အတည်ပြုရန် ထပ်နှိပ်ပါ",
+  ackNoted: "✓ လက်ခံပြီး — Administration ကို အသိပေးပြီးပါပြီ",
+  ackReady: "🚦 ကား အသင့် — တောင်းခံသူနှင့် Administration ကို အသိပေးပြီးပါပြီ",
+  ackBack: "🏁 ရုံးပြန်ရောက် — ကား ပြန်လွတ်ပါပြီ",
+  ferryCommandWhileOdoPending: "⚠️ Odometer မှတ်တမ်း မပြီးသေးပါ — ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (ပြီးမှ /ferry)၊ ဒါမှမဟုတ် /cancel",
+  ferryNotDriver: "⛔ /ferry ကို ယာဉ်မောင်း အကောင့်သာ အသုံးပြုနိုင်သည်",
+  ferryAskPhoto: "📷 မထွက်ခွာမီ odometer ဓာတ်ပုံကို ပို့ပါ",
+  ferryAskNumber: "🔢 ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210) · /cancel ဖြင့် ပယ်ဖျက်",
+  ferryAskReturnPhoto: "🏁 ရုံးပြန်ရောက် — odometer ဓာတ်ပုံကို ပို့ပါ",
+  ferryNoCars: "🚫 ယခု အားနေသော ကား မရှိပါ — Administration ကို အကြောင်းကြားပါ",
+  ferryCancelAfterStart: "ℹ️ ဖယ်ရီ စတင်မှု ပြီးစီးထားပြီ — ရုံးပြန်ရောက် ဓာတ်ပုံ သို့မဟုတ် ဂဏန်းကို ပြန်ပို့ပါ။ မှားယွင်းမှုရှိပါက Administration ကို အကြောင်းကြားပါ",
+  ferryPickCar: "🚐 <b>ကား ရွေးပါ</b>",
+  ferryDriverBlocked: "⛔ {name} — ခွင့်ယူထားသူ / ပိတ်ထားသူ ဖြစ်နေသဖြင့် ဖယ်ရီ ခရီး မစနိုင်ပါ",
+  ferryStartNumberMissing: "🔢 Start ဂဏန်း မရောက်သေးပါ — ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210) · ပြီးမှ ရုံးပြန်လာချိန် ဓာတ်ပုံ ပို့ပါ",
+  ferryCancelled: "🚫 ဖယ်ရီ ခရီးစဉ် ပယ်ဖျက်ပြီး — {vehicleNo}",
+  ferryReturnHead: "🏁 ရုံးပြန်ရောက် — {vehicleNo}",
+  ferryLongOpen: "⏱ {hours} နာရီကြာ ထွက်ခွာနေသည်",
+  ferryReturnDone: "✅ ပြန်ရောက် မှတ်တမ်းတင်ပြီး — {vehicleNo} {from} → {to} km{kmPart}{timePart}",
+  ferryReturnNewTrip: "ခရီးအသစ် စဖို့ /ferry ရိုက်ပါ",
+  ferryStartDone: "✅ မှတ်တမ်းတင်ပြီး — {vehicleNo} · ထွက်ခွာ {km} km\nရုံးပြန်ရောက်ရင် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (/ferry ထပ်ရိုက်ဖို့ မလို)",
+  ferryError: "⛔ {reason}",
+};
+
+/** One optional template field: only a non-empty string overrides the current text. */
+function cleanTpl(v: unknown, fallback: string): string {
+  return typeof v === 'string' && v.trim() !== '' ? v : fallback;
+}
+
+/** Merge a saved/stored template set over the defaults (missing/blank -> default). */
+export function normalizeDriverTemplates(input: Partial<DriverTemplates> | null | undefined): DriverTemplates {
+  const out = { ...DEFAULT_DRIVER_TEMPLATES };
+  for (const key of Object.keys(DEFAULT_DRIVER_TEMPLATES) as Array<keyof DriverTemplates>) {
+    out[key] = cleanTpl(input?.[key], DEFAULT_DRIVER_TEMPLATES[key]);
+  }
+  return out;
+}

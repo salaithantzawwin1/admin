@@ -38,11 +38,67 @@ class OdoRejectDto {
   @IsOptional() @IsString() @MaxLength(2000) generic?: string;
 }
 
+class DriverTemplatesDto {
+  @IsOptional() @IsString() @MaxLength(2000) askReadyHead?: string;
+  @IsOptional() @IsString() @MaxLength(2000) askBackHead?: string;
+  @IsOptional() @IsString() @MaxLength(2000) askConfirmPhotoNumber?: string;
+  @IsOptional() @IsString() @MaxLength(2000) askConfirmButtonOk?: string;
+  @IsOptional() @IsString() @MaxLength(2000) askConfirmButtonFix?: string;
+  @IsOptional() @IsString() @MaxLength(2000) askNumberKnown?: string;
+  @IsOptional() @IsString() @MaxLength(2000) askNumberFirst?: string;
+  @IsOptional() @IsString() @MaxLength(2000) askNumberKept?: string;
+  @IsOptional() @IsString() @MaxLength(2000) askSendNumberOnly?: string;
+  @IsOptional() @IsString() @MaxLength(2000) askNumberOnlyWithPhoto?: string;
+  @IsOptional() @IsString() @MaxLength(2000) bareNumberKept?: string;
+  @IsOptional() @IsString() @MaxLength(2000) recordSuccessReady?: string;
+  @IsOptional() @IsString() @MaxLength(2000) recordSuccessBack?: string;
+  @IsOptional() @IsString() @MaxLength(2000) confirmRecorded?: string;
+  @IsOptional() @IsString() @MaxLength(2000) cancelDone?: string;
+  @IsOptional() @IsString() @MaxLength(2000) photoTooBig?: string;
+  @IsOptional() @IsString() @MaxLength(2000) photoGetFailed?: string;
+  @IsOptional() @IsString() @MaxLength(2000) photoReceivedAskNumber?: string;
+  @IsOptional() @IsString() @MaxLength(2000) photoConfirmText?: string;
+  @IsOptional() @IsString() @MaxLength(2000) fixNumberPrompt?: string;
+  @IsOptional() @IsString() @MaxLength(2000) fixNumberToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) confirmExpiredToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) confirmNoNumberToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) confirmDoneToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) confirmFailedToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) rejectRetryPrompt?: string;
+  @IsOptional() @IsString() @MaxLength(2000) gateReadyFirstToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) gateReadyToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) gateBackToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) bothNeedOdoToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) bothDoneToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) bothConfirmToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ackNoted?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ackReady?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ackBack?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryCommandWhileOdoPending?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryNotDriver?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryAskPhoto?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryAskNumber?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryAskReturnPhoto?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryNoCars?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryCancelAfterStart?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryPickCar?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryDriverBlocked?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryStartNumberMissing?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryCancelled?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryReturnHead?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryLongOpen?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryReturnDone?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryReturnNewTrip?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryStartDone?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryError?: string;
+}
+
 class TelegramConfigDto {
   @IsOptional() @IsString() @MaxLength(255) botToken?: string;
   @IsOptional() @IsBoolean() enabled?: boolean;
   @IsOptional() @IsString() @MaxLength(255) webUrl?: string;
   @IsOptional() @ValidateNested() @Type(() => OdoRejectDto) odoReject?: OdoRejectDto;
+  @IsOptional() @ValidateNested() @Type(() => DriverTemplatesDto) driverTemplates?: DriverTemplatesDto;
 }
 
 class TelegramTestDto {

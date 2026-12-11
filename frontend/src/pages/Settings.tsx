@@ -34,6 +34,7 @@ interface TelegramConfig {
   webUrl: string;
   /** driver-facing odometer-refusal wording (see Settings → Telegram) */
   odoReject?: { belowDeparture: string; belowLastReturn: string; generic: string };
+  driverTemplates?: Record<string, string>;
 }
 
 interface TgJoin {
@@ -116,7 +117,7 @@ function relTime(iso: string): string {
 
 const ROLES = ['EMPLOYEE', 'ADMINISTRATION', 'DEPARTMENT_HEAD', 'MANAGEMENT', 'PURCHASING', 'FINANCE', 'MAINTENANCE_COORDINATOR', 'SYSTEM_ADMIN'];
 
-type SettingsTab = 'ad' | 'timetable' | 'holidays' | 'telegram' | 'joins' | 'fleet' | 'workflows' | 'budgets' | 'accounts' | 'odometer';
+type SettingsTab = 'ad' | 'timetable' | 'holidays' | 'telegram' | 'joins' | 'fleet' | 'workflows' | 'budgets' | 'accounts' | 'odometer' | 'driver-messages';
 
 /** Company Time Table — office hours the leave windows are derived from. */
 interface Timetable {
@@ -134,7 +135,7 @@ export default function Settings() {
   // active tab lives in the URL (?tab=holidays) so refresh / back / shared links keep it
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab') as SettingsTab | null;
-  const tab: SettingsTab = tabParam === 'holidays' || tabParam === 'telegram' || tabParam === 'joins' || tabParam === 'timetable' || tabParam === 'fleet' || tabParam === 'workflows' || tabParam === 'budgets' || tabParam === 'accounts' || tabParam === 'odometer' ? tabParam : 'ad';
+  const tab: SettingsTab = tabParam === 'holidays' || tabParam === 'telegram' || tabParam === 'joins' || tabParam === 'timetable' || tabParam === 'fleet' || tabParam === 'workflows' || tabParam === 'budgets' || tabParam === 'accounts' || tabParam === 'odometer' || tabParam === 'driver-messages' ? tabParam : 'ad';
   const setTab = (t: SettingsTab) => setSearchParams(t === 'ad' ? {} : { tab: t }, { replace: false });
   const [cfg, setCfg] = useState<AdConfig | null>(null);
   const [msg, setMsg] = useState('');
@@ -540,6 +541,20 @@ export default function Settings() {
     }
   }, [loadJoins, tab]);
 
+  const DRIVERSAMPLE: Record<string, string> = { docNumber: 'CAR-202612-0036', km: '342,429', stageAction: '"Ready"', reason: 'Return reading cannot be less', name: 'U Aung Kyaw', vehicleNo: 'YGN-1234', from: '342,423', to: '342,429', kmPart: ' (6 km)', timePart: '', hours: '3' };
+  const previewDriver = (key: string) => {
+    const raw = tgCfg?.driverTemplates?.[key] ?? '';
+    let out = raw;
+    for (const [p, v] of Object.entries(DRIVERSAMPLE)) out = out.split('{' + p + '}').join(v);
+    return out;
+  };
+  const resetDriverDefaults = () => {
+    if (!tgCfg) return;
+    setTgCfg({ ...tgCfg, driverTemplates: {} });
+    setTgMsg('Driver wording reset to built-in defaults — press Save settings to apply.');
+    setTgError('');
+  };
+
   const saveTelegram = async () => {
     if (!tgCfg) return;
     setTgBusy(true); setTgMsg(''); setTgError('');
@@ -548,7 +563,7 @@ export default function Settings() {
       const saved = await api<TelegramConfig>('/settings/telegram', {
         method: 'PATCH',
         // an empty field means "keep the stored token" — never blank it by accident
-        body: { enabled: tgCfg.enabled, ...(typed ? { botToken: typed } : {}), ...(tgCfg.odoReject ? { odoReject: tgCfg.odoReject } : {}) },
+        body: { enabled: tgCfg.enabled, ...(typed ? { botToken: typed } : {}), ...(tgCfg.odoReject ? { odoReject: tgCfg.odoReject } : {}), ...(tgCfg.driverTemplates ? { driverTemplates: tgCfg.driverTemplates } : {}) },
       });
       setTgCfg({ ...saved, botToken: '' });
       setTgMsg('Telegram settings saved');
@@ -732,6 +747,7 @@ export default function Settings() {
           { key: 'budgets', label: 'Budgets' },
           { key: 'telegram', label: 'Telegram' },
           { key: 'joins', label: 'Telegram Joins' },
+          { key: 'driver-messages', label: 'Driver Messages' },
           // only the people who see the dashboard photos can train the reader
           { key: 'odometer', label: 'Odometer Training', show: () => hasPermission('cars.assign') },
         ] as { key: SettingsTab; label: string; show?: () => boolean }[])
@@ -1767,6 +1783,119 @@ export default function Settings() {
             <OdometerTraining embedded />
           </Suspense>
         </div>
+      )}
+
+      {tab === 'driver-messages' && tgCfg && (
+      <div className="bg-white rounded-xl border border-gray-200/80 shadow-card p-5 mb-5">
+        <div className="flex items-center justify-between mb-1">
+          <h2 className="font-semibold text-gray-800">Driver Messages — Telegram wording</h2>
+          <Badge color="gray">EDITABLE</Badge>
+        </div>
+        <p className="text-sm text-gray-500 mb-1">
+          Every message the bot sends to a driver. Edit the text, then Save settings. Blank fields fall back to the built-in wording.
+        </p>
+        <p className="text-xs text-gray-400 mb-4">
+          Placeholders: {'{docNumber}'}, {'{km}'}, {'{stageAction}'}, {'{reason}'}, {'{name}'}, {'{vehicleNo}'}, {'{from}'}, {'{to}'}, {'{kmPart}'}, {'{timePart}'}, {'{hours}'}.
+          A mistyped {'{name}'} stays visible in the message — it is never silently dropped. Leave <b>Open in AMS</b> and the assignment card layout unchanged: this tab only changes wording.
+        </p>
+
+        {([
+          ['Ask — Ready / Back prompts', [
+            ['askReadyHead', 'Ask: Ready head', 4],
+            ['askBackHead', 'Ask: Back head', 4],
+            ['askConfirmPhotoNumber', 'Confirm: photo + number match?', 3],
+            ['askConfirmButtonOk', 'Confirm button: OK', 1],
+            ['askConfirmButtonFix', 'Confirm button: Fix number', 1],
+            ['askNumberKnown', 'After ask: number already known', 2],
+            ['askNumberFirst', 'After ask: send the number', 2],
+          ]],
+          ['Number handling', [
+            ['askNumberKept', 'Number kept, photo next', 2],
+            ['askSendNumberOnly', 'Send number only (no photo yet)', 2],
+            ['askNumberOnlyWithPhoto', 'Number only — photo present', 1],
+            ['bareNumberKept', 'Bare number, no tap yet', 3],
+          ]],
+          ['Recorded / cancelled', [
+            ['recordSuccessReady', 'Recorded: Ready', 3],
+            ['recordSuccessBack', 'Recorded: Back at Office', 3],
+            ['confirmRecorded', 'Confirm card after record', 1],
+            ['cancelDone', 'Cancelled', 1],
+          ]],
+          ['Photo problems', [
+            ['photoTooBig', 'Photo too large', 1],
+            ['photoGetFailed', 'Photo could not be fetched', 1],
+            ['photoReceivedAskNumber', 'Photo received — ask number', 1],
+            ['photoConfirmText', 'Photo confirm text', 2],
+          ]],
+          ['Fix / retry', [
+            ['fixNumberPrompt', 'Fix: type the correct number', 2],
+            ['fixNumberToast', 'Fix toast', 1],
+            ['confirmExpiredToast', 'Confirm expired toast', 1],
+            ['confirmNoNumberToast', 'No number toast', 1],
+            ['confirmDoneToast', 'Done toast', 1],
+            ['confirmFailedToast', 'Failed toast', 1],
+            ['rejectRetryPrompt', 'Retry after refusal', 1],
+          ]],
+          ['Stage gate toasts', [
+            ['gateReadyFirstToast', 'Finish Ready first', 1],
+            ['gateReadyToast', 'Ready — send photo + number', 1],
+            ['gateBackToast', 'Back — send photo + number', 1],
+            ['bothNeedOdoToast', 'BOTH trips need the reading', 1],
+            ['bothDoneToast', 'BOTH trips done', 1],
+            ['bothConfirmToast', 'BOTH trips confirm', 1],
+          ]],
+          ['Button acknowledgements', [
+            ['ackNoted', 'Toast: Noted', 1],
+            ['ackReady', 'Toast: Ready', 1],
+            ['ackBack', 'Toast: Back at Office', 1],
+          ]],
+          ['/ferry — driver trip', [
+            ['ferryCommandWhileOdoPending', '/ferry while odometer pending', 1],
+            ['ferryNotDriver', 'Not a driver', 1],
+            ['ferryAskPhoto', 'Ask photo (start)', 1],
+            ['ferryAskNumber', 'Ask number', 1],
+            ['ferryAskReturnPhoto', 'Ask photo (return)', 1],
+            ['ferryNoCars', 'No cars free', 1],
+            ['ferryCancelAfterStart', 'Cancel after start', 2],
+            ['ferryPickCar', 'Pick a car', 1],
+            ['ferryDriverBlocked', 'Driver blocked', 1],
+            ['ferryStartNumberMissing', 'Start number missing', 2],
+            ['ferryCancelled', 'Ferry cancelled', 1],
+            ['ferryReturnHead', 'Return head', 1],
+            ['ferryLongOpen', 'Long-open note', 1],
+            ['ferryReturnDone', 'Return done', 2],
+            ['ferryReturnNewTrip', 'New trip hint', 1],
+            ['ferryStartDone', 'Start done', 2],
+            ['ferryError', 'Error prefix', 1],
+          ]],
+        ] as [string, [string, string, number][]][]).map(([section, fields]) => (
+          <div key={section} className="mt-5 border-t border-gray-100 pt-4">
+            <h3 className="text-sm font-semibold text-gray-800 mb-3">{section}</h3>
+            <div className="space-y-3">
+              {fields.map(([key, label, rows]) => (
+                <div key={key}>
+                  <label htmlFor={`settings-driver-${key}`} className="block text-xs text-gray-500 mb-1">{label}</label>
+                  <Textarea
+                    id={`settings-driver-${key}`}
+                    rows={rows}
+                    value={tgCfg.driverTemplates?.[key] ?? ''}
+                    onChange={(e) => setTgCfg({ ...tgCfg, driverTemplates: { ...(tgCfg.driverTemplates ?? {}), [key]: e.target.value } })}
+                  />
+                  <p className="mt-1 text-xs text-gray-400">Preview: {previewDriver(key)}</p>
+                  <p className="text-xs text-gray-300">Built-in default is used when this field is empty. #{key}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+
+        {tgMsg && <div className="mt-4 text-sm text-green-700 bg-green-50 rounded-lg px-3 py-2">{tgMsg}</div>}
+        {tgError && <div className="mt-4 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{tgError}</div>}
+        <div className="flex justify-end gap-2 mt-4">
+          <Button variant="ghost" onClick={resetDriverDefaults} disabled={tgBusy || !tgCfg.driverTemplates || Object.keys(tgCfg.driverTemplates).length === 0}>Reset to defaults</Button>
+          <Button onClick={saveTelegram} disabled={tgBusy}>{tgBusy ? 'Saving…' : 'Save settings'}</Button>
+        </div>
+      </div>
       )}
 
       {tab === 'telegram' && tgCfg && (

@@ -9,6 +9,7 @@ import { EventsService } from '../events/events.service';
 import { yangonShort, yangonClock } from '../util/yangon-time';
 import { ODO_FILE_TTL_MS, ODO_PENDING_DIR, odoPath } from '../cars/odometer-files';
 import { DEFAULT_ODO_REJECT_TEMPLATES, fillTemplate, normalizeOdoReject, ODO_REJECT_KEY, type OdoRejectTemplates } from '../settings/odo-reject-templates';
+import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
 
 /**
  * Telegram driver-notification bot (Plan: Car assignment → Noted/Arrived/Back flow).
@@ -215,6 +216,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   /** Invalidate the cached config so a Settings save takes effect immediately. */
   invalidateConfig() {
     this.lastConfigCheck = 0;
+    this.lastDriverTplCheck = 0;
   }
 
   /** At most one deleteWebhook attempt per 10 minutes (conflict self-heal). */
@@ -565,9 +567,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         await this.markInbound(rec?.id, 'ODOMETER');
         await this.call('sendMessage', {
           chat_id: chatId,
-          text:
-            `🔢 ဂဏန်း ${text.replace(/[,\s]/g, '')} ကို မှတ်ထားပါတယ် — ဒါပေမယ့် odometer မှတ်တမ်းတင်ဖို့ "🚦 Ready" သို့မဟုတ် "🏁 Back at Office" ကို အရင်နှိပ်ပါ။\n` +
-            `ပြီးရင် ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷 (ဂဏန်း ပြန်ရိုက်စရာ မလိုပါ)`,
+          text: fillTemplate((await this.driverTemplates()).bareNumberKept, { km: text.replace(/[,\s]/g, '') }),
         });
         return;
       }
@@ -646,7 +646,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (this.pendingOdo.has(chatId)) {
         await this.call('sendMessage', {
           chat_id: chatId,
-          text: '⚠️ Odometer မှတ်တမ်း မပြီးသေးပါ — ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (ပြီးမှ /ferry)၊ ဒါမှမဟုတ် /cancel',
+          text: (await this.driverTemplates()).ferryCommandWhileOdoPending,
           parse_mode: 'HTML',
         });
         return;
@@ -1442,7 +1442,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         await this.askOdometer(assignmentId, 'BACK').catch(() => undefined);
         await this.call('answerCallbackQuery', {
           callback_query_id: callbackId,
-          text: '🛣️ ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ — ပြီးမှ BOTH နှိပ်ပါ',
+          text: (await this.driverTemplates()).bothNeedOdoToast,
         });
         return;
       }
@@ -1453,12 +1453,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         } catch {
           /* the toast below still answers — completion failures surface via the per-trip stamps */
         }
-        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: '✅ ရုံးပြန်ရောက် — ခရီးစဉ် နှစ်ခုလုံး ပြီးပါပြီ' });
+        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).bothDoneToast });
         return;
       }
       this.pendingCombinedBack.set(fromChatId, assignmentId);
       setTimeout(() => this.pendingCombinedBack.delete(fromChatId), 30_000).unref?.();
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခရီးစဉ် နှစ်ခုလုံး ပြီးကြောင်း အတည်ပြုရန် ထပ်နှိပ်ပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).bothConfirmToast });
       return;
     }
     if (action === 'etacustom') {
@@ -1489,7 +1489,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (!stampDone && stage === 'BACK' && assignment.startOdoKm == null && !assignment.driverArrivedAt) {
         await this.call('answerCallbackQuery', {
           callback_query_id: callbackId,
-          text: '🛣️ မထွက်ခွာမီ odometer ဓာတ်ပုံ + ဂဏန်း (Ready) အရင်ပြီးပါ — ပြီးမှ Back at Office',
+          text: (await this.driverTemplates()).gateReadyFirstToast,
         });
         return;
       }
@@ -1499,8 +1499,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           callback_query_id: callbackId,
           text:
             stage === 'READY'
-              ? '🛣️ Ready မမှတ်ရသေးပါ — odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ'
-              : '🏁 မပြီးသေးပါ — ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ',
+              ? (await this.driverTemplates()).gateReadyToast
+              : (await this.driverTemplates()).gateBackToast,
         });
         return;
       }
@@ -1607,14 +1607,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         this.armOdo(chatId, assignmentId, stage, recentPhoto, recentKm);
         await this.call('sendMessage', {
           chat_id: chatId,
-          text:
-            `📷 ${a.request.docNumber} — သင်ပို့ထားတဲ့ ဓာတ်ပုံနှင့် ဂဏန်း ${recentKm.toLocaleString()} ကို မှတ်ထားပါတယ်။\n` +
-            `ကိုက်ညီပါသလား? ✓ နှိပ်လိုက်ရင် ${stage === 'READY' ? '"Ready"' : '"Back at Office"'} ကို မှတ်တမ်းတင်မည်။`,
+          text: fillTemplate((await this.driverTemplates()).askConfirmPhotoNumber, { docNumber: a.request.docNumber, km: recentKm.toLocaleString(), stageAction: stage === 'READY' ? '"Ready"' : '"Back at Office"' }),
           reply_markup: {
             inline_keyboard: [
               [
-                { text: '✓ မှန်တယ် — မှတ်တမ်းတင်', callback_data: `odo:ok:${assignmentId}` },
-                { text: '✏️ ဂဏန်း ပြင်', callback_data: `odo:fix:${assignmentId}` },
+                { text: (await this.driverTemplates()).askConfirmButtonOk, callback_data: `odo:ok:${assignmentId}` },
+                { text: (await this.driverTemplates()).askConfirmButtonFix, callback_data: `odo:fix:${assignmentId}` },
               ],
             ],
           },
@@ -1623,16 +1621,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }
     }
     this.armOdo(chatId, assignmentId, stage, undefined, recentKm ?? undefined);
-    const head =
-      stage === 'READY'
-        ? `🚦 Ready — ${a.request.docNumber}\nခရီးမစရသေးပါ — ကားမထွက်ခွာမီ odometer (ကီလိုမီတာ) ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷\n(ဓာတ်ပုံ + ဂဏန်း နှစ်ခုလုံး ပြီးမှ "Ready" မှတ်တမ်းတင်မည်)`
-        : `🏁 ရုံးပြန်ရောက် — ${a.request.docNumber}\nပြန်ရောက်ချိန် odometer ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷\n(ဓာတ်ပုံ + ဂဏန်း နှစ်ခုလုံး ပြီးမှ ခရီးစဉ် ပိတ်မည်)`;
+    const tplHead = fillTemplate((await this.driverTemplates()).askReadyHead, { docNumber: a.request.docNumber });
+    const head = stage === 'READY' ? tplHead : fillTemplate((await this.driverTemplates()).askBackHead, { docNumber: a.request.docNumber });
     await this.call('sendMessage', {
       chat_id: chatId,
       text:
         recentKm != null
-          ? `${head}\nဂဏန်း ${recentKm.toLocaleString()} ကို မှတ်ထားပြီးပါပြီ — ဓာတ်ပုံပဲ ပို့ပါ (မှားရင် /cancel နှိပ်ပြီး ပြန်ရိုက်ပါ)`
-          : `${head}\nပြီးရင် ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210)။ /cancel ဖြင့် ပယ်ဖျက်နိုင်သည်။`,
+          ? `${head}\n${fillTemplate((await this.driverTemplates()).askNumberKnown, { km: recentKm.toLocaleString() })}`
+          : `${head}\n${(await this.driverTemplates()).askNumberFirst}`,
     });
   }
 
@@ -1881,7 +1877,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const [, action, assignmentId] = data.split(':');
     const pending = this.pendingOdo.get(chatId) ?? (await this.loadPending(chatId));
     if (!pending || pending.assignmentId !== assignmentId) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'အချိန်ကုန်သွားပြီ — ဂဏန်း ပြန်ရိုက်ပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmExpiredToast });
       return;
     }
     if (action === 'fix') {
@@ -1889,17 +1885,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       void Promise.resolve()
         .then(() => this.prisma.carAssignment.update({ where: { id: assignmentId }, data: { pendingOdoKm: null } }))
         .catch(() => undefined);
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ဂဏန်း ပြန်ရိုက်ပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).fixNumberToast });
       await this.call('sendMessage', {
         chat_id: chatId,
-        text: '🔢 မှန်ကန်တဲ့ odometer ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210) — ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ',
+        text: (await this.driverTemplates()).fixNumberPrompt,
       });
       return;
     }
     const km = pending.km;
     const photo = pending.photo ?? (await this.pendingPhotoFromDb(assignmentId));
     if (km == null || !photo) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'မှတ်တမ်းတင် မရပါ — ဂဏန်း ပြန်ရိုက်ပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmNoNumberToast });
       return;
     }
     try {
@@ -1908,13 +1904,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // 🛣️ the gate: the tap only armed this capture — the stage moves NOW
       await this.finishKiloGate(assignmentId, pending.stage);
       await this.clearPending(assignmentId);
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'မှတ်တမ်းတင်ပြီး' });
-      await this.editCallbackMessage(chatId, callbackId, `✅ Odometer ${km.toLocaleString()} km မှတ်တမ်းတင်ပြီး`);
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmDoneToast });
+      await this.editCallbackMessage(chatId, callbackId, fillTemplate((await this.driverTemplates()).confirmRecorded, { km: km.toLocaleString() }));
     } catch (e) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'မှတ်တမ်းတင် မရပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmFailedToast });
       await this.call('sendMessage', {
         chat_id: chatId,
-        text: `⚠️ ${(e as Error).message || 'မှတ်တမ်းတင် မရပါ'} — ဂဏန်း ပြန်ရိုက်ပါ သို့မဟုတ် /cancel`,
+        text: fillTemplate((await this.driverTemplates()).rejectRetryPrompt, { reason: (e as Error).message || (await this.driverTemplates()).confirmFailedToast }),
       });
     }
   }
@@ -2034,12 +2030,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const best = [...photos].sort((a, b) => (b.file_size ?? 0) - (a.file_size ?? 0))[0];
     if (!best) return;
     if ((best.file_size ?? 0) > 5 * 1024 * 1024) {
-      await this.call('sendMessage', { chat_id: chatId, text: '⚠️ ဓာတ်ပုံ ကြီးလွန်းသည် (အများဆုံး 5 MB) — သေးငယ်သော ဓာတ်ပုံ ပြန်ပို့ပါ' });
+      await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).photoTooBig });
       return;
     }
     const photo = await this.fetchPhoto(best.file_id).catch(() => null);
     if (!photo) {
-      await this.call('sendMessage', { chat_id: chatId, text: '⚠️ ဓာတ်ပုံ မရယူနိုင်ပါ — ထပ်ပို့ပါ' });
+      await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).photoGetFailed });
       return;
     }
     // keep the file (P8) and bind it to this assignment, then re-arm with a fresh window
@@ -2059,12 +2055,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // driver confirms the pairing (a receipt must never become the odometer)
       await this.call('sendMessage', {
         chat_id: chatId,
-        text: `📷 ဓာတ်ပုံ ရပါပြီ — သင်ရိုက်ထည့်ထားတဲ့ ဂဏန်း ${pending.km.toLocaleString()} နှင့် ဒီဓာတ်ပုံ ကိုက်ညီပါသလား?`,
+        text: fillTemplate((await this.driverTemplates()).photoConfirmText, { km: pending.km.toLocaleString() }),
         reply_markup: {
           inline_keyboard: [
             [
-              { text: '✓ မှန်တယ် — မှတ်တမ်းတင်', callback_data: `odo:ok:${pending.assignmentId}` },
-              { text: '✏️ ဂဏန်း ပြင်', callback_data: `odo:fix:${pending.assignmentId}` },
+              { text: (await this.driverTemplates()).askConfirmButtonOk, callback_data: `odo:ok:${pending.assignmentId}` },
+              { text: (await this.driverTemplates()).askConfirmButtonFix, callback_data: `odo:fix:${pending.assignmentId}` },
             ],
           ],
         },
@@ -2073,7 +2069,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     await this.call('sendMessage', {
       chat_id: chatId,
-      text: '✅ ဓာတ်ပုံ ရပါပြီ — ယခု odometer ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210)',
+      text: (await this.driverTemplates()).photoReceivedAskNumber,
     });
   }
 
@@ -2151,7 +2147,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (!pending) return false;
     if (text === '/cancel') {
       await this.clearPending(pending.assignmentId);
-      await this.call('sendMessage', { chat_id: chatId, text: '🛣️ Odometer ထည့်သွင်းမှု ပယ်ဖျက်ပြီး — Administration မှ နောက်မှ ထည့်နိုင်သည်' });
+      await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).cancelDone });
       return true;
     }
     // any other command aborts the capture instead of being swallowed by it
@@ -2174,7 +2170,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (!/^\d{1,7}$/.test(digits)) {
         await this.call('sendMessage', {
           chat_id: chatId,
-          text: '🔢 ဂဏန်းသက်သက် ရိုက်ထည့်ပါ သို့မဟုတ် odometer ဓာတ်ပုံကို ပို့ပါ (/cancel ဖြင့် ပယ်ဖျက်)',
+          text: (await this.driverTemplates()).askSendNumberOnly,
         });
         return true;
       }
@@ -2182,17 +2178,32 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       this.armOdo(chatId, pending.assignmentId, pending.stage, undefined, num);
       await this.call('sendMessage', {
         chat_id: chatId,
-        text: `🔢 ဂဏန်း ${num.toLocaleString()} ကို မှတ်ထားပါတယ် — ယခု odometer ဓာတ်ပုံကို ပို့ပါ 📷\n(ဓာတ်ပုံ မပို့နိုင်ရင် Administration က နောက်မှ ဖြည့်နိုင်သည် — ဂဏန်း မပျောက်ပါ)`,
+        text: fillTemplate((await this.driverTemplates()).askNumberKept, { km: num.toLocaleString() }),
       });
       return true;
     }
     const clean = text.replace(/[,\s]/g, '');
     if (!/^\d{1,7}$/.test(clean)) {
-      await this.call('sendMessage', { chat_id: chatId, text: '🔢 ဂဏန်းသက်သက် ရိုက်ထည့်ပါ (ဥပမာ: 45210)' });
+      await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).askNumberOnlyWithPhoto });
       return true;
     }
     await this.recordOdoReading(chatId, pending, Number(clean), photo);
     return true;
+  }
+
+  /** Driver ask/record/cancel wording from system_settings (Settings -> Driver Messages); built-in when unset. */
+  private lastDriverTplCheck = 0;
+  private cachedDriverTpl: DriverTemplates | null = null;
+  private async driverTemplates(): Promise<DriverTemplates> {
+    const now = Date.now();
+    if (!this.cachedDriverTpl || now - this.lastDriverTplCheck > CONFIG_REFRESH_MS) {
+      try {
+        const row = await this.prisma.systemSetting.findUnique({ where: { key: DRIVER_TEMPLATES_KEY } });
+        this.cachedDriverTpl = normalizeDriverTemplates(row?.value ? (JSON.parse(row.value) as Partial<DriverTemplates>) : null);
+        this.lastDriverTplCheck = now;
+      } catch { /* keep last known wording */ }
+    }
+    return this.cachedDriverTpl ?? DEFAULT_DRIVER_TEMPLATES;
   }
 
   /** Editable refusal wording from system_settings (Settings \u2192 Telegram); built-in text when unset. */
@@ -2265,8 +2276,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.call('sendMessage', {
         chat_id: chatId,
         text:
-          `✅ Odometer ${km.toLocaleString()} km မှတ်တမ်းတင်ပြီး — ကျေးဇူးတင်ပါသည်` +
-          (pending.stage === 'READY' ? '\n🚦 ခရီးစဉ် စတင်ပြီး (Ready) ' : '\n🏁 ရုံးပြန်ရောက် မှတ်တမ်းတင်ပြီး (Back at Office)'),
+          fillTemplate(pending.stage === 'READY' ? (await this.driverTemplates()).recordSuccessReady : (await this.driverTemplates()).recordSuccessBack, { km: km.toLocaleString() }),
       });
     } catch (e) {
       // keep the capture armed so the driver can correct the number
@@ -2571,11 +2581,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     callbackId: string,
     action: string,
   ) {
-    const label = action === 'noted'
-      ? '✓ လက်ခံပြီး — Administration ကို အသိပေးပြီးပါပြီ'
-      : action === 'arrived'
-        ? '🚦 ကား အသင့် — တောင်းခံသူနှင့် Administration ကို အသိပေးပြီးပါပြီ'
-        : '🏁 ရုံးပြန်ရောက်ပြီး — ကား ပြန်လွတ်ပါပြီ';
+    const tpl = (await this.driverTemplates());
+    const label = action === 'noted' ? tpl.ackNoted : action === 'arrived' ? tpl.ackReady : tpl.ackBack;
     await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: label });
   }
 

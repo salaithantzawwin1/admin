@@ -7,6 +7,8 @@ import { FerryActor, FerryService } from './ferry.service';
 import { liveRideWhere } from './overdue.util';
 import { ferryServiceableWhere } from './ferry-eligibility';
 import { yangonShort } from '../util/yangon-time';
+import { fillTemplate } from '../settings/odo-reject-templates';
+import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
 
 /**
  * `/ferry` in Telegram — the driver's start leg (docs/FERRY_TRIP_PLAN.md §12 P3).
@@ -28,17 +30,29 @@ function escapeHtml(value: string): string {
 }
 
 const DRIVER_ACTOR: FerryActor = { username: 'driver-telegram' };
-const NOT_DRIVER = '⛔ /ferry ကို ယာဉ်မောင်း အကောင့်သာ အသုံးပြုနိုင်သည်';
-const ASK_PHOTO = '📷 မထွက်ခွာမီ odometer ဓာတ်ပုံကို ပို့ပါ';
-const ASK_NUMBER = '🔢 ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210) · /cancel ဖြင့် ပယ်ဖျက်';
-const ASK_RETURN_PHOTO = '🏁 ရုံးပြန်ရောက် — odometer ဓာတ်ပုံကို ပို့ပါ';
-const NO_CARS = '🚫 ယခု အားနေသော ကား မရှိပါ — Administration ကို အကြောင်းကြားပါ';
-const CANCEL_AFTER_START =
-  'ℹ️ ဖယ်ရီ စတင်မှု ပြီးစီးထားပြီ — ရုံးပြန်ရောက် ဓာတ်ပုံ သို့မဟုတ် ဂဏန်းကို ပြန်ပို့ပါ။ မှားယွင်းမှုရှိပါက Administration ကို အကြောင်းကြားပါ';
+// Wording lives in settings/driver-templates.ts (Settings -> Driver Messages).
+
+
+
+
+
 
 @Injectable()
 export class FerryTelegramService {
   private readonly logger = new Logger(FerryTelegramService.name);
+  private tplCache: DriverTemplates | null = null;
+  private tplCheck = 0;
+  private async tpl(): Promise<DriverTemplates> {
+    const now = Date.now();
+    if (!this.tplCache || now - this.tplCheck > 60_000) {
+      try {
+        const row = await this.prisma.systemSetting.findUnique({ where: { key: DRIVER_TEMPLATES_KEY } });
+        this.tplCache = normalizeDriverTemplates(row?.value ? (JSON.parse(row.value) as Partial<DriverTemplates>) : null);
+        this.tplCheck = now;
+      } catch { /* keep last known wording */ }
+    }
+    return this.tplCache ?? DEFAULT_DRIVER_TEMPLATES;
+  }
 
   constructor(
     private prisma: PrismaService,
@@ -66,11 +80,11 @@ export class FerryTelegramService {
   async handleCommand(chatId: string): Promise<boolean> {
     const driver = await this.driverOf(chatId);
     if (!driver) {
-      await this.say(chatId, NOT_DRIVER);
+      await this.say(chatId, (await this.tpl()).ferryNotDriver);
       return true;
     }
     if (driver.status === 'ON_LEAVE' || driver.status === 'INACTIVE') {
-      await this.say(chatId, `⛔ ${escapeHtml(driver.name)} — ခွင့်ယူထားသူ / ပိတ်ထားသူ ဖြစ်နေသဖြင့် ဖယ်ရီ ခရီး မစနိုင်ပါ`);
+      await this.say(chatId, fillTemplate((await this.tpl()).ferryDriverBlocked, { name: escapeHtml(driver.name) }));
       return true;
     }
 
@@ -87,10 +101,10 @@ export class FerryTelegramService {
 
     const cars = await this.freeCars();
     if (!cars.length) {
-      await this.say(chatId, NO_CARS);
+      await this.say(chatId, (await this.tpl()).ferryNoCars);
       return true;
     }
-    await this.telegram.sendRaw(chatId, '🚐 <b>ကား ရွေးပါ</b>', {
+    await this.telegram.sendRaw(chatId, (await this.tpl()).ferryPickCar, {
       reply_markup: {
         inline_keyboard: cars.map((c) => [
           {
@@ -109,7 +123,7 @@ export class FerryTelegramService {
 
     const driver = await this.driverOf(chatId);
     if (!driver) {
-      await this.say(chatId, NOT_DRIVER);
+      await this.say(chatId, (await this.tpl()).ferryNotDriver);
       return true;
     }
     // ✖️ on the long-open return card — the driver's own trip only
@@ -123,10 +137,10 @@ export class FerryTelegramService {
     try {
       await this.ferry.startForDriver(driver.id, value, DRIVER_ACTOR);
     } catch (e) {
-      await this.say(chatId, '⛔ ' + escapeHtml((e as Error).message));
+      await this.say(chatId, fillTemplate((await this.tpl()).ferryError, { reason: escapeHtml((e as Error).message) }));
       return true;
     }
-    await this.say(chatId, ASK_PHOTO);
+    await this.say(chatId, (await this.tpl()).ferryAskPhoto);
     return true;
   }
 
@@ -155,8 +169,8 @@ export class FerryTelegramService {
       await this.say(
         chatId,
         startDone
-          ? ASK_NUMBER
-          : '🔢 Start ဂဏန်း မရောက်သေးပါ — ဂဏန်းကို ရိုက်ထည့်ပါ (ဥပမာ: 45210) · ပြီးမှ ရုံးပြန်လာချိန် ဓာတ်ပုံ ပို့ပါ',
+          ? (await this.tpl()).ferryAskNumber
+          : (await this.tpl()).ferryStartNumberMissing,
       );
       return true;
     }
@@ -165,14 +179,14 @@ export class FerryTelegramService {
         ? await this.ferry.attachEnd(trip.id, leg, DRIVER_ACTOR, driver.id)
         : await this.ferry.attachStart(trip.id, leg, DRIVER_ACTOR, driver.id);
       if (!result.complete) {
-        await this.say(chatId, ASK_NUMBER);
+        await this.say(chatId, (await this.tpl()).ferryAskNumber);
         return true;
       }
       if (startDone) await this.finishEnd(chatId, trip.id);
       else await this.finishStart(chatId, trip.id);
       return true;
     } catch (e) {
-      await this.say(chatId, '⛔ ' + escapeHtml((e as Error).message));
+      await this.say(chatId, fillTemplate((await this.tpl()).ferryError, { reason: escapeHtml((e as Error).message) }));
       return true;
     }
   }
@@ -194,7 +208,7 @@ export class FerryTelegramService {
     // that reading is already on the row — the leg is waiting for its PHOTO, so
     // say so instead of leaving the driver's message unanswered
     if (startDone ? trip.endOdoKm != null : trip.startOdoKm != null) {
-      await this.say(chatId, startDone ? ASK_RETURN_PHOTO : ASK_PHOTO);
+      await this.say(chatId, startDone ? (await this.tpl()).ferryAskReturnPhoto : (await this.tpl()).ferryAskPhoto);
       return true;
     }
 
@@ -203,14 +217,14 @@ export class FerryTelegramService {
         ? await this.ferry.attachEnd(trip.id, { km: digits }, DRIVER_ACTOR, driver.id)
         : await this.ferry.attachStart(trip.id, { km: digits }, DRIVER_ACTOR, driver.id);
       if (!result.complete) {
-        await this.say(chatId, startDone ? ASK_RETURN_PHOTO : ASK_PHOTO);
+        await this.say(chatId, startDone ? (await this.tpl()).ferryAskReturnPhoto : (await this.tpl()).ferryAskPhoto);
         return true;
       }
       if (startDone) await this.finishEnd(chatId, trip.id);
       else await this.finishStart(chatId, trip.id);
       return true;
     } catch (e) {
-      await this.say(chatId, '⛔ ' + escapeHtml((e as Error).message));
+      await this.say(chatId, fillTemplate((await this.tpl()).ferryError, { reason: escapeHtml((e as Error).message) }));
       return true;
     }
   }
@@ -224,11 +238,11 @@ export class FerryTelegramService {
     // a completed start is evidence of a real drive — throwing it away loses the
     // miles, so the typed command points at the return leg instead (P3-5)
     if (opts.explainAfterStart && trip.startOdoKm != null && trip.startOdoPhoto) {
-      await this.say(chatId, CANCEL_AFTER_START);
+      await this.say(chatId, (await this.tpl()).ferryCancelAfterStart);
       return true;
     }
     await this.ferry.cancelForDriver(trip.id, driver.id, DRIVER_ACTOR);
-    await this.say(chatId, `🚫 ဖယ်ရီ ခရီးစဉ် ပယ်ဖျက်ပြီး — ${escapeHtml(trip.vehicle.vehicleNo)}`);
+    await this.say(chatId, fillTemplate((await this.tpl()).ferryCancelled, { vehicleNo: escapeHtml(trip.vehicle.vehicleNo) }));
     return true;
   }
 
@@ -274,7 +288,7 @@ export class FerryTelegramService {
   }
 
   private async askNext(chatId: string, trip: { startOdoPhoto: string | null; startOdoKm: number | null }) {
-    await this.say(chatId, !trip.startOdoPhoto ? ASK_PHOTO : ASK_NUMBER);
+    await this.say(chatId, !trip.startOdoPhoto ? (await this.tpl()).ferryAskPhoto : (await this.tpl()).ferryAskNumber);
   }
 
   /**
@@ -288,9 +302,10 @@ export class FerryTelegramService {
   ) {
     const hours = (Date.now() - trip.startedAt.getTime()) / 3_600_000;
     const long = hours >= 12;
-    const lines = [`🏁 ရုံးပြန်ရောက် — ${escapeHtml(trip.vehicle.vehicleNo)}`];
-    if (long) lines.push(`⏱ ${Math.round(hours)} နာရီကြာ ထွက်ခွာနေသည်`);
-    lines.push(!trip.endOdoPhoto ? ASK_RETURN_PHOTO : ASK_NUMBER);
+    const tpl = await this.tpl();
+    const lines = [fillTemplate(tpl.ferryReturnHead, { vehicleNo: escapeHtml(trip.vehicle.vehicleNo) })];
+    if (long) lines.push(fillTemplate(tpl.ferryLongOpen, { hours: String(Math.round(hours)) }));
+    lines.push(!trip.endOdoPhoto ? tpl.ferryAskReturnPhoto : tpl.ferryAskNumber);
     await this.telegram.sendRaw(
       chatId,
       lines.join('\n'),
@@ -311,10 +326,12 @@ export class FerryTelegramService {
     const to = (trip.endOdoKm ?? 0).toLocaleString();
     const km = trip.startOdoKm != null && trip.endOdoKm != null ? trip.endOdoKm - trip.startOdoKm : null;
     const hours = trip.endedAt ? (trip.endedAt.getTime() - trip.startedAt.getTime()) / 3_600_000 : null;
-    const parts = [`✅ ပြန်ရောက် မှတ်တမ်းတင်ပြီး — ${escapeHtml(trip.vehicle.vehicleNo)}`, `${from} → ${to} km`];
-    if (km != null) parts.push(`(${km.toLocaleString()} km)`);
+    const tpl = await this.tpl();
+    const kmPart = km != null ? ` (${km.toLocaleString()} km)` : '';
+    const parts = [fillTemplate(tpl.ferryReturnDone, { vehicleNo: escapeHtml(trip.vehicle.vehicleNo), from, to, kmPart, timePart: '' })];
+
     if (hours != null) parts.push(`· ${hours < 1 ? Math.round(hours * 60) + ' မိနစ်' : Math.round(hours) + ' နာရီ'}`);
-    await this.say(chatId, parts.join(' ') + '\nခရီးအသစ် စဖို့ /ferry ရိုက်ပါ');
+    await this.say(chatId, parts.join(' ') + '\n' + (await this.tpl()).ferryReturnNewTrip);
   }
 
   /** Both halves are on the row: tell the driver, then the one Administration card (§11.1). */
@@ -330,7 +347,7 @@ export class FerryTelegramService {
     const km = (trip.startOdoKm ?? 0).toLocaleString();
     await this.say(
       chatId,
-      `✅ မှတ်တမ်းတင်ပြီး — ${escapeHtml(trip.vehicle.vehicleNo)} · ထွက်ခွာ ${km} km\nရုံးပြန်ရောက်ရင် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (/ferry ထပ်ရိုက်ဖို့ မလို)`,
+      fillTemplate((await this.tpl()).ferryStartDone, { vehicleNo: escapeHtml(trip.vehicle.vehicleNo), km }),
     );
     await this.adminStartCard(trip).catch((err) =>
       this.logger.warn(`ferry start card failed: ${(err as Error).message}`),

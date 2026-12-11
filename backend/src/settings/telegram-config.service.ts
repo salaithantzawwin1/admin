@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { TelegramService } from '../telegram/telegram.service';
 import { Actor } from '../org/org.service';
 import { normalizeOdoReject, ODO_REJECT_KEY, type OdoRejectTemplates } from './odo-reject-templates';
+import { normalizeDriverTemplates, DRIVER_TEMPLATES_KEY, type DriverTemplates } from './driver-templates';
 export interface TelegramConfig {
   /** masked for display — the real token never leaves the server */
   botToken: string;
@@ -14,6 +15,8 @@ export interface TelegramConfig {
   /** driver-facing odometer-refusal wording — editable in Settings \u2192 Telegram.
       Placeholders: {stage} {km} {startKm} {lastReturnKm} {lastReturnDate} {reason} */
   odoReject: OdoRejectTemplates;
+  /** all other driver-facing wording — editable in Settings -> Driver Messages */
+  driverTemplates: DriverTemplates;
 }
 
 /**
@@ -39,23 +42,31 @@ export class TelegramConfigService {
   constructor(private prisma: PrismaService, private audit: AuditService, private telegram: TelegramService) {}
 
   async getConfig(): Promise<TelegramConfig> {
-    const rows = await this.prisma.systemSetting.findMany({ where: { key: { in: [...KEYS, ODO_REJECT_KEY] } } });
+    const rows = await this.prisma.systemSetting.findMany({ where: { key: { in: [...KEYS, ODO_REJECT_KEY, DRIVER_TEMPLATES_KEY] } } });
     const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
     const token = map['telegram.bot_token'] ?? '';
     let stored: Partial<OdoRejectTemplates> | null = null;
     try { stored = map[ODO_REJECT_KEY] ? (JSON.parse(map[ODO_REJECT_KEY]) as Partial<OdoRejectTemplates>) : null; } catch { stored = null; }
+    let storedDriver: Partial<DriverTemplates> | null = null;
+    try { storedDriver = map[DRIVER_TEMPLATES_KEY] ? (JSON.parse(map[DRIVER_TEMPLATES_KEY]) as Partial<DriverTemplates>) : null; } catch { storedDriver = null; }
     return {
       botToken: maskToken(token),
       botTokenSet: token !== '',
       enabled: map['telegram.enabled'] === 'true',
       webUrl: map['telegram.web_url'] ?? '',
       odoReject: normalizeOdoReject(stored),
+      driverTemplates: normalizeDriverTemplates(storedDriver),
     };
   }
 
   /** Current refusal templates \u2014 also consumed by TelegramService when it answers the driver. */
   async getOdoRejectTemplates(): Promise<OdoRejectTemplates> {
     return (await this.getConfig()).odoReject;
+  }
+
+  /** Current driver templates \u2014 also consumed by TelegramService / FerryTelegramService. */
+  async getDriverTemplates(): Promise<DriverTemplates> {
+    return (await this.getConfig()).driverTemplates;
   }
 
   async setConfig(patch: Partial<TelegramConfig>, actor: Actor): Promise<TelegramConfig> {
@@ -66,11 +77,15 @@ export class TelegramConfigService {
     const nextTpl = patch.odoReject === undefined
       ? undefined
       : JSON.stringify(normalizeOdoReject({ ...before.odoReject, ...patch.odoReject }));
+    const nextDriver = patch.driverTemplates === undefined
+      ? undefined
+      : JSON.stringify(normalizeDriverTemplates({ ...before.driverTemplates, ...patch.driverTemplates }));
     const entries: [string, string | undefined][] = [
       ['telegram.bot_token', nextToken],
       ['telegram.enabled', patch.enabled === undefined ? undefined : String(patch.enabled)],
       ['telegram.web_url', patch.webUrl === undefined ? undefined : patch.webUrl.trim()],
       [ODO_REJECT_KEY, nextTpl],
+      [DRIVER_TEMPLATES_KEY, nextDriver],
     ];
     for (const [key, value] of entries) {
       if (value === undefined) continue;
@@ -81,8 +96,8 @@ export class TelegramConfigService {
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'TELEGRAM_CONFIG_UPDATED', module: 'SETTINGS',
-      oldValue: { enabled: before.enabled, tokenSet: before.botTokenSet, webUrl: before.webUrl, odoReject: before.odoReject },
-      newValue: { enabled: patch.enabled ?? before.enabled, tokenSet: Boolean(nextToken) || before.botTokenSet, webUrl: patch.webUrl ?? before.webUrl, odoReject: patch.odoReject ?? before.odoReject },
+      oldValue: { enabled: before.enabled, tokenSet: before.botTokenSet, webUrl: before.webUrl, odoReject: before.odoReject, driverTemplates: before.driverTemplates },
+      newValue: { enabled: patch.enabled ?? before.enabled, tokenSet: Boolean(nextToken) || before.botTokenSet, webUrl: patch.webUrl ?? before.webUrl, odoReject: patch.odoReject ?? before.odoReject, driverTemplates: patch.driverTemplates ?? before.driverTemplates },
     });
     return this.getConfig();
   }
