@@ -61,6 +61,7 @@ export function RichTextEditor({
   // Push DOM → state without re-rendering the content under the caret
   const emit = () => {
     if (!ref.current) return;
+    for (const p of ref.current.querySelectorAll('p[data-below-hint]')) { if (p.textContent?.trim()) p.removeAttribute('data-below-hint'); }
     onChange(ref.current.innerHTML);
   };
 
@@ -195,6 +196,7 @@ export function RichTextEditor({
     const target = document.createElement('p');
     target.style.clear = 'both';
     target.setAttribute('style', 'clear: both');
+    target.setAttribute('data-below-hint', '');
     target.append(document.createElement('br'));
     fig.after(target);
     target.scrollIntoView({ block: 'center' });

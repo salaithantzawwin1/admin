@@ -296,8 +296,10 @@ html::-webkit-scrollbar-thumb:hover {
 /* editor only: the empty paragraph right after a figure needs a visible
    typing line, otherwise the user cannot see where the new text goes.
    Scoped to the editable div so the reader keeps the slim marker. */
-[contenteditable="true"] .rich-content p[style*="clear: both"]:empty, [contenteditable="true"] p[style*="clear: both"]:empty { min-height: 1.6em; outline: 1px dashed #93c5fd; outline-offset: 2px; border-radius: 4px; }
-[contenteditable="true"] p[style*="clear: both"]:empty::before { content: "ဤနေရာတွင် စာရိုက်ပါ"; color: #2563eb; font-size: 12px; pointer-events: none; }
+/* keyed on data-below-hint (set by the editor, removed once text is typed)
+   because the empty paragraph holds a <br>, so :empty never matches it */
+[contenteditable="true"] p[data-below-hint] { min-height: 1.6em; outline: 1px dashed #93c5fd; outline-offset: 2px; border-radius: 4px; padding: 2px 4px; }
+[contenteditable="true"] p[data-below-hint]::before { content: "ဤနေရာတွင် စာရိုက်ပါ"; color: #2563eb; font-size: 12px; pointer-events: none; }
 
 /* Phones: a wrapped (floated) screenshot would squeeze the text beside it
    to a sliver, so on narrow screens every figure goes full-width and the
