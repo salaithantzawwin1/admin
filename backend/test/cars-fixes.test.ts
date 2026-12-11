@@ -1801,6 +1801,7 @@ async function main() {
     assert.strictEqual(out[0].bookings.length, 1, 'STARTED alone keeps the row');
     assert.strictEqual(out[0].bookings[0].driverName, 'Naing Naing Tun');
     assert.strictEqual(new Date(out[0].bookings[0].likelyFreeFrom).getTime(), pastEnd.getTime() + 30 * 60000, 'likely free falls back to planned end + buffer');
+    assert.strictEqual(out[0].status, 'IN_USE', 'a STARTED trip past its planned end still covers now');
   });
 
   await test('requesterFleetOverview: ETA still ahead on a not-started trip keeps the row', async () => {

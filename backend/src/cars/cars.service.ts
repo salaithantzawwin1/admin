@@ -646,6 +646,7 @@ export class CarsService {
           ...(exempt.length ? { requestId: { notIn: exempt.map((b) => b.requestId) } } : {}),
         },
         select: {
+          requestId: true,
           vehicleId: true,
           startDate: true,
           endDate: true,
@@ -734,7 +735,7 @@ export class CarsService {
       },
     });
     const exemptIds = new Set(exempt.map((b) => b.requestId));
-    const seenBookingIds = new Set((plannedBookings as Array<{ requestId?: string }>).map((b) => b.requestId));
+    const seenBookingIds = new Set(plannedBookings.map((b) => b.requestId));
     const bookings = [...plannedBookings];
     for (const t of liveBookings) {
       if (!t.requestId || seenBookingIds.has(t.requestId) || exemptIds.has(t.requestId)) continue;
@@ -742,6 +743,7 @@ export class CarsService {
       if (!cr?.startDate || !cr?.endDate) continue;
       seenBookingIds.add(t.requestId);
       bookings.push({
+        requestId: t.requestId,
         vehicleId: t.vehicleId,
         startDate: cr.startDate,
         endDate: cr.endDate,
@@ -753,12 +755,20 @@ export class CarsService {
         },
       });
     }
+    const liveBookingIds = new Set<string>();
+    for (const t of liveBookings) {
+      if (t.requestId && !exemptIds.has(t.requestId)) liveBookingIds.add(t.requestId);
+    }
     const buf = await this.bufferMinutes();
     return vehicles.map((v) => {
       const mine = bookings.filter((b) => b.vehicleId === v.id);
       const parked = v.status === 'UNDER_MAINTENANCE' || v.status === 'OUT_OF_SERVICE';
       const lateEnd = runningLate.get(v.id);
-      const coversNow = mine.some((b) => b.startDate <= now && b.endDate >= now) || (lateEnd !== undefined && lateEnd >= now) || heldNow.has(v.id);
+      const liveMine = mine.filter((b) => liveBookingIds.has(b.requestId));
+      const coversNow = mine.some((b) => b.startDate <= now && b.endDate >= now) || (lateEnd !== undefined && lateEnd >= now) || heldNow.has(v.id) || liveMine.length > 0;
+      // (coversNow note: the planned-window test above uses the PLANNED end, so a
+      // STARTED/ETA-ahead trip past its planned end is kept IN_USE via liveMine
+      // and the running-late map, not by rewriting its planned end.)
       // Administration-blocked window (service/inspection) covering now → the car
       // is physically not drivable regardless of any booking around it.
       const blockedNow = blocks.some((u) => u.vehicleId === v.id && u.startsAt <= now && u.endsAt > now);
