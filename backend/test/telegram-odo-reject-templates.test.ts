@@ -28,13 +28,13 @@ function test(name: string, fn: () => void | Promise<void>) {
 }
 
 const { TelegramService } = require('../src/telegram/telegram.service');
+const { TelegramConfigService } = require('../src/settings/telegram-config.service');
 const {
-  TelegramConfigService,
   DEFAULT_ODO_REJECT_TEMPLATES,
   ODO_REJECT_KEY,
   fillTemplate,
   normalizeOdoReject,
-} = require('../src/settings/telegram-config.service');
+} = require('../src/settings/odo-reject-templates');
 
 const BACK_REASON = 'Return reading (342,329 km) cannot be less than the departure reading (342,423 km)';
 const READY_REASON = 'Departure reading (235,211 km) is below the last recorded return of ABC-123 (253,195 km on 2026-12-05) — check the number, or correct that earlier entry first';

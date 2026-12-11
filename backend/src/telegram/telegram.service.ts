@@ -8,7 +8,7 @@ import { PermissionsService } from '../auth/permissions.service';
 import { EventsService } from '../events/events.service';
 import { yangonShort, yangonClock } from '../util/yangon-time';
 import { ODO_FILE_TTL_MS, ODO_PENDING_DIR, odoPath } from '../cars/odometer-files';
-import { DEFAULT_ODO_REJECT_TEMPLATES, fillTemplate, normalizeOdoReject, ODO_REJECT_KEY, type OdoRejectTemplates } from '../settings/telegram-config.service';
+import { DEFAULT_ODO_REJECT_TEMPLATES, fillTemplate, normalizeOdoReject, ODO_REJECT_KEY, type OdoRejectTemplates } from '../settings/odo-reject-templates';
 
 /**
  * Telegram driver-notification bot (Plan: Car assignment → Noted/Arrived/Back flow).
