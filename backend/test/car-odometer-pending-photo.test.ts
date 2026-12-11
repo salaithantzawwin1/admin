@@ -1,0 +1,247 @@
+/**
+ * Rejected odometer photo stays usable (CAR-202612-0036):
+ *  - the driver's return number 342,329 was below the departure 342,423, so the
+ *    reading was refused — but his dashboard PHOTO was kept (pendingOdoPhoto).
+ *  - Administration must be able to (a) see that pending photo in the panel and
+ *    (b) record the true number read off it, reusing the same photo file;
+ *  - the driver must get a clear Burmese sentence with both numbers, not the
+ *    bare English guard.
+ *
+ * Pins:
+ *  1. TelegramService.odoRejectedText — Burmese sentence for the BACK-below-
+ *     departure case and the READY-below-last-return case; English reason kept
+ *     in brackets; photo-kept instruction present.
+ *  2. CarsService.odometerPhoto — stage PENDING serves the armed driver photo
+ *     from odometer/pending/, with the same request-access rule.
+ *  3. CarsService.captureOdometer — with no uploaded file it reuses the pending
+ *     photo of the same stage (a real image from disk), and refuses when there
+ *     is neither a stored photo nor a pending one.
+ *  4. Source pins: the panel payload carries pending fields and OdometerBox
+ *     shows the pending photo and lets the save reuse it.
+ *
+ * Run: cd backend && node -r ts-node/register/transpile-only test/car-odometer-pending-photo.test.ts
+ */
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+let passed = 0;
+const failures: string[] = [];
+function test(name: string, fn: () => void | Promise<void>) {
+  return Promise.resolve()
+    .then(fn)
+    .then(() => { passed++; console.log(`  ✓ ${name}`); })
+    .catch((e: unknown) => {
+      failures.push(`${name}: ${e instanceof Error ? e.stack : e}`);
+      console.error(`  ✗ ${name}\n    ${e instanceof Error ? e.stack : e}`);
+    });
+}
+
+const { TelegramService } = require('../src/telegram/telegram.service');
+const { CarsService } = require('../src/cars/cars.service');
+
+const BURMESE_START = 'Start Kilo က';
+const BURMESE_END_CHECK = 'END Kilo ကို စစ်ပြီး ပြန်ပို့ပါ';
+const PHOTO_KEPT = 'ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ';
+
+function panelSrc(rel: string): string {
+  const candidates = [
+    process.env.FRONTEND_SRC,
+    path.join(__dirname, '../../frontend/src'),
+    '/fe/src',
+  ].filter(Boolean) as string[];
+  for (const c of candidates) {
+    const full = path.join(c, rel);
+    try { return fs.readFileSync(full, 'utf8'); } catch { /* next */ }
+  }
+  throw new Error(`frontend source ${rel} not found`);
+}
+
+(async () => {
+  // ---- 1) Burmese reject sentence ----
+  await test('odoRejectedText BACK below departure -> Burmese with both numbers + photo-kept', async () => {
+    const svc = Object.create(TelegramService.prototype);
+    const reason = 'Return reading (342,329 km) cannot be less than the departure reading (342,423 km)';
+    const t = svc.odoRejectedText('BACK', 342329, reason);
+    assert.ok(t.includes(`${BURMESE_START} "342,423 km"`), t);
+    assert.ok(t.includes(`END Kilo က "342,329 km"`), t);
+    assert.ok(t.includes(BURMESE_END_CHECK), t);
+    assert.ok(t.includes(PHOTO_KEPT), t);
+    assert.ok(t.includes(`/cancel`), t);
+    // the English guard stays, in brackets, for Administration / the audit trail
+    assert.ok(t.includes(`(${reason})`), t);
+  });
+
+  await test('odoRejectedText READY below last return -> Burmese with the last return', async () => {
+    const svc = Object.create(TelegramService.prototype);
+    const reason = 'Departure reading (235,211 km) is below the last recorded return of ABC-123 (253,195 km on 2026-12-05) — check the number, or correct that earlier entry first';
+    const t = svc.odoRejectedText('READY', 235211, reason);
+    assert.ok(t.includes('253,195 km'), t);
+    assert.ok(t.includes(BURMESE_START), t);
+    assert.ok(t.includes(PHOTO_KEPT), t);
+    assert.ok(t.includes(`(${reason})`), t);
+  });
+
+  await test('odoRejectedText generic refusal -> Burmese + reason + photo-kept', async () => {
+    const svc = Object.create(TelegramService.prototype);
+    const t = svc.odoRejectedText('BACK', 100, 'Attach a photo of the odometer');
+    assert.ok(t.includes('100 km'), t);
+    assert.ok(t.includes(PHOTO_KEPT), t);
+    assert.ok(t.includes('Attach a photo of the odometer'), t);
+  });
+
+  // ---- 2/3) pending photo endpoint + reuse — real temp upload tree ----
+  await test('CarsService: PENDING photo serves the armed driver photo; capture reuses it', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-odo-pending-'));
+    const prevUpload = process.env.UPLOAD_PATH;
+    process.env.UPLOAD_PATH = root;
+    try {
+      const pendDir = path.join(root, 'odometer', 'pending');
+      fs.mkdirSync(pendDir, { recursive: true });
+      const pendName = '377b2789-b4ba-4e90-8228-fce86731ad98.jpg';
+      // A JPEG the evidence guard accepts: SOI + APP0 + SOF0 (1280x720) + a COM
+      // segment padding past the 10 KB floor + EOI. imageSize reads the SOF;
+      // the metadata stripper walks segments and keeps the frame intact.
+      function fakeJpeg(width = 1280, height = 720, padTo = 16 * 1024): Buffer {
+        const seg = (marker: number, payload: Buffer) => {
+          const len = payload.length + 2;
+          const head = Buffer.from([0xff, marker, (len >> 8) & 0xff, len & 0xff]);
+          return Buffer.concat([head, payload]);
+        };
+        const app0 = seg(0xe0, Buffer.from('JFIF\0\x01\x01\x00\x01\x00\x01\x00\x00', 'binary'));
+        const sofPayload = Buffer.alloc(15);
+        sofPayload[0] = 8; // precision
+        sofPayload.writeUInt16BE(height, 1);
+        sofPayload.writeUInt16BE(width, 3);
+        sofPayload[5] = 3; // components
+        Buffer.from([1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]).copy(sofPayload, 6);
+        const sof0 = seg(0xc0, sofPayload);
+        const base = Buffer.concat([Buffer.from([0xff, 0xd8]), app0, sof0]);
+        const room = padTo - base.length - 4;
+        const com = room > 4 ? seg(0xfe, Buffer.alloc(room - 4, 0x61)) : Buffer.alloc(0);
+        return Buffer.concat([base, com, Buffer.from([0xff, 0xd9])]);
+      }
+      const png = fakeJpeg();
+      assert.ok(png.length >= 10 * 1024, 'fake jpeg passes the size floor');
+      fs.writeFileSync(path.join(pendDir, pendName), png);
+
+      const assignmentId = 'f6fe4305-e9fe-49d8-9af5-a01d473197d6';
+      const requestId = '47470b05-3d42-4b89-8dd0-4c843d116741';
+      const row: any = {
+        id: assignmentId,
+        requestId,
+        vehicleId: 'veh-1',
+        startOdoKm: 342423,
+        endOdoKm: null,
+        startOdoPhoto: '5b8e27c0-29a0-45e7-b114-533de7b2ddaf.jpg',
+        endOdoPhoto: null,
+        pendingOdoStage: 'BACK',
+        pendingOdoPhoto: pendName,
+        pendingOdoKm: 342329,
+        driverArrivedAt: new Date(),
+        driverBackAtOfficeAt: null,
+        releasedAt: null,
+        vehicle: { id: 'veh-1', vehicleNo: 'YGN-0036', currentMileage: 342423 },
+        request: { id: requestId, docNumber: 'CAR-202612-0036' },
+        carRequest: { sharedTripId: null },
+      };
+      const prisma: any = {
+        carAssignment: {
+          findUnique: async ({ where }: any) => (where.id === assignmentId ? { ...row } : null),
+          findFirst: async () => null,
+          findMany: async () => [],
+          count: async () => 0,
+          update: async ({ data }: any) => { Object.assign(row, data); return row; },
+        },
+        carTrip: { upsert: async () => ({}), findUnique: async () => null },
+        vehicle: { update: async () => ({}) },
+        $transaction: async (fn: any) => fn(prisma),
+      };
+      const svc: any = Object.create(CarsService.prototype);
+      svc.prisma = prisma;
+      svc.odoRoot = root;
+      // the photo store writes under UPLOAD_PATH/odometer — point the real one there
+      const { OdometerCaptureService } = require('../src/cars/odometer-capture.service');
+      svc.odo = new OdometerCaptureService();
+      svc.telegram = {
+        finishKiloGate: async () => undefined,
+        completeAfterReturn: async () => undefined,
+      };
+      svc.audit = { log: async () => undefined };
+      svc.push = () => undefined;
+      svc.findByRequest = async () => ({});
+      // avoid the trip mirror needing a real tx shape
+      const { syncTripMirror } = require('../src/cars/trip-mirror');
+      void syncTripMirror;
+
+      // endpoint
+      const got = await svc.odometerPhoto(assignmentId, 'PENDING', { userId: 'u1', username: 'admin' });
+      assert.ok(got.filePath.endsWith(path.join('pending', pendName)), got.filePath);
+      assert.strictEqual(got.mime, 'image/jpeg');
+
+      // capture with NO uploaded file reuses the pending photo
+      const res = await svc.captureOdometer(assignmentId, { stage: 'BACK', km: 342512 }, undefined, { userId: 'u1', username: 'admin1' });
+      assert.strictEqual(res.km, 342512);
+      assert.ok(row.endOdoPhoto && row.endOdoPhoto !== pendName, 'a stored copy of the pending photo');
+      assert.ok(fs.existsSync(path.join(root, 'odometer', row.endOdoPhoto)), 'stored photo on disk');
+    } finally {
+      if (prevUpload === undefined) delete process.env.UPLOAD_PATH; else process.env.UPLOAD_PATH = prevUpload;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await test('capture refuses with neither a stored photo nor a pending one (unchanged guard)', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-odo-pending-'));
+    const prevUpload = process.env.UPLOAD_PATH;
+    process.env.UPLOAD_PATH = root;
+    try {
+      const assignmentId = 'a-1';
+      const row: any = {
+        id: assignmentId, requestId: 'r-1', vehicleId: 'v-1',
+        startOdoKm: 100, endOdoKm: null, startOdoPhoto: null, endOdoPhoto: null,
+        pendingOdoStage: null, pendingOdoPhoto: null, pendingOdoKm: null,
+        driverArrivedAt: new Date(), driverBackAtOfficeAt: null, releasedAt: null,
+        vehicle: { id: 'v-1', vehicleNo: 'T', currentMileage: 100 },
+        request: { id: 'r-1', docNumber: 'X' }, carRequest: { sharedTripId: null },
+      };
+      const prisma: any = {
+        carAssignment: {
+          findUnique: async () => ({ ...row }),
+          findFirst: async () => null, findMany: async () => [], count: async () => 0,
+          update: async ({ data }: any) => { Object.assign(row, data); return row; },
+        },
+        carTrip: { upsert: async () => ({}), findUnique: async () => null },
+        vehicle: { update: async () => ({}) },
+        $transaction: async (fn: any) => fn(prisma),
+      };
+      const svc: any = Object.create(CarsService.prototype);
+      svc.prisma = prisma; svc.odoRoot = root;
+      const { OdometerCaptureService } = require('../src/cars/odometer-capture.service');
+      svc.odo = new OdometerCaptureService();
+      svc.telegram = { finishKiloGate: async () => undefined, completeAfterReturn: async () => undefined };
+      svc.audit = { log: async () => undefined }; svc.push = () => undefined;
+      await assert.rejects(
+        () => svc.captureOdometer(assignmentId, { stage: 'BACK', km: 150 }, undefined, { userId: 'u', username: 'a' }),
+        /Attach a photo/i,
+      );
+    } finally {
+      if (prevUpload === undefined) delete process.env.UPLOAD_PATH; else process.env.UPLOAD_PATH = prevUpload;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await test('source pins: panel carries pending fields, OdometerBox shows + reuses them', async () => {
+    const box = panelSrc('components/OdometerBox.tsx');
+    assert.ok(box.includes('pendingOdoPhoto'), 'OdometerBox pending field');
+    assert.ok(box.includes('stage="PENDING"'), 'OdometerBox pending thumb');
+    assert.ok(box.includes('assignment.pendingOdoStage === stage'), 'save reuses pending photo of this stage');
+    const svcSrc = fs.readFileSync(path.join(__dirname, '../src/cars/cars.service.ts'), 'utf8');
+    assert.ok(svcSrc.includes("stage === 'PENDING'"), 'service PENDING branch');
+    assert.ok(svcSrc.includes('odometer\', \'pending\''), 'service pending dir');
+    assert.ok(svcSrc.includes('photo: photo ?? pendingPhoto'), 'capture reuses pending photo');
+  });
+
+  console.log(`\n${passed} passed, ${failures.length} failed`);
+  if (failures.length) process.exit(1);
+})();

@@ -15,13 +15,19 @@ export interface OdometerAssignment {
   endOdoKm?: number | null;
   endOdoAt?: string | null;
   endOdoPhoto?: string | null;
+  /** the driver's sent-but-not-saved dashboard photo — his typed number was
+   *  rejected (or never sent), so Administration reads the true number off
+   *  this photo and records it; saving reuses the same photo */
+  pendingOdoStage?: string | null;
+  pendingOdoPhoto?: string | null;
+  pendingOdoKm?: number | null;
 }
 
-type Stage = 'READY' | 'BACK';
+type Stage = 'READY' | 'BACK' | 'PENDING';
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const ACCEPT = 'image/jpeg,image/png,image/webp';
-const STAGE_LABEL: Record<Stage, string> = { READY: 'Departure (Ready)', BACK: 'Return (Back at office)' };
+const STAGE_LABEL: Record<Stage, string> = { READY: 'Departure (Ready)', BACK: 'Return (Back at office)', PENDING: 'Pending (driver photo)' };
 
 /** Odometers sit behind an authenticated route, so they load as a blob. */
 function useOdoPhoto(assignmentId: string, stage: Stage, version?: string | null) {
@@ -140,7 +146,11 @@ export function OdometerBox({
       setError('Enter the odometer as whole kilometres');
       return;
     }
-    if (!file && !(stage === 'READY' ? assignment.startOdoPhoto : assignment.endOdoPhoto)) {
+    if (
+      !file &&
+      !(stage === 'READY' ? assignment.startOdoPhoto : assignment.endOdoPhoto) &&
+      !(assignment.pendingOdoPhoto && assignment.pendingOdoStage === stage)
+    ) {
       setError('Attach the dashboard photo — it is the evidence for this reading');
       return;
     }
@@ -196,6 +206,18 @@ export function OdometerBox({
             </button>
           )}
         </span>
+        {assignment.pendingOdoPhoto && assignment.pendingOdoStage && (
+          <span className="flex items-center gap-1 text-amber-700">
+            📷 Driver sent photo ({assignment.pendingOdoStage === 'BACK' ? 'return' : 'departure'})
+            <OdoThumb
+              assignmentId={assignment.id}
+              stage="PENDING"
+              version={assignment.pendingOdoPhoto}
+              label={assignment.pendingOdoStage === 'BACK' ? 'Return (driver photo, number rejected)' : 'Departure (driver photo, number rejected)'}
+            />
+            {assignment.pendingOdoKm != null && <span>typed {assignment.pendingOdoKm.toLocaleString()} km — rejected</span>}
+          </span>
+        )}
         <span className="flex items-center gap-1">
           🏁
           {end != null ? (
@@ -244,7 +266,10 @@ export function OdometerBox({
             <div>
               <label htmlFor="odo-photo" className="block text-xs text-gray-500 mb-1">
                 Dashboard photo {stage === 'READY' ? '(departure)' : '(return)'}
-                {(stage === 'READY' ? assignment.startOdoPhoto : assignment.endOdoPhoto) ? ' — optional, an existing photo is kept' : ' *'}
+                {(stage === 'READY' ? assignment.startOdoPhoto : assignment.endOdoPhoto) ||
+                (assignment.pendingOdoPhoto && assignment.pendingOdoStage === stage)
+                  ? ' — optional, an existing photo is kept'
+                  : ' *'}
               </label>
               <input
                 id="odo-photo"

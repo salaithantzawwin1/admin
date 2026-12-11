@@ -90,6 +90,10 @@ interface CarRequest {
     endOdoKm?: number | null;
     endOdoAt?: string | null;
     endOdoPhoto?: string | null;
+    /** driver's sent-but-not-saved dashboard photo (rejected number) — OdometerBox shows it */
+    pendingOdoStage?: string | null;
+    pendingOdoPhoto?: string | null;
+    pendingOdoKm?: number | null;
     /** set on a released booking: who was sent, even after the links were cleared */
     vehicle?: { vehicleNo?: string; brandModel?: string | null } | null;
     driver?: { name?: string } | null;

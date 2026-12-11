@@ -1479,13 +1479,26 @@ export class CarsService {
     }
 
     const existing = stage === 'READY' ? a.startOdoPhoto : a.endOdoPhoto;
+    // A driver photo that is still armed (pendingOdoPhoto) IS the evidence for
+    // this stage — e.g. his return number was rejected for being below the
+    // departure, and Administration reads the true number off his photo and
+    // records it here without asking him to send the same photo again.
+    const pendingName =
+      stage === a.pendingOdoStage && a.pendingOdoPhoto && CarsService.ODO_NAME.test(a.pendingOdoPhoto)
+        ? a.pendingOdoPhoto
+        : null;
+    const pendingFile = pendingName ? path.join(this.odoRoot, 'odometer', 'pending', pendingName) : null;
+    const pendingPhoto =
+      pendingFile && fs.existsSync(pendingFile)
+        ? { buffer: fs.readFileSync(pendingFile) }
+        : undefined;
     // the number guard and the evidence photo on disk are the half a ferry leg
     // shares (odometer-capture.service.ts); its ack, audit and events stay here
     const { stored } = await this.odo.capture({
       entity: 'assignment',
       stage,
       km,
-      photo,
+      photo: photo ?? pendingPhoto,
       existing,
       // a shared trip's members point at the SAME file — never delete one that
       // another row still references
@@ -1645,9 +1658,23 @@ export class CarsService {
     if (!a) throw new NotFoundException('Assignment not found');
     // Anyone allowed to open the request may see its evidence photos.
     await this.findByRequest(a.requestId, actor);
-    const name = stage === 'READY' ? a.startOdoPhoto : stage === 'BACK' ? a.endOdoPhoto : null;
-    if (!name || !CarsService.ODO_NAME.test(name)) throw new NotFoundException('No photo for that stage');
-    const filePath = path.join(this.odoRoot, 'odometer', name);
+    // PENDING: the driver's sent-but-not-saved photo (his number was rejected, or
+    // he has not typed it yet) — Administration reads the true number off it.
+    let name: string | null = null;
+    let filePath: string | null = null;
+    if (stage === 'PENDING') {
+      const row = await this.prisma.carAssignment.findUnique({
+        where: { id: assignmentId },
+        select: { pendingOdoPhoto: true },
+      });
+      name = row?.pendingOdoPhoto ?? null;
+      if (!name || !CarsService.ODO_NAME.test(name)) throw new NotFoundException('No pending photo for that stage');
+      filePath = path.join(this.odoRoot, 'odometer', 'pending', name);
+    } else {
+      name = stage === 'READY' ? a.startOdoPhoto : stage === 'BACK' ? a.endOdoPhoto : null;
+      if (!name || !CarsService.ODO_NAME.test(name)) throw new NotFoundException('No photo for that stage');
+      filePath = path.join(this.odoRoot, 'odometer', name);
+    }
     if (!fs.existsSync(filePath)) throw new NotFoundException('The photo file is missing');
     const mime = name.endsWith('.png') ? 'image/png' : name.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
     return { filePath, mime };

@@ -74,6 +74,7 @@ const SUITES = [
   'car-lifecycle',
   'car-list-shared-acks',
   'car-odometer',
+  'car-odometer-pending-photo',
   'invoice-attachments',
   'messages-api',
   'odo-pending-sweep',

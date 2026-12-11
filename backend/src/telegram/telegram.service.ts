@@ -2195,6 +2195,39 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * The Burmese wording for a refused odometer number. The English reason still
+   * rides along in brackets for the audit trail / Administration, but the driver
+   * gets the two numbers he must compare, and one clear instruction: check the
+   * dashboard photo and send the number again — the photo itself is already
+   * saved, so he does not need to send it twice.
+   */
+  odoRejectedText(stage: 'READY' | 'BACK', km: number, reason: string): string {
+    const stageWord = stage === 'READY' ? 'Start (ထွက်ခွာ)' : 'End (ရုံးပြန်ရောက်)';
+    const m = /\((\d[\d,]*) km\) cannot be less than the departure reading \((\d[\d,]*) km\)/.exec(reason);
+    const below = /below the last recorded return of \S+ \((\d[\d,]*) km on ([^)]+)\)/.exec(reason);
+    if (m) {
+      return (
+        `⚠️ ${stageWord} Kilo ${Number(m[1].replace(/,/g, '')).toLocaleString()} km ကို မှတ်တမ်းတင် မရပါ\n` +
+        `Start Kilo က "${Number(m[2].replace(/,/g, '')).toLocaleString()} km" ဖြစ်ပြီး END Kilo က "${km.toLocaleString()} km" ဖြစ်နေလို့ END Kilo ကို စစ်ပြီး ပြန်ပို့ပါ။\n` +
+        `ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ (ဥပမာ: 342500) သို့မဟုတ် /cancel\n` +
+        `(${reason})`
+      );
+    }
+    if (below) {
+      return (
+        `⚠️ ${stageWord} Kilo ${km.toLocaleString()} km ကို မှတ်တမ်းတင် မရပါ\n` +
+        `ဒီကားရဲ့ နောက်ဆုံး မှတ်တမ်းတင်ထားတဲ့ ပြန်ရောက် Kilo က "${Number(below[1].replace(/,/g, '')).toLocaleString()} km" (${below[2]}) ဖြစ်လို့ Start Kilo ကို စစ်ပြီး ပြန်ပို့ပါ။\n` +
+        `ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ (ဥပမာ: 342500) သို့မဟုတ် /cancel\n` +
+        `(${reason})`
+      );
+    }
+    return (
+      `⚠️ ${stageWord} Kilo ${km.toLocaleString()} km ကို မှတ်တမ်းတင် မရပါ — ${reason}\n` +
+      `ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းကို စစ်ပြီး ပြန်ရိုက်ထည့်ပါ သို့မဟုတ် /cancel`
+    );
+  }
+
+  /**
    * The photo and the number are both in hand — one path for "number typed after
    * the photo" and "number sent as the photo's caption" so the two cannot drift.
    */
@@ -2261,7 +2294,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }
       await this.call('sendMessage', {
         chat_id: chatId,
-        text: `⚠️ ${(e as Error).message || 'မှတ်တမ်းတင် မရပါ'} — ဂဏန်း ပြန်ရိုက်ထည့်ပါ သို့မဟုတ် /cancel`,
+        text: this.odoRejectedText(pending.stage, km, (e as Error).message || 'မှတ်တမ်းတင် မရပါ'),
       });
     }
   }
