@@ -835,17 +835,20 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       where: { telegramChatId: { not: null } },
       select: { id: true, name: true, telegramChatId: true, telegramUsername: true },
     });
-    // one getChat per row that still lacks an identity, capped so opening the
-    // tab does not fan out into a hundred Bot API calls
+    // Rows that still lack an identity used to be refreshed inline here — one
+    // sequential getChat per row, up to 20 — which made the APPROVED tab take
+    // ~5s to render (14 of 24 rows were missing a username in prod). The list
+    // must never wait on Telegram: return the stored values now and refresh in
+    // the background so the next open already shows the fresh name.
+    const enriched = rows.map((j) => j);
     let budget = 20;
-    const enriched = await Promise.all(
+    void Promise.all(
       rows.map(async (j) => {
-        if ((j.tgUsername && j.displayName) || budget <= 0) return j;
+        if ((j.tgUsername && j.displayName) || budget <= 0) return;
         budget -= 1;
-        const fresh = await this.refreshJoinProfile(j);
-        return fresh ? { ...j, ...fresh } : j;
+        await this.refreshJoinProfile(j);
       }),
-    );
+    ).catch(() => undefined);
     const items = enriched.map((j) => {
       const boundUser = users.find((u) => u.telegramChatId === j.chatId);
       const boundDriver = drivers.find((d) => d.telegramChatId === j.chatId);

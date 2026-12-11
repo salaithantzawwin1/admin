@@ -264,7 +264,7 @@ export default function RbacMatrix() {
               className="absolute right-2 top-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-gray-300 hover:bg-gray-400 text-white text-[9px] leading-none flex items-center justify-center"
               title="Clear"
             >
-              <NavGlyph name="x" className="h-3 w-3" />
+              <NavGlyph name="x" className="h-3.5 w-3.5" />
             </button>
           )}
         </div>

@@ -398,7 +398,7 @@ function Bubble({
       )}
       {loginMasked && (
         <span className="mt-2 inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
-          <NavGlyph name="lock" className="h-3 w-3 shrink-0" />
+          <NavGlyph name="lock" className="h-3.5 w-3.5 shrink-0" />
           password masked · sent once
         </span>
       )}
@@ -417,7 +417,7 @@ function Bubble({
               className="inline-flex max-w-full items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 hover:text-blue-800"
               title={`Open trip ${m.trip.docNumber}`}
             >
-              <NavGlyph name="car" className="h-3 w-3 shrink-0" />
+              <NavGlyph name="car" className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">
                 {m.trip.vehicleNo ? `${m.trip.vehicleNo} · ` : ''}
                 {m.trip.docNumber}
@@ -1206,7 +1206,7 @@ export default function Messages() {
                 aria-label="Clear search"
                 className="absolute right-1 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
               >
-                <NavGlyph name="x" className="h-3 w-3" />
+                <NavGlyph name="x" className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
@@ -1489,7 +1489,7 @@ export default function Messages() {
                 </div>
                 <label className="block text-[11px] text-slate-500">
                   <span className="flex items-center gap-1">
-                    <NavGlyph name="lock" className="h-3 w-3 shrink-0 text-amber-600" />
+                    <NavGlyph name="lock" className="h-3.5 w-3.5 shrink-0 text-amber-600" />
                     Password — sent once, cannot be recalled
                   </span>
                   <input
@@ -1501,7 +1501,7 @@ export default function Messages() {
                     className="mt-1 w-full rounded-[10px] border border-slate-200 px-3 py-2.5 font-mono text-sm text-slate-800 outline-none transition-colors focus:border-blue-400"
                   />
                   <span className="mt-1 flex items-start gap-1 text-[11px] text-amber-700">
-                    <NavGlyph name="lock" className="mt-0.5 h-3 w-3 shrink-0" />
+                    <NavGlyph name="lock" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>Sent to Telegram once; this transcript keeps it masked. Changing the person or closing clears it.</span>
                   </span>
                 </label>

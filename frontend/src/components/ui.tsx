@@ -51,7 +51,7 @@ export function Button({
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${styles} ${className ?? ''}`}
+      className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${styles} ${className ?? ''}`}
     >
       {children}
     </button>

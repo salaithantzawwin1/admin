@@ -1607,7 +1607,7 @@ export default function Settings() {
                     <button type="button" aria-label="Clear search" onClick={() => setJoinSearch('')} className="absolute right-1 top-1/2 -translate-y-1/2 rounded px-1 text-gray-400 hover:text-gray-700">✕</button>
                   )}
                 </div>
-                <Button variant="ghost" onClick={() => { loadJoins(); loadJoinCounts(); }} disabled={joinsLoading}>
+                <Button variant="ghost" className="shrink-0" onClick={() => { loadJoins(); loadJoinCounts(); }} disabled={joinsLoading}>
                   <NavGlyph name="refresh" className={`h-4 w-4 ${joinsLoading ? 'animate-spin' : ''}`} />
                   {joinsLoading ? 'Refreshing…' : 'Refresh'}
                 </Button>
@@ -1807,6 +1807,7 @@ export default function Settings() {
                       {(j.status === 'PENDING' || j.status === 'APPROVED') && !editing && (
                         <div className="mt-3 flex flex-wrap items-center gap-2">
                           <Button
+                            className="px-3 py-1.5 text-xs"
                             disabled={busy}
                             onClick={() => setJoinEditing((p) => ({ ...p, [j.id]: true }))}
                           >
@@ -1816,7 +1817,7 @@ export default function Settings() {
                               : `Assign to ${pick.id ? (pick.kind === 'user' ? joinUsers.find((u) => u.id === pick.id)?.fullName : joinDrivers.find((d) => d.id === pick.id)?.name) : 'system'}…`}
                           </Button>
                           {j.status === 'APPROVED' && (
-                            <Button variant="danger" disabled={busy} onClick={() => setUnbindJoin(j)}>
+                            <Button variant="danger" className="px-3 py-1.5 text-xs" disabled={busy} onClick={() => setUnbindJoin(j)}>
                               Unbind
                             </Button>
                           )}

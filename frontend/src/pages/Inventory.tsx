@@ -1156,7 +1156,7 @@ export default function Inventory() {
                           <div className="text-[11px] text-gray-500 mt-1">{r.supplyRequest.purchaseNote}</div>
                         )}
                         {r.supplyRequest?.receivedConfirmedAt ? (
-                          <div className="text-[11px] text-green-700 mt-1"><NavGlyph name="checkCircle" className="w-3 h-3" /> you confirmed collection</div>
+                          <div className="text-[11px] text-green-700 mt-1"><NavGlyph name="checkCircle" className="w-3.5 h-3.5" /> you confirmed collection</div>
                         ) : r.supplyRequest?.receivedByName ? (
                           <div className="text-[11px] text-gray-500 mt-1">collected by {r.supplyRequest.receivedByName}</div>
                         ) : r.supplyRequest?.handedOverByName ? (
@@ -1615,7 +1615,7 @@ export default function Inventory() {
                             <span className="font-semibold text-gray-800">{fmtMoney(s.cost)}</span>
                             <span className="text-xs text-gray-400">avg {s.avgUnitPrice != null ? fmtMoney(s.avgUnitPrice) : '—'}</span>
                           </div>
-                          {s.noPrice && <div className="text-xs text-gray-400 mt-1"><NavGlyph name="alert" className="w-3 h-3" /> includes entries without price</div>}
+                          {s.noPrice && <div className="text-xs text-gray-400 mt-1"><NavGlyph name="alert" className="w-3.5 h-3.5" /> includes entries without price</div>}
                         </div>
                       ))}
                     </div>

@@ -238,6 +238,23 @@ const expectedPending = JOINS.filter((j) => j.status === 'PENDING').length;
     assert.ok(r.rows.every((x: any) => x.status === 'PENDING'));
   });
 
+  await test('rows missing an identity return immediately and refresh in the background', async () => {
+    let calls = 0;
+    const bare = genJoins(3).map((j) => ({ ...j, tgUsername: null, displayName: null }));
+    const svc2: any = makeService(bare, [], []);
+    const started = Date.now();
+    const pending = svc2.listJoins('ALL', { page: 1, pageSize: 50 });
+    const r: any = await Promise.race([pending, new Promise((res) => setTimeout(() => res('__timeout__'), 1500))]);
+    assert.notStrictEqual(r, '__timeout__', 'listJoins resolves without waiting for the profile refresh');
+    assert.ok(Date.now() - started < 1500, 'listJoins returns fast');
+    assert.strictEqual(r.rows.length, 3);
+    assert.ok(r.rows.every((x: any) => x.tgUsername == null), 'stored (missing) identity is returned as-is');
+    svc2.refreshJoinProfile = async () => { calls++; return null; };
+    const before = calls;
+    await svc2.listJoins('ALL', { page: 1, pageSize: 50 });
+    await new Promise((res) => setTimeout(res, 50));
+    assert.ok(calls > before, 'the background refresh still runs');
+  });
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) process.exit(1);
 })();
