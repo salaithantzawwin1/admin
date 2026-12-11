@@ -107,7 +107,7 @@ const permissions: any = {
 // Every "today" below (return prefill, quick times, ETA, time/pax shorthand) is
 // relative to now — pin it, so a late-evening run answers like a morning one.
 const clock = require('./fake-clock');
-clock.useFixedClock('2026-12-10T11:00:00+06:30');
+clock.useFixedClock('2026-09-27T11:00:00+06:30');
 
 // TelegramService with a recorded call() — same trick as telegram-assign-e2e
 const TelegramServiceMod = require('../src/telegram/telegram.service');
@@ -257,6 +257,7 @@ async function main() {
   apiLog.length = 0;
   await tap('wfa:carsubmit', 'cb-sub-2');
   check(createdRequests.length === 1, 'createCarRequest called once');
+
   assert.deepStrictEqual(createdRequests[0].data.destination, 'Bago trip');
   check(createdRequests[0].data.timeSlot, 'FULL_DAY', 'slot defaults to FULL_DAY');
   check(createdRequests[0].data.passengers, 1, 'passengers default 1');
@@ -279,6 +280,20 @@ async function main() {
   );
   check(!svc.pendingCarRequests.has(CHAT), 'conversation cleared after submit');
 
+
+
+  // 8b. backdated window refused: an ended window blocks submit, names the rule
+  // in Burmese, creates nothing, and keeps the conversation open for a fix.
+  await openFullForm();
+  await svc.handleCarText('Destination: Yesterday trip\nStart: 2026-09-26 09:00', CHAT);
+
+
+  apiLog.length = 0;
+  await tap('wfa:carsubmit', 'cb-sub-past');
+  check(createdRequests.length === 1, 'backdated window creates nothing');
+  check(allText().includes('ပြီးသွားပြီဖြစ်တဲ့ အချိန်ဖြစ်နေပါသည်'), 'backdated window is named in Burmese');
+  check(svc.pendingCarRequests.has(CHAT), 'conversation stays open after the backdated refusal');
+  await svc.handleCarText('/cancel', CHAT);
   // 8b. tapping the dead form buttons after Submit never brings the form back
   apiLog.length = 0;
   for (const dead of ['wfa:carsubmit', 'wfa:carslot:FULL_DAY', 'wfa:carextra', 'wfa:carcancel']) {
@@ -851,8 +866,8 @@ async function approvalCardTests() {
     status: 'PENDING_APPROVAL',
     carRequest: {
       destination: 'Head Office',
-      startDate: new Date('2026-09-29T08:00:00Z'), // 14:30 Yangon
-      endDate: new Date('2026-09-29T10:00:00Z'), // 16:30 Yangon
+      startDate: new Date(Date.now() - 2 * 3600 * 1000), // 14:30 Yangon
+      endDate: new Date(Date.now() - 3600 * 1000), // 16:30 Yangon
       pickupLocation: 'Chan Yin Factory',
       passengers: 3,
     },
@@ -868,7 +883,7 @@ async function approvalCardTests() {
   const card = apiLog.filter((l) => l.method === 'sendMessage').map((l) => String(l.payload?.text ?? '')).join('\n');
   check(card.includes('CAR-202609-0010'), 'approval card carries the doc number');
   check(card.includes('Salai Thant Zaw Win'), 'approval card names the requester');
-  check(card.includes('29/9 14:30') && card.includes('29/9 16:30'), 'approval card shows the CURRENT (possibly shifted) window');
+  check(card.includes('27/9 09:00') && card.includes('27/9 10:00'), 'approval card shows the CURRENT (possibly shifted) window');
   check(card.includes('Chan Yin Factory'), 'approval card shows the pickup point');
   check(card.includes('👥 3'), 'approval card shows the passenger count');
   check(card.includes('Return trip — pickup from Chan Yin Factory'), 'approval card shows the purpose/notes line');
@@ -892,8 +907,8 @@ async function approvalCardTests() {
     status: 'PENDING_APPROVAL',
     carRequest: {
       destination: 'Head Office',
-      startDate: new Date('2026-09-29T08:00:00Z'),
-      endDate: new Date('2026-09-29T10:00:00Z'),
+      startDate: new Date(Date.now() - 2 * 3600 * 1000),
+      endDate: new Date(Date.now() - 3600 * 1000),
       passengers: 2,
       specialRequest: 'စောင့်ပြီးခေါ်ပါ — ပစ္စည်းသယ်မည်',
     },

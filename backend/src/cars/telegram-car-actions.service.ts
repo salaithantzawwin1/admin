@@ -1429,9 +1429,12 @@ export class TelegramCarActionsService {
       const yangonEnd = Date.UTC(yangonDay.getUTCFullYear(), yangonDay.getUTCMonth(), yangonDay.getUTCDate(), endH, endM) - 6.5 * 3600 * 1000;
       endIso = new Date(Math.max(yangonEnd, new Date(startIso).getTime() + 2 * 3600 * 1000)).toISOString();
     }
-    // a window that already ENDED stays accepted on purpose — a rider may be
-    // filing a late entry that Administration will shift. (The web form asks for
-    // a confirmation in the same case; the chat form has nowhere to ask.)
+    // no backdated trips — a window that already ended reads as a typing
+    // slip (yesterday picked by mistake). The web form blocks the same case
+    // and CarsService refuses it too; Administration no longer shifts them.
+    if (endIso && new Date(endIso).getTime() <= Date.now()) {
+      problems.push('❌ ပြီးသွားပြီဖြစ်တဲ့ အချိန်ဖြစ်နေပါသည် — အခုအချိန်မှစ၍ ရွေးပါ');
+    }
     if (problems.length > 0) {
       await this.telegram.answer(callbackId, 'ဖြည့်စွက်ရန် လိုအပ်သေးသည်');
       await this.sendRawCard(chatId, `${problems.map((p) => `• ${p}`).join('\n')}\n\n${this.renderCarCard(chatId)}`);

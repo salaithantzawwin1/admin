@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { fmtDateTime } from '../util/yangonTime';
 import { Button, Input, Select, Textarea } from './ui';
-import { ConfirmDialog } from './ConfirmDialog';
 
 const EMPTY = {
   destination: '', purpose: '', startDate: '', endDate: '',
@@ -57,9 +56,6 @@ export function CarRequestForm({ onCreated }: { onCreated?: (id: string) => void
   // hand-back buffer (minutes) — "likely free from ~end+buffer" on the clash hint
   const [bufferMin, setBufferMin] = useState<number | null>(null);
   const [forceSubmit, setForceSubmit] = useState(false);
-  // ⌛ backdated trip window → one-shot confirm before creating (same guard
-  // philosophy as the approve/assign "Trip window already ended" dialogs)
-  const [confirmPast, setConfirmPast] = useState<{ start: string; end: string } | null>(null);
   // blur-tracking so "required" hints only appear once the user has been in the field
   const [touched, setTouched] = useState<{ destination?: boolean; startDate?: boolean; endDate?: boolean }>({});
   const touch = (k: 'destination' | 'startDate' | 'endDate') => setTouched((t) => ({ ...t, [k]: true }));
@@ -222,14 +218,13 @@ export function CarRequestForm({ onCreated }: { onCreated?: (id: string) => void
     }
   };
 
-  // ⌛ Submit gate: the effective window (End, or the server-side 17:00 same-day
-  // default) has already passed — warn first; retroactive claims still allowed.
+  // No backdated trips: the effective window (End, or the server-side 17:00
+  // same-day default) must still be ahead. The pickers carry min=now and the
+  // field error below keeps Submit disabled — the server refuses it too.
+  const endLocal = form.endDate || `${form.startDate.slice(0, 10)}T17:00`;
+  const pastWindow = !!form.startDate && new Date(endLocal).getTime() <= Date.now();
   const submit = async () => {
-    const endLocal = form.endDate || `${form.startDate.slice(0, 10)}T17:00`;
-    if (new Date(endLocal).getTime() < Date.now()) {
-      setConfirmPast({ start: form.startDate, end: endLocal });
-      return;
-    }
+    if (pastWindow) return;
     await doSubmit();
   };
 
@@ -240,6 +235,7 @@ export function CarRequestForm({ onCreated }: { onCreated?: (id: string) => void
   const startError = touched.startDate && !form.startDate ? 'Start date is required' : undefined;
   const endBeforeStart = !!(form.endDate && form.startDate && form.endDate < form.startDate);
   const endError =
+    (pastWindow && 'This window has already ended — backdated trips are not allowed') ||
     (endBeforeStart && "End can't be before the start") ||
     (touched.endDate && needsEnd && !form.endDate ? 'End is required for custom hours' : undefined) ||
     undefined;
@@ -261,7 +257,7 @@ export function CarRequestForm({ onCreated }: { onCreated?: (id: string) => void
         <Input placeholder="Pickup location (optional)" value={form.pickupLocation} onChange={(e) => setForm({ ...form, pickupLocation: e.target.value })} />
         <div>
           <label htmlFor="car-request-form-start-defaults-to-today-pick-the" className="block text-xs text-gray-500 mb-1">Start * (defaults to today, pick the time)</label>
-          <Input id="car-request-form-start-defaults-to-today-pick-the" type="datetime-local" error={startError ?? clashMsg} onBlur={() => touch('startDate')} value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} />
+          <Input id="car-request-form-start-defaults-to-today-pick-the" type="datetime-local" min={toLocal(new Date())} error={startError ?? (pastWindow && form.endDate ? undefined : endError) ?? clashMsg} onBlur={() => touch('startDate')} value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} />
         </div>
         <div>
           <label htmlFor="car-request-form-end" className="block text-xs text-gray-500 mb-1">
@@ -278,7 +274,7 @@ export function CarRequestForm({ onCreated }: { onCreated?: (id: string) => void
               setEndPinned(false); // manual edit — the slot no longer owns End
               setForm({ ...form, endDate: e.target.value });
             }}
-            min={form.startDate || undefined}
+            min={toLocal(new Date())}
             title="Estimate only — if the trip finishes early, the driver's Back at Office frees the car immediately; if you omit this, 5:00 PM is assumed"
           />
         </div>
@@ -392,26 +388,7 @@ export function CarRequestForm({ onCreated }: { onCreated?: (id: string) => void
         </div>
       )}
 
-      {confirmPast && (
-        <ConfirmDialog
-          title="Trip window already ended"
-          description={
-            <>
-              The trip window <b>{fmtDateTime(new Date(confirmPast.start))} → {fmtDateTime(new Date(confirmPast.end))}</b>{' '}
-              is already in the past. Submit anyway only if the ride really happened (retroactive claim for the
-              record) — otherwise fix the dates first.
-            </>
-          }
-          confirmLabel="Submit anyway"
-          onConfirm={async () => {
-            setConfirmPast(null);
-            await doSubmit();
-          }}
-          onClose={() => setConfirmPast(null)}
-        />
-      )}
-
-      <Button onClick={submit} disabled={!valid || busy}>
+      <Button onClick={submit} disabled={!valid || busy || pastWindow}>
         {busy ? 'Submitting…' : 'Submit Car Request'}
       </Button>
     </div>

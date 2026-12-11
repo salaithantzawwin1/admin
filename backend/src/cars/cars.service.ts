@@ -108,6 +108,13 @@ export class CarsService {
       throw new BadRequestException('Invalid dates');
     }
     if (endDate <= startDate) throw new BadRequestException('endDate must be after startDate');
+    // no backdated trips: a window that already ended is a typo (or a clock
+    // the user read wrong), not a booking — Administration shifts nothing and
+    // the car's calendar takes the hit. Same rule on the web form and the
+    // Telegram /car submit; this is the net both of them land in.
+    if (endDate.getTime() <= Date.now()) {
+      throw new BadRequestException('This trip window has already ended — pick a start time from now on');
+    }
 
     // base workflow request
     const request = await this.prisma.requestDocument.create({
@@ -482,6 +489,12 @@ export class CarsService {
     const endDate = data.endDate ? new Date(data.endDate) : car.endDate;
     if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || endDate <= startDate) {
       throw new BadRequestException('endDate must be after startDate');
+    }
+    // the create rule also holds for edits that carry dates (a passenger-only
+    // edit of a pending request never reaches here, so a request that expired
+    // while waiting for approval can still be corrected other ways)
+    if ((data.startDate || data.endDate) && endDate.getTime() <= Date.now()) {
+      throw new BadRequestException('This trip window has already ended — pick a start time from now on');
     }
 
     const updated = await this.prisma.carRequest.update({

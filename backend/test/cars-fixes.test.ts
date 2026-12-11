@@ -30,6 +30,37 @@ function test(name: string, fn: () => void | Promise<void>) {
 }
 
 async function main() {
+  // Pin "now" to 1 Oct 2026: the fixtures below live in Sep–Dec 2026 and the
+  // no-backdated-trips rule (createCarRequest/updateCarRequest) compares the
+  // window end against Date.now(). The Telegram /car suite pins its clock the
+  // same way (test/fake-clock.js).
+  const realNow = Date.now;
+  const RealDate = Date;
+
+  const PINNED_NOW = new RealDate('2026-10-01T00:00:00Z').getTime();
+
+  // Both clocks are pinned: the services read "now" as Date.now() in some
+
+  // places and as new Date() in others (the ETA cap, the renormalize sweep),
+
+  // and a half-pinned clock makes "30 minutes from now" land in the past.
+
+  Date.now = () => PINNED_NOW;
+
+  class PinnedDate extends RealDate {
+
+    constructor(...args: any[]) {
+
+      super(...(args.length === 0 ? [PINNED_NOW] : args));
+
+    }
+
+    static now() { return PINNED_NOW; }
+
+  }
+
+  (globalThis as any).Date = PinnedDate;
+
   // ------------------------------------------------------------------ 1) overlap rule (pure logic mirror of the SQL)
   const overlaps = (aS: Date, aE: Date, bS: Date, bE: Date) => aS < bE && aE > bS;
 
@@ -2165,6 +2196,45 @@ async function main() {
     await svc.createCarRequest({ ...base }, { userId: 'u1', username: 'u' });
     assert.deepStrictEqual(created.map((d) => d.passengers), [1, 1, 60, 1]);
   });
+
+  // edit-window tests: the row's window (1 Nov 2026) is ahead of the pin, so a
+  // date-carrying edit into the past is refused, but a date-free edit is not.
+  await test('updateCarRequest: a date edit into an ended window is refused, a date-free edit is not', async () => {
+    await assert.rejects(
+      () => svcEdit.updateCarRequest('r-edit', { startDate: '2026-09-30T09:00:00Z', endDate: '2026-09-30T17:00:00Z' }, { userId: 'u-req', username: 'req' }),
+      /already ended/,
+    );
+    assert.strictEqual(editRow.startDate.getTime(), new Date('2026-11-01T09:00:00Z').getTime(), 'a refused edit must not write');
+    const saved = await svcEdit.updateCarRequest('r-edit', { passengers: 7 }, { userId: 'u-req', username: 'req' });
+    assert.strictEqual(saved.passengers, 7, 'passenger-only edits stay allowed');
+  });
+
+  // create-window tests (the clamp harness above only sees future windows of
+  // 9 Dec 2026; against the 1 Oct pin those stay ahead, so use September here)
+  await test('createCarRequest(): an already-ended window is refused, a future one is created', async () => {
+    const prismaBack: any = {
+      requestDocument: { create: async () => ({ id: 'r-back', docNumber: 'CAR-202609-0099' }) },
+      carRequest: { create: async (args: any) => args.data },
+      employee: { findFirst: async () => null },
+    };
+    const svcBack: any = new CarsService(prismaBack, {} as any, { next: async () => 'CAR-202609-0099' } as any, {} as any, { log: async () => {} } as any, {} as any);
+    await assert.rejects(
+      () => svcBack.createCarRequest(
+        { destination: 'Taunggyi', startDate: '2026-09-30T09:00:00Z', endDate: '2026-09-30T17:00:00Z' },
+        { userId: 'u1', username: 'u' },
+      ),
+      /already ended/,
+      'a window that ended before now must not be booked',
+    );
+    const ok = await svcBack.createCarRequest(
+      { destination: 'Taunggyi', startDate: '2026-10-01T09:00:00Z', endDate: '2026-10-01T17:00:00Z' },
+      { userId: 'u1', username: 'u' },
+    );
+    assert.strictEqual(ok.carRequest.destination, 'Taunggyi', 'a window still ahead of now is created');
+  });
+
+  Date.now = realNow;
+  (globalThis as any).Date = RealDate;
 
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length > 0) {
