@@ -469,6 +469,9 @@ export function CarPanel({
   const [canManagerAck, setCanManagerAck] = useState(false);
   // ⏰ requester's own wait report (web twin of the Telegram rlate button)
   const [delayBusy, setDelayBusy] = useState(false);
+  // ⏰ requester's own return-ETA move (web twin of the Telegram reta buttons)
+  const [reqEtaBusy, setReqEtaBusy] = useState(false);
+  const [reqEtaMinutes, setReqEtaMinutes] = useState('30');
   // requester corrections (destination / passengers / pickup …) while the request
   // is still awaiting approval — the create flow submits immediately, so this is
   // the only moment a request can actually be corrected
@@ -610,6 +613,18 @@ export function CarPanel({
   // have arrived (a wait before that means nothing) and the ride must be live —
   // the server re-checks ownership and trip state in applyRequesterDelay().
   const canReportDelay = isOwner && status === 'IN_PROGRESS' && !!liveAssignment?.driverArrivedAt;
+  // ⏰ owner-only return ETA: like the wait report, but the trip must be STARTED
+  // (car on the road) — the server re-checks owner, IN_PROGRESS, STARTED and
+  // extend-only in applyRequesterEta(). The current ETA shown is the row's own.
+  const canReportReturnEta = isOwner && status === 'IN_PROGRESS' && trip?.status === 'STARTED' && !!liveAssignment && !assignment?.driverBackAtOfficeAt;
+  const reportReturnEta = async (minutes: number) => {
+    setReqEtaBusy(true);
+    const ok = await act(() =>
+      api(`/cars/requests/${requestId}/requester-eta`, { method: 'POST', body: { minutes } }),
+    );
+    if (ok) toast('Return ETA saved — driver & Administration notified');
+    setReqEtaBusy(false);
+  };
   // Overdue return = departure recorded (Ready tap / departure km / a STARTED
   // trip), no return yet, and the EFFECTIVE end (the driver's ⏰ ETA wins when
   // it is later than the planned end) already passed. Same rule the server's
@@ -972,6 +987,89 @@ export function CarPanel({
           <p className="mt-1 text-[11px] text-amber-700/80">
             The driver is told to wait and Administration is notified. Only you (the requester) can report this while the
             trip runs; choosing again replaces the previous wait.
+          </p>
+        </div>
+      )}
+
+      {/* ⏰ owner-only return ETA — the car is on the road; only move the return
+          time forward. Web twin of the Telegram reta card; both land in
+          applyRequesterEta(). */}
+      {canReportReturnEta && (
+        <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2 text-sm">
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <span className="font-medium text-blue-900">⏰ Return ETA</span>
+            <span className="text-gray-500">driver returns in…</span>
+            {assignment?.estimatedReturnAt && (
+              <span className="text-gray-400">· current {fmtTime(assignment.estimatedReturnAt)}</span>
+            )}
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 lg:flex-nowrap">
+            {([
+              { label: '+30 မိနစ်', m: 30 },
+              { label: '+1 နာရီ', m: 60 },
+              { label: '+2 နာရီ', m: 120 },
+            ]).map((q) => (
+              <button
+                key={q.m}
+                type="button"
+                disabled={reqEtaBusy}
+                className="min-h-9 shrink-0 whitespace-nowrap rounded-full border border-gray-300 bg-white px-3.5 py-1.5 text-[13px] font-medium text-gray-700 transition-colors hover:border-gold hover:bg-yellow-50 hover:text-yellow-800 disabled:opacity-40"
+                onClick={async () => {
+                  setReqEtaBusy(true); setError('');
+                  try {
+                    await api(`/cars/requests/${requestId}/requester-eta`, { method: 'POST', body: { minutes: q.m } });
+                    toast('Return ETA saved — driver & Administration notified');
+                    load();
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : 'Failed to set ETA');
+                  } finally {
+                    setReqEtaBusy(false);
+                  }
+                }}
+              >
+                {q.label}
+              </button>
+            ))}
+            <span className="mx-0.5 hidden h-5 w-px shrink-0 bg-gray-200 lg:block" aria-hidden="true" />
+            <span className="shrink-0 whitespace-nowrap text-gray-400">Custom</span>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <Input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={4320}
+                value={reqEtaMinutes}
+                onChange={(e) => setReqEtaMinutes(e.target.value)}
+                className="!h-9 !w-24 min-w-0 shrink !py-1.5 !text-[13px]"
+                placeholder="30"
+                aria-label="Return ETA minutes from now"
+              />
+              <span className="shrink-0 whitespace-nowrap text-gray-400">min</span>
+            </span>
+            <Button
+              variant="ghost"
+              className="!h-9 shrink-0 whitespace-nowrap px-3.5 !text-[13px] font-medium"
+              disabled={reqEtaBusy || !Number(reqEtaMinutes)}
+              onClick={async () => {
+                setReqEtaBusy(true); setError('');
+                try {
+                  await api(`/cars/requests/${requestId}/requester-eta`, { method: 'POST', body: { minutes: Number(reqEtaMinutes) } });
+                  toast('Return ETA saved — driver & Administration notified');
+                  setReqEtaMinutes('30');
+                  load();
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : 'Failed to set ETA');
+                } finally {
+                  setReqEtaBusy(false);
+                }
+              }}
+            >
+              Save
+            </Button>
+          </div>
+          <p className="mt-1 text-[11px] text-blue-700/80">
+            The driver is told on Telegram and Administration is notified. Only you (the requester) can move this, and
+            only later — it never brings the return earlier.
           </p>
         </div>
       )}

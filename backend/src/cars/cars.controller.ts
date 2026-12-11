@@ -92,6 +92,14 @@ class RequesterDelayDto {
   @IsInt() @IsIn([15, 30]) minutes!: number;
 }
 
+/** The requester's return-ETA move: relative minutes (the web chips) or an
+ *  absolute ISO time (a future typed clock). Bounds and the extend-only rule
+ *  live in applyRequesterEta() — the same method the Telegram path calls. */
+class RequesterEtaDto {
+  @IsOptional() @IsInt() @Min(1) @Max(4320) minutes?: number;
+  @IsOptional() @IsDateString() eta?: string;
+}
+
 @ApiTags('cars')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
@@ -318,6 +326,17 @@ export class CarsController {
   @Post('requests/:requestId/requester-delay')
   requesterDelay(@Req() req, @Param('requestId') requestId: string, @Body() dto: RequesterDelayDto) {
     return this.telegram.applyRequesterDelay(requestId, dto.minutes, this.actor(req), 'web');
+  }
+
+  /**
+   * ⏰ The requester's own "the car will come back later" from the web — the
+   * twin of the Telegram reta buttons. Deliberately NO @RequirePermissions:
+   * same reason as requester-delay — the owner check inside
+   * applyRequesterEta() is the guard (IN_PROGRESS + trip STARTED + extend-only).
+   */
+  @Post('requests/:requestId/requester-eta')
+  requesterEta(@Req() req, @Param('requestId') requestId: string, @Body() dto: RequesterEtaDto) {
+    return this.telegram.applyRequesterEta(requestId, { minutes: dto.minutes, eta: dto.eta }, this.actor(req), 'web');
   }
 
   @RequirePermissions(PERMISSIONS.CARS_ASSIGN)

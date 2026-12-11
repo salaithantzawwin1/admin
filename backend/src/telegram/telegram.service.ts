@@ -402,6 +402,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         ).catch((err) => this.logger.warn(`requester arrival failed: ${(err as Error).message}`));
         return;
       }
+      // ⏰ the requester's return-ETA taps on their own trip card (reta:* /
+      // retacustom:*) — the chat must be the requester's, checked in the handler
+      if (
+        u.callback_query.data.startsWith('reta:') ||
+        u.callback_query.data.startsWith('retacustom:')
+      ) {
+        await this.handleRequesterEta(
+          u.callback_query.data,
+          String(u.callback_query.from.id),
+          u.callback_query.id,
+        ).catch((err) => this.logger.warn(`requester ETA failed: ${(err as Error).message}`));
+        return;
+      }
       // ⏰ the requester's own "I'm 15/30 minutes late" tap on the "car is ready"
       // card — answered here so it never falls through to the driver acks
       if (u.callback_query.data.startsWith('rlate:')) {
@@ -584,6 +597,21 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       this.pendingEtaCustom.delete(chatId); // any other slash command aborts the ETA entry
+    }
+    // an armed requester return-ETA entry — the next text IS the new return time
+    if (this.pendingRequesterEta.has(chatId)) {
+      const armed = this.pendingRequesterEta.get(chatId)!;
+      if (text === '/cancel' || !text.startsWith('/')) {
+        this.pendingRequesterEta.delete(chatId);
+        if (text !== '/cancel') {
+          await this.markInbound(rec?.id, 'ETA');
+          await this.submitRequesterEtaText(armed.assignmentId, text, chatId).catch(() => undefined);
+        } else {
+          await this.markInbound(rec?.id, 'COMMAND');
+        }
+        return;
+      }
+      this.pendingRequesterEta.delete(chatId); // any other slash command aborts the entry
     }
     // an open /meeting form — the next text is field answers (or /cancel aborts).
     // Runs BEFORE the /car form block: two forms are never open in one chat at
@@ -1497,6 +1525,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // was still missing at that moment, so the request stayed APPROVED and the list
     // kept calling it "not assigned".
     const updated = await this.applyAckStage(assignment.id, patch, action);
+    if (action === 'arrived') {
+      await this.sendRequesterEtaCard(assignment.id).catch(() => undefined);
+    }
     if (action === 'returned') {
       await this.freeVehicle(assignment.id);
       await this.completeAfterReturn(assignment.requestId);
@@ -1644,13 +1675,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         if (!a.driverArrivedAt) patch.driverArrivedAt = now;
       }
       const updated = await this.applyAckStage(assignmentId, patch, action);
+      // Ready means the car is on the road — the requester gets their return-ETA
+      // card here (not on the Ready tap: with the kilo gate open the trip row
+      // does not exist yet and applyRequesterEta() must refuse). Best-effort.
+      if (action === 'arrived') {
+        await this.sendRequesterEtaCard(assignmentId).catch(() => undefined);
+      }
       if (action === 'returned') {
         await this.freeVehicle(assignmentId);
         await this.completeAfterReturn(a.requestId);
       }
       await this.editStageMessage(updated);
       await this.audit.log({
-        action: action === 'arrived' ? 'DRIVER_ARRIVED' : 'DRIVER_RETURNED',
+      action: action === 'arrived' ? 'DRIVER_ARRIVED' : 'DRIVER_RETURNED',
         module: 'CARS',
         recordId: updated.request.id,
         // who moved the stage: the Administration user when the kilo came from the
@@ -2288,6 +2325,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     } else return null; // already done
     // same order as the Telegram callback: stamp first, then complete
     const updated = await this.applyAckStage(assignmentId, patch, action);
+    if (action === 'arrived') {
+      await this.sendRequesterEtaCard(assignmentId).catch(() => undefined);
+    }
     if (action === 'returned') {
       await this.freeVehicle(assignmentId);
       await this.completeAfterReturn(assignment.requestId);
@@ -2551,6 +2591,73 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       .catch(() => false);
     if (ok) this.requesterReadyCard.set(key, now);
     return ok;
+  }
+
+  /**
+   * ⏰ The requester's RETURN-ETA card, sent when the trip actually starts (the
+   * car is on the road). Three quick extensions and a typed time; both land in
+   * applyRequesterEta(), which enforces owner + STARTED + extend-only. Silent
+   * no-op when the requester has no bound chat or the trip is already closed.
+   * One card per assignment (remembered like the ready card) so a second Ready
+   * confirm never repeats it.
+   */
+  private requesterEtaCard = new Map<string, number>();
+  async sendRequesterEtaCard(assignmentId: string): Promise<boolean> {
+    const now = Date.now();
+    for (const [k, at] of this.requesterEtaCard) {
+      if (now - at > 24 * 3600_000) this.requesterEtaCard.delete(k);
+    }
+    if (this.requesterEtaCard.has(assignmentId)) return false;
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { id: assignmentId },
+      select: {
+        id: true,
+        releasedAt: true,
+        driverBackAtOfficeAt: true,
+        estimatedReturnAt: true,
+        request: {
+          select: {
+            docNumber: true,
+            requester: { select: { telegramChatId: true } },
+            carRequest: { select: { destination: true, endDate: true } },
+          },
+        },
+      },
+    });
+    const chatId = a?.request?.requester?.telegramChatId;
+    if (!a || !chatId || a.releasedAt || a.driverBackAtOfficeAt) return false;
+    const plannedEnd = a.request.carRequest ? new Date(a.request.carRequest.endDate) : null;
+    const eta = a.estimatedReturnAt ? new Date(a.estimatedReturnAt) : plannedEnd;
+    return this.call('sendMessage', {
+      chat_id: chatId,
+      text: [
+        `🚗 <b>ကားထွက်ခွာသွားပါပြီ — ${escapeHtml(a.request.docNumber)}</b>`,
+        a.request.carRequest?.destination ? `📍 ${escapeHtml(a.request.carRequest.destination)}` : '',
+        eta ? `🕒 ခန့်မှန်း ပြန်ရောက်ချိန်: <b>${fmtTime(eta)}</b>` : '',
+        '',
+        '⏰ ပြန်ရောက်ချိန် နောက်ကျမည်ဆိုရင် အောက်က ခလုတ် နှိပ်ပါ — driver နှင့် Administration ကို အသိပေးပါမည်။',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '⏰ +၃၀ မိနစ်', callback_data: `reta:30:${a.id}` },
+            { text: '⏰ +၁ နာရီ', callback_data: `reta:60:${a.id}` },
+            { text: '⏰ +၂ နာရီ', callback_data: `reta:120:${a.id}` },
+          ],
+          [{ text: '✏️ အချိန်ကိုယ်တိုင်ရေး', callback_data: `retacustom:${a.id}` }],
+        ],
+      },
+    })
+      .then((sent) => !!sent)
+      .then((ok) => {
+        if (ok) this.requesterEtaCard.set(assignmentId, Date.now());
+        return ok;
+      })
+      .catch(() => false);
   }
 
   private async notifyStage(
@@ -3592,6 +3699,130 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return 'မှတ်တမ်းတင်၍ မရပါ — ခဏနေမှ ပြန်ကြိုးစားပါ';
   }
 
+  /** Burmese answer for a failed ⏰ return-ETA report. */
+  private etaErrorText(e: unknown): string {
+    if (e instanceof ForbiddenException) return 'ခွင့်ပြုချက် မရှိပါ — ဒီခရီးစဉ်ရဲ့ တောင်းခံသူ မဟုတ်ပါ';
+    if (e instanceof NotFoundException) return 'ခရီးစဉ် တာဝန်ပေးမှု မတွေ့ပါ';
+    if (e instanceof BadRequestException) {
+      const msg = (e.message ?? '').toLowerCase();
+      if (msg.includes('closed')) return 'ခရီးစဉ် ပြီးသွားပါပြီ — ပြန်ရောက်ချိန် ရွှေ့လို့ မရတော့ပါ';
+      if (msg.includes('not started')) return 'ခရီးစဉ် မ‌စတင်သေးပါ — ကားထွက်ပြီးမှ ပြန်ရောက်ချိန် ရွှေ့နိုင်ပါသည်';
+      if (msg.includes('only reach forward')) return 'ပြန်ရောက်ချိန်ကို နောက်ရက်သို့သာ ရွှေ့နိုင်ပါသည် — အချိန်ကို ပြန်စစ်ပါ';
+      return 'မမှန်ကန်သော အချိန် — 15:30 / 3:30pm သို့မဟုတ် မိနစ် (45) လိုမျိုး ရေးပါ';
+    }
+    return 'မှတ်တမ်းတင်၍ မရပါ — ခဏနေမှ ပြန်ကြိုးစားပါ';
+  }
+
+  /**
+   * A tap on the requester's return-ETA card (reta:* / retacustom:*). The chat
+   * must be the requester's own — applyRequesterEta() re-checks the owner, the
+   * STARTED trip and the extend-only rule.
+   */
+  private async handleRequesterEta(data: string, fromChatId: string, callbackId: string): Promise<void> {
+    const custom = data.startsWith('retacustom:');
+    const assignmentId = custom ? data.slice('retacustom:'.length) : data.split(':')[2];
+    const minutes = custom ? null : Number(data.split(':')[1]);
+    if (!assignmentId || (!custom && (!Number.isFinite(minutes) || (minutes as number) <= 0))) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'မမှန်ကန်သော တောင်းခံမှု' });
+      return;
+    }
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { id: assignmentId },
+      select: { requestId: true, request: { select: { requesterId: true, requester: { select: { fullName: true, telegramChatId: true } } } } },
+    });
+    if (!a) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခရီးစဉ် တာဝန်ပေးမှု မတွေ့ပါ' });
+      return;
+    }
+    if (!a.request.requester.telegramChatId || a.request.requester.telegramChatId !== fromChatId) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခွင့်ပြုချက် မရှိပါ' });
+      return;
+    }
+    if (custom) {
+      this.pendingRequesterEta.set(fromChatId, { assignmentId, at: Date.now() });
+      setTimeout(() => this.pendingRequesterEta.delete(fromChatId), 10 * 60_000).unref?.();
+      await this.call('sendMessage', {
+        chat_id: fromChatId,
+        text: '✏️ ပြန်ရောက်မယ့် အချိန်ကို ရေးပါ — (ဥပမာ: 15:30 သို့မဟုတ် 3:30pm၊ မိနစ်: 45)',
+      });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'အချိန်ကို ရိုက်ထည့်ပါ' });
+      return;
+    }
+    try {
+      const { estimatedReturnAt, docNumber } = await this.applyRequesterEta(
+        a.requestId,
+        { minutes: minutes as number },
+        { userId: a.request.requesterId, username: a.request.requester.fullName },
+        'telegram',
+      );
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: '✅ ပြန်ရောက်ချိန် ရွှေ့ပြီး — Driver နှင့် Administration ကို အသိပေးပြီ' });
+      await this.call('sendMessage', {
+        chat_id: fromChatId,
+        text: `⏰ <b>ပြန်ရောက်ချိန် ရွှေ့ပြီး — ${escapeHtml(docNumber)}</b>\n🕒 ခန့်မှန်း ပြန်ရောက်ချိန်: <b>${fmtTime(estimatedReturnAt)}</b>\n· Driver နှင့် Administration ကို အသိပေးပြီးပါပြီ`,
+        parse_mode: 'HTML',
+      }).catch(() => undefined);
+    } catch (e) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: this.etaErrorText(e) });
+    }
+  }
+
+  /** The typed answer to a retacustom: — minutes or a Yangon clock time. */
+  private async submitRequesterEtaText(assignmentId: string, text: string, fromChatId: string): Promise<void> {
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { id: assignmentId },
+      select: { requestId: true, request: { select: { requesterId: true, requester: { select: { fullName: true, telegramChatId: true } } } } },
+    });
+    if (!a || !a.request.requester.telegramChatId || a.request.requester.telegramChatId !== fromChatId) return;
+    const parsed = TelegramService.parseRequesterEtaText(text);
+    if (!parsed) {
+      await this.call('sendMessage', {
+        chat_id: fromChatId,
+        text: '❌ အချိန်မထောက်ခံပါ — 15:30 / 3:30pm သို့မဟုတ် မိနစ် (45) လိုမျိုး ရေးပါ။',
+      }).catch(() => undefined);
+      return;
+    }
+    try {
+      const { estimatedReturnAt, docNumber } = await this.applyRequesterEta(
+        a.requestId,
+        parsed,
+        { userId: a.request.requesterId, username: a.request.requester.fullName },
+        'telegram',
+      );
+      await this.call('sendMessage', {
+        chat_id: fromChatId,
+        text: `⏰ <b>ပြန်ရောက်ချိန် ရွှေ့ပြီး — ${escapeHtml(docNumber)}</b>\n🕒 ခန့်မှန်း ပြန်ရောက်ချိန်: <b>${fmtTime(estimatedReturnAt)}</b>\n· Driver နှင့် Administration ကို အသိပေးပြီးပါပြီ`,
+        parse_mode: 'HTML',
+      }).catch(() => undefined);
+    } catch (e) {
+      await this.call('sendMessage', { chat_id: fromChatId, text: `❌ ${this.etaErrorText(e)}` }).catch(() => undefined);
+    }
+  }
+
+  /** "45" / "45 min" / "15:30" / "3:30pm" → what applyRequesterEta() accepts. */
+  static parseRequesterEtaText(raw: string): { minutes?: number; eta?: string } | null {
+    const line = raw.replace(/[\u1040-\u1049]/g, (ch) => String(ch.charCodeAt(0) - 0x1040)).trim();
+    const mins = line.match(/^(\d{1,4})\s*(m|min|mins|minutes|မိနစ်)?$/i);
+    if (mins && (mins[2] || Number(mins[1]) <= 600)) {
+      const n = Number(mins[1]);
+      return n > 0 ? { minutes: n } : null;
+    }
+    const clock = line.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i);
+    if (!clock) return null;
+    const [, hRaw, mRaw, half] = clock;
+    if (!mRaw && !half) return null;
+    let h = Number(hRaw);
+    const mi = mRaw ? Number(mRaw) : 0;
+    if (half?.toLowerCase() === 'pm' && h < 12) h += 12;
+    if (half?.toLowerCase() === 'am' && h === 12) h = 0;
+    if (h > 23 || mi > 59) return null;
+    const nowY = new Date(Date.now() + 6.5 * 3600_000);
+    const p2 = (n: number) => String(n).padStart(2, '0');
+    const ymd = `${nowY.getUTCFullYear()}-${p2(nowY.getUTCMonth() + 1)}-${p2(nowY.getUTCDate())}`;
+    let dt = new Date(`${ymd}T${p2(h)}:${p2(mi)}:00+06:30`);
+    if (dt.getTime() <= Date.now()) dt = new Date(dt.getTime() + 24 * 3600_000);
+    return { eta: dt.toISOString() };
+  }
+
   /**
    * ⏰ "I'm 15/30 minutes late" — ONE implementation for both entries: the
    * requester's Telegram card (handleRequesterDelay) and the web
@@ -3719,6 +3950,132 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       /* SSE push is best-effort */
     }
     return { until, docNumber: doc, requesterName: who };
+  }
+
+  /**
+   * ⏰ "The car will come back later" — the REQUESTER's own return ETA, from the
+   * web (POST /cars/requests/:id/requester-eta) and from their Telegram trip card
+   * (reta:* taps / a typed time).
+   *
+   * Same owner check and the same live-trip rules as applyRequesterDelay, plus
+   * one of its own: the booking must be IN_PROGRESS with the trip STARTED (an ETA
+   * means the car is on the road) and the new time may only reach FORWARD — past
+   * now, past the planned end and past whatever ETA is already on the row. The
+   * driver learns on Telegram, every cars.assign holder gets the bell, the audit
+   * records who moved it and from which entry.
+   */
+  async applyRequesterEta(
+    requestId: string,
+    data: { minutes?: number; eta?: string },
+    actor: { userId: string; username: string },
+    source: 'web' | 'telegram',
+  ): Promise<{ estimatedReturnAt: Date; docNumber: string; requesterName: string }> {
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { requestId },
+      include: {
+        driver: { select: { id: true, name: true, telegramChatId: true } },
+        trip: { select: { status: true } },
+        carRequest: { select: { endDate: true } },
+        request: {
+          select: {
+            id: true,
+            docNumber: true,
+            status: true,
+            requesterId: true,
+            requester: { select: { fullName: true } },
+          },
+        },
+      },
+    });
+    if (!a || !a.request) throw new NotFoundException('This request has no car assignment');
+    // who may speak for the trip: the requester, and nobody else (an admin edit
+    // of the ETA goes through the cars.assign endpoint, not this one)
+    if (a.request.requesterId !== actor.userId) {
+      throw new ForbiddenException('Only the requester can change this trip’s return ETA');
+    }
+    if (a.releasedAt || a.driverBackAtOfficeAt || a.request.status !== 'IN_PROGRESS') {
+      throw new BadRequestException('The trip is already closed — a return ETA can no longer be changed');
+    }
+    if (a.trip?.status !== 'STARTED') {
+      throw new BadRequestException('The trip has not started yet — a return ETA can only be set once the car is on the road');
+    }
+    const now = new Date();
+    const planned = a.carRequest ? new Date(a.carRequest.endDate) : now;
+    const previous = a.estimatedReturnAt ? new Date(a.estimatedReturnAt) : null;
+    // only extend: the new time must beat the clock, the plan and any earlier ETA
+    const base = [now, planned, ...(previous ? [previous] : [])].reduce((x, y) => (y > x ? y : x));
+    let eta: Date;
+    if (data.eta) {
+      eta = new Date(data.eta);
+    } else if (Number.isFinite(data.minutes) && (data.minutes as number) > 0) {
+      eta = new Date(now.getTime() + (data.minutes as number) * 60_000);
+    } else {
+      throw new BadRequestException('Provide minutes (> 0) or an eta timestamp');
+    }
+    if (Number.isNaN(eta.getTime())) throw new BadRequestException('Invalid eta timestamp');
+    if (eta.getTime() <= base.getTime()) {
+      throw new BadRequestException(
+        `A return ETA can only reach forward — it must land after ${fmtTime(base)}`,
+      );
+    }
+    const cap = new Date(now.getTime() + 72 * 3600_000);
+    if (eta > cap) throw new BadRequestException('ETA cannot be more than 72 hours ahead');
+    await this.prisma.carAssignment.update({ where: { id: a.id }, data: { estimatedReturnAt: eta } });
+    const doc = a.request.docNumber;
+    const who = a.request.requester.fullName;
+    const until = eta;
+    // the driver is the one on the road — tell them first, then repaint their card
+    if (a.driver?.telegramChatId) {
+      await this.call('sendMessage', {
+        chat_id: a.driver.telegramChatId,
+        text:
+          `⏰ <b>တောင်းခံသူ ပြန်ရောက်ချိန်ကို ရွှေ့လိုက်သည် — ${escapeHtml(doc)}</b>\n` +
+          `👤 ${escapeHtml(who)} · ခန့်မှန်း <b>${fmtTime(until)}</b> အထိ\n` +
+          `⏱️ ခရီးကို အဲဒီအချိန်အထိ ရှည်ထားသည်။`,
+        parse_mode: 'HTML',
+      }).catch(() => undefined);
+      await this.sendAssignment(a.id, true).catch(() => undefined);
+    }
+    // …then Administration (bell + Telegram where bound)
+    const adminIds = await this.permissions.usersWithPermissions(['cars.assign']).catch(() => [] as string[]);
+    if (adminIds.length) {
+      await this.prisma.notification
+        .createMany({
+          data: adminIds.map((userId) => ({
+            userId,
+            type: 'CAR_ETA_SET' as const,
+            title: `⏰ Requester moved the return ETA — ${doc}`,
+            body: `${who} expects the car back around ${fmtTime(until)}. The car stays blocked until then or Back at Office.`,
+            link: `/requests/${a.request!.id}`,
+            requestId: a.request!.id,
+          })),
+        })
+        .catch(() => undefined);
+      for (const userId of adminIds) {
+        await this.mirrorToUser(
+          userId,
+          `⏰ Requester moved the return ETA — ${doc}`,
+          `${who} expects the car back around ${fmtTime(until)}.`,
+          `/requests/${a.request!.id}`,
+          'CAR_ETA_SET',
+        ).catch(() => undefined);
+      }
+    }
+    await this.audit.log({
+      action: 'CAR_REQUESTER_ETA_SET',
+      module: 'CARS',
+      recordId: a.request.id,
+      username: actor.username,
+      oldValue: { estimatedReturnAt: previous, plan: planned },
+      newValue: { estimatedReturnAt: until.toISOString(), minutes: data.minutes ?? null, source, docNumber: doc },
+    });
+    try {
+      this.events?.publish?.('assignment.updated', { requestId: a.request.id });
+      this.events?.publish?.('request.updated', { requestId: a.request.id });
+    } catch {
+      /* SSE push is best-effort */
+    }
+    return { estimatedReturnAt: until, docNumber: doc, requesterName: who };
   }
 
   /** Raw HTML message with an arbitrary keyboard — used by the Telegram-approval flow. */
@@ -3881,6 +4238,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private pendingCombinedBack = new Map<string, string>();
   /** chatId → assignment armed for the ⏰ custom-ETA text entry (10 min TTL). */
   private pendingEtaCustom = new Map<string, { assignmentId: string; at: number }>();
+  /** chats waiting to type a new return ETA for their own trip (reta custom) */
+  private pendingRequesterEta = new Map<string, { assignmentId: string; at: number }>();
   /** How long an armed odometer capture waits for the kilo (see armOdo). */
   private static readonly ODO_TTL_MS = 3 * 60 * 60_000;
   /** 🛣️ odometer capture armed for this chat: waiting for the photo, then the kilo. */

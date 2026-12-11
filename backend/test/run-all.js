@@ -20,6 +20,7 @@ const SUITES = [
   'telegram-car-request',
   'telegram-kilo-gate',
   'telegram-requester-late',
+  'requester-eta',
   'requester-delay-window',
   'step3-guards',
   'kilo-nudge',
