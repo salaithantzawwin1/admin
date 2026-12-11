@@ -1945,7 +1945,7 @@ export default function Settings() {
                       Showing {(joinPage - 1) * joinPageSize + 1}–{Math.min(joinTotal, joinPage * joinPageSize)} of {joinTotal}
                       {joinSearchQ && <> matching “{joinSearchQ}”</>}
                     </p>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <label className="text-sm text-gray-500" htmlFor="join-page-size">Per page</label>
                       <Select id="join-page-size" value={String(joinPageSize)} onChange={(e) => { setJoinPageSize(Number(e.target.value)); setJoinPage(1); }} className="!w-auto">
                         {[25, 50, 100, 200].map((n) => <option key={n} value={n}>{n}</option>)}
