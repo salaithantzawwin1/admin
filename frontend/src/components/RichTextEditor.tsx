@@ -9,6 +9,13 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
  * Everything is sanitized again server-side before storage.
  */
 
+/** Fixed manual font options — kept in step with the server sanitizer list. */
+const MANUAL_FONTS = [
+  { value: `'Noto Sans Myanmar'`, label: 'Noto Sans Myanmar' },
+  { value: `'Padauk'`, label: 'Padauk' },
+  { value: `'Myanmar Text'`, label: 'Myanmar Text' },
+] as const;
+
 const BTN = 'px-2 py-1 rounded text-sm text-gray-700 hover:bg-gray-100 active:bg-gray-200 min-w-[28px]';
 
 function ToolBtn({ label, title, onClick }: { label: ReactNode; title: string; onClick: () => void }) {
@@ -31,6 +38,7 @@ export function RichTextEditor({
   minHeight = 140,
   apiRef,
   onImageSrc,
+  fonts,
 }: {
   value: string;
   onChange: (html: string) => void;
@@ -43,6 +51,8 @@ export function RichTextEditor({
    * placeholders — announcements never insert images, so they never pass it.
    */
   onImageSrc?: (path: string) => Promise<string>;
+  /** manual only: show the font picker (3 fixed options). Announcements never pass it. */
+  fonts?: boolean;
 }): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
   const synced = useRef(false);
@@ -100,6 +110,24 @@ export function RichTextEditor({
   const cmd = (command: string, arg?: string) => {
     ref.current?.focus();
     document.execCommand(command, false, arg);
+    emit();
+  };
+
+  // manual font picker: apply one of the three fixed families to the
+  // selection, then lift it onto the nearest block. execCommand writes
+  // <span style="font-family: …"> (Chrome) or <font face> (older browsers);
+  // the server only keeps font-family on p/div/h2/h3/li, so the block lift is
+  // what makes the choice survive a save.
+  const applyFont = (family: string) => {
+    ref.current?.focus();
+    document.execCommand('fontName', false, family);
+    const sel = window.getSelection();
+    const anchor = sel?.anchorNode;
+    const block = anchor ? (anchor.nodeType === 1 ? (anchor as HTMLElement).closest('p,div,h2,h3,li') : anchor.parentElement?.closest('p,div,h2,h3,li')) : null;
+    if (block instanceof HTMLElement) {
+      block.style.fontFamily = family;
+      block.setAttribute('style', `font-family: ${family}`);
+    }
     emit();
   };
 
@@ -263,6 +291,29 @@ export function RichTextEditor({
         <span className="w-px h-5 bg-gray-200 mx-1" />
         <ToolBtn label="↺" title="Undo" onClick={() => cmd('undo')} />
         <ToolBtn label="↻" title="Redo" onClick={() => cmd('redo')} />
+        {fonts ? (
+          <>
+            <span className="w-px h-5 bg-gray-200 mx-1" />
+            <select
+              aria-label="Font"
+              title="ရွေးထားသော စာ၏ Font ကို ပြောင်းရန်"
+              defaultValue=""
+              className="rounded border border-gray-300 px-1 py-1 text-sm bg-white text-gray-700"
+              onMouseDown={(e) => e.stopPropagation()}
+              onChange={(e) => {
+                if (e.target.value) applyFont(e.target.value);
+                e.target.value = '';
+              }}
+            >
+              <option value="">Font…</option>
+              {MANUAL_FONTS.map((f) => (
+                <option key={f.value} value={f.value} style={{ fontFamily: f.value }}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </>
+        ) : null}
       </div>
       {selectedImg ? (
         <div className="flex items-center gap-1.5 flex-wrap px-2 py-1.5 border-b border-blue-100 bg-blue-50 text-xs text-gray-700">

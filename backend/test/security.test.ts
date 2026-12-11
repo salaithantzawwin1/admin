@@ -126,6 +126,25 @@ function test(name: string, fn: () => void | Promise<void>) {
     assert.ok(!/clear\s*:/i.test(sanitizeHtml('<h2 style="clear: both">H</h2>', { images: true })), 'headings never clear');
   });
 
+  await test('sanitizer keeps a manual font (3 fixed options) only with images', () => {
+    for (const [stack, emitted] of [
+      [`font-family: 'Noto Sans Myanmar', sans-serif`, `'Noto Sans Myanmar'`],
+      [`font-family: 'Padauk', serif`, `'Padauk'`],
+      [`font-family: 'Myanmar Text'`, `'Myanmar Text'`],
+    ]) {
+      const out = sanitizeHtml(`<p style="${stack}">t</p>`, { images: true });
+      assert.ok(out.includes(`font-family: ${emitted}`), `font lost: ${out}`);
+      assert.ok(!/sans-serif|serif/i.test(out.replace(`font-family: ${emitted}`, '')), `raw stack leaked: ${out}`);
+      assert.ok(sanitizeHtml(`<p style="${stack}">t</p>`).includes('<p>t</p>'), 'announcements never carry a font');
+    }
+    for (const bad of ['<p style="font-family: Arial">x</p>', '<p style="font-family: url(javascript:alert(1))">x</p>', '<figure style="font-family: Padauk">x</figure>', '<figcaption style="font-family: Padauk">x</figcaption>']) {
+      const out = sanitizeHtml(bad, { images: true });
+      assert.ok(!/font-family|Arial|javascript:/i.test(out), `bad font survived: ${bad} -> ${out}`);
+    }
+    const both = sanitizeHtml('<p style="text-align: justify; font-family: Padauk">t</p>', { images: true });
+    assert.ok(both.includes('text-align: justify') && both.includes("font-family: 'Padauk'"), `both lost: ${both}`);
+  });
+
   await test('sanitizer escapes a stray "<" instead of passing it to the browser', () => {
     const out = sanitizeHtml('a < b and 1<2 <not a tag');
     assert.ok(!out.includes('< b'));

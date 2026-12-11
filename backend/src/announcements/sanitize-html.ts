@@ -91,13 +91,33 @@ function safeImageAttributes(tag: string): string {
  * `clear` is what the editor's "restart text below" button writes: it ends
  * the wrap so the next paragraph starts under the picture again. Same rule:
  * manual blocks only.
+ * `font-family` is the manual editor's font picker: only the three option
+ * names below survive (rebuilt from the fixed list, never copied raw), and
+ * only where `fonts` is on — announcements never carry a font.
  */
 const pickAttr = (tag: string, name: string) => {
   const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag);
   return (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim();
 };
 
-function safeStyle(tag: string, allowFloat: boolean, allowClear = false): string {
+/** Fixed option list shared with the editor / reader CSS. */
+const MANUAL_FONTS = [
+  { token: 'noto sans myanmar', emitted: `'Noto Sans Myanmar'` },
+  { token: 'padauk', emitted: `'Padauk'` },
+  { token: 'myanmar text', emitted: `'Myanmar Text'` },
+] as const;
+
+/** `font-family` → one of MANUAL_FONTS' emitted values, or null. */
+function manualFont(style: string): string | null {
+  const cleaned = style.replace(/['"]/g, '').toLowerCase();
+  if (!/font-family\s*:/.test(cleaned)) return null;
+  for (const f of MANUAL_FONTS) {
+    if (new RegExp(`font-family\\s*:[^;]*\\b${f.token}\\b`).test(cleaned)) return f.emitted;
+  }
+  return null;
+}
+
+function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFont = false): string {
   const decls: string[] = [];
   const style = pickAttr(tag, 'style').toLowerCase();
   const align = pickAttr(tag, 'align').toLowerCase();
@@ -105,6 +125,10 @@ function safeStyle(tag: string, allowFloat: boolean, allowClear = false): string
     /text-align\s*:\s*(justify|left|center|right)\b/.exec(style)?.[1] ??
     (['justify', 'left', 'center', 'right'].includes(align) ? align : null);
   if (textAlign) decls.push(`text-align: ${textAlign}`);
+  if (allowFont) {
+    const font = manualFont(style);
+    if (font) decls.push(`font-family: ${font}`);
+  }
   if (allowFloat) {
     const float = /float\s*:\s*(left|right)\b/.exec(style)?.[1];
     if (float) decls.push(`float: ${float}`);
@@ -115,6 +139,14 @@ function safeStyle(tag: string, allowFloat: boolean, allowClear = false): string
 
 /** Inline text styling is alignment only; headings/lists get the same treatment. */
 const ALIGNABLE = new Set(['p', 'div', 'h2', 'h3', 'li', 'figure', 'figcaption']);
+
+/**
+ * A manual font may sit on a paragraph or heading and carry into its inline
+ * children — but not on a figure/caption: the caption keeps the page font,
+ * and a float/width figure must not inherit a stray stack. Same gate as
+ * `clear`: `images` on, `p`/`div` only.
+ */
+const FONT_TAGS = new Set(['p', 'div', 'h2', 'h3', 'li']);
 
 /** Rebuild one `<…>` run: allow-listed tag or nothing at all. */
 function renderTag(tag: string, images = false): string {
@@ -136,7 +168,7 @@ function renderTag(tag: string, images = false): string {
     name === 'a'
       ? safeAnchorAttributes(tag)
       : ALIGNABLE.has(name)
-        ? safeStyle(tag, images && name === 'figure', images && (name === 'p' || name === 'div'))
+        ? safeStyle(tag, images && name === 'figure', images && (name === 'p' || name === 'div'), images && FONT_TAGS.has(name))
         : '';
   return `<${name}${attrs}${selfClosing ? ' /' : ''}>`;
 }
