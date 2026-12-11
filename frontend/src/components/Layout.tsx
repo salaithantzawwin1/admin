@@ -89,6 +89,8 @@ const navGroups: Array<{ title: string; items: NavItemDef[] }> = [
       { to: '/employees', label: 'Employees', icon: 'user', show: () => hasPermission('employees.read') },
       { to: '/rbac', label: 'Permissions', icon: 'lock', show: () => hasPermission('users.manage') },
       { to: '/settings', label: 'Settings', icon: 'gear', show: () => hasPermission('users.manage') },
+      // User Manual content editing (the read page has its own General entry)
+      { to: '/manual/manage', label: 'Manual Pages', icon: 'fileText', show: () => hasPermission('manual.manage') },
       { to: '/audit-logs', label: 'Audit Logs', icon: 'history', show: () => hasPermission('audit.read') },
     ],
   },

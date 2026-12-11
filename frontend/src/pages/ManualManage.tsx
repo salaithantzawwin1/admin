@@ -1,0 +1,275 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api } from '../api';
+import { Badge, Button, Card, Empty, Input, PageHeader } from '../components/ui';
+import { Modal } from '../components/Modal';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { toast } from '../components/Toast';
+import { ManualEditor } from '../components/ManualEditor';
+
+/**
+ * Chapters screen (manual.manage): create a chapter or a page under one,
+ * rename through the editor, move a row up/down inside its level, and delete.
+ * Deleting a chapter that still has pages is refused by the server, so no
+ * page ever disappears by accident.
+ */
+
+interface Row {
+  id: string;
+  slug: string;
+  parentId: string | null;
+  titleEn: string;
+  titleMm: string | null;
+  order: number;
+  status: string;
+  updatedAt: string;
+  updatedByName: string | null;
+}
+
+const byOrder = (a: Row, b: Row) => a.order - b.order || a.titleEn.localeCompare(b.titleEn);
+const titleOf = (r: Row) => r.titleMm || r.titleEn;
+
+export default function ManualManage() {
+  const [rows, setRows] = useState<Row[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const [adding, setAdding] = useState<{ parentId: string | null } | null>(null);
+  const [newTitleEn, setNewTitleEn] = useState('');
+  const [newTitleMm, setNewTitleMm] = useState('');
+  const [editing, setEditing] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<Row | null>(null);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    api<Row[]>('/manual/manage/sections')
+      .then((res) => {
+        setRows(res);
+        setError('');
+      })
+      .catch((e) => setError((e as Error).message || 'Could not load the pages'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(load, [load]);
+
+  const chapters = rows.filter((r) => !r.parentId).sort(byOrder);
+
+  const openAdd = (parentId: string | null) => {
+    setNewTitleEn('');
+    setNewTitleMm('');
+    setAdding({ parentId });
+  };
+
+  const create = async () => {
+    if (!adding) return;
+    setBusy(true);
+    try {
+      await api('/manual/manage/sections', {
+        method: 'POST',
+        body: { titleEn: newTitleEn.trim(), titleMm: newTitleMm.trim() || undefined, parentId: adding.parentId ?? undefined },
+      });
+      toast('Draft page created — edit it and publish');
+      setAdding(null);
+      load();
+    } catch (e) {
+      toast((e as Error).message || 'Could not create the page', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const move = async (row: Row, direction: 'up' | 'down') => {
+    setBusy(true);
+    try {
+      await api(`/manual/manage/sections/${encodeURIComponent(row.slug)}/move`, { method: 'POST', body: { direction } });
+      load();
+    } catch (e) {
+      toast((e as Error).message || 'Could not move the page', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!deleting) return;
+    setBusy(true);
+    try {
+      await api(`/manual/manage/sections/${encodeURIComponent(deleting.slug)}`, { method: 'DELETE' });
+      toast('Page deleted');
+      setDeleting(null);
+      load();
+    } catch (e) {
+      toast((e as Error).message || 'Could not delete the page', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rowActions = (row: Row, siblings: Row[]) => {
+    const at = siblings.findIndex((s) => s.id === row.id);
+    return (
+      <div className="flex items-center justify-end gap-1">
+        <button
+          type="button"
+          title="Move up"
+          aria-label={`Move ${row.titleEn} up`}
+          disabled={busy || at <= 0}
+          onClick={() => move(row, 'up')}
+          className="rounded px-2 py-1 text-sm text-gray-500 hover:bg-gray-100 disabled:opacity-30"
+        >
+          ↑
+        </button>
+        <button
+          type="button"
+          title="Move down"
+          aria-label={`Move ${row.titleEn} down`}
+          disabled={busy || at < 0 || at >= siblings.length - 1}
+          onClick={() => move(row, 'down')}
+          className="rounded px-2 py-1 text-sm text-gray-500 hover:bg-gray-100 disabled:opacity-30"
+        >
+          ↓
+        </button>
+        <Button variant="ghost" onClick={() => setEditing(row.slug)}>
+          Edit
+        </Button>
+        <Button variant="ghost" onClick={() => setDeleting(row)}>
+          Delete
+        </Button>
+      </div>
+    );
+  };
+
+  return (
+    <div>
+      <PageHeader
+        title="Manual Pages"
+        subtitle="အခန်းနှင့် စာမျက်နှာများ ထည့်/ဖျက်/အစီအစဉ်ပြောင်း — ပြင်ဆင်ပြီးမှ Publish လုပ်ပါ"
+        actions={
+          <>
+            <Link to="/manual">
+              <Button variant="ghost">📖 Open manual</Button>
+            </Link>
+            <Button onClick={() => openAdd(null)}>+ New chapter</Button>
+          </>
+        }
+      />
+
+      {error && <div className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+
+      {loading ? (
+        <Card className="p-8 text-center text-sm text-gray-400">Loading…</Card>
+      ) : chapters.length === 0 ? (
+        <Card className="p-6">
+          <Empty label="Manual မရှိသေးပါ — “+ New chapter” နှိပ်ပြီး စတင်ပါ" />
+        </Card>
+      ) : (
+        <div className="space-y-3">
+          {chapters.map((chapter) => {
+            const pages = rows.filter((r) => r.parentId === chapter.id).sort(byOrder);
+            return (
+              <Card key={chapter.id} className="p-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 px-3 py-2.5">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="text-sm font-semibold text-gray-900">{titleOf(chapter)}</span>
+                    {chapter.titleMm && chapter.titleMm !== chapter.titleEn && (
+                      <span className="truncate text-xs text-gray-400">{chapter.titleEn}</span>
+                    )}
+                    <Badge color={chapter.status === 'PUBLISHED' ? 'green' : 'gray'}>
+                      {chapter.status === 'PUBLISHED' ? 'Published' : 'Draft'}
+                    </Badge>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {rowActions(chapter, chapters)}
+                    <Button variant="ghost" onClick={() => openAdd(chapter.id)}>
+                      + Page
+                    </Button>
+                  </div>
+                </div>
+
+                {pages.length === 0 ? (
+                  <div className="px-3 py-3 text-xs text-gray-400">ဒီအခန်းအောက်တွင် စာမျက်နှာ မရှိသေးပါ</div>
+                ) : (
+                  <ul className="divide-y divide-gray-50">
+                    {pages.map((page) => (
+                      <li key={page.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 pl-6">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="text-sm text-gray-700">{titleOf(page)}</span>
+                          {page.titleMm && page.titleMm !== page.titleEn && (
+                            <span className="truncate text-xs text-gray-400">{page.titleEn}</span>
+                          )}
+                          <Badge color={page.status === 'PUBLISHED' ? 'green' : 'gray'}>
+                            {page.status === 'PUBLISHED' ? 'Published' : 'Draft'}
+                          </Badge>
+                        </div>
+                        {rowActions(page, pages)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      {adding && (
+        <Modal
+          title={adding.parentId ? 'New page' : 'New chapter'}
+          onClose={() => setAdding(null)}
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setAdding(null)}>
+                Cancel
+              </Button>
+              <Button disabled={busy || newTitleEn.trim().length < 3} onClick={create}>
+                {busy ? 'Creating…' : 'Create as draft'}
+              </Button>
+            </div>
+          }
+        >
+          <div className="space-y-3">
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-gray-600">Title (English)</span>
+              <Input value={newTitleEn} onChange={(e) => setNewTitleEn(e.target.value)} maxLength={200} placeholder="Car Request" />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-gray-600">ခေါင်းစဉ် (မြန်မာ)</span>
+              <Input value={newTitleMm} onChange={(e) => setNewTitleMm(e.target.value)} maxLength={200} placeholder="ကားတောင်းခံခြင်း" />
+            </label>
+            <p className="text-xs text-gray-500">
+              ခေါင်းစဉ် အနည်းဆုံး ၃ လုံး လိုသည်။ ဖန်တီးပြီးပါက Draft အဖြစ် စတင်မည်။ Edit ဖြင့် စာသားထည့်ပြီး Publish လုပ်ပါ။
+            </p>
+          </div>
+        </Modal>
+      )}
+
+      {editing && (
+        <ManualEditor
+          slug={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            load();
+            setEditing(null);
+          }}
+        />
+      )}
+
+      {deleting && (
+        <ConfirmDialog
+          title={`Delete “${titleOf(deleting)}”?`}
+          description={
+            deleting.parentId
+              ? 'ဒီစာမျက်နှာကို ဖျက်မည်။ ပြန်ယူ၍ မရပါ။'
+              : 'ဒီအခန်းကို ဖျက်မည်။ အောက်တွင် စာမျက်နှာ ရှိသေးလျှင် ဖျက်မည် မဟုတ်ပါ။'
+          }
+          confirmLabel="Delete"
+          variant="danger"
+          onConfirm={remove}
+          onClose={() => setDeleting(null)}
+        />
+      )}
+    </div>
+  );
+}

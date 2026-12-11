@@ -1,10 +1,11 @@
 /**
- * User Manual service (Phase 1) — TOC tree, page lookup, search.
+ * User Manual service — read tree, search, and the manual.manage writes.
  *
- * Mock Prisma only; the REAL ManualService runs. Covers the rules that are
- * easy to break later: drafts never leak, a published child of a draft parent
- * is promoted instead of vanishing, reading order drives prev/next, and search
- * never matches (or shows) raw HTML.
+ * Mock Prisma only; the REAL ManualService runs. The rules pinned here are the
+ * ones that break silently later: drafts never reach readers, a published page
+ * of a draft chapter is promoted, ordering drives prev/next and move, a delete
+ * never takes pages with it, and only attachment-backed images survive the
+ * sanitizer.
  *
  * Run:  cd backend && node -r ts-node/register/transpile-only test/manual.test.ts
  */
@@ -22,102 +23,110 @@ function check(cond: unknown, label: string) {
   }
 }
 
+let seq = 0;
 const ROWS: any[] = [
-  {
-    id: 'c1', slug: 'introduction', parentId: null, titleEn: 'Introduction', titleMm: 'နိဒါန်း',
+  { id: 'c1', slug: 'introduction', parentId: null, titleEn: 'Introduction', titleMm: 'နိဒါန်း',
     bodyHtml: '<p>AMS သည် စီမံခန့်ခွဲရေး စနစ် ဖြစ်သည်။</p>', order: 1, status: 'PUBLISHED',
-    keywords: 'intro', updatedAt: new Date('2026-12-11T03:00:00Z'), updatedByName: 'sysadmin',
-  },
-  {
-    id: 'c2', slug: 'car-request', parentId: null, titleEn: 'Car Request', titleMm: 'ကားတောင်းခံခြင်း',
+    keywords: 'intro', updatedAt: new Date('2026-12-11T03:00:00Z'), updatedByName: 'sysadmin' },
+  { id: 'c2', slug: 'car-request', parentId: null, titleEn: 'Car Request', titleMm: 'ကားတောင်းခံခြင်း',
     bodyHtml: '<p>ကား တောင်းခံရန် လမ်းညွှန်။</p>', order: 2, status: 'PUBLISHED',
-    keywords: 'vehicle', updatedAt: new Date('2026-12-11T03:00:00Z'), updatedByName: null,
-  },
-  {
-    id: 'c2a', slug: 'car-request-telegram', parentId: 'c2', titleEn: 'From Telegram', titleMm: null,
+    keywords: 'vehicle', updatedAt: new Date('2026-12-11T03:00:00Z'), updatedByName: null },
+  { id: 'c2a', slug: 'car-request-telegram', parentId: 'c2', titleEn: 'From Telegram', titleMm: null,
     bodyHtml: '<p>Chat တွင် <b>/car</b> ရိုက်ပါ။</p>', order: 1, status: 'PUBLISHED',
-    keywords: null, updatedAt: new Date('2026-12-11T03:00:00Z'), updatedByName: null,
-  },
-  {
-    id: 'c2b', slug: 'car-request-web', parentId: 'c2', titleEn: 'From the Web', titleMm: null,
+    keywords: null, updatedAt: new Date(), updatedByName: null },
+  { id: 'c2b', slug: 'car-request-web', parentId: 'c2', titleEn: 'From the Web', titleMm: null,
     bodyHtml: '<p>Sidebar → Car Requests.</p>', order: 2, status: 'PUBLISHED',
-    keywords: null, updatedAt: new Date('2026-12-11T03:00:00Z'), updatedByName: null,
-  },
-  {
-    id: 'c3', slug: 'draft-chapter', parentId: null, titleEn: 'Draft chapter', titleMm: null,
+    keywords: null, updatedAt: new Date(), updatedByName: null },
+  { id: 'c3', slug: 'draft-chapter', parentId: null, titleEn: 'Draft chapter', titleMm: null,
     bodyHtml: '<p>not published</p>', order: 3, status: 'DRAFT', keywords: null,
-    updatedAt: new Date(), updatedByName: null,
-  },
-  {
-    id: 'c3a', slug: 'draft-chapter-child', parentId: 'c3', titleEn: 'Published child of a draft', titleMm: null,
+    updatedAt: new Date(), updatedByName: null },
+  { id: 'c3a', slug: 'draft-chapter-child', parentId: 'c3', titleEn: 'Published child of a draft', titleMm: null,
     bodyHtml: '<p>still visible</p>', order: 1, status: 'PUBLISHED', keywords: null,
-    updatedAt: new Date(), updatedByName: null,
-  },
+    updatedAt: new Date(), updatedByName: null },
 ];
 
-function matches(row: any, where: any): boolean {
+const matches = (row: any, where: any): boolean => {
   if (where.status && row.status !== where.status) return false;
-  if (where.parentId !== undefined && row.parentId !== where.parentId) return false;
+  if ('parentId' in where && row.parentId !== where.parentId) return false;
   if (where.id?.in && !where.id.in.includes(row.id)) return false;
+  if (where.slug && row.slug !== where.slug) return false;
+  if (where.id && typeof where.id === 'string' && row.id !== where.id) return false;
   if (where.OR) {
     return where.OR.some((clause: any) => {
       const [key, cond] = Object.entries(clause)[0] as [string, any];
-      const value = String(row[key] ?? '').toLowerCase();
-      return value.includes(String(cond.contains).toLowerCase());
+      return String(row[key] ?? '').toLowerCase().includes(String(cond.contains).toLowerCase());
     });
   }
   return true;
-}
+};
+
+const sortRows = (rows: any[], orderBy: any) => {
+  const keys = Array.isArray(orderBy) ? orderBy : [orderBy];
+  return [...rows].sort((a, b) => {
+    for (const k of keys) {
+      const [field, dir] = Object.entries(k)[0] as [string, string];
+      const av = a[field] ?? '';
+      const bv = b[field] ?? '';
+      if (av < bv) return dir === 'desc' ? 1 : -1;
+      if (av > bv) return dir === 'desc' ? -1 : 1;
+    }
+    return 0;
+  });
+};
 
 const prisma: any = {
   manualSection: {
-    findMany: async ({ where = {}, select, orderBy }: any = {}) => {
+    findMany: async ({ where = {}, select, orderBy, take }: any = {}) => {
       let rows = ROWS.filter((r) => matches(r, where));
-      const order = Array.isArray(orderBy) ? orderBy[0] : orderBy;
-      if (order?.order) rows = [...rows].sort((a, b) => a.order - b.order || a.titleEn.localeCompare(b.titleEn));
+      if (orderBy) rows = sortRows(rows, orderBy);
+      if (take) rows = rows.slice(0, take);
       return rows.map((r) => (select ? Object.fromEntries(Object.keys(select).map((k) => [k, r[k]])) : r));
     },
-    findFirst: async ({ where }: any) => ROWS.find((r) => r.slug === where.slug && r.status === where.status) ?? null,
-    findUnique: async ({ where }: any) =>
-      ROWS.find((r) => (where.id ? r.id === where.id : r.slug === where.slug)) ?? null,
+    findFirst: async ({ where }: any) => ROWS.find((r) => matches(r, where)) ?? null,
+    findUnique: async ({ where }: any) => ROWS.find((r) => matches(r, where)) ?? null,
+    count: async ({ where }: any) => ROWS.filter((r) => matches(r, where)).length,
+    create: async ({ data }: any) => {
+      const row = { id: `new-${++seq}`, keywords: null, updatedAt: new Date(), ...data };
+      ROWS.push(row);
+      return row;
+    },
     update: async ({ where, data }: any) => {
-      const row = ROWS.find((r) => r.slug === where.slug)!;
+      const row = ROWS.find((r) => matches(r, where))!;
       Object.assign(row, data, { updatedAt: new Date() });
+      return row;
+    },
+    delete: async ({ where }: any) => {
+      const at = ROWS.findIndex((r) => matches(r, where));
+      const [row] = ROWS.splice(at, 1);
       return row;
     },
   },
 };
 
-const audit: any = { log: async (entry: any) => { logged.push(entry); return {}; } };
 const logged: any[] = [];
+const audit: any = { log: async (entry: any) => { logged.push(entry); return {}; } };
 
 const ManualServiceMod = require('../src/manual/manual.service');
 const svc: any = new ManualServiceMod.ManualService(prisma, audit);
+const actor = { userId: 'u1', username: 'sysadmin' };
 
 async function main() {
-  // 1. TOC: chapters with nested children, drafts excluded
+  // ---------- read ----------
   const toc = await svc.tableOfContents();
   check(toc.length === 3, `TOC has 3 top-level entries (got ${toc.length})`);
   check(!toc.some((t: any) => t.slug === 'draft-chapter'), 'the DRAFT chapter is not in the TOC');
-  check(toc.some((t: any) => t.slug === 'draft-chapter-child'), 'its published child is promoted to the top level instead of vanishing');
-  const car = toc.find((t: any) => t.slug === 'car-request');
-  check(car?.children.length === 2, 'chapter nests its two sub-sections');
-  check(car?.children[0]?.slug === 'car-request-telegram', 'sub-sections keep their order');
-  check(toc.every((t: any) => !('bodyHtml' in t)), 'TOC rows carry no body (list stays small)');
+  check(toc.some((t: any) => t.slug === 'draft-chapter-child'), 'its published page is promoted instead of vanishing');
+  check(toc.find((t: any) => t.slug === 'car-request')?.children.length === 2, 'chapter nests its two pages');
+  check(toc.every((t: any) => !('bodyHtml' in t)), 'TOC rows carry no body');
 
-  // 2. one page + chapter + prev/next in reading order
   const page = await svc.bySlug('car-request-telegram');
   check(page.section.titleEn === 'From Telegram', 'page resolves by slug');
   check(page.chapter?.slug === 'car-request', 'page reports its chapter');
   check(page.prev?.slug === 'car-request', 'prev = the chapter page before it');
-  check(page.next?.slug === 'car-request-web', 'next = the following sub-section');
+  check(page.next?.slug === 'car-request-web', 'next = the following page');
+  check((await svc.bySlug('introduction')).prev === null, 'first page has no prev');
+  check((await svc.bySlug('car-request-web')).next === null, 'last page has no next');
 
-  const first = await svc.bySlug('introduction');
-  check(first.prev === null, 'first page has no prev');
-  const lastPage = await svc.bySlug('car-request-web');
-  check(lastPage.next === null, 'the last page has no next link');
-
-  // 3. drafts are unreachable
   let notFound = false;
   try {
     await svc.bySlug('draft-chapter');
@@ -126,11 +135,11 @@ async function main() {
   }
   check(notFound, 'a DRAFT slug returns 404');
 
-  // 4. search
+  // ---------- search ----------
   const hits = await svc.search('/car');
-  check(hits.some((h: any) => h.slug === 'car-request-telegram'), 'search finds a term inside the body');
   const hit = hits.find((h: any) => h.slug === 'car-request-telegram');
-  check(typeof hit?.snippet === 'string' && !/[<>]/.test(hit.snippet.replace('&lt;', '')), 'snippet is plain text, not HTML');
+  check(!!hit, 'search finds a term inside the body');
+  check(!/[<>]/.test(String(hit?.snippet).replace('&lt;', '')), 'snippet is plain text, not HTML');
   check(hit?.chapter === 'Car Request', 'hit names its chapter');
   check((await svc.search('/')).length === 0, 'query under 2 characters returns nothing');
   check((await svc.search('ကား')).some((h: any) => h.slug === 'car-request'), 'Burmese text is searchable');
@@ -138,13 +147,80 @@ async function main() {
   check((await svc.search('nothing-matches-this')).length === 0, 'no matches → empty result');
   check((await svc.search('not published')).length === 0, 'search never returns a DRAFT row');
 
-  // 5. update: permission is checked at the controller; here the write is sanitized
-  const res = await svc.update('car-request', { bodyHtml: '<p>ok</p><script>alert(1)</script>' }, { userId: 'u1', username: 'sysadmin' });
-  const row = ROWS.find((r) => r.slug === 'car-request')!;
-  check(res.ok === true, 'update returns ok');
-  check(!row.bodyHtml.includes('<script'), 'script tag stripped before storage');
-  check(row.updatedByName === 'sysadmin', 'editor name recorded');
+  // ---------- create ----------
+  const created = await svc.create({ titleEn: 'Office Supply Request' }, actor);
+  check(created.slug === 'office-supply-request', 'slug comes from the title');
+  check(created.status === 'DRAFT', 'a new page starts as DRAFT');
+  check(created.order === 4, 'order continues after the last chapter');
+  const child = await svc.create({ titleEn: 'Car Request Web', parentId: 'c2' }, actor);
+  check(child.slug === 'car-request-web-2', 'a clashing slug gets a suffix');
+  check(child.order === 3, 'a page is ordered inside its chapter');
+  let nested = false;
+  try {
+    await svc.create({ titleEn: 'Too deep', parentId: child.id }, actor);
+  } catch (e) {
+    nested = /chapter/i.test((e as Error).message);
+  }
+  check(nested, 'a page cannot contain pages');
+  let tooShort = false;
+  try {
+    await svc.create({ titleEn: 'ab' }, actor);
+  } catch (e) {
+    tooShort = (e as any).status === 400;
+  }
+  check(tooShort, 'a 2-character title is refused');
+
+  // ---------- update ----------
+  const ok = await svc.update('car-request', { bodyHtml: '<p>ok</p><script>alert(1)</script>', status: 'PUBLISHED' }, actor);
+  const edited = ROWS.find((r) => r.slug === 'car-request')!;
+  check(ok.ok === true && ok.status === 'PUBLISHED', 'update saves and reports the status');
+  check(!edited.bodyHtml.includes('<script'), 'script tag stripped before storage');
+  check(edited.updatedByName === 'sysadmin', 'editor name recorded');
   check(logged.some((l) => l.action === 'MANUAL_SECTION_UPDATED'), 'an audit entry is written');
+
+  const img = await svc.update(
+    'car-request',
+    { bodyHtml: '<p><img src="/api/attachments/3f7c2b1a-1111-4222-8333-444455556666/download" alt="Figure 1" /></p>' },
+    actor,
+  );
+  check(img.ok === true && edited.bodyHtml.includes('<img'), 'an attachment screenshot survives sanitizing');
+  check(edited.bodyHtml.includes('Figure 1'), 'the screenshot keeps its alt text');
+
+  await svc.update('car-request', { bodyHtml: '<img src="javascript:alert(1)" /><img src="data:image/png;base64,AAA" />' }, actor);
+  check(!edited.bodyHtml.includes('javascript:') && !edited.bodyHtml.includes('data:'), 'javascript:/data: image sources are dropped');
+
+  // ---------- delete ----------
+  let blocked = false;
+  try {
+    await svc.remove('car-request', actor);
+  } catch (e) {
+    blocked = /page\(s\)/.test((e as Error).message);
+  }
+  check(blocked, 'deleting a chapter that still has pages is refused');
+  check(ROWS.some((r) => r.slug === 'car-request'), 'the refused chapter is still there');
+
+  await svc.remove('car-request-web', actor);
+  check(!ROWS.some((r) => r.slug === 'car-request-web'), 'a leaf page deletes');
+  check(logged.some((l) => l.action === 'MANUAL_SECTION_DELETED'), 'the delete is audited');
+
+  // ---------- move ----------
+  await svc.update('car-request', { titleEn: 'Car Request' }, actor); // touch only
+  const beforeOrder = ROWS.filter((r) => r.parentId === 'c2').sort((a, b) => a.order - b.order).map((r) => r.slug);
+  await svc.move('car-request-telegram', 'down', actor);
+  const afterOrder = ROWS.filter((r) => r.parentId === 'c2').sort((a, b) => a.order - b.order).map((r) => r.slug);
+  check(beforeOrder[0] === 'car-request-telegram', 'the page starts first in its chapter');
+  check(afterOrder[0] !== 'car-request-telegram', 'move down swaps it with the next page');
+  check(afterOrder.length === beforeOrder.length, 'a move never loses a row');
+  const noop = await svc.move('car-request-telegram', 'up', actor);
+  check(noop.moved === true, 'moving back up works');
+  const atTop = await svc.move('introduction', 'up', actor);
+  check(atTop.moved === false, 'moving the first chapter up is a no-op');
+
+  // ---------- list (manage screen) ----------
+  const all = await svc.listAll();
+  check(all.length === ROWS.length, 'the manage list includes drafts');
+  check(all.every((r: any) => !('bodyHtml' in r)), 'the manage list carries no body');
+  check(all.some((r: any) => r.status === 'DRAFT'), 'drafts are listed for editors');
 
   console.log(`\n${checks} checks, ${failures.length} failed`);
   if (failures.length > 0) {

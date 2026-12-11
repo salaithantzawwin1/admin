@@ -1,19 +1,17 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { sanitizeHtml } from '../announcements/sanitize-html';
 
 /**
- * User Manual — read-only for every signed-in user (Phase 1).
+ * User Manual.
  *
- * The manual is a small tree of sections (chapter → sub-section). Only
- * PUBLISHED rows are served here; the admin edit screen (Phase 2) writes the
- * body through the same table, so nothing here needs to know about drafts.
- * No permission is required to read: the global JwtAuthGuard already limits
- * the API to a signed-in session.
+ * Reads: a two-level tree (chapter → page) of PUBLISHED rows, open to every
+ * signed-in user. Writes: `manual.manage` only, gated in the controller.
+ * Bodies are sanitized with the announcements allow-list (plus images, which
+ * only the manual needs).
  */
 
-/** A TOC entry — deliberately without `bodyHtml` so the list stays small. */
 export interface ManualTocItem {
   id: string;
   slug: string;
@@ -32,6 +30,20 @@ export interface ManualSearchHit {
   snippet: string;
 }
 
+export interface ManualPage {
+  id: string;
+  slug: string;
+  parentId: string | null;
+  titleEn: string;
+  titleMm: string | null;
+  bodyHtml: string;
+  order: number;
+  status: string;
+  updatedAt: Date;
+  updatedByName: string | null;
+}
+
+type Actor = { userId: string; username: string };
 const MAX_SNIPPET = 160;
 
 @Injectable()
@@ -41,74 +53,39 @@ export class ManualService {
     private audit: AuditService,
   ) {}
 
-  /**
-   * Save one page (Phase 2 edit screen). Guarded by `manual.manage` at the
-   * controller; the body is sanitized with the same allow-list announcements
-   * use, because the page renders it with dangerouslySetInnerHTML.
-   */
-  async update(
-    slug: string,
-    dto: { titleEn?: string; titleMm?: string; bodyHtml?: string; status?: string },
-    actor: { userId: string; username: string },
-  ) {
-    const before = await this.prisma.manualSection.findUnique({ where: { slug } });
-    if (!before) throw new NotFoundException('Manual section not found');
-    const data: Record<string, unknown> = {
-      updatedById: actor.userId,
-      updatedByName: actor.username,
-    };
-    if (dto.titleEn !== undefined) data.titleEn = dto.titleEn.trim();
-    if (dto.titleMm !== undefined) data.titleMm = dto.titleMm.trim() || null;
-    if (dto.bodyHtml !== undefined) data.bodyHtml = sanitizeHtml(dto.bodyHtml);
-    if (dto.status !== undefined) data.status = dto.status;
-    const after = await this.prisma.manualSection.update({ where: { slug }, data });
-    await this.audit.log({
-      userId: actor.userId,
-      username: actor.username,
-      action: 'MANUAL_SECTION_UPDATED',
-      module: 'USER_MANUAL',
-      recordId: after.id,
-      oldValue: { titleEn: before.titleEn, status: before.status },
-      newValue: { titleEn: after.titleEn, status: after.status },
-    });
-    return { ok: true, slug: after.slug, updatedAt: after.updatedAt };
-  }
+  // ============================================================ read
 
-  /** Full table of contents, chapters with their sub-sections nested. */
+  /** Chapters with their pages nested, published only. */
   async tableOfContents(): Promise<ManualTocItem[]> {
     const rows = await this.prisma.manualSection.findMany({
       where: { status: 'PUBLISHED' },
       select: { id: true, slug: true, parentId: true, titleEn: true, titleMm: true, order: true },
       orderBy: [{ order: 'asc' }, { titleEn: 'asc' }],
     });
-    const byId = new Map<string, ManualTocItem>();
-    for (const r of rows) byId.set(r.id, { ...r, children: [] });
+    const byId = new Map(rows.map((r) => [r.id, { ...r, children: [] as ManualTocItem[] }]));
     const roots: ManualTocItem[] = [];
     for (const r of rows) {
       const node = byId.get(r.id)!;
-      // a child whose parent is still DRAFT would vanish with it — promote it
-      // to the top level so a published page never disappears from the TOC
+      // a page whose chapter is still DRAFT is promoted, not hidden with it
       const parent = r.parentId ? byId.get(r.parentId) : undefined;
-      if (parent) parent.children.push(node);
-      else roots.push(node);
+      (parent ? parent.children : roots).push(node);
     }
     return roots;
   }
 
-  /** One section by slug plus the previous/next page for the footer links. */
+  /** One published page plus the reading order, for prev/next links. */
   async bySlug(slug: string) {
-    const section = await this.prisma.manualSection.findFirst({
-      where: { slug, status: 'PUBLISHED' },
-    });
-    if (!section) throw new NotFoundException('Manual section not found');
+    const section = await this.prisma.manualSection.findFirst({ where: { slug, status: 'PUBLISHED' } });
+    if (!section) throw new NotFoundException('Manual page not found');
     const chapter = section.parentId
       ? await this.prisma.manualSection.findUnique({
           where: { id: section.parentId },
           select: { slug: true, titleEn: true, titleMm: true },
         })
       : null;
-    const flat = await this.flatOrder();
+    const flat = (await this.tableOfContents()).flatMap((c) => [c, ...c.children]);
     const at = flat.findIndex((s) => s.slug === slug);
+    const link = (i: number) => (i >= 0 && i < flat.length ? { slug: flat[i].slug, titleEn: flat[i].titleEn, titleMm: flat[i].titleMm } : null);
     return {
       section: {
         id: section.id,
@@ -120,16 +97,12 @@ export class ManualService {
         updatedByName: section.updatedByName,
       },
       chapter,
-      prev: at > 0 ? flat[at - 1] : null,
-      next: at >= 0 && at < flat.length - 1 ? flat[at + 1] : null,
+      prev: link(at - 1),
+      next: link(at + 1),
     };
   }
 
-  /**
-   * Search over titles, keywords and body text. HTML is stripped before the
-   * match so a search term is never compared against a tag name, and the
-   * snippet is plain text (the page renders it as text, not HTML).
-   */
+  /** Title / keyword / body search over published pages. */
   async search(q: string): Promise<ManualSearchHit[]> {
     const term = (q ?? '').trim();
     if (term.length < 2) return [];
@@ -143,7 +116,7 @@ export class ManualService {
           { bodyHtml: { contains: term, mode: 'insensitive' } },
         ],
       },
-      select: { id: true, slug: true, parentId: true, titleEn: true, titleMm: true, bodyHtml: true, keywords: true },
+      select: { slug: true, parentId: true, titleEn: true, titleMm: true, bodyHtml: true },
       orderBy: [{ order: 'asc' }],
       take: 40,
     });
@@ -158,12 +131,12 @@ export class ManualService {
       titleEn: r.titleEn,
       titleMm: r.titleMm,
       chapter: r.parentId ? chapterName.get(r.parentId) ?? null : null,
-      snippet: ManualService.snippet(r.bodyHtml, r.titleEn, term),
+      snippet: ManualService.snippet(r.bodyHtml, term),
     }));
   }
 
-  /** Plain-text window around the first match, with a leading ellipsis. */
-  private static snippet(bodyHtml: string, title: string, term: string): string {
+  /** Plain-text window around the first match. */
+  private static snippet(bodyHtml: string, term: string): string {
     const text = ManualService.toText(bodyHtml);
     const at = text.toLowerCase().indexOf(term.toLowerCase());
     if (at < 0) return text.slice(0, MAX_SNIPPET) + (text.length > MAX_SNIPPET ? '…' : '');
@@ -172,7 +145,6 @@ export class ManualService {
     return (start > 0 ? '…' : '') + text.slice(start, end).trim() + (end < text.length ? '…' : '');
   }
 
-  /** Strip tags and decode the few entities our editor emits. */
   static toText(html: string): string {
     return (html ?? '')
       .replace(/<(br|\/p|\/li|\/h[1-6]|\/tr|\/div)\s*\/?>/gi, ' ')
@@ -187,20 +159,149 @@ export class ManualService {
       .trim();
   }
 
-  /** Reading order: every chapter, then its sub-sections, top to bottom. */
-  private async flatOrder() {
-    const rows = await this.prisma.manualSection.findMany({
-      where: { status: 'PUBLISHED' },
-      select: { id: true, slug: true, parentId: true, titleEn: true, titleMm: true, order: true },
+  // ============================================================ manage (manual.manage)
+
+  /** Every page, drafts included — the chapters screen. */
+  listAll(): Promise<ManualPage[]> {
+    return this.prisma.manualSection.findMany({
+      select: {
+        id: true, slug: true, parentId: true, titleEn: true, titleMm: true,
+        order: true, status: true, updatedAt: true, updatedByName: true,
+      },
+      orderBy: [{ parentId: 'asc' }, { order: 'asc' }, { titleEn: 'asc' }],
+    }) as unknown as Promise<ManualPage[]>;
+  }
+
+  /** One page in any status — the editor loads drafts this way. */
+  async findForEdit(slug: string) {
+    const row = await this.prisma.manualSection.findUnique({ where: { slug } });
+    if (!row) throw new NotFoundException('Manual page not found');
+    return row;
+  }
+
+  async create(
+    dto: { titleEn: string; titleMm?: string; parentId?: string | null; status?: string },
+    actor: Actor,
+  ) {
+    const titleEn = (dto.titleEn ?? '').trim();
+    if (titleEn.length < 3) throw new BadRequestException('Title must be at least 3 characters');
+    if (dto.parentId) {
+      const parent = await this.prisma.manualSection.findUnique({ where: { id: dto.parentId }, select: { id: true, parentId: true } });
+      if (!parent) throw new NotFoundException('Chapter not found');
+      if (parent.parentId) throw new BadRequestException('A page cannot contain pages — pick a chapter');
+    }
+    const slug = await this.uniqueSlug(titleEn);
+    const order = (await this.siblingCount(dto.parentId ?? null)) + 1;
+    const row = await this.prisma.manualSection.create({
+      data: {
+        slug,
+        parentId: dto.parentId ?? null,
+        titleEn,
+        titleMm: (dto.titleMm ?? '').trim() || null,
+        bodyHtml: '',
+        order,
+        status: dto.status === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT',
+        updatedById: actor.userId,
+        updatedByName: actor.username,
+      },
+    });
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'MANUAL_SECTION_CREATED', module: 'USER_MANUAL', recordId: row.id,
+      newValue: { slug, titleEn, parentId: row.parentId, status: row.status },
+    });
+    return row;
+  }
+
+  /** Save one page. Body is sanitized; screenshots are the only allowed images. */
+  async update(
+    slug: string,
+    dto: { titleEn?: string; titleMm?: string; bodyHtml?: string; status?: string; keywords?: string },
+    actor: Actor,
+  ) {
+    const before = await this.prisma.manualSection.findUnique({ where: { slug } });
+    if (!before) throw new NotFoundException('Manual page not found');
+    const data: Record<string, unknown> = { updatedById: actor.userId, updatedByName: actor.username };
+    if (dto.titleEn !== undefined) {
+      if (dto.titleEn.trim().length < 3) throw new BadRequestException('Title must be at least 3 characters');
+      data.titleEn = dto.titleEn.trim();
+    }
+    if (dto.titleMm !== undefined) data.titleMm = dto.titleMm.trim() || null;
+    if (dto.bodyHtml !== undefined) data.bodyHtml = sanitizeHtml(dto.bodyHtml, { images: true });
+    if (dto.keywords !== undefined) data.keywords = dto.keywords.trim() || null;
+    if (dto.status !== undefined) data.status = dto.status === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT';
+    const after = await this.prisma.manualSection.update({ where: { slug }, data });
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'MANUAL_SECTION_UPDATED', module: 'USER_MANUAL', recordId: after.id,
+      oldValue: { titleEn: before.titleEn, status: before.status },
+      newValue: { titleEn: after.titleEn, status: after.status },
+    });
+    return { ok: true, slug: after.slug, status: after.status, updatedAt: after.updatedAt };
+  }
+
+  async remove(slug: string, actor: Actor) {
+    const row = await this.prisma.manualSection.findUnique({ where: { slug }, select: { id: true, titleEn: true, parentId: true } });
+    if (!row) throw new NotFoundException('Manual page not found');
+    const children = await this.prisma.manualSection.count({ where: { parentId: row.id } });
+    if (children > 0) {
+      throw new BadRequestException(`"${row.titleEn}" still has ${children} page(s). Delete or move them first.`);
+    }
+    await this.prisma.manualSection.delete({ where: { id: row.id } });
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'MANUAL_SECTION_DELETED', module: 'USER_MANUAL', recordId: row.id,
+      oldValue: { titleEn: row.titleEn, parentId: row.parentId },
+      severity: 'WARNING',
+    });
+    return { ok: true };
+  }
+
+  /** Move one page up or down inside its chapter (order is rewritten 1..n). */
+  async move(slug: string, direction: 'up' | 'down', actor: Actor) {
+    const row = await this.prisma.manualSection.findUnique({ where: { slug }, select: { id: true, parentId: true } });
+    if (!row) throw new NotFoundException('Manual page not found');
+    const siblings = await this.prisma.manualSection.findMany({
+      where: { parentId: row.parentId },
+      select: { id: true },
       orderBy: [{ order: 'asc' }, { titleEn: 'asc' }],
     });
-    const out: Array<{ slug: string; titleEn: string; titleMm: string | null }> = [];
-    for (const root of rows.filter((r) => !r.parentId)) {
-      out.push({ slug: root.slug, titleEn: root.titleEn, titleMm: root.titleMm });
-      for (const child of rows.filter((r) => r.parentId === root.id)) {
-        out.push({ slug: child.slug, titleEn: child.titleEn, titleMm: child.titleMm });
-      }
+    const ids = siblings.map((s) => s.id);
+    const at = ids.indexOf(row.id);
+    const to = direction === 'up' ? at - 1 : at + 1;
+    if (at < 0 || to < 0 || to >= ids.length) return { ok: true, moved: false };
+    [ids[at], ids[to]] = [ids[to], ids[at]];
+    for (let i = 0; i < ids.length; i += 1) {
+      await this.prisma.manualSection.update({ where: { id: ids[i] }, data: { order: i + 1 } });
     }
-    return out;
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'MANUAL_SECTION_REORDERED', module: 'USER_MANUAL', recordId: row.id,
+      newValue: { direction, order: ids.indexOf(row.id) + 1 },
+    });
+    return { ok: true, moved: true };
+  }
+
+  // ------------------------------------------------------------ helpers
+
+  private siblingCount(parentId: string | null) {
+    return this.prisma.manualSection.count({ where: { parentId } });
+  }
+
+  /** "Car Request" → car-request, then car-request-2, -3 … on a clash. */
+  private async uniqueSlug(title: string) {
+    const base =
+      title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 60) || 'page';
+    let slug = base;
+    for (let n = 2; n < 100; n += 1) {
+      const taken = await this.prisma.manualSection.findUnique({ where: { slug }, select: { id: true } });
+      if (!taken) return slug;
+      slug = `${base}-${n}`;
+    }
+    return `${base}-${Date.now()}`;
   }
 }

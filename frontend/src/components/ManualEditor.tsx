@@ -1,0 +1,165 @@
+import { useEffect, useRef, useState } from 'react';
+import { api, getToken } from '../api';
+import { Button, Input, Select } from '../components/ui';
+import { Modal } from '../components/Modal';
+import { RichTextEditor } from '../components/RichTextEditor';
+import { toast } from '../components/Toast';
+
+/**
+ * Edit one manual page (manual.manage).
+ *
+ * The body is edited with the same composer announcements use. Screenshots go
+ * through the normal attachment upload with `manualSectionId`, and the stored
+ * download URL is inserted into the text at the cursor — the server keeps only
+ * attachment-backed images (sanitizeHtml({ images: true })).
+ */
+
+interface EditableSection {
+  id: string;
+  slug: string;
+  titleEn: string;
+  titleMm: string | null;
+  bodyHtml: string;
+  keywords?: string | null;
+  status: string;
+}
+
+export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose: () => void; onSaved: () => void }) {
+  const [section, setSection] = useState<EditableSection | null>(null);
+  const [titleEn, setTitleEn] = useState('');
+  const [titleMm, setTitleMm] = useState('');
+  const [body, setBody] = useState('');
+  const [status, setStatus] = useState('DRAFT');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const editorApi = useRef<{ insertHtml: (html: string) => void } | null>(null);
+  const fileInput = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    api<EditableSection>(`/manual/manage/sections/${encodeURIComponent(slug)}`)
+      .then((s) => {
+        setSection(s);
+        setTitleEn(s.titleEn);
+        setTitleMm(s.titleMm ?? '');
+        setBody(s.bodyHtml ?? '');
+        setStatus(s.status);
+      })
+      .catch((e) => setError((e as Error).message || 'Could not load this page'));
+  }, [slug]);
+
+  const upload = async (file: File) => {
+    if (!section) return;
+    setUploading(true);
+    setError('');
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch(`/api/attachments/upload?manualSectionId=${section.id}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getToken()}` },
+        body: fd,
+      });
+      if (!res.ok) {
+        const detail = await res.json().catch(() => null);
+        throw new Error(detail?.message || `Upload failed (${res.status})`);
+      }
+      const saved = (await res.json()) as { id: string; filename: string };
+      const alt = saved.filename.replace(/["<>]/g, '');
+      editorApi.current?.insertHtml(`<p><img src="/api/attachments/${saved.id}/download" alt="${alt}" /></p>`);
+      toast('Screenshot added — save the page to keep it');
+    } catch (e) {
+      setError((e as Error).message || 'Upload failed');
+    } finally {
+      setUploading(false);
+      if (fileInput.current) fileInput.current.value = '';
+    }
+  };
+
+  const save = async () => {
+    setSaving(true);
+    setError('');
+    try {
+      await api(`/manual/manage/sections/${encodeURIComponent(slug)}`, {
+        method: 'PATCH',
+        body: { titleEn, titleMm, bodyHtml: body, status },
+      });
+      toast(status === 'PUBLISHED' ? 'Saved and published' : 'Saved as draft');
+      onSaved();
+      onClose();
+    } catch (e) {
+      setError((e as Error).message || 'Save failed');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={section ? `Edit — ${section.titleEn}` : 'Edit page'}
+      onClose={onClose}
+      xl
+      error={error}
+      footer={
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <input
+              ref={fileInput}
+              type="file"
+              accept="image/png,image/jpeg,image/gif,image/webp"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void upload(f);
+              }}
+            />
+            <Button variant="ghost" disabled={!section || uploading} onClick={() => fileInput.current?.click()}>
+              {uploading ? 'Uploading…' : '🖼 Add screenshot'}
+            </Button>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button disabled={!section || saving} onClick={save}>
+              {saving ? 'Saving…' : 'Save'}
+            </Button>
+          </div>
+        </div>
+      }
+    >
+      {!section && !error ? (
+        <div className="py-8 text-center text-sm text-gray-400">Loading…</div>
+      ) : (
+        <div className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-gray-600">Title (English)</span>
+              <Input value={titleEn} onChange={(e) => setTitleEn(e.target.value)} maxLength={200} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-gray-600">ခေါင်းစဉ် (မြန်မာ)</span>
+              <Input value={titleMm} onChange={(e) => setTitleMm(e.target.value)} maxLength={200} />
+            </label>
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-gray-600">Status</span>
+              <Select value={status} onChange={(e) => setStatus(e.target.value)}>
+                <option value="DRAFT">Draft — hidden from users</option>
+                <option value="PUBLISHED">Published — visible to everyone</option>
+              </Select>
+            </label>
+            <p className="text-xs text-gray-500">
+              Draft ကို manual.manage ရှိသူသာ မြင်နိုင်သည်။ Published ကို Login ရှိသူတိုင်း ဖတ်နိုင်သည်။
+            </p>
+          </div>
+          <div>
+            <span className="mb-1 block text-xs font-medium text-gray-600">Content</span>
+            <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} />
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}

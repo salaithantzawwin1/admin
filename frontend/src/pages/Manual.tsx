@@ -1,19 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, hasPermission } from '../api';
-import { Button, Card, Empty, Input, PageHeader } from '../components/ui';
+import { Badge, Button, Card, Empty, Input, PageHeader } from '../components/ui';
+import { ManualEditor } from '../components/ManualEditor';
 import { fmtDateTime } from '../util/yangonTime';
 
 /**
- * User Manual — Phase 1 (read).
+ * User Manual — read view for every signed-in user.
  *
- * Every signed-in user can open this page: the API gate is the session alone,
- * with no permission check. The left column is the chapter tree, the right one
- * is the page body. Search filters over titles and text on the server, so a
- * word inside a long page still finds its page.
- *
- * The `Edit` button appears only for `manual.manage` holders and opens the
- * editor in Phase 2 — until then it links nowhere and says so.
+ * Left: the chapter tree. Right: the page. Search runs on the server, so a
+ * word inside a long page still finds its page. `manual.manage` holders also
+ * see Edit (body + screenshots) and a link to the chapters screen; a DRAFT
+ * page opens in preview for them and 404s for everyone else.
  */
 
 interface TocItem {
@@ -26,7 +24,7 @@ interface TocItem {
   children: TocItem[];
 }
 
-interface SectionView {
+interface PageView {
   section: {
     id: string;
     slug: string;
@@ -49,7 +47,9 @@ interface SearchHit {
   snippet: string;
 }
 
-/** Mark every occurrence of the search term inside a plain-text snippet. */
+const titleOf = (t: { titleEn: string; titleMm: string | null }) => t.titleMm || t.titleEn;
+
+/** Mark every occurrence of the term in a plain-text snippet. */
 function Highlight({ text, term }: { text: string; term: string }) {
   const q = term.trim();
   if (q.length < 2) return <>{text}</>;
@@ -69,71 +69,80 @@ function Highlight({ text, term }: { text: string; term: string }) {
   );
 }
 
-const titleOf = (t: { titleEn: string; titleMm: string | null }) => t.titleMm || t.titleEn;
-
 export default function Manual() {
   const { slug } = useParams<{ slug?: string }>();
   const navigate = useNavigate();
+  const canManage = hasPermission('manual.manage');
 
   const [toc, setToc] = useState<TocItem[]>([]);
-  const [tocLoading, setTocLoading] = useState(true);
   const [tocError, setTocError] = useState('');
-
-  const [page, setPage] = useState<SectionView | null>(null);
+  const [page, setPage] = useState<PageView | null>(null);
+  const [isDraft, setIsDraft] = useState(false);
   const [pageError, setPageError] = useState('');
-  const [pageLoading, setPageLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [searching, setSearching] = useState(false);
 
   const [tocOpen, setTocOpen] = useState(false); // mobile drawer
+  const [editOpen, setEditOpen] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0); // bump after a save to refetch
   const contentRef = useRef<HTMLDivElement | null>(null);
-  const canManage = hasPermission('manual.manage');
 
-  // ---- table of contents (once)
+  const loadToc = useCallback(
+    () =>
+      api<{ sections: TocItem[] }>('/manual')
+        .then((res) => {
+          setToc(res.sections);
+          setTocError('');
+          if (!slug && res.sections[0]) navigate(`/manual/${res.sections[0].slug}`, { replace: true });
+          return res.sections;
+        })
+        .catch((e) => setTocError((e as Error).message || 'Could not load the manual')),
+    [navigate, slug],
+  );
+
   useEffect(() => {
-    let alive = true;
-    api<{ sections: TocItem[] }>('/manual')
-      .then((res) => {
-        if (!alive) return;
-        setToc(res.sections);
-        // no page picked yet → open the first chapter so the screen is never blank
-        const first = res.sections[0];
-        if (!slug && first) navigate(`/manual/${first.slug}`, { replace: true });
-      })
-      .catch((e) => alive && setTocError((e as Error).message || 'Could not load the manual'))
-      .finally(() => alive && setTocLoading(false));
-    return () => {
-      alive = false;
-    };
+    void loadToc();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ---- one page
+  // one page; a 404 falls back to the manage view so an editor sees drafts
   useEffect(() => {
     if (!slug) {
       setPage(null);
       return;
     }
     let alive = true;
-    setPageLoading(true);
+    setLoading(true);
     setPageError('');
-    api<SectionView>(`/manual/sections/${encodeURIComponent(slug)}`)
+    setIsDraft(false);
+    api<PageView>(`/manual/sections/${encodeURIComponent(slug)}`)
+      .catch(async (e) => {
+        if (!canManage) throw e;
+        const draft = await api<any>(`/manual/manage/sections/${encodeURIComponent(slug)}`);
+        setIsDraft(true);
+        return {
+          section: draft,
+          chapter: null,
+          prev: null,
+          next: null,
+        } as PageView;
+      })
       .then((res) => {
         if (!alive) return;
         setPage(res);
-        // new page → start at the top, not where the previous one was scrolled
         contentRef.current?.scrollIntoView({ block: 'start' });
       })
       .catch((e) => alive && setPageError((e as Error).message || 'Could not load this page'))
-      .finally(() => alive && setPageLoading(false));
+      .finally(() => alive && setLoading(false));
     return () => {
       alive = false;
     };
-  }, [slug]);
+      }, [slug, canManage, reloadKey]);
 
-  // ---- search, debounced (a 1-letter query returns nothing by design)
+  // debounced search (2+ characters)
   useEffect(() => {
     const term = q.trim();
     if (term.length < 2) {
@@ -144,7 +153,7 @@ export default function Manual() {
     setSearching(true);
     const t = setTimeout(() => {
       api<SearchHit[]>(`/manual/search?q=${encodeURIComponent(term)}`)
-        .then((res) => setHits(res))
+        .then(setHits)
         .catch(() => setHits([]))
         .finally(() => setSearching(false));
     }, 300);
@@ -161,45 +170,32 @@ export default function Manual() {
     [navigate],
   );
 
-  const flat = useMemo(() => {
-    const out: TocItem[] = [];
-    for (const chapter of toc) {
-      out.push(chapter);
-      out.push(...chapter.children);
-    }
-    return out;
-  }, [toc]);
-
+  const flat = useMemo(() => toc.flatMap((c) => [c, ...c.children]), [toc]);
   const active = flat.find((s) => s.slug === slug) ?? null;
-  const activeChapter = active
-    ? active.parentId
-      ? toc.find((c) => c.id === active.parentId) ?? null
-      : active
-    : null;
-
-  const totalPages = flat.length;
+  const activeChapter = active?.parentId ? toc.find((c) => c.id === active.parentId) ?? null : active;
 
   return (
     <div>
       <div className="print:hidden">
         <PageHeader
           title="User Manual"
-          subtitle={`AMS အသုံးပြုနည်း လမ်းညွှန် · ${totalPages} မျက်နှာ`}
+          subtitle={`AMS အသုံးပြုနည်း လမ်းညွှန် · ${flat.length} မျက်နှာ`}
           actions={
             <>
               <Button variant="ghost" onClick={() => window.print()}>
                 🖨 Print / PDF
               </Button>
               {canManage && (
-                <Button variant="ghost" title="Phase 2 — the editor comes next" disabled>
-                  ✏️ Edit
-                </Button>
+                <Link to="/manual/manage">
+                  <Button variant="ghost">📑 Pages</Button>
+                </Link>
+              )}
+              {canManage && page && (
+                <Button onClick={() => setEditOpen(true)}>✏️ Edit</Button>
               )}
             </>
           }
         />
-
-        {/* search */}
         <div className="mb-4">
           <Input
             type="search"
@@ -212,13 +208,12 @@ export default function Manual() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
-        {/* ---- table of contents ---- */}
         <aside className="print:hidden">
           <button
             type="button"
             onClick={() => setTocOpen((v) => !v)}
-            className="mb-2 flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 lg:hidden"
             aria-expanded={tocOpen}
+            className="mb-2 flex w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-medium text-gray-700 lg:hidden"
           >
             <span>📑 {activeChapter ? titleOf(activeChapter) : 'အခန်းများ'}</span>
             <span className="text-gray-400">{tocOpen ? '▲' : '▼'}</span>
@@ -226,16 +221,16 @@ export default function Manual() {
 
           <div className={`${tocOpen ? 'block' : 'hidden'} lg:block`}>
             <Card className="p-2 lg:sticky lg:top-4">
-              {tocLoading ? (
-                <div className="px-2 py-6 text-center text-sm text-gray-400">Loading…</div>
+              {tocError ? (
+                <div className="px-3 py-6 text-center text-sm text-red-600">{tocError}</div>
               ) : toc.length === 0 ? (
                 <div className="px-3 py-6 text-center text-sm text-gray-400">
-                  Manual မရှိသေးပါ
+                  {loading ? 'Loading…' : 'Manual မရှိသေးပါ'}
                 </div>
               ) : (
                 <nav aria-label="Manual contents" className="max-h-[70vh] overflow-y-auto">
                   {toc.map((chapter) => {
-                    const isOpen = chapter.slug === activeChapter?.slug || chapter.children.some((c) => c.slug === slug);
+                    const showPages = chapter.slug === activeChapter?.slug;
                     return (
                       <div key={chapter.id} className="mb-1">
                         <Link
@@ -245,14 +240,12 @@ export default function Manual() {
                             open(chapter.slug);
                           }}
                           className={`block rounded-lg px-3 py-2 text-sm font-semibold ${
-                            chapter.slug === slug
-                              ? 'bg-blue-50 text-blue-700'
-                              : 'text-gray-800 hover:bg-gray-50'
+                            chapter.slug === slug ? 'bg-blue-50 text-blue-700' : 'text-gray-800 hover:bg-gray-50'
                           }`}
                         >
                           {titleOf(chapter)}
                         </Link>
-                        {isOpen && chapter.children.length > 0 && (
+                        {showPages && chapter.children.length > 0 && (
                           <ul className="mt-0.5 ml-2 border-l border-gray-200 pl-2">
                             {chapter.children.map((child) => (
                               <li key={child.id}>
@@ -283,15 +276,11 @@ export default function Manual() {
           </div>
         </aside>
 
-        {/* ---- body ---- */}
         <div ref={contentRef} className="min-w-0">
-          {/* search results take over the body until the query is cleared */}
           {hits !== null ? (
             <Card className="p-4 sm:p-6">
               <div className="mb-3 flex items-center justify-between gap-2">
-                <h2 className="text-base font-semibold text-gray-900">
-                  ရှာဖွေမှု ရလဒ် — “{q.trim()}”
-                </h2>
+                <h2 className="text-base font-semibold text-gray-900">ရှာဖွေမှု ရလဒ် — “{q.trim()}”</h2>
                 <button
                   type="button"
                   className="text-sm text-blue-600 hover:underline"
@@ -311,15 +300,9 @@ export default function Manual() {
                 <ul className="divide-y divide-gray-100">
                   {hits.map((h) => (
                     <li key={h.slug}>
-                      <button
-                        type="button"
-                        onClick={() => open(h.slug)}
-                        className="w-full py-3 text-left hover:bg-gray-50"
-                      >
+                      <button type="button" onClick={() => open(h.slug)} className="w-full py-3 text-left hover:bg-gray-50">
                         {h.chapter && (
-                          <div className="text-xs font-medium uppercase tracking-wide text-gray-400">
-                            {h.chapter}
-                          </div>
+                          <div className="text-xs font-medium uppercase tracking-wide text-gray-400">{h.chapter}</div>
                         )}
                         <div className="mt-0.5 text-sm font-semibold text-blue-700">
                           <Highlight text={titleOf(h)} term={q} />
@@ -336,24 +319,25 @@ export default function Manual() {
           ) : pageError ? (
             <Card className="p-6">
               <div className="text-sm text-red-600">{pageError}</div>
-              <button
-                type="button"
-                className="mt-3 text-sm text-blue-600 hover:underline"
-                onClick={() => open(toc[0]?.slug ?? 'introduction')}
-              >
-                ← Manual ပထမမျက်နှာသို့
-              </button>
+              {toc[0] && (
+                <button
+                  type="button"
+                  className="mt-3 text-sm text-blue-600 hover:underline"
+                  onClick={() => open(toc[0].slug)}
+                >
+                  ← Manual ပထမမျက်နှာသို့
+                </button>
+              )}
             </Card>
-          ) : !page || pageLoading ? (
-            <Card className="p-8 text-center text-sm text-gray-400">Loading…</Card>
+          ) : !page ? (
+            <Card className="p-8 text-center text-sm text-gray-400">{loading ? 'Loading…' : 'No page selected'}</Card>
           ) : (
             <>
               <Card className="p-4 sm:p-7">
-                {page.chapter && (
-                  <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-gray-400 print:hidden">
-                    {titleOf(page.chapter)}
-                  </div>
-                )}
+                <div className="mb-1 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-gray-400 print:hidden">
+                  {page.chapter && <span>{titleOf(page.chapter)}</span>}
+                  {isDraft && <Badge color="gray">Draft preview</Badge>}
+                </div>
                 <h2 className="text-xl font-bold tracking-tight text-gray-900">
                   {page.section.titleMm || page.section.titleEn}
                 </h2>
@@ -362,7 +346,7 @@ export default function Manual() {
                 )}
                 <div
                   className="rich-content mt-4 text-[15px] leading-7 text-gray-800"
-                  // sanitized on write (announcements' allow-list sanitizer)
+                  // sanitized on write (allow-list + attachment-only images)
                   dangerouslySetInnerHTML={{ __html: page.section.bodyHtml }}
                 />
                 <div className="mt-6 border-t border-gray-100 pt-3 text-xs text-gray-400">
@@ -400,7 +384,17 @@ export default function Manual() {
         </div>
       </div>
 
-      {tocError && <div className="mt-3 text-sm text-red-600 print:hidden">{tocError}</div>}
+      {editOpen && page && (
+        <ManualEditor
+          slug={page.section.slug}
+          onClose={() => setEditOpen(false)}
+          onSaved={() => {
+            void loadToc();
+            setEditOpen(false);
+            setReloadKey((k) => k + 1); // refetch the page the editor just changed
+          }}
+        />
+      )}
     </div>
   );
 }

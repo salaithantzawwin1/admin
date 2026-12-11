@@ -49,19 +49,51 @@ function safeAnchorAttributes(tag: string): string {
   return ` href="${href}" rel="noopener noreferrer" target="_blank"`;
 }
 
+/**
+ * A manual screenshot is an attachment we stored ourselves: either its download
+ * path or an absolute https URL. `data:`, `javascript:` and any other scheme
+ * never match.
+ */
+const SAFE_IMG_SRC = /^(\/api\/attachments\/[0-9a-fA-F-]{36}\/download|https:\/\/[^\s"'<>]+)$/;
+
+/** `src` + `alt` only — an <img> has no other attribute we ever emit. */
+function safeImageAttributes(tag: string): string {
+  const pick = (name: string) => {
+    const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag);
+    return (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim();
+  };
+  const src = pick('src');
+  if (!SAFE_IMG_SRC.test(src)) return '';
+  const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const alt = pick('alt').slice(0, 200);
+  return ` src="${esc(src)}" alt="${esc(alt)}"`;
+}
+
 /** Rebuild one `<…>` run: allow-listed tag or nothing at all. */
-function renderTag(tag: string): string {
+function renderTag(tag: string, images = false): string {
   const parsed = /^<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9]*)/.exec(tag);
   if (!parsed) return ''; // <!doctype>, <!-- comment -->, <?xml …>, <  >
   const closing = parsed[1] === '/';
   const name = parsed[2].toLowerCase();
+  // <img> is opt-in: the manual embeds its own uploaded screenshots, and the
+  // attribute builder above is the only way one survives
+  if (name === 'img' && images) {
+    if (closing) return '';
+    const attrs = safeImageAttributes(tag);
+    return attrs ? `<img${attrs} />` : '';
+  }
   if (!ALLOWED_TAGS.has(name)) return '';
   if (closing) return `</${name}>`;
   const selfClosing = /\/\s*>$/.test(tag);
   return `<${name}${name === 'a' ? safeAnchorAttributes(tag) : ''}${selfClosing ? ' /' : ''}>`;
 }
 
-export function sanitizeHtml(input: string): string {
+/**
+ * Allow-list sanitizer. `images: true` (User Manual only) also keeps
+ * attachment-backed <img> tags; announcements never pass it, so their
+ * behaviour is unchanged.
+ */
+export function sanitizeHtml(input: string, opts: { images?: boolean } = {}): string {
   if (!input) return '';
   let out = input;
 
@@ -78,7 +110,7 @@ export function sanitizeHtml(input: string): string {
   for (const match of out.matchAll(/<[^>]*>/g)) {
     const at = match.index ?? 0;
     result += escapeText(out.slice(last, at));
-    result += renderTag(match[0]);
+    result += renderTag(match[0], opts.images === true);
     last = at + match[0].length;
   }
   result += escapeText(out.slice(last));

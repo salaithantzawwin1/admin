@@ -25,7 +25,18 @@ function ToolBtn({ label, title, onClick }: { label: ReactNode; title: string; o
   );
 }
 
-export function RichTextEditor({ value, onChange, minHeight = 140 }: { value: string; onChange: (html: string) => void; minHeight?: number }) {
+export function RichTextEditor({
+  value,
+  onChange,
+  minHeight = 140,
+  apiRef,
+}: {
+  value: string;
+  onChange: (html: string) => void;
+  minHeight?: number;
+  /** optional imperative handle — the manual editor inserts uploaded screenshots at the caret */
+  apiRef?: { current: { insertHtml: (html: string) => void } | null };
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const synced = useRef(false);
 
@@ -50,6 +61,22 @@ export function RichTextEditor({ value, onChange, minHeight = 140 }: { value: st
     document.execCommand(command, false, arg);
     emit();
   };
+
+  // expose insertHtml so a caller can drop a screenshot at the caret
+  useEffect(() => {
+    if (!apiRef) return;
+    apiRef.current = {
+      insertHtml: (html: string) => {
+        ref.current?.focus();
+        document.execCommand('insertHTML', false, html);
+        emit();
+      },
+    };
+    return () => {
+      apiRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiRef]);
 
   return (
     <div className="border border-gray-300 rounded-lg overflow-hidden focus-within:border-blue-400 bg-white">

@@ -35,6 +35,8 @@ const EXT_BY_MIME: Record<string, string> = {
 
 /** Announcements may carry at most this many files (UI promises "up to 10"). */
 const MAX_ANNOUNCEMENT_FILES = 10;
+/** User Manual screenshots per page (the editor inserts them as images). */
+const MAX_MANUAL_FILES = 20;
 
 @Injectable()
 export class AttachmentsService {
@@ -51,7 +53,15 @@ export class AttachmentsService {
    * announcement or an invoice (vendor bill photo/PDF). Exactly one owner id
    * should be provided.
    */
-  async upload(file: Express.Multer.File, requestId: string | undefined, userId: string, username: string, announcementId?: string, invoiceId?: string) {
+  async upload(
+    file: Express.Multer.File,
+    requestId: string | undefined,
+    userId: string,
+    username: string,
+    announcementId?: string,
+    invoiceId?: string,
+    manualSectionId?: string,
+  ) {
     if (!file) throw new BadRequestException('No file provided');
     if (!ALLOWED_MIME.includes(file.mimetype)) throw new BadRequestException(`File type not allowed: ${file.mimetype}`);
     if (file.size > MAX_SIZE) throw new BadRequestException('File too large (max 10 MB)');
@@ -60,7 +70,7 @@ export class AttachmentsService {
     if (!declaredTypeMatchesBytes(file.mimetype, file.buffer)) {
       throw new BadRequestException(`The file content does not match ${file.mimetype}`);
     }
-    const owners = [requestId, announcementId, invoiceId].filter(Boolean);
+    const owners = [requestId, announcementId, invoiceId, manualSectionId].filter(Boolean);
     if (owners.length > 1) {
       throw new BadRequestException('An attachment belongs to one owner only — a request, an announcement or an invoice');
     }
@@ -89,6 +99,19 @@ export class AttachmentsService {
       }
     }
 
+    if (manualSectionId) {
+      const section = await this.prisma.manualSection.findUnique({ where: { id: manualSectionId }, select: { id: true } });
+      if (!section) throw new NotFoundException('Manual page not found');
+      // screenshots are part of the page an editor is writing — same gate as the save
+      if (!(await this.permissions.userHas(userId, 'manual.manage'))) {
+        throw new ForbiddenException('Not allowed to attach screenshots to the manual');
+      }
+      const existing = await this.prisma.attachment.count({ where: { manualSectionId } });
+      if (existing >= MAX_MANUAL_FILES) {
+        throw new BadRequestException(`A manual page is limited to ${MAX_MANUAL_FILES} screenshots`);
+      }
+    }
+
     if (invoiceId) {
       const invoice = await this.prisma.invoice.findUnique({ where: { id: invoiceId }, select: { id: true } });
       if (!invoice) throw new NotFoundException('Invoice not found');
@@ -110,6 +133,7 @@ export class AttachmentsService {
         requestId,
         announcementId,
         invoiceId,
+        manualSectionId,
         filename: file.originalname || storedName,
         storedName,
         mimeType: file.mimetype,
@@ -123,7 +147,7 @@ export class AttachmentsService {
       action: 'ATTACHMENT_UPLOADED',
       module: 'ATTACHMENTS',
       recordId: attachment.id,
-      newValue: { filename: attachment.filename, requestId, announcementId, invoiceId },
+      newValue: { filename: attachment.filename, requestId, announcementId, invoiceId, manualSectionId },
     });
 
     return attachment;

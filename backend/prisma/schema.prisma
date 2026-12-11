@@ -721,6 +721,7 @@ model Attachment {
   requestId      String?  @db.Uuid
   announcementId String?  @db.Uuid // generalized owner (Plan §18 announcement attachments)
   invoiceId      String?  @db.Uuid // vendor bill photo/PDF (procurement §22)
+  manualSectionId String? @db.Uuid // User Manual screenshot (embedded in the page body)
 
   filename       String
   storedName     String   @unique
@@ -732,6 +733,7 @@ model Attachment {
   request      RequestDocument? @relation(fields: [requestId], references: [id], onDelete: Cascade)
   announcement Announcement?    @relation(fields: [announcementId], references: [id], onDelete: Cascade)
   invoice      Invoice?         @relation("InvoiceAttachments", fields: [invoiceId], references: [id], onDelete: Cascade)
+  manualSection ManualSection?  @relation(fields: [manualSectionId], references: [id], onDelete: Cascade)
   uploadedBy   User             @relation("Attachments", fields: [uploadedById], references: [id])
   /// VMS §6.2 — a document record points at its file; the FK lives on
   /// vehicle_documents, so request/announcement attachments are unaffected.
@@ -740,6 +742,7 @@ model Attachment {
   @@index([requestId])
   @@index([announcementId])
   @@index([invoiceId])
+  @@index([manualSectionId])
   @@map("attachments")
 }
 
@@ -800,8 +803,9 @@ model ManualSection {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  parent   ManualSection?  @relation("ManualTree", fields: [parentId], references: [id], onDelete: Cascade)
-  children ManualSection[] @relation("ManualTree")
+  parent      ManualSection?  @relation("ManualTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children    ManualSection[] @relation("ManualTree")
+  attachments Attachment[]
 
   @@index([parentId, order])
   @@index([status])

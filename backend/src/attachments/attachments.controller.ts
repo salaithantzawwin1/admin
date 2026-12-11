@@ -25,10 +25,12 @@ export class AttachmentsController {
     @Query('requestId') requestId?: string,
     @Query('announcementId') announcementId?: string,
     @Query('invoiceId') invoiceId?: string,
+    @Query('manualSectionId') manualSectionId?: string,
   ) {
     if (!file) throw new BadRequestException('No file provided');
     return this.attachments.upload(
-      file, requestId || undefined, req.user.id, req.user.username, announcementId || undefined, invoiceId || undefined,
+      file, requestId || undefined, req.user.id, req.user.username,
+      announcementId || undefined, invoiceId || undefined, manualSectionId || undefined,
     );
   }
 

@@ -23,6 +23,7 @@ const MeetingRooms = lazy(() => import('./pages/MeetingRooms'));
 const Inventory = lazy(() => import('./pages/Inventory'));
 const Announcements = lazy(() => import('./pages/Announcements'));
 const Manual = lazy(() => import('./pages/Manual'));
+const ManualManage = lazy(() => import('./pages/ManualManage'));
 const Messages = lazy(() => import('./pages/Messages'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const Suppliers = lazy(() => import('./pages/Suppliers'));
@@ -81,6 +82,7 @@ export default function App() {
           <Route path="announcements" element={<Announcements />} />
           {/* User Manual — every signed-in user reads; no permission gate */}
           <Route path="manual" element={<Manual />} />
+          <Route path="manual/manage" element={<ManualManage />} />
           <Route path="manual/:slug" element={<Manual />} />
           <Route path="messages" element={<Messages />} />
           <Route path="notifications" element={<Notifications />} />

@@ -1,22 +1,34 @@
-import { Body, Controller, Get, Param, Patch, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RequirePermissions } from '../auth/permissions.guard';
 import { PERMISSIONS } from '../auth/permissions';
 import { ManualService } from './manual.service';
 
-/**
- * `manual.manage` — the write side (Phase 2 UI). Reads need no permission:
- * any signed-in user can open the manual.
- */
-class UpdateManualSectionDto {
-  @IsOptional() @IsString() @MinLength(3) @MaxLength(200) titleEn?: string;
+class CreateSectionDto {
+  @IsString() @MinLength(3) @MaxLength(200) titleEn!: string;
   @IsOptional() @IsString() @MaxLength(200) titleMm?: string;
-  @IsOptional() @IsString() @MinLength(3) @MaxLength(200000) bodyHtml?: string;
+  @IsOptional() @IsUUID() parentId?: string;
   @IsOptional() @IsIn(['DRAFT', 'PUBLISHED']) status?: string;
 }
 
+class UpdateSectionDto {
+  @IsOptional() @IsString() @MinLength(3) @MaxLength(200) titleEn?: string;
+  @IsOptional() @IsString() @MaxLength(200) titleMm?: string;
+  @IsOptional() @IsString() @MaxLength(200000) bodyHtml?: string;
+  @IsOptional() @IsString() @MaxLength(500) keywords?: string;
+  @IsOptional() @IsIn(['DRAFT', 'PUBLISHED']) status?: string;
+}
+
+class MoveSectionDto {
+  @IsIn(['up', 'down']) direction!: 'up' | 'down';
+}
+
+/**
+ * Reading needs no permission: the JwtAuthGuard already limits these routes to
+ * a signed-in session. Every write needs `manual.manage`.
+ */
 @ApiTags('manual')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
@@ -24,7 +36,12 @@ class UpdateManualSectionDto {
 export class ManualController {
   constructor(private manual: ManualService) {}
 
-  /** Table of contents — every signed-in user. */
+  private actor(req) {
+    return { userId: req.user.id, username: req.user.username };
+  }
+
+  // ---------- read (any signed-in user) ----------
+
   @Get()
   async toc() {
     return { sections: await this.manual.tableOfContents() };
@@ -35,18 +52,48 @@ export class ManualController {
     return this.manual.search(q ?? '');
   }
 
-  /**
-   * One page. Kept behind `manual.manage` for the WRITE call only — the read
-   * route is deliberately open to the whole session (see the class comment).
-   */
   @Get('sections/:slug')
   bySlug(@Param('slug') slug: string) {
     return this.manual.bySlug(slug);
   }
 
+  // ---------- manage (manual.manage) ----------
+  // Declared before the read routes above would match: 'manage/…' never
+  // reaches 'sections/:slug'.
+
   @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
-  @Patch('sections/:slug')
-  async update(@Req() req, @Param('slug') slug: string, @Body() dto: UpdateManualSectionDto) {
-    return this.manual.update(slug, dto, { userId: req.user.id, username: req.user.username });
+  @Get('manage/sections')
+  listAll() {
+    return this.manual.listAll();
+  }
+
+  @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
+  @Get('manage/sections/:slug')
+  findForEdit(@Param('slug') slug: string) {
+    return this.manual.findForEdit(slug);
+  }
+
+  @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
+  @Post('manage/sections')
+  create(@Req() req, @Body() dto: CreateSectionDto) {
+    return this.manual.create(dto, this.actor(req));
+  }
+
+  @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
+  @Patch('manage/sections/:slug')
+  update(@Req() req, @Param('slug') slug: string, @Body() dto: UpdateSectionDto) {
+    return this.manual.update(slug, dto, this.actor(req));
+  }
+
+  @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
+  @Post('manage/sections/:slug/move')
+  move(@Req() req, @Param('slug') slug: string, @Body() dto: MoveSectionDto) {
+    return this.manual.move(slug, dto.direction, this.actor(req));
+  }
+
+  @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
+  @Delete('manage/sections/:slug')
+  remove(@Req() req, @Param('slug') slug: string) {
+    return this.manual.remove(slug, this.actor(req));
   }
 }
