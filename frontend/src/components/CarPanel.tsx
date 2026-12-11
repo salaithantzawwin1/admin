@@ -235,6 +235,20 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
   );
 }
 
+/** Closed-trip requester-wait verdict (pure, so the gate tests can pin it):
+ *  - arrived stamped -> 'arrived'
+ *  - back only -> 'back-no-arrival' (driver closed without the arrival tap)
+ *  - neither -> 'none' */
+export function requesterDelayClosedKind(
+  arrivedAt?: string | null,
+  backAtOfficeAt?: string | null,
+): 'arrived' | 'back-no-arrival' | 'none' {
+  const ok = (v?: string | null) => !!v && !Number.isNaN(new Date(v).getTime());
+  if (ok(arrivedAt)) return 'arrived';
+  if (ok(backAtOfficeAt)) return 'back-no-arrival';
+  return 'none';
+}
+
 /** Requester wait recorded on the trip — amber while it runs, red once its time
  *  passed, muted once the ride closed (what was asked, what was promised, and
  *  the driver's ✅ arrival stamp where there is one). Render-only: the requester
@@ -283,6 +297,14 @@ function RequesterDelayLine({
     if (reached) {
       const diffMin = Math.round((reached.getTime() - untilAt.getTime()) / 60_000);
       const verdict = diffMin > 0 ? `${diffMin} min late` : diffMin < 0 ? `${-diffMin} min early` : 'on time';
+      if (requesterDelayClosedKind(arrivedAt, backAtOfficeAt) === 'back-no-arrival') {
+        return (
+          <div className="text-gray-400">
+            ✓ Asked {askedMinutes ?? '—'} min · promised by {fmtTime(untilAt)} · Requester က နောက်ကျမယ် ပြောခဲ့တယ်၊ Driver က ရောက်ပြီ ဆိုတာ မနှိပ်ခဲ့ဘူး · back at office{' '}
+            {fmtTime(back)} ({verdict})
+          </div>
+        );
+      }
       return (
         <div className="text-gray-400">
           ✓ Asked {askedMinutes ?? '—'} min · promised by {fmtTime(untilAt)} · {arrived ? 'arrived' : 'back at office'}{' '}

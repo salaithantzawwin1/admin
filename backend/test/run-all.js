@@ -22,6 +22,7 @@ const SUITES = [
   'telegram-requester-late',
   'requester-eta',
   'requester-delay-window',
+  'car-panel-requester-delay',
   'step3-guards',
   'kilo-nudge',
   'kilo-stall',
