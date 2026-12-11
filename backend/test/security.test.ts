@@ -104,6 +104,17 @@ function test(name: string, fn: () => void | Promise<void>) {
     assert.ok(plain.includes('<figcaption>Dance steps</figcaption>'), 'the caption text itself is harmless');
   });
 
+  await test('sanitizer keeps a manual figure width (a number 10-100%) and nothing else', () => {
+    const src = '/api/attachments/3f7c2b1a-1111-4222-8333-444455556666/download';
+    const good = sanitizeHtml(`<p><img src="${src}" alt="x" width="60%" /></p>`, { images: true });
+    assert.ok(good.includes('width="60%"'), `width lost: ${good}`);
+    for (const bad of ['width="5%"', 'width="500%"', 'width="40%;position:fixed"', 'onerror="x" width="40%"']) {
+      const out = sanitizeHtml(`<p><img src="${src}" alt="x" ${bad} /></p>`, { images: true });
+      assert.ok(!/onerror|position/i.test(out), `payload survived: ${bad} -> ${out}`);
+    }
+    assert.ok(!sanitizeHtml(`<img src="${src}" width="60%" />`).includes('width='), 'announcements never carry a width');
+  });
+
   await test('sanitizer escapes a stray "<" instead of passing it to the browser', () => {
     const out = sanitizeHtml('a < b and 1<2 <not a tag');
     assert.ok(!out.includes('< b'));

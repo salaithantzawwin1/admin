@@ -181,7 +181,15 @@ html::-webkit-scrollbar-thumb:hover {
 .rich-content figcaption { margin-top: 0.35em; text-align: center; font-size: 0.8125rem; color: #6b7280; }
 .rich-content figure[style*="float: left"] { float: left; max-width: 45%; margin: 0.25em 1em 0.5em 0; }
 .rich-content figure[style*="float: right"] { float: right; max-width: 45%; margin: 0.25em 0 0.5em 1em; }
+/* a chosen width wins over the float cap, whatever order the declarations are in */
+.rich-content figure[style*="float"][style*="width:"] { max-width: none; }
 .rich-content figure[style*="float"] img { width: 100%; }
+/* A chosen width: the slider writes it on the <img> (saved) and mirrors it on
+   the <figure> (editor preview only, stripped on save). Centred box, so a
+   narrow QR sits in the middle instead of hugging the left edge. */
+.rich-content figure img[width] { margin-left: auto; margin-right: auto; }
+.rich-content figure[style*="width:"] { margin-left: auto; margin-right: auto; }
+.rich-content figure[style*="width:"] img { width: 100%; }
 
 /* Photo grid in announcement detail views */
 .ann-gallery {

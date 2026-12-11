@@ -101,11 +101,14 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       const saved = (await res.json()) as { id: string; filename: string };
       const path = `/api/attachments/${saved.id}/download`;
       const alt = saved.filename.replace(/["<>]/g, '');
-      // preview in the editor too — asking for a ticket now keeps the swap-back
-      // map warm, and the editor's own pass covers images loaded from the page
-      ticketed.set(await previewUrl(path).catch(() => ''), path);
+      // Insert immediately: the preview ticket is minted by the editor's DOM
+      // watcher (and by the call below), so the figure shows at once instead
+      // of a 401 broken placeholder. The width starts at 100% — the slider in
+      // the image bar shrinks it; a QR needs far less than full width.
+      const preview = await previewUrl(path).catch(() => '');
+      ticketed.set(preview, path);
       editorApi.current?.insertHtml(
-        `<figure><img src="${path}" alt="${alt}" /><figcaption>${alt}</figcaption></figure><p></p>`,
+        `<figure><img src="${preview || path}" data-src-path="${path}" alt="${alt}" width="100%" /><figcaption>${alt}</figcaption></figure><p></p>`,
       );
       toast('Screenshot added — click the image to caption it or put text beside it');
     } catch (e) {
@@ -198,7 +201,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
             <span className="mb-1 block text-xs font-medium text-gray-600">Content</span>
             <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} />
             <p className="mt-1 text-xs text-gray-500">
-              ပုံကို နှိပ်လျှင် Caption စာ ရိုက်ရန်၊ စာကို ပုံဘေးတွင် ပတ်စေရန် (ဘယ်/ညာ) ခလုတ်များ ပေါ်လာမည်။
+              ပုံကို နှိပ်လျှင် Caption စာ ရိုက်ရန်၊ ပုံ အကျယ် (slider) နှင့် စာကို ပုံဘေးတွင် ပတ်စေရန် (ဘယ်/ညာ) ခလုတ်များ ပေါ်လာမည်။
             </p>
           </div>
         </div>

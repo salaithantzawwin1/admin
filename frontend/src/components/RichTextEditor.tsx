@@ -58,24 +58,32 @@ export function RichTextEditor({
   // every stored path for a ticketed URL — otherwise the editor shows broken
   // placeholders and the user cannot tell where a screenshot landed. On save
   // the caller strips ticketed URLs back to paths (ManualEditor does).
+  // Watch the DOM for new images (a fresh upload inserts one after this
+  // mount pass has already run), then swap each stored path for a ticketed
+  // URL. The WeakSet keeps an image from being resolved twice.
+  const imgsDone = useRef(new WeakSet<HTMLImageElement>());
   useEffect(() => {
     const root = ref.current;
     if (!root || !onImageSrc) return;
-    let alive = true;
-    const imgs = [...root.querySelectorAll('img')].filter((img) =>
-      (img.getAttribute('src') ?? '').startsWith('/api/attachments/'),
-    );
-    for (const img of imgs) {
-      const path = img.getAttribute('src')!;
-      img.dataset.srcPath = path;
-      void onImageSrc(path).then((url) => {
-        if (alive && img.isConnected) img.src = url;
-      }).catch(() => undefined);
-    }
-    return () => {
-      alive = false;
+    const resolve = () => {
+      const imgs = [...root.querySelectorAll('img')].filter((img) =>
+        (img.getAttribute('src') ?? '').startsWith('/api/attachments/'),
+      );
+      for (const img of imgs) {
+        if (imgsDone.current.has(img)) continue;
+        const path = img.getAttribute('src')!;
+        img.dataset.srcPath = path;
+        imgsDone.current.add(img);
+        void onImageSrc(path).then((url) => {
+          if (img.isConnected) img.src = url;
+        }).catch(() => undefined);
+      }
     };
-    // onImageSrc identity is stable in the manual editor; mount-only is enough
+    resolve();
+    const mo = new MutationObserver(resolve);
+    mo.observe(root, { childList: true, subtree: true });
+    return () => mo.disconnect();
+    // onImageSrc identity is stable in the manual editor
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -131,9 +139,36 @@ export function RichTextEditor({
   const setFloat = (side: 'left' | 'right' | null) => {
     if (!selectedImg) return;
     const fig = wrapFigure(selectedImg);
-    if (side) fig.setAttribute('style', `float: ${side}`);
-    else fig.removeAttribute('style');
+    // a width on the <img> is the one dimension we save; float stays on the figure
+    const float = side ? `float: ${side}` : '';
+    const widthDecl = fig.style.width;
+    fig.setAttribute('style', [float, widthDecl ? `width: ${widthDecl}` : ''].filter(Boolean).join('; '));
+    if (!fig.getAttribute('style')) fig.removeAttribute('style');
     emit();
+  };
+
+  const setWidth = (pct: number) => {
+    if (!selectedImg) return;
+    const fig = wrapFigure(selectedImg);
+    const float =
+      fig.style.float === 'left' || fig.style.float === 'right' ? fig.style.float : '';
+    const widthDecl = `${pct}%`;
+    // the width attribute is what the server keeps; mirror it in the figure's
+    // style so the editor shows the same size the reader will see
+    selectedImg.setAttribute('width', widthDecl);
+    fig.style.width = widthDecl;
+    fig.setAttribute('style', [float ? `float: ${float}` : '', `width: ${widthDecl}`].filter(Boolean).join('; '));
+    emit();
+  };
+
+  /** Current width % of the selected figure (100 = full width when unset). */
+  const currentWidth = (): number => {
+    if (!selectedImg) return 100;
+    const fig = findFigure(selectedImg);
+    const fromStyle = parseFloat(fig.style.width || '');
+    if (Number.isFinite(fromStyle)) return fromStyle;
+    const fromAttr = parseFloat(selectedImg.getAttribute('width') || '');
+    return Number.isFinite(fromAttr) ? fromAttr : 100;
   };
 
   const deleteImage = () => {
@@ -216,6 +251,22 @@ export function RichTextEditor({
           <ToolBtn label="⬅ စာဘေး" title="ပုံကို ဘယ်ဘက်မှာ ထား၍ စာကို ပုံဘေးတွင် ပတ်စေရန်" onClick={() => setFloat('left')} />
           <ToolBtn label="စာဘေး ➡" title="ပုံကို ညာဘက်မှာ ထား၍ စာကို ပုံဘေးတွင် ပတ်စေရန်" onClick={() => setFloat('right')} />
           <ToolBtn label="⬌ အလယ်" title="စာကို ပုံဘေးမှ ဖယ်ပြီး ပုံကို အလယ်တွင် ပြန်ထားရန်" onClick={() => setFloat(null)} />
+          <span className="flex items-center gap-1" title="ပုံ အကျယ် (%)">
+            <span>အကျယ်</span>
+            <input
+              type="range"
+              min={10}
+              max={100}
+              step={5}
+              value={currentWidth()}
+              aria-label="Image width percent"
+              className="w-24 accent-blue-600"
+              onMouseDown={(e) => e.stopPropagation()}
+              onChange={(e) => setWidth(Number(e.target.value))}
+            />
+            <span className="w-9 text-right tabular-nums">{currentWidth()}%</span>
+            <ToolBtn label="100%" title="အပြည့် အကျယ် ပြန်ထားရန်" onClick={() => setWidth(100)} />
+          </span>
           <ToolBtn label="🗑" title="ပုံကို ဖျက်ရန်" onClick={deleteImage} />
         </div>
       ) : null}

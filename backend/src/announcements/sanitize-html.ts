@@ -15,8 +15,9 @@
  * - all text between tags is HTML-escaped, so a stray `<` can never start a
  *   tag that the browser would parse (this closes the old bypass where
  *   `<img/onerror=alert(1)>` failed the tag regex and was passed through raw);
- * - attributes exist only on <a>, and only http(s) hrefs plus a fixed
- *   rel="noopener noreferrer" survive.
+ * - attributes exist only on <a> (http(s) hrefs + rel/target) and, with the
+ *   manual's `images` option, on <img> (attachment src + alt + a width %).
+ *   Everything else is rebuilt from the tiny enum in safeStyle.
  *
  * Deliberately dependency-free: the tag set is tiny and stable, and the code
  * is auditable at a glance. backend/test/security.test.ts pins the bypasses.
@@ -60,7 +61,7 @@ function safeAnchorAttributes(tag: string): string {
  */
 const SAFE_IMG_SRC = /^(\/api\/attachments\/[0-9a-fA-F-]{36}\/download|https:\/\/[^\s"'<>]+)$/;
 
-/** `src` + `alt` only — an <img> has no other attribute we ever emit. */
+/** `src` + `alt` (+ an optional manual width %) only — no other attribute we ever emit. */
 function safeImageAttributes(tag: string): string {
   const pick = (name: string) => {
     const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag);
@@ -70,7 +71,14 @@ function safeImageAttributes(tag: string): string {
   if (!SAFE_IMG_SRC.test(src)) return '';
   const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const alt = pick('alt').slice(0, 200);
-  return ` src="${esc(src)}" alt="${esc(alt)}"`;
+  // a manual figure width (editor slider/buttons). Parsed as a number from the
+  // range 10-100% and re-emitted — never copied raw, so `width:100%;position:fixed`
+  // cannot ride along. Preferred attribute, then a width: declaration.
+  const rawWidth = pick('width').replace(/%$/, '');
+  const styleWidth = /width\s*:\s*(\d{1,3})\s*%/.exec(pick('style').toLowerCase())?.[1];
+  const pct = parseInt(rawWidth || styleWidth || '', 10);
+  const width = Number.isFinite(pct) && pct >= 10 && pct <= 100 ? ` width="${pct}%"` : '';
+  return ` src="${esc(src)}" alt="${esc(alt)}"${width}`;
 }
 
 /**
