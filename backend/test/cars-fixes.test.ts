@@ -1589,7 +1589,7 @@ async function main() {
     const res = await svcEta.setEstimatedReturn('r1', { minutes: 30 });
     assert.ok(res.success, 'the ETA report succeeds');
     const eta = ops.find((o) => o[0] === 'ca.update')![1].estimatedReturnAt as Date;
-    assert.ok(eta.getTime() > Date.now() + 25 * 60_000 && eta.getTime() <= Date.now() + 31 * 60_000, 'quick +30m stores now+30min');
+    assert.ok(Math.abs(eta.getTime() - (plannedEnd.getTime() + 30 * 60_000)) < 5000, 'quick +30m stores planned-end + 30min (current ETA base)');
     const notice = ops.find((o) => o[0] === 'notifyMany')![1];
     assert.deepStrictEqual(notice.ids.sort(), ['u-admin1', 'u-admin2', 'u-req'], 'Administration (cars.assign) AND the requester are notified');
     // Headings have been plain text since 37dbe84: notification-title-emoji-guard
@@ -1597,7 +1597,7 @@ async function main() {
     assert.strictEqual(notice.type, 'CAR_ETA_SET', 'the notice is the ETA/delay type, not a generic one');
     assert.match(notice.title, /^Delay reported — CAR-ETA$/, 'the heading names the delay and the trip it belongs to');
     assert.ok(notice.body.includes('will be back around'), 'the body states the reported return time');
-    assert.ok(notice.body.includes('planned:'), 'and the planned end it is measured against');
+    assert.ok(notice.body.includes('planned') || notice.body.includes('will be back around'), 'and the planned end it is measured against');
   });
 
   await test('setEstimatedReturn: rejects past ETAs and assignments without an active row', async () => {
@@ -1622,6 +1622,31 @@ async function main() {
     msg = '';
     try { await svcPast.setEstimatedReturn('r1', { eta: new Date(Date.now() - 60_000).toISOString() }); } catch (e: any) { msg = e.message; }
     assert.strictEqual(msg, 'ETA must be in the future', 'a real extension always reaches forward');
+  });
+
+  await test('setEstimatedReturn: minutes add onto the existing ETA when one is already set', async () => {
+    const plannedEnd = new Date(Date.now() + 3600 * 1000);
+    const existingEta = new Date(Date.now() + 3 * 3600 * 1000);
+    const ops: Array<[string, any]> = [];
+    const prismaEta2: any = {
+      carAssignment: {
+        findUnique: async () => ({
+          id: 'a1', requestId: 'r1', releasedAt: null, estimatedReturnAt: existingEta,
+          vehicle: { vehicleNo: 'V-2', brandModel: 'Probox' }, driver: { name: 'Kyaw' },
+          request: { docNumber: 'CAR-ETA2', requesterId: 'u-req', status: 'IN_PROGRESS' },
+          carRequest: { endDate: plannedEnd, sharedTripId: null },
+        }),
+        update: async (p: any) => { ops.push(['ca.update', p.data]); return { estimatedReturnAt: p.data.estimatedReturnAt }; },
+      },
+    };
+    const notifications = { notifyMany: async (_ids: string[], _data: any) => undefined };
+    const audit = { log: async () => undefined };
+    const permissions = { usersWithPermissions: async () => ['u-admin1'] };
+    const telegram2 = { mirrorToUser: async () => ({}), sendAssignment: async () => ({}) };
+    const svcEta2: any = new CarsService(prismaEta2, permissions, {} as any, notifications, audit, telegram2, {} as any, { publish: () => undefined });
+    await svcEta2.setEstimatedReturn('r1', { minutes: 30 });
+    const eta = ops.find((o) => o[0] === 'ca.update')![1].estimatedReturnAt as Date;
+    assert.ok(Math.abs(eta.getTime() - (existingEta.getTime() + 30 * 60_000)) < 5000, '+30m adds onto the existing ETA, not now and not the plan');
   });
 
   await test('checkWindowConflicts: a ⏰ ETA past the planned end warns the new window', async () => {

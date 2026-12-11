@@ -2702,19 +2702,22 @@ export class CarsService {
     });
     if (!assignment || assignment.releasedAt !== null) throw new NotFoundException('No active assignment for this request');
 
-    // quick options arrive as relative minutes (+30 / +60 / custom); the Telegram
-    // custom option and the web panel arrive as an absolute ISO timestamp
+    const planned = assignment.carRequest ? new Date(assignment.carRequest.endDate) : new Date();
+    const now = new Date();
+    // quick buttons (+30 / +60 / +120) move forward FROM the current ETA —
+    // the ETA already on the row if set, otherwise the planned end — so a
+    // tap always extends and never lands before the plan. Absolute timestamps
+    // (Telegram custom clock time) are taken as given and checked below.
+    const currentEta = assignment.estimatedReturnAt ? new Date(assignment.estimatedReturnAt) : planned;
     let eta: Date;
     if (data.eta) {
       eta = new Date(data.eta);
     } else if (Number.isFinite(data.minutes) && (data.minutes as number) > 0) {
-      eta = new Date(Date.now() + (data.minutes as number) * 60_000);
+      eta = new Date(currentEta.getTime() + (data.minutes as number) * 60_000);
     } else {
       throw new BadRequestException('Provide minutes (> 0) or an eta timestamp');
     }
     if (Number.isNaN(eta.getTime())) throw new BadRequestException('Invalid eta timestamp');
-    const planned = assignment.carRequest ? new Date(assignment.carRequest.endDate) : new Date();
-    const now = new Date();
     const cap = new Date(now.getTime() + 72 * 3600 * 1000);
     // ETA must land after "now" and inside sane bounds: no wiping a delay back
     // to the past (a real extension always reaches forward), capped at +72h

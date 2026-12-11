@@ -257,7 +257,7 @@ export function CarRequestForm({ onCreated }: { onCreated?: (id: string) => void
         <Input placeholder="Pickup location (optional)" value={form.pickupLocation} onChange={(e) => setForm({ ...form, pickupLocation: e.target.value })} />
         <div>
           <label htmlFor="car-request-form-start-defaults-to-today-pick-the" className="block text-xs text-gray-500 mb-1">Start * (defaults to today, pick the time)</label>
-          <Input id="car-request-form-start-defaults-to-today-pick-the" type="datetime-local" min={toLocal(new Date())} error={startError ?? (pastWindow && form.endDate ? undefined : endError) ?? clashMsg} onBlur={() => touch('startDate')} value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} />
+          <Input id="car-request-form-start-defaults-to-today-pick-the" type="datetime-local" min={toLocal(new Date())} error={startError ?? (pastWindow ? 'This window has already ended — backdated trips are not allowed' : undefined) ?? clashMsg} onBlur={() => touch('startDate')} value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} />
         </div>
         <div>
           <label htmlFor="car-request-form-end" className="block text-xs text-gray-500 mb-1">
@@ -266,7 +266,7 @@ export function CarRequestForm({ onCreated }: { onCreated?: (id: string) => void
           <Input
             id="car-request-form-end"
             type="datetime-local"
-            error={endError ?? clashMsg}
+            error={(endBeforeStart && "End can't be before the start") || (touched.endDate && needsEnd && !form.endDate ? 'End is required for custom hours' : undefined) || clashMsg}
             describe="Estimate only — the driver's Back at Office frees the car early; empty = 5:00 PM assumed"
             onBlur={() => touch('endDate')}
             value={form.endDate}

@@ -4002,13 +4002,18 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const now = new Date();
     const planned = a.carRequest ? new Date(a.carRequest.endDate) : now;
     const previous = a.estimatedReturnAt ? new Date(a.estimatedReturnAt) : null;
-    // only extend: the new time must beat the clock, the plan and any earlier ETA
+    // only extend. Quick buttons (+30 / +60 / +120) move forward FROM the
+    // current ETA — the ETA already on the row if set, otherwise the planned
+    // end — so a tap always extends and never trips the extend-only guard.
+    // An absolute clock time (typed "15:30") is taken as given and must still
+    // land after now, the plan and any earlier ETA.
+    const currentEta = [planned, ...(previous ? [previous] : [])].reduce((x, y) => (y > x ? y : x));
     const base = [now, planned, ...(previous ? [previous] : [])].reduce((x, y) => (y > x ? y : x));
     let eta: Date;
     if (data.eta) {
       eta = new Date(data.eta);
     } else if (Number.isFinite(data.minutes) && (data.minutes as number) > 0) {
-      eta = new Date(now.getTime() + (data.minutes as number) * 60_000);
+      eta = new Date(currentEta.getTime() + (data.minutes as number) * 60_000);
     } else {
       throw new BadRequestException('Provide minutes (> 0) or an eta timestamp');
     }

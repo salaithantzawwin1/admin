@@ -821,10 +821,10 @@ export function CarPanel({
             <div className="mt-2 rounded-md border border-gray-200 bg-white px-3 py-2.5 text-xs text-gray-500">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 <span className="font-medium text-gray-600">⏰ Set ETA</span>
-                <span className="text-gray-400">driver returns in…</span>
-                {assignment?.estimatedReturnAt && (
-                  <span className="text-gray-400">· current {fmtTime(assignment.estimatedReturnAt)}</span>
-                )}
+                <span className="text-gray-400">move the return forward from…</span>
+                <span className="text-gray-400">
+                  · current {assignment?.estimatedReturnAt ? fmtTime(assignment.estimatedReturnAt) : `planned ${fmtTime(car.endDate)}`}
+                </span>
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-1.5 lg:flex-nowrap">
                 {[
@@ -835,15 +835,15 @@ export function CarPanel({
                   <button
                     key={q.m}
                     type="button"
-                    title={`Driver returns in ${q.m} minutes (around ${fmtTime(new Date(Date.now() + q.m * 60_000).toISOString())})`}
-                    aria-label={`ETA in ${q.m} minutes`}
+                    title={`Move ETA forward ${q.m} minutes from ${fmtTime(assignment?.estimatedReturnAt ?? car.endDate)} (to around ${fmtTime(new Date(new Date(assignment?.estimatedReturnAt ?? car.endDate).getTime() + q.m * 60_000).toISOString())})`}
+                    aria-label={`ETA plus ${q.m} minutes`}
                     className="min-h-9 shrink-0 whitespace-nowrap rounded-full border border-gray-300 bg-white px-3.5 py-1.5 text-[13px] font-medium text-gray-700 hover:border-gold hover:text-yellow-800 hover:bg-yellow-50 disabled:opacity-40 transition-colors"
                     disabled={etaBusy}
                   onClick={async () => {
                     setEtaBusy(true); setError('');
                     try {
                       await api(`/cars/requests/${requestId}/eta`, { method: 'POST', body: { minutes: q.m } });
-                      toast(`ETA set to ${q.label} from now`);
+                      toast('ETA moved forward and saved');
                       load();
                     } catch (e) {
                       setError(e instanceof Error ? e.message : 'Failed to set ETA');
@@ -867,9 +867,9 @@ export function CarPanel({
                     onChange={(e) => setEtaMinutes(e.target.value)}
                     className="!h-9 !w-24 min-w-0 shrink !py-1.5 !text-[13px]"
                     placeholder="30"
-                    aria-label="ETA minutes from now"
+                    aria-label="ETA minutes to add to the current ETA"
                   />
-                  <span className="shrink-0 whitespace-nowrap text-gray-400">min</span>
+                  <span className="shrink-0 whitespace-nowrap text-gray-400">min after current</span>
                 </span>
                 <Button
                 variant="ghost"
@@ -998,10 +998,10 @@ export function CarPanel({
         <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2 text-sm">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
             <span className="font-medium text-blue-900">⏰ Return ETA</span>
-            <span className="text-gray-500">driver returns in…</span>
-            {assignment?.estimatedReturnAt && (
-              <span className="text-gray-400">· current {fmtTime(assignment.estimatedReturnAt)}</span>
-            )}
+            <span className="text-gray-500">move the return forward from…</span>
+            <span className="text-gray-400">
+              · current {assignment?.estimatedReturnAt ? fmtTime(assignment.estimatedReturnAt) : `planned ${fmtTime(car.endDate)}`}
+            </span>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-1.5 lg:flex-nowrap">
             {([
@@ -1042,9 +1042,9 @@ export function CarPanel({
                 onChange={(e) => setReqEtaMinutes(e.target.value)}
                 className="!h-9 !w-24 min-w-0 shrink !py-1.5 !text-[13px]"
                 placeholder="30"
-                aria-label="Return ETA minutes from now"
+                aria-label="Return ETA minutes to add to the current ETA"
               />
-              <span className="shrink-0 whitespace-nowrap text-gray-400">min</span>
+              <span className="shrink-0 whitespace-nowrap text-gray-400">min after current</span>
             </span>
             <Button
               variant="ghost"

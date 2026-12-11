@@ -64,7 +64,7 @@ function assignmentRow(over: Row = {}): Row {
       destination: 'Head Office',
       pickupLocation: 'Chan Yin',
       startDate: iso(-60),
-      endDate: iso(30), // plan ends in 30 min: +120 must beat it, +10 must not
+      endDate: iso(30), // plan ends in 30 min — minutes now add onto this (current ETA)
       timeSlot: 'CUSTOM_HOURS',
       purpose: 'Meeting',
       specialRequest: '',
@@ -155,7 +155,8 @@ const OWNER = { userId: 'rq-1', username: 'dawhla' };
     const res = await svc.applyRequesterEta('r-1', { minutes: 120 }, OWNER, 'web');
     assert.strictEqual(writes.length, 1, 'exactly one write');
     const eta = new Date(writeArgs[0].data.estimatedReturnAt);
-    assert(eta.getTime() > iso(30).getTime() - 60_000, 'ETA beats the planned end');
+    const plannedEnd = iso(30).getTime();
+    assert(Math.abs(eta.getTime() - (plannedEnd + 120 * MIN)) < 60_000, 'minutes add onto the planned end (current ETA)');
     assert(Math.abs(eta.getTime() - res.estimatedReturnAt.getTime()) < 1000, 'row and answer agree');
     assert(
       calls.some((c) => c.method === 'sendMessage' && String(c.chat_id) === DRIVER_CHAT && c.text.includes('CAR-202612-0001')),
@@ -173,24 +174,26 @@ const OWNER = { userId: 'rq-1', username: 'dawhla' };
     assert.strictEqual(audit.oldValue.estimatedReturnAt, null);
   });
 
-  await test('extend-only: a time before the plan (or before an earlier ETA) is refused, nothing written', async () => {
-    const { svc, writes } = build();
-    await assert.rejects(() => svc.applyRequesterEta('r-1', { minutes: 10 }, OWNER, 'web'), /only reach forward/);
-    assert.strictEqual(writes.length, 0, 'no write on refusal');
+  await test('extend-only: absolute times before the plan are refused; minutes always extend from the current ETA', async () => {
+    // +10 minutes now lands on planned+10 — a forward move, never a 400.
+    const { svc, writes, writeArgs } = build();
+    const res = await svc.applyRequesterEta('r-1', { minutes: 10 }, OWNER, 'web');
+    assert.strictEqual(writes.length, 1, 'small minutes no longer trip the guard');
+    assert(Math.abs(res.estimatedReturnAt.getTime() - (iso(30).getTime() + 10 * MIN)) < 60_000, 'planned end + 10m');
 
+    // an existing ETA is the base: +120 from iso(180) — never pulls it back.
     const later = build(assignmentRow({ estimatedReturnAt: iso(180) }));
-    await assert.rejects(
-      () => later.svc.applyRequesterEta('r-1', { minutes: 120 }, OWNER, 'web'),
-      /only reach forward/,
-      'cannot pull an existing later ETA back',
-    );
-    assert.strictEqual(later.writes.length, 0);
+    const res2 = await later.svc.applyRequesterEta('r-1', { minutes: 120 }, OWNER, 'web');
+    assert.strictEqual(later.writes.length, 1);
+    assert(Math.abs(res2.estimatedReturnAt.getTime() - (iso(180).getTime() + 120 * MIN)) < 60_000, 'previous ETA + 120m');
 
+    // an absolute clock time before the plan is still refused.
     const abs = build();
     await assert.rejects(
       () => abs.svc.applyRequesterEta('r-1', { eta: new Date().toISOString() }, OWNER, 'web'),
       /only reach forward/,
     );
+    assert.strictEqual(abs.writes.length, 0, 'no write on refusal');
   });
 
   await test('owner check: another user is refused and nothing is written or sent', async () => {
@@ -231,7 +234,7 @@ const OWNER = { userId: 'rq-1', username: 'dawhla' };
 
   await test('Telegram reta tap from the requester chat lands (source=telegram)', async () => {
     const row = assignmentRow();
-    row.carRequest.endDate = iso(10); // +60 beats the plan
+    row.carRequest.endDate = iso(10); // +60 adds onto the planned end
     const { svc, calls, writes, audits } = build(row);
     await tap(svc, `reta:60:${ASSIGN}`, REQ_CHAT);
     assert.strictEqual(writes.length, 1, 'persisted');
@@ -253,8 +256,9 @@ const OWNER = { userId: 'rq-1', username: 'dawhla' };
     const { svc, writes, writeArgs } = build(row);
     await svc['submitRequesterEtaText'](ASSIGN, '90', REQ_CHAT);
     assert.strictEqual(writes.length, 1, 'minutes entry persisted');
-    const ahead = (new Date(writeArgs[0].data.estimatedReturnAt).getTime() - Date.now()) / MIN;
-    assert(ahead > 89 && ahead <= 90, `≈ +90 min (got ${ahead.toFixed(1)})`);
+    // typed minutes add onto the current ETA (planned end iso(10)) — never onto now
+    const ahead = (new Date(writeArgs[0].data.estimatedReturnAt).getTime() - iso(10).getTime()) / MIN;
+    assert(ahead > 89 && ahead <= 90, `≈ planned + 90 min (got ${ahead.toFixed(1)})`);
 
     assert.deepStrictEqual(TelegramService.parseRequesterEtaText('45'), { minutes: 45 });
     assert.deepStrictEqual(TelegramService.parseRequesterEtaText('45 min'), { minutes: 45 });
