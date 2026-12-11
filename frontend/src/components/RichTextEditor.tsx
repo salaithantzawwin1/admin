@@ -197,6 +197,7 @@ export function RichTextEditor({
     target.setAttribute('style', 'clear: both');
     target.append(document.createElement('br'));
     fig.after(target);
+    target.scrollIntoView({ block: 'center' });
     ref.current?.focus();
     const sel = window.getSelection();
     sel?.removeAllRanges();

@@ -292,7 +292,12 @@ html::-webkit-scrollbar-thumb:hover {
 
 /* "Restart text below" marker (editor button): the next block starts under
    a floated figure instead of wrapping beside it. No space of its own. */
-.rich-content p[style*="clear: both"], .rich-content div[style*="clear: both"] { clear: both; margin-top: 0; margin-bottom: 0; font-size: 0; line-height: 0; }
+.rich-content p[style*="clear: both"], .rich-content div[style*="clear: both"] { clear: both; }
+/* editor only: the empty paragraph right after a figure needs a visible
+   typing line, otherwise the user cannot see where the new text goes.
+   Scoped to the editable div so the reader keeps the slim marker. */
+[contenteditable="true"] .rich-content p[style*="clear: both"]:empty, [contenteditable="true"] p[style*="clear: both"]:empty { min-height: 1.6em; outline: 1px dashed #93c5fd; outline-offset: 2px; border-radius: 4px; }
+[contenteditable="true"] p[style*="clear: both"]:empty::before { content: "ဤနေရာတွင် စာရိုက်ပါ"; color: #2563eb; font-size: 12px; pointer-events: none; }
 
 /* Phones: a wrapped (floated) screenshot would squeeze the text beside it
    to a sliver, so on narrow screens every figure goes full-width and the
