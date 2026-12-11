@@ -435,6 +435,8 @@ async function main() {
     assert.ok(nudge, 'the driver is told which number was refused');
     assert.strictEqual(nudge.chat, 'chat-1');
     assert.ok(nudge.text.includes('cannot be less than the departure reading'), 'and why');
+    assert.ok(nudge.text.startsWith('⏳ <b>သတိပေးချက် — CAR-1234</b>'), 'the car nudge shape: a titled card');
+    assert.ok(nudge.text.includes('/cancel'), 'and the way out');
     assert.ok(w.trips[0].rejectedNudgeAt, 'the marker is written after the send');
 
     await w.service.ferryStallGuard();
@@ -449,7 +451,7 @@ async function main() {
       ],
     });
     await w.service.ferryStallGuard();
-    assert.strictEqual(w.sent.filter((m) => m.text.includes('လက်မခံပါ')).length, 0);
+    assert.strictEqual(w.sent.filter((m) => m.text.includes('လက်မခံ')).length, 0);
     assert.strictEqual(w.trips[0].rejectedNudgeAt, null, 'too fresh to remind');
     assert.strictEqual(w.trips[1].rejectedNudgeAt, null, 'already fixed');
   });

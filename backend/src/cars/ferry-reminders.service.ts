@@ -20,7 +20,11 @@ const STALL_AFTER_MS = 15 * 60 * 1000;
 const ABANDON_AFTER_MS = 24 * 3600 * 1000;
 /** §4 P7: the return leg of a trip out this long is nudged once */
 const RETURN_NUDGE_AFTER_MS = 12 * 3600 * 1000;
-/** a refused kilo nobody fixed is nudged once after this long */
+/**
+ * A refused kilo nobody fixed is nudged once after this long — the ferry twin of
+ * the car kilo nudge (trip-reminders.service.ts), which waits 15 min for a
+ * missing capture; a refusal gets an hour, because the driver can simply re-send.
+ */
 const REJECTED_NUDGE_AFTER_MS = 60 * 60 * 1000;
 const MAX_LINES = 10;
 
@@ -183,12 +187,19 @@ export class FerryRemindersService {
       const chatId = trip.driver?.telegramChatId;
       if (!chatId) continue;
       const km = Number(trip.rejectedOdoKm).toLocaleString();
-      const ok = await this.telegram
-        .sendRaw(
-          chatId,
-          `⚠️ ${escapeHtml(trip.vehicle?.vehicleNo ?? '—')} အတွက် သင့် odometer ဂဏန်း ${km} ကို လက်မခံပါ — ${escapeHtml(trip.rejectedOdoReason ?? 'ဂဏန်း မမှန်ပါ')}။ မှန်သော ဂဏန်းကို ပြန်ပို့ပါ (/ferry ထပ်ရိုက်ဖို့ မလို)။`,
-        )
-        .catch(() => false);
+      const vehicleNo = escapeHtml(trip.vehicle?.vehicleNo ?? '—');
+      const reason = escapeHtml(trip.rejectedOdoReason ?? 'ဂဏန်း မမှန်ပါ');
+      // the car kilo nudge's shape: a title, what is missing, what it blocks,
+      // what to send, and the way out
+      const text = [
+        `⏳ <b>သတိပေးချက် — ${vehicleNo}</b>`,
+        `သင့် odometer ဂဏန်း ${km} ကို လက်မခံရပါ — ${reason}။`,
+        `ဒါကြောင့် ဖယ်ရီ ခရီးစဉ်ရဲ့ ဂဏန်း မမှတ်ရသေးပါ။`,
+        ``,
+        `မှန်သော ဂဏန်းကို ဒီ chat ထဲ ရိုက်ထည့်ပါ (ဓာတ်ပုံ ထပ်ပို့ရန် မလို)။`,
+        `(မလုပ်တော့ရင် /cancel — Administration က ဆက်လုပ်နိုင်ပါတယ်)`,
+      ].join('\n');
+      const ok = await this.telegram.sendRaw(chatId, text).catch(() => false);
       if (!ok) continue; // stays NULL → the next tick retries
       await this.prisma.ferryTrip
         .update({ where: { id: trip.id }, data: { rejectedNudgeAt: new Date() } })
