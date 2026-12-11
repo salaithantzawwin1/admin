@@ -1693,6 +1693,58 @@ async function main() {
     assert.strictEqual(new Date(r.conflicts[0].endDate).toISOString(), '2026-09-24T14:00:00.000Z', 'the warning shows the ETA, not the planned end');
     assert.strictEqual(r.bufferMinutes, 30, 'default hand-back buffer (30 min) is exposed');
   });
+  await test('checkWindowConflicts: a live ETA past the planned end still warns (the SQL net widens)', async () => {
+    const args: any[] = [];
+    const eta = new Date('2026-09-24T14:00:00.000Z');
+    const liveRow: any = {
+      startDate: new Date('2026-09-24T08:00Z'), endDate: new Date('2026-09-24T10:00Z'), destination: 'Myaing',
+      assignment: { driverBackAtOfficeAt: null, estimatedReturnAt: eta, requesterDelayUntil: null, releasedAt: null, trip: { status: 'STARTED' } },
+      request: { docNumber: 'CAR-PAST-STARTED', status: 'IN_PROGRESS' },
+    };
+    const prismaLive: any = {
+      carRequest: { findMany: async (a: any) => { args.push(a); return [liveRow]; } },
+      carAssignment: { findMany: async () => [] },
+      vehicleUnavailability: { findMany: async () => [] },
+    };
+    const svcLive: any = new CarsService(prismaLive, {} as any, {} as any, {} as any, {} as any, {} as any);
+    const r: any = await svcLive.checkWindowConflicts('2026-09-24T12:30Z', '2026-09-24T13:30Z');
+    const where = args[0].where;
+    assert.ok(Array.isArray(where.OR) && where.OR.length >= 3, 'the SQL net widens past the planned end (ETA / wait arms)');
+    assert.ok(where.OR.some((x: any) => x.assignment?.estimatedReturnAt?.gt), 'ETA arm reaches a live trip whose planned end already passed');
+    assert.strictEqual(r.conflicts.length, 1, 'a live ETA past the planned end still warns the new window');
+    assert.strictEqual(r.conflicts[0].request.docNumber, 'CAR-PAST-STARTED');
+    assert.strictEqual(new Date(r.conflicts[0].endDate).toISOString(), '2026-09-24T14:00:00.000Z', 'the warning shows the ETA, not the planned end');
+    assert.strictEqual(r.conflicts[0].request.status, undefined, 'base status never leaks into the warning payload');
+  });
+
+  await test('handover(): a past-planned live trip reaches the today list with driver + ETA', async () => {
+    const now = new Date();
+    const pastEnd = new Date(now.getTime() - 60 * 60000);
+    const eta = new Date(now.getTime() + 90 * 60000);
+    const args: any[] = [];
+    const prismaPast: any = {
+      carAssignment: { findMany: async () => [
+        { releasedAt: null, driverBackAtOfficeAt: null, estimatedReturnAt: eta, requesterDelayUntil: null, requesterDelayMinutes: null,
+          vehicle: { vehicleNo: '5P8390', brandModel: 'Minicab' }, driver: { name: 'Naing Naing Tun' }, trip: { status: 'STARTED' },
+          request: { id: 'r-past', docNumber: 'CAR-202612-0032', carRequest: { endDate: pastEnd, destination: 'Site' } } },
+      ] },
+      carRequest: { findMany: async (a: any) => { args.push(a); return [
+        { requestId: 'r-past', startDate: new Date(now.getTime() - 3 * 3600000), endDate: pastEnd, destination: 'Site', vehicle: { vehicleNo: '5P8390' }, driver: { name: 'Naing Naing Tun' },
+          assignment: { driverNotedAt: null, driverArrivedAt: now, driverBackAtOfficeAt: null, estimatedReturnAt: eta, requesterDelayUntil: null, requesterDelayMinutes: null, trip: { status: 'STARTED' } },
+          request: { id: 'r-past', docNumber: 'CAR-202612-0032', status: 'IN_PROGRESS' } },
+      ]; } },
+      vehicleUnavailability: { findMany: async () => [] },
+    };
+    const svcPast: any = new CarsService(prismaPast, {} as any, {} as any, {} as any, {} as any, {} as any);
+    const h = await svcPast.handover();
+    const where = args[0].where;
+    assert.ok(Array.isArray(where.OR), 'the today query widens past the planned end');
+    assert.ok(where.OR.some((x: any) => x.assignment?.trip?.status === 'STARTED' || x.assignment?.estimatedReturnAt?.gt), 'a live ETA/STARTED arm reaches the past-planned trip');
+    const row = h.today.find((t: any) => t.docNumber === 'CAR-202612-0032');
+    assert.ok(row, 'a past-planned STARTED trip stays on the next shift list');
+    assert.strictEqual(row.driver, 'Naing Naing Tun');
+    assert.strictEqual(new Date(row.estimatedReturnAt).getTime(), eta.getTime());
+  });
 
   await test('requesterFleetOverview: bookings carry likelyFreeFrom (end + default 30 min buffer)', async () => {
     const start = new Date('2026-09-24T09:00Z');

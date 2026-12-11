@@ -830,7 +830,15 @@ export class CarsService {
         // pre-warning. Rejected/cancelled/returned docs must not warn.
         request: { status: { in: ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'] as WorkflowStatus[] } },
         startDate: { lt: end },
-        endDate: { gt: start },
+        // a live trip past its PLANNED end still holds the car: its driver
+        // ETA / requester wait / STARTED trip may reach into the new window,
+        // exactly like overlaps() — the old planned-only net missed it and
+        // the form showed no warning while the car was still out.
+        OR: [
+          { endDate: { gt: start } },
+          { assignment: { estimatedReturnAt: { gt: start } } },
+          { assignment: { requesterDelayUntil: { gt: start } } },
+        ],
       },
       select: {
         startDate: true,
@@ -839,8 +847,8 @@ export class CarsService {
         // Back-at-Office trim + driver-ETA extension: a driver who signalled
         // "Back at Office" freed the vehicle at that moment — the alert must not
         // cover time after it; a ⏰ Delay report extends the window instead.
-        assignment: { select: { driverBackAtOfficeAt: true, estimatedReturnAt: true, requesterDelayUntil: true } },
-        request: { select: { docNumber: true } },
+        assignment: { select: { driverBackAtOfficeAt: true, estimatedReturnAt: true, requesterDelayUntil: true, releasedAt: true, trip: { select: { status: true } } } },
+        request: { select: { docNumber: true, status: true } },
       },
       orderBy: { startDate: 'asc' },
       take: 10,
@@ -870,7 +878,8 @@ export class CarsService {
         };
       })
       .filter((c) => c.endDate > start)
-      .map(({ assignment: _assignment, ...rest }) => rest);
+      .filter((c) => c.assignment?.releasedAt == null)
+      .map(({ assignment: _assignment, request, ...rest }) => ({ ...rest, request: { docNumber: request?.docNumber } }));
     // blocked windows are surfaced as their own list so the form can name the
     // car + reason ("🛠 Service") instead of pretending it is a booking
     const blockedWindows = blocked.map((u) => ({
@@ -2913,7 +2922,16 @@ export class CarsService {
       where: {
         request: { status: { in: ['APPROVED', 'IN_PROGRESS'] as WorkflowStatus[] } },
         startDate: { lt: dayEnd },
-        endDate: { gte: dayStart },
+        // widened like requesterFleetOverview: a live STARTED / ETA-ahead /
+        // held trip whose planned end already passed still belongs on the
+        // next shift's list — dropping it here hid driver + ETA all day.
+        OR: [
+          { endDate: { gte: dayStart } },
+          { assignment: { estimatedReturnAt: { gt: now } } },
+          { assignment: { requesterDelayUntil: { gt: now } } },
+          { assignment: { trip: { status: 'STARTED' } } },
+          { assignment: outOnRoadWhere },
+        ],
         vehicleId: { not: null },
       },
       orderBy: { startDate: 'asc' },

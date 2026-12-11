@@ -122,6 +122,18 @@ async function main() {
     assert.strictEqual(row.overdueReturn, false, 'the mileage close-out is a different stage');
   });
 
+  await test('listDrivers: a STARTED trip past its planned end keeps ON_TRIP + the live ETA pill data', async () => {
+    const eta = new Date(Date.now() + 90 * 60000);
+    const t = fleet({
+      drivers: [
+        { id: 'd-started', name: 'Naing Naing Tun', status: 'ON_TRIP', licenseExpiry: null },
+      ],
+      rides: [{ driverId: 'd-started', estimatedReturnAt: eta, trip: { status: 'STARTED' } }],
+    });
+    const [row] = await t.svc.listDrivers();
+    assert.strictEqual(row.status, 'ON_TRIP', 'a STARTED trip past its planned end keeps the driver ON_TRIP');
+    assert.strictEqual(new Date(row.activeEta).getTime(), eta.getTime(), 'the live ETA still surfaces for the pill');
+  });
   await test('listDrivers: a driver on a held ride is ON_TRIP, not AVAILABLE', async () => {
     const t = fleet({
       drivers: [
