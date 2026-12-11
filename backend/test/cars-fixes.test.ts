@@ -34,7 +34,7 @@ async function main() {
   // no-backdated-trips rule (createCarRequest/updateCarRequest) compares the
   // window end against Date.now(). The Telegram /car suite pins its clock the
   // same way (test/fake-clock.js).
-  const realNow = Date.now;
+  const realNow = Date.now;
   const RealDate = Date;
 
   const PINNED_NOW = new RealDate('2026-10-01T00:00:00Z').getTime();
