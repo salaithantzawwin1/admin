@@ -631,7 +631,7 @@ export class CarsService {
       select: { requestId: true },
     });
 
-    const [vehicles, bookings, blocks] = await Promise.all([
+    const [vehicles, plannedBookings, blocks] = await Promise.all([
       this.prisma.vehicle.findMany({
         orderBy: { vehicleNo: 'asc' },
         select: { id: true, vehicleNo: true, brandModel: true, status: true },
@@ -706,6 +706,53 @@ export class CarsService {
     // so lateEnd is too and the badge would fall through to AVAILABLE. The hold
     // covers "now" directly instead of travelling through the ETA map.
     const heldNow = new Set(liveRides.filter(isHeldRide).map((t) => t.vehicleId));
+    // A trip past its planned end stays on the card while it is still out:
+    // STARTED, an ETA / requester wait still ahead, or a held ride. The planned
+    // query above filters endDate > now, so without this the row (and its
+    // driver name + ETA + likely-free hint) vanished the moment the planned
+    // end passed even though the badge still read IN_USE (CAR-202612-0032:
+    // planned end 07:30, STARTED, ETA 10:58, driver name gone from the card).
+    const liveBookings = await this.prisma.carAssignment.findMany({
+      where: {
+        releasedAt: null,
+        driverBackAtOfficeAt: null,
+        request: { status: { in: ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'] as WorkflowStatus[] } },
+        OR: [
+          { trip: { status: 'STARTED' } },
+          { estimatedReturnAt: { gt: now } },
+          { requesterDelayUntil: { gt: now } },
+          outOnRoadWhere,
+        ],
+      },
+      select: {
+        requestId: true,
+        vehicleId: true,
+        estimatedReturnAt: true,
+        requesterDelayUntil: true,
+        driver: { select: { name: true } },
+        request: { select: { docNumber: true, carRequest: { select: { startDate: true, endDate: true } } } },
+      },
+    });
+    const exemptIds = new Set(exempt.map((b) => b.requestId));
+    const seenBookingIds = new Set((plannedBookings as Array<{ requestId?: string }>).map((b) => b.requestId));
+    const bookings = [...plannedBookings];
+    for (const t of liveBookings) {
+      if (!t.requestId || seenBookingIds.has(t.requestId) || exemptIds.has(t.requestId)) continue;
+      const cr = t.request?.carRequest;
+      if (!cr?.startDate || !cr?.endDate) continue;
+      seenBookingIds.add(t.requestId);
+      bookings.push({
+        vehicleId: t.vehicleId,
+        startDate: cr.startDate,
+        endDate: cr.endDate,
+        request: { docNumber: t.request.docNumber },
+        assignment: {
+          estimatedReturnAt: t.estimatedReturnAt,
+          requesterDelayUntil: t.requesterDelayUntil,
+          driver: t.driver,
+        },
+      });
+    }
     const buf = await this.bufferMinutes();
     return vehicles.map((v) => {
       const mine = bookings.filter((b) => b.vehicleId === v.id);

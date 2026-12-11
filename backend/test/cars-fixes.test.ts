@@ -1754,6 +1754,98 @@ async function main() {
     assert.strictEqual((await svcOf(null).requesterFleetOverview())[0].bookings[0].driverName, null, 'no driver yet → null');
   });
 
+  await test('requesterFleetOverview: planned-end-past STARTED trip with ETA ahead stays on the card', async () => {
+    const pastStart = new Date(Date.now() - 5 * 3600 * 1000);
+    const pastEnd = new Date(Date.now() - 1 * 3600 * 1000);
+    const eta = new Date(Date.now() + 2 * 3600 * 1000);
+    const liveBookingRow: any = { requestId: 'r-live', vehicleId: 'v1', estimatedReturnAt: eta, requesterDelayUntil: null, driver: { name: 'Naing Naing Tun' }, trip: { status: 'STARTED' }, request: { docNumber: 'CAR-202612-0032', carRequest: { startDate: pastStart, endDate: pastEnd } } };
+    const liveRideRow: any = { vehicleId: 'v1', estimatedReturnAt: eta, requesterDelayUntil: null, trip: { status: 'STARTED' }, request: { carRequest: { endDate: pastEnd } } };
+    const svcLive: any = new CarsService({
+      carAssignment: { findMany: async (args: any) => {
+        const sel = JSON.stringify(args.select || {});
+        if (sel.includes('"driver"')) return [liveBookingRow];
+        if (sel.includes('carRequest')) return [liveRideRow];
+        return [];
+      } },
+      vehicle: { findMany: async () => [{ id: 'v1', vehicleNo: '5P8390', brandModel: 'Probox', status: 'IN_USE' }] },
+      vehicleUnavailability: { findMany: async () => [] },
+      carRequest: { findMany: async () => [] },
+    } as any, {} as any, {} as any, {} as any, {} as any, {} as any);
+    const out = await svcLive.requesterFleetOverview();
+    assert.strictEqual(out[0].status, 'IN_USE', 'ETA ahead keeps the car IN_USE');
+    assert.strictEqual(out[0].bookings.length, 1, 'the past-planned trip is still listed');
+    const b = out[0].bookings[0];
+    assert.strictEqual(b.docNumber, 'CAR-202612-0032');
+    assert.strictEqual(b.driverName, 'Naing Naing Tun', 'driver name survives the planned end');
+    assert.strictEqual(new Date(b.estimatedReturnAt).toISOString(), eta.toISOString(), 'ETA is surfaced');
+    assert.strictEqual(new Date(b.likelyFreeFrom).getTime(), eta.getTime() + 30 * 60000, 'likely free = ETA + 30 min buffer');
+  });
+
+  await test('requesterFleetOverview: planned-end-past STARTED trip without an ETA still stays on the card', async () => {
+    const pastStart = new Date(Date.now() - 5 * 3600 * 1000);
+    const pastEnd = new Date(Date.now() - 1 * 3600 * 1000);
+    const liveBookingRow: any = { requestId: 'r-live', vehicleId: 'v1', estimatedReturnAt: null, requesterDelayUntil: null, driver: { name: 'Naing Naing Tun' }, trip: { status: 'STARTED' }, request: { docNumber: 'CAR-202612-0032', carRequest: { startDate: pastStart, endDate: pastEnd } } };
+    const liveRideRow: any = { vehicleId: 'v1', estimatedReturnAt: null, requesterDelayUntil: null, trip: { status: 'STARTED' }, request: { carRequest: { endDate: pastEnd } } };
+    const svcLive: any = new CarsService({
+      carAssignment: { findMany: async (args: any) => {
+        const sel = JSON.stringify(args.select || {});
+        if (sel.includes('"driver"')) return [liveBookingRow];
+        if (sel.includes('carRequest')) return [liveRideRow];
+        return [];
+      } },
+      vehicle: { findMany: async () => [{ id: 'v1', vehicleNo: '5P8390', brandModel: 'Probox', status: 'IN_USE' }] },
+      vehicleUnavailability: { findMany: async () => [] },
+      carRequest: { findMany: async () => [] },
+    } as any, {} as any, {} as any, {} as any, {} as any, {} as any);
+    const out = await svcLive.requesterFleetOverview();
+    assert.strictEqual(out[0].bookings.length, 1, 'STARTED alone keeps the row');
+    assert.strictEqual(out[0].bookings[0].driverName, 'Naing Naing Tun');
+    assert.strictEqual(new Date(out[0].bookings[0].likelyFreeFrom).getTime(), pastEnd.getTime() + 30 * 60000, 'likely free falls back to planned end + buffer');
+  });
+
+  await test('requesterFleetOverview: ETA still ahead on a not-started trip keeps the row', async () => {
+    const pastStart = new Date(Date.now() - 5 * 3600 * 1000);
+    const pastEnd = new Date(Date.now() - 1 * 3600 * 1000);
+    const eta = new Date(Date.now() + 2 * 3600 * 1000);
+    const liveBookingRow: any = { requestId: 'r-live', vehicleId: 'v1', estimatedReturnAt: eta, requesterDelayUntil: null, driver: { name: 'Naing Naing Tun' }, trip: { status: 'NOT_STARTED' }, request: { docNumber: 'CAR-202612-0032', carRequest: { startDate: pastStart, endDate: pastEnd } } };
+    const svcLive: any = new CarsService({
+      carAssignment: { findMany: async (args: any) => {
+        const sel = JSON.stringify(args.select || {});
+        if (sel.includes('"driver"')) return [liveBookingRow];
+        return [];
+      } },
+      vehicle: { findMany: async () => [{ id: 'v1', vehicleNo: '5P8390', brandModel: 'Probox', status: 'AVAILABLE' }] },
+      vehicleUnavailability: { findMany: async () => [] },
+      carRequest: { findMany: async () => [] },
+    } as any, {} as any, {} as any, {} as any, {} as any, {} as any);
+    const out = await svcLive.requesterFleetOverview();
+    assert.strictEqual(out[0].bookings.length, 1, 'ETA ahead alone keeps the row');
+    assert.strictEqual(out[0].bookings[0].driverName, 'Naing Naing Tun');
+    assert.strictEqual(new Date(out[0].bookings[0].likelyFreeFrom).getTime(), eta.getTime() + 30 * 60000);
+  });
+
+  await test('requesterFleetOverview: a Back-at-Office live row is NOT kept on the card', async () => {
+    const pastStart = new Date(Date.now() - 5 * 3600 * 1000);
+    const pastEnd = new Date(Date.now() - 1 * 3600 * 1000);
+    const eta = new Date(Date.now() + 2 * 3600 * 1000);
+    const liveBookingRow: any = { requestId: 'r-live', vehicleId: 'v1', estimatedReturnAt: eta, requesterDelayUntil: null, driver: { name: 'Naing Naing Tun' }, trip: { status: 'STARTED' }, request: { docNumber: 'CAR-202612-0032', carRequest: { startDate: pastStart, endDate: pastEnd } } };
+    const liveRideRow: any = { vehicleId: 'v1', estimatedReturnAt: eta, requesterDelayUntil: null, trip: { status: 'STARTED' }, request: { carRequest: { endDate: pastEnd } } };
+    const svcLive: any = new CarsService({
+      carAssignment: { findMany: async (args: any) => {
+        const sel = JSON.stringify(args.select || {});
+        if (sel.includes('"driver"')) return [liveBookingRow];
+        if (sel.includes('carRequest')) return [liveRideRow];
+        return [{ requestId: 'r-live' }];
+      } },
+      vehicle: { findMany: async () => [{ id: 'v1', vehicleNo: '5P8390', brandModel: 'Probox', status: 'IN_USE' }] },
+      vehicleUnavailability: { findMany: async () => [] },
+      carRequest: { findMany: async () => [] },
+    } as any, {} as any, {} as any, {} as any, {} as any, {} as any);
+    const out = await svcLive.requesterFleetOverview();
+    assert.strictEqual(out[0].bookings.length, 0, 'Back at Office exempts the row even when live');
+  });
+
+
   await test('requesterFleetOverview: an Administration block covering now shows UNDER_MAINTENANCE + a 🛠 window on the card', async () => {
     const now = new Date();
     const prismaBlock: any = {
