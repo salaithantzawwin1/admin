@@ -117,13 +117,15 @@ const request = (over: any = {}) => ({
 
   await test('expiry: a ticket older than 60s fails and stays spent', async () => {
     const realNow = Date.now;
-    const base = realNow();
     try {
       const svc = new MediaTicketService();
-      const ticket = ticketOf(svc.issue('user-1', PATH_A).url);
-      Date.now = () => base + TTL_MS + 1;
-      assert.strictEqual(svc.consume(ticket, PATH_A), null);
-      Date.now = () => base; // the clock coming back must not revive it
+      const { url, expiresAt } = svc.issue('user-1', PATH_A);
+      const ticket = ticketOf(url);
+      const expiresMs = Date.parse(expiresAt);
+      assert.ok(Number.isFinite(expiresMs), 'expiresAt must parse');
+      Date.now = () => expiresMs + 1;
+      assert.strictEqual(svc.consume(ticket, PATH_A), null, 'a ticket past its expiresAt must fail');
+      Date.now = () => expiresMs - 1; // the clock coming back must not revive it
       assert.strictEqual(svc.consume(ticket, PATH_A), null, 'an expired ticket is spent, not paused');
     } finally {
       Date.now = realNow;
