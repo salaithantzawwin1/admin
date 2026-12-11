@@ -127,6 +127,11 @@ function world(overrides: { trips?: Record<string, any>[]; users?: any[] } = {})
     adminStallAt: null,
     driverNudgeAt: null,
     returnNudgeAt: null,
+    rejectedOdoKm: null,
+    rejectedOdoReason: null,
+    rejectedOdoAt: null,
+    rejectedOdoResolvedAt: null,
+    rejectedNudgeAt: null,
     correctedAt: null,
     correctionNote: null,
     updatedAt: ago(MIN),
@@ -409,6 +414,56 @@ async function main() {
     await w.service.ferryDailyDigest();
     assert.strictEqual(w.sent.length, 1, 'chat-b still received it');
     assert.strictEqual(w.sent[0].chat, 'chat-b');
+  });
+
+  // ------------------------------------------------- refused kilo reminder
+  await test('a refused kilo nobody fixed is nudged once, an hour later', async () => {
+    const w = world({
+      trips: [{
+        driverId: 'd1',
+        vehicleId: 'v1',
+        startOdoKm: 342423,
+        startOdoPhoto: 'start.jpg',
+        rejectedOdoStage: 'END',
+        rejectedOdoKm: 342329,
+        rejectedOdoReason: 'Return reading (342,329 km) cannot be less than the departure reading (342,423 km)',
+        rejectedOdoAt: ago(90 * MIN),
+      }],
+    });
+    await w.service.ferryStallGuard();
+    const nudge = w.sent.find((m) => m.text.includes('342,329'));
+    assert.ok(nudge, 'the driver is told which number was refused');
+    assert.strictEqual(nudge.chat, 'chat-1');
+    assert.ok(nudge.text.includes('cannot be less than the departure reading'), 'and why');
+    assert.ok(w.trips[0].rejectedNudgeAt, 'the marker is written after the send');
+
+    await w.service.ferryStallGuard();
+    assert.strictEqual(w.sent.filter((m) => m.text.includes('342,329')).length, 1, 'a second tick repeats nothing');
+  });
+
+  await test('a fresh refusal waits, and a resolved one is never nudged', async () => {
+    const w = world({
+      trips: [
+        { driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, rejectedOdoKm: 900, rejectedOdoAt: ago(10 * MIN) },
+        { driverId: 'd2', vehicleId: 'v2', startOdoKm: 1000, rejectedOdoKm: 900, rejectedOdoAt: ago(5 * HOUR), rejectedOdoResolvedAt: ago(4 * HOUR) },
+      ],
+    });
+    await w.service.ferryStallGuard();
+    assert.strictEqual(w.sent.filter((m) => m.text.includes('လက်မခံပါ')).length, 0);
+    assert.strictEqual(w.trips[0].rejectedNudgeAt, null, 'too fresh to remind');
+    assert.strictEqual(w.trips[1].rejectedNudgeAt, null, 'already fixed');
+  });
+
+  await test('a failed send leaves the marker empty so the next tick retries', async () => {
+    const w = world({
+      trips: [{ driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, rejectedOdoKm: 900, rejectedOdoAt: ago(2 * HOUR) }],
+    });
+    w.state.sendOk = false;
+    await w.service.ferryStallGuard();
+    assert.strictEqual(w.trips[0].rejectedNudgeAt, null);
+    w.state.sendOk = true;
+    await w.service.ferryStallGuard();
+    assert.ok(w.trips[0].rejectedNudgeAt, 'the retry lands');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

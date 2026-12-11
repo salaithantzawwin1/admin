@@ -320,7 +320,7 @@ export class FerryService {
     const nextKm = km ?? trip.startOdoKm;
     if (nextKm != null && trip.endOdoKm != null && nextKm > trip.endOdoKm) {
       const reason = 'Departure reading cannot be above the return reading already recorded';
-      if (km != null) await this.recordRejected(trip.id, 'START', km, reason);
+      if (km != null) await this.recordRejected(trip.id, 'START', km, reason, actor);
       throw new BadRequestException(reason);
     }
     if (km != null) {
@@ -336,7 +336,7 @@ export class FerryService {
           ' km on ' +
           last.at.toISOString().slice(0, 10) +
           ') — check the number, or correct that earlier entry first';
-        await this.recordRejected(trip.id, 'START', km, reason);
+        await this.recordRejected(trip.id, 'START', km, reason, actor);
         throw new BadRequestException(reason);
       }
     }
@@ -383,7 +383,7 @@ export class FerryService {
         ' km) cannot be less than the departure reading (' +
         trip.startOdoKm.toLocaleString() +
         ' km)';
-      await this.recordRejected(trip.id, 'END', nextKm, reason);
+      await this.recordRejected(trip.id, 'END', nextKm, reason, actor);
       throw new BadRequestException(reason);
     }
 
@@ -691,7 +691,7 @@ export class FerryService {
    * so the trip panel shows what the driver sent and why it was not used. The
    * row itself is otherwise untouched: no photo is written and no mileage moves.
    */
-  private async recordRejected(tripId: string, stage: FerryStage, km: number, reason: string) {
+  private async recordRejected(tripId: string, stage: FerryStage, km: number, reason: string, actor: FerryActor) {
     await this.prisma.ferryTrip
       .update({
         where: { id: tripId },
@@ -701,7 +701,20 @@ export class FerryService {
           rejectedOdoReason: reason,
           rejectedOdoAt: new Date(),
           rejectedOdoResolvedAt: null,
+          rejectedNudgeAt: null, // a new refusal earns its own reminder
         },
+      })
+      .catch(() => undefined);
+    // the refusal is part of the trip's record: who sent what, when, and why it
+    // was not used — the panel shows it, the audit trail keeps it
+    await this.audit
+      .log({
+        userId: actor.userId,
+        username: actor.username,
+        action: stage === 'END' ? 'FERRY_END_REJECTED' : 'FERRY_START_REJECTED',
+        module: 'CARS',
+        recordId: tripId,
+        newValue: { stage, km, reason },
       })
       .catch(() => undefined);
   }

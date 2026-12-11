@@ -605,6 +605,32 @@ async function main() {
     assert.ok(open.rejectedOdoAt instanceof Date);
   });
 
+  await test('a refused return reading writes a FERRY_END_REJECTED audit row', async () => {
+    const w = world();
+    const open = w.trip({
+      driverId: 'd1',
+      vehicleId: 'a',
+      status: 'OPEN',
+      startedAt: ago(1),
+      endedAt: null,
+      startOdoKm: 1000,
+      startOdoPhoto: 'start.jpg',
+      endOdoKm: null,
+      endOdoPhoto: null,
+    });
+
+    await assert.rejects(
+      () => w.svc.attachEnd(open.id, { km: 900, photo: { buffer: Buffer.from('photo') } }, ACTOR),
+      /cannot be less than the departure reading/,
+    );
+    const row = w.audit.find((a: any) => a.action === 'FERRY_END_REJECTED');
+    assert.ok(row, 'the refusal is in the audit trail');
+    assert.strictEqual(row.recordId, open.id);
+    assert.strictEqual(row.username, 'sysadmin');
+    assert.strictEqual(row.newValue.km, 900);
+    assert.match(row.newValue.reason, /cannot be less than the departure reading/);
+  });
+
   await test('a reading recorded after the fix marks the refusal resolved', async () => {
     const w = world();
     const open = w.trip({

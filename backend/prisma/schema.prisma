@@ -1531,6 +1531,8 @@ model FerryTrip {
   rejectedOdoAt     DateTime?
   /// the reading was recorded successfully later (the driver re-sent after the fix)
   rejectedOdoResolvedAt DateTime?
+  /// the one driver nudge for a refusal nobody fixed — written only after it left
+  rejectedNudgeAt      DateTime?
 
   /// who fixed the car, when, and why (D5: audit + a note, never a silent edit)
   correctedById  String?   @db.Uuid

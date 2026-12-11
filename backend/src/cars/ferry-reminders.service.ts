@@ -20,6 +20,8 @@ const STALL_AFTER_MS = 15 * 60 * 1000;
 const ABANDON_AFTER_MS = 24 * 3600 * 1000;
 /** §4 P7: the return leg of a trip out this long is nudged once */
 const RETURN_NUDGE_AFTER_MS = 12 * 3600 * 1000;
+/** a refused kilo nobody fixed is nudged once after this long */
+const REJECTED_NUDGE_AFTER_MS = 60 * 60 * 1000;
 const MAX_LINES = 10;
 
 function escapeHtml(value: unknown): string {
@@ -103,6 +105,9 @@ export class FerryRemindersService {
       // the 12 h return nudge rides the same tick: an early return on "no stalls"
       // here used to be exactly the bug that would have silenced it
       await this.nudgeReturnLeg(now);
+      // and so does the refused-kilo reminder: the driver sent a number, it was
+      // refused, and an hour later the trip is still waiting for a good one
+      await this.nudgeRejectedReading(now);
     } catch (e) {
       this.logger.warn(`ferryStallGuard failed: ${(e as Error).message}`);
     }
@@ -154,6 +159,39 @@ export class FerryRemindersService {
       if (!ok) continue; // stays NULL → the next tick retries (same rule as driverNudgeAt)
       await this.prisma.ferryTrip
         .update({ where: { id: trip.id }, data: { returnNudgeAt: new Date() } })
+        .catch(() => undefined);
+    }
+  }
+
+  /**
+   * A refused kilo that nobody fixed: one message per refusal (`rejectedNudgeAt`),
+   * the marker written only after a send that actually left — the same rule as
+   * the other two driver reminders. A resolved refusal is never nudged, and a
+   * fresh one waits an hour so the driver can simply re-send.
+   */
+  private async nudgeRejectedReading(now: Date) {
+    const stuck = await this.prisma.ferryTrip.findMany({
+      where: {
+        rejectedOdoKm: { not: null },
+        rejectedOdoResolvedAt: null,
+        rejectedNudgeAt: null,
+        rejectedOdoAt: { lte: new Date(now.getTime() - REJECTED_NUDGE_AFTER_MS) },
+      },
+      include: { vehicle: { select: { vehicleNo: true } }, driver: { select: { telegramChatId: true } } },
+    });
+    for (const trip of stuck) {
+      const chatId = trip.driver?.telegramChatId;
+      if (!chatId) continue;
+      const km = Number(trip.rejectedOdoKm).toLocaleString();
+      const ok = await this.telegram
+        .sendRaw(
+          chatId,
+          `⚠️ ${escapeHtml(trip.vehicle?.vehicleNo ?? '—')} အတွက် သင့် odometer ဂဏန်း ${km} ကို လက်မခံပါ — ${escapeHtml(trip.rejectedOdoReason ?? 'ဂဏန်း မမှန်ပါ')}။ မှန်သော ဂဏန်းကို ပြန်ပို့ပါ (/ferry ထပ်ရိုက်ဖို့ မလို)။`,
+        )
+        .catch(() => false);
+      if (!ok) continue; // stays NULL → the next tick retries
+      await this.prisma.ferryTrip
+        .update({ where: { id: trip.id }, data: { rejectedNudgeAt: new Date() } })
         .catch(() => undefined);
     }
   }
