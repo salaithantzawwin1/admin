@@ -538,7 +538,10 @@ export function CarPanel({
   // Rules of Hooks: ONE unconditional call — the assign/reassign blocks below only
   // consume the result. Calling the hook inside those conditional blocks crashed the
   // page (fewer hooks than the previous render) when the form appeared/disappeared.
-  const busyDrivers = useBusyDrivers(tripStart, tripEnd, canAssign && !!car);
+  // /fleet/drivers/busy is guarded by fleet.read, and its only reader is the
+  // Change vehicle / driver picker — which is now behind canPickCarOrDriver.
+  // Keying the fetch on cars.assign alone sent a 403 on every panel open.
+  const busyDrivers = useBusyDrivers(tripStart, tripEnd, canPickCarOrDriver && !!car);
 
   const act = async (fn: () => Promise<unknown>): Promise<boolean> => {
     setError('');
