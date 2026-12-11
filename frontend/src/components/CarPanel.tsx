@@ -799,10 +799,9 @@ export function CarPanel({
           )}
           {/* Administration ⏰ ETA control — record a delay the driver reported by phone.
               Layout: label + hint on their own line, then quick-pick chips and the
-              custom row on its own line below, so nothing wraps mid-button on a
-              narrow panel and every control is at least 36 px tall (touch target).
-              On a desktop/laptop panel the custom row stays on ONE line; on tablet
-              and mobile it wraps instead of squashing the input. */}
+              quick chips, the Custom minutes box and Save share ONE line on a
+              desktop/laptop panel; on tablet and mobile the row wraps instead of
+              squashing the input. Every control stays at least 36 px (touch). */}
           {canAssign && liveAssignment && !assignment?.driverBackAtOfficeAt && (
             <div className="mt-2 rounded-md border border-gray-200 bg-white px-3 py-2.5 text-xs text-gray-500">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -812,7 +811,7 @@ export function CarPanel({
                   <span className="text-gray-400">· current {fmtTime(assignment.estimatedReturnAt)}</span>
                 )}
               </div>
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <div className="mt-2 flex flex-wrap items-center gap-1.5 lg:flex-nowrap">
                 {[
                   { label: '+30 မိနစ်', m: 30 },
                   { label: '+1 နာရီ', m: 60 },
@@ -841,8 +840,7 @@ export function CarPanel({
                   {q.label}
                 </button>
               ))}
-              </div>
-              <div className="mt-2 flex flex-wrap items-center gap-1.5 lg:flex-nowrap">
+                <span className="mx-0.5 hidden h-5 w-px shrink-0 bg-gray-200 lg:block" aria-hidden="true" />
                 <span className="shrink-0 whitespace-nowrap text-gray-400">Custom</span>
                 <span className="flex min-w-0 items-center gap-1.5">
                   <Input
