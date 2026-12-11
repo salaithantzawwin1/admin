@@ -255,6 +255,30 @@ html::-webkit-scrollbar-thumb:hover {
 .rich-content figure[style*="float: left"] > img[width], .rich-content figure[style*="float: right"] > img[width] { margin-left: 0 !important; margin-right: 0 !important; }
 .rich-content figure[style*="float: left"]:has(> img[width]), .rich-content figure[style*="float: right"]:has(> img[width]) { width: fit-content !important; }
 
+/* Floated figure width: the saved % is the FIGURE's share of the text
+   column (a % on the <img> inside a shrink-to-fit float resolves
+   against the picture's intrinsic width, making the float huge). */
+.rich-content figure[style*="float"]:has(> img[width="10%"]) { width: 10% !important; }
+.rich-content figure[style*="float"]:has(> img[width="15%"]) { width: 15% !important; }
+.rich-content figure[style*="float"]:has(> img[width="20%"]) { width: 20% !important; }
+.rich-content figure[style*="float"]:has(> img[width="25%"]) { width: 25% !important; }
+.rich-content figure[style*="float"]:has(> img[width="30%"]) { width: 30% !important; }
+.rich-content figure[style*="float"]:has(> img[width="35%"]) { width: 35% !important; }
+.rich-content figure[style*="float"]:has(> img[width="40%"]) { width: 40% !important; }
+.rich-content figure[style*="float"]:has(> img[width="45%"]) { width: 45% !important; }
+.rich-content figure[style*="float"]:has(> img[width="50%"]) { width: 50% !important; }
+.rich-content figure[style*="float"]:has(> img[width="55%"]) { width: 55% !important; }
+.rich-content figure[style*="float"]:has(> img[width="60%"]) { width: 60% !important; }
+.rich-content figure[style*="float"]:has(> img[width="65%"]) { width: 65% !important; }
+.rich-content figure[style*="float"]:has(> img[width="70%"]) { width: 70% !important; }
+.rich-content figure[style*="float"]:has(> img[width="75%"]) { width: 75% !important; }
+.rich-content figure[style*="float"]:has(> img[width="80%"]) { width: 80% !important; }
+.rich-content figure[style*="float"]:has(> img[width="85%"]) { width: 85% !important; }
+.rich-content figure[style*="float"]:has(> img[width="90%"]) { width: 90% !important; }
+.rich-content figure[style*="float"]:has(> img[width="95%"]) { width: 95% !important; }
+.rich-content figure[style*="float"]:has(> img[width="100%"]) { width: 100% !important; }
+.rich-content figure[style*="float"]:has(> img[width]) > img { width: 100% !important; }
+
 /* "Restart text below" marker (editor button): the next block starts under
    a floated figure instead of wrapping beside it. No space of its own. */
 .rich-content p[style*="clear: both"], .rich-content div[style*="clear: both"] { clear: both; margin-top: 0; margin-bottom: 0; font-size: 0; line-height: 0; }
@@ -269,6 +293,7 @@ html::-webkit-scrollbar-thumb:hover {
     max-width: 100% !important;
     margin: 0.75em auto !important;
   }
+  .rich-content figure[style*="float: left"], .rich-content figure[style*="float: right"] { width: auto !important; }
   .rich-content figure[style*="float: left"] img, .rich-content figure[style*="float: right"] img,
   .rich-content figure > img { width: 100% !important; }
 }
