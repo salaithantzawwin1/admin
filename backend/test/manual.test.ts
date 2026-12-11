@@ -105,9 +105,16 @@ const prisma: any = {
 
 const logged: any[] = [];
 const audit: any = { log: async (entry: any) => { logged.push(entry); return {}; } };
+const uploads: any[] = [];
+const attachments: any = {
+  upload: async (file: any, requestId: any, userId: string, username: string, announcementId: any, invoiceId: any, manualSectionId: any) => {
+    uploads.push({ file, userId, username, manualSectionId });
+    return { id: 'att-1', filename: file.originalname };
+  },
+};
 
 const ManualServiceMod = require('../src/manual/manual.service');
-const svc: any = new ManualServiceMod.ManualService(prisma, audit);
+const svc: any = new ManualServiceMod.ManualService(prisma, audit, attachments);
 const actor = { userId: 'u1', username: 'sysadmin' };
 
 async function main() {
@@ -215,6 +222,19 @@ async function main() {
   check(noop.moved === true, 'moving back up works');
   const atTop = await svc.move('introduction', 'up', actor);
   check(atTop.moved === false, 'moving the first chapter up is a no-op');
+
+  // ---------- screenshot upload (manual.manage only) ----------
+  const shot = await svc.uploadScreenshot('car-request', { originalname: 'figure-1.png', mimetype: 'image/png' }, actor);
+  check(shot.id === 'att-1', 'the screenshot is stored through AttachmentsService');
+  check(uploads[0]?.manualSectionId === 'c2', 'it is attached to the page being edited');
+  check(uploads[0]?.userId === 'u1', 'the uploader is the editor');
+  let missing = false;
+  try {
+    await svc.uploadScreenshot('no-such-page', { originalname: 'x.png' }, actor);
+  } catch (e) {
+    missing = (e as any).status === 404;
+  }
+  check(missing, 'an unknown page is refused');
 
   // ---------- list (manage screen) ----------
   const all = await svc.listAll();

@@ -55,7 +55,8 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     try {
       const fd = new FormData();
       fd.append('file', file);
-      const res = await fetch(`/api/attachments/upload?manualSectionId=${section.id}`, {
+      // the manual's own route: manual.manage is enough, attachments.use is not needed
+      const res = await fetch(`/api/manual/manage/sections/${encodeURIComponent(section.slug)}/screenshot`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${getToken()}` },
         body: fd,

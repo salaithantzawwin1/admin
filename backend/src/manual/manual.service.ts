@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
+import { AttachmentsService } from '../attachments/attachments.service';
 import { sanitizeHtml } from '../announcements/sanitize-html';
 
 /**
@@ -51,6 +52,7 @@ export class ManualService {
   constructor(
     private prisma: PrismaService,
     private audit: AuditService,
+    private attachments: AttachmentsService,
   ) {}
 
   // ============================================================ read
@@ -238,6 +240,17 @@ export class ManualService {
       newValue: { titleEn: after.titleEn, status: after.status },
     });
     return { ok: true, slug: after.slug, status: after.status, updatedAt: after.updatedAt };
+  }
+
+  /**
+   * Screenshot for one page. Goes through the normal attachment store, but the
+   * gate is `manual.manage` (the controller) — an editor does not also need
+   * `attachments.use`, which belongs to request/announcement uploads.
+   */
+  async uploadScreenshot(slug: string, file: Express.Multer.File, actor: Actor) {
+    const section = await this.prisma.manualSection.findUnique({ where: { slug }, select: { id: true } });
+    if (!section) throw new NotFoundException('Manual page not found');
+    return this.attachments.upload(file, undefined, actor.userId, actor.username, undefined, undefined, section.id);
   }
 
   async remove(slug: string, actor: Actor) {

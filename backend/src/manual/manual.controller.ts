@@ -1,5 +1,6 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RequirePermissions } from '../auth/permissions.guard';
@@ -89,6 +90,19 @@ export class ManualController {
   @Post('manage/sections/:slug/move')
   move(@Req() req, @Param('slug') slug: string, @Body() dto: MoveSectionDto) {
     return this.manual.move(slug, dto.direction, this.actor(req));
+  }
+
+  /**
+   * Screenshot upload. Its own route (not /attachments/upload) so an editor
+   * needs `manual.manage` only — not `attachments.use`.
+   */
+  @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
+  @Post('manage/sections/:slug/screenshot')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('file'))
+  uploadScreenshot(@Req() req, @Param('slug') slug: string, @UploadedFile() file: Express.Multer.File | undefined) {
+    if (!file) throw new BadRequestException('No file provided');
+    return this.manual.uploadScreenshot(slug, file, this.actor(req));
   }
 
   @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
