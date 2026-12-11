@@ -250,6 +250,10 @@ html::-webkit-scrollbar-thumb:hover {
 .rich-content figure[style*="float: left"]:has(> img[width]), .rich-content figure[style*="float: right"]:has(> img[width]) { margin-left: 0 !important; margin-right: 0 !important; }
 .rich-content figure[style*="float: left"]:has(> img[width]) { margin-right: 1em !important; }
 .rich-content figure[style*="float: right"]:has(> img[width]) { margin-left: 1em !important; }
+/* A floated figure must shrink to its picture: the width-fit rule above makes
+   it as wide as the caption text, which pushes following text below it. */
+.rich-content figure[style*="float: left"] > img[width], .rich-content figure[style*="float: right"] > img[width] { margin-left: 0 !important; margin-right: 0 !important; }
+.rich-content figure[style*="float: left"]:has(> img[width]), .rich-content figure[style*="float: right"]:has(> img[width]) { width: fit-content !important; }
 
 /* "Restart text below" marker (editor button): the next block starts under
    a floated figure instead of wrapping beside it. No space of its own. */
