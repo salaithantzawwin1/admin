@@ -3880,7 +3880,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (!a.driverArrivedAt && !armedReady) {
       throw new BadRequestException('The car has not arrived yet — a delay can only be reported once the driver is there');
     }
-    const until = new Date(Date.now() + minutes * 60_000);
+    // same base as every other minutes ETA path (admin ETA, driver Delay,
+    // requester return ETA): the wait already on the row if it is still
+    // ahead, otherwise now — never backwards from a promise already half
+    // spent. A repeat tap therefore stacks on the pending wait instead of
+    // resetting the clock to now + minutes and SHORTENING the hold below
+    // what the driver was already told.
+    const now = new Date();
+    const currentWait = a.requesterDelayUntil ? new Date(a.requesterDelayUntil) : null;
+    const base = currentWait && currentWait > now ? currentWait : now;
+    const until = new Date(base.getTime() + minutes * 60_000);
     const doc = a.request.docNumber;
     // PERSIST the wait — a chat message alone is forgettable: the Car Panel kept
     // showing the car free and the next trip could be dispatched into the

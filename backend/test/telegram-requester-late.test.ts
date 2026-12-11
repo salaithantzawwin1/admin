@@ -243,6 +243,32 @@ const tap = (svc: any, data: string, from: string, messageId = 900) =>
     assert.strictEqual(w.data.requesterDelayMinutes, 15, 'the tapped option is kept');
     const aheadMin = (new Date(w.data.requesterDelayUntil).getTime() - Date.now()) / 60_000;
     assert(aheadMin > 14 && aheadMin <= 15, `requesterDelayUntil ≈ +15 min (got ${aheadMin.toFixed(1)})`);
+  });
+
+  await test('⏰ repeat tap stacks on the pending wait (max(current, now) base)', async () => {
+    const promised = new Date(Date.now() + 20 * 60_000);
+    const row = assignmentRow({ requesterDelayUntil: promised, requesterDelayMinutes: 15 });
+    const { svc, calls, writes, writeArgs } = build(row);
+    await tap(svc, `rlate:15:${ASSIGN}`, REQ_CHAT);
+
+    assert.strictEqual(writes.length, 1, 'the extended wait is persisted');
+    const until = new Date(writeArgs[0].data.requesterDelayUntil);
+    assert.strictEqual(writeArgs[0].data.requesterDelayMinutes, 15, 'the tapped option is kept');
+    const aheadMin = (until.getTime() - Date.now()) / 60_000;
+    assert(aheadMin > 34 && aheadMin <= 36, `promised +15 ≈ +35 min, not now + 15 (got ${aheadMin.toFixed(1)})`);
+    const toDriver = calls.filter((c) => c.method === 'sendMessage' && String(c.chat_id) === DRIVER_CHAT);
+    assert.strictEqual(toDriver.length, 1, 'driver told the new wait');
+    assert(toDriver[0].text.includes('15 မိနစ်'), 'minutes in the driver message');
+  });
+
+  await test('⏰ repeat tap leaves the driver ETA and the booking window untouched', async () => {
+    const promised = new Date(Date.now() + 20 * 60_000);
+    const row = assignmentRow({ requesterDelayUntil: promised, requesterDelayMinutes: 15 });
+    const { svc, writes, writeArgs } = build(row);
+    await tap(svc, `rlate:15:${ASSIGN}`, REQ_CHAT);
+
+    assert.strictEqual(writes.length, 1, 'exactly one persistence write');
+    const w = writeArgs[0];
     assert.strictEqual(w.data.estimatedReturnAt, undefined, 'the driver ETA column is not touched');
     assert.strictEqual(w.data.endDate, undefined, 'the booking window is not changed');
   });
