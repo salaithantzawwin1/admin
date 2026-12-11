@@ -2347,6 +2347,7 @@ export class CarsService {
           // not on this row any more, so the stretch must not follow the new one
           requesterDelayUntil: null,
           requesterDelayMinutes: null,
+          requesterDelayAskedAt: null,
           // …and the arrival stamped against that ask: a different car/driver
           // has not observed this requester turn up
           requesterArrivedAt: null,
@@ -2470,7 +2471,7 @@ export class CarsService {
     await this.prisma.$transaction(async (tx) => {
       await tx.carAssignment.update({
         where: { id: assignment.id },
-        data: { releasedAt: new Date(), estimatedReturnAt: null, requesterDelayUntil: null, requesterDelayMinutes: null },
+        data: { releasedAt: new Date(), estimatedReturnAt: null, requesterDelayUntil: null, requesterDelayMinutes: null, requesterDelayAskedAt: null },
       });
       await tx.carRequest.update({ where: { requestId }, data: { vehicleId: null, driverId: null, sharedTripId: null, status: 'APPROVED' } });
       // the partner that was riding with this one is now alone in its group

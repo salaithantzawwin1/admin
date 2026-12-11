@@ -1648,6 +1648,11 @@ model CarAssignment {
   requesterDelayUntil   DateTime?
   /// the option they tapped (15 / 30), kept for the Car Panel label
   requesterDelayMinutes Int?
+  /// When the requester FIRST asked (the tap that started this wait). A repeat
+  /// tap stacks on the pending wait, so until − minutes is NOT the ask time
+  /// any more — the Car Panel reads this column and falls back to the
+  /// subtraction only for rows asked before it existed.
+  requesterDelayAskedAt DateTime?
   /// When the requester ACTUALLY turned up — stamped by the driver's "✅
   /// Requester ရောက်ပြီ" tap on the trip card (offered only while a
   /// requester-reported ⏰ wait is on the row). Nothing else observes the

@@ -243,6 +243,13 @@ const tap = (svc: any, data: string, from: string, messageId = 900) =>
     assert.strictEqual(w.data.requesterDelayMinutes, 15, 'the tapped option is kept');
     const aheadMin = (new Date(w.data.requesterDelayUntil).getTime() - Date.now()) / 60_000;
     assert(aheadMin > 14 && aheadMin <= 15, `requesterDelayUntil ≈ +15 min (got ${aheadMin.toFixed(1)})`);
+    // the panel's asked time is stamped, not derived: first tap → ask ≈ now,
+    // and until − asked is the tapped option
+    assert(w.data.requesterDelayAskedAt, 'the first ask time is persisted');
+    const askedDeltaMin = Math.abs(new Date(w.data.requesterDelayAskedAt).getTime() - Date.now()) / 60_000;
+    assert(askedDeltaMin < 1, `requesterDelayAskedAt ≈ now (off by ${askedDeltaMin.toFixed(2)} min)`);
+    const askedToUntil = (new Date(w.data.requesterDelayUntil).getTime() - new Date(w.data.requesterDelayAskedAt).getTime()) / 60_000;
+    assert(Math.abs(askedToUntil - 15) < 0.05, `until − asked = tapped 15 (got ${askedToUntil.toFixed(2)})`);
   });
 
   await test('⏰ repeat tap stacks on the pending wait (max(current, now) base)', async () => {
@@ -259,6 +266,56 @@ const tap = (svc: any, data: string, from: string, messageId = 900) =>
     const toDriver = calls.filter((c) => c.method === 'sendMessage' && String(c.chat_id) === DRIVER_CHAT);
     assert.strictEqual(toDriver.length, 1, 'driver told the new wait');
     assert(toDriver[0].text.includes('15 မိနစ်'), 'minutes in the driver message');
+  });
+
+  await test('⏰ stacked tap keeps the FIRST ask time (panel asked ≠ until − minutes)', async () => {
+    // first tap 5 min ago (+15, still pending); repeat tap stacks +15 on top.
+    // until grows to firstAsked + 30, so until − minutes (= firstAsked + 15)
+    // would read 15 min LATER than the real first ask — only the stamped
+    // column keeps the panel honest.
+    const firstAsked = new Date(Date.now() - 5 * 60_000);
+    const promised = new Date(firstAsked.getTime() + 15 * 60_000);
+    const row = assignmentRow({ requesterDelayUntil: promised, requesterDelayMinutes: 15, requesterDelayAskedAt: firstAsked });
+    const { svc, writes, writeArgs } = build(row);
+    await tap(svc, `rlate:15:${ASSIGN}`, REQ_CHAT);
+
+    assert.strictEqual(writes.length, 1, 'the extended wait is persisted');
+    const w = writeArgs[0].data;
+    assert.strictEqual(new Date(w.requesterDelayAskedAt).getTime(), firstAsked.getTime(), 'the first ask is kept, not reset to now');
+    const until = new Date(w.requesterDelayUntil);
+    assert.strictEqual(until.getTime() - promised.getTime(), 15 * 60_000, 'stacked on the pending until');
+    const legacyAsked = new Date(until.getTime() - 15 * 60_000);
+    assert(legacyAsked.getTime() > firstAsked.getTime(), 'until − minutes reads inside the wait (the old panel bug)');
+    const totalWait = (until.getTime() - firstAsked.getTime()) / 60_000;
+    assert(Math.abs(totalWait - 30) < 0.05, `total promised from first ask = 30 (got ${totalWait.toFixed(2)})`);
+  });
+
+  await test('⏰ tap after the pending wait expired resets the ask time to now', async () => {
+    const oldAsked = new Date(Date.now() - 90 * 60_000);
+    const promised = new Date(oldAsked.getTime() + 15 * 60_000); // long past
+    const row = assignmentRow({ requesterDelayUntil: promised, requesterDelayMinutes: 15, requesterDelayAskedAt: oldAsked });
+    const { svc, writes, writeArgs } = build(row);
+    await tap(svc, `rlate:30:${ASSIGN}`, REQ_CHAT);
+
+    assert.strictEqual(writes.length, 1, 'the new wait is persisted');
+    const w = writeArgs[0].data;
+    const askedDeltaMin = Math.abs(new Date(w.requesterDelayAskedAt).getTime() - Date.now()) / 60_000;
+    assert(askedDeltaMin < 1, `fresh ask ≈ now, not the expired ask (off by ${askedDeltaMin.toFixed(2)} min)`);
+    const aheadMin = (new Date(w.requesterDelayUntil).getTime() - Date.now()) / 60_000;
+    assert(aheadMin > 29 && aheadMin <= 30, `fresh until ≈ now + 30 (got ${aheadMin.toFixed(1)})`);
+  });
+
+  await test('⏰ stacked tap on a pre-column row stamps an ask time instead of keeping null', async () => {
+    const promised = new Date(Date.now() + 10 * 60_000);
+    const row = assignmentRow({ requesterDelayUntil: promised, requesterDelayMinutes: 15 });
+    const { svc, writes, writeArgs } = build(row);
+    await tap(svc, `rlate:15:${ASSIGN}`, REQ_CHAT);
+
+    assert.strictEqual(writes.length, 1, 'the extended wait is persisted');
+    const w = writeArgs[0].data;
+    assert(w.requesterDelayAskedAt, 'an ask time is stamped (legacy rows have none)');
+    const askedDeltaMin = Math.abs(new Date(w.requesterDelayAskedAt).getTime() - Date.now()) / 60_000;
+    assert(askedDeltaMin < 1, `ask ≈ now (off by ${askedDeltaMin.toFixed(2)} min)`);
   });
 
   await test('⏰ repeat tap leaves the driver ETA and the booking window untouched', async () => {

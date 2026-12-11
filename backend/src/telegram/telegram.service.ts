@@ -3888,8 +3888,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // what the driver was already told.
     const now = new Date();
     const currentWait = a.requesterDelayUntil ? new Date(a.requesterDelayUntil) : null;
-    const base = currentWait && currentWait > now ? currentWait : now;
+    const stacking = !!(currentWait && currentWait > now);
+    const base = stacking ? currentWait! : now;
     const until = new Date(base.getTime() + minutes * 60_000);
+    // Asked time = the FIRST tap of this wait. A stacked repeat tap keeps the
+    // original ask: its until grew, so until − minutes would land INSIDE
+    // the wait and read later than the real first ask. Only a fresh wait (no
+    // pending until still ahead) resets the ask to now.
+    const prevAsked = (a as { requesterDelayAskedAt?: Date | string | null }).requesterDelayAskedAt;
+    const askedAt = stacking && prevAsked ? new Date(prevAsked) : now;
     const doc = a.request.docNumber;
     // PERSIST the wait — a chat message alone is forgettable: the Car Panel kept
     // showing the car free and the next trip could be dispatched into the
@@ -3897,7 +3904,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // reassign and the driver-clash guard all see the stretch.
     await this.prisma.carAssignment.update({
       where: { id: a.id },
-      data: { requesterDelayUntil: until, requesterDelayMinutes: minutes },
+      data: { requesterDelayUntil: until, requesterDelayMinutes: minutes, requesterDelayAskedAt: askedAt },
     });
     const who = a.request.requester.fullName;
     // the driver is the one waiting in the car — tell them first
@@ -3950,7 +3957,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       module: 'CARS',
       recordId: a.request.id,
       username: actor.username,
-      newValue: { minutes, until: until.toISOString(), source, docNumber: doc, persisted: 'carAssignment.requesterDelayUntil' },
+      newValue: { minutes, until: until.toISOString(), askedAt: askedAt.toISOString(), source, docNumber: doc, persisted: 'carAssignment.requesterDelayUntil' },
     });
     try {
       this.events?.publish?.('assignment.updated', { requestId: a.request.id });

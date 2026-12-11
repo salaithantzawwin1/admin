@@ -76,6 +76,8 @@ interface CarRequest {
      *  trip closes, so the panel can still show what was waited */
     requesterDelayUntil?: string | null;
     requesterDelayMinutes?: number | null;
+    /** first tap that started the wait — a stacked repeat tap must not move it */
+    requesterDelayAskedAt?: string | null;
     /** the driver's "✅ Requester ရောက်ပြီ" stamp — the only record of the
      *  requester actually turning up (offered only while a wait was asked for) */
     requesterArrivedAt?: string | null;
@@ -241,12 +243,14 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
 function RequesterDelayLine({
   until,
   minutes,
+  askedAt: askedAtRaw,
   releasedAt,
   arrivedAt,
   backAtOfficeAt,
 }: {
   until?: string | null;
   minutes?: number | null;
+  askedAt?: string | null;
   releasedAt?: string | null;
   arrivedAt?: string | null;
   backAtOfficeAt?: string | null;
@@ -254,8 +258,18 @@ function RequesterDelayLine({
   if (!until) return null;
   const untilAt = new Date(until);
   if (Number.isNaN(untilAt.getTime())) return null;
-  // the ask time is not stored on its own — it comes off the two columns
-  const askedAt = new Date(untilAt.getTime() - (minutes ?? 0) * 60_000);
+  // Stacked wait: a repeat tap stacks on the pending until, so
+  // until − last-tapped minutes lands INSIDE the wait, later than the real
+  // first ask. The backend stamps the first tap (requesterDelayAskedAt) and
+  // keeps it across a stack; the subtraction is only the fallback for rows
+  // asked before that column existed.
+  const askedDate = askedAtRaw ? new Date(askedAtRaw) : null;
+  const hasAsked = !!(askedDate && !Number.isNaN(askedDate.getTime()));
+  const askedAt = hasAsked ? askedDate! : new Date(untilAt.getTime() - (minutes ?? 0) * 60_000);
+  // total wait promised from the first ask — for a stacked wait this is more
+  // than the last tapped option (minutes)
+  const totalMinutes = hasAsked ? Math.max(0, Math.round((untilAt.getTime() - askedDate!.getTime()) / 60_000)) : (minutes ?? 0);
+  const askedMinutes = totalMinutes > 0 ? totalMinutes : minutes;
   if (releasedAt) {
     // Closed trip: measure to the physical return — the requester's ✅ arrival
     // when the driver recorded one, otherwise the driver's Back at office
@@ -271,21 +285,21 @@ function RequesterDelayLine({
       const verdict = diffMin > 0 ? `${diffMin} min late` : diffMin < 0 ? `${-diffMin} min early` : 'on time';
       return (
         <div className="text-gray-400">
-          ✓ Asked {minutes ?? '—'} min · promised by {fmtTime(untilAt)} · {arrived ? 'arrived' : 'back at office'}{' '}
+          ✓ Asked {askedMinutes ?? '—'} min · promised by {fmtTime(untilAt)} · {arrived ? 'arrived' : 'back at office'}{' '}
           {fmtTime(reached)} ({verdict})
         </div>
       );
     }
     return (
       <div className="text-gray-400">
-        ✓ Asked {minutes ?? '—'} min · promised by {fmtTime(untilAt)} · no arrival or back-at-office stamp recorded
+        ✓ Asked {askedMinutes ?? '—'} min · promised by {fmtTime(untilAt)} · no arrival or back-at-office stamp recorded
       </div>
     );
   }
   if (untilAt.getTime() > Date.now()) {
     return (
       <div className="text-amber-700">
-        ⏰ Requester asked to wait {minutes ?? '—'} min · asked {fmtTime(askedAt)} · until {fmtTime(untilAt)}
+        ⏰ Requester asked to wait {askedMinutes ?? '—'} min · asked {fmtTime(askedAt)} · until {fmtTime(untilAt)}
       </div>
     );
   }
@@ -1224,6 +1238,7 @@ export function CarPanel({
             <RequesterDelayLine
               until={assignment?.requesterDelayUntil}
               minutes={assignment?.requesterDelayMinutes}
+              askedAt={assignment?.requesterDelayAskedAt}
               releasedAt={assignment?.releasedAt}
               arrivedAt={assignment?.requesterArrivedAt}
               backAtOfficeAt={assignment?.driverBackAtOfficeAt}
