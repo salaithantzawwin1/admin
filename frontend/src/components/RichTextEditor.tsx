@@ -192,22 +192,11 @@ export function RichTextEditor({
   const restartTextBelow = () => {
     if (!selectedImg) return;
     const fig = wrapFigure(selectedImg);
-    // next block after the figure, skipping other empty blocks
-    let node: HTMLElement | null = fig.nextElementSibling as HTMLElement | null;
-    while (node && node.tagName !== 'FIGURE' && node.textContent?.trim() === '' && !node.querySelector('img')) {
-      node = node.nextElementSibling as HTMLElement | null;
-    }
-    let target: HTMLElement;
-    if (node && node.tagName !== 'FIGURE') {
-      target = node.tagName === 'P' || node.tagName === 'DIV' ? node : document.createElement('p');
-      if (target !== node) fig.after(target);
-    } else {
-      target = document.createElement('p');
-      fig.after(target);
-    }
+    const target = document.createElement('p');
     target.style.clear = 'both';
     target.setAttribute('style', 'clear: both');
-    if (target.textContent?.trim() === '') target.append(document.createElement('br'));
+    target.append(document.createElement('br'));
+    fig.after(target);
     ref.current?.focus();
     const sel = window.getSelection();
     sel?.removeAllRanges();
@@ -352,7 +341,7 @@ export function RichTextEditor({
             <ToolBtn label="⬅ ဘယ်" title="ပုံကို ဘယ်ဘက်မှာ ထား၍ စာကို ပုံဘေးတွင် ပတ်စေရန်" onClick={() => setFloat('left')} />
             <ToolBtn label="ညာ ➡" title="ပုံကို ညာဘက်မှာ ထား၍ စာကို ပုံဘေးတွင် ပတ်စေရန်" onClick={() => setFloat('right')} />
             <ToolBtn label="⬌ အလယ်" title="စာကို ပုံဘေးမှ ဖယ်ပြီး ပုံကို အလယ်တွင် ပြန်ထားရန်" onClick={() => setFloat(null)} />
-            <ToolBtn label="⏎ စာပြန်စရန်" title="ပုံအောက်၌ စာအသစ် ပြန်စရန် — ပုံဘေးတွင် ပတ်နေသော စာကို ပုံအောက်သို့ ဆင်းစေရန်" onClick={restartTextBelow} />
+            <ToolBtn label="⏎ ပုံအောက် စာအသစ်ထည့်ရန်" title="ပုံအောက်၌ စာအသစ် ပြန်စရန် — ပုံဘေးတွင် ပတ်နေသော စာကို ပုံအောက်သို့ ဆင်းစေရန်" onClick={restartTextBelow} />
             <span className="w-px h-5 bg-blue-200 mx-0.5" />
             <span className="flex items-center gap-1" title="ပုံ အကျယ် (%)">
               <span className="font-medium text-blue-800">အကျယ်</span>
@@ -372,7 +361,7 @@ export function RichTextEditor({
             </span>
             <ToolBtn label="🗑 ဖျက်ရန်" title="ပုံကို ဖျက်ရန်" onClick={deleteImage} />
           </div>
-          <p className="mt-1 text-blue-900/70">ပုံနောက် စာပိုဒ်တွင် ရိုက်ပါ — စာသည် ပုံဘေးတွင် ပတ်နေမည်။ ပုံမရွေးချင်တော့လျှင် ✕ သို့မဟုတ် Esc ကို နှိပ်ပါ။</p>
+          <p className="mt-1 text-blue-900/70">ပုံဘေးတွင် စာထည့်ရန်: ပုံနောက် စာပိုဒ်တွင် ရိုက်ပါ။ ပုံအောက်တွင် စာထည့်ရန်: ပုံအောက် စာအသစ်ထည့်ရန် ကို နှိပ်ပြီး ရိုက်ပါ — ပုံနောက်။ ပုံမရွေးချင်တော့လျှင် ✕ သို့မဟုတ် Esc ကို နှိပ်ပါ။</p>
         </div>
       ) : null}
       <div
