@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, fetchAll, getToken, hasPermission } from '../api';
 import { Modal } from '../components/Modal';
@@ -269,6 +269,7 @@ export default function Settings() {
   const [histChat, setHistChat] = useState<{ chatId: string; name: string } | null>(null);
   const [histRows, setHistRows] = useState<ChatHistoryRow[] | null>(null);
   const [histError, setHistError] = useState('');
+  const histSeqRef = useRef(0); // only the newest History request may write rows/errors
 
   const loadJoinCounts = useCallback(() => {
     api<JoinCounts>('/settings/telegram/joins/counts').then(setJoinCounts).catch(() => {});
@@ -1798,7 +1799,7 @@ export default function Settings() {
                             items={[
                               {
                                 label: 'History',
-                                onClick: () => { setHistChat({ chatId: j.chatId, name: j.displayName ?? j.chatId }); setHistRows(null); setHistError(''); api<ChatHistoryRow[]>(`/settings/telegram/chats/${encodeURIComponent(j.chatId)}/history`).then((rows) => setHistRows(Array.isArray(rows) ? rows : [])).catch((e) => setHistError(e instanceof Error ? e.message : 'Failed to load bind history')); },
+                                onClick: () => { const seq = histSeqRef.current + 1; histSeqRef.current = seq; setHistChat({ chatId: j.chatId, name: j.displayName ?? j.chatId }); setHistRows(null); setHistError(''); api<ChatHistoryRow[]>(`/settings/telegram/chats/${encodeURIComponent(j.chatId)}/history`).then((rows) => { if (histSeqRef.current === seq) setHistRows(Array.isArray(rows) ? rows : []); }).catch((e) => { if (histSeqRef.current === seq) setHistError(e instanceof Error ? e.message : 'Failed to load bind history'); }); },
                               },
                               ...((j.status === 'PENDING' || j.status === 'APPROVED') && !editing
                                 ? [{
@@ -1958,11 +1959,11 @@ export default function Settings() {
       )}
 
         {histChat && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => setHistChat(null)}>
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => { histSeqRef.current += 1; setHistChat(null); }}>
           <div className="bg-white rounded-xl shadow-xl max-w-2xl w-full max-h-[85vh] overflow-auto p-5" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-3">
               <h3 className="font-semibold text-gray-800">Bind history — {histChat.name} <span className="text-gray-400 font-normal text-sm">chat {histChat.chatId}</span></h3>
-              <Button variant="ghost" onClick={() => setHistChat(null)}><NavGlyph name="x" className="h-4 w-4" /></Button>
+              <Button variant="ghost" onClick={() => { histSeqRef.current += 1; setHistChat(null); }}><NavGlyph name="x" className="h-4 w-4" /></Button>
             </div>
             {histError && <div className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{histError}</div>}
             {!histError && !histRows && <div className="py-10 text-center text-sm text-gray-400" role="status">Loading bind history…</div>}
