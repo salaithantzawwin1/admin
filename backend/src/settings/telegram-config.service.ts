@@ -107,6 +107,11 @@ export class TelegramConfigService {
     return this.telegram.sendTest(chatId);
   }
 
+  /** Counts per status for the Joins tab badges (not capped by the list limit). */
+  joinCounts() {
+    return this.telegram.joinCounts();
+  }
+
   /** Telegram users who /start-ed the bot, waiting for approval. */
   listJoins(status?: string) {
     return this.telegram.listJoins(status);

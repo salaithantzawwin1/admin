@@ -773,6 +773,23 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Status counts for the Settings joins tab badges (not capped by the list limit). */
+  async joinCounts() {
+    const grouped = await this.prisma.telegramJoinRequest.groupBy({
+      by: ['status'],
+      _count: { _all: true },
+    });
+    const counts = { pending: 0, approved: 0, rejected: 0, total: 0 };
+    for (const g of grouped) {
+      const n = g._count._all;
+      counts.total += n;
+      if (g.status === 'PENDING') counts.pending = n;
+      else if (g.status === 'APPROVED') counts.approved = n;
+      else if (g.status === 'REJECTED') counts.rejected = n;
+    }
+    return counts;
+  }
+
   /** Administration: join drafts — by default PENDING; pass status=ALL for everything. */
   async listJoins(status = 'PENDING') {
     const rows = await this.prisma.telegramJoinRequest.findMany({

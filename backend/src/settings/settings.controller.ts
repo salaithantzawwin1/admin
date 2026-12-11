@@ -220,6 +220,13 @@ export class SettingsController {
 
   // ---------------- Telegram join requests (draft → approve) ----------------
 
+  /** Counts per status for the Joins tab badges (not capped by the list limit). */
+  @RequirePermissions(PERMISSIONS.USERS_MANAGE)
+  @Get('telegram/joins/counts')
+  joinCounts() {
+    return this.telegramConfig.joinCounts();
+  }
+
   /** Telegram users who /start-ed the bot, waiting for approval. */
   @RequirePermissions(PERMISSIONS.USERS_MANAGE)
   @Get('telegram/joins')

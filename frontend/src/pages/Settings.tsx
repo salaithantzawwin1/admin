@@ -4,7 +4,7 @@ import { api, fetchAll, getToken, hasPermission } from '../api';
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
-import { Badge, Button, Empty, Input, NumberField, PageHeader, SearchPicker, Select, Textarea } from '../components/ui';
+import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, SearchPicker, Select, Textarea } from '../components/ui';
 import { fmtDate, fmtDateTime } from '../util/yangonTime';
 import { NavGlyph, type NavIconName } from '../components/NavIcons';
 // trained a tab at a time, next to the fleet whose dashboards it reads — lazy so
@@ -36,6 +36,9 @@ interface TelegramConfig {
   odoReject?: { belowDeparture: string; belowLastReturn: string; generic: string };
   driverTemplates?: Record<string, string>;
 }
+
+type JoinStatusFilter = 'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL';
+interface JoinCounts { pending: number; approved: number; rejected: number; total: number }
 
 interface TgJoin {
   id: string;
@@ -236,6 +239,10 @@ export default function Settings() {
 
   // ---------- Telegram join requests (draft → approve / re-assign) ----------
   const [joins, setJoins] = useState<TgJoin[] | null>(null);
+  const [joinsLoading, setJoinsLoading] = useState(false);
+  const [joinSearch, setJoinSearch] = useState('');
+  const [joinBusyId, setJoinBusyId] = useState<string | null>(null);
+  const [joinCounts, setJoinCounts] = useState<JoinCounts | null>(null);
   const [joinStatus, setJoinStatus] = useState<'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL'>('PENDING');
   const [joinUsers, setJoinUsers] = useState<PickUser[]>([]);
   const [joinDrivers, setJoinDrivers] = useState<PickDriver[]>([]);
@@ -250,10 +257,21 @@ export default function Settings() {
   const [histRows, setHistRows] = useState<ChatHistoryRow[] | null>(null);
   const [histError, setHistError] = useState('');
 
+  const loadJoinCounts = useCallback(() => {
+    api<JoinCounts>('/settings/telegram/joins/counts').then(setJoinCounts).catch(() => {});
+  }, []);
+
   const loadJoins = useCallback(() => {
     // always pass the status explicitly — omitting it makes the backend default to PENDING,
     // which broke the "All" tab (it silently showed only pending rows)
-    api<TgJoin[]>(`/settings/telegram/joins?status=${joinStatus}`).then(setJoins).catch(() => setJoins([]));
+    setJoinsLoading(true);
+    api<TgJoin[]>(`/settings/telegram/joins?status=${joinStatus}`)
+      .then((rows) => setJoins(rows))
+      .catch((e) => {
+        setJoins([]);
+        setJoinError(e instanceof Error ? e.message : 'Failed to load join requests');
+      })
+      .finally(() => setJoinsLoading(false));
   }, [joinStatus]);
 
   const load = useCallback(() => {
@@ -535,11 +553,12 @@ export default function Settings() {
       .then((b) => setTgBot({ botUsername: b.botUsername, configured: b.configured }))
       .catch(() => {});
     loadJoins();
+    if (tab === 'joins') loadJoinCounts();
     if (tab === 'telegram' || tab === 'joins') {
       fetchAll<PickUser>('/users').then(setJoinUsers).catch(() => {});
       api<PickDriver[]>('/fleet/drivers').then(setJoinDrivers).catch(() => {});
     }
-  }, [loadJoins, tab]);
+  }, [loadJoins, loadJoinCounts, tab]);
 
   // Driver wording groups: Group -> Sub-group -> fields. Keys/labels/rows match the
   // backend DRIVER_TEMPLATES keys in telegram/driver-templates (grouping only).
@@ -892,7 +911,7 @@ export default function Settings() {
             }`}
             onClick={() => setTab(t.key)}
           >
-            {t.key === 'joins' && joins && joins.length > 0 ? `${t.label} (${joins.length})` : t.label}
+            {t.key === 'joins' && joinCounts && joinCounts.pending > 0 ? `${t.label} (${joinCounts.pending})` : t.label}
           </button>
         ))}
       </div>
@@ -1546,295 +1565,375 @@ export default function Settings() {
       </div>
       )}
 
-      {/* ---------- Tab: Telegram Joins (draft → approve → re-assign) ---------- */}
+      {/* ---------- Tab: Telegram Joins (draft → approve / re-assign) ---------- */}
       {tab === 'joins' && (
-      <div className="bg-white rounded-xl border border-gray-200/80 shadow-card p-5 mb-5">
-        <div className="flex items-center justify-between mb-2">
-          <h2 className="font-semibold text-gray-800">Telegram — Join Requests</h2>
-          <Button variant="ghost" onClick={loadJoins}><NavGlyph name="refresh" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Refresh</Button>
-        </div>
-        <p className="text-sm text-gray-500 mb-3">
-          Anyone who opens <b>{tgBot?.botUsername ? `@${tgBot.botUsername}` : 'the AMS bot'}</b> in Telegram and sends /start lands here as a draft.
-          Approve to link their chat to a system user (or a driver) — until then they receive nothing.
-          Made a wrong link? Open <b>Approved</b> and re-assign the chat to the right account — the previous holder is freed automatically.
-        </p>
-        <div className="flex flex-wrap gap-1 mb-4">
-          {(['PENDING', 'APPROVED', 'REJECTED', 'ALL'] as const).map((s) => (
-            <button
-              key={s}
-              className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
-                joinStatus === s
-                  ? s === 'APPROVED'
-                    ? 'bg-green-50 border-green-300 text-green-700'
-                    : s === 'REJECTED'
-                      ? 'bg-gray-100 border-gray-300 text-gray-600'
-                      : s === 'ALL'
-                        ? 'bg-slate-100 border-slate-300 text-slate-700'
-                        : 'bg-yellow-50 border-yellow-300 text-yellow-800'
-                  : 'border-gray-200 text-gray-500 hover:bg-gray-50'
-              }`}
-              onClick={() => setJoinStatus(s)}
-            >
-              {s === 'ALL' ? 'All' : s.charAt(0) + s.slice(1).toLowerCase()}
-            </button>
-          ))}
-        </div>
-        {joinError && <div className="mb-3 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{joinError}</div>}
-        {joinMsg && <div className="mb-3 text-sm text-green-700 bg-green-50 rounded-lg px-3 py-2">{joinMsg}</div>}
-        {joins && joins.length === 0 && (
-          <div className="text-sm text-gray-400">
-            {joinStatus === 'PENDING' ? 'No pending join requests. (Users appear here after they send /start to the bot.)' : joinStatus === 'ALL' ? 'No join requests recorded yet.' : `No ${joinStatus.toLowerCase()} join requests.`}
-          </div>
-        )}
-        {joins && joins.length > 0 && (
-          <div className="space-y-3">
-            {joins.map((j) => {
-              // smart default: pre-pick the account matching the Telegram @username or display name
-              const pick = joinPick[j.id] ?? (() => {
-                const uname = (j.tgUsername ?? '').trim().toLowerCase();
-                const nm = (j.displayName ?? '').trim().toLowerCase();
-                const free = (chat: string | null | undefined) => !chat || chat === j.chatId;
-                const u = joinUsers.find((x) => (uname ? x.username.toLowerCase() === uname : false) && free(x.telegramChatId))
-                  ?? joinUsers.find((x) => (nm ? x.fullName.toLowerCase() === nm : false) && free(x.telegramChatId));
-                if (u) return { kind: 'user' as const, id: u.id };
-                const d = joinDrivers.find((x) => (uname ? (x.telegramUsername ?? '').toLowerCase() === uname : false) && free(x.telegramChatId))
-                  ?? joinDrivers.find((x) => (nm ? x.name.toLowerCase() === nm : false) && free(x.telegramChatId));
-                if (d) return { kind: 'driver' as const, id: d.id };
-                return { kind: 'user' as const, id: '' };
-              })();
-              // only a pending draft is pre-picked; an approved chat is already linked
-              const autoPicked = j.status === 'PENDING' && !joinPick[j.id] && !!pick.id;
-              const editing = !!joinEditing[j.id]; // pickers stay hidden until the admin clicks Assign / Re-assign
-              const same = !!j.bound && j.bound.kind === pick.kind && j.bound.id === pick.id;
-              const isReassign = j.status === 'APPROVED';
-              // an account that already owns ANOTHER chat — offering it would fail at approve-time
-              const userTaken = (u: PickUser) => !!u.telegramChatId && u.telegramChatId !== j.chatId;
-              const driverTaken = (d: PickDriver) => !!d.telegramChatId && d.telegramChatId !== j.chatId;
-              const roleLabel = (u: PickUser) => (u.userRoles?.length ? u.userRoles.map((r) => r.role.name.replace(/_/g, ' ')).join(', ') : 'no role');
-              const pickError = (() => {
-                if (!pick.id) return null;
-                if (pick.kind === 'user') {
-                  const u = joinUsers.find((x) => x.id === pick.id);
-                  if (u && userTaken(u)) return 'already linked to another chat — pick someone else or unbind them first';
-                  if (u && u.status && u.status !== 'ACTIVE') return 'user is not ACTIVE';
-                } else {
-                  const d = joinDrivers.find((x) => x.id === pick.id);
-                  if (d && driverTaken(d)) return 'already linked to another chat — pick another driver or unbind first';
-                }
-                return null;
-              })();
-              return (
-                <div key={j.id} className="border border-gray-200 rounded-xl p-3.5 transition-colors hover:border-gray-300">
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                    <div className="flex min-w-0 items-start gap-3">
-                      <span
-                        className={`grid h-10 w-10 shrink-0 place-items-center rounded-full text-sm font-semibold ${joinAvatarColor(j.chatId)}`}
-                        aria-hidden="true"
-                      >
-                        {(j.displayName ?? '?').trim().charAt(0).toUpperCase() || '?'}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="text-sm font-semibold text-gray-800">
-                            {j.displayName ?? 'Telegram user'}
-                          </span>
-                          {j.tgUsername ? (
-                            <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
-                              @{j.tgUsername}
-                            </span>
-                          ) : (
-                            <span
-                              className="rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-[11px] font-medium text-gray-500"
-                              title="This Telegram account has no public @username — the chat id below is the reliable key"
-                            >
-                              no @username
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-gray-500">
-                          <span>
-                            Telegram chat{' '}
-                            <span className="font-mono text-[10.5px] text-gray-400 select-all" title="Telegram chat id">
-                              {j.chatId}
-                            </span>
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span title={fmtDateTime(j.createdAt)}>
-                            {j.status === 'PENDING' ? 'asked' : 'requested'} {fmtDateTime(j.createdAt)}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
-                        j.status === 'APPROVED' ? 'bg-green-100 text-green-700' : j.status === 'REJECTED' ? 'bg-gray-200 text-gray-500' : 'bg-yellow-100 text-yellow-800'
-                      }`}>{j.status}</span>
-                      <button
-                        className="text-xs text-blue-600 hover:underline"
-                        onClick={async () => {
-                          setHistChat({ chatId: j.chatId, name: j.displayName ?? j.chatId });
-                          setHistRows(null);
-                          setHistError('');
-                          try {
-                            setHistRows(await api<ChatHistoryRow[]>(`/settings/telegram/chats/${j.chatId}/history`));
-                          } catch (e) {
-                            setHistError(e instanceof Error ? e.message : 'History failed');
-                            setHistChat(null);
-                          }
-                        }}
-                      >History</button>
-                      {j.status !== 'APPROVED' && (
-                        <button
-                          className="text-xs text-red-600 hover:underline"
-                          title="Remove this join request from the list permanently"
-                          onClick={() => setDeleteJoin(j)}
-                        >Delete</button>
-                      )}
-                    </div>
-                  </div>
-                  {j.status === 'APPROVED' && j.bound && (
-                    <div className="text-xs text-gray-600 mb-2">
-                      Linked to: <b>{j.bound.name}</b> ({j.bound.kind === 'driver' ? 'Driver' : 'System user'})
-                      {j.bound.telegramUsername ? <span className="text-gray-400"> · recorded @{j.bound.telegramUsername}</span> : null}
-                    </div>
-                  )}
-                  {j.status === 'REJECTED' && (
-                    <div className="text-xs text-gray-500 mb-2">Rejected — they can send /start again any time to re-open their request.</div>
-                  )}
-                  {j.status !== 'REJECTED' && (
-                  <div className="space-y-2">
-                  {!editing && (
-                  <>
-                  {j.status === 'APPROVED' && j.bound && (
-                    <div className="flex flex-wrap gap-2 items-center">
-                      <button
-                        className="text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg px-3 py-1.5 transition-colors"
-                        onClick={() => setJoinEditing({ ...joinEditing, [j.id]: true })}
-                      >
-                        <NavGlyph name="transfer" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Re-assign this chat…
-                      </button>
-                      <button
-                        className="text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg px-3 py-1.5 transition-colors"
-                        onClick={() => {
-                          setJoinError(''); setJoinMsg('');
-                          setUnbindJoin(j);
-                        }}
-                      >
-                        <NavGlyph name="key" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Unbind
-                      </button>
-                    </div>
-                  )}
-                  {j.status === 'PENDING' && (
-                    <button
-                      className="text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg px-3 py-1.5 transition-colors"
-                      onClick={() => setJoinEditing({ ...joinEditing, [j.id]: true })}
-                    >
-                      {pick.id
-                        ? `Assign to ${pick.kind === 'user' ? joinUsers.find((u) => u.id === pick.id)?.fullName : joinDrivers.find((d) => d.id === pick.id)?.name}…`
-                        : 'Assign to system…'}
-                    </button>
-                  )}
-                  </>
-                  )}
-                  {editing && (
-                  <>
-                    <div className="flex flex-wrap gap-2 items-center">
-                      <select
-                        className="border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white"
-                        value={pick.kind}
-                        onChange={(e) => setJoinPick({ ...joinPick, [j.id]: { ...pick, kind: e.target.value as 'user' | 'driver', id: '' } })}
-                      >
-                        <option value="user">System user</option>
-                        <option value="driver">Driver</option>
-                      </select>
-                      {pick.kind === 'user' ? (
-                        <div className="w-full sm:w-[320px]">
-                          <SearchPicker
-                            items={joinUsers}
-                            value={pick.id}
-                            onChange={(id) => setJoinPick({ ...joinPick, [j.id]: { ...pick, id } })}
-                            keyOf={(u) => u.id}
-                            label={(u) => `${u.fullName} (${u.username})${u.userRoles?.length ? ` · ${roleLabel(u)}` : ''}`}
-                            placeholder="Type a name or username…"
-                            notFound="No user matches."
-                            isDisabled={(u) => userTaken(u)}
-                            hint={(u) => (userTaken(u) ? '· already linked' : undefined)}
-                          />
-                        </div>
-                      ) : (
-                        <div className="w-full sm:w-[320px]">
-                          <SearchPicker
-                            items={joinDrivers}
-                            value={pick.id}
-                            onChange={(id) => setJoinPick({ ...joinPick, [j.id]: { ...pick, id } })}
-                            keyOf={(d) => d.id}
-                            label={(d) => `${d.name}${d.vehicles?.length ? ` · ${d.vehicles.map((v) => v.vehicleNo).join(', ')}` : ''}`}
-                            placeholder="Type a driver name…"
-                            notFound="No driver matches."
-                            isDisabled={(d) => driverTaken(d)}
-                            hint={(d) => (driverTaken(d) ? '· already linked' : undefined)}
-                          />
-                        </div>
-                      )}
-                    </div>
-                    {pickError && (
-                      <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2"><NavGlyph name="alert" className="mr-1 inline-block h-4 w-4 align-[-2px]" />{pickError}</div>
-                    )}
-                    {autoPicked && !pickError && (
-                      <div className="text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
-                        <NavGlyph name="eye" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Pre-picked from the Telegram name — confirm it is the right person, then Approve.
-                      </div>
-                    )}
-                    <div className="flex flex-wrap gap-2 items-center">
-                      <Button
-                        disabled={!pick.id || same || !!pickError}
-                        onClick={async () => {
-                          setJoinError(''); setJoinMsg('');
-                          const body = pick.kind === 'user' ? { userId: pick.id } : { driverId: pick.id };
-                          const targetName = pick.kind === 'user' ? joinUsers.find((u) => u.id === pick.id)?.fullName : joinDrivers.find((d) => d.id === pick.id)?.name;
-                          try {
-                            const res = await api<{ moved?: string | null; to?: string }>(
-                              isReassign ? `/settings/telegram/joins/${j.id}/reassign` : `/settings/telegram/joins/${j.id}/approve`,
-                              { method: 'POST', body },
-                            );
-                            setJoinMsg(isReassign
-                              ? `Re-assigned to ${res.to ?? targetName}${res.moved ? ` — moved from ${res.moved}` : ''}.`
-                              : `Approved — linked to ${targetName}`);
-                            loadJoins();
-                          } catch (e) {
-                            setJoinError(e instanceof Error ? e.message : (isReassign ? 'Re-assign failed' : 'Approve failed'));
-                          }
-                        }}
-                      >
-                        {isReassign ? 'Re-assign' : 'Approve & link'}
-                      </Button>
-                      {j.status !== 'APPROVED' && (
-                      <Button
-                        variant="ghost"
-                        onClick={async () => {
-                          setJoinError(''); setJoinMsg('');
-                          try {
-                            await api(`/settings/telegram/joins/${j.id}/reject`, { method: 'POST' });
-                            setJoinMsg('Request rejected.');
-                            loadJoins();
-                          } catch (e) {
-                            setJoinError(e instanceof Error ? e.message : 'Reject failed');
-                          }
-                        }}
-                      >
-                        Reject
-                      </Button>
-                      )}
-                    </div>
-                  </>
-                  )}
-                  </div>
+        <div className="space-y-4">
+          <Card className="p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold text-gray-900">Telegram — Join Requests</h2>
+                <p className="mt-1 max-w-2xl text-sm leading-6 text-gray-500">
+                  Anyone who opens <span className="font-medium text-gray-700">@glgadmin_bot</span> in Telegram and sends /start lands here as a draft.
+                  Approve to link their chat to a system user (or a driver) — until then they receive nothing.
+                  Made a wrong link? Open <button type="button" className="font-medium text-blue-700 underline-offset-2 hover:underline" onClick={() => setJoinStatus('APPROVED')}>Approved</button> and
+                  re-assign the chat to the right account — the previous holder is freed automatically.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <input
+                    value={joinSearch}
+                    onChange={(e) => setJoinSearch(e.target.value)}
+                    placeholder="Search name, @username or chat id"
+                    aria-label="Search join requests"
+                    className="w-64 max-w-full rounded-lg border border-gray-300 bg-white px-3 py-1.5 pr-8 text-sm placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                  />
+                  {joinSearch && (
+                    <button type="button" aria-label="Clear search" onClick={() => setJoinSearch('')} className="absolute right-1 top-1/2 -translate-y-1/2 rounded px-1 text-gray-400 hover:text-gray-700">✕</button>
                   )}
                 </div>
+                <Button variant="ghost" onClick={() => { loadJoins(); loadJoinCounts(); }} disabled={joinsLoading}>
+                  <NavGlyph name="refresh" className={joinsLoading ? 'animate-spin' : undefined} />
+                  {joinsLoading ? 'Refreshing…' : 'Refresh'}
+                </Button>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Join request status">
+              {([
+                { key: 'PENDING', label: 'Pending', active: 'bg-amber-100 text-amber-900 border-amber-300', idle: 'bg-white text-gray-600 border-gray-300 hover:border-amber-400 hover:text-amber-800' },
+                { key: 'APPROVED', label: 'Approved', active: 'bg-emerald-100 text-emerald-900 border-emerald-300', idle: 'bg-white text-gray-600 border-gray-300 hover:border-emerald-400 hover:text-emerald-800' },
+                { key: 'REJECTED', label: 'Rejected', active: 'bg-rose-100 text-rose-900 border-rose-300', idle: 'bg-white text-gray-600 border-gray-300 hover:border-rose-400 hover:text-rose-800' },
+                { key: 'ALL', label: 'All', active: 'bg-slate-800 text-white border-slate-800', idle: 'bg-white text-gray-600 border-gray-300 hover:border-slate-500 hover:text-slate-900' },
+              ] as const).map((t) => {
+                const count = t.key === 'PENDING' ? joinCounts?.pending : t.key === 'APPROVED' ? joinCounts?.approved : t.key === 'REJECTED' ? joinCounts?.rejected : joinCounts?.total;
+                const selected = joinStatus === t.key;
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => setJoinStatus(t.key)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${selected ? t.active : t.idle}`}
+                  >
+                    {selected && <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current" />}
+                    {t.label}
+                    {count !== undefined && (
+                      <span className={`rounded-full px-1.5 py-0.5 text-[11px] font-semibold leading-none ${selected ? 'bg-white/70 text-gray-800' : 'bg-gray-100 text-gray-600'}`}>{count}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </Card>
+
+          {joinMsg && (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800" role="status">
+              <span className="min-w-0">{joinMsg}</span>
+              <button type="button" aria-label="Dismiss" onClick={() => setJoinMsg('')} className="shrink-0 rounded px-1 text-emerald-600 hover:text-emerald-900">✕</button>
+            </div>
+          )}
+          {joinError && (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">
+              <span className="min-w-0"><NavGlyph name="alert" className="mr-1 inline-block h-4 w-4 align-[-2px]" />{joinError}</span>
+              <button type="button" aria-label="Dismiss" onClick={() => setJoinError('')} className="shrink-0 rounded px-1 text-red-500 hover:text-red-900">✕</button>
+            </div>
+          )}
+
+          {joinsLoading ? (
+            <Card className="p-5" aria-busy="true">
+              <div className="space-y-3" aria-hidden>
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="flex animate-pulse items-center gap-3 rounded-lg border border-gray-100 p-3">
+                    <div className="h-10 w-10 shrink-0 rounded-full bg-gray-200" />
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="h-3.5 w-40 rounded bg-gray-200" />
+                      <div className="h-3 w-64 max-w-full rounded bg-gray-100" />
+                    </div>
+                    <div className="h-6 w-20 rounded-full bg-gray-200" />
+                  </div>
+                ))}
+              </div>
+              <p className="mt-3 text-center text-sm text-gray-400">Loading join requests…</p>
+            </Card>
+          ) : !joins || joins.length === 0 ? (
+            <Card className="p-5">
+              <Empty
+                label={
+                  joinStatus === 'PENDING'
+                    ? 'No pending join requests. New requests appear here as soon as someone sends /start to the bot.'
+                    : joinStatus === 'APPROVED'
+                      ? 'No approved links yet.'
+                      : joinStatus === 'REJECTED'
+                        ? 'No rejected join requests.'
+                        : 'No join requests recorded yet.'
+                }
+              />
+            </Card>
+          ) : (() => {
+            const q = joinSearch.trim().toLowerCase();
+            const visible = q
+              ? joins.filter((j) =>
+                  [j.displayName, j.tgUsername, j.chatId, j.bound?.name]
+                    .filter(Boolean)
+                    .some((v) => String(v).toLowerCase().includes(q)),
+                )
+              : joins;
+            if (visible.length === 0) {
+              return (
+                <Card className="p-5">
+                  <Empty label={`No join requests match “${joinSearch.trim()}”.`} />
+                  <div className="flex justify-center pb-4">
+                    <Button variant="ghost" onClick={() => setJoinSearch('')}>Clear search</Button>
+                  </div>
+                </Card>
               );
-            })}
-          </div>
-        )}
+            }
+            return (
+              <div className="space-y-3">
+                {visible.map((j) => {
+                  const editing = !!joinEditing[j.id];
+                  // smart default: pre-pick the account matching the Telegram @username or display name
+                  const pick = joinPick[j.id] ?? (() => {
+                    const uname = (j.tgUsername ?? '').trim().toLowerCase();
+                    const nm = (j.displayName ?? '').trim().toLowerCase();
+                    const free = (chat: string | null | undefined) => !chat || chat === j.chatId;
+                    const u = joinUsers.find((x) => (uname ? x.username.toLowerCase() === uname : false) && free(x.telegramChatId))
+                      ?? joinUsers.find((x) => (nm ? x.fullName.toLowerCase() === nm : false) && free(x.telegramChatId));
+                    if (u) return { kind: 'user' as const, id: u.id };
+                    const d = joinDrivers.find((x) => (uname ? (x.telegramUsername ?? '').toLowerCase() === uname : false) && free(x.telegramChatId))
+                      ?? joinDrivers.find((x) => (nm ? x.name.toLowerCase() === nm : false) && free(x.telegramChatId));
+                    if (d) return { kind: 'driver' as const, id: d.id };
+                    return { kind: 'user' as const, id: '' };
+                  })();
+                  const autoPicked = j.status === 'PENDING' && !joinPick[j.id] && !!pick.id;
+                  const userTaken = (u: PickUser) => !!u.telegramChatId && u.telegramChatId !== j.chatId;
+                  const driverTaken = (d: PickDriver) => !!d.telegramChatId && d.telegramChatId !== j.chatId;
+                  const roleLabel = (u: PickUser) => (u.userRoles?.length ? u.userRoles.map((r) => r.role.name.replace(/_/g, ' ')).join(', ') : 'no role');
+                  const same = !!j.bound && j.bound.kind === pick.kind && j.bound.id === pick.id;
+                  const pickError = (() => {
+                    if (!pick.id) return null;
+                    if (pick.kind === 'user') {
+                      const u = joinUsers.find((x) => x.id === pick.id);
+                      if (u && userTaken(u)) return 'already linked to another chat — pick someone else or unbind them first';
+                      if (u && u.status && u.status !== 'ACTIVE') return 'user is not ACTIVE';
+                    } else {
+                      const d = joinDrivers.find((x) => x.id === pick.id);
+                      if (d && driverTaken(d)) return 'already linked to another chat — pick another driver or unbind first';
+                    }
+                    return null;
+                  })();
+                  const statusMeta =
+                    j.status === 'APPROVED'
+                      ? { cls: 'bg-emerald-50 text-emerald-700 border-emerald-200', label: 'Approved' }
+                      : j.status === 'REJECTED'
+                        ? { cls: 'bg-rose-50 text-rose-700 border-rose-200', label: 'Rejected' }
+                        : j.status === 'SUPERSEDED'
+                          ? { cls: 'bg-violet-50 text-violet-700 border-violet-200', label: 'Superseded (already linked via code)' }
+                          : { cls: 'bg-amber-50 text-amber-700 border-amber-200', label: 'Pending' };
+                  const boundInfo = j.status === 'APPROVED'
+                    ? j.bound
+                      ? `Linked to: ${j.bound.name} (${j.bound.kind === 'user' ? 'System user' : 'Driver'})${j.tgUsername ? ` · recorded @${j.tgUsername}` : ''}`
+                      : 'Approved — no live link found (the holder was unlinked elsewhere). Re-assign or unbind to fix it.'
+                    : j.status === 'REJECTED'
+                      ? 'Rejected — this chat was not linked. If they send /start again they appear as a new request.'
+                      : j.status === 'SUPERSEDED'
+                        ? 'Superseded — this chat linked itself with a bind code, so no action is needed here.'
+                        : 'Waiting — approve to link this chat to a system user or a driver before it receives anything.';
+                  const busy = joinBusyId === j.id;
+                  const borderCls = j.status === 'APPROVED' ? 'border-l-emerald-400' : j.status === 'REJECTED' ? 'border-l-rose-300' : j.status === 'SUPERSEDED' ? 'border-l-violet-300' : 'border-l-amber-400';
+                  return (
+                    <Card key={j.id} className={`p-4 border-l-4 ${borderCls}`}>
+                      <div className="flex flex-wrap items-start gap-3">
+                        <span
+                          aria-hidden
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white"
+                          style={{ backgroundColor: joinAvatarColor(j.chatId) }}
+                        >
+                          {(j.displayName ?? '?').trim().charAt(0).toUpperCase() || '?'}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="truncate text-sm font-semibold text-gray-900">{j.displayName ?? 'Unknown Telegram user'}</span>
+                            {j.tgUsername ? (
+                              <span className="rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-700">@{j.tgUsername}</span>
+                            ) : (
+                              <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-500">no @username</span>
+                            )}
+                            <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${statusMeta.cls}`}>{statusMeta.label}</span>
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-500">
+                            <span>
+                              Telegram chat <span className="font-mono select-all text-gray-600">{j.chatId}</span>
+                            </span>
+                            <span aria-hidden>·</span>
+                            <span>{j.status === 'PENDING' ? 'asked' : 'requested'} {fmtDate(j.createdAt)}</span>
+                            <span aria-hidden>·</span>
+                            <span>{relTime(j.createdAt)}</span>
+                          </div>
+                          <p className="mt-1.5 text-sm text-gray-600">{boundInfo}</p>
+                        </div>
+                        <div className="flex shrink-0 flex-wrap items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => { setHistChat({ chatId: j.chatId, name: j.displayName ?? j.chatId }); setHistRows(null); setHistError(''); }}
+                            className="rounded-md px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                          >
+                            History
+                          </button>
+                          {j.status !== 'APPROVED' && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => setDeleteJoin(j)}
+                              className="rounded-md px-2 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {(j.status === 'PENDING' || j.status === 'APPROVED') && !editing && (
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          <Button
+                            disabled={busy}
+                            onClick={() => setJoinEditing((p) => ({ ...p, [j.id]: true }))}
+                          >
+                            <NavGlyph name="transfer" />
+                            {j.status === 'APPROVED'
+                              ? `Re-assign this chat${j.bound ? ` — currently ${j.bound.name}` : ''}…`
+                              : `Assign to ${pick.id ? (pick.kind === 'user' ? joinUsers.find((u) => u.id === pick.id)?.fullName : joinDrivers.find((d) => d.id === pick.id)?.name) : 'system'}…`}
+                          </Button>
+                          {j.status === 'APPROVED' && (
+                            <Button variant="danger" disabled={busy} onClick={() => setUnbindJoin(j)}>
+                              Unbind
+                            </Button>
+                          )}
+                        </div>
+                      )}
+
+                      {editing && (
+                        <div className="mt-3 space-y-2 rounded-lg border border-gray-200 bg-gray-50/70 p-3">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="text-xs font-medium text-gray-600" htmlFor={`join-kind-${j.id}`}>Link this chat to</label>
+                            <select
+                              id={`join-kind-${j.id}`}
+                              className="rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                              value={pick.kind}
+                              onChange={(e) => setJoinPick({ ...joinPick, [j.id]: { ...pick, kind: e.target.value as 'user' | 'driver', id: '' } })}
+                            >
+                              <option value="user">System user</option>
+                              <option value="driver">Driver</option>
+                            </select>
+                            {pick.kind === 'user' ? (
+                              <div className="w-full sm:w-[320px]">
+                                <SearchPicker
+                                  items={joinUsers}
+                                  value={pick.id}
+                                  onChange={(id) => setJoinPick({ ...joinPick, [j.id]: { ...pick, id } })}
+                                  keyOf={(u) => u.id}
+                                  label={(u) => `${u.fullName} (${u.username})${u.userRoles?.length ? ` · ${roleLabel(u)}` : ''}`}
+                                  placeholder="Type a name or username…"
+                                  notFound="No user matches."
+                                  isDisabled={(u) => userTaken(u)}
+                                  hint={(u) => (userTaken(u) ? '· already linked' : undefined)}
+                                />
+                              </div>
+                            ) : (
+                              <div className="w-full sm:w-[320px]">
+                                <SearchPicker
+                                  items={joinDrivers}
+                                  value={pick.id}
+                                  onChange={(id) => setJoinPick({ ...joinPick, [j.id]: { ...pick, id } })}
+                                  keyOf={(d) => d.id}
+                                  label={(d) => `${d.name}${d.vehicles?.length ? ` · ${d.vehicles.map((v) => v.vehicleNo).join(', ')}` : ''}`}
+                                  placeholder="Type a driver name…"
+                                  notFound="No driver matches."
+                                  isDisabled={(d) => driverTaken(d)}
+                                  hint={(d) => (driverTaken(d) ? '· already linked' : undefined)}
+                                />
+                              </div>
+                            )}
+                            <Button
+                              variant="ghost"
+                              disabled={busy}
+                              onClick={() => { setJoinEditing((p) => ({ ...p, [j.id]: false })); setJoinError(''); }}
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                          {pickError && (
+                            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" role="alert">
+                              <NavGlyph name="alert" className="mr-1 inline-block h-4 w-4 align-[-2px]" />{pickError}
+                            </div>
+                          )}
+                          {autoPicked && !pickError && (
+                            <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
+                              <NavGlyph name="eye" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Pre-picked from the Telegram name — confirm it is the right person, then {j.status === 'APPROVED' ? 'Re-assign' : 'Approve'}.
+                            </div>
+                          )}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              disabled={!pick.id || same || !!pickError || busy}
+                              onClick={async () => {
+                                setJoinError(''); setJoinMsg('');
+                                setJoinBusyId(j.id);
+                                const body = pick.kind === 'user' ? { userId: pick.id } : { driverId: pick.id };
+                                const targetName = pick.kind === 'user' ? joinUsers.find((u) => u.id === pick.id)?.fullName : joinDrivers.find((d) => d.id === pick.id)?.name;
+                                try {
+                                  if (j.status === 'APPROVED') {
+                                    const res = await api<{ moved: string | null; to: string }>(`/settings/telegram/joins/${j.id}/reassign`, { method: 'POST', body });
+                                    setJoinMsg(`Re-assigned — chat moved from ${res.moved ?? 'unlinked'} to ${res.to}.`);
+                                  } else {
+                                    await api(`/settings/telegram/joins/${j.id}/approve`, { method: 'POST', body });
+                                    setJoinMsg(`Approved — linked to ${targetName ?? 'the picked account'}. They will receive Telegram notifications now.`);
+                                  }
+                                  setJoinEditing((p) => ({ ...p, [j.id]: false }));
+                                  loadJoins(); loadJoinCounts();
+                                } catch (e) {
+                                  setJoinError(e instanceof Error ? e.message : 'Action failed');
+                                } finally {
+                                  setJoinBusyId(null);
+                                }
+                              }}
+                            >
+                              {busy ? 'Working…' : j.status === 'APPROVED' ? 'Re-assign' : 'Approve & link'}
+                            </Button>
+                            {j.status === 'PENDING' && (
+                              <Button
+                                variant="danger"
+                                disabled={busy}
+                                onClick={async () => {
+                                  setJoinError(''); setJoinMsg('');
+                                  setJoinBusyId(j.id);
+                                  try {
+                                    await api(`/settings/telegram/joins/${j.id}/reject`, { method: 'POST' });
+                                    setJoinMsg(`Rejected — ${j.displayName ?? 'that chat'} was not linked.`);
+                                    setJoinEditing((p) => ({ ...p, [j.id]: false }));
+                                    loadJoins(); loadJoinCounts();
+                                  } catch (e) {
+                                    setJoinError(e instanceof Error ? e.message : 'Reject failed');
+                                  } finally {
+                                    setJoinBusyId(null);
+                                  }
+                                }}
+                              >
+                                Reject
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </Card>
+                  );
+                })}
+              </div>
+            );
+          })()}
+        </div>
+      )}
 
         {histChat && (
         <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => setHistChat(null)}>
@@ -1893,8 +1992,6 @@ export default function Settings() {
           </div>
         </div>
         )}
-      </div>
-      )}
 
       {/* ---------- Tab: Telegram (bot config) ---------- */}
       {tab === 'odometer' && (
@@ -2188,7 +2285,7 @@ export default function Settings() {
               const res = await api<{ unbound: string }>(`/settings/telegram/joins/${unbindJoin.id}/unbind`, { method: 'POST' });
               setUnbindJoin(null);
               setJoinMsg(`Unbound — released from ${res.unbound}. The join is back in Pending.`);
-              loadJoins();
+              loadJoins(); loadJoinCounts();
             } catch (e) {
               setJoinError(e instanceof Error ? e.message : 'Unbind failed');
               throw e; // dialog stays open, error shown inside
@@ -2215,7 +2312,7 @@ export default function Settings() {
               await api(`/settings/telegram/joins/${deleteJoin.id}`, { method: 'DELETE' });
               setDeleteJoin(null);
               setJoinMsg('Join request deleted.');
-              loadJoins();
+              loadJoins(); loadJoinCounts();
             } catch (e) {
               setJoinError(e instanceof Error ? e.message : 'Delete failed');
               throw e; // dialog stays open, error shown inside
