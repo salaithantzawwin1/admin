@@ -270,6 +270,7 @@ export default function Settings() {
   const [histRows, setHistRows] = useState<ChatHistoryRow[] | null>(null);
   const [histError, setHistError] = useState('');
   const histSeqRef = useRef(0); // only the newest History request may write rows/errors
+  const joinsSeqRef = useRef(0); // only the newest Joins list request may write rows/total/error
 
   const loadJoinCounts = useCallback(() => {
     api<JoinCounts>('/settings/telegram/joins/counts').then(setJoinCounts).catch(() => {});
@@ -279,15 +280,18 @@ export default function Settings() {
     // always pass the status explicitly — omitting it makes the backend default to PENDING,
     // which broke the "All" tab (it silently showed only pending rows)
     setJoinsLoading(true);
+    const seq = joinsSeqRef.current + 1;
+    joinsSeqRef.current = seq;
     const qs = new URLSearchParams({ status: joinStatus, page: String(joinPage), pageSize: String(joinPageSize) });
     if (joinSearchQ) qs.set('q', joinSearchQ);
     api<JoinsPage>(`/settings/telegram/joins?${qs.toString()}`)
-      .then((pg) => { setJoins(pg.rows); setJoinTotal(pg.total); })
+      .then((pg) => { if (joinsSeqRef.current === seq) { setJoins(pg.rows); setJoinTotal(pg.total); } })
       .catch((e) => {
+        if (joinsSeqRef.current !== seq) return;
         setJoins([]);
         setJoinError(e instanceof Error ? e.message : 'Failed to load join requests');
       })
-      .finally(() => setJoinsLoading(false));
+      .finally(() => { if (joinsSeqRef.current === seq) setJoinsLoading(false); });
   }, [joinStatus, joinPage, joinPageSize, joinSearchQ]);
 
   const load = useCallback(() => {
