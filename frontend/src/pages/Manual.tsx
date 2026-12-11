@@ -49,6 +49,42 @@ interface SearchHit {
 
 const titleOf = (t: { titleEn: string; titleMm: string | null }) => t.titleMm || t.titleEn;
 
+/**
+ * Page body. An <img> cannot send the session header, so every screenshot is
+ * pointed at a short-lived media ticket (the same mechanism the announcement
+ * attachments use) instead of the bare download URL.
+ */
+function ManualBody({ html }: { html: string }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const root = ref.current;
+    if (!root) return;
+    let alive = true;
+    const shots = [...root.querySelectorAll('img')].filter((img) =>
+      (img.getAttribute('src') ?? '').startsWith('/api/attachments/'),
+    );
+    for (const img of shots) {
+      const path = img.getAttribute('src')!;
+      api<{ url: string }>('/auth/media-ticket', { method: 'POST', body: { path } })
+        .then((res) => {
+          if (alive) img.src = res.url;
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      alive = false;
+    };
+  }, [html]);
+  return (
+    <div
+      ref={ref}
+      className="rich-content mt-4 text-[15px] leading-7 text-gray-800 [&_img]:my-3 [&_img]:max-w-full [&_img]:rounded-lg [&_img]:ring-1 [&_img]:ring-gray-200"
+      // sanitized on write (allow-list + attachment-only images)
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}
+
 /** Mark every occurrence of the term in a plain-text snippet. */
 function Highlight({ text, term }: { text: string; term: string }) {
   const q = term.trim();
@@ -344,11 +380,7 @@ export default function Manual() {
                 {page.section.titleMm && page.section.titleMm !== page.section.titleEn && (
                   <div className="mt-0.5 text-sm text-gray-500">{page.section.titleEn}</div>
                 )}
-                <div
-                  className="rich-content mt-4 text-[15px] leading-7 text-gray-800"
-                  // sanitized on write (allow-list + attachment-only images)
-                  dangerouslySetInnerHTML={{ __html: page.section.bodyHtml }}
-                />
+                <ManualBody html={page.section.bodyHtml} />
                 <div className="mt-6 border-t border-gray-100 pt-3 text-xs text-gray-400">
                   နောက်ဆုံး ပြင်ဆင်ချိန် — {fmtDateTime(page.section.updatedAt)}
                   {page.section.updatedByName ? ` · ${page.section.updatedByName}` : ''}

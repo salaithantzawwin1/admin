@@ -68,7 +68,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       const saved = (await res.json()) as { id: string; filename: string };
       const alt = saved.filename.replace(/["<>]/g, '');
       editorApi.current?.insertHtml(`<p><img src="/api/attachments/${saved.id}/download" alt="${alt}" /></p>`);
-      toast('Screenshot added — save the page to keep it');
+      toast('Screenshot added — it shows on the page after you save');
     } catch (e) {
       setError((e as Error).message || 'Upload failed');
     } finally {
@@ -158,6 +158,9 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           <div>
             <span className="mb-1 block text-xs font-medium text-gray-600">Content</span>
             <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} />
+            <p className="mt-1 text-xs text-gray-500">
+              Screenshot ကို Save ပြီးမှ စာမျက်နှာတွင် မြင်ရမည်။ (Editor ထဲတွင် ပုံအညွှန်း ပေါ်မည် မဟုတ်ပါ။)
+            </p>
           </div>
         </div>
       )}
