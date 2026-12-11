@@ -244,6 +244,12 @@ html::-webkit-scrollbar-thumb:hover {
 .rich-content figure > img[width="100%"] { width: 100% !important; }
 
 .rich-content figure:has(> img[width]) { width: fit-content !important; max-width: 100% !important; margin-left: auto !important; margin-right: auto !important; }
+/* Floated figures: text wraps beside them. The shrink-wrap rule above would
+   centre any figure carrying a width attribute, so floated ones opt out —
+   otherwise the following paragraph starts under the picture, not beside it. */
+.rich-content figure[style*="float: left"]:has(> img[width]), .rich-content figure[style*="float: right"]:has(> img[width]) { margin-left: 0 !important; margin-right: 0 !important; }
+.rich-content figure[style*="float: left"]:has(> img[width]) { margin-right: 1em !important; }
+.rich-content figure[style*="float: right"]:has(> img[width]) { margin-left: 1em !important; }
 
 /* "Restart text below" marker (editor button): the next block starts under
    a floated figure instead of wrapping beside it. No space of its own. */
