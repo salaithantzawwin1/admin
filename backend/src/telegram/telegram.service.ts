@@ -2387,8 +2387,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (!requestId) return;
     try {
       const done = await this.prisma.$transaction(async (tx: {
-        requestDocument: { findUnique: (a: unknown) => Promise<{ status: string; docNumber: string; requesterId: string; carRequest?: { endDate?: Date | null } | null; carAssignment?: { releasedAt?: Date | null; driverBackAtOfficeAt?: Date | null; vehicleId?: string | null; driverId?: string | null; trip?: { status: string; endMileage?: number | null } | null } | null } | null>; update: (a: unknown) => Promise<unknown> };
+        requestDocument: { findUnique: (a: unknown) => Promise<{ status: string; docNumber: string; requesterId: string; carRequest?: { endDate?: Date | null } | null; carAssignment?: { id?: string; releasedAt?: Date | null; driverBackAtOfficeAt?: Date | null; vehicleId?: string | null; driverId?: string | null; trip?: { status: string; endMileage?: number | null } | null } | null } | null>; update: (a: unknown) => Promise<unknown> };
         carRequest: { update: (a: unknown) => Promise<unknown> };
+        carAssignment: { update: (a: unknown) => Promise<unknown> };
       }) => {
         const r = await tx.requestDocument.findUnique({
           where: { id: requestId },
@@ -2396,7 +2397,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             status: true, docNumber: true, requesterId: true,
             carRequest: { select: { endDate: true } },
             carAssignment: {
-              select: { releasedAt: true, driverBackAtOfficeAt: true, vehicleId: true, driverId: true, trip: { select: { status: true, endMileage: true } } },
+              select: { id: true, releasedAt: true, driverBackAtOfficeAt: true, vehicleId: true, driverId: true, trip: { select: { status: true, endMileage: true } } },
             },
           },
         });
@@ -2432,6 +2433,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           },
         });
         await tx.requestDocument.update({ where: { id: requestId }, data: { status: 'COMPLETED' } });
+        // Release the row the way completeTrip() does. A COMPLETED request whose
+        // assignment still has releasedAt=null counts as LIVE to the handover and
+        // on-road readers: the finished trip came back in those lists (12 prod
+        // rows before this line existed). Keep an earlier release time if the
+        // janitor already stamped one.
+        if (r.carAssignment?.id && !r.carAssignment.releasedAt) {
+          await tx.carAssignment.update({
+            where: { id: r.carAssignment.id },
+            data: { releasedAt: new Date(), estimatedReturnAt: null },
+          });
+        }
         return r;
       });
       if (!done) return;

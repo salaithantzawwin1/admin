@@ -799,8 +799,10 @@ export function CarPanel({
           )}
           {/* Administration ⏰ ETA control — record a delay the driver reported by phone.
               Layout: label + hint on their own line, then quick-pick chips and the
-              custom row each on full-width lines, so nothing wraps mid-button on a
-              narrow panel and every control is at least 36 px tall (touch target). */}
+              custom row on its own line below, so nothing wraps mid-button on a
+              narrow panel and every control is at least 36 px tall (touch target).
+              On a desktop/laptop panel the custom row stays on ONE line; on tablet
+              and mobile it wraps instead of squashing the input. */}
           {canAssign && liveAssignment && !assignment?.driverBackAtOfficeAt && (
             <div className="mt-2 rounded-md border border-gray-200 bg-white px-3 py-2.5 text-xs text-gray-500">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -840,7 +842,7 @@ export function CarPanel({
                 </button>
               ))}
               </div>
-              <div className="mt-2 flex flex-nowrap items-center gap-1.5">
+              <div className="mt-2 flex flex-wrap items-center gap-1.5 lg:flex-nowrap">
                 <span className="shrink-0 whitespace-nowrap text-gray-400">Custom</span>
                 <span className="flex min-w-0 items-center gap-1.5">
                   <Input
