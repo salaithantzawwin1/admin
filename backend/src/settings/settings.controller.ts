@@ -230,8 +230,8 @@ export class SettingsController {
   /** Telegram users who /start-ed the bot, waiting for approval. */
   @RequirePermissions(PERMISSIONS.USERS_MANAGE)
   @Get('telegram/joins')
-  listJoins(@Query('status') status?: string) {
-    return this.telegramConfig.listJoins(status);
+  listJoins(@Query('status') status?: string, @Query('q') q?: string, @Query('page') page?: string, @Query('pageSize') pageSize?: string) {
+    return this.telegramConfig.listJoins(status, { q, page: page ? Number(page) : undefined, pageSize: pageSize ? Number(pageSize) : undefined });
   }
 
   /** Bind-history timeline for one chat (who held it, when, who decided). */

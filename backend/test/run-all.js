@@ -77,6 +77,7 @@ const SUITES = [
   'car-odometer-pending-photo',
   'telegram-odo-reject-templates',
   'telegram-driver-messages-templates',
+  'telegram-joins-list',
   'invoice-attachments',
   'messages-api',
   'odo-pending-sweep',

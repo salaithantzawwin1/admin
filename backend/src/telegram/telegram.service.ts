@@ -790,13 +790,41 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return counts;
   }
 
-  /** Administration: join drafts — by default PENDING; pass status=ALL for everything. */
-  async listJoins(status = 'PENDING') {
-    const rows = await this.prisma.telegramJoinRequest.findMany({
-      where: status && status !== 'ALL' ? { status } : undefined,
-      orderBy: { createdAt: 'desc' },
-      take: 100,
-    });
+  /**
+   * Administration: join drafts — by default PENDING; pass status=ALL for everything.
+   * Server-side search + pagination (replaces the old hard take:100 that hid row 101+):
+   * `q` matches display name, @username, chat id, or the LIVE bound user/driver name;
+   * `total` counts the whole filtered set, so the UI can say "Showing 50 of 253".
+   */
+  async listJoins(status = 'PENDING', opts: { q?: string; page?: number; pageSize?: number } = {}) {
+    const q = (opts.q ?? '').trim().toLowerCase();
+    const size = Math.min(200, Math.max(1, Math.floor(Number(opts.pageSize) || 50)));
+    const page = Math.max(1, Math.floor(Number(opts.page) || 1));
+    const where: Record<string, unknown> = status && status !== 'ALL' ? { status } : {};
+    // the bound-account search runs on the join rows (boundUserId/boundDriverId), the rest in SQL
+    let boundChatIds: string[] | null = null;
+    if (q) {
+      const [hitUsers, hitDrivers] = await Promise.all([
+        this.prisma.user.findMany({ where: { OR: [{ fullName: { contains: q, mode: 'insensitive' } }, { username: { contains: q, mode: 'insensitive' } }], telegramChatId: { not: null } }, select: { telegramChatId: true } }),
+        this.prisma.driver.findMany({ where: { name: { contains: q, mode: 'insensitive' }, telegramChatId: { not: null } }, select: { telegramChatId: true } }),
+      ]);
+      boundChatIds = [...hitUsers.map((u) => u.telegramChatId), ...hitDrivers.map((d) => d.telegramChatId)].filter((c): c is string => !!c);
+      where.OR = [
+        { displayName: { contains: q, mode: 'insensitive' } },
+        { tgUsername: { contains: q, mode: 'insensitive' } },
+        { chatId: { contains: q } },
+        ...(boundChatIds.length ? [{ chatId: { in: boundChatIds } }] : []),
+      ];
+    }
+    const [rows, total] = await Promise.all([
+      this.prisma.telegramJoinRequest.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * size,
+        take: size,
+      }),
+      this.prisma.telegramJoinRequest.count({ where }),
+    ]);
     // enrich approved rows with the LIVE binding state (an admin may have moved
     // the chat to another account afterwards — surface the drift)
     const users = await this.prisma.user.findMany({
@@ -818,7 +846,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return fresh ? { ...j, ...fresh } : j;
       }),
     );
-    return enriched.map((j) => {
+    const items = enriched.map((j) => {
       const boundUser = users.find((u) => u.telegramChatId === j.chatId);
       const boundDriver = drivers.find((d) => d.telegramChatId === j.chatId);
       return {
@@ -830,6 +858,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             : null,
       };
     });
+    return { rows: items, total, page, pageSize: size };
   }
 
   /**

@@ -50,6 +50,9 @@ interface TgJoin {
   bound?: { kind: 'user' | 'driver'; id: string; name: string; telegramUsername: string | null } | null;
 }
 
+/** One server page of join requests (search + pagination run on the server). */
+interface JoinsPage { rows: TgJoin[]; total: number; page: number; pageSize: number }
+
 interface PickUser { id: string; fullName: string; username: string; telegramChatId?: string | null; status?: string; userRoles?: { role: { name: string } }[] }
 interface PickDriver { id: string; name: string; telegramChatId?: string | null; telegramUsername?: string | null; status?: string; vehicles?: { vehicleNo: string }[] }
 
@@ -244,6 +247,16 @@ export default function Settings() {
   const [joinBusyId, setJoinBusyId] = useState<string | null>(null);
   const [joinCounts, setJoinCounts] = useState<JoinCounts | null>(null);
   const [joinStatus, setJoinStatus] = useState<'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL'>('PENDING');
+  const [joinPage, setJoinPage] = useState(1);
+  const [joinTotal, setJoinTotal] = useState(0);
+  const [joinPageSize, setJoinPageSize] = useState(50);
+  // the box edits instantly; the server search follows it (debounced) so every
+  // keystroke does not fire a request, and the page resets to the first one
+  const [joinSearchQ, setJoinSearchQ] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => { setJoinSearchQ(joinSearch.trim()); setJoinPage(1); }, 350);
+    return () => clearTimeout(t);
+  }, [joinSearch]);
   const [joinUsers, setJoinUsers] = useState<PickUser[]>([]);
   const [joinDrivers, setJoinDrivers] = useState<PickDriver[]>([]);
   const [joinPick, setJoinPick] = useState<Record<string, { kind: 'user' | 'driver'; id: string }>>({});
@@ -265,14 +278,16 @@ export default function Settings() {
     // always pass the status explicitly — omitting it makes the backend default to PENDING,
     // which broke the "All" tab (it silently showed only pending rows)
     setJoinsLoading(true);
-    api<TgJoin[]>(`/settings/telegram/joins?status=${joinStatus}`)
-      .then((rows) => setJoins(rows))
+    const qs = new URLSearchParams({ status: joinStatus, page: String(joinPage), pageSize: String(joinPageSize) });
+    if (joinSearchQ) qs.set('q', joinSearchQ);
+    api<JoinsPage>(`/settings/telegram/joins?${qs.toString()}`)
+      .then((pg) => { setJoins(pg.rows); setJoinTotal(pg.total); })
       .catch((e) => {
         setJoins([]);
         setJoinError(e instanceof Error ? e.message : 'Failed to load join requests');
       })
       .finally(() => setJoinsLoading(false));
-  }, [joinStatus]);
+  }, [joinStatus, joinPage, joinPageSize, joinSearchQ]);
 
   const load = useCallback(() => {
     api<AdConfig>('/settings/ad').then(setCfg).catch((e) => setError(e.message));
@@ -1575,7 +1590,7 @@ export default function Settings() {
                 <p className="mt-1 max-w-2xl text-sm leading-6 text-gray-500">
                   Anyone who opens <span className="font-medium text-gray-700">@glgadmin_bot</span> in Telegram and sends /start lands here as a draft.
                   Approve to link their chat to a system user (or a driver) — until then they receive nothing.
-                  Made a wrong link? Open <button type="button" className="font-medium text-blue-700 underline-offset-2 hover:underline" onClick={() => setJoinStatus('APPROVED')}>Approved</button> and
+                  Made a wrong link? Open <button type="button" className="font-medium text-blue-700 underline-offset-2 hover:underline" onClick={() => { setJoinStatus('APPROVED'); setJoinPage(1); }}>Approved</button> and
                   re-assign the chat to the right account — the previous holder is freed automatically.
                 </p>
               </div>
@@ -1614,7 +1629,7 @@ export default function Settings() {
                     type="button"
                     role="tab"
                     aria-selected={selected}
-                    onClick={() => setJoinStatus(t.key)}
+                    onClick={() => { setJoinStatus(t.key); setJoinPage(1); }}
                     className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${selected ? t.active : t.idle}`}
                   >
                     {selected && <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current" />}
@@ -1672,14 +1687,8 @@ export default function Settings() {
               />
             </Card>
           ) : (() => {
-            const q = joinSearch.trim().toLowerCase();
-            const visible = q
-              ? joins.filter((j) =>
-                  [j.displayName, j.tgUsername, j.chatId, j.bound?.name]
-                    .filter(Boolean)
-                    .some((v) => String(v).toLowerCase().includes(q)),
-                )
-              : joins;
+            // search runs on the server (q) — these rows are already the filtered page
+            const visible = joins;
             if (visible.length === 0) {
               return (
                 <Card className="p-5">
@@ -1929,6 +1938,23 @@ export default function Settings() {
                     </Card>
                   );
                 })}
+                {joinTotal > 0 && (
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-3">
+                    <p className="text-sm text-gray-500" role="status">
+                      Showing {(joinPage - 1) * joinPageSize + 1}–{Math.min(joinTotal, joinPage * joinPageSize)} of {joinTotal}
+                      {joinSearchQ && <> matching “{joinSearchQ}”</>}
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <label className="text-sm text-gray-500" htmlFor="join-page-size">Per page</label>
+                      <Select id="join-page-size" value={String(joinPageSize)} onChange={(e) => { setJoinPageSize(Number(e.target.value)); setJoinPage(1); }} className="!w-auto">
+                        {[25, 50, 100, 200].map((n) => <option key={n} value={n}>{n}</option>)}
+                      </Select>
+                      <Button variant="ghost" disabled={joinPage <= 1 || joinsLoading} onClick={() => setJoinPage((pg) => Math.max(1, pg - 1))}>Previous</Button>
+                      <span className="text-sm text-gray-600">Page {joinPage} of {Math.max(1, Math.ceil(joinTotal / joinPageSize))}</span>
+                      <Button variant="ghost" disabled={joinPage * joinPageSize >= joinTotal || joinsLoading} onClick={() => setJoinPage((pg) => pg + 1)}>Next</Button>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })()}

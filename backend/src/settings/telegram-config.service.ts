@@ -113,8 +113,8 @@ export class TelegramConfigService {
   }
 
   /** Telegram users who /start-ed the bot, waiting for approval. */
-  listJoins(status?: string) {
-    return this.telegram.listJoins(status);
+  listJoins(status?: string, opts?: { q?: string; page?: number; pageSize?: number }) {
+    return this.telegram.listJoins(status, opts);
   }
 
   /** Move an approved join's chat to a different user/driver (fix wrong assign). */
