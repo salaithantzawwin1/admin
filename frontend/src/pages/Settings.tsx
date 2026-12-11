@@ -645,7 +645,8 @@ export default function Settings() {
       ],
     },
   ];
-  const [dmOpenGroups, setDmOpenGroups] = useState<Record<string, boolean>>({ 'Odometer — CAR trips': true });
+  // Start fully collapsed: open only the group / sub-group the admin needs.
+  const [dmOpenGroups, setDmOpenGroups] = useState<Record<string, boolean>>({});
   const [dmOpenSubs, setDmOpenSubs] = useState<Record<string, boolean>>({});
   const [dmSearch, setDmSearch] = useState('');
   const [dmPreviewKey, setDmPreviewKey] = useState<string | null>(null);
@@ -678,7 +679,7 @@ export default function Settings() {
   const dmMatches = (key: string, label: string) =>
     !dmSearchLc || key.toLowerCase().includes(dmSearchLc) || label.toLowerCase().includes(dmSearchLc);
   const toggleDmGroup = (g: string) => setDmOpenGroups((p) => ({ ...p, [g]: !p[g] }));
-  const toggleDmSub = (k: string) => setDmOpenSubs((p) => ({ ...p, [k]: !(p[k] ?? true) }));
+  const toggleDmSub = (k: string) => setDmOpenSubs((p) => ({ ...p, [k]: !p[k] }));
 
   const saveTelegram = async () => {
     if (!tgCfg) return;
@@ -1937,7 +1938,7 @@ export default function Settings() {
               placeholder="Search messages… (e.g. ferry, number, cancel)"
             />
           </div>
-          <Button variant="ghost" onClick={() => { setDmOpenGroups(Object.fromEntries(DRIVER_GROUPS.map((g) => [g.group, true]))); setDmOpenSubs({}); }} disabled={tgBusy}>Expand all</Button>
+          <Button variant="ghost" onClick={() => { setDmOpenGroups(Object.fromEntries(DRIVER_GROUPS.map((g) => [g.group, true]))); setDmOpenSubs(Object.fromEntries(DRIVER_GROUPS.flatMap((g) => g.subs.map((x) => [g.group + '::' + x.sub, true])))); }} disabled={tgBusy}>Expand all</Button>
           <Button variant="ghost" onClick={() => setDmOpenGroups({})} disabled={tgBusy}>Collapse all</Button>
         </div>
 
@@ -1972,7 +1973,7 @@ export default function Settings() {
                 {open && (
                 <div className="divide-y divide-gray-100">
                   {visibleSubs.map((sub) => {
-                    const subOpen = dmSearchLc ? true : (dmOpenSubs[skey(sub.sub)] ?? true);
+                    const subOpen = dmSearchLc ? true : !!dmOpenSubs[skey(sub.sub)];
                     const subChanged = sub.fields.filter(([k]) => dmChangedKeys.includes(k)).length;
                     return (
                       <div key={sub.sub}>
