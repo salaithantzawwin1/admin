@@ -271,6 +271,8 @@ export default function Settings() {
   const [histError, setHistError] = useState('');
   const histSeqRef = useRef(0); // only the newest History request may write rows/errors
   const joinsSeqRef = useRef(0); // only the newest Joins list request may write rows/total/error
+  const budgetsSeqRef = useRef(0); // only the newest year/month request may write budget rows
+  const holidaysSeqRef = useRef(0); // only the newest holiday year may write the list
 
   const loadJoinCounts = useCallback(() => {
     api<JoinCounts>('/settings/telegram/joins/counts').then(setJoinCounts).catch(() => {});
@@ -355,7 +357,11 @@ export default function Settings() {
 
   // ---------- Monthly budgets (R7, §9) loader ----------
   const loadBudgets = useCallback(() => {
-    api<BudgetRow[]>(`/budgets?year=${budgetYear}&month=${budgetMonth}`).then(setBudgets).catch((e) => setBudgetError(e.message));
+    const seq = budgetsSeqRef.current + 1;
+    budgetsSeqRef.current = seq;
+    api<BudgetRow[]>(`/budgets?year=${budgetYear}&month=${budgetMonth}`)
+      .then((rows) => { if (budgetsSeqRef.current === seq) setBudgets(rows); })
+      .catch((e) => { if (budgetsSeqRef.current === seq) setBudgetError(e.message); });
   }, [budgetYear, budgetMonth]);
 
   /** CSV export of the visible month — same pattern as the Inventory
@@ -760,9 +766,11 @@ export default function Settings() {
     setHolDirty(false);
     setHolMsg('');
     setHolError('');
+    const seq = holidaysSeqRef.current + 1;
+    holidaysSeqRef.current = seq;
     api<Holiday[]>(`/settings/holidays/${holYear}`)
-      .then((list) => setHolidays(list))
-      .catch((e) => setHolError(e instanceof Error ? e.message : 'Failed to load holidays'));
+      .then((list) => { if (holidaysSeqRef.current === seq) setHolidays(list); })
+      .catch((e) => { if (holidaysSeqRef.current === seq) setHolError(e instanceof Error ? e.message : 'Failed to load holidays'); });
   }, [holYear]);
 
   useEffect(loadHolidays, [loadHolidays]);
