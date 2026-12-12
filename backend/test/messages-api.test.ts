@@ -66,6 +66,9 @@ function makePrisma(opts: {
       return false;
     }
     if ('userId' in where && !eq(row.userId, where.userId)) return false;
+    if ('chatId' in where && !eq(row.chatId, where.chatId)) return false;
+    if ('direction' in where && !eq(row.direction, where.direction)) return false;
+    if ('driverId' in where && !eq(row.driverId, where.driverId)) return false;
     for (const key of ['handledBy', 'kind', 'state']) {
       if (where[key] !== undefined && !eq(row[key], where[key])) return false;
     }
@@ -80,12 +83,13 @@ function makePrisma(opts: {
   };
   const prisma: any = {
     telegramInboundMessage: {
-      groupBy: async () => {
-        const groups = new Map<string, { announcementId: string | null; state: string; _count: { _all: number }; _max: { receivedAt: Date } }>();
-        for (const r of opts.rows) {
-          const k = `${r.announcementId ?? 'none'}:${r.state}`;
+      groupBy: async (a: any) => {
+        const byChat = Array.isArray(a?.by) && a.by.includes('chatId');
+        const groups = new Map<string, any>();
+        for (const r of opts.rows.filter((x: any) => matches(x, a?.where))) {
+          const k = `${byChat ? (r.chatId ?? 'none') : (r.announcementId ?? 'none')}:${r.state}`;
           const g = groups.get(k) ?? {
-            announcementId: r.announcementId,
+            ...(byChat ? { chatId: r.chatId } : { announcementId: r.announcementId }),
             state: r.state,
             _count: { _all: 0 },
             _max: { receivedAt: r.receivedAt },
@@ -95,6 +99,13 @@ function makePrisma(opts: {
           groups.set(k, g);
         }
         return [...groups.values()];
+      },
+      // conversations() takes one newest (and one newest inbound) row per chat
+      findFirst: async (a: any) => {
+        const matched = opts.rows
+          .filter((r: any) => matches(r, a.where))
+          .sort((x: any, y: any) => y.receivedAt.getTime() - x.receivedAt.getTime());
+        return matched[0] ?? null;
       },
       count: async (a: any) => opts.rows.filter((r) => matches(r, a?.where)).length,
       findMany: async (a: any) => {
@@ -133,7 +144,15 @@ function makePrisma(opts: {
     },
     user: {
       findMany: async (a: any) =>
-        (opts.users ?? []).filter((u) => a.where.id.in.includes(u.id)),
+        (opts.users ?? []).filter((u: any) =>
+          a.where.id?.in ? a.where.id.in.includes(u.id) : (a.where.telegramChatId?.in ?? []).includes(u.telegramChatId),
+        ),
+    },
+    driver: {
+      findMany: async (a: any) =>
+        ((opts as any).drivers ?? []).filter((d: any) =>
+          a.where.id?.in ? a.where.id.in.includes(d.id) : (a.where.telegramChatId?.in ?? []).includes(d.telegramChatId),
+        ),
     },
     carAssignment: {
       findMany: async (a: any) =>
@@ -175,6 +194,7 @@ const row = (over: any) => ({
   announcementId: null,
   handledBy: 'GENERAL',
   state: 'NEW',
+  direction: 'IN',
   readAt: null,
   receivedAt: new Date('2026-11-10T01:00:00Z'),
   ...over,
