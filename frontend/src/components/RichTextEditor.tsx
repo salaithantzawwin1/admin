@@ -80,6 +80,30 @@ export function RichTextEditor({
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const savedRange = useRef<Range | null>(null);
+
+  // Keep the editor selection alive while a popover (Link/Emoji/Color) is open:
+  // typing in the popover moves focus, so save the range on every selection
+  // change inside the editor and restore it before any insert/link action.
+  const saveSelection = () => {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && ref.current?.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      savedRange.current = sel.getRangeAt(0).cloneRange();
+    }
+  };
+
+  const restoreSavedSelection = () => {
+    const saved = savedRange.current;
+    if (!saved) return;
+    const sel = window.getSelection();
+    if (!sel) return;
+    // only restore if the current selection is not already inside the editor
+    const cur = sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+    if (cur && ref.current?.contains(cur.commonAncestorContainer)) return;
+    if (!saved.startContainer.isConnected) return;
+    sel.removeAllRanges();
+    sel.addRange(saved.cloneRange());
+  };
 
   // Push DOM → state without re-rendering the content under the caret
   const emit = () => {
@@ -204,6 +228,7 @@ export function RichTextEditor({
     if (!/^https?:\/\//i.test(u)) return;
     setLinkUrl(u);
     ref.current?.focus();
+    restoreSavedSelection();
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed) {
       document.execCommand('insertHTML', false, `<a href="${u.replace(/"/g, '&quot;')}">${u}</a>`);
@@ -211,6 +236,7 @@ export function RichTextEditor({
       document.execCommand('createLink', false, u);
     }
     setLinkOpen(false);
+    saveSelection();
     emit();
   };
 
@@ -228,8 +254,10 @@ export function RichTextEditor({
 
   const insertEmoji = (ch: string) => {
     ref.current?.focus();
+    restoreSavedSelection();
     document.execCommand('insertText', false, ch);
     setEmojiOpen(false);
+    saveSelection();
     emit();
   };
 
@@ -397,7 +425,7 @@ export function RichTextEditor({
               <ToolBtn
                 label="🔗 Link"
                 title="Link — select text, then add a web address"
-                onClick={() => { setLinkOpen((v) => !v); setEmojiOpen(false); setPaletteOpen(false); }}
+                onClick={() => { saveSelection(); setLinkOpen((v) => !v); setEmojiOpen(false); setPaletteOpen(false); }}
               />
               {linkOpen ? (
                 <div role="dialog" aria-label="Add link" className="absolute left-0 top-full z-30 mt-1 w-[280px] rounded-xl border border-gray-200 bg-white p-2.5 shadow-lg">
@@ -427,7 +455,7 @@ export function RichTextEditor({
               <ToolBtn
                 label="😀"
                 title="Emoji — click to insert at the caret"
-                onClick={() => { setEmojiOpen((v) => !v); setLinkOpen(false); setPaletteOpen(false); }}
+                onClick={() => { saveSelection(); setEmojiOpen((v) => !v); setLinkOpen(false); setPaletteOpen(false); }}
               />
               {emojiOpen ? (
                 <div role="dialog" aria-label="Emoji" className="absolute left-0 top-full z-30 mt-1 w-[240px] rounded-xl border border-gray-200 bg-white p-2.5 shadow-lg">
@@ -478,7 +506,7 @@ export function RichTextEditor({
                 aria-expanded={paletteOpen}
                 title="Color — select text first, then pick a color"
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => setPaletteOpen((v) => !v)}
+                onClick={() => { saveSelection(); setPaletteOpen((v) => !v); }}
                 className="flex items-center gap-1.5 rounded border border-gray-300 bg-white px-2 py-1 text-sm text-gray-700 hover:bg-gray-50 active:bg-gray-100"
               >
                 <span
@@ -621,8 +649,10 @@ export function RichTextEditor({
         aria-multiline="true"
         className="px-3 py-2 text-sm text-gray-800 outline-none rich-content"
         style={{ minHeight }}
-        onInput={emit}
+        onInput={() => { saveSelection(); emit(); }}
         onBlur={emit}
+        onMouseUp={saveSelection}
+        onKeyUp={saveSelection}
         onClick={(e) => {
           const img = (e.target as HTMLElement).closest('img') as HTMLImageElement | null;
           selectImage(img);
