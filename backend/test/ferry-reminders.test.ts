@@ -443,6 +443,24 @@ async function main() {
     assert.strictEqual(w.sent.filter((m) => m.text.includes('342,329')).length, 1, 'a second tick repeats nothing');
   });
 
+  await test('only an OPEN trip is nudged about a refused kilo — cancelled and closed trips are not', async () => {
+    const w = world({
+      trips: [
+        { driverId: 'd1', vehicleId: 'v1', status: 'CANCELLED', startOdoKm: 1000, rejectedOdoKm: 900, rejectedOdoReason: 'bad number', rejectedOdoAt: ago(2 * HOUR), correctedAt: ago(HOUR), correctionNote: 'cancelled by admin' },
+        { driverId: 'd2', vehicleId: 'v2', status: 'CLOSED', startOdoKm: 1000, endOdoKm: 1100, rejectedOdoKm: 900, rejectedOdoReason: 'bad number', rejectedOdoAt: ago(2 * HOUR) },
+        { driverId: 'd1', vehicleId: 'v1', status: 'OPEN', startOdoKm: 1000, rejectedOdoKm: 950, rejectedOdoReason: 'bad number', rejectedOdoAt: ago(2 * HOUR) },
+      ],
+    });
+    await w.service.ferryStallGuard();
+    // string '900' appears in none of the nudge texts — only the OPEN trip's 950 may be sent
+    const nudges = w.sent.filter((m) => m.text.includes('လက်မခံ'));
+    assert.strictEqual(nudges.length, 1, 'one reminder, for the OPEN trip only');
+    assert.ok(nudges[0].text.includes('950'), 'the OPEN trip number is the one named');
+    assert.strictEqual(w.trips[0].rejectedNudgeAt, null, 'cancelled trip is never nudged');
+    assert.strictEqual(w.trips[1].rejectedNudgeAt, null, 'closed trip is never nudged');
+    assert.ok(w.trips[2].rejectedNudgeAt, 'the OPEN trip is nudged and marked');
+  });
+
   await test('a fresh refusal waits, and a resolved one is never nudged', async () => {
     const w = world({
       trips: [

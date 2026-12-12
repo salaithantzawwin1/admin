@@ -171,11 +171,15 @@ export class FerryRemindersService {
    * A refused kilo that nobody fixed: one message per refusal (`rejectedNudgeAt`),
    * the marker written only after a send that actually left — the same rule as
    * the other two driver reminders. A resolved refusal is never nudged, and a
-   * fresh one waits an hour so the driver can simply re-send.
+   * fresh one waits an hour so the driver can simply re-send. OPEN trips only: a cancelled trip is dead — its driver was already told, and a re-send card for it only confuses; the same goes for a trip Administration already closed.
    */
   private async nudgeRejectedReading(now: Date) {
     const stuck = await this.prisma.ferryTrip.findMany({
       where: {
+        // OPEN only: a cancelled trip is dead — its driver was already told it
+        // was cancelled, and a re-send card for it only confuses. The same
+        // goes for a trip Administration already closed.
+        status: 'OPEN',
         rejectedOdoKm: { not: null },
         rejectedOdoResolvedAt: null,
         rejectedNudgeAt: null,
