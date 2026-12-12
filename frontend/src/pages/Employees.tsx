@@ -121,6 +121,8 @@ export default function Employees() {
 
   const loadLatest = useLatestRequest();
   const detailLatest = useLatestRequest();
+  const rolesLatest = useLatestRequest();
+  const issuedLatest = useLatestRequest();
   const load = useCallback(() => {
     setLoading(true);
     const still = loadLatest.begin();
@@ -600,7 +602,7 @@ export default function Employees() {
                         setLinkUserId('');
                         setNewLogin({ username: '', password: '', roles: ['EMPLOYEE'], authSource: 'LOCAL' });
                         if (e0.user) {
-                          const stillRoles = detailLatest.begin();
+                          const stillRoles = rolesLatest.begin();
                           api<{ roles: string[]; mustChangePassword?: boolean }>(`/org/employees/${e0.id}/roles`)
                             .then((r) => {
                               if (!stillRoles()) return;
@@ -621,7 +623,7 @@ export default function Employees() {
                       onClick: () => {
                         setIssuedFor(e0);
                         setIssuedRows(null);
-                        const stillIssued = detailLatest.begin();
+                        const stillIssued = issuedLatest.begin();
                         api<IssuedItem[]>(`/inventory/employees/${e0.id}/issued-items`)
                           .then((rows) => { if (stillIssued()) setIssuedRows(rows); })
                           .catch(() => { if (stillIssued()) setIssuedRows([]); });

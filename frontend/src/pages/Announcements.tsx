@@ -844,6 +844,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
   // files already on the announcement (edit modal) / detail view
   const [existingFiles, setExistingFiles] = useState<Attachment[]>([]);
   const [detailFor, setDetailFor] = useState<Announcement | null>(null);
+  const editFilesLatest = useLatestRequest();
   const [detailFiles, setDetailFiles] = useState<Attachment[]>([]);
 
   const loadFiles = (id: string) => {
@@ -913,7 +914,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
     });
     setPendingFiles([]);
     setExistingFiles([]);
-    const stillEdit = filesLatest.begin();
+    const stillEdit = editFilesLatest.begin();
     api<Attachment[]>(`/attachments/announcement/${a.id}`).then((rows) => { if (stillEdit()) setExistingFiles(rows); }).catch(() => {});
     setError('');
     setErrorCode('');

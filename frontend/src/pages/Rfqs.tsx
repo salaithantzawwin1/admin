@@ -134,6 +134,7 @@ export default function Rfqs() {
   const [archivedLoading, setArchivedLoading] = useState(false);
 
   const loadLatest = useLatestRequest();
+  const archivedLatest = useLatestRequest();
   const load = useCallback(() => {
     setLoading(true);
     const still = loadLatest.begin();
@@ -151,12 +152,12 @@ export default function Rfqs() {
   useEffect(() => {
     if (filter !== 'archived') return;
     setArchivedLoading(true);
-    const stillArch = loadLatest.begin();
+    const stillArch = archivedLatest.begin();
     api<{ items: ArchivedRfqRow[] }>('/requests?docType=RFQ&archived=only&pageSize=100')
       .then((r) => { if (stillArch()) setArchived(r.items); })
       .catch((e) => { if (stillArch()) setError(e.message); })
       .finally(() => setArchivedLoading(false));
-  }, [filter, loadLatest]);
+  }, [filter, archivedLatest]);
 
   const closeForm = () => {
     setShowForm(false);

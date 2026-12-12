@@ -84,6 +84,7 @@ export default function Suppliers() {
 
   const loadLatest = useLatestRequest();
   const vendorLatest = useLatestRequest();
+  const historyLatest = useLatestRequest();
   const load = useCallback(() => {
     const still = loadLatest.begin();
     api<Supplier[]>(`/suppliers${showInactive ? '?all=1' : ''}`)
@@ -132,7 +133,7 @@ export default function Suppliers() {
   const openHistory = async (s: Supplier, from = histFrom, to = histTo) => {
     setHistoryFor(s);
     setHistory(null);
-    const still = vendorLatest.begin();
+    const still = historyLatest.begin();
     try {
       const qs = from || to ? `?${from ? `start=${from}T00:00:00.000Z&` : ''}${to ? `end=${to}T23:59:59.999Z` : ''}` : '';
       const h = await api<HistoryData>(`/suppliers/${s.id}/history${qs}`);

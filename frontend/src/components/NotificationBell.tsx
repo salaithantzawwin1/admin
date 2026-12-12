@@ -108,6 +108,7 @@ export function NotificationBell() {
 
   /** Badge poll — lightweight (single COUNT), runs every 15s even when closed. */
   const badgeLatest = useLatestRequest();
+  const listLatest = useLatestRequest();
   const pollBadge = useCallback(() => {
     const still = badgeLatest.begin();
     api<{ unread: number }>('/notifications/unread-count')
@@ -118,7 +119,7 @@ export function NotificationBell() {
   /** Full list — fetched when opening the dropdown and refreshed while it is open. */
   const load = useCallback(
     (onlyUnread: boolean) => {
-      const still = badgeLatest.begin();
+      const still = listLatest.begin();
       api<{ items: Notification[]; unread: number }>(`/notifications?pageSize=15&unreadOnly=${onlyUnread}`)
         .then((r) => {
           if (!still()) return;
@@ -134,7 +135,7 @@ export function NotificationBell() {
         })
         .catch(() => {});
     },
-    [badgeLatest],
+    [listLatest],
   );
 
   // Badge: initial + 15s polling, paused when the tab is hidden.
