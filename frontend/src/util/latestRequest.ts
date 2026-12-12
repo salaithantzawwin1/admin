@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 
 /**
  * "Newest wins" guard for a loader that can start again before the previous
@@ -23,5 +23,7 @@ export function useLatestRequest() {
   const cancel = useCallback(() => {
     seqRef.current += 1;
   }, []);
-  return { begin, cancel };
+  // Stable object: loaders list this in their deps; a fresh object per render
+  // would recreate the loader (and refetch) on every render, looping forever.
+  return useMemo(() => ({ begin, cancel }), [begin, cancel]);
 }
