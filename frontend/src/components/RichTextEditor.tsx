@@ -153,8 +153,9 @@ export function RichTextEditor({
   };
 
   // manual font-color picker: color the selection; if nothing is selected,
-  // color the whole nearest block. Chrome wraps the run in <span style=color>,
-  // which the server keeps only from the fixed palette (manual only).
+  // color the whole nearest block. This Chromium build turns foreColor into
+  // <font color=...>, which the server drops — so wrap the run in a palette
+  // <span style="color:..."> by hand, the only color form the server keeps.
   const applyColor = (hex: string) => {
     if (!hex) return;
     setActiveColor(hex);
@@ -169,7 +170,25 @@ export function RichTextEditor({
         return;
       }
     }
-    document.execCommand('foreColor', false, hex);
+    const sel2 = window.getSelection();
+    if (sel2 && !sel2.isCollapsed && sel2.rangeCount > 0) {
+      const span = document.createElement('span');
+      span.setAttribute('style', `color: ${hex}`);
+      try {
+        const range = sel2.getRangeAt(0);
+        span.appendChild(range.extractContents());
+        range.insertNode(span);
+        sel2.removeAllRanges();
+        const after = document.createRange();
+        after.setStartAfter(span);
+        after.collapse(true);
+        sel2.addRange(after);
+      } catch {
+        document.execCommand('foreColor', false, hex);
+      }
+    } else {
+      document.execCommand('foreColor', false, hex);
+    }
     emit();
   };
 
