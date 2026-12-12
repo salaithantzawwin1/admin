@@ -165,6 +165,15 @@ function makeWorld() {
     },
     // releaseVehicle now asks whether the car is still booked for a later trip
     carRequest: { findFirst: async () => null },
+    auditLog: {
+      findMany: async ({ where, orderBy }: any = {}) => {
+        let rows = world.audit.filter((a: any) => matches(a, where));
+        if (orderBy?.createdAt === 'desc') {
+          rows = [...rows].sort((a: any, b: any) => (b.createdAt?.getTime?.() ?? 0) - (a.createdAt?.getTime?.() ?? 0));
+        }
+        return rows.map((a: any) => ({ ...a }));
+      },
+    },
     driver: {
       findUnique: async ({ where }: any) => world.drivers.find((d: any) => d.id === where.id) ?? null,
       updateMany: async ({ where, data }: any) => {
@@ -175,7 +184,10 @@ function makeWorld() {
     },
   };
 
-  const audit = { log: async (entry: any) => void world.audit.push(entry) };
+  const audit = {
+    log: async (entry: any) =>
+      void world.audit.push({ createdAt: new Date(), ...entry }),
+  };
   let photoCalls = 0;
   const capture = {
     kmOf: (km: any) => Number(km),
@@ -653,6 +665,63 @@ async function main() {
     assert.strictEqual(open.endOdoKm, 1200);
     assert.ok(open.rejectedOdoResolvedAt instanceof Date, 'the refusal is now resolved');
     assert.strictEqual(open.rejectedOdoKm, 900, 'and the refused number stays on the record');
+  });
+
+  await test('getOne names who refused the kept reading and when, from its audit row', async () => {
+    const w = world();
+    const open = w.trip({
+      driverId: 'd1',
+      vehicleId: 'a',
+      status: 'OPEN',
+      startedAt: ago(1),
+      endedAt: null,
+      startOdoKm: 1000,
+      startOdoPhoto: 'start.jpg',
+      endOdoKm: null,
+      endOdoPhoto: null,
+    });
+
+    await assert.rejects(
+      () => w.svc.attachEnd(open.id, { km: 900, photo: { buffer: Buffer.from('photo') } }, ACTOR),
+      /cannot be less than the departure reading/,
+    );
+    const one = await w.svc.getOne(open.id);
+    assert.strictEqual(one.rejectedBy, 'sysadmin', 'the panel can name the refusal');
+    assert.ok(one.rejectedByAt, 'and its time');
+    assert.ok(!Number.isNaN(new Date(one.rejectedByAt).getTime()));
+  });
+
+  await test('an older refusal for a different number is not shown as the one on the row', async () => {
+    const w = world();
+    const open = w.trip({
+      driverId: 'd1',
+      vehicleId: 'a',
+      status: 'OPEN',
+      startedAt: ago(1),
+      endedAt: null,
+      startOdoKm: 1000,
+      startOdoPhoto: 'start.jpg',
+      endOdoKm: null,
+      endOdoPhoto: null,
+      rejectedOdoStage: 'END',
+      rejectedOdoKm: 900,
+      rejectedOdoReason: 'old reason',
+      rejectedOdoAt: ago(1),
+      rejectedOdoResolvedAt: null,
+    });
+    w.audit.push({
+      createdAt: ago(1),
+      userId: 'u-old',
+      username: 'old-admin',
+      action: 'FERRY_END_REJECTED',
+      module: 'CARS',
+      recordId: open.id,
+      newValue: { stage: 'END', km: 800, reason: 'older refusal' },
+    });
+
+    const one = await w.svc.getOne(open.id);
+    assert.strictEqual(one.rejectedBy, undefined, 'no row matches the kept 900 km reading');
+    assert.strictEqual(one.rejectedByAt, undefined);
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

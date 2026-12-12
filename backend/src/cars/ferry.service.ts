@@ -107,20 +107,24 @@ export class FerryService {
       ? Math.min(LIST_PAGE_MAX, Math.floor(pageSize))
       : LIST_PAGE_SIZE;
     const where = this.whereOf(filter);
-    const [rows, total] = await Promise.all([
-      this.prisma.ferryTrip.findMany({
-        where,
-        orderBy: { startedAt: 'desc' },
-        skip: (p - 1) * size,
-        take: size,
-        include: {
-          driver: { select: { id: true, name: true } },
-          vehicle: { select: { id: true, vehicleNo: true, brandModel: true } },
-        },
-      }),
-      this.prisma.ferryTrip.count({ where }),
-    ]);
-    return { items: rows.map((t) => ({ ...t, distanceKm: distanceOf(t) })), total, page: p, pageSize: size };
+    const rows = await this.prisma.ferryTrip.findMany({
+      where,
+      orderBy: { startedAt: 'desc' },
+      skip: (p - 1) * size,
+      take: size,
+      include: {
+        driver: { select: { id: true, name: true } },
+        vehicle: { select: { id: true, vehicleNo: true, brandModel: true } },
+      },
+    });
+    const total = await this.prisma.ferryTrip.count({ where });
+    const rejected = await this.rejectionAuditOf(rows);
+    return {
+      items: rows.map((t) => ({ ...t, distanceKm: distanceOf(t), ...rejected.get(t.id) })),
+      total,
+      page: p,
+      pageSize: size,
+    };
   }
 
   /** The table's filter → Prisma where — the CSV export uses the very same rules. */
@@ -202,7 +206,56 @@ export class FerryService {
       },
     });
     if (!trip) throw new NotFoundException('Ferry trip not found');
-    return { ...trip, distanceKm: distanceOf(trip) };
+    const rejected = await this.rejectionAuditOf([trip]);
+    return { ...trip, distanceKm: distanceOf(trip), ...rejected.get(trip.id) };
+  }
+
+  /**
+   * Who refused the reading still on the row, and when — the username and time
+   * live only on the FERRY_*_REJECTED audit row, so the panel reads that row
+   * back instead of guessing from rejectedOdoAt. The row's stage and km must
+   * match the kept refusal, so an older refusal the trip has since resolved
+   * is never shown as the one on the row. Best-effort: a failed read returns
+   * nothing and the panel simply shows no name.
+   */
+  private async rejectionAuditOf(
+    trips: Array<{
+      id: string;
+      rejectedOdoStage: string | null;
+      rejectedOdoKm: number | null;
+    }>,
+  ): Promise<Map<string, { rejectedBy: string | null; rejectedByAt: string | null }>> {
+    const out = new Map<string, { rejectedBy: string | null; rejectedByAt: string | null }>();
+    const refused = trips.filter((t) => t.rejectedOdoKm != null);
+    if (!refused.length) return out;
+    let rows: Array<{ recordId: string | null; username: string | null; createdAt: Date; newValue: unknown }> = [];
+    try {
+      rows = await this.prisma.auditLog.findMany({
+        where: {
+          recordId: { in: refused.map((t) => t.id) },
+          action: { in: ['FERRY_END_REJECTED', 'FERRY_START_REJECTED'] },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { recordId: true, username: true, createdAt: true, newValue: true },
+      });
+    } catch {
+      return out;
+    }
+    for (const trip of refused) {
+      // newest refusal for this stage and number first — rows arrive newest first
+      const hit = rows.find((r) => {
+        if (r.recordId !== trip.id) return false;
+        const v = (r.newValue ?? {}) as { stage?: unknown; km?: unknown };
+        return v.stage === trip.rejectedOdoStage && v.km === trip.rejectedOdoKm;
+      });
+      if (hit) {
+        out.set(trip.id, {
+          rejectedBy: hit.username ?? null,
+          rejectedByAt: hit.createdAt instanceof Date ? hit.createdAt.toISOString() : String(hit.createdAt),
+        });
+      }
+    }
+    return out;
   }
 
   /** The stored dashboard photo of one leg — a name this service wrote only. */

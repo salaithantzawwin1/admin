@@ -31,6 +31,9 @@ interface FerryTrip {
   rejectedOdoReason: string | null;
   rejectedOdoAt: string | null;
   rejectedOdoResolvedAt: string | null;
+  /** who refused the kept reading and when — from its FERRY_*_REJECTED audit row */
+  rejectedBy?: string | null;
+  rejectedByAt?: string | null;
   driver?: { id: string; name: string } | null;
   vehicle?: { id: string; vehicleNo: string; brandModel?: string | null } | null;
 }
@@ -482,7 +485,11 @@ export function FerryTripsPanel({
                 </div>
                 {opened.rejectedOdoReason && <div className="mt-1 text-xs">{opened.rejectedOdoReason}</div>}
                 <div className="mt-1 text-xs opacity-80">
-                  {opened.rejectedOdoAt ? fmtDateTime(opened.rejectedOdoAt) : ''}
+                  {opened.rejectedBy
+                    ? `Rejected by ${opened.rejectedBy} · ${opened.rejectedByAt ? fmtDateTime(opened.rejectedByAt) : opened.rejectedOdoAt ? fmtDateTime(opened.rejectedOdoAt) : ''}`
+                    : opened.rejectedOdoAt
+                      ? fmtDateTime(opened.rejectedOdoAt)
+                      : ''}
                   {opened.rejectedOdoResolvedAt && ` · recorded later ${fmtDateTime(opened.rejectedOdoResolvedAt)}`}
                 </div>
               </div>
