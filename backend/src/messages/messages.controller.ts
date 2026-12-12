@@ -34,6 +34,12 @@ export class MessagesController {
     return this.messages.threads();
   }
 
+  /** One row per person the bot has talked to — the mock chat list. */
+  @Get('conversations')
+  conversations(@Query() query: MessageQuery) {
+    return this.messages.conversations(query);
+  }
+
   /** Everyone with a linked Telegram chat — the “To” list of a new message. */
   @Get('recipients')
   recipients() {

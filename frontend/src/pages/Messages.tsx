@@ -41,7 +41,22 @@ export interface Bucket {
   unread: number;
   lastAt: string | null;
 }
+/** One person in the mock chat list: `GET /messages/conversations`. */
+export interface ConversationRow {
+  chatId: string;
+  kind: 'user' | 'driver';
+  partnerId: string;
+  name: string;
+  subtitle: string | null;
+  linked: boolean;
+  preview: string;
+  lastAt: string;
+  total: number;
+  unread: number;
+}
+
 export interface ThreadsResponse {
+  conversations?: ConversationRow[];
   /** messages the subscriber wrote to the bot, not tied to a notice */
   general: Bucket;
   /** messages a vehicle-trip flow consumed (odometer, ETA, reject reason, …) */
@@ -119,7 +134,10 @@ const BUCKETS = [
 ] as const;
 
 type BucketKey = (typeof BUCKETS)[number]['key'];
-type View = { kind: 'bucket'; key: BucketKey } | { kind: 'thread'; id: string };
+type View =
+  | { kind: 'bucket'; key: BucketKey }
+  | { kind: 'thread'; id: string }
+  | { kind: 'partner'; chatId: string };
 
 /** The inbox slices the old Announcements tab offered, now as one chip row. */
 type Filter = 'ALL' | 'NEW' | 'NOT_ACKED' | 'REPLIES';
@@ -136,10 +154,11 @@ const CHIP_NEW: Chip = { key: 'NEW', label: 'New', hint: 'Not read yet' };
  * could only ever produce an empty list.
  */
 const BUCKET_CHIPS: Chip[] = [CHIP_ALL, CHIP_NEW];
-const VIEW_CHIPS: Record<BucketKey | 'thread', Chip[]> = {
+const VIEW_CHIPS: Record<BucketKey | 'thread' | 'partner', Chip[]> = {
   all: BUCKET_CHIPS,
   direct: BUCKET_CHIPS,
   trips: BUCKET_CHIPS,
+  partner: BUCKET_CHIPS,
   thread: [
     CHIP_ALL,
     CHIP_NEW,
@@ -556,12 +575,19 @@ export default function Messages() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const annParam = searchParams.get('ann');
+  const chatParam = searchParams.get('chat');
 
   const [threads, setThreads] = useState<ThreadsResponse | null>(null);
   const [items, setItems] = useState<MessageRow[]>([]);
   const [total, setTotal] = useState(0);
   const [unread, setUnread] = useState(0);
-  const [view, setView] = useState<View>(annParam ? { kind: 'thread', id: annParam } : { kind: 'bucket', key: 'direct' });
+  const [view, setView] = useState<View>(
+    annParam
+      ? { kind: 'thread', id: annParam }
+      : chatParam
+        ? { kind: 'partner', chatId: chatParam }
+        : { kind: 'bucket', key: 'direct' },
+  );
   const [filter, setFilter] = useState<Filter>('ALL');
   const [search, setSearch] = useState('');
   // typing must not fire a request per keystroke — the list waits for a pause
@@ -614,7 +640,6 @@ export default function Messages() {
   });
   // mobile (<768px) shows one pane at a time: list first, chat after picking one
   const [mobileChat, setMobileChat] = useState(false);
-  const [dragOver, setDragOver] = useState(false);
   const [soundOn, setSoundOn] = useState(() => localStorage.getItem('ams-msg-sound') !== 'off');
   const audioRef = useRef<AudioContext | null>(null);
   const playBeep = useCallback(() => {
@@ -673,9 +698,10 @@ export default function Messages() {
 
   // One key for the open view: the effect refetches when it changes and not when
   // a click re-selects the bucket already showing.
-  const viewKey = view.kind === 'bucket' ? `bucket:${view.key}` : `thread:${view.id}`;
+  const viewKey =
+    view.kind === 'bucket' ? `bucket:${view.key}` : view.kind === 'thread' ? `thread:${view.id}` : `partner:${view.chatId}`;
   const reload = useCallback(() => setTick((t) => t + 1), []);
-  const chips = view.kind === 'thread' ? VIEW_CHIPS.thread : VIEW_CHIPS[view.key];
+  const chips = view.kind === 'bucket' ? VIEW_CHIPS[view.key] : VIEW_CHIPS[view.kind];
 
   // a chip carried over from a notice thread cannot apply to a bucket
   useEffect(() => {
@@ -690,7 +716,12 @@ export default function Messages() {
 
   // a thread is shareable and survives a reload
   useEffect(() => {
-    const want = view.kind === 'thread' ? `?ann=${encodeURIComponent(view.id)}` : '';
+    const want =
+      view.kind === 'thread'
+        ? `?ann=${encodeURIComponent(view.id)}`
+        : view.kind === 'partner'
+          ? `?chat=${encodeURIComponent(view.chatId)}`
+          : '';
     if (window.location.search !== want) navigate({ pathname: '/messages', search: want }, { replace: true });
   }, [view, navigate]);
 
@@ -716,6 +747,7 @@ export default function Messages() {
 
     const p = new URLSearchParams({ page: '1', pageSize: String(PAGE_SIZE) });
     if (viewKey.startsWith('thread:')) p.set('announcementId', viewKey.slice('thread:'.length));
+    else if (viewKey.startsWith('partner:')) p.set('chatId', viewKey.slice('partner:'.length));
     else if (viewKey !== 'bucket:all') p.set('source', viewKey.slice('bucket:'.length));
     applyFilters(p, filter, searchTerm);
 
@@ -871,23 +903,38 @@ export default function Messages() {
     (threads?.trips.unread ?? 0) +
     (threads?.threads ?? []).reduce((n, t) => n + t.unread, 0);
 
+  const partner: ConversationRow | undefined =
+    view.kind === 'partner' ? threads?.conversations?.find((c) => c.chatId === view.chatId) : undefined;
+  const partnerName = partner?.name ?? items.find((m) => m.direction !== 'OUT')?.sender.name ?? 'Conversation';
+
   const thread: ThreadRow | undefined =
     view.kind === 'thread' ? threads?.threads.find((t) => t.announcementId === view.id) : undefined;
 
   const heading =
     view.kind === 'bucket'
       ? BUCKETS.find((b) => b.key === view.key)!
-      : {
-          title: thread?.title ?? 'Announcement thread',
-          sub: [thread?.code, thread?.publishAt ? fmtDate(thread.publishAt) : null].filter(Boolean).join(' · '),
-        };
+      : view.kind === 'partner'
+        ? {
+            title: partnerName,
+            sub: [partner?.kind === 'driver' ? 'Driver' : 'Employee', partner?.subtitle].filter(Boolean).join(' · '),
+          }
+        : {
+            title: thread?.title ?? 'Announcement thread',
+            sub: [thread?.code, thread?.publishAt ? fmtDate(thread.publishAt) : null].filter(Boolean).join(' · '),
+          };
 
   const unacked = !!thread?.requiresAck && items.some((m) => !m.ackAt && m.direction !== 'OUT');
 
   // Vehicle trips are never answerable, and "All messages" mixes them in, so the
   // composer only appears where a reply cannot collide with an armed flow.
-  const composerFor: 'direct' | 'thread' | null =
-    view.kind === 'thread' ? 'thread' : view.kind === 'bucket' && view.key === 'direct' ? 'direct' : null;
+  const composerFor: 'direct' | 'thread' | 'partner' | null =
+    view.kind === 'thread'
+      ? 'thread'
+      : view.kind === 'partner'
+        ? 'partner'
+        : view.kind === 'bucket' && view.key === 'direct'
+          ? 'direct'
+          : null;
   const canAnswer = !!composerFor && canReply;
   const loginMode = composeMode === 'LOGIN' && sysAdmin;
   const newTarget = recipients.find((r) => `${r.kind}:${r.id}` === to);
@@ -954,6 +1001,7 @@ export default function Messages() {
         searchTerm,
       );
       if (viewKey.startsWith('thread:')) p.set('announcementId', viewKey.slice('thread:'.length));
+      else if (viewKey.startsWith('partner:')) p.set('chatId', viewKey.slice('partner:'.length));
       else if (viewKey !== 'bucket:all') p.set('source', viewKey.slice('bucket:'.length));
       const list = await api<{ items: MessageRow[]; total: number }>(`/messages?${p.toString()}`);
       if (!still() || scope !== `${viewKey}|${filter}|${searchTerm}`) return;
@@ -989,6 +1037,14 @@ export default function Messages() {
           ...t,
           threads: t.threads.map((x) =>
             x.announcementId === m.announcementId ? { ...x, unread: Math.max(0, x.unread - 1) } : x,
+          ),
+        };
+      }
+      if (t.conversations?.some((c) => c.chatId === m.chatId)) {
+        return {
+          ...t,
+          conversations: t.conversations.map((c) =>
+            c.chatId === m.chatId ? { ...c, unread: Math.max(0, c.unread - 1) } : c,
           ),
         };
       }
@@ -1097,6 +1153,9 @@ export default function Messages() {
       setConfirmLogin(false);
       setComposeMode('MESSAGE');
       setNewOpen(false);
+      setView({ kind: 'partner', chatId: target.chatId });
+      setMobileChat(true);
+      setFilter('ALL');
       reload();
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not send the message');
@@ -1115,6 +1174,7 @@ export default function Messages() {
     try {
       const p = new URLSearchParams();
       if (view.kind === 'thread') p.set('announcementId', view.id);
+      else if (view.kind === 'partner') p.set('chatId', view.chatId);
       else if (view.key !== 'all') p.set('source', view.key);
       applyFilters(p, filter, searchTerm);
       const r = await api<{ updated: number }>(`/messages/read-all?${p.toString()}`, { method: 'POST' });
@@ -1166,7 +1226,7 @@ export default function Messages() {
               onClick={() => { setView({ kind: 'bucket', key: b.key }); setMobileChat(true); }}
               aria-current={active ? 'page' : undefined}
               title={`${b.label} — ${b.desc}`}
-              className={`relative flex w-full min-w-0 items-center gap-2.5 rounded-[10px] px-2.5 py-2.5 text-left transition-colors ${
+              className={`relative flex w-full min-w-0 items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left transition-colors ${
                 active ? 'bg-white shadow-sm' : 'hover:bg-white/70'
               }`}
             >
@@ -1184,7 +1244,6 @@ export default function Messages() {
               </svg>
               <span className="min-w-0 flex-1">
                 <span className={`block truncate text-[13px] font-semibold ${active ? 'text-[#4f46e5]' : 'text-slate-800'}`}>{b.label}</span>
-                <span className="block truncate text-[11px] text-slate-400">{b.desc}</span>
               </span>
               <span
                 className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
@@ -1196,6 +1255,47 @@ export default function Messages() {
             </button>
           );
         })}
+        </div>
+
+        <p className="px-2.5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400">
+          People
+        </p>
+        <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-1 pb-1">
+          {(threads?.conversations ?? []).map((c) => {
+            const active = view.kind === 'partner' && view.chatId === c.chatId;
+            return (
+              <button
+                key={c.chatId}
+                type="button"
+                onClick={() => { setView({ kind: 'partner', chatId: c.chatId }); setMobileChat(true); }}
+                aria-current={active ? 'page' : undefined}
+                className={`flex w-full min-w-0 items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-colors ${
+                  active ? 'bg-indigo-50' : 'hover:bg-slate-50'
+                }`}
+              >
+                <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full text-[13px] font-semibold ${avatarColor(c.name)}`} aria-hidden="true">
+                  {initial(c.name)}
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className={`truncate text-[13px] font-semibold ${active ? 'text-[#4f46e5]' : 'text-slate-800'}`}>{c.name}</span>
+                  <span className="truncate text-[11px] text-slate-400">
+                    {c.unread > 0 ? '' : 'You: '}{c.preview}
+                  </span>
+                </span>
+                <span className="ml-auto flex shrink-0 flex-col items-end gap-1">
+                  <span className="text-[10px] text-slate-400">{fmtTime(c.lastAt)}</span>
+                  {c.unread > 0 ? (
+                    <span className="rounded-full bg-[#4f46e5] px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">{c.unread}</span>
+                  ) : (
+                    <span className="text-[11px] text-slate-400">{c.total}</span>
+                  )}
+                </span>
+              </button>
+            );
+          })}
+          {(threads?.conversations?.length ?? 0) === 0 && (
+            <p className="px-2.5 py-2 text-[12px] text-slate-400">No conversations yet.</p>
+          )}
         </div>
 
         {(threads?.threads.length ?? 0) > 0 && (
@@ -1261,35 +1361,9 @@ export default function Messages() {
 
       {/* ---------------- transcript ---------------- */}
       <section
-        className={`relative ${mobileChat ? 'flex' : 'hidden md:flex'} min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl`}
-        onDragEnter={(e) => {
-          if (e.dataTransfer.types.includes('Files')) {
-            e.preventDefault();
-            setDragOver(true);
-          }
-        }}
-        onDragOver={(e) => {
-          if (e.dataTransfer.types.includes('Files')) e.preventDefault();
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(false);
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragOver(false);
-          if (e.dataTransfer.files.length)
-            toast('Sending files is not supported here — replies are text only', 'info');
-        }}
+        className={`${mobileChat ? 'flex' : 'hidden md:flex'} min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl`}
       >
-        {dragOver && (
-          <div className="pointer-events-none absolute inset-0 z-40 grid place-items-center bg-indigo-50/85" aria-hidden="true">
-            <div className="rounded-2xl border-2 border-dashed border-[#4f46e5] px-8 py-6 text-center">
-              <p className="text-sm font-bold text-[#4f46e5]">Drop files to attach</p>
-              <p className="mt-1 text-xs text-slate-500">File sending is not supported yet — messages are text only.</p>
-            </div>
-          </div>
-        )}
-        <header className="flex items-start gap-3 border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-4">
+        <header className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-4">
           <button
             type="button"
             onClick={() => setMobileChat(false)}
@@ -1301,11 +1375,11 @@ export default function Messages() {
           <span className="hidden h-10 w-10 shrink-0 place-items-center rounded-full bg-indigo-100 text-sm font-bold text-[#4f46e5] sm:grid" aria-hidden="true">
             {initial(heading.title)}
           </span>
-          <div className="min-w-0">
-            <h1 className="truncate text-base font-bold tracking-tight text-slate-900 sm:text-lg">{heading.title}</h1>
-            <p className="mt-0.5 truncate text-xs text-slate-500 sm:text-sm">{heading.sub}</p>
+          <div className="min-w-0 flex-1 basis-48">
+            <h1 className="line-clamp-2 break-words text-base font-bold tracking-tight text-slate-900 sm:text-lg">{heading.title}</h1>
+            <p className="mt-0.5 line-clamp-2 break-words text-xs text-slate-500 sm:text-sm">{heading.sub}</p>
           </div>
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+          <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={toggleSound}
@@ -1765,7 +1839,7 @@ export default function Messages() {
 
         {/* Vehicle trips and "All messages" never get a composer: a reply there
             would land in a chat a trip flow is still holding for an answer. */}
-        {canAnswer && (composerFor === 'direct' || composerFor === 'thread') && !replyTo && (
+        {canAnswer && (composerFor === 'direct' || composerFor === 'thread' || composerFor === 'partner') && !replyTo && (
           <div className="border-t border-slate-200 bg-white px-3 py-2.5 text-[12.5px] text-slate-500 sm:px-6 sm:py-3">
             Nothing to answer in this view yet —{' '}
             <button type="button" onClick={() => setNewOpen(true)} className="font-semibold text-blue-600 hover:underline">
@@ -1809,15 +1883,6 @@ export default function Messages() {
                 </div>
               </div>
             <div className="flex items-end gap-2">
-              <button
-                type="button"
-                onClick={() => toast('Sending files is not supported here — replies are text only', 'info')}
-                aria-label="Attach a file (not supported yet)"
-                title="Attach a file — not supported yet"
-                className="grid h-[42px] w-[42px] shrink-0 place-items-center rounded-[10px] border border-slate-200 text-slate-500 transition-colors hover:bg-slate-50 hover:text-[#4f46e5]"
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="h-[18px] w-[18px]"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>
-              </button>
               <textarea
                 ref={replyRef}
                 id="reply-text"
@@ -1844,7 +1909,7 @@ export default function Messages() {
             </div>
             <p className="mt-1.5 text-[11px] text-slate-400">
               Delivered to <span className="font-semibold text-slate-500">{replyTo.sender.name ?? 'this subscriber'}</span>{' '}
-              on Telegram{composerFor === 'thread' ? ' inside this notice thread.' : ' as a direct message.'}
+              on Telegram{composerFor === 'thread' ? ' inside this notice thread.' : composerFor === 'partner' ? '.' : ' as a direct message.'}
               {' · '}
               <kbd className="rounded border border-slate-200 bg-slate-50 px-1 font-sans text-[10px] font-semibold text-slate-500">R</kbd>{' '}
               replies to the newest message.

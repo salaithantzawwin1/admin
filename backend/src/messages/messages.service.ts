@@ -28,6 +28,8 @@ export interface MessageQuery {
    * characters.
    */
   q?: string;
+  /** one Telegram chat (one employee or driver) — the per-person transcript */
+  chatId?: string;
   page?: string;
   pageSize?: string;
 }
@@ -181,6 +183,125 @@ export class MessagesService {
    * Threads are ordered by their newest message, so a fresh reply lifts its
    * notice to the top.
    */
+  /**
+   * One row per person the bot has ever talked to (any stored row, either
+   * direction), newest conversation first: the mock chat list. Identity is
+   * joined like `list()` does, and a row sent by an admin (OUT, userId = the
+   * admin) must not rename the partner — for OUT rows the partner is the
+   * chat's user/driver, resolved from the chat's own IN rows, else from the
+   * linked account behind the chatId.
+   *
+   * `source=direct|trips` narrows which rows count, so the Direct list shows
+   * only people with a direct conversation and Trips only drivers the trip
+   * flow consumed a message from. Preview/time/unread follow the same rows.
+   */
+  async conversations(query: MessageQuery = {}) {
+    const source = this.oneOf(query.source, ['direct', 'trips'] as const, 'source');
+    const where: Prisma.TelegramInboundMessageWhereInput =
+      source === 'trips'
+        ? { handledBy: { notIn: ['GENERAL', 'ANNOUNCEMENT_REPLY'] } }
+        : source === 'direct'
+          ? { announcementId: null, handledBy: { in: ['GENERAL', 'ANNOUNCEMENT_REPLY'] } }
+          : {};
+    const rows = await this.prisma.telegramInboundMessage.findMany({
+      where,
+      orderBy: [{ receivedAt: 'desc' }],
+      select: {
+        chatId: true,
+        userId: true,
+        driverId: true,
+        senderName: true,
+        text: true,
+        documentName: true,
+        kind: true,
+        state: true,
+        direction: true,
+        receivedAt: true,
+      },
+    });
+    const byChat = new Map<string, typeof rows>();
+    for (const r of rows) {
+      const list = byChat.get(r.chatId) ?? [];
+      list.push(r);
+      byChat.set(r.chatId, list);
+    }
+    const userIds = new Set<string>();
+    const driverIds = new Set<string>();
+    for (const list of byChat.values()) {
+      for (const r of list) {
+        if (r.direction === 'OUT') continue;
+        if (r.userId) userIds.add(r.userId);
+        if (r.driverId) driverIds.add(r.driverId);
+      }
+    }
+    type ConvUser = {
+      id: string;
+      fullName: string;
+      telegramChatId: string | null;
+      employee: { department: { name: string } | null } | null;
+      userRoles: { role: { name: string } }[];
+    };
+    type ConvDriver = { id: string; name: string; telegramChatId: string | null };
+    const [users, drivers]: [ConvUser[], ConvDriver[]] = await Promise.all([
+      userIds.size
+        ? (this.prisma.user.findMany({
+            where: { id: { in: [...userIds] } },
+            select: {
+              id: true,
+              fullName: true,
+              telegramChatId: true,
+              employee: { select: { department: { select: { name: true } } } },
+              userRoles: { select: { role: { select: { name: true } } } },
+            },
+          }) as Promise<ConvUser[]>)
+        : Promise.resolve([] as ConvUser[]),
+      driverIds.size
+        ? (this.prisma.driver.findMany({
+            where: { id: { in: [...driverIds] } },
+            select: { id: true, name: true, telegramChatId: true },
+          }) as Promise<ConvDriver[]>)
+        : Promise.resolve([] as ConvDriver[]),
+    ]);
+    const userById = new Map(users.map((u) => [u.id, u]));
+    const driverById = new Map(drivers.map((d) => [d.id, d]));
+    const userByChat = new Map(users.filter((u) => u.telegramChatId).map((u) => [u.telegramChatId as string, u]));
+    const driverByChat = new Map(drivers.filter((d) => d.telegramChatId).map((d) => [d.telegramChatId as string, d]));
+
+    const previewOf = (r: (typeof rows)[number]) =>
+      (r.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 120) ||
+      (r.kind === 'DOCUMENT' ? r.documentName ?? 'Document' : 'Photo');
+
+    return [...byChat.entries()]
+      .map(([chatId, list]) => {
+        // rows are newest-first: list[0] is the chat's latest message
+        const inbound = list.find((r) => r.direction !== 'OUT');
+        const userRow = inbound?.userId ? userById.get(inbound.userId) : undefined;
+        const driverRow = inbound?.driverId ? driverById.get(inbound.driverId) : undefined;
+        const fallbackUser = userRow ?? userByChat.get(chatId);
+        const fallbackDriver = driverRow ?? driverByChat.get(chatId);
+        const partnerId = userRow?.id ?? driverRow?.id ?? fallbackUser?.id ?? fallbackDriver?.id ?? chatId;
+        const name =
+          userRow?.fullName ?? driverRow?.name ?? fallbackUser?.fullName ?? fallbackDriver?.name ?? inbound?.senderName ?? 'Unknown sender';
+        const subtitle =
+          userRow?.employee?.department?.name ??
+          (userRow?.userRoles?.map((r) => r.role.name.replace(/_/g, ' ')).join(', ') || null) ??
+          (driverRow ? 'Driver' : fallbackDriver ? 'Driver' : null);
+        return {
+          chatId,
+          kind: (driverRow || fallbackDriver ? 'driver' : 'user') as 'user' | 'driver',
+          partnerId,
+          name,
+          subtitle,
+          linked: !!(userRow || driverRow || fallbackUser || fallbackDriver),
+          preview: previewOf(list[0]),
+          lastAt: list[0].receivedAt,
+          total: list.length,
+          unread: list.filter((r) => r.state === 'NEW').length,
+        };
+      })
+      .sort((x, y) => y.lastAt.getTime() - x.lastAt.getTime());
+  }
+
   async threads() {
     const groups = await this.prisma.telegramInboundMessage.groupBy({
       by: ['announcementId', 'state'],
@@ -266,6 +387,11 @@ export class MessagesService {
             return h ? { handledBy: h } : {};
           })();
 
+    // One person's whole conversation with the bot (direct + their trip-flow
+    // answers + their notice replies): the line is the chat itself, so every
+    // stored row with this chatId qualifies whatever handled it.
+    const partnerWhere: Prisma.TelegramInboundMessageWhereInput = query.chatId ? { chatId: query.chatId } : {};
+
     // Two buckets with the same rule as `threads()`: a message the trip flow
     // consumed lives under Vehicle trips, everything else the subscriber wrote
     // to the bot is a direct message.
@@ -281,7 +407,7 @@ export class MessagesService {
     // into one object: whichever came last silently won, and a filtered inbox
     // returned everything ("Announcement replies" under Direct showed all of
     // it). They compose as AND instead, like the ack filter already does.
-    const and: Prisma.TelegramInboundMessageWhereInput[] = [handledWhere, sourceWhere].filter(
+    const and: Prisma.TelegramInboundMessageWhereInput[] = [handledWhere, sourceWhere, partnerWhere].filter(
       (w) => Object.keys(w).length > 0,
     );
     if (ack === 'pending') and.push(await this.pendingAckFilter());
@@ -295,7 +421,11 @@ export class MessagesService {
       });
     }
     return {
-      ...(source === 'direct' ? {} : this.threadFilter(query.announcementId)),
+      ...(query.chatId
+        ? {}
+        : source === 'direct'
+          ? {}
+          : this.threadFilter(query.announcementId)),
       ...(kind ? { kind } : {}),
       ...(and.length ? { AND: and } : {}),
     };
