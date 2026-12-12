@@ -579,6 +579,7 @@ export default function Messages() {
     // entry, and drop anything that arrives after the view changed.
     let live = true;
     olderLatest.cancel();
+    setOlderBusy(false);
     const soft = softRef.current;
     softRef.current = false;
     const atBottom = !bodyRef.current || bodyRef.current.scrollHeight - bodyRef.current.scrollTop - bodyRef.current.clientHeight < 120;
@@ -846,7 +847,7 @@ export default function Messages() {
       keepScroll.current = null;
       toast(e instanceof Error ? e.message : 'Could not load older messages');
     } finally {
-      if (still()) setOlderBusy(false);
+      setOlderBusy(false);
     }
   };
 

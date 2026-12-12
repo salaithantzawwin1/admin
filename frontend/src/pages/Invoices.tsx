@@ -200,7 +200,7 @@ export default function Invoices() {
       if (e instanceof ApiError && e.status === 403) setListDenied(true);
       else toast(e instanceof Error ? e.message : 'Could not load invoices', 'error');
     } finally {
-      if (still()) setLoading(false);
+      setLoading(false);
     }
   }, [page]);
 

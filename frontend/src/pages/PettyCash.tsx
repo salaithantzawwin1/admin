@@ -86,7 +86,7 @@ export default function PettyCash() {
     } catch (e) {
       if (still()) setError(e instanceof Error ? e.message : 'Failed to load petty cash');
     } finally {
-      if (still()) setLoading(false);
+      setLoading(false);
     }
   }, [from, to, type]);
 

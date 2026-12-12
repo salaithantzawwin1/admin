@@ -260,7 +260,7 @@ export default function PurchaseOrders() {
     } catch (e) {
       if (still()) toast(e instanceof Error ? e.message : 'Could not load purchase orders', 'error');
     } finally {
-      if (still()) setLoading(false);
+      setLoading(false);
     }
   }, [page, statusFilter]);
 

@@ -93,7 +93,7 @@ export default function Users() {
     api<{ items: UserRow[]; total: number }>(`/users?${params}`)
       .then((r) => { if (still()) { setRows(r.items); setTotal(r.total); } })
       .catch((e) => { if (still()) setError(e.message); })
-      .finally(() => { if (still()) setLoading(false); });
+      .finally(() => { setLoading(false); });
   }, [page, debouncedQ, roleFilter, statusFilter]);
 
   useEffect(load, [load]);

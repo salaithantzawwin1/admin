@@ -114,7 +114,7 @@ export default function Payments() {
     } catch (e) {
       if (still()) setError(e instanceof Error ? e.message : 'Failed to load payments');
     } finally {
-      if (still()) setLoading(false);
+      setLoading(false);
     }
   }, [from, to]);
 
