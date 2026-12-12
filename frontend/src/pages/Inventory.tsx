@@ -7,6 +7,7 @@ import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
 import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, RowMenu, Select, Textarea } from '../components/ui';
 import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
+import { useLatestRequest } from '../util/latestRequest';
 import { TicketImg } from '../components/TicketMedia';
 
 interface Item {
@@ -317,21 +318,20 @@ export default function Inventory() {
   const [imgBusy, setImgBusy] = useState(false);
   const [imgError, setImgError] = useState('');
 
-  const itemsSeqRef = useRef(0); // only the newest item load may write the lists
-  const spendSeqRef = useRef(0); // only the newest spend month may write the chart
-  const useSeqRef = useRef(0); // only the newest usage month may write the usage tab
+  const itemsLatest = useLatestRequest(); // only the newest item load may write the lists
+  const spendLatest = useLatestRequest(); // only the newest spend month may write the chart
+  const useLatest = useLatestRequest(); // only the newest usage month may write the usage tab
 
   const load = useCallback(() => {
-    const seq = itemsSeqRef.current + 1;
-    itemsSeqRef.current = seq;
-    api<Item[]>('/inventory/items').then((v) => { if (itemsSeqRef.current === seq) setItems(v); }).catch((e) => { if (itemsSeqRef.current === seq) setError(e.message); });
+    const still = itemsLatest.begin();
+    api<Item[]>('/inventory/items').then((v) => { if (still()) setItems(v); }).catch((e) => { if (still()) setError(e.message); });
     if (canReadOwn) {
-      api<MyRequest[]>('/inventory/requests/mine').then((v) => { if (itemsSeqRef.current === seq) setMine(v); }).catch(() => { if (itemsSeqRef.current === seq) setMine([]); });
+      api<MyRequest[]>('/inventory/requests/mine').then((v) => { if (still()) setMine(v); }).catch(() => { if (still()) setMine([]); });
     } else {
       setMine([]);
     }
     if (hasPermission('inventory.manage')) {
-      api<PendingRequest[]>('/inventory/requests/pending').then((v) => { if (itemsSeqRef.current === seq) setPending(v); }).catch(() => { if (itemsSeqRef.current === seq) setPending([]); });
+      api<PendingRequest[]>('/inventory/requests/pending').then((v) => { if (still()) setPending(v); }).catch(() => { if (still()) setPending([]); });
     }
   }, [canReadOwn]);
   useEffect(load, [load]);
@@ -339,19 +339,17 @@ export default function Inventory() {
   useEffect(() => {
     if (!canManage) return;
     const w = spendWindow(spendMonth);
-    const seq = spendSeqRef.current + 1;
-    spendSeqRef.current = seq;
-    api<Spending>(`/inventory/spending?start=${w.start}&end=${w.end}`).then((v) => { if (spendSeqRef.current === seq) setSpending(v); }).catch(() => { if (spendSeqRef.current === seq) setSpending(null); });
-    api<ReorderRow[]>('/inventory/reorder-suggestions').then((v) => { if (spendSeqRef.current === seq) setReorder(v); }).catch(() => { if (spendSeqRef.current === seq) setReorder([]); });
+    const still = spendLatest.begin();
+    api<Spending>(`/inventory/spending?start=${w.start}&end=${w.end}`).then((v) => { if (still()) setSpending(v); }).catch(() => { if (still()) setSpending(null); });
+    api<ReorderRow[]>('/inventory/reorder-suggestions').then((v) => { if (still()) setReorder(v); }).catch(() => { if (still()) setReorder([]); });
   }, [spendMonth, canManage]);
 
   // supply consumption for the management "Usage" tab — loaded on demand
   useEffect(() => {
     if (!canManage || mgmtTab !== 'usage') return;
     const w = spendWindow(useMonth);
-    const seq = useSeqRef.current + 1;
-    useSeqRef.current = seq;
-    api<Consumption>(`/inventory/consumption?start=${w.start}&end=${w.end}`).then((v) => { if (useSeqRef.current === seq) setConsumption(v); }).catch(() => { if (useSeqRef.current === seq) setConsumption(null); });
+    const still = useLatest.begin();
+    api<Consumption>(`/inventory/consumption?start=${w.start}&end=${w.end}`).then((v) => { if (still()) setConsumption(v); }).catch(() => { if (still()) setConsumption(null); });
   }, [useMonth, mgmtTab, canManage]);
 
   // accounts feed the purchase's budget classification — optional, so a

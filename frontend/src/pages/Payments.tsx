@@ -5,6 +5,7 @@ import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
 import { NavGlyph } from '../components/NavIcons';
+import { useLatestRequest } from '../util/latestRequest';
 
 interface PaymentRow {
   id: string;
@@ -92,7 +93,10 @@ export default function Payments() {
   // BR-15: a payment identical to an existing one is confirmed, never assumed
   const [duplicate, setDuplicate] = useState<PaymentBody | null>(null);
 
+  const loadLatest = useLatestRequest();
+
   const load = useCallback(async () => {
+    const still = loadLatest.begin();
     setLoading(true);
     setError(null);
     try {
@@ -103,13 +107,14 @@ export default function Payments() {
         api<{ items: PaymentRow[] }>(`/payments?${params.toString()}`),
         api<{ items: Payable[]; totals: { total: number; paid: number; balance: number } }>(`/payments/payables?${params.toString()}`),
       ]);
+      if (!still()) return;
       setItems(reg.items);
       setPayables(out.items);
       setPayableTotals(out.totals);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load payments');
+      if (still()) setError(e instanceof Error ? e.message : 'Failed to load payments');
     } finally {
-      setLoading(false);
+      if (still()) setLoading(false);
     }
   }, [from, to]);
 

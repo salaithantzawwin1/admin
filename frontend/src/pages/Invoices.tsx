@@ -4,6 +4,7 @@ import { Badge, Button, Card, Empty, Input, PageHeader, Select, Textarea } from 
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { fmtDate } from '../util/yangonTime';
+import { useLatestRequest } from '../util/latestRequest';
 import { toast } from '../components/Toast';
 import { NavGlyph } from '../components/NavIcons';
 
@@ -183,18 +184,23 @@ export default function Invoices() {
 
   const PAGE_SIZE = 20;
 
+  const loadLatest = useLatestRequest();
+
   const load = useCallback(async () => {
+    const still = loadLatest.begin();
     setLoading(true);
     try {
       const r = await api<{ items: Invoice[]; total: number }>(`/invoices?page=${page}&pageSize=${PAGE_SIZE}`);
+      if (!still()) return;
       setRows(r.items);
       setTotal(r.total);
       setListDenied(false);
     } catch (e) {
+      if (!still()) return;
       if (e instanceof ApiError && e.status === 403) setListDenied(true);
       else toast(e instanceof Error ? e.message : 'Could not load invoices', 'error');
     } finally {
-      setLoading(false);
+      if (still()) setLoading(false);
     }
   }, [page]);
 

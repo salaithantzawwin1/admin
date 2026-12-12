@@ -5,6 +5,7 @@ import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { BudgetBlockedModal, budgetBlockFrom, type BudgetBlock } from '../components/BudgetBlockedModal';
 import { fmtDate } from '../util/yangonTime';
+import { useLatestRequest } from '../util/latestRequest';
 import { toast } from '../components/Toast';
 import { NavGlyph } from '../components/NavIcons';
 
@@ -244,18 +245,22 @@ export default function PurchaseOrders() {
 
   const PAGE_SIZE = 20;
 
+  const loadLatest = useLatestRequest();
+
   const load = useCallback(async () => {
+    const still = loadLatest.begin();
     setLoading(true);
     try {
       const r = await api<{ items: PoRow[]; total: number }>(
         `/purchase-orders?page=${page}&pageSize=${PAGE_SIZE}${statusFilter ? `&status=${statusFilter}` : ''}`,
       );
+      if (!still()) return;
       setPos(r.items);
       setTotal(r.total);
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'Could not load purchase orders', 'error');
+      if (still()) toast(e instanceof Error ? e.message : 'Could not load purchase orders', 'error');
     } finally {
-      setLoading(false);
+      if (still()) setLoading(false);
     }
   }, [page, statusFilter]);
 

@@ -5,6 +5,7 @@ import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
 import { NavGlyph } from '../components/NavIcons';
+import { useLatestRequest } from '../util/latestRequest';
 
 interface Txn {
   id: string;
@@ -65,7 +66,10 @@ export default function PettyCash() {
   const [formBusy, setFormBusy] = useState(false);
   const [toDelete, setToDelete] = useState<Txn | null>(null);
 
+  const loadLatest = useLatestRequest();
+
   const load = useCallback(async () => {
+    const still = loadLatest.begin();
     setLoading(true);
     setError(null);
     try {
@@ -74,14 +78,15 @@ export default function PettyCash() {
       if (to) params.set('to', to);
       if (type) params.set('type', type);
       const data = await api<{ items: Txn[]; totals: Totals }>(`/petty-cash?${params.toString()}`);
+      if (!still()) return;
       setItems(data.items);
       setTotals(data.totals);
       // only an unfiltered read knows the whole float (mount, or filters cleared)
       if (!from && !to && !type) setCashBalance(data.totals.balance);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load petty cash');
+      if (still()) setError(e instanceof Error ? e.message : 'Failed to load petty cash');
     } finally {
-      setLoading(false);
+      if (still()) setLoading(false);
     }
   }, [from, to, type]);
 

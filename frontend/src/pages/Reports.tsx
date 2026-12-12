@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { Badge, Card, Empty, Input, PageHeader, Select } from '../components/ui';
+import { useLatestRequest } from '../util/latestRequest';
 
 // ---------------------------------------------------------------------------
 // Procurement reports (R7, design §9/§33–34) — everything below is aggregated
@@ -126,13 +127,16 @@ export default function Reports() {
     [],
   );
 
+  const loadLatest = useLatestRequest();
+
   const load = useCallback(() => {
-    api<TileData>('/reports/procurement/dashboard').then(setTiles).catch((e) => setError(e.message));
-    api<VendorRow[]>(`/reports/procurement/vendors${rangeQs(from, to)}`).then(setVendors).catch(() => setVendors([]));
-    api<AccountRow[]>(`/reports/procurement/accounts${rangeQs(from, to)}`).then(setAccounts).catch(() => setAccounts([]));
-    api<AssetRow[]>(`/reports/procurement/assets${rangeQs(from, to)}`).then(setAssets).catch(() => setAssets([]));
-    api<PerfRow[]>(`/reports/procurement/vendor-performance${rangeQs(from, to)}`).then(setPerf).catch(() => setPerf([]));
-    api<BudgetRow[]>(`/reports/procurement/budget?year=${budgetYear}&month=${budgetMonth}`).then(setBudget).catch(() => setBudget([]));
+    const still = loadLatest.begin();
+    api<TileData>('/reports/procurement/dashboard').then((v) => { if (still()) setTiles(v); }).catch((e) => { if (still()) setError(e.message); });
+    api<VendorRow[]>(`/reports/procurement/vendors${rangeQs(from, to)}`).then((v) => { if (still()) setVendors(v); }).catch(() => { if (still()) setVendors([]); });
+    api<AccountRow[]>(`/reports/procurement/accounts${rangeQs(from, to)}`).then((v) => { if (still()) setAccounts(v); }).catch(() => { if (still()) setAccounts([]); });
+    api<AssetRow[]>(`/reports/procurement/assets${rangeQs(from, to)}`).then((v) => { if (still()) setAssets(v); }).catch(() => { if (still()) setAssets([]); });
+    api<PerfRow[]>(`/reports/procurement/vendor-performance${rangeQs(from, to)}`).then((v) => { if (still()) setPerf(v); }).catch(() => { if (still()) setPerf([]); });
+    api<BudgetRow[]>(`/reports/procurement/budget?year=${budgetYear}&month=${budgetMonth}`).then((v) => { if (still()) setBudget(v); }).catch(() => { if (still()) setBudget([]); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rangeQs, from, to, budgetYear, budgetMonth]);
 

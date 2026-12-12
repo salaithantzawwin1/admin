@@ -6,6 +6,7 @@ import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
 import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, RowMenu, SearchPicker, Select } from '../components/ui';
 import { useLiveReload } from '../hooks/useLiveReload';
+import { useLatestRequest } from '../util/latestRequest';
 import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
 import { FleetDocumentsModal, FleetDocType } from '../components/FleetDocumentsModal';
 import { DriverTripHistoryModal } from '../components/DriverTripHistoryModal';
@@ -267,12 +268,10 @@ export default function Fleet() {
   const mainSub: 'vehicles' | 'drivers' = searchParams.get('sub') === 'drivers' ? 'drivers' : 'vehicles';
   const setMainSub = (sub: 'vehicles' | 'drivers') => setSearchParams(sub === 'vehicles' ? {} : { tab: 'main', sub }, { replace: false });
 
-  const fleetSeqRef = useRef(0); // only the newest fleet load (manual or live push) may write
+  const fleetLatest = useLatestRequest(); // only the newest fleet load (manual or live push) may write
 
   const load = useCallback(() => {
-    const seq = fleetSeqRef.current + 1;
-    fleetSeqRef.current = seq;
-    const ok = () => fleetSeqRef.current === seq;
+    const ok = fleetLatest.begin();
     api<Vehicle[]>('/fleet/vehicles').then((v) => { if (ok()) setVehicles(v); }).catch((e) => { if (ok()) setError(e.message); });
     api<Driver[]>('/fleet/drivers').then((v) => { if (ok()) setDrivers(v); }).catch(() => {});
     api<Absence[]>('/fleet/absences').then((v) => { if (ok()) setAbsences(v); }).catch(() => {});

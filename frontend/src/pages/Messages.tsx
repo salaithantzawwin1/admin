@@ -4,6 +4,7 @@ import { api, getUser, hasPermission, hasRole, refreshSession } from '../api';
 import { PageLoader } from '../components/ui';
 import { toast } from '../components/Toast';
 import { useLiveReload } from '../hooks/useLiveReload';
+import { useLatestRequest } from '../util/latestRequest';
 import { fmtDate, fmtTime } from '../util/yangonTime';
 import { NavGlyph } from '../components/NavIcons';
 import { TicketImg, TicketLink } from '../components/TicketMedia';
@@ -547,6 +548,7 @@ export default function Messages() {
   // put the spinner back, and must not drag a reader who scrolled up to the end
   const softRef = useRef(false);
   const noScrollRef = useRef(false);
+  const olderLatest = useLatestRequest();
 
   // One key for the open view: the effect refetches when it changes and not when
   // a click re-selects the bucket already showing.
@@ -576,6 +578,7 @@ export default function Messages() {
     // slow answer for a bucket the admin already left must not win: clear on
     // entry, and drop anything that arrives after the view changed.
     let live = true;
+    olderLatest.cancel();
     const soft = softRef.current;
     softRef.current = false;
     const atBottom = !bodyRef.current || bodyRef.current.scrollHeight - bodyRef.current.scrollTop - bodyRef.current.clientHeight < 120;
@@ -816,6 +819,8 @@ export default function Messages() {
 
   /** Ask for the next-oldest page and put it above what is already shown. */
   const loadOlder = async () => {
+    const still = olderLatest.begin();
+    const scope = `${viewKey}|${filter}|${searchTerm}`;
     const el = bodyRef.current;
     if (el) keepScroll.current = { height: el.scrollHeight, top: el.scrollTop };
     setOlderBusy(true);
@@ -828,6 +833,7 @@ export default function Messages() {
       if (viewKey.startsWith('thread:')) p.set('announcementId', viewKey.slice('thread:'.length));
       else if (viewKey !== 'bucket:all') p.set('source', viewKey.slice('bucket:'.length));
       const list = await api<{ items: MessageRow[]; total: number }>(`/messages?${p.toString()}`);
+      if (!still() || scope !== `${viewKey}|${filter}|${searchTerm}`) return;
       setItems((prev) => {
         const have = new Set(prev.map((m) => m.id));
         const older = [...list.items].reverse().filter((m) => !have.has(m.id));
@@ -836,10 +842,11 @@ export default function Messages() {
       setPage((n) => n + 1);
       setTotal(list.total);
     } catch (e) {
+      if (!still()) return;
       keepScroll.current = null;
       toast(e instanceof Error ? e.message : 'Could not load older messages');
     } finally {
-      setOlderBusy(false);
+      if (still()) setOlderBusy(false);
     }
   };
 
