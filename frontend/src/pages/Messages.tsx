@@ -250,10 +250,19 @@ function autoGrow(el: HTMLTextAreaElement | null) {
 const MAX_ATTACH_BYTES = 20 * 1024 * 1024;
 
 /** One attach upload (photo or document) with the composer caption, if any. */
-async function uploadFile(path: string, file: File, caption: string): Promise<void> {
+async function uploadFile(
+  path: string,
+  file: File,
+  caption: string,
+  recipient?: Recipient,
+): Promise<void> {
   const fd = new FormData();
   fd.append('file', file);
   if (caption.trim()) fd.append('caption', caption.trim());
+  if (recipient) {
+    if (recipient.kind === 'driver') fd.append('driverId', recipient.id);
+    else fd.append('userId', recipient.id);
+  }
   const token = localStorage.getItem('ams_token');
   const res = await fetch(`/api${path}`, {
     method: 'POST',
@@ -345,6 +354,47 @@ function Bubble({
     }
     toast('Copied');
   };
+  const isFile = m.kind !== 'TEXT';
+  // Photo/document bubbles usually have no caption to copy, so copy their
+  // file name/label instead of hiding Copy entirely.
+  const copyValue = m.text ?? (m.kind === 'DOCUMENT' ? m.documentName : null) ?? (m.kind === 'PHOTO' ? `Photo from ${m.sender.name ?? 'subscriber'}` : null);
+  const copyAny = async () => {
+    if (!copyValue) return;
+    try {
+      await navigator.clipboard.writeText(copyValue);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = copyValue;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch { ok = false; }
+      ta.remove();
+      if (!ok) { toast('Could not copy this message', 'error'); return; }
+    }
+    toast(isFile && !m.text ? 'File name copied' : 'Copied');
+  };
+  // Download through a fresh media ticket (the same proof TicketLink mints),
+  // then click a temporary anchor with a download name.
+  const downloadFile = async () => {
+    try {
+      const res = await api<{ url: string }>('/auth/media-ticket', {
+        method: 'POST',
+        body: { path: photoPath },
+      });
+      const a = document.createElement('a');
+      a.href = res.url;
+      a.download = m.documentName ?? `photo-${m.id}.jpg`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch {
+      toast('Could not download this file', 'error');
+    }
+  };
+
   return (
     <div className={`group relative flex ${out ? 'justify-end' : ''}`}>
     <div
@@ -533,7 +583,7 @@ function Bubble({
       {/* One reply control per incoming bubble, in a hover toolbar — the ghost
           icon that used to float beside the bubble never said what it did. A
           phone has no hover, so the toolbar is always visible below `sm`. */}
-      {((onReply && !out) || !!m.text) && (
+      {((onReply && !out) || !!m.text || m.kind !== 'TEXT') && (
         <div className="absolute -top-3 right-2 z-10 flex items-center gap-1 rounded-full border border-slate-200 bg-white px-1 py-0.5 text-[11px] font-semibold text-slate-600 shadow-sm sm:invisible sm:group-focus-within:visible sm:group-hover:visible">
           {onReply && !out && (
           <button
@@ -560,15 +610,26 @@ function Bubble({
             Reply
           </button>
             )}
-          {m.text && (
+          {copyValue && (
             <button
               type="button"
-              onClick={() => void copyText()}
+              onClick={() => void copyAny()}
               title="Copy this message"
               className="inline-flex items-center gap-1 rounded-full px-2 py-1 transition-colors hover:bg-indigo-50 hover:text-[#4f46e5]"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className="h-3.5 w-3.5"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg>
               Copy
+            </button>
+          )}
+          {isFile && !deadPhoto && (
+            <button
+              type="button"
+              onClick={() => void downloadFile()}
+              title="Download this file"
+              className="inline-flex items-center gap-1 rounded-full px-2 py-1 transition-colors hover:bg-emerald-50 hover:text-emerald-700"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="h-3.5 w-3.5"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 21h16" /></svg>
+              Download
             </button>
           )}
         </div>
@@ -1182,15 +1243,26 @@ export default function Messages() {
 
   /** Send one dropped/picked file into the open conversation. */
   const sendComposerFile = async (file: File) => {
-    if (!replyTo || fileBusy) return;
+    if (fileBusy) return;
     if (file.size > MAX_ATTACH_BYTES) {
       toast('File is too large — the limit is 20 MB', 'error');
+      return;
+    }
+    // Attach from the composer answers a message, but a chat can be open with
+    // no answerable row on screen (new/empty partner chat). Then send to the
+    // linked person instead of silently doing nothing.
+    const partnerRecipient = view.kind === 'partner'
+      ? recipients.find((r) => r.chatId === view.chatId)
+      : undefined;
+    if (!replyTo && !partnerRecipient) {
+      toast('Open a conversation first, then drop the file', 'error');
       return;
     }
     setAttachOpen(false);
     setFileBusy(true);
     try {
-      await uploadFile(`/messages/${replyTo.id}/file`, file, replyText);
+      if (replyTo) await uploadFile(`/messages/${replyTo.id}/file`, file, replyText);
+      else await uploadFile('/messages/send-file', file, replyText, partnerRecipient);
       setReplyText('');
       requestAnimationFrame(() => autoGrow(replyRef.current));
       toast('File sent on Telegram');
@@ -1499,6 +1571,15 @@ export default function Messages() {
       {/* ---------------- transcript ---------------- */}
       <section
         className={`${mobileChat ? 'flex' : 'hidden md:flex'} min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl`}
+        onDragEnter={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragOver(true); } }}
+        onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
+        onDragLeave={(e) => { if (e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) setDragOver(false); }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragOver(false);
+          const f = e.dataTransfer.files?.[0];
+          if (f) void sendComposerFile(f);
+        }}
       >
         <header className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-4">
           <button
@@ -1649,16 +1730,15 @@ export default function Messages() {
           className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain bg-slate-50 p-3 [scrollbar-color:#cbd5e1_transparent] [scrollbar-width:thin] sm:p-6"
           onDragEnter={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragOver(true); } }}
           onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
-          onDragLeave={(e) => { if (e.currentTarget === e.target) setDragOver(false); }}
+          onDragLeave={(e) => { if (e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) setDragOver(false); }}
           onDrop={(e) => {
             e.preventDefault();
             setDragOver(false);
             const f = e.dataTransfer.files?.[0];
-            if (f && replyTo) void sendComposerFile(f);
-            else if (f) toast('Open a conversation first, then drop the file', 'error');
+            if (f) void sendComposerFile(f);
           }}
         >
-          {dragOver && replyTo && (
+          {dragOver && (
             <div className="pointer-events-none sticky top-0 z-30 mb-3 flex items-center justify-center gap-2 rounded-[10px] border-2 border-dashed border-[#4f46e5] bg-indigo-50/95 px-4 py-3 text-sm font-semibold text-[#4f46e5]" role="status">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="h-5 w-5"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg> Drop to send on Telegram
             </div>
@@ -1914,28 +1994,28 @@ export default function Messages() {
                   </button>
                 </div>
               ) : (
-              <div className="mt-2 grid gap-2 sm:grid-cols-3">
+              <div className="mt-2 grid items-start gap-2 sm:grid-cols-3">
                 <label className="block text-[11px] text-slate-500">
-                  Login URL
+                  <span className="flex h-8 items-center">Login URL</span>
                   <input
                     value={loginUrl}
                     onChange={(e) => setLoginUrl(e.target.value)}
                     placeholder="http://192.168.100.117"
                     autoComplete="off"
-                    className="mt-1 w-full rounded-[10px] border border-slate-200 px-3 py-2.5 text-sm text-slate-800 outline-none transition-colors focus:border-blue-400"
+                    className="h-[42px] w-full rounded-[10px] border border-slate-200 px-3 py-2.5 text-sm text-slate-800 outline-none transition-colors focus:border-blue-400"
                   />
                 </label>
                 <div className="block text-[11px] text-slate-500">
-                  Username (from the Telegram-linked account)
+                  <span className="flex h-8 items-center">Username (from the Telegram-linked account)</span>
                   <div
-                    className="mt-1 truncate rounded-[10px] border border-slate-100 bg-slate-50 px-3 py-2.5 font-mono text-sm text-slate-700"
+                    className="flex h-[42px] items-center truncate rounded-[10px] border border-slate-100 bg-slate-50 px-3 py-2.5 font-mono text-sm text-slate-700"
                     title={newTarget?.username ?? ''}
                   >
                     {newTarget?.kind === 'user' ? newTarget.username : 'choose a system user'}
                   </div>
                 </div>
                 <label className="block text-[11px] text-slate-500">
-                  <span className="flex items-center gap-1">
+                  <span className="flex h-8 items-center gap-1">
                     <NavGlyph name="lock" className="h-3.5 w-3.5 shrink-0 text-amber-600" />
                     Password — sent once, cannot be recalled
                   </span>
@@ -1945,7 +2025,7 @@ export default function Messages() {
                     onChange={(e) => setLoginPassword(e.target.value)}
                     autoComplete="new-password"
                     placeholder="the account's password"
-                    className="mt-1 w-full rounded-[10px] border border-slate-200 px-3 py-2.5 font-mono text-sm text-slate-800 outline-none transition-colors focus:border-blue-400"
+                    className="h-[42px] w-full rounded-[10px] border border-slate-200 px-3 py-2.5 font-mono text-sm text-slate-800 outline-none transition-colors focus:border-blue-400"
                   />
                   <span className="mt-1 flex items-start gap-1 text-[11px] text-amber-700">
                     <NavGlyph name="lock" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
