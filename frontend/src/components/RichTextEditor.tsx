@@ -75,6 +75,8 @@ export function RichTextEditor({
   const ref = useRef<HTMLDivElement>(null);
   const synced = useRef(false);
   const [selectedImg, setSelectedImg] = useState<HTMLImageElement | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [activeColor, setActiveColor] = useState('#2563eb');
 
   // Push DOM → state without re-rendering the content under the caret
   const emit = () => {
@@ -155,6 +157,7 @@ export function RichTextEditor({
   // which the server keeps only from the fixed palette (manual only).
   const applyColor = (hex: string) => {
     if (!hex) return;
+    setActiveColor(hex);
     ref.current?.focus();
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed) {
@@ -347,24 +350,82 @@ export function RichTextEditor({
                 </option>
               ))}
             </select>
-            <select
-              aria-label="Font color"
-              title="အရင် စာကို ရွေးပါ — ရွေးထားသော စာ၏ အရောင်ကို ပြောင်းရန်"
-              defaultValue=""
-              className="rounded border border-gray-300 px-1 py-1 text-sm bg-white text-gray-700"
-              onMouseDown={(e) => e.stopPropagation()}
-              onChange={(e) => {
-                if (e.target.value) applyColor(e.target.value);
-                e.target.value = '';
-              }}
-            >
-              <option value="">🎨 အရောင်…</option>
-              {FONT_COLORS.map((c) => (
-                <option key={c.value} value={c.value}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
+            <div className="relative" onMouseDown={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                aria-label="Color"
+                aria-haspopup="true"
+                aria-expanded={paletteOpen}
+                title="Color — select text first, then pick a color"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setPaletteOpen((v) => !v)}
+                className="flex items-center gap-1.5 rounded border border-gray-300 bg-white px-2 py-1 text-sm text-gray-700 hover:bg-gray-50 active:bg-gray-100"
+              >
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-3.5 w-3.5 rounded-full ring-1 ring-black/15"
+                  style={{ backgroundColor: activeColor }}
+                />
+                <span className="font-medium">Color</span>
+                <span aria-hidden="true" className="text-[10px] text-gray-400">▼</span>
+              </button>
+              {paletteOpen ? (
+                <div
+                  role="dialog"
+                  aria-label="Color palette"
+                  className="absolute left-0 top-full z-30 mt-1 w-[220px] rounded-xl border border-gray-200 bg-white p-2.5 shadow-lg"
+                >
+                  <p className="mb-2 px-0.5 text-[11px] leading-tight text-gray-500">
+                    Select text first, then pick a color.
+                  </p>
+                  <div className="grid grid-cols-7 gap-1.5">
+                    {FONT_COLORS.map((c) => {
+                      const active = c.value === activeColor;
+                      return (
+                        <button
+                          key={c.value}
+                          type="button"
+                          title={`${c.label} · ${c.value}`}
+                          aria-label={`${c.label} ${c.value}${active ? ' (active)' : ''}`}
+                          aria-pressed={active}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            applyColor(c.value);
+                            setPaletteOpen(false);
+                          }}
+                          className={
+                            'h-6 w-6 rounded-full ring-1 ring-black/10 transition hover:scale-110 hover:ring-2 hover:ring-blue-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ' +
+                            (active ? 'ring-2 ring-blue-600 ring-offset-1' : '')
+                          }
+                          style={{ backgroundColor: c.value }}
+                        />
+                      );
+                    })}
+                  </div>
+                  <div className="mt-2 flex items-center justify-between border-t border-gray-100 pt-2">
+                    <span className="flex items-center gap-1.5 text-xs text-gray-600">
+                      <span
+                        aria-hidden="true"
+                        className="inline-block h-3.5 w-3.5 rounded-full ring-1 ring-black/15"
+                        style={{ backgroundColor: activeColor }}
+                      />
+                      <span className="tabular-nums">{activeColor}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        applyColor('#374151');
+                        setPaletteOpen(false);
+                      }}
+                      className="rounded px-2 py-1 text-xs text-gray-600 hover:bg-gray-100"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
           </>
         ) : null}
         <span className="w-px h-5 bg-gray-200 mx-1" />
