@@ -205,9 +205,20 @@ export class OdometerGapsService {
     const countingMs = countingFrom ? yangonDayStart(countingFrom) : null;
     let from = asked.from;
     if (countingMs != null && countingMs > from.getTime()) from = new Date(countingMs);
-    const fromStr = yangonDateString(from.getTime());
     const to = asked.to;
     const toStr = asked.toStr;
+    // Go-live can sit after the end of the window (set for tomorrow): nothing can
+    // be shown yet, and from > to would be a nonsense range on the page.
+    if (from.getTime() > to.getTime()) {
+      return {
+        items: [],
+        range: { from: toStr, to: toStr },
+        countingFrom,
+        countingStartsAfterWindow: true,
+        summary: { open: 0, explained: 0, openKm: 0, reversed: 0 },
+      };
+    }
+    const fromStr = yangonDateString(from.getTime());
     const inWindow = await this.readings(from, to, query.vehicleId);
     const vehicleIds = Array.from(new Set(inWindow.map((r) => r.vehicleId)));
     const boundary = await this.boundaryReadings(vehicleIds, from);
@@ -257,6 +268,7 @@ export class OdometerGapsService {
       items,
       range: { from: fromStr, to: toStr },
       countingFrom,
+      countingStartsAfterWindow: false,
       summary: {
         open: open.length,
         explained: items.length - open.length,

@@ -32,6 +32,8 @@ interface GapResponse {
   items: GapItem[];
   range: { from: string; to: string };
   countingFrom: string | null;
+  /** go-live is later than the end of the chosen window */
+  countingStartsAfterWindow?: boolean;
   summary: { open: number; explained: number; openKm: number; reversed: number };
 }
 
@@ -71,9 +73,17 @@ export function OdometerGapsPanel({ canExplain }: { canExplain: boolean }) {
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
 
+  // A from > to range is a typing mistake, not a request: the page says so and
+  // waits for the dates to agree.
+  const invalid = !!fromDay && !!toDay && fromDay > toDay;
   const load = useCallback(() => {
+    if (invalid) {
+      setLoading(false);
+      return;
+    }
     const still = latest.begin();
     setLoading(true);
+    setError('');
     api<GapResponse>(`/cars/odometer-gaps?from=${fromDay}&to=${toDay}`)
       .then((res) => {
         if (!still()) return;
@@ -87,11 +97,18 @@ export function OdometerGapsPanel({ canExplain }: { canExplain: boolean }) {
       .finally(() => {
         if (still()) setLoading(false);
       });
-  }, [fromDay, toDay, latest]);
+  }, [fromDay, toDay, invalid, latest]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  // The server ignores anything before the counting start; show the day it
+  // really uses instead of a date the page silently drops.
+  const countingFrom = data?.countingFrom ?? null;
+  useEffect(() => {
+    if (countingFrom && fromDay < countingFrom && countingFrom <= toDay) setFromDay(countingFrom);
+  }, [countingFrom, fromDay, toDay]);
 
   const items = useMemo(() => {
     const all = data?.items ?? [];
@@ -143,8 +160,16 @@ export function OdometerGapsPanel({ canExplain }: { canExplain: boolean }) {
     }
   };
 
-  const summary = data?.summary;
+  // Badges count the rows on screen, so "Open" never disagrees with the filter.
+  const openItems = items.filter((i) => i.status === 'OPEN');
+  const summary = {
+    open: openItems.length,
+    explained: items.length - openItems.length,
+    openKm: openItems.reduce((sum, i) => sum + Math.max(0, i.gapKm), 0),
+    reversed: items.filter((i) => i.kind === 'REVERSED').length,
+  };
   const rangeInvalid = !!fromDay && !!toDay && fromDay > toDay;
+  const notStartedYet = !!data?.countingStartsAfterWindow;
 
   return (
     <div>
@@ -176,6 +201,7 @@ export function OdometerGapsPanel({ canExplain }: { canExplain: boolean }) {
             <input
               type="date"
               value={fromDay}
+              min={countingFrom && countingFrom <= toDay ? countingFrom : undefined}
               max={toDay || undefined}
               onChange={(e) => setFromDay(e.target.value)}
               className="rounded-lg border border-gray-300 px-2 py-1.5 text-xs"
@@ -209,12 +235,23 @@ export function OdometerGapsPanel({ canExplain }: { canExplain: boolean }) {
         </div>
       </div>
 
+      {notStartedYet && (
+        <div className="mb-3 text-sm text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
+          Counting starts on <b>{data?.countingFrom}</b>. There are no gaps to show yet.
+        </div>
+      )}
       {rangeInvalid && <div className="mb-3 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">The start date is after the end date.</div>}
       {error && <div className="mb-3 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>}
 
       <Card>
         {items.length === 0 && !loading ? (
-          <Empty label={`No odometer gaps in this range (${data?.range.from ?? fromDay} → ${data?.range.to ?? toDay}).`} />
+          <Empty
+            label={
+              notStartedYet
+                ? `No odometer gaps yet — counting starts on ${data?.countingFrom}.`
+                : `No odometer gaps in this range (${data?.range.from ?? fromDay} → ${data?.range.to ?? toDay}).`
+            }
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[900px] text-sm">
