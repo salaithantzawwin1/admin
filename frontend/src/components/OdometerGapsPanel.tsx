@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
+import { useLatestRequest } from '../util/latestRequest';
 import { fmtDateTime } from '../util/yangonTime';
 import { Modal } from './Modal';
 import { toast } from './Toast';
@@ -55,6 +56,9 @@ function yangonDay(back = 0): string {
  */
 export function OdometerGapsPanel({ canExplain }: { canExplain: boolean }) {
   const [data, setData] = useState<GapResponse | null>(null);
+  // A date picker can start a second load before the first answers — only the
+  // newest response may write, or an old range shows under the new dates.
+  const latest = useLatestRequest();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [q, setQ] = useState('');
@@ -67,15 +71,22 @@ export function OdometerGapsPanel({ canExplain }: { canExplain: boolean }) {
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(() => {
+    const still = latest.begin();
     setLoading(true);
     api<GapResponse>(`/cars/odometer-gaps?from=${fromDay}&to=${toDay}`)
       .then((res) => {
+        if (!still()) return;
         setData(res);
         setError('');
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Could not load the odometer gaps'))
-      .finally(() => setLoading(false));
-  }, [fromDay, toDay]);
+      .catch((e: unknown) => {
+        if (!still()) return;
+        setError(e instanceof Error ? e.message : 'Could not load the odometer gaps');
+      })
+      .finally(() => {
+        if (still()) setLoading(false);
+      });
+  }, [fromDay, toDay, latest]);
 
   useEffect(() => {
     load();
