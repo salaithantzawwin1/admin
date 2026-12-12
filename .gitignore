@@ -30,3 +30,12 @@ Thumbs.db
 *.swp
 # local DB/uploads backups — never commit (may contain personal data)
 backups/
+
+# UI-check screenshots — local evidence only, do not commit
+screenshots/*.png
+screenshots/*.jpg
+screenshots/*.jpeg
+screenshots/*.gif
+screenshots/*.webp
+!screenshots/.keep
+!screenshots/placeholder.txt
