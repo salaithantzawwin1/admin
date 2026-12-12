@@ -246,6 +246,8 @@ export default function PurchaseOrders() {
   const PAGE_SIZE = 20;
 
   const loadLatest = useLatestRequest();
+  const detailLatest = useLatestRequest();
+  const prLatest = useLatestRequest();
 
   const load = useCallback(async () => {
     const still = loadLatest.begin();
@@ -373,13 +375,15 @@ export default function PurchaseOrders() {
    */
   const pickPr = async (id: string) => {
     setPrId(id);
-    if (!id) return;
+    if (!id) { prLatest.cancel(); setPrBusy(false); return; }
+    const still = prLatest.begin();
     setPrBusy(true);
     try {
       const [r, quoted] = await Promise.all([
         api<PrDetail>(`/procurement/requests/${id}`),
         api<QuotedForPr>(`/procurement/requests/${id}/quoted-suppliers`).catch(() => null),
       ]);
+      if (!still()) return;
       const items = r.purchaseRequest?.items ?? [];
       if (items.length === 0) {
         toast(`${r.docNumber} has no lines to copy`, 'error');
@@ -425,9 +429,9 @@ export default function PurchaseOrders() {
           + (noPrice > 0 ? ` — ${noPrice} still need${noPrice === 1 ? 's' : ''} a price` : ''),
       );
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'Could not load the PR lines', 'error');
+      if (still()) toast(e instanceof Error ? e.message : 'Could not load the PR lines', 'error');
     } finally {
-      setPrBusy(false);
+      if (still()) setPrBusy(false);
     }
   };
 
@@ -519,11 +523,13 @@ export default function PurchaseOrders() {
   };
 
   const openDetail = async (po: PoRow) => {
+    const still = detailLatest.begin();
     try {
       const r = await api<PoDetail>(`/purchase-orders/${po.id}`);
+      if (!still()) return;
       setDetail(r);
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'Could not load the PO', 'error');
+      if (still()) toast(e instanceof Error ? e.message : 'Could not load the PO', 'error');
     }
   };
 
@@ -590,8 +596,10 @@ export default function PurchaseOrders() {
   };
 
   const openGrnFromRow = async (po: PoRow) => {
+    const still = detailLatest.begin();
     try {
       const r = await api<PoDetail>(`/purchase-orders/${po.id}`);
+      if (!still()) return;
       setDetail(r);
       setGrnLines(grnDefaults(r));
       setGrnRemarks('');
@@ -599,7 +607,7 @@ export default function PurchaseOrders() {
       ensureRegisterPickers();
       setGrnOpen(true);
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'Could not load the PO', 'error');
+      if (still()) toast(e instanceof Error ? e.message : 'Could not load the PO', 'error');
     }
   };
 

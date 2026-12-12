@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, getToken, hasPermission } from '../api';
 import { Badge, Button, Card, Empty, Input, PageHeader, Select, Textarea } from '../components/ui';
 import { Modal } from '../components/Modal';
@@ -185,6 +185,7 @@ export default function Invoices() {
   const PAGE_SIZE = 20;
 
   const loadLatest = useLatestRequest();
+  const detailLatest = useLatestRequest();
 
   const load = useCallback(async () => {
     const still = loadLatest.begin();
@@ -225,13 +226,15 @@ export default function Invoices() {
   }, [canLoadSuppliers, canLoadPos]);
 
   const openDetail = async (inv: Invoice) => {
+    const still = detailLatest.begin();
     try {
       const r = await api<Invoice>(`/invoices/${inv.id}`);
+      if (!still()) return;
       setDetailTab('details');
       setAttachmentCount(null);
       setDetail(r);
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'Could not load the invoice', 'error');
+      if (still()) toast(e instanceof Error ? e.message : 'Could not load the invoice', 'error');
     }
   };
 
@@ -507,7 +510,7 @@ export default function Invoices() {
             <PaymentPanel
               invoice={detail}
               canManage={canManage}
-              onChanged={async () => { setDetail(await api<Invoice>(`/invoices/${detail.id}`)); load(); }}
+              onChanged={async () => { const still = detailLatest.begin(); const r = await api<Invoice>(`/invoices/${detail.id}`); if (still()) setDetail(r); load(); }}
             />
 
             </div>
@@ -518,7 +521,9 @@ export default function Invoices() {
                 status={detail.status}
                 canAttach={canUseAttachments}
                 onChanged={async () => {
-                  setDetail(await api<Invoice>(`/invoices/${detail.id}`));
+                  const still = detailLatest.begin();
+                  const r = await api<Invoice>(`/invoices/${detail.id}`);
+                  if (still()) setDetail(r);
                 }}
                 onCount={setAttachmentCount}
               />
@@ -992,19 +997,23 @@ function PaymentPanel({
     }
   };
 
+  const linkSeq = useRef(0);
   const openLink = async () => {
+    const mine = ++linkSeq.current;
     setOpen(true);
     setPicked('');
     setError('');
     setLoading(true);
     try {
       const r = await api<{ items: LinkableExpense[] }>(`/petty-cash/linkable/${invoice.id}`);
+      if (linkSeq.current !== mine) return;
       setItems(r.items ?? []);
     } catch (e) {
+      if (linkSeq.current !== mine) return;
       setItems([]);
       setError(e instanceof Error ? e.message : 'Could not load petty-cash expenses');
     } finally {
-      setLoading(false);
+      if (linkSeq.current === mine) setLoading(false);
     }
   };
 
