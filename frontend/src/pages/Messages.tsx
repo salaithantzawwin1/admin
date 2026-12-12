@@ -859,7 +859,7 @@ export default function Messages() {
             ),
           ).filter((el) => el.offsetParent !== null)
         : [];
-    (card?.querySelector<HTMLElement>('#new-to') ?? focusable()[0])?.focus();
+    (card?.querySelector<HTMLElement>('#new-search') ?? focusable()[0])?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -1849,15 +1849,7 @@ export default function Messages() {
                   })
                 )}
               </div>
-              <select id="new-to" className="sr-only" aria-hidden="true" tabIndex={-1} value={to} onChange={(e) => setTo(e.target.value)}>
-                  <option value="">— Choose a Telegram-linked account —</option>
-                  {recipients.map((r) => (
-                    <option key={`${r.kind}:${r.id}`} value={`${r.kind}:${r.id}`}>
-                      {r.name}
-                    </option>
-                  ))}
-                </select>
-              {sysAdmin && (
+{sysAdmin && (
                 <div className="flex shrink-0 rounded-[10px] border border-slate-200 bg-slate-50 p-0.5" role="group" aria-label="Message type">
                   {([
                     { key: 'MESSAGE', label: 'Message' },
