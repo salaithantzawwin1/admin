@@ -248,6 +248,9 @@ export default function Fleet() {
   const canSetup = hasPermission('fleet.types.manage');
   // ferry trips are their own surface (docs/FERRY_TRIP_PLAN.md §12 P6)
   const canFerry = hasPermission('ferry.manage');
+  // the Odometer gaps tab mirrors the sidebar's Fleet gate (fleet.read);
+  // writing a reason still needs cars.assign, checked inside the panel.
+  const canReadFleet = hasPermission('fleet.read');
 
   // vehicle type master data (Plan §6) — no hard-coded lists
   const [types, setTypes] = useState<VehicleTypeRow[]>([]);
@@ -622,7 +625,7 @@ export default function Fleet() {
             <span>Ferry trips</span>
           </button>
         )}
-        {(canFerry || canManage) && (
+        {canReadFleet && (
           <button
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
               fleetTab === 'gaps' ? 'bg-yellow-50 border-yellow-300 text-yellow-800' : 'border-gray-200 text-gray-500 hover:bg-gray-50'
@@ -1394,7 +1397,7 @@ export default function Fleet() {
 
       {fleetTab === 'ferry' && canFerry && <FerryTripsPanel drivers={drivers} vehicles={vehicles} />}
 
-      {fleetTab === 'gaps' && (canFerry || canManage) && (
+      {fleetTab === 'gaps' && canReadFleet && (
         <OdometerGapsPanel canExplain={canManage || hasPermission('cars.assign')} />
       )}
 
