@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, getUser, hasPermission, hasRole, refreshSession } from '../api';
 import { PageLoader } from '../components/ui';
@@ -220,8 +220,16 @@ function avatarColor(seed: string): string {
 
 const initial = (name: string | null) => (name?.trim()?.[0] ?? '?').toUpperCase();
 
+/** Grow a composer textarea with its content (mock auto-resize), capped so the
+ *  transcript keeps most of the screen. */
+function autoGrow(el: HTMLTextAreaElement | null) {
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
+}
+
 function UnreadDot() {
-  return <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-blue-600" aria-hidden="true" />;
+  return <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-[#4f46e5]" aria-hidden="true" />;
 }
 
 function Bubble({
@@ -267,19 +275,45 @@ function Bubble({
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
   }, [lightbox]);
+  const copyText = async () => {
+    if (!m.text) return;
+    try {
+      await navigator.clipboard.writeText(m.text);
+    } catch {
+      // clipboard API needs a secure context; fall back to the legacy path
+      const ta = document.createElement('textarea');
+      ta.value = m.text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } catch {
+        ok = false;
+      }
+      ta.remove();
+      if (!ok) {
+        toast('Could not copy this message', 'error');
+        return;
+      }
+    }
+    toast('Copied');
+  };
   return (
-    <div className="group relative flex">
+    <div className={`group relative flex ${out ? 'justify-end' : ''}`}>
     <div
       id={`message-${m.id}`}
       tabIndex={focused ? 0 : -1}
       onFocus={() => onFocusBubble(m.id)}
-      className={`min-w-0 flex-1 border px-4 py-3.5 text-[14px] leading-relaxed break-words shadow-sm ${
+      className={`min-w-0 max-w-[85%] border px-4 py-3.5 text-[14px] leading-relaxed break-words shadow-sm sm:max-w-[70%] ${
         out
-          ? 'border-blue-600 bg-blue-600 text-white'
+          ? 'border-[#4f46e5] bg-[#4f46e5] text-white'
           : unread
-            ? 'border-blue-100 bg-blue-50 text-slate-700'
-            : 'border-slate-200/80 bg-white text-slate-700'
-      } ${unread ? 'cursor-pointer' : ''} ${selected ? 'ring-2 ring-blue-500 ring-offset-1' : ''}`}
+            ? 'border-indigo-100 bg-indigo-50 text-slate-700'
+            : 'border-slate-200/80 bg-[#f1f5f9] text-slate-700'
+      } ${unread ? 'cursor-pointer' : ''} ${selected ? 'ring-2 ring-indigo-500 ring-offset-1' : ''}`}
       style={{ borderRadius: out ? '16px 2px 16px 16px' : '2px 16px 16px 16px' }}
       // one click reads this message only — the bucket-wide clear keeps its own button
       onClick={unread ? () => onRead(m) : undefined}
@@ -415,7 +449,7 @@ function Bubble({
             // and the request, and make the chip the way into the trip
             <Link
               to={`/requests/${m.trip.requestId}`}
-              className="inline-flex max-w-full items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 hover:text-blue-800"
+              className="inline-flex max-w-full items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-[#4f46e5] hover:bg-indigo-100"
               title={`Open trip ${m.trip.docNumber}`}
             >
               <NavGlyph name="car" className="h-3.5 w-3.5 shrink-0" />
@@ -430,24 +464,36 @@ function Bubble({
       {/* The group header only knows the newest time, so each bubble carries its
           own — always on a phone, on hover/focus where there is a pointer. */}
       <span
-        className={`mt-1.5 block text-[10px] leading-none ${out ? 'text-right text-blue-100/80' : 'text-slate-400'} sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:group-focus-within:opacity-100`}
+        className={`mt-1.5 block text-[10px] leading-none ${out ? 'text-right text-indigo-100/80' : 'text-slate-400'} sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:group-focus-within:opacity-100`}
         title={new Date(m.receivedAt).toLocaleString()}
       >
-        {out ? `sent ${fmtTime(m.receivedAt)}` : fmtTime(m.receivedAt)}
+        {out ? (
+          <>
+            sent {fmtTime(m.receivedAt)}
+            {m.readAt ? (
+              <span aria-label="Read" title="Read" className="ml-1 font-bold">✓✓</span>
+            ) : (
+              <span aria-label="Sent" className="ml-1">✓</span>
+            )}
+          </>
+        ) : (
+          fmtTime(m.receivedAt)
+        )}
       </span>
     </div>
       {/* One reply control per incoming bubble, in a hover toolbar — the ghost
           icon that used to float beside the bubble never said what it did. A
           phone has no hover, so the toolbar is always visible below `sm`. */}
-      {onReply && !out && (
+      {((onReply && !out) || !!m.text) && (
         <div className="absolute -top-3 right-2 z-10 flex items-center gap-1 rounded-full border border-slate-200 bg-white px-1 py-0.5 text-[11px] font-semibold text-slate-600 shadow-sm sm:invisible sm:group-focus-within:visible sm:group-hover:visible">
+          {onReply && !out && (
           <button
             type="button"
             onClick={() => onReply(m)}
             aria-pressed={selected}
             title={`Reply to this message from ${m.sender.name ?? 'this subscriber'} (R)`}
             className={`inline-flex items-center gap-1 rounded-full px-2 py-1 transition-colors hover:bg-blue-50 hover:text-blue-700 ${
-              selected ? 'bg-blue-600 text-white hover:bg-blue-600 hover:text-white' : ''
+              selected ? 'bg-[#4f46e5] text-white hover:bg-[#4f46e5] hover:text-white' : ''
             }`}
           >
             <svg
@@ -464,6 +510,18 @@ function Bubble({
             </svg>
             Reply
           </button>
+            )}
+          {m.text && (
+            <button
+              type="button"
+              onClick={() => void copyText()}
+              title="Copy this message"
+              className="inline-flex items-center gap-1 rounded-full px-2 py-1 transition-colors hover:bg-indigo-50 hover:text-[#4f46e5]"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className="h-3.5 w-3.5"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg>
+              Copy
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -548,6 +606,69 @@ export default function Messages() {
   // put the spinner back, and must not drag a reader who scrolled up to the end
   const softRef = useRef(false);
   const noScrollRef = useRef(false);
+  // mock three-pane layout: the conversation list can be dragged wider/narrower
+  // on desktop (kept in a ref-free state so no loader effect depends on it)
+  const [listW, setListW] = useState<number>(() => {
+    const v = Number(localStorage.getItem('ams-msg-list-w'));
+    return v >= 260 && v <= 600 ? v : 340;
+  });
+  // mobile (<768px) shows one pane at a time: list first, chat after picking one
+  const [mobileChat, setMobileChat] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [soundOn, setSoundOn] = useState(() => localStorage.getItem('ams-msg-sound') !== 'off');
+  const audioRef = useRef<AudioContext | null>(null);
+  const playBeep = useCallback(() => {
+    try {
+      audioRef.current ??= new (window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
+      const ctx = audioRef.current;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.frequency.value = 880;
+      gain.gain.setValueAtTime(0.07, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.2);
+    } catch {
+      // no audio (autoplay policy / no device) — the toast already says it
+    }
+  }, []);
+  const toggleSound = () => {
+    const next = !soundOn;
+    setSoundOn(next);
+    localStorage.setItem('ams-msg-sound', next ? 'on' : 'off');
+    if (next) playBeep();
+  };
+  /** Drag the divider between the list and the transcript (260–600px, mock range). */
+  const startResize = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = listW;
+    const move = (ev: PointerEvent) => {
+      setListW(Math.min(600, Math.max(260, startW + ev.clientX - startX)));
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setListW((w) => {
+        localStorage.setItem('ams-msg-list-w', String(w));
+        return w;
+      });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const resizeByKey = (e: { key: string; preventDefault: () => void }) => {
+    const step = e.key === 'ArrowLeft' ? -16 : e.key === 'ArrowRight' ? 16 : 0;
+    if (!step) return;
+    e.preventDefault();
+    setListW((w) => {
+      const next = Math.min(600, Math.max(260, w + step));
+      localStorage.setItem('ams-msg-list-w', String(next));
+      return next;
+    });
+  };
   const olderLatest = useLatestRequest();
 
   // One key for the open view: the effect refetches when it changes and not when
@@ -626,6 +747,7 @@ export default function Messages() {
   useLiveReload(['message.new'], () => {
     softRef.current = true;
     reload();
+    if (soundOn) playBeep();
     toast('New message received', 'info');
   });
 
@@ -936,6 +1058,7 @@ export default function Messages() {
     try {
       await api(`/messages/${replyTo.id}/reply`, { method: 'POST', body: { text } });
       setReplyText('');
+      requestAnimationFrame(() => autoGrow(replyRef.current));
       toast('Reply sent on Telegram');
       reload(); // brings the new outbound row in from the server, newest end visible
     } catch (e) {
@@ -1015,15 +1138,19 @@ export default function Messages() {
     // One screen, no page scroll: the buckets and the transcript share the
     // height left by the real header (a Layout CSS var), so the composer stays
     // at the bottom of the card instead of leaving a white strip below it.
-    <div className="flex h-[calc(100dvh-var(--ams-header-h,64px)-1.5rem)] min-h-0 flex-col gap-4 md:h-[calc(100dvh-var(--ams-header-h,64px)-3rem)] md:min-h-[24rem]">
+    <div className="flex h-[calc(100dvh-var(--ams-header-h,64px)-1.5rem)] min-h-0 flex-col gap-4 md:h-[calc(100dvh-var(--ams-header-h,64px)-3rem)] md:min-h-[24rem] md:flex-row md:gap-3">
       {/* ---------------- buckets + threads ---------------- */}
-      <aside className="flex w-full flex-col gap-1.5 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+      <aside
+        style={{ '--ams-list-w': `${listW}px` } as CSSProperties}
+        className={`${mobileChat ? 'hidden md:flex' : 'flex'} w-full shrink-0 flex-col gap-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm md:w-[var(--ams-list-w)]`}
+        aria-label="Conversations"
+      >
         {/* The three buckets are filters of one inbox, not separate pages. They
             used to be a horizontal strip with its scrollbar hidden, which on a
             phone silently cut "Vehicle trips" off the edge; a segmented control
             keeps all three on screen at every width. */}
         <div
-          className="grid grid-cols-3 gap-1 rounded-[12px] bg-slate-100 p-1"
+          className="mx-3 mt-3 flex flex-col gap-1 rounded-[12px] bg-slate-100 p-1"
           role="group"
           aria-label="Message buckets"
         >
@@ -1036,11 +1163,11 @@ export default function Messages() {
             <button
               key={b.key}
               type="button"
-              onClick={() => setView({ kind: 'bucket', key: b.key })}
+              onClick={() => { setView({ kind: 'bucket', key: b.key }); setMobileChat(true); }}
               aria-current={active ? 'page' : undefined}
               title={`${b.label} — ${b.desc}`}
-              className={`relative flex min-w-0 items-center justify-center gap-1.5 rounded-[10px] px-2 py-2 text-[13px] font-semibold transition-colors ${
-                active ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
+              className={`relative flex w-full min-w-0 items-center gap-2.5 rounded-[10px] px-2.5 py-2.5 text-left transition-colors ${
+                active ? 'bg-white shadow-sm' : 'hover:bg-white/70'
               }`}
             >
               <svg
@@ -1051,19 +1178,21 @@ export default function Messages() {
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 aria-hidden="true"
-                className={`hidden h-4 w-4 shrink-0 sm:block ${active ? 'text-blue-600' : 'text-slate-400'}`}
+                className={`h-5 w-5 shrink-0 ${active ? 'text-[#4f46e5]' : 'text-slate-400'}`}
               >
                 <path d={b.icon} />
               </svg>
-              <span className="truncate">{b.short}</span>
+              <span className="min-w-0 flex-1">
+                <span className={`block truncate text-[13px] font-semibold ${active ? 'text-[#4f46e5]' : 'text-slate-800'}`}>{b.label}</span>
+                <span className="block truncate text-[11px] text-slate-400">{b.desc}</span>
+              </span>
               <span
                 className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
-                  active ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-600'
+                  dot > 0 ? 'bg-[#4f46e5] text-white' : 'bg-slate-100 text-slate-500'
                 }`}
               >
                 {count}
               </span>
-              {dot > 0 && <span className="absolute right-1 top-1"><UnreadDot /></span>}
             </button>
           );
         })}
@@ -1074,19 +1203,22 @@ export default function Messages() {
             <p className="px-2.5 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400">
               Announcement replies
             </p>
-            <div className="flex max-h-56 flex-col gap-1 overflow-y-auto pr-0.5">
+            <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2 pb-2">
               {threads!.threads.map((t) => {
                 const active = view.kind === 'thread' && view.id === t.announcementId;
                 return (
                   <button
                     key={t.announcementId}
                     type="button"
-                    onClick={() => setView({ kind: 'thread', id: t.announcementId })}
+                    onClick={() => { setView({ kind: 'thread', id: t.announcementId }); setMobileChat(true); }}
                     aria-current={active ? 'page' : undefined}
-                    className={`flex w-full min-w-0 items-start gap-2 rounded-lg border px-3 py-2 text-left transition-colors ${
-                      active ? 'border-blue-200 bg-blue-50' : 'border-transparent hover:bg-slate-100'
+                    className={`flex w-full min-w-0 items-center gap-2.5 rounded-[10px] px-2.5 py-2.5 text-left transition-colors ${
+                      active ? 'bg-indigo-50' : 'hover:bg-slate-50'
                     }`}
                   >
+                    <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full ${active ? 'bg-indigo-100 text-[#4f46e5]' : 'bg-slate-100 text-slate-500'}`} aria-hidden="true">
+                      <NavGlyph name="megaphone" className="h-4 w-4" />
+                    </span>
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className={`text-[11px] font-semibold ${active ? 'text-blue-600' : 'text-slate-500'}`}>
                         {t.code ?? '—'}
@@ -1095,9 +1227,13 @@ export default function Messages() {
                           cut at 190px with no way to see the rest */}
                       <span className="line-clamp-2 text-xs leading-snug text-slate-700">{t.title}</span>
                     </span>
-                    <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11px] text-slate-500">
-                      {t.unread > 0 && <UnreadDot />}
-                      {t.total}
+                    <span className="ml-auto flex shrink-0 flex-col items-end gap-1">
+                      <span className="text-[10px] text-slate-400">{t.lastAt ? fmtTime(t.lastAt) : ''}</span>
+                      {t.unread > 0 ? (
+                        <span className="rounded-full bg-[#4f46e5] px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">{t.unread}</span>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">{t.total}</span>
+                      )}
                     </span>
                   </button>
                 );
@@ -1107,20 +1243,85 @@ export default function Messages() {
         )}
       </aside>
 
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize conversation list"
+        aria-valuemin={260}
+        aria-valuemax={600}
+        aria-valuenow={listW}
+        tabIndex={0}
+        title="Drag to resize the conversation list"
+        onPointerDown={startResize}
+        onKeyDown={resizeByKey}
+        className="hidden w-3 shrink-0 cursor-col-resize touch-none items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 md:flex"
+      >
+        <span aria-hidden="true" className="h-10 w-1 rounded-full bg-slate-300" />
+      </div>
+
       {/* ---------------- transcript ---------------- */}
-      <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+      <section
+        className={`relative ${mobileChat ? 'flex' : 'hidden md:flex'} min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl`}
+        onDragEnter={(e) => {
+          if (e.dataTransfer.types.includes('Files')) {
+            e.preventDefault();
+            setDragOver(true);
+          }
+        }}
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragOver(false);
+          if (e.dataTransfer.files.length)
+            toast('Sending files is not supported here — replies are text only', 'info');
+        }}
+      >
+        {dragOver && (
+          <div className="pointer-events-none absolute inset-0 z-40 grid place-items-center bg-indigo-50/85" aria-hidden="true">
+            <div className="rounded-2xl border-2 border-dashed border-[#4f46e5] px-8 py-6 text-center">
+              <p className="text-sm font-bold text-[#4f46e5]">Drop files to attach</p>
+              <p className="mt-1 text-xs text-slate-500">File sending is not supported yet — messages are text only.</p>
+            </div>
+          </div>
+        )}
         <header className="flex items-start gap-3 border-b border-slate-200 px-4 py-3 sm:px-6 sm:py-4">
+          <button
+            type="button"
+            onClick={() => setMobileChat(false)}
+            aria-label="Back to conversation list"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 md:hidden"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="h-5 w-5"><path d="m12 19-7-7 7-7M19 12H5" /></svg>
+          </button>
+          <span className="hidden h-10 w-10 shrink-0 place-items-center rounded-full bg-indigo-100 text-sm font-bold text-[#4f46e5] sm:grid" aria-hidden="true">
+            {initial(heading.title)}
+          </span>
           <div className="min-w-0">
             <h1 className="truncate text-base font-bold tracking-tight text-slate-900 sm:text-lg">{heading.title}</h1>
             <p className="mt-0.5 truncate text-xs text-slate-500 sm:text-sm">{heading.sub}</p>
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleSound}
+            aria-pressed={soundOn}
+            aria-label={soundOn ? 'Mute new-message sound' : 'Unmute new-message sound'}
+            title={soundOn ? 'New-message sound on' : 'New-message sound off'}
+            className={`grid h-[38px] w-[38px] place-items-center rounded-[10px] border transition-colors ${soundOn ? 'border-indigo-200 bg-indigo-50 text-[#4f46e5]' : 'border-slate-200 bg-white text-slate-400 hover:bg-slate-50'}`}
+          >
+            <NavGlyph name="bell" className="h-4 w-4" />
+          </button>
           {canReply && (
             <button
               type="button"
               onClick={() => setNewOpen(true)}
               title="Start a new direct message — pick a person, or send login details"
-              className="inline-flex items-center gap-1.5 rounded-[10px] border border-blue-200 bg-blue-50 px-3 py-2 text-[13px] font-semibold leading-none text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-100"
+              className="inline-flex items-center gap-1.5 rounded-[10px] border border-indigo-200 bg-indigo-50 px-3 py-2 text-[13px] font-semibold leading-none text-[#4f46e5] transition-colors hover:border-indigo-300 hover:bg-indigo-100"
             >
               <svg
                 viewBox="0 0 24 24"
@@ -1179,7 +1380,7 @@ export default function Messages() {
                 aria-pressed={active}
                 title={f.hint}
                 className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
-                  active ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  active ? 'bg-[#4f46e5] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
                 {f.label}
@@ -1520,7 +1721,7 @@ export default function Messages() {
                 id="new-text"
                 rows={2}
                 value={newText}
-                onChange={(e) => setNewText(e.target.value)}
+                onChange={(e) => { setNewText(e.target.value); autoGrow(e.target); }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
@@ -1533,7 +1734,7 @@ export default function Messages() {
                     ? `Write to ${newTarget.name}…  (Enter sends, Shift+Enter adds a line)`
                     : 'Choose a Telegram-linked account above to start the chat'
                 }
-                className="mt-2 max-h-32 min-h-[46px] w-full resize-y rounded-[10px] border border-slate-200 px-3 py-2.5 text-sm text-slate-800 outline-none transition-colors focus:border-blue-400 disabled:bg-slate-50"
+                className="mt-2 max-h-32 min-h-[46px] w-full resize-none rounded-[10px] border border-slate-200 px-3 py-2.5 text-sm text-slate-800 outline-none transition-colors focus:border-blue-400 disabled:bg-slate-50"
               />
             )}
             <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -1547,7 +1748,7 @@ export default function Messages() {
                       ? 'Pick a system user; login details also need a full URL and the password'
                       : 'Pick a recipient and write a message'
                 }
-                className="inline-flex h-[42px] shrink-0 items-center gap-1.5 rounded-[10px] bg-blue-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-default disabled:bg-slate-200 disabled:text-slate-400"
+                className="inline-flex h-[42px] shrink-0 items-center gap-1.5 rounded-[10px] bg-[#4f46e5] px-4 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 disabled:cursor-default disabled:bg-slate-200 disabled:text-slate-400"
               >
                 {newSending ? 'Sending…' : loginMode ? (confirmLogin ? 'Confirm & send once' : 'Review login details') : 'Send'}
               </button>
@@ -1608,12 +1809,21 @@ export default function Messages() {
                 </div>
               </div>
             <div className="flex items-end gap-2">
+              <button
+                type="button"
+                onClick={() => toast('Sending files is not supported here — replies are text only', 'info')}
+                aria-label="Attach a file (not supported yet)"
+                title="Attach a file — not supported yet"
+                className="grid h-[42px] w-[42px] shrink-0 place-items-center rounded-[10px] border border-slate-200 text-slate-500 transition-colors hover:bg-slate-50 hover:text-[#4f46e5]"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="h-[18px] w-[18px]"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>
+              </button>
               <textarea
                 ref={replyRef}
                 id="reply-text"
                 rows={1}
                 value={replyText}
-                onChange={(e) => setReplyText(e.target.value)}
+                onChange={(e) => { setReplyText(e.target.value); autoGrow(e.target); }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
@@ -1622,12 +1832,12 @@ export default function Messages() {
                 }}
                 disabled={sending}
                 placeholder={`Reply to ${replyTo.sender.name ?? 'this subscriber'} on Telegram…  (Enter sends, Shift+Enter adds a line)`}
-                className="max-h-32 min-h-[42px] flex-1 resize-y rounded-[10px] border border-slate-200 px-3 py-2.5 text-sm text-slate-800 outline-none transition-colors focus:border-blue-400 disabled:bg-slate-50"
+                className="max-h-32 min-h-[42px] flex-1 resize-none rounded-[10px] border border-slate-200 px-3 py-2.5 text-sm text-slate-800 outline-none transition-colors focus:border-blue-400 disabled:bg-slate-50"
               />
               <button
                 type="submit"
                 disabled={sending || !replyText.trim()}
-                className="inline-flex h-[42px] shrink-0 items-center gap-1.5 rounded-[10px] bg-blue-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-default disabled:bg-slate-200 disabled:text-slate-400"
+                className="inline-flex h-[42px] shrink-0 items-center gap-1.5 rounded-[10px] bg-[#4f46e5] px-4 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 disabled:cursor-default disabled:bg-slate-200 disabled:text-slate-400"
               >
                 {sending ? 'Sending…' : 'Send'}
               </button>
