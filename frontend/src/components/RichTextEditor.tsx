@@ -34,6 +34,104 @@ const FONT_COLORS = [
   { value: '#db2777', label: 'ပန်းရောင်' },
 ] as const;
 
+/** Emoji picker data: char + searchable names (English + Myanmar). Kept in-file,
+ *  no network fetch — the manual must work offline on the office network. */
+const EMOJIS: { ch: string; name: string; kw: string }[] = [
+  { ch: '😀', name: 'Grinning face', kw: 'happy smile face အပြုံး ပျော်' },
+  { ch: '😁', name: 'Beaming face', kw: 'happy grin smile အပြုံးကြီး' },
+  { ch: '😂', name: 'Face with tears of joy', kw: 'laugh cry joy ရယ် ဟာသ' },
+  { ch: '🤣', name: 'Rolling on floor laughing', kw: 'laugh rofl rolling ရယ်' },
+  { ch: '😊', name: 'Smiling face with blush', kw: 'smile blush happy ကျေနပ်' },
+  { ch: '😍', name: 'Smiling face with heart-eyes', kw: 'love heart eyes ချစ်' },
+  { ch: '🥰', name: 'Smiling face with hearts', kw: 'love hearts ချစ်' },
+  { ch: '😎', name: 'Smiling face with sunglasses', kw: 'cool sunglasses မိုက်တယ်' },
+  { ch: '🤔', name: 'Thinking face', kw: 'think wonder စဉ်းစား' },
+  { ch: '😴', name: 'Sleeping face', kw: 'sleep tired အိပ် ပင်ပန်း' },
+  { ch: '😷', name: 'Face with medical mask', kw: 'sick mask ဖျား mask' },
+  { ch: '🤒', name: 'Face with thermometer', kw: 'sick fever thermometer ဖျား' },
+  { ch: '🙏', name: 'Folded hands', kw: 'pray thanks please ကျေးဇူး လက်' },
+  { ch: '👍', name: 'Thumbs up', kw: 'like yes good ok ကြိုက် လက်မ' },
+  { ch: '👎', name: 'Thumbs down', kw: 'dislike no bad မကြိုက်' },
+  { ch: '👏', name: 'Clapping hands', kw: 'clap applause bravo လက်ခုပ်တီး' },
+  { ch: '💪', name: 'Flexed biceps', kw: 'strong muscle power အား' },
+  { ch: '👋', name: 'Waving hand', kw: 'hello wave hi လက်ပြ' },
+  { ch: '✅', name: 'Check mark button', kw: 'check ok done yes အမှန် ပြီးပြီ' },
+  { ch: '❌', name: 'Cross mark', kw: 'cross wrong no fail အမှား မဟုတ်' },
+  { ch: '⚠️', name: 'Warning', kw: 'warning alert caution သတိ အန္တရာယ်' },
+  { ch: '❗', name: 'Exclamation mark', kw: 'important attention အရေးကြီး' },
+  { ch: '❓', name: 'Question mark', kw: 'question help မေးခွန်း' },
+  { ch: '💡', name: 'Light bulb', kw: 'idea tip light အကြံ idea' },
+  { ch: '📌', name: 'Pushpin', kw: 'pin note important မှတ်ထား' },
+  { ch: '📝', name: 'Memo', kw: 'note write memo မှတ်စု' },
+  { ch: '📎', name: 'Paperclip', kw: 'attach clip file ပူးတွဲ' },
+  { ch: '🔗', name: 'Link', kw: 'link url chain လင့် ချိတ်ဆက်' },
+  { ch: '🖼️', name: 'Framed picture', kw: 'image photo picture ပုံ' },
+  { ch: '📷', name: 'Camera', kw: 'camera photo ကင်မရာ ပုံ' },
+  { ch: '⭐', name: 'Star', kw: 'star favorite good ကြွား အမှတ်တံဆိပ်' },
+  { ch: '🔥', name: 'Fire', kw: 'fire hot important အရေးကြီး' },
+  { ch: '🎉', name: 'Party popper', kw: 'party celebrate tada အောင်ပွဲ ပွဲ' },
+  { ch: '🎂', name: 'Birthday cake', kw: 'birthday cake မွေးနေ့' },
+  { ch: '🎁', name: 'Wrapped gift', kw: 'gift present လက်ဆောင်' },
+  { ch: '⚙️', name: 'Gear', kw: 'settings gear setup စက်ချက် setting' },
+  { ch: '🔔', name: 'Bell', kw: 'bell notification alert အသိပေး ခေါင်းလောင်း' },
+  { ch: '📢', name: 'Loudspeaker', kw: 'announce loudspeaker ကြေညာ' },
+  { ch: '📅', name: 'Calendar', kw: 'calendar date schedule ရက်စွဲ ပြက္ခဒိန်' },
+  { ch: '⏰', name: 'Alarm clock', kw: 'time alarm clock အချိန် နာရီ' },
+  { ch: '💰', name: 'Money bag', kw: 'money payment ငွေ ပေးချေမှု' },
+  { ch: '💳', name: 'Credit card', kw: 'card payment ကတ် ငွေ' },
+  { ch: '🧾', name: 'Receipt', kw: 'receipt invoice bill ပြေစာ' },
+  { ch: '📊', name: 'Bar chart', kw: 'chart graph report အစီရင်ခံစာ ဂရပ်' },
+  { ch: '📧', name: 'Email', kw: 'email mail အီးမေးလ်' },
+  { ch: '📱', name: 'Mobile phone', kw: 'phone mobile ဖုန်း' },
+  { ch: '💻', name: 'Laptop', kw: 'laptop computer ကွန်ပျူတာ' },
+  { ch: '🚗', name: 'Automobile', kw: 'car vehicle ကား' },
+  { ch: '🏢', name: 'Office building', kw: 'office building ရုံး' },
+  { ch: '🏠', name: 'House', kw: 'home house အိမ်' },
+  { ch: '👤', name: 'Bust in silhouette', kw: 'user person လူ အသုံးပြုသူ' },
+  { ch: '👥', name: 'Busts in silhouette', kw: 'users team people အဖွဲ့ လူများ' },
+  { ch: '✅', name: 'Check', kw: 'check done ok' },
+  { ch: '🔒', name: 'Lock', kw: 'lock secure password လော့ခ် လုံခြုံရေး' },
+  { ch: '🔓', name: 'Unlocked', kw: 'unlock open password လော့ဖွင့်' },
+  { ch: '🔑', name: 'Key', kw: 'key password login သော့ လျှို့ဝှက်နံပါတ်' },
+  { ch: '🛡️', name: 'Shield', kw: 'shield protect security အကာအကွယ်' },
+  { ch: '📖', name: 'Open book', kw: 'book manual guide စာအုပ် လမ်းညွှန်' },
+  { ch: '🔍', name: 'Magnifying glass', kw: 'search find zoom ရှာရန်' },
+  { ch: '✏️', name: 'Pencil', kw: 'pencil edit write ခဲတံ ပြင်ဆင်ရန်' },
+  { ch: '🗑️', name: 'Wastebasket', kw: 'delete trash remove ဖျက်ရန်' },
+  { ch: '➕', name: 'Plus', kw: 'plus add new ပေါင်းထည့် အသစ်' },
+  { ch: '➖', name: 'Minus', kw: 'minus remove delete နုတ်ယူ' },
+  { ch: '➡️', name: 'Right arrow', kw: 'right arrow next ညာ နောက်' },
+  { ch: '⬅️', name: 'Left arrow', kw: 'left arrow back ဘယ် အရင်' },
+  { ch: '⬆️', name: 'Up arrow', kw: 'up arrow အပေါ်' },
+  { ch: '⬇️', name: 'Down arrow', kw: 'down arrow အောက်' },
+  { ch: '🔄', name: 'Clockwise arrows', kw: 'refresh sync update ပြန်စရန်' },
+  { ch: '❤️', name: 'Red heart', kw: 'heart love ချစ် နှလုံး' },
+  { ch: '💙', name: 'Blue heart', kw: 'heart blue အပြာနှလုံး' },
+  { ch: '💚', name: 'Green heart', kw: 'heart green အစိမ်းနှလုံး' },
+  { ch: '🟢', name: 'Green circle', kw: 'green circle online အစိမ်းစက်' },
+  { ch: '🔴', name: 'Red circle', kw: 'red circle error အနီစက်' },
+  { ch: '🟡', name: 'Yellow circle', kw: 'yellow circle warning အဝါစက်' },
+  { ch: '🚫', name: 'Prohibited', kw: 'stop prohibited forbidden တားမြစ်' },
+  { ch: '🆗', name: 'OK button', kw: 'ok fine ကောင်းပြီ' },
+  { ch: '🆕', name: 'New button', kw: 'new fresh အသစ်' },
+  { ch: 'ℹ️', name: 'Information', kw: 'info information အချက်အလက်' },
+  { ch: '📍', name: 'Round pushpin', kw: 'pin location place နေရာ' },
+  { ch: '🧭', name: 'Compass', kw: 'compass guide direction လမ်းညွှန်' },
+  { ch: '🗺️', name: 'World map', kw: 'map location မြေပုံ' },
+  { ch: '✈️', name: 'Airplane', kw: 'flight travel plane လေယာဉ်' },
+  { ch: '🚚', name: 'Delivery truck', kw: 'truck delivery ကုန်ကား ပို့ဆောင်ရေး' },
+  { ch: '📦', name: 'Package', kw: 'package box parcel ပက်ကေ့ဂျ်' },
+  { ch: '🏷️', name: 'Label', kw: 'label tag တံဆိပ်' },
+  { ch: '🧰', name: 'Toolbox', kw: 'toolbox tool ကိရိယာသေတ္တာ' },
+  { ch: '🔧', name: 'Wrench', kw: 'wrench tool repair ပြုပြင်ရန်' },
+  { ch: '⚙', name: 'Gear alt', kw: 'gear settings' },
+  { ch: '💬', name: 'Speech balloon', kw: 'chat message comment စကား မှတ်ချက်' },
+  { ch: '📣', name: 'Megaphone', kw: 'announce megaphone ကြေညာ' },
+  { ch: '☎️', name: 'Telephone', kw: 'phone call telephone ဖုန်းခေါ်ရန်' },
+  { ch: '🌐', name: 'Globe', kw: 'web globe internet အင်တာနက်' },
+  { ch: '🔒', name: 'Locked', kw: 'lock private ပိတ်ထား' },
+];
+
 const BTN = 'px-2 py-1 rounded text-sm text-gray-700 hover:bg-gray-100 active:bg-gray-200 min-w-[28px]';
 
 function ToolBtn({ label, title, onClick }: { label: ReactNode; title: string; onClick: () => void }) {
@@ -80,6 +178,7 @@ export function RichTextEditor({
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [emojiQuery, setEmojiQuery] = useState('');
   const savedRange = useRef<Range | null>(null);
 
   // Keep the editor selection alive while a popover (Link/Emoji/Color) is open:
@@ -457,20 +556,42 @@ export function RichTextEditor({
                 onClick={() => { saveSelection(); setEmojiOpen((v) => !v); setLinkOpen(false); setPaletteOpen(false); }}
               />
               {emojiOpen ? (
-                <div role="dialog" aria-label="Emoji" className="absolute left-0 top-full z-30 mt-1 w-[240px] rounded-xl border border-gray-200 bg-white p-2.5 shadow-lg">
-                  <p className="mb-2 px-0.5 text-[11px] leading-tight text-gray-500">Click an emoji to insert it at the caret.</p>
-                  <div className="grid grid-cols-8 gap-1">
-                    {['😀','😁','😂','🤣','😊','😍','👍','👎','✅','❌','⚠️','💡','📝','🔗','🖼️','📎','⭐','🔥','🙏','👋','🎉','📌','⚙️','🔔'].map((ch) => (
-                      <button
-                        key={ch}
-                        type="button"
-                        aria-label={`Insert ${ch}`}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => insertEmoji(ch)}
-                        className="rounded px-1 py-1 text-lg leading-none hover:bg-gray-100"
-                      >{ch}</button>
-                    ))}
+                <div role="dialog" aria-label="Emoji" className="absolute left-0 top-full z-30 mt-1 w-[300px] rounded-xl border border-gray-200 bg-white p-2.5 shadow-lg">
+                  <input
+                    type="search"
+                    aria-label="Search emoji"
+                    placeholder="🔍 Search emoji — e.g. money, ကား, link"
+                    value={emojiQuery}
+                    onChange={(e) => setEmojiQuery(e.target.value)}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    className="mb-2 w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
+                  />
+                  <div className="max-h-[240px] overflow-y-auto">
+                    {(() => {
+                      const q = emojiQuery.trim().toLowerCase();
+                      const hits = q ? EMOJIS.filter((e) => `${e.ch} ${e.name} ${e.kw}`.toLowerCase().includes(q)) : EMOJIS;
+                      if (!hits.length) return <p className="px-1 py-3 text-center text-xs text-gray-400">No emoji found for “{emojiQuery}” — try English or Myanmar words.</p>;
+                      return (
+                        <div className="grid grid-cols-8 gap-1">
+                          {hits.map((e) => (
+                            <button
+                              key={e.ch + e.name}
+                              type="button"
+                              title={e.name}
+                              aria-label={`Insert ${e.name}`}
+                              onMouseDown={(e2) => e2.preventDefault()}
+                              onClick={() => insertEmoji(e.ch)}
+                              className="rounded px-1 py-1 text-lg leading-none hover:bg-gray-100"
+                            >{e.ch}</button>
+                          ))}
+                        </div>
+                      );
+                    })()}
                   </div>
+                  <p className="mt-1.5 px-0.5 text-[11px] leading-tight text-gray-400">
+                    {emojiQuery.trim() ? `${EMOJIS.filter((e) => `${e.ch} ${e.name} ${e.kw}`.toLowerCase().includes(emojiQuery.trim().toLowerCase())).length} found` : `${EMOJIS.length} emoji — click to insert at the caret.`}
+                  </p>
                 </div>
               ) : null}
             </div>
