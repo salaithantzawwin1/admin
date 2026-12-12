@@ -191,6 +191,8 @@ html::-webkit-scrollbar-thumb:hover {
 /* a heading trapped inside a figure (editor caret still in the caption) must
    still print as a heading, not as small grey caption text */
 .rich-content figure h2, .rich-content figure h3 { font-size: 1.1rem; font-weight: 600; color: #111827; text-align: left; }
+/* Text the editor put below a picture (clear: both) starts under the picture, full width. */
+.rich-content p[style*="clear: both"] { clear: both; }
 .rich-content figure[style*="float: left"] { float: left; max-width: 45%; margin: 0.25em 1.75em 0.75em 0; }
 .rich-content figure[style*="float: right"] { float: right; max-width: 45%; margin: 0.25em 0 0.75em 1.75em; }
 /* a chosen width wins over the float cap, whatever order the declarations are in */
