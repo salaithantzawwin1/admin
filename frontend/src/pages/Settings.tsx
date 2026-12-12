@@ -2039,7 +2039,7 @@ export default function Settings() {
                             </div>
                             {r.account && (
                               <div className="mt-1.5">
-                                <span className="inline-block text-xs font-medium text-gray-700 bg-gray-100 border border-gray-200 rounded-full px-2 py-0.5"><NavGlyph name="user" className="mr-1 inline-block h-4 w-4 align-[-2px]" />{r.account}</span>
+                                <span className="inline-block text-xs font-medium text-gray-700 bg-gray-100 border border-gray-200 rounded-full px-2 py-0.5"><NavGlyph name="user" className="mr-1 inline-block h-4 w-4 align-[-2px]" />{r.account === 'driver-telegram' ? 'the driver (Telegram)' : r.account === 'requester-telegram' ? 'the requester (Telegram)' : r.account}</span>
                               </div>
                             )}
                           </div>

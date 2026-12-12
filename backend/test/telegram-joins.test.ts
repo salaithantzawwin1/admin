@@ -133,6 +133,27 @@ function makeHarness(joinRow: any) {
     assert.strictEqual(rows[0].by, 'the driver (Telegram)');
     assert.strictEqual(rows[1].by, 'the requester (Telegram)');
     assert.strictEqual(rows[2].by, 'sysadmin');
+    assert.strictEqual(rows[2].account, 'aung.kyaw');
+  });
+
+  await test('chatHistory: the account chip never shows a raw bot name', async () => {
+    const { svc } = makeHarness(null);
+    (svc as any).prisma = {
+      auditLog: {
+        findMany: async () => [
+          { createdAt: new Date(), action: 'TELEGRAM_USER_BOUND', username: 'driver-telegram', newValue: { chatId: '555000666' }, oldValue: null },
+          { createdAt: new Date(), action: 'TELEGRAM_JOIN_APPROVED', username: 'sysadmin', newValue: { chatId: '555000666', boundDriver: 'requester-telegram' }, oldValue: null },
+          { createdAt: new Date(), action: 'TELEGRAM_JOIN_REASSIGNED', username: 'sysadmin', newValue: { chatId: '555000666', boundUser: 'driver-telegram' }, oldValue: { chatId: '555000666', holder: 'requester-telegram' } },
+          { createdAt: new Date(), action: 'TELEGRAM_DRIVER_BOUND', username: null, newValue: { chatId: '555000666', driver: 'U Test Driver' }, oldValue: null },
+        ],
+      },
+    };
+    const rows = await svc.chatHistory('555000666');
+    assert.strictEqual(rows[0].account, 'the driver (Telegram)');
+    assert.strictEqual(rows[1].account, 'the requester (Telegram)');
+    assert.strictEqual(rows[2].account, 'the driver (Telegram)');
+    assert.match(rows[2].label, /the requester \(Telegram\)/);
+    assert.strictEqual(rows[3].account, 'U Test Driver');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);
