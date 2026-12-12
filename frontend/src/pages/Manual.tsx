@@ -79,7 +79,7 @@ function ManualBody({ html }: { html: string }) {
       // one caption only: keep the first <figcaption> and move everything
       // after it out, so it prints as a heading/paragraph, not caption text.
       let capSeen = false;
-      let anchor: Node = fig;
+      let anchor: ChildNode = fig;
       for (const child of [...fig.childNodes]) {
         const isCap = child.nodeType === 1 && (child as Element).tagName.toLowerCase() === 'figcaption';
         if (isCap && !capSeen) {
