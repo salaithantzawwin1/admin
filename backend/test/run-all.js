@@ -63,6 +63,7 @@ const SUITES = [
   'media-ticket',
   'force-password',
   'latest-guard-shared',
+  'messages-composer-answerable',
   // Test files that existed but were never listed here, so `npm test` skipped
   // them silently — including the odometer sweep and evidence guards. Added
   // 2026-12-08 after a full-directory run.
