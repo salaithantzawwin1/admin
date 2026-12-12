@@ -1431,6 +1431,7 @@ model Vehicle {
   unavailabilities VehicleUnavailability[]
   documents        VehicleDocument[]
   photos           VehiclePhoto[]
+  odometerGapNotes OdometerGapNote[]
 
   @@map("vehicles")
 }
@@ -2416,4 +2417,31 @@ model LicenseImage {
 
   @@index([licenseId])
   @@map("license_images")
+}
+
+/// Fleet → Odometer gaps: the reason Administration gives for the distance
+/// between two consecutive readings of one car that no trip accounts for.
+/// A note only — usage is never moved out of the trip counters.
+model OdometerGapNote {
+  id         String   @id @default(uuid()) @db.Uuid
+  vehicleId  String   @db.Uuid
+  /// the earlier reading the gap starts from (copied for a stable identity)
+  fromAt     DateTime
+  fromKm     Int
+  fromSource String
+  /// the later reading the gap ends at
+  toAt       DateTime
+  toKm       Int
+  toSource   String
+  reason     String
+  noteById   String?  @db.Uuid
+  noteByName String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@unique([vehicleId, fromAt, toAt])
+  @@index([vehicleId])
+  @@map("odometer_gap_notes")
 }

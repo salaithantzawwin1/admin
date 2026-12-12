@@ -1,0 +1,295 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api } from '../api';
+import { fmtDateTime } from '../util/yangonTime';
+import { Modal } from './Modal';
+import { toast } from './Toast';
+import { Button, Card, Empty, Input, Select } from './ui';
+
+type Source = 'FERRY_START' | 'FERRY_END' | 'CAR_START' | 'CAR_END';
+
+interface GapItem {
+  key: string;
+  vehicleId: string;
+  vehicleNo: string;
+  fromAt: string;
+  fromKm: number;
+  fromSource: Source;
+  fromLabel: string;
+  toAt: string;
+  toKm: number;
+  toSource: Source;
+  toLabel: string;
+  gapKm: number;
+  kind: 'GAP' | 'REVERSED';
+  status: 'OPEN' | 'EXPLAINED';
+  reason: string | null;
+  explainedBy: string | null;
+  explainedAt: string | null;
+}
+
+interface GapResponse {
+  items: GapItem[];
+  summary: { open: number; explained: number; openKm: number; reversed: number };
+}
+
+const SOURCE_LABEL: Record<Source, string> = {
+  FERRY_START: 'Ferry start',
+  FERRY_END: 'Ferry return',
+  CAR_START: 'Car start',
+  CAR_END: 'Car back',
+};
+
+const km = (n: number) => n.toLocaleString();
+
+/**
+ * Fleet → Odometer gaps. One row = two consecutive readings of the same car and
+ * the distance between them that no ferry trip / car assignment accounts for.
+ * Administration writes the reason here; the readings themselves are never
+ * edited from this page.
+ */
+export function OdometerGapsPanel({ canExplain }: { canExplain: boolean }) {
+  const [data, setData] = useState<GapResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [q, setQ] = useState('');
+  const [status, setStatus] = useState<'ALL' | 'OPEN' | 'EXPLAINED'>('ALL');
+  const [target, setTarget] = useState<GapItem | null>(null);
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    api<GapResponse>('/cars/odometer-gaps')
+      .then((res) => {
+        setData(res);
+        setError('');
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Could not load the odometer gaps'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const items = useMemo(() => {
+    const all = data?.items ?? [];
+    const needle = q.trim().toLowerCase();
+    return all.filter((i) => {
+      if (status !== 'ALL' && i.status !== status) return false;
+      if (!needle) return true;
+      return (
+        i.vehicleNo.toLowerCase().includes(needle) ||
+        (i.reason ?? '').toLowerCase().includes(needle) ||
+        i.fromLabel.toLowerCase().includes(needle) ||
+        i.toLabel.toLowerCase().includes(needle)
+      );
+    });
+  }, [data, q, status]);
+
+  const openModal = (item: GapItem) => {
+    setTarget(item);
+    setReason(item.reason ?? '');
+  };
+
+  const save = async () => {
+    if (!target) return;
+    const text = reason.trim();
+    if (text.length < 2) {
+      toast('Write a short reason first', 'error');
+      return;
+    }
+    setSaving(true);
+    try {
+      await api('/cars/odometer-gaps/note', {
+        method: 'POST',
+        body: {
+          vehicleId: target.vehicleId,
+          fromAt: target.fromAt,
+          fromKm: target.fromKm,
+          toAt: target.toAt,
+          toKm: target.toKm,
+          reason: text,
+        },
+      });
+      toast('Reason saved');
+      setTarget(null);
+      load();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not save the reason', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const summary = data?.summary;
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <div className="flex flex-wrap gap-1.5 text-xs">
+          <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-amber-800">
+            Open <b>{summary?.open ?? 0}</b>
+          </span>
+          <span className="inline-flex items-center gap-1 rounded-full border border-gray-200 bg-white px-2.5 py-1 text-gray-600">
+            Explained <b>{summary?.explained ?? 0}</b>
+          </span>
+          <span className="inline-flex items-center gap-1 rounded-full border border-gray-200 bg-white px-2.5 py-1 text-gray-600">
+            Open distance <b>{km(summary?.openKm ?? 0)} km</b>
+          </span>
+          {!!summary?.reversed && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-1 text-red-700">
+              Backwards <b>{summary.reversed}</b>
+            </span>
+          )}
+        </div>
+        <div className="ms-auto flex flex-wrap items-center gap-2">
+          <Input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Car no. or reason"
+            aria-label="Search odometer gaps"
+            className="w-48"
+          />
+          <Select value={status} onChange={(e) => setStatus(e.target.value as 'ALL' | 'OPEN' | 'EXPLAINED')} aria-label="Gap status">
+            <option value="ALL">All</option>
+            <option value="OPEN">Open</option>
+            <option value="EXPLAINED">Explained</option>
+          </Select>
+          <Button variant="ghost" onClick={load} disabled={loading}>
+            {loading ? 'Loading…' : 'Refresh'}
+          </Button>
+        </div>
+      </div>
+
+      {error && <div className="mb-3 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>}
+
+      <Card>
+        {items.length === 0 && !loading ? (
+          <Empty label="No odometer gaps — every distance between two readings of the same car is accounted for by a ferry trip or a car request." />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[900px] text-sm">
+              <thead>
+                <tr className="text-left text-gray-500 border-b border-gray-200">
+                  <th className="px-4 py-2.5 font-medium">Vehicle</th>
+                  <th className="px-4 py-2.5 font-medium">Previous reading</th>
+                  <th className="px-4 py-2.5 font-medium">Next reading</th>
+                  <th className="px-4 py-2.5 font-medium text-right">Difference</th>
+                  <th className="px-4 py-2.5 font-medium">Status</th>
+                  <th className="px-4 py-2.5 font-medium" />
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((i) => (
+                  <tr key={i.key} className="border-b border-gray-100 last:border-0 align-top">
+                    <td className="px-4 py-2.5 font-medium text-gray-800">{i.vehicleNo || '—'}</td>
+                    <td className="px-4 py-2.5 text-gray-600">
+                      <div className="font-medium text-gray-800">{km(i.fromKm)} km</div>
+                      <div className="text-[11.5px] text-gray-500">
+                        {fmtDateTime(i.fromAt)} · {SOURCE_LABEL[i.fromSource]}
+                      </div>
+                      <div className="text-[11.5px] text-gray-400">{i.fromLabel}</div>
+                    </td>
+                    <td className="px-4 py-2.5 text-gray-600">
+                      <div className="font-medium text-gray-800">{km(i.toKm)} km</div>
+                      <div className="text-[11.5px] text-gray-500">
+                        {fmtDateTime(i.toAt)} · {SOURCE_LABEL[i.toSource]}
+                      </div>
+                      <div className="text-[11.5px] text-gray-400">{i.toLabel}</div>
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      {i.kind === 'REVERSED' ? (
+                        <span className="inline-flex items-center rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-xs font-semibold text-red-700">
+                          {km(i.gapKm)} km
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                          +{km(i.gapKm)} km
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5">
+                      {i.status === 'EXPLAINED' ? (
+                        <div>
+                          <span className="inline-flex items-center rounded-full border border-green-200 bg-green-50 px-2 py-0.5 text-[11.5px] font-medium text-green-700">
+                            Explained
+                          </span>
+                          <div className="mt-1 max-w-[260px] text-[11.5px] text-gray-600">{i.reason}</div>
+                          <div className="text-[11px] text-gray-400">
+                            {i.explainedBy ?? ''}
+                            {i.explainedAt ? ` · ${fmtDateTime(i.explainedAt)}` : ''}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11.5px] font-medium text-amber-800">
+                          Open
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 text-right">
+                      {canExplain && (
+                        <button
+                          type="button"
+                          onClick={() => openModal(i)}
+                          className="text-xs font-semibold text-blue-600 hover:underline"
+                        >
+                          {i.status === 'EXPLAINED' ? 'Edit reason' : 'Add reason'}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <p className="mt-2 text-[11.5px] text-gray-400">
+        A gap is the distance between two readings of the same car that no ferry trip or car request accounts for — an
+        unlogged run or weekend use. A reason here explains the gap; it does not change any trip&apos;s distance.
+      </p>
+
+      {target && (
+        <Modal title={`Odometer gap — ${target.vehicleNo}`} onClose={() => (saving ? undefined : setTarget(null))}>
+          <div className="space-y-3 text-sm">
+            <div className="rounded-lg bg-gray-50 border border-gray-200 px-3 py-2 text-[12.5px] text-gray-600">
+              {km(target.fromKm)} km → {km(target.toKm)} km ·{' '}
+              <b className={target.kind === 'REVERSED' ? 'text-red-700' : 'text-amber-800'}>
+                {target.kind === 'REVERSED' ? '' : '+'}
+                {km(target.gapKm)} km
+              </b>
+              <div className="text-[11.5px] text-gray-500">
+                {fmtDateTime(target.fromAt)} → {fmtDateTime(target.toAt)}
+              </div>
+            </div>
+            <div>
+              <label htmlFor="gap-reason" className="block text-xs text-gray-500 mb-1">
+                Reason *
+              </label>
+              <textarea
+                id="gap-reason"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                rows={3}
+                maxLength={300}
+                placeholder="e.g. Weekend use by the duty officer — no car request"
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-400 focus:outline-none"
+              />
+              <div className="text-[11px] text-gray-400 mt-1">{reason.trim().length}/300</div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="ghost" disabled={saving} onClick={() => setTarget(null)}>
+                Cancel
+              </Button>
+              <Button onClick={save} disabled={saving}>
+                {saving ? 'Saving…' : 'Save reason'}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}

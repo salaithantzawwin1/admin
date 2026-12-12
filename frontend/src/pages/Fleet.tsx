@@ -12,6 +12,7 @@ import { FleetDocumentsModal, FleetDocType } from '../components/FleetDocumentsM
 import { DriverTripHistoryModal } from '../components/DriverTripHistoryModal';
 import { DriverDiscipline } from '../components/DriverDiscipline';
 import { FerryTripsPanel } from '../components/FerryTripsPanel';
+import { OdometerGapsPanel } from '../components/OdometerGapsPanel';
 import { NavGlyph } from '../components/NavIcons';
 import { VehiclePhotosModal, VehiclePhotoMeta, useVehiclePhotoBlob } from '../components/VehiclePhotosModal';
 
@@ -254,11 +255,11 @@ export default function Fleet() {
   // fleet view lives in the URL (?tab=absences) so refresh / back / shared links keep it
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
-  const fleetTab: 'main' | 'absences' | 'unavail' | 'setup' | 'misses' | 'ferry' =
-    tabParam === 'absences' || tabParam === 'setup' || tabParam === 'unavail' || tabParam === 'misses' || tabParam === 'ferry'
+  const fleetTab: 'main' | 'absences' | 'unavail' | 'setup' | 'misses' | 'ferry' | 'gaps' =
+    tabParam === 'absences' || tabParam === 'setup' || tabParam === 'unavail' || tabParam === 'misses' || tabParam === 'ferry' || tabParam === 'gaps'
       ? tabParam
       : 'main';
-  const setFleetTab = (t: 'main' | 'absences' | 'unavail' | 'setup' | 'misses' | 'ferry') =>
+  const setFleetTab = (t: 'main' | 'absences' | 'unavail' | 'setup' | 'misses' | 'ferry' | 'gaps') =>
     setSearchParams(t === 'main' ? {} : { tab: t }, { replace: false });
   // Setup is split into two sub-tabs; the section lives in the URL too so a
   // refresh or a shared link lands on the same half of the page.
@@ -619,6 +620,17 @@ export default function Fleet() {
           >
             <NavGlyph name="ship" className="w-3.5 h-3.5 shrink-0" />
             <span>Ferry trips</span>
+          </button>
+        )}
+        {(canFerry || canManage) && (
+          <button
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
+              fleetTab === 'gaps' ? 'bg-yellow-50 border-yellow-300 text-yellow-800' : 'border-gray-200 text-gray-500 hover:bg-gray-50'
+            }`}
+            onClick={() => setFleetTab('gaps')}
+          >
+            <NavGlyph name="gauge" className="w-3.5 h-3.5 shrink-0" />
+            <span>Odometer gaps</span>
           </button>
         )}
         {canSetup && (
@@ -1381,6 +1393,10 @@ export default function Fleet() {
       {fleetTab === 'misses' && <DriverDiscipline />}
 
       {fleetTab === 'ferry' && canFerry && <FerryTripsPanel drivers={drivers} vehicles={vehicles} />}
+
+      {fleetTab === 'gaps' && (canFerry || canManage) && (
+        <OdometerGapsPanel canExplain={canManage || hasPermission('cars.assign')} />
+      )}
 
       {fleetTab === 'main' && (
       <>

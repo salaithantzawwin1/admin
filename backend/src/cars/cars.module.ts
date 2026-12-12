@@ -16,6 +16,8 @@ import { OdometerReaderService } from './odometer-reader.service';
 import { OdometerCaptureService } from './odometer-capture.service';
 import { FerryController } from './ferry.controller';
 import { FerryService } from './ferry.service';
+import { OdometerGapsController } from './odometer-gaps.controller';
+import { OdometerGapsService } from './odometer-gaps.service';
 import { FerryTelegramService } from './ferry-telegram.service';
 import { FerryRemindersService } from './ferry-reminders.service';
 import { OdometerSevenSegService } from './odometer-7seg/seven-seg.service';
@@ -35,7 +37,7 @@ export { CarsService } from './cars.service';
     // odometer photos are sniffed in memory before anything is written
     MulterModule.register({ storage: memoryStorage() }),
   ],
-  controllers: [CarsController, OdometerTrainingController, FerryController],
+  controllers: [CarsController, OdometerTrainingController, FerryController, OdometerGapsController],
   providers: [
     CarsService,
     TripRemindersService,
@@ -47,6 +49,7 @@ export { CarsService } from './cars.service';
     FerryTelegramService,
     // P7 — the two §11 notifications (stall card, 17:40 digest)
     FerryRemindersService,
+    OdometerGapsService,
   ],
   exports: [CarsService],
 })
