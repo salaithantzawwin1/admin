@@ -204,10 +204,65 @@ export function sanitizeHtml(input: string, opts: { images?: boolean } = {}): st
   // (between <img> and <figcaption>); move it after the figure so it wraps
   // beside a floated picture instead of hiding inside it. Only our own emitted
   // tags are matched here, so nothing new can enter.
-  return result.replace(
+  result = result.replace(
     /(<figure[^>]*>[\s\S]*?<img[^>]*>)([^<]+)(<figcaption>[\s\S]*?<\/figcaption><\/figure>)/gi,
     (m, open, stray, close) => (stray.trim() ? `${open}${close}<p>${stray.trim()}</p>` : m),
   );
+
+  // 4) a heading/paragraph typed right after a floated figure can land INSIDE
+  // the <figure> (the caret was still in the caption), wrapped in extra
+  // <figcaption> elements. Rendered as-is, the heading and the paragraph print
+  // in the small grey caption style under the picture. A figure holds one
+  // caption only: keep the first <figcaption>, and move everything after it
+  // out of the figure (extra figcaption wrappers stripped, bare text becomes
+  // a paragraph). Only our own emitted tags are matched here, so nothing new
+  // can enter.
+  result = result.replace(/<figure[^>]*>[\s\S]*?<\/figure>/gi, (whole) => {
+    const open = whole.slice(0, whole.indexOf('>') + 1);
+    const inner = whole.slice(open.length, -'</figure>'.length);
+    const parts = inner.split(/(<figcaption[^>]*>[\s\S]*?<\/figcaption>)/gi);
+    let kept = '';
+    const moved: string[] = [];
+    let capSeen = false;
+    for (const part of parts) {
+      if (!part) continue;
+      const isCap = /^<figcaption[\s>]/.test(part);
+      if (isCap && !capSeen) {
+        kept += part;
+        capSeen = true;
+        continue;
+      }
+      if (!capSeen) {
+        kept += part;
+        continue;
+      }
+      moved.push(isCap ? part.replace(/^<figcaption[^>]*>/i, '').replace(/<\/figcaption>$/i, '') : part);
+    }
+    // Moved content keeps its order: real blocks (<h3>, <p>, lists) stay as
+    // blocks; a bare inline run — what an extra figcaption used to wrap —
+    // becomes a paragraph of its own so it prints at body size.
+    let tail = '';
+    let pending = '';
+    const flush = () => {
+      if (pending.trim()) tail += `<p>${pending.trim()}</p>`;
+      pending = '';
+    };
+    for (const chunk of moved) {
+      const blockRe = /<(?:h2|h3|p|div|ul|ol|li)\b[^>]*>[\s\S]*?<\/(?:h2|h3|p|div|ul|ol|li)>/gi;
+      let at = 0;
+      for (const m of chunk.matchAll(blockRe)) {
+        pending += chunk.slice(at, m.index ?? 0);
+        flush();
+        tail += m[0];
+        at = (m.index ?? 0) + m[0].length;
+      }
+      pending += chunk.slice(at);
+    }
+    flush();
+    return `${open}${kept}</figure>${tail}`;
+  });
+
+  return result;
 }
 /** Reduce sanitized HTML to plain text (Telegram mirror / notification body). */
 export function htmlToText(input: string): string {

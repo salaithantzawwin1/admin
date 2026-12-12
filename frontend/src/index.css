@@ -188,6 +188,9 @@ html::-webkit-scrollbar-thumb:hover {
 .rich-content figure { margin: 0.75em auto; max-width: 100%; }
 .rich-content figure img { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 0.5rem; }
 .rich-content figcaption { margin-top: 0.35em; text-align: center; font-size: 0.8125rem; color: #6b7280; }
+/* a heading trapped inside a figure (editor caret still in the caption) must
+   still print as a heading, not as small grey caption text */
+.rich-content figure h2, .rich-content figure h3 { font-size: 1.1rem; font-weight: 600; color: #111827; text-align: left; }
 .rich-content figure[style*="float: left"] { float: left; max-width: 45%; margin: 0.25em 1.75em 0.75em 0; }
 .rich-content figure[style*="float: right"] { float: right; max-width: 45%; margin: 0.25em 0 0.75em 1.75em; }
 /* a chosen width wins over the float cap, whatever order the declarations are in */

@@ -154,6 +154,22 @@ function test(name: string, fn: () => void | Promise<void>) {
     assert.ok(out.includes('<figcaption>cap</figcaption>'), `caption lost: ${out}`);
   });
 
+  await test('sanitizer rescues blocks trapped inside a figure caption', () => {
+    const src = '/api/attachments/3f7c2b1a-1111-4222-8333-444455556666/download';
+    const body =
+      `<figure style="float: left"><img src="${src}" alt="QR" width="35%" />` +
+      `<figcaption>QR.png</figcaption><h3>Heading text</h3>` +
+      `<figcaption style="text-align: justify"><span>Body paragraph text.</span></figcaption>` +
+      `<figcaption><br></figcaption></figure><p></p><ol><li>step</li></ol>`;
+    const out = sanitizeHtml(body, { images: true });
+    assert.ok(out.includes('<figcaption>QR.png</figcaption>'), `caption lost: ${out}`);
+    assert.strictEqual((out.match(/<figcaption/g) || []).length, 1, `extra captions kept: ${out}`);
+    assert.strictEqual((out.match(/<\/figure>/g) || []).length, 1, `figure broken: ${out}`);
+    assert.ok(out.indexOf('<h3>Heading text</h3>') > out.indexOf('</figure>'), `heading still inside figure: ${out}`);
+    assert.ok(out.includes('<p><span>Body paragraph text.</span>'), `paragraph not rescued as <p>: ${out}`);
+    assert.ok(out.includes('<ol><li>step</li></ol>'), `following list lost: ${out}`);
+  });
+
   await test('sanitizer escapes a stray "<" instead of passing it to the browser', () => {
     const out = sanitizeHtml('a < b and 1<2 <not a tag');
     assert.ok(!out.includes('< b'));
