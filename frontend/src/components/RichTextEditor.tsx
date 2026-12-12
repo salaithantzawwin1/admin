@@ -16,6 +16,24 @@ const MANUAL_FONTS = [
   { value: `'Myanmar Text'`, label: 'Myanmar Text' },
 ] as const;
 
+/** Fixed font-color palette — kept in step with the server sanitizer list. */
+const FONT_COLORS = [
+  { value: '#000000', label: 'အနက်' },
+  { value: '#374151', label: 'မီးခိုးရင့်' },
+  { value: '#6b7280', label: 'မီးခိုးရောင်' },
+  { value: '#b91c1c', label: 'အနီရင့်' },
+  { value: '#dc2626', label: 'အနီ' },
+  { value: '#ea580c', label: 'လိမ္မော်' },
+  { value: '#d97706', label: 'ရွှေဝါ' },
+  { value: '#15803d', label: 'အစိမ်းရင့်' },
+  { value: '#16a34a', label: 'အစိမ်း' },
+  { value: '#0f766e', label: 'စိမ်းပြာ' },
+  { value: '#2563eb', label: 'အပြာ' },
+  { value: '#1d4ed8', label: 'အပြာရင့်' },
+  { value: '#7c3aed', label: 'ခရမ်း' },
+  { value: '#db2777', label: 'ပန်းရောင်' },
+] as const;
+
 const BTN = 'px-2 py-1 rounded text-sm text-gray-700 hover:bg-gray-100 active:bg-gray-200 min-w-[28px]';
 
 function ToolBtn({ label, title, onClick }: { label: ReactNode; title: string; onClick: () => void }) {
@@ -129,6 +147,26 @@ export function RichTextEditor({
       block.style.fontFamily = family;
       block.setAttribute('style', `font-family: ${family}`);
     }
+    emit();
+  };
+
+  // manual font-color picker: color the selection; if nothing is selected,
+  // color the whole nearest block. Chrome wraps the run in <span style=color>,
+  // which the server keeps only from the fixed palette (manual only).
+  const applyColor = (hex: string) => {
+    if (!hex) return;
+    ref.current?.focus();
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) {
+      const anchor = sel?.anchorNode;
+      const block = anchor ? (anchor.nodeType === 1 ? (anchor as HTMLElement).closest('p,div,h2,h3,li') : anchor.parentElement?.closest('p,div,h2,h3,li')) : null;
+      if (block instanceof HTMLElement) {
+        block.style.color = hex;
+        emit();
+        return;
+      }
+    }
+    document.execCommand('foreColor', false, hex);
     emit();
   };
 
@@ -306,6 +344,24 @@ export function RichTextEditor({
               {MANUAL_FONTS.map((f) => (
                 <option key={f.value} value={f.value} style={{ fontFamily: f.value }}>
                   {f.label}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Font color"
+              title="အရင် စာကို ရွေးပါ — ရွေးထားသော စာ၏ အရောင်ကို ပြောင်းရန်"
+              defaultValue=""
+              className="rounded border border-gray-300 px-1 py-1 text-sm bg-white text-gray-700"
+              onMouseDown={(e) => e.stopPropagation()}
+              onChange={(e) => {
+                if (e.target.value) applyColor(e.target.value);
+                e.target.value = '';
+              }}
+            >
+              <option value="">🎨 အရောင်…</option>
+              {FONT_COLORS.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
                 </option>
               ))}
             </select>

@@ -74,37 +74,31 @@ function ManualBody({ html }: { html: string }) {
         fig.after(p);
         for (const n of strays) n.parentNode?.removeChild(n);
       }
-      // a heading/paragraph typed right after the figure can land inside it,
-      // wrapped in extra <figcaption> elements by the editor. A figure holds
-      // one caption only: keep the first <figcaption> and move everything
-      // after it out, so it prints as a heading/paragraph, not caption text.
-      let capSeen = false;
-      let anchor: ChildNode = fig;
-      for (const child of [...fig.childNodes]) {
-        const isCap = child.nodeType === 1 && (child as Element).tagName.toLowerCase() === 'figcaption';
-        if (isCap && !capSeen) {
-          capSeen = true;
-          continue;
-        }
-        if (!capSeen) continue;
-        fig.removeChild(child);
-        if (isCap) {
-          // unwrap the extra caption: blocks move as blocks, bare text as <p>
-          for (const c of [...(child as Element).childNodes]) {
+      // A heading/paragraph typed right after the figure can land inside it,
+      // wrapped in EXTRA <figcaption> elements (caret still in the caption).
+      // Only that case is rescued: unwrap the extra captions and move their
+      // blocks after the figure, where a floated figure still wraps text
+      // beside the picture (Word-style). Bare blocks with no extra caption
+      // wrapper are genuine beside-text and stay where they are.
+      const caps = [...fig.querySelectorAll(':scope > figcaption')];
+      if (caps.length > 1) {
+        let anchor: ChildNode = fig;
+        for (const extra of caps.slice(1)) {
+          for (const c of [...extra.childNodes]) {
             (c as ChildNode).remove();
             if (c.nodeType === 1 && /^(h2|h3|p|div|ul|ol|li)$/i.test((c as Element).tagName)) {
               anchor.after(c);
               anchor = c;
-            } else {
+            } else if (c.nodeType === 1 && (c as Element).tagName.toLowerCase() === 'br') {
+              continue;
+            } else if (c.textContent?.trim()) {
               const p = document.createElement('p');
               p.append(c.cloneNode(true));
               anchor.after(p);
               anchor = p;
             }
           }
-        } else {
-          anchor.after(child);
-          anchor = child;
+          extra.remove();
         }
       }
     }

@@ -170,6 +170,31 @@ function test(name: string, fn: () => void | Promise<void>) {
     assert.ok(out.includes('<ol><li>step</li></ol>'), `following list lost: ${out}`);
   });
 
+  await test('sanitizer keeps a manual font color (fixed palette) only with images', () => {
+    const span = sanitizeHtml('<p><span style="color: #DC2626">red text</span></p>', { images: true });
+    assert.ok(span.includes('color: #dc2626'), `palette color lost: ${span}`);
+    const block = sanitizeHtml('<p style="color: #2563eb">blue</p>', { images: true });
+    assert.ok(block.includes('color: #2563eb'), `block color lost: ${block}`);
+    const bad = sanitizeHtml('<p><span style="color: #123456">off-palette</span></p>', { images: true });
+    assert.ok(!/color:/i.test(bad), `off-palette color survived: ${bad}`);
+    const evil = sanitizeHtml('<p><span style="color: url(javascript:alert(1))">x</span></p>', { images: true });
+    assert.ok(!/javascript:|url\(/i.test(evil), `evil color survived: ${evil}`);
+    const ann = sanitizeHtml('<p><span style="color: #dc2626">x</span></p>');
+    assert.ok(!/color:/i.test(ann), `announcements must never carry a color: ${ann}`);
+    const fig = sanitizeHtml('<figure style="color: #dc2626"><figcaption style="color: #dc2626">cap</figcaption></figure>', { images: true });
+    assert.ok(!/color:/i.test(fig), `figure/caption must not carry a color: ${fig}`);
+  });
+
+  await test('sanitizer keeps Word-style wrap: beside-text stays in a floated figure', () => {
+    const src = '/api/attachments/3f7c2b1a-1111-4222-8333-444455556666/download';
+    const body = `<figure style="float: left"><img src="${src}" alt="QR" width="35%" /><figcaption>QR.png</figcaption><p>Beside text wraps the picture.</p></figure>`;
+    const out = sanitizeHtml(body, { images: true });
+    assert.ok(out.includes('<figure style="float: left">'), `float lost: ${out}`);
+    assert.ok(out.indexOf('Beside text') < out.indexOf('</figure>'), `beside text moved out (wrap broken): ${out}`);
+    const below = sanitizeHtml(`<figure style="float: left"><img src="${src}" alt="QR" width="35%" /><figcaption>QR.png</figcaption></figure><p style="clear: both">Below text.</p>`, { images: true });
+    assert.ok(below.includes('<p style="clear: both">Below text.</p>'), `below marker lost: ${below}`);
+  });
+
   await test('sanitizer escapes a stray "<" instead of passing it to the browser', () => {
     const out = sanitizeHtml('a < b and 1<2 <not a tag');
     assert.ok(!out.includes('< b'));

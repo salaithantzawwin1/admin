@@ -94,6 +94,8 @@ function safeImageAttributes(tag: string): string {
  * `font-family` is the manual editor's font picker: only the three option
  * names below survive (rebuilt from the fixed list, never copied raw), and
  * only where `fonts` is on — announcements never carry a font.
+ * `color` is the manual font-color picker: only the fixed palette below
+ * survives (rebuilt from the list, never copied raw), manual only.
  */
 const pickAttr = (tag: string, name: string) => {
   const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag);
@@ -117,7 +119,24 @@ function manualFont(style: string): string | null {
   return null;
 }
 
-function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFont = false): string {
+/** Fixed font-color palette shared with the editor / reader. Lowercase hex. */
+const MANUAL_COLORS = [
+  '#000000', '#374151', '#6b7280', '#b91c1c', '#dc2626', '#ea580c',
+  '#d97706', '#15803d', '#16a34a', '#0f766e', '#2563eb', '#1d4ed8',
+  '#7c3aed', '#db2777',
+] as const;
+
+/** `color` → one palette hex (lowercase, rebuilt), or null. */
+function manualColor(style: string): string | null {
+  const m = /color\s*:\s*(#[0-9a-f]{3,8})/i.exec(style);
+  if (!m) return null;
+  let hex = m[1].toLowerCase();
+  if (hex.length === 4) hex = `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}`;
+  if (hex.length === 9) hex = hex.slice(0, 7);
+  return (MANUAL_COLORS as readonly string[]).includes(hex) ? hex : null;
+}
+
+function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFont = false, allowColor = false): string {
   const decls: string[] = [];
   const style = pickAttr(tag, 'style').toLowerCase();
   const align = pickAttr(tag, 'align').toLowerCase();
@@ -128,6 +147,10 @@ function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFo
   if (allowFont) {
     const font = manualFont(style);
     if (font) decls.push(`font-family: ${font}`);
+  }
+  if (allowColor) {
+    const color = manualColor(style);
+    if (color) decls.push(`color: ${color}`);
   }
   if (allowFloat) {
     const float = /float\s*:\s*(left|right)\b/.exec(style)?.[1];
@@ -148,6 +171,9 @@ const ALIGNABLE = new Set(['p', 'div', 'h2', 'h3', 'li', 'figure', 'figcaption']
  */
 const FONT_TAGS = new Set(['p', 'div', 'h2', 'h3', 'li']);
 
+/** A manual font color may sit on a paragraph/heading (block) or a <span>. */
+const COLOR_TAGS = new Set(['p', 'div', 'h2', 'h3', 'li', 'span']);
+
 /** Rebuild one `<…>` run: allow-listed tag or nothing at all. */
 function renderTag(tag: string, images = false): string {
   const parsed = /^<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9]*)/.exec(tag);
@@ -167,8 +193,8 @@ function renderTag(tag: string, images = false): string {
   const attrs =
     name === 'a'
       ? safeAnchorAttributes(tag)
-      : ALIGNABLE.has(name)
-        ? safeStyle(tag, images && name === 'figure', images && (name === 'p' || name === 'div'), images && FONT_TAGS.has(name))
+      : ALIGNABLE.has(name) || COLOR_TAGS.has(name)
+        ? safeStyle(tag, images && name === 'figure', images && (name === 'p' || name === 'div'), images && FONT_TAGS.has(name), images && COLOR_TAGS.has(name))
         : '';
   return `<${name}${attrs}${selfClosing ? ' /' : ''}>`;
 }
@@ -210,17 +236,20 @@ export function sanitizeHtml(input: string, opts: { images?: boolean } = {}): st
   );
 
   // 4) a heading/paragraph typed right after a floated figure can land INSIDE
-  // the <figure> (the caret was still in the caption), wrapped in extra
-  // <figcaption> elements. Rendered as-is, the heading and the paragraph print
-  // in the small grey caption style under the picture. A figure holds one
-  // caption only: keep the first <figcaption>, and move everything after it
-  // out of the figure (extra figcaption wrappers stripped, bare text becomes
-  // a paragraph). Only our own emitted tags are matched here, so nothing new
-  // can enter.
+  // the <figure> (the caret was still in the caption), wrapped in EXTRA
+  // <figcaption> elements. Rendered as-is, that content prints in the small
+  // grey caption style. Only the extra-caption case is rescued: unwrap the
+  // extra captions and move their blocks after the figure, where a floated
+  // figure still wraps text beside the picture (Word-style "wrap text").
+  // Content with no extra caption wrapper is genuine beside-text: it stays
+  // inside the figure so the float wrap actually happens. Only our own
+  // emitted tags are matched here, so nothing new can enter.
   result = result.replace(/<figure[^>]*>[\s\S]*?<\/figure>/gi, (whole) => {
     const open = whole.slice(0, whole.indexOf('>') + 1);
     const inner = whole.slice(open.length, -'</figure>'.length);
     const parts = inner.split(/(<figcaption[^>]*>[\s\S]*?<\/figcaption>)/gi);
+    const capCount = parts.filter((part) => /^<figcaption[\s>]/.test(part)).length;
+    if (capCount <= 1) return whole;
     let kept = '';
     const moved: string[] = [];
     let capSeen = false;
@@ -236,11 +265,17 @@ export function sanitizeHtml(input: string, opts: { images?: boolean } = {}): st
         kept += part;
         continue;
       }
-      moved.push(isCap ? part.replace(/^<figcaption[^>]*>/i, '').replace(/<\/figcaption>$/i, '') : part);
+      if (isCap) {
+        moved.push(part.replace(/^<figcaption[^>]*>/i, '').replace(/<\/figcaption>$/i, ''));
+      } else if (/<(h2|h3|p|div|ul|ol|li)\b/i.test(part)) {
+        // bare block between extra captions: it belongs with the rescued tail
+        moved.push(part);
+      } else {
+        kept += part;
+      }
     }
-    // Moved content keeps its order: real blocks (<h3>, <p>, lists) stay as
-    // blocks; a bare inline run — what an extra figcaption used to wrap —
-    // becomes a paragraph of its own so it prints at body size.
+    // Rescued content keeps its order: real blocks stay blocks; a bare inline
+    // run (what an extra figcaption wrapped) becomes a paragraph.
     let tail = '';
     let pending = '';
     const flush = () => {
