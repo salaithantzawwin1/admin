@@ -97,10 +97,9 @@ export function RichTextEditor({
     if (!saved) return;
     const sel = window.getSelection();
     if (!sel) return;
-    // only restore if the current selection is not already inside the editor
-    const cur = sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
-    if (cur && ref.current?.contains(cur.commonAncestorContainer)) return;
     if (!saved.startContainer.isConnected) return;
+    // Always restore: ref.focus() above may have created a fresh collapsed
+    // caret inside the editor, which must not mask the saved selection.
     sel.removeAllRanges();
     sel.addRange(saved.cloneRange());
   };
