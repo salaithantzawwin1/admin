@@ -1075,18 +1075,35 @@ export default function Messages() {
       ? newTarget.kind === 'user' && !!loginPassword.trim() && /^https?:\/\/\S+$/i.test(loginUrl.trim())
       : !!newText.trim());
 
-  // The newest inbound row on screen: the composer already answers that person,
-  // so replying does not start with hunting for a small icon on a bubble.
+  // Only GENERAL / ANNOUNCEMENT_REPLY inbound rows (or announcement-linked
+  // rows) can be quoted as a reply parent. COMMAND and trip-flow rows fail
+  // the server guard, so the composer must not auto-pick them.
+  const isAnswerable = (m: MessageRow) =>
+    m.direction !== 'OUT' &&
+    (m.announcementId !== null || m.handledBy === 'GENERAL' || m.handledBy === 'ANNOUNCEMENT_REPLY');
+
+  // The newest answerable inbound row on screen: the composer already answers
+  // that person, so replying does not start with hunting for a small icon.
   const lastInbound = useMemo(() => {
-    for (let i = items.length - 1; i >= 0; i--) if (items[i].direction !== 'OUT') return items[i];
+    for (let i = items.length - 1; i >= 0; i--) if (isAnswerable(items[i])) return items[i];
     return null;
   }, [items]);
+
+  // Linked person for a partner chat with no answerable row on screen
+  // (e.g. a chat whose only inbound row is /start COMMAND). Text sends to
+  // this person as a new direct message, exactly like file sends do.
+  const partnerRecipient = view.kind === 'partner'
+    ? recipients.find((r) => r.chatId === view.chatId)
+    : undefined;
 
   // The composer answers the message the admin clicked: a list reload (new message,
   // live refresh, the refetch after sending) keeps the pick, because only the scope
   // is compared — leaving the bucket/thread or changing the filter stops it matching.
   const replyScope = `${viewKey}|${filter}`;
-  const replyTo = (picked?.scope === replyScope ? picked.message : null) ?? lastInbound;
+  const pickedTo = picked?.scope === replyScope ? picked.message : null;
+  const replyTo = pickedTo && isAnswerable(pickedTo) ? pickedTo : lastInbound;
+  // Direct-message target when no answerable row exists (partner view only).
+  const directTarget = !replyTo && composerFor === 'partner' ? partnerRecipient : undefined;
 
   /** Pick this message as the one the composer answers. */
   const pickReply = useCallback(
@@ -1251,9 +1268,6 @@ export default function Messages() {
     // Attach from the composer answers a message, but a chat can be open with
     // no answerable row on screen (new/empty partner chat). Then send to the
     // linked person instead of silently doing nothing.
-    const partnerRecipient = view.kind === 'partner'
-      ? recipients.find((r) => r.chatId === view.chatId)
-      : undefined;
     if (!replyTo && !partnerRecipient) {
       toast('Open a conversation first, then drop the file', 'error');
       return;
@@ -1318,10 +1332,18 @@ export default function Messages() {
   /** Send the composer's text to the subscriber this transcript belongs to. */
   const sendReply = async () => {
     const text = replyText.trim();
-    if (!text || !replyTo) return;
+    if (!text || (!replyTo && !directTarget)) return;
     setSending(true);
     try {
-      await api(`/messages/${replyTo.id}/reply`, { method: 'POST', body: { text } });
+      if (replyTo) {
+        await api(`/messages/${replyTo.id}/reply`, { method: 'POST', body: { text } });
+      } else {
+        // No answerable row (e.g. COMMAND-only chat): open a new direct chat.
+        await api('/messages/send', {
+          method: 'POST',
+          body: directTarget!.kind === 'user' ? { userId: directTarget!.id, text } : { driverId: directTarget!.id, text },
+        });
+      }
       setReplyText('');
       requestAnimationFrame(() => autoGrow(replyRef.current));
       toast('Reply sent on Telegram');
@@ -2096,7 +2118,7 @@ export default function Messages() {
 
         {/* Vehicle trips and "All messages" never get a composer: a reply there
             would land in a chat a trip flow is still holding for an answer. */}
-        {canAnswer && (composerFor === 'direct' || composerFor === 'thread' || composerFor === 'partner') && !replyTo && (
+        {canAnswer && (composerFor === 'direct' || composerFor === 'thread' || composerFor === 'partner') && !replyTo && !directTarget && (
           <div className="border-t border-slate-200 bg-white px-3 py-2.5 text-[12.5px] text-slate-500 sm:px-6 sm:py-3">
             Nothing to answer in this view yet —{' '}
             <button type="button" onClick={() => setNewOpen(true)} className="font-semibold text-blue-600 hover:underline">
@@ -2105,7 +2127,7 @@ export default function Messages() {
             .
           </div>
         )}
-        {canAnswer && !!replyTo && (
+        {canAnswer && (!!replyTo || !!directTarget) && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -2114,7 +2136,7 @@ export default function Messages() {
             className="border-t border-slate-200 bg-white px-3 py-2.5 sm:px-6 sm:py-3"
           >
             <label htmlFor="reply-text" className="sr-only">
-              Reply to {replyTo.sender.name ?? 'this subscriber'} on Telegram
+              Message {replyTo?.sender.name ?? directTarget?.name ?? 'this subscriber'} on Telegram
             </label>
             <div className="flex items-end gap-2">
               <div className="relative shrink-0">
@@ -2160,7 +2182,7 @@ export default function Messages() {
                   }
                 }}
                 disabled={sending}
-                placeholder={`Reply to ${replyTo.sender.name ?? 'this subscriber'} on Telegram…  (Enter sends, Shift+Enter adds a line)`}
+                placeholder={`Message to ${replyTo?.sender.name ?? directTarget?.name ?? 'this subscriber'} on Telegram…  (Enter sends, Shift+Enter adds a line)`}
                 className="max-h-32 min-h-[42px] flex-1 resize-none rounded-[10px] border border-slate-200 px-3 py-2.5 text-sm text-slate-800 outline-none transition-colors focus:border-blue-400 disabled:bg-slate-50"
               />
               <button
@@ -2172,7 +2194,7 @@ export default function Messages() {
               </button>
             </div>
             <p className="mt-1.5 text-[11px] text-slate-400">
-              Delivered to <span className="font-semibold text-slate-500">{replyTo.sender.name ?? 'this subscriber'}</span>{' '}
+              Delivered to <span className="font-semibold text-slate-500">{replyTo?.sender.name ?? directTarget?.name ?? 'this subscriber'}</span>{' '}
               on Telegram{composerFor === 'thread' ? ' inside this notice thread.' : composerFor === 'partner' ? '.' : ' as a direct message.'}
               {' · '}
               <kbd className="rounded border border-slate-200 bg-slate-50 px-1 font-sans text-[10px] font-semibold text-slate-500">R</kbd>{' '}
