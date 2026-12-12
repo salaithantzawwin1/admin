@@ -100,7 +100,7 @@ interface Trip {
  * A tiny world: two drivers, two cars, one Administration holder. `trips` are
  * the rows the guard/digest will see; everything the service sends is captured.
  */
-function world(overrides: { trips?: Record<string, any>[]; users?: any[] } = {}) {
+function world(overrides: { trips?: Record<string, any>[]; users?: any[]; driverTemplates?: string | null } = {}) {
   const drivers: Record<string, any> = {
     d1: { name: 'Aung Aung', telegramChatId: 'chat-1' },
     d2: { name: 'Kyaw Kyaw', telegramChatId: 'chat-2' },
@@ -166,6 +166,12 @@ function world(overrides: { trips?: Record<string, any>[]; users?: any[] } = {})
       },
     },
     user: { findMany: async ({ where }: any) => users.filter((u) => matches(u, where)) },
+    systemSetting: {
+      findUnique: async ({ where }: any) =>
+        where.key === 'telegram.driver.templates' && overrides.driverTemplates != null
+          ? { key: where.key, value: overrides.driverTemplates }
+          : null,
+    },
   };
 
   const notificationsSvc = {
@@ -472,6 +478,19 @@ async function main() {
     assert.strictEqual(w.sent.filter((m) => m.text.includes('လက်မခံ')).length, 0);
     assert.strictEqual(w.trips[0].rejectedNudgeAt, null, 'too fresh to remind');
     assert.strictEqual(w.trips[1].rejectedNudgeAt, null, 'already fixed');
+  });
+
+  // ------------------------------------------------- refused kilo reminder: wording from Settings
+  await test('the refused-kilo reminder uses the Driver Messages template when a sysadmin saved one', async () => {
+    const custom = '🚦 <b>TEST-NUDGE {vehicleNo}</b>\nRefused {km} km — {reason} — re-send please';
+    const w = world({
+      driverTemplates: JSON.stringify({ ferryRejectedOdoNudge: custom }),
+      trips: [{ driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, rejectedOdoKm: 9950, rejectedOdoReason: 'bad & <number>', rejectedOdoAt: ago(2 * HOUR) }],
+    });
+    await w.service.ferryStallGuard();
+    assert.strictEqual(w.sent.length, 1, 'one message sent');
+    assert.strictEqual(w.sent[0].text, '🚦 <b>TEST-NUDGE CAR-1234</b>\nRefused 9,950 km — bad &amp; &lt;number&gt; — re-send please');
+    assert.ok(w.trips[0].rejectedNudgeAt, 'marker written after the send');
   });
 
   await test('a failed send leaves the marker empty so the next tick retries', async () => {

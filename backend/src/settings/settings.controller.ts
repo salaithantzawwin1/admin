@@ -91,6 +91,7 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) ferryReturnNewTrip?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryStartDone?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryError?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryRejectedOdoNudge?: string;
 }
 
 class TelegramConfigDto {

@@ -702,6 +702,7 @@ export default function Settings() {
           ['ferryCancelled', 'Ferry cancelled', 1],
           ['ferryCancelAfterStart', 'Cancel after start', 2],
           ['ferryError', 'Error prefix', 1],
+          ['ferryRejectedOdoNudge', 'Refused kilo reminder (1 h later, OPEN trips)', 6],
         ] },
       ],
     },
@@ -725,7 +726,7 @@ export default function Settings() {
     setTgError('');
   };
 
-  // The API returns all 52 built-in lines merged over any saved overrides, so a
+  // The API returns all 53 built-in lines merged over any saved overrides, so a
   // non-empty line alone does not mean "custom". A field counts as changed only
   // when its text differs from the line as first loaded (dmBaseline).
   const [dmBaseline, setDmBaseline] = useState<Record<string, string>>({});

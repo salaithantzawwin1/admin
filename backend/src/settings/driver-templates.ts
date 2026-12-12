@@ -72,6 +72,7 @@ export interface DriverTemplates {
   ferryReturnNewTrip: string;
   ferryStartDone: string;
   ferryError: string;
+  ferryRejectedOdoNudge: string;
 }
 
 export const DRIVER_TEMPLATES_KEY = 'telegram.driver.templates';
@@ -130,6 +131,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   ferryReturnNewTrip: "ခရီးအသစ် စဖို့ /ferry ရိုက်ပါ",
   ferryStartDone: "✅ မှတ်တမ်းတင်ပြီး — {vehicleNo} · ထွက်ခွာ {km} km\nရုံးပြန်ရောက်ရင် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (/ferry ထပ်ရိုက်ဖို့ မလို)",
   ferryError: "⛔ {reason}",
+  ferryRejectedOdoNudge: "⏳ <b>သတိပေးချက် — {vehicleNo}</b>\nသင့် odometer ဂဏန်း {km} ကို လက်မခံရပါ — {reason}။\nဒါကြောင့် ဖယ်ရီ ခရီးစဉ်ရဲ့ ဂဏန်း မမှတ်ရသေးပါ။\n\nမှန်သော ဂဏန်းကို ဒီ chat ထဲ ရိုက်ထည့်ပါ (ဓာတ်ပုံ ထပ်ပို့ရန် မလို)။\n(မလုပ်တော့ရင် /cancel — Administration က ဆက်လုပ်နိုင်ပါတယ်)",
 };
 
 /** One optional template field: only a non-empty string overrides the current text. */

@@ -5,6 +5,8 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { TelegramService } from '../telegram/telegram.service';
 import { PermissionsService } from '../auth/permissions.service';
 import { FerryService } from './ferry.service';
+import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
+import { fillTemplate } from '../settings/odo-reject-templates';
 import { YANGON_OFFSET_MS, yangonClock, yangonNow, yangonShort } from '../util/yangon-time';
 
 /**
@@ -51,6 +53,21 @@ function yangonDayStart(): Date {
 @Injectable()
 export class FerryRemindersService {
   private readonly logger = new Logger(FerryRemindersService.name);
+
+  private tplCache: DriverTemplates | null = null;
+  private tplCheck = 0;
+  /** Driver wording from system_settings (Settings -> Driver Messages), same cache as FerryTelegramService. */
+  private async driverTpl(): Promise<DriverTemplates> {
+    const now = Date.now();
+    if (!this.tplCache || now - this.tplCheck > 60_000) {
+      try {
+        const row = await this.prisma.systemSetting.findUnique({ where: { key: DRIVER_TEMPLATES_KEY } });
+        this.tplCache = normalizeDriverTemplates(row?.value ? (JSON.parse(row.value) as Partial<DriverTemplates>) : null);
+        this.tplCheck = now;
+      } catch { /* keep last known wording */ }
+    }
+    return this.tplCache ?? DEFAULT_DRIVER_TEMPLATES;
+  }
 
   constructor(
     private prisma: PrismaService,
@@ -193,16 +210,10 @@ export class FerryRemindersService {
       const km = Number(trip.rejectedOdoKm).toLocaleString();
       const vehicleNo = escapeHtml(trip.vehicle?.vehicleNo ?? '—');
       const reason = escapeHtml(trip.rejectedOdoReason ?? 'ဂဏန်း မမှန်ပါ');
-      // the car kilo nudge's shape: a title, what is missing, what it blocks,
-      // what to send, and the way out
-      const text = [
-        `⏳ <b>သတိပေးချက် — ${vehicleNo}</b>`,
-        `သင့် odometer ဂဏန်း ${km} ကို လက်မခံရပါ — ${reason}။`,
-        `ဒါကြောင့် ဖယ်ရီ ခရီးစဉ်ရဲ့ ဂဏန်း မမှတ်ရသေးပါ။`,
-        ``,
-        `မှန်သော ဂဏန်းကို ဒီ chat ထဲ ရိုက်ထည့်ပါ (ဓာတ်ပုံ ထပ်ပို့ရန် မလို)။`,
-        `(မလုပ်တော့ရင် /cancel — Administration က ဆက်လုပ်နိုင်ပါတယ်)`,
-      ].join('\n');
+      // Wording comes from Settings -> Driver Messages (same cache pattern as
+      // FerryTelegramService); values are escaped — the card is sent as HTML.
+      const tpl = await this.driverTpl();
+      const text = fillTemplate(tpl.ferryRejectedOdoNudge, { vehicleNo, km, reason });
       const ok = await this.telegram.sendRaw(chatId, text).catch(() => false);
       if (!ok) continue; // stays NULL → the next tick retries
       await this.prisma.ferryTrip

@@ -87,6 +87,48 @@ async function main() {
     assert.strictEqual(auditRow.newValue.driverTemplates.ferryNoCars, 'CUSTOM-NOCARS');
   });
 
+  await test('defaults: ferry rejected-kilo reminder fills {vehicleNo}/{km}/{reason} byte-identically', () => {
+    const t = fillTemplate(DEFAULT_DRIVER_TEMPLATES.ferryRejectedOdoNudge, { vehicleNo: 'CAR-1234', km: '950', reason: 'bad number' });
+    const expected = [
+      '⏳ <b>သတိပေးချက် — CAR-1234</b>',
+      'သင့် odometer ဂဏန်း 950 ကို လက်မခံရပါ — bad number။',
+      'ဒါကြောင့် ဖယ်ရီ ခရီးစဉ်ရဲ့ ဂဏန်း မမှတ်ရသေးပါ။',
+      '',
+      'မှန်သော ဂဏန်းကို ဒီ chat ထဲ ရိုက်ထည့်ပါ (ဓာတ်ပုံ ထပ်ပို့ရန် မလို)။',
+      '(မလုပ်တော့ရင် /cancel — Administration က ဆက်လုပ်နိုင်ပါတယ်)',
+    ].join('\n');
+    assert.strictEqual(t, expected);
+  });
+
+  await test('normalize: ferryRejectedOdoNudge override wins, blank falls back', () => {
+    assert.strictEqual(normalizeDriverTemplates({ ferryRejectedOdoNudge: 'CUSTOM-NUDGE' }).ferryRejectedOdoNudge, 'CUSTOM-NUDGE');
+    assert.strictEqual(normalizeDriverTemplates({ ferryRejectedOdoNudge: '   ' }).ferryRejectedOdoNudge, DEFAULT_DRIVER_TEMPLATES.ferryRejectedOdoNudge);
+    assert.strictEqual(normalizeDriverTemplates({}).ferryRejectedOdoNudge, DEFAULT_DRIVER_TEMPLATES.ferryRejectedOdoNudge);
+  });
+
+  await test('config service persists ferryRejectedOdoNudge', async () => {
+    const store = new Map<string, string>();
+    const audits: any[] = [];
+    const prisma: any = {
+      systemSetting: {
+        findMany: async () => [...store.entries()].map(([key, value]) => ({ key, value })),
+        findUnique: async ({ where }: any) => (store.has(where.key) ? { key: where.key, value: store.get(where.key) } : null),
+        upsert: async ({ where, create, update }: any) => {
+          const v = update?.value ?? create?.value;
+          store.set(where.key, v);
+          return { key: where.key, value: v };
+        },
+      },
+    };
+    const audit: any = { log: async (e: any) => audits.push(e) };
+    const telegram: any = { invalidateConfig: () => undefined };
+    const svc = new TelegramConfigService(prisma, audit, telegram);
+    await svc.setConfig({ enabled: true, driverTemplates: { ferryRejectedOdoNudge: 'CUSTOM-FERRY-NUDGE {km}' } } as any, 'sysadmin-1');
+    const after = await svc.getConfig();
+    assert.strictEqual(after.driverTemplates.ferryRejectedOdoNudge, 'CUSTOM-FERRY-NUDGE {km}');
+    assert.strictEqual(after.driverTemplates.ferryNoCars, DEFAULT_DRIVER_TEMPLATES.ferryNoCars);
+  });
+
   await test('source pins: both services resolve wording via the template loaders', () => {
     const dir = path.join(__dirname, '..', 'src');
     const tg = fs.readFileSync(path.join(dir, 'telegram', 'telegram.service.ts'), 'utf8');
@@ -94,6 +136,9 @@ async function main() {
     assert.ok(tg.includes('driverTemplates()'), 'telegram loader present');
     assert.ok(tg.includes('DRIVER_TEMPLATES_KEY'), 'telegram reads the settings key');
     assert.ok(ferry.includes('DRIVER_TEMPLATES_KEY'), 'ferry reads the settings key');
+    const reminders = fs.readFileSync(path.join(dir, 'cars', 'ferry-reminders.service.ts'), 'utf8');
+    assert.ok(reminders.includes('DRIVER_TEMPLATES_KEY'), 'ferry reminders read the settings key');
+    assert.ok(reminders.includes('ferryRejectedOdoNudge'), 'the refused-kilo nudge wording is template-driven');
     // the assignment card layout must NOT be template-driven (data shape, pinned by assign-e2e)
     assert.ok(tg.includes('assignmentBody'), 'assignment body untouched');
   });
