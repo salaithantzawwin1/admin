@@ -247,6 +247,26 @@ function autoGrow(el: HTMLTextAreaElement | null) {
   el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
 }
 
+const MAX_ATTACH_BYTES = 20 * 1024 * 1024;
+
+/** One attach upload (photo or document) with the composer caption, if any. */
+async function uploadFile(path: string, file: File, caption: string): Promise<void> {
+  const fd = new FormData();
+  fd.append('file', file);
+  if (caption.trim()) fd.append('caption', caption.trim());
+  const token = localStorage.getItem('ams_token');
+  const res = await fetch(`/api${path}`, {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: fd,
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { message?: string | string[] };
+    const msg = Array.isArray(data.message) ? data.message.join(', ') : data.message;
+    throw new Error(msg ?? `Telegram did not accept the file (${res.status})`);
+  }
+}
+
 function UnreadDot() {
   return <span className="inline-block h-2 w-2 shrink-0 rounded-full bg-[#4f46e5]" aria-hidden="true" />;
 }
@@ -609,6 +629,12 @@ export default function Messages() {
   const [page, setPage] = useState(1);
   const [olderBusy, setOlderBusy] = useState(false);
   const [replyText, setReplyText] = useState('');
+  // Attach button + drag-and-drop onto the transcript: one file at a time,
+  // sent with the composer text as its caption (photo if it is an image).
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [fileBusy, setFileBusy] = useState(false);
+  const [newSearch, setNewSearch] = useState('');
   const [sending, setSending] = useState(false);
   // A new direct chat has no stored message to quote, so it needs its own
   // recipient and template. Only SYSTEM_ADMIN gets the login-details template
@@ -968,6 +994,11 @@ export default function Messages() {
   const canAnswer = !!composerFor && canReply;
   const loginMode = composeMode === 'LOGIN' && sysAdmin;
   const newTarget = recipients.find((r) => `${r.kind}:${r.id}` === to);
+  const newFiltered = recipients.filter((r) => {
+    const q = newSearch.trim().toLowerCase();
+    if (!q) return true;
+    return `${r.name} ${r.username ?? ''} ${r.telegramUsername ?? ''} ${r.subtitle ?? ''}`.toLowerCase().includes(q);
+  });
   const canSendNew =
     !!newTarget &&
     (loginMode
@@ -1135,6 +1166,69 @@ export default function Messages() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [items, focusId, newOpen, readOne]);
+
+  /** Send one dropped/picked file into the open conversation. */
+  const sendComposerFile = async (file: File) => {
+    if (!replyTo || fileBusy) return;
+    if (file.size > MAX_ATTACH_BYTES) {
+      toast('File is too large — the limit is 20 MB', 'error');
+      return;
+    }
+    setAttachOpen(false);
+    setFileBusy(true);
+    try {
+      await uploadFile(`/messages/${replyTo.id}/file`, file, replyText);
+      setReplyText('');
+      requestAnimationFrame(() => autoGrow(replyRef.current));
+      toast('File sent on Telegram');
+      reload();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not send the file');
+    } finally {
+      setFileBusy(false);
+    }
+  };
+
+  /** Send one attached file as the first message of a new chat. */
+  const sendNewFile = async (file: File) => {
+    const target = recipients.find((r) => `${r.kind}:${r.id}` === to);
+    if (!target || newSending) return;
+    if (file.size > MAX_ATTACH_BYTES) {
+      toast('File is too large — the limit is 20 MB', 'error');
+      return;
+    }
+    setNewSending(true);
+    try {
+      await uploadFile(
+        '/messages/send-file',
+        file,
+        composeMode === 'LOGIN' && sysAdmin ? '' : newText,
+      );
+      toast(`File sent to ${target.name}`);
+      setNewText('');
+      setNewOpen(false);
+      setView({ kind: 'partner', chatId: target.chatId });
+      setMobileChat(true);
+      setFilter('ALL');
+      reload();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not send the file');
+    } finally {
+      setNewSending(false);
+    }
+  };
+
+  /** Scrolling to the very top (or anywhere near it) asks for the next older page. */
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      if (el.scrollTop > 120 || olderBusy || loading || items.length >= total) return;
+      void loadOlder();
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, [olderBusy, loading, items.length, total, loadOlder]);
 
   /** Send the composer's text to the subscriber this transcript belongs to. */
   const sendReply = async () => {
@@ -1540,7 +1634,22 @@ export default function Messages() {
           // box: without it they escaped into the page and made it scroll into
           // blank white space past the end of the card.
           className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain bg-slate-50 p-3 [scrollbar-color:#cbd5e1_transparent] [scrollbar-width:thin] sm:p-6"
+          onDragEnter={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragOver(true); } }}
+          onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
+          onDragLeave={(e) => { if (e.currentTarget === e.target) setDragOver(false); }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOver(false);
+            const f = e.dataTransfer.files?.[0];
+            if (f && replyTo) void sendComposerFile(f);
+            else if (f) toast('Open a conversation first, then drop the file', 'error');
+          }}
         >
+          {dragOver && replyTo && (
+            <div className="pointer-events-none sticky top-0 z-30 mb-3 flex items-center justify-center gap-2 rounded-[10px] border-2 border-dashed border-[#4f46e5] bg-indigo-50/95 px-4 py-3 text-sm font-semibold text-[#4f46e5]" role="status">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="h-5 w-5"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg> Drop to send on Telegram
+            </div>
+          )}
           {total > items.length && (
             <div className="mb-4 flex flex-col items-center gap-1.5">
               <button
@@ -1698,38 +1807,56 @@ export default function Messages() {
             }}
             className="px-4 py-3 sm:px-6 sm:py-4"
           >
-            <div className="flex flex-wrap items-end gap-2">
-              <div className="min-w-[240px] flex-1">
-                <label htmlFor="new-to" className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400">
-                  To — a Telegram-linked account
-                </label>
-                <select
-                  id="new-to"
-                  value={to}
-                  onChange={(e) => setTo(e.target.value)}
-                  className="w-full rounded-[10px] border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none transition-colors focus:border-blue-400"
-                >
-                  <option value="">— Choose a Telegram-linked account —</option>
-                  {recipients.some((r) => r.kind === 'user') && (
-                    <optgroup label="System users">
-                      {recipients.filter((r) => r.kind === 'user').map((r) => (
-                        <option key={`user:${r.id}`} value={`user:${r.id}`}>
-                          {r.name} ({r.username ?? 'no username'}){r.telegramUsername ? ` · @${r.telegramUsername}` : ''}{r.subtitle ? ` · ${r.subtitle}` : ''}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                  {recipients.some((r) => r.kind === 'driver') && (
-                    <optgroup label="Drivers">
-                      {recipients.filter((r) => r.kind === 'driver').map((r) => (
-                        <option key={`driver:${r.id}`} value={`driver:${r.id}`}>
-                          {r.name}{r.telegramUsername ? ` · @${r.telegramUsername}` : ''}{r.subtitle ? ` · ${r.subtitle}` : ''}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
+            <div className="mb-3">
+              <label htmlFor="new-search" className="mb-1 block text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400">
+                To — a Telegram-linked account
+              </label>
+              <input
+                id="new-search"
+                type="search"
+                value={newSearch}
+                onChange={(e) => setNewSearch(e.target.value)}
+                placeholder="Search name or @username…"
+                className="w-full rounded-[10px] border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none transition-colors focus:border-blue-400"
+              />
+              <div className="mt-2 max-h-52 overflow-y-auto rounded-[10px] border border-slate-100" role="listbox" aria-label="Telegram-linked accounts">
+                {newFiltered.length === 0 ? (
+                  <p className="px-3 py-3 text-sm text-slate-400">No Telegram-linked account matches.</p>
+                ) : (
+                  newFiltered.map((r) => {
+                    const active = `${r.kind}:${r.id}` === to;
+                    return (
+                      <button
+                        key={`${r.kind}:${r.id}`}
+                        type="button"
+                        role="option"
+                        aria-selected={active}
+                        onClick={() => setTo(`${r.kind}:${r.id}`)}
+                        className={`flex w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-indigo-50 ${active ? 'bg-indigo-50' : ''}`}
+                      >
+                        <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-[12px] font-semibold ${avatarColor(r.name)}`} aria-hidden="true">
+                          {initial(r.name)}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-semibold text-slate-800">{r.name}</span>
+                          <span className="block truncate text-[11px] text-slate-400">
+                            {[r.kind === 'driver' ? 'Driver' : 'Employee', r.telegramUsername ? `@${r.telegramUsername}` : r.username, r.subtitle].filter(Boolean).join(' · ')}
+                          </span>
+                        </span>
+                        {active && <span className="shrink-0 text-xs font-semibold text-[#4f46e5]">Selected</span>}
+                      </button>
+                    );
+                  })
+                )}
               </div>
+              <select id="new-to" className="sr-only" aria-hidden="true" tabIndex={-1} value={to} onChange={(e) => setTo(e.target.value)}>
+                  <option value="">— Choose a Telegram-linked account —</option>
+                  {recipients.map((r) => (
+                    <option key={`${r.kind}:${r.id}`} value={`${r.kind}:${r.id}`}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
               {sysAdmin && (
                 <div className="flex shrink-0 rounded-[10px] border border-slate-200 bg-slate-50 p-0.5" role="group" aria-label="Message type">
                   {([
@@ -1823,6 +1950,7 @@ export default function Messages() {
               </div>
               )
             ) : (
+              <>
               <textarea
                 id="new-text"
                 rows={2}
@@ -1842,6 +1970,15 @@ export default function Messages() {
                 }
                 className="mt-2 max-h-32 min-h-[46px] w-full resize-none rounded-[10px] border border-slate-200 px-3 py-2.5 text-sm text-slate-800 outline-none transition-colors focus:border-blue-400 disabled:bg-slate-50"
               />
+              <div className="mt-2 flex items-center gap-2">
+                <label className="inline-flex h-[38px] cursor-pointer items-center gap-1.5 rounded-[10px] border border-slate-200 bg-white px-3 text-[13px] font-medium text-slate-700 hover:bg-slate-50">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="h-4 w-4"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>
+                  Attach file or photo
+                  <input type="file" className="sr-only" disabled={newSending || !newTarget} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void sendNewFile(f); }} />
+                </label>
+                <span className="text-[11px] text-slate-400">Sent with the text above as its caption.</span>
+              </div>
+              </>
             )}
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <button
@@ -1857,6 +1994,9 @@ export default function Messages() {
                 className="inline-flex h-[42px] shrink-0 items-center gap-1.5 rounded-[10px] bg-[#4f46e5] px-4 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 disabled:cursor-default disabled:bg-slate-200 disabled:text-slate-400"
               >
                 {newSending ? 'Sending…' : loginMode ? (confirmLogin ? 'Confirm & send once' : 'Review login details') : 'Send'}
+              </button>
+              <button type="button" onClick={() => setNewOpen(false)} disabled={newSending} className="inline-flex h-[42px] shrink-0 items-center rounded-[10px] border border-slate-200 px-4 text-sm font-semibold text-slate-600 transition-colors hover:bg-slate-50 disabled:cursor-default disabled:text-slate-300">
+                Cancel
               </button>
               <p className="text-[11px] text-slate-400">
                 {loginMode
@@ -1891,30 +2031,37 @@ export default function Messages() {
             <label htmlFor="reply-text" className="sr-only">
               Reply to {replyTo.sender.name ?? 'this subscriber'} on Telegram
             </label>
-            {/* who this reply reaches, in words — the composer used to answer
-                whichever message happened to be last in the list */}
-            <div className="mb-2 flex items-start gap-2 rounded-[10px] border border-blue-200 bg-blue-50 px-2.5 py-2">
-                <span
-                  className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-[11px] font-semibold ${avatarColor(
-                    replyTo.sender.name ?? 'Unknown sender',
-                  )}`}
-                  aria-hidden="true"
-                >
-                  {initial(replyTo.sender.name)}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[12.5px] font-semibold text-blue-900">
-                    Replying to {replyTo.sender.name ?? 'Unknown sender'}
-                    {replyTo.sender.department && (
-                      <span className="font-normal text-blue-600"> · {replyTo.sender.department}</span>
-                    )}
-                  </p>
-                  <p className="truncate text-[11.5px] text-blue-700/80">
-                    {replyTo.text ? replyTo.text.replace(/\s+/g, ' ').slice(0, 140) : (replyTo.documentName ?? 'Photo')}
-                  </p>
-                </div>
-              </div>
             <div className="flex items-end gap-2">
+              <div className="relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setAttachOpen((v) => !v)}
+                  aria-label="Attach file or photo"
+                  aria-haspopup="menu"
+                  aria-expanded={attachOpen}
+                  title="Attach file or photo"
+                  disabled={sending || fileBusy}
+                  className="grid h-[42px] w-[42px] place-items-center rounded-[10px] border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-800 disabled:cursor-default disabled:text-slate-300"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="h-5 w-5"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>
+                </button>
+                {attachOpen && (
+                  <>
+                    <button type="button" aria-label="Close attach menu" className="fixed inset-0 z-10 cursor-default" onClick={() => setAttachOpen(false)} />
+                    <div role="menu" aria-label="Attach" className="absolute bottom-full left-0 z-20 mb-2 flex w-44 flex-col gap-0.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
+                      <label role="menuitem" className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] font-medium text-slate-700 hover:bg-indigo-50 hover:text-[#4f46e5]">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="h-4 w-4"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" /></svg> Photo
+                        <input type="file" accept="image/*" className="sr-only" disabled={fileBusy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void sendComposerFile(f); }} />
+                      </label>
+                      <label role="menuitem" className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] font-medium text-slate-700 hover:bg-indigo-50 hover:text-[#4f46e5]">
+                        <NavGlyph name="fileText" className="h-4 w-4" /> Document
+                        <input type="file" className="sr-only" disabled={fileBusy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void sendComposerFile(f); }} />
+                      </label>
+                      <p className="px-2 pb-1 pt-0.5 text-[11px] leading-snug text-slate-400">Or drag a file onto the conversation.</p>
+                    </div>
+                  </>
+                )}
+              </div>
               <textarea
                 ref={replyRef}
                 id="reply-text"

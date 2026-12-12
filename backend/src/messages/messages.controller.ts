@@ -1,10 +1,11 @@
-import { Body, Controller, Get, NotFoundException, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Post, Query, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RequirePermissions } from '../auth/permissions.guard';
 import { PERMISSIONS } from '../auth/permissions';
 import { TelegramService } from '../telegram/telegram.service';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { MessageQuery, MessagesService } from './messages.service';
 
 /**
@@ -101,6 +102,45 @@ export class MessagesController {
       username: req.user.username,
       roles: req.user.roles,
     });
+  }
+
+  /**
+   * Attach a photo/document to a reply. `replyToId` quotes one stored message;
+   * without it `userId`/`driverId` open the chat with that linked subscriber.
+   * 20 MB is the same cap the other upload routes use.
+   */
+  @Post(':id/file')
+  @RequirePermissions(PERMISSIONS.MESSAGES_REPLY)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 20 * 1024 * 1024, files: 1 } }))
+  sendFileReply(
+    @Req() req,
+    @Param('id') id: string,
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @Body() body: { caption?: string },
+  ) {
+    if (!file) throw new BadRequestException('Attach a file first');
+    return this.messages.sendFile(
+      { buffer: file.buffer, filename: file.originalname, mimeType: file.mimetype },
+      { replyToId: id, caption: body?.caption },
+      { userId: req.user.id, username: req.user.username },
+    );
+  }
+
+  /** Attach a photo/document as the first message of a chat with a linked subscriber. */
+  @Post('send-file')
+  @RequirePermissions(PERMISSIONS.MESSAGES_REPLY)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 20 * 1024 * 1024, files: 1 } }))
+  sendFileNew(
+    @Req() req,
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @Body() body: { userId?: string; driverId?: string; caption?: string },
+  ) {
+    if (!file) throw new BadRequestException('Attach a file first');
+    return this.messages.sendFile(
+      { buffer: file.buffer, filename: file.originalname, mimeType: file.mimetype },
+      { userId: body?.userId, driverId: body?.driverId, caption: body?.caption },
+      { userId: req.user.id, username: req.user.username },
+    );
   }
 
   @Post(':id/read')

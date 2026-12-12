@@ -2163,6 +2163,46 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * Plain text to a chat we already know. No parse mode: an admin's reply is
    * free text, and Telegram would read `_` or `*` in it as markup.
    */
+  /**
+   * Send one photo or document to a chat (the Messages inbox Attach button and
+   * drag-and-drop). Telegram's Bot API takes the bytes as multipart form data;
+   * the reply link is kept so the person still sees which message is answered.
+   */
+  async sendFile(
+    chatId: string,
+    file: { buffer: Buffer; filename: string; mimeType?: string },
+    opts: { caption?: string; replyToMessageId?: number | null } = {},
+  ): Promise<{ messageId: number | null; fileId: string | null; kind: 'PHOTO' | 'DOCUMENT' } | null> {
+    const { token, enabled } = await this.config();
+    if (!token || !enabled) return null;
+    const isPhoto = (file.mimeType ?? '').startsWith('image/');
+    const method = isPhoto ? 'sendPhoto' : 'sendDocument';
+    const field = isPhoto ? 'photo' : 'document';
+    try {
+      const form = new FormData();
+      form.append('chat_id', chatId);
+      form.append(field, new Blob([new Uint8Array(file.buffer)], file.mimeType ? { type: file.mimeType } : undefined), file.filename);
+      if (opts.caption?.trim()) form.append('caption', opts.caption.trim().slice(0, 1024));
+      if (opts.replyToMessageId != null) form.append('reply_to_message_id', String(opts.replyToMessageId));
+      const res = await fetch(API(token, method), { method: 'POST', body: form });
+      const json = (await res.json()) as { ok: boolean; result?: any; description?: string };
+      if (!json.ok) {
+        this.logger.warn(`Telegram ${method} failed: ${json.description ?? res.status}`);
+        return null;
+      }
+      const result = json.result as Record<string, any> | undefined;
+      const photo = Array.isArray(result?.photo) ? result.photo[result.photo.length - 1] : undefined;
+      return {
+        messageId: typeof result?.message_id === 'number' ? result.message_id : null,
+        fileId: isPhoto ? (photo?.file_id ?? null) : (result?.document?.file_id ?? null),
+        kind: isPhoto ? 'PHOTO' : 'DOCUMENT',
+      };
+    } catch (err) {
+      this.logger.warn(`Telegram ${method} error: ${(err as Error).message}`);
+      return null;
+    }
+  }
+
   async sendText(
     chatId: string,
     text: string,

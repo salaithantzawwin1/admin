@@ -67,11 +67,12 @@ function maskLoginPassword(text: string): string {
  */
 /**
  * How long a subscriber message is kept. Photos are never downloaded (only the
- * Telegram file_id is stored), so retention is the row itself; 180 days is long
- * enough to answer "who said this, and when", short enough that the table does
- * not grow forever. `TELEGRAM_INBOUND_RETENTION_DAYS=0` turns the purge off.
+ * Telegram file_id is stored), so retention is the row itself; two years is
+ * long enough to answer "who said this, and when" for an audit, short enough
+ * that the table does not grow forever. `TELEGRAM_INBOUND_RETENTION_DAYS=0`
+ * turns the purge off.
  */
-const RETENTION_DEFAULT_DAYS = 180;
+const RETENTION_DEFAULT_DAYS = 730;
 
 @Injectable()
 export class MessagesService {
@@ -765,6 +766,92 @@ export class MessagesService {
         announcementId: parent.announcementId,
         length: body.length,
       },
+    });
+    return { id: row.id };
+  }
+
+  // ---------- POST /messages/:id/file and /messages/send-file ----------
+
+  /**
+   * Send one attached photo/document into a conversation the admin is looking
+   * at, store the outbound row, and audit it — the file counterpart of `reply()`
+   * and `sendDirect()`. Targeting is checked with the same rules as text: a
+   * reply needs an answerable parent row, a new chat needs a linked recipient.
+   * Telegram rejects a chat the bot has never spoken in; the send then fails
+   * loudly instead of storing a row for a message nobody received.
+   */
+  async sendFile(
+    file: { buffer: Buffer; filename: string; mimeType?: string },
+    body: { replyToId?: string; userId?: string; driverId?: string; caption?: string },
+    actor: { userId: string; username: string },
+  ) {
+    const caption = (body.caption ?? '').trim();
+    if (caption.length > 1024) throw new BadRequestException('A caption is limited to 1024 characters');
+    if (!file?.buffer?.length) throw new BadRequestException('Attach a file first');
+
+    let chatId: string;
+    let announcementId: string | null = null;
+    let handledBy: InboundMessageHandledBy = 'GENERAL';
+    let replyToMessageId: bigint | null = null;
+    let quotedId: number | null = null;
+    if (body.replyToId) {
+      const parent = await this.prisma.telegramInboundMessage.findUnique({
+        where: { id: body.replyToId },
+        select: { id: true, chatId: true, telegramMessageId: true, announcementId: true, handledBy: true },
+      });
+      if (!parent) throw new NotFoundException('Message not found');
+      const answerable =
+        parent.announcementId !== null || ['GENERAL', 'ANNOUNCEMENT_REPLY'].includes(parent.handledBy);
+      if (!answerable) {
+        throw new BadRequestException('Vehicle-trip messages cannot be answered from the inbox');
+      }
+      chatId = parent.chatId;
+      announcementId = parent.announcementId;
+      handledBy = parent.announcementId ? 'ANNOUNCEMENT_REPLY' : 'GENERAL';
+      replyToMessageId = parent.telegramMessageId;
+      quotedId = parent.telegramMessageId != null ? Number(parent.telegramMessageId) : null;
+    } else {
+      if (!!body.userId === !!body.driverId) {
+        throw new BadRequestException('Pick exactly one recipient (a system user or a driver)');
+      }
+      const recipient = body.userId
+        ? await this.prisma.user.findUnique({ where: { id: body.userId }, select: { telegramChatId: true } })
+        : await this.prisma.driver.findUnique({ where: { id: body.driverId }, select: { telegramChatId: true } });
+      if (!recipient) throw new NotFoundException('Recipient not found');
+      if (!recipient.telegramChatId) throw new BadRequestException('That account has not linked Telegram yet');
+      chatId = recipient.telegramChatId;
+    }
+
+    const sent = await this.telegram.sendFile(chatId, file, { caption, replyToMessageId: quotedId });
+    if (!sent) throw new ServiceUnavailableException('Telegram did not accept the file');
+
+    const row = await this.prisma.telegramInboundMessage.create({
+      data: {
+        chatId,
+        telegramMessageId: sent.messageId != null ? BigInt(sent.messageId) : null,
+        replyToMessageId,
+        userId: actor.userId,
+        senderName: actor.username,
+        kind: sent.kind,
+        text: caption || null,
+        photoFileId: sent.kind === 'PHOTO' ? sent.fileId : null,
+        documentName: sent.kind === 'DOCUMENT' ? file.filename : null,
+        announcementId,
+        handledBy,
+        direction: 'OUT',
+        state: 'READ',
+        readAt: new Date(),
+        readById: actor.userId,
+      },
+      select: { id: true },
+    });
+    await this.audit.log({
+      userId: actor.userId,
+      username: actor.username,
+      action: 'MESSAGE_FILE_SENT',
+      module: 'MESSAGES',
+      recordId: row.id,
+      newValue: { chatId, kind: sent.kind, fileName: file.filename, inReplyTo: body.replyToId ?? null, hasCaption: !!caption },
     });
     return { id: row.id };
   }
