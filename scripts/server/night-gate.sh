@@ -64,6 +64,7 @@ if timeout 900 docker run --rm --network none \
     -v "$DIR/backend/tsconfig.json:/app/tsconfig.json:ro" \
     -v "$DIR/frontend/src:/fe/src:ro" \
     -e CAR_PANEL_PATH=/fe/src/components/CarPanel.tsx \
+    -e FE_SRC=/fe/src \
     -w /app "$IMAGE" \
     sh -c 'node test/run-hours.js "$@"' sh ${SUITE_ARGS[@]+"${SUITE_ARGS[@]}"} --hours "$NIGHT_HOUR"; then
   echo "   OK — suite green at $NIGHT_HOUR Yangon"
