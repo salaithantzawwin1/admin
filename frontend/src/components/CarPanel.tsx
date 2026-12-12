@@ -559,6 +559,7 @@ export function CarPanel({
   const canPickCarOrDriver = canAssign && canSeeFleet;
 
   const loadLatest = useLatestRequest();
+  const ackLatest = useLatestRequest();
   const load = useCallback(() => {
     const still = loadLatest.begin();
     api<CarRequest | null>(`/cars/requests/${requestId}`)
@@ -584,12 +585,12 @@ export function CarPanel({
 
   // manager-ack visibility: ask the backend whether I am an eligible department manager
   useEffect(() => {
-    const still = loadLatest.begin();
+    const still = ackLatest.begin();
     api<unknown[]>('/cars/manager-acks/pending')
       .then((rows) => { if (still()) setCanManagerAck(rows.some((r) => (r as { id: string }).id === requestId)); })
       .catch(() => { if (still()) setCanManagerAck(false); });
-    return () => { loadLatest.cancel(); };
-  }, [requestId, loadLatest]);
+    return () => { ackLatest.cancel(); };
+  }, [requestId, ackLatest]);
 
   // a re-assign after a conflict alert needs the shared-trip toggle again.
   // Rules of Hooks: must live ABOVE the early returns — a hook after `if (!car)
