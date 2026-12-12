@@ -8,6 +8,7 @@ import { AssetSetupTab } from '../components/AssetSetupTab';
 import { categorySegment } from '../util/assetCode';
 import { toast } from '../components/Toast';
 import { NavGlyph } from '../components/NavIcons';
+import { useLatestRequest } from '../util/latestRequest';
 
 interface AssetRow {
   id: string;
@@ -366,18 +367,25 @@ export default function Assets() {
   const [reviewDrafts, setReviewDrafts] = useState<Record<string, { categoryId: string; custodian: string }>>({});
   const [reviewLoading, setReviewLoading] = useState(false);
   const [reviewSaving, setReviewSaving] = useState<Record<string, boolean>>({});
+  const loadLatest = useLatestRequest();
+  const detailLatest = useLatestRequest();
+  const pickersLatest = useLatestRequest();
+  const reviewLatest = useLatestRequest();
 
   /** Open one asset by id — shared by the list, the QR deep link and the part links. */
   const openAsset = async (id: string) => {
     setError(null);
+    const still = detailLatest.begin();
     try {
-      setDetail(await api<AssetDetail>(`/assets/${id}`));
+      const d = await api<AssetDetail>(`/assets/${id}`);
+      if (!still()) return;
+      setDetail(d);
       setDetailTab('details');
       setPartsPage(0);
       setCostPage(0);
       setMovePage(0);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to open asset');
+      if (still()) setError(e instanceof Error ? e.message : 'Failed to open asset');
     }
   };
 
@@ -498,6 +506,7 @@ export default function Assets() {
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    const still = loadLatest.begin();
     try {
       const params = new URLSearchParams();
       if (q) params.set('q', q);
@@ -508,18 +517,20 @@ export default function Assets() {
         if (value) params.set(`sf_${key}`, value);
       }
       const data = await api<AssetRow[]>(`/assets?${params.toString()}`);
+      if (!still()) return;
       setRows(data);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load assets');
+      if (still()) setError(e instanceof Error ? e.message : 'Failed to load assets');
     } finally {
       setLoading(false);
     }
-  }, [q, categoryId, locationId, status, specFilters]);
+  }, [q, categoryId, locationId, status, specFilters, loadLatest]);
 
   useEffect(() => { void load(); }, [load]);
 
   // pickers (once, and again after the Asset Setup tab edits them)
   const loadPickers = useCallback(async () => {
+    const still = pickersLatest.begin();
     try {
       const [cats, locs, custs] = await Promise.all([
         // /assets/categories carries each category's specification fields, so
@@ -528,6 +539,7 @@ export default function Assets() {
         api<Location[]>('/procurement/asset-locations'),
         api<Custodian[]>('/assets/custodians'),
       ]);
+      if (!still()) return;
       setCategories(cats);
       setLocations(locs);
       setCustodians(custs);
@@ -540,14 +552,16 @@ export default function Assets() {
 
   const loadReview = useCallback(async () => {
     setReviewLoading(true);
+    const still = reviewLatest.begin();
     try {
       const data = await api<IncompleteAssetRow[]>('/assets/incomplete');
+      if (!still()) return;
       setReviewRows(data);
       setReviewDrafts(
         Object.fromEntries(data.map((r) => [r.id, { categoryId: r.category?.id ?? '', custodian: r.custodian ?? '' }])),
       );
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load the review list');
+      if (still()) setError(e instanceof Error ? e.message : 'Failed to load the review list');
     } finally {
       setReviewLoading(false);
     }
@@ -588,10 +602,12 @@ export default function Assets() {
   };
 
   const openDetail = async (id: string) => {
+    const still = detailLatest.begin();
     try {
-      setDetail(await api<AssetDetail>(`/assets/${id}`));
+      const d = await api<AssetDetail>(`/assets/${id}`);
+      if (still()) setDetail(d);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load asset');
+      if (still()) setError(e instanceof Error ? e.message : 'Failed to load asset');
     }
   };
 

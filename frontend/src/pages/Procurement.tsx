@@ -7,6 +7,7 @@ import { BudgetBlockedModal, budgetBlockFrom, type BudgetBlock } from '../compon
 import { fmtDate } from '../util/yangonTime';
 import { toast } from '../components/Toast';
 import { pricingPending } from '../util/pricing';
+import { useLatestRequest } from '../util/latestRequest';
 
 // ---------------------------------------------------------------------------
 // Procurement — Purchase Requests (Design §5–7, phase P1).
@@ -99,13 +100,15 @@ export default function Procurement() {
   const [pricingFor, setPricingFor] = useState<PrRow | null>(null);
   const canManage = hasPermission('procurement.manage');
 
+  const loadLatest = useLatestRequest();
   const load = useCallback(() => {
     setLoading(true);
+    const still = loadLatest.begin();
     api<{ items: PrRow[] }>('/procurement/requests?pageSize=100')
-      .then((r) => setRows(r.items))
-      .catch((e) => setError(e.message))
+      .then((r) => { if (still()) setRows(r.items); })
+      .catch((e) => { if (still()) setError(e.message); })
       .finally(() => setLoading(false));
-  }, []);
+  }, [loadLatest]);
 
   useEffect(load, [load]);
 

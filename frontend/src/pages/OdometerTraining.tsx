@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, getToken, hasPermission } from '../api';
 import { PageHeader, Card, Button, Badge } from '../components/ui';
+import { useLatestRequest } from '../util/latestRequest';
 
 /**
  * Training screen for the offline seven-segment reader.
@@ -87,15 +88,18 @@ export default function OdometerTraining({ embedded = false }: { embedded?: bool
   const [notice, setNotice] = useState<string | null>(null);
   const dragFrom = useRef<{ x: number; y: number } | null>(null);
 
+  const loadLatest = useLatestRequest();
   const load = useCallback(async () => {
     if (!canTrain) return;
+    const still = loadLatest.begin();
     const [s, p] = await Promise.all([
       api<Stats>('/cars/odometer/training/stats'),
       api<Photo[]>('/cars/odometer/training/photos?limit=40'),
     ]);
+    if (!still()) return;
     setStats(s);
     setPhotos(p);
-  }, [canTrain]);
+  }, [canTrain, loadLatest]);
 
   useEffect(() => {
     if (!canTrain) return;

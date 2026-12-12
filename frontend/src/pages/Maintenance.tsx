@@ -5,6 +5,7 @@ import { PageHeader, Card, Button, Input, Select, Table, Empty, Badge } from '..
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
+import { useLatestRequest } from '../util/latestRequest';
 
 /**
  * Maintenance (§13–§15) — two sub-tabs that both hang off the fixed-asset
@@ -137,9 +138,11 @@ export default function Maintenance() {
   // asks first — a double click used to add two visits and skip two intervals.
   const [toDone, setToDone] = useState<ScheduleRow | null>(null);
 
+  const loadLatest = useLatestRequest();
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    const still = loadLatest.begin();
     try {
       const params = new URLSearchParams();
       if (assetFilter) params.set('assetId', assetFilter);
@@ -148,14 +151,15 @@ export default function Maintenance() {
         api<RecordRow[]>(`/maintenance/records?${params.toString()}`),
         api<ScheduleRow[]>(`/maintenance/schedules?${dueOnly ? 'dueOnly=1' : ''}${assetFilter ? `&assetId=${assetFilter}` : ''}`),
       ]);
+      if (!still()) return;
       setRecords(recs);
       setSchedules(scheds);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load maintenance data');
+      if (still()) setError(e instanceof Error ? e.message : 'Failed to load maintenance data');
     } finally {
       setLoading(false);
     }
-  }, [assetFilter, typeFilter, dueOnly]);
+  }, [assetFilter, typeFilter, dueOnly, loadLatest]);
 
   useEffect(() => { void load(); }, [load]);
 

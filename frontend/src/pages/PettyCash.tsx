@@ -69,6 +69,7 @@ export default function PettyCash() {
   const loadLatest = useLatestRequest();
   const billsLatest = useLatestRequest();
   const cashLatest = useLatestRequest();
+  const accountsLatest = useLatestRequest();
 
   const load = useCallback(async () => {
     const still = loadLatest.begin();
@@ -96,14 +97,17 @@ export default function PettyCash() {
   useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
+    const still = accountsLatest.begin();
     void (async () => {
       try {
-        setAccounts(await api<Account[]>('/procurement/accounts'));
+        const rows = await api<Account[]>('/procurement/accounts');
+        if (still()) setAccounts(rows);
       } catch {
         // account picker optional — the row still records without one
       }
     })();
-  }, []);
+    return () => { accountsLatest.cancel(); };
+  }, [accountsLatest]);
 
   // v2 §4.2 step 3: the bills an expense can settle — open (not cancelled or
   // rejected) and still carrying a balance. Fetched server-side on EVERY open,

@@ -3,6 +3,7 @@ import { api, fetchAll, getUser } from '../api';
 import { fmtDateTime } from '../util/yangonTime';
 import { Badge, Button, Card, Empty, Input, PageHeader, SearchPicker } from '../components/ui';
 import { NavGlyph } from '../components/NavIcons';
+import { useLatestRequest } from '../util/latestRequest';
 
 interface Delegation {
   id: string;
@@ -28,14 +29,17 @@ export default function Delegations() {
   const [error, setError] = useState('');
   const me = getUser();
 
+  const loadLatest = useLatestRequest();
   const load = useCallback(() => {
+    const still = loadLatest.begin();
     api<{ given: Delegation[]; received: Delegation[] }>('/delegations')
       .then((r) => {
+        if (!still()) return;
         setGiven(r.given);
         setReceived(r.received);
       })
-      .catch((e) => setError(e.message));
-  }, []);
+      .catch((e) => { if (still()) setError(e.message); });
+  }, [loadLatest]);
 
   useEffect(() => {
     load();

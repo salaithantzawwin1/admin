@@ -4,6 +4,7 @@ import { api, getUser, hasPermission } from '../api';
 import { Badge, Card } from '../components/ui';
 import { NavGlyph } from '../components/NavIcons';
 import { fmtDate } from '../util/yangonTime';
+import { useLatestRequest } from '../util/latestRequest';
 
 interface AnnouncementItem {
   id: string; code: string; title: string; priority: string;
@@ -39,11 +40,13 @@ export default function Dashboard() {
   const [movements, setMovements] = useState<MovementRow[] | null>(null);
   const [licenseAlerts, setLicenseAlerts] = useState<LicenseAlert[] | null>(null);
 
+  const loadLatest = useLatestRequest();
   const load = useCallback(() => {
+    const still = loadLatest.begin();
     if (hasPermission('approvals.act')) {
       api<{ total: number }>('/requests/inbox?pageSize=1')
-        .then((r) => setInboxCount(r.total))
-        .catch(() => setInboxCount(null));
+        .then((r) => { if (still()) setInboxCount(r.total); })
+        .catch(() => { if (still()) setInboxCount(null); });
     }
     if (hasPermission('cars.assign')) {
       // count only the SERVE-ABLE queue — past-window rows (window ended, still
@@ -51,40 +54,40 @@ export default function Dashboard() {
       // and must not inflate this tile
       api<{ carRequest?: { endDate?: string } | null }[]>('/cars/requests/approved-unassigned')
         .then((r) =>
-          setCarQueueCount(
+          { if (still()) setCarQueueCount(
             r.filter((q) => !q.carRequest?.endDate || new Date(q.carRequest.endDate).getTime() >= Date.now()).length,
-          ),
+          ); }
         )
-        .catch(() => setCarQueueCount(null));
+        .catch(() => { if (still()) setCarQueueCount(null); });
     }
     if (hasPermission('meeting-rooms.assign')) {
       api<unknown[]>('/meeting-rooms/requests/approved-unassigned')
-        .then((r) => setRoomQueueCount(r.length))
-        .catch(() => setRoomQueueCount(null));
+        .then((r) => { if (still()) setRoomQueueCount(r.length); })
+        .catch(() => { if (still()) setRoomQueueCount(null); });
     }
     if (hasPermission('announcements.read')) {
       api<AnnouncementItem[]>('/announcements/mine')
-        .then((r) => setAnnouncements(r.slice(0, 5)))
-        .catch(() => setAnnouncements([]));
+        .then((r) => { if (still()) setAnnouncements(r.slice(0, 5)); })
+        .catch(() => { if (still()) setAnnouncements([]); });
     }
     if (hasPermission('inventory.read')) {
       api<{ top: MovementRow[] }>('/inventory/movement-summary?days=30')
-        .then((r) => setMovements(r.top))
-        .catch(() => setMovements(null));
+        .then((r) => { if (still()) setMovements(r.top); })
+        .catch(() => { if (still()) setMovements(null); });
     }
     // import/export licences due in the next 60 days (the reminder window)
     if (hasPermission('licenses.read')) {
       api<LicenseAlert[]>('/licenses/upcoming?days=60')
-        .then(setLicenseAlerts)
-        .catch(() => setLicenseAlerts(null));
+        .then((r) => { if (still()) setLicenseAlerts(r); })
+        .catch(() => { if (still()) setLicenseAlerts(null); });
     }
     // VMS spec §13.1 — document-expiry alerts (reg / insurance / driver licences)
     if (hasPermission('fleet.read')) {
       api<{ status: string }[]>('/fleet/expiry-alerts')
-        .then((r) => setDocAlertCount(r.length))
-        .catch(() => setDocAlertCount(null));
+        .then((r) => { if (still()) setDocAlertCount(r.length); })
+        .catch(() => { if (still()) setDocAlertCount(null); });
     }
-  }, []);
+  }, [loadLatest]);
 
   useEffect(load, [load]);
 

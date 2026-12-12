@@ -4,6 +4,7 @@ import { Modal } from './Modal';
 import { toast } from './Toast';
 import { Badge, Button, Input, Select } from './ui';
 import { fmtDate } from '../util/yangonTime';
+import { useLatestRequest } from '../util/latestRequest';
 
 /** Document type master (VMS §6.1) — served by /fleet/document-types. */
 export interface FleetDocType {
@@ -88,20 +89,23 @@ export function FleetDocumentsModal({
   const [uploading, setUploading] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
+  const reloadLatest = useLatestRequest();
   const reload = useCallback(async () => {
+    const still = reloadLatest.begin();
     try {
       const [d, c, t] = await Promise.all([
         api<FleetDocRow[]>(`/fleet/vehicles/${vehicle.id}/documents`),
         api<{ violations: ComplianceViolation[] }>(`/fleet/vehicles/${vehicle.id}/compliance`),
         api<FleetDocType[]>('/fleet/document-types'),
       ]);
+      if (!still()) return;
       setDocs(d);
       setViolations(c.violations);
       setTypes(t);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load documents');
+      if (still()) setError(e instanceof Error ? e.message : 'Failed to load documents');
     }
-  }, [vehicle.id]);
+  }, [vehicle.id, reloadLatest]);
 
   useEffect(() => { reload(); }, [reload]);
 

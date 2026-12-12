@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { Badge, Button, Card } from './ui';
+import { useLatestRequest } from '../util/latestRequest';
 
 interface CalBooking {
   requestId: string;
@@ -112,17 +113,20 @@ export function MeetingMonthCalendar({ onBookSlot }: { onBookSlot?: (slot: Prefi
     [data, roomFilter],
   );
 
+  const loadLatest = useLatestRequest();
   const load = useCallback(() => {
     const start = new Date(Date.UTC(year, month, 1));
     const end = new Date(Date.UTC(year, month + 1, 1));
+    const still = loadLatest.begin();
     api<MonthData>(`/meeting-rooms/availability/month?start=${encodeURIComponent(start.toISOString())}&end=${encodeURIComponent(end.toISOString())}`)
       .then((d) => {
+        if (!still()) return;
         setData(d);
         setError('');
       })
-      .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load calendar'));
-    api<Holiday[]>(`/settings/holidays/${year}`).then(setHolidays).catch(() => setHolidays([]));
-  }, [year, month]);
+      .catch((e) => { if (still()) setError(e instanceof Error ? e.message : 'Failed to load calendar'); });
+    api<Holiday[]>(`/settings/holidays/${year}`).then((rows) => { if (still()) setHolidays(rows); }).catch(() => { if (still()) setHolidays([]); });
+  }, [year, month, loadLatest]);
   useEffect(load, [load]);
 
   const holidayMap = useMemo(() => Object.fromEntries(holidays.map((h) => [h.date, h.name])), [holidays]);

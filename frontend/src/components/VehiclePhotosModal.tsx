@@ -3,6 +3,7 @@ import { api, getToken } from '../api';
 import { Modal } from './Modal';
 import { toast } from './Toast';
 import { Button, Empty } from './ui';
+import { useLatestRequest } from '../util/latestRequest';
 
 /** The three picture sections a vehicle carries (server: vehicle_photos.kind). */
 export const VEHICLE_PHOTO_KINDS = ['PHOTO', 'REGISTRATION', 'DOCUMENT'] as const;
@@ -148,14 +149,18 @@ export function VehiclePhotosModal({
   const current = preview ? previewItems[preview.index] : undefined;
   const inputRefs = useRef<Partial<Record<VehiclePhotoKind, HTMLInputElement | null>>>({});
 
+  const reloadLatest = useLatestRequest();
   const reload = useCallback(async () => {
+    const still = reloadLatest.begin();
     try {
-      setPhotos(await api<VehiclePhotoMeta[]>(`/fleet/vehicles/${vehicle.id}/photos`));
+      const rows = await api<VehiclePhotoMeta[]>(`/fleet/vehicles/${vehicle.id}/photos`);
+      if (!still()) return;
+      setPhotos(rows);
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load photos');
+      if (still()) setError(e instanceof Error ? e.message : 'Failed to load photos');
     }
-  }, [vehicle.id]);
+  }, [vehicle.id, reloadLatest]);
 
   useEffect(() => { void reload(); }, [reload]);
 

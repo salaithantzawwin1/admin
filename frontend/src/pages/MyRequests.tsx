@@ -7,6 +7,7 @@ import { BudgetBlockedModal, budgetBlockFrom, type BudgetBlock } from '../compon
 import { Modal } from '../components/Modal';
 import { fmtDate } from '../util/yangonTime';
 import { NavGlyph } from '../components/NavIcons';
+import { useLatestRequest } from '../util/latestRequest';
 
 interface RequestRow {
   id: string;
@@ -45,11 +46,13 @@ export default function MyRequests() {
   // §9 budget block — friendly explain modal instead of a raw 409 message
   const [budgetBlock, setBudgetBlock] = useState<BudgetBlock | null>(null);
 
+  const loadLatest = useLatestRequest();
   const load = useCallback(() => {
+    const still = loadLatest.begin();
     api<{ items: RequestRow[] }>('/requests?scope=mine&pageSize=100')
-      .then((r) => setRows(r.items))
-      .catch((e) => setError(e.message));
-  }, []);
+      .then((r) => { if (still()) setRows(r.items); })
+      .catch((e) => { if (still()) setError(e.message); });
+  }, [loadLatest]);
 
   useEffect(load, [load]);
 

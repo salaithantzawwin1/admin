@@ -8,6 +8,7 @@ import { MeetingMonthCalendar, Holiday, PrefillSlot } from '../components/Meetin
 import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, Select, Textarea } from '../components/ui';
 import { fmtDate, fmtDateTime, fmtShort } from '../util/yangonTime';
 import { NavGlyph } from '../components/NavIcons';
+import { useLatestRequest } from '../util/latestRequest';
 
 interface RoomInfo {
   id: string;
@@ -138,6 +139,9 @@ export default function MeetingRooms() {
   const [holidays, setHolidays] = useState<Holiday[]>([]);
   const [slotHint, setSlotHint] = useState('');
 
+  const loadLatest = useLatestRequest();
+  const holidaysLatest = useLatestRequest();
+  const conflictsLatest = useLatestRequest();
   const loadSetup = useCallback(() => {
     api<SetupRoom[]>('/meeting-rooms/setup').then(setSetup).catch(() => {});
     api<FacilityRow[]>('/meeting-rooms/facilities').then(setFacilities).catch(() => {});
@@ -159,24 +163,26 @@ export default function MeetingRooms() {
   const formYear = form.startTime ? Number(form.startTime.slice(0, 4)) : new Date().getFullYear();
   useEffect(() => {
     if (!Number.isInteger(formYear)) return;
-    api<Holiday[]>(`/settings/holidays/${formYear}`).then(setHolidays).catch(() => setHolidays([]));
-  }, [formYear]);
+    const stillHol = holidaysLatest.begin();
+    api<Holiday[]>(`/settings/holidays/${formYear}`).then((rows) => { if (stillHol()) setHolidays(rows); }).catch(() => { if (stillHol()) setHolidays([]); });
+  }, [formYear, holidaysLatest]);
 
   const load = useCallback(() => {
+    const still = loadLatest.begin();
     api<{ items: RequestRow[] }>(
       canAssign
         ? '/requests?pageSize=100&docType=MEETING_ROOM_REQUEST'
         : '/requests?scope=mine&pageSize=100&docType=MEETING_ROOM_REQUEST',
     )
-      .then((r) => setRows(r.items))
-      .catch((e) => setError(e.message));
-    api<RoomInfo[]>('/meeting-rooms/rooms-overview').then(setRooms).catch(() => setRooms([]));
+      .then((r) => { if (still()) setRows(r.items); })
+      .catch((e) => { if (still()) setError(e.message); });
+    api<RoomInfo[]>('/meeting-rooms/rooms-overview').then((r) => { if (still()) setRooms(r); }).catch(() => { if (still()) setRooms([]); });
     if (canAssign) {
       api<QueueRow[]>('/meeting-rooms/requests/approved-unassigned')
-        .then(setQueue)
-        .catch(() => setQueue([]));
+        .then((r) => { if (still()) setQueue(r); })
+        .catch(() => { if (still()) setQueue([]); });
     }
-  }, [canAssign]);
+  }, [canAssign, loadLatest]);
 
   useEffect(load, [load]);
   useEffect(loadSetup, [loadSetup]);
@@ -191,14 +197,17 @@ export default function MeetingRooms() {
   useEffect(() => {
     if (!form.startTime || !form.endTime) return;
     const t = setTimeout(() => {
+      const stillConf = conflictsLatest.begin();
       api<ConflictsResponse>(
         `/meeting-rooms/availability/conflicts?startTime=${encodeURIComponent(new Date(form.startTime).toISOString())}&endTime=${encodeURIComponent(new Date(form.endTime).toISOString())}&attendees=${form.attendees || 1}`,
       )
         .then((r) => {
+          if (!stillConf()) return;
           setClashes(r.conflicts);
           setRoomHints(r);
         })
         .catch(() => {
+          if (!stillConf()) return;
           setClashes(null);
           setRoomHints(null);
         });

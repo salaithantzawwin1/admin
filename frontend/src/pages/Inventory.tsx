@@ -354,15 +354,21 @@ export default function Inventory() {
 
   // accounts feed the purchase's budget classification — optional, so a
   // missing grant or an empty master never blocks a restock
+  const accountsLatest = useLatestRequest();
+  const historyLatest = useLatestRequest();
+  const issueLatest = useLatestRequest();
   useEffect(() => {
+    const still = accountsLatest.begin();
     void (async () => {
       try {
-        setAccounts(await api<{ id: string; code?: string | null; name: string }[]>('/procurement/accounts'));
+        const rows = await api<{ id: string; code?: string | null; name: string }[]>('/procurement/accounts');
+        if (still()) setAccounts(rows);
       } catch {
         // no accounts.read → the picker stays empty and the purchase records without one
       }
     })();
-  }, []);
+    return () => { accountsLatest.cancel(); };
+  }, [accountsLatest]);
 
   const loadSuppliers = useCallback(() => {
     if (!canManage) return;
@@ -438,13 +444,16 @@ export default function Inventory() {
     setLedgerFilter('ALL');
     setLedgerFrom('');
     setLedgerTo('');
+    const still = historyLatest.begin();
     try {
-      setHistory(await api<Txn[]>(`/inventory/items/${item.id}/history`));
+      const rows = await api<Txn[]>(`/inventory/items/${item.id}/history`);
+      if (still()) setHistory(rows);
     } catch {
-      setHistory([]);
+      if (still()) setHistory([]);
     }
     try {
       const totals = await api<{ itemId: string; qty: number; cost: number }[]>('/inventory/purchase-totals');
+      if (!still()) return;
       const t = totals.find((x) => x.itemId === item.id);
       if (t) setLifetime({ qty: t.qty, cost: t.cost, unit: item.unit });
     } catch { /* totals are supplementary */ }
@@ -726,8 +735,10 @@ export default function Inventory() {
     setIssueFor(item);
     setIssueForm({ assetId: '', quantity: 1, note: '' });
     if (!assetOptions.length) {
+      const still = issueLatest.begin();
       try {
-        setAssetOptions(await api<{ id: string; assetCode: string; name: string }[]>('/assets'));
+        const rows = await api<{ id: string; assetCode: string; name: string }[]>('/assets');
+        if (still()) setAssetOptions(rows);
       } catch {
         // no grant → the select stays empty; the dialog text explains the step
       }

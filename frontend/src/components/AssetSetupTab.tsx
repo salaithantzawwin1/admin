@@ -6,6 +6,7 @@ import { Modal } from './Modal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { toast } from './Toast';
 import { categorySegment } from '../util/assetCode';
+import { useLatestRequest } from '../util/latestRequest';
 
 /**
  * "Asset Setup (New)" tab of /asset-register — full CRUD over the three master
@@ -205,22 +206,25 @@ export function AssetSetupTab({ onChanged }: { onChanged?: () => void }) {
     return () => window.clearTimeout(t);
   }, [creating, editing]);
 
+  const loadLatest = useLatestRequest();
   const load = useCallback(async () => {
     setError(null);
     setLoading(true);
+    const still = loadLatest.begin();
     try {
       const [categories, locations, custodians] = await Promise.all([
         api<SetupRow[]>('/assets/categories'),
         api<SetupRow[]>('/assets/locations'),
         api<SetupRow[]>('/assets/custodians'),
       ]);
+      if (!still()) return;
       setRows({ categories, locations, custodians });
     } catch (e) {
-      setError(errText(e, 'Failed to load setup lists'));
+      if (still()) setError(errText(e, 'Failed to load setup lists'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadLatest]);
 
   useEffect(() => { void load(); }, [load]);
 

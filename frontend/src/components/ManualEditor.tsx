@@ -4,6 +4,7 @@ import { Button, Input, Select } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { RichTextEditor } from '../components/RichTextEditor';
 import { toast } from '../components/Toast';
+import { useLatestRequest } from '../util/latestRequest';
 
 /**
  * Edit one manual page (manual.manage).
@@ -69,17 +70,21 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     return url;
   }, []);
 
+  const loadLatest = useLatestRequest();
   useEffect(() => {
+    const still = loadLatest.begin();
     api<EditableSection>(`/manual/manage/sections/${encodeURIComponent(slug)}`)
       .then((s) => {
+        if (!still()) return;
         setSection(s);
         setTitleEn(s.titleEn);
         setTitleMm(s.titleMm ?? '');
         setBody(s.bodyHtml ?? '');
         setStatus(s.status);
       })
-      .catch((e) => setError((e as Error).message || 'Could not load this page'));
-  }, [slug]);
+      .catch((e) => { if (still()) setError((e as Error).message || 'Could not load this page'); });
+    return () => { loadLatest.cancel(); };
+  }, [slug, loadLatest]);
 
   const upload = async (file: File) => {
     if (!section) return;

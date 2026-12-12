@@ -5,6 +5,7 @@ import { Modal } from '../components/Modal';
 import { fmtDateTime } from '../util/yangonTime';
 import { NavGlyph } from '../components/NavIcons';
 import { roleLabel } from '../components/Roles';
+import { useLatestRequest } from '../util/latestRequest';
 
 interface AuditRow {
   id: string;
@@ -235,17 +236,21 @@ export default function AuditLogs() {
     return () => ro.disconnect();
   }, []);
 
+  const loadLatest = useLatestRequest();
+  const detailLatest = useLatestRequest();
   const load = useCallback(() => {
     setLoading(true);
+    const still = loadLatest.begin();
     api<{ items: AuditRow[]; total: number }>(`/audit-logs?${queryString(applied, page, pageSize)}`)
       .then((r) => {
+        if (!still()) return;
         setRows(r.items);
         setTotal(r.total);
         setError('');
       })
-      .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load audit logs'))
+      .catch((e) => { if (still()) setError(e instanceof Error ? e.message : 'Failed to load audit logs'); })
       .finally(() => setLoading(false));
-  }, [applied, page, pageSize]);
+  }, [applied, page, pageSize, loadLatest]);
 
   useEffect(load, [load]);
 
@@ -278,10 +283,12 @@ export default function AuditLogs() {
     setExpanded(row.id);
     setDetail(null);
     setDetailError('');
+    const still = detailLatest.begin();
     try {
-      setDetail(await api<AuditDetail>(`/audit-logs/${row.id}`));
+      const d = await api<AuditDetail>(`/audit-logs/${row.id}`);
+      if (still()) setDetail(d);
     } catch (e) {
-      setDetailError(e instanceof Error ? e.message : 'Failed to load the entry');
+      if (still()) setDetailError(e instanceof Error ? e.message : 'Failed to load the entry');
     }
   };
 

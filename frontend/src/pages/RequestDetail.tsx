@@ -6,6 +6,7 @@ import { CarPanel, ExpenseList } from '../components/CarPanel';
 import { MeetingRoomPanel } from '../components/MeetingRoomPanel';
 import { PurchaseRequestPanel } from '../components/PurchaseRequestPanel';
 import { BudgetBlockedModal, budgetBlockFrom, type BudgetBlock } from '../components/BudgetBlockedModal';
+import { useLatestRequest } from '../util/latestRequest';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { fmtDate, fmtDateTime } from '../util/yangonTime';
 import { useLiveReload } from '../hooks/useLiveReload';
@@ -91,10 +92,13 @@ export default function RequestDetail() {
   // (NOT gated on the tab) so the badge is right from the first paint, and
   // again after every add. No assignment yet → the endpoint just errors and
   // the list stays empty.
+  const loadLatest = useLatestRequest();
+  const expensesLatest = useLatestRequest();
   const loadExpenses = useCallback(() => {
     if (!id || detail?.docType !== 'CAR_REQUEST') return;
-    api<ExpenseRow[]>(`/cars/requests/${id}/expenses`).then(setExpenses).catch(() => {});
-  }, [id, detail?.docType]);
+    const still = expensesLatest.begin();
+    api<ExpenseRow[]>(`/cars/requests/${id}/expenses`).then((rows) => { if (still()) setExpenses(rows); }).catch(() => {});
+  }, [id, detail?.docType, expensesLatest]);
   useEffect(() => { loadExpenses(); }, [loadExpenses]);
   const addExpense = async () => {
     if (!id || !expenseForm.amount) return;
@@ -122,10 +126,11 @@ export default function RequestDetail() {
 
   const load = useCallback(() => {
     if (!id) return;
+    const still = loadLatest.begin();
     api<Detail>(`/requests/${id}`)
-      .then(setDetail)
-      .catch((e) => setError(e.message));
-  }, [id]);
+      .then((d) => { if (still()) setDetail(d); })
+      .catch((e) => { if (still()) setError(e.message); });
+  }, [id, loadLatest]);
 
   useEffect(load, [load]);
 

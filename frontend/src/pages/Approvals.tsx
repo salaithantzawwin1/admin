@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { Badge, Button, Card, Empty, PageHeader } from '../components/ui';
 import { fmtDateTime } from '../util/yangonTime';
+import { useLatestRequest } from '../util/latestRequest';
 
 interface RequestRow {
   id: string;
@@ -22,11 +23,13 @@ export default function Approvals() {
   const [comment, setComment] = useState<{ id: string; value: string }>({ id: '', value: '' });
   const navigate = useNavigate();
 
+  const loadLatest = useLatestRequest();
   const load = useCallback(() => {
+    const still = loadLatest.begin();
     api<{ items: RequestRow[] }>('/requests/inbox?pageSize=100')
-      .then((r) => setRows(r.items))
-      .catch((e) => setError(e.message));
-  }, []);
+      .then((r) => { if (still()) setRows(r.items); })
+      .catch((e) => { if (still()) setError(e.message); });
+  }, [loadLatest]);
 
   useEffect(load, [load]);
 

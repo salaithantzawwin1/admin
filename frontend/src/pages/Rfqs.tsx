@@ -7,6 +7,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { fmtDate } from '../util/yangonTime';
 import { toast } from '../components/Toast';
 import { NavGlyph } from '../components/NavIcons';
+import { useLatestRequest } from '../util/latestRequest';
 
 // ---------------------------------------------------------------------------
 // RFQ / Quotation / Comparison (Procurement Design §11–14, phase P3/P4).
@@ -132,13 +133,15 @@ export default function Rfqs() {
   const [archived, setArchived] = useState<ArchivedRfqRow[]>([]);
   const [archivedLoading, setArchivedLoading] = useState(false);
 
+  const loadLatest = useLatestRequest();
   const load = useCallback(() => {
     setLoading(true);
+    const still = loadLatest.begin();
     api<{ items: RfqRow[] }>('/procurement/rfqs?pageSize=100')
-      .then((r) => setRows(r.items))
-      .catch((e) => setError(e.message))
+      .then((r) => { if (still()) setRows(r.items); })
+      .catch((e) => { if (still()) setError(e.message); })
       .finally(() => setLoading(false));
-  }, []);
+  }, [loadLatest]);
 
   useEffect(load, [load]);
 
@@ -148,11 +151,12 @@ export default function Rfqs() {
   useEffect(() => {
     if (filter !== 'archived') return;
     setArchivedLoading(true);
+    const stillArch = loadLatest.begin();
     api<{ items: ArchivedRfqRow[] }>('/requests?docType=RFQ&archived=only&pageSize=100')
-      .then((r) => setArchived(r.items))
-      .catch((e) => setError(e.message))
+      .then((r) => { if (stillArch()) setArchived(r.items); })
+      .catch((e) => { if (stillArch()) setError(e.message); })
       .finally(() => setArchivedLoading(false));
-  }, [filter]);
+  }, [filter, loadLatest]);
 
   const closeForm = () => {
     setShowForm(false);
@@ -462,13 +466,16 @@ function RfqDetailModal({ rfqId, canManage, onClose }: { rfqId: string; canManag
   const [editingQuote, setEditingQuote] = useState<Quotation | null>(null);
   const [deletingQuote, setDeletingQuote] = useState<Quotation | null>(null);
 
+  const detailLatest = useLatestRequest();
   const load = useCallback(() => {
+    const still = detailLatest.begin();
     api<RfqRow & { rfq?: { comparison?: RfqDecision | null } }>(`/procurement/rfqs/${rfqId}`).then((d) => {
+      if (!still()) return;
       setDoc(d);
       setDecision(d.rfq?.comparison ?? null);
-    }).catch((e) => setError(e.message));
-    api<ComparisonRow[]>(`/procurement/rfqs/${rfqId}/comparison`).then(setComparison).catch(() => setComparison([]));
-  }, [rfqId]);
+    }).catch((e) => { if (still()) setError(e.message); });
+    api<ComparisonRow[]>(`/procurement/rfqs/${rfqId}/comparison`).then((rows) => { if (still()) setComparison(rows); }).catch(() => { if (still()) setComparison([]); });
+  }, [rfqId, detailLatest]);
 
   useEffect(load, [load]);
 

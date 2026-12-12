@@ -3,6 +3,7 @@ import { api, hasPermission } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Badge, Button, Input, PageHeader } from '../components/ui';
 import { NavGlyph } from '../components/NavIcons';
+import { useLatestRequest } from '../util/latestRequest';
 
 interface MatrixRole {
   role: string;
@@ -118,14 +119,17 @@ export default function RbacMatrix() {
 
   const canManage = hasPermission('users.manage');
 
+  const loadLatest = useLatestRequest();
   const load = useCallback(() => {
+    const still = loadLatest.begin();
     api<{ catalog: string[]; roles: MatrixRole[] }>('/auth/permissions/matrix')
       .then((r) => {
+        if (!still()) return;
         setRoles(r.roles);
         setCatalog(r.catalog);
       })
-      .catch((e) => setError(e.message));
-  }, []);
+      .catch((e) => { if (still()) setError(e.message); });
+  }, [loadLatest]);
 
   useEffect(load, [load]);
 

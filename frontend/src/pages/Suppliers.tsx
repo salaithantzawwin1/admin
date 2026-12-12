@@ -7,6 +7,7 @@ import { toast } from '../components/Toast';
 import { Badge, Button, Card, Empty, Input, PageHeader, RowMenu, Select, Textarea } from '../components/ui';
 import { fmtDate } from '../util/yangonTime';
 import { NavGlyph } from '../components/NavIcons';
+import { useLatestRequest } from '../util/latestRequest';
 
 interface Supplier {
   id: string;
@@ -81,18 +82,23 @@ export default function Suppliers() {
   const [listDenied, setListDenied] = useState(false);
   const showSuppliers = canViewSuppliers && !listDenied;
 
+  const loadLatest = useLatestRequest();
+  const vendorLatest = useLatestRequest();
   const load = useCallback(() => {
+    const still = loadLatest.begin();
     api<Supplier[]>(`/suppliers${showInactive ? '?all=1' : ''}`)
       .then((rows) => {
+        if (!still()) return;
         setSuppliers(rows);
         setListDenied(false);
       })
       .catch((e) => {
+        if (!still()) return;
         if (e instanceof ApiError && e.status === 403) setListDenied(true);
         else setError(e instanceof Error ? e.message : 'Could not load suppliers');
         setSuppliers([]);
       });
-  }, [showInactive]);
+  }, [showInactive, loadLatest]);
   useEffect(load, [load]);
 
   const save = async () => {
@@ -126,11 +132,13 @@ export default function Suppliers() {
   const openHistory = async (s: Supplier, from = histFrom, to = histTo) => {
     setHistoryFor(s);
     setHistory(null);
+    const still = vendorLatest.begin();
     try {
       const qs = from || to ? `?${from ? `start=${from}T00:00:00.000Z&` : ''}${to ? `end=${to}T23:59:59.999Z` : ''}` : '';
-      setHistory(await api<HistoryData>(`/suppliers/${s.id}/history${qs}`));
+      const h = await api<HistoryData>(`/suppliers/${s.id}/history${qs}`);
+      if (still()) setHistory(h);
     } catch {
-      setHistoryFor(null);
+      if (still()) setHistoryFor(null);
     }
   };
 
@@ -142,10 +150,11 @@ export default function Suppliers() {
     setDrafts(null);
     setContactForm({ person: '', channel: 'CALL', summary: '', followUpAt: '' });
     setDraftForm(null);
-    api<ContactLog[]>(`/suppliers/${s.id}/contact-logs`).then(setContacts).catch(() => setContacts([]));
-    api<PoDraft[]>(`/suppliers/${s.id}/po-drafts`).then(setDrafts).catch(() => setDrafts([]));
+    const still = vendorLatest.begin();
+    api<ContactLog[]>(`/suppliers/${s.id}/contact-logs`).then((rows) => { if (still()) setContacts(rows); }).catch(() => { if (still()) setContacts([]); });
+    api<PoDraft[]>(`/suppliers/${s.id}/po-drafts`).then((rows) => { if (still()) setDrafts(rows); }).catch(() => { if (still()) setDrafts([]); });
     if (itemsCache === null) {
-      api<{ id: string; code: string; name: string }[]>('/inventory/items').then(setItemsCache).catch(() => setItemsCache([]));
+      api<{ id: string; code: string; name: string }[]>('/inventory/items').then((rows) => { if (still()) setItemsCache(rows); }).catch(() => { if (still()) setItemsCache([]); });
     }
   };
 

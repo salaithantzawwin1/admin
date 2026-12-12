@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useLiveReload } from '../hooks/useLiveReload';
 import { fmtDate, fmtDateTime } from '../util/yangonTime';
 import { NavGlyph, type NavIconName } from './NavIcons';
+import { useLatestRequest } from '../util/latestRequest';
 
 interface Notification {
   id: string;
@@ -106,17 +107,21 @@ export function NotificationBell() {
   }, [unread]);
 
   /** Badge poll — lightweight (single COUNT), runs every 15s even when closed. */
+  const badgeLatest = useLatestRequest();
   const pollBadge = useCallback(() => {
+    const still = badgeLatest.begin();
     api<{ unread: number }>('/notifications/unread-count')
-      .then((r) => setUnread(r.unread))
+      .then((r) => { if (still()) setUnread(r.unread); })
       .catch(() => {});
-  }, []);
+  }, [badgeLatest]);
 
   /** Full list — fetched when opening the dropdown and refreshed while it is open. */
   const load = useCallback(
     (onlyUnread: boolean) => {
+      const still = badgeLatest.begin();
       api<{ items: Notification[]; unread: number }>(`/notifications?pageSize=15&unreadOnly=${onlyUnread}`)
         .then((r) => {
+          if (!still()) return;
           setItems(r.items);
           setUnread(r.unread);
           const newest = r.items[0]?.createdAt ?? null;
@@ -129,7 +134,7 @@ export function NotificationBell() {
         })
         .catch(() => {});
     },
-    [],
+    [badgeLatest],
   );
 
   // Badge: initial + 15s polling, paused when the tab is hidden.

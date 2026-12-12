@@ -283,6 +283,11 @@ export default function Settings() {
   const tgCfgLatest = useLatestRequest();
   const tgBotLatest = useLatestRequest();
   const pickersLatest = useLatestRequest();
+  const adLatest = useLatestRequest();
+  const ttLatest = useLatestRequest();
+  const fleetBufLatest = useLatestRequest();
+  const budgetAcctsLatest = useLatestRequest();
+  const acctCatsLatest = useLatestRequest();
 
   const loadJoinCounts = useCallback(() => {
     const still = countsLatest.begin();
@@ -309,14 +314,17 @@ export default function Settings() {
   }, [joinStatus, joinPage, joinPageSize, joinSearchQ]);
 
   const load = useCallback(() => {
-    api<AdConfig>('/settings/ad').then(setCfg).catch((e) => setError(e.message));
-  }, []);
+    const still = adLatest.begin();
+    api<AdConfig>('/settings/ad').then((c) => { if (still()) setCfg(c); }).catch((e) => { if (still()) setError(e.message); });
+  }, [adLatest]);
 
   useEffect(load, [load]);
 
   useEffect(() => {
-    api<Timetable>('/settings/timetable').then(setTt).catch((e) => setTtError(e instanceof Error ? e.message : 'Failed to load timetable'));
-  }, []);
+    const still = ttLatest.begin();
+    api<Timetable>('/settings/timetable').then((v) => { if (still()) setTt(v); }).catch((e) => { if (still()) setTtError(e instanceof Error ? e.message : 'Failed to load timetable'); });
+    return () => { ttLatest.cancel(); };
+  }, [ttLatest]);
 
   const saveTimetable = async () => {
     if (!tt) return;
@@ -335,8 +343,10 @@ export default function Settings() {
   // ---------- Fleet (hand-back buffer) ----------
   useEffect(() => {
     if (tab !== 'fleet') return;
-    api<number>('/settings/fleet-buffer').then((m) => setFleetBuffer(m)).catch(() => setFleetBuffer(30));
-  }, [tab]);
+    const still = fleetBufLatest.begin();
+    api<number>('/settings/fleet-buffer').then((m) => { if (still()) setFleetBuffer(m); }).catch(() => { if (still()) setFleetBuffer(30); });
+    return () => { fleetBufLatest.cancel(); };
+  }, [tab, fleetBufLatest]);
 
   const saveFleetBuffer = async () => {
     if (fleetBuffer == null) return;
@@ -404,11 +414,12 @@ export default function Settings() {
   };
   useEffect(() => {
     if (tab !== 'budgets') return;
+    const still = budgetAcctsLatest.begin();
     api<{ id: string; code?: string | null; name: string }[]>('/procurement/accounts').then((rows) => {
-      setBudgetAccounts(rows.filter((r) => (r as { active?: boolean }).active !== false));
-    }).catch(() => setBudgetAccounts([]));
+      if (still()) setBudgetAccounts(rows.filter((r) => (r as { active?: boolean }).active !== false));
+    }).catch(() => { if (still()) setBudgetAccounts([]); });
     loadBudgets();
-  }, [tab, loadBudgets]);
+  }, [tab, loadBudgets, budgetAcctsLatest]);
 
   // ---------- Chart of accounts (Account master CRUD) ----------
   const loadAccounts = useCallback(() => {
@@ -424,8 +435,10 @@ export default function Settings() {
   useEffect(() => {
     if (tab !== 'accounts') return;
     loadAccounts();
-    api<AcctCat[]>('/procurement/account-categories').then(setAcctCats).catch(() => setAcctCats([]));
-  }, [tab, loadAccounts]);
+    const still = acctCatsLatest.begin();
+    api<AcctCat[]>('/procurement/account-categories').then((rows) => { if (still()) setAcctCats(rows); }).catch(() => { if (still()) setAcctCats([]); });
+    return () => { acctCatsLatest.cancel(); };
+  }, [tab, loadAccounts, acctCatsLatest]);
 
   const openAcctCreate = () => {
     setAcctEdit(null); setAcctCode(''); setAcctName(''); setAcctCat(''); setAcctActive(true);

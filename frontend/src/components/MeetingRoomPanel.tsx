@@ -4,6 +4,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { Disclosure } from './Disclosure';
 import { Badge, Button, Card, Input, Select } from './ui';
 import { fmtDateTime } from '../util/yangonTime';
+import { useLatestRequest } from '../util/latestRequest';
 
 interface MeetingRequest {
   id: string;
@@ -49,14 +50,16 @@ export function MeetingRoomPanel({
   const [confirmRemove, setConfirmRemove] = useState(false);
   const canAssign = hasPermission('meeting-rooms.assign');
 
+  const loadLatest = useLatestRequest();
   const load = useCallback(() => {
+    const still = loadLatest.begin();
     api<MeetingRequest | null>(`/meeting-rooms/requests/${requestId}`)
-      .then(setMr)
-      .catch(() => setMr(null));
+      .then((r) => { if (still()) setMr(r); })
+      .catch(() => { if (still()) setMr(null); });
     if (hasPermission('meeting-rooms.assign')) {
-      api<Room[]>('/meeting-rooms/rooms-overview').then((r) => setRooms(r as unknown as Room[])).catch(() => {});
+      api<Room[]>('/meeting-rooms/rooms-overview').then((r) => { if (still()) setRooms(r as unknown as Room[]); }).catch(() => {});
     }
-  }, [requestId]);
+  }, [requestId, loadLatest]);
 
   useEffect(load, [load]);
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { Card, Empty } from './ui';
 import { pricingPending } from '../util/pricing';
+import { useLatestRequest } from '../util/latestRequest';
 
 // Purchase Request detail (procurement §5): required date, priority, budget
 // code + line items with optional Account/Asset references. Mirrors
@@ -32,11 +33,14 @@ export function PurchaseRequestPanel({ requestId }: { requestId: string }) {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
 
+  const loadLatest = useLatestRequest();
   useEffect(() => {
+    const still = loadLatest.begin();
     api<{ status: string; purchaseRequest: PrDetail | null }>(`/procurement/requests/${requestId}`)
-      .then((r) => { setStatus(r.status); setPr(r.purchaseRequest); })
-      .catch((e) => setError(e.message));
-  }, [requestId]);
+      .then((r) => { if (!still()) return; setStatus(r.status); setPr(r.purchaseRequest); })
+      .catch((e) => { if (still()) setError(e.message); });
+    return () => { loadLatest.cancel(); };
+  }, [requestId, loadLatest]);
 
   if (error) return null; // the page-level error area already reports read failures
 

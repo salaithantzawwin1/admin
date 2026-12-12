@@ -4,6 +4,7 @@ import { api, hasPermission } from '../api';
 import { Badge, Button, Card, Empty, Input, PageHeader } from '../components/ui';
 import { ManualEditor } from '../components/ManualEditor';
 import { fmtDateTime } from '../util/yangonTime';
+import { useLatestRequest } from '../util/latestRequest';
 
 /**
  * User Manual — read view for every signed-in user.
@@ -140,6 +141,7 @@ export default function Manual() {
   const [editOpen, setEditOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0); // bump after a save to refetch
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const searchLatest = useLatestRequest();
 
   const loadToc = useCallback(
     () =>
@@ -203,13 +205,14 @@ export default function Manual() {
     }
     setSearching(true);
     const t = setTimeout(() => {
+      const still = searchLatest.begin();
       api<SearchHit[]>(`/manual/search?q=${encodeURIComponent(term)}`)
-        .then(setHits)
-        .catch(() => setHits([]))
-        .finally(() => setSearching(false));
+        .then((rows) => { if (still()) setHits(rows); })
+        .catch(() => { if (still()) setHits([]); })
+        .finally(() => { if (still()) setSearching(false); });
     }, 300);
     return () => clearTimeout(t);
-  }, [q]);
+  }, [q, searchLatest]);
 
   const open = useCallback(
     (next: string) => {

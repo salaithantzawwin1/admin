@@ -8,6 +8,7 @@ import { toast } from '../components/Toast';
 import { Badge, Button, Card, Empty, Input, PageHeader, Select, Textarea } from '../components/ui';
 import { fmtDate } from '../util/yangonTime';
 import { NavGlyph } from '../components/NavIcons';
+import { useLatestRequest } from '../util/latestRequest';
 
 interface License {
   id: string;
@@ -123,23 +124,28 @@ export default function Licenses() {
   const [showSecrets, setShowSecrets] = useState(false);
   // Yangon calendar day — expiry badges must not flip at the browser's midnight.
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Yangon' });
+  const loadLatest = useLatestRequest();
+  const detailLatest = useLatestRequest();
 
   const load = useCallback(() => {
     const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
     if (q.trim()) params.set('q', q.trim());
     if (filter !== 'all') params.set('filter', filter);
+    const still = loadLatest.begin();
     api<LicensePage>(`/licenses?${params.toString()}`)
       .then((data) => {
+        if (!still()) return;
         setRows(data.rows);
         setTotal(data.total);
         setError('');
       })
       .catch((e) => {
+        if (!still()) return;
         setError(e instanceof Error ? e.message : 'Could not load licenses');
         setRows([]);
         setTotal(0);
       });
-  }, [q, filter, page]);
+  }, [q, filter, page, loadLatest]);
 
   // typing in the search box reloads after a short pause, not on every key
   useEffect(() => {
@@ -259,8 +265,10 @@ export default function Licenses() {
   const openDetail = async (row: License) => {
     setShowSecrets(false);
     setDetail(row);
+    const still = detailLatest.begin();
     try {
-      setDetail(await api<License>(`/licenses/${row.id}`));
+      const full = await api<License>(`/licenses/${row.id}`);
+      if (still()) setDetail(full);
     } catch {
       /* the row we already have is enough to show the register fields */
     }

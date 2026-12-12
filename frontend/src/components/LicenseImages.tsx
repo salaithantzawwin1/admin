@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, getToken } from '../api';
 import { toast } from './Toast';
 import { Button } from './ui';
+import { useLatestRequest } from '../util/latestRequest';
 
 /** Scans kept per license — mirrors the server cap. */
 export const LICENSE_IMAGE_MAX = 5;
@@ -116,14 +117,18 @@ export function LicenseImages({ licenseId, canManage, onChanged }: {
 
   // Never clears `error` here: an upload finishes with a message of its own
   // ("the rest were skipped") that the reload that follows must not wipe.
+  const reloadLatest = useLatestRequest();
   const reload = useCallback(async () => {
+    const still = reloadLatest.begin();
     try {
-      setImages(await api<LicenseImageMeta[]>(`/licenses/${licenseId}/images`));
+      const rows = await api<LicenseImageMeta[]>(`/licenses/${licenseId}/images`);
+      if (still()) setImages(rows);
     } catch (e) {
+      if (!still()) return;
       setError(e instanceof Error ? e.message : 'Failed to load pictures');
       setImages([]);
     }
-  }, [licenseId]);
+  }, [licenseId, reloadLatest]);
 
   useEffect(() => {
     void reload();

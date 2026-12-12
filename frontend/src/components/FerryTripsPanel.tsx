@@ -6,6 +6,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { NavGlyph } from './NavIcons';
 import { toast } from './Toast';
 import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
+import { useLatestRequest } from '../util/latestRequest';
 
 /**
  * Ferry trips (docs/FERRY_TRIP_PLAN.md §12 P6) — the full record of what the bot
@@ -170,25 +171,28 @@ export function FerryTripsPanel({
    * it was missing from the record without a word. `total` is what the footer
    * reports and the button loads the next page; the CSV keeps the whole range.
    */
+  const loadLatest = useLatestRequest();
   const loadPage = useCallback((p: number, append: boolean) => {
     if (append) setLoadingMore(true);
     else setLoading(true);
+    const still = loadLatest.begin();
     const q = new URLSearchParams(query());
     q.set('page', String(p));
     q.set('pageSize', String(LIST_PAGE_SIZE));
     api<{ items: FerryTrip[]; total: number; page: number; pageSize: number }>(`/cars/ferry?${q.toString()}`)
       .then((res) => {
+        if (!still()) return;
         setRows((prev) => (append ? [...prev, ...res.items] : res.items));
         setTotal(res.total);
         setPage(res.page);
         setError('');
       })
-      .catch((e) => setError(e instanceof Error ? e.message : 'Could not load the ferry trips'))
+      .catch((e) => { if (still()) setError(e instanceof Error ? e.message : 'Could not load the ferry trips'); })
       .finally(() => {
         setLoading(false);
         setLoadingMore(false);
       });
-  }, [query]);
+  }, [query, loadLatest]);
 
   useEffect(() => {
     loadPage(1, false);

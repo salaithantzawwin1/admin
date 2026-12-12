@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import { Card, Empty } from './ui';
 import { fmtDate } from '../util/yangonTime';
+import { useLatestRequest } from '../util/latestRequest';
 
 type Range = 'week' | 'month' | 'year';
 
@@ -60,17 +61,20 @@ export function DriverDiscipline() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
+  const loadLatest = useLatestRequest();
   const load = useCallback(async (r: Range) => {
     setLoading(true);
     setError('');
+    const still = loadLatest.begin();
     try {
-      setData(await api<Data>(`/fleet/drivers/misses?range=${r}`));
+      const d = await api<Data>(`/fleet/drivers/misses?range=${r}`);
+      if (still()) setData(d);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load');
+      if (still()) setError(e instanceof Error ? e.message : 'Failed to load');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadLatest]);
 
   useEffect(() => {
     void load(range);

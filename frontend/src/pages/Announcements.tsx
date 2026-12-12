@@ -12,6 +12,7 @@ import { useLiveReload } from '../hooks/useLiveReload';
 import type { ThreadsResponse } from './Messages';
 import { NavGlyph } from '../components/NavIcons';
 import { TicketImg, TicketLink } from '../components/TicketMedia';
+import { useLatestRequest } from '../util/latestRequest';
 
 const CATEGORIES = ['GENERAL', 'OFFICE', 'FACILITY', 'TRANSPORT', 'MEETING_ROOM', 'MAINTENANCE', 'SAFETY', 'HOLIDAY', 'IT', 'EMERGENCY', 'OTHER'];
 const PRIORITIES = ['NORMAL', 'IMPORTANT', 'URGENT', 'EMERGENCY'];
@@ -438,6 +439,7 @@ function FormTabButton({
 }
 
 function EmployeeAnnouncements({ items, reload }: { items: Announcement[]; reload: () => void }) {
+  const filesLatest = useLatestRequest();
   const [open, setOpen] = useState<Announcement | null>(null);
   const [files, setFiles] = useState<Attachment[]>([]);
   const [tab, setTab] = useState<EmpTab>('ALL');
@@ -455,8 +457,10 @@ function EmployeeAnnouncements({ items, reload }: { items: Announcement[]; reloa
       try { await api(`/announcements/${a.id}/read`, { method: 'POST' }); } catch { /* best-effort */ }
       reload();
     }
+    const still = filesLatest.begin();
     try {
-      setFiles(await api<Attachment[]>(`/attachments/announcement/${a.id}`));
+      const rows = await api<Attachment[]>(`/attachments/announcement/${a.id}`);
+      if (still()) setFiles(rows);
     } catch { /* files are supplementary */ }
   };
 
@@ -757,6 +761,8 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
   replyCounts: Record<string, number>;
   onOpenMessages: (announcementId: string) => void;
 }) {
+  const filesLatest = useLatestRequest();
+  const statsLatest = useLatestRequest();
   const [formOpen, setFormOpen] = useState(false);
 
   // which step of the compose dialog is showing — a fresh form starts on Content
@@ -840,8 +846,10 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
   const [detailFor, setDetailFor] = useState<Announcement | null>(null);
   const [detailFiles, setDetailFiles] = useState<Attachment[]>([]);
 
-  const loadFiles = (id: string) =>
-    api<Attachment[]>(`/attachments/announcement/${id}`).then(setDetailFiles).catch(() => setDetailFiles([]));
+  const loadFiles = (id: string) => {
+    const still = filesLatest.begin();
+    api<Attachment[]>(`/attachments/announcement/${id}`).then((rows) => { if (still()) setDetailFiles(rows); }).catch(() => { if (still()) setDetailFiles([]); });
+  };
 
   const loadOrg = useCallback(() => {
     // org lists live under /org/* — /departments was a 404 that silently emptied the pickers.
@@ -905,7 +913,8 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
     });
     setPendingFiles([]);
     setExistingFiles([]);
-    api<Attachment[]>(`/attachments/announcement/${a.id}`).then(setExistingFiles).catch(() => {});
+    const stillEdit = filesLatest.begin();
+    api<Attachment[]>(`/attachments/announcement/${a.id}`).then((rows) => { if (stillEdit()) setExistingFiles(rows); }).catch(() => {});
     setError('');
     setErrorCode('');
     setFormOpen(true);
@@ -1019,10 +1028,12 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
     setStats(null);
     setStatsError('');
     setPeopleFilter('ALL');
+    const still = statsLatest.begin();
     try {
-      setStats(await api<ReadStats>(`/announcements/${a.id}/read-stats`));
+      const s = await api<ReadStats>(`/announcements/${a.id}/read-stats`);
+      if (still()) setStats(s);
     } catch (e) {
-      setStatsError(e instanceof Error ? e.message : 'Could not load the read stats');
+      if (still()) setStatsError(e instanceof Error ? e.message : 'Could not load the read stats');
     }
   };
 
@@ -1813,14 +1824,16 @@ export default function Announcements() {
   const [replyCounts, setReplyCounts] = useState<Record<string, number>>({});
 
   /** Tab badge + per-notice reply counts (they share one call). */
+  const threadsLatest = useLatestRequest();
   const loadThreads = useCallback(() => {
     if (!canMessages) return;
+    const still = threadsLatest.begin();
     api<ThreadsResponse>('/messages/threads')
       .then((r) => {
-        setReplyCounts(Object.fromEntries(r.threads.map((t) => [t.announcementId, t.total])));
+        if (still()) setReplyCounts(Object.fromEntries(r.threads.map((t) => [t.announcementId, t.total])));
       })
       .catch(() => { /* the tab still works; the list shows its own error */ });
-  }, [canMessages]);
+  }, [canMessages, threadsLatest]);
   useEffect(loadThreads, [loadThreads]);
   useLiveReload(['message.new'], loadThreads);
   useEffect(() => {
@@ -1829,17 +1842,19 @@ export default function Announcements() {
     return () => clearInterval(t);
   }, [canMessages, loadThreads]);
 
+  const loadLatest = useLatestRequest();
   const load = useCallback(() => {
+    const still = loadLatest.begin();
     if (canManage) {
       api<Announcement[]>('/announcements')
-        .then((r) => setItems((r as unknown as Array<Announcement & { _count?: { reads: number } }>).map((x) => ({ ...x, readCount: x._count?.reads }))))
-        .catch((e) => setError(e.message));
+        .then((r) => { if (still()) setItems((r as unknown as Array<Announcement & { _count?: { reads: number } }>).map((x) => ({ ...x, readCount: x._count?.reads }))); })
+        .catch((e) => { if (still()) setError(e.message); });
     } else {
       api<Announcement[]>('/announcements/mine')
-        .then(setMine)
-        .catch((e) => setError(e.message));
+        .then((r) => { if (still()) setMine(r); })
+        .catch((e) => { if (still()) setError(e.message); });
     }
-  }, [canManage]);
+  }, [canManage, loadLatest]);
   useEffect(load, [load]);
 
   return (

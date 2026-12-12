@@ -7,6 +7,7 @@ import { OdometerBox } from './OdometerBox';
 import { Badge, Button, Card, Empty, Input, SearchPicker, Select } from './ui';
 import { toast } from './Toast';
 import { useLiveReload } from '../hooks/useLiveReload';
+import { useLatestRequest } from '../util/latestRequest';
 import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
 
 interface CarRequest {
@@ -124,12 +125,15 @@ interface Driver {
  *  pass enabled=false to skip the fetch instead of conditionally mounting the hook. */
 function useBusyDrivers(tripStart: Date, tripEnd: Date, enabled: boolean): string[] {
   const [busy, setBusy] = useState<string[]>([]);
+  const busyLatest = useLatestRequest();
   useEffect(() => {
     if (!enabled || !(tripStart instanceof Date) || Number.isNaN(tripStart.getTime())) return;
+    const still = busyLatest.begin();
     api<string[]>(`/fleet/drivers/busy?start=${tripStart.toISOString()}&end=${tripEnd.toISOString()}`)
-      .then(setBusy)
-      .catch(() => setBusy([]));
-  }, [enabled, tripStart.toISOString(), tripEnd.toISOString()]);
+      .then((rows) => { if (still()) setBusy(rows); })
+      .catch(() => { if (still()) setBusy([]); });
+    return () => { busyLatest.cancel(); };
+  }, [enabled, tripStart.toISOString(), tripEnd.toISOString(), busyLatest]);
   return busy;
 }
 interface Expense {
@@ -554,17 +558,19 @@ export function CarPanel({
   // need no fleet list.
   const canPickCarOrDriver = canAssign && canSeeFleet;
 
+  const loadLatest = useLatestRequest();
   const load = useCallback(() => {
+    const still = loadLatest.begin();
     api<CarRequest | null>(`/cars/requests/${requestId}`)
       .then((c) => {
-        setCar(c);
+        if (still()) setCar(c);
       })
-      .catch(() => setCar(null));
+      .catch(() => { if (still()) setCar(null); });
     if (canSeeFleet) {
-      api<Vehicle[]>('/fleet/vehicles').then(setVehicles).catch(() => {});
-      api<Driver[]>('/fleet/drivers').then(setDrivers).catch(() => {});
+      api<Vehicle[]>('/fleet/vehicles').then((v) => { if (still()) setVehicles(v); }).catch(() => {});
+      api<Driver[]>('/fleet/drivers').then((d) => { if (still()) setDrivers(d); }).catch(() => {});
     }
-  }, [requestId, canSeeFleet]);
+  }, [requestId, canSeeFleet, loadLatest]);
 
   useEffect(load, [load]);
 
@@ -578,10 +584,12 @@ export function CarPanel({
 
   // manager-ack visibility: ask the backend whether I am an eligible department manager
   useEffect(() => {
+    const still = loadLatest.begin();
     api<unknown[]>('/cars/manager-acks/pending')
-      .then((rows) => setCanManagerAck(rows.some((r) => (r as { id: string }).id === requestId)))
-      .catch(() => setCanManagerAck(false));
-  }, [requestId]);
+      .then((rows) => { if (still()) setCanManagerAck(rows.some((r) => (r as { id: string }).id === requestId)); })
+      .catch(() => { if (still()) setCanManagerAck(false); });
+    return () => { loadLatest.cancel(); };
+  }, [requestId, loadLatest]);
 
   // a re-assign after a conflict alert needs the shared-trip toggle again.
   // Rules of Hooks: must live ABOVE the early returns — a hook after `if (!car)

@@ -7,6 +7,7 @@ import { toast } from '../components/Toast';
 import { NavGlyph } from '../components/NavIcons';
 import { RoleChips, roleLabel } from '../components/Roles';
 import { fmtDate, fmtTime } from '../util/yangonTime';
+import { useLatestRequest } from '../util/latestRequest';
 
 interface DepartmentLite {
   id: string;
@@ -118,17 +119,20 @@ export default function Employees() {
       .catch(() => undefined);
   }, []);
 
+  const loadLatest = useLatestRequest();
+  const detailLatest = useLatestRequest();
   const load = useCallback(() => {
     setLoading(true);
+    const still = loadLatest.begin();
     const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
     if (debouncedQ) params.set('q', debouncedQ);
     if (deptFilter) params.set('departmentId', deptFilter);
     if (statusFilter) params.set('status', statusFilter);
     api<{ items: EmployeeRow[]; total: number }>(`/org/employees?${params}`)
-      .then((r) => { setRows(r.items); setTotal(r.total); })
-      .catch((e) => setError(e.message))
+      .then((r) => { if (!still()) return; setRows(r.items); setTotal(r.total); })
+      .catch((e) => { if (still()) setError(e.message); })
       .finally(() => setLoading(false));
-  }, [page, debouncedQ, deptFilter, statusFilter]);
+  }, [page, debouncedQ, deptFilter, statusFilter, loadLatest]);
 
   useEffect(load, [load]);
   useEffect(loadMaster, [loadMaster]);
@@ -306,8 +310,9 @@ export default function Employees() {
     setForm({ ...EMPTY });
     setFormError('');
     setShowForm(true);
+    const stillNo = detailLatest.begin();
     api<{ employeeNo: string }>('/org/employees/next-number')
-      .then((r) => setForm((f) => (f.employeeNo ? f : { ...f, employeeNo: r.employeeNo })))
+      .then((r) => { if (stillNo()) setForm((f) => (f.employeeNo ? f : { ...f, employeeNo: r.employeeNo })); })
       .catch(() => undefined);
   };
 
@@ -595,8 +600,10 @@ export default function Employees() {
                         setLinkUserId('');
                         setNewLogin({ username: '', password: '', roles: ['EMPLOYEE'], authSource: 'LOCAL' });
                         if (e0.user) {
+                          const stillRoles = detailLatest.begin();
                           api<{ roles: string[]; mustChangePassword?: boolean }>(`/org/employees/${e0.id}/roles`)
                             .then((r) => {
+                              if (!stillRoles()) return;
                               setEditRoles(r.roles);
                               const flag = !!r.mustChangePassword;
                               setEdit((prev) => (prev?.user ? { ...prev, user: { ...prev.user, mustChangePassword: flag } } : prev));
@@ -614,9 +621,10 @@ export default function Employees() {
                       onClick: () => {
                         setIssuedFor(e0);
                         setIssuedRows(null);
+                        const stillIssued = detailLatest.begin();
                         api<IssuedItem[]>(`/inventory/employees/${e0.id}/issued-items`)
-                          .then(setIssuedRows)
-                          .catch(() => setIssuedRows([]));
+                          .then((rows) => { if (stillIssued()) setIssuedRows(rows); })
+                          .catch(() => { if (stillIssued()) setIssuedRows([]); });
                       },
                     },
                     { label: 'Delete employee', danger: true, onClick: () => { setConfirmDelete(e0); setConfirmText(''); } },

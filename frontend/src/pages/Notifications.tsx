@@ -4,6 +4,7 @@ import { api } from '../api';
 import { typeMeta, relTime } from '../components/NotificationBell';
 import { fmtDateTime } from '../util/yangonTime';
 import { NavGlyph } from '../components/NavIcons';
+import { useLatestRequest } from '../util/latestRequest';
 
 interface Notification {
   id: string;
@@ -27,14 +28,17 @@ export default function Notifications() {
   const [loadingMore, setLoadingMore] = useState(false);
   const navigate = useNavigate();
 
+  const loadLatest = useLatestRequest();
   const load = useCallback(
     (p: number, append: boolean, onlyUnread: boolean) => {
       if (append) setLoadingMore(true);
       else setLoading(true);
+      const still = loadLatest.begin();
       api<{ items: Notification[]; total: number; unread: number }>(
         `/notifications?page=${p}&pageSize=${PAGE_SIZE}&unreadOnly=${onlyUnread}`,
       )
         .then((r) => {
+          if (!still()) return;
           setItems((arr) => (append ? [...arr, ...r.items] : r.items));
           setTotal(r.total);
           setUnread(r.unread);
@@ -45,7 +49,7 @@ export default function Notifications() {
           setLoadingMore(false);
         });
     },
-    [],
+    [loadLatest],
   );
 
   useEffect(() => {
