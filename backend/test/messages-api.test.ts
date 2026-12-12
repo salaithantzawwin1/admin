@@ -10,7 +10,10 @@
  *      sender's announcement read record (null when they never acknowledged);
  *   4. `markRead` writes state/readAt/readById and 404s on an unknown id;
  *   5. `readAll` only touches NEW rows and honours General (`announcementId=none`);
- *   6. every route carries `messages.read` — an announcements-only caller is
+ *   6. `conversations()` resolves the partner behind a chat from its newest
+ *      inbound row (an OUT-only chat falls back to the linked account), marks
+ *      driver chats as `kind: 'driver'`, and `source=direct|trips` narrows it;
+ *   7. every route carries `messages.read` — an announcements-only caller is
  *      refused by the same guard the rest of the app uses.
  *
  * Run:  cd backend && node -r ts-node/register/transpile-only test/messages-api.test.ts
@@ -44,6 +47,7 @@ const ANN_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 function makePrisma(opts: {
   rows: any[];
   users?: any[];
+  drivers?: any[];
   announcements?: any[];
   reads?: any[];
   assignments?: any[];
@@ -448,6 +452,83 @@ async function main() {
       makePrisma({ rows: baseRows, announcements: [{ id: ANN_A, requiresAck: false }] }).prisma,
     ).list({ ack: 'pending' });
     assert.strictEqual(out.total, 0);
+  });
+
+  await test('conversations(): OUT-only chat keeps the partner name, driver chats are drivers, source narrows both', async () => {
+    // chatId '111' has two rows: the newest is OUT (its senderName is the
+    // admin, so it must NOT name the partner). The inbound row behind it is
+    // User U One. chatId '222' belongs to a driver with one inbound trip row.
+    const rows = [
+      row({ id: 'emp-in-1', chatId: '111', userId: 'u-emp', senderName: 'User U One', text: 'hello from U One', state: 'READ', handledBy: 'GENERAL', receivedAt: new Date('2026-11-10T01:00:00Z') }),
+      row({ id: 'adm-out-1', chatId: '111', userId: 'u-admin', senderName: 'The Admin', text: 'admin reply', state: 'READ', direction: 'OUT', handledBy: 'GENERAL', receivedAt: new Date('2026-11-10T02:00:00Z') }),
+      row({ id: 'drv-in-1', chatId: '222', driverId: 'd-1', senderName: 'Driver One', text: 'odometer 12345', state: 'NEW', handledBy: 'ODOMETER', receivedAt: new Date('2026-11-10T03:00:00Z') }),
+      // chatId '333' has ONLY an OUT row: the partner must still resolve from
+      // the linked account behind the chatId (fallbackUser), never the admin.
+      row({ id: 'adm-out-2', chatId: '333', userId: 'u-admin', senderName: 'The Admin', text: 'only outbound', state: 'READ', direction: 'OUT', handledBy: 'GENERAL', receivedAt: new Date('2026-11-10T04:00:00Z') }),
+    ];
+    const svc = new MessagesService(
+      makePrisma({
+        rows,
+        users: [
+          { id: 'u-emp', fullName: 'User U One', telegramChatId: '111', employee: { department: { name: 'IT Department' } }, userRoles: [] },
+          { id: 'u-admin', fullName: 'The Admin', telegramChatId: '999', employee: null, userRoles: [] },
+          { id: 'u-solo', fullName: 'Solo Out', telegramChatId: '333', employee: { department: { name: 'HR Department' } }, userRoles: [] },
+        ],
+        drivers: [{ id: 'd-1', name: 'Driver One', telegramChatId: '222' }],
+      }).prisma,
+    );
+
+    const all = await svc.conversations();
+    const byChat = new Map<string, any>(all.map((c: any) => [c.chatId, c]));
+
+    const emp = byChat.get('111');
+    assert.strictEqual(emp.name, 'User U One', 'newest OUT row names the admin, the partner comes from the inbound row');
+    assert.strictEqual(emp.kind, 'user');
+    assert.strictEqual(emp.partnerId, 'u-emp');
+    assert.strictEqual(emp.subtitle, 'IT Department');
+    assert.strictEqual(emp.linked, true);
+    assert.strictEqual(emp.preview, 'admin reply', 'preview is the newest row either way');
+    assert.strictEqual(emp.total, 2);
+    assert.strictEqual(emp.unread, 0);
+
+    const drv = byChat.get('222');
+    assert.strictEqual(drv.kind, 'driver', 'a driver chat is marked driver');
+    assert.strictEqual(drv.name, 'Driver One');
+    assert.strictEqual(drv.partnerId, 'd-1');
+    assert.strictEqual(drv.subtitle, 'Driver');
+    assert.strictEqual(drv.total, 1);
+    assert.strictEqual(drv.unread, 1);
+    assert.strictEqual(drv.preview, 'odometer 12345');
+
+    const solo = byChat.get('333');
+    assert.strictEqual(solo.name, 'Solo Out', 'OUT-only chat resolves the partner via the chatId link');
+    assert.strictEqual(solo.kind, 'user');
+    assert.strictEqual(solo.partnerId, 'u-solo');
+    assert.strictEqual(solo.linked, true);
+    assert.strictEqual(solo.total, 1);
+    assert.strictEqual(solo.preview, 'only outbound');
+
+    // source=direct: only direct rows count (announcementId null + GENERAL/
+    // ANNOUNCEMENT_REPLY), so the driver with a trip-only row disappears.
+    const direct = await svc.conversations({ source: 'direct' });
+    assert.deepStrictEqual(direct.map((c: any) => c.chatId).sort(), ['111', '333']);
+    assert.strictEqual(direct.find((c: any) => c.chatId === '111').total, 2);
+    assert.strictEqual(direct.find((c: any) => c.chatId === '222'), undefined, 'trip-only driver has no direct conversation');
+
+    // source=trips: only trip-flow rows count, so only the driver remains.
+    const trips = await svc.conversations({ source: 'trips' });
+    assert.deepStrictEqual(trips.map((c: any) => c.chatId), ['222']);
+    assert.strictEqual(trips[0].kind, 'driver');
+    assert.strictEqual(trips[0].name, 'Driver One');
+    assert.strictEqual(trips[0].total, 1);
+    assert.strictEqual(trips[0].unread, 1);
+
+    // An unknown source is a 400, same as the other filters.
+    await assert.rejects(() => svc.conversations({ source: 'bogus' }), (e: any) => e instanceof BadRequestException && /must be one of/.test(e.message));
+
+    // threads() carries the same list, unfiltered.
+    const t = await svc.threads();
+    assert.deepStrictEqual(t.conversations.map((c: any) => c.chatId).sort(), ['111', '222', '333']);
   });
 
   await test('unreadCount(): one number for the tab badge', async () => {
