@@ -67,6 +67,8 @@ export default function PettyCash() {
   const [toDelete, setToDelete] = useState<Txn | null>(null);
 
   const loadLatest = useLatestRequest();
+  const billsLatest = useLatestRequest();
+  const cashLatest = useLatestRequest();
 
   const load = useCallback(async () => {
     const still = loadLatest.begin();
@@ -81,14 +83,15 @@ export default function PettyCash() {
       if (!still()) return;
       setItems(data.items);
       setTotals(data.totals);
-      // only an unfiltered read knows the whole float (mount, or filters cleared)
-      if (!from && !to && !type) setCashBalance(data.totals.balance);
+      // only an unfiltered read knows the whole float (mount, or filters cleared);
+      // it also supersedes any refreshCash still in flight (newest wins)
+      if (!from && !to && !type) { cashLatest.begin(); setCashBalance(data.totals.balance); }
     } catch (e) {
       if (still()) setError(e instanceof Error ? e.message : 'Failed to load petty cash');
     } finally {
       setLoading(false);
     }
-  }, [from, to, type]);
+  }, [from, to, type, cashLatest]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -108,13 +111,14 @@ export default function PettyCash() {
   // never appeared in the picker.
   const loadBills = useCallback(async () => {
     if (!canSeeBills) return;
+    const still = billsLatest.begin();
     try {
       const r = await api<{ items: BillOption[] }>('/petty-cash/open-bills');
-      setBills(r.items ?? []);
+      if (still()) setBills(r.items ?? []);
     } catch {
-      setBills([]);
+      if (still()) setBills([]);
     }
-  }, [canSeeBills]);
+  }, [billsLatest, canSeeBills]);
 
   const openForm = () => {
     setForm({ ...emptyForm });
@@ -134,10 +138,11 @@ export default function PettyCash() {
 
   // keeps "cash on hand" honest after a write even while the list is filtered
   const refreshCash = useCallback(() => {
+    const still = cashLatest.begin();
     api<{ totals: Totals }>('/petty-cash')
-      .then((d) => setCashBalance(d.totals.balance))
+      .then((d) => { if (still()) setCashBalance(d.totals.balance); })
       .catch(() => undefined);
-  }, []);
+  }, [cashLatest]);
 
   const submitForm = async () => {
     if (!form) return;
