@@ -77,6 +77,9 @@ export function RichTextEditor({
   const [selectedImg, setSelectedImg] = useState<HTMLImageElement | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [activeColor, setActiveColor] = useState('#2563eb');
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState('');
+  const [emojiOpen, setEmojiOpen] = useState(false);
 
   // Push DOM → state without re-rendering the content under the caret
   const emit = () => {
@@ -189,6 +192,44 @@ export function RichTextEditor({
     } else {
       document.execCommand('foreColor', false, hex);
     }
+    emit();
+  };
+
+  // ---- manual link + emoji -------------------------------------------------
+  // Link: wrap the selection in a safe https anchor (the server keeps only
+  // http(s) hrefs and adds rel/target). With no selection the URL itself
+  // becomes the link text. Remove-link unwraps without losing the text.
+  const insertLink = (url: string) => {
+    const u = url.trim();
+    if (!/^https?:\/\//i.test(u)) return;
+    setLinkUrl(u);
+    ref.current?.focus();
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) {
+      document.execCommand('insertHTML', false, `<a href="${u.replace(/"/g, '&quot;')}">${u}</a>`);
+    } else {
+      document.execCommand('createLink', false, u);
+    }
+    setLinkOpen(false);
+    emit();
+  };
+
+  const removeLink = () => {
+    ref.current?.focus();
+    const sel = window.getSelection();
+    let a = sel?.anchorNode ? (sel.anchorNode.nodeType === 1 ? (sel.anchorNode as HTMLElement).closest('a') : sel.anchorNode.parentElement?.closest('a')) : null;
+    if (!a) return;
+    const parent = a.parentNode;
+    if (!parent) return;
+    while (a.firstChild) parent.insertBefore(a.firstChild, a);
+    parent.removeChild(a);
+    emit();
+  };
+
+  const insertEmoji = (ch: string) => {
+    ref.current?.focus();
+    document.execCommand('insertText', false, ch);
+    setEmojiOpen(false);
     emit();
   };
 
@@ -348,6 +389,66 @@ export function RichTextEditor({
         <ToolBtn label="H2" title="Heading 2" onClick={() => cmd('formatBlock', '<h2>')} />
         <ToolBtn label="H3" title="Heading 3" onClick={() => cmd('formatBlock', '<h3>')} />
         <ToolBtn label="¶" title="Normal text" onClick={() => cmd('formatBlock', '<p>')} />
+
+        {fonts ? (
+          <>
+            <span className="w-px h-5 bg-gray-200 mx-1" />
+            <div className="relative" onMouseDown={(e) => e.stopPropagation()}>
+              <ToolBtn
+                label="🔗 Link"
+                title="Link — select text, then add a web address"
+                onClick={() => { setLinkOpen((v) => !v); setEmojiOpen(false); setPaletteOpen(false); }}
+              />
+              {linkOpen ? (
+                <div role="dialog" aria-label="Add link" className="absolute left-0 top-full z-30 mt-1 w-[280px] rounded-xl border border-gray-200 bg-white p-2.5 shadow-lg">
+                  <label className="mb-1 block text-[11px] font-medium text-gray-600" htmlFor="manual-link-url">Web address (https://…)</label>
+                  <input
+                    id="manual-link-url"
+                    type="url"
+                    value={linkUrl}
+                    placeholder="https://example.com/page"
+                    onChange={(e) => setLinkUrl(e.target.value)}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); insertLink(linkUrl); } }}
+                    className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
+                  />
+                  <div className="mt-2 flex items-center justify-between">
+                    <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={removeLink} className="rounded px-2 py-1 text-xs text-gray-600 hover:bg-gray-100">Remove link</button>
+                    <div className="flex gap-1">
+                      <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => setLinkOpen(false)} className="rounded px-2 py-1 text-xs text-gray-600 hover:bg-gray-100">Cancel</button>
+                      <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => insertLink(linkUrl)} className="rounded bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700">Add link</button>
+                    </div>
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-tight text-gray-400">Tip: select text first — it becomes the link. No selection? The address becomes the link.</p>
+                </div>
+              ) : null}
+            </div>
+            <div className="relative" onMouseDown={(e) => e.stopPropagation()}>
+              <ToolBtn
+                label="😀"
+                title="Emoji — click to insert at the caret"
+                onClick={() => { setEmojiOpen((v) => !v); setLinkOpen(false); setPaletteOpen(false); }}
+              />
+              {emojiOpen ? (
+                <div role="dialog" aria-label="Emoji" className="absolute left-0 top-full z-30 mt-1 w-[240px] rounded-xl border border-gray-200 bg-white p-2.5 shadow-lg">
+                  <p className="mb-2 px-0.5 text-[11px] leading-tight text-gray-500">Click an emoji to insert it at the caret.</p>
+                  <div className="grid grid-cols-8 gap-1">
+                    {['😀','😁','😂','🤣','😊','😍','👍','👎','✅','❌','⚠️','💡','📝','🔗','🖼️','📎','⭐','🔥','🙏','👋','🎉','📌','⚙️','🔔'].map((ch) => (
+                      <button
+                        key={ch}
+                        type="button"
+                        aria-label={`Insert ${ch}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => insertEmoji(ch)}
+                        className="rounded px-1 py-1 text-lg leading-none hover:bg-gray-100"
+                      >{ch}</button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </>
+        ) : null}
         {fonts ? (
           <>
             <span className="w-px h-5 bg-gray-200 mx-1" />

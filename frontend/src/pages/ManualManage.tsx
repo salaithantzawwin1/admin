@@ -145,7 +145,7 @@ export default function ManualManage() {
     <div>
       <PageHeader
         title="Manual Pages"
-        subtitle="အခန်းနှင့် စာမျက်နှာများ ထည့်/ဖျက်/အစီအစဉ်ပြောင်း — ပြင်ဆင်ပြီးမှ Publish လုပ်ပါ"
+        subtitle="အခန်းနှင့် စာမျက်နှာများကို စီစဉ်ပါ — အပြောင်းအလဲပြီးတိုင်း Publish နှိပ်ရန် မမေ့ပါနှင့်"
         actions={
           <>
             <Link to="/manual">

@@ -194,22 +194,18 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-gray-600">Status</span>
               <Select value={status} onChange={(e) => setStatus(e.target.value)}>
-                <option value="DRAFT">Draft — hidden from users</option>
-                <option value="PUBLISHED">Published — visible to everyone</option>
+                <option value="DRAFT">Draft</option>
+                <option value="PUBLISHED">Published</option>
               </Select>
             </label>
-            <p className="text-xs text-gray-500">
-              Draft ကို manual.manage ရှိသူသာ မြင်နိုင်သည်။ Published ကို Login ရှိသူတိုင်း ဖတ်နိုင်သည်။
-            </p>
           </div>
           <div>
             <span className="mb-1 block text-xs font-medium text-gray-600">Content</span>
             <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} fonts />
-            <p className="mt-1.5 rounded-md bg-blue-50 px-2.5 py-1.5 text-xs leading-5 text-blue-900">
-              <strong>ပုံ:</strong> ပုံကို နှိပ်လျှင် Caption / စာပတ် (ဘယ်·ညာ·အလယ်) / စာပြန်စရန် / အကျယ် ပေါ်လာမည်။ ပုံနောက် စာပိုဒ်တွင် ရိုက်လျှင် စာသည် ပုံဘေးတွင် ပတ်နေမည်။
-              <br />
-              <strong>Font:</strong> စာကို အရင် ရွေးပါ၊ ပြီးနောက် toolbar ထိပ်ရှိ <strong>Aa Font</strong> မှ ရွေးပါ — ထိုစာပိုက်၏ Font ပြောင်းမည်။
-            </p>
+            <div className="mt-1.5 grid gap-1.5 rounded-md bg-blue-50 px-2.5 py-2 text-xs leading-5 text-blue-900 sm:grid-cols-2">
+              <p><strong>🖼 ပုံ:</strong> ပုံကို နှိပ်ပါ → Caption · စာပတ် (ဘယ်/ညာ/အလယ်) · ပုံအောက်စာ · အကျယ်။ ပုံနောက် စာပိုဒ်တွင် ရိုက်လျှင် စာ ပုံဘေးတွင် ပတ်နေမည်။</p>
+              <p><strong>🔗 Link:</strong> စာကို ရွေးပါ → 🔗 Link ခလုတ်နှိပ် → URL ထည့်ပါ။ <strong>😀 Emoji:</strong> နှိပ်ပြီး ရွေးပါ။ <strong>Color:</strong> စာရွေးပြီး အရောင်ရွေးပါ။</p>
+            </div>
           </div>
         </div>
       )}
