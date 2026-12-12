@@ -259,9 +259,14 @@ function Bubble({
   selected,
   focused,
   onFocusBubble,
+  onPhotoError,
+  deadPhoto,
 }: {
   m: MessageRow;
   unread: boolean;
+  onPhotoError?: (messageId: string) => void;
+  /** Telegram no longer has this photo (load kept failing) — show a label, not a broken image */
+  deadPhoto?: boolean;
   onRead: (m: MessageRow) => void;
   /** set only where an answer can land in this chat (direct message / notice thread) */
   onReply?: (m: MessageRow) => void;
@@ -365,12 +370,17 @@ function Bubble({
             }`}
             aria-label={`Open photo from ${m.sender.name ?? 'subscriber'} larger`}
           >
-            <TicketImg
-              path={photoPath}
-              alt={`Photo from ${m.sender.name ?? 'subscriber'}`}
-              className="block h-auto w-full"
-              loading="lazy"
-            />
+            {deadPhoto ? (
+              <span className="block w-full px-3 py-4 text-center text-xs text-slate-400">Photo no longer available</span>
+            ) : (
+              <TicketImg
+                path={photoPath}
+                onError={() => onPhotoError?.(m.id)}
+                alt={`Photo from ${m.sender.name ?? 'subscriber'}`}
+                className="block h-auto w-full"
+                loading="lazy"
+              />
+            )}
             <span
               aria-hidden="true"
               className="absolute bottom-1.5 right-1.5 rounded-full bg-slate-900/60 px-2 py-0.5 text-[10px] font-semibold text-white opacity-0 transition-opacity group-hover/photo:opacity-100 group-focus/photo:opacity-100"
@@ -628,6 +638,12 @@ export default function Messages() {
   const bodyRef = useRef<HTMLDivElement | null>(null);
   // set before "load older" so the extra slice does not yank the transcript to the end
   const keepScroll = useRef<{ height: number; top: number } | null>(null);
+  // every Bubble mounts its own TicketImg, and TicketImg remints a ticket when
+  // an <img> errors (its ticket expired). A photo Telegram no longer has 404s
+  // forever, so that retry looped forever per dead photo. Mint once per
+  // message id here: a handed-down ticket is reused, and reminting is capped.
+  const photoTried = useRef(new Map<string, number>());
+  const [deadPhotos, setDeadPhotos] = useState<Set<string>>(new Set());
   // a background refresh (live signal / poll) must not blank the transcript and
   // put the spinner back, and must not drag a reader who scrolled up to the end
   const softRef = useRef(false);
@@ -887,12 +903,26 @@ export default function Messages() {
     } else if (noScrollRef.current) {
       // a quiet refresh landed while the admin was reading older messages
       noScrollRef.current = false;
-    } else {
+    } else if (!keep) {
       el.scrollTop = el.scrollHeight;
     }
   }, [items]);
 
-  const days = useMemo(() => buildDays(items), [items]);
+  /** TicketImg reports a failed photo load; remint at most twice per message,
+   *  then leave the broken thumbnail alone (Telegram dropped the file). */
+  const handlePhotoError = useCallback((messageId: string) => {
+    const tried = (photoTried.current.get(messageId) ?? 0) + 1;
+    photoTried.current.set(messageId, tried);
+    if (tried > 2) {
+      setDeadPhotos((prev) => (prev.has(messageId) ? prev : new Set(prev).add(messageId)));
+      return;
+    }
+    setPhotoRetry((n) => n + 1);
+  }, []);
+  const [photoRetry, setPhotoRetry] = useState(0);
+  void photoRetry;
+
+  const days = useMemo(() => buildDays(items), [items, photoRetry]);
 
   const totalAll =
     (threads?.general.total ?? 0) +
@@ -1611,6 +1641,8 @@ export default function Messages() {
                           <Bubble
                             key={m.id}
                             m={m}
+                            deadPhoto={deadPhotos.has(m.id)}
+                            onPhotoError={handlePhotoError}
                             unread={m.state === 'NEW'}
                             onRead={readOne}
                             // only offered where an admin answer may land at all
