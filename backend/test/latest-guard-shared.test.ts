@@ -9,11 +9,14 @@
  * NotificationBell.
  *
  * This suite scans every frontend source file. For each guard variable it
- * looks at every `begin()` site and the endpoints + setters nearby. If two
- * sites load different endpoints or write different state, the guard is
- * shared misuse and the suite fails. Re-beginning the SAME load (same
- * endpoint, same state — e.g. refetching a detail after a child change) is
- * correct and passes.
+ * looks at every `begin()` site and the endpoints + setters nearby. A guard
+ * fails when:
+ *   - two sites load different endpoints, OR
+ *   - two sites on the SAME endpoint write disjoint state (no shared setter).
+ * Re-beginning the SAME load (same endpoint, overlapping state — e.g.
+ * refetching a detail after a child change) is correct and passes.
+ * A site with no endpoint and no setter in its window (a bare supersede,
+ * e.g. PettyCash cash refresh) cannot be classified and is ignored.
  *
  * Run: cd backend && node -r ts-node/register/transpile-only test/latest-guard-shared.test.ts
  * Env: FE_SRC overrides the frontend src root (the night gate mounts it at /fe/src).
@@ -95,8 +98,9 @@ interface Violation {
 }
 
 /**
- * Flag a guard when two `begin()` sites load different endpoints OR write
- * disjoint state. Same-endpoint refetch into the same state is fine.
+ * Flag a guard when two classified `begin()` sites are different loaders:
+ * different endpoints, or same endpoint with disjoint state.
+ * A site is classified when it names an endpoint or writes state.
  */
 function violationsInFile(file: string, src: string): Violation[] {
   const lines = src.split('\n');
@@ -106,26 +110,45 @@ function violationsInFile(file: string, src: string): Violation[] {
     if (m) decls.set(m[1], i + 1);
   });
   const out: Violation[] = [];
+  // One file can hold several components, each with its own guard of the
+  // same name. Group begin() sites by the component/function that owns the
+  // declaration line, so separate components never mix.
+  function ownerOf(lineNo: number): number {
+    let owner = 0;
+    for (const d of decls.values()) if (d <= lineNo) owner = d;
+    return owner;
+  }
   for (const guard of decls.keys()) {
-    const sites: Site[] = [];
+    const all: Site[] = [];
     lines.forEach((line, i) => {
       if (!new RegExp(`\\b${guard}\\.begin\\(`).test(line)) return;
-      const snippet = lines.slice(i, i + 6).join('\n');
-      sites.push({ file, line: i + 1, endpoints: endpointsOf(snippet).map(normalizeEndpoint), setters: settersOf(snippet) });
+      // Window ends at the next begin() of this guard, so one site never
+      // borrows the setters of the site below it.
+      let end = Math.min(lines.length, i + 10);
+      for (let j = i + 1; j < end; j++) {
+        if (new RegExp(`\\b${guard}\\.begin\\(`).test(lines[j])) { end = j; break; }
+      }
+      const snippet = lines.slice(i, end).join('\n');
+      const site: Site & { owner: number } = { file, line: i + 1, endpoints: endpointsOf(snippet).map(normalizeEndpoint), setters: settersOf(snippet), owner: ownerOf(i + 1) };
+      all.push(site);
     });
+    const groups = new Map<number, Site[]>();
+    for (const s of all) {
+      const g = groups.get(s.owner) ?? [];
+      g.push(s);
+      groups.set(s.owner, g);
+    }
+    for (const group of groups.values()) {
+    const sites = group.filter((s) => s.endpoints.length > 0 || s.setters.length > 0);
     if (sites.length < 2) continue;
     const eps = new Set(sites.flatMap((s) => s.endpoints));
-    const sets = new Set(sites.flatMap((s) => s.setters));
-    // Same endpoint = same load, even when one site also resets tabs or
-    // counters (setDetailTab/setAttachmentCount are not a second loader).
-    const sameLoad = eps.size <= 1;
-    // A site with no endpoint in its window (inline supersede) counts as the
-    // other site's load when it writes the same state; disjoint state fails.
-    const disjoint = sites.some((a, ai) =>
-      sites.some((b) => b !== a && a.setters.length > 0 && b.setters.length > 0 &&
-        a.setters.every((s) => !b.setters.includes(s)) &&
-        b.setters.every((s) => !a.setters.includes(s))));
-    if (!sameLoad || (disjoint && eps.size > 1)) out.push({ file, guard, sites });
+    const differentEndpoints = eps.size > 1;
+    const disjointState = sites.some((a) =>
+      sites.some((b) => b !== a &&
+        a.setters.length > 0 && b.setters.length > 0 &&
+        !a.setters.some((s) => b.setters.includes(s))));
+    if (differentEndpoints || disjointState) out.push({ file, guard, sites });
+    }
   }
   return out;
 }
@@ -148,7 +171,7 @@ function violationsInFile(file: string, src: string): Violation[] {
     }
   });
 
-  await test('detector catches the CarPanel shape and allows same-load refetch', async () => {
+  await test('detector catches different-endpoint sharing (CarPanel shape)', async () => {
     const bad = [
       'const loadLatest = useLatestRequest();',
       'const still = loadLatest.begin();',
@@ -158,15 +181,40 @@ function violationsInFile(file: string, src: string): Violation[] {
       "api('/cars/ack').then((r) => { if (stillAck()) setAck(r); });",
     ].join('\n');
     assert.strictEqual(violationsInFile('Bad.tsx', bad).length, 1, 'two different loads on one guard must fail');
+  });
 
+  await test('detector catches same-endpoint loaders writing disjoint state', async () => {
+    const bad = [
+      'const filesLatest = useLatestRequest();',
+      'const still = filesLatest.begin();',
+      'const rows = await api(`/attachments/announcement/${a.id}`);',
+      'if (still()) setFiles(rows);',
+      'const still2 = filesLatest.begin();',
+      'const rows2 = await api(`/attachments/announcement/${a.id}`);',
+      'if (still2()) setDetailFiles(rows2);',
+    ].join('\n');
+    assert.strictEqual(violationsInFile('BadSame.tsx', bad).length, 1, 'same endpoint, disjoint state must fail');
+  });
+
+  await test('detector allows same-load refetch with overlapping state', async () => {
     const ok = [
       'const detailLatest = useLatestRequest();',
       'const still = detailLatest.begin();',
       'const r = await api(`/invoices/${id}`);',
-      'if (still()) setDetail(r);',
-      'onChanged={async () => { const s2 = detailLatest.begin(); const r2 = await api(`/invoices/${id}`); if (s2()) setDetail(r2); }}',
+      'if (still()) { setDetailTab("details"); setDetail(r); }',
+      'onChanged={async () => { const s2 = detailLatest.begin(); const r2 = await api(`/invoices/${detail.id}`); if (s2()) setDetail(r2); }}',
     ].join('\n');
     assert.strictEqual(violationsInFile('Ok.tsx', ok).length, 0, 'same-load refetch must pass');
+  });
+
+  await test('detector ignores a bare supersede with no endpoint or setter', async () => {
+    const ok = [
+      'const cashLatest = useLatestRequest();',
+      'const still = cashLatest.begin();',
+      "api('/petty-cash').then((d) => { if (still()) setCashBalance(d); });",
+      'if (!dirty) { cashLatest.begin(); }',
+    ].join('\n');
+    assert.strictEqual(violationsInFile('OkBare.tsx', ok).length, 0, 'bare supersede must pass');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);
