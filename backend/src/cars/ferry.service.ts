@@ -223,6 +223,7 @@ export class FerryService {
       id: string;
       rejectedOdoStage: string | null;
       rejectedOdoKm: number | null;
+      driver?: { name: string } | null;
     }>,
   ): Promise<Map<string, { rejectedBy: string | null; rejectedByAt: string | null }>> {
     const out = new Map<string, { rejectedBy: string | null; rejectedByAt: string | null }>();
@@ -249,8 +250,18 @@ export class FerryService {
         return v.stage === trip.rejectedOdoStage && v.km === trip.rejectedOdoKm;
       });
       if (hit) {
+        // 'driver-telegram' is the bot's own actor name, not a person — the
+        // trip's driver is who sent the refused reading, so name them. A desk
+        // user keeps their username. When the driver row is gone, fall back to
+        // a clear sentence the panel can show as-is.
+        const rejectedBy =
+          hit.username === 'driver-telegram'
+            ? trip.driver?.name?.trim()
+              ? `${trip.driver.name.trim()} (Telegram)`
+              : 'the driver (Telegram)'
+            : hit.username;
         out.set(trip.id, {
-          rejectedBy: hit.username ?? null,
+          rejectedBy: rejectedBy ?? null,
           rejectedByAt: hit.createdAt instanceof Date ? hit.createdAt.toISOString() : String(hit.createdAt),
         });
       }

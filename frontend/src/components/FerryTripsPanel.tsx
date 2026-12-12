@@ -486,7 +486,7 @@ export function FerryTripsPanel({
                 {opened.rejectedOdoReason && <div className="mt-1 text-xs">{opened.rejectedOdoReason}</div>}
                 <div className="mt-1 text-xs opacity-80">
                   {opened.rejectedBy
-                    ? `Rejected by ${opened.rejectedBy} · ${opened.rejectedByAt ? fmtDateTime(opened.rejectedByAt) : opened.rejectedOdoAt ? fmtDateTime(opened.rejectedOdoAt) : ''}`
+                    ? `Rejected by ${opened.rejectedBy === 'driver-telegram' ? (opened.driver?.name?.trim() ? `${opened.driver.name.trim()} (Telegram)` : 'the driver (Telegram)') : opened.rejectedBy} · ${opened.rejectedByAt ? fmtDateTime(opened.rejectedByAt) : opened.rejectedOdoAt ? fmtDateTime(opened.rejectedOdoAt) : ''}`
                     : opened.rejectedOdoAt
                       ? fmtDateTime(opened.rejectedOdoAt)
                       : ''}

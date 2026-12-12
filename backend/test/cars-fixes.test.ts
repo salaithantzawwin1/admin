@@ -2039,7 +2039,7 @@ async function main() {
     const at = new Date('2026-12-10T07:50:36Z');
     const reason = 'Return reading (235,211 km) cannot be less than the departure reading (253,195 km)';
     const prismaRej: any = {
-      carRequest: { findUnique: async () => ({ requestId: 'r1', sharedTripId: null, vehicle: null, driver: null, assignment: null }) },
+      carRequest: { findUnique: async () => ({ requestId: 'r1', sharedTripId: null, vehicle: null, driver: { name: 'U Test Driver' }, assignment: null }) },
       userRole: { findFirst: async () => null },
       requestDocument: { findUnique: async () => ({ requesterId: 'u1' }) },
       auditLog: {
@@ -2062,6 +2062,7 @@ async function main() {
     assert.strictEqual(rej.km, 235211);
     assert.strictEqual(rej.reason, reason, 'the ⚠️ text is carried for the panel');
     assert.strictEqual(rej.resolved, false, 'unresolved until the BACK reading records');
+    assert.strictEqual(rej.by, 'U Test Driver (Telegram)', 'the bot actor name is replaced by the trip driver — never shown raw as driver-telegram');
   });
 
   await test('findByRequest(): a rejection is resolved once the same stage records later', async () => {
@@ -2085,6 +2086,7 @@ async function main() {
     assert.strictEqual(carRes.tripLog.length, 2, 'both rejections are shown');
     assert.strictEqual(carRes.tripLog[0].resolved, true, 'BACK resolved by the later BACK recording');
     assert.strictEqual(carRes.tripLog[1].resolved, false, 'a later READY recording does not resolve a READY rejection that came after it… and a BACK record never resolves READY');
+    assert.strictEqual(carRes.tripLog[0].by, 'the driver (Telegram)', 'with no driver on the row, a clear fallback replaces the raw bot actor name');
   });
 
   await test('managerAckUserIds(): a MANAGEMENT manager of the requester department may ack', async () => {

@@ -349,6 +349,21 @@ export class CarsService {
     const rows = walked.filter(
       (r) => (r.by && r.by !== 'driver-telegram') || r.action === 'CAR_ODOMETER_REJECTED',
     );
+    // 'driver-telegram' is the bot's actor name, not a person — on a rejected
+    // reading the trip's driver is who sent the refused number, so name them
+    // (and say it came via Telegram) instead of leaving the desk to guess who
+    // "driver-telegram" is. Renamed AFTER the filter above, so the driver's own
+    // recorded readings stay out of the Administration-changes list.
+    const tripDriverName =
+      car.driver?.name?.trim() ||
+      car.assignment?.driver?.name?.trim() ||
+      (car as { sharedRide?: { driverName?: string | null } }).sharedRide?.driverName?.trim() ||
+      null;
+    rows.forEach((row) => {
+      if (row.action === 'CAR_ODOMETER_REJECTED' && row.by === 'driver-telegram') {
+        row.by = tripDriverName ? `${tripDriverName} (Telegram)` : 'the driver (Telegram)';
+      }
+    });
     // a rejection is resolved once the same stage records successfully afterwards.
     // Check against the walked history, not the filtered rows: the driver's own
     // Telegram recording carries no username and is filtered out above, yet it

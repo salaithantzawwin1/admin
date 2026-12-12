@@ -436,9 +436,19 @@ function tripLogEntry(e: {
   return { icon: '•', text: e.action };
 }
 
+/** 'driver-telegram' is the bot's actor name, not a person — show the trip's
+ *  driver (via Telegram) instead, so the panel never makes the desk guess who
+ *  refused a reading. The backend already renames rejected rows; this covers a
+ *  raw value from an older payload. */
+function byLabel(by: string, driverName?: string | null): string {
+  if (by !== 'driver-telegram') return by;
+  const name = driverName?.trim();
+  return name ? `${name} (Telegram)` : 'the driver (Telegram)';
+}
+
 /** Start / end kilo that were corrected: old → new, by whom, when. Null when the
  *  trip has no corrected reading, so the panel adds no empty line. */
-function fixLine(log?: CarRequest['tripLog']): ReactNode {
+function fixLine(log?: CarRequest['tripLog'], driverName?: string | null): ReactNode {
   const fixes = (log ?? []).filter(
     (e) => e.action === 'CAR_ODOMETER_RECORDED' && e.km != null && e.previousKm != null && e.previousKm !== e.km,
   );
@@ -451,13 +461,13 @@ function fixLine(log?: CarRequest['tripLog']): ReactNode {
       {ready && (
         <div>
           🛣️ Start kilo {(ready.previousKm as number).toLocaleString()} → {(ready.km as number).toLocaleString()} km ·{' '}
-          {ready.by} · {fmtDateTime(ready.at)}
+          {byLabel(ready.by, driverName)} · {fmtDateTime(ready.at)}
         </div>
       )}
       {back && (
         <div>
           🏁 End kilo {(back.previousKm as number).toLocaleString()} → {(back.km as number).toLocaleString()} km ·{' '}
-          {back.by} · {fmtDateTime(back.at)}
+          {byLabel(back.by, driverName)} · {fmtDateTime(back.at)}
         </div>
       )}
     </div>
@@ -941,7 +951,7 @@ export function CarPanel({
           )}
           {/* a corrected kilo names the old number, the new one, who and when right
               here: "2,351,107 → 235,107" is the whole story */}
-          {fixLine(car.tripLog)}
+          {fixLine(car.tripLog, assignment?.driver?.name ?? car.driver?.name ?? car.sharedRide?.driverName)}
           {car.sharedTripId && car.sharedRiders && car.sharedRiders.length > 0 && (
             <div className="mt-1 text-xs text-purple-700 bg-purple-50 border border-purple-200 rounded px-2 py-1">
               🧑‍🤝‍🧑 Shared trip with {car.sharedRiders.map((r) => `${r.docNumber} (${r.requester})`).join(', ')}
@@ -1006,7 +1016,7 @@ export function CarPanel({
                     className="ml-auto w-full text-right text-[11px] tabular-nums text-gray-500 sm:w-auto sm:whitespace-nowrap"
                     title={fmtDateTime(e.at)}
                   >
-                    {e.by} · {fmtDate(e.at)}, {fmtTime(e.at)}
+                    {byLabel(e.by, assignment?.driver?.name ?? car.driver?.name ?? car.sharedRide?.driverName)} · {fmtDate(e.at)}, {fmtTime(e.at)}
                   </span>
                 </li>
               );

@@ -691,6 +691,29 @@ async function main() {
     assert.ok(!Number.isNaN(new Date(one.rejectedByAt).getTime()));
   });
 
+  await test('a refusal written by the bot actor names the trip driver, not "driver-telegram"', async () => {
+    const w = world();
+    const open = w.trip({
+      driverId: 'd1',
+      vehicleId: 'a',
+      status: 'OPEN',
+      startedAt: ago(1),
+      endedAt: null,
+      startOdoKm: 1000,
+      startOdoPhoto: 'start.jpg',
+      endOdoKm: null,
+      endOdoPhoto: null,
+    });
+
+    // the driver's own Telegram send: the bot refuses it under its actor name
+    await assert.rejects(
+      () => w.svc.attachEnd(open.id, { km: 900, photo: { buffer: Buffer.from('photo') } }, { username: 'driver-telegram' }),
+      /cannot be less than the departure reading/,
+    );
+    const one = await w.svc.getOne(open.id);
+    assert.strictEqual(one.rejectedBy, 'Driver d1 (Telegram)', 'the panel names the driver who sent the refused reading');
+  });
+
   await test('an older refusal for a different number is not shown as the one on the row', async () => {
     const w = world();
     const open = w.trip({
