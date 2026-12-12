@@ -627,6 +627,11 @@ export default function Messages() {
   const [error, setError] = useState('');
   const [tick, setTick] = useState(0);
   const [page, setPage] = useState(1);
+  // `page` state alone goes stale in loadOlder: a quiet 20s refresh reloads
+  // page 1 but never resets `page`, so the next "older" fetch asked for page 4
+  // and got nothing back. Keep the next page in a ref both paths maintain.
+  const pageRef = useRef(1);
+  const olderBusyRef = useRef(false);
   const [olderBusy, setOlderBusy] = useState(false);
   const [replyText, setReplyText] = useState('');
   // Attach button + drag-and-drop onto the transcript: one file at a time,
@@ -773,6 +778,7 @@ export default function Messages() {
     // entry, and drop anything that arrives after the view changed.
     let live = true;
     olderLatest.cancel();
+    olderBusyRef.current = false;
     setOlderBusy(false);
     const soft = softRef.current;
     softRef.current = false;
@@ -783,6 +789,7 @@ export default function Messages() {
       setTotal(0);
       setUnread(0);
       setPage(1);
+      pageRef.current = 1;
     }
     setError('');
     if (soft && !atBottom) noScrollRef.current = true;
@@ -801,6 +808,8 @@ export default function Messages() {
         if (!live) return;
         setThreads(heads);
         setItems([...list.items].reverse()); // the API answers newest-first; a transcript reads oldest-first
+        pageRef.current = 1;
+        setPage(1);
         setTotal(list.total);
         setUnread(list.unread);
       })
@@ -1050,6 +1059,8 @@ export default function Messages() {
 
   /** Ask for the next-oldest page and put it above what is already shown. */
   const loadOlder = async () => {
+    if (olderBusyRef.current) return;
+    olderBusyRef.current = true;
     const still = olderLatest.begin();
     const scope = `${viewKey}|${filter}|${searchTerm}`;
     const el = bodyRef.current;
@@ -1057,7 +1068,7 @@ export default function Messages() {
     setOlderBusy(true);
     try {
       const p = applyFilters(
-        new URLSearchParams({ page: String(page + 1), pageSize: String(PAGE_SIZE) }),
+        new URLSearchParams({ page: String(pageRef.current + 1), pageSize: String(PAGE_SIZE) }),
         filter,
         searchTerm,
       );
@@ -1071,13 +1082,15 @@ export default function Messages() {
         const older = [...list.items].reverse().filter((m) => !have.has(m.id));
         return [...older, ...prev];
       });
-      setPage((n) => n + 1);
+      pageRef.current += 1;
+      setPage(pageRef.current);
       setTotal(list.total);
     } catch (e) {
       if (!still()) return;
       keepScroll.current = null;
       toast(e instanceof Error ? e.message : 'Could not load older messages');
     } finally {
+      olderBusyRef.current = false;
       setOlderBusy(false);
     }
   };
