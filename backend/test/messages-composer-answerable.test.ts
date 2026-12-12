@@ -9,6 +9,9 @@
  * chat has no answerable row on screen (e.g. Moh Moh Myint Lwin on prod:
  * only a /start COMMAND row), text must fall back to a new direct message
  * via POST /messages/send — the same fallback file sends already had.
+ * File sends pin the same shape in sendComposerFile: no answerable row
+ * falls back to POST /messages/send-file with the linked recipient, so
+ * the file path cannot lose its direct-send fallback quietly either.
  *
  * This suite pins:
  *   1. the pure rule, stated independently here (answerable / lastInbound /
@@ -127,6 +130,30 @@ void generalIn;
       'composer must render when only directTarget exists');
     assert.ok(src.includes('replyTo?.sender.name ?? directTarget?.name'),
       'labels must fall back to directTarget name');
+  });
+
+  await test('Messages.tsx file path keeps its direct-send fallback (sendComposerFile)', async () => {
+    const src = messagesSrc();
+    // Shared partner recipient (one definition, used by text and file paths).
+    assert.ok(src.includes("const partnerRecipient = view.kind === 'partner'"),
+      'partnerRecipient must be defined once for both text and file fallbacks');
+    assert.ok(src.includes('recipients.find((r) => r.chatId === view.chatId)'),
+      'partnerRecipient must resolve the linked person by chatId');
+    // Guard: with neither an answerable row nor a linked person, fail loudly.
+    assert.ok(src.includes('if (!replyTo && !partnerRecipient) {'),
+      'sendComposerFile must guard on replyTo/partnerRecipient');
+    assert.ok(src.includes("toast('Open a conversation first, then drop the file', 'error')"),
+      'sendComposerFile guard must tell the admin to open a conversation');
+    // Branch: answerable row quotes the reply endpoint; no row goes direct.
+    assert.ok(src.includes('if (replyTo) await uploadFile(`/messages/${replyTo.id}/file`, file, replyText);'),
+      'file send with an answerable row must quote /messages/:id/file');
+    assert.ok(src.includes("else await uploadFile('/messages/send-file', file, replyText, partnerRecipient);"),
+      'file send with no answerable row must fall back to /messages/send-file with partnerRecipient');
+    // uploadFile carries the recipient identity the server needs to open the chat.
+    assert.ok(src.includes("if (recipient.kind === 'driver') fd.append('driverId', recipient.id);"),
+      'uploadFile must append driverId for a driver recipient');
+    assert.ok(src.includes("else fd.append('userId', recipient.id);"),
+      'uploadFile must append userId for a user recipient');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);
