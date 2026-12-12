@@ -358,7 +358,8 @@ export class MessagesService {
       this.bucket(directWhere),
       this.bucket({ handledBy: { notIn: ['GENERAL', 'ANNOUNCEMENT_REPLY'] } }),
     ]);
-    return { general, trips, threads };
+    const conversations = await this.conversations();
+    return { general, trips, threads, conversations };
   }
 
   // ---------- GET /messages ----------
