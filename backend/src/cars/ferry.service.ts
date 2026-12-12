@@ -408,12 +408,16 @@ export class FerryService {
     // only now touch the volume: a number the guards reject must leave no file
     const stored = hasPhoto ? await this.storePhoto(input.photo as { buffer: Buffer }, trip.startOdoPhoto) : trip.startOdoPhoto;
     const complete = nextKm != null && !!stored;
+    const now = new Date();
     await this.prisma.ferryTrip.update({
       where: { id: trip.id },
       data: {
         startOdoKm: nextKm,
         startOdoPhoto: stored,
-        lastActivityAt: new Date(),
+        // the moment the departure reading became usable — odometer gaps pair on
+        // this, not on startedAt (the row opens minutes or hours earlier)
+        ...(complete && !trip.startOdoAt ? { startOdoAt: now } : {}),
+        lastActivityAt: now,
         // a refused reading that now went through is "resolved", not "rejected"
         ...(km != null && trip.rejectedOdoKm != null ? { rejectedOdoResolvedAt: new Date() } : {}),
       },
@@ -691,6 +695,7 @@ export class FerryService {
         vehicleId: newVehicleId,
         startOdoKm: startKm,
         endOdoKm: endKm,
+        ...(startKm != null && !trip.startOdoAt ? { startOdoAt: new Date() } : {}),
         correctedById: actor.userId ?? null,
         correctedAt: new Date(),
         correctionNote: note,

@@ -1503,6 +1503,11 @@ model FerryTrip {
   startOdoKm Int?
   /// UUID.ext under UPLOAD_PATH/ferry — written together with the photo
   startOdoPhoto String?
+  /// When the departure reading actually arrived (number + photo). `startedAt`
+  /// is only when the row was opened — the driver can send the reading much
+  /// later, and odometer gaps must pair on this or a late photo looks like a
+  /// seven-minute 31 km run.
+  startOdoAt  DateTime?
   endedAt     DateTime?
   endOdoKm    Int?
   endOdoPhoto String?

@@ -72,6 +72,7 @@ export class OdometerGapsService {
           ...vehicleWhere,
           OR: [
             { startedAt: { gte: from, lte: to } },
+            { startOdoAt: { gte: from, lte: to } },
             { endedAt: { gte: from, lte: to } },
           ],
         },
@@ -79,6 +80,7 @@ export class OdometerGapsService {
           id: true,
           vehicleId: true,
           startedAt: true,
+          startOdoAt: true,
           startOdoKm: true,
           endedAt: true,
           endOdoKm: true,
@@ -112,8 +114,10 @@ export class OdometerGapsService {
     for (const f of ferry) {
       const vehicleNo = f.vehicle?.vehicleNo ?? '';
       const label = `Ferry · ${f.driver?.name ?? 'driver'}`;
-      if (f.startOdoKm != null && inWindow(f.startedAt)) {
-        out.push({ vehicleId: f.vehicleId, vehicleNo, at: f.startedAt, km: f.startOdoKm, source: 'FERRY_START', tripKind: 'FERRY', tripId: f.id, label });
+      // the reading is stamped with when it arrived, not when the row opened
+      const startAt = f.startOdoAt ?? f.startedAt;
+      if (f.startOdoKm != null && inWindow(startAt)) {
+        out.push({ vehicleId: f.vehicleId, vehicleNo, at: startAt, km: f.startOdoKm, source: 'FERRY_START', tripKind: 'FERRY', tripId: f.id, label });
       }
       if (f.endOdoKm != null && inWindow(f.endedAt)) {
         out.push({ vehicleId: f.vehicleId, vehicleNo, at: f.endedAt as Date, km: f.endOdoKm, source: 'FERRY_END', tripKind: 'FERRY', tripId: f.id, label });
@@ -144,13 +148,13 @@ export class OdometerGapsService {
       Array<{ vehicleId: string; vehicleNo: string; at: Date; km: number; source: string; kind: string; tripId: string; label: string }>
     >`
       WITH r AS (
-        SELECT v.id AS "vehicleId", v."vehicleNo", f."startedAt" AS at, f."startOdoKm" AS km,
+        SELECT v.id AS "vehicleId", v."vehicleNo", COALESCE(f."startOdoAt", f."startedAt") AS at, f."startOdoKm" AS km,
                'FERRY_START' AS source, 'FERRY' AS kind, f.id AS "tripId",
                'Ferry · ' || COALESCE(d.name, 'driver') AS label
         FROM ferry_trips f
         JOIN vehicles v ON v.id = f."vehicleId"
         LEFT JOIN drivers d ON d.id = f."driverId"
-        WHERE f."startOdoKm" IS NOT NULL AND f."startedAt" < ${from}
+        WHERE f."startOdoKm" IS NOT NULL AND COALESCE(f."startOdoAt", f."startedAt") < ${from}
         UNION ALL
         SELECT v.id, v."vehicleNo", f."endedAt", f."endOdoKm",
                'FERRY_END', 'FERRY', f.id,
