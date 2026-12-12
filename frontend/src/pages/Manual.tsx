@@ -74,6 +74,15 @@ function ManualBody({ html }: { html: string }) {
         fig.after(p);
         for (const n of strays) n.parentNode?.removeChild(n);
       }
+      // A figure can also land INSIDE a heading (<h3><figure>...</figure></h3>)
+      // when the caret was in a heading at insert time. A block figure does not
+      // belong inside a heading: lift it out so it renders (and floats) as a block.
+      const parentTag = fig.parentElement?.tagName.toLowerCase() ?? '';
+      if (/^h[1-6]$/.test(parentTag) && fig.parentElement) {
+        const host = fig.parentElement;
+        host.after(fig);
+        if (!host.textContent?.trim() && !host.querySelector('img')) host.remove();
+      }
       // A heading/paragraph typed right after the figure can land inside it,
       // wrapped in EXTRA <figcaption> elements (caret still in the caption).
       // Only that case is rescued: unwrap the extra captions and move their
