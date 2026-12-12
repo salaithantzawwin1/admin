@@ -1,7 +1,7 @@
 import { Body, Controller, ConflictException, Delete, Get, Param, Patch, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsInt, IsOptional, IsString, MaxLength, Max, Min, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsInt, IsOptional, IsString, Matches, MaxLength, Max, Min, ValidateNested } from 'class-validator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RequirePermissions } from '../auth/permissions.guard';
 import { PERMISSIONS } from '../auth/permissions';
@@ -121,6 +121,11 @@ class TimetableDto {
   @IsOptional() @IsArray() workDays?: number[];
 }
 
+class FleetOdoStartDto {
+  /** YYYY-MM-DD, or null/omitted to clear it. */
+  @IsOptional() @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Pick a valid date (YYYY-MM-DD)' }) date?: string | null;
+}
+
 class FleetBufferDto {
   /** Hand-back buffer in minutes (0–240). */
   @IsInt() @Min(0) @Max(240) minutes!: number;
@@ -156,6 +161,19 @@ export class SettingsController {
   async setFleetBuffer(@Body() dto: FleetBufferDto, @Req() req) {
     const minutes = await this.timetable.setFleetBufferMinutes(dto.minutes, { userId: req.user.id, username: req.user.username });
     return { minutes };
+  }
+
+  /** The day real fleet use started — Odometer gaps never compare earlier readings. */
+  @Get('fleet-odometer-start')
+  async getFleetOdoStart() {
+    return { date: await this.timetable.odometerStartDate() };
+  }
+
+  @RequirePermissions(PERMISSIONS.USERS_MANAGE)
+  @Put('fleet-odometer-start')
+  async setFleetOdoStart(@Body() dto: FleetOdoStartDto, @Req() req) {
+    const date = await this.timetable.setOdometerStartDate(dto.date ?? null, { userId: req.user.id, username: req.user.username });
+    return { date };
   }
 
   @RequirePermissions(PERMISSIONS.USERS_MANAGE)

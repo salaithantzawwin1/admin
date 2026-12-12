@@ -12,7 +12,7 @@
  * Run: cd backend && node -r ts-node/register/transpile-only test/odometer-gaps.test.ts
  */
 const assert = require('assert');
-import { OdoReading, computeOdoGaps, tripWindows } from '../src/cars/odometer-gaps.logic';
+import { OdoReading, computeOdoGaps, gapsStartingFrom, tripWindows, yangonDateString, yangonDayStart } from '../src/cars/odometer-gaps.logic';
 
 let passed = 0;
 const failures: string[] = [];
@@ -184,6 +184,29 @@ test('rows are newest first and carry a stable key', () => {
   assert.ok(gaps[0].toAt > gaps[1].toAt, 'newest gap first');
   assert.strictEqual(gaps[0].vehicleNo, 'Vehicle B');
   assert.ok(gaps.every((g) => g.key === `${g.vehicleId}|${g.fromAt}|${g.toAt}`));
+});
+
+test('the go-live day starts at 00:00 Yangon (UTC+06:30)', () => {
+  assert.strictEqual(yangonDayStart('2026-12-07'), Date.parse('2026-12-07T00:00:00+06:30'));
+  assert.strictEqual(yangonDateString(Date.parse('2026-12-07T00:00:00+06:30')), '2026-12-07');
+  assert.strictEqual(yangonDayStart('07/12/2026'), null);
+  assert.strictEqual(yangonDayStart('2026-13-40'), null);
+});
+
+test('a gap that starts before go-live is dropped; one after it stays', () => {
+  const goLive = yangonDayStart('2026-12-07')!;
+  const before = computeOdoGaps([
+    reading('vA', '2026-11-19T03:00:00Z', 341_703, 'CAR_END', 'CAR', 'old'),
+    reading('vA', '2026-12-09T03:00:00Z', 342_315, 'CAR_START', 'CAR', 'new'),
+  ]);
+  assert.strictEqual(before.length, 1);
+  assert.deepStrictEqual(gapsStartingFrom(before, goLive), [], 'trial reading must not become a gap');
+
+  const after = computeOdoGaps([
+    reading('vA', '2026-12-08T03:00:00Z', 342_000, 'CAR_END', 'CAR', 'a'),
+    reading('vA', '2026-12-09T03:00:00Z', 342_315, 'CAR_START', 'CAR', 'b'),
+  ]);
+  assert.strictEqual(gapsStartingFrom(after, goLive).length, 1, 'a real December gap is kept');
 });
 
 console.log(`\n${passed} passed, ${failures.length} failed`);

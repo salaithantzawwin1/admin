@@ -201,6 +201,10 @@ export default function Settings() {
   // ---------- Fleet (hand-back buffer) state ----------
   const [fleetBuffer, setFleetBuffer] = useState<number | null>(null);
   const [fleetMsg, setFleetMsg] = useState('');
+  // Fleet odometer counting start — the day real use began (trial data stays out of gaps)
+  const [odoStart, setOdoStart] = useState<string | null>(null);
+  const [odoStartMsg, setOdoStartMsg] = useState('');
+  const [odoStartBusy, setOdoStartBusy] = useState(false);
   const [fleetError, setFleetError] = useState('');
 
   // ---------- Approval Workflows (amount bands, design §8) state ----------
@@ -340,11 +344,28 @@ export default function Settings() {
     }
   };
 
+  const saveOdoStart = async (date: string | null) => {
+    setOdoStartMsg('');
+    setOdoStartBusy(true);
+    try {
+      const saved = await api<{ date: string | null }>('/settings/fleet-odometer-start', { method: 'PUT', body: { date } });
+      setOdoStart(saved.date);
+      setOdoStartMsg(saved.date ? `Saved — Odometer gaps counts from ${saved.date}.` : 'Cleared — Odometer gaps counts every reading again.');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not save the start date', 'error');
+    } finally {
+      setOdoStartBusy(false);
+    }
+  };
+
   // ---------- Fleet (hand-back buffer) ----------
   useEffect(() => {
     if (tab !== 'fleet') return;
     const still = fleetBufLatest.begin();
     api<number>('/settings/fleet-buffer').then((m) => { if (still()) setFleetBuffer(m); }).catch(() => { if (still()) setFleetBuffer(30); });
+    api<{ date: string | null }>('/settings/fleet-odometer-start')
+      .then((r) => { if (still()) setOdoStart(r.date); })
+      .catch(() => { if (still()) setOdoStart(null); });
     return () => { fleetBufLatest.cancel(); };
   }, [tab, fleetBufLatest]);
 
@@ -1147,6 +1168,37 @@ export default function Settings() {
           <Button onClick={saveFleetBuffer} disabled={fleetBuffer == null || fleetBuffer < 0 || fleetBuffer > 240}>Save</Button>
         </div>
         )}
+      </div>
+      )}
+
+      {/* ---------- Tab: Fleet (odometer counting start) ---------- */}
+      {tab === 'fleet' && (
+      <div className="bg-white rounded-xl border border-gray-200/80 shadow-card p-5 mb-5">
+        <div className="flex items-center justify-between mb-1">
+          <h2 className="font-semibold text-gray-800">Fleet — odometer counting starts</h2>
+          {odoStart && <Badge color="blue">{odoStart}</Badge>}
+        </div>
+        <p className="text-sm text-gray-500 mb-4">
+          The day the fleet started recording odometers for real. Fleet → Odometer gaps only compares readings from
+          this day onward, so trial or testing trips before it can never look like an unlogged run. Leave it empty to
+          compare every reading.
+        </p>
+        {odoStartMsg && <div className="mb-3 text-sm text-green-700 bg-green-50 rounded-lg px-3 py-2">{odoStartMsg}</div>}
+        <div className="flex flex-wrap items-end gap-3">
+          <div>
+            <label htmlFor="settings-odo-start" className="block text-xs text-gray-500 mb-1">Counting from</label>
+            <Input
+              id="settings-odo-start"
+              type="date"
+              value={odoStart ?? ''}
+              max={new Date(Date.now() + 6.5 * 3600000).toISOString().slice(0, 10)}
+              onChange={(e) => setOdoStart(e.target.value || null)}
+              className="!w-44"
+            />
+          </div>
+          <Button onClick={() => saveOdoStart(odoStart)} disabled={odoStartBusy || !odoStart}>{odoStartBusy ? 'Saving…' : 'Save'}</Button>
+          <Button variant="ghost" onClick={() => saveOdoStart(null)} disabled={odoStartBusy || !odoStart}>Clear</Button>
+        </div>
       </div>
       )}
 

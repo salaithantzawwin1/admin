@@ -3,7 +3,8 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { Actor } from '../org/org.service';
-import { OdoGap, OdoReading, computeOdoGaps, gapKey } from './odometer-gaps.logic';
+import { OdoGap, OdoReading, computeOdoGaps, gapKey, gapsStartingFrom, yangonDateString, yangonDayStart } from './odometer-gaps.logic';
+import { TimetableService } from '../settings/timetable.service';
 
 export interface GapNoteInput {
   vehicleId: string;
@@ -48,7 +49,7 @@ const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
  */
 @Injectable()
 export class OdometerGapsService {
-  constructor(private prisma: PrismaService, private audit: AuditService) {}
+  constructor(private prisma: PrismaService, private audit: AuditService, private timetable: TimetableService) {}
 
   private range(fromQ?: string, toQ?: string) {
     const nowY = Date.now() + YANGON_OFFSET_MS;
@@ -193,7 +194,16 @@ export class OdometerGapsService {
   }
 
   async list(query: GapListQuery) {
-    const { from, to, fromStr, toStr } = this.range(query.from, query.to);
+    const asked = this.range(query.from, query.to);
+    // Company go-live: before this day the fleet was still on trial data, so a
+    // reading from the trial must never be paired with a real one.
+    const countingFrom = await this.timetable.odometerStartDate();
+    const countingMs = countingFrom ? yangonDayStart(countingFrom) : null;
+    let from = asked.from;
+    if (countingMs != null && countingMs > from.getTime()) from = new Date(countingMs);
+    const fromStr = yangonDateString(from.getTime());
+    const to = asked.to;
+    const toStr = asked.toStr;
     const inWindow = await this.readings(from, to, query.vehicleId);
     const vehicleIds = Array.from(new Set(inWindow.map((r) => r.vehicleId)));
     const boundary = await this.boundaryReadings(vehicleIds, from);
@@ -211,10 +221,11 @@ export class OdometerGapsService {
 
     const fromMs = from.getTime();
     const toMs = to.getTime();
-    const gaps = computeOdoGaps(all).filter((g) => {
+    let gaps = computeOdoGaps(all).filter((g) => {
       const ms = Date.parse(g.toAt);
       return ms >= fromMs && ms <= toMs;
     });
+    if (countingMs != null) gaps = gapsStartingFrom(gaps, countingMs);
 
     const gapVehicleIds = Array.from(new Set(gaps.map((g) => g.vehicleId)));
     const notes = gapVehicleIds.length
@@ -241,6 +252,7 @@ export class OdometerGapsService {
     return {
       items,
       range: { from: fromStr, to: toStr },
+      countingFrom,
       summary: {
         open: open.length,
         explained: items.length - open.length,

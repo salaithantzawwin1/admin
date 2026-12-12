@@ -53,6 +53,29 @@ export interface OdoGap {
 /** A start sorts before an end when both readings share a timestamp. */
 const rank = (s: OdoSource) => (s.endsWith('START') ? 0 : 1);
 
+/** Asia/Yangon is UTC+06:30 (no daylight saving). */
+export const YANGON_OFFSET_MS = 6.5 * 3_600_000;
+
+/** 00:00 of a YYYY-MM-DD in Yangon, in ms; null when the string is not a day. */
+export function yangonDayStart(dateStr: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const ms = Date.parse(`${dateStr}T00:00:00+06:30`);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/** YYYY-MM-DD (Yangon) for a millisecond timestamp. */
+export function yangonDateString(ms: number): string {
+  return new Date(ms + YANGON_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+/**
+ * Drop pairs that begin before the day the fleet started counting for real.
+ * A test drive in November must not become a gap against a December reading.
+ */
+export function gapsStartingFrom(gaps: OdoGap[], fromMs: number): OdoGap[] {
+  return gaps.filter((g) => Date.parse(g.fromAt) >= fromMs);
+}
+
 export function gapKey(vehicleId: string, fromAt: string, toAt: string): string {
   return `${vehicleId}|${fromAt}|${toAt}`;
 }

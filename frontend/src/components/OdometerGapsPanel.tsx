@@ -31,6 +31,7 @@ interface GapItem {
 interface GapResponse {
   items: GapItem[];
   range: { from: string; to: string };
+  countingFrom: string | null;
   summary: { open: number; explained: number; openKm: number; reversed: number };
 }
 
@@ -158,6 +159,11 @@ export function OdometerGapsPanel({ canExplain }: { canExplain: boolean }) {
           <span className="inline-flex items-center gap-1 rounded-full border border-gray-200 bg-white px-2.5 py-1 text-gray-600">
             Open distance <b>{km(summary?.openKm ?? 0)} km</b>
           </span>
+          {data?.countingFrom && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-blue-800">
+              Counting from <b>{data.countingFrom}</b>
+            </span>
+          )}
           {!!summary?.reversed && (
             <span className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-1 text-red-700">
               Backwards <b>{summary.reversed}</b>

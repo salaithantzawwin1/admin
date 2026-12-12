@@ -46,6 +46,8 @@ export const DEFAULT_TIMETABLE: CompanyTimetable = {
 const KEY = 'timetable.company';
 /** Settings key for the fleet hand-back buffer (feature: "likely free from ~end+buffer"). */
 const FLEET_BUFFER_KEY = 'fleet.bufferMinutes';
+/** Settings key: the day the fleet started recording odometers for real. */
+const FLEET_ODO_START_KEY = 'fleet.odometerStartDate';
 /** Default hand-back buffer shown/used when nothing is configured (30 min). */
 export const DEFAULT_FLEET_BUFFER_MINUTES = 30;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -119,6 +121,51 @@ export class TimetableService {
    * The fleet availability card and the conflict pre-warning show
    * "likely free from ~end + buffer". Stored under `fleet.bufferMinutes`.
    */
+  /**
+   * The day real fleet use started (YYYY-MM-DD, Asia/Yangon), or null.
+   *
+   * Readings before it are trial/testing data: the Odometer gaps page must not
+   * compare them with the real ones, or one test trip becomes a huge "gap".
+   */
+  async odometerStartDate(): Promise<string | null> {
+    const row = await this.prisma.systemSetting.findUnique({ where: { key: FLEET_ODO_START_KEY } }).catch(() => null);
+    if (!row?.value) return null;
+    try {
+      const parsed = JSON.parse(row.value) as { date?: unknown };
+      const date = typeof parsed?.date === 'string' ? parsed.date : null;
+      return date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Set (or clear, with null) the odometer counting start date. Audited. */
+  async setOdometerStartDate(date: string | null, actor: { userId: string; username: string }): Promise<string | null> {
+    const before = await this.odometerStartDate();
+    if (date !== null) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new BadRequestException('Pick a valid date (YYYY-MM-DD)');
+      const ms = Date.parse(`${date}T00:00:00+06:30`);
+      if (Number.isNaN(ms)) throw new BadRequestException('Pick a valid date');
+      if (ms > Date.now() + 86_400_000) throw new BadRequestException('The start date cannot be in the future');
+    }
+    const value = JSON.stringify({ date });
+    await this.prisma.systemSetting.upsert({
+      where: { key: FLEET_ODO_START_KEY },
+      create: { key: FLEET_ODO_START_KEY, value },
+      update: { value },
+    });
+    await this.audit.log({
+      userId: actor.userId,
+      username: actor.username,
+      action: date ? 'FLEET_ODOMETER_START_SET' : 'FLEET_ODOMETER_START_CLEARED',
+      module: 'CARS',
+      recordId: FLEET_ODO_START_KEY,
+      oldValue: { date: before },
+      newValue: { date },
+    });
+    return date;
+  }
+
   async fleetBufferMinutes(): Promise<number> {
     const row = await this.prisma.systemSetting.findUnique({ where: { key: FLEET_BUFFER_KEY } });
     const n = row?.value == null ? NaN : Number(JSON.parse(row.value));
