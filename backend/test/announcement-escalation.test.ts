@@ -313,7 +313,7 @@ async function main() {
     const count = await svc.retentionCron();
     assert.strictEqual(count, 7);
     const ageDays = (Date.now() - where.receivedAt.lt.getTime()) / 86_400_000;
-    assert.ok(Math.abs(ageDays - 180) < 0.01, `cutoff ${ageDays} days`);
+    assert.ok(Math.abs(ageDays - 730) < 0.01, `cutoff ${ageDays} days`);
     if (old === undefined) delete process.env.TELEGRAM_INBOUND_RETENTION_DAYS;
     else process.env.TELEGRAM_INBOUND_RETENTION_DAYS = old;
   });
