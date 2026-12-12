@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { NavGlyph, type NavIconName } from '../components/NavIcons';
 import { api, ApiError, getToken, hasPermission } from '../api';

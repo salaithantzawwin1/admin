@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, fetchAll, hasPermission } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
