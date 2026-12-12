@@ -203,36 +203,81 @@ export class MessagesService {
         : source === 'direct'
           ? { announcementId: null, handledBy: { in: ['GENERAL', 'ANNOUNCEMENT_REPLY'] } }
           : {};
-    const rows = await this.prisma.telegramInboundMessage.findMany({
+
+    // Bounded work, however long the table lives:
+    //  1. groupBy gives each chat's total + unread + last time in one pass;
+    //  2. only the newest chats (CONV_LIST_MAX) reach the next step;
+    //  3. per chat we fetch only its newest row (preview/identity) plus its
+    //     newest IN row (the partner — an OUT row names the admin, not them).
+    // Chats are therefore read in at most CONV_LIST_MAX small queries, never
+    // by loading every stored message.
+    const CONV_LIST_MAX = 100;
+    const groups = await this.prisma.telegramInboundMessage.groupBy({
+      by: ['chatId', 'state'],
       where,
-      orderBy: [{ receivedAt: 'desc' }],
-      select: {
-        chatId: true,
-        userId: true,
-        driverId: true,
-        senderName: true,
-        text: true,
-        documentName: true,
-        kind: true,
-        state: true,
-        direction: true,
-        receivedAt: true,
-      },
+      _count: { _all: true },
+      _max: { receivedAt: true },
     });
-    const byChat = new Map<string, typeof rows>();
-    for (const r of rows) {
-      const list = byChat.get(r.chatId) ?? [];
-      list.push(r);
-      byChat.set(r.chatId, list);
+    const perChat = new Map<string, { total: number; unread: number; lastAt: Date | null }>();
+    for (const g of groups) {
+      const agg = perChat.get(g.chatId) ?? { total: 0, unread: 0, lastAt: null };
+      agg.total += g._count._all;
+      if (g.state === 'NEW') agg.unread += g._count._all;
+      const last = g._max.receivedAt;
+      if (last && (!agg.lastAt || last > agg.lastAt)) agg.lastAt = last;
+      perChat.set(g.chatId, agg);
     }
+    const chatIds = [...perChat.entries()]
+      .sort((a, b) => (b[1].lastAt?.getTime() ?? 0) - (a[1].lastAt?.getTime() ?? 0))
+      .slice(0, CONV_LIST_MAX)
+      .map(([chatId]) => chatId);
+
+    const rowSelect = {
+      chatId: true,
+      userId: true,
+      driverId: true,
+      senderName: true,
+      text: true,
+      documentName: true,
+      kind: true,
+      direction: true,
+      receivedAt: true,
+    } as const;
+    const [latestRows, inboundRows] = await Promise.all([
+      Promise.all(
+        chatIds.map((chatId) =>
+          this.prisma.telegramInboundMessage.findFirst({
+            where: { ...where, chatId },
+            orderBy: [{ receivedAt: 'desc' }],
+            select: rowSelect,
+          }),
+        ),
+      ),
+      Promise.all(
+        chatIds.map((chatId) =>
+          this.prisma.telegramInboundMessage.findFirst({
+            where: { ...where, chatId, direction: 'IN' },
+            orderBy: [{ receivedAt: 'desc' }],
+            select: rowSelect,
+          }),
+        ),
+      ),
+    ]);
+    const latestByChat = new Map<string, (typeof latestRows)[number]>();
+    const inboundByChat = new Map<string, (typeof inboundRows)[number]>();
+    chatIds.forEach((chatId, i) => {
+      const latest = latestRows[i];
+      if (latest) latestByChat.set(chatId, latest);
+      const inbound = inboundRows[i];
+      if (inbound) inboundByChat.set(chatId, inbound);
+    });
+
     const userIds = new Set<string>();
     const driverIds = new Set<string>();
-    for (const list of byChat.values()) {
-      for (const r of list) {
-        if (r.direction === 'OUT') continue;
-        if (r.userId) userIds.add(r.userId);
-        if (r.driverId) driverIds.add(r.driverId);
-      }
+    for (const r of inboundByChat.values()) {
+      if (!r) continue;
+      if (r.userId) userIds.add(r.userId);
+      if (r.driverId) driverIds.add(r.driverId);
     }
     type ConvUser = {
       id: string;
@@ -253,7 +298,7 @@ export class MessagesService {
               employee: { select: { department: { select: { name: true } } } },
               userRoles: { select: { role: { select: { name: true } } } },
             },
-          }) as Promise<ConvUser[]>)
+          }) as unknown as Promise<ConvUser[]>)
         : Promise.resolve([] as ConvUser[]),
       driverIds.size
         ? (this.prisma.driver.findMany({
@@ -264,28 +309,59 @@ export class MessagesService {
     ]);
     const userById = new Map(users.map((u) => [u.id, u]));
     const driverById = new Map(drivers.map((d) => [d.id, d]));
-    const userByChat = new Map(users.filter((u) => u.telegramChatId).map((u) => [u.telegramChatId as string, u]));
-    const driverByChat = new Map(drivers.filter((d) => d.telegramChatId).map((d) => [d.telegramChatId as string, d]));
+    // Chats whose newest IN row names nobody linked (or that only ever got an
+    // OUT row): resolve the partner by the account behind the chatId. Resolve
+    // the chatIds we do not know yet in one bounded lookup each.
+    const knownUserChats = new Set(users.filter((u) => u.telegramChatId).map((u) => u.telegramChatId as string));
+    const unknownChats = chatIds.filter((id) => {
+      const r = inboundByChat.get(id);
+      return !(r?.userId || r?.driverId) && !knownUserChats.has(id);
+    });
+    const fallbackUsers = unknownChats.length
+      ? ((await this.prisma.user.findMany({
+          where: { telegramChatId: { in: unknownChats } },
+          select: {
+            id: true,
+            fullName: true,
+            telegramChatId: true,
+            employee: { select: { department: { select: { name: true } } } },
+            userRoles: { select: { role: { select: { name: true } } } },
+          },
+        })) as unknown as ConvUser[])
+      : [];
+    const fallbackDrivers = unknownChats.length
+      ? await this.prisma.driver.findMany({
+          where: { telegramChatId: { in: unknownChats } },
+          select: { id: true, name: true, telegramChatId: true },
+        })
+      : [];
+    const userByChat = new Map<string, ConvUser>();
+    for (const u of [...users, ...fallbackUsers]) if (u.telegramChatId) userByChat.set(u.telegramChatId, u);
+    const driverByChat = new Map<string, ConvDriver>();
+    for (const d of [...drivers, ...fallbackDrivers]) if (d.telegramChatId) driverByChat.set(d.telegramChatId, d);
 
-    const previewOf = (r: (typeof rows)[number]) =>
+    const previewOf = (r: NonNullable<(typeof latestRows)[number]>) =>
       (r.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 120) ||
       (r.kind === 'DOCUMENT' ? r.documentName ?? 'Document' : 'Photo');
 
-    return [...byChat.entries()]
-      .map(([chatId, list]) => {
-        // rows are newest-first: list[0] is the chat's latest message
-        const inbound = list.find((r) => r.direction !== 'OUT');
+    return chatIds
+      .map((chatId) => {
+        const agg = perChat.get(chatId)!;
+        const latest = latestByChat.get(chatId);
+        const inbound = inboundByChat.get(chatId);
         const userRow = inbound?.userId ? userById.get(inbound.userId) : undefined;
         const driverRow = inbound?.driverId ? driverById.get(inbound.driverId) : undefined;
         const fallbackUser = userRow ?? userByChat.get(chatId);
         const fallbackDriver = driverRow ?? driverByChat.get(chatId);
         const partnerId = userRow?.id ?? driverRow?.id ?? fallbackUser?.id ?? fallbackDriver?.id ?? chatId;
         const name =
-          userRow?.fullName ?? driverRow?.name ?? fallbackUser?.fullName ?? fallbackDriver?.name ?? inbound?.senderName ?? 'Unknown sender';
+          userRow?.fullName ?? driverRow?.name ?? fallbackUser?.fullName ?? fallbackDriver?.name ?? inbound?.senderName ?? latest?.senderName ?? 'Unknown sender';
         const subtitle =
           userRow?.employee?.department?.name ??
           (userRow?.userRoles?.map((r) => r.role.name.replace(/_/g, ' ')).join(', ') || null) ??
-          (driverRow ? 'Driver' : fallbackDriver ? 'Driver' : null);
+          fallbackUser?.employee?.department?.name ??
+          (fallbackUser?.userRoles?.map((r) => r.role.name.replace(/_/g, ' ')).join(', ') || null) ??
+          (driverRow || fallbackDriver ? 'Driver' : null);
         return {
           chatId,
           kind: (driverRow || fallbackDriver ? 'driver' : 'user') as 'user' | 'driver',
@@ -293,13 +369,13 @@ export class MessagesService {
           name,
           subtitle,
           linked: !!(userRow || driverRow || fallbackUser || fallbackDriver),
-          preview: previewOf(list[0]),
-          lastAt: list[0].receivedAt,
-          total: list.length,
-          unread: list.filter((r) => r.state === 'NEW').length,
+          preview: latest ? previewOf(latest) : '',
+          lastAt: agg.lastAt,
+          total: agg.total,
+          unread: agg.unread,
         };
       })
-      .sort((x, y) => y.lastAt.getTime() - x.lastAt.getTime());
+      .sort((x, y) => (y.lastAt?.getTime() ?? 0) - (x.lastAt?.getTime() ?? 0));
   }
 
   async threads() {
