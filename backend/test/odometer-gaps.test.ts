@@ -3,14 +3,16 @@
  * one car is unaccounted for.
  *
  * Ferry trips and car assignments both write readings on the same counter. The
- * only distance a trip accounts for is its own start -> its own end. Everything
- * else that moves the counter forward is usage nobody logged and must reach the
- * Fleet → Odometer gaps page; a backwards reading is a data problem.
+ * distance is accounted for when a trip of that car covers the whole interval:
+ * its own start -> end, or an overlapping trip that was still open on both
+ * points (two trips on one car can run at the same time). Everything else that
+ * moves the counter forward is usage nobody logged; a backwards reading is a
+ * data problem.
  *
  * Run: cd backend && node -r ts-node/register/transpile-only test/odometer-gaps.test.ts
  */
 const assert = require('assert');
-import { OdoReading, computeOdoGaps } from '../src/cars/odometer-gaps.logic';
+import { OdoReading, computeOdoGaps, tripWindows } from '../src/cars/odometer-gaps.logic';
 
 let passed = 0;
 const failures: string[] = [];
@@ -68,6 +70,60 @@ test('ferry return 2000 km then car start 2500 km is a +500 gap', () => {
   assert.strictEqual(gaps[0].fromKm, 2000);
   assert.strictEqual(gaps[0].toKm, 2500);
   assert.strictEqual(gaps[0].vehicleNo, 'Vehicle A');
+});
+
+test('two overlapping trips do not create a false gap between their readings', () => {
+  // Trip A runs 08:00 -> 17:00. Trip B starts while A is still out, 11:00, and
+  // returns at 13:00. Readings interleave: 1000 (A start), 1100 (B start),
+  // 1200 (B end), 2000 (A end). None of the differences is an unlogged run.
+  const readings = [
+    reading('vA', '2026-12-05T08:00:00Z', 1000, 'CAR_START', 'CAR', 'a'),
+    reading('vA', '2026-12-05T11:00:00Z', 1100, 'CAR_START', 'CAR', 'b'),
+    reading('vA', '2026-12-05T13:00:00Z', 1200, 'CAR_END', 'CAR', 'b'),
+    reading('vA', '2026-12-05T17:00:00Z', 2000, 'CAR_END', 'CAR', 'a'),
+  ];
+  assert.deepStrictEqual(computeOdoGaps(readings), []);
+});
+
+test('a one-reading trip cannot absorb a later gap', () => {
+  // Trip B only has a start (its return never arrived) — it cannot prove that
+  // the distance from 1100 to 1200 belongs to it.
+  const gaps = computeOdoGaps([
+    reading('vA', '2026-12-05T08:00:00Z', 1000, 'CAR_START', 'CAR', 'a'),
+    reading('vA', '2026-12-05T10:00:00Z', 1050, 'CAR_END', 'CAR', 'a'),
+    reading('vA', '2026-12-05T11:00:00Z', 1100, 'CAR_START', 'CAR', 'b'),
+    reading('vA', '2026-12-05T13:00:00Z', 1200, 'FERRY_START', 'FERRY', 'f1'),
+  ]);
+  const intoFerry = gaps.find((g) => g.toKm === 1200);
+  assert.ok(intoFerry, 'the 1100 -> 1200 jump is still a gap');
+  assert.strictEqual(intoFerry!.gapKm, 100);
+  assert.strictEqual(intoFerry!.fromSource, 'CAR_START');
+});
+
+test('the gap after the overlapping trips closed is still reported', () => {
+  const gaps = computeOdoGaps([
+    reading('vA', '2026-12-05T08:00:00Z', 1000, 'CAR_START', 'CAR', 'a'),
+    reading('vA', '2026-12-05T11:00:00Z', 1100, 'CAR_START', 'CAR', 'b'),
+    reading('vA', '2026-12-05T13:00:00Z', 1200, 'CAR_END', 'CAR', 'b'),
+    reading('vA', '2026-12-05T17:00:00Z', 2000, 'CAR_END', 'CAR', 'a'),
+    reading('vA', '2026-12-06T09:00:00Z', 2100, 'CAR_START', 'CAR', 'c'),
+  ]);
+  assert.strictEqual(gaps.length, 1);
+  assert.strictEqual(gaps[0].gapKm, 100);
+  assert.strictEqual(gaps[0].fromKm, 2000);
+  assert.strictEqual(gaps[0].toKm, 2100);
+});
+
+test('trip windows only exist for trips with both a start and an end', () => {
+  const windows = tripWindows([
+    reading('vA', '2026-12-05T08:00:00Z', 1000, 'CAR_START', 'CAR', 'a'),
+    reading('vA', '2026-12-05T17:00:00Z', 2000, 'CAR_END', 'CAR', 'a'),
+    reading('vA', '2026-12-06T08:00:00Z', 2100, 'FERRY_START', 'FERRY', 'f1'),
+  ]);
+  assert.strictEqual(windows.length, 1);
+  assert.strictEqual(windows[0].vehicleId, 'vA');
+  assert.strictEqual(windows[0].start, d('2026-12-05T08:00:00Z').getTime());
+  assert.strictEqual(windows[0].end, d('2026-12-05T17:00:00Z').getTime());
 });
 
 test('car trip start -> back is accounted for, but the next trip start is checked', () => {

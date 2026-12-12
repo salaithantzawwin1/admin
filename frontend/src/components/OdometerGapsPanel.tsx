@@ -29,6 +29,7 @@ interface GapItem {
 
 interface GapResponse {
   items: GapItem[];
+  range: { from: string; to: string };
   summary: { open: number; explained: number; openKm: number; reversed: number };
 }
 
@@ -41,11 +42,16 @@ const SOURCE_LABEL: Record<Source, string> = {
 
 const km = (n: number) => n.toLocaleString();
 
+/** YYYY-MM-DD in Yangon (UTC+06:30), `back` days before today. */
+function yangonDay(back = 0): string {
+  return new Date(Date.now() + 6.5 * 3_600_000 - back * 86_400_000).toISOString().slice(0, 10);
+}
+
 /**
  * Fleet → Odometer gaps. One row = two consecutive readings of the same car and
  * the distance between them that no ferry trip / car assignment accounts for.
  * Administration writes the reason here; the readings themselves are never
- * edited from this page.
+ * edited from this page. Each load is limited to a date window.
  */
 export function OdometerGapsPanel({ canExplain }: { canExplain: boolean }) {
   const [data, setData] = useState<GapResponse | null>(null);
@@ -53,20 +59,23 @@ export function OdometerGapsPanel({ canExplain }: { canExplain: boolean }) {
   const [error, setError] = useState('');
   const [q, setQ] = useState('');
   const [status, setStatus] = useState<'ALL' | 'OPEN' | 'EXPLAINED'>('ALL');
+  // 90 days by default — the page must not pull every reading the fleet ever made.
+  const [fromDay, setFromDay] = useState(() => yangonDay(89));
+  const [toDay, setToDay] = useState(() => yangonDay(0));
   const [target, setTarget] = useState<GapItem | null>(null);
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(() => {
     setLoading(true);
-    api<GapResponse>('/cars/odometer-gaps')
+    api<GapResponse>(`/cars/odometer-gaps?from=${fromDay}&to=${toDay}`)
       .then((res) => {
         setData(res);
         setError('');
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Could not load the odometer gaps'))
       .finally(() => setLoading(false));
-  }, []);
+  }, [fromDay, toDay]);
 
   useEffect(() => {
     load();
@@ -123,6 +132,7 @@ export function OdometerGapsPanel({ canExplain }: { canExplain: boolean }) {
   };
 
   const summary = data?.summary;
+  const rangeInvalid = !!fromDay && !!toDay && fromDay > toDay;
 
   return (
     <div>
@@ -144,29 +154,50 @@ export function OdometerGapsPanel({ canExplain }: { canExplain: boolean }) {
           )}
         </div>
         <div className="ms-auto flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1 text-xs text-gray-500">
+            From
+            <input
+              type="date"
+              value={fromDay}
+              max={toDay || undefined}
+              onChange={(e) => setFromDay(e.target.value)}
+              className="rounded-lg border border-gray-300 px-2 py-1.5 text-xs"
+            />
+          </label>
+          <label className="flex items-center gap-1 text-xs text-gray-500">
+            To
+            <input
+              type="date"
+              value={toDay}
+              min={fromDay || undefined}
+              onChange={(e) => setToDay(e.target.value)}
+              className="rounded-lg border border-gray-300 px-2 py-1.5 text-xs"
+            />
+          </label>
           <Input
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="Car no. or reason"
             aria-label="Search odometer gaps"
-            className="w-48"
+            className="w-44"
           />
           <Select value={status} onChange={(e) => setStatus(e.target.value as 'ALL' | 'OPEN' | 'EXPLAINED')} aria-label="Gap status">
             <option value="ALL">All</option>
             <option value="OPEN">Open</option>
             <option value="EXPLAINED">Explained</option>
           </Select>
-          <Button variant="ghost" onClick={load} disabled={loading}>
+          <Button variant="ghost" onClick={load} disabled={loading || rangeInvalid}>
             {loading ? 'Loading…' : 'Refresh'}
           </Button>
         </div>
       </div>
 
+      {rangeInvalid && <div className="mb-3 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">The start date is after the end date.</div>}
       {error && <div className="mb-3 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>}
 
       <Card>
         {items.length === 0 && !loading ? (
-          <Empty label="No odometer gaps — every distance between two readings of the same car is accounted for by a ferry trip or a car request." />
+          <Empty label={`No odometer gaps in this range (${data?.range.from ?? fromDay} → ${data?.range.to ?? toDay}).`} />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[900px] text-sm">
@@ -248,7 +279,8 @@ export function OdometerGapsPanel({ canExplain }: { canExplain: boolean }) {
 
       <p className="mt-2 text-[11.5px] text-gray-400">
         A gap is the distance between two readings of the same car that no ferry trip or car request accounts for — an
-        unlogged run or weekend use. A reason here explains the gap; it does not change any trip&apos;s distance.
+        unlogged run or weekend use. Distance covered while two trips ran at the same time is not counted as a gap. A
+        reason here explains the gap; it does not change any trip&apos;s distance.
       </p>
 
       {target && (

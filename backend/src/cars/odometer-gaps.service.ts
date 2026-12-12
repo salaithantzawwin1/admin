@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { Actor } from '../org/org.service';
@@ -28,23 +29,51 @@ export interface GapListQuery {
   q?: string;
 }
 
+/** The page opens on the last 90 days; a call can ask for another window. */
+const DEFAULT_DAYS = 90;
+const DAY_MS = 86_400_000;
+const YANGON_OFFSET_MS = 6.5 * 3_600_000;
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
 /**
- * Fleet → Odometer gaps (docs planning note): the distance between two
- * consecutive readings of the same car that no trip accounts for.
+ * Fleet → Odometer gaps: the distance between two consecutive readings of the
+ * same car that no trip accounts for.
  *
  * Read-only over the two writers (ferry trips, car assignments) plus one small
- * table of explanations. It never writes a reading and never touches
- * Vehicle.currentMileage — an explanation is a note, not usage.
+ * table of explanations. Every load is limited to a date window — the window
+ * itself, plus the one reading each car made just before it, so the first gap
+ * inside the window is still complete without pulling the car's whole history.
+ * It never writes a reading and never touches Vehicle.currentMileage: an
+ * explanation is a note, not usage.
  */
 @Injectable()
 export class OdometerGapsService {
   constructor(private prisma: PrismaService, private audit: AuditService) {}
 
-  private async readings(vehicleId?: string): Promise<OdoReading[]> {
-    const where = vehicleId ? { vehicleId } : {};
+  private range(fromQ?: string, toQ?: string) {
+    const nowY = Date.now() + YANGON_OFFSET_MS;
+    const toStr = toQ && DATE_ONLY.test(toQ) ? toQ : new Date(nowY).toISOString().slice(0, 10);
+    const fromStr =
+      fromQ && DATE_ONLY.test(fromQ) ? fromQ : new Date(nowY - (DEFAULT_DAYS - 1) * DAY_MS).toISOString().slice(0, 10);
+    const from = new Date(`${fromStr}T00:00:00+06:30`);
+    const to = new Date(`${toStr}T23:59:59.999+06:30`);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) throw new BadRequestException('Pick valid dates');
+    if (to.getTime() < from.getTime()) throw new BadRequestException('The start date is after the end date');
+    return { from, to, fromStr, toStr };
+  }
+
+  /** Readings inside the window only. */
+  private async readings(from: Date, to: Date, vehicleId?: string): Promise<OdoReading[]> {
+    const vehicleWhere = vehicleId ? { vehicleId } : {};
     const [ferry, cars] = await Promise.all([
       this.prisma.ferryTrip.findMany({
-        where,
+        where: {
+          ...vehicleWhere,
+          OR: [
+            { startedAt: { gte: from, lte: to } },
+            { endedAt: { gte: from, lte: to } },
+          ],
+        },
         select: {
           id: true,
           vehicleId: true,
@@ -57,7 +86,13 @@ export class OdometerGapsService {
         },
       }),
       this.prisma.carAssignment.findMany({
-        where,
+        where: {
+          ...vehicleWhere,
+          OR: [
+            { startOdoAt: { gte: from, lte: to } },
+            { endOdoAt: { gte: from, lte: to } },
+          ],
+        },
         select: {
           id: true,
           vehicleId: true,
@@ -71,42 +106,123 @@ export class OdometerGapsService {
       }),
     ]);
 
+    const inWindow = (at: Date | null) => !!at && at.getTime() >= from.getTime() && at.getTime() <= to.getTime();
     const out: OdoReading[] = [];
     for (const f of ferry) {
       const vehicleNo = f.vehicle?.vehicleNo ?? '';
       const label = `Ferry · ${f.driver?.name ?? 'driver'}`;
-      if (f.startOdoKm != null) {
+      if (f.startOdoKm != null && inWindow(f.startedAt)) {
         out.push({ vehicleId: f.vehicleId, vehicleNo, at: f.startedAt, km: f.startOdoKm, source: 'FERRY_START', tripKind: 'FERRY', tripId: f.id, label });
       }
-      if (f.endOdoKm != null && f.endedAt) {
-        out.push({ vehicleId: f.vehicleId, vehicleNo, at: f.endedAt, km: f.endOdoKm, source: 'FERRY_END', tripKind: 'FERRY', tripId: f.id, label });
+      if (f.endOdoKm != null && inWindow(f.endedAt)) {
+        out.push({ vehicleId: f.vehicleId, vehicleNo, at: f.endedAt as Date, km: f.endOdoKm, source: 'FERRY_END', tripKind: 'FERRY', tripId: f.id, label });
       }
     }
     for (const c of cars) {
       const vehicleNo = c.vehicle?.vehicleNo ?? '';
       const label = c.request?.docNumber ? `Car ${c.request.docNumber}` : 'Car request';
-      if (c.startOdoKm != null && c.startOdoAt) {
-        out.push({ vehicleId: c.vehicleId, vehicleNo, at: c.startOdoAt, km: c.startOdoKm, source: 'CAR_START', tripKind: 'CAR', tripId: c.id, label });
+      if (c.startOdoKm != null && inWindow(c.startOdoAt)) {
+        out.push({ vehicleId: c.vehicleId, vehicleNo, at: c.startOdoAt as Date, km: c.startOdoKm, source: 'CAR_START', tripKind: 'CAR', tripId: c.id, label });
       }
-      if (c.endOdoKm != null && c.endOdoAt) {
-        out.push({ vehicleId: c.vehicleId, vehicleNo, at: c.endOdoAt, km: c.endOdoKm, source: 'CAR_END', tripKind: 'CAR', tripId: c.id, label });
+      if (c.endOdoKm != null && inWindow(c.endOdoAt)) {
+        out.push({ vehicleId: c.vehicleId, vehicleNo, at: c.endOdoAt as Date, km: c.endOdoKm, source: 'CAR_END', tripKind: 'CAR', tripId: c.id, label });
       }
     }
     return out;
   }
 
+  /**
+   * The last reading each car made BEFORE the window. Without it the first gap
+   * inside the window would start from nothing; with it the page stays exact
+   * and still loads only a bounded set of rows.
+   */
+  private async boundaryReadings(vehicleIds: string[], from: Date): Promise<OdoReading[]> {
+    if (!vehicleIds.length) return [];
+    const ids = Prisma.join(vehicleIds.map((id) => Prisma.sql`${id}::uuid`));
+    const rows = await this.prisma.$queryRaw<
+      Array<{ vehicleId: string; vehicleNo: string; at: Date; km: number; source: string; kind: string; tripId: string; label: string }>
+    >`
+      WITH r AS (
+        SELECT v.id AS "vehicleId", v."vehicleNo", f."startedAt" AS at, f."startOdoKm" AS km,
+               'FERRY_START' AS source, 'FERRY' AS kind, f.id AS "tripId",
+               'Ferry · ' || COALESCE(d.name, 'driver') AS label
+        FROM ferry_trips f
+        JOIN vehicles v ON v.id = f."vehicleId"
+        LEFT JOIN drivers d ON d.id = f."driverId"
+        WHERE f."startOdoKm" IS NOT NULL AND f."startedAt" < ${from}
+        UNION ALL
+        SELECT v.id, v."vehicleNo", f."endedAt", f."endOdoKm",
+               'FERRY_END', 'FERRY', f.id,
+               'Ferry · ' || COALESCE(d.name, 'driver')
+        FROM ferry_trips f
+        JOIN vehicles v ON v.id = f."vehicleId"
+        LEFT JOIN drivers d ON d.id = f."driverId"
+        WHERE f."endOdoKm" IS NOT NULL AND f."endedAt" IS NOT NULL AND f."endedAt" < ${from}
+        UNION ALL
+        SELECT v.id, v."vehicleNo", c."startOdoAt", c."startOdoKm",
+               'CAR_START', 'CAR', c.id,
+               COALESCE('Car ' || rd."docNumber", 'Car request')
+        FROM car_assignments c
+        JOIN vehicles v ON v.id = c."vehicleId"
+        LEFT JOIN request_documents rd ON rd.id = c."requestId"
+        WHERE c."startOdoKm" IS NOT NULL AND c."startOdoAt" IS NOT NULL AND c."startOdoAt" < ${from}
+        UNION ALL
+        SELECT v.id, v."vehicleNo", c."endOdoAt", c."endOdoKm",
+               'CAR_END', 'CAR', c.id,
+               COALESCE('Car ' || rd."docNumber", 'Car request')
+        FROM car_assignments c
+        JOIN vehicles v ON v.id = c."vehicleId"
+        LEFT JOIN request_documents rd ON rd.id = c."requestId"
+        WHERE c."endOdoKm" IS NOT NULL AND c."endOdoAt" IS NOT NULL AND c."endOdoAt" < ${from}
+      )
+      SELECT DISTINCT ON ("vehicleId") "vehicleId", "vehicleNo", at, km, source, kind, "tripId", label
+      FROM r
+      WHERE "vehicleId" IN (${ids})
+      ORDER BY "vehicleId", at DESC
+    `;
+    return rows.map((r) => ({
+      vehicleId: r.vehicleId,
+      vehicleNo: r.vehicleNo ?? '',
+      at: r.at,
+      km: Number(r.km),
+      source: r.source as OdoReading['source'],
+      tripKind: r.kind as OdoReading['tripKind'],
+      tripId: r.tripId,
+      label: r.label ?? '',
+    }));
+  }
+
   async list(query: GapListQuery) {
-    const gaps = computeOdoGaps(await this.readings(query.vehicleId));
-    const vehicleIds = Array.from(new Set(gaps.map((g) => g.vehicleId)));
-    const notes = vehicleIds.length
-      ? await this.prisma.odometerGapNote.findMany({ where: { vehicleId: { in: vehicleIds } } })
+    const { from, to, fromStr, toStr } = this.range(query.from, query.to);
+    const inWindow = await this.readings(from, to, query.vehicleId);
+    const vehicleIds = Array.from(new Set(inWindow.map((r) => r.vehicleId)));
+    const boundary = await this.boundaryReadings(vehicleIds, from);
+
+    // A boundary reading can repeat an in-window one when a trip straddles the
+    // window edge — keep one copy so the pairing stays correct.
+    const seen = new Set<string>();
+    const all: OdoReading[] = [];
+    for (const r of [...boundary, ...inWindow]) {
+      const id = `${r.tripKind}:${r.tripId}:${r.source}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      all.push(r);
+    }
+
+    const fromMs = from.getTime();
+    const toMs = to.getTime();
+    const gaps = computeOdoGaps(all).filter((g) => {
+      const ms = Date.parse(g.toAt);
+      return ms >= fromMs && ms <= toMs;
+    });
+
+    const gapVehicleIds = Array.from(new Set(gaps.map((g) => g.vehicleId)));
+    const notes = gapVehicleIds.length
+      ? await this.prisma.odometerGapNote.findMany({ where: { vehicleId: { in: gapVehicleIds } } })
       : [];
     const byKey = new Map(notes.map((n) => [gapKey(n.vehicleId, n.fromAt.toISOString(), n.toAt.toISOString()), n]));
 
-    const fromMs = query.from ? Date.parse(`${query.from}T00:00:00+06:30`) : null;
-    const toMs = query.to ? Date.parse(`${query.to}T23:59:59.999+06:30`) : null;
     const q = (query.q ?? '').trim().toLowerCase();
-
     let items: GapListItem[] = gaps.map((g) => {
       const note = byKey.get(g.key);
       return {
@@ -120,12 +236,11 @@ export class OdometerGapsService {
 
     if (query.status === 'OPEN' || query.status === 'EXPLAINED') items = items.filter((i) => i.status === query.status);
     if (q) items = items.filter((i) => i.vehicleNo.toLowerCase().includes(q) || (i.reason ?? '').toLowerCase().includes(q));
-    if (fromMs != null && !Number.isNaN(fromMs)) items = items.filter((i) => Date.parse(i.toAt) >= fromMs);
-    if (toMs != null && !Number.isNaN(toMs)) items = items.filter((i) => Date.parse(i.toAt) <= toMs);
 
     const open = items.filter((i) => i.status === 'OPEN');
     return {
       items,
+      range: { from: fromStr, to: toStr },
       summary: {
         open: open.length,
         explained: items.length - open.length,

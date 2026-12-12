@@ -4,13 +4,16 @@
  *
  * A car has ONE odometer counter, but two surfaces write readings to it: ferry
  * trips (start / return) and car assignments (Ready / Back at office). Every
- * reading is a point on that counter. Between two consecutive readings only the
- * trip that owns BOTH points accounts for the distance (its own start -> its own
- * end). Any other forward movement is usage nobody logged — an unassigned run, a
- * weekend trip — and must be shown to Administration, not silently absorbed.
+ * reading is a point on that counter. Between two consecutive readings the
+ * distance is accounted for when a trip of that car covers the whole interval
+ * — its own start -> end, or an overlapping trip that was still open on both
+ * points (two trips on one car can run at the same time; the readings then
+ * interleave and the difference between them is not a gap).
  *
+ * Any other forward movement is usage nobody logged — an unassigned run, a
+ * weekend trip — and must be shown to Administration, not silently absorbed.
  * A backwards reading is not usage at all: it is a data problem (wrong number,
- * swapped car). It is returned as REVERSED so the page can flag it separately.
+ * swapped car) and is returned as REVERSED so the page can flag it separately.
  */
 
 export type OdoSource = 'FERRY_START' | 'FERRY_END' | 'CAR_START' | 'CAR_END';
@@ -54,6 +57,47 @@ export function gapKey(vehicleId: string, fromAt: string, toAt: string): string 
   return `${vehicleId}|${fromAt}|${toAt}`;
 }
 
+interface TripWindow {
+  vehicleId: string;
+  /** ms — the trip's first reading */
+  start: number;
+  /** ms — the trip's last reading; only set when the trip has BOTH ends */
+  end: number;
+}
+
+/**
+ * The time span each trip covers. A trip with only one reading (start without
+ * return, or a return without start) covers nothing: it cannot prove that the
+ * distance between two other readings belongs to it.
+ */
+export function tripWindows(readings: OdoReading[]): TripWindow[] {
+  const map = new Map<string, { vehicleId: string; first: number; last: number; hasStart: boolean; hasEnd: boolean }>();
+  for (const r of readings) {
+    const id = `${r.tripKind}:${r.tripId}`;
+    const t = r.at.getTime();
+    const w = map.get(id);
+    if (!w) {
+      map.set(id, {
+        vehicleId: r.vehicleId,
+        first: t,
+        last: t,
+        hasStart: r.source.endsWith('START'),
+        hasEnd: r.source.endsWith('END'),
+      });
+    } else {
+      if (t < w.first) w.first = t;
+      if (t > w.last) w.last = t;
+      if (r.source.endsWith('START')) w.hasStart = true;
+      if (r.source.endsWith('END')) w.hasEnd = true;
+    }
+  }
+  const out: TripWindow[] = [];
+  for (const w of map.values()) {
+    if (w.hasStart && w.hasEnd) out.push({ vehicleId: w.vehicleId, start: w.first, end: w.last });
+  }
+  return out;
+}
+
 export function computeOdoGaps(readings: OdoReading[]): OdoGap[] {
   const byVehicle = new Map<string, OdoReading[]>();
   for (const r of readings) {
@@ -61,18 +105,27 @@ export function computeOdoGaps(readings: OdoReading[]): OdoGap[] {
     if (list) list.push(r);
     else byVehicle.set(r.vehicleId, [r]);
   }
+  const windows = tripWindows(readings);
+  const windowsByVehicle = new Map<string, TripWindow[]>();
+  for (const w of windows) {
+    const list = windowsByVehicle.get(w.vehicleId);
+    if (list) list.push(w);
+    else windowsByVehicle.set(w.vehicleId, [w]);
+  }
 
   const out: OdoGap[] = [];
-  for (const list of byVehicle.values()) {
+  for (const [vehicleId, list] of byVehicle) {
     list.sort((a, b) => a.at.getTime() - b.at.getTime() || rank(a.source) - rank(b.source));
+    const vehicleWindows = windowsByVehicle.get(vehicleId) ?? [];
     for (let i = 0; i + 1 < list.length; i++) {
       const a = list[i];
       const b = list[i + 1];
-      // The same trip's own start -> end is the distance that trip used; the
-      // trip counters already report it.
-      if (a.tripKind === b.tripKind && a.tripId === b.tripId && a.source.endsWith('START') && b.source.endsWith('END')) {
-        continue;
-      }
+      const aMs = a.at.getTime();
+      const bMs = b.at.getTime();
+      // A trip that was running across BOTH readings owns the distance between
+      // them (its own start -> end, or an overlapping trip still open on both
+      // points). Only what no trip covers can be a gap.
+      if (vehicleWindows.some((w) => w.start <= aMs && w.end >= bMs)) continue;
       const gapKm = b.km - a.km;
       if (gapKm === 0) continue;
       const fromAt = a.at.toISOString();
