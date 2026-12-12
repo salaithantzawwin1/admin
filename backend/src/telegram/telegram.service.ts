@@ -909,7 +909,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       } else if (l.action === 'TELEGRAM_JOIN_DELETED') {
         label = 'Deleted by Administration — removed from the join list';
       }
-      return { at: l.createdAt, action: l.action, label, account, by: l.username ?? 'system' };
+      // 'driver-telegram' / 'requester-telegram' are the bot's actor names, not
+      // people — show a clear label instead of the raw bot name on this screen.
+      const byRaw = l.username ?? 'system';
+      const by =
+        byRaw === 'driver-telegram'
+          ? 'the driver (Telegram)'
+          : byRaw === 'requester-telegram'
+            ? 'the requester (Telegram)'
+            : byRaw;
+      return { at: l.createdAt, action: l.action, label, account, by };
     });
   }
 

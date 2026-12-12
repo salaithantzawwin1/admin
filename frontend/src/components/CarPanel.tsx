@@ -440,7 +440,11 @@ function tripLogEntry(e: {
  *  driver (via Telegram) instead, so the panel never makes the desk guess who
  *  refused a reading. The backend already renames rejected rows; this covers a
  *  raw value from an older payload. */
-function byLabel(by: string, driverName?: string | null): string {
+function byLabel(by: string, driverName?: string | null, requesterName?: string | null): string {
+  if (by === 'requester-telegram') {
+    const name = requesterName?.trim();
+    return name ? `${name} (Telegram)` : 'the requester (Telegram)';
+  }
   if (by !== 'driver-telegram') return by;
   const name = driverName?.trim();
   return name ? `${name} (Telegram)` : 'the driver (Telegram)';

@@ -349,6 +349,9 @@ export class CarsService {
     const rows = walked.filter(
       (r) => (r.by && r.by !== 'driver-telegram') || r.action === 'CAR_ODOMETER_REJECTED',
     );
+    // 'requester-telegram' rows stay visible below: the requester is a system
+    // user reporting their own delay/ETA, so the desk must see the row —
+    // renamed after the filter, like the rejected driver rows.
     // 'driver-telegram' is the bot's actor name, not a person — on a rejected
     // reading the trip's driver is who sent the refused number, so name them
     // (and say it came via Telegram) instead of leaving the desk to guess who
@@ -362,6 +365,9 @@ export class CarsService {
     rows.forEach((row) => {
       if (row.action === 'CAR_ODOMETER_REJECTED' && row.by === 'driver-telegram') {
         row.by = tripDriverName ? `${tripDriverName} (Telegram)` : 'the driver (Telegram)';
+      }
+      if (row.by === 'requester-telegram') {
+        row.by = 'the requester (Telegram)';
       }
     });
     // a rejection is resolved once the same stage records successfully afterwards.

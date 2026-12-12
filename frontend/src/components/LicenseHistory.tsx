@@ -60,7 +60,7 @@ export function LicenseHistory({ licenseId }: { licenseId: string }) {
                   {entry.action === 'LICENSE_CREATED' ? 'License added' : 'Renewed'}
                 </span>
                 <span className="text-gray-500">
-                  {entry.username ?? 'system'} · {fmtDateTime(entry.at)}
+                  {entry.username === 'driver-telegram' ? 'the driver (Telegram)' : entry.username === 'requester-telegram' ? 'the requester (Telegram)' : entry.username ?? 'system'} · {fmtDateTime(entry.at)}
                 </span>
               </div>
               <ul className="mt-1 space-y-0.5 text-xs text-gray-600">

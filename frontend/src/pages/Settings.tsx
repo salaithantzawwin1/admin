@@ -2035,7 +2035,7 @@ export default function Settings() {
                             <div className="text-xs text-gray-400 mt-1 flex flex-wrap items-center gap-x-2">
                               <span title={fmtDateTime(r.at)}>{fmtDateTime(r.at)}</span>
                               <span>·</span>
-                              <span>by {r.by}</span>
+                              <span>by {r.by === 'driver-telegram' ? 'the driver (Telegram)' : r.by === 'requester-telegram' ? 'the requester (Telegram)' : r.by}</span>
                             </div>
                             {r.account && (
                               <div className="mt-1.5">

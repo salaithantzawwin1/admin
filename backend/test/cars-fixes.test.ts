@@ -2089,6 +2089,25 @@ async function main() {
     assert.strictEqual(carRes.tripLog[0].by, 'the driver (Telegram)', 'with no driver on the row, a clear fallback replaces the raw bot actor name');
   });
 
+  await test('findByRequest(): a requester-telegram ETA row is renamed, never shown raw', async () => {
+    const at = new Date('2026-12-10T08:00:00Z');
+    const prismaReq: any = {
+      carRequest: { findUnique: async () => ({ requestId: 'r1', sharedTripId: null, vehicle: null, driver: { name: 'U Test Driver' }, assignment: null }) },
+      userRole: { findFirst: async () => null },
+      requestDocument: { findUnique: async () => ({ requesterId: 'u1' }) },
+      auditLog: {
+        findMany: async () => [
+          { action: 'CAR_ETA_SET', username: 'requester-telegram', createdAt: at, newValue: { estimatedReturnAt: '2026-12-10T10:00:00Z' }, oldValue: { plannedEnd: '2026-12-10T09:00:00Z' } },
+        ],
+      },
+    };
+    const perms = { forUser: async () => ['cars.assign'], userHas: async () => true };
+    const svcReq: any = new CarsService(prismaReq, perms as any, {} as any, {} as any, {} as any, {} as any);
+    const carReq = await svcReq.findByRequest('r1', { userId: 'u1', username: 'employee1' });
+    assert.strictEqual(carReq.tripLog.length, 1);
+    assert.strictEqual(carReq.tripLog[0].by, 'the requester (Telegram)');
+  });
+
   await test('managerAckUserIds(): a MANAGEMENT manager of the requester department may ack', async () => {
     let call = 0;
     const prismaMA: any = {

@@ -118,6 +118,23 @@ function makeHarness(joinRow: any) {
     assert.match(rows[0].label, /Deleted by Administration/);
   });
 
+  await test('chatHistory: bot actor names are shown as clear labels, never raw', async () => {
+    const { svc } = makeHarness(null);
+    (svc as any).prisma = {
+      auditLog: {
+        findMany: async () => [
+          { createdAt: new Date(), action: 'TELEGRAM_JOIN_REQUESTED', username: 'driver-telegram', newValue: { chatId: '555000555' }, oldValue: null },
+          { createdAt: new Date(), action: 'TELEGRAM_USER_BOUND', username: 'requester-telegram', newValue: { chatId: '555000555' }, oldValue: null },
+          { createdAt: new Date(), action: 'TELEGRAM_JOIN_APPROVED', username: 'sysadmin', newValue: { chatId: '555000555', boundUser: 'aung.kyaw' }, oldValue: null },
+        ],
+      },
+    };
+    const rows = await svc.chatHistory('555000555');
+    assert.strictEqual(rows[0].by, 'the driver (Telegram)');
+    assert.strictEqual(rows[1].by, 'the requester (Telegram)');
+    assert.strictEqual(rows[2].by, 'sysadmin');
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     for (const f of failures) console.error(`  FAIL ${f}`);
