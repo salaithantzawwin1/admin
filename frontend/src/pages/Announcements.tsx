@@ -285,10 +285,70 @@ function Lightbox({ photos, index, onClose, onIndex }: { photos: Attachment[]; i
   );
 }
 
+const isPdf = (mime: string) => mime === 'application/pdf';
+
+/**
+ * Full-screen PDF viewer for a stored attachment.
+ * A fetch CAN send the session header, so the bytes come straight from the
+ * download endpoint and PdfPreview draws them — no media ticket needed here.
+ * The download button still goes through TicketLink (fresh ticket per click).
+ */
+function PdfFilePreview({ file, onClose }: { file: Attachment; onClose: () => void }) {
+  const [localFile, setLocalFile] = useState<File | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/attachments/${file.id}/download`, {
+          headers: { Authorization: `Bearer ${getToken()}` },
+        });
+        if (!res.ok) throw new Error(`server answered ${res.status}`);
+        const blob = await res.blob();
+        if (!cancelled) setLocalFile(new File([blob], file.filename, { type: 'application/pdf' }));
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : 'could not load the file');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [file.id, file.filename]);
+  return (
+    <div className="fixed inset-0 z-[70] bg-black/90 flex flex-col" onClick={onClose}>
+      <div className="flex items-center justify-between px-4 py-3 text-white/90 text-sm gap-3" onClick={(e) => e.stopPropagation()}>
+        <span className="font-mono text-xs truncate">{file.filename} <span className="text-white/50">({fmtSize(file.size)})</span></span>
+        <div className="flex items-center gap-3 shrink-0">
+          <TicketLink
+            path={`/api/attachments/${file.id}/download`}
+            download
+            className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2.5 py-1.5 text-xs font-medium hover:bg-white/25"
+            title="Download this PDF"
+          >
+            <NavGlyph name="download" className="h-4 w-4" /> Download
+          </TicketLink>
+          <button onClick={onClose} className="hover:text-white text-lg leading-none" title="Close (Esc)">×</button>
+        </div>
+      </div>
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-4" onClick={(e) => e.stopPropagation()}>
+        <div className="mx-auto max-w-3xl">
+          {error && <p className="py-10 text-center text-sm text-red-300">Could not open this PDF — {error}. Use Download to save the file.</p>}
+          {!error && !localFile && <p className="py-10 text-center text-sm text-white/70">Opening {file.filename}…</p>}
+          {localFile && <PdfPreview file={localFile} name={file.filename} />}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Photos first (grid), then text, then document links — Plan §18 attachments. */
 function AttachmentSections({ files, className = '' }: { files: Attachment[]; className?: string }) {
   const { photos, docs } = splitFiles(files);
   const [lightbox, setLightbox] = useState<number | null>(null);
+  const [pdfPreview, setPdfPreview] = useState<Attachment | null>(null);
   if (files.length === 0) return null;
   return (
     <div className={className}>
@@ -308,7 +368,29 @@ function AttachmentSections({ files, className = '' }: { files: Attachment[]; cl
         <div className="mt-3 border-t border-gray-100 pt-3">
           <div className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-2">Attachments</div>
           <div className="space-y-1">
-            {docs.map((f) => (
+            {docs.map((f) => isPdf(f.mimeType) ? (
+              <div key={f.id} className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPdfPreview(f)}
+                  className="flex flex-1 min-w-0 items-center gap-2 text-left text-sm text-blue-600 hover:underline"
+                  title={`Preview ${f.filename}`}
+                >
+                  <NavGlyph name="folder" className="mr-1 inline-block h-4 w-4 shrink-0 align-[-2px]" />
+                  <span className="truncate">{f.filename}</span>
+                  <span className="text-xs text-gray-400 shrink-0">({fmtSize(f.size)})</span>
+                  <span className="text-[11px] text-gray-400 shrink-0">Preview</span>
+                </button>
+                <TicketLink
+                  path={`/api/attachments/${f.id}/download`}
+                  download
+                  className="shrink-0 rounded-md border border-gray-200 px-2 py-1 text-xs text-gray-600 hover:bg-gray-50"
+                  title={`Download ${f.filename}`}
+                >
+                  <NavGlyph name="download" className="mr-1 inline-block h-3.5 w-3.5 align-[-2px]" />Download
+                </TicketLink>
+              </div>
+            ) : (
               <TicketLink
                 key={f.id}
                 path={`/api/attachments/${f.id}/download`}
@@ -321,6 +403,7 @@ function AttachmentSections({ files, className = '' }: { files: Attachment[]; cl
         </div>
       )}
       {lightbox != null && <Lightbox photos={photos} index={lightbox} onIndex={setLightbox} onClose={() => setLightbox(null)} />}
+      {pdfPreview && <PdfFilePreview file={pdfPreview} onClose={() => setPdfPreview(null)} />}
     </div>
   );
 }
