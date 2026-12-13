@@ -142,7 +142,7 @@ async function main() {
     const prisma = makePrisma();
     const svc = makeService(prisma);
     const doc = await svc.create(
-      { items: [GOOD_ITEM, { description: 'Stapler', quantity: 2, estimatedUnitPrice: 5000 }] },
+      { justification: 'Office restock', items: [GOOD_ITEM, { description: 'Stapler', quantity: 2, unit: 'pcs', estimatedUnitPrice: 5000 }] },
       ACTOR,
     );
     const reqData = prisma.__calls.requestCreate[0];
@@ -155,7 +155,7 @@ async function main() {
     assert.strictEqual(items[0].description, 'A4 Paper');
     assert.strictEqual(items[0].quantity, 10);
     assert.strictEqual(Number(items[0].estimatedUnitPrice), 8000);
-    assert.strictEqual(items[1].unit, undefined);
+    assert.strictEqual(items[1].unit, 'pcs');
     assert.strictEqual(Number(items[1].estimatedUnitPrice), 5000);
     assert.ok(prisma.__calls.prCreate[0].items.create.every((i: any) => i.accountId === undefined));
     assert.ok(doc.purchaseRequest.items.length === 2);
@@ -163,22 +163,22 @@ async function main() {
 
   await test('create rejects an empty item list', async () => {
     const svc = makeService(makePrisma());
-    await assert.rejects(() => svc.create({ items: [] }, ACTOR), /At least one item/i);
+    await assert.rejects(() => svc.create({ justification: 'x', items: [] }, ACTOR), /At least one item/i);
   });
 
   await test('create rejects quantity < 1, a negative price and a missing estimate', async () => {
     const svc = makeService(makePrisma());
     await assert.rejects(
-      () => svc.create({ items: [{ description: 'X', quantity: 0, estimatedUnitPrice: 100 }] }, ACTOR),
+      () => svc.create({ justification: 'x', items: [{ description: 'X', quantity: 0, unit: 'pcs', estimatedUnitPrice: 100 }] }, ACTOR),
       /quantity must be at least 1/i,
     );
     await assert.rejects(
-      () => svc.create({ items: [{ description: 'X', quantity: 2, estimatedUnitPrice: -5 }] }, ACTOR),
+      () => svc.create({ justification: 'x', items: [{ description: 'X', quantity: 2, unit: 'pcs', estimatedUnitPrice: -5 }] }, ACTOR),
       /must be a positive number/i,
     );
     // no price = total 0 = cheapest approval band, so it cannot be saved at all
     await assert.rejects(
-      () => svc.create({ items: [{ description: 'X', quantity: 2 }] }, ACTOR),
+      () => svc.create({ justification: 'x', items: [{ description: 'X', quantity: 2, unit: 'pcs' }] }, ACTOR),
       /estimated unit price is required/i,
     );
   });
@@ -186,7 +186,7 @@ async function main() {
   await test('create writes the estimated total into the request description', async () => {
     const prisma = makePrisma();
     const svc = makeService(prisma);
-    await svc.create({ items: [GOOD_ITEM] }, ACTOR);
+    await svc.create({ justification: 'Office restock', items: [GOOD_ITEM] }, ACTOR);
     const desc = prisma.__calls.requestCreate[0].description as string;
     assert.ok(desc.includes('A4 Paper ×10 ream @ 8000'), `description: ${desc}`);
     assert.ok(desc.includes('Estimated total: 80,000'), `total line: ${desc}`);

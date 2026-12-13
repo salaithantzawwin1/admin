@@ -12,7 +12,7 @@ import { Actor } from '../org/org.service';
 export class PrItemDto {
   @IsString() @MinLength(1) @MaxLength(200) description!: string;
   @IsInt() @Min(1) quantity!: number;
-  @IsOptional() @IsString() @MaxLength(32) unit?: string;
+  @IsString() @MinLength(1) @MaxLength(32) unit!: string; // spec §3 — Unit is mandatory
   /** blank = "ask Administration to price" (only with askForPricing) */
   @IsOptional() @IsNumber() estimatedUnitPrice?: number | null;
   @IsOptional() @IsString() accountId?: string;
@@ -21,8 +21,8 @@ export class PrItemDto {
 
 export class CreatePurchaseRequestDto {
   @IsOptional() @IsString() @MaxLength(200) title?: string;
-  @IsOptional() @IsString() @MaxLength(2000) justification?: string;
-  @IsOptional() @IsString() @MaxLength(32) requiredDate?: string;
+  @IsString() @MinLength(1) @MaxLength(2000) justification!: string; // spec §3.1 — Purpose is always mandatory
+  @IsOptional() @IsISO8601() requiredDate?: string; // ISO date; mandatory + not past for URGENT (service)
   @IsOptional() @IsIn(['NORMAL', 'URGENT']) priority?: string;
   @IsOptional() @IsString() @MaxLength(64) budgetCode?: string;
   @IsOptional() @IsIn(['NORMAL', 'EMERGENCY', 'DIRECT', 'PETTY_CASH']) purchaseType?: string; // §W4

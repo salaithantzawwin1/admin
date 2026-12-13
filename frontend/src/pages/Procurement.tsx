@@ -447,9 +447,16 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
   const total = items.reduce((sum, it) => sum + (Number(it.estimatedUnitPrice) || 0) * (Number(it.quantity) || 0), 0);
   const reasonNeeded = purchaseType === 'EMERGENCY' || purchaseType === 'DIRECT';
   const missingPrice = pricingPending(items);
+  // P1-1: Purpose always, Unit on every line, Required date for URGENT (and
+  // never before today) — mirrors the backend rule so the error shows here.
+  const todayISO = new Date().toISOString().slice(0, 10);
+  const urgent = priority === 'URGENT';
   const valid =
     items.length > 0 &&
-    items.every((it) => it.description.trim() && Number(it.quantity) >= 1 && (askForPricing || Number(it.estimatedUnitPrice) > 0)) &&
+    items.every((it) => it.description.trim() && it.unit.trim() && Number(it.quantity) >= 1 && (askForPricing || Number(it.estimatedUnitPrice) > 0)) &&
+    justification.trim().length > 0 &&
+    (!urgent || (requiredDate && requiredDate >= todayISO)) &&
+    (!requiredDate || requiredDate >= todayISO) &&
     (!reasonNeeded || purchaseReason.trim());
 
   const submit = async (thenSubmitForApproval: boolean) => {
@@ -464,13 +471,13 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
           purchaseReason: reasonNeeded ? purchaseReason.trim() : undefined,
           requiredDate: requiredDate || undefined,
           budgetCode: budgetCode.trim() || undefined,
-          justification: justification.trim() || undefined,
+          justification: justification.trim(),
           sourceSupplyRequestId: sourceOsr || undefined,
           askForPricing: askForPricing || undefined,
           items: items.map((it) => ({
             description: it.description.trim(),
             quantity: Number(it.quantity),
-            unit: it.unit.trim() || undefined,
+            unit: it.unit.trim(),
             estimatedUnitPrice: Number(it.estimatedUnitPrice) > 0 ? Number(it.estimatedUnitPrice) : undefined,
           })),
         },
@@ -529,7 +536,7 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
                 <NumberField min={1} integer placeholder="Qty" title="Quantity" value={it.quantity} onChange={(quantity) => setItem(idx, { quantity })} />
               </div>
               <div className="col-span-4 md:col-span-1">
-                <Input placeholder="Unit" value={it.unit} onChange={(e) => setItem(idx, { unit: e.target.value })} />
+                <Input placeholder="Unit *" value={it.unit} onChange={(e) => setItem(idx, { unit: e.target.value })} />
               </div>
               <div className="col-span-4 md:col-span-4">
                 <Input
@@ -605,7 +612,7 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
             </Select>
           </div>
           <div>
-            <label htmlFor="pr-required-date" className="text-xs text-gray-500 block mb-1">Required date (optional)</label>
+            <label htmlFor="pr-required-date" className="text-xs text-gray-500 block mb-1">{urgent ? 'Required date * (mandatory for URGENT)' : 'Required date (optional)'}</label>
             <Input id="pr-required-date" type="date" value={requiredDate} onChange={(e) => setRequiredDate(e.target.value)} />
           </div>
           <div>
@@ -640,7 +647,7 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
           </div>
         )}
         <div>
-          <label htmlFor="pr-justification" className="text-xs text-gray-500 block mb-1">Purpose / justification (optional)</label>
+          <label htmlFor="pr-justification" className="text-xs text-gray-500 block mb-1">Purpose / justification *</label>
           <Textarea id="pr-justification" rows={2} placeholder="Why is this purchase needed?" value={justification} onChange={(e) => setJustification(e.target.value)} />
         </div>
       </div>

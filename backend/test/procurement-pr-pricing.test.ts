@@ -132,13 +132,13 @@ async function main() {
 
   await test('without askForPricing a missing estimate REJECTS', async () => {
     const prisma = makePrisma();
-    await assert.rejects(() => makeService(prisma).create({ items: [UNPRICED] }, ACTOR), /estimated unit price is required/i);
+    await assert.rejects(() => makeService(prisma).create({ justification: 'New mice', items: [UNPRICED] }, ACTOR), /estimated unit price is required/i);
     assert.strictEqual(prisma.__calls.requestCreate.length, 0, 'nothing may be written');
   });
 
   await test('askForPricing persists a null price and marks the doc as pending', async () => {
     const prisma = makePrisma();
-    await makeService(prisma).create({ askForPricing: true, items: [UNPRICED] }, ACTOR);
+    await makeService(prisma).create({ justification: 'New mice', askForPricing: true, items: [UNPRICED] }, ACTOR);
     const item = prisma.__calls.prCreate[0].items.create[0];
     assert.strictEqual(item.estimatedUnitPrice, null);
     const desc = prisma.__calls.requestCreate[0].description as string;
@@ -149,7 +149,7 @@ async function main() {
   await test('askForPricing still rejects a negative estimate', async () => {
     const prisma = makePrisma();
     await assert.rejects(
-      () => makeService(prisma).create({ askForPricing: true, items: [{ ...UNPRICED, estimatedUnitPrice: -1 }] }, ACTOR),
+      () => makeService(prisma).create({ justification: 'New mice', askForPricing: true, items: [{ ...UNPRICED, estimatedUnitPrice: -1 }] }, ACTOR),
       /must be a positive number/i,
     );
   });

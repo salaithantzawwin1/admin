@@ -17,7 +17,7 @@ const DOC_STATUSES = [
 export interface PrItemInput {
   description: string;
   quantity: number;
-  unit?: string;
+  unit: string; // spec section 3 \u2014 Unit is mandatory
   /** null/undefined = the requester asked Administration to estimate it */
   estimatedUnitPrice?: number | null;
   accountId?: string;
@@ -26,7 +26,7 @@ export interface PrItemInput {
 
 export interface CreatePrInput {
   title?: string;
-  justification?: string;
+  justification: string; // spec §3.1 — always mandatory
   requiredDate?: string;
   priority?: string;
   budgetCode?: string;
@@ -59,6 +59,35 @@ export class ProcurementService {
     private notifications: NotificationsService,
     private workflow: WorkflowService,
   ) {}
+
+  /**
+   * Spec S3/S3.1 (P1-1): Purpose/justification is always mandatory. For URGENT
+   * the required date is mandatory and must not be before the submission date
+   * (today). NORMAL required date is optional but, if given, must be a valid
+   * ISO date and not in the past.
+   */
+  private validatePrHeader(data: CreatePrInput): { priority: 'NORMAL' | 'URGENT'; requiredDate: Date | undefined } {
+    const justification = (data.justification ?? '').trim();
+    if (!justification) throw new BadRequestException('Purpose / justification is required');
+    const priority = (data.priority === 'URGENT' ? 'URGENT' : 'NORMAL') as 'NORMAL' | 'URGENT';
+    let requiredDate: Date | undefined;
+    if (data.requiredDate) {
+      requiredDate = new Date(data.requiredDate);
+      if (Number.isNaN(requiredDate.getTime())) throw new BadRequestException('Invalid requiredDate');
+    }
+    if (priority === 'URGENT' && !requiredDate) {
+      throw new BadRequestException('Required date is mandatory for URGENT purchase requests');
+    }
+    if (requiredDate) {
+      const now = new Date();
+      const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const reqDay = new Date(requiredDate.getFullYear(), requiredDate.getMonth(), requiredDate.getDate());
+      if (reqDay < startOfToday) {
+        throw new BadRequestException('Required date must not be before the submission date');
+      }
+    }
+    return { priority, requiredDate };
+  }
 
   // ---------- master lookups (form pickers) ----------
   listAccounts(activeOnly = true) {
@@ -364,7 +393,7 @@ export class ProcurementService {
       throw new BadRequestException(`Set a price for every line: ${missing.map((i) => i.description).join(', ')}`);
     }
     const lines = items.map((i) => ({
-      description: i.description, quantity: i.quantity, unit: i.unit ?? undefined, estimatedUnitPrice: i.price,
+      description: i.description, quantity: i.quantity, unit: i.unit ?? '', estimatedUnitPrice: i.price,
     }));
     await this.prisma.$transaction([
       ...items.map((i) =>
@@ -406,9 +435,7 @@ export class ProcurementService {
     }
     const total = items.reduce((sum, it) => sum + (it.estimatedUnitPrice ?? 0) * it.quantity, 0);
     const title = (data.title?.trim() || items[0].description).slice(0, 200);
-    const priority = data.priority === 'URGENT' ? 'URGENT' : 'NORMAL';
-    const requiredDate = data.requiredDate ? new Date(data.requiredDate) : undefined;
-    if (requiredDate && Number.isNaN(requiredDate.getTime())) throw new BadRequestException('Invalid requiredDate');
+    const { priority, requiredDate } = this.validatePrHeader(data);
     // §W4 — purchase classification (EMERGENCY/DIRECT require a written reason)
     const purchase = normalizePurchaseType(data.purchaseType, data.purchaseReason);
 
@@ -475,9 +502,9 @@ export class ProcurementService {
     if (!pr) throw new NotFoundException('Purchase request not found');
     const previousItemCount = await this.prisma.purchaseRequestItem.count({ where: { purchaseRequestId: pr.id } });
 
-    const priority = data.priority === 'URGENT' ? 'URGENT' : 'NORMAL';
-    const requiredDate = data.requiredDate ? new Date(data.requiredDate) : null;
-    if (data.requiredDate && Number.isNaN(requiredDate!.getTime())) throw new BadRequestException('Invalid requiredDate');
+    const header = this.validatePrHeader(data);
+    const priority = header.priority;
+    const requiredDate = header.requiredDate ?? null;
     const purchase = normalizePurchaseType(data.purchaseType, data.purchaseReason);
 
     await this.prisma.$transaction([
@@ -536,10 +563,14 @@ export class ProcurementService {
     lines: { item: { code: string; name: string; unit: string | null }; quantity: number; unitPrice: unknown }[];
     note?: string;
   }, actor: Actor) {
+    const missingUnit = draft.lines.find((l) => !(l.item.unit ?? '').trim());
+    if (missingUnit) {
+      throw new BadRequestException(`Supplier catalog item ${missingUnit.item.code} has no unit of measure - set its unit before converting to a purchase request`);
+    }
     const items: PrItemInput[] = draft.lines.map((l) => ({
       description: `${l.item.name} (${l.item.code})`,
       quantity: l.quantity,
-      unit: l.item.unit ?? undefined,
+      unit: (l.item.unit as string).trim(),
       estimatedUnitPrice: l.unitPrice === null || l.unitPrice === undefined ? undefined : Number(l.unitPrice),
     }));
     return this.create(
@@ -1212,6 +1243,8 @@ export class ProcurementService {
       if (!description) throw new BadRequestException(`Item ${idx + 1}: description is required`);
       const quantity = Math.floor(Number(it.quantity));
       if (!Number.isFinite(quantity) || quantity < 1) throw new BadRequestException(`Item ${idx + 1}: quantity must be at least 1`);
+      const unit = (it.unit ?? '').trim();
+      if (!unit) throw new BadRequestException(`Item ${idx + 1}: unit is required`);
       const price = it.estimatedUnitPrice == null ? null : Number(it.estimatedUnitPrice);
       if (price !== null && (!Number.isFinite(price) || price < 0)) {
         throw new BadRequestException(`Item ${idx + 1}: estimated unit price must be a positive number`);
@@ -1224,7 +1257,7 @@ export class ProcurementService {
       return {
         description,
         quantity,
-        unit: it.unit?.trim() || undefined,
+        unit,
         estimatedUnitPrice: price,
         accountId: it.accountId || undefined,
         assetId: it.assetId || undefined,
