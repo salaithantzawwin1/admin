@@ -18,7 +18,7 @@ const ALLOWED_MIME = [
   'application/zip',
 ];
 
-const MAX_SIZE = 10 * 1024 * 1024; // 10 MB per file (plan §31: file type/size validation)
+const MAX_SIZE = 5 * 1024 * 1024; // 5 MB per file (plan §31: file type/size validation; must match nginx client_max_body_size in frontend/nginx.conf)
 
 /** Stored extension is chosen from the declared type — never from the uploaded
  *  file name, which is attacker-controlled. */
@@ -64,7 +64,7 @@ export class AttachmentsService {
   ) {
     if (!file) throw new BadRequestException('No file provided');
     if (!ALLOWED_MIME.includes(file.mimetype)) throw new BadRequestException(`File type not allowed: ${file.mimetype}`);
-    if (file.size > MAX_SIZE) throw new BadRequestException('File too large (max 10 MB)');
+    if (file.size > MAX_SIZE) throw new BadRequestException('File too large (max 5 MB)');
     // The declared type must be supported by the actual bytes: an "image/png"
     // that is really an HTML page (or an .exe) is refused here, not stored.
     if (!declaredTypeMatchesBytes(file.mimetype, file.buffer)) {

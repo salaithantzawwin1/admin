@@ -171,7 +171,7 @@ const SEND_RULE = 'End date must be after the send date';
 const LIVE_RULE = 'A live notice cannot expire in the past — unpublish it instead';
 
 /** The server refuses anything larger; checking here keeps it visible. */
-const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
 const fmtSize = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
@@ -1536,7 +1536,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
               </div>
               {!editing && (
                 <div>
-                  <label className="text-xs text-gray-500">Photos &amp; documents (optional, up to 10 — images show in the announcement, PDFs ride along as download cards; max 10 MB each)</label>
+                  <label className="text-xs text-gray-500">Photos &amp; documents (optional, up to 10 — images show in the announcement, PDFs ride along as download cards; max 5 MB each)</label>
                   <input
                     type="file"
                     multiple
@@ -1547,7 +1547,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
                       e.target.value = '';
                       const tooBig = picked.filter((f) => f.size > MAX_FILE_BYTES);
                       if (tooBig.length > 0) {
-                        toast(`Max 10 MB each — skipped ${tooBig.map((f) => f.name).join(', ')}`);
+                        toast(`Max 5 MB each — skipped ${tooBig.map((f) => f.name).join(', ')}`);
                       }
                       const fits = picked.filter((f) => f.size <= MAX_FILE_BYTES);
                       if (fits.length + pendingFiles.length > 10) {
