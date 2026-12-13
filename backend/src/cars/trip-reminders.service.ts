@@ -1686,10 +1686,18 @@ export class TripRemindersService {
       // restart the 7-day evidence window)
       const historyPhotoAged = new Map<string, number>();
       try {
+        const histCutoff = new Date(Date.now() - ODO_REJECTED_TTL_MS);
         const histRows = await this.prisma.auditLog.findMany({
-          where: { action: { in: ['FERRY_END_REJECTED', 'FERRY_START_REJECTED'] } },
+          where: {
+            action: { in: ['FERRY_END_REJECTED', 'FERRY_START_REJECTED'] },
+            // only refusals inside the evidence window pin a photo; older
+            // rows cannot keep a file alive, so the sweep never reads them
+            createdAt: { gte: histCutoff },
+          },
           select: { newValue: true, createdAt: true },
           orderBy: { createdAt: 'asc' },
+          // bounded read: a long refusal history must not slow the sweep
+          take: 5000,
         });
         for (const r of histRows) {
           const v = (r.newValue ?? {}) as { photoName?: unknown };

@@ -95,10 +95,11 @@ function world() {
       updateMany: async () => ({ count: 1 }),
     },
     auditLog: {
-      findMany: async ({ where }: any) => {
+      findMany: async ({ where, take, orderBy }: any) => {
         let rows = audits.filter((a) => a.recordId === where.recordId);
-        rows = [...rows].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-        return rows;
+        const asc = orderBy && orderBy.createdAt === 'asc';
+        rows = [...rows].sort((a, b) => (asc ? a.createdAt.getTime() - b.createdAt.getTime() : b.createdAt.getTime() - a.createdAt.getTime()));
+        return typeof take === 'number' ? rows.slice(0, take) : rows;
       },
       create: async ({ data }: any) => {
         const row = { id: nextAuditId(), ...data, createdAt: new Date() };
@@ -185,6 +186,23 @@ async function main() {
       svc.photo('c0000000-0000-4000-8000-0000000000e1', 'REJECTED_99999999-9999-4999-8999-999999999999'),
       /No photo/,
     );
+  });
+
+  await test('history read is capped at the newest 200 refusals', async () => {
+    const { svc: svc2, audits: audits2 } = world();
+    for (let i = 0; i < 205; i++) {
+      audits2.push({
+        id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+        action: 'FERRY_END_REJECTED',
+        recordId: 'c0000000-0000-4000-8000-0000000000e1',
+        username: 'driver-telegram',
+        newValue: { stage: 'END', km: 9999, reason: 'spam', photoName: null },
+        createdAt: new Date(Date.now() + i * 1000),
+      });
+    }
+    const one: any = await svc2.getOne('c0000000-0000-4000-8000-0000000000e1');
+    assert.strictEqual((one.rejectedHistory || []).length, 200, 'history capped at 200');
+    assert.ok(one.rejectedHistory[0].at >= one.rejectedHistory[199].at, 'newest kept, oldest dropped');
   });
 
   await test('a good return resolves both history entries', async () => {

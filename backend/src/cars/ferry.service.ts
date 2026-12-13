@@ -248,6 +248,8 @@ export class FerryService {
           action: { in: ['FERRY_END_REJECTED', 'FERRY_START_REJECTED'] },
         },
         orderBy: { createdAt: 'desc' },
+        // bounded read: a driver who spams refusals must not slow the panel
+        take: 200,
         select: { id: true, username: true, createdAt: true, newValue: true },
       });
       return rows.map((r) => {
