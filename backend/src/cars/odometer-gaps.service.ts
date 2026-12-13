@@ -37,6 +37,16 @@ const MAX_DAYS = 366;
 const DAY_MS = 86_400_000;
 const YANGON_OFFSET_MS = 6.5 * 3_600_000;
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+/**
+ * A vehicleId that is not a UUID can never match a row — Prisma throws on it
+ * (HTTP 500 live). Treat it as a filter that matches nothing on read, and as
+ * a clear 400 on write, instead of crashing the request.
+ */
+export function isUuid(v: unknown): v is string {
+  return typeof v === 'string' && UUID_RE.test(v.trim());
+}
 
 /**
  * Fleet → Odometer gaps: the distance between two consecutive readings of the
@@ -289,6 +299,17 @@ export class OdometerGapsService {
 
   async list(query: GapListQuery) {
     const asked = this.range(query.from, query.to);
+    // A non-UUID vehicleId matches no car — short-circuit before any query
+    // touches it, so a stale link/bookmark returns an empty page, not a 500.
+    if (query.vehicleId != null && query.vehicleId !== '' && !isUuid(query.vehicleId)) {
+      return {
+        items: [],
+        range: { from: asked.fromStr, to: asked.toStr },
+        countingFrom: await this.timetable.odometerStartDate().catch(() => null),
+        countingStartsAfterWindow: false,
+        summary: { open: 0, explained: 0, openKm: 0, reversed: 0 },
+      };
+    }
     // Company go-live: before this day the fleet was still on trial data, so a
     // reading from the trial must never be paired with a real one.
     const countingFrom = await this.timetable.odometerStartDate();
@@ -376,7 +397,7 @@ export class OdometerGapsService {
   /** Attach (or replace) the reason for one gap. A note, never a reading. */
   async explain(input: GapNoteInput, actor: Actor) {
     const vehicleId = (input.vehicleId ?? '').trim();
-    if (!vehicleId) throw new BadRequestException('Pick a vehicle');
+    if (!vehicleId || !isUuid(vehicleId)) throw new BadRequestException('Pick a vehicle');
     if (!Number.isInteger(input.fromKm) || !Number.isInteger(input.toKm)) {
       throw new BadRequestException('The readings must be whole kilometres');
     }

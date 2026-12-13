@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsDateString, IsInt, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsDateString, IsInt, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RequirePermissions } from '../auth/permissions.guard';
 import { PERMISSIONS } from '../auth/permissions';
@@ -8,7 +8,7 @@ import { Actor } from '../org/org.service';
 import { OdometerGapsService } from './odometer-gaps.service';
 
 class GapNoteDto {
-  @IsString() vehicleId!: string;
+  @IsUUID() vehicleId!: string;
   @IsDateString() fromAt!: string;
   @IsInt() @Min(0) @Max(9_999_999) fromKm!: number;
   @IsDateString() toAt!: string;
