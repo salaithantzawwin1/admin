@@ -64,7 +64,7 @@ function waitingFor(iso: string) {
 }
 
 /** Photos sit behind the bearer token, so they are fetched as a blob like the car ones. */
-function useFerryPhoto(tripId: string, stage: 'START' | 'END', name: string | null) {
+function useFerryPhoto(tripId: string, stage: 'START' | 'END' | 'REJECTED', name: string | null) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
