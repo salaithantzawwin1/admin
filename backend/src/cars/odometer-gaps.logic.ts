@@ -56,9 +56,14 @@ const rank = (s: OdoSource) => (s.endsWith('START') ? 0 : 1);
 /** Asia/Yangon is UTC+06:30 (no daylight saving). */
 export const YANGON_OFFSET_MS = 6.5 * 3_600_000;
 
-/** 00:00 of a YYYY-MM-DD in Yangon, in ms; null when the string is not a day. */
+/** 00:00 of a YYYY-MM-DD in Yangon, in ms; null when the string is not a real day. */
 export function yangonDayStart(dateStr: string): number | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  // Date.parse rolls 2026-02-31 over to March — a range the user typed must
+  // mean the day they typed, so reject anything that is not a real calendar day.
+  const probe = new Date(Date.UTC(y, m - 1, d));
+  if (probe.getUTCFullYear() !== y || probe.getUTCMonth() !== m - 1 || probe.getUTCDate() !== d) return null;
   const ms = Date.parse(`${dateStr}T00:00:00+06:30`);
   return Number.isNaN(ms) ? null : ms;
 }
@@ -116,19 +121,25 @@ export function tripWindows(readings: OdoReading[]): TripWindow[] {
   }
   const out: TripWindow[] = [];
   for (const w of map.values()) {
-    if (w.hasStart && w.hasEnd) out.push({ vehicleId: w.vehicleId, start: w.first, end: w.last });
+    // a window whose end is before its start (bad timestamps) covers nothing
+    if (w.hasStart && w.hasEnd && w.last >= w.first) out.push({ vehicleId: w.vehicleId, start: w.first, end: w.last });
   }
   return out;
 }
 
 export function computeOdoGaps(readings: OdoReading[]): OdoGap[] {
+  // A reading with a broken time or number can never pair honestly — drop it
+  // rather than sort it somewhere and invent a gap (or hide a real one).
+  const usable = readings.filter(
+    (r) => r.at instanceof Date && !Number.isNaN(r.at.getTime()) && Number.isFinite(r.km) && !!r.vehicleId,
+  );
   const byVehicle = new Map<string, OdoReading[]>();
-  for (const r of readings) {
+  for (const r of usable) {
     const list = byVehicle.get(r.vehicleId);
     if (list) list.push(r);
     else byVehicle.set(r.vehicleId, [r]);
   }
-  const windows = tripWindows(readings);
+  const windows = tripWindows(usable);
   const windowsByVehicle = new Map<string, TripWindow[]>();
   for (const w of windows) {
     const list = windowsByVehicle.get(w.vehicleId);
@@ -138,7 +149,12 @@ export function computeOdoGaps(readings: OdoReading[]): OdoGap[] {
 
   const out: OdoGap[] = [];
   for (const [vehicleId, list] of byVehicle) {
-    list.sort((a, b) => a.at.getTime() - b.at.getTime() || rank(a.source) - rank(b.source));
+    // Deterministic at one timestamp: start before end, then by km and trip,
+    // so the same readings in any input order pair the same way.
+    list.sort(
+      (a, b) =>
+        a.at.getTime() - b.at.getTime() || rank(a.source) - rank(b.source) || a.km - b.km || a.tripId.localeCompare(b.tripId),
+    );
     const vehicleWindows = windowsByVehicle.get(vehicleId) ?? [];
     for (let i = 0; i + 1 < list.length; i++) {
       const a = list[i];

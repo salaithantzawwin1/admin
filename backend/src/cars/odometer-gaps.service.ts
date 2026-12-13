@@ -32,6 +32,8 @@ export interface GapListQuery {
 
 /** The page opens on the last 90 days; a call can ask for another window. */
 const DEFAULT_DAYS = 90;
+/** Widest window one call may scan — a year of readings stays a bounded load. */
+const MAX_DAYS = 366;
 const DAY_MS = 86_400_000;
 const YANGON_OFFSET_MS = 6.5 * 3_600_000;
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -52,14 +54,26 @@ export class OdometerGapsService {
   constructor(private prisma: PrismaService, private audit: AuditService, private timetable: TimetableService) {}
 
   private range(fromQ?: string, toQ?: string) {
+    // A malformed or impossible day (2026-02-31) must not quietly become a
+    // different day the user never picked — say so instead of scanning it.
+    if (fromQ) {
+      if (!DATE_ONLY.test(fromQ) || yangonDayStart(fromQ) == null) throw new BadRequestException('Pick valid dates');
+    }
+    if (toQ) {
+      if (!DATE_ONLY.test(toQ) || yangonDayStart(toQ) == null) throw new BadRequestException('Pick valid dates');
+    }
     const nowY = Date.now() + YANGON_OFFSET_MS;
     const toStr = toQ && DATE_ONLY.test(toQ) ? toQ : new Date(nowY).toISOString().slice(0, 10);
     const fromStr =
       fromQ && DATE_ONLY.test(fromQ) ? fromQ : new Date(nowY - (DEFAULT_DAYS - 1) * DAY_MS).toISOString().slice(0, 10);
-    const from = new Date(`${fromStr}T00:00:00+06:30`);
-    const to = new Date(`${toStr}T23:59:59.999+06:30`);
+    const from = new Date(yangonDayStart(fromStr) as number);
+    const toMs = yangonDayStart(toStr) as number;
+    const to = new Date(toMs + DAY_MS - 1);
     if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) throw new BadRequestException('Pick valid dates');
     if (to.getTime() < from.getTime()) throw new BadRequestException('The start date is after the end date');
+    if (to.getTime() - from.getTime() > MAX_DAYS * DAY_MS) {
+      throw new BadRequestException('Pick a range of at most 366 days');
+    }
     return { from, to, fromStr, toStr };
   }
 
@@ -70,6 +84,9 @@ export class OdometerGapsService {
       this.prisma.ferryTrip.findMany({
         where: {
           ...vehicleWhere,
+          // A cancelled trip never happened: its readings must not pair with
+          // real ones and invent a gap (recomputeMileage already ignores it).
+          status: { not: 'CANCELLED' },
           OR: [
             { startedAt: { gte: from, lte: to } },
             { startOdoAt: { gte: from, lte: to } },
@@ -154,7 +171,7 @@ export class OdometerGapsService {
         FROM ferry_trips f
         JOIN vehicles v ON v.id = f."vehicleId"
         LEFT JOIN drivers d ON d.id = f."driverId"
-        WHERE f."startOdoKm" IS NOT NULL AND COALESCE(f."startOdoAt", f."startedAt") < ${from}
+        WHERE f."startOdoKm" IS NOT NULL AND f.status <> 'CANCELLED' AND COALESCE(f."startOdoAt", f."startedAt") < ${from}
         UNION ALL
         SELECT v.id, v."vehicleNo", f."endedAt", f."endOdoKm",
                'FERRY_END', 'FERRY', f.id,
@@ -162,7 +179,7 @@ export class OdometerGapsService {
         FROM ferry_trips f
         JOIN vehicles v ON v.id = f."vehicleId"
         LEFT JOIN drivers d ON d.id = f."driverId"
-        WHERE f."endOdoKm" IS NOT NULL AND f."endedAt" IS NOT NULL AND f."endedAt" < ${from}
+        WHERE f."endOdoKm" IS NOT NULL AND f.status <> 'CANCELLED' AND f."endedAt" IS NOT NULL AND f."endedAt" < ${from}
         UNION ALL
         SELECT v.id, v."vehicleNo", c."startOdoAt", c."startOdoKm",
                'CAR_START', 'CAR', c.id,
@@ -184,6 +201,79 @@ export class OdometerGapsService {
       FROM r
       WHERE "vehicleId" IN (${ids})
       ORDER BY "vehicleId", at DESC
+    `;
+    return rows.map((r) => ({
+      vehicleId: r.vehicleId,
+      vehicleNo: r.vehicleNo ?? '',
+      at: r.at,
+      km: Number(r.km),
+      source: r.source as OdoReading['source'],
+      tripKind: r.kind as OdoReading['tripKind'],
+      tripId: r.tripId,
+      label: r.label ?? '',
+    }));
+  }
+
+  /**
+   * The other end of every trip that has a reading inside the window but whose
+   * mate sits outside it (before `from` or after `to`). Without the mate the
+   * trip looks one-reading and its own distance becomes a fake gap at the edge.
+   */
+  private async edgeReadings(vehicleIds: string[], from: Date, to: Date): Promise<OdoReading[]> {
+    if (!vehicleIds.length) return [];
+    const ids = Prisma.join(vehicleIds.map((id) => Prisma.sql`${id}::uuid`));
+    const rows = await this.prisma.$queryRaw<
+      Array<{ vehicleId: string; vehicleNo: string; at: Date; km: number; source: string; kind: string; tripId: string; label: string }>
+    >`
+      WITH r AS (
+        SELECT v.id AS "vehicleId", v."vehicleNo", COALESCE(f."startOdoAt", f."startedAt") AS at, f."startOdoKm" AS km,
+               'FERRY_START' AS source, 'FERRY' AS kind, f.id AS "tripId",
+               'Ferry · ' || COALESCE(d.name, 'driver') AS label,
+               f."endedAt" AS mate
+        FROM ferry_trips f
+        JOIN vehicles v ON v.id = f."vehicleId"
+        LEFT JOIN drivers d ON d.id = f."driverId"
+        WHERE f."startOdoKm" IS NOT NULL AND f.status <> 'CANCELLED'
+          AND (COALESCE(f."startOdoAt", f."startedAt") < ${from} OR COALESCE(f."startOdoAt", f."startedAt") > ${to})
+          AND f."endedAt" IS NOT NULL AND f."endedAt" >= ${from} AND f."endedAt" <= ${to}
+        UNION ALL
+        SELECT v.id, v."vehicleNo", f."endedAt", f."endOdoKm",
+               'FERRY_END', 'FERRY', f.id,
+               'Ferry · ' || COALESCE(d.name, 'driver'),
+               COALESCE(f."startOdoAt", f."startedAt")
+        FROM ferry_trips f
+        JOIN vehicles v ON v.id = f."vehicleId"
+        LEFT JOIN drivers d ON d.id = f."driverId"
+        WHERE f."endOdoKm" IS NOT NULL AND f.status <> 'CANCELLED'
+          AND (f."endedAt" < ${from} OR f."endedAt" > ${to})
+          AND COALESCE(f."startOdoAt", f."startedAt") >= ${from} AND COALESCE(f."startOdoAt", f."startedAt") <= ${to}
+        UNION ALL
+        SELECT v.id, v."vehicleNo", c."startOdoAt", c."startOdoKm",
+               'CAR_START', 'CAR', c.id,
+               COALESCE('Car ' || rd."docNumber", 'Car request'),
+               c."endOdoAt"
+        FROM car_assignments c
+        JOIN vehicles v ON v.id = c."vehicleId"
+        LEFT JOIN request_documents rd ON rd.id = c."requestId"
+        WHERE c."startOdoKm" IS NOT NULL AND c."startOdoAt" IS NOT NULL
+          AND (c."startOdoAt" < ${from} OR c."startOdoAt" > ${to})
+          AND c."endOdoAt" >= ${from} AND c."endOdoAt" <= ${to}
+        UNION ALL
+        SELECT v.id, v."vehicleNo", c."endOdoAt", c."endOdoKm",
+               'CAR_END', 'CAR', c.id,
+               COALESCE('Car ' || rd."docNumber", 'Car request'),
+               c."startOdoAt"
+        FROM car_assignments c
+        JOIN vehicles v ON v.id = c."vehicleId"
+        LEFT JOIN request_documents rd ON rd.id = c."requestId"
+        WHERE c."endOdoKm" IS NOT NULL AND c."endOdoAt" IS NOT NULL
+          AND (c."endOdoAt" < ${from} OR c."endOdoAt" > ${to})
+          AND c."startOdoAt" >= ${from} AND c."startOdoAt" <= ${to}
+      )
+      SELECT DISTINCT ON ("vehicleId", "tripId", source) "vehicleId", "vehicleNo", at, km, source, kind, "tripId", label
+      FROM r
+      WHERE "vehicleId" IN (${ids}) AND at IS NOT NULL
+      ORDER BY "vehicleId", "tripId", source, at
     `;
     return rows.map((r) => ({
       vehicleId: r.vehicleId,
@@ -221,13 +311,18 @@ export class OdometerGapsService {
     const fromStr = yangonDateString(from.getTime());
     const inWindow = await this.readings(from, to, query.vehicleId);
     const vehicleIds = Array.from(new Set(inWindow.map((r) => r.vehicleId)));
+    // The boundary row alone cannot tell the truth about a trip that straddles
+    // the window edge (its other end sits inside the window, and vice versa).
+    // Load the mate reading of every trip that touches the edge pair, so a
+    // trip's own start -> end still covers itself and no false gap appears.
+    const edge = await this.edgeReadings(vehicleIds, from, to);
     const boundary = await this.boundaryReadings(vehicleIds, from);
 
     // A boundary reading can repeat an in-window one when a trip straddles the
     // window edge — keep one copy so the pairing stays correct.
     const seen = new Set<string>();
     const all: OdoReading[] = [];
-    for (const r of [...boundary, ...inWindow]) {
+    for (const r of [...boundary, ...edge, ...inWindow]) {
       const id = `${r.tripKind}:${r.tripId}:${r.source}`;
       if (seen.has(id)) continue;
       seen.add(id);
@@ -280,6 +375,11 @@ export class OdometerGapsService {
 
   /** Attach (or replace) the reason for one gap. A note, never a reading. */
   async explain(input: GapNoteInput, actor: Actor) {
+    const vehicleId = (input.vehicleId ?? '').trim();
+    if (!vehicleId) throw new BadRequestException('Pick a vehicle');
+    if (!Number.isInteger(input.fromKm) || !Number.isInteger(input.toKm)) {
+      throw new BadRequestException('The readings must be whole kilometres');
+    }
     const reason = input.reason.trim();
     if (reason.length < 2) throw new BadRequestException('Give a short reason (at least 2 characters)');
     if (reason.length > 300) throw new BadRequestException('Keep the reason under 300 characters');
@@ -291,12 +391,12 @@ export class OdometerGapsService {
     if (toAt.getTime() < fromAt.getTime()) throw new BadRequestException('The gap dates are in the wrong order');
 
     const existing = await this.prisma.odometerGapNote.findUnique({
-      where: { vehicleId_fromAt_toAt: { vehicleId: input.vehicleId, fromAt, toAt } },
+      where: { vehicleId_fromAt_toAt: { vehicleId, fromAt, toAt } },
     });
     const note = await this.prisma.odometerGapNote.upsert({
-      where: { vehicleId_fromAt_toAt: { vehicleId: input.vehicleId, fromAt, toAt } },
+      where: { vehicleId_fromAt_toAt: { vehicleId, fromAt, toAt } },
       create: {
-        vehicleId: input.vehicleId,
+        vehicleId,
         fromAt,
         fromKm: input.fromKm,
         fromSource: 'READING',

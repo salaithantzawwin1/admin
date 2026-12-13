@@ -209,5 +209,29 @@ test('a gap that starts before go-live is dropped; one after it stays', () => {
   assert.strictEqual(gapsStartingFrom(after, goLive).length, 1, 'a real December gap is kept');
 });
 
+
+test("an impossible day (2026-02-31) is not a day at all", () => {
+  assert.strictEqual(yangonDayStart("2026-02-31"), null);
+  assert.strictEqual(yangonDayStart("2026-02-29"), null, "2026 is not a leap year");
+  assert.notStrictEqual(yangonDayStart("2024-02-29"), null, "2024 leap day is real");
+  assert.strictEqual(yangonDayStart("2026-04-31"), null);
+  assert.strictEqual(yangonDayStart("2026-13-01"), null);
+  assert.strictEqual(yangonDayStart("2026-00-10"), null);
+  assert.strictEqual(yangonDayStart("2026-12-00"), null);
+});
+
+test("a broken reading is dropped, never paired into a fake gap", () => {
+  const bad = reading("vA", "2026-12-05T08:00:00Z", 1000, "CAR_START", "CAR", "a", { at: new Date("not a date") } as Partial<OdoReading>);
+  const gaps = computeOdoGaps([bad, reading("vA", "2026-12-06T08:00:00Z", 1100, "CAR_END", "CAR", "b")]);
+  assert.deepStrictEqual(gaps, [], "the invalid reading pairs with nothing");
+});
+
+test("same-timestamp readings pair the same way in any input order", () => {
+  const a = reading("vA", "2026-12-05T09:00:00Z", 1200, "CAR_END", "CAR", "c1");
+  const b = reading("vA", "2026-12-05T09:00:00Z", 1300, "FERRY_START", "FERRY", "f1");
+  const c = reading("vA", "2026-12-05T17:00:00Z", 1500, "FERRY_END", "FERRY", "f1");
+  assert.deepStrictEqual(computeOdoGaps([a, b, c]), computeOdoGaps([c, b, a]));
+});
+
 console.log(`\n${passed} passed, ${failures.length} failed`);
 if (failures.length) process.exit(1);

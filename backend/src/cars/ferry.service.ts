@@ -563,8 +563,8 @@ export class FerryService {
       data: {
         status: 'CLOSED',
         endedAt: now,
-        ...(endKm != null ? { endOdoAt: now } : {}),
-        // keep any existing free-text note; the reason is appended, never lost
+        // FerryTrip has no endOdoAt column (that is CarAssignment) — `endedAt`
+        // IS the return reading's time, and gaps pair on it.
         note: [trip.note, noteLine].filter(Boolean).join('\n'),
       },
     });

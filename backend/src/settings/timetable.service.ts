@@ -133,7 +133,12 @@ export class TimetableService {
     try {
       const parsed = JSON.parse(row.value) as { date?: unknown };
       const date = typeof parsed?.date === 'string' ? parsed.date : null;
-      return date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+      const [y, m, d] = date.split('-').map(Number);
+      const probe = new Date(Date.UTC(y, m - 1, d));
+      if (probe.getUTCFullYear() !== y || probe.getUTCMonth() !== m - 1 || probe.getUTCDate() !== d) return null;
+      if (Number.isNaN(Date.parse(`${date}T00:00:00+06:30`))) return null;
+      return date;
     } catch {
       return null;
     }
@@ -144,6 +149,11 @@ export class TimetableService {
     const before = await this.odometerStartDate();
     if (date !== null) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new BadRequestException('Pick a valid date (YYYY-MM-DD)');
+      const [y, m, d] = date.split('-').map(Number);
+      const probe = new Date(Date.UTC(y, m - 1, d));
+      if (probe.getUTCFullYear() !== y || probe.getUTCMonth() !== m - 1 || probe.getUTCDate() !== d) {
+        throw new BadRequestException('Pick a valid date');
+      }
       const ms = Date.parse(`${date}T00:00:00+06:30`);
       if (Number.isNaN(ms)) throw new BadRequestException('Pick a valid date');
       if (ms > Date.now() + 86_400_000) throw new BadRequestException('The start date cannot be in the future');
