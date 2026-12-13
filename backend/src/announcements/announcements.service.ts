@@ -873,11 +873,11 @@ export class AnnouncementsService {
     });
   }
 
-  /** Mark read on open; returns the announcement if visible to the user. */
+  /** Mark read on open; returns the announcement if visible to the user.
+   *  Checks the one notice via findOneForMe, not listMine: listMine is capped
+   *  (take 50), so a visible notice past the cap must still pass here. */
   async markRead(id: string, actor: Actor) {
-    const mine = await this.listMine(actor);
-    const a = mine.find((x) => x.id === id);
-    if (!a) throw new ForbiddenException('Not visible to you');
+    await this.findOneForMe(id, actor);
     await this.prisma.announcementRead.upsert({
       where: { announcementId_userId: { announcementId: id, userId: actor.userId } },
       update: {},
@@ -887,9 +887,9 @@ export class AnnouncementsService {
   }
 
   async ack(id: string, actor: Actor) {
-    const mine = await this.listMine(actor);
-    const a = mine.find((x) => x.id === id);
-    if (!a) throw new ForbiddenException('Not visible to you');
+    // Same rule as markRead: one notice via findOneForMe, so the take-50
+    // cap on listMine cannot block a visible ack.
+    const a = await this.findOneForMe(id, actor);
     if (!a.requiresAck) throw new BadRequestException('This announcement does not require acknowledgement');
     await this.prisma.announcementRead.upsert({
       where: { announcementId_userId: { announcementId: id, userId: actor.userId } },

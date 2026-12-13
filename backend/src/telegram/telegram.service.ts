@@ -171,7 +171,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     hasOpenTrip(chatId: string): Promise<boolean>;
   };
   /** AnnouncementsService (wired by AnnouncementsModule) — audience checks for ack buttons. */
-  announcementsRef?: { listMine(actor: { userId: string; username: string }): Promise<Array<{ id: string }>> };
+  announcementsRef?: { findOneForMe(id: string, actor: { userId: string; username: string }): Promise<unknown> };
   /** 🏁 Meeting "End meeting" button (wired by MeetingRoomsModule → MeetingRoomsService.complete). */
   meetingEndRef?: {
     complete(requestId: string, actor: { userId: string; username: string }): Promise<unknown>;
@@ -1412,8 +1412,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const svc = this.announcementsRef;
     if (!svc) return true; // unwired (tests) — permissive
     try {
-      const mine = await svc.listMine({ userId, username: 'telegram' });
-      return mine.some((a: { id: string }) => a.id === announcementId);
+      // one notice via findOneForMe, not listMine: listMine is capped
+      // (take 50), so a targeted notice past the cap must still pass.
+      await svc.findOneForMe(announcementId, { userId, username: 'telegram' });
+      return true;
     } catch {
       return false;
     }
