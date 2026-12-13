@@ -52,13 +52,52 @@ else
   echo "   image $IMAGE (BUILD_COMMIT $IMG_COMMIT), hour $NIGHT_HOUR Yangon"
 fi
 
+# Real-database suites (announcement-mine-db) need a Postgres reachable from
+# the gate container: run-all runs inside --network none, so spin up a
+# throwaway postgres:16-alpine on a private network and pass TEST_PG_URL.
+# The suite creates/drops its own throwaway database on it. Best effort:
+# if docker cannot start it, the suite SKIPS (printed) and the other suites
+# still gate the deploy; the raw-SQL cast is also covered by the Testing
+# live check recorded in the commit history.
+GATE_PG=""
+GATE_NET=""
+if [ -z "${GATE_SUITES:-}" ] || printf '%s' "$GATE_SUITES" | grep -q 'announcement-mine-db'; then
+  GATE_PG="ams-gate-pg-$$"
+  GATE_NET="ams-gate-net-$$"
+  if docker network create "$GATE_NET" >/dev/null 2>&1 \
+     && docker run -d --name "$GATE_PG" --network "$GATE_NET" \
+          -e POSTGRES_USER=ams -e POSTGRES_PASSWORD=gatepw -e POSTGRES_DB=postgres \
+          postgres:16-alpine >/dev/null 2>&1; then
+    for _ in $(seq 1 30); do
+      docker exec "$GATE_PG" pg_isready -U ams >/dev/null 2>&1 && break
+      sleep 1
+    done
+    echo "   gate postgres $GATE_PG up on $GATE_NET (real-database suites enabled)"
+  else
+    echo "   WARNING: could not start gate postgres — announcement-mine-db will SKIP"
+    GATE_PG=""; GATE_NET=""
+  fi
+fi
+cleanup_gate_pg() {
+  [ -n "$GATE_PG" ] && docker rm -f "$GATE_PG" >/dev/null 2>&1 || true
+  [ -n "$GATE_NET" ] && docker network rm "$GATE_NET" >/dev/null 2>&1 || true
+}
+trap cleanup_gate_pg EXIT
+
 SUITE_ARGS=()
 if [ -n "${GATE_SUITES:-}" ]; then
   SUITE_ARGS=(--suites "$GATE_SUITES")
   echo "   GATE_SUITES=$GATE_SUITES — narrowed gate (debugging only)"
 fi
 
-if timeout 900 docker run --rm --network none \
+GATE_NETWORK_ARGS=(--network none)
+GATE_ENV_ARGS=()
+if [ -n "$GATE_PG" ]; then
+  GATE_NETWORK_ARGS=(--network "$GATE_NET")
+  GATE_ENV_ARGS=(-e "TEST_PG_URL=postgresql://ams:gatepw@$GATE_PG:5432/ams_test_gate")
+fi
+
+if timeout 900 docker run --rm "${GATE_NETWORK_ARGS[@]}" "${GATE_ENV_ARGS[@]}" \
     -v "$DIR/backend/src:/app/src:ro" \
     -v "$DIR/backend/test:/app/test:ro" \
     -v "$DIR/backend/tsconfig.json:/app/tsconfig.json:ro" \

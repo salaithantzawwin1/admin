@@ -74,6 +74,7 @@ const SUITES = [
   'announcement-list-order',
   'announcement-mine-visibility',
   'announcement-mine-pagination',
+  'announcement-mine-db',
   'announcement-past-fifty',
   'announcement-read-stats',
   'announcement-scheduled-publish',
