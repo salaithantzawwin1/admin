@@ -273,6 +273,24 @@ export function FerryTripsPanel({
   }, [loadPage]);
 
   const opened = rows.find((r) => r.id === openId) ?? null;
+
+  // The list rows are light (no rejectedHistory); opening a drawer fetches
+  // the one trip so the refusal history — kilo-wrong and same-photo alike,
+  // each with its reason and kept photo — shows in full. Merged into rows,
+  // so corrections that answer with a saved row keep the same shape.
+  useEffect(() => {
+    if (!openId) return;
+    let cancelled = false;
+    api<FerryTrip>(`/cars/ferry/${openId}`)
+      .then((one) => {
+        if (cancelled) return;
+        setRows((rs) => rs.map((r) => (r.id === one.id ? { ...r, ...one } : r)));
+      })
+      .catch(() => undefined); // the list row still shows what it had
+    return () => {
+      cancelled = true;
+    };
+  }, [openId]);
   const correctable = !!opened && isCorrectable(opened);
 
   /**
