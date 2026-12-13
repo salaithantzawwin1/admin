@@ -332,7 +332,7 @@ function PdfFilePreview({ file, onClose }: { file: Attachment; onClose: () => vo
           >
             <NavGlyph name="download" className="h-4 w-4" /> <span className="hidden xs:inline sm:inline">Download</span>
           </TicketLink>
-          <button onClick={onClose} className="hover:text-white text-lg leading-none" title="Close (Esc)">×</button>
+          <button onClick={onClose} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md text-xl leading-none hover:bg-white/10 hover:text-white" title="Close preview (Esc)" aria-label="Close PDF preview">×</button>
         </div>
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3 sm:px-4 sm:pb-4" onClick={(e) => e.stopPropagation()}>
