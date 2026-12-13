@@ -629,7 +629,8 @@ export class WorkflowService {
       }
     }
 
-    return { ...request, actions, attachments, currentStep, isOwner };
+    const roles = await this.userRoleNames(actor.userId);
+    return { ...request, actions, attachments, currentStep, isOwner, roles };
   }
 
   // ---------- workflow transitions ----------
@@ -1068,7 +1069,11 @@ export class WorkflowService {
     return updated;
   }
 
-  async cancel(id: string, actor: Actor) {
+  async cancel(id: string, actor: Actor, reason?: string) {
+    // P1-6: a cancel always needs a written reason (spec S8). The DELETE route
+    // has no body, so the controller also accepts ?reason= — one mandatory rule.
+    const cancelReason = (reason ?? '').trim();
+    if (!cancelReason) throw new BadRequestException('Cancel reason is required');
     const request = await this.mustFind(id);
     if (request.requesterId !== actor.userId) throw new ForbiddenException('Only the requester can cancel');
     if (!['DRAFT', 'PENDING_APPROVAL', 'SUBMITTED'].includes(request.status)) {
@@ -1076,14 +1081,14 @@ export class WorkflowService {
     }
 
     const updated = await this.prisma.requestDocument.update({
-      where: { id }, data: { status: 'CANCELLED' },
+      where: { id }, data: { status: 'CANCELLED', cancelReason },
     });
     // module status mirror (e.g. CarRequest.status follows the document)
     await this.mirrorStatus(request.docType as RequestDocType, id, 'CANCELLED');
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'REQUEST_CANCELLED', module: 'WORKFLOW', recordId: id,
-      oldValue: { status: request.status }, newValue: { status: 'CANCELLED' },
+      oldValue: { status: request.status }, newValue: { status: 'CANCELLED', cancelReason },
     });
     // the current-level approvers may still have it in their inbox — clear the stale entry
     try {
@@ -1111,7 +1116,7 @@ export class WorkflowService {
           await this.notifications.notify({
             userId, type: 'CANCELLED',
             title: `Request ${request.docNumber} withdrawn by requester`,
-            body: `${request.title} was cancelled while awaiting approval.`,
+            body: `${request.title} was cancelled while awaiting approval. Reason: ${cancelReason}`,
             link: `/requests/${id}`, requestId: id,
           });
         }
@@ -1128,9 +1133,41 @@ export class WorkflowService {
    * the vehicle/room is freed and Administration + the driver are notified
    * (in-app + Telegram mirror). Only the requester may do this.
    */
-  async cancelApproved(id: string, actor: Actor) {
+  async cancelApproved(id: string, actor: Actor, reason?: string) {
+    const cancelReason = (reason ?? '').trim();
+    if (!cancelReason) throw new BadRequestException('Cancel reason is required');
     const request = await this.mustFind(id);
-    if (request.requesterId !== actor.userId) throw new ForbiddenException('Only the requester can cancel their request');
+    // P1-6 / spec S8: an APPROVED (or in-flight) Purchase Request may no longer
+    // be cancelled by the requester alone. Administration must authorise it,
+    // and only while no downstream commitment exists (no PO, no GRN stock).
+    // Other doc types keep the existing requester-cancel behaviour.
+    if (request.docType === 'PURCHASE_REQUEST') {
+      const roles = await this.userRoleNames(actor.userId);
+      const isAdmin = roles.includes('ADMINISTRATION') || roles.includes('SYSTEM_ADMIN');
+      if (!isAdmin) {
+        throw new ForbiddenException('An approved purchase request can only be cancelled with Administration authorisation — ask Administration to cancel it');
+      }
+      const pr = await this.prisma.purchaseRequest.findUnique({
+        where: { requestId: id },
+        select: { id: true, purchaseOrders: { select: { id: true, poNumber: true, status: true, goodsReceipts: { select: { id: true } } } } },
+      });
+      if (!pr) throw new NotFoundException('Purchase request not found');
+      const livePos = pr.purchaseOrders.filter((po) => po.status !== 'CANCELLED');
+      if (livePos.length > 0) {
+        const grns = livePos.flatMap((po) => po.goodsReceipts);
+        if (grns.length > 0) {
+          throw new ConflictException(`Cannot cancel: goods have already been received (${grns.length} GRN) — reverse the receipt first`);
+        }
+        throw new ConflictException(`Cannot cancel: purchase order(s) ${livePos.map((po) => po.poNumber).join(', ')} already exist — cancel the PO first`);
+      }
+    } else if (request.requesterId !== actor.userId) {
+      // legacy path (cars / rooms / supplies): Administration may also cancel
+      // on the requester's behalf, everyone else must be the requester.
+      const roles = await this.userRoleNames(actor.userId);
+      if (!roles.includes('ADMINISTRATION') && !roles.includes('SYSTEM_ADMIN')) {
+        throw new ForbiddenException('Only the requester can cancel their request');
+      }
+    }
     if (!['APPROVED', 'IN_PROGRESS'].includes(request.status)) {
       throw new BadRequestException(`Cannot cancel from status ${request.status} — use Recall while awaiting approval`);
     }
@@ -1138,8 +1175,23 @@ export class WorkflowService {
     if (hook) {
       await hook(id, actor);
     } else {
-      // no module hook (generic requests) — just close the document
-      await this.prisma.requestDocument.update({ where: { id }, data: { status: 'CANCELLED' } });
+      await this.prisma.requestDocument.update({ where: { id }, data: { status: 'CANCELLED', cancelReason } });
+      await this.mirrorStatus(request.docType as RequestDocType, id, 'CANCELLED');
+    }
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'REQUEST_CANCELLED_APPROVED', module: 'WORKFLOW', recordId: id,
+      oldValue: { status: request.status },
+      newValue: { status: 'CANCELLED', cancelReason, docType: request.docType },
+    });
+    // tell the requester when Administration cancelled on their behalf
+    if (request.requesterId !== actor.userId) {
+      await this.notifications.notify({
+        userId: request.requesterId, type: 'CANCELLED',
+        title: `Request ${request.docNumber} cancelled by Administration`,
+        body: `${request.title} was cancelled. Reason: ${cancelReason}`,
+        link: `/requests/${id}`, requestId: id,
+      }).catch(() => undefined);
     }
     return { success: true };
   }

@@ -177,9 +177,24 @@ export default function RequestDetail() {
   };
 
   const cancel = async () => {
+    // P1-6: a cancel always needs a written reason (spec S8).
+    const reason = window.prompt('Reason for cancelling this request? (required)');
+    if (!reason || !reason.trim()) return;
     setError('');
     try {
-      await api(`/requests/${id}`, { method: 'DELETE' });
+      await api(`/requests/${id}?reason=${encodeURIComponent(reason.trim())}`, { method: 'DELETE' });
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed');
+    }
+  };
+
+  const cancelApprovedPr = async () => {
+    const reason = window.prompt('Reason for cancelling this approved purchase request? (required — Administration authorisation)');
+    if (!reason || !reason.trim()) return;
+    setError('');
+    try {
+      await api(`/requests/${id}/cancel-approved`, { method: 'POST', body: { reason: reason.trim() } });
       load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed');
@@ -216,8 +231,15 @@ export default function RequestDetail() {
   // of three buttons that could only fail.
   const canApprove = detail.status === 'PENDING_APPROVAL' && hasPermission('approvals.act') && !detail.isOwner;
   const canWithdraw = detail.isOwner && detail.status === 'PENDING_APPROVAL';
+  // P1-6: an APPROVED PR is cancelled by Administration only (backend enforces).
+  const viewerRoles: string[] = (detail as { roles?: string[] }).roles ?? [];
+  const isAdminViewer = viewerRoles.includes('ADMINISTRATION') || viewerRoles.includes('SYSTEM_ADMIN');
+  const canCancelApprovedPr =
+    detail.docType === 'PURCHASE_REQUEST' &&
+    (detail.status === 'APPROVED' || detail.status === 'IN_PROGRESS') &&
+    isAdminViewer;
   const canSubmitDraft = detail.isOwner && detail.status === 'DRAFT';
-  const showActions = canApprove || canWithdraw || canSubmitDraft;
+  const showActions = canApprove || canWithdraw || canSubmitDraft || canCancelApprovedPr;
 
   return (
     <div className="max-w-6xl">
@@ -285,6 +307,7 @@ export default function RequestDetail() {
                   </>
                 )}
                 {canWithdraw && <Button variant="danger" onClick={cancel}>Cancel Request</Button>}
+                {canCancelApprovedPr && <Button variant="danger" onClick={cancelApprovedPr}>Cancel Approved PR (Admin)</Button>}
               </div>
               {canApprove && (
                 <Input

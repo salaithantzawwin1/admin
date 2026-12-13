@@ -87,9 +87,11 @@ export default function MyRequests() {
   };
 
   const cancel = async (id: string) => {
+    const reason = window.prompt('Reason for cancelling this request? (required)');
+    if (!reason || !reason.trim()) return;
     setError('');
     try {
-      await api(`/requests/${id}`, { method: 'DELETE' });
+      await api(`/requests/${id}?reason=${encodeURIComponent(reason.trim())}`, { method: 'DELETE' });
       load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed');
@@ -98,9 +100,11 @@ export default function MyRequests() {
 
   /** Withdraw a request that is still waiting for approval. */
   const recall = async (id: string) => {
+    const reason = window.prompt('Reason for recalling this request? (required)');
+    if (!reason || !reason.trim()) throw new Error('A reason is required to recall');
     setError('');
     try {
-      await api(`/requests/${id}`, { method: 'DELETE' });
+      await api(`/requests/${id}?reason=${encodeURIComponent(reason.trim())}`, { method: 'DELETE' });
       setConfirming(null);
       load();
     } catch (e) {
@@ -111,9 +115,11 @@ export default function MyRequests() {
 
   /** Cancel an APPROVED request — Administration frees the room/vehicle/stock afterwards. */
   const cancelApproved = async (id: string) => {
+    const reason = window.prompt('Reason for cancelling this approved request? (required)');
+    if (!reason || !reason.trim()) throw new Error('A reason is required to cancel');
     setError('');
     try {
-      await api(`/requests/${id}/cancel-approved`, { method: 'POST' });
+      await api(`/requests/${id}/cancel-approved`, { method: 'POST', body: { reason: reason.trim() } });
       setConfirming(null);
       load();
     } catch (e) {

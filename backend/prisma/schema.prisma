@@ -635,6 +635,7 @@ model RequestDocument {
   /// when that head received the step — the handoff clock starts here
   headTurnAt     DateTime?
   submittedAt  DateTime?
+  cancelReason String? // P1-6: mandatory reason when the requester/Admin cancels
   archivedAt   DateTime? // soft archive — cancelled >30d are hidden from default lists
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt

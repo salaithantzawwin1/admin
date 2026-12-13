@@ -31,6 +31,12 @@ export class ApprovalCommentDto {
   @IsOptional() @IsString() @MaxLength(2000) comment?: string;
 }
 
+/** P1-6: cancelling always needs a written reason (spec S8). DELETE has no
+ *  body in some clients, so ?reason= is accepted as a fallback. */
+export class CancelReasonDto {
+  @IsString() @MinLength(3) @MaxLength(2000) reason!: string;
+}
+
 // ---------- workflow admin (design §8 band routing) ----------
 
 export class WorkflowStepDto {
@@ -165,15 +171,15 @@ export class WorkflowController {
   }
 
   @Delete('requests/:id')
-  cancel(@Req() req, @Param('id') id: string) {
-    return this.workflow.cancel(id, this.actor(req));
+  cancel(@Req() req, @Param('id') id: string, @Body() dto: CancelReasonDto, @Query('reason') reason?: string) {
+    return this.workflow.cancel(id, this.actor(req), dto?.reason ?? reason);
   }
 
   /** Requester cancels an APPROVED request — routed to the owning module so the
    *  vehicle/room/stock is freed and Administration + driver get notified. */
   @Post('requests/:id/cancel-approved')
-  cancelApproved(@Req() req, @Param('id') id: string) {
-    return this.workflow.cancelApproved(id, this.actor(req));
+  cancelApproved(@Req() req, @Param('id') id: string, @Body() dto: CancelReasonDto) {
+    return this.workflow.cancelApproved(id, this.actor(req), dto?.reason);
   }
 
   // ---------- delegations ----------

@@ -844,7 +844,7 @@ export class InventoryService {
   async withdraw(requestId: string, actor: Actor) {
     const doc = await this.prisma.requestDocument.findUnique({ where: { id: requestId }, select: { docType: true } });
     if (!doc || doc.docType !== 'OFFICE_SUPPLY_REQUEST') throw new NotFoundException('Supply request not found');
-    await this.workflow.cancel(requestId, actor);
+    await this.workflow.cancel(requestId, actor, 'Withdrawn by requester');
     // workflow.cancel mirrors REJECTED onto the supply lines and notifies
     // approvers; the requester's own confirmation is recorded here
     await this.audit.log({

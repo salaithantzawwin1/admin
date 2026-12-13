@@ -251,11 +251,11 @@ export class TelegramCarActionsService {
     const stamp = yangonClock(new Date());
     try {
       if (['DRAFT', 'SUBMITTED', 'PENDING_APPROVAL'].includes(doc.status)) {
-        await this.workflow.cancel(requestId, actor);
+        await this.workflow.cancel(requestId, actor, 'Cancelled via Telegram');
       } else if (['APPROVED', 'IN_PROGRESS'].includes(doc.status)) {
         // car module hook (registered in CarsModule) frees vehicle+driver and notifies —
         // a STARTED trip is refused by the hook, which lands in the catch below
-        await this.workflow.cancelApproved(requestId, actor);
+        await this.workflow.cancelApproved(requestId, actor, 'Cancelled via Telegram');
       } else {
         await this.telegram.answer(callbackId, `Cannot cancel from ${doc.status}`);
         return;
