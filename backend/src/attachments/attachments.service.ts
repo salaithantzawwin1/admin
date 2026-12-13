@@ -18,7 +18,7 @@ const ALLOWED_MIME = [
   'application/zip',
 ];
 
-const MAX_SIZE = 5 * 1024 * 1024; // 5 MB per file (plan §31: file type/size validation; must match nginx client_max_body_size in frontend/nginx.conf)
+const MAX_SIZE = 5 * 1024 * 1024; // 5 MB per file (plan §31). nginx allows 6m total body (frontend/nginx.conf) for multipart overhead; this cap is the file limit.
 
 /** Stored extension is chosen from the declared type — never from the uploaded
  *  file name, which is attacker-controlled. */
