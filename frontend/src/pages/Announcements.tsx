@@ -1947,9 +1947,9 @@ export default function Announcements() {
   const [mine, setMine] = useState<Announcement[]>([]);
   // admin list pagination (server-side, bounded page from /announcements)
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [total, setTotal] = useState(0);
-  const adminPageRef = useRef({ page: 1, pageSize: 20 });
+  const adminPageRef = useRef({ page: 1, pageSize: 10 });
   const onAdminPage = useCallback((nextPage: number, nextPageSize: number) => {
     adminPageRef.current = { page: nextPage, pageSize: nextPageSize };
     setPage(nextPage);
