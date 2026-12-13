@@ -1097,7 +1097,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
             ? 'No notices yet'
             : `${items.length} notice${items.length === 1 ? '' : 's'} · ${items.filter((a) => a.status === 'PUBLISHED').length} live · ${items.filter((a) => a.status === 'DRAFT').length} draft`}
         </p>
-        <Button onClick={openCreate} className="!bg-[#c5a017] hover:!bg-[#a98613]">+ New announcement</Button>
+        <Button onClick={() => openCreate()} className="!bg-[#c5a017] hover:!bg-[#a98613]">+ New announcement</Button>
       </div>
 
       {items.length === 0 && <Empty label="No announcements yet" />}
