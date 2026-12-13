@@ -73,6 +73,7 @@ const SUITES = [
   'announcement-inbound-capture',
   'announcement-list-order',
   'announcement-mine-visibility',
+  'announcement-mine-pagination',
   'announcement-past-fifty',
   'announcement-read-stats',
   'announcement-scheduled-publish',

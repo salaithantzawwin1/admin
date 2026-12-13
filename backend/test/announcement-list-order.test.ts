@@ -84,7 +84,7 @@ async function main() {
   console.log('announcement list order (F8)');
 
   await test('an unacked notice sorts above newer read and unread notices', async () => {
-    const list = await makeService(ROWS).listMine(ACTOR);
+    const list = (await makeService(ROWS).listMine(ACTOR)).items;
     const codes = list.map((a: any) => a.code);
     assert.deepStrictEqual(codes, ['PINNED', 'URGENT-OLD', 'UNREAD-NEW', 'READ-NEW', 'ACKED'],
       `unexpected order: ${codes.join(' > ')}`);
@@ -96,7 +96,7 @@ async function main() {
       row({ code: 'PIN-OLD', publishAt: '2026-11-10T09:00:00Z', pinnedAt: new Date('2026-11-09T08:00:00Z') }),
       row({ code: 'PIN-NEW', publishAt: '2026-11-01T09:00:00Z', pinnedAt: new Date('2026-11-10T08:00:00Z') }),
     ];
-    const codes = (await makeService(rows).listMine(ACTOR)).map((a: any) => a.code);
+    const codes = (await makeService(rows).listMine(ACTOR)).items.map((a: any) => a.code);
     assert.deepStrictEqual(codes, ['PIN-NEW', 'PIN-OLD', 'A']);
   });
 
@@ -106,12 +106,12 @@ async function main() {
       row({ code: 'PLAIN', publishAt: '2026-11-10T11:00:00Z', read: true }),
       row({ code: 'WAITING', publishAt: '2026-11-01T09:00:00Z', requiresAck: true }),
     ];
-    const codes = (await makeService(rows).listMine(ACTOR)).map((a: any) => a.code);
+    const codes = (await makeService(rows).listMine(ACTOR)).items.map((a: any) => a.code);
     assert.deepStrictEqual(codes, ['WAITING', 'PLAIN', 'DONE']);
   });
 
   await test('pinnedAt travels with the row so the UI keeps its pin groups', async () => {
-    const list = await makeService(ROWS).listMine(ACTOR);
+    const list = (await makeService(ROWS).listMine(ACTOR)).items;
     const pinned = list.find((a: any) => a.code === 'PINNED');
     assert.ok(pinned.pinnedAt instanceof Date, 'pinnedAt is returned');
     assert.strictEqual(list.find((a: any) => a.code === 'READ-NEW').pinnedAt, null);
@@ -122,7 +122,7 @@ async function main() {
       row({ code: 'R-OLD', publishAt: '2026-11-01T09:00:00Z', read: true }),
       row({ code: 'R-NEW', publishAt: '2026-11-10T09:00:00Z', read: true }),
     ];
-    const codes = (await makeService(rows).listMine(ACTOR)).map((a: any) => a.code);
+    const codes = (await makeService(rows).listMine(ACTOR)).items.map((a: any) => a.code);
     assert.deepStrictEqual(codes, ['R-NEW', 'R-OLD']);
   });
 

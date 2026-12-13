@@ -160,7 +160,7 @@ async function main() {
       row({ id: 'other', targets: [{ targetType: 'EMPLOYEE', targetId: 'u-9' }] }),
     ];
     const { svc, prisma } = makeService(rows);
-    const list = await svc.listMine(ACTOR);
+    const list = (await svc.listMine(ACTOR)).items;
     await svc.findOneForMe('vis', ACTOR);
     assert.deepStrictEqual(list.map((a: any) => a.id), ['vis'], 'list shows only the visible notice');
     const stripDates = (w: any) => JSON.parse(JSON.stringify(w, (k, v) => (k === 'lte' || k === 'gt') ? 'NOW' : v));

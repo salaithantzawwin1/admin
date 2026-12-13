@@ -826,8 +826,13 @@ export class AnnouncementsService {
 
   // ---------- employee views ----------
 
-  /** Announcements visible to the current user (published, in window, targeted). */
-  async listMine(actor: Actor) {
+  /** Announcements visible to the current user (published, in window, targeted).
+   *  Paginated like listAll ({ items, total, page, pageSize }, default 50, max 100):
+   *  the old hard take-50 made every older notice unreachable in the list even
+   *  though its shared link opened. Rows are fetched in full, put in the F8
+   *  order below, and only then sliced — so the order (pinned, needs-ack,
+   *  unread, newest) holds across pages, not just inside one page. */
+  async listMine(actor: Actor, page = 1, pageSize = 50) {
     const rows = await this.prisma.announcement.findMany({
       where: await this.visibleToMeWhere(actor),
       orderBy: [
@@ -841,7 +846,6 @@ export class AnnouncementsService {
         // first photos so list cards can show thumbnails without a second round-trip
         attachments: { orderBy: { createdAt: 'asc' }, take: 4, select: { id: true, filename: true, mimeType: true, size: true } },
       },
-      take: 50,
     });
     const mine = (rows as unknown as Array<Prisma.AnnouncementGetPayload<{ include: { targets: true; reads: { where: { userId: string }; select: { readAt: true; ackAt: true } }; createdBy: { select: { fullName: true } }; attachments: { select: { id: true; filename: true; mimeType: true; size: true } } } }>>).map((a) => ({
       id: a.id, code: a.code, title: a.title, content: a.content, category: a.category,
@@ -858,7 +862,7 @@ export class AnnouncementsService {
     // needs ack → unread → read, newest first within each rank.
     const rank = (a: (typeof mine)[number]) => (a.requiresAck && !a.acked ? 0 : a.read ? 2 : 1);
     const at = (s: string | Date | null) => (s ? new Date(s).getTime() : 0);
-    return mine.sort((x, y) => {
+    const sorted = mine.sort((x, y) => {
       const px = x.pinnedAt ? 1 : 0;
       const py = y.pinnedAt ? 1 : 0;
       if (px !== py) return py - px;
@@ -871,6 +875,10 @@ export class AnnouncementsService {
       if (rx !== ry) return rx - ry;
       return at(y.publishAt) - at(x.publishAt);
     });
+    const take = Math.min(100, Math.max(1, Math.floor(pageSize) || 50));
+    const pageNo = Math.max(1, Math.floor(page) || 1);
+    const start = (pageNo - 1) * take;
+    return { items: sorted.slice(start, start + take), total: sorted.length, page: pageNo, pageSize: take };
   }
 
   /** Mark read on open; returns the announcement if visible to the user.

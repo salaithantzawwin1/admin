@@ -66,8 +66,8 @@ export default function Dashboard() {
         .catch(() => { if (still()) setRoomQueueCount(null); });
     }
     if (hasPermission('announcements.read')) {
-      api<AnnouncementItem[]>('/announcements/mine')
-        .then((r) => { if (still()) setAnnouncements(r.slice(0, 5)); })
+      api<{ items: AnnouncementItem[] }>('/announcements/mine?page=1&pageSize=5')
+        .then((r) => { if (still()) setAnnouncements((r.items ?? []).slice(0, 5)); })
         .catch(() => { if (still()) setAnnouncements([]); });
     }
     if (hasPermission('inventory.read')) {

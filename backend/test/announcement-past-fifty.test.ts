@@ -103,11 +103,14 @@ function isForbidden(e: any) { return e && (e.status === 403 || e.getStatus?.() 
 async function main() {
   console.log('announcement past-fifty (markRead / ack / telegram guard)');
 
-  await test('setup: listMine caps at 50 and ann-51 is past it, findOneForMe still opens it', async () => {
+  await test('setup: first mine page holds 50, ann-51 is on page 2, findOneForMe opens it', async () => {
     const { svc } = makeService(fiftyOne());
-    const list = await svc.listMine(ACTOR);
-    assert.strictEqual(list.length, 50, 'listMine take 50');
-    assert.ok(!list.some((a: any) => a.id === 'ann-51'), 'ann-51 absent from capped list');
+    const page1 = await svc.listMine(ACTOR);
+    assert.strictEqual(page1.items.length, 50, 'default page size 50');
+    assert.strictEqual(page1.total, 51);
+    assert.ok(!page1.items.some((a: any) => a.id === 'ann-51'), 'ann-51 absent from page 1');
+    const page2 = await svc.listMine(ACTOR, 2, 50);
+    assert.deepStrictEqual(page2.items.map((a: any) => a.id), ['ann-51'], 'ann-51 reached on page 2');
     assert.strictEqual((await svc.findOneForMe('ann-51', ACTOR)).id, 'ann-51');
   });
 

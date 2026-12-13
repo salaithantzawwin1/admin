@@ -2067,7 +2067,8 @@ export default function Announcements() {
         })
         .catch((e) => { if (still()) setError(e.message); });
     } else {
-      api<Announcement[]>('/announcements/mine')
+      // walk every server page so notices past the first page still appear
+      fetchAll<Announcement>('/announcements/mine')
         .then((r) => { if (still()) setMine(r); })
         .catch((e) => { if (still()) setError(e.message); });
     }

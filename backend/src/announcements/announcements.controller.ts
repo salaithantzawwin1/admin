@@ -46,8 +46,10 @@ export class AnnouncementsController {
   // ---------- employee (any authenticated user with announcements.read) ----------
   @RequirePermissions(PERMISSIONS.ANNOUNCEMENTS_READ)
   @Get('mine')
-  listMine(@Req() req) {
-    return this.announcements.listMine(this.actor(req));
+  listMine(@Req() req, @Query('page') page?: string, @Query('pageSize') pageSize?: string) {
+    // Paginated like the admin list: ?page=&pageSize= walk older notices
+    // (default page 1, size 50; the service clamps size to 100 max).
+    return this.announcements.listMine(this.actor(req), page ? Number(page) : 1, pageSize ? Number(pageSize) : 50);
   }
 
   /** One notice the actor may see (shared ?ann= link for employees). */
