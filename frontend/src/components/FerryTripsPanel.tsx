@@ -556,8 +556,9 @@ export function FerryTripsPanel({
                     resolved: !!opened.rejectedOdoResolvedAt,
                   },
                 ]).map((h, i) => {
-                  const hist = opened.rejectedHistory?.length ? opened.rejectedHistory : null;
-                  const entryResolved = hist ? h.resolved : !!opened.rejectedOdoResolvedAt;
+                  const trip = opened;
+                  const hist = trip.rejectedHistory?.length ? trip.rejectedHistory : null;
+                  const entryResolved = hist ? h.resolved : !!trip.rejectedOdoResolvedAt;
                   return (
               <div
                 key={i}
@@ -585,17 +586,17 @@ export function FerryTripsPanel({
                 </div>
                 {h.reason && <div className="mt-1 text-xs">{h.reason}</div>}
                 {hist && h.photoName ? (
-                  <RejectedHistoryPhoto tripId={opened.id} index={i} name={h.photoName} />
-                ) : opened.rejectedOdoPhoto && !hist ? (
+                  <RejectedHistoryPhoto tripId={trip.id} index={i} name={h.photoName} />
+                ) : trip.rejectedOdoPhoto && !hist ? (
                   <div className="mt-2 max-w-[220px]">
-                    <LegPhoto trip={opened} stage="REJECTED" />
+                    <LegPhoto trip={trip} stage="REJECTED" />
                   </div>
                 ) : null}
                 <div className="mt-1 text-xs opacity-80">
                   {h.by
-                    ? `Rejected by ${h.by === 'driver-telegram' ? (opened.driver?.name?.trim() ? `${opened.driver.name.trim()} (Telegram)` : 'the driver (Telegram)') : h.by} · ${fmtDateTime(h.at)}`
+                    ? `Rejected by ${h.by === 'driver-telegram' ? (trip.driver?.name?.trim() ? `${trip.driver.name.trim()} (Telegram)` : 'the driver (Telegram)') : h.by} · ${fmtDateTime(h.at)}`
                     : fmtDateTime(h.at)}
-                  {entryResolved && !hist && opened.rejectedOdoResolvedAt && ` · recorded later ${fmtDateTime(opened.rejectedOdoResolvedAt)}`}
+                  {entryResolved && !hist && trip.rejectedOdoResolvedAt && ` · recorded later ${fmtDateTime(trip.rejectedOdoResolvedAt)}`}
                 </div>
               </div>
                   );
