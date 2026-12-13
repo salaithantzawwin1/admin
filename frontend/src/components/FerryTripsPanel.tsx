@@ -603,47 +603,6 @@ export function FerryTripsPanel({
                 })}
               </div>
             )}
-            {false && (
-              <div
-                className={`rounded-lg border px-3 py-2 text-sm ${
-                  opened.rejectedOdoResolvedAt
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                    : 'border-rose-200 bg-rose-50 text-rose-800'
-                }`}
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <NavGlyph name="alert" className="h-4 w-4 shrink-0" />
-                  <span className="font-medium">
-                    {opened.rejectedOdoKm != null ? (
-                      <>
-                        Driver's {opened.rejectedOdoStage === 'START' ? 'departure' : 'return'} kilo{' '}
-                        {opened.rejectedOdoKm.toLocaleString()} km was rejected — not recorded
-                      </>
-                    ) : (
-                      <>Driver's {opened.rejectedOdoStage === 'START' ? 'departure' : 'return'} photo was rejected — not recorded</>
-                    )}
-                  </span>
-                  <Badge color={opened.rejectedOdoResolvedAt ? 'green' : 'red'}>
-                    {opened.rejectedOdoResolvedAt ? 'resolved' : 'rejected'}
-                  </Badge>
-                </div>
-                {opened.rejectedOdoReason && <div className="mt-1 text-xs">{opened.rejectedOdoReason}</div>}
-                {opened.rejectedOdoPhoto && (
-                  <div className="mt-2 max-w-[220px]">
-                    <LegPhoto trip={opened} stage="REJECTED" />
-                  </div>
-                )}
-                <div className="mt-1 text-xs opacity-80">
-                  {opened.rejectedBy
-                    ? `Rejected by ${opened.rejectedBy === 'driver-telegram' ? (opened.driver?.name?.trim() ? `${opened.driver.name.trim()} (Telegram)` : 'the driver (Telegram)') : opened.rejectedBy} · ${opened.rejectedByAt ? fmtDateTime(opened.rejectedByAt) : opened.rejectedOdoAt ? fmtDateTime(opened.rejectedOdoAt) : ''}`
-                    : opened.rejectedOdoAt
-                      ? fmtDateTime(opened.rejectedOdoAt)
-                      : ''}
-                  {opened.rejectedOdoResolvedAt && ` · recorded later ${fmtDateTime(opened.rejectedOdoResolvedAt)}`}
-                </div>
-              </div>
-            )}
-
             {opened.correctedAt && (
               <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                 {opened.status === 'CANCELLED' ? '✖️ Cancelled' : '⚠️ Corrected'} {fmtDateTime(opened.correctedAt)}
