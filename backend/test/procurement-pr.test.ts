@@ -241,7 +241,7 @@ async function main() {
   await test('update replaces items wholesale on an owned DRAFT', async () => {
     const prisma = makePrisma();
     const svc = makeService(prisma);
-    await svc.update('req-1', { items: [GOOD_ITEM] }, ACTOR);
+    await svc.update('req-1', { justification: 'Office restock', items: [GOOD_ITEM] }, ACTOR);
     assert.strictEqual(prisma.__calls.itemDelete.length, 1);
     assert.strictEqual(prisma.__calls.prUpdate.length, 1);
     assert.strictEqual(prisma.__calls.prUpdate[0].items.create.length, 1);
