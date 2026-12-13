@@ -1681,23 +1681,32 @@ export class TripRemindersService {
         for (const name of [r.startOdoPhoto, r.endOdoPhoto]) if (name) referenced.add(name);
         if (r.rejectedOdoPhoto) rejectedPhotos.add(r.rejectedOdoPhoto);
       }
-      // history photos live only in the audit rows' photoName — the same
-      // 7-day evidence rule applies to them as to the trip's snapshot photo
+      // history photos live only in the audit rows' photoName — aged by the
+      // refusal time on the row, not the file mtime (a re-served copy must not
+      // restart the 7-day evidence window)
+      const historyPhotoAged = new Map<string, number>();
       try {
         const histRows = await this.prisma.auditLog.findMany({
           where: { action: { in: ['FERRY_END_REJECTED', 'FERRY_START_REJECTED'] } },
-          select: { newValue: true },
+          select: { newValue: true, createdAt: true },
+          orderBy: { createdAt: 'asc' },
         });
         for (const r of histRows) {
           const v = (r.newValue ?? {}) as { photoName?: unknown };
-          if (typeof v.photoName === 'string' && ODO_FILE_NAME.test(v.photoName)) rejectedPhotos.add(v.photoName);
+          if (typeof v.photoName === 'string' && ODO_FILE_NAME.test(v.photoName)) {
+            rejectedPhotos.add(v.photoName);
+            const t = new Date(r.createdAt as unknown as string).getTime();
+            if (Number.isFinite(t)) historyPhotoAged.set(v.photoName, t);
+          }
         }
       } catch {
         /* the sweep must never stop on a history read failure */
       }
+      const removedHistory = this.reclaimHistoryPhotos(historyPhotoAged, referenced);
       // a refused reading's photo (car pending + ferry rejectedOdo) is shown in
       // the panel for seven days, then reclaimed even though the row names it
       const removed =
+        removedHistory +
         this.reclaimOdoFiles(odoPath(ODO_PENDING_DIR), referenced, rejectedPhotos) +
         this.reclaimOdoFiles(odoPath(), referenced, rejectedPhotos) +
         this.reclaimOdoFiles(this.ferryPhotoDir(), referenced, rejectedPhotos);
@@ -1712,6 +1721,27 @@ export class TripRemindersService {
   /** Ferry legs keep their photos beside the odometer tree, not inside it. */
   private ferryPhotoDir(): string {
     return path.join(process.env.UPLOAD_PATH || '/app/uploads', 'ferry');
+  }
+
+  /** Delete ferry history photos whose refusal time is past the 7-day
+   *  evidence window — file mtime must not reset the clock. */
+  private reclaimHistoryPhotos(aged: Map<string, number>, referenced: Set<string>): number {
+    let removed = 0;
+    const cutoff = Date.now() - ODO_REJECTED_TTL_MS;
+    for (const [name, refusalAt] of aged) {
+      if (refusalAt > cutoff) continue;
+      // a name the trip row still legitimately uses (start/end/snapshot) is
+      // kept by the ordinary rules below; only history-only names go here
+      if (referenced.has(name)) continue;
+      const full = path.join(this.ferryPhotoDir(), name);
+      try {
+        fs.unlinkSync(full);
+        removed++;
+      } catch {
+        /* already gone — nothing to reclaim */
+      }
+    }
+    return removed;
   }
 
   /** Unlink the capture-named files in `dir` that no row names and that are past the TTL.

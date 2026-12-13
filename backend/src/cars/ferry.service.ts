@@ -254,13 +254,26 @@ export class FerryService {
         const stage = typeof v.stage === 'string' ? v.stage : null;
         const km = typeof v.km === 'number' ? v.km : null;
         const at = r.createdAt instanceof Date ? r.createdAt : new Date(r.createdAt as unknown as string);
-        const legDone =
+        // A valid leg reading recorded after this refusal resolves it. The
+        // snapshot flag alone is not enough: it tracks only the latest
+        // refusal, so an earlier refusal of the same stage would read
+        // "rejected" forever even after the driver re-sent correctly.
+        const legAt =
           stage === 'END'
-            ? trip.endOdoKm != null && !!trip.endOdoPhoto && !!trip.endedAt && new Date(trip.endedAt).getTime() >= at.getTime()
+            ? trip.endOdoKm != null && !!trip.endOdoPhoto && trip.endedAt
+              ? new Date(trip.endedAt).getTime()
+              : null
             : stage === 'START'
-              ? trip.startOdoKm != null && !!trip.startOdoPhoto && !!trip.startOdoAt && new Date(trip.startOdoAt).getTime() >= at.getTime()
-              : false;
-        const resolved = legDone || (stage != null && stage === trip.rejectedOdoStage && !!trip.rejectedOdoResolvedAt);
+              ? trip.startOdoKm != null && !!trip.startOdoPhoto && trip.startOdoAt
+                ? new Date(trip.startOdoAt).getTime()
+                : null
+              : null;
+        const resolved =
+          (legAt != null && legAt >= at.getTime()) ||
+          (stage != null &&
+            stage === trip.rejectedOdoStage &&
+            !!trip.rejectedOdoResolvedAt &&
+            new Date(trip.rejectedOdoResolvedAt).getTime() >= at.getTime());
         const by =
           r.username === 'driver-telegram'
             ? trip.driver?.name?.trim()
@@ -346,7 +359,7 @@ export class FerryService {
   async photo(tripId: string, stage: string) {
     // REJECTED_<n> serves the n-th entry of the refusal history (0 = newest);
     // plain REJECTED keeps serving the trip's latest snapshot photo.
-    const histMatch = /^REJECTED_(\d+)$/.exec(stage);
+    const histMatch = /^REJECTED_(\d{1,6})$/.exec(stage);
     const st = histMatch || stage === 'REJECTED' ? null : this.stageOf(stage);
     const trip = await this.prisma.ferryTrip.findUnique({
       where: { id: tripId },
@@ -509,9 +522,9 @@ export class FerryService {
         // this, not on startedAt (the row opens minutes or hours earlier)
         ...(complete && !trip.startOdoAt ? { startOdoAt: now } : {}),
         lastActivityAt: now,
-        // a refused reading that now went through is "resolved", not "rejected"
-        ...(km != null && trip.rejectedOdoKm != null ? { rejectedOdoResolvedAt: new Date() } : {}),
-        ...(complete && trip.rejectedOdoKm == null && trip.rejectedOdoPhoto && trip.rejectedOdoStage === 'START' ? { rejectedOdoResolvedAt: new Date() } : {}),
+        // a refused departure reading that now went through is "resolved" —
+        // stage-matched, so a return refusal is never marked by a departure fix
+        ...(complete && trip.rejectedOdoStage === 'START' ? { rejectedOdoResolvedAt: now } : {}),
       },
     });
     await this.audit.log({
@@ -564,9 +577,9 @@ export class FerryService {
         endOdoKm: nextKm,
         endOdoPhoto: stored,
         lastActivityAt: now,
-        // a refused reading that now went through is "resolved", not "rejected"
-        ...(km != null && trip.rejectedOdoKm != null ? { rejectedOdoResolvedAt: now } : {}),
-        ...(complete && trip.rejectedOdoKm == null && trip.rejectedOdoPhoto && trip.rejectedOdoStage === 'END' ? { rejectedOdoResolvedAt: now } : {}),
+        // a refused return reading that now went through is "resolved" —
+        // stage-matched, incl. a photo-only refusal (km stays null on the row)
+        ...(complete && trip.rejectedOdoStage === 'END' ? { rejectedOdoResolvedAt: now } : {}),
         ...(complete ? { status: 'CLOSED' as const, endedAt: now } : {}),
       },
     });

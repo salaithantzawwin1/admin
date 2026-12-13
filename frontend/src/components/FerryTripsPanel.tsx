@@ -283,7 +283,7 @@ export function FerryTripsPanel({
     let cancelled = false;
     api<FerryTrip>(`/cars/ferry/${openId}`)
       .then((one) => {
-        if (cancelled) return;
+        if (cancelled || one.id !== openId) return;
         setRows((rs) => rs.map((r) => (r.id === one.id ? { ...r, ...one } : r)));
       })
       .catch(() => undefined); // the list row still shows what it had
@@ -579,7 +579,7 @@ export function FerryTripsPanel({
                   const entryResolved = hist ? h.resolved : !!trip.rejectedOdoResolvedAt;
                   return (
               <div
-                key={i}
+                key={`${h.at}-${h.stage ?? ''}-${h.km ?? ''}-${i}`}
                 className={`rounded-lg border px-3 py-2 text-sm ${
                   entryResolved
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-800'

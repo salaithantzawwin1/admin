@@ -105,10 +105,12 @@ function world() {
       },
     },
   };
-  let seq = 0;
+  let seqMs = 0;
   const audit = {
     log: async (e: any) => {
-      audits.push({ action: e.action, recordId: e.recordId, username: e.username, newValue: e.newValue, createdAt: new Date(Date.now() + (++seq) * 1000) });
+      // monotonic real clock: each audit row is 1ms after the previous one,
+      // so ordering never depends on timer resolution
+      audits.push({ action: e.action, recordId: e.recordId, username: e.username, newValue: e.newValue, createdAt: new Date(Date.now() + seqMs++) });
     },
   };
   const svc = new FerryService(prisma, audit as never, new OdometerCaptureService() as never, undefined as never);
@@ -146,16 +148,18 @@ async function main() {
     assert.ok(Array.isArray(one.rejectedHistory), 'history array present');
     const endHist = one.rejectedHistory.filter((h: any) => h.stage === 'END');
     assert.strictEqual(endHist.length, 2, `expected 2 END entries, got ${endHist.length}`);
-    one.rejectedHistory = endHist;
-    const [newest, oldest] = one.rejectedHistory;
-    assert.strictEqual(newest.km, null, 'newest is the photo-only refusal');
-    assert.ok(/same photo/i.test(newest.reason || ''), 'newest reason is same-photo');
-    assert.ok(newest.photoName, 'newest photo name kept');
-    assert.strictEqual(oldest.km, 9999, 'oldest is the kilo refusal');
-    assert.ok(/cannot be less/.test(oldest.reason || ''), 'oldest reason is kilo');
-    assert.ok(oldest.photoName, 'oldest photo name kept');
-    assert.strictEqual(newest.resolved, false);
-    assert.strictEqual(oldest.resolved, false);
+    const samePhoto = endHist.find((h: any) => h.km == null);
+    const kiloWrong = endHist.find((h: any) => h.km === 9999);
+    assert.ok(samePhoto, 'the photo-only refusal is in history');
+    assert.ok(/same photo/i.test(samePhoto.reason || ''), 'its reason is same-photo');
+    assert.ok(samePhoto.photoName, 'its photo name kept');
+    assert.ok(kiloWrong, 'the kilo refusal is in history');
+    assert.ok(/cannot be less/.test(kiloWrong.reason || ''), 'its reason is kilo');
+    assert.ok(kiloWrong.photoName, 'its photo name kept');
+    assert.strictEqual(samePhoto.resolved, false);
+    assert.strictEqual(kiloWrong.resolved, false);
+    // newest first: the later refusal (same-photo) precedes the kilo one
+    assert.ok(endHist.indexOf(samePhoto) < endHist.indexOf(kiloWrong), 'history is newest first');
   });
 
   await test('REJECTED_0 and REJECTED_1 serve their own kept files', async () => {
@@ -167,12 +171,14 @@ async function main() {
   });
 
   await test('a good return resolves both history entries', async () => {
+    // let the real clock pass the fake audit stamps, then record properly
+    await new Promise((res) => setTimeout(res, 25));
     const r = await svc.attachEnd('c0000000-0000-4000-8000-0000000000e1', { km: 10050, photo: { buffer: photoB } }, DRIVER);
     assert.strictEqual(r.complete, true);
     const one: any = await svc.getOne('c0000000-0000-4000-8000-0000000000e1');
-    // the valid return must mark the snapshot resolved; the older entries
-    // resolve once their leg timestamp is after the refusal (checked in UI
-    // by the legDone rule) — here we only require no crash + snapshot flag
+    const endHist = (one.rejectedHistory || []).filter((h: any) => h.stage === 'END');
+    assert.strictEqual(endHist.length, 2, 'both END refusals still in history');
+    assert.ok(endHist.every((h: any) => h.resolved === true), 'a valid return resolves every earlier END refusal');
     assert.ok(one.rejectedOdoResolvedAt != null, 'snapshot resolved after a valid return');
   });
 
