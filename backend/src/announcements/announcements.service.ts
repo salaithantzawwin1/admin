@@ -276,6 +276,50 @@ export class AnnouncementsService {
     return updated;
   }
 
+  /** Single notice for an employee — only when /mine would show it to them.
+   *  DRAFT/SCHEDULED/EXPIRED and notices not targeted at the actor read as
+   *  not-found, so a shared link never leaks a hidden notice. Shape matches
+   *  one /mine row plus attachments, so the employee detail view opens as-is. */
+  async findOneForMe(id: string, actor: Actor) {
+    const roles = await this.prisma.userRole.findMany({ where: { userId: actor.userId }, include: { role: true } });
+    const roleNames = roles.map((r) => r.role.name as string);
+    const deptRows = await this.prisma.employee.findFirst({ where: { userId: actor.userId }, select: { departmentId: true, branchId: true } });
+    const now = new Date();
+    const a = await this.prisma.announcement.findFirst({
+      where: {
+        id,
+        status: 'PUBLISHED',
+        publishAt: { lte: now },
+        OR: [{ endAt: null }, { endAt: { gt: now } }],
+        AND: [
+          {
+            OR: [
+              { targets: { some: { targetType: 'ALL' } } },
+              { targets: { some: { targetType: 'EMPLOYEE', targetId: actor.userId } } },
+              { targets: { some: { targetType: 'ROLE', targetId: { in: roleNames } } } },
+              ...(deptRows?.departmentId ? [{ targets: { some: { targetType: 'DEPARTMENT' as const, targetId: deptRows.departmentId } } }] : []),
+              ...(deptRows?.branchId ? [{ targets: { some: { targetType: 'BRANCH' as const, targetId: deptRows.branchId } } }] : []),
+            ],
+          },
+        ],
+      },
+      include: {
+        reads: { where: { userId: actor.userId }, select: { ackAt: true } },
+        createdBy: { select: { fullName: true } },
+        attachments: { orderBy: { createdAt: 'asc' }, take: 4, select: { id: true, filename: true, mimeType: true, size: true } },
+      },
+    });
+    if (!a) throw new NotFoundException('Announcement not found');
+    const photos = (a.attachments ?? []).filter((f: any) => f.mimeType.startsWith('image/'));
+    return {
+      ...a,
+      createdBy: a.createdBy?.fullName ?? null,
+      read: a.reads.length > 0,
+      acked: a.reads[0]?.ackAt ?? null,
+      photos,
+    };
+  }
+
   /** One notice for reading (the messages tab's side panel, admin detail). */
   async findOne(id: string) {
     const a = await this.prisma.announcement.findUnique({

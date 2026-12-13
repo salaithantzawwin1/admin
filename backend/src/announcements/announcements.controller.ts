@@ -50,6 +50,13 @@ export class AnnouncementsController {
     return this.announcements.listMine(this.actor(req));
   }
 
+  /** One notice the actor may see (shared ?ann= link for employees). */
+  @RequirePermissions(PERMISSIONS.ANNOUNCEMENTS_READ)
+  @Get('mine/:id')
+  findOneMine(@Req() req, @Param('id') id: string) {
+    return this.announcements.findOneForMe(id, this.actor(req));
+  }
+
   /** Called when a user opens the detail view — marks it read. */
   @RequirePermissions(PERMISSIONS.ANNOUNCEMENTS_READ)
   @Post(':id/read')

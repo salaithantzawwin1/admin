@@ -443,7 +443,7 @@ function ShareButton({ id, code }: { id: string; code: string }) {
 }
 
 /** Open an announcement straight from a shared ?ann=<id> link (once items arrive). */
-function useDeepLink(items: Announcement[], open: (a: Announcement) => void) {
+function useDeepLink(items: Announcement[], open: (a: Announcement) => void, fetchPath: (id: string) => string = (id) => `/announcements/${id}`) {
   const done = useRef('');
   useEffect(() => {
     const id = new URLSearchParams(location.search).get('ann');
@@ -463,7 +463,7 @@ function useDeepLink(items: Announcement[], open: (a: Announcement) => void) {
     // notice, so fetch it directly. Mark done first so a slow list refresh
     // cannot fire the same link twice.
     done.current = id;
-    void api<Announcement>(`/announcements/${id}`)
+    void api<Announcement>(fetchPath(id))
       .then((a) => open(a))
       .catch(() => undefined)
       .finally(() => {
@@ -549,7 +549,7 @@ function EmployeeAnnouncements({ items, reload }: { items: Announcement[]; reloa
   const [files, setFiles] = useState<Attachment[]>([]);
   const [tab, setTab] = useState<EmpTab>('ALL');
 
-  useDeepLink(items, (a) => { void openDetail(a); });
+  useDeepLink(items, (a) => { void openDetail(a); }, (id) => `/announcements/mine/${id}`);
 
   const needsAck = items.filter((a) => a.requiresAck && !a.acked);
   const unread = items.filter((a) => !a.read);
