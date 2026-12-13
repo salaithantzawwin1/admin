@@ -40,7 +40,9 @@ function fakeJpeg(pad: number, padTo = 16 * 1024): Buffer {
 }
 
 function world() {
-  const audits: Array<{ action: string; recordId: string | null; username: string | null; newValue: any; createdAt: Date }> = [];
+  const audits: Array<{ id: string; action: string; recordId: string | null; username: string | null; newValue: any; createdAt: Date }> = [];
+  let auditSeq = 0;
+  const nextAuditId = () => `00000000-0000-4000-8000-${String(++auditSeq).padStart(12, '0')}`;
   const trip: any = {
     id: 'c0000000-0000-4000-8000-0000000000e1',
     driverId: 'd1',
@@ -99,9 +101,13 @@ function world() {
         return rows;
       },
       create: async ({ data }: any) => {
-        const row = { ...data, createdAt: new Date() };
+        const row = { id: nextAuditId(), ...data, createdAt: new Date() };
         audits.push(row);
         return row;
+      },
+      findFirst: async ({ where }: any) => {
+        const row = audits.find((a) => a.id === where.id && a.recordId === where.recordId);
+        return row ? { newValue: row.newValue } : null;
       },
     },
   };
@@ -110,7 +116,7 @@ function world() {
     log: async (e: any) => {
       // monotonic real clock: each audit row is 1ms after the previous one,
       // so ordering never depends on timer resolution
-      audits.push({ action: e.action, recordId: e.recordId, username: e.username, newValue: e.newValue, createdAt: new Date(Date.now() + seqMs++) });
+      audits.push({ id: nextAuditId(), action: e.action, recordId: e.recordId, username: e.username, newValue: e.newValue, createdAt: new Date(Date.now() + seqMs++) });
     },
   };
   const svc = new FerryService(prisma, audit as never, new OdometerCaptureService() as never, undefined as never);
@@ -160,14 +166,25 @@ async function main() {
     assert.strictEqual(kiloWrong.resolved, false);
     // newest first: the later refusal (same-photo) precedes the kilo one
     assert.ok(endHist.indexOf(samePhoto) < endHist.indexOf(kiloWrong), 'history is newest first');
+    assert.ok(samePhoto.auditId && kiloWrong.auditId && samePhoto.auditId !== kiloWrong.auditId, 'each entry carries its own audit id');
   });
 
-  await test('REJECTED_0 and REJECTED_1 serve their own kept files', async () => {
-    const p0 = await svc.photo('c0000000-0000-4000-8000-0000000000e1', 'REJECTED_0');
-    const p1 = await svc.photo('c0000000-0000-4000-8000-0000000000e1', 'REJECTED_1');
-    assert.ok(fs.existsSync(p0.filePath));
-    assert.ok(fs.existsSync(p1.filePath));
-    assert.notStrictEqual(p0.filePath, p1.filePath);
+  await test('REJECTED_<auditId> serves each refusal its own kept file', async () => {
+    const one: any = await svc.getOne('c0000000-0000-4000-8000-0000000000e1');
+    const withPhotos = (one.rejectedHistory || []).filter((h: any) => h.photoName);
+    assert.ok(withPhotos.length >= 2, 'both refusals kept a photo');
+    const served = new Set<string>();
+    for (const h of withPhotos) {
+      const p = await svc.photo('c0000000-0000-4000-8000-0000000000e1', `REJECTED_${h.auditId}`);
+      assert.ok(fs.existsSync(p.filePath), `photo for ${h.auditId} exists`);
+      served.add(p.filePath);
+    }
+    assert.strictEqual(served.size, withPhotos.length, 'each audit id serves a different file');
+    // an unknown audit id never falls back to another refusal's photo
+    await assert.rejects(
+      svc.photo('c0000000-0000-4000-8000-0000000000e1', 'REJECTED_99999999-9999-4999-8999-999999999999'),
+      /No photo/,
+    );
   });
 
   await test('a good return resolves both history entries', async () => {

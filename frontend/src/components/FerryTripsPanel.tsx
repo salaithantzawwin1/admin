@@ -37,6 +37,7 @@ interface FerryTrip {
   rejectedBy?: string | null;
   /** every refused reading of this trip, newest first (kilo-wrong and same-photo alike) */
   rejectedHistory?: Array<{
+    auditId: string;
     stage: string | null;
     km: number | null;
     reason: string | null;
@@ -73,8 +74,8 @@ function waitingFor(iso: string) {
   return `${Math.floor(hrs / 24)} d ${hrs % 24} h`;
 }
 
-/** One refused-reading photo from the trip history (REJECTED_<index> route). */
-function useHistoryPhoto(tripId: string | null, index: number, name: string | null) {
+/** One refused-reading photo from the trip history (REJECTED_<auditId> route). */
+function useHistoryPhoto(tripId: string | null, auditId: string | null, name: string | null) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -85,7 +86,7 @@ function useHistoryPhoto(tripId: string | null, index: number, name: string | nu
     if (tripId && name) {
       void (async () => {
         try {
-          const res = await fetch(`/api/cars/ferry/${tripId}/photo/REJECTED_${index}`, {
+          const res = await fetch(`/api/cars/ferry/${tripId}/photo/REJECTED_${auditId}`, {
             headers: { Authorization: `Bearer ${getToken() ?? ''}` },
           });
           if (!res.ok) {
@@ -103,12 +104,12 @@ function useHistoryPhoto(tripId: string | null, index: number, name: string | nu
       cancelled = true;
       if (created) URL.revokeObjectURL(created);
     };
-  }, [tripId, index, name]);
+  }, [tripId, auditId, name]);
   return { url, failed };
 }
 
-function RejectedHistoryPhoto({ tripId, index, name }: { tripId: string | null; index: number; name: string | null }) {
-  const { url, failed } = useHistoryPhoto(tripId, index, name);
+function RejectedHistoryPhoto({ tripId, auditId, name }: { tripId: string | null; auditId: string | null; name: string | null }) {
+  const { url, failed } = useHistoryPhoto(tripId, auditId, name);
   const [zoom, setZoom] = useState(false);
   if (!name) return null;
   return (
@@ -565,6 +566,7 @@ export function FerryTripsPanel({
               <div className="space-y-2">
                 {(opened.rejectedHistory?.length ? opened.rejectedHistory : [
                   {
+                    auditId: '',
                     stage: opened.rejectedOdoStage,
                     km: opened.rejectedOdoKm,
                     reason: opened.rejectedOdoReason,
@@ -579,7 +581,7 @@ export function FerryTripsPanel({
                   const entryResolved = hist ? h.resolved : !!trip.rejectedOdoResolvedAt;
                   return (
               <div
-                key={`${h.at}-${h.stage ?? ''}-${h.km ?? ''}-${i}`}
+                key={h.auditId || `${h.at}-${h.stage ?? ''}-${h.km ?? ''}-${i}`}
                 className={`rounded-lg border px-3 py-2 text-sm ${
                   entryResolved
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
@@ -603,8 +605,8 @@ export function FerryTripsPanel({
                   </Badge>
                 </div>
                 {h.reason && <div className="mt-1 text-xs">{h.reason}</div>}
-                {hist && h.photoName ? (
-                  <RejectedHistoryPhoto tripId={trip.id} index={i} name={h.photoName} />
+                {hist && h.photoName && h.auditId ? (
+                  <RejectedHistoryPhoto tripId={trip.id} auditId={h.auditId} name={h.photoName} />
                 ) : trip.rejectedOdoPhoto && !hist ? (
                   <div className="mt-2 max-w-[220px]">
                     <LegPhoto trip={trip} stage="REJECTED" />
