@@ -247,7 +247,7 @@ function autoGrow(el: HTMLTextAreaElement | null) {
   el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
 }
 
-const MAX_ATTACH_BYTES = 20 * 1024 * 1024;
+const MAX_ATTACH_BYTES = 5 * 1024 * 1024;
 
 /** One attach upload (photo or document) with the composer caption, if any. */
 async function uploadFile(
@@ -1262,7 +1262,7 @@ export default function Messages() {
   const sendComposerFile = async (file: File) => {
     if (fileBusy) return;
     if (file.size > MAX_ATTACH_BYTES) {
-      toast('File is too large — the limit is 20 MB', 'error');
+      toast('File is too large — the limit is 5 MB', 'error');
       return;
     }
     // Attach from the composer answers a message, but a chat can be open with
@@ -1293,7 +1293,7 @@ export default function Messages() {
     const target = recipients.find((r) => `${r.kind}:${r.id}` === to);
     if (!target || newSending) return;
     if (file.size > MAX_ATTACH_BYTES) {
-      toast('File is too large — the limit is 20 MB', 'error');
+      toast('File is too large — the limit is 5 MB', 'error');
       return;
     }
     setNewSending(true);

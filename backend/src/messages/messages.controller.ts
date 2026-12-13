@@ -107,11 +107,11 @@ export class MessagesController {
   /**
    * Attach a photo/document to a reply. `replyToId` quotes one stored message;
    * without it `userId`/`driverId` open the chat with that linked subscriber.
-   * 20 MB is the same cap the other upload routes use.
+   * 5 MB is the same cap every other upload route uses (see attachments.service.ts).
    */
   @Post(':id/file')
   @RequirePermissions(PERMISSIONS.MESSAGES_REPLY)
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 20 * 1024 * 1024, files: 1 } }))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
   sendFileReply(
     @Req() req,
     @Param('id') id: string,
@@ -129,7 +129,7 @@ export class MessagesController {
   /** Attach a photo/document as the first message of a chat with a linked subscriber. */
   @Post('send-file')
   @RequirePermissions(PERMISSIONS.MESSAGES_REPLY)
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 20 * 1024 * 1024, files: 1 } }))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
   sendFileNew(
     @Req() req,
     @UploadedFile() file: Express.Multer.File | undefined,

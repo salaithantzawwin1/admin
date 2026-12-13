@@ -4295,7 +4295,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    */
   async sendPhotoAlbum(chatId: string, files: string[], caption = ''): Promise<Array<{ message_id: number }> | null> {
     const paths = files
-      .filter((p) => p && fs.existsSync(p) && fs.statSync(p).size <= 10 * 1024 * 1024)
+      .filter((p) => p && fs.existsSync(p) && fs.statSync(p).size <= 5 * 1024 * 1024)
       .slice(0, 10);
     if (paths.length === 0) return null;
     const { token, enabled } = await this.config();

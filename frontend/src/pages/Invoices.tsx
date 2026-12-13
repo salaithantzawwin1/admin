@@ -784,8 +784,8 @@ function InvoiceAttachments({
 
   const upload = async (file: File) => {
     setError('');
-    if (file.size > 10 * 1024 * 1024) {
-      setError('File too large (max 10 MB)');
+    if (file.size > 5 * 1024 * 1024) {
+      setError('File too large (max 5 MB)');
       return;
     }
     setBusy(true);
