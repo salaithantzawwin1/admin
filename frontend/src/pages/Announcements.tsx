@@ -1150,6 +1150,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
                 </button>
               ))}
             </div>
+        </div>
       )}
 
       {items.length > 0 && filtered.length === 0 && (
