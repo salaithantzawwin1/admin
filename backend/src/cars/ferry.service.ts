@@ -5,7 +5,8 @@ import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { TelegramService } from '../telegram/telegram.service';
-import { OdometerCaptureService } from './odometer-capture.service';
+import { OdometerCaptureService, fileFingerprint, photoFingerprint, samePhoto } from './odometer-capture.service';
+import { sniffImageType } from '../util/image-sniff';
 import { ODO_FILE_NAME } from './odometer-files';
 import { liveRideWhere } from './overdue.util';
 import { ferryOffRoadReason } from './ferry-eligibility';
@@ -405,8 +406,11 @@ export class FerryService {
       }
     }
 
-    // only now touch the volume: a number the guards reject must leave no file
-    const stored = hasPhoto ? await this.storePhoto(input.photo as { buffer: Buffer }, trip.startOdoPhoto) : trip.startOdoPhoto;
+    // only now touch the volume: a number the guards reject must leave no file;
+    // a photo identical to the return leg's is refused with it (same picture,
+    // two readings — the CAR-0007/0012 trap in ferry form)
+    if (hasPhoto && trip.endOdoPhoto) await this.assertDifferentPhoto(input.photo as { buffer: Buffer }, trip.endOdoPhoto);
+    const stored = hasPhoto ? await this.storePhoto(input.photo as { buffer: Buffer }, trip.startOdoPhoto, trip.endOdoPhoto) : trip.startOdoPhoto;
     const complete = nextKm != null && !!stored;
     const now = new Date();
     await this.prisma.ferryTrip.update({
@@ -455,8 +459,10 @@ export class FerryService {
       throw new BadRequestException(reason);
     }
 
-    // only now touch the volume: a number the guard rejects must leave no file
-    const stored = hasPhoto ? await this.storePhoto(input.photo as { buffer: Buffer }, trip.endOdoPhoto) : trip.endOdoPhoto;
+    // only now touch the volume: a number the guard rejects must leave no file;
+    // the departure picture sent again as the return is refused the same way
+    if (hasPhoto && trip.startOdoPhoto) await this.assertDifferentPhoto(input.photo as { buffer: Buffer }, trip.startOdoPhoto);
+    const stored = hasPhoto ? await this.storePhoto(input.photo as { buffer: Buffer }, trip.endOdoPhoto, trip.startOdoPhoto) : trip.endOdoPhoto;
 
     const complete = nextKm != null && !!stored;
     const now = new Date();
@@ -799,11 +805,27 @@ export class FerryService {
     return this.capture.kmOf(km);
   }
 
-  private async storePhoto(photo: { buffer: Buffer }, existing: string | null) {
+  private async storePhoto(photo: { buffer: Buffer }, existing: string | null, otherPhoto?: string | null) {
     const { stored } = await this.capture.storePhoto('ferry', photo, existing, (name) =>
       this.prisma.ferryTrip.count({ where: { OR: [{ startOdoPhoto: name }, { endOdoPhoto: name }] } }),
+      otherPhoto,
     );
     return stored;
+  }
+
+  /**
+   * Refuse a new upload that is byte-identical to the other leg's stored photo
+   * (after the metadata strip). Runs BEFORE storePhoto writes, with the same
+   * message the capture engine uses — so the reply is the same in AMS and on
+   * Telegram-admin paths, and no orphan file is left behind.
+   */
+  private async assertDifferentPhoto(photo: { buffer: Buffer }, otherPhoto: string) {
+    const type = photo?.buffer?.length ? sniffImageType(photo.buffer) : null;
+    if (!type || !ODO_FILE_NAME.test(otherPhoto)) return; // storePhoto raises the real error
+    const otherHash = fileFingerprint(path.join(this.root, PHOTO_DIR, otherPhoto));
+    if (samePhoto(photoFingerprint(photo.buffer, type.mime), otherHash)) {
+      throw new BadRequestException('That is the same photo as the other reading — send a new dashboard photo for this reading');
+    }
   }
 
   /** D5: no correction (readings, car or cancel) reaches further back than this. */

@@ -43,6 +43,11 @@ export interface OdoCaptureRequest {
    * deletes evidence another row may share.
    */
   stillUsed?: (name: string) => Promise<number>;
+  /**
+   * The other stage's stored photo on the same row. An upload identical to it
+   * is the same picture sent for both readings — refused like storePhoto docs.
+   */
+  otherPhoto?: string | null;
 }
 
 export interface OdoCaptureResult {
@@ -72,6 +77,32 @@ const MAX_BYTES = 5 * 1024 * 1024;
  */
 const MIN_BYTES = 10 * 1024;
 const MIN_EDGE = 400;
+
+/**
+ * The fingerprint of one photo after the metadata strip — the bytes that will
+ * actually sit on disk. The same phone sending the same picture twice produces
+ * the same stripped bytes, so an identical fingerprint means the identical
+ * picture (a re-upload of the departure photo cannot pass as the return).
+ * Exported so callers can compare a new upload with the photo already on the
+ * row without writing anything.
+ */
+export function photoFingerprint(buffer: Buffer, mime: string): string {
+  return crypto.createHash('sha256').update(stripPhotoMetadata(buffer, mime)).digest('hex');
+}
+
+/** SHA-256 hex of a file's bytes, or null when it cannot be read. */
+export function fileFingerprint(file: string): string | null {
+  try {
+    return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+/** Same picture? True only when both fingerprints exist and match. */
+export function samePhoto(a: string | null | undefined, b: string | null | undefined): boolean {
+  return !!a && !!b && a === b;
+}
 
 function assertRealPhoto(buffer: Buffer) {
   if (buffer.length < MIN_BYTES) {
@@ -128,6 +159,13 @@ export class OdometerCaptureService {
     photo: OdoPhoto | undefined,
     existing: string | null,
     stillUsed?: (name: string) => Promise<number>,
+    /**
+     * The OTHER leg's stored photo on the same row. A new upload whose bytes
+     * match that file is the departure picture sent again as the return (or
+     * the reverse) — CAR-202612-0007/0012 did exactly this and read 0 km.
+     * Refused before anything is written.
+     */
+    otherPhoto?: string | null,
   ): Promise<{ stored: string | null; replaced: string | null }> {
     const buffer = photo?.buffer;
     let stored = existing ?? null;
@@ -138,8 +176,15 @@ export class OdometerCaptureService {
     const type = sniffImageType(buffer);
     if (!type) throw new BadRequestException('The odometer photo must be a JPEG, PNG or WebP image');
     assertRealPhoto(buffer);
+    const stripped = stripPhotoMetadata(buffer, type.mime);
+    if (otherPhoto && ODO_FILE_NAME.test(otherPhoto)) {
+      const otherHash = fileFingerprint(path.join(this.dir(entity), otherPhoto));
+      if (otherHash && otherHash === crypto.createHash('sha256').update(stripped).digest('hex')) {
+        throw new BadRequestException('That is the same photo as the other reading — send a new dashboard photo for this reading');
+      }
+    }
     stored = `${crypto.randomUUID()}.${type.ext}`;
-    fs.writeFileSync(path.join(this.dir(entity), stored), stripPhotoMetadata(buffer, type.mime), { mode: 0o600 });
+    fs.writeFileSync(path.join(this.dir(entity), stored), stripped, { mode: 0o600 });
     // a replaced photo is dead weight on the volume — drop the old file, but only
     // after the new one is safely on disk, and never one another row still names
     if (existing && existing !== stored && ODO_FILE_NAME.test(existing)) {
@@ -167,7 +212,7 @@ export class OdometerCaptureService {
       throw new BadRequestException(`stage must be ${STAGES[req.entity].join(' or ')}`);
     }
     const km = this.kmOf(req.km);
-    const { stored, replaced } = await this.storePhoto(req.entity, req.photo, req.existing ?? null, req.stillUsed);
+    const { stored, replaced } = await this.storePhoto(req.entity, req.photo, req.existing ?? null, req.stillUsed, req.otherPhoto);
     if (!stored) throw new BadRequestException('Attach a photo of the odometer');
 
     return { stage, km, stored, replaced };

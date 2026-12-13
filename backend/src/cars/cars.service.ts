@@ -1527,6 +1527,10 @@ export class CarsService {
         this.prisma.carAssignment.count({
           where: { OR: [{ startOdoPhoto: existing }, { endOdoPhoto: existing }] },
         }) as Promise<number>,
+      // the departure picture sent again as the return (CAR-0007/0012) is
+      // refused inside storePhoto before anything is written — the OTHER
+      // stage's file on THIS row is the one it must not match
+      otherPhoto: stage === 'READY' ? a.endOdoPhoto : a.startOdoPhoto,
     });
 
     const now = new Date();
