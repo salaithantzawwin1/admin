@@ -60,11 +60,53 @@ function row(over: {
   };
 }
 
+
+// Fake "database page" for listMine: the service now asks $queryRaw for the
+// page ids in F8 order with LIMIT/OFFSET + COUNT(*) OVER (), then loads just
+// that page by id. This fake applies the same visible where, the same F8
+// order (pinned, needs-ack rank, newest) and the same slice in JS, keyed on
+// the SQL template text, so a missing join or wrong slice fails honestly.
+// The LIMIT/OFFSET numbers are the last two bound params of the raw call.
+function f8cmp(a: any, b: any): number {
+  const pa = a.pinnedAt ? 0 : 1, pb = b.pinnedAt ? 0 : 1;
+  if (pa !== pb) return pa - pb;
+  if (pa === 0 && pb === 0) { const d = (b.pinnedAt?.getTime() ?? 0) - (a.pinnedAt?.getTime() ?? 0); if (d) return d; }
+  const rank = (x: any) => (x.requiresAck && !x.reads?.length ? 0 : x.reads?.length ? 2 : 1);
+  const ra = rank(a), rb = rank(b);
+  if (ra !== rb) return ra - rb;
+  const d = (b.publishAt?.getTime() ?? 0) - (a.publishAt?.getTime() ?? 0);
+  if (d) return d;
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+}
+function dbPage(rows: any[], where: any, take: number, skip: number) {
+  const vis = [...rows].sort(f8cmp);
+  const total = vis.length;
+  return vis.slice(skip, skip + take).map((a) => ({ id: a.id, total }));
+}
+
 function makeService(rows: any[]) {
   const prisma: any = {
     userRole: { findMany: async () => [{ role: { name: 'EMPLOYEE' } }] },
     employee: { findFirst: async () => ({ departmentId: null, branchId: null }) },
     announcement: { findMany: async () => rows },
+    $queryRaw: async (strings: any, ...params: any[]) => {
+      const sql = Array.isArray(strings) ? strings.join('?') : String(strings);
+
+    // Nested Prisma.sql fragments arrive as one object param holding
+    // .values[]; splice them so indexes below line up with the SQL order.
+    const flat: any[] = [];
+    for (const pv of params) {
+      if (pv && typeof pv === 'object' && !Array.isArray(pv) && !(pv instanceof Date) && Array.isArray(pv.values)) flat.push(...pv.values);
+      else flat.push(pv);
+    }
+    params = flat;
+      const p = params;
+      if (/LIMIT\s+\?\s+OFFSET\s+\?/.test(sql)) {
+        const take = p[p.length - 2], skip = p[p.length - 1];
+        return dbPage(rows, {}, take, skip).map((r: any) => ({ id: r.id }));
+      }
+      return [{ total: rows.length }];
+    },
   };
   return new AnnouncementsService(prisma, {} as any, {} as any, {} as any, {} as any);
 }

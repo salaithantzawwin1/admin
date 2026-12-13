@@ -827,18 +827,80 @@ export class AnnouncementsService {
   // ---------- employee views ----------
 
   /** Announcements visible to the current user (published, in window, targeted).
-   *  Paginated like listAll ({ items, total, page, pageSize }, default 50, max 100):
-   *  the old hard take-50 made every older notice unreachable in the list even
-   *  though its shared link opened. Rows are fetched in full, put in the F8
-   *  order below, and only then sliced — so the order (pinned, needs-ack,
-   *  unread, newest) holds across pages, not just inside one page. */
+   *  Paginated like listAll ({ items, total, page, pageSize }, default 50, max 100).
+   *  The page is cut in the DATABASE, thin ids first, not in memory: the id
+   *  query applies the F8 order in SQL (pinned first, then needs-ack / unread /
+   *  read rank which lives on announcement_reads, then newest) with
+   *  LIMIT/OFFSET + COUNT(*), and only that page's rows are loaded for the card
+   *  shape. So a page request costs one bounded scan, and the order holds
+   *  across pages because the database sorts before it slices. The audience
+   *  rule comes from the same helpers visibleToMeWhere() resolves (roles,
+   *  department, branch), so list and detail still cannot drift. */
   async listMine(actor: Actor, page = 1, pageSize = 50) {
+    const take = Math.min(100, Math.max(1, Math.floor(pageSize) || 50));
+    const pageNo = Math.max(1, Math.floor(page) || 1);
+    const skip = (pageNo - 1) * take;
+
+    const roles = await this.prisma.userRole.findMany({ where: { userId: actor.userId }, include: { role: true } });
+    const roleNames = roles.map((r) => r.role.name as string);
+    const mine = await this.prisma.employee.findFirst({ where: { userId: actor.userId }, select: { departmentId: true, branchId: true } });
+    const now = new Date();
+    // Ids (never null in the DB) keep the Prisma.sql fragments below total.
+    const deptId = mine?.departmentId ?? '';
+    const branchId = mine?.branchId ?? '';
+
+    // F8 rank needs this reader's announcement_reads row: 0 needs ack (still
+    // unread and requiresAck), 1 unread, 2 read. Pinned notices come first as
+    // a group (newest pin first), then rank, then newest publishAt. COALESCE
+    // order keys put the NULL publishAt a visible row cannot have last-safe.
+    // One WHERE fragment feeds both queries below, so the count and the page
+    // can never disagree on who may see what. The count runs on its own
+    // because COUNT(*) OVER () on an empty page (past the end) yields no row
+    // at all, and a past-end page must still report the whole total.
+    const audienceWhere = Prisma.sql`
+      WHERE a.status = 'PUBLISHED'
+        AND a."publishAt" <= ${now}
+        AND (a."endAt" IS NULL OR a."endAt" > ${now})
+        AND EXISTS (
+          SELECT 1 FROM announcement_targets t
+          WHERE t."announcementId" = a.id
+            AND (
+              t."targetType" = 'ALL'
+              OR (t."targetType" = 'EMPLOYEE' AND t."targetId" = ${actor.userId})
+              OR (t."targetType" = 'ROLE' AND t."targetId" = ANY (${roleNames}))
+              ${deptId ? Prisma.sql`OR (t."targetType" = 'DEPARTMENT' AND t."targetId" = ${deptId})` : Prisma.empty}
+              ${branchId ? Prisma.sql`OR (t."targetType" = 'BRANCH' AND t."targetId" = ${branchId})` : Prisma.empty}
+            )
+        )`;
+    const [countRows, pageIds] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ total: number }>>`
+        SELECT COUNT(*)::int AS total FROM announcements a ${audienceWhere}`,
+      this.prisma.$queryRaw<Array<{ id: string }>>`
+        SELECT a.id
+        FROM announcements a
+        LEFT JOIN announcement_reads r
+          ON r."announcementId" = a.id AND r."userId" = ${actor.userId}
+        ${audienceWhere}
+        ORDER BY
+          CASE WHEN a."pinnedAt" IS NULL THEN 1 ELSE 0 END,
+          a."pinnedAt" DESC NULLS LAST,
+          CASE
+            WHEN a."requiresAck" AND r.id IS NULL THEN 0
+            WHEN r.id IS NULL THEN 1
+            ELSE 2
+          END,
+          COALESCE(a."publishAt", a."createdAt") DESC,
+          a.id DESC
+        LIMIT ${take} OFFSET ${skip}`,
+    ]);
+    const total = countRows.length ? Number(countRows[0].total) : 0;
+    const ids = pageIds.map((r) => r.id);
+    if (!ids.length) return { items: [], total, page: pageNo, pageSize: take };
+
+    // Load just this page for the card shape, then put the rows back in the
+    // database order (Prisma IN has no order). Same include as before.
     const rows = await this.prisma.announcement.findMany({
-      where: await this.visibleToMeWhere(actor),
-      orderBy: [
-        { pinnedAt: 'desc' },
-        { publishAt: 'desc' },
-      ],
+      where: { id: { in: ids } },
       include: {
         targets: true,
         reads: { where: { userId: actor.userId }, select: { readAt: true, ackAt: true } },
@@ -847,38 +909,21 @@ export class AnnouncementsService {
         attachments: { orderBy: { createdAt: 'asc' }, take: 4, select: { id: true, filename: true, mimeType: true, size: true } },
       },
     });
-    const mine = (rows as unknown as Array<Prisma.AnnouncementGetPayload<{ include: { targets: true; reads: { where: { userId: string }; select: { readAt: true; ackAt: true } }; createdBy: { select: { fullName: true } }; attachments: { select: { id: true; filename: true; mimeType: true; size: true } } } }>>).map((a) => ({
-      id: a.id, code: a.code, title: a.title, content: a.content, category: a.category,
-      priority: a.priority, publishAt: a.publishAt, startAt: a.startAt, endAt: a.endAt,
-      requiresAck: a.requiresAck, createdBy: a.createdBy.fullName,
-      // pinnedAt travels with the row so the UI can keep the pin groups it renders
-      pinnedAt: a.pinnedAt,
-      read: a.reads.length > 0, acked: a.reads[0]?.ackAt ?? null,
-      photos: a.attachments.filter((f) => f.mimeType.startsWith('image/')),
-    }));
-
-    // F8 — inside a pin group, a notice still waiting for acknowledgement must not
-    // be buried under a newer normal one the reader has already opened:
-    // needs ack → unread → read, newest first within each rank.
-    const rank = (a: (typeof mine)[number]) => (a.requiresAck && !a.acked ? 0 : a.read ? 2 : 1);
-    const at = (s: string | Date | null) => (s ? new Date(s).getTime() : 0);
-    const sorted = mine.sort((x, y) => {
-      const px = x.pinnedAt ? 1 : 0;
-      const py = y.pinnedAt ? 1 : 0;
-      if (px !== py) return py - px;
-      if (px && py) {
-        const pin = at(y.pinnedAt) - at(x.pinnedAt);
-        if (pin) return pin;
-      }
-      const rx = rank(x);
-      const ry = rank(y);
-      if (rx !== ry) return rx - ry;
-      return at(y.publishAt) - at(x.publishAt);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const items = ids.flatMap((id) => {
+      const a = byId.get(id);
+      if (!a) return [];
+      return [{
+        id: a.id, code: a.code, title: a.title, content: a.content, category: a.category,
+        priority: a.priority, publishAt: a.publishAt, startAt: a.startAt, endAt: a.endAt,
+        requiresAck: a.requiresAck, createdBy: a.createdBy.fullName,
+        // pinnedAt travels with the row so the UI can keep the pin groups it renders
+        pinnedAt: a.pinnedAt,
+        read: a.reads.length > 0, acked: a.reads[0]?.ackAt ?? null,
+        photos: a.attachments.filter((f) => f.mimeType.startsWith('image/')),
+      }];
     });
-    const take = Math.min(100, Math.max(1, Math.floor(pageSize) || 50));
-    const pageNo = Math.max(1, Math.floor(page) || 1);
-    const start = (pageNo - 1) * take;
-    return { items: sorted.slice(start, start + take), total: sorted.length, page: pageNo, pageSize: take };
+    return { items, total, page: pageNo, pageSize: take };
   }
 
   /** Mark read on open; returns the announcement if visible to the user.

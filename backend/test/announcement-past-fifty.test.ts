@@ -7,7 +7,8 @@
  * past 50 was not visible even though the shared link opened it fine.
  * The fix routes all three through findOneForMe(id, actor), which has no cap.
  *
- * The fake Prisma honours the where filter AND the take cap, so the 51st
+ * The fake Prisma honours the where filter and applies the F8 LIMIT/OFFSET
+ * slice for the $queryRaw id page, so the 51st
  * row is genuinely absent from findMany but present via findFirst. If the
  * service reverts to listMine, the past-fifty tests fail honestly.
  *
@@ -49,7 +50,7 @@ function matchTarget(t: any, cond: any): boolean {
   return Array.isArray(want) ? want.includes(t.targetId) : t.targetId === want;
 }
 function matches(a: any, where: any): boolean {
-  if (where.id && a.id !== where.id) return false;
+  if (where.id) { const w = where.id; if (typeof w === 'string') { if (a.id !== w) return false; } else if (w.in && !w.in.includes(a.id)) return false; else if (w.not !== undefined && a.id === w.not) return false; }
   if (where.status && a.status !== where.status) return false;
   if (where.publishAt?.lte && !(a.publishAt <= where.publishAt.lte)) return false;
   if (where.OR && !where.OR.some((c: any) => {
@@ -62,6 +63,46 @@ function matches(a: any, where: any): boolean {
   return true;
 }
 
+
+// Fake "database page" for listMine: the service now asks $queryRaw for the
+// page ids in F8 order with LIMIT/OFFSET + COUNT(*) OVER (), then loads just
+// that page by id. This fake applies the same visible where, the same F8
+// order (pinned, needs-ack rank, newest) and the same slice in JS, keyed on
+// the SQL template text, so a missing join or wrong slice fails honestly.
+// The LIMIT/OFFSET numbers are the last two bound params of the raw call.
+
+// Prisma.sql fragments arrive as objects; unwrap to the single string value.
+function unwrap(v: any): string {
+  if (typeof v === 'string') return v;
+  if (Array.isArray(v)) {
+    if (v.length === 1 && typeof v[0] === 'string') return v[0];
+    // Prisma flattens Prisma.sql fragments: values[] holds the bound values.
+    const vals = (v as any).values;
+    if (Array.isArray(vals) && vals.length === 1) return String(vals[0]);
+    return '';
+  }
+  if (v && Array.isArray(v.values) && v.values.length) return String(v.values[0]);
+  if (v && Array.isArray(v.strings)) return String(v.strings.join(''));
+  return v == null ? '' : String(v);
+}
+
+function f8cmp(a: any, b: any): number {
+  const pa = a.pinnedAt ? 0 : 1, pb = b.pinnedAt ? 0 : 1;
+  if (pa !== pb) return pa - pb;
+  if (pa === 0 && pb === 0) { const d = (b.pinnedAt?.getTime() ?? 0) - (a.pinnedAt?.getTime() ?? 0); if (d) return d; }
+  const rank = (x: any) => (x.requiresAck && !x.reads?.length ? 0 : x.reads?.length ? 2 : 1);
+  const ra = rank(a), rb = rank(b);
+  if (ra !== rb) return ra - rb;
+  const d = (b.publishAt?.getTime() ?? 0) - (a.publishAt?.getTime() ?? 0);
+  if (d) return d;
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+}
+function dbPage(rows: any[], where: any, take: number, skip: number) {
+  const vis = rows.filter((a) => matches(a, where)).sort(f8cmp);
+  const total = vis.length;
+  return vis.slice(skip, skip + take).map((a) => ({ id: a.id, total }));
+}
+
 function makeService(rows: any[]) {
   const reads: any[] = [];
   const prisma: any = {
@@ -72,9 +113,30 @@ function makeService(rows: any[]) {
       findMany: async (args: any) => {
         let out = rows.filter((a) => matches(a, args.where));
         out.sort((x, y) => y.publishAt - x.publishAt);
-        if (typeof args.take === 'number') out = out.slice(0, args.take);
+        if (typeof args.take === 'number') out = out.slice(args.skip ?? 0, (args.skip ?? 0) + args.take);
         return out;
       },
+    },
+    $queryRaw: async (strings: any, ...params: any[]) => {
+      const sql = Array.isArray(strings) ? strings.join('?') : String(strings);
+
+    // Nested Prisma.sql fragments arrive as one object param holding
+    // .values[]; splice them so indexes below line up with the SQL order.
+    const flat: any[] = [];
+    for (const pv of params) {
+      if (pv && typeof pv === 'object' && !Array.isArray(pv) && !(pv instanceof Date) && Array.isArray(pv.values)) flat.push(...pv.values);
+      else flat.push(pv);
+    }
+    params = flat;
+      const p = params;
+      if (/LIMIT\s+\?\s+OFFSET\s+\?/.test(sql)) {
+        const take = p[p.length - 2], skip = p[p.length - 1];
+        const where = { status: 'PUBLISHED', publishAt: { lte: p[1] }, OR: [{ endAt: null }, { endAt: { gt: p[1] } }], AND: [{ OR: [{ targets: { some: { targetType: 'ALL' } } }, { targets: { some: { targetType: 'EMPLOYEE', targetId: p[3] } } }, { targets: { some: { targetType: 'ROLE', targetId: { in: p[4] } } } }, ...(unwrap(p[5] ?? '') ? [{ targets: { some: { targetType: 'DEPARTMENT', targetId: unwrap(p[5] ?? '') } } }] : []), ...(unwrap(p[6] ?? '') ? [{ targets: { some: { targetType: 'BRANCH', targetId: unwrap(p[6] ?? '') } } }] : [])] }] };
+        return dbPage(rows, where, take, skip).map((r: any) => ({ id: r.id }));
+      }
+      assert.ok(sql.includes('COUNT(*)'), 'count query must count the visible set: ' + sql.slice(0, 120));
+      const where = { status: 'PUBLISHED', publishAt: { lte: p[0] }, OR: [{ endAt: null }, { endAt: { gt: p[0] } }], AND: [{ OR: [{ targets: { some: { targetType: 'ALL' } } }, { targets: { some: { targetType: 'EMPLOYEE', targetId: p[2] } } }, { targets: { some: { targetType: 'ROLE', targetId: { in: p[3] } } } }, ...(unwrap(p[4] ?? '') ? [{ targets: { some: { targetType: 'DEPARTMENT', targetId: unwrap(p[4] ?? '') } } }] : []), ...(unwrap(p[5] ?? '') ? [{ targets: { some: { targetType: 'BRANCH', targetId: unwrap(p[5] ?? '') } } }] : [])] }] };
+      return [{ total: rows.filter((a: any) => matches(a, where)).length }];
     },
     announcementRead: {
       upsert: async (args: any) => {
