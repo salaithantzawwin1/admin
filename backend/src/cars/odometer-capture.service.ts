@@ -50,6 +50,9 @@ export interface OdoCaptureRequest {
   otherPhoto?: string | null;
 }
 
+/** The refusal reason when the SAME picture is sent for both readings (CAR-0007/0012). */
+export const SAME_PHOTO_REASON = 'That is the same photo as the other reading — send a new dashboard photo for this reading';
+
 export interface OdoCaptureResult {
   stage: OdoStage;
   km: number;
@@ -180,7 +183,7 @@ export class OdometerCaptureService {
     if (otherPhoto && ODO_FILE_NAME.test(otherPhoto)) {
       const otherHash = fileFingerprint(path.join(this.dir(entity), otherPhoto));
       if (otherHash && otherHash === crypto.createHash('sha256').update(stripped).digest('hex')) {
-        throw new BadRequestException('That is the same photo as the other reading — send a new dashboard photo for this reading');
+        throw new BadRequestException(SAME_PHOTO_REASON);
       }
     }
     stored = `${crypto.randomUUID()}.${type.ext}`;
@@ -216,5 +219,27 @@ export class OdometerCaptureService {
     if (!stored) throw new BadRequestException('Attach a photo of the odometer');
 
     return { stage, km, stored, replaced };
+  }
+
+  /**
+   * Keep a REFUSED photo as evidence (the car panel's pattern). The photo is
+   * stripped of metadata and written under the same name rules a saved
+   * reading uses, so the panel fetch needs no change. Returns the name a row
+   * can point at, or null when the upload is not a real photo to keep — a
+   * non-photo refusal must never fail because the evidence could not be kept.
+   */
+  storeRejectedPhoto(entity: OdoEntity, photo: OdoPhoto | undefined): string | null {
+    const buffer = photo?.buffer;
+    if (!buffer?.length || buffer.length > MAX_BYTES) return null;
+    try {
+      const type = sniffImageType(buffer);
+      if (!type) return null;
+      assertRealPhoto(buffer);
+      const name = `${crypto.randomUUID()}.${type.ext}`;
+      fs.writeFileSync(path.join(this.dir(entity), name), stripPhotoMetadata(buffer, type.mime), { mode: 0o600 });
+      return name;
+    } catch {
+      return null;
+    }
   }
 }

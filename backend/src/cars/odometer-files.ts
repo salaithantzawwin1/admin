@@ -19,6 +19,9 @@ export const ODO_PENDING_DIR = 'pending';
 /** A capture nobody finished, and a photo no row names, are orphan after a day. */
 export const ODO_FILE_TTL_MS = 24 * 3600 * 1000;
 
+/** A refused reading's photo the panel still shows — kept for seven days. */
+export const ODO_REJECTED_TTL_MS = 7 * 24 * 3600 * 1000;
+
 /** Only names this service writes: a uuid plus an image extension. */
 export const ODO_FILE_NAME = /^[0-9a-f-]{36}\.(jpg|png|webp)$/;
 

@@ -83,6 +83,15 @@ function panelSrc(rel: string): string {
     assert.ok(t.includes(`(${reason})`), t);
   });
 
+  await test('odoRejectedText same-photo refusal -> new-photo wording, no photo-kept claim', async () => {
+    const svc = Object.create(TelegramService.prototype);
+    const { SAME_PHOTO_REASON } = require('../src/cars/odometer-capture.service');
+    const t = svc.odoRejectedText('BACK', 149575, SAME_PHOTO_REASON);
+    assert.ok(t.includes('149,575'), t);
+    assert.ok(!t.includes(PHOTO_KEPT), t);
+    assert.ok(t.includes('ပုံအသစ်'), t);
+  });
+
   await test('odoRejectedText generic refusal -> Burmese + reason + photo-kept', async () => {
     const svc = Object.create(TelegramService.prototype);
     const t = svc.odoRejectedText('BACK', 100, 'Attach a photo of the odometer');

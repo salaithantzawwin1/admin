@@ -3,7 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import * as fs from 'fs';
 import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.module';
-import { ODO_FILE_NAME, ODO_FILE_TTL_MS, ODO_PENDING_DIR, odoPath } from './odometer-files';
+import { ODO_FILE_NAME, ODO_FILE_TTL_MS, ODO_PENDING_DIR, ODO_REJECTED_TTL_MS, odoPath } from './odometer-files';
 import { isHeldRide, isOutOnRoad, liveRideWhere } from './overdue.util';
 import { NotificationsService } from '../notifications/notifications.service';
 import { TelegramService } from '../telegram/telegram.service';
@@ -1660,20 +1660,24 @@ export class TripRemindersService {
         this.prisma.carAssignment.findMany({
           select: { pendingOdoPhoto: true, startOdoPhoto: true, endOdoPhoto: true },
         }),
-        this.prisma.ferryTrip.findMany({ select: { startOdoPhoto: true, endOdoPhoto: true } }),
+        this.prisma.ferryTrip.findMany({ select: { startOdoPhoto: true, endOdoPhoto: true, rejectedOdoPhoto: true } }),
       ]);
       const referenced = new Set<string>();
       for (const r of rows) {
         for (const name of [r.pendingOdoPhoto, r.startOdoPhoto, r.endOdoPhoto]) if (name) referenced.add(name);
       }
       // a ferry photo is evidence too — never mistake it for an orphan
+      const rejectedPhotos = new Set<string>();
       for (const r of ferryRows) {
         for (const name of [r.startOdoPhoto, r.endOdoPhoto]) if (name) referenced.add(name);
+        if (r.rejectedOdoPhoto) rejectedPhotos.add(r.rejectedOdoPhoto);
       }
+      // a refused reading's photo (car pending + ferry rejectedOdo) is shown in
+      // the panel for seven days, then reclaimed even though the row names it
       const removed =
-        this.reclaimOdoFiles(odoPath(ODO_PENDING_DIR), referenced) +
-        this.reclaimOdoFiles(odoPath(), referenced) +
-        this.reclaimOdoFiles(this.ferryPhotoDir(), referenced);
+        this.reclaimOdoFiles(odoPath(ODO_PENDING_DIR), referenced, rejectedPhotos) +
+        this.reclaimOdoFiles(odoPath(), referenced, rejectedPhotos) +
+        this.reclaimOdoFiles(this.ferryPhotoDir(), referenced, rejectedPhotos);
       if (removed > 0) this.logger.log(`reclaimed ${removed} orphaned odometer photo(s)`);
       return removed;
     } catch (e) {
@@ -1687,8 +1691,10 @@ export class TripRemindersService {
     return path.join(process.env.UPLOAD_PATH || '/app/uploads', 'ferry');
   }
 
-  /** Unlink the capture-named files in `dir` that no row names and that are past the TTL. */
-  private reclaimOdoFiles(dir: string, referenced: Set<string>): number {
+  /** Unlink the capture-named files in `dir` that no row names and that are past the TTL.
+   *  A name in `rejected` is a refused reading's kept photo: the panel shows it
+   *  for seven days (ODO_REJECTED_TTL_MS), then it goes even though a row names it. */
+  private reclaimOdoFiles(dir: string, referenced: Set<string>, rejected?: Set<string>): number {
     let names: string[];
     try {
       names = fs.readdirSync(dir);
@@ -1696,12 +1702,15 @@ export class TripRemindersService {
       return 0; // nothing was ever stored on this volume
     }
     const cutoff = Date.now() - ODO_FILE_TTL_MS;
+    const rejectedCutoff = Date.now() - ODO_REJECTED_TTL_MS;
     let removed = 0;
     for (const name of names) {
-      if (!ODO_FILE_NAME.test(name) || referenced.has(name)) continue;
+      if (!ODO_FILE_NAME.test(name)) continue;
+      const isRejected = !!rejected?.has(name);
+      if (!isRejected && referenced.has(name)) continue;
       const full = path.join(dir, name);
       try {
-        if (fs.statSync(full).mtimeMs > cutoff) continue; // a capture still in flight
+        if (fs.statSync(full).mtimeMs > (isRejected ? rejectedCutoff : cutoff)) continue; // still in its window
         fs.unlinkSync(full);
         removed++;
       } catch {

@@ -30,6 +30,7 @@ interface FerryTrip {
   rejectedOdoStage: string | null;
   rejectedOdoKm: number | null;
   rejectedOdoReason: string | null;
+  rejectedOdoPhoto?: string | null;
   rejectedOdoAt: string | null;
   rejectedOdoResolvedAt: string | null;
   /** who refused the kept reading and when — from its FERRY_*_REJECTED audit row */
@@ -98,12 +99,12 @@ function useFerryPhoto(tripId: string, stage: 'START' | 'END', name: string | nu
   return { url, failed };
 }
 
-function LegPhoto({ trip, stage }: { trip: FerryTrip; stage: 'START' | 'END' }) {
-  const name = stage === 'START' ? trip.startOdoPhoto : trip.endOdoPhoto;
-  const stamp = stage === 'START' ? trip.startedAt : trip.endedAt;
+function LegPhoto({ trip, stage }: { trip: FerryTrip; stage: 'START' | 'END' | 'REJECTED' }) {
+  const name = stage === 'REJECTED' ? (trip.rejectedOdoPhoto ?? null) : stage === 'START' ? trip.startOdoPhoto : trip.endOdoPhoto;
+  const stamp = stage === 'REJECTED' ? trip.rejectedOdoAt : stage === 'START' ? trip.startedAt : trip.endedAt;
   const { url, failed } = useFerryPhoto(trip.id, stage, name);
   const [zoom, setZoom] = useState(false);
-  const label = stage === 'START' ? 'Start dashboard' : 'Return dashboard';
+  const label = stage === 'REJECTED' ? 'Rejected driver photo' : stage === 'START' ? 'Start dashboard' : 'Return dashboard';
   return (
     <div>
       <div className="text-[11px] text-gray-500 mb-1">
@@ -488,6 +489,11 @@ export function FerryTripsPanel({
                   </Badge>
                 </div>
                 {opened.rejectedOdoReason && <div className="mt-1 text-xs">{opened.rejectedOdoReason}</div>}
+                {opened.rejectedOdoPhoto && (
+                  <div className="mt-2 max-w-[220px]">
+                    <LegPhoto trip={opened} stage="REJECTED" />
+                  </div>
+                )}
                 <div className="mt-1 text-xs opacity-80">
                   {opened.rejectedBy
                     ? `Rejected by ${opened.rejectedBy === 'driver-telegram' ? (opened.driver?.name?.trim() ? `${opened.driver.name.trim()} (Telegram)` : 'the driver (Telegram)') : opened.rejectedBy} · ${opened.rejectedByAt ? fmtDateTime(opened.rejectedByAt) : opened.rejectedOdoAt ? fmtDateTime(opened.rejectedOdoAt) : ''}`

@@ -1534,6 +1534,9 @@ model FerryTrip {
   rejectedOdoStage  String?
   rejectedOdoKm     Int?
   rejectedOdoReason String?
+  /// the refused photo itself (stripped, uuid name in ferry/) — the panel shows
+  /// what the driver sent, like the car panel's pendingOdoPhoto. Seven days.
+  rejectedOdoPhoto  String?
   rejectedOdoAt     DateTime?
   /// the reading was recorded successfully later (the driver re-sent after the fix)
   rejectedOdoResolvedAt DateTime?

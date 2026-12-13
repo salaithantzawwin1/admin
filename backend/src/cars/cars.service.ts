@@ -17,7 +17,7 @@ import { Actor } from '../org/org.service';
 import { FleetComplianceService } from '../fleet/compliance.service';
 import { DepartmentHeadsService } from '../org/department-heads.service';
 import { isHeldRide, isOutOnRoad, liveRideWhere, outOnRoadWhere } from './overdue.util';
-import { OdometerCaptureService } from './odometer-capture.service';
+import { OdometerCaptureService, SAME_PHOTO_REASON } from './odometer-capture.service';
 import { syncTripMirror } from './trip-mirror';
 
 @Injectable()
@@ -1481,9 +1481,9 @@ export class CarsService {
     const previousKm = stage === 'READY' ? a.startOdoKm : a.endOdoKm;
 
     if (stage === 'BACK' && a.startOdoKm != null && km < a.startOdoKm) {
-      throw new BadRequestException(
-        `Return reading (${km.toLocaleString()} km) cannot be less than the departure reading (${a.startOdoKm.toLocaleString()} km)`,
-      );
+      const reason = `Return reading (${km.toLocaleString()} km) cannot be less than the departure reading (${a.startOdoKm.toLocaleString()} km)`;
+      await this.recordRejectedCar(a, stage, km, reason, actor, photo);
+      throw new BadRequestException(reason);
     }
     if (stage === 'READY') {
       const lastReturn = await this.prisma.carAssignment.findFirst({
@@ -1493,9 +1493,9 @@ export class CarsService {
       });
       if (lastReturn?.endOdoKm != null && km < lastReturn.endOdoKm) {
         const on = lastReturn.endOdoAt ? lastReturn.endOdoAt.toISOString().slice(0, 10) : 'an earlier trip';
-        throw new BadRequestException(
-          `Departure reading (${km.toLocaleString()} km) is below the last recorded return of ${a.vehicle.vehicleNo} (${lastReturn.endOdoKm.toLocaleString()} km on ${on}) — check the number, or correct that earlier entry first`,
-        );
+        const reason = `Departure reading (${km.toLocaleString()} km) is below the last recorded return of ${a.vehicle.vehicleNo} (${lastReturn.endOdoKm.toLocaleString()} km on ${on}) — check the number, or correct that earlier entry first`;
+        await this.recordRejectedCar(a, stage, km, reason, actor, photo);
+        throw new BadRequestException(reason);
       }
     }
 
@@ -1515,7 +1515,9 @@ export class CarsService {
         : undefined;
     // the number guard and the evidence photo on disk are the half a ferry leg
     // shares (odometer-capture.service.ts); its ack, audit and events stay here
-    const { stored } = await this.odo.capture({
+    let stored: string | null;
+    try {
+      ({ stored } = await this.odo.capture({
       entity: 'assignment',
       stage,
       km,
@@ -1531,7 +1533,13 @@ export class CarsService {
       // refused inside storePhoto before anything is written — the OTHER
       // stage's file on THIS row is the one it must not match
       otherPhoto: stage === 'READY' ? a.endOdoPhoto : a.startOdoPhoto,
-    });
+      }));
+    } catch (e) {
+      if ((e as Error)?.message === SAME_PHOTO_REASON) {
+        await this.recordRejectedCar(a, stage, km, SAME_PHOTO_REASON, actor, photo ?? pendingPhoto);
+      }
+      throw e;
+    }
 
     const now = new Date();
     const fields =
@@ -1672,6 +1680,47 @@ export class CarsService {
       startOdoKm: stage === 'READY' ? km : a.startOdoKm,
       endOdoKm: stage === 'BACK' ? km : a.endOdoKm,
     };
+  }
+
+  /**
+   * A reading the guards refused is kept like the driver's Telegram refusal
+   * already is: the CAR_ODOMETER_REJECTED audit row Car Trip Details reads,
+   * plus the refused photo as the armed pending photo (seven days) so
+   * Administration can read the true number off it and record that instead.
+   * Best-effort: evidence must never mask the refusal itself.
+   */
+  private async recordRejectedCar(
+    a: { id: string; requestId: string },
+    stage: 'READY' | 'BACK',
+    km: number,
+    reason: string,
+    actor: { userId?: string; username: string },
+    photo: { buffer: Buffer; size?: number } | undefined,
+  ) {
+    try {
+      const name = photo?.buffer?.length ? this.odo.storeRejectedPhoto('assignment', photo) : null;
+      if (name) {
+        await this.prisma.carAssignment.update({
+          where: { id: a.id },
+          data: { pendingOdoStage: stage, pendingOdoPhoto: name, pendingOdoKm: km, pendingOdoAt: new Date() },
+        }).catch(() => undefined);
+      }
+      // the Telegram driver's own refusal is audited in recordOdoReading (with
+      // his Burmese reply) — a second row here would double the trip-log warning
+      if (actor.username !== 'driver-telegram') {
+        await this.audit.log({
+          ...(actor.userId ? { userId: actor.userId } : {}),
+          username: actor.username,
+          action: 'CAR_ODOMETER_REJECTED',
+          module: 'CARS',
+          recordId: a.requestId,
+          severity: 'WARNING',
+          newValue: { stage, km, reason, via: 'web' },
+        } as never).catch(() => undefined);
+      }
+    } catch {
+      /* the refusal itself already has the driver's attention */
+    }
   }
 
   /** The odometer photo of one stage — same access rule as the request panel. */

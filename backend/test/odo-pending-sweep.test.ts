@@ -42,7 +42,7 @@ const HOUR = 3600 * 1000;
 function build(
   rows: Partial<Record<'pendingOdoPhoto' | 'startOdoPhoto' | 'endOdoPhoto', string>>[] = [],
   rowsThrow = false,
-  ferryRows: Partial<Record<'startOdoPhoto' | 'endOdoPhoto', string>>[] = [],
+  ferryRows: Partial<Record<'startOdoPhoto' | 'endOdoPhoto' | 'rejectedOdoPhoto', string>>[] = [],
 ) {
   const prisma: any = {
     carAssignment: {
@@ -157,6 +157,26 @@ async function main() {
       const fresh = write(ferry, OLD_SAVED, 10 * 60 * 1000);
       assert.strictEqual(await build().sweepOrphanedOdoPhotos(), 0);
       assert.strictEqual(fs.existsSync(fresh), true);
+    });
+  });
+
+  await test('a refused ferry photo the trip names is kept 7 days, then reclaimed', async () => {
+    await withVolume(async ({ ferry }) => {
+      const fresh = write(ferry, OLD_SAVED, 3 * 24 * HOUR);
+      const old = write(ferry, OLD_CAPTURE, 8 * 24 * HOUR);
+      const removed = await build([], false, [{ rejectedOdoPhoto: OLD_SAVED }, { rejectedOdoPhoto: OLD_CAPTURE }]).sweepOrphanedOdoPhotos();
+      assert.strictEqual(removed, 1, 'only the 8-day refused photo goes');
+      assert.strictEqual(fs.existsSync(fresh), true, '3-day refused photo is still panel evidence');
+      assert.strictEqual(fs.existsSync(old), false);
+    });
+  });
+
+  await test('a confirmed pending capture inside 7 days is never swept', async () => {
+    await withVolume(async ({ pending }) => {
+      const kept = write(pending, OLD_CAPTURE, 3 * 24 * HOUR);
+      const rows: any = [{ pendingOdoPhoto: OLD_CAPTURE }];
+      assert.strictEqual(await build(rows).sweepOrphanedOdoPhotos(), 0, 'referenced pending photo survives past the 24 h orphan TTL');
+      assert.strictEqual(fs.existsSync(kept), true);
     });
   });
 

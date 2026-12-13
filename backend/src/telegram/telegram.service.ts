@@ -8,6 +8,7 @@ import { PermissionsService } from '../auth/permissions.service';
 import { EventsService } from '../events/events.service';
 import { yangonShort, yangonClock } from '../util/yangon-time';
 import { ODO_FILE_TTL_MS, ODO_PENDING_DIR, odoPath } from '../cars/odometer-files';
+import { SAME_PHOTO_REASON } from '../cars/odometer-capture.service';
 import { DEFAULT_ODO_REJECT_TEMPLATES, fillTemplate, normalizeOdoReject, ODO_REJECT_KEY, type OdoRejectTemplates } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
 
@@ -2345,6 +2346,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       return fillTemplate(templates.belowDeparture, {
         ...base, km: refused.toLocaleString(), startKm: startKm.toLocaleString(),
         lastReturnKm: startKm.toLocaleString(), lastReturnDate: '', exampleKm: '342500',
+      });
+    }
+    if (reason === SAME_PHOTO_REASON) {
+      return fillTemplate(templates.samePhoto, {
+        ...base, startKm: '', lastReturnKm: '', lastReturnDate: '', exampleKm: '342500',
       });
     }
     if (below) {

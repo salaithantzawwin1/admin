@@ -82,8 +82,10 @@ const EXPECTED_GENERIC = "⚠️ End (ရုံးပြန်ရောက်) K
     assert.deepStrictEqual(normalizeOdoReject({ belowDeparture: '   ', generic: '' }), DEFAULT_ODO_REJECT_TEMPLATES);
     assert.deepStrictEqual(
       normalizeOdoReject({ belowDeparture: 'X' }),
-      { belowDeparture: 'X', belowLastReturn: DEFAULT_ODO_REJECT_TEMPLATES.belowLastReturn, generic: DEFAULT_ODO_REJECT_TEMPLATES.generic },
+      { belowDeparture: 'X', belowLastReturn: DEFAULT_ODO_REJECT_TEMPLATES.belowLastReturn, samePhoto: DEFAULT_ODO_REJECT_TEMPLATES.samePhoto, generic: DEFAULT_ODO_REJECT_TEMPLATES.generic },
     );
+    assert.strictEqual(normalizeOdoReject({ samePhoto: 'SAME {km}' }).samePhoto, 'SAME {km}');
+    assert.ok(DEFAULT_ODO_REJECT_TEMPLATES.samePhoto.includes('ဓာတ်ပုံ') && DEFAULT_ODO_REJECT_TEMPLATES.samePhoto.includes('{km}'), 'same-photo default wording');
   });
 
   await test('TelegramConfigService persists a merge and returns the effective wording', async () => {
@@ -112,6 +114,7 @@ const EXPECTED_GENERIC = "⚠️ End (ရုံးပြန်ရောက်) K
       { userId: 'u-1', username: 'sysadmin' },
     );
     assert.strictEqual(saved.odoReject.belowDeparture, 'MINE {km}');
+    assert.strictEqual(saved.odoReject.samePhoto, DEFAULT_ODO_REJECT_TEMPLATES.samePhoto);
     assert.strictEqual(saved.odoReject.generic, DEFAULT_ODO_REJECT_TEMPLATES.generic);
     assert.ok(store.has(ODO_REJECT_KEY), 'templates row written');
     const row = JSON.parse(store.get(ODO_REJECT_KEY) as string);
@@ -138,10 +141,12 @@ const EXPECTED_GENERIC = "⚠️ End (ရုံးပြန်ရောက်) K
     assert.ok(settingsSrc, 'Settings.tsx found');
     assert.ok(settingsSrc.includes('settings-odo-reject-below'), 'below-departure textarea');
     assert.ok(settingsSrc.includes('settings-odo-reject-below-return'), 'below-last-return textarea');
+    assert.ok(settingsSrc.includes('settings-odo-reject-same-photo'), 'same-photo textarea');
     assert.ok(settingsSrc.includes('settings-odo-reject-generic'), 'generic textarea');
     assert.ok(settingsSrc.includes('odoReject: tgCfg.odoReject'), 'telegram save sends the templates');
 
     const ctrl = fs.readFileSync(path.join(__dirname, '../src/settings/settings.controller.ts'), 'utf8');
+    assert.ok(ctrl.includes('samePhoto?: string'), 'DTO carries samePhoto');
     assert.ok(ctrl.includes('class OdoRejectDto'), 'OdoRejectDto');
     assert.ok(ctrl.includes('@ValidateNested()') && ctrl.includes('odoReject?: OdoRejectDto'), 'DTO nested odoReject');
 

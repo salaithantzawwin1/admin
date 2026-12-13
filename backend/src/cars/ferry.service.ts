@@ -5,7 +5,7 @@ import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { TelegramService } from '../telegram/telegram.service';
-import { OdometerCaptureService, fileFingerprint, photoFingerprint, samePhoto } from './odometer-capture.service';
+import { OdometerCaptureService, SAME_PHOTO_REASON, fileFingerprint, photoFingerprint, samePhoto } from './odometer-capture.service';
 import { sniffImageType } from '../util/image-sniff';
 import { ODO_FILE_NAME } from './odometer-files';
 import { liveRideWhere } from './overdue.util';
@@ -270,15 +270,16 @@ export class FerryService {
     return out;
   }
 
-  /** The stored dashboard photo of one leg — a name this service wrote only. */
+  /** The stored dashboard photo of one leg — a name this service wrote only.
+   *  REJECTED serves the refused reading's kept photo (the car panel's pattern). */
   async photo(tripId: string, stage: string) {
-    const st = this.stageOf(stage);
+    const st = stage === 'REJECTED' ? null : this.stageOf(stage);
     const trip = await this.prisma.ferryTrip.findUnique({
       where: { id: tripId },
-      select: { startOdoPhoto: true, endOdoPhoto: true },
+      select: { startOdoPhoto: true, endOdoPhoto: true, rejectedOdoPhoto: true },
     });
     if (!trip) throw new NotFoundException('Ferry trip not found');
-    const name = st === 'START' ? trip.startOdoPhoto : trip.endOdoPhoto;
+    const name = stage === 'REJECTED' ? trip.rejectedOdoPhoto : st === 'START' ? trip.startOdoPhoto : trip.endOdoPhoto;
     if (!name || !ODO_FILE_NAME.test(name)) throw new NotFoundException('No photo for that stage');
     const filePath = path.join(this.root, PHOTO_DIR, name);
     if (!fs.existsSync(filePath)) throw new NotFoundException('No photo for that stage');
@@ -385,7 +386,7 @@ export class FerryService {
     const nextKm = km ?? trip.startOdoKm;
     if (nextKm != null && trip.endOdoKm != null && nextKm > trip.endOdoKm) {
       const reason = 'Departure reading cannot be above the return reading already recorded';
-      if (km != null) await this.recordRejected(trip.id, 'START', km, reason, actor);
+      if (km != null) await this.recordRejected(trip.id, 'START', km, reason, actor, input.photo);
       throw new BadRequestException(reason);
     }
     if (km != null) {
@@ -401,15 +402,19 @@ export class FerryService {
           ' km on ' +
           last.at.toISOString().slice(0, 10) +
           ') — check the number, or correct that earlier entry first';
-        await this.recordRejected(trip.id, 'START', km, reason, actor);
+        await this.recordRejected(trip.id, 'START', km, reason, actor, input.photo);
         throw new BadRequestException(reason);
       }
     }
 
-    // only now touch the volume: a number the guards reject must leave no file;
-    // a photo identical to the return leg's is refused with it (same picture,
-    // two readings — the CAR-0007/0012 trap in ferry form)
-    if (hasPhoto && trip.endOdoPhoto) await this.assertDifferentPhoto(input.photo as { buffer: Buffer }, trip.endOdoPhoto);
+    // a photo identical to the return leg's is the same picture twice (the
+    // CAR-0007/0012 trap in ferry form) — keep it as rejected evidence, like
+    // the car panel's pending photo, then refuse it
+    if (hasPhoto && trip.endOdoPhoto && (await this.isSameAsOther(input.photo as { buffer: Buffer }, trip.endOdoPhoto))) {
+      if (km != null) await this.recordRejected(trip.id, 'START', km, SAME_PHOTO_REASON, actor, input.photo);
+      else await this.recordRejectedPhotoOnly(trip.id, 'START', SAME_PHOTO_REASON, actor, input.photo);
+      throw new BadRequestException(SAME_PHOTO_REASON);
+    }
     const stored = hasPhoto ? await this.storePhoto(input.photo as { buffer: Buffer }, trip.startOdoPhoto, trip.endOdoPhoto) : trip.startOdoPhoto;
     const complete = nextKm != null && !!stored;
     const now = new Date();
@@ -424,6 +429,7 @@ export class FerryService {
         lastActivityAt: now,
         // a refused reading that now went through is "resolved", not "rejected"
         ...(km != null && trip.rejectedOdoKm != null ? { rejectedOdoResolvedAt: new Date() } : {}),
+        ...(complete && trip.rejectedOdoKm == null && trip.rejectedOdoPhoto && trip.rejectedOdoStage === 'START' ? { rejectedOdoResolvedAt: new Date() } : {}),
       },
     });
     await this.audit.log({
@@ -455,13 +461,17 @@ export class FerryService {
         ' km) cannot be less than the departure reading (' +
         trip.startOdoKm.toLocaleString() +
         ' km)';
-      await this.recordRejected(trip.id, 'END', nextKm, reason, actor);
+      await this.recordRejected(trip.id, 'END', nextKm, reason, actor, input.photo);
       throw new BadRequestException(reason);
     }
 
-    // only now touch the volume: a number the guard rejects must leave no file;
-    // the departure picture sent again as the return is refused the same way
-    if (hasPhoto && trip.startOdoPhoto) await this.assertDifferentPhoto(input.photo as { buffer: Buffer }, trip.startOdoPhoto);
+    // the departure picture sent again as the return (same photo twice) is
+    // kept as rejected evidence, like the car panel's pending photo
+    if (hasPhoto && trip.startOdoPhoto && (await this.isSameAsOther(input.photo as { buffer: Buffer }, trip.startOdoPhoto))) {
+      if (nextKm != null) await this.recordRejected(trip.id, 'END', nextKm, SAME_PHOTO_REASON, actor, input.photo);
+      else await this.recordRejectedPhotoOnly(trip.id, 'END', SAME_PHOTO_REASON, actor, input.photo);
+      throw new BadRequestException(SAME_PHOTO_REASON);
+    }
     const stored = hasPhoto ? await this.storePhoto(input.photo as { buffer: Buffer }, trip.endOdoPhoto, trip.startOdoPhoto) : trip.endOdoPhoto;
 
     const complete = nextKm != null && !!stored;
@@ -474,6 +484,7 @@ export class FerryService {
         lastActivityAt: now,
         // a refused reading that now went through is "resolved", not "rejected"
         ...(km != null && trip.rejectedOdoKm != null ? { rejectedOdoResolvedAt: now } : {}),
+        ...(complete && trip.rejectedOdoKm == null && trip.rejectedOdoPhoto && trip.rejectedOdoStage === 'END' ? { rejectedOdoResolvedAt: now } : {}),
         ...(complete ? { status: 'CLOSED' as const, endedAt: now } : {}),
       },
     });
@@ -766,7 +777,8 @@ export class FerryService {
    * so the trip panel shows what the driver sent and why it was not used. The
    * row itself is otherwise untouched: no photo is written and no mileage moves.
    */
-  private async recordRejected(tripId: string, stage: FerryStage, km: number, reason: string, actor: FerryActor) {
+  private async recordRejected(tripId: string, stage: FerryStage, km: number, reason: string, actor: FerryActor, photo?: { buffer: Buffer; size?: number }) {
+    const rejectedPhoto = photo?.buffer?.length && this.capture.storeRejectedPhoto ? this.capture.storeRejectedPhoto('ferry', photo) : null;
     await this.prisma.ferryTrip
       .update({
         where: { id: tripId },
@@ -777,6 +789,7 @@ export class FerryService {
           rejectedOdoAt: new Date(),
           rejectedOdoResolvedAt: null,
           rejectedNudgeAt: null, // a new refusal earns its own reminder
+          ...(rejectedPhoto ? { rejectedOdoPhoto: rejectedPhoto } : {}),
         },
       })
       .catch(() => undefined);
@@ -789,7 +802,39 @@ export class FerryService {
         action: stage === 'END' ? 'FERRY_END_REJECTED' : 'FERRY_START_REJECTED',
         module: 'CARS',
         recordId: tripId,
-        newValue: { stage, km, reason },
+        newValue: { stage, km, reason, ...(rejectedPhoto ? { photo: true } : {}) },
+      })
+      .catch(() => undefined);
+  }
+
+  /** A photo-only arrival the same-photo guard refused: no number was sent, so
+   *  the panel shows the picture and the reason but claims no kilo. Resolved
+   *  when a real reading for that stage lands. */
+  private async recordRejectedPhotoOnly(tripId: string, stage: FerryStage, reason: string, actor: FerryActor, photo?: { buffer: Buffer; size?: number }) {
+    const rejectedPhoto = photo?.buffer?.length && this.capture.storeRejectedPhoto ? this.capture.storeRejectedPhoto('ferry', photo) : null;
+    if (!rejectedPhoto) return;
+    await this.prisma.ferryTrip
+      .update({
+        where: { id: tripId },
+        data: {
+          rejectedOdoStage: stage,
+          rejectedOdoKm: null,
+          rejectedOdoReason: reason,
+          rejectedOdoAt: new Date(),
+          rejectedOdoResolvedAt: null,
+          rejectedNudgeAt: null,
+          rejectedOdoPhoto: rejectedPhoto,
+        },
+      })
+      .catch(() => undefined);
+    await this.audit
+      .log({
+        userId: actor.userId,
+        username: actor.username,
+        action: stage === 'END' ? 'FERRY_END_REJECTED' : 'FERRY_START_REJECTED',
+        module: 'CARS',
+        recordId: tripId,
+        newValue: { stage, km: null, reason, photo: true },
       })
       .catch(() => undefined);
   }
@@ -814,18 +859,15 @@ export class FerryService {
   }
 
   /**
-   * Refuse a new upload that is byte-identical to the other leg's stored photo
-   * (after the metadata strip). Runs BEFORE storePhoto writes, with the same
-   * message the capture engine uses — so the reply is the same in AMS and on
-   * Telegram-admin paths, and no orphan file is left behind.
+   * True when a new upload is byte-identical to the other leg's stored photo
+   * (after the metadata strip). The caller keeps that photo as rejected
+   * evidence and refuses it with the capture engine's own message.
    */
-  private async assertDifferentPhoto(photo: { buffer: Buffer }, otherPhoto: string) {
+  private async isSameAsOther(photo: { buffer: Buffer }, otherPhoto: string): Promise<boolean> {
     const type = photo?.buffer?.length ? sniffImageType(photo.buffer) : null;
-    if (!type || !ODO_FILE_NAME.test(otherPhoto)) return; // storePhoto raises the real error
+    if (!type || !ODO_FILE_NAME.test(otherPhoto)) return false; // storePhoto raises the real error
     const otherHash = fileFingerprint(path.join(this.root, PHOTO_DIR, otherPhoto));
-    if (samePhoto(photoFingerprint(photo.buffer, type.mime), otherHash)) {
-      throw new BadRequestException('That is the same photo as the other reading — send a new dashboard photo for this reading');
-    }
+    return samePhoto(photoFingerprint(photo.buffer, type.mime), otherHash);
   }
 
   /** D5: no correction (readings, car or cancel) reaches further back than this. */

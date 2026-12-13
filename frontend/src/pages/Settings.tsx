@@ -34,7 +34,7 @@ interface TelegramConfig {
   enabled: boolean;
   webUrl: string;
   /** driver-facing odometer-refusal wording (see Settings → Telegram) */
-  odoReject?: { belowDeparture: string; belowLastReturn: string; generic: string };
+  odoReject?: { belowDeparture: string; belowLastReturn: string; samePhoto: string; generic: string };
   driverTemplates?: Record<string, string>;
 }
 
@@ -2332,7 +2332,7 @@ export default function Settings() {
                 id="settings-odo-reject-below"
                 rows={4}
                 value={tgCfg.odoReject?.belowDeparture ?? ''}
-                onChange={(e) => setTgCfg({ ...tgCfg, odoReject: { belowDeparture: e.target.value, belowLastReturn: tgCfg.odoReject?.belowLastReturn ?? '', generic: tgCfg.odoReject?.generic ?? '' } })}
+                onChange={(e) => setTgCfg({ ...tgCfg, odoReject: { belowDeparture: e.target.value, belowLastReturn: tgCfg.odoReject?.belowLastReturn ?? '', samePhoto: tgCfg.odoReject?.samePhoto ?? '', generic: tgCfg.odoReject?.generic ?? '' } })}
               />
             </div>
             <div>
@@ -2341,7 +2341,16 @@ export default function Settings() {
                 id="settings-odo-reject-below-return"
                 rows={4}
                 value={tgCfg.odoReject?.belowLastReturn ?? ''}
-                onChange={(e) => setTgCfg({ ...tgCfg, odoReject: { belowLastReturn: e.target.value, belowDeparture: tgCfg.odoReject?.belowDeparture ?? '', generic: tgCfg.odoReject?.generic ?? '' } })}
+                onChange={(e) => setTgCfg({ ...tgCfg, odoReject: { belowLastReturn: e.target.value, belowDeparture: tgCfg.odoReject?.belowDeparture ?? '', samePhoto: tgCfg.odoReject?.samePhoto ?? '', generic: tgCfg.odoReject?.generic ?? '' } })}
+              />
+            </div>
+            <div>
+              <label htmlFor="settings-odo-reject-same-photo" className="block text-xs text-gray-500 mb-1">Same photo sent twice</label>
+              <Textarea
+                id="settings-odo-reject-same-photo"
+                rows={3}
+                value={tgCfg.odoReject?.samePhoto ?? ''}
+                onChange={(e) => setTgCfg({ ...tgCfg, odoReject: { samePhoto: e.target.value, belowDeparture: tgCfg.odoReject?.belowDeparture ?? '', belowLastReturn: tgCfg.odoReject?.belowLastReturn ?? '', generic: tgCfg.odoReject?.generic ?? '' } })}
               />
             </div>
             <div>
@@ -2350,7 +2359,7 @@ export default function Settings() {
                 id="settings-odo-reject-generic"
                 rows={3}
                 value={tgCfg.odoReject?.generic ?? ''}
-                onChange={(e) => setTgCfg({ ...tgCfg, odoReject: { generic: e.target.value, belowDeparture: tgCfg.odoReject?.belowDeparture ?? '', belowLastReturn: tgCfg.odoReject?.belowLastReturn ?? '' } })}
+                onChange={(e) => setTgCfg({ ...tgCfg, odoReject: { generic: e.target.value, belowDeparture: tgCfg.odoReject?.belowDeparture ?? '', belowLastReturn: tgCfg.odoReject?.belowLastReturn ?? '', samePhoto: tgCfg.odoReject?.samePhoto ?? '' } })}
               />
             </div>
           </div>

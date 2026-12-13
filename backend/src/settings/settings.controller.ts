@@ -35,6 +35,7 @@ class HolidayListDto {
 class OdoRejectDto {
   @IsOptional() @IsString() @MaxLength(2000) belowDeparture?: string;
   @IsOptional() @IsString() @MaxLength(2000) belowLastReturn?: string;
+  @IsOptional() @IsString() @MaxLength(2000) samePhoto?: string;
   @IsOptional() @IsString() @MaxLength(2000) generic?: string;
 }
 
