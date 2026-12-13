@@ -327,6 +327,9 @@ model AuditLog {
   @@index([module, createdAt])
   /// one record's trail (license renewal history, request timeline)
   @@index([module, recordId])
+  /// a ferry trip's refused-reading history, newest first (and the janitor's
+  /// in-window refusal scan) read by recordId + createdAt — no sort step
+  @@index([recordId, createdAt])
   @@index([username])
   @@index([createdAt])
   @@index([action])
