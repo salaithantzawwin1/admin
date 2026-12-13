@@ -46,9 +46,11 @@ const spoken = (key: string) => {
 export function AnnouncementCalendar({
   items,
   onOpen,
+  onCreate,
 }: {
   items: CalendarAnnouncement[];
   onOpen: (a: CalendarAnnouncement) => void;
+  onCreate?: (dayKey: string) => void;
 }) {
   const now = new Date();
   const [cursor, setCursor] = useState({ y: now.getFullYear(), m: now.getMonth() });
@@ -167,7 +169,7 @@ export function AnnouncementCalendar({
           return (
             <div
               key={i}
-              className={`min-h-[4.5rem] border-b border-r border-gray-100 p-1 last:border-r-0 sm:min-h-[5.75rem] sm:p-1.5 [&:nth-child(7n)]:border-r-0 ${
+              className={`group/day min-h-[4.5rem] border-b border-r border-gray-100 p-1 last:border-r-0 sm:min-h-[5.75rem] sm:p-1.5 [&:nth-child(7n)]:border-r-0 ${
                 day ? (weekend ? 'bg-gray-50/40' : '') : 'bg-gray-50/60'
               } ${isToday ? 'bg-blue-50/60' : ''}`}
             >
@@ -182,6 +184,17 @@ export function AnnouncementCalendar({
                       {day}
                     </span>
                     {isToday && <span className="ml-1 hidden text-[10px] font-medium text-blue-700 sm:inline">today</span>}
+                    {onCreate && (
+                      <button
+                        type="button"
+                        onClick={() => onCreate(key)}
+                        title={`New announcement on ${spoken(key)}`}
+                        aria-label={`New announcement on ${spoken(key)}`}
+                        className="ml-auto flex h-5 w-5 items-center justify-center rounded text-sm leading-none text-gray-400 opacity-0 transition-opacity hover:bg-gray-200 hover:text-gray-700 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 group-hover/day:opacity-100"
+                      >
+                        +
+                      </button>
+                    )}
                   </div>
                   <div className="space-y-0.5">
                     {shown.map((e, j) => {

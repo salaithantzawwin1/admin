@@ -132,10 +132,10 @@ const PRIORITY_STYLE: Record<string, string> = {
 };
 
 const STATUS_STYLE: Record<string, string> = {
-  DRAFT: 'bg-gray-100 text-gray-600',
-  SCHEDULED: 'bg-purple-100 text-purple-700',
-  PUBLISHED: 'bg-green-100 text-green-700',
-  EXPIRED: 'bg-gray-100 text-gray-400',
+  DRAFT: 'bg-gray-100 text-gray-500',
+  SCHEDULED: 'bg-blue-50 text-blue-600',
+  PUBLISHED: 'bg-emerald-50 text-emerald-600',
+  EXPIRED: 'bg-red-50 text-red-500',
 };
 
 interface Target { targetType: string; targetId: string | null; targetLabel: string; memberCount?: number | null }
@@ -375,7 +375,10 @@ function useDeepLink(items: Announcement[], open: (a: Announcement) => void) {
   }, [items, open]);
 }
 
-const fmtDate = (s: string | null) => fmtDateTimeYgn(s); // "2 Oct 2026, 09:00" — Yangon-anchored
+const fmtDate = (s: string | null) => fmtDateTimeYgn(s);
+
+/** Mock-style short date for the list meta row — "8 Dec 2026". */
+const fmtShortDate = (s: string | null) => (s ? fmtDateYgn(s).split(' ').slice(0, 2).join(' ') + ' ' + new Date(s).toLocaleDateString('en-GB', { timeZone: 'Asia/Yangon', year: 'numeric' }) : '');
 
 /** Miniature photo strip for list cards — inline, lazy, click-through to the detail view. */
 function PhotoStrip({ photos, onOpen, dim }: { photos: Attachment[]; onOpen: () => void; dim?: boolean }) {
@@ -865,10 +868,13 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
   }, []);
   useEffect(loadOrg, [loadOrg]);
 
-  const openCreate = () => {
+  const openCreate = (publishDay?: string) => {
     setEditing(null);
     setPreview(null);
-    setForm({ title: '', content: '', category: 'GENERAL', priority: 'NORMAL', publishAt: '', endAt: '', picks: emptyPicks() });
+    setForm({
+      title: '', content: '', category: 'GENERAL', priority: 'NORMAL',
+      publishAt: publishDay ? `${publishDay}T09:00` : '', endAt: '', picks: emptyPicks(),
+    });
     setPendingFiles([]);
     setExistingFiles([]);
     setError('');
@@ -1085,21 +1091,20 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
 
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
         <p className="text-xs text-gray-500">
           {items.length === 0
             ? 'No notices yet'
             : `${items.length} notice${items.length === 1 ? '' : 's'} · ${items.filter((a) => a.status === 'PUBLISHED').length} live · ${items.filter((a) => a.status === 'DRAFT').length} draft`}
         </p>
-        <Button onClick={openCreate}>+ New announcement</Button>
+        <Button onClick={openCreate} className="!bg-[#c5a017] hover:!bg-[#a98613]">+ New announcement</Button>
       </div>
 
       {items.length === 0 && <Empty label="No announcements yet" />}
 
       {items.length > 0 && (
-        <div className="mb-4 rounded-xl border border-gray-200/80 bg-white p-1.5 shadow-sm">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {statusChips.map((c) => (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+        {statusChips.map((c) => (
               <button
                 key={c.key}
                 onClick={() => setStatusFilter(c.key)}
@@ -1109,7 +1114,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
                 }`}
               >
                 {c.label}
-                <span className={`ml-1.5 tabular-nums ${statusFilter === c.key ? 'text-white/60' : 'text-gray-400'}`}>{c.count}</span>
+                <span className={`ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${statusFilter === c.key ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-400'}`}>{c.count}</span>
               </button>
             ))}
             <span className="mx-1 hidden h-5 w-px bg-gray-200 sm:block" aria-hidden="true" />
@@ -1123,7 +1128,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
               {PRIORITIES.map((p) => <option key={p} value={p}>{nice(p)}</option>)}
             </Select>
             <Input
-              placeholder="Search title or text…"
+              placeholder="Search title or text..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               aria-label="Search announcements"
@@ -1167,6 +1172,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
       {view === 'calendar' ? (
         <AnnouncementCalendar
           items={filtered}
+          onCreate={openCreate}
           onOpen={(hit) => {
             const full = filtered.find((x) => x.id === hit.id);
             if (full) openDetail(full);
@@ -1210,7 +1216,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
                     )}
                   </span>
                   <span className="inline-flex items-center gap-1" title={fmtDate(a.publishAt)}>
-                    <NavGlyph name="calendar" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {a.status === 'SCHEDULED' ? 'goes out ' : ''}{relTime(a.publishAt) || 'not published'}
+                    <NavGlyph name="calendar" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {a.status === 'SCHEDULED' ? 'goes out ' : ''}{fmtShortDate(a.publishAt) || 'not published'}
                   </span>
                   {a.endAt && <span className="inline-flex items-center gap-1"><NavGlyph name="clock" className="h-4 w-4" /> until {fmtDate(a.endAt)}</span>}
                 </div>
