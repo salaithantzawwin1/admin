@@ -48,6 +48,7 @@ const READS = [
 function makeService(opts: { audience?: string[]; requiresAck?: boolean } = {}) {
   const prisma: any = {
     announcement: {
+      count: async () => 1,
       findUnique: async () => ({ id: ANN, code: 'ANN-1', title: 'Power cut', requiresAck: opts.requiresAck ?? true }),
       findMany: async () => [
         {
@@ -80,7 +81,11 @@ async function main() {
   console.log('announcement read stats');
 
   await test('listAll() carries ackCount for the card (F2)', async () => {
-    const rows = await makeService().listAll();
+    const out = await makeService().listAll();
+    assert.strictEqual(out.total, 1, 'paginated shape carries the full count');
+    assert.strictEqual(out.page, 1);
+    assert.strictEqual(out.pageSize, 20);
+    const rows = out.items;
     assert.strictEqual(rows.length, 1);
     assert.strictEqual(rows[0].ackCount, 1, 'only an explicit ack counts');
     assert.strictEqual(rows[0].audienceCount, 4);
@@ -90,8 +95,8 @@ async function main() {
   await test('a notice with no ack-requiring reads shows 0, not undefined', async () => {
     const svc: any = makeService();
     svc.prisma.announcementRead.groupBy = async () => [];
-    const rows = await svc.listAll();
-    assert.strictEqual(rows[0].ackCount, 0);
+    const out = await svc.listAll();
+    assert.strictEqual(out.items[0].ackCount, 0);
   });
 
   await test('readStats(): people covers the whole audience, not just the readers', async () => {
