@@ -472,7 +472,7 @@ async function main() {
     await assert.rejects(() => w.svc.endByAdmin(w.trip0.id, 'wrong state', ACTOR), /cannot be ended/);
   });
 
-  await test('ending a trip that already holds a return number stamps endOdoAt and moves the car’s mileage', async () => {
+  await test('ending a trip that already holds a return number closes at endedAt and moves the car’s mileage', async () => {
     const w = world();
     w.trip0.status = 'OPEN';
     w.trip0.endedAt = null;
@@ -485,7 +485,7 @@ async function main() {
 
     assert.strictEqual(saved.status, 'CLOSED');
     assert.strictEqual(saved.endOdoKm, 1050, 'the reading it already held is kept');
-    assert.ok(saved.endOdoAt instanceof Date, 'the reading gets its stamp');
+    assert.ok(saved.endedAt instanceof Date, 'the return reading time is endedAt');
     assert.strictEqual(car.currentMileage, 1050, 'the car learns the newest reading');
     assert.strictEqual(w.audit.at(-1).newValue.mileageBumped, true);
   });
@@ -502,7 +502,7 @@ async function main() {
     const saved = await w.svc.endByAdmin(w.trip0.id, 'phone died, no return sent', ACTOR);
 
     assert.strictEqual(saved.endOdoKm, null);
-    assert.ok(saved.endOdoAt == null, 'no reading → no stamp');
+    assert.ok(saved.endedAt instanceof Date, 'endedAt is the close time even without a reading');
     assert.strictEqual(car.currentMileage, 1042, 'nothing to learn');
   });
 
