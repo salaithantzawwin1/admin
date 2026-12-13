@@ -155,6 +155,15 @@ fi
 # a full (required) run whose log shows announcement-mine-db skipped or
 # missing its 5 passes aborts here. The suite itself also exits 1 in
 # required mode, so this catches a runner that swallows the skip.
+#
+# Proof binds to THIS suite's own tally, not any suite's: --verbose streams
+# each suite's output, and run-all prints a suite header line
+# (──── announcement-mine-db.test.ts ────) immediately before that suite's
+# output. So the accepted evidence is the suite tally on a line whose
+# preceding header names announcement-mine-db — a bare '5 passed, 0 failed'
+# from another suite (announcement-list-order also has 5) proves nothing.
+# The narrowed form is run-hours' own summary line, which already carries
+# the suite name: "announcement-mine-db     5 passed, 0 failed".
 if [ "$REQUIRE_DB" = "1" ]; then
   if grep -q 'real-DB suite not run' "$GATE_LOG" || grep -q '(skipped)' "$GATE_LOG"; then
     echo ""
@@ -163,13 +172,25 @@ if [ "$REQUIRE_DB" = "1" ]; then
     echo "Nothing was swapped: $UI still serves the previous build."
     exit 1
   fi
-  # Proof of execution: the suite's own tally line. --verbose streams it.
-  if ! grep -q '5 passed, 0 failed' "$GATE_LOG"; then
+  # Bound proof: a '5 passed, 0 failed' line inside announcement-mine-db's
+  # own block (header .. next suite header), or its run-hours summary line.
+  PROOF_OK=0
+  if grep -Eq 'announcement-mine-db[[:space:]]+5 passed, 0 failed' "$GATE_LOG"; then
+    PROOF_OK=1
+  else
+    # Full-run form: extract this suite's block and look for its tally there.
+    BLOCK="$(awk '/announcement-mine-db\.test\.ts/{inb=1} inb{print} inb && /────/{c++; if(c>1) exit}' "$GATE_LOG")"
+    if printf '%s' "$BLOCK" | grep -q '5 passed, 0 failed'; then
+      PROOF_OK=1
+    fi
+  fi
+  if [ "$PROOF_OK" != "1" ]; then
     echo ""
-    echo "DEPLOY ABORTED — announcement-mine-db did not report its '5 passed, 0 failed' tally on a required run."
+    echo "DEPLOY ABORTED — announcement-mine-db did not report its OWN '5 passed, 0 failed' tally on a required run."
     echo "See the gate log above. Nothing was swapped: $UI still serves the previous build."
     exit 1
   fi
+  echo "   proof: announcement-mine-db own tally '5 passed, 0 failed' found in gate log"
 fi
 
 if [ "$GATE_RC" = "0" ]; then
