@@ -1695,8 +1695,10 @@ export class TripRemindersService {
             createdAt: { gte: histCutoff },
           },
           select: { newValue: true, createdAt: true },
-          orderBy: { createdAt: 'asc' },
-          // bounded read: a long refusal history must not slow the sweep
+          // bounded read, NEWEST first: with asc + take the sweep would pin
+          // only the oldest 5000 refusals and could delete a newer kept photo
+          // it never read — the keep-set must always cover the newest rows
+          orderBy: { createdAt: 'desc' },
           take: 5000,
         });
         for (const r of histRows) {

@@ -43,6 +43,7 @@ function build(
   rows: Partial<Record<'pendingOdoPhoto' | 'startOdoPhoto' | 'endOdoPhoto' | 'pendingOdoAt', any>>[] = [],
   rowsThrow = false,
   ferryRows: Partial<Record<'startOdoPhoto' | 'endOdoPhoto' | 'rejectedOdoPhoto', string>>[] = [],
+  auditRows: Array<{ newValue: any; createdAt: Date }> = [],
 ) {
   const prisma: any = {
     carAssignment: {
@@ -52,6 +53,18 @@ function build(
       },
     },
     ferryTrip: { findMany: async () => ferryRows },
+    auditLog: {
+      findMany: async ({ where, orderBy, take }: any) => {
+        let out = auditRows.filter(
+          (r) =>
+            where.action.in.includes('FERRY_END_REJECTED') &&
+            (!where.createdAt || r.createdAt.getTime() >= new Date(where.createdAt.gte).getTime()),
+        );
+        const asc = orderBy && orderBy.createdAt === 'asc';
+        out = [...out].sort((a, b) => (asc ? a.createdAt.getTime() - b.createdAt.getTime() : b.createdAt.getTime() - a.createdAt.getTime()));
+        return typeof take === 'number' ? out.slice(0, take) : out;
+      },
+    },
   };
   const svc: any = new TripRemindersService(
     prisma,
@@ -192,6 +205,27 @@ async function main() {
       assert.strictEqual(removed, 1, 'only the past-window refused photo goes');
       assert.strictEqual(fs.existsSync(old), false);
       assert.strictEqual(fs.existsSync(fresh), true, 'inside 7 days it is still panel evidence');
+    });
+  });
+
+  await test('janitor reads the newest 5000 refusals, never the oldest (asc+take regression)', async () => {
+    await withVolume(async ({ ferry }) => {
+      const now = Date.now();
+      const auditRows: Array<{ newValue: any; createdAt: Date }> = [];
+      for (let i = 0; i < 5005; i++) {
+        auditRows.push({
+          newValue: { photoName: `${String(i).padStart(8, '0')}-0000-4000-8000-000000000000.jpg` },
+          createdAt: new Date(now - 6 * 24 * HOUR + i * 1000),
+        });
+      }
+      const newestKept = auditRows[5004].newValue.photoName;
+      const oldestKept = auditRows[0].newValue.photoName;
+      const newestPath = write(ferry, newestKept, 6 * 24 * HOUR);
+      const oldestPath = write(ferry, oldestKept, 6 * 24 * HOUR);
+      const svc = build([], false, [], auditRows);
+      await svc.sweepOrphanedOdoPhotos();
+      assert.ok(fs.existsSync(newestPath), 'newest kept refusal photo survives (inside the 5000 window)');
+      assert.ok(!fs.existsSync(oldestPath), 'oldest kept photo past the 5000 window is reclaimed');
     });
   });
 
