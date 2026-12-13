@@ -1258,14 +1258,19 @@ Testing `:8030` build `266739b`, health ok; Production `:80` build
 `266739b`; only this report file is untracked. No implementation has
 started. All tasks below are `NOT STARTED`.
 
+**Update (2026-12-13 evening):** P1-1 and P1-6 are implemented and
+verified on Testing `:8030` (build `03a2b8b`, health ok, night gate
+96/96 green). Production `:80` is unchanged (`266739b`) — do not
+deploy until the business approves.
+
 | Task | Requirement | Status | Commit | Gate result | Testing :8030 verified | Production :80 deployed | Notes |
 |---|---|---|---|---|---|---|---|
-| P1-1 | Req 2 + §13 S-3.1/S-3.3 — Mandatory Purpose, Urgent required date ≥ submission date, Unit mandatory | IN PROGRESS | — | — | — | NO — Testing only | Started 2026-12-13. DTO+service+frontend; supplier bridge requires catalog unit. |
+| P1-1 | Req 2 + §13 S-3.1/S-3.3 — Mandatory Purpose, Urgent required date ≥ submission date, Unit mandatory | DONE-TESTING | d481486 (+test fix 8e67467) | GREEN — night gate 96/96 suites at 03:00 Yangon (first run red on a stale test case, fixed; re-run green) | YES — :8030 build 03a2b8b, health ok. Smoke: no-Purpose 400, no-Unit 400, URGENT-no-date 400, past-date 400, valid URGENT 201 | NO — Testing only, production stays 266739b | DTO+service (validatePrHeader helper, Unit in normalizeItems) + frontend. Supplier bridge refuses unit-less catalog lines with a clear 400. |
 | P1-2 | Req 1 — Global requester-pricing ON/OFF setting | NOT STARTED | — | — | — | — | Default ON = current behaviour |
 | P1-3 | Req 3 — Purchase Type / Budget Code visibility settings | NOT STARTED | — | — | — | — | — |
 | P1-4 | Req 7 + §13 S-7.3/S-8.1 — Submit guard for headless chain; record fallback reason; notify Admin + Requester | NOT STARTED | — | — | — | — | — |
 | P1-5 | Req 16 — Custodian delta in asset update audit | NOT STARTED | — | — | — | — | — |
-| P1-6 | Spec §14 + §13 S-14.1/S-14.2 — Cancel reason; Admin authorisation for post-approval cancel; commitment check | IN PROGRESS | — | — | — | NO — Testing only | Started 2026-12-13. CancelReasonDto + RequestDocument.cancelReason (D18 migration); APPROVED PR cancel = ADMINISTRATION/SYSTEM_ADMIN only, blocked when live PO/GRN exists. Defect fix. Do before PR purchasing goes live |
+| P1-6 | Spec §14 + §13 S-14.1/S-14.2 — Cancel reason; Admin authorisation for post-approval cancel; commitment check | DONE-TESTING | c9590ce (+fix 03a2b8b) | GREEN — same gate runs as P1-1 | YES — :8030 build 03a2b8b. Smoke: cancel-no-reason 400, cancel-with-reason 200 + reason stored, requester cancel-approved 403, admin-no-reason 400, admin-with-reason 200 + reason stored | NO — Testing only, production stays 266739b | CancelReasonDto (+optional DTO for DELETE ?reason=); RequestDocument.cancelReason migration 20261213200000 applied on Testing. APPROVED PR cancel = ADMINISTRATION/SYSTEM_ADMIN only, blocked while a live PO/GRN exists (409). Defect fix. Do before PR purchasing goes live. |
 | P2-1 | Req 10 + §13 S-7.2 — Approval role snapshots; frozen workflow on document | NOT STARTED | — | — | — | — | Do before P2-2 and P3-1 |
 | P2-2 | Req 11 (ND-7) — Urgent-only calendar-hour SLA; notify + keep tracking original stage | NOT STARTED | — | — | — | — | Redesign, not just generalise |
 | P2-3 | §5 note — Add `procurement.create` permission (optional) | NOT STARTED | — | — | — | — | Default grants preserve today's access |
