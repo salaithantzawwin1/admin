@@ -117,7 +117,7 @@ for (const hhmm of hours) {
   const label = yangonStamp(Date.now() + shift * 3600e3);
   for (const t of targets) {
     const r = runOnce(t.file, shift);
-    if (verbose) process.stdout.write(r.out);
+    if (verbose || process.env.MINE_DB_VERBOSE === '1') process.stdout.write(r.out);
     rows.push({ hhmm, label, shift, target: t.name, ...r });
     const status = r.ok ? 'ok  ' : 'FAIL';
     console.log(`${status}  ${label} Yangon  ${t.name.padEnd(24)} ${summaryLine(r.out)}`);

@@ -20,6 +20,8 @@
 #   NIGHT_HOUR=03:00   hour to simulate (Yangon); "skip" skips the gate
 #   GATE_ALLOW_STALE=1 accept an image whose BUILD_COMMIT differs (REBUILD=0)
 #   GATE_SUITES=a,b    narrow the gate to these suites (debugging only)
+#   GATE_REQUIRE_DB=1  fail closed for announcement-mine-db (default on a
+#                      full run; a narrowed GATE_SUITES run stays lenient)
 #
 # Exit: 0 green (or skipped), 1 red / wrong image / missing image.
 # =============================================================
@@ -55,26 +57,56 @@ fi
 # Real-database suites (announcement-mine-db) need a Postgres reachable from
 # the gate container: run-all runs inside --network none, so spin up a
 # throwaway postgres:16-alpine on a private network and pass TEST_PG_URL.
-# The suite creates/drops its own throwaway database on it. Best effort:
-# if docker cannot start it, the suite SKIPS (printed) and the other suites
-# still gate the deploy; the raw-SQL cast is also covered by the Testing
-# live check recorded in the commit history.
+# The suite creates/drops its own throwaway database on it.
+#
+# FAIL CLOSED on a full run (the deploy path): if the gate Postgres cannot
+# start, or the suite would skip, ABORT. A skipped announcement-mine-db once
+# passed the gate while the raw page queries were broken against real
+# Postgres (the 2026-12-13 Testing 500), so a green gate must mean the
+# queries actually ran. A narrowed GATE_SUITES debug run stays lenient
+# (warning + skip) unless GATE_REQUIRE_DB=1 is set explicitly; set
+# GATE_REQUIRE_DB=0 to opt a full run out (recorded in the log).
 GATE_PG=""
 GATE_NET=""
+REQUIRE_DB=0
+if [ -z "${GATE_SUITES:-}" ]; then
+  REQUIRE_DB=1
+fi
+if [ "${GATE_REQUIRE_DB:-}" = "1" ]; then
+  REQUIRE_DB=1
+elif [ "${GATE_REQUIRE_DB:-}" = "0" ]; then
+  REQUIRE_DB=0
+  echo "   GATE_REQUIRE_DB=0 — announcement-mine-db is NOT required this run (opt-out recorded)"
+fi
 if [ -z "${GATE_SUITES:-}" ] || printf '%s' "$GATE_SUITES" | grep -q 'announcement-mine-db'; then
   GATE_PG="ams-gate-pg-$$"
   GATE_NET="ams-gate-net-$$"
+  PG_UP=0
   if docker network create "$GATE_NET" >/dev/null 2>&1 \
      && docker run -d --name "$GATE_PG" --network "$GATE_NET" \
           -e POSTGRES_USER=ams -e POSTGRES_PASSWORD=gatepw -e POSTGRES_DB=postgres \
           postgres:16-alpine >/dev/null 2>&1; then
     for _ in $(seq 1 30); do
-      docker exec "$GATE_PG" pg_isready -U ams >/dev/null 2>&1 && break
+      if docker exec "$GATE_PG" pg_isready -U ams >/dev/null 2>&1; then
+        PG_UP=1
+        break
+      fi
       sleep 1
     done
-    echo "   gate postgres $GATE_PG up on $GATE_NET (real-database suites enabled)"
+  fi
+  if [ "$PG_UP" = "1" ]; then
+    echo "   gate postgres $GATE_PG up on $GATE_NET (REQUIRED=$REQUIRE_DB)"
+  elif [ "$REQUIRE_DB" = "1" ]; then
+    echo "ERROR: gate Postgres did not start — announcement-mine-db is REQUIRED on a full run."
+    echo "       Aborting fail-closed: a skipped real-database suite must not gate a deploy green."
+    echo "       Fix docker/postgres on this host, or set GATE_REQUIRE_DB=0 to opt out explicitly."
+    docker rm -f "$GATE_PG" >/dev/null 2>&1 || true
+    docker network rm "$GATE_NET" >/dev/null 2>&1 || true
+    exit 1
   else
-    echo "   WARNING: could not start gate postgres — announcement-mine-db will SKIP"
+    echo "   WARNING: could not start gate postgres — announcement-mine-db will SKIP (not required this run)"
+    docker rm -f "$GATE_PG" >/dev/null 2>&1 || true
+    docker network rm "$GATE_NET" >/dev/null 2>&1 || true
     GATE_PG=""; GATE_NET=""
   fi
 fi
@@ -97,7 +129,15 @@ if [ -n "$GATE_PG" ]; then
   GATE_ENV_ARGS=(-e "TEST_PG_URL=postgresql://ams:gatepw@$GATE_PG:5432/ams_test_gate")
 fi
 
-if timeout 900 docker run --rm "${GATE_NETWORK_ARGS[@]}" "${GATE_ENV_ARGS[@]}" \
+GATE_LOG="$(mktemp)"
+trap 'cleanup_gate_pg; rm -f "$GATE_LOG"' EXIT
+
+MINE_DB_ENV=(-e MINE_DB_REQUIRED=0)
+if [ "$REQUIRE_DB" = "1" ]; then
+  MINE_DB_ENV=(-e MINE_DB_REQUIRED=1)
+fi
+
+if timeout 900 docker run --rm "${GATE_NETWORK_ARGS[@]}" "${GATE_ENV_ARGS[@]}" "${MINE_DB_ENV[@]}" \
     -v "$DIR/backend/src:/app/src:ro" \
     -v "$DIR/backend/test:/app/test:ro" \
     -v "$DIR/backend/tsconfig.json:/app/tsconfig.json:ro" \
@@ -105,7 +145,34 @@ if timeout 900 docker run --rm "${GATE_NETWORK_ARGS[@]}" "${GATE_ENV_ARGS[@]}" \
     -e CAR_PANEL_PATH=/fe/src/components/CarPanel.tsx \
     -e FE_SRC=/fe/src \
     -w /app "$IMAGE" \
-    sh -c 'node test/run-hours.js "$@"' sh ${SUITE_ARGS[@]+"${SUITE_ARGS[@]}"} --hours "$NIGHT_HOUR"; then
+    sh -c 'node test/run-hours.js "$@"' sh ${SUITE_ARGS[@]+"${SUITE_ARGS[@]}"} --hours "$NIGHT_HOUR" --verbose 2>&1 | tee "$GATE_LOG"; then
+  GATE_RC=0
+else
+  GATE_RC=1
+fi
+
+# Fail closed, second line of defence: even if the runner reported green,
+# a full (required) run whose log shows announcement-mine-db skipped or
+# missing its 5 passes aborts here. The suite itself also exits 1 in
+# required mode, so this catches a runner that swallows the skip.
+if [ "$REQUIRE_DB" = "1" ]; then
+  if grep -q 'real-DB suite not run' "$GATE_LOG" || grep -q '(skipped)' "$GATE_LOG"; then
+    echo ""
+    echo "DEPLOY ABORTED — announcement-mine-db SKIPPED during a full (required) run."
+    echo "A skipped real-database suite must not pass the gate. Fix TEST_PG_URL / gate Postgres and deploy again."
+    echo "Nothing was swapped: $UI still serves the previous build."
+    exit 1
+  fi
+  # Proof of execution: the suite's own tally line. --verbose streams it.
+  if ! grep -q '5 passed, 0 failed' "$GATE_LOG"; then
+    echo ""
+    echo "DEPLOY ABORTED — announcement-mine-db did not report its '5 passed, 0 failed' tally on a required run."
+    echo "See the gate log above. Nothing was swapped: $UI still serves the previous build."
+    exit 1
+  fi
+fi
+
+if [ "$GATE_RC" = "0" ]; then
   echo "   OK — suite green at $NIGHT_HOUR Yangon"
 else
   echo ""

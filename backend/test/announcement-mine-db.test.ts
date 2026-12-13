@@ -10,11 +10,16 @@
  * broken cast fails here, in the deploy gate, before Production ever sees it.
  *
  * How it gets a database:
- *  - DATABASE_URL set (e.g. by the gate): use it as-is and clean up our rows.
- *  - unset: spin up a throwaway `ams_test_<pid>` database when a Postgres is
- *    reachable through TEST_PG_URL (docker exec psql in the gate) — see
- *    scripts/server/mine-db-gate.sh. With neither, the suite SKIPS cleanly
- *    (printed, exit 0) so a laptop without Postgres does not go red.
+ *  - DATABASE_URL set: use it as-is and clean up our rows.
+ *  - TEST_PG_URL set (the deploy gate): it names the SERVER; the suite
+ *    creates and drops its own throwaway database on it.
+ *  - Neither: fall back to the ams-test-db container through docker exec.
+ * With none of the above the suite SKIPS (printed, exit 0) so a laptop
+ * without Postgres does not go red — UNLESS MINE_DB_REQUIRED=1 (set by the
+ * deploy gate on every full run), in which case a missing database, a
+ * failed connect/migrate, or a run that does not execute all 5 tests is a
+ * FAILURE (exit 1). The gate fails closed: a skipped real-database suite
+ * must never again pass silently into Production.
  *
  * Seeded rows use fixed UUIDs and are deleted in `finally`, so a rerun
  * against a shared database cannot stack duplicates.
@@ -31,6 +36,20 @@ const failures: string[] = [];
 function test(name: string, fn: () => void | Promise<void>) {
   return Promise.resolve().then(fn).then(() => { passed++; console.log('  ok ' + name); })
     .catch((e: unknown) => { failures.push(name + ': ' + (e instanceof Error ? e.message : String(e))); console.error('  FAIL ' + name + '\n    ' + (e instanceof Error ? e.message : e)); });
+}
+
+// Fail-closed switch: the deploy gate sets MINE_DB_REQUIRED=1 on full runs.
+// In required mode a skip is a failure; in laptop mode it stays a clean skip.
+const DB_REQUIRED = process.env.MINE_DB_REQUIRED === '1';
+const EXPECTED_TESTS = 5;
+function skipOrFail(reason: string): void {
+  if (DB_REQUIRED) {
+    console.error('  FAIL real database required but unavailable: ' + reason);
+    console.log(`\n0 passed, 1 failed (required database missing)`);
+    process.exit(1);
+  }
+  console.log('  SKIP — ' + reason + '; real-DB suite not run');
+  console.log(`\n0 passed, 0 failed (skipped)`);
 }
 
 const RUN = 'dbtest' + process.pid;
@@ -69,8 +88,7 @@ async function main() {
     if (dbUrl) ownDb = true;
   }
   if (!dbUrl) {
-    console.log('  SKIP — no DATABASE_URL / TEST_PG_URL and no ams-test-db reachable; real-DB suite not run');
-    console.log(`\n0 passed, 0 failed (skipped)`);
+    skipOrFail('no DATABASE_URL / TEST_PG_URL and no ams-test-db reachable');
     return;
   }
 
@@ -95,8 +113,7 @@ async function main() {
     client = new PrismaClient({ datasources: { db: { url: dbUrl } } });
     await client.$connect();
   } catch (e: any) {
-    console.log('  SKIP — real database not available: ' + (e?.message ?? e));
-    console.log(`\n0 passed, 0 failed (skipped)`);
+    skipOrFail('real database not available: ' + (e?.message ?? e));
     return;
   }
 
@@ -220,6 +237,10 @@ async function main() {
   }
 
   failCount += failures.length ? 1 : 0;
+  if (DB_REQUIRED && failures.length === 0 && passed !== EXPECTED_TESTS) {
+    failures.push(`expected ${EXPECTED_TESTS} tests to run, ran ${passed}`);
+    console.error(`  FAIL required suite ran ${passed} of ${EXPECTED_TESTS} tests`);
+  }
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) process.exit(1);
 }
