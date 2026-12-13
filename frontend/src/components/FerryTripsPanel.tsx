@@ -470,7 +470,7 @@ export function FerryTripsPanel({
               <LegPhoto trip={opened} stage="END" />
             </div>
 
-            {opened.rejectedOdoKm != null && (
+            {(opened.rejectedOdoKm != null || opened.rejectedOdoPhoto) && (
               <div
                 className={`rounded-lg border px-3 py-2 text-sm ${
                   opened.rejectedOdoResolvedAt
@@ -481,8 +481,14 @@ export function FerryTripsPanel({
                 <div className="flex flex-wrap items-center gap-2">
                   <NavGlyph name="alert" className="h-4 w-4 shrink-0" />
                   <span className="font-medium">
-                    Driver's {opened.rejectedOdoStage === 'START' ? 'departure' : 'return'} kilo{' '}
-                    {opened.rejectedOdoKm.toLocaleString()} km was rejected — not recorded
+                    {opened.rejectedOdoKm != null ? (
+                      <>
+                        Driver's {opened.rejectedOdoStage === 'START' ? 'departure' : 'return'} kilo{' '}
+                        {opened.rejectedOdoKm.toLocaleString()} km was rejected — not recorded
+                      </>
+                    ) : (
+                      <>Driver's {opened.rejectedOdoStage === 'START' ? 'departure' : 'return'} photo was rejected — not recorded</>
+                    )}
                   </span>
                   <Badge color={opened.rejectedOdoResolvedAt ? 'green' : 'red'}>
                     {opened.rejectedOdoResolvedAt ? 'resolved' : 'rejected'}
