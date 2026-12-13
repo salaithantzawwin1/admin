@@ -16,7 +16,10 @@
  * NOTE: the assignment CARD body (route/vehicle/stages/buttons) is NOT here —
  * it is data-driven layout, not wording, and tests pin its shape. Only the
  * driver's odometer ask/record/cancel/fail prompts and the /ferry prompts are
- * editable. The odometer-refusal templates live in odo-reject-templates.ts.
+ * editable. The odometer-refusal templates live in odo-reject-templates.ts
+ * (below/start guards). The same-photo templates (rejectSamePhotoCar /
+ * rejectSamePhotoFerry) live HERE so they show in Settings -> Driver Messages;
+ * their {reason} is the plain reason only (see telegram odoRejectedText).
  */
 
 export interface DriverTemplates {
@@ -46,6 +49,8 @@ export interface DriverTemplates {
   confirmDoneToast: string;
   confirmFailedToast: string;
   rejectRetryPrompt: string;
+  rejectSamePhotoCar: string;
+  rejectSamePhotoFerry: string;
   gateReadyFirstToast: string;
   gateReadyToast: string;
   gateBackToast: string;
@@ -105,6 +110,8 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   confirmDoneToast: "မှတ်တမ်းတင်ပြီး",
   confirmFailedToast: "မှတ်တမ်းတင် မရပါ",
   rejectRetryPrompt: "⚠️ {reason} — ဂဏန်း ပြန်ရိုက်ပါ သို့မဟုတ် /cancel",
+  rejectSamePhotoCar: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ\nပို့လိုက်တဲ့ ဓာတ်ပုံက အခြားတစ်ဖက်က ဖတ်ထားတဲ့ ပုံနှင့် တူနေပါတယ် — ပုံအသစ် ပြန်ရိုက်ပို့ပါ။\n({reason})",
+  rejectSamePhotoFerry: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ\nပို့လိုက်တဲ့ ဓာတ်ပုံက အခြားတစ်ဖက်က ဖတ်ထားတဲ့ ပုံနှင့် တူနေပါတယ် — ပုံအသစ် ပြန်ရိုက်ပို့ပါ။\n({reason})",
   gateReadyFirstToast: "🛣️ မထွက်ခွာမီ odometer ဓာတ်ပုံ + ဂဏန်း (Ready) အရင်ပြီးပါ — ပြီးမှ Back at Office",
   gateReadyToast: "🛣️ Ready မမှတ်ရသေးပါ — odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ",
   gateBackToast: "🏁 မပြီးသေးပါ — ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ",

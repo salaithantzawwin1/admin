@@ -681,6 +681,7 @@ export default function Settings() {
           ['cancelDone', 'Cancelled', 1],
           ['fixNumberPrompt', 'Fix: type the correct number', 2],
           ['rejectRetryPrompt', 'Retry after refusal', 1],
+          ['rejectSamePhotoCar', 'Same photo sent twice — CAR trips (Telegram)', 3],
         ] },
         { sub: 'Toasts', fields: [
           ['fixNumberToast', 'Fix toast', 1],
@@ -737,6 +738,7 @@ export default function Settings() {
           ['ferryCancelAfterStart', 'Cancel after start', 2],
           ['ferryError', 'Error prefix', 1],
           ['ferryRejectedOdoNudge', 'Refused kilo reminder (1 h later, OPEN trips)', 6],
+          ['rejectSamePhotoFerry', 'Same photo sent twice — FERRY trips (Telegram)', 3],
         ] },
       ],
     },

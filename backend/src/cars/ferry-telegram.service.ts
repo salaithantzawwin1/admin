@@ -9,6 +9,7 @@ import { ferryServiceableWhere } from './ferry-eligibility';
 import { yangonShort } from '../util/yangon-time';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
+import { SAME_PHOTO_REASON } from './odometer-capture.service';
 
 /**
  * `/ferry` in Telegram — the driver's start leg (docs/FERRY_TRIP_PLAN.md §12 P3).
@@ -186,7 +187,15 @@ export class FerryTelegramService {
       else await this.finishStart(chatId, trip.id);
       return true;
     } catch (e) {
-      await this.say(chatId, fillTemplate((await this.tpl()).ferryError, { reason: escapeHtml((e as Error).message) }));
+      const msg = (e as Error).message;
+      if (msg === SAME_PHOTO_REASON) {
+        const stageWord = startDone ? 'End (ရုံးပြန်ရောက်)' : 'Start (ထွက်ခွာ)';
+        const kmWord = leg.km != null ? leg.km.toLocaleString() : '';
+        const tpl = (await this.tpl()).rejectSamePhotoFerry;
+        await this.say(chatId, fillTemplate(tpl, { stage: stageWord, km: kmWord, reason: escapeHtml(msg) }));
+        return true;
+      }
+      await this.say(chatId, fillTemplate((await this.tpl()).ferryError, { reason: escapeHtml(msg) }));
       return true;
     }
   }

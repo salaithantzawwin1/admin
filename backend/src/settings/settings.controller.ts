@@ -66,6 +66,8 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) confirmDoneToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) confirmFailedToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) rejectRetryPrompt?: string;
+  @IsOptional() @IsString() @MaxLength(2000) rejectSamePhotoCar?: string;
+  @IsOptional() @IsString() @MaxLength(2000) rejectSamePhotoFerry?: string;
   @IsOptional() @IsString() @MaxLength(2000) gateReadyFirstToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) gateReadyToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) gateBackToast?: string;

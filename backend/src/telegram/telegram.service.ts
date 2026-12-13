@@ -2334,7 +2334,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * dashboard photo and send the number again — the photo itself is already
    * saved, so he does not need to send it twice.
    */
-  odoRejectedText(stage: 'READY' | 'BACK', km: number, reason: string, tpl: Partial<OdoRejectTemplates> = DEFAULT_ODO_REJECT_TEMPLATES): string {
+  odoRejectedText(stage: 'READY' | 'BACK', km: number, reason: string, tpl: Partial<OdoRejectTemplates> = DEFAULT_ODO_REJECT_TEMPLATES, driverTpl?: Partial<DriverTemplates>): string {
     const stageWord = stage === 'READY' ? 'Start (ထွက်ခွာ)' : 'End (ရုံးပြန်ရောက်)';
     const templates = normalizeOdoReject(tpl);
     const base = { stage: stageWord, km: km.toLocaleString(), reason };
@@ -2349,7 +2349,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       });
     }
     if (reason === SAME_PHOTO_REASON) {
-      return fillTemplate(templates.samePhoto, {
+      // Settings -> Driver Messages owns this wording (rejectSamePhotoCar);
+      // fall back to the odo-reject default only when no driver template set
+      // is supplied (unit tests call this with tpl only).
+      const samePhotoTpl = driverTpl ? normalizeDriverTemplates(driverTpl).rejectSamePhotoCar : templates.samePhoto;
+      return fillTemplate(samePhotoTpl, {
         ...base, startKm: '', lastReturnKm: '', lastReturnDate: '', exampleKm: '342500',
       });
     }
@@ -2428,7 +2432,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }
       await this.call('sendMessage', {
         chat_id: chatId,
-        text: this.odoRejectedText(pending.stage, km, (e as Error).message || 'မှန်တမ်တင် မဋညအု', await this.odoRejectTemplates()),
+        text: this.odoRejectedText(pending.stage, km, (e as Error).message || 'မှန်တမ်တင် မဋညအု', await this.odoRejectTemplates(), await this.driverTemplates()),
       });
     }
   }
