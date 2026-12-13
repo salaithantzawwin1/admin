@@ -40,7 +40,7 @@ const NOT_OURS = 'notes.txt';
 const HOUR = 3600 * 1000;
 
 function build(
-  rows: Partial<Record<'pendingOdoPhoto' | 'startOdoPhoto' | 'endOdoPhoto', string>>[] = [],
+  rows: Partial<Record<'pendingOdoPhoto' | 'startOdoPhoto' | 'endOdoPhoto' | 'pendingOdoAt', any>>[] = [],
   rowsThrow = false,
   ferryRows: Partial<Record<'startOdoPhoto' | 'endOdoPhoto' | 'rejectedOdoPhoto', string>>[] = [],
 ) {
@@ -177,6 +177,21 @@ async function main() {
       const rows: any = [{ pendingOdoPhoto: OLD_CAPTURE }];
       assert.strictEqual(await build(rows).sweepOrphanedOdoPhotos(), 0, 'referenced pending photo survives past the 24 h orphan TTL');
       assert.strictEqual(fs.existsSync(kept), true);
+    });
+  });
+
+  await test('a refused pending photo past 7 days is reclaimed even though the row names it', async () => {
+    await withVolume(async ({ pending }) => {
+      const old = write(pending, OLD_CAPTURE, 8 * 24 * HOUR);
+      const fresh = write(pending, OLD_SAVED, 3 * 24 * HOUR);
+      const rows: any = [
+        { pendingOdoPhoto: OLD_CAPTURE, pendingOdoAt: new Date(Date.now() - 8 * 24 * HOUR) },
+        { pendingOdoPhoto: OLD_SAVED, pendingOdoAt: new Date(Date.now() - 3 * 24 * HOUR) },
+      ];
+      const removed = await build(rows).sweepOrphanedOdoPhotos();
+      assert.strictEqual(removed, 1, 'only the past-window refused photo goes');
+      assert.strictEqual(fs.existsSync(old), false);
+      assert.strictEqual(fs.existsSync(fresh), true, 'inside 7 days it is still panel evidence');
     });
   });
 

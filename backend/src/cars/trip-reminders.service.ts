@@ -1658,13 +1658,22 @@ export class TripRemindersService {
     try {
       const [rows, ferryRows] = await Promise.all([
         this.prisma.carAssignment.findMany({
-          select: { pendingOdoPhoto: true, startOdoPhoto: true, endOdoPhoto: true },
+          select: { pendingOdoPhoto: true, startOdoPhoto: true, endOdoPhoto: true, pendingOdoAt: true },
         }),
         this.prisma.ferryTrip.findMany({ select: { startOdoPhoto: true, endOdoPhoto: true, rejectedOdoPhoto: true } }),
       ]);
       const referenced = new Set<string>();
       for (const r of rows) {
         for (const name of [r.pendingOdoPhoto, r.startOdoPhoto, r.endOdoPhoto]) if (name) referenced.add(name);
+      }
+      // a pending photo whose capture is past the 7-day evidence window is a
+      // refused reading's kept evidence (see ODO_REJECTED_TTL_MS) — reclaim it
+      // through the rejected path even though the row still names it
+      const REJECTED_WINDOW_MS = ODO_REJECTED_TTL_MS;
+      for (const r of rows) {
+        if (r.pendingOdoPhoto && r.pendingOdoAt && Date.now() - new Date(r.pendingOdoAt).getTime() > REJECTED_WINDOW_MS) {
+          referenced.delete(r.pendingOdoPhoto);
+        }
       }
       // a ferry photo is evidence too — never mistake it for an orphan
       const rejectedPhotos = new Set<string>();
