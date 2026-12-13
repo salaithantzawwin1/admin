@@ -54,6 +54,33 @@ export class AnnouncementsService {
 
   // ---------- helpers ----------
 
+  /** The one rule for which notices an employee may see (listMine + findOneForMe).
+   *  Published, inside its publish/end window, and targeted at the actor via ALL,
+   *  EMPLOYEE, ROLE, DEPARTMENT or BRANCH. Both views build their Prisma `where`
+   *  from this alone, so the list and the shared-link detail cannot drift. */
+  private async visibleToMeWhere(actor: Actor): Promise<Record<string, unknown>> {
+    const roles = await this.prisma.userRole.findMany({ where: { userId: actor.userId }, include: { role: true } });
+    const roleNames = roles.map((r) => r.role.name as string);
+    const mine = await this.prisma.employee.findFirst({ where: { userId: actor.userId }, select: { departmentId: true, branchId: true } });
+    const now = new Date();
+    return {
+      status: 'PUBLISHED',
+      publishAt: { lte: now },
+      OR: [{ endAt: null }, { endAt: { gt: now } }],
+      AND: [
+        {
+          OR: [
+            { targets: { some: { targetType: 'ALL' } } },
+            { targets: { some: { targetType: 'EMPLOYEE', targetId: actor.userId } } },
+            { targets: { some: { targetType: 'ROLE', targetId: { in: roleNames } } } },
+            ...(mine?.departmentId ? [{ targets: { some: { targetType: 'DEPARTMENT' as const, targetId: mine.departmentId } } }] : []),
+            ...(mine?.branchId ? [{ targets: { some: { targetType: 'BRANCH' as const, targetId: mine.branchId } } }] : []),
+          ],
+        },
+      ],
+    };
+  }
+
   /** Resolve a target input to a label + validation against live org data. */
   private async resolveTarget(t: TargetInput): Promise<{ targetType: AnnouncementTargetType; targetId: string | null; targetLabel: string }> {
     switch (t.targetType) {
@@ -281,28 +308,8 @@ export class AnnouncementsService {
    *  not-found, so a shared link never leaks a hidden notice. Shape matches
    *  one /mine row plus attachments, so the employee detail view opens as-is. */
   async findOneForMe(id: string, actor: Actor) {
-    const roles = await this.prisma.userRole.findMany({ where: { userId: actor.userId }, include: { role: true } });
-    const roleNames = roles.map((r) => r.role.name as string);
-    const deptRows = await this.prisma.employee.findFirst({ where: { userId: actor.userId }, select: { departmentId: true, branchId: true } });
-    const now = new Date();
     const a = await this.prisma.announcement.findFirst({
-      where: {
-        id,
-        status: 'PUBLISHED',
-        publishAt: { lte: now },
-        OR: [{ endAt: null }, { endAt: { gt: now } }],
-        AND: [
-          {
-            OR: [
-              { targets: { some: { targetType: 'ALL' } } },
-              { targets: { some: { targetType: 'EMPLOYEE', targetId: actor.userId } } },
-              { targets: { some: { targetType: 'ROLE', targetId: { in: roleNames } } } },
-              ...(deptRows?.departmentId ? [{ targets: { some: { targetType: 'DEPARTMENT' as const, targetId: deptRows.departmentId } } }] : []),
-              ...(deptRows?.branchId ? [{ targets: { some: { targetType: 'BRANCH' as const, targetId: deptRows.branchId } } }] : []),
-            ],
-          },
-        ],
-      },
+      where: { id, ...(await this.visibleToMeWhere(actor)) },
       include: {
         reads: { where: { userId: actor.userId }, select: { ackAt: true } },
         createdBy: { select: { fullName: true } },
@@ -821,29 +828,8 @@ export class AnnouncementsService {
 
   /** Announcements visible to the current user (published, in window, targeted). */
   async listMine(actor: Actor) {
-    const roles = await this.prisma.userRole.findMany({ where: { userId: actor.userId }, include: { role: true } });
-    const roleNames = roles.map((r) => r.role.name as string);
-    const now = new Date();
-    const deptRows = await this.prisma.employee.findFirst({ where: { userId: actor.userId }, select: { departmentId: true, branchId: true } });
-
-    // visible = PUBLISHED, publishAt <= now, endAt not passed, and targeted at me
     const rows = await this.prisma.announcement.findMany({
-      where: {
-        status: 'PUBLISHED',
-        publishAt: { lte: now },
-        OR: [{ endAt: null }, { endAt: { gt: now } }],
-        AND: [
-          {
-            OR: [
-              { targets: { some: { targetType: 'ALL' } } },
-              { targets: { some: { targetType: 'EMPLOYEE', targetId: actor.userId } } },
-              { targets: { some: { targetType: 'ROLE', targetId: { in: roleNames } } } },
-              ...(deptRows?.departmentId ? [{ targets: { some: { targetType: 'DEPARTMENT' as const, targetId: deptRows.departmentId } } }] : []),
-              ...(deptRows?.branchId ? [{ targets: { some: { targetType: 'BRANCH' as const, targetId: deptRows.branchId } } }] : []),
-            ],
-          },
-        ],
-      },
+      where: await this.visibleToMeWhere(actor),
       orderBy: [
         { pinnedAt: 'desc' },
         { publishAt: 'desc' },
