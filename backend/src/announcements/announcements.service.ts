@@ -866,10 +866,10 @@ export class AnnouncementsService {
           WHERE t."announcementId" = a.id
             AND (
               t."targetType" = 'ALL'
-              OR (t."targetType" = 'EMPLOYEE' AND t."targetId" = ${actor.userId})
+              OR (t."targetType" = 'EMPLOYEE' AND t."targetId" = ${actor.userId}::text)
               OR (t."targetType" = 'ROLE' AND t."targetId" = ANY (${roleNames}))
-              ${deptId ? Prisma.sql`OR (t."targetType" = 'DEPARTMENT' AND t."targetId" = ${deptId})` : Prisma.empty}
-              ${branchId ? Prisma.sql`OR (t."targetType" = 'BRANCH' AND t."targetId" = ${branchId})` : Prisma.empty}
+              ${deptId ? Prisma.sql`OR (t."targetType" = 'DEPARTMENT' AND t."targetId" = ${deptId}::text)` : Prisma.empty}
+              ${branchId ? Prisma.sql`OR (t."targetType" = 'BRANCH' AND t."targetId" = ${branchId}::text)` : Prisma.empty}
             )
         )`;
     const [countRows, pageIds] = await Promise.all([
@@ -879,7 +879,7 @@ export class AnnouncementsService {
         SELECT a.id
         FROM announcements a
         LEFT JOIN announcement_reads r
-          ON r."announcementId" = a.id AND r."userId" = ${actor.userId}
+          ON r."announcementId" = a.id AND r."userId" = ${actor.userId}::uuid
         ${audienceWhere}
         ORDER BY
           CASE WHEN a."pinnedAt" IS NULL THEN 1 ELSE 0 END,
