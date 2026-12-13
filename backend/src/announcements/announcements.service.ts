@@ -627,11 +627,21 @@ export class AnnouncementsService {
   // ---------- admin views ----------
 
   /** Admin list — pinned first, then newest; each row carries audience-size + department member counts. */
-  async listAll() {
-    const rows = await this.prisma.announcement.findMany({
-      orderBy: [{ pinnedAt: 'desc' }, { createdAt: 'desc' }],
-      include: { targets: true, createdBy: { select: { fullName: true } }, _count: { select: { reads: true } } },
-    });
+  async listAll(page = 1, pageSize = 20) {
+    // Bounded page (default 20, max 100) so a long history cannot slow the
+    // admin list. `total` counts every row so the UI can page without loading all.
+    const take = Math.min(100, Math.max(1, Math.floor(pageSize) || 20));
+    const pageNo = Math.max(1, Math.floor(page) || 1);
+    const skip = (pageNo - 1) * take;
+    const [total, rows] = await Promise.all([
+      this.prisma.announcement.count(),
+      this.prisma.announcement.findMany({
+        skip,
+        take,
+        orderBy: [{ pinnedAt: 'desc' }, { createdAt: 'desc' }],
+        include: { targets: true, createdBy: { select: { fullName: true } }, _count: { select: { reads: true } } },
+      }),
+    ]);
     // acked count per row in ONE query — the admin list shows "Acked 31/128" (F2)
     const ids = rows.map((r) => r.id);
     const ackGroups = ids.length
@@ -657,7 +667,7 @@ export class AnnouncementsService {
         })),
       };
     }));
-    return enriched;
+    return { items: enriched, total, page: pageNo, pageSize: take };
   }
 
   /** Target/read/unread for the tracking view (IMPORTANT+ only, Plan §18). */

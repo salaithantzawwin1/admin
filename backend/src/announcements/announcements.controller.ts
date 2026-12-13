@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsArray, IsIn, IsISO8601, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -66,8 +66,12 @@ export class AnnouncementsController {
   // ---------- Administration ----------
   @RequirePermissions(PERMISSIONS.ANNOUNCEMENTS_MANAGE)
   @Get()
-  listAll() {
-    return this.announcements.listAll();
+  listAll(@Query('page') page?: string, @Query('pageSize') pageSize?: string) {
+    // ?page=&pageSize= page the list; without them the service defaults apply
+    return this.announcements.listAll(
+      page ? Number(page) : 1,
+      pageSize ? Number(pageSize) : 20,
+    );
   }
 
   @RequirePermissions(PERMISSIONS.ANNOUNCEMENTS_MANAGE)

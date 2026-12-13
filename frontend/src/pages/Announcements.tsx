@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ApiError, api, fetchAll, getToken, hasPermission } from '../api';
 import { Badge, Button, Card, Empty, Input, PageHeader, Select } from '../components/ui';
 import { RichTextEditor } from '../components/RichTextEditor';
-import { Modal } from '../components/Modal';
+import { Modal, useFocusTrap, useScrollLock } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { AnnouncementCalendar } from '../components/AnnouncementCalendar';
 import { toast } from '../components/Toast';
@@ -48,7 +48,7 @@ function fileMime(f: File): string {
 
 /** A PDF drawn onto canvases. The browser's built-in viewer is refused by our
  * CSP on some machines and renders blank on others, so we do it ourselves. */
-function PdfPreview({ file, name }: { file: File; name: string }) {
+function PdfPreview({ file, name, className = '' }: { file: File; name: string; className?: string }) {
   const host = useRef<HTMLDivElement | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -98,7 +98,7 @@ function PdfPreview({ file, name }: { file: File; name: string }) {
   }, [file]);
 
   return (
-    <div className="max-h-[70vh] overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-2">
+    <div className={`max-h-[70vh] overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-2 ${className}`}>
       {loading && !error && <p className="py-8 text-center text-sm text-gray-400">Opening {name}…</p>}
       {error && (
         <p className="py-8 text-center text-sm text-red-500">Could not open this PDF — {error}</p>
@@ -294,6 +294,8 @@ const isPdf = (mime: string) => mime === 'application/pdf';
  * The download button still goes through TicketLink (fresh ticket per click).
  */
 function PdfFilePreview({ file, onClose }: { file: Attachment; onClose: () => void }) {
+  const dialogRef = useFocusTrap<HTMLDivElement>(true);
+  useScrollLock(true);
   const [localFile, setLocalFile] = useState<File | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -318,26 +320,26 @@ function PdfFilePreview({ file, onClose }: { file: Attachment; onClose: () => vo
     return () => { cancelled = true; };
   }, [file.id, file.filename]);
   return (
-    <div className="fixed inset-0 z-[70] bg-black/90 flex flex-col" onClick={onClose}>
-      <div className="flex items-center justify-between px-4 py-3 text-white/90 text-sm gap-3" onClick={(e) => e.stopPropagation()}>
+    <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={`PDF preview: ${file.filename}`} tabIndex={-1} className="fixed inset-0 z-[70] bg-black/90 flex flex-col outline-none" onClick={onClose}>
+      <div className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm text-white/90 sm:px-4 sm:py-3" onClick={(e) => e.stopPropagation()}>
         <span className="font-mono text-xs truncate">{file.filename} <span className="text-white/50">({fmtSize(file.size)})</span></span>
         <div className="flex items-center gap-3 shrink-0">
           <TicketLink
             path={`/api/attachments/${file.id}/download`}
             download
-            className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2.5 py-1.5 text-xs font-medium hover:bg-white/25"
+            className="inline-flex min-h-11 items-center gap-1 rounded-md bg-white/10 px-3 py-2 text-xs font-medium hover:bg-white/25"
             title="Download this PDF"
           >
-            <NavGlyph name="download" className="h-4 w-4" /> Download
+            <NavGlyph name="download" className="h-4 w-4" /> <span className="hidden xs:inline sm:inline">Download</span>
           </TicketLink>
           <button onClick={onClose} className="hover:text-white text-lg leading-none" title="Close (Esc)">×</button>
         </div>
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-4" onClick={(e) => e.stopPropagation()}>
-        <div className="mx-auto max-w-3xl">
+      <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3 sm:px-4 sm:pb-4" onClick={(e) => e.stopPropagation()}>
+        <div className="mx-auto w-full max-w-3xl">
           {error && <p className="py-10 text-center text-sm text-red-300">Could not open this PDF — {error}. Use Download to save the file.</p>}
           {!error && !localFile && <p className="py-10 text-center text-sm text-white/70">Opening {file.filename}…</p>}
-          {localFile && <PdfPreview file={localFile} name={file.filename} />}
+          {localFile && <PdfPreview file={localFile} name={file.filename} className="max-h-none overflow-visible border-0 bg-transparent p-0 sm:max-h-[70vh] sm:overflow-y-auto sm:rounded-lg sm:border sm:border-gray-200 sm:bg-gray-50 sm:p-2" />}
         </div>
       </div>
     </div>
@@ -840,8 +842,10 @@ function audienceSummary(
 }
 
 /** ============ Administration manage view ============ */
-function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
+function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagination }: {
   items: Announcement[];
+  /** server pagination for the admin list (page/pageSize/total from /announcements) */
+  pagination: { page: number; pageSize: number; total: number; onPage: (page: number, pageSize: number) => void };
   reload: () => void;
   /** announcementId → stored subscriber messages (absent = none) */
   replyCounts: Record<string, number>;
@@ -876,6 +880,9 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PUBLISHED' | 'DRAFT' | 'SCHEDULED' | 'EXPIRED'>('ALL');
   const [priorityFilter, setPriorityFilter] = useState('ALL');
   const [search, setSearch] = useState('');
+  const { page, pageSize, total } = pagination;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const goPage = (n: number) => pagination.onPage(Math.min(pageCount, Math.max(1, n)), pageSize);
   const [view, setView] = useState<'list' | 'calendar'>('list');
 
   const [form, setForm] = useState({
@@ -1176,9 +1183,9 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
     <>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
         <p className="text-xs text-gray-500">
-          {items.length === 0
+          {total === 0
             ? 'No notices yet'
-            : `${items.length} notice${items.length === 1 ? '' : 's'} · ${items.filter((a) => a.status === 'PUBLISHED').length} live · ${items.filter((a) => a.status === 'DRAFT').length} draft`}
+            : `${total} notice${total === 1 ? '' : 's'}`}
         </p>
         <Button onClick={() => openCreate()} className="!bg-[#c5a017] hover:!bg-[#a98613]">+ New announcement</Button>
       </div>
@@ -1389,6 +1396,35 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages }: {
           );
         })}
       </div>
+      )}
+
+      {view !== 'calendar' && total > pageSize && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2" aria-label="Announcement pages">
+          <span className="text-xs text-gray-500">
+            Page {page} of {pageCount} · {total} notices
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button type="button" disabled={page <= 1} onClick={() => goPage(page - 1)} aria-label="Previous page"
+              className="min-h-11 rounded-lg border border-gray-200 px-3 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-40 sm:min-h-9">‹ Prev</button>
+            {Array.from({ length: pageCount }, (_, i) => i + 1)
+              .filter((n) => n === 1 || n === pageCount || Math.abs(n - page) <= 1)
+              .reduce<(number | '…')[]>((acc, n, i, arr) => { if (i > 0 && n - (arr[i - 1] as number) > 1) acc.push('…'); acc.push(n); return acc; }, [])
+              .map((n, i) => n === '…' ? (
+                <span key={`gap-${i}`} className="px-1 text-xs text-gray-400" aria-hidden="true">…</span>
+              ) : (
+                <button key={n} type="button" onClick={() => goPage(n as number)} aria-current={(n as number) === page ? 'page' : undefined}
+                  className={`min-h-11 min-w-11 rounded-lg px-2 text-xs font-medium sm:min-h-9 sm:min-w-9 ${(n as number) === page ? 'bg-gray-900 text-white' : 'border border-gray-200 text-gray-700 hover:bg-gray-50'}`}>{n}</button>
+              ))}
+            <button type="button" disabled={page >= pageCount} onClick={() => goPage(page + 1)} aria-label="Next page"
+              className="min-h-11 rounded-lg border border-gray-200 px-3 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-40 sm:min-h-9">Next ›</button>
+            <label className="ml-1 flex items-center gap-1.5 text-xs text-gray-500">
+              Per page
+              <Select value={String(pageSize)} onChange={(e) => pagination.onPage(1, Number(e.target.value))} aria-label="Announcements per page" className="!w-auto py-1.5 text-xs">
+                {[10, 20, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
+              </Select>
+            </label>
+          </div>
+        </div>
       )}
 
       {/* create / edit modal */}
@@ -1909,6 +1945,16 @@ export default function Announcements() {
 
   const [items, setItems] = useState<Announcement[]>([]);
   const [mine, setMine] = useState<Announcement[]>([]);
+  // admin list pagination (server-side, bounded page from /announcements)
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [total, setTotal] = useState(0);
+  const adminPageRef = useRef({ page: 1, pageSize: 20 });
+  const onAdminPage = useCallback((nextPage: number, nextPageSize: number) => {
+    adminPageRef.current = { page: nextPage, pageSize: nextPageSize };
+    setPage(nextPage);
+    setPageSize(nextPageSize);
+  }, []);
   const [error, setError] = useState('');
   const [replyCounts, setReplyCounts] = useState<Record<string, number>>({});
 
@@ -1935,8 +1981,15 @@ export default function Announcements() {
   const load = useCallback(() => {
     const still = loadLatest.begin();
     if (canManage) {
-      api<Announcement[]>('/announcements')
-        .then((r) => { if (still()) setItems((r as unknown as Array<Announcement & { _count?: { reads: number } }>).map((x) => ({ ...x, readCount: x._count?.reads }))); })
+      const { page: p, pageSize: ps } = adminPageRef.current;
+      api<{ items: Array<Announcement & { _count?: { reads: number } }>; total: number }>(
+        `/announcements?page=${p}&pageSize=${ps}`,
+      )
+        .then((r) => {
+          if (!still()) return;
+          setTotal(r.total);
+          setItems(r.items.map((x) => ({ ...x, readCount: x._count?.reads })));
+        })
         .catch((e) => { if (still()) setError(e.message); });
     } else {
       api<Announcement[]>('/announcements/mine')
@@ -1945,6 +1998,7 @@ export default function Announcements() {
     }
   }, [canManage, loadLatest]);
   useEffect(load, [load]);
+  useEffect(() => { load(); }, [page, pageSize, load]);
 
   return (
     <div>
@@ -1958,6 +2012,7 @@ export default function Announcements() {
           reload={load}
           replyCounts={replyCounts}
           onOpenMessages={(id) => navigate(`/messages?ann=${id}`)}
+          pagination={{ page, pageSize, total, onPage: onAdminPage }}
         />
       ) : (
         <EmployeeAnnouncements items={mine} reload={load} />
