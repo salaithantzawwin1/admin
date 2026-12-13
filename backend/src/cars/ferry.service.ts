@@ -208,7 +208,78 @@ export class FerryService {
     });
     if (!trip) throw new NotFoundException('Ferry trip not found');
     const rejected = await this.rejectionAuditOf([trip]);
-    return { ...trip, distanceKm: distanceOf(trip), ...rejected.get(trip.id) };
+    return { ...trip, distanceKm: distanceOf(trip), ...rejected.get(trip.id), rejectedHistory: await this.rejectedHistoryOf(trip) };
+  }
+
+  /**
+   * Every refused reading of this trip, newest first — kilo-wrong and
+   * same-photo alike. The FERRY_*_REJECTED audit rows are the history of
+   * record (they are never overwritten, unlike the trip's single rejectedOdo*
+   * snapshot), so both cases stay visible with their reason and photo even
+   * after a later refusal replaced the snapshot. Resolved = a valid reading
+   * for that stage was recorded after the refusal (rejectedOdoResolvedAt, or
+   * the leg photo/km now on the row). Best-effort: a failed read returns [].
+   */
+  private async rejectedHistoryOf(trip: {
+    id: string;
+    rejectedOdoStage: string | null;
+    driver?: { name: string } | null;
+    startOdoKm: number | null;
+    startOdoPhoto: string | null;
+    endOdoKm: number | null;
+    endOdoPhoto: string | null;
+    startOdoAt: Date | null;
+    endedAt: Date | null;
+    rejectedOdoResolvedAt: Date | null;
+  }): Promise<Array<{
+    stage: string | null;
+    km: number | null;
+    reason: string | null;
+    photoName: string | null;
+    at: string;
+    by: string | null;
+    resolved: boolean;
+  }>> {
+    try {
+      const rows = await this.prisma.auditLog.findMany({
+        where: {
+          recordId: trip.id,
+          action: { in: ['FERRY_END_REJECTED', 'FERRY_START_REJECTED'] },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { username: true, createdAt: true, newValue: true },
+      });
+      return rows.map((r) => {
+        const v = (r.newValue ?? {}) as { stage?: unknown; km?: unknown; reason?: unknown; photoName?: unknown };
+        const stage = typeof v.stage === 'string' ? v.stage : null;
+        const km = typeof v.km === 'number' ? v.km : null;
+        const at = r.createdAt instanceof Date ? r.createdAt : new Date(r.createdAt as unknown as string);
+        const legDone =
+          stage === 'END'
+            ? trip.endOdoKm != null && !!trip.endOdoPhoto && !!trip.endedAt && new Date(trip.endedAt).getTime() >= at.getTime()
+            : stage === 'START'
+              ? trip.startOdoKm != null && !!trip.startOdoPhoto && !!trip.startOdoAt && new Date(trip.startOdoAt).getTime() >= at.getTime()
+              : false;
+        const resolved = legDone || (stage != null && stage === trip.rejectedOdoStage && !!trip.rejectedOdoResolvedAt);
+        const by =
+          r.username === 'driver-telegram'
+            ? trip.driver?.name?.trim()
+              ? `${trip.driver.name.trim()} (Telegram)`
+              : 'the driver (Telegram)'
+            : r.username ?? null;
+        return {
+          stage,
+          km,
+          reason: typeof v.reason === 'string' ? v.reason : null,
+          photoName: typeof v.photoName === 'string' && ODO_FILE_NAME.test(v.photoName) ? v.photoName : null,
+          at: at.toISOString(),
+          by,
+          resolved,
+        };
+      });
+    } catch {
+      return [];
+    }
   }
 
   /**
@@ -273,13 +344,24 @@ export class FerryService {
   /** The stored dashboard photo of one leg — a name this service wrote only.
    *  REJECTED serves the refused reading's kept photo (the car panel's pattern). */
   async photo(tripId: string, stage: string) {
-    const st = stage === 'REJECTED' ? null : this.stageOf(stage);
+    // REJECTED_<n> serves the n-th entry of the refusal history (0 = newest);
+    // plain REJECTED keeps serving the trip's latest snapshot photo.
+    const histMatch = /^REJECTED_(\d+)$/.exec(stage);
+    const st = histMatch || stage === 'REJECTED' ? null : this.stageOf(stage);
     const trip = await this.prisma.ferryTrip.findUnique({
       where: { id: tripId },
       select: { startOdoPhoto: true, endOdoPhoto: true, rejectedOdoPhoto: true },
     });
     if (!trip) throw new NotFoundException('Ferry trip not found');
-    const name = stage === 'REJECTED' ? trip.rejectedOdoPhoto : st === 'START' ? trip.startOdoPhoto : trip.endOdoPhoto;
+    let name: string | null = stage === 'REJECTED' ? trip.rejectedOdoPhoto : st === 'START' ? trip.startOdoPhoto : trip.endOdoPhoto;
+    if (histMatch) {
+      const tripRow = await this.prisma.ferryTrip.findUnique({
+        where: { id: tripId },
+        include: { driver: { select: { name: true } } },
+      });
+      const history = tripRow ? await this.rejectedHistoryOf(tripRow as never) : [];
+      name = history[Number(histMatch[1])]?.photoName ?? null;
+    }
     if (!name || !ODO_FILE_NAME.test(name)) throw new NotFoundException('No photo for that stage');
     const filePath = path.join(this.root, PHOTO_DIR, name);
     if (!fs.existsSync(filePath)) throw new NotFoundException('No photo for that stage');
@@ -802,7 +884,7 @@ export class FerryService {
         action: stage === 'END' ? 'FERRY_END_REJECTED' : 'FERRY_START_REJECTED',
         module: 'CARS',
         recordId: tripId,
-        newValue: { stage, km, reason, ...(rejectedPhoto ? { photo: true } : {}) },
+        newValue: { stage, km, reason, ...(rejectedPhoto ? { photo: true, photoName: rejectedPhoto } : {}) },
       })
       .catch(() => undefined);
   }
@@ -834,7 +916,7 @@ export class FerryService {
         action: stage === 'END' ? 'FERRY_END_REJECTED' : 'FERRY_START_REJECTED',
         module: 'CARS',
         recordId: tripId,
-        newValue: { stage, km: null, reason, photo: true },
+        newValue: { stage, km: null, reason, photo: true, ...(rejectedPhoto ? { photoName: rejectedPhoto } : {}) },
       })
       .catch(() => undefined);
   }

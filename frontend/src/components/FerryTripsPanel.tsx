@@ -35,6 +35,16 @@ interface FerryTrip {
   rejectedOdoResolvedAt: string | null;
   /** who refused the kept reading and when — from its FERRY_*_REJECTED audit row */
   rejectedBy?: string | null;
+  /** every refused reading of this trip, newest first (kilo-wrong and same-photo alike) */
+  rejectedHistory?: Array<{
+    stage: string | null;
+    km: number | null;
+    reason: string | null;
+    photoName: string | null;
+    at: string;
+    by: string | null;
+    resolved: boolean;
+  }>;
   rejectedByAt?: string | null;
   driver?: { id: string; name: string } | null;
   vehicle?: { id: string; vehicleNo: string; brandModel?: string | null } | null;
@@ -61,6 +71,69 @@ function waitingFor(iso: string) {
   const hrs = Math.floor(mins / 60);
   if (hrs < 24) return mins % 60 ? `${hrs} h ${mins % 60} min` : `${hrs} h`;
   return `${Math.floor(hrs / 24)} d ${hrs % 24} h`;
+}
+
+/** One refused-reading photo from the trip history (REJECTED_<index> route). */
+function useHistoryPhoto(tripId: string | null, index: number, name: string | null) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let created: string | null = null;
+    let cancelled = false;
+    setUrl(null);
+    setFailed(false);
+    if (tripId && name) {
+      void (async () => {
+        try {
+          const res = await fetch(`/api/cars/ferry/${tripId}/photo/REJECTED_${index}`, {
+            headers: { Authorization: `Bearer ${getToken() ?? ''}` },
+          });
+          if (!res.ok) {
+            if (!cancelled) setFailed(true);
+            return;
+          }
+          created = URL.createObjectURL(await res.blob());
+          if (!cancelled) setUrl(created);
+        } catch {
+          if (!cancelled) setFailed(true);
+        }
+      })();
+    }
+    return () => {
+      cancelled = true;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [tripId, index, name]);
+  return { url, failed };
+}
+
+function RejectedHistoryPhoto({ tripId, index, name }: { tripId: string | null; index: number; name: string | null }) {
+  const { url, failed } = useHistoryPhoto(tripId, index, name);
+  const [zoom, setZoom] = useState(false);
+  if (!name) return null;
+  return (
+    <div className="mt-2 max-w-[220px]">
+      {url ? (
+        <button type="button" onClick={() => setZoom(true)} className="block w-full text-left">
+          <img
+            src={url}
+            alt="Rejected driver photo"
+            className="rounded-lg border border-rose-200 max-h-40 w-full object-contain bg-gray-50"
+          />
+          <span className="text-[10px] text-blue-600">click to enlarge</span>
+        </button>
+      ) : (
+        <div className="h-28 rounded-lg border border-dashed border-rose-200 bg-gray-50 flex items-center justify-center text-[11px] text-gray-400">
+          {failed ? 'photo unavailable' : 'loading…'}
+        </div>
+      )}
+      {zoom && url && (
+        <div className="fixed inset-0 z-[60] bg-black/75 flex items-center justify-center p-4" onClick={() => setZoom(false)}>
+          <img src={url} alt="Rejected driver photo, enlarged" className="max-h-full max-w-full rounded-lg" />
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** Photos sit behind the bearer token, so they are fetched as a blob like the car ones. */
@@ -470,7 +543,66 @@ export function FerryTripsPanel({
               <LegPhoto trip={opened} stage="END" />
             </div>
 
-            {(opened.rejectedOdoKm != null || opened.rejectedOdoPhoto) && (
+            {((opened.rejectedHistory?.length ?? 0) > 0 || opened.rejectedOdoKm != null || opened.rejectedOdoPhoto) && (
+              <div className="space-y-2">
+                {(opened.rejectedHistory?.length ? opened.rejectedHistory : [
+                  {
+                    stage: opened.rejectedOdoStage,
+                    km: opened.rejectedOdoKm,
+                    reason: opened.rejectedOdoReason,
+                    photoName: opened.rejectedOdoPhoto ?? null,
+                    at: opened.rejectedOdoAt ?? opened.startedAt,
+                    by: opened.rejectedBy ?? null,
+                    resolved: !!opened.rejectedOdoResolvedAt,
+                  },
+                ]).map((h, i) => {
+                  const hist = opened.rejectedHistory?.length ? opened.rejectedHistory : null;
+                  const entryResolved = hist ? h.resolved : !!opened.rejectedOdoResolvedAt;
+                  return (
+              <div
+                key={i}
+                className={`rounded-lg border px-3 py-2 text-sm ${
+                  entryResolved
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-rose-200 bg-rose-50 text-rose-800'
+                }`}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <NavGlyph name="alert" className="h-4 w-4 shrink-0" />
+                  <span className="font-medium">
+                    {h.km != null ? (
+                      <>
+                        Driver's {h.stage === 'START' ? 'departure' : 'return'} kilo{' '}
+                        {h.km.toLocaleString()} km was rejected — not recorded
+                      </>
+                    ) : (
+                      <>Driver's {h.stage === 'START' ? 'departure' : 'return'} photo was rejected — not recorded</>
+                    )}
+                  </span>
+                  <Badge color={entryResolved ? 'green' : 'red'}>
+                    {entryResolved ? 'resolved' : 'rejected'}
+                  </Badge>
+                </div>
+                {h.reason && <div className="mt-1 text-xs">{h.reason}</div>}
+                {hist && h.photoName ? (
+                  <RejectedHistoryPhoto tripId={opened.id} index={i} name={h.photoName} />
+                ) : opened.rejectedOdoPhoto && !hist ? (
+                  <div className="mt-2 max-w-[220px]">
+                    <LegPhoto trip={opened} stage="REJECTED" />
+                  </div>
+                ) : null}
+                <div className="mt-1 text-xs opacity-80">
+                  {h.by
+                    ? `Rejected by ${h.by === 'driver-telegram' ? (opened.driver?.name?.trim() ? `${opened.driver.name.trim()} (Telegram)` : 'the driver (Telegram)') : h.by} · ${fmtDateTime(h.at)}`
+                    : fmtDateTime(h.at)}
+                  {entryResolved && !hist && opened.rejectedOdoResolvedAt && ` · recorded later ${fmtDateTime(opened.rejectedOdoResolvedAt)}`}
+                </div>
+              </div>
+                  );
+                })}
+              </div>
+            )}
+            {false && (
               <div
                 className={`rounded-lg border px-3 py-2 text-sm ${
                   opened.rejectedOdoResolvedAt

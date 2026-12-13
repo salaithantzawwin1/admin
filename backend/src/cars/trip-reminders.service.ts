@@ -1681,6 +1681,20 @@ export class TripRemindersService {
         for (const name of [r.startOdoPhoto, r.endOdoPhoto]) if (name) referenced.add(name);
         if (r.rejectedOdoPhoto) rejectedPhotos.add(r.rejectedOdoPhoto);
       }
+      // history photos live only in the audit rows' photoName — the same
+      // 7-day evidence rule applies to them as to the trip's snapshot photo
+      try {
+        const histRows = await this.prisma.auditLog.findMany({
+          where: { action: { in: ['FERRY_END_REJECTED', 'FERRY_START_REJECTED'] } },
+          select: { newValue: true },
+        });
+        for (const r of histRows) {
+          const v = (r.newValue ?? {}) as { photoName?: unknown };
+          if (typeof v.photoName === 'string' && ODO_FILE_NAME.test(v.photoName)) rejectedPhotos.add(v.photoName);
+        }
+      } catch {
+        /* the sweep must never stop on a history read failure */
+      }
       // a refused reading's photo (car pending + ferry rejectedOdo) is shown in
       // the panel for seven days, then reclaimed even though the row names it
       const removed =
