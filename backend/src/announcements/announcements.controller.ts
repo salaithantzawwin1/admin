@@ -66,11 +66,19 @@ export class AnnouncementsController {
   // ---------- Administration ----------
   @RequirePermissions(PERMISSIONS.ANNOUNCEMENTS_MANAGE)
   @Get()
-  listAll(@Query('page') page?: string, @Query('pageSize') pageSize?: string) {
-    // ?page=&pageSize= page the list; without them the service defaults apply
+  listAll(
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('status') status?: string,
+    @Query('priority') priority?: string,
+    @Query('q') q?: string,
+  ) {
+    // ?page=&pageSize= page the list; status/priority/q filter on the server
+    // over ALL announcements; without them the service defaults apply
     return this.announcements.listAll(
       page ? Number(page) : 1,
       pageSize ? Number(pageSize) : 20,
+      { status, priority, q },
     );
   }
 

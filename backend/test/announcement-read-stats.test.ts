@@ -48,9 +48,10 @@ const READS = [
 function makeService(opts: { audience?: string[]; requiresAck?: boolean } = {}) {
   const prisma: any = {
     announcement: {
-      count: async () => 1,
+      groupBy: async () => [{ status: 'PUBLISHED', _count: { _all: 1 } }],
+      count: async (a: any) => { prisma.__countArgs = a; return 1; },
       findUnique: async () => ({ id: ANN, code: 'ANN-1', title: 'Power cut', requiresAck: opts.requiresAck ?? true }),
-      findMany: async () => [
+      findMany: async (a: any) => { prisma.__findManyArgs = a; return [
         {
           id: ANN,
           code: 'ANN-1',
@@ -63,7 +64,7 @@ function makeService(opts: { audience?: string[]; requiresAck?: boolean } = {}) 
           createdBy: { fullName: 'Admin' },
           _count: { reads: 2 },
         },
-      ],
+      ]; },
     },
     announcementRead: {
       findMany: async () => READS,
@@ -90,6 +91,29 @@ async function main() {
     assert.strictEqual(rows[0].ackCount, 1, 'only an explicit ack counts');
     assert.strictEqual(rows[0].audienceCount, 4);
     assert.strictEqual(rows[0]._count.reads, 2);
+  });
+
+  await test('listAll() filters on the server over ALL rows, not the loaded page', async () => {
+    const svc: any = makeService();
+    const out = await svc.listAll(2, 10, { status: 'DRAFT', priority: 'URGENT', q: 'power' });
+    const where = svc.prisma.__findManyArgs.where;
+    assert.strictEqual(where.status, 'DRAFT');
+    assert.strictEqual(where.priority, 'URGENT');
+    assert.ok(Array.isArray(where.OR) && where.OR.length === 3, 'search covers title, code and content');
+    assert.strictEqual(where.OR[0].title.contains, 'power');
+    assert.deepStrictEqual(svc.prisma.__countArgs.where, where, 'total counts the filtered set');
+    assert.strictEqual(svc.prisma.__findManyArgs.skip, 10);
+    assert.strictEqual(svc.prisma.__findManyArgs.take, 10);
+    assert.deepStrictEqual(out.statusCounts, { ALL: 1, PUBLISHED: 1, DRAFT: 0, SCHEDULED: 0, EXPIRED: 0 });
+  });
+
+  await test('listAll() ignores unknown status/priority values', async () => {
+    const svc: any = makeService();
+    await svc.listAll(1, 10, { status: 'ALL', priority: 'NOPE', q: '  ' });
+    const where = svc.prisma.__findManyArgs.where;
+    assert.strictEqual(where.status, undefined);
+    assert.strictEqual(where.priority, undefined);
+    assert.strictEqual(where.OR, undefined);
   });
 
   await test('a notice with no ack-requiring reads shows 0, not undefined', async () => {

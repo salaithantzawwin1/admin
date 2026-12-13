@@ -842,10 +842,18 @@ function audienceSummary(
 }
 
 /** ============ Administration manage view ============ */
-function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagination }: {
+function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagination, statusCounts, onFiltersChange, calendarItems, calendarLoading, onViewChange }: {
   items: Announcement[];
   /** server pagination for the admin list (page/pageSize/total from /announcements) */
   pagination: { page: number; pageSize: number; total: number; onPage: (page: number, pageSize: number) => void };
+  /** per-status counts for the active search/priority (from the server) */
+  statusCounts: Record<string, number> | null;
+  /** status/priority/search live on the server now — report changes up */
+  onFiltersChange: (f: { status: string; priority: string; q: string }) => void;
+  /** every notice matching the filters (all pages) for the calendar view */
+  calendarItems: Announcement[];
+  calendarLoading: boolean;
+  onViewChange: (calendar: boolean) => void;
   reload: () => void;
   /** announcementId → stored subscriber messages (absent = none) */
   replyCounts: Record<string, number>;
@@ -880,10 +888,19 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PUBLISHED' | 'DRAFT' | 'SCHEDULED' | 'EXPIRED'>('ALL');
   const [priorityFilter, setPriorityFilter] = useState('ALL');
   const [search, setSearch] = useState('');
+  const [searchDebounced, setSearchDebounced] = useState('');
+  useEffect(() => {
+    const id = setTimeout(() => setSearchDebounced(search.trim()), 300);
+    return () => clearTimeout(id);
+  }, [search]);
+  useEffect(() => {
+    onFiltersChange({ status: statusFilter, priority: priorityFilter, q: searchDebounced });
+  }, [statusFilter, priorityFilter, searchDebounced, onFiltersChange]);
   const { page, pageSize, total } = pagination;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const goPage = (n: number) => pagination.onPage(Math.min(pageCount, Math.max(1, n)), pageSize);
   const [view, setView] = useState<'list' | 'calendar'>('list');
+  useEffect(() => { onViewChange(view === 'calendar'); }, [view, onViewChange]);
 
   const [form, setForm] = useState({
     title: '', content: '', category: 'GENERAL', priority: 'NORMAL',
@@ -1156,28 +1173,25 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
     }
   };
 
-  const filtered = items.filter((a) => {
-    if (statusFilter !== 'ALL' && a.status !== statusFilter) return false;
-    if (priorityFilter !== 'ALL' && a.priority !== priorityFilter) return false;
-    if (search) {
-      const q = search.toLowerCase();
-      if (!(a.title.toLowerCase().includes(q) || a.code.toLowerCase().includes(q) || plain(a.content).toLowerCase().includes(q))) return false;
-    }
-    return true;
-  });
+  // status/priority/search run on the server over every announcement;
+  // `items` is already the filtered page, so the list renders it as-is.
+  const filtered = items;
 
   // the chase list in the stats modal: everyone / never opened / never acked
   const visiblePeople = (stats?.people ?? []).filter((p) =>
     peopleFilter === 'ALL' ? true : peopleFilter === 'UNREAD' ? !p.readAt : !p.ackAt,
   );
 
+  const chipCount = (key: string) =>
+    statusCounts ? (statusCounts[key] ?? 0) : key === 'ALL' ? total : items.filter((a) => a.status === key).length;
   const statusChips: { key: typeof statusFilter; label: string; count: number }[] = [
-    { key: 'ALL', label: 'All', count: items.length },
-    { key: 'PUBLISHED', label: 'Published', count: items.filter((a) => a.status === 'PUBLISHED').length },
-    { key: 'DRAFT', label: 'Drafts', count: items.filter((a) => a.status === 'DRAFT').length },
-    { key: 'SCHEDULED', label: 'Scheduled', count: items.filter((a) => a.status === 'SCHEDULED').length },
-    { key: 'EXPIRED', label: 'Expired', count: items.filter((a) => a.status === 'EXPIRED').length },
+    { key: 'ALL', label: 'All', count: chipCount('ALL') },
+    { key: 'PUBLISHED', label: 'Published', count: chipCount('PUBLISHED') },
+    { key: 'DRAFT', label: 'Drafts', count: chipCount('DRAFT') },
+    { key: 'SCHEDULED', label: 'Scheduled', count: chipCount('SCHEDULED') },
+    { key: 'EXPIRED', label: 'Expired', count: chipCount('EXPIRED') },
   ];
+  const hasActiveFilter = statusFilter !== 'ALL' || priorityFilter !== 'ALL' || search.trim() !== '';
 
   return (
     <>
@@ -1190,9 +1204,9 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
         <Button onClick={() => openCreate()} className="!bg-[#c5a017] hover:!bg-[#a98613]">+ New announcement</Button>
       </div>
 
-      {items.length === 0 && <Empty label="No announcements yet" />}
+      {total === 0 && !hasActiveFilter && <Empty label="No announcements yet" />}
 
-      {items.length > 0 && (
+      {(total > 0 || hasActiveFilter) && (
         <div className="mb-4 flex flex-wrap items-center gap-2">
         {statusChips.map((c) => (
               <button
@@ -1229,7 +1243,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
                 <button
                   key={v}
                   type="button"
-                  onClick={() => setView(v)}
+                  onClick={() => { setView(v); onViewChange(v === 'calendar'); }}
                   aria-pressed={view === v}
                   aria-label={v === 'list' ? 'Show as list' : 'Show as calendar'}
                   className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
@@ -1243,7 +1257,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
         </div>
       )}
 
-      {items.length > 0 && filtered.length === 0 && (
+      {total === 0 && hasActiveFilter && (
         <div className="rounded-xl border border-dashed border-gray-200 bg-white px-4 py-10 text-center">
           <div className="text-sm font-medium text-gray-700">No announcement matches</div>
           <div className="mt-1 text-xs text-gray-400">
@@ -1259,14 +1273,20 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
       )}
 
       {view === 'calendar' ? (
+        <>
+          {calendarLoading && <p className="mb-2 text-xs text-gray-400">Loading calendar…</p>}
         <AnnouncementCalendar
-          items={filtered}
+          items={calendarItems.length > 0 || calendarLoading ? calendarItems : filtered}
           onCreate={openCreate}
           onOpen={(hit) => {
-            const full = filtered.find((x) => x.id === hit.id);
-            if (full) openDetail(full);
+            const full = calendarItems.find((x) => x.id === hit.id) ?? filtered.find((x) => x.id === hit.id);
+            if (full) { openDetail(full); return; }
+            void api<Announcement>(`/announcements/${hit.id}`)
+              .then((a) => openDetail(a))
+              .catch(() => undefined);
           }}
         />
+        </>
       ) : (
       <div className="space-y-3">
         {filtered.map((a) => {
@@ -1955,6 +1975,38 @@ export default function Announcements() {
     setPage(nextPage);
     setPageSize(nextPageSize);
   }, []);
+  // list filters run on the server over ALL announcements (not just this page)
+  const [adminQuery, setAdminQuery] = useState({ status: 'ALL', priority: 'ALL', q: '' });
+  const adminQueryRef = useRef(adminQuery);
+  const [statusCounts, setStatusCounts] = useState<Record<string, number> | null>(null);
+  const onAdminFilters = useCallback((f: { status: string; priority: string; q: string }) => {
+    const cur = adminQueryRef.current;
+    if (cur.status === f.status && cur.priority === f.priority && cur.q === f.q) return;
+    adminQueryRef.current = f;
+    setAdminQuery(f);
+    adminPageRef.current = { page: 1, pageSize: adminPageRef.current.pageSize };
+    setPage(1);
+  }, []);
+  // calendar needs every matching notice, not one page — loaded lazily on demand
+  const [wantCalendar, setWantCalendar] = useState(false);
+  const [calendarItems, setCalendarItems] = useState<Announcement[]>([]);
+  const [calendarLoading, setCalendarLoading] = useState(false);
+  useEffect(() => {
+    if (!canManage || !wantCalendar) return;
+    let cancelled = false;
+    setCalendarLoading(true);
+    const params: Record<string, string> = {};
+    if (adminQuery.status !== 'ALL') params.status = adminQuery.status;
+    if (adminQuery.priority !== 'ALL') params.priority = adminQuery.priority;
+    if (adminQuery.q) params.q = adminQuery.q;
+    fetchAll<Announcement & { _count?: { reads: number } }>('/announcements', params)
+      .then((all) => {
+        if (!cancelled) setCalendarItems(all.map((x) => ({ ...x, readCount: x._count?.reads })));
+      })
+      .catch(() => { if (!cancelled) setCalendarItems([]); })
+      .finally(() => { if (!cancelled) setCalendarLoading(false); });
+    return () => { cancelled = true; };
+  }, [canManage, wantCalendar, adminQuery]);
   const [error, setError] = useState('');
   const [replyCounts, setReplyCounts] = useState<Record<string, number>>({});
 
@@ -1982,12 +2034,18 @@ export default function Announcements() {
     const still = loadLatest.begin();
     if (canManage) {
       const { page: p, pageSize: ps } = adminPageRef.current;
-      api<{ items: Array<Announcement & { _count?: { reads: number } }>; total: number }>(
-        `/announcements?page=${p}&pageSize=${ps}`,
+      const { status, priority, q } = adminQueryRef.current;
+      const qs = new URLSearchParams({ page: String(p), pageSize: String(ps) });
+      if (status !== 'ALL') qs.set('status', status);
+      if (priority !== 'ALL') qs.set('priority', priority);
+      if (q) qs.set('q', q);
+      api<{ items: Array<Announcement & { _count?: { reads: number } }>; total: number; statusCounts?: Record<string, number> }>(
+        `/announcements?${qs.toString()}`,
       )
         .then((r) => {
           if (!still()) return;
           setTotal(r.total);
+          if (r.statusCounts) setStatusCounts(r.statusCounts);
           setItems(r.items.map((x) => ({ ...x, readCount: x._count?.reads })));
         })
         .catch((e) => { if (still()) setError(e.message); });
@@ -1996,7 +2054,7 @@ export default function Announcements() {
         .then((r) => { if (still()) setMine(r); })
         .catch((e) => { if (still()) setError(e.message); });
     }
-  }, [canManage, loadLatest]);
+  }, [canManage, loadLatest, adminQuery]);
   useEffect(load, [load]);
   useEffect(() => { load(); }, [page, pageSize, load]);
 
@@ -2013,6 +2071,11 @@ export default function Announcements() {
           replyCounts={replyCounts}
           onOpenMessages={(id) => navigate(`/messages?ann=${id}`)}
           pagination={{ page, pageSize, total, onPage: onAdminPage }}
+          statusCounts={statusCounts}
+          onFiltersChange={onAdminFilters}
+          calendarItems={calendarItems}
+          calendarLoading={calendarLoading}
+          onViewChange={setWantCalendar}
         />
       ) : (
         <EmployeeAnnouncements items={mine} reload={load} />

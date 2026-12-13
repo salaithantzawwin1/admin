@@ -627,21 +627,56 @@ export class AnnouncementsService {
   // ---------- admin views ----------
 
   /** Admin list — pinned first, then newest; each row carries audience-size + department member counts. */
-  async listAll(page = 1, pageSize = 20) {
+  async listAll(
+    page = 1,
+    pageSize = 20,
+    opts: { status?: string; priority?: string; q?: string } = {},
+  ) {
     // Bounded page (default 20, max 100) so a long history cannot slow the
-    // admin list. `total` counts every row so the UI can page without loading all.
+    // admin list. `total` counts every row matching the filters so the UI can
+    // page without loading all. Filters run HERE, on the whole table — never
+    // only on the loaded page (that hid every notice outside the page).
     const take = Math.min(100, Math.max(1, Math.floor(pageSize) || 20));
     const pageNo = Math.max(1, Math.floor(page) || 1);
     const skip = (pageNo - 1) * take;
-    const [total, rows] = await Promise.all([
-      this.prisma.announcement.count(),
+    const STATUSES = ['PUBLISHED', 'DRAFT', 'SCHEDULED', 'EXPIRED'];
+    const PRIORITIES = ['NORMAL', 'IMPORTANT', 'URGENT', 'EMERGENCY'];
+    const status = opts.status && STATUSES.includes(opts.status) ? opts.status : undefined;
+    const priority = opts.priority && PRIORITIES.includes(opts.priority) ? opts.priority : undefined;
+    const q = (opts.q ?? '').trim().slice(0, 200);
+    // Priority + search shape the base set; the status chip then narrows it.
+    // Status counts come from the base set (before the status narrowing) so
+    // each chip shows how many notices that status holds for this search.
+    const baseWhere: Record<string, unknown> = {
+      ...(priority ? { priority } : {}),
+      ...(q
+        ? {
+            OR: [
+              { title: { contains: q, mode: 'insensitive' } },
+              { code: { contains: q, mode: 'insensitive' } },
+              { content: { contains: q, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+    const where: Record<string, unknown> = { ...baseWhere, ...(status ? { status } : {}) };
+    const [total, rows, statusGroups] = await Promise.all([
+      this.prisma.announcement.count({ where }),
       this.prisma.announcement.findMany({
+        where,
         skip,
         take,
         orderBy: [{ pinnedAt: 'desc' }, { createdAt: 'desc' }],
         include: { targets: true, createdBy: { select: { fullName: true } }, _count: { select: { reads: true } } },
       }),
+      this.prisma.announcement.groupBy({ by: ['status'], where: baseWhere, _count: { _all: true } }),
     ]);
+    const statusCounts: Record<string, number> = { ALL: 0, PUBLISHED: 0, DRAFT: 0, SCHEDULED: 0, EXPIRED: 0 };
+    for (const g of statusGroups ?? []) {
+      const n = (g as any)?._count?._all ?? 0;
+      if (STATUSES.includes((g as any).status)) statusCounts[(g as any).status] = n;
+      statusCounts.ALL += n;
+    }
     // acked count per row in ONE query — the admin list shows "Acked 31/128" (F2)
     const ids = rows.map((r) => r.id);
     const ackGroups = ids.length
@@ -667,7 +702,7 @@ export class AnnouncementsService {
         })),
       };
     }));
-    return { items: enriched, total, page: pageNo, pageSize: take };
+    return { items: enriched, total, page: pageNo, pageSize: take, statusCounts };
   }
 
   /** Target/read/unread for the tracking view (IMPORTANT+ only, Plan §18). */
