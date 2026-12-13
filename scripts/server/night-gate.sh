@@ -145,7 +145,7 @@ if timeout 900 docker run --rm "${GATE_NETWORK_ARGS[@]}" "${GATE_ENV_ARGS[@]}" "
     -e CAR_PANEL_PATH=/fe/src/components/CarPanel.tsx \
     -e FE_SRC=/fe/src \
     -w /app "$IMAGE" \
-    sh -c 'node test/run-hours.js "$@"' sh ${SUITE_ARGS[@]+"${SUITE_ARGS[@]}"} --hours "$NIGHT_HOUR" --verbose 2>&1 | tee "$GATE_LOG"; then
+    sh -c 'node test/run-hours.js "$@"' sh ${SUITE_ARGS[@]+"${SUITE_ARGS[@]}"} --hours "$NIGHT_HOUR" --only-verbose announcement-mine-db 2>&1 | tee "$GATE_LOG"; then
   GATE_RC=0
 else
   GATE_RC=1
@@ -156,12 +156,12 @@ fi
 # missing its 5 passes aborts here. The suite itself also exits 1 in
 # required mode, so this catches a runner that swallows the skip.
 #
-# Proof binds to THIS suite's own tally, not any suite's: --verbose streams
-# each suite's output, and run-all prints a suite header line
-# (──── announcement-mine-db.test.ts ────) immediately before that suite's
-# output. So the accepted evidence is the suite tally on a line whose
-# preceding header names announcement-mine-db — a bare '5 passed, 0 failed'
-# from another suite (announcement-list-order also has 5) proves nothing.
+# Proof binds to THIS suite's own tally, not any suite's: the gate streams
+# ONLY announcement-mine-db's output (--only-verbose), and run-all prints a
+# suite header line (──── announcement-mine-db.test.ts ────) immediately
+# before that suite's output. So the accepted evidence is the suite tally
+# inside its own block — a bare '5 passed, 0 failed' from another suite
+# (announcement-list-order also has 5) proves nothing.
 # The narrowed form is run-hours' own summary line, which already carries
 # the suite name: "announcement-mine-db     5 passed, 0 failed".
 if [ "$REQUIRE_DB" = "1" ]; then

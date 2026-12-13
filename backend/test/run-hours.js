@@ -22,6 +22,8 @@
  *   node test/run-hours.js --hours 03:00,23:30  # only these Yangon hours
  *   node test/run-hours.js --suites ferry-reminders,media-ticket
  *   node test/run-hours.js --verbose            # stream each run's output
+ *   node test/run-hours.js --only-verbose <suite>
+ *     stream ONLY that suite's output (gate proof); others stay captured
  */
 const { spawnSync } = require('child_process');
 const path = require('path');
@@ -39,6 +41,8 @@ function arg(flag) {
 }
 
 const verbose = process.argv.includes('--verbose');
+/** Stream raw output for this one suite only (gate log trim). */
+const onlyVerbose = arg('--only-verbose') ?? '';
 const hours = (arg('--hours') ?? DEFAULT_HOURS.join(','))
   .split(',').map((s) => s.trim()).filter(Boolean);
 const suites = (arg('--suites') ?? '')
@@ -96,6 +100,20 @@ function summaryLine(out) {
   return hit ?? lines[lines.length - 1] ?? '';
 }
 
+/** The named suite's own block inside run-all output: from its
+ *  "──── <suite>.test.ts ────" header up to (not including) the next suite
+ *  header. Same block shape the gate proof reads. Empty if absent. */
+function suiteBlock(out, name) {
+  const lines = out.split('\n');
+  const start = lines.findIndex((l) => l.includes(`──── ${name}.test.ts`));
+  if (start < 0) return '';
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^──── .* ────/.test(lines[i].trim())) { end = i; break; }
+  }
+  return lines.slice(start, end).join('\n') + '\n';
+}
+
 function redLines(out) {
   return out.split('\n').map((l) => l.trim())
     .filter((l) => /^✗|❌ FAIL|✗ /.test(l))
@@ -117,7 +135,18 @@ for (const hhmm of hours) {
   const label = yangonStamp(Date.now() + shift * 3600e3);
   for (const t of targets) {
     const r = runOnce(t.file, shift);
-    if (verbose || process.env.MINE_DB_VERBOSE === '1') process.stdout.write(r.out);
+    if (onlyVerbose) {
+      // Gate proof trim: only the named suite's own output reaches the log.
+      // Full form: its block inside run-all. Narrowed form: the target is it.
+      if (t.name === 'run-all (every suite)') {
+        const block = suiteBlock(r.out, onlyVerbose);
+        if (block) process.stdout.write(`\n${block}`);
+      } else if (t.name === onlyVerbose) {
+        process.stdout.write(r.out);
+      }
+    } else if (verbose || process.env.MINE_DB_VERBOSE === '1') {
+      process.stdout.write(r.out);
+    }
     rows.push({ hhmm, label, shift, target: t.name, ...r });
     const status = r.ok ? 'ok  ' : 'FAIL';
     console.log(`${status}  ${label} Yangon  ${t.name.padEnd(24)} ${summaryLine(r.out)}`);
