@@ -447,16 +447,33 @@ function useDeepLink(items: Announcement[], open: (a: Announcement) => void) {
   const done = useRef('');
   useEffect(() => {
     const id = new URLSearchParams(location.search).get('ann');
-    if (!id || done.current === id || items.length === 0) return;
-    const a = items.find((x) => x.id === id);
-    if (a) {
+    if (!id || done.current === id) return;
+    // In the loaded page? Open it straight away (no extra request).
+    const local = items.find((x) => x.id === id);
+    if (local) {
       done.current = id;
-      open(a);
-      // drop the consumed ?ann= but keep the rest of the query (?tab=) intact
+      open(local);
       const url = new URL(location.href);
       url.searchParams.delete('ann');
       history.replaceState(null, '', url.pathname + url.search);
+      return;
     }
+    // Not on this page (the list is paged/filtered) — or the list has not
+    // loaded yet. The admin endpoint GET /announcements/:id returns any
+    // notice, so fetch it directly. Mark done first so a slow list refresh
+    // cannot fire the same link twice.
+    done.current = id;
+    void api<Announcement>(`/announcements/${id}`)
+      .then((a) => open(a))
+      .catch(() => undefined)
+      .finally(() => {
+        // drop the consumed ?ann= but keep the rest of the query (?tab=) intact
+        const url = new URL(location.href);
+        if (new URLSearchParams(location.search).get('ann') === id) {
+          url.searchParams.delete('ann');
+          history.replaceState(null, '', url.pathname + url.search);
+        }
+      });
   }, [items, open]);
 }
 
