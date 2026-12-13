@@ -31,10 +31,16 @@ export class ApprovalCommentDto {
   @IsOptional() @IsString() @MaxLength(2000) comment?: string;
 }
 
-/** P1-6: cancelling always needs a written reason (spec S8). DELETE has no
- *  body in some clients, so ?reason= is accepted as a fallback. */
+/** P1-6: cancelling always needs a written reason (spec S8). The reason is
+ *  REQUIRED in the body for cancel-approved (POST). For DELETE the same DTO
+ *  is optional at the pipe level because some HTTP clients drop DELETE
+ *  bodies — the service enforces the reason either way (body or ?reason=). */
 export class CancelReasonDto {
   @IsString() @MinLength(3) @MaxLength(2000) reason!: string;
+}
+
+export class CancelReasonOptionalDto {
+  @IsOptional() @IsString() @MinLength(3) @MaxLength(2000) reason?: string;
 }
 
 // ---------- workflow admin (design §8 band routing) ----------
@@ -171,7 +177,7 @@ export class WorkflowController {
   }
 
   @Delete('requests/:id')
-  cancel(@Req() req, @Param('id') id: string, @Body() dto: CancelReasonDto, @Query('reason') reason?: string) {
+  cancel(@Req() req, @Param('id') id: string, @Body() dto: CancelReasonOptionalDto, @Query('reason') reason?: string) {
     return this.workflow.cancel(id, this.actor(req), dto?.reason ?? reason);
   }
 
