@@ -30,6 +30,14 @@ export interface ProcurementUiSettings {
    * the requester is answerable for the item.
    */
   grnCustodianDefault: boolean;
+  /**
+   * P3-7 (ND-6) — the single named store this company runs. ND-6 confirmed
+   * (2026-12-13): one store for now, named in settings; the warehouse table
+   * (D13) is built only when a second real store exists. The name is what
+   * pickup notices tell requesters: "Collect them from the <store>.".
+   * Blank/unset falls back to "Administration store" (today's text).
+   */
+  storeName: string;
 }
 
 export const DEFAULT_PROCUREMENT_SETTINGS: ProcurementUiSettings = {
@@ -38,7 +46,26 @@ export const DEFAULT_PROCUREMENT_SETTINGS: ProcurementUiSettings = {
   showBudgetCode: true,
   urgentSlaHours: 72,
   grnCustodianDefault: false,
+  storeName: '',
 };
+
+/** The fallback pickup place when no store name is set (today's notice text). */
+export const DEFAULT_STORE_NAME = 'Administration store';
+
+/** At most 120 chars — a pickup place is a short name, not a paragraph. */
+export const MAX_STORE_NAME_LENGTH = 120;
+
+/** Clean a store name the way the settings API accepts it (trim + cap). */
+export function normalizeStoreName(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().slice(0, MAX_STORE_NAME_LENGTH);
+}
+
+/** The name a pickup notice shows: the configured store, else the default. */
+export function storeNameOrDefault(value: string | null | undefined): string {
+  const name = normalizeStoreName(value);
+  return name || DEFAULT_STORE_NAME;
+}
 
 /** The range the API and the settings form accept. */
 export const MIN_URGENT_SLA_HOURS = 1;
@@ -64,6 +91,8 @@ export function parseProcurementSettings(value: string | null | undefined): Proc
           : DEFAULT_PROCUREMENT_SETTINGS.urgentSlaHours,
       // explicit true only — anything else keeps the historic blank custodian
       grnCustodianDefault: stored.grnCustodianDefault === true,
+      // P3-7 (ND-6): the one named store; blank keeps today's default text
+      storeName: normalizeStoreName(stored.storeName),
     };
   } catch {
     return { ...DEFAULT_PROCUREMENT_SETTINGS };
@@ -93,6 +122,7 @@ export class ProcurementSettingsService {
           ? Math.min(MAX_URGENT_SLA_HOURS, Math.max(MIN_URGENT_SLA_HOURS, Math.round(hours)))
           : before.urgentSlaHours,
       grnCustodianDefault: pick(dto.grnCustodianDefault, before.grnCustodianDefault),
+      storeName: dto.storeName !== undefined ? normalizeStoreName(dto.storeName) : before.storeName,
     };
     await this.prisma.systemSetting.upsert({
       where: { key: PROCUREMENT_SETTINGS_KEY },

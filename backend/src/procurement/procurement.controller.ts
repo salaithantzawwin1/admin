@@ -102,6 +102,8 @@ class ProcurementSettingsDto {
   @IsOptional() @IsInt() @Min(1) @Max(720) urgentSlaHours?: number;
   /** P3-3: GRN assets default custodian to the PR requester (default off). */
   @IsOptional() @IsBoolean() grnCustodianDefault?: boolean;
+  /** P3-7 (ND-6): the one named store pickup notices point to. */
+  @IsOptional() @IsString() @MaxLength(120) storeName?: string;
 }
 
 class CategoryLineDto {

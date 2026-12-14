@@ -208,6 +208,9 @@ interface ProcurementSettings {
   showBudgetCode: boolean;
   /** P2-2 (ND-7): URGENT SLA in calendar hours */
   urgentSlaHours: number;
+  /** P3-7 (ND-6): the one named store pickup notices point to ('' = default). */
+  storeName?: string;
+  grnCustodianDefault?: boolean;
 }
 
 export default function Settings() {
@@ -230,6 +233,7 @@ export default function Settings() {
 
   // ---------- Procurement PR-form settings (Req 1 / P1-2) ----------
   const [prSettings, setPrSettings] = useState<ProcurementSettings | null>(null);
+  const [storeDraft, setStoreDraft] = useState('');
   const [prSettingsMsg, setPrSettingsMsg] = useState('');
   const [prSettingsError, setPrSettingsError] = useState('');
   const [prSettingsBusy, setPrSettingsBusy] = useState(false);
@@ -447,7 +451,7 @@ export default function Settings() {
     let live = true;
     setPrSettingsError('');
     api<ProcurementSettings>('/procurement/settings')
-      .then((s) => { if (live) { setPrSettings(s); setSlaDraft(String(s.urgentSlaHours)); } })
+      .then((s) => { if (live) { setPrSettings(s); setSlaDraft(String(s.urgentSlaHours)); setStoreDraft(s.storeName ?? ''); } })
       .catch((e) => { if (live) setPrSettingsError(e instanceof Error ? e.message : 'Failed to load procurement settings'); });
     return () => { live = false; };
   }, [tab]);
@@ -458,6 +462,7 @@ export default function Settings() {
       const saved = await api<ProcurementSettings>('/procurement/settings', { method: 'PUT', body: patch });
       setPrSettings(saved);
       setSlaDraft(String(saved.urgentSlaHours));
+      setStoreDraft(saved.storeName ?? '');
       setPrSettingsMsg('Procurement settings saved.');
     } catch (e) {
       setPrSettingsError(e instanceof Error ? e.message : 'Failed to save procurement settings');
@@ -1425,6 +1430,32 @@ export default function Settings() {
               <p className="text-xs text-gray-500 mt-2">
                 A URGENT purchase request that waits longer than this at one approval step tells the next approvers and the requester.
                 Calendar hours. It never skips a step and never approves. NORMAL requests have no clock.
+              </p>
+            </div>
+            <div className="border-t border-gray-100 pt-4">
+              <label htmlFor="settings-store-name" className="block text-xs text-gray-500 mb-1">Store name (single store, ND-6)</label>
+              <div className="flex items-end gap-3">
+                <Input
+                  id="settings-store-name"
+                  type="text"
+                  maxLength={120}
+                  placeholder="Administration store"
+                  value={storeDraft}
+                  disabled={prSettingsBusy}
+                  onChange={(e) => setStoreDraft(e.target.value)}
+                  className="w-64"
+                />
+                <Button
+                  variant="ghost"
+                  disabled={prSettingsBusy}
+                  onClick={() => void savePrSettings({ storeName: storeDraft })}
+                >
+                  Save
+                </Button>
+              </div>
+              <p className="text-xs text-gray-500 mt-2">
+                The one store pickup notices point to: “Collect them from the …”. Leave blank for “Administration store”.
+                There is one store; a second store gets its own table later (D13, not now).
               </p>
             </div>
           </div>

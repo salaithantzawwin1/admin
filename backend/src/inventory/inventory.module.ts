@@ -1,4 +1,4 @@
-import { Module, OnModuleInit } from '@nestjs/common';
+import { Module, OnModuleInit, forwardRef } from '@nestjs/common';
 import { MulterModule } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { AuthModule } from '../auth/auth.module';
@@ -6,11 +6,13 @@ import { WorkflowModule } from '../workflow/workflow.module';
 import { WorkflowService } from '../workflow/workflow.service';
 import { SuppliersModule } from '../suppliers/suppliers.module';
 import { InventoryController } from './inventory.controller';
+import { ProcurementModule } from '../procurement/procurement.module';
 import { InventoryService } from './inventory.service';
 
 @Module({
   // ScheduleModule.forRoot() lives in AppModule (single scheduler app-wide)
-  imports: [AuthModule, WorkflowModule, MulterModule.register({ storage: memoryStorage() }), SuppliersModule],
+  // ProcurementModule (P3-7): the single-store name the pickup notices use.
+  imports: [AuthModule, WorkflowModule, MulterModule.register({ storage: memoryStorage() }), SuppliersModule, forwardRef(() => ProcurementModule)],
   controllers: [InventoryController],
   providers: [InventoryService],
   exports: [InventoryService], // GRN receiving (procurement P3) posts stock via the shared engine

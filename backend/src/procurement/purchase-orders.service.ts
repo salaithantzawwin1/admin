@@ -6,7 +6,7 @@ import { InventoryService } from '../inventory/inventory.service';
 import { BudgetService } from '../budget/budget.service';
 import { AssetsService } from '../assets/assets.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { ProcurementSettingsService } from './procurement-settings.service';
+import { ProcurementSettingsService, storeNameOrDefault } from './procurement-settings.service';
 import { Actor } from '../org/org.service';
 import { normalizePurchaseType } from './purchase-types';
 
@@ -596,7 +596,7 @@ export class PurchaseOrdersService {
         // the requester only ever sees "approved", then silence — say plainly
         // that what they asked for has physically arrived and where it is
         body: collectable > 0
-          ? `Your order has arrived: ${grnNumber} accepted ${collectable} item(s) from ${po.poNumber}. Collect them from the Administration store.`
+          ? `Your order has arrived: ${grnNumber} accepted ${collectable} item(s) from ${po.poNumber}. Collect them from the ${storeNameOrDefault((await this.procurementSettings.get()).storeName)}.`
           : `Your order has arrived: ${grnNumber} recorded the service bought on ${po.poNumber}. Nothing needs collecting — the Administration office will confirm it with you.`,
         link: `/requests/${pr.request.id}`, requestId: pr.request.id,
       });

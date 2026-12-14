@@ -7,6 +7,7 @@ import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.module';
 import { NumberingService } from '../numbering/numbering.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { ProcurementSettingsService, storeNameOrDefault } from '../procurement/procurement-settings.service';
 import { AuditService } from '../audit/audit.service';
 import { WorkflowService } from '../workflow/workflow.service';
 import { PermissionsService } from '../auth/permissions.service';
@@ -34,6 +35,20 @@ const SUPPLY_CHAIN_SELECT = {
 
 @Injectable()
 export class InventoryService {
+  // P3-7 (ND-6): cached store name for the pickup notices. Read once lazily
+  // (the settings row) and refreshed by get(); notices are best-effort text,
+  // so a stale read is harmless and a failed read falls back to the default.
+  private storeCache: string | null = null;
+  private async storeName(): Promise<string> {
+    if (this.storeCache === null) {
+      try {
+        this.storeCache = (await this.procurementSettings.get()).storeName;
+      } catch {
+        this.storeCache = '';
+      }
+    }
+    return storeNameOrDefault(this.storeCache);
+  }
   constructor(
     private prisma: PrismaService,
     private numbering: NumberingService,
@@ -41,6 +56,8 @@ export class InventoryService {
     private audit: AuditService,
     private workflow: WorkflowService,
     private permissions: PermissionsService,
+    // P3-7 (ND-6): the one named store the pickup notices point to.
+    private procurementSettings: ProcurementSettingsService,
   ) {}
 
   // ---------- items master ----------
@@ -604,7 +621,7 @@ export class InventoryService {
     await this.notifications.notify({
       userId: doc.requesterId, type: 'SUPPLY_READY_FOR_PICKUP',
       title: `Ready to collect — ${doc.docNumber}`,
-      body: 'Your items are ready. Please collect them from the Administration store.',
+      body: `Your items are ready. Please collect them from the ${await this.storeName()}.`,
       link: `/requests/${requestId}`, requestId,
     });
     return { status: 'READY_FOR_PICKUP', readyAt: now };
@@ -1570,7 +1587,7 @@ export class InventoryService {
       await this.notifications.notify({
         userId: request.requesterId, type: 'SUPPLY_PICKUP_REMINDER',
         title: `Still waiting — ${request.docNumber}`,
-        body: `Your items have been ready for ${days} day${days === 1 ? '' : 's'}. Please collect them from the Administration store.`,
+        body: `Your items have been ready for ${days} day${days === 1 ? '' : 's'}. Please collect them from the ${await this.storeName()}.`,
         link: `/requests/${request.id}`, requestId: request.id,
       });
       if (days >= escalateDays && managers.length > 0) {

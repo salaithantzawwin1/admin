@@ -40,6 +40,7 @@ function makePrisma(opts: any = {}) {
     po: opts.po ?? null,
     poItems: opts.poItems ?? [],
     priorGrnAccepted: opts.priorGrnAccepted ?? [], // groupBy rows
+    storeName: opts.storeName ?? '', // P3-7: the configured single store name
     stockTx: [] as any[],
     balances: opts.balances ?? ({} as Record<string, number>),
     prismaOps: [] as any[],
@@ -155,7 +156,7 @@ function makeService(prisma: any, budget?: { checkTotals(perAccount: Map<string,
   const { PurchaseOrdersService } = require('../src/procurement/purchase-orders.service');
   const { InventoryService } = require('../src/inventory/inventory.service');
   // Real inventory engine over the spy prisma (applyTransaction path)
-  const inventory = new InventoryService(prisma, { log: async () => ({}) } as any, {} as any, {} as any, {} as any, {} as any, {} as any);
+  const inventory = new InventoryService(prisma, { log: async () => ({}) } as any, {} as any, {} as any, {} as any, {} as any, { get: async () => ({ storeName: '' }) } as any);
   return new PurchaseOrdersService(
     prisma,
     { log: async (entry: any) => { prisma.__state.auditRows.push(entry); return {}; } } as any,
@@ -164,7 +165,7 @@ function makeService(prisma: any, budget?: { checkTotals(perAccount: Map<string,
     budget ?? { checkTotals: async () => undefined }, // §9 hook: pass a stub/verdict per test
     { log: async () => ({}), registrationFailure: async () => undefined } as any, // assets (P3-6: no-op durable failure note)
     { notify: async () => undefined } as any, // notifications
-    { get: async () => ({ grnCustodianDefault: false }) } as any, // P3-3 settings
+    { get: async () => ({ grnCustodianDefault: false, storeName: (prisma.__state?.storeName ?? '') }) } as any, // P3-3 + P3-7 settings
   );
 }
 
@@ -687,6 +688,57 @@ async function main() {
     });
     const svc = makeService(prisma);
     assert.strictEqual(await svc.maybeCompletePr('pr-1', ACTOR), null);
+  });
+
+  // ---- P3-7 (ND-6): single named store setting ----
+
+  await test('P3-7: GRN pickup notice names the configured store', async () => {
+    const prisma = makePrisma({
+      po: { id: 'po-1', poNumber: 'PO-202610-0001', status: 'APPROVED', supplierId: 'sup-1',
+        purchaseRequest: { id: 'pr-1', request: { id: 'req-1', docNumber: 'PR-202610-0099', requesterId: 'req-user-1', requester: { fullName: 'Tester' } } } },
+      poItems: [{ id: 'poi-1', description: 'A4 paper', quantity: 2, unitPrice: 8000, inventoryItemId: 'itm-1' }],
+      balances: { 'itm-1': 0 },
+      storeName: 'Yangon Main Store',
+    });
+    const svc = makeService(prisma);
+    const notices: any[] = [];
+    (svc as any).notifications = { notify: async (n: any) => { notices.push(n); } };
+    (svc as any).assets = { registerFromGrnLine: async () => [], registrationFailure: async () => undefined };
+    await svc.createGrn('po-1', { items: [{ poItemId: 'poi-1', receivedQty: 2, acceptedQty: 2, disposition: 'INVENTORY' }] }, ACTOR);
+    const ready = notices.find((n) => n.type === 'SUPPLY_READY_FOR_PICKUP');
+    assert.ok(ready, 'a pickup notice must be sent');
+    assert.ok(ready.body.includes('Yangon Main Store'), 'the notice must name the configured store');
+    assert.ok(!ready.body.includes('Administration store'), 'the default text must not survive when a name is set');
+  });
+
+  await test('P3-7: blank store name falls back to Administration store', async () => {
+    const prisma = makePrisma({
+      po: { id: 'po-1', poNumber: 'PO-202610-0001', status: 'APPROVED', supplierId: 'sup-1',
+        purchaseRequest: { id: 'pr-1', request: { id: 'req-1', docNumber: 'PR-202610-0099', requesterId: 'req-user-1', requester: { fullName: 'Tester' } } } },
+      poItems: [{ id: 'poi-1', description: 'A4 paper', quantity: 2, unitPrice: 8000, inventoryItemId: 'itm-1' }],
+      balances: { 'itm-1': 0 },
+    });
+    const svc = makeService(prisma);
+    const notices: any[] = [];
+    (svc as any).notifications = { notify: async (n: any) => { notices.push(n); } };
+    (svc as any).assets = { registerFromGrnLine: async () => [], registrationFailure: async () => undefined };
+    await svc.createGrn('po-1', { items: [{ poItemId: 'poi-1', receivedQty: 2, acceptedQty: 2, disposition: 'INVENTORY' }] }, ACTOR);
+    const ready = notices.find((n) => n.type === 'SUPPLY_READY_FOR_PICKUP');
+    assert.ok(ready && ready.body.includes('Administration store'), 'blank must keep the default text');
+  });
+
+  await test('P3-7: store name is trimmed and capped, blank clears to the default', async () => {
+    const { parseProcurementSettings, storeNameOrDefault, MAX_STORE_NAME_LENGTH } = require('../src/procurement/procurement-settings.service');
+    const s1 = parseProcurementSettings(JSON.stringify({ storeName: '  Yangon Main Store  ' }));
+    assert.strictEqual(s1.storeName, 'Yangon Main Store', 'the name is trimmed');
+    const long = 'x'.repeat(MAX_STORE_NAME_LENGTH + 50);
+    const s2 = parseProcurementSettings(JSON.stringify({ storeName: long }));
+    assert.strictEqual(s2.storeName.length, MAX_STORE_NAME_LENGTH, 'the name is capped');
+    assert.strictEqual(storeNameOrDefault(''), 'Administration store');
+    assert.strictEqual(storeNameOrDefault('   '), 'Administration store');
+    assert.strictEqual(storeNameOrDefault('Other Store'), 'Other Store');
+    const s3 = parseProcurementSettings(JSON.stringify({ storeName: 42 }));
+    assert.strictEqual(s3.storeName, '', 'a non-string falls back to blank');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

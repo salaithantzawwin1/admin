@@ -100,7 +100,7 @@ function makeSvc(opts?: { balance?: number; unitPrice?: string | null }) {
   const env = makeEnv(opts);
   // suppliers / workflow / numbering are not touched by issueToAsset
   // ctor: prisma, numbering, notifications, audit, workflow, permissions
-  const svc = new InventoryService(env.prisma, {} as any, {} as any, env.audit, {} as any, {} as any);
+  const svc = new InventoryService(env.prisma, {} as any, {} as any, env.audit, {} as any, {} as any, { get: async () => ({ storeName: '' }) } as any);
   return { svc, env };
 }
 
