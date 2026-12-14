@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { Card, Empty } from './ui';
 import { pricingPending } from '../util/pricing';
+import { prStageLabel } from '../util/prStage';
 import { useLatestRequest } from '../util/latestRequest';
 
 // Purchase Request detail (procurement §5): required date, priority, budget
@@ -19,6 +20,8 @@ interface PrItem {
 }
 
 interface PrDetail {
+  /** ND-8/D16: derived spec stage name (server prStageOf) */
+  stage?: string;
   priority: string;
   requiredDate?: string | null;
   justification?: string | null;
@@ -63,6 +66,10 @@ export function PurchaseRequestPanel({ requestId }: { requestId: string }) {
             </div>
           )}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm mb-4">
+            <div>
+              <div className="text-gray-400 text-xs uppercase">Stage</div>
+              <div className="mt-1 font-medium">{prStageLabel(pr.stage, status)}</div>
+            </div>
             <div>
               <div className="text-gray-400 text-xs uppercase">Priority</div>
               <div className="mt-1 font-medium">{pr.priority === 'URGENT' ? '🔴 Urgent' : 'Normal'}</div>

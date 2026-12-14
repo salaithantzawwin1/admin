@@ -111,6 +111,52 @@ function makeService(prisma: any, ui: Partial<{ requesterPricing: boolean; showP
 
 const GOOD_ITEM = { description: 'A4 Paper', quantity: 10, unit: 'ream', estimatedUnitPrice: 8000 };
 
+/**
+ * ND-8 / D16 — spec stage names derived from the existing gate fields.
+ * The derivation is pure (prStageOf); the list/detail reads attach it.
+ * One row per stage the plan names, plus the no-PO fallback.
+ */
+async function testNd8Stages() {
+  const { prStageOf } = require('../src/procurement/procurement.service');
+  const cases: [string, any, string][] = [
+    ['draft (priced, gate not required)', { status: 'DRAFT', itReviewStatus: 'NOT_REQUIRED', revisionNo: 0, pricingPending: false }, 'draft'],
+    ['revision_required (IT returned)', { status: 'DRAFT', itReviewStatus: 'RETURNED', revisionNo: 0, pricingPending: false }, 'revision_required'],
+    ['revision_required (revised, IT re-pended)', { status: 'DRAFT', itReviewStatus: 'PENDING', revisionNo: 1, pricingPending: false }, 'revision_required'],
+    ['pending_estimation (blank lines)', { status: 'DRAFT', itReviewStatus: 'NOT_REQUIRED', revisionNo: 0, pricingPending: true }, 'pending_estimation'],
+    ['it_reviewed (gate pending, first pass)', { status: 'DRAFT', itReviewStatus: 'PENDING', revisionNo: 0, pricingPending: false }, 'it_reviewed'],
+    ['dept_approved (in approval)', { status: 'PENDING_APPROVAL', itReviewStatus: 'APPROVED', revisionNo: 0, pricingPending: false }, 'dept_approved'],
+    ['purchasing (approved, PO draft)', { status: 'APPROVED', poStatuses: ['DRAFT'] }, 'purchasing'],
+    ['purchasing (approved, no PO loaded)', { status: 'APPROVED' }, 'purchasing'],
+    ['partially_received', { status: 'APPROVED', poStatuses: ['PARTIALLY_RECEIVED'] }, 'partially_received'],
+    ['fully_received (all POs received)', { status: 'APPROVED', poStatuses: ['FULLY_RECEIVED', 'FULLY_RECEIVED'] }, 'fully_received'],
+    ['fully_received (received + closed)', { status: 'APPROVED', poStatuses: ['FULLY_RECEIVED', 'CLOSED'] }, 'fully_received'],
+    ['completed', { status: 'COMPLETED', poStatuses: ['FULLY_RECEIVED'] }, 'completed'],
+    ['rejected passes through', { status: 'REJECTED' }, 'rejected'],
+  ];
+  for (const [name, input, want] of cases) {
+    await test(`ND-8 stage: ${name} -> ${want}`, async () => {
+      assert.strictEqual(prStageOf(input), want);
+    });
+  }
+  await test('ND-8 stage: cancelled and closed pass through unchanged', async () => {
+    assert.strictEqual(prStageOf({ status: 'CANCELLED' }), 'cancelled');
+    assert.strictEqual(prStageOf({ status: 'CLOSED' }), 'closed');
+  });
+  await test('ND-8 stage: byRequest attaches the derived stage from the gate fields', async () => {
+    const prRow: any = {
+      id: 'pr-1', requestId: 'req-1', itReviewRequired: true, itReviewStatus: 'RETURNED',
+      revisionNo: 0, items: [{ id: 'i1', estimatedUnitPrice: 100 }], purchaseOrders: [],
+    };
+    const prisma = makePrisma({ pr: prRow });
+    const svc = makeService(prisma);
+    (svc as any).workflow = { canView: async () => false };
+    const out: any = await svc.byRequest('req-1', ACTOR as any);
+    assert.strictEqual(out.purchaseRequest.stage, 'revision_required');
+    assert.strictEqual(out.purchaseRequest.itReviewStatus, 'RETURNED', 'stored gate fields stay untouched');
+  });
+}
+
+
 async function main() {
   // ========================= 1) DTO validation contract =========================
   console.log('\n-- CreatePurchaseRequestDto validation contract (as the web form submits) --');
@@ -292,6 +338,8 @@ async function main() {
   });
 
   // ------------------------------------------------------------------ report
+  await testNd8Stages();
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length > 0) {
     for (const f of failures) console.error(`FAIL: ${f}`);

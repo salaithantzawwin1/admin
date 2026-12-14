@@ -29,6 +29,80 @@ export interface PrItemInput {
   assetId?: string;
 }
 
+/** ND-8 / D16 stage names (spec §9) — a pure derivation, never stored.
+ *  One place decides the name, so the API, the list page and the detail
+ *  panel always show the same word. The shared WorkflowStatus enum and
+ *  every stored row stay untouched; `stage` is computed on read from the
+ *  fields that already prove where the PR stands:
+ *   - document status (DRAFT / PENDING_APPROVAL / APPROVED / COMPLETED / …)
+ *   - the IT gate (itReviewStatus RETURNED means revision is required)
+ *   - whether every line carries an estimate (pricingPending)
+ *   - revisionNo (a returned PR that was revised again and re-pends is
+ *     still revision_required until IT re-approves it)
+ * `poStatuses` is optional: when the caller loaded the PR's PO statuses,
+ * the late stages follow the purchase order (purchasing /
+ * partially_received / completed); without it, APPROVED reads purchasing
+ * until the document itself flips to COMPLETED.
+ */
+export type PrStage =
+  | 'draft'
+  | 'revision_required'
+  | 'pending_estimation'
+  | 'it_reviewed'
+  | 'dept_approved'
+  | 'branch_approved'
+  | 'purchasing'
+  | 'partially_received'
+  | 'fully_received'
+  | 'completed'
+  | 'rejected'
+  | 'cancelled'
+  | 'closed';
+
+export function prStageOf(input: {
+  status: string;
+  itReviewStatus?: string | null;
+  revisionNo?: number | null;
+  pricingPending?: boolean;
+  poStatuses?: string[] | null;
+}): PrStage {
+  const { status, itReviewStatus, revisionNo } = input;
+  switch (status) {
+    case 'DRAFT': {
+      // an IT return that nobody has answered yet — and, once the requester
+      // revised it (revisionNo > 0) but IT has not re-approved, the same name:
+      // the PR is still waiting for its revision (test: revision loop memory)
+      const returned = itReviewStatus === 'RETURNED' || ((revisionNo ?? 0) > 0 && itReviewStatus === 'PENDING');
+      if (returned) return 'revision_required';
+      if (input.pricingPending) return 'pending_estimation';
+      if (itReviewStatus === 'PENDING') return 'it_reviewed';
+      return 'draft';
+    }
+    case 'PENDING_APPROVAL':
+      // the chain decides dept vs branch vs admin — no stored field proves
+      // which level is live, so the generic in-approval name is the honest one
+      return 'dept_approved';
+    case 'APPROVED': {
+      const pos = input.poStatuses ?? [];
+      if (pos.includes('PARTIALLY_RECEIVED')) return 'partially_received';
+      if (pos.length > 0 && pos.every((s) => ['FULLY_RECEIVED', 'CLOSED'].includes(s))) return 'fully_received';
+      return 'purchasing';
+    }
+    case 'COMPLETED':
+      return 'completed';
+    case 'REJECTED':
+      return 'rejected';
+    case 'CANCELLED':
+      return 'cancelled';
+    case 'CLOSED':
+      return 'closed';
+    default:
+      // SUBMITTED / IN_PROGRESS / ON_HOLD and anything unforeseen: the PR is
+      // on its way through approval, like PENDING_APPROVAL
+      return 'dept_approved';
+  }
+}
+
 export interface CreatePrInput {
   title?: string;
   justification: string; // spec §3.1 — always mandatory
@@ -276,10 +350,29 @@ export class ProcurementService {
         include: {
           requester: { select: { id: true, fullName: true } },
           department: { select: { id: true, name: true } },
-          purchaseRequest: { include: { items: true } },
+          purchaseRequest: {
+            include: {
+              items: true,
+              purchaseOrders: { select: { status: true } },
+            },
+          },
         },
       }),
     ]);
+    // ND-8/D16: the spec stage name (derived, never stored) rides along so
+    // the list page shows the same word the detail panel shows.
+    for (const row of rows as any[]) {
+      const pr = row.purchaseRequest;
+      if (pr && row.docType === 'PURCHASE_REQUEST') {
+        pr.stage = prStageOf({
+          status: row.status,
+          itReviewStatus: pr.itReviewStatus,
+          revisionNo: pr.revisionNo,
+          pricingPending: (pr.items ?? []).some((i: any) => !(Number(i.estimatedUnitPrice) > 0)),
+          poStatuses: (pr.purchaseOrders ?? []).map((p: any) => p.status),
+        });
+      }
+    }
     return { items: rows, total, page: params.page, pageSize: params.pageSize };
   }
 
@@ -326,6 +419,7 @@ export class ProcurementService {
     const pr = await this.prisma.purchaseRequest.findUnique({
       where: { requestId },
       include: {
+        purchaseOrders: { select: { status: true } },
         items: {
           orderBy: { id: 'asc' },
           include: {
@@ -335,7 +429,24 @@ export class ProcurementService {
         },
       },
     });
-    return { ...request, purchaseRequest: pr };
+    return {
+      ...request,
+      purchaseRequest: pr
+        ? {
+            ...pr,
+            // ND-8/D16: derived spec stage name (see prStageOf). PO statuses
+            // are loaded here only for the stage, so purchasing /
+            // partially_received / fully_received read correctly.
+            stage: prStageOf({
+              status: request.status,
+              itReviewStatus: pr.itReviewStatus,
+              revisionNo: pr.revisionNo,
+              pricingPending: (pr.items ?? []).some((i: any) => !(Number(i.estimatedUnitPrice) > 0)),
+              poStatuses: (pr.purchaseOrders ?? []).map((p: any) => p.status),
+            }),
+          }
+        : pr,
+    };
   }
 
   /**

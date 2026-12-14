@@ -7,6 +7,7 @@ import { BudgetBlockedModal, budgetBlockFrom, type BudgetBlock } from '../compon
 import { fmtDate } from '../util/yangonTime';
 import { toast } from '../components/Toast';
 import { pricingPending } from '../util/pricing';
+import { prStageLabel } from '../util/prStage';
 import { useLatestRequest } from '../util/latestRequest';
 
 // ---------------------------------------------------------------------------
@@ -49,6 +50,8 @@ interface PrRow {
     /** P3-1: parallel IT technical review gate (D16) */
     itReviewRequired?: boolean;
     itReviewStatus?: string;
+    /** ND-8/D16: derived spec stage name (server prStageOf) */
+    stage?: string;
     revisionNo?: number;
     items: PrItem[];
   } | null;
@@ -319,7 +322,7 @@ export default function Procurement() {
                   </td>
                   <td className="px-4 py-3 text-center">
                     <Badge color={awaitsPricing(r) ? 'yellow' : awaitsItReview(r) ? 'orange' : STATUS_COLORS[r.status] ?? 'gray'}>
-                      {awaitsPricing(r) ? 'Awaiting price' : awaitsItReview(r) ? 'IT review' : r.status}
+                      {awaitsPricing(r) ? 'Awaiting price' : awaitsItReview(r) ? 'IT review' : prStageLabel(r.purchaseRequest?.stage, r.status)}
                     </Badge>
                     {awaitsItReview(r) && itQueue.some((q) => q.id === r.id) && (
                       <button className="block mt-1 mx-auto text-xs text-blue-600 hover:underline" onClick={() => { setItReviewFor(r); setItComment(''); setItError(''); }}>
