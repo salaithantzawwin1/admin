@@ -346,3 +346,21 @@ production). Production deploy still needs separate approval.**
   version list + restore verified via API, test bodies restored
   (introduction = <p>D15 test</p>). Human real-keyboard check in a
   visible browser is still pending (preview panel has no OS focus).
+
+## Follow-up: version retention cap + feedback counts (Testing DONE)
+
+- Version history retention cap: MANUAL_VERSION_CAP = 50 per
+  manual page. Every snapshot (update and restore) runs through
+  createVersionAndPrune, which deletes the oldest versions beyond
+  50. Verified on :8030: 55 saves on introduction left exactly 50
+  versions; DB count = 50.
+- Feedback counts on Manual Pages: listAll now merges
+  feedbackHelpful / feedbackNotHelpful counts from the audit log
+  (MANUAL_FEEDBACK_HELPFUL / MANUAL_FEEDBACK_NOT_HELPFUL, grouped by
+  recordId) and the chapters screen shows "👍 n · 👎 n" when a page
+  has any vote. Verified on :8030 after one test vote on
+  introduction (👍 1 · 👎 0 shown; unvoted pages show nothing).
+- manual.test.ts 64 checks passed (cap at 50, oldest pruned first,
+  counts on the manage list, zero counts when unvoted).
+  Frontend typecheck passes. Test body restored
+  (introduction = <p>D15 test</p>). Production :80 untouched.

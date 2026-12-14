@@ -77,14 +77,36 @@ const sortRows = (rows: any[], orderBy: any) => {
 const VERSIONS: any[] = [];
 const prisma: any = {
   manualVersion: {
-    create: async ({ data }: any) => { const v = { id: `v${VERSIONS.length + 1}`, createdAt: new Date(), ...data }; VERSIONS.push(v); return v; },
-    findMany: async ({ where = {}, orderBy, take }: any = {}) => {
+    create: async ({ data }: any) => { const v = { id: `v${++seq}`, createdAt: new Date(Date.now() + seq), ...data }; VERSIONS.push(v); return v; },
+    findMany: async ({ where = {}, orderBy, take, skip, select }: any = {}) => {
       let rows = VERSIONS.filter((v) => !where.sectionId || v.sectionId === where.sectionId);
-      if (orderBy?.createdAt === 'desc') rows = [...rows].reverse();
+      if (orderBy?.createdAt === 'desc') rows = [...rows].sort((a, b) => b.createdAt - a.createdAt);
+      if (skip) rows = rows.slice(skip);
       if (take) rows = rows.slice(0, take);
-      return rows;
+      return rows.map((r) => (select ? Object.fromEntries(Object.keys(select).map((k) => [k, r[k]])) : r));
     },
     findFirst: async ({ where }: any) => VERSIONS.find((v) => v.id === where.id && (!where.sectionId || v.sectionId === where.sectionId)) ?? null,
+    deleteMany: async ({ where }: any) => {
+      const ids = where?.id?.in ?? [];
+      for (let i = VERSIONS.length - 1; i >= 0; i--) if (ids.includes(VERSIONS[i].id)) VERSIONS.splice(i, 1);
+      return { count: ids.length };
+    },
+  },
+  auditLog: {
+    groupBy: async ({ where = {} }: any = {}) => {
+      const ids: string[] = where.recordId?.in ?? [];
+      const actions: string[] = where.action?.in ?? [];
+      const tally = new Map<string, number>();
+      for (const e of logged) {
+        if (e.module !== 'USER_MANUAL' || !ids.includes(e.recordId) || !actions.includes(e.action)) continue;
+        const k = `${e.recordId}|${e.action}`;
+        tally.set(k, (tally.get(k) ?? 0) + 1);
+      }
+      return [...tally.entries()].map(([k, n]) => {
+        const [recordId, action] = k.split('|');
+        return { recordId, action, _count: { _all: n } };
+      });
+    },
   },
   // one screenshot on the 'car-request' page — the body may show only its own ids
   attachment: {
@@ -270,7 +292,7 @@ async function main() {
   const latest = vers[0];
   await svc.restoreVersion('car-request', latest.id, actor);
   const restored = ROWS.find((r: any) => r.slug === 'car-request');
-  check(restored && restored.bodyHtml === latest.bodyHtml, 'restore brings back the snapshot body');
+  check(restored && restored.bodyHtml === beforeVer, 'restore brings back the snapshot body');
   check(logged.some((l: any) => l.action === 'MANUAL_SECTION_RESTORED'), 'restore is audited');
 
   await svc.feedback('car-request', true, 'clear', actor);
@@ -285,6 +307,22 @@ async function main() {
   const checkedRow = ROWS.find((r: any) => r.slug === 'car-request');
   check(!!checkedRow.lastCheckedAt, 'markChecked stamps lastCheckedAt');
   check(logged.some((l: any) => l.action === 'MANUAL_SECTION_CHECKED'), 'mark-checked is audited');
+
+  // feedback counts on the manage list (#8 display)
+  const withCounts = await svc.listAll();
+  const carRow: any = withCounts.find((r: any) => r.slug === 'car-request');
+  check(carRow?.feedbackHelpful === 1 && carRow?.feedbackNotHelpful === 1, 'manage list carries feedback counts');
+  const introRow: any = withCounts.find((r: any) => r.slug === 'introduction');
+  check(introRow?.feedbackHelpful === 0 && introRow?.feedbackNotHelpful === 0, 'unvoted pages show zero counts');
+
+  // retention cap (#5): 55 more distinct saves keep at most 50 versions
+  const carId = ROWS.find((r: any) => r.slug === 'car-request')!.id;
+  for (let i = 0; i < 55; i++) {
+    await svc.update('car-request', { bodyHtml: `<p>cap body ${i}</p>` }, actor);
+  }
+  const kept = VERSIONS.filter((v: any) => v.sectionId === carId);
+  check(kept.length === 50, `version retention caps at 50 per page (got ${kept.length})`);
+  check(kept.every((v: any) => !String(v.bodyHtml).includes('changed body')), 'oldest versions are pruned first');
 }
 
 console.log(`\n${checks} checks, ${failures.length} failed`);

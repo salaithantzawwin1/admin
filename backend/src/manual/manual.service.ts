@@ -44,7 +44,12 @@ export interface ManualPage {
   updatedAt: Date;
   updatedByName: string | null;
   lastCheckedAt?: Date | null;
+  feedbackHelpful?: number;
+  feedbackNotHelpful?: number;
 }
+
+/** Version history retention cap (#5): keep at most this many snapshots per page. */
+export const MANUAL_VERSION_CAP = 50;
 
 export interface ManualVersionRow {
   id: string;
@@ -187,14 +192,63 @@ export class ManualService {
   // ============================================================ manage (manual.manage)
 
   /** Every page, drafts included — the chapters screen. */
-  listAll(): Promise<ManualPage[]> {
-    return this.prisma.manualSection.findMany({
+  async listAll(): Promise<ManualPage[]> {
+    const sections = (await this.prisma.manualSection.findMany({
       select: {
         id: true, slug: true, parentId: true, titleEn: true, titleMm: true,
         order: true, status: true, updatedAt: true, updatedByName: true, lastCheckedAt: true,
       },
       orderBy: [{ parentId: 'asc' }, { order: 'asc' }, { titleEn: 'asc' }],
-    }) as unknown as Promise<ManualPage[]>;
+    })) as unknown as ManualPage[];
+    // Reader feedback counts (#8) for the chapters screen: the votes live
+    // in the audit log (recordId = section id), so count them here and
+    // merge onto each row. Missing audit table (old mock) degrades to 0.
+    const counts = new Map<string, { helpful: number; notHelpful: number }>();
+    if (sections.length > 0 && this.prisma.auditLog?.groupBy) {
+      try {
+        const rows = await this.prisma.auditLog.groupBy({
+          by: ['recordId', 'action'],
+          where: {
+            module: 'USER_MANUAL',
+            action: { in: ['MANUAL_FEEDBACK_HELPFUL', 'MANUAL_FEEDBACK_NOT_HELPFUL'] },
+            recordId: { in: sections.map((s) => s.id) },
+          },
+          _count: { _all: true },
+        });
+        for (const r of rows as { recordId: string | null; action: string; _count?: { _all?: number } }[]) {
+          if (!r.recordId) continue;
+          const cur = counts.get(r.recordId) ?? { helpful: 0, notHelpful: 0 };
+          const n = r._count?._all ?? 0;
+          if (r.action === 'MANUAL_FEEDBACK_HELPFUL') cur.helpful += n;
+          else cur.notHelpful += n;
+          counts.set(r.recordId, cur);
+        }
+      } catch { /* counts are a display extra; never fail the list */ }
+    }
+    return sections.map((s) => ({
+      ...s,
+      feedbackHelpful: counts.get(s.id)?.helpful ?? 0,
+      feedbackNotHelpful: counts.get(s.id)?.notHelpful ?? 0,
+    }));
+  }
+
+  /** Snapshot one version, then prune the oldest beyond the retention cap (#5). */
+  private async createVersionAndPrune(data: {
+    sectionId: string; titleEn: string; titleMm: string | null; bodyHtml: string;
+    status: string; savedById: string | null; savedByName: string | null;
+  }) {
+    if (!this.prisma.manualVersion?.create) return;
+    await this.prisma.manualVersion.create({ data });
+    if (!this.prisma.manualVersion.findMany || !this.prisma.manualVersion.deleteMany) return;
+    const beyond = await this.prisma.manualVersion.findMany({
+      where: { sectionId: data.sectionId },
+      select: { id: true },
+      orderBy: { createdAt: 'desc' },
+      skip: MANUAL_VERSION_CAP,
+    });
+    if (beyond.length > 0) {
+      await this.prisma.manualVersion.deleteMany({ where: { id: { in: beyond.map((v: { id: string }) => v.id) } } });
+    }
   }
 
   /** One page in any status — the editor loads drafts this way. */
@@ -279,17 +333,15 @@ export class ManualService {
       (dto.titleMm !== undefined && (dto.titleMm.trim() || null) !== (before.titleMm ?? null)) ||
       (dto.bodyHtml !== undefined && data.bodyHtml !== before.bodyHtml) ||
       (dto.status !== undefined && data.status !== before.status);
-    if (changed && this.prisma.manualVersion?.create) {
-      await this.prisma.manualVersion.create({
-        data: {
-          sectionId: before.id,
-          titleEn: before.titleEn,
-          titleMm: before.titleMm ?? null,
-          bodyHtml: before.bodyHtml,
-          status: before.status,
-          savedById: before.updatedById ?? null,
-          savedByName: before.updatedByName ?? null,
-        },
+    if (changed) {
+      await this.createVersionAndPrune({
+        sectionId: before.id,
+        titleEn: before.titleEn,
+        titleMm: before.titleMm ?? null,
+        bodyHtml: before.bodyHtml,
+        status: before.status,
+        savedById: before.updatedById ?? null,
+        savedByName: before.updatedByName ?? null,
       });
     }
     const after = await this.prisma.manualSection.update({ where: { slug }, data });
@@ -395,12 +447,10 @@ export class ManualService {
     if (!this.prisma.manualVersion) throw new NotFoundException('Version not found');
     const ver = await this.prisma.manualVersion.findFirst({ where: { id: versionId, sectionId: section.id } });
     if (!ver) throw new NotFoundException('Version not found');
-    await this.prisma.manualVersion.create({
-      data: {
-        sectionId: section.id, titleEn: section.titleEn, titleMm: section.titleMm ?? null,
-        bodyHtml: section.bodyHtml, status: section.status,
-        savedById: section.updatedById ?? null, savedByName: section.updatedByName ?? null,
-      },
+    await this.createVersionAndPrune({
+      sectionId: section.id, titleEn: section.titleEn, titleMm: section.titleMm ?? null,
+      bodyHtml: section.bodyHtml, status: section.status,
+      savedById: section.updatedById ?? null, savedByName: section.updatedByName ?? null,
     });
     const after = await this.prisma.manualSection.update({
       where: { slug },

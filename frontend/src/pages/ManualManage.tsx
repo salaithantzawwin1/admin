@@ -25,6 +25,8 @@ interface Row {
   updatedAt: string;
   updatedByName: string | null;
   lastCheckedAt?: string | null;
+  feedbackHelpful?: number;
+  feedbackNotHelpful?: number;
 }
 
 function isStale(lastCheckedAt?: string | null): boolean {
@@ -35,6 +37,7 @@ function isStale(lastCheckedAt?: string | null): boolean {
 
 const byOrder = (a: Row, b: Row) => a.order - b.order || a.titleEn.localeCompare(b.titleEn);
 const titleOf = (r: Row) => r.titleMm || r.titleEn;
+const feedbackTotal = (r: Row) => (r.feedbackHelpful ?? 0) + (r.feedbackNotHelpful ?? 0);
 
 export default function ManualManage() {
   const [rows, setRows] = useState<Row[]>([]);
@@ -203,6 +206,9 @@ export default function ManualManage() {
                       {chapter.status === 'PUBLISHED' ? 'Published' : 'Draft'}
                     </Badge>
                     {isStale(chapter.lastCheckedAt) && <Badge color="yellow">Stale</Badge>}
+                    {feedbackTotal(chapter) > 0 && (
+                      <span className="text-xs text-gray-500" title="Reader feedback">👍 {chapter.feedbackHelpful ?? 0} · 👎 {chapter.feedbackNotHelpful ?? 0}</span>
+                    )}
                   </div>
                   <div className="flex items-center gap-1">
                     {rowActions(chapter, chapters)}
@@ -227,6 +233,9 @@ export default function ManualManage() {
                             {page.status === 'PUBLISHED' ? 'Published' : 'Draft'}
                           </Badge>
                           {isStale(page.lastCheckedAt) && <Badge color="yellow">Stale</Badge>}
+                          {feedbackTotal(page) > 0 && (
+                            <span className="text-xs text-gray-500" title="Reader feedback">👍 {page.feedbackHelpful ?? 0} · 👎 {page.feedbackNotHelpful ?? 0}</span>
+                          )}
                         </div>
                         {rowActions(page, pages)}
                       </li>
