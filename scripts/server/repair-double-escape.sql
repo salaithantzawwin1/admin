@@ -48,14 +48,14 @@ END $$;
 -- prove the result: both must return 0
 SELECT 'manual left' AS what, count(*) AS rows
 FROM manual_sections
-WHERE "bodyHtml" LIKE '%&amp;amp;%' OR "bodyHtml" LIKE '%&amp;nbsp;%'
-   OR "bodyHtml" LIKE '%&amp;lt;%' OR "bodyHtml" LIKE '%&amp;gt;%'
-   OR "bodyHtml" LIKE '%&amp;quot;%';
+WHERE "bodyHtml" LIKE '%&amp;amp;%' OR "bodyHtml" LIKE '%&amp;amp;nbsp;%'
+   OR "bodyHtml" LIKE '%&amp;amp;lt;%' OR "bodyHtml" LIKE '%&amp;amp;gt;%'
+   OR "bodyHtml" LIKE '%&amp;amp;quot;%';
 
 SELECT 'announcements left' AS what, count(*) AS rows
 FROM announcements
-WHERE content LIKE '%&amp;amp;%' OR content LIKE '%&amp;nbsp;%'
-   OR content LIKE '%&amp;lt;%' OR content LIKE '%&amp;gt;%'
-   OR content LIKE '%&amp;quot;%';
+WHERE content LIKE '%&amp;amp;%' OR content LIKE '%&amp;amp;nbsp;%'
+   OR content LIKE '%&amp;amp;lt;%' OR content LIKE '%&amp;amp;gt;%'
+   OR content LIKE '%&amp;amp;quot;%';
 
 COMMIT;
