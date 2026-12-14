@@ -17,13 +17,48 @@ export interface ProcurementUiSettings {
   showPurchaseType: boolean;
   /** Req 3 — show the Budget code box on the PR form (default ON). */
   showBudgetCode: boolean;
+  /**
+   * Req 11 / P2-2 (ND-7) — how long a URGENT purchase request may sit at one
+   * approval level before the next approvers and the requester are told.
+   * Calendar hours. NORMAL requests have no clock.
+   */
+  urgentSlaHours: number;
 }
 
 export const DEFAULT_PROCUREMENT_SETTINGS: ProcurementUiSettings = {
   requesterPricing: true,
   showPurchaseType: true,
   showBudgetCode: true,
+  urgentSlaHours: 72,
 };
+
+/** The range the API and the settings form accept. */
+export const MIN_URGENT_SLA_HOURS = 1;
+export const MAX_URGENT_SLA_HOURS = 720;
+
+/**
+ * One parser for every reader (settings API and the workflow SLA cron), so a
+ * stored value can never mean two different things.
+ */
+export function parseProcurementSettings(value: string | null | undefined): ProcurementUiSettings {
+  if (!value) return { ...DEFAULT_PROCUREMENT_SETTINGS };
+  try {
+    const stored = JSON.parse(value) as Partial<ProcurementUiSettings>;
+    const hours = Number(stored.urgentSlaHours);
+    return {
+      // anything but an explicit false keeps the historic behaviour
+      requesterPricing: stored.requesterPricing !== false,
+      showPurchaseType: stored.showPurchaseType !== false,
+      showBudgetCode: stored.showBudgetCode !== false,
+      urgentSlaHours:
+        Number.isFinite(hours) && hours >= MIN_URGENT_SLA_HOURS && hours <= MAX_URGENT_SLA_HOURS
+          ? Math.round(hours)
+          : DEFAULT_PROCUREMENT_SETTINGS.urgentSlaHours,
+    };
+  } catch {
+    return { ...DEFAULT_PROCUREMENT_SETTINGS };
+  }
+}
 
 @Injectable()
 export class ProcurementSettingsService {
@@ -31,18 +66,7 @@ export class ProcurementSettingsService {
 
   async get(): Promise<ProcurementUiSettings> {
     const row = await this.prisma.systemSetting.findUnique({ where: { key: PROCUREMENT_SETTINGS_KEY } });
-    if (!row?.value) return { ...DEFAULT_PROCUREMENT_SETTINGS };
-    try {
-      const stored = JSON.parse(row.value) as Partial<ProcurementUiSettings>;
-      // anything but an explicit false keeps the historic behaviour
-      return {
-        requesterPricing: stored.requesterPricing !== false,
-        showPurchaseType: stored.showPurchaseType !== false,
-        showBudgetCode: stored.showBudgetCode !== false,
-      };
-    } catch {
-      return { ...DEFAULT_PROCUREMENT_SETTINGS };
-    }
+    return parseProcurementSettings(row?.value);
   }
 
   /** Shorthand for the create/update path. */
@@ -54,10 +78,15 @@ export class ProcurementSettingsService {
     const before = await this.get();
     const pick = (value: boolean | undefined, current: boolean) =>
       typeof value === 'boolean' ? value : current;
+    const hours = Number(dto.urgentSlaHours);
     const next: ProcurementUiSettings = {
       requesterPricing: pick(dto.requesterPricing, before.requesterPricing),
       showPurchaseType: pick(dto.showPurchaseType, before.showPurchaseType),
       showBudgetCode: pick(dto.showBudgetCode, before.showBudgetCode),
+      urgentSlaHours:
+        dto.urgentSlaHours !== undefined && Number.isFinite(hours)
+          ? Math.min(MAX_URGENT_SLA_HOURS, Math.max(MIN_URGENT_SLA_HOURS, Math.round(hours)))
+          : before.urgentSlaHours,
     };
     await this.prisma.systemSetting.upsert({
       where: { key: PROCUREMENT_SETTINGS_KEY },

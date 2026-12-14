@@ -647,6 +647,9 @@ model RequestDocument {
   workflowId   String?        @db.Uuid
   /// P2-1 (D4): when the current level started — the escalation clock
   levelEnteredAt DateTime?
+  /// P2-2: the level that already got the Urgent SLA notice — one per level
+  /// entry (cleared on submit / return)
+  slaEscalatedLevel Int?
   archivedAt   DateTime? // soft archive — cancelled >30d are hidden from default lists
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt

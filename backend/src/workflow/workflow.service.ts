@@ -8,6 +8,7 @@ import { AuditService } from '../audit/audit.service';
 import { EventsService } from '../events/events.service';
 import { Actor } from '../org/org.service';
 import { DepartmentHeadsService } from '../org/department-heads.service';
+import { PROCUREMENT_SETTINGS_KEY, parseProcurementSettings } from '../procurement/procurement-settings.service';
 
 const DOC_PREFIX: Record<string, string> = {
   GENERIC_REQUEST: 'GEN',
@@ -789,6 +790,8 @@ export class WorkflowService {
         // P2-1: freeze the resolved chain and start the level clock
         workflowId: workflow.id,
         levelEnteredAt: new Date(),
+        // P2-2: a resubmit starts a fresh Urgent SLA clock
+        slaEscalatedLevel: null,
         ...(routing.fallback ? { fallbackReason: routing.fallback.reason } : {}),
       },
     });
@@ -1172,7 +1175,7 @@ export class WorkflowService {
     const updated = await this.prisma.$transaction(async (tx) => {
       const r = await tx.requestDocument.update({
         where: { id },
-        data: { status: 'DRAFT', currentLevel: 0, levelEnteredAt: null },
+        data: { status: 'DRAFT', currentLevel: 0, levelEnteredAt: null, slaEscalatedLevel: null },
       });
       await tx.approvalAction.create({
         data: {
@@ -1538,6 +1541,77 @@ export class WorkflowService {
       });
     }
     if (stale.length > 0) console.log(`[workflow] escalated ${stale.length} stale request(s)`);
+  }
+
+  /**
+   * P2-2 (Req 11, ND-7): the Urgent SLA clock.
+   *
+   * A URGENT purchase request may sit `urgentSlaHours` (setting, default 72 —
+   * calendar hours) at one approval level. The next level's approvers and the
+   * requester are then told, ONCE per level entry. The request does not move:
+   * no level is skipped and nothing is auto-approved, so the original stage
+   * keeps tracking. NORMAL requests get no clock (ND-7), and the generic
+   * Level-1 escalation above is a separate mechanism that stays unchanged.
+   */
+  @Cron(CronExpression.EVERY_HOUR)
+  async escalateUrgentSla() {
+    const hours = await this.urgentSlaHours();
+    const cutoff = new Date(Date.now() - hours * 3600 * 1000);
+    const stale = await this.prisma.requestDocument.findMany({
+      where: {
+        status: 'PENDING_APPROVAL',
+        docType: 'PURCHASE_REQUEST',
+        levelEnteredAt: { lt: cutoff },
+        purchaseRequest: { priority: 'URGENT' },
+      },
+      select: {
+        id: true, docNumber: true, title: true, docType: true, currentLevel: true,
+        requesterId: true, workflowId: true, slaEscalatedLevel: true,
+      },
+      take: 50,
+    });
+    let sent = 0;
+    for (const request of stale) {
+      // one notice per level entry; the flag is written before the notify so a
+      // second run cannot send the same notice again
+      if (request.slaEscalatedLevel === request.currentLevel) continue;
+      const wf = await this.workflowForRequest({ id: request.id, docType: request.docType, workflowId: request.workflowId });
+      const step = wf?.steps.find((s) => s.level === request.currentLevel);
+      const next = wf?.steps.find((s) => s.level > request.currentLevel);
+      await this.prisma.requestDocument.update({
+        where: { id: request.id },
+        data: { slaEscalatedLevel: request.currentLevel },
+      });
+      if (next) {
+        await this.notifyApprovers(
+          request.id, next.level, 'ESCALATED',
+          `Urgent request ${request.docNumber} is past its SLA`,
+          `${request.title}: more than ${hours}h at level ${request.currentLevel} (${step?.roleName ?? 'approval'}) — needs a decision`,
+        );
+      }
+      await this.notifications.notify({
+        userId: request.requesterId, type: 'ESCALATED',
+        title: `Urgent request ${request.docNumber} is past its SLA`,
+        body: `Your urgent request has waited more than ${hours}h at level ${request.currentLevel}. ${next ? 'The next approvers have been told.' : 'It is with the last approver.'}`,
+        link: `/requests/${request.id}`, requestId: request.id,
+      });
+      await this.audit.log({
+        action: 'REQUEST_URGENT_SLA_ESCALATED', module: 'WORKFLOW', recordId: request.id,
+        newValue: {
+          docNumber: request.docNumber, level: request.currentLevel,
+          nextLevel: next?.level ?? null, hours, priority: 'URGENT',
+        },
+      });
+      sent++;
+    }
+    if (sent > 0) this.logger.log(`Urgent SLA: told the next approvers on ${sent} request(s) past ${hours}h`);
+    return sent;
+  }
+
+  /** P2-2: the Urgent SLA threshold from settings (default 72 calendar hours). */
+  private async urgentSlaHours(): Promise<number> {
+    const row = await this.prisma.systemSetting.findUnique({ where: { key: PROCUREMENT_SETTINGS_KEY } });
+    return parseProcurementSettings(row?.value).urgentSlaHours;
   }
 
   /**

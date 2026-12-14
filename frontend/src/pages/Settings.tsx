@@ -143,6 +143,8 @@ interface ProcurementSettings {
   requesterPricing: boolean;
   showPurchaseType: boolean;
   showBudgetCode: boolean;
+  /** P2-2 (ND-7): URGENT SLA in calendar hours */
+  urgentSlaHours: number;
 }
 
 export default function Settings() {
@@ -168,6 +170,8 @@ export default function Settings() {
   const [prSettingsMsg, setPrSettingsMsg] = useState('');
   const [prSettingsError, setPrSettingsError] = useState('');
   const [prSettingsBusy, setPrSettingsBusy] = useState(false);
+  // P2-2: the SLA box is edited then saved, so a half-typed number never saves
+  const [slaDraft, setSlaDraft] = useState('');
 
   // ---------- Monthly budgets (R7, design §9) state ----------
   interface BudgetRow { id: string; accountId: string; year: number; month: number; amount: string; note?: string | null; account?: { id: string; code?: string | null; name: string } | null; spent: number; remaining: number; usedPercent: number }
@@ -363,7 +367,7 @@ export default function Settings() {
     let live = true;
     setPrSettingsError('');
     api<ProcurementSettings>('/procurement/settings')
-      .then((s) => { if (live) setPrSettings(s); })
+      .then((s) => { if (live) { setPrSettings(s); setSlaDraft(String(s.urgentSlaHours)); } })
       .catch((e) => { if (live) setPrSettingsError(e instanceof Error ? e.message : 'Failed to load procurement settings'); });
     return () => { live = false; };
   }, [tab]);
@@ -373,6 +377,7 @@ export default function Settings() {
     try {
       const saved = await api<ProcurementSettings>('/procurement/settings', { method: 'PUT', body: patch });
       setPrSettings(saved);
+      setSlaDraft(String(saved.urgentSlaHours));
       setPrSettingsMsg('Procurement settings saved.');
     } catch (e) {
       setPrSettingsError(e instanceof Error ? e.message : 'Failed to save procurement settings');
@@ -1238,6 +1243,32 @@ export default function Settings() {
                 </span>
               </span>
             </label>
+            <div className="border-t border-gray-100 pt-4">
+              <label htmlFor="settings-urgent-sla" className="block text-xs text-gray-500 mb-1">Urgent SLA (hours, 1–720)</label>
+              <div className="flex items-end gap-3">
+                <Input
+                  id="settings-urgent-sla"
+                  type="number"
+                  min={1}
+                  max={720}
+                  value={slaDraft}
+                  disabled={prSettingsBusy}
+                  onChange={(e) => setSlaDraft(e.target.value)}
+                  className="w-32"
+                />
+                <Button
+                  variant="ghost"
+                  disabled={prSettingsBusy || !Number.isFinite(Number(slaDraft)) || Number(slaDraft) < 1}
+                  onClick={() => void savePrSettings({ urgentSlaHours: Number(slaDraft) })}
+                >
+                  Save
+                </Button>
+              </div>
+              <p className="text-xs text-gray-500 mt-2">
+                A URGENT purchase request that waits longer than this at one approval step tells the next approvers and the requester.
+                Calendar hours. It never skips a step and never approves. NORMAL requests have no clock.
+              </p>
+            </div>
           </div>
         )}
       </div>

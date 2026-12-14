@@ -87,6 +87,8 @@ class ProcurementSettingsDto {
   @IsOptional() @IsBoolean() requesterPricing?: boolean;
   @IsOptional() @IsBoolean() showPurchaseType?: boolean;
   @IsOptional() @IsBoolean() showBudgetCode?: boolean;
+  /** P2-2 (ND-7): URGENT SLA in calendar hours, 1–720. */
+  @IsOptional() @IsInt() @Min(1) @Max(720) urgentSlaHours?: number;
 }
 
 class AddRfqVendorDto {
