@@ -13,6 +13,7 @@ import type { ThreadsResponse } from './Messages';
 import { NavGlyph } from '../components/NavIcons';
 import { TicketImg, TicketLink } from '../components/TicketMedia';
 import { useLatestRequest } from '../util/latestRequest';
+import { mintPreviewUrl } from '../util/previewTicket';
 
 const CATEGORIES = ['GENERAL', 'OFFICE', 'FACILITY', 'TRANSPORT', 'MEETING_ROOM', 'MAINTENANCE', 'SAFETY', 'HOLIDAY', 'IT', 'EMERGENCY', 'OTHER'];
 const PRIORITIES = ['NORMAL', 'IMPORTANT', 'URGENT', 'EMERGENCY'];
@@ -967,6 +968,13 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
     departments: [], branches: [], users: [],
   });
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  // imperative handle so a pasted picture can be inserted at the caret
+  const editorApi = useRef<{ insertHtml: (html: string) => void } | null>(null);
+  // Pasted pictures on the CREATE form: the notice row does not exist yet,
+  // so they wait here (blob: placeholder in the body) until submit uploads
+  // them and swaps the placeholder for the stored path.
+  const pastQueue = useRef<File[]>([]);
+  const pastedBlobs = useRef(new Map<string, File>());
   const [uploadIds, setUploadIds] = useState<Announcement['id'][]>([]);
   // files already on the announcement (edit modal) / detail view
   const [existingFiles, setExistingFiles] = useState<Attachment[]>([]);
@@ -1000,18 +1008,22 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
       publishAt: publishDay ? `${publishDay}T09:00` : '', endAt: '', picks: emptyPicks(),
     });
     setPendingFiles([]);
+    pastQueue.current = [];
+    pastedBlobs.current.clear();
     setExistingFiles([]);
     setError('');
     setErrorCode('');
     setFormOpen(true);
   };
 
-  /** Upload files for a created/edited announcement (best-effort — name+content already saved). */
-  const uploadFiles = async (announcementId: string) => {
+  /** Upload files for a created announcement (best-effort — name+content already saved).
+   *  Returns the uploads that landed, so pasted pictures can be swapped into the body. */
+  const uploadFiles = async (announcementId: string, files: File[] = pendingFiles) => {
     // the notice is already saved, so a failed upload must be reported by name —
     // otherwise the admin believes the photo went out with it
     const failed: string[] = [];
-    for (const f of pendingFiles) {
+    const uploaded: { file: File; id: string }[] = [];
+    for (const f of files) {
       const fd = new FormData();
       fd.append('file', f);
       try {
@@ -1020,7 +1032,9 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
           headers: { Authorization: `Bearer ${getToken()}` },
           body: fd,
         });
-        if (!res.ok) failed.push(f.name);
+        const saved = res.ok ? ((await res.json().catch(() => null)) as { id: string } | null) : null;
+        if (saved?.id) uploaded.push({ file: f, id: saved.id });
+        else failed.push(f.name);
       } catch {
         failed.push(f.name);
       }
@@ -1030,6 +1044,60 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
       toast(
         `Announcement saved, but ${failed.length} file${failed.length === 1 ? '' : 's'} could not be uploaded: ${failed.join(', ')}`,
       );
+    }
+    return uploaded;
+  };
+
+  /**
+   * A picture pasted/dropped into the message editor (Step D-rest). It must
+   * be uploaded like any other file — the browser default embeds it as a
+   * data: URL, which the server drops and which overflows the content size
+   * limit. Editing: upload now and insert the stored path. Creating: the
+   * notice row does not exist yet, so queue the file behind a blob:
+   * placeholder; submit() uploads it and swaps in the stored path.
+   */
+  const pasteImage = async (file: File) => {
+    if (file.size > MAX_FILE_BYTES) {
+      toast(`Max 5 MB each — skipped ${file.name}`);
+      return;
+    }
+    const clean = file.name.replace(/["<>&]/g, '') || 'picture';
+    const targetId = editing?.id;
+    if (!targetId) {
+      if (pendingFiles.length + pastQueue.current.length >= 10) {
+        toast('Up to 10 files per announcement');
+        return;
+      }
+      const url = URL.createObjectURL(file);
+      pastedBlobs.current.set(url, file);
+      pastQueue.current.push(file);
+      editorApi.current?.insertHtml(
+        `<figure><img src="${url}" alt="${clean}" width="100%" /><figcaption>${clean}</figcaption></figure><p></p>`,
+      );
+      return;
+    }
+    if (existingFiles.length >= 10) {
+      toast('Up to 10 files per announcement');
+      return;
+    }
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch(`/api/attachments/upload?announcementId=${targetId}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getToken()}` },
+        body: fd,
+      });
+      if (!res.ok) throw new Error(`Upload failed (${res.status})`);
+      const saved = (await res.json()) as { id: string };
+      const path = `/api/attachments/${saved.id}/download`;
+      const preview = await mintPreviewUrl(path).catch(() => '');
+      editorApi.current?.insertHtml(
+        `<figure><img src="${preview || path}" data-src-path="${path}" alt="${clean}" width="100%" /><figcaption>${clean}</figcaption></figure><p></p>`,
+      );
+      setExistingFiles((prev) => [...prev, { id: saved.id, filename: file.name, size: file.size, mimeType: file.type || 'image/png' }]);
+    } catch {
+      toast(`Could not upload ${file.name}`, 'error');
     }
   };
 
@@ -1043,6 +1111,8 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
       picks: emptyPicks(),
     });
     setPendingFiles([]);
+    pastQueue.current = [];
+    pastedBlobs.current.clear();
     setExistingFiles([]);
     const stillEdit = editFilesLatest.begin();
     api<Attachment[]>(`/attachments/announcement/${a.id}`).then((rows) => { if (stillEdit()) setExistingFiles(rows); }).catch(() => {});
@@ -1089,6 +1159,16 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
       setError(endAtFieldError);
       return;
     }
+    // a data: picture never survives the server sanitizer, and an oversize
+    // body came back as an opaque 400 — refuse both here, in plain words
+    if (/src=["']data:/i.test(form.content)) {
+      setError('A pasted picture is embedded in the message instead of uploaded — remove it and add the file again.');
+      return;
+    }
+    if (form.content.length > 20000) {
+      setError('The message is too long (server limit 20,000 characters) — shorten it and save again.');
+      return;
+    }
     setBusy(true); setError(''); setErrorCode('');
     try {
       const body: Record<string, unknown> = {
@@ -1103,7 +1183,20 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
         body.targets = picksToTargets(form.picks);
         const created = await api<{ id: string }>('/announcements', { method: 'POST', body });
         setUploadIds([created.id]);
-        await uploadFiles(created.id);
+        const uploaded = await uploadFiles(created.id, [...pendingFiles, ...pastQueue.current]);
+        pastQueue.current = [];
+        // swap each pasted picture's blob: placeholder for its stored path,
+        // then store the final body — the create above could not keep them
+        // (the notice owned no files yet, so the sanitizer dropped blob: srcs)
+        let finalContent = form.content;
+        for (const [url, file] of pastedBlobs.current) {
+          const hit = uploaded.find((u) => u.file === file);
+          if (hit) finalContent = finalContent.split(url).join(`/api/attachments/${hit.id}/download`);
+        }
+        pastedBlobs.current.clear();
+        if (finalContent !== form.content) {
+          await api(`/announcements/${created.id}`, { method: 'PATCH', body: { content: finalContent } });
+        }
       } else {
         if (form.endAt === '' && editing.endAt) body.endAt = null; // explicit clear
         else if (endAtUnchanged) delete body.endAt; // untouched — leave the stored one alone
@@ -1519,8 +1612,8 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
                 <div className="text-xs text-gray-500 mb-1">Message *</div>
                 {/* onImageSrc omitted: the editor mints preview tickets itself (D15-16),
     so a picture already in the body previews here too. */}
-<RichTextEditor value={form.content} onChange={(html) => setForm((f) => ({ ...f, content: html }))} />
-                <div className="text-xs text-gray-400 mt-1">Bold, italic, underline, headings, lists, and alignment are supported — Telegram shows plain text.</div>
+<RichTextEditor value={form.content} onChange={(html) => setForm((f) => ({ ...f, content: html }))} apiRef={editorApi} links emoji onImageFile={(f) => void pasteImage(f)} />
+                <div className="text-xs text-gray-400 mt-1">Bold, italic, underline, headings, lists, and alignment are supported — paste or drop a picture to insert it. Telegram shows plain text.</div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <Select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>

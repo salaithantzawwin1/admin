@@ -103,9 +103,18 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     setSaving(true);
     setError('');
     try {
+      const html = restoreStoredPaths(body);
+      // The server refuses bodies over 200,000 chars (UpdateSectionDto). A
+      // picture the browser embedded as a data: URL (paste before Step
+      // D-rest added upload-on-paste) blows straight past that and came
+      // back as an opaque 400 — say so here, before sending.
+      if (html.length > 200000) {
+        setError('This page body is too large to save. A picture may be embedded in the text instead of uploaded — remove it and add pictures with “Add screenshot”, or paste them into the editor (pasting uploads them now).');
+        return;
+      }
       await api(`/manual/manage/sections/${encodeURIComponent(slug)}`, {
         method: 'PATCH',
-        body: { titleEn, titleMm, bodyHtml: restoreStoredPaths(body), status },
+        body: { titleEn, titleMm, bodyHtml: html, status },
       });
       toast(status === 'PUBLISHED' ? 'Saved and published' : 'Saved as draft');
       onSaved();
@@ -176,9 +185,9 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           </div>
           <div>
             <span className="mb-1 block text-xs font-medium text-gray-600">Content</span>
-            <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} fonts />
+            <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} links emoji fonts colors onImageFile={(f) => void upload(f)} />
             <div className="mt-1.5 grid gap-1.5 rounded-md bg-blue-50 px-2.5 py-2 text-xs leading-5 text-blue-900 sm:grid-cols-2">
-              <p><strong>🖼 ပုံ:</strong> ပုံကို နှိပ်ပါ → Caption · စာပတ် (ဘယ်/ညာ/အလယ်) · ပုံအောက်စာ · အကျယ်။ ပုံနောက် စာပိုဒ်တွင် ရိုက်လျှင် စာ ပုံဘေးတွင် ပတ်နေမည်။</p>
+              <p><strong>🖼 ပုံ:</strong> ပုံကို နှိပ်ပါ → Caption · စာပတ် (ဘယ်/ညာ/အလယ်) · ပုံအောက်စာ · အကျယ်။ ပုံနောက် စာပိုဒ်တွင် ရိုက်လျှင် စာ ပုံဘေးတွင် ပတ်နေမည်။ ပုံကို paste လုပ်လျှင်လည်း upload ဖြစ်ပါသည်။</p>
               <p><strong>🔗 Link:</strong> စာကို ရွေးပါ → 🔗 Link ခလုတ်နှိပ် → URL ထည့်ပါ။ <strong>😀 Emoji:</strong> နှိပ်ပြီး ရွေးပါ။ <strong>Color:</strong> စာရွေးပြီး အရောင်ရွေးပါ။</p>
             </div>
           </div>

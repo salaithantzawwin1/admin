@@ -155,7 +155,11 @@ export function RichTextEditor({
   minHeight = 140,
   apiRef,
   onImageSrc,
+  links,
+  emoji,
   fonts,
+  colors,
+  onImageFile,
 }: {
   value: string;
   onChange: (html: string) => void;
@@ -169,8 +173,21 @@ export function RichTextEditor({
    * editor too. A caller may still pass its own resolver.
    */
   onImageSrc?: (path: string) => Promise<string>;
+  /** show the link popover (manual + announcements — decision 2). */
+  links?: boolean;
+  /** show the emoji picker (manual + announcements). */
+  emoji?: boolean;
   /** manual only: show the font picker (3 fixed options). Announcements never pass it. */
   fonts?: boolean;
+  /** manual only: show the font-colour palette. Announcements must never pass it. */
+  colors?: boolean;
+  /**
+   * A picture file pasted or dropped into the editor. The caller uploads it
+   * and inserts it at the caret, so the saved body only ever holds stored
+   * attachment paths — the browser default embeds the picture as a data:
+   * URL, which the server drops and which blows the body size limit first.
+   */
+  onImageFile?: (file: File) => void;
 }): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
   const synced = useRef(false);
@@ -213,11 +230,18 @@ export function RichTextEditor({
     if (!ref.current) return;
     for (const p of ref.current.querySelectorAll('p[data-below-hint]')) { if (p.textContent?.trim()) p.removeAttribute('data-below-hint'); }
     let html = ref.current.innerHTML;
-    if (html.includes('?ticket=')) {
+    // Defence in depth for pasted/dragged rich HTML whose pictures the caller
+    // did NOT upload (no onImageFile): a data: picture would be dropped by
+    // the sanitizer anyway, and its base64 bulk alone can overflow the body
+    // size limit — strip it here so the saved body stays small and honest.
+    // blob: placeholders are kept on purpose: the announcements create form
+    // swaps them for stored paths at submit (see Announcements.tsx).
+    if (html.includes('?ticket=') || html.includes('src="data:') || html.includes("src='data:")) {
       const doc = document.createElement('div');
       doc.innerHTML = html;
       for (const img of doc.querySelectorAll('img')) {
         const src = img.getAttribute('src') ?? '';
+        if (src.startsWith('data:')) { img.remove(); continue; }
         if (!src.includes('?ticket=')) continue;
         const path = img.dataset?.srcPath ?? previewPathFor(src);
         if (path) img.src = path;
@@ -406,6 +430,8 @@ export function RichTextEditor({
     const fig = wrapFigure(selectedImg);
     const cap = fig.querySelector('figcaption') ?? document.createElement('figcaption');
     if (!cap.isConnected) fig.append(cap);
+    // the caption IS the alt text (Step D-rest): one text, shown under the
+    // picture and read by screen readers — the two never drift apart
     cap.textContent = text;
     selectedImg.alt = text;
     emit();
@@ -477,20 +503,42 @@ export function RichTextEditor({
   const deleteImage = () => {
     if (!selectedImg) return;
     const block = findFigure(selectedImg);
-    const parent = block.parentElement;
+    // Neighbours captured BEFORE removal: the caret goes to the nearest
+    // remaining block — no replacement paragraph is added (Step D-rest).
+    const next = block.nextElementSibling;
+    const prev = block.previousElementSibling;
+    const root = ref.current;
     block.remove();
     selectImage(null);
-    if (parent) {
-      const p = document.createElement('p');
-      p.append(document.createElement('br'));
-      parent.append(p);
+    if (root) {
+      root.focus();
       const sel = window.getSelection();
-      sel?.removeAllRanges();
-      const range = document.createRange();
-      range.setStart(p, 0);
-      sel?.addRange(range);
+      if (sel) {
+        const range = document.createRange();
+        if (next) range.setStart(next, 0);
+        else if (prev) range.setStart(prev, prev.childNodes.length);
+        else range.setStart(root, 0);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        saveSelection();
+      }
     }
     emit();
+  };
+
+  // Pictures pasted/dropped into the editor go to the caller for upload
+  // (onImageFile) — the browser default would embed them as data: URLs,
+  // which the server drops and which overflow the saved-body size limit
+  // (the manual-save 400). Text pastes keep the default behaviour.
+  const imageFilesFrom = (dt: DataTransfer | null): File[] => {
+    if (!dt) return [];
+    const files = Array.from(dt.files).filter((f) => f.type.startsWith('image/'));
+    if (files.length) return files;
+    return Array.from(dt.items)
+      .filter((i) => i.type.startsWith('image/'))
+      .map((i) => i.getAsFile())
+      .filter((f): f is File => !!f);
   };
 
   const onImgKeyDown = (e: React.KeyboardEvent) => {
@@ -535,9 +583,10 @@ export function RichTextEditor({
         <ToolBtn label="H3" title="Heading 3" onClick={() => cmd('formatBlock', '<h3>')} />
         <ToolBtn label="¶" title="Normal text" onClick={() => cmd('formatBlock', '<p>')} />
 
-        {fonts ? (
+        {links || emoji ? (
           <>
             <span className="w-px h-5 bg-gray-200 mx-1" />
+            {links ? (
             <div className="relative" onMouseDown={(e) => e.stopPropagation()}>
               <ToolBtn
                 label="🔗 Link"
@@ -568,6 +617,8 @@ export function RichTextEditor({
                 </div>
               ) : null}
             </div>
+            ) : null}
+            {emoji ? (
             <div className="relative" onMouseDown={(e) => e.stopPropagation()}>
               <ToolBtn
                 label="😀"
@@ -614,11 +665,13 @@ export function RichTextEditor({
                 </div>
               ) : null}
             </div>
+            ) : null}
           </>
         ) : null}
-        {fonts ? (
+        {fonts || colors ? (
           <>
             <span className="w-px h-5 bg-gray-200 mx-1" />
+            {fonts ? (
             <select
               aria-label="Font"
               title="အရင် စာကို ရွေးပါ — ရွေးထားသော စာပိုက်၏ Font ကို ပြောင်းရန်"
@@ -637,6 +690,8 @@ export function RichTextEditor({
                 </option>
               ))}
             </select>
+            ) : null}
+            {colors ? (
             <div className="relative" onMouseDown={(e) => e.stopPropagation()}>
               <button
                 type="button"
@@ -713,6 +768,7 @@ export function RichTextEditor({
                 </div>
               ) : null}
             </div>
+            ) : null}
           </>
         ) : null}
         <span className="w-px h-5 bg-gray-200 mx-1" />
@@ -734,7 +790,7 @@ export function RichTextEditor({
             <input
               key={selectedImg.dataset.srcPath ?? selectedImg.src}
               type="text"
-              defaultValue={selectedImg.closest('figure')?.querySelector('figcaption')?.textContent ?? selectedImg.alt}
+              defaultValue={selectedImg.alt || selectedImg.closest('figure')?.querySelector('figcaption')?.textContent || ''}
               placeholder="ပုံအောက် Caption စာ ရေးပါ — ဥပမာ: QR Code"
               aria-label="Caption"
               className="min-w-[160px] flex-1 rounded border border-gray-300 px-2 py-1 text-sm bg-white"
@@ -788,6 +844,21 @@ export function RichTextEditor({
         aria-multiline="true"
         className="px-3 py-2 text-sm text-gray-800 outline-none rich-content"
         style={{ minHeight }}
+        onPaste={(e) => {
+          if (!onImageFile) return;
+          const files = imageFilesFrom(e.clipboardData);
+          if (!files.length) return;
+          e.preventDefault();
+          files.forEach((f) => onImageFile(f));
+        }}
+        onDragOver={(e) => { if (onImageFile) e.preventDefault(); }}
+        onDrop={(e) => {
+          if (!onImageFile) return;
+          const files = imageFilesFrom(e.dataTransfer);
+          if (!files.length) return;
+          e.preventDefault();
+          files.forEach((f) => onImageFile(f));
+        }}
         onInput={() => { saveSelection(); emit(); }}
         onBlur={emit}
         onMouseUp={saveSelection}
