@@ -1485,10 +1485,10 @@ export default function Settings() {
                 </Button>
               </div>
               <p className="text-xs text-gray-500 mt-2">
-                The one currency procurement amounts are in (three letters, e.g. MMK). It is shown next to money on
-                purchase requests, purchase orders, quotations, invoices, payments, reports, inventory and spend
-                screens. It does not change car fleet fuel costs, maintenance parts and labour, or amounts on screens
-                that show no currency code. Changing it changes labels only — amounts already stored stay as they are.
+                One code (three letters, e.g. MMK), shown after money amounts on these screens only: purchase
+                requests, purchase orders, quotations, invoices, payments, purchase reports, inventory, spend, assets
+                and the Settings workflow and budget amounts. Every other money screen keeps its own label. Changing
+                it changes only these labels — amounts already stored stay as they are.
               </p>
             </div>
           </div>

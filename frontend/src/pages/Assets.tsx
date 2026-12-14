@@ -786,7 +786,7 @@ export default function Assets() {
     <div>
       <PageHeader
         title="Asset Register"
-        subtitle={`${rows.length} asset(s) · book value ${totalCost.toLocaleString()}`}
+        subtitle={`${rows.length} asset(s) · book value ${totalCost.toLocaleString()} ${currency}`}
         actions={
           tab === 'register' ? (
             <>
@@ -1336,7 +1336,7 @@ export default function Assets() {
                       <div className="text-xs text-gray-400">
                         {p.removedAt ? `removed ${p.removedAt.slice(0, 10)}` : `fitted ${p.installedAt.slice(0, 10)}`}
                         {p.component.purchaseCost
-                          ? ` · ${Number(p.component.purchaseCost).toLocaleString()} {currency} on this asset`
+                          ? ` · ${Number(p.component.purchaseCost).toLocaleString()} ${currency} on this asset`
                           : ''}
                         {p.note ? ` · ${p.note}` : ''}
                       </div>
