@@ -21,6 +21,9 @@ enum RoleName {
   /// P2-5 (ND-2): explicitly signs the top purchase band; resolved from the
   /// branch the requester's department sits in (Branch.headEmployeeId + backups)
   BRANCH_HEAD
+  /// P3-1 (ND-1): signs the parallel IT technical review gate for IT Category
+  /// purchases; resolved like DEPARTMENT_HEAD but scoped to the IT department
+  IT_HEAD
   PURCHASING
   FINANCE
   MANAGEMENT
@@ -2127,6 +2130,13 @@ model PurchaseRequest {
   purchaseReason String?
   /// the office supply request this PR was raised for (OSR → PR → PO → GRN chain)
   sourceSupplyRequestId String? @db.Uuid
+  /// P3-1 / D16 (ND-1): parallel IT technical review gate. Recomputed from the
+  /// line categories whenever lines are created/replaced/corrected in DRAFT;
+  /// submission to approval waits until the gate passes (or is not required).
+  itReviewRequired Boolean @default(false)
+  itReviewStatus   String  @default("NOT_REQUIRED") // NOT_REQUIRED | PENDING | APPROVED | RETURNED
+  /// P3-1 / D15: bumped on each edit after an IT RETURN (revision loop memory)
+  revisionNo       Int     @default(0)
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
 

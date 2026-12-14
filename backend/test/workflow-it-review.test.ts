@@ -1,0 +1,244 @@
+/**
+ * P3-1 (Req 5 / ND-1, design §13.4) — parallel IT technical review gate.
+ *
+ * Contract: lines whose Category is an IT Category Purchase trigger a
+ * parallel IT review (PurchaseRequest.itReviewRequired / itReviewStatus).
+ * The gate runs beside pricing (DRAFT queue), never as a workflow level:
+ * submission to approval waits until IT approves. IT "reject" is RETURN for
+ * revision (mandatory comment, never terminal); the revision edit snapshots
+ * the old lines and bumps revisionNo. Only IT heads (IT department chain /
+ * IT_HEAD holders) — or Administration on their behalf, recorded — may sign.
+ *
+ * Run:  cd backend && node -r ts-node/register/transpile-only test/workflow-it-review.test.ts
+ */
+const assert = require('assert');
+
+let passed = 0;
+const failures: string[] = [];
+function test(name: string, fn: () => void | Promise<void>) {
+  return Promise.resolve()
+    .then(fn)
+    .then(() => {
+      passed++;
+      console.log(`  \u2713 ${name}`);
+    })
+    .catch((e: unknown) => {
+      failures.push(`${name}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+      console.error(`  \u2717 ${name}\n    ${e instanceof Error ? e.message : e}`);
+    });
+}
+
+const REQUESTER = 'u-req';
+const IT_HEAD = 'u-ithead';
+const BACKUP = 'u-itbackup';
+const ADMIN = 'u-admin';
+const OTHER = 'u-other';
+
+const ROLES: Record<string, string[]> = {
+  [REQUESTER]: ['EMPLOYEE'],
+  [IT_HEAD]: ['EMPLOYEE'],
+  [BACKUP]: ['EMPLOYEE'],
+  [ADMIN]: ['ADMINISTRATION'],
+  [OTHER]: ['EMPLOYEE'],
+};
+
+/** A DRAFT PR document; purchaseRequest carries the gate + lines. */
+function makeDoc(gate: { itReviewRequired: boolean; itReviewStatus: string; revisionNo?: number } = { itReviewRequired: true, itReviewStatus: 'PENDING' }) {
+  return {
+    id: 'req-1', docNumber: 'PR-202612-9101', title: 'Purchase: laptops', docType: 'PURCHASE_REQUEST',
+    status: 'DRAFT', requesterId: REQUESTER, departmentId: 'dep-1',
+    purchaseRequest: {
+      id: 'pr-1',
+      ...gate, revisionNo: gate.revisionNo ?? 0,
+      items: [
+        { id: 'i1', description: 'Laptop', quantity: 2, unit: 'pc', estimatedUnitPrice: 900000, category: 'IT Equipment', accountId: null, assetId: null },
+      ],
+    },
+  };
+}
+
+function makePrisma(opts: { doc?: any; itHeads?: string[] } = {}) {
+  const doc = opts.doc ?? makeDoc();
+  const pr = doc.purchaseRequest;
+  const calls: any = { actions: [], prUpdates: [], docUpdates: [], audit: [] };
+  const prisma: any = {
+    requestDocument: {
+      findUnique: async () => doc,
+      findMany: async () => [],
+      update: async (a: any) => { calls.docUpdates.push(a.data); return { ...doc, ...a.data }; },
+      count: async () => 0,
+    },
+    purchaseRequest: {
+      findUnique: async () => pr,
+      update: async (a: any) => { calls.prUpdates.push(a.data); Object.assign(pr, a.data); return pr; },
+    },
+    approvalAction: {
+      create: async (a: any) => { calls.actions.push(a.data); return a.data; },
+    },
+    userRole: {
+      findMany: async (a: any) => {
+        if (a?.where?.userId) {
+          return (ROLES[a.where.userId] ?? []).map((name) => ({ role: { name } }));
+        }
+        return [];
+      },
+    },
+    notification: { findFirst: async () => null, create: async (a: any) => a.data },
+    $transaction: async (fn: any) => (typeof fn === 'function' ? fn(prisma) : Promise.all(fn.map((o: any) => o))),
+    __calls: calls,
+  };
+  const generic = () => ({
+    findUnique: async () => null,
+    findFirst: async () => null,
+    findMany: async () => [],
+    count: async () => 0,
+    create: async (a: any) => a?.data ?? null,
+    update: async (a: any) => a?.data ?? null,
+    updateMany: async () => ({ count: 1 }),
+    deleteMany: async () => ({ count: 0 }),
+  });
+  return new Proxy(prisma, {
+    get(target, prop) {
+      if (prop in target) return (target as any)[prop];
+      if (typeof prop !== 'string') return undefined;
+      const made = generic();
+      (target as any)[prop] = made;
+      return made;
+    },
+  });
+}
+
+function makeProcurement(prisma: any, itHeads: string[] = [IT_HEAD, BACKUP]) {
+  const { ProcurementService } = require('../src/procurement/procurement.service');
+  const heads = { itHeadUserIds: async () => itHeads };
+  const svc = new ProcurementService(
+    prisma,
+    { log: async (a: any) => { (prisma as any).__calls.audit.push(a); } } as any, // audit
+    {} as any, // numbering
+    {} as any, // permissions
+    { notify: async () => undefined, notifyMany: async () => undefined } as any, // notifications
+    { submit: async () => undefined } as any, // workflow (stub)
+    {} as any, // settings
+    heads as any,
+  );
+  return svc;
+}
+
+function makeWorkflow(prisma: any) {
+  const { WorkflowService } = require('../src/workflow/workflow.service');
+  const noop = async () => undefined;
+  const heads = {
+    headUserIds: async () => ['u-depthead'],
+    headDepartmentIds: async () => ['dep-1'],
+    headSource: async () => ({ userIds: ['u-depthead'], source: 'DEPARTMENT' }),
+    branchHeadUserIds: async () => [],
+    branchHeadDepartmentIds: async () => [],
+  };
+  const svc = new WorkflowService(prisma, {} as any, { notify: noop, notifyMany: noop } as any, { log: noop } as any, undefined, heads as any);
+  (svc as any).logger = { log: () => undefined, warn: () => undefined };
+  return svc;
+}
+
+const actor = (userId: string) => ({ userId, username: userId });
+
+async function main() {
+  console.log('\n-- Parallel IT review gate (P3-1, ND-1) --');
+
+  await test('the IT head approves: gate APPROVED, signature recorded as IT_HEAD', async () => {
+    const prisma = makePrisma();
+    await makeProcurement(prisma).approveItReview('req-1', 'Specs are fine', actor(IT_HEAD));
+    assert.strictEqual(prisma.__calls.prUpdates[0].itReviewStatus, 'APPROVED');
+    const action = prisma.__calls.actions[0];
+    assert.strictEqual(action.action, 'APPROVE');
+    assert.strictEqual(action.roleName, 'IT_HEAD');
+    assert.strictEqual(action.comment, 'Specs are fine');
+    assert.strictEqual(action.actingForId, null);
+  });
+
+  await test('IT "reject" is RETURN for revision (mandatory comment, never terminal)', async () => {
+    const prisma = makePrisma();
+    await makeProcurement(prisma).returnItReview('req-1', 'Need docking stations too', actor(IT_HEAD));
+    assert.strictEqual(prisma.__calls.prUpdates[0].itReviewStatus, 'RETURNED');
+    const action = prisma.__calls.actions[0];
+    assert.strictEqual(action.action, 'RETURN');
+    assert.strictEqual(prisma.__calls.audit.some((a: any) => a.action === 'PURCHASE_REQUEST_IT_REVIEW_RETURNED'), true);
+  });
+
+  await test('an IT decision without a comment is refused', async () => {
+    const prisma = makePrisma();
+    const svc = makeProcurement(prisma);
+    await assert.rejects(() => svc.approveItReview('req-1', '   ', actor(IT_HEAD)), /needs a comment/);
+    await assert.rejects(() => svc.returnItReview('req-1', '', actor(IT_HEAD)), /needs a comment/);
+    assert.strictEqual(prisma.__calls.actions.length, 0);
+  });
+
+  await test('a non-IT user cannot sign the gate', async () => {
+    const prisma = makePrisma();
+    await assert.rejects(() => makeProcurement(prisma).approveItReview('req-1', 'ok', actor(OTHER)), /Only the IT head/);
+    assert.strictEqual(prisma.__calls.actions.length, 0);
+  });
+
+  await test('the requester cannot review their own purchase request', async () => {
+    const prisma = makePrisma();
+    await assert.rejects(() => makeProcurement(prisma).approveItReview('req-1', 'ok', actor(REQUESTER)), /Only the IT head|cannot review your own/);
+  });
+
+  await test('Administration signs on behalf when no IT head is configured — recorded, not silent', async () => {
+    const prisma = makePrisma();
+    await makeProcurement(prisma, []).approveItReview('req-1', 'No IT head named', actor(ADMIN));
+    assert.strictEqual(prisma.__calls.actions[0].actingForId, null, 'nobody to act for — the audit still flags the fallback');
+    const audit = prisma.__calls.audit.find((a: any) => a.action === 'PURCHASE_REQUEST_IT_REVIEW_APPROVED');
+    assert.strictEqual(audit.newValue.fallback, 'IT_HEAD_MISSING');
+  });
+
+  await test('Administration signs on behalf of the on-turn IT head, recorded', async () => {
+    const prisma = makePrisma();
+    await makeProcurement(prisma).approveItReview('req-1', 'IT head away', actor(ADMIN));
+    assert.strictEqual(prisma.__calls.actions[0].actingForId, IT_HEAD);
+    const audit = prisma.__calls.audit.find((a: any) => a.action === 'PURCHASE_REQUEST_IT_REVIEW_APPROVED');
+    assert.strictEqual(audit.newValue.onBehalfOfDepartment, 'IT');
+    assert.strictEqual(audit.newValue.fallback, undefined);
+  });
+
+  await test('category trigger: IT word pends the gate, other categories do not', async () => {
+    const { ProcurementService } = require('../src/procurement/procurement.service');
+    const svc = new ProcurementService({} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any);
+    const trig = (cats: (string | null)[]) => (svc as any).itGateFor(cats.map((category) => ({ category })));
+    assert.deepStrictEqual(trig(['IT Equipment']), { itReviewRequired: true, itReviewStatus: 'PENDING' });
+    assert.deepStrictEqual(trig(['it hardware']), { itReviewRequired: true, itReviewStatus: 'PENDING' });
+    assert.deepStrictEqual(trig(['Stationery']), { itReviewRequired: false, itReviewStatus: 'NOT_REQUIRED' });
+    assert.deepStrictEqual(trig([null]), { itReviewRequired: false, itReviewStatus: 'NOT_REQUIRED' });
+  });
+
+  await test('submit waits for the IT gate: pending review blocks, approved passes', async () => {
+    const blocked = makePrisma();
+    await assert.rejects(() => makeWorkflow(blocked).submit('req-1', actor(REQUESTER)), /IT technical review is pending/);
+
+    const doc = makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' });
+    const ok = makePrisma({ doc });
+    ok.approvalWorkflow = {
+      findUnique: async () => ({ id: 'wf-1', active: true, steps: [{ level: 1, roleName: 'DEPARTMENT_HEAD' }] }),
+      findMany: async () => [{ id: 'wf-1', active: true, steps: [{ level: 1, roleName: 'DEPARTMENT_HEAD' }] }],
+      findFirst: async () => ({ id: 'wf-1', active: true, steps: [{ level: 1, roleName: 'DEPARTMENT_HEAD' }] }),
+    };
+    const signed = await makeWorkflow(ok).submit('req-1', actor(REQUESTER));
+    // the mock's auto-sign re-reads the stale DRAFT row, so assert on the
+    // submit transition itself: the document was moved to PENDING_APPROVAL
+    assert.ok(ok.__calls.docUpdates.some((d: any) => d.status === 'PENDING_APPROVAL'), JSON.stringify(ok.__calls.docUpdates));
+  });
+
+  await test('a RETURN from the approval chain now needs a comment (every step)', async () => {
+    const prisma = makePrisma();
+    await assert.rejects(() => makeWorkflow(prisma).returnToRequester('req-1', undefined, actor(IT_HEAD)), /required to return/);
+  });
+
+  await test('an already-reviewed gate cannot be reviewed again', async () => {
+    const prisma = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
+    await assert.rejects(() => makeProcurement(prisma).approveItReview('req-1', 'again', actor(IT_HEAD)), /already approved/);
+  });
+
+  console.log(`\nworkflow-it-review: ${passed} passed, ${failures.length} failed`);
+  if (failures.length) process.exit(1);
+}
+
+void main();

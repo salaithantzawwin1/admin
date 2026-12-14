@@ -46,6 +46,10 @@ interface PrRow {
     purchaseReason?: string | null;
     requiredDate?: string | null;
     budgetCode?: string | null;
+    /** P3-1: parallel IT technical review gate (D16) */
+    itReviewRequired?: boolean;
+    itReviewStatus?: string;
+    revisionNo?: number;
     items: PrItem[];
   } | null;
 }
@@ -84,6 +88,10 @@ const fmtMoney = (n: number) => n.toLocaleString(undefined, { maximumFractionDig
 /** A draft with a blank estimate sits in the pricing queue, not in approval. */
 const awaitsPricing = (r: PrRow) => r.status === 'DRAFT' && pricingPending(r.purchaseRequest?.items);
 
+/** P3-1: a DRAFT IT Category PR whose technical review is still open. */
+const awaitsItReview = (r: PrRow) =>
+  r.status === 'DRAFT' && r.purchaseRequest?.itReviewRequired === true && r.purchaseRequest.itReviewStatus === 'PENDING';
+
 interface CatalogItem {
   id: string;
   code: string;
@@ -104,6 +112,11 @@ export default function Procurement() {
   const [pricingFor, setPricingFor] = useState<PrRow | null>(null);
   // P2-4: a fully priced DRAFT still needs an Administration Category check
   const [categoryFor, setCategoryFor] = useState<PrRow | null>(null);
+  // P3-1: the parallel IT review decision (approve / return, comment mandatory)
+  const [itReviewFor, setItReviewFor] = useState<PrRow | null>(null);
+  const [itComment, setItComment] = useState('');
+  const [itBusy, setItBusy] = useState(false);
+  const [itError, setItError] = useState('');
   const canManage = hasPermission('procurement.manage');
 
   const loadLatest = useLatestRequest();
@@ -122,6 +135,27 @@ export default function Procurement() {
     setShowForm(false);
     if (searchParams.get('new')) setSearchParams({}, { replace: false });
     load();
+  };
+
+  /** P3-1: record the IT technical review decision (comment mandatory, §6.4). */
+  const decideItReview = async (decision: 'approve' | 'return') => {
+    const row = itReviewFor;
+    if (!row) return;
+    const comment = itComment.trim();
+    if (!comment) { setItError('A comment is required — the IT decision must say why.'); return; }
+    setItBusy(true); setItError('');
+    try {
+      const r = await api<{ success: boolean }>(`/procurement/requests/${row.id}/it-review/${decision}`, {
+        method: 'POST', body: { comment },
+      });
+      if (r.success) {
+        toast(`IT review ${decision === 'approve' ? 'approved' : 'returned'} — ${row.docNumber}`);
+        setItReviewFor(null); setItComment('');
+        load();
+      }
+    } catch (e) {
+      setItError(e instanceof Error ? e.message : 'IT review failed');
+    } finally { setItBusy(false); }
   };
 
   const pricingQueue = canManage ? rows.filter(awaitsPricing) : [];
@@ -146,6 +180,36 @@ export default function Procurement() {
         actions={hasPermission('procurement.create') ? <Button onClick={() => setShowForm(true)}>+ New Purchase Request</Button> : undefined}
       />
       {error && <div className="mb-4 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>}
+
+      {rows.filter(awaitsItReview).length > 0 && (
+        <Card className="mb-4">
+          <div className="p-5">
+            <h2 className="font-semibold text-gray-800 text-sm uppercase tracking-wide">
+              IT technical review ({rows.filter(awaitsItReview).length})
+            </h2>
+            <p className="text-xs text-gray-500 mt-1 mb-3">
+              IT Category purchase requests waiting for the IT head's technical review. Approval starts once IT approves.
+            </p>
+            <ul className="divide-y divide-gray-100">
+              {rows.filter(awaitsItReview).map((r) => (
+                <li key={r.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <div className="min-w-0">
+                    <Link to={`/requests/${r.id}`} className="text-blue-600 hover:underline font-medium">{r.docNumber}</Link>
+                    <span className="text-gray-600"> — {r.title}</span>
+                    <div className="text-xs text-gray-400">
+                      {r.requester?.fullName ?? '—'} · {(r.purchaseRequest?.items ?? []).filter((i) => /^it\b/i.test((i.category ?? '').trim()) || /\bIT\b/.test(i.category ?? '')).length} IT line(s)
+                      {r.purchaseRequest?.revisionNo ? ` · revision ${r.purchaseRequest.revisionNo}` : ''}
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button variant="ghost" onClick={() => { setItReviewFor(r); setItComment(''); setItError(''); }}>Review</Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </Card>
+      )}
 
       {pricingQueue.length > 0 && (
         <Card className="mb-4">
@@ -239,9 +303,14 @@ export default function Procurement() {
                     )}
                   </td>
                   <td className="px-4 py-3 text-center">
-                    <Badge color={awaitsPricing(r) ? 'yellow' : STATUS_COLORS[r.status] ?? 'gray'}>
-                      {awaitsPricing(r) ? 'Awaiting price' : r.status}
+                    <Badge color={awaitsPricing(r) ? 'yellow' : awaitsItReview(r) ? 'orange' : STATUS_COLORS[r.status] ?? 'gray'}>
+                      {awaitsPricing(r) ? 'Awaiting price' : awaitsItReview(r) ? 'IT review' : r.status}
                     </Badge>
+                    {awaitsItReview(r) && (
+                      <button className="block mt-1 mx-auto text-xs text-blue-600 hover:underline" onClick={() => { setItReviewFor(r); setItComment(''); setItError(''); }}>
+                        Review
+                      </button>
+                    )}
                     {canManage && awaitsPricing(r) && (
                       <button className="block mt-1 mx-auto text-xs text-blue-600 hover:underline" onClick={() => setPricingFor(r)}>
                         Set prices
@@ -290,6 +359,24 @@ export default function Procurement() {
           onClose={() => setCategoryFor(null)}
           onDone={() => { setCategoryFor(null); load(); }}
         />
+      )}
+      {itReviewFor && (
+        <Modal title={`IT technical review — ${itReviewFor.docNumber}`} onClose={() => setItReviewFor(null)}>
+          <p className="text-sm text-gray-600 mb-3">
+            {itReviewFor.title} — the IT head reviews the technical side only; categories and prices stay as the requester set them.
+          </p>
+          <label htmlFor="it-review-comment" className="text-xs text-gray-500 block mb-1">Comment * (required for both decisions)</label>
+          <Textarea id="it-review-comment" rows={3} placeholder="Approve reason, or what to fix before resubmit…" value={itComment} onChange={(e) => setItComment(e.target.value)} />
+          {itError && <p className="text-sm text-red-600 mt-2">{itError}</p>}
+          <div className="flex flex-wrap gap-2 justify-end mt-4">
+            <Button variant="danger" disabled={itBusy || !itComment.trim()} onClick={() => void decideItReview('return')}>
+              {itBusy ? 'Working…' : 'Return for revision'}
+            </Button>
+            <Button disabled={itBusy || !itComment.trim()} onClick={() => void decideItReview('approve')}>
+              Approve IT review
+            </Button>
+          </div>
+        </Modal>
       )}
     </div>
   );

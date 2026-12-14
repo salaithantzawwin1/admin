@@ -22,6 +22,11 @@ export class PrItemDto {
   @IsOptional() @IsString() assetId?: string;
 }
 
+/** P3-1: an IT review decision always carries its comment (spec §6.4). */
+export class ItReviewDecisionDto {
+  @IsString() @MinLength(1) @MaxLength(2000) comment!: string;
+}
+
 export class CreatePurchaseRequestDto {
   @IsOptional() @IsString() @MaxLength(200) title?: string;
   @IsString() @MinLength(1) @MaxLength(2000) justification!: string; // spec §3.1 — Purpose is always mandatory
@@ -299,6 +304,27 @@ export class ProcurementController {
   @RequirePermissions(PERMISSIONS.PROCUREMENT_CREATE)
   requestPricing(@Req() req, @Param('requestId') requestId: string) {
     return this.procurement.requestPricing(requestId, this.actor(req));
+  }
+
+  /**
+   * P3-1 (ND-1): DRAFT PRs with IT Category lines awaiting the parallel IT
+   * technical review. Visible to IT heads and Administration (on-behalf).
+   */
+  @Get('it-review/queue')
+  async itReviewQueue(@Req() req) {
+    return this.procurement.itReviewQueue(this.actor(req));
+  }
+
+  /** P3-1: IT head approves the technical review (comment mandatory). */
+  @Post('requests/:requestId/it-review/approve')
+  approveItReview(@Req() req, @Param('requestId') requestId: string, @Body() body: ItReviewDecisionDto) {
+    return this.procurement.approveItReview(requestId, body.comment, this.actor(req));
+  }
+
+  /** P3-1: IT head returns the PR for revision (comment mandatory — never terminal). */
+  @Post('requests/:requestId/it-review/return')
+  returnItReview(@Req() req, @Param('requestId') requestId: string, @Body() body: ItReviewDecisionDto) {
+    return this.procurement.returnItReview(requestId, body.comment, this.actor(req));
   }
 
   /** Procurement: fill the missing estimates and send the PR into approval. */

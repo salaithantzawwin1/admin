@@ -7,6 +7,7 @@ import { normalizePurchaseType } from './purchase-types';
 import { PermissionsService } from '../auth/permissions.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { WorkflowService } from '../workflow/workflow.service';
+import { DepartmentHeadsService } from '../org/department-heads.service';
 import { ProcurementSettingsService, ProcurementUiSettings } from './procurement-settings.service';
 
 /** Every WorkflowStatus value — the only statuses /procurement/requests filters by. */
@@ -62,6 +63,8 @@ export class ProcurementService {
     private notifications: NotificationsService,
     private workflow: WorkflowService,
     private settings: ProcurementSettingsService,
+    // optional: IT head resolution for the P3-1 gate (unit tests omit it)
+    private heads?: DepartmentHeadsService,
   ) {}
 
   /**
@@ -333,6 +336,193 @@ export class ProcurementService {
     return { ...request, purchaseRequest: pr };
   }
 
+  /**
+   * P3-1 (ND-1): does this PR need the parallel IT technical review? ND-1 —
+   * a Category flagged as an IT Category Purchase requires IT review. The
+   * line Category is free text (P2-4), so the trigger is an IT word in any
+   * line's category. Blank categories never trigger it (today's behaviour).
+   */
+  private itReviewTrigger(categories: (string | null | undefined)[]): boolean {
+    return categories.some((c) => {
+      const t = (c ?? '').trim();
+      return /^it\b/i.test(t) || /\bIT\b/.test(t);
+    });
+  }
+
+  /** Gate fields for a create/update payload (recomputed from the new lines). */
+  private itGateFor(items: { category?: string | null }[]): { itReviewRequired: boolean; itReviewStatus: string } {
+    const required = this.itReviewTrigger(items.map((i) => i.category));
+    return { itReviewRequired: required, itReviewStatus: required ? 'PENDING' : 'NOT_REQUIRED' };
+  }
+
+  /**
+   * P3-1: the IT heads who may sign the gate, primary first. A department
+   * without an IT head falls back to IT_HEAD role holders, then to nobody —
+   * callers record that (never silently skip) and Administration may sign
+   * on their behalf (ND-3).
+   */
+  private async itHeads(): Promise<string[]> {
+    if (this.heads?.itHeadUserIds) return this.heads.itHeadUserIds();
+    return [];
+  }
+
+  /** Active role names for a user (the IT gate authority check). */
+  private async roleNamesOf(userId: string): Promise<string[]> {
+    const rows = await this.prisma.userRole.findMany({
+      where: { userId, user: { status: 'ACTIVE' } },
+      select: { role: { select: { name: true } } },
+    });
+    return rows.map((r) => r.role.name as string);
+  }
+
+  /**
+   * P3-1 (ND-1, §13.4): the parallel IT technical review queue — DRAFT PRs
+   * whose lines carry an IT Category and whose gate is still PENDING. Like
+   * the pricing queue this is an independent queue against the same PR, so
+   * estimation and IT review proceed in parallel. Only IT heads (and
+   * Administration / SYSTEM_ADMIN, who may sign on their behalf) see it.
+   */
+  async itReviewQueue(actor: Actor) {
+    const heads = await this.itHeads();
+    const roles = await this.roleNamesOf(actor.userId);
+    const canSign = heads.includes(actor.userId)
+      || roles.includes('IT_HEAD')
+      || roles.includes('ADMINISTRATION')
+      || roles.includes('SYSTEM_ADMIN');
+    if (!canSign) return { items: [], total: 0 };
+    const rows = await this.prisma.requestDocument.findMany({
+      where: {
+        docType: 'PURCHASE_REQUEST',
+        status: 'DRAFT',
+        purchaseRequest: { itReviewRequired: true, itReviewStatus: 'PENDING' },
+      },
+      orderBy: { createdAt: 'asc' },
+      include: {
+        requester: { select: { id: true, fullName: true } },
+        purchaseRequest: { include: { items: true } },
+      },
+    });
+    return { items: rows, total: rows.length };
+  }
+
+  /** Who may sign the IT gate for this PR — heads, IT_HEAD holders, Administration on behalf, SYSTEM_ADMIN. */
+  private async itGateAuthority(requestId: string, actor: Actor) {
+    const request = await this.prisma.requestDocument.findUnique({
+      where: { id: requestId },
+      include: { purchaseRequest: { include: { items: true } } },
+    });
+    if (!request || request.docType !== 'PURCHASE_REQUEST' || !request.purchaseRequest) {
+      throw new NotFoundException('Purchase request not found');
+    }
+    if (request.status !== 'DRAFT') throw new BadRequestException('IT review applies only while the purchase request is a draft');
+    const pr = request.purchaseRequest;
+    if (!pr.itReviewRequired) throw new BadRequestException('This purchase request has no IT Category lines — IT review is not required');
+    const heads = await this.itHeads();
+    const roles = await this.roleNamesOf(actor.userId);
+    const isHead = heads.includes(actor.userId) || roles.includes('IT_HEAD');
+    const onBehalf = !isHead && (roles.includes('ADMINISTRATION') || roles.includes('SYSTEM_ADMIN'));
+    if (!isHead && !onBehalf) {
+      throw new ForbiddenException('Only the IT head (or Administration on their behalf) can review this purchase request');
+    }
+    if (request.requesterId === actor.userId && !onBehalf) {
+      throw new ForbiddenException('You cannot review your own purchase request');
+    }
+    return { request, pr, heads, onTurn: heads[0] ?? null, onBehalf };
+  }
+
+  /**
+   * P3-1: approve the IT technical review. The comment is mandatory (spec
+   * §6.4) and becomes the approval action's comment; the category lines stay
+   * read-only for IT (this method never touches them). When no IT head is
+   * configured the absence is recorded — Administration signing on behalf is
+   * an audited fallback, never a silent skip.
+   */
+  async approveItReview(requestId: string, comment: string, actor: Actor) {
+    const note = (comment ?? '').trim();
+    if (!note) throw new BadRequestException('An IT review approval needs a comment');
+    const { request, pr, onTurn, onBehalf } = await this.itGateAuthority(requestId, actor);
+    if (pr.itReviewStatus !== 'PENDING') {
+      throw new BadRequestException(`IT review is already ${pr.itReviewStatus.toLowerCase()}`);
+    }
+    const actingFor = onBehalf ? onTurn : null;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.purchaseRequest.update({
+        where: { id: pr.id },
+        data: { itReviewStatus: 'APPROVED' },
+      });
+      await tx.approvalAction.create({
+        data: {
+          requestId, level: 0, approverId: actor.userId,
+          action: 'APPROVE', comment: note, previousStatus: 'DRAFT', newStatus: 'DRAFT',
+          roleName: 'IT_HEAD', actingForId: actingFor,
+        },
+      });
+    });
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'PURCHASE_REQUEST_IT_REVIEW_APPROVED', module: 'PROCUREMENT', recordId: requestId,
+      oldValue: { itReviewStatus: 'PENDING', itReviewRequired: true },
+      newValue: {
+        docNumber: request.docNumber, itReviewStatus: 'APPROVED', comment: note,
+        actingFor: actingFor, onBehalfOfDepartment: onBehalf ? 'IT' : null,
+        ...(onTurn === null ? { fallback: 'IT_HEAD_MISSING' } : {}),
+      },
+    });
+    await this.notifications.notify({
+      userId: request.requesterId, type: 'SUBMITTED',
+      title: `IT review approved — ${request.docNumber}`,
+      body: `IT review passed: ${note}. You can submit the purchase request for approval now.`,
+      link: `/requests/${requestId}`, requestId,
+    });
+    return { success: true, itReviewStatus: 'APPROVED' };
+  }
+
+  /**
+   * P3-1: return the PR to the requester for revision (spec §6.4 — IT
+   * "reject" is RETURN, never terminal REJECT). The comment is mandatory and
+   * is what the requester acts on; the edit that follows snapshots the old
+   * lines (revision memory) and re-runs this gate.
+   */
+  async returnItReview(requestId: string, comment: string, actor: Actor) {
+    const note = (comment ?? '').trim();
+    if (!note) throw new BadRequestException('Returning a purchase request for revision needs a comment — the requester acts on it');
+    const { request, pr, onTurn, onBehalf } = await this.itGateAuthority(requestId, actor);
+    if (pr.itReviewStatus !== 'PENDING') {
+      throw new BadRequestException(`IT review is already ${pr.itReviewStatus.toLowerCase()}`);
+    }
+    const actingFor = onBehalf ? onTurn : null;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.purchaseRequest.update({
+        where: { id: pr.id },
+        data: { itReviewStatus: 'RETURNED' },
+      });
+      await tx.approvalAction.create({
+        data: {
+          requestId, level: 0, approverId: actor.userId,
+          action: 'RETURN', comment: note, previousStatus: 'DRAFT', newStatus: 'DRAFT',
+          roleName: 'IT_HEAD', actingForId: actingFor,
+        },
+      });
+    });
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'PURCHASE_REQUEST_IT_REVIEW_RETURNED', module: 'PROCUREMENT', recordId: requestId,
+      oldValue: { itReviewStatus: 'PENDING', itReviewRequired: true },
+      newValue: {
+        docNumber: request.docNumber, itReviewStatus: 'RETURNED', comment: note,
+        actingFor: actingFor, onBehalfOfDepartment: onBehalf ? 'IT' : null,
+        ...(onTurn === null ? { fallback: 'IT_HEAD_MISSING' } : {}),
+      },
+    });
+    await this.notifications.notify({
+      userId: request.requesterId, type: 'RETURNED',
+      title: `IT review returned — ${request.docNumber}`,
+      body: note,
+      link: `/requests/${requestId}`, requestId,
+    });
+    return { success: true, itReviewStatus: 'RETURNED' };
+  }
+
   /** DRAFT PR + items for the pricing actions; 404/400 guards shared. */
   private async prForPricing(requestId: string) {
     const request = await this.prisma.requestDocument.findUnique({
@@ -447,6 +637,11 @@ export class ProcurementService {
     const lines = items.map((i) => ({
       description: i.description, quantity: i.quantity, unit: i.unit ?? '', estimatedUnitPrice: i.price,
     }));
+    // P3-1: a corrected category (above) may move the PR in/out of IT scope —
+    // recompute the gate from the priced lines before submitting.
+    const gateAfterPricing = this.itGateFor(items.map((i) => ({ category: i.category })));
+    const gateChanged = gateAfterPricing.itReviewRequired !== pr.itReviewRequired
+      || (gateAfterPricing.itReviewRequired && gateAfterPricing.itReviewStatus !== pr.itReviewStatus);
     await this.prisma.$transaction([
       ...items.map((i) =>
         this.prisma.purchaseRequestItem.update({
@@ -454,6 +649,9 @@ export class ProcurementService {
           data: { estimatedUnitPrice: i.price, category: i.category },
         }),
       ),
+      ...(gateChanged
+        ? [this.prisma.purchaseRequest.update({ where: { id: pr.id }, data: gateAfterPricing })]
+        : []),
       this.prisma.requestDocument.update({
         where: { id: requestId },
         data: { description: this.describe(lines, pr.justification ?? undefined) },
@@ -534,6 +732,23 @@ export class ProcurementService {
         this.prisma.purchaseRequestItem.update({ where: { id: c.itemId }, data: { category: c.newValue } }),
       ),
     );
+    // P3-1 (§13.4 point 3, selective invalidation): a category change re-runs
+    // the IT gate from the corrected lines — into IT scope pends it anew,
+    // out of IT scope clears the requirement. An approved gate therefore
+    // lapses silently never: the correction audit below carries the reason.
+    if (corrections.length > 0) {
+      const after = pr.items.map((i) => {
+        const c = corrections.find((x) => x.itemId === i.id);
+        return c ? c.newValue : i.category;
+      });
+      const gate = this.itGateFor(after.map((category) => ({ category })));
+      await this.prisma.purchaseRequest.update({
+        where: { id: pr.id },
+        data: gate.itReviewRequired
+          ? (gate.itReviewStatus === 'PENDING' ? gate : { itReviewRequired: true, itReviewStatus: pr.itReviewStatus === 'APPROVED' ? 'APPROVED' : 'PENDING' })
+          : gate,
+      });
+    }
     for (const c of corrections) {
       await this.audit.log({
         userId: actor.userId, username: actor.username,
@@ -599,6 +814,7 @@ export class ProcurementService {
         budgetCode,
         purchaseType: purchase.purchaseType,
         purchaseReason: purchase.purchaseReason,
+        ...this.itGateFor(items),
         sourceSupplyRequestId: data.sourceSupplyRequestId || undefined,
         items: {
           create: items.map((it) => ({
@@ -641,9 +857,21 @@ export class ProcurementService {
     const ui = await this.settings.get();
     const pricingAllowed = await this.requesterPricingAllowed(data.items, opts.trustedPricing === true, ui);
     const items = this.normalizeItems(data.items, data.askForPricing !== true && pricingAllowed);
-    const pr = await this.prisma.purchaseRequest.findUnique({ where: { requestId } });
+    const pr = await this.prisma.purchaseRequest.findUnique({
+      where: { requestId },
+      include: { items: { orderBy: { id: 'asc' } } },
+    });
     if (!pr) throw new NotFoundException('Purchase request not found');
-    const previousItemCount = await this.prisma.purchaseRequestItem.count({ where: { purchaseRequestId: pr.id } });
+    const previousItemCount = (pr.items ?? []).length;
+    // P3-1 / §13.4 point 3 (revision with memory): snapshot the lines being
+    // replaced BEFORE the wholesale delete, so the RETURN → edit → resubmit
+    // loop keeps the prior values in the audit trail (oldValue full JSON).
+    const previousItems = (pr.items ?? []).map((i) => ({
+      description: i.description, quantity: i.quantity, unit: i.unit,
+      estimatedUnitPrice: i.estimatedUnitPrice === null ? null : Number(i.estimatedUnitPrice),
+      category: i.category, accountId: i.accountId, assetId: i.assetId,
+    }));
+    const wasReturned = pr.itReviewStatus === 'RETURNED';
 
     const header = this.validatePrHeader(data);
     const priority = header.priority;
@@ -665,6 +893,11 @@ export class ProcurementService {
           budgetCode,
           purchaseType: purchase.purchaseType,
           purchaseReason: purchase.purchaseReason ?? null,
+          // P3-1: re-run the gate from the new lines; an edit after an IT
+          // RETURN bumps the revision counter (D15) and re-pends the gate
+          // when the lines are still IT Category lines.
+          ...this.itGateFor(items),
+          ...(wasReturned ? { revisionNo: pr.revisionNo + 1 } : {}),
           items: {
             create: items.map((it) => ({
               description: it.description,
@@ -690,10 +923,10 @@ export class ProcurementService {
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'PURCHASE_REQUEST_UPDATED', module: 'PROCUREMENT', recordId: requestId,
-      // the items were replaced above — the old count has to be read before
-      // that write, or the audit trail claims nothing changed
-      oldValue: { items: previousItemCount },
-      newValue: { items: items.length },
+      // P3-1: full prior lines preserved (revision memory); the old count
+      // alone used to hide what the edit actually changed
+      oldValue: { items: previousItemCount, lines: previousItems, itReviewStatus: pr.itReviewStatus, revisionNo: pr.revisionNo },
+      newValue: { items: items.length, revisionNo: wasReturned ? pr.revisionNo + 1 : pr.revisionNo },
     });
 
     await this.notifyPricingNeeded(request, items);

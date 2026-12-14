@@ -37,6 +37,7 @@ const SUITES = [
   'workflow-inbox',
   'workflow-urgent-sla',
   'workflow-branch-head',
+  'workflow-it-review',
   'department-heads',
   'purchase-orders',
   'invoices',

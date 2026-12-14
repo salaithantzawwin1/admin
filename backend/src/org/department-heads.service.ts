@@ -65,6 +65,32 @@ export class DepartmentHeadsService {
     return dept?.branchId ? (snapshot.branchHeads.get(dept.branchId) ?? []) : [];
   }
 
+  /**
+   * P3-1 (ND-1): who may sign the parallel IT review gate — the heads of the
+   * IT department (named "IT…" — the org's technical department), resolved
+   * exactly like a department head (own → parent → branch fallback) but scoped
+   * to IT, plus active IT_HEAD role holders based in that department. A chosen
+   * IT head does not need the IT_HEAD role.
+   */
+  async itHeadUserIds(): Promise<string[]> {
+    const snapshot = await this.load();
+    const itDept = this.itDepartment(snapshot);
+    return itDept ? this.resolve(snapshot, itDept) : [];
+  }
+
+  /** Departments whose heads this user is (IT scope helper for the queue). */
+  async itHeadDepartmentIds(): Promise<string[]> {
+    const snapshot = await this.load();
+    const itDept = this.itDepartment(snapshot);
+    return itDept ? [itDept] : [];
+  }
+
+  private itDepartment(snapshot: Snapshot): string | null {
+    // Snapshot keeps ids only; the name check runs against the live row set
+    // loaded below via departmentsByName.
+    return snapshot.itDepartmentId ?? null;
+  }
+
   /** Departments this user is a resolved head of — the exact inbox scope. */
   async headDepartmentIds(userId: string): Promise<string[]> {
     const snapshot = await this.load();
@@ -82,6 +108,7 @@ export class DepartmentHeadsService {
       this.prisma.department.findMany({
         select: {
           id: true,
+          name: true,
           parentId: true,
           branchId: true,
           headEmployeeId: true,
@@ -121,8 +148,8 @@ export class DepartmentHeadsService {
           })
         : [],
       this.prisma.userRole.findMany({
-        where: { role: { name: 'DEPARTMENT_HEAD' }, user: { status: 'ACTIVE' } },
-        select: { userId: true, user: { select: { employee: { select: { departmentId: true } } } } },
+        where: { role: { name: { in: ['DEPARTMENT_HEAD', 'IT_HEAD'] } }, user: { status: 'ACTIVE' } },
+        select: { userId: true, role: { select: { name: true } }, user: { select: { employee: { select: { departmentId: true } } } } },
       }),
     ]);
 
@@ -131,11 +158,14 @@ export class DepartmentHeadsService {
       if (head.userId && head.user?.status === 'ACTIVE') activeUser.set(head.id, head.userId);
     }
 
+    const itDeptRow = departments.find((d) => /^it\b/i.test((d.name ?? '').trim())) ?? null;
     const snapshot: Snapshot = {
       departments: new Map(departments.map((d) => [d.id, { id: d.id, parentId: d.parentId, branchId: d.branchId }])),
       heads: new Map(),
       branchHeads: new Map(),
       roleHeads: new Map(),
+      itRoleHeads: new Map(),
+      itDepartmentId: itDeptRow?.id ?? null,
     };
     for (const dept of departments) {
       const ids = [
@@ -154,7 +184,12 @@ export class DepartmentHeadsService {
     for (const row of roleHolders) {
       const deptId = row.user?.employee?.departmentId;
       if (!deptId) continue;
+      // IT_HEAD holders count only as heads of the IT department (P3-1 scope)
+      if (row.role?.name === 'IT_HEAD' && deptId !== snapshot.itDepartmentId) continue;
       snapshot.roleHeads.set(deptId, [...(snapshot.roleHeads.get(deptId) ?? []), row.userId]);
+      if (row.role?.name === 'IT_HEAD') {
+        snapshot.itRoleHeads.set(row.userId, true);
+      }
     }
     return snapshot;
   }
@@ -188,6 +223,10 @@ interface Snapshot {
   heads: Map<string, string[]>;
   /** branch id → head user ids, primary first, then backups */
   branchHeads: Map<string, string[]>;
-  /** department id → active DEPARTMENT_HEAD holders based in it */
+  /** department id → active DEPARTMENT_HEAD/IT_HEAD holders based in it */
   roleHeads: Map<string, string[]>;
+  /** the IT department id (name starts with "IT"), if the org has one */
+  itDepartmentId?: string | null;
+  /** user ids holding the IT_HEAD role (scoped to the IT department above) */
+  itRoleHeads: Map<string, boolean>;
 }

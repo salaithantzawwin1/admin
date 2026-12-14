@@ -16,6 +16,7 @@ const ROLES = [
   ['ADMINISTRATION', 'Administration office - processes admin requests'],
   ['DEPARTMENT_HEAD', 'Reviews and approves department requests'],
   ['BRANCH_HEAD', 'Signs the top-band purchase requests for a branch'],
+  ['IT_HEAD', 'Reviews IT Category purchases (parallel IT technical review gate)'],
   ['PURCHASING', 'Handles quotations, vendors and POs'],
   ['FINANCE', 'Views purchase/invoice/payment information'],
   ['MANAGEMENT', 'Approves high-value requests, views reports'],

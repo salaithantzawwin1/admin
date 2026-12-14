@@ -817,6 +817,24 @@ export class WorkflowService {
       }
     }
 
+    // P3-1 (ND-1, §13.4): parallel IT gate — approval routing runs only when
+    // the gate passes. An IT Category PR whose review is still pending (or
+    // was returned for revision) stays DRAFT here; estimation and IT review
+    // ran in parallel DRAFT queues before this point.
+    if (request.docType === 'PURCHASE_REQUEST') {
+      const pr = await this.prisma.purchaseRequest.findUnique({
+        where: { requestId: id },
+        select: { itReviewRequired: true, itReviewStatus: true },
+      });
+      if (pr?.itReviewRequired && pr.itReviewStatus !== 'APPROVED') {
+        throw new BadRequestException(
+          pr.itReviewStatus === 'RETURNED'
+            ? 'IT review returned this purchase request for revision — edit it to act on the IT comment, then submit again'
+            : 'IT technical review is pending for this purchase request — approval starts once IT approves it',
+        );
+      }
+    }
+
     const workflow = await this.workflowFor(request.docType as string, amount);
     if (!workflow || !workflow.active || workflow.steps.length === 0) {
       throw new BadRequestException('No active workflow configured');
@@ -1216,6 +1234,9 @@ export class WorkflowService {
 
   /** Return to requester for correction → back to DRAFT, requester can resubmit. */
   async returnToRequester(id: string, comment: string | undefined, actor: Actor) {
+    // §13.4 point 3: a RETURN is a revision instruction — without a comment
+    // the requester has nothing to act on, so it is mandatory for every step.
+    if (!comment?.trim()) throw new BadRequestException('A reason comment is required to return a request');
     const request = await this.mustFind(id);
     if (request.status !== 'PENDING_APPROVAL') throw new BadRequestException(`Cannot return from status ${request.status}`);
     const { workflow, step, actingForId } = await this.assertApproverForStep(request, actor);

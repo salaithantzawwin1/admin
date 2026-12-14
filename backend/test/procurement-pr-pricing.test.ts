@@ -67,7 +67,7 @@ function pricingDoc(overrides: any = {}) {
 /** Minimal mock Prisma; records writes so the tests can assert on them. */
 function makePrisma(doc: any = pricingDoc(), recentNotification: any = null) {
   const calls: Record<string, any[]> = {
-    requestCreate: [], prCreate: [], itemUpdate: [], docUpdate: [], audit: [], submits: [], notify: [], notifyMany: [],
+    requestCreate: [], prCreate: [], itemUpdate: [], docUpdate: [], audit: [], submits: [], notify: [], notifyMany: [], prUpdate: [],
   };
   const prisma: any = {
     employee: { findFirst: async () => ({ departmentId: 'dep-1' }) },
@@ -79,6 +79,9 @@ function makePrisma(doc: any = pricingDoc(), recentNotification: any = null) {
     },
     purchaseRequest: {
       create: async (a: any) => { calls.prCreate.push(a.data); return { id: 'pr-1', items: a.data.items?.create ?? [] }; },
+      // P3-1: the IT gate recompute updates the PR row on pricing/category edits
+      // (separate array — docUpdate[0] stays the description write the tests read)
+      update: async (a: any) => { calls.prUpdate.push(a.data); return { id: 'pr-1', ...a.data }; },
     },
     purchaseRequestItem: {
       update: async (a: any) => { calls.itemUpdate.push(a); return a.data; },
