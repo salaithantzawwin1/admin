@@ -2145,6 +2145,9 @@ model PurchaseRequestItem {
   quantity           Int
   unit               String?
   estimatedUnitPrice Decimal? @db.Decimal(12, 2)
+  /// Req 4 / D6: Category typed by the requester; Administration confirms or
+  /// corrects it (with a reason + audit) before approval. NULL = not given.
+  category           String?
   accountId          String?  @db.Uuid
   assetId            String?  @db.Uuid
 

@@ -14,6 +14,8 @@ export class PrItemDto {
   @IsString() @MinLength(1) @MaxLength(200) description!: string;
   @IsInt() @Min(1) quantity!: number;
   @IsString() @MinLength(1) @MaxLength(32) unit!: string; // spec §3 — Unit is mandatory
+  /** Req 4 — Category typed by the requester; Administration confirms it */
+  @IsOptional() @IsString() @MaxLength(80) category?: string;
   /** blank = "ask Administration to price" (only with askForPricing) */
   @IsOptional() @IsNumber() estimatedUnitPrice?: number | null;
   @IsOptional() @IsString() accountId?: string;
@@ -38,11 +40,15 @@ export class CreatePurchaseRequestDto {
 class PriceItemDto {
   @IsString() itemId!: string;
   @IsNumber() @Min(0.01) estimatedUnitPrice!: number;
+  /** Req 4 — Administration confirms the requester's Category, or corrects it */
+  @IsOptional() @IsString() @MaxLength(80) category?: string;
 }
 
 class PricePurchaseRequestDto {
   @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => PriceItemDto)
   items!: PriceItemDto[];
+  /** mandatory when a line Category differs from the requester's value */
+  @IsOptional() @IsString() @MaxLength(500) categoryReason?: string;
 }
 
 export class UpdatePurchaseRequestDto extends CreatePurchaseRequestDto {}
@@ -284,7 +290,7 @@ export class ProcurementController {
   @Patch('requests/:requestId/pricing')
   @RequirePermissions(PERMISSIONS.PROCUREMENT_MANAGE)
   priceAndSubmit(@Req() req, @Param('requestId') requestId: string, @Body() body: PricePurchaseRequestDto) {
-    return this.procurement.priceAndSubmit(requestId, body.items, this.actor(req));
+    return this.procurement.priceAndSubmit(requestId, body.items, this.actor(req), body.categoryReason);
   }
 
   // ---------- RFQ (design §11): Request for Quotation ----------

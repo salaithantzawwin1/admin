@@ -24,6 +24,8 @@ interface PrItem {
   quantity: number;
   unit?: string | null;
   estimatedUnitPrice?: string | null;
+  /** P2-4 (Req 4): the line category the requester typed */
+  category?: string | null;
   account?: { id: string; name: string; code?: string | null } | null;
   asset?: { id: string; assetCode: string; name: string } | null;
 }
@@ -68,12 +70,14 @@ interface DraftItem {
   quantity: number;
   unit: string;
   estimatedUnitPrice: string;
+  /** P2-4: typed by the requester, confirmed by Administration before approval */
+  category: string;
   /** values we filled from the catalog — safe to replace when the item changes */
   autoPrice?: string;
   autoUnit?: string;
 }
 
-const emptyItem = (): DraftItem => ({ description: '', quantity: 1, unit: '', estimatedUnitPrice: '' });
+const emptyItem = (): DraftItem => ({ description: '', quantity: 1, unit: '', estimatedUnitPrice: '', category: '' });
 
 const fmtMoney = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
 
@@ -284,10 +288,16 @@ function PricingModal({ row, onClose, onDone }: { row: PrRow; onClose: () => voi
   const [values, setValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(missing.map((i) => [i.id, ''])),
   );
+  // P2-4: every line shows its Category; a change needs a written reason
+  const [cats, setCats] = useState<Record<string, string>>(() =>
+    Object.fromEntries(items.map((i) => [i.id, i.category ?? ''])),
+  );
+  const [categoryReason, setCategoryReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [budgetBlock, setBudgetBlock] = useState<BudgetBlock | null>(null);
   const allSet = missing.every((i) => Number(values[i.id]) > 0);
+  const categoryChanged = items.some((i) => (cats[i.id] ?? '').trim() !== (i.category ?? '').trim());
   const total = items.reduce(
     (sum, i) => sum + (Number(i.estimatedUnitPrice ?? values[i.id]) || 0) * i.quantity,
     0,
@@ -299,7 +309,14 @@ function PricingModal({ row, onClose, onDone }: { row: PrRow; onClose: () => voi
     try {
       await api(`/procurement/requests/${row.id}/pricing`, {
         method: 'PATCH',
-        body: { items: missing.map((i) => ({ itemId: i.id, estimatedUnitPrice: Number(values[i.id]) })) },
+        body: {
+          items: items.map((i) => ({
+            itemId: i.id,
+            estimatedUnitPrice: Number(i.estimatedUnitPrice ?? values[i.id]) || 0,
+            category: (cats[i.id] ?? '').trim(),
+          })),
+          categoryReason: categoryChanged ? categoryReason.trim() : undefined,
+        },
       });
       toast(`${row.docNumber} priced and sent for approval`);
       onDone();
@@ -322,6 +339,7 @@ function PricingModal({ row, onClose, onDone }: { row: PrRow; onClose: () => voi
             <thead>
               <tr className="text-left text-xs text-gray-500 uppercase tracking-wide border-b border-gray-200">
                 <th className="py-2 font-medium">Item</th>
+                <th className="py-2 font-medium">Category</th>
                 <th className="py-2 font-medium text-right">Qty</th>
                 <th className="py-2 font-medium text-right">Unit price (Ks)</th>
                 <th className="py-2 font-medium text-right">Amount</th>
@@ -333,6 +351,14 @@ function PricingModal({ row, onClose, onDone }: { row: PrRow; onClose: () => voi
                 return (
                   <tr key={i.id}>
                     <td className="py-2">{i.description}{i.unit ? <span className="text-gray-400"> ({i.unit})</span> : null}</td>
+                    <td className="py-2">
+                      <Input
+                        className="!w-40"
+                        aria-label={`Category for ${i.description}`}
+                        value={cats[i.id] ?? ''}
+                        onChange={(e) => setCats((c) => ({ ...c, [i.id]: e.target.value }))}
+                      />
+                    </td>
                     <td className="py-2 text-right">{i.quantity}</td>
                     <td className="py-2 text-right">
                       {Number(i.estimatedUnitPrice) > 0 ? (
@@ -357,9 +383,25 @@ function PricingModal({ row, onClose, onDone }: { row: PrRow; onClose: () => voi
           <div className="text-right text-sm">
             Estimated total: <b>{fmtMoney(total)} Ks</b>
           </div>
+          {categoryChanged && (
+            <div>
+              <label htmlFor="pr-category-reason" className="text-xs text-gray-500 block mb-1">
+                Reason for the category correction * (audited, the requester sees it)
+              </label>
+              <Input
+                id="pr-category-reason"
+                placeholder="Why the requester's category is wrong"
+                value={categoryReason}
+                onChange={(e) => setCategoryReason(e.target.value)}
+              />
+            </div>
+          )}
+          <p className="text-[11px] text-gray-400">
+            Sending the same category confirms it. A change is stored with your name, the old and the new value, and the reason.
+          </p>
           <div className="flex justify-end gap-2 pt-1">
             <Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
-            <Button disabled={!allSet || busy} onClick={() => void save()}>
+            <Button disabled={!allSet || busy || (categoryChanged && !categoryReason.trim())} onClick={() => void save()}>
               {busy ? 'Saving…' : 'Save prices & send for approval'}
             </Button>
           </div>
@@ -493,6 +535,7 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
             description: it.description.trim(),
             quantity: Number(it.quantity),
             unit: it.unit.trim(),
+            category: it.category.trim() || undefined,
             estimatedUnitPrice:
               requesterPricing && Number(it.estimatedUnitPrice) > 0 ? Number(it.estimatedUnitPrice) : undefined,
           })),
@@ -526,6 +569,16 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
           <div className="flex items-center justify-between">
             <div className="text-xs font-medium text-gray-500 uppercase tracking-wide">Items</div>
             <span className="text-xs text-gray-400">{items.length} line{items.length === 1 ? '' : 's'}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              className="!w-64"
+              placeholder="Category (applies to all lines)"
+              title="Administration confirms or corrects the category before approval"
+              value={items[0]?.category ?? ''}
+              onChange={(e) => setItems((prev) => prev.map((it) => ({ ...it, category: e.target.value })))}
+            />
+            <span className="text-[11px] text-gray-400">Same category on every line — Administration confirms it before approval.</span>
           </div>
           <div className="hidden md:grid grid-cols-12 gap-2 text-xs text-gray-500 px-1">
             <div className="col-span-5">Description</div>

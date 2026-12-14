@@ -21,6 +21,8 @@ export interface PrItemInput {
   unit: string; // spec section 3 \u2014 Unit is mandatory
   /** null/undefined = the requester asked Administration to estimate it */
   estimatedUnitPrice?: number | null;
+  /** Req 4 — Category typed by the requester (per line) */
+  category?: string;
   accountId?: string;
   assetId?: string;
 }
@@ -401,12 +403,42 @@ export class ProcurementService {
    * the requester's behalf — the approval band is computed from the new total,
    * so the requester never has to guess a price.
    */
-  async priceAndSubmit(requestId: string, prices: { itemId: string; estimatedUnitPrice: number }[], actor: Actor) {
+  async priceAndSubmit(
+    requestId: string,
+    prices: { itemId: string; estimatedUnitPrice: number; category?: string }[],
+    actor: Actor,
+    categoryReason?: string,
+  ) {
     const { request, pr } = await this.prForPricing(requestId);
     const given = new Map(prices.map((p) => [p.itemId, Number(p.estimatedUnitPrice)]));
+    const givenCategory = new Map(
+      prices
+        .filter((p) => typeof p.category === 'string')
+        .map((p) => [p.itemId, (p.category as string).trim()]),
+    );
+    // Req 4 (P2-4, ND-1): the requester typed a Category per line. Admin-
+    // istration CONFIRMS it by sending the same value, or CORRECTS it — a
+    // correction needs a reason and leaves an immutable old → new audit row.
+    // The requester's value is never overwritten silently.
+    const corrections = pr.items
+      .filter((i) => givenCategory.has(i.id) && (givenCategory.get(i.id) ?? '') !== (i.category ?? ''))
+      .map((i) => ({
+        itemId: i.id,
+        description: i.description,
+        oldValue: i.category ?? null,
+        newValue: givenCategory.get(i.id) || null,
+      }));
+    const reason = (categoryReason ?? '').trim();
+    if (corrections.length > 0 && !reason) {
+      throw new BadRequestException(
+        `A category correction needs a reason (${corrections.map((c) => `${c.description}: ${c.oldValue ?? '—'} → ${c.newValue ?? '—'}`).join('; ')}) — the requester sees the change`,
+      );
+    }
     const items = pr.items.map((i) => ({
       ...i,
       price: given.get(i.id) ?? Number(i.estimatedUnitPrice ?? 0),
+      // a line the caller did not send keeps its stored category untouched
+      category: givenCategory.has(i.id) ? givenCategory.get(i.id) || null : i.category ?? null,
     }));
     const missing = items.filter((i) => !(i.price > 0));
     if (missing.length > 0) {
@@ -417,7 +449,10 @@ export class ProcurementService {
     }));
     await this.prisma.$transaction([
       ...items.map((i) =>
-        this.prisma.purchaseRequestItem.update({ where: { id: i.id }, data: { estimatedUnitPrice: i.price } }),
+        this.prisma.purchaseRequestItem.update({
+          where: { id: i.id },
+          data: { estimatedUnitPrice: i.price, category: i.category },
+        }),
       ),
       this.prisma.requestDocument.update({
         where: { id: requestId },
@@ -438,7 +473,26 @@ export class ProcurementService {
       action: 'PURCHASE_REQUEST_PRICED', module: 'PROCUREMENT', recordId: requestId,
       newValue: { docNumber: request.docNumber, estimatedTotal: total, items: lines.length },
     });
-    return { success: true, total };
+    // one immutable row per corrected line: actor + old + new + reason
+    for (const c of corrections) {
+      await this.audit.log({
+        userId: actor.userId, username: actor.username,
+        action: 'PURCHASE_REQUEST_CATEGORY_CORRECTED', module: 'PROCUREMENT', recordId: requestId,
+        oldValue: { itemId: c.itemId, description: c.description, category: c.oldValue },
+        newValue: { itemId: c.itemId, description: c.description, category: c.newValue, reason },
+      });
+    }
+    if (corrections.length > 0) {
+      await this.notifications.notify({
+        userId: request.requesterId, type: 'SUBMITTED',
+        title: `Category corrected — ${request.docNumber}`,
+        body: `Administration corrected the category: ${corrections
+          .map((c) => `${c.description}: ${c.oldValue ?? '—'} → ${c.newValue ?? '—'}`)
+          .join('; ')}. Reason: ${reason}`,
+        link: `/requests/${requestId}`, requestId,
+      });
+    }
+    return { success: true, total, categoryCorrections: corrections.length };
   }
 
   /** Creates a PR as a workflow document (DRAFT). The requester submits it via the standard POST /requests/:id/submit afterwards — same flow as car and meeting-room requests. */
@@ -492,6 +546,7 @@ export class ProcurementService {
             quantity: it.quantity,
             unit: it.unit,
             estimatedUnitPrice: it.estimatedUnitPrice,
+            category: it.category,
             accountId: it.accountId,
             assetId: it.assetId,
           })),
@@ -556,6 +611,7 @@ export class ProcurementService {
               quantity: it.quantity,
               unit: it.unit,
               estimatedUnitPrice: it.estimatedUnitPrice,
+              category: it.category,
               accountId: it.accountId,
               assetId: it.assetId,
             })),
@@ -1293,6 +1349,8 @@ export class ProcurementService {
         quantity,
         unit,
         estimatedUnitPrice: price,
+        // Req 4: optional, per line — blank is stored as NULL, never ''
+        category: (it.category ?? '').trim() || null,
         accountId: it.accountId || undefined,
         assetId: it.assetId || undefined,
       };

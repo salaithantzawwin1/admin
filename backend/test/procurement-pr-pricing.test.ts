@@ -56,8 +56,8 @@ function pricingDoc(overrides: any = {}) {
       id: 'pr-1',
       justification: null,
       items: [
-        { id: 'it-1', description: 'Wireless Mouse', quantity: 2, unit: 'pcs', estimatedUnitPrice: null },
-        { id: 'it-2', description: 'Mouse Pad', quantity: 3, unit: 'pcs', estimatedUnitPrice: null },
+        { id: 'it-1', description: 'Wireless Mouse', quantity: 2, unit: 'pcs', estimatedUnitPrice: null, category: 'IT Equipment' },
+        { id: 'it-2', description: 'Mouse Pad', quantity: 3, unit: 'pcs', estimatedUnitPrice: null, category: 'Office Supplies' },
       ],
     },
     ...overrides,
@@ -247,7 +247,7 @@ async function main() {
       [{ itemId: 'it-1', estimatedUnitPrice: 5000 }, { itemId: 'it-2', estimatedUnitPrice: 2000 }],
       BUYER,
     );
-    assert.deepStrictEqual(res, { success: true, total: 5000 * 2 + 2000 * 3 });
+    assert.deepStrictEqual(res, { success: true, total: 5000 * 2 + 2000 * 3, categoryCorrections: 0 });
 
     const updates = prisma.__calls.itemUpdate;
     assert.deepStrictEqual(updates.map((u: any) => [u.where.id, u.data.estimatedUnitPrice]), [
@@ -277,6 +277,82 @@ async function main() {
     const res = await makeService(prisma).priceAndSubmit(DOC_ID, [{ itemId: 'it-2', estimatedUnitPrice: 2000 }], BUYER);
     assert.strictEqual(res.total, 4500 * 2 + 2000 * 3);
     assert.strictEqual(prisma.__calls.itemUpdate[0].data.estimatedUnitPrice, 4500);
+  });
+
+  // ================== 5) line Category (P2-4, Req 4) ==================
+  console.log('\n-- line Category: confirm / correct (P2-4) --');
+
+  await test('the requester category is stored (trimmed) on create', async () => {
+    const prisma = makePrisma();
+    await makeService(prisma).create(
+      { justification: 'New mice', items: [{ ...UNPRICED, estimatedUnitPrice: 5000, category: '  IT Equipment  ' }] },
+      ACTOR,
+    );
+    assert.strictEqual(prisma.__calls.prCreate[0].items.create[0].category, 'IT Equipment');
+  });
+
+  await test('a blank category is stored as null, not an empty string', async () => {
+    const prisma = makePrisma();
+    await makeService(prisma).create(
+      { justification: 'New mice', items: [{ ...UNPRICED, estimatedUnitPrice: 5000, category: '   ' }] },
+      ACTOR,
+    );
+    assert.strictEqual(prisma.__calls.prCreate[0].items.create[0].category, null);
+  });
+
+  await test('a correction without a reason is refused before anything is written', async () => {
+    const prisma = makePrisma();
+    await assert.rejects(
+      () => makeService(prisma).priceAndSubmit(DOC_ID, [
+        { itemId: 'it-1', estimatedUnitPrice: 5000, category: 'IT Hardware' },
+        { itemId: 'it-2', estimatedUnitPrice: 2000, category: 'Office Supplies' },
+      ], BUYER),
+      /needs a reason/i,
+    );
+    assert.strictEqual(prisma.__calls.itemUpdate.length, 0, 'no line may change');
+    assert.strictEqual(prisma.__calls.submits.length, 0, 'the chain must not start');
+  });
+
+  await test('a correction with a reason saves it, audits old → new and tells the requester', async () => {
+    const prisma = makePrisma();
+    const reason = 'Mouse is IT hardware, not general supplies';
+    const res = await makeService(prisma).priceAndSubmit(
+      DOC_ID,
+      [
+        { itemId: 'it-1', estimatedUnitPrice: 5000, category: 'IT Hardware' },
+        { itemId: 'it-2', estimatedUnitPrice: 2000 },
+      ],
+      BUYER,
+      reason,
+    );
+    assert.strictEqual(res.categoryCorrections, 1);
+    const byId = Object.fromEntries(prisma.__calls.itemUpdate.map((u: any) => [u.where.id, u.data]));
+    assert.deepStrictEqual([byId['it-1'].estimatedUnitPrice, byId['it-1'].category], [5000, 'IT Hardware']);
+    assert.deepStrictEqual([byId['it-2'].estimatedUnitPrice, byId['it-2'].category], [2000, 'Office Supplies'], 'an omitted line keeps its category');
+
+    const audit = prisma.__calls.audit.find((a: any) => a.action === 'PURCHASE_REQUEST_CATEGORY_CORRECTED');
+    assert.ok(audit, 'the correction must be audited');
+    assert.strictEqual(audit.oldValue.category, 'IT Equipment');
+    assert.strictEqual(audit.newValue.category, 'IT Hardware');
+    assert.strictEqual(audit.newValue.reason, reason);
+    assert.strictEqual(audit.userId, BUYER.userId, 'the actor is recorded');
+
+    const note = prisma.__calls.notify.find((n: any) => /Category corrected/.test(n.title));
+    assert.ok(note, 'the requester must be told');
+    assert.strictEqual(note.userId, ACTOR.userId);
+    assert.ok(note.body.includes('IT Equipment → IT Hardware'), note.body);
+    assert.ok(note.body.includes(reason), note.body);
+  });
+
+  await test('sending the same category is a confirmation — no correction audit, no extra notice', async () => {
+    const prisma = makePrisma();
+    const res = await makeService(prisma).priceAndSubmit(DOC_ID, [
+      { itemId: 'it-1', estimatedUnitPrice: 5000, category: 'IT Equipment' },
+      { itemId: 'it-2', estimatedUnitPrice: 2000, category: 'Office Supplies' },
+    ], BUYER);
+    assert.strictEqual(res.categoryCorrections, 0);
+    assert.ok(!prisma.__calls.audit.some((a: any) => a.action === 'PURCHASE_REQUEST_CATEGORY_CORRECTED'));
+    assert.strictEqual(prisma.__calls.notify.length, 1, 'only the Priced notice is sent');
   });
 
   // ------------------------------------------------------------------ report
