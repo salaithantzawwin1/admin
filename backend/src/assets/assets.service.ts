@@ -847,6 +847,10 @@ export class AssetsService {
         purchaseCost: cost,
         // provenance for every unit (multi-unit completion checks all of them)
         purchaseOrderItemId: poItemId,
+        // F3: the PO's vendor is known here — stamp it like registerFromGrnLine
+        // does, so a hand-registered unit cannot block completion on supplierId.
+        // (purchaseOrder is fully included above, as the goodsReceipts use shows.)
+        supplierId: item.purchaseOrder.supplierId ?? undefined,
         usefulLifeYears: data.usefulLifeYears ?? undefined,
         depreciationMethod: data.depreciationMethod?.trim() || undefined,
         specs: this.normalizeSpecs(poCategory?.specFields, data.specs) ?? undefined,

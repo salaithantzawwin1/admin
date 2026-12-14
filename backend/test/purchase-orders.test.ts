@@ -933,6 +933,66 @@ async function main() {
       'link stamped from the old-era row');
   });
 
+
+  await test('F1: a DISPOSED unit is ignored — it neither blocks completion nor appears in tags', async () => {
+    const prRef = { current: 'APPROVED' };
+    const prisma = makePrisma({
+      prStatusRef: prRef,
+      completionPr: {
+        id: 'pr-1',
+        request: { id: 'req-1', docNumber: 'PR-202610-0099', status: 'APPROVED', requesterId: 'req-user-1' },
+        purchaseOrders: [{
+          poNumber: 'PO-202610-0001', status: 'FULLY_RECEIVED',
+          items: [{ id: 'poi-1', quantity: 2, assetId: 'ast-1' }],
+          goodsReceipts: [{ grnNumber: 'GRN-202610-0001', items: [{ acceptedQty: 2 }] }],
+        }],
+      },
+      assets: [
+        { id: 'ast-1', assetCode: 'AST-2612-0001', supplierId: 'sup-1', usefulLifeYears: 5, depreciationMethod: 'STRAIGHT_LINE', purchaseOrderItemId: 'poi-1', status: 'ACTIVE' },
+        // disposed unit 2: accounting fields blank — must NOT block
+        { id: 'ast-2', assetCode: 'AST-2612-0002', supplierId: null, usefulLifeYears: null, depreciationMethod: null, purchaseOrderItemId: 'poi-1', status: 'DISPOSED' },
+      ],
+    });
+    const svc = makeService(prisma);
+    const notices: any[] = [];
+    (svc as any).notifications = { notify: async (n: any) => { notices.push(n); } };
+    const res = await svc.maybeCompletePr('pr-1', ACTOR);
+    assert.ok(res, 'the live unit completes the PR despite the disposed unit');
+    assert.deepStrictEqual(res!.assetTags, ['AST-2612-0001'], 'the disposed tag must not be listed');
+  });
+
+  // F2: a settings read failure falls back to the default store name and
+  // the GRN still completes (goods already booked) with a pickup notice.
+  await test('F2: GRN notice falls back to the default store when the settings read fails', async () => {
+    const prisma = makePrisma({
+      po: { id: 'po-1', poNumber: 'PO-202610-0001', status: 'APPROVED', supplierId: 'sup-1',
+        purchaseRequest: { id: 'pr-1', request: { id: 'req-1', docNumber: 'PR-202610-0099', requesterId: 'req-user-1', requester: { fullName: 'Tester' } } } },
+      poItems: [{ id: 'poi-1', description: 'A4 paper', quantity: 2, unitPrice: 8000, inventoryItemId: 'itm-1' }],
+      balances: { 'itm-1': 0 },
+    });
+    const svc = makeService(prisma);
+    const notices: any[] = [];
+    (svc as any).notifications = { notify: async (n: any) => { notices.push(n); } };
+    (svc as any).assets = { registerFromGrnLine: async () => [], registrationFailure: async () => undefined };
+    (svc as any).procurementSettings = { get: async () => { throw new Error('settings store down'); } };
+    const grn = await svc.createGrn('po-1', { items: [{ poItemId: 'poi-1', receivedQty: 2, acceptedQty: 2, disposition: 'INVENTORY' }] }, ACTOR);
+    assert.ok(grn && grn.id, 'the receipt still completes');
+    const ready = notices.find((n) => n.type === 'SUPPLY_READY_FOR_PICKUP');
+    assert.ok(ready && ready.body.includes('Administration store'), 'the notice falls back to the default store');
+  });
+
+
+  await test('F3: registerFromPoLine stamps the PO supplier (source contract)', async () => {
+    const fs = require('fs');
+    const path = require('path');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'assets', 'assets.service.ts'), 'utf8');
+    const i = src.indexOf('async registerFromPoLine');
+    assert.ok(i >= 0, 'registerFromPoLine exists');
+    const body = src.slice(i, i + 4000);
+    assert.ok(/supplierId:\s*item\.purchaseOrder\.supplierId/.test(body),
+      'the PO-line path stamps supplierId from the PO');
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length > 0) {
     for (const f of failures) console.error(`  - ${f}`);

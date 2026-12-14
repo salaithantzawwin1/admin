@@ -406,7 +406,10 @@ export class PurchaseOrdersService {
     if (!data.items?.length) throw new BadRequestException('At least one received line is required');
     // P3-3: GRN assets take the PO supplier; the requester custodian default
     // applies only when the setting is on (default off preserves blanks).
-    const grnCustodianDefault = (await this.procurementSettings.get()).grnCustodianDefault;
+    // F2b: same rule as the pickup notice — a settings failure must not
+    // block receiving; the custodian default falls back to off.
+    let grnCustodianDefault = false;
+    try { grnCustodianDefault = (await this.procurementSettings.get()).grnCustodianDefault; } catch { /* keep false */ }
 
     // already-accepted per line (across prior GRNs) → over-receiving guard
     const prior = await this.prisma.goodsReceiptItem.groupBy({
@@ -585,6 +588,10 @@ export class PurchaseOrdersService {
     // never told anything after approval, and an office supply request that was
     // bought for needs its collection notice. Both come from the PO's PR.
     const pr = po.purchaseRequest;
+    // F2: the notice names the store; a settings read failure must NOT fail
+    // the receipt (the goods are already booked). Fall back to the default.
+    let grnStoreName = storeNameOrDefault(null);
+    try { grnStoreName = storeNameOrDefault((await this.procurementSettings.get()).storeName); } catch { /* default above */ }
     if (pr) {
       // "collect them from the store" only makes sense for goods: a service
       // line is accepted but has nothing to pick up, so it must not inflate
@@ -596,7 +603,7 @@ export class PurchaseOrdersService {
         // the requester only ever sees "approved", then silence — say plainly
         // that what they asked for has physically arrived and where it is
         body: collectable > 0
-          ? `Your order has arrived: ${grnNumber} accepted ${collectable} item(s) from ${po.poNumber}. Collect them from the ${storeNameOrDefault((await this.procurementSettings.get()).storeName)}.`
+          ? `Your order has arrived: ${grnNumber} accepted ${collectable} item(s) from ${po.poNumber}. Collect them from the ${grnStoreName}.`
           : `Your order has arrived: ${grnNumber} recorded the service bought on ${po.poNumber}. Nothing needs collecting — the Administration office will confirm it with you.`,
         link: `/requests/${pr.request.id}`, requestId: pr.request.id,
       });
@@ -707,18 +714,19 @@ export class PurchaseOrdersService {
     let assets = lineIds.length
       ? await this.prisma.asset.findMany({
           where: { purchaseOrderItemId: { in: lineIds } },
-          select: { id: true, assetCode: true, supplierId: true, usefulLifeYears: true, depreciationMethod: true, purchaseOrderItemId: true },
+          select: { id: true, assetCode: true, supplierId: true, usefulLifeYears: true, depreciationMethod: true, purchaseOrderItemId: true, status: true },
         })
-      : [];
+      : []; // DISPOSED units are filtered out below (F1)
+    assets = assets.filter((a) => a.status !== 'DISPOSED');
     const seen = new Set(assets.map((a) => a.id));
     const linkedIds = [...new Set([...lineAssetId.values()].filter(Boolean) as string[])];
     const unlinked = linkedIds.filter((id) => !seen.has(id));
     if (unlinked.length) {
       const extra = await this.prisma.asset.findMany({
         where: { id: { in: unlinked } },
-        select: { id: true, assetCode: true, supplierId: true, usefulLifeYears: true, depreciationMethod: true, purchaseOrderItemId: true },
+        select: { id: true, assetCode: true, supplierId: true, usefulLifeYears: true, depreciationMethod: true, purchaseOrderItemId: true, status: true },
       });
-      assets = [...assets, ...extra];
+      assets = [...assets, ...extra.filter((a) => a.status !== 'DISPOSED')]; // F1
       for (const a of extra) seen.add(a.id);
     }
     // heal: units registered before the link column existed carry no
@@ -774,9 +782,10 @@ export class PurchaseOrdersService {
       if (missingCodes.length) {
         const found = await this.prisma.asset.findMany({
           where: { assetCode: { in: missingCodes } },
-          select: { id: true, assetCode: true, supplierId: true, usefulLifeYears: true, depreciationMethod: true, purchaseOrderItemId: true },
+          select: { id: true, assetCode: true, supplierId: true, usefulLifeYears: true, depreciationMethod: true, purchaseOrderItemId: true, status: true },
         });
-        for (const a of found) {
+        for (const a of found.filter((x) => x.status !== 'DISPOSED')) { // F1: never heal dead units
+
           const lineId = codeToLine.get(a.assetCode);
           if (lineId) await stamp(a, lineId);
           assets.push(a);
