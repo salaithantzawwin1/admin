@@ -44,6 +44,24 @@ export class OdometerGapsController {
     return this.gaps.list({ vehicleId, status, from, to, q });
   }
 
+  /** The trip page behind a doc number written in a note (the row badge link). */
+  @RequirePermissions(PERMISSIONS.FLEET_READ)
+  @Get('trip')
+  requestIdByDocNumber(@Query('docNumber') docNumber: string) {
+    return this.gaps.requestIdByDocNumber(docNumber);
+  }
+
+  /** Trips of this car around the gap window — the picker in the reason box. */
+  @RequirePermissions(PERMISSIONS.FLEET_READ)
+  @Get('requests')
+  nearbyRequests(
+    @Query('vehicleId') vehicleId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.gaps.nearbyRequests(vehicleId, from, to);
+  }
+
   @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
   @Post('note')
   explain(@Req() req, @Body() dto: GapNoteDto) {

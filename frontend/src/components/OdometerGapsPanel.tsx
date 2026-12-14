@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useLatestRequest } from '../util/latestRequest';
 import { fmtDateTime } from '../util/yangonTime';
@@ -28,6 +29,16 @@ interface GapItem {
   explainedAt: string | null;
 }
 
+/** One car request of this car near the gap window (the reason picker). */
+interface TripPick {
+  requestId: string;
+  docNumber: string;
+  status: string;
+  destination: string;
+  startDate: string | null;
+  endDate: string | null;
+}
+
 interface GapResponse {
   items: GapItem[];
   range: { from: string; to: string };
@@ -45,6 +56,9 @@ const SOURCE_LABEL: Record<Source, string> = {
 };
 
 const km = (n: number) => n.toLocaleString();
+
+/** The car request a note names (the picker writes "CAR-202612-0042 — …"). */
+const docOf = (reason?: string | null) => reason?.match(/CAR-\d{6}-\d{4}/)?.[0] ?? null;
 
 /** YYYY-MM-DD in Yangon (UTC+06:30), `back` days before today. */
 function yangonDay(back = 0): string {
@@ -72,6 +86,10 @@ export function OdometerGapsPanel({ canExplain }: { canExplain: boolean }) {
   const [target, setTarget] = useState<GapItem | null>(null);
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
+  // trips of this car around the gap — picking one puts its doc number in the note
+  const [trips, setTrips] = useState<TripPick[]>([]);
+  const [tripPick, setTripPick] = useState('');
+  const navigate = useNavigate();
 
   // A from > to range is a typing mistake, not a request: the page says so and
   // waits for the dates to agree.
@@ -125,9 +143,53 @@ export function OdometerGapsPanel({ canExplain }: { canExplain: boolean }) {
     });
   }, [data, q, status]);
 
+  const DOC_RE = /^CAR-\d{6}-\d{4}\s*—\s*/;
+
   const openModal = (item: GapItem) => {
     setTarget(item);
     setReason(item.reason ?? '');
+    setTripPick('');
+    setTrips([]);
+    api<TripPick[]>(`/cars/odometer-gaps/requests?vehicleId=${item.vehicleId}&from=${item.fromAt}&to=${item.toAt}`)
+      .then(setTrips)
+      .catch(() => setTrips([]));
+  };
+
+  /**
+   * Put the picked trip's doc number at the front of the note. A note that
+   * already carries it keeps ONE doc number: the leading one is replaced and
+   * any other copy of the same number is dropped before the new prefix.
+   */
+  const pickTrip = (docNumber: string) => {
+    setTripPick(docNumber);
+    setReason((r) => {
+      let text = r.replace(DOC_RE, '');
+      if (!docNumber) return text.trim();
+      if (text.includes(docNumber)) {
+        // drop the copies, then the separators they leave behind
+        text = text
+          .split(docNumber)
+          .join(' ')
+          .replace(/(^|\s)[—–-](\s|$)/g, ' ')
+          .replace(/\s{2,}/g, ' ')
+          .trim();
+      }
+      return text ? `${docNumber} — ${text}` : `${docNumber} —`;
+    });
+  };
+
+  /** Open the trip a note names (the badge under the car number). */
+  const openTrip = async (docNumber: string) => {
+    try {
+      const res = await api<{ requestId: string | null }>(`/cars/odometer-gaps/trip?docNumber=${encodeURIComponent(docNumber)}`);
+      if (!res.requestId) {
+        toast(`${docNumber} is no longer in the system`, 'error');
+        return;
+      }
+      navigate(`/requests/${res.requestId}`);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not open that car request', 'error');
+    }
   };
 
   const save = async () => {
@@ -261,14 +323,28 @@ export function OdometerGapsPanel({ canExplain }: { canExplain: boolean }) {
                   <th className="px-4 py-2.5 font-medium">Previous reading</th>
                   <th className="px-4 py-2.5 font-medium">Next reading</th>
                   <th className="px-4 py-2.5 font-medium text-right">Difference</th>
-                  <th className="px-4 py-2.5 font-medium">Status</th>
+                  <th className="px-4 py-2.5 font-medium min-w-[230px]">Status</th>
                   <th className="px-4 py-2.5 font-medium" />
                 </tr>
               </thead>
               <tbody>
                 {items.map((i) => (
                   <tr key={i.key} className="border-b border-gray-100 last:border-0 align-top">
-                    <td className="px-4 py-2.5 font-medium text-gray-800">{i.vehicleNo || '—'}</td>
+                    <td className="px-4 py-2.5 font-medium text-gray-800">
+                      {i.vehicleNo || '—'}
+                      {docOf(i.reason) && (
+                        <div className="mt-1">
+                          <button
+                            type="button"
+                            onClick={() => openTrip(docOf(i.reason)!)}
+                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11.5px] font-medium text-blue-700 hover:border-blue-400 hover:bg-blue-100"
+                            title="Open this car request"
+                          >
+                            🚗 {docOf(i.reason)}
+                          </button>
+                        </div>
+                      )}
+                    </td>
                     <td className="px-4 py-2.5 text-gray-600">
                       <div className="font-medium text-gray-800">{km(i.fromKm)} km</div>
                       <div className="text-[11.5px] text-gray-500">
@@ -348,6 +424,24 @@ export function OdometerGapsPanel({ canExplain }: { canExplain: boolean }) {
               </b>
               <div className="text-[11.5px] text-gray-500">
                 {fmtDateTime(target.fromAt)} → {fmtDateTime(target.toAt)}
+              </div>
+            </div>
+            <div>
+              <label htmlFor="gap-trip" className="block text-xs text-gray-500 mb-1">
+                Car request (optional)
+              </label>
+              <Select id="gap-trip" value={tripPick} onChange={(e) => pickTrip(e.target.value)}>
+                <option value="">— No car request —</option>
+                {trips.map((t) => (
+                  <option key={t.requestId} value={t.docNumber}>
+                    {t.docNumber} · {t.destination} · {t.startDate ? fmtDateTime(t.startDate) : '—'}
+                  </option>
+                ))}
+              </Select>
+              <div className="text-[11px] text-gray-400 mt-1">
+                {trips.length === 0
+                  ? 'No car request of this vehicle overlaps this gap.'
+                  : 'Picking one puts its doc number at the start of the reason.'}
               </div>
             </div>
             <div>

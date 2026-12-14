@@ -395,6 +395,72 @@ export class OdometerGapsService {
   }
 
   /** Attach (or replace) the reason for one gap. A note, never a reading. */
+  /**
+   * Car requests that may explain a gap: the trips of this car whose window
+   * overlaps the gap. The desk picks one and its doc number goes into the note,
+   * so the reason names a real trip.
+   */
+  async nearbyRequests(vehicleId: string, from?: string, to?: string) {
+    if (!vehicleId || !isUuid(vehicleId)) throw new BadRequestException('Pick a vehicle');
+    const fromAt = from ? new Date(from) : new Date(Date.now() - 7 * DAY_MS);
+    const toAt = to ? new Date(to) : new Date();
+    if (Number.isNaN(fromAt.getTime()) || Number.isNaN(toAt.getTime())) {
+      throw new BadRequestException('The gap dates are not valid');
+    }
+    const rows = await this.prisma.carAssignment.findMany({
+      // ONLY trips that overlap the gap: a trip outside the window cannot
+      // explain the distance between these two readings. A trip that ran
+      // late still covers it — the reported return time (⏰ ETA) stretches
+      // its window past the planned end. A delay the requester asked for
+      // (requesterDelayUntil) counts the same way.
+      where: {
+        vehicleId,
+        carRequest: {
+          startDate: { lt: toAt },
+          OR: [
+            { endDate: { gt: fromAt } },
+            { assignment: { estimatedReturnAt: { gt: fromAt } } },
+            { assignment: { requesterDelayUntil: { gt: fromAt } } },
+          ],
+        },
+      },
+      orderBy: { assignedAt: 'desc' },
+      take: 20,
+      select: {
+        requestId: true,
+        carRequest: {
+          select: {
+            destination: true,
+            startDate: true,
+            endDate: true,
+            request: { select: { docNumber: true, status: true } },
+          },
+        },
+      },
+    });
+    return rows
+      .map((r) => ({
+        requestId: r.requestId,
+        docNumber: r.carRequest?.request?.docNumber ?? '',
+        status: r.carRequest?.request?.status ?? '',
+        destination: r.carRequest?.destination ?? '',
+        startDate: r.carRequest?.startDate ?? null,
+        endDate: r.carRequest?.endDate ?? null,
+      }))
+      .filter((r) => r.docNumber);
+  }
+
+  /**
+   * The request id behind a doc number written in a note — the row badge links
+   * to that trip's page. null when the document is gone (a deleted request).
+   */
+  async requestIdByDocNumber(docNumber: string) {
+    const doc = (docNumber ?? '').trim();
+    if (!/^CAR-\d{6}-\d{4}$/.test(doc)) throw new BadRequestException('That is not a car request number');
+    const row = await this.prisma.requestDocument.findUnique({ where: { docNumber: doc }, select: { id: true } });
+    return { requestId: row?.id ?? null };
+  }
+
   async explain(input: GapNoteInput, actor: Actor) {
     const vehicleId = (input.vehicleId ?? '').trim();
     if (!vehicleId || !isUuid(vehicleId)) throw new BadRequestException('Pick a vehicle');
