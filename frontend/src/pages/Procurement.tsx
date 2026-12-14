@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api, getUser, hasPermission, hasRole } from '../api';
+import { api, hasPermission } from '../api';
 import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, Select, Textarea } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { BudgetBlockedModal, budgetBlockFrom, type BudgetBlock } from '../components/BudgetBlockedModal';
@@ -118,19 +118,12 @@ export default function Procurement() {
   const [itBusy, setItBusy] = useState(false);
   const [itError, setItError] = useState('');
   const canManage = hasPermission('procurement.manage');
-  // P3-1 fix: the IT review queue is its own endpoint with its own authority
+  // P3-1: the IT review queue is its own endpoint with its own authority
   // check (IT heads / IT_HEAD holders / Administration / SYSTEM_ADMIN). The
   // requests list only shows rows the user may read, so an IT head without
-  // procurement.read never saw the card. Ask if this user may sign, then
-  // load the queue itself — the server still decides who sees what.
-  const me = getUser();
-  const maySignItReview =
-    hasRole(me, 'IT_HEAD') || hasRole(me, 'ADMINISTRATION') || hasRole(me, 'SYSTEM_ADMIN');
+  // procurement.read never saw the card. The queue endpoint alone decides
+  // who may sign: it answers [] for everyone else, no client role check.
   const [itQueue, setItQueue] = useState<PrRow[]>([]);
-  // An IT department head holds no IT_HEAD role, so the role check above can
-  // miss him — the endpoint resolves the IT head chain server-side. Try the
-  // fetch for any user who could plausibly sign and let it answer []; the
-  // cost is one empty response for everyone else.
   const loadItQueueLatest = useLatestRequest();
   const loadItQueue = useCallback(() => {
     const still = loadItQueueLatest.begin();
