@@ -693,3 +693,43 @@ production). Production deploy still needs separate approval.**
   Screenshots docs/screenshots/uiux3-{manage-desktop2,
   manage-phone390b,toc-strip-desktop,reader-phone390,
   editor-desktop}.png. Production :80 untouched.
+
+## PRODUCTION :80 deploy of the UI/UX fix — DONE
+
+- Backups first: backups/ams-prod_2026-12-14_182304.sql.gz (96
+  tables, 732K) and ams-uploads_2026-12-14_182304.tgz (158 files,
+  24M).
+- Migration check before the deploy: the checkout carried one
+  migration prod did not have yet — 20261215150000_
+  asset_serial_unique_raceproof, from the assets work in 7c29606
+  (adds assets.serialNumberNormalized, a partial unique index, and
+  blanks a serial only when two rows share the normalized key). A
+  dry run on a scratch database restored from the fresh dump applied
+  it cleanly: 141 → 142 finished migrations, column and
+  assets_serial_key_idx present, 0 rows lost a serial. Prod has 3
+  assets and 0 duplicate serial groups, so the data change was empty.
+- Deploy: NO_PULL=1 bash scripts/server/deploy-prod.sh on checkout
+  27e0d37 (the manual UI/UX commit e9e302c plus the assets and
+  procurement commits that landed after the previous deploy). Both
+  images rebuilt with BUILD_COMMIT=27e0d37, provenance check OK,
+  uploads volume guard OK, night gate green, SSE auth gate PASS,
+  backend boot applied the migration.
+- Verification: /api/health ok (db up, uploads ok, 158 files, 64
+  refs); _prisma_migrations 142 finished, newest
+  20261215150000_asset_serial_unique_raceproof;
+  assets.serialNumberNormalized and assets_serial_key_idx present;
+  assets 3 rows, 0 without a serial; GET /api/assets 200 with 3
+  items; http://192.168.100.117/ → 200; no error lines in the
+  backend log.
+- Signed-in UI check on :80 (sysadmin, :80 keeps the session): the
+  Manual Pages rows show the move pill apart from Edit/Reviewed/
+  Delete (+ Page), the collapsed TOC strip is the gold ▶ TOC bar
+  (40x66, rgb(201,162,39)) at 1281px, and /procurement renders with
+  no error banner. Screenshots docs/screenshots/prod-uiux3-{manage,
+  toc-strip}.png.
+- Rollback A not used. It stays valid: git checkout 27e0d37 is the
+  deployed build; to go back, check out ce60c63 (or the previous
+  da09476), rebuild backend+frontend with BUILD_COMMIT=<sha>, then
+  up -d --no-deps backend frontend. Migration 20261215150000 is
+  additive and old code ignores the new column, so old code runs on
+  the new schema.
