@@ -278,8 +278,13 @@ production). Production deploy still needs separate approval.**
   tabbable picture inside the editing host), and Escape/Delete now
   also fire when the focused picture is the target. The server
   sanitizer drops the tabindex attribute, so saved bodies are
-  unchanged. A human keyboard check in a visible browser is still
-  needed to close this item.
+  unchanged. A second real-keyboard attempt in the visible preview
+  tab (re-opened and resized) still reports `document.hasFocus()`
+  false and `visibilityState` hidden, and no real key reaches the
+  page (a document keydown listener records nothing for Enter or
+  Tab). The preview panel does not give the page OS focus, so a
+  human keyboard check in a visible browser is still needed to
+  close this item.
 
 ## Manual QA checklist (for every UI commit, with screenshots)
 
