@@ -239,7 +239,7 @@ export class AnnouncementsService {
     // The ANN number is claimed at publish, not at create (Step 2): a draft
     // has no code yet. The sanitized body is computed once here because the
     // plain-text search mirror (Step G) must match it exactly.
-    const cleanContent = sanitizeHtml(data.content.trim(), { images: true, attachmentIds: [] });
+    const cleanContent = sanitizeHtml(data.content.trim(), { images: true, fontSizes: true, attachmentIds: [] });
     const a = await this.prisma.announcement.create({
       data: {
         title: data.title.trim(),
@@ -288,6 +288,7 @@ export class AnnouncementsService {
     const cleanContent = data.content !== undefined
       ? sanitizeHtml(data.content.trim(), {
           images: true,
+          fontSizes: true,
           // only the files that belong to THIS notice may stay in its body
           // (no picture in the body means no lookup at all)
           attachmentIds: /<img\b/i.test(data.content)

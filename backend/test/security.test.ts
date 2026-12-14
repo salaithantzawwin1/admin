@@ -31,7 +31,7 @@ function test(name: string, fn: () => void | Promise<void>) {
   const { sanitizeHtml, htmlToText } = require('../src/announcements/sanitize-html');
   /** the attachment id the fixtures point at — a body may show only its own ids */
   const IMG_ID = '3f7c2b1a-1111-4222-8333-444455556666';
-  const MANUAL = { images: true, fonts: true, colors: true, attachmentIds: [IMG_ID] } as const;
+  const MANUAL = { images: true, fonts: true, colors: true, fontSizes: true, attachmentIds: [IMG_ID] } as const;
   const { csvCell, csvRow } = require('../src/util/csv');
   const { assertStrongPassword, PASSWORD_MIN_LENGTH } = require('../src/util/password-policy');
   const { sniffImageType, declaredTypeMatchesBytes } = require('../src/util/image-sniff');
@@ -145,6 +145,20 @@ function test(name: string, fn: () => void | Promise<void>) {
       assert.ok(!/font-family|Arial|javascript:/i.test(out), `bad font survived: ${bad} -> ${out}`);
     }
     const both = sanitizeHtml('<p style="text-align: justify; font-family: Padauk">t</p>', MANUAL);
+    // font sizes: only the fixed list survives, rebuilt; anything else goes
+    for (const px of ['12px', '14px', '16px', '18px', '20px', '24px', '28px', '32px']) {
+      const out = sanitizeHtml(`<p style="font-size: ${px}">x</p>`, MANUAL);
+      assert.ok(out.includes(`font-size: ${px}`), `size lost: ${px} -> ${out}`);
+      const span = sanitizeHtml(`<span style="font-size: ${px}">x</span>`, MANUAL);
+      assert.ok(span.includes(`font-size: ${px}`), `span size lost: ${px} -> ${span}`);
+    }
+    for (const bad of ['<p style="font-size: 13px">x</p>', '<p style="font-size: 999px">x</p>', '<p style="font-size: 2em">x</p>', '<p style="font-size: expression(alert(1))">x</p>', '<p style="font-size: 16px; position: fixed">x</p>']) {
+      const out = sanitizeHtml(bad, MANUAL);
+      assert.ok(!/expression|position/.test(out), `bad size leaked: ${bad} -> ${out}`);
+    }
+    assert.ok(!sanitizeHtml('<p style="font-size: 13px">x</p>', MANUAL).includes('font-size'), 'off-list size kept');
+    assert.ok(!sanitizeHtml('<p style="font-size: 20px">x</p>', { images: true }).includes('font-size'), 'size kept without fontSizes on');
+    assert.ok(!sanitizeHtml('<figure style="font-size: 20px">x</figure>', MANUAL).includes('font-size'), 'size kept on figure');
     assert.ok(both.includes('text-align: justify') && both.includes("font-family: 'Padauk'"), `both lost: ${both}`);
   });
 

@@ -126,6 +126,9 @@ function safeImageAttributes(tag: string, allowedIds?: Set<string>): string {
  * only where `fonts` is on — announcements never carry a font.
  * `color` is the manual font-color picker: only the fixed palette below
  * survives (rebuilt from the list, never copied raw), manual only.
+ * `font-size` is the shared font-size picker: only the fixed sizes below
+ * survive (rebuilt from the list, never copied raw), and only where
+ * `fontSizes` is on.
  */
 const pickAttr = (tag: string, name: string) => {
   const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag);
@@ -156,6 +159,17 @@ const MANUAL_COLORS = [
   '#7c3aed', '#db2777',
 ] as const;
 
+/** Fixed font sizes shared with the editor picker, smallest first. */
+const FONT_SIZES = ['12px', '14px', '16px', '18px', '20px', '24px', '28px', '32px'] as const;
+
+/** `font-size` → one fixed size (rebuilt), or null. */
+function fontSize(style: string): string | null {
+  const m = /font-size\s*:\s*(\d+)\s*px\b/i.exec(style);
+  if (!m) return null;
+  const px = `${parseInt(m[1], 10)}px`;
+  return (FONT_SIZES as readonly string[]).includes(px) ? px : null;
+}
+
 /** `color` → one palette hex (lowercase, rebuilt), or null. */
 function manualColor(style: string): string | null {
   const m = /color\s*:\s*(#[0-9a-f]{3,8})/i.exec(style);
@@ -166,7 +180,7 @@ function manualColor(style: string): string | null {
   return (MANUAL_COLORS as readonly string[]).includes(hex) ? hex : null;
 }
 
-function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFont = false, allowColor = false): string {
+function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFont = false, allowColor = false, allowFontSize = false): string {
   const decls: string[] = [];
   const style = pickAttr(tag, 'style').toLowerCase();
   const align = pickAttr(tag, 'align').toLowerCase();
@@ -181,6 +195,10 @@ function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFo
   if (allowColor) {
     const color = manualColor(style);
     if (color) decls.push(`color: ${color}`);
+  }
+  if (allowFontSize) {
+    const size = fontSize(style);
+    if (size) decls.push(`font-size: ${size}`);
   }
   if (allowFloat) {
     const float = /float\s*:\s*(left|right)\b/.exec(style)?.[1];
@@ -204,11 +222,15 @@ const FONT_TAGS = new Set(['p', 'div', 'h2', 'h3', 'li']);
 /** A manual font color may sit on a paragraph/heading (block) or a <span>. */
 const COLOR_TAGS = new Set(['p', 'div', 'h2', 'h3', 'li', 'span']);
 
+/** A chosen font size may sit on a paragraph/heading (block) or a <span>. */
+const SIZE_TAGS = new Set(['p', 'div', 'h2', 'h3', 'li', 'span']);
+
 /** Which optional features one body may carry (see SanitizeOptions). */
 interface Features {
   images: boolean;
   fonts: boolean;
   colors: boolean;
+  fontSizes: boolean;
   /** null = no id list given (manual legacy path); a Set = only those ids */
   allowedIds: Set<string> | null;
 }
@@ -232,13 +254,14 @@ function renderTag(tag: string, f: Features): string {
   const attrs =
     name === 'a'
       ? safeAnchorAttributes(tag)
-      : ALIGNABLE.has(name) || COLOR_TAGS.has(name)
+      : ALIGNABLE.has(name) || COLOR_TAGS.has(name) || SIZE_TAGS.has(name)
         ? safeStyle(
             tag,
             f.images && name === 'figure',
             f.images && (name === 'p' || name === 'div'),
             f.fonts && FONT_TAGS.has(name),
             f.colors && COLOR_TAGS.has(name),
+            f.fontSizes && SIZE_TAGS.has(name),
           )
         : '';
   return `<${name}${attrs}${selfClosing ? ' /' : ''}>`;
@@ -256,6 +279,8 @@ export interface SanitizeOptions {
   fonts?: boolean;
   /** keep the fixed colour palette */
   colors?: boolean;
+  /** keep the fixed font sizes */
+  fontSizes?: boolean;
   /**
    * Attachment ids this body is allowed to show. When given, an <img> whose id
    * is not in the set is dropped — a notice can only show its own files.
@@ -272,6 +297,7 @@ export function sanitizeHtml(input: string, opts: SanitizeOptions = {}): string 
     images: opts.images === true,
     fonts: opts.fonts === true,
     colors: opts.colors === true,
+    fontSizes: opts.fontSizes === true,
     allowedIds: opts.attachmentIds ? new Set([...opts.attachmentIds].map((id) => id.toLowerCase())) : null,
   };
 

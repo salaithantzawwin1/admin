@@ -183,7 +183,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           </div>
           <div>
             <span className="mb-1 block text-xs font-medium text-gray-600">Content</span>
-            <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} links emoji fonts colors onImageFile={(f) => void upload(f)} />
+            <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} links emoji fonts colors fontSizes onImageFile={(f) => void upload(f)} />
             <div className="mt-1.5 grid gap-1.5 rounded-md bg-blue-50 px-2.5 py-2 text-xs leading-5 text-blue-900 sm:grid-cols-2">
               <p><strong>🖼 ပုံ:</strong> ပုံကို နှိပ်ပါ → Caption · စာပတ် (ဘယ်/ညာ/အလယ်) · ပုံအောက်စာ · အကျယ်။ ပုံနောက် စာပိုဒ်တွင် ရိုက်လျှင် စာ ပုံဘေးတွင် ပတ်နေမည်။ ပုံကို paste လုပ်လျှင်လည်း upload ဖြစ်ပါသည်။</p>
               <p><strong>🔗 Link:</strong> စာကို ရွေးပါ → 🔗 Link ခလုတ်နှိပ် → URL ထည့်ပါ။ <strong>😀 Emoji:</strong> နှိပ်ပြီး ရွေးပါ။ <strong>Color:</strong> စာရွေးပြီး အရောင်ရွေးပါ။</p>

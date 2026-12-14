@@ -17,6 +17,18 @@ const MANUAL_FONTS = [
   { value: `'Myanmar Text'`, label: 'Myanmar Text' },
 ] as const;
 
+/** Fixed font sizes — kept in step with the server sanitizer list. */
+const FONT_SIZES = [
+  { value: '12px', label: '\u101e\u1038 (12)' },
+  { value: '14px', label: '\u101e\u1038\u1004\u101a\u103a (14)' },
+  { value: '16px', label: '\u1015\u102f\u1019\u1019\u1014\u103a (16)' },
+  { value: '18px', label: '\u1021\u1014\u100a\u103a\u1004\u101a\u103a \u1000\u103c\u102e\u1038 (18)' },
+  { value: '20px', label: '\u1000\u103c\u102e\u1038 (20)' },
+  { value: '24px', label: '\u1000\u103c\u102e\u1038\u1005\u103d\u102c (24)' },
+  { value: '28px', label: '\u1021\u101c\u103d\u1014\u103a\u1000\u103c\u102e\u1038 (28)' },
+  { value: '32px', label: '\u1021\u1000\u103c\u102e\u1038\u1006\u102f\u1036\u1038 (32)' },
+] as const;
+
 /** Fixed font-color palette — kept in step with the server sanitizer list. */
 const FONT_COLORS = [
   { value: '#000000', label: 'အနက်' },
@@ -159,6 +171,7 @@ export function RichTextEditor({
   emoji,
   fonts,
   colors,
+  fontSizes,
   onImageFile,
 }: {
   value: string;
@@ -181,6 +194,8 @@ export function RichTextEditor({
   fonts?: boolean;
   /** manual only: show the font-colour palette. Announcements must never pass it. */
   colors?: boolean;
+  /** show the font-size picker (manual + announcements). */
+  fontSizes?: boolean;
   /**
    * A picture file pasted or dropped into the editor. The caller uploads it
    * and inserts it at the caret, so the saved body only ever holds stored
@@ -346,7 +361,57 @@ export function RichTextEditor({
     const block = anchor ? (anchor.nodeType === 1 ? (anchor as HTMLElement).closest('p,div,h2,h3,li') : anchor.parentElement?.closest('p,div,h2,h3,li')) : null;
     if (block instanceof HTMLElement) {
       block.style.fontFamily = family;
-      block.setAttribute('style', `font-family: ${family}`);
+      setBlockDecl(block, 'font-family', family);
+    }
+    emit();
+  };
+
+  // font-size picker: size the selection. With no selection the size goes
+  // on the nearest block. execCommand('fontSize') only accepts 1-7 and wraps
+  // in <font size>, which the server drops \u2014 so this wraps the run in a
+  // <span style="font-size:\u2026"> by hand (like applyColor), or sets the block
+  // style, the only forms the server keeps. The block style must not wipe a
+  // font-family/color already chosen there, so read-modify-write the style.
+  const nearestBlock = (): HTMLElement | null => {
+    const sel = window.getSelection();
+    const anchor = sel?.anchorNode;
+    const block = anchor ? (anchor.nodeType === 1 ? (anchor as HTMLElement).closest('p,div,h2,h3,li') : anchor.parentElement?.closest('p,div,h2,h3,li')) : null;
+    return block instanceof HTMLElement ? block : null;
+  };
+
+  const setBlockDecl = (block: HTMLElement, prop: string, value: string) => {
+    const kept = (block.getAttribute('style') || '')
+      .split(';')
+      .map((d) => d.trim())
+      .filter((d) => d && !new RegExp(`^${prop}\\s*:`, 'i').test(d));
+    kept.push(`${prop}: ${value}`);
+    block.setAttribute('style', kept.join('; '));
+  };
+
+  const applyFontSize = (px: string) => {
+    if (!px) return;
+    ref.current?.focus();
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      const block = nearestBlock();
+      if (block) setBlockDecl(block, 'font-size', px);
+      emit();
+      return;
+    }
+    const span = document.createElement('span');
+    span.setAttribute('style', `font-size: ${px}`);
+    try {
+      const range = sel.getRangeAt(0);
+      span.appendChild(range.extractContents());
+      range.insertNode(span);
+      sel.removeAllRanges();
+      const after = document.createRange();
+      after.setStartAfter(span);
+      after.collapse(true);
+      sel.addRange(after);
+    } catch {
+      const block = nearestBlock();
+      if (block) setBlockDecl(block, 'font-size', px);
     }
     emit();
   };
@@ -699,7 +764,7 @@ export function RichTextEditor({
             ) : null}
           </>
         ) : null}
-        {fonts || colors ? (
+        {fonts || colors || fontSizes ? (
           <>
             <span className="w-px h-5 bg-gray-200 mx-1" />
             {fonts ? (
@@ -718,6 +783,26 @@ export function RichTextEditor({
               {MANUAL_FONTS.map((f) => (
                 <option key={f.value} value={f.value} style={{ fontFamily: f.value }}>
                   {f.label}
+                </option>
+              ))}
+            </select>
+            ) : null}
+            {fontSizes ? (
+            <select
+              aria-label="Font size"
+              title="Select text first, then pick a font size"
+              defaultValue=""
+              className="rounded border border-gray-300 px-1 py-1 text-sm bg-white text-gray-700"
+              onMouseDown={(e) => e.stopPropagation()}
+              onChange={(e) => {
+                if (e.target.value) applyFontSize(e.target.value);
+                e.target.value = '';
+              }}
+            >
+              <option value="">A Size\u2026</option>
+              {FONT_SIZES.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
                 </option>
               ))}
             </select>

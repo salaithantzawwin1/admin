@@ -242,6 +242,7 @@ export class ManualService {
       data.bodyHtml = sanitizeHtml(dto.bodyHtml, {
         images: true,
         fonts: true,
+        fontSizes: true,
         colors: true,
         attachmentIds: shots.map((s) => s.id),
       });
