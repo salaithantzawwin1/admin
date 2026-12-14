@@ -14,6 +14,7 @@ import { NavGlyph } from '../components/NavIcons';
 import { TicketImg, TicketLink } from '../components/TicketMedia';
 import { useLatestRequest } from '../util/latestRequest';
 import { mintPreviewUrl } from '../util/previewTicket';
+import { TicketedBody } from '../components/TicketedBody';
 
 const CATEGORIES = ['GENERAL', 'OFFICE', 'FACILITY', 'TRANSPORT', 'MEETING_ROOM', 'MAINTENANCE', 'SAFETY', 'HOLIDAY', 'IT', 'EMERGENCY', 'OTHER'];
 const PRIORITIES = ['NORMAL', 'IMPORTANT', 'URGENT', 'EMERGENCY'];
@@ -657,7 +658,7 @@ function EmployeeAnnouncements({ items, reload }: { items: Announcement[]; reloa
             <span className="text-xs text-gray-400">{fmtDate(open.publishAt)}</span>
             <span className="ml-auto"><ShareButton id={open.id} code={open.code} /></span>
           </div>
-          <div className="text-sm text-gray-700 rich-content" dangerouslySetInnerHTML={{ __html: open.content }} />
+          <TicketedBody className="text-sm text-gray-700 rich-content" html={open.content} />
           <AttachmentSections files={files} />
           {open.requiresAck && !open.acked && (
             <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-gray-100 pt-3">
@@ -1890,7 +1891,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
             <span className="text-xs text-gray-400">{fmtDate(detailFor.publishAt)}</span>
             <span className="ml-auto"><ShareButton id={detailFor.id} code={detailFor.code} /></span>
           </div>
-          <div className="text-sm text-gray-700 rich-content" dangerouslySetInnerHTML={{ __html: detailFor.content }} />
+          <TicketedBody className="text-sm text-gray-700 rich-content" html={detailFor.content} />
           <AttachmentSections files={detailFiles} />
         </Modal>
       )}

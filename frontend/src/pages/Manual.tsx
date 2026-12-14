@@ -5,6 +5,7 @@ import { Badge, Button, Card, Empty, Input, PageHeader } from '../components/ui'
 import { ManualEditor } from '../components/ManualEditor';
 import { fmtDateTime } from '../util/yangonTime';
 import { useLatestRequest } from '../util/latestRequest';
+import { mintReaderUrl } from '../components/TicketedBody';
 
 /**
  * User Manual — read view for every signed-in user.
@@ -113,13 +114,17 @@ function ManualBody({ html }: { html: string }) {
     }
     let alive = true;
     const shots = [...root.querySelectorAll('img')].filter((img) =>
-      (img.getAttribute('src') ?? '').startsWith('/api/attachments/'),
+      (img.getAttribute('src') ?? '').startsWith('/api/attachments/') || (img.dataset.srcPath ?? '').startsWith('/api/attachments/'),
     );
     for (const img of shots) {
-      const path = img.getAttribute('src')!;
-      api<{ url: string }>('/auth/media-ticket', { method: 'POST', body: { path } })
-        .then((res) => {
-          if (alive) img.src = res.url;
+      const path = img.getAttribute('src') || img.dataset.srcPath!;
+      // blank first: a bare src would be fetched (and 401) before the ticket
+      // lands. The picture appears only once its ticket URL is ready.
+      img.removeAttribute('src');
+      img.dataset.srcPath = path;
+      mintReaderUrl(path)
+        .then((url) => {
+          if (alive) img.src = url;
         })
         .catch(() => undefined);
     }
@@ -129,7 +134,19 @@ function ManualBody({ html }: { html: string }) {
   }, [html]);
   return (
     <div
-      ref={ref}
+      ref={(el) => {
+        ref.current = el;
+        // blank attachment srcs on first paint, before the browser can fetch
+        // the bare URL (which would 401); tickets restore them right after
+        if (!el) return;
+        for (const img of el.querySelectorAll('img')) {
+          const src = img.getAttribute('src') ?? '';
+          if (src.startsWith('/api/attachments/')) {
+            img.dataset.srcPath = src;
+            img.removeAttribute('src');
+          }
+        }
+      }}
       className="rich-content mt-4 text-[15px] leading-7 text-gray-800 [&_img]:my-3 [&_figure_img]:my-0 [&_img]:max-w-full [&_img]:rounded-lg [&_img]:ring-1 [&_img]:ring-gray-200 [overflow-wrap:anywhere]"
       // sanitized on write (allow-list + attachment-only images)
       dangerouslySetInnerHTML={{ __html: html }}
