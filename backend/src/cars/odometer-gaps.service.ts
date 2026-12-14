@@ -408,11 +408,11 @@ export class OdometerGapsService {
       throw new BadRequestException('The gap dates are not valid');
     }
     const rows = await this.prisma.carAssignment.findMany({
-      // ONLY trips that overlap the gap: a trip outside the window cannot
-      // explain the distance between these two readings. A trip that ran
-      // late still covers it — the reported return time (⏰ ETA) stretches
-      // its window past the planned end. A delay the requester asked for
-      // (requesterDelayUntil) counts the same way.
+      // ONLY trips that overlap the gap. A late return stretches a booking
+      // past its planned end, so the net takes every return time that can
+      // reach the gap start: the planned end, the driver's ⏰ ETA, the
+      // requester's own delay, and the real Back-at-Office time of a car
+      // that did come back late.
       where: {
         vehicleId,
         carRequest: {
@@ -421,6 +421,7 @@ export class OdometerGapsService {
             { endDate: { gt: fromAt } },
             { assignment: { estimatedReturnAt: { gt: fromAt } } },
             { assignment: { requesterDelayUntil: { gt: fromAt } } },
+            { assignment: { driverBackAtOfficeAt: { gt: fromAt } } },
           ],
         },
       },
