@@ -74,6 +74,8 @@ model User {
   delegationsFrom        ApprovalDelegation[]    @relation("DelegationsFrom")
   delegationsTo          ApprovalDelegation[]    @relation("DelegationsTo")
   notifications          Notification[]          @relation("Notifications")
+  /// P3-4: email deliveries queued for this user (outbox)
+  notificationDeliveries NotificationDelivery[]  @relation("UserNotificationDeliveries")
   supplierContactLogs    SupplierContactLog[]    @relation("SupplierContactLogs")
   supplierPurchaseDrafts SupplierPurchaseDraft[] @relation("SupplierPurchaseDrafts")
   attachments            Attachment[]            @relation("Attachments")
@@ -420,6 +422,13 @@ enum NotificationType {
   FERRY_START_STALLED
   /// Telegram mirror failures piled up (rejected/network-error) — sysadmin alert
   TELEGRAM_MIRROR_FAILURE
+  /// P3-4 (Req 17): PR requester told a PO was raised for their approved PR
+  PO_CREATED
+  /// P3-4 (Req 17): PR requester told their PO was approved / sent to vendor
+  PO_APPROVED
+  /// P3-4 (Req 17): intermediate workflow approval — requester told the
+  /// request moved to the next approval level (gated by a setting)
+  APPROVED_INTERMEDIATE
 }
 
 enum RequestDocType {
@@ -741,6 +750,8 @@ model Notification {
   createdAt  DateTime               @default(now())
 
   user User @relation("Notifications", fields: [userId], references: [id], onDelete: Cascade)
+  /// P3-4: email outbox rows spawned by this in-app notification (0..n)
+  deliveries NotificationDelivery[] @relation("NotificationDeliveries")
 
   @@index([userId, readStatus])
   @@map("notifications")
@@ -2524,4 +2535,48 @@ model OdometerGapNote {
   @@unique([vehicleId, fromAt, toAt])
   @@index([vehicleId])
   @@map("odometer_gap_notes")
+}
+
+// ---------------- P3-4 notification outbox (Req 17 / ND-5) ----------------
+// In-app Notification rows stay the system of record. This table is the
+// email queue: one row per recipient email, written in the same breath as
+// the in-app row, then drained by a cron worker with retry/backoff. Email
+// is OFF by default (no SMTP config) so enqueue only happens when an admin
+// has turned it on — rows are never created for a disabled channel.
+enum NotificationDeliveryChannel {
+  EMAIL
+}
+
+enum NotificationDeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+model NotificationDelivery {
+  id           String                     @id @default(uuid()) @db.Uuid
+  /// the in-app notification this email mirrors (SET NULL keeps history
+  /// even if the bell row is ever pruned)
+  notificationId String?                    @db.Uuid
+  userId       String                     @db.Uuid
+  channel      NotificationDeliveryChannel @default(EMAIL)
+  recipient    String
+  subject      String
+  body         String?
+  link         String?
+  status       NotificationDeliveryStatus @default(PENDING)
+  attempts     Int                        @default(0)
+  nextAttemptAt DateTime?
+  lastError    String?
+  sentAt       DateTime?
+  createdAt    DateTime                   @default(now())
+  updatedAt    DateTime                   @updatedAt
+
+  notification Notification? @relation("NotificationDeliveries", fields: [notificationId], references: [id], onDelete: SetNull)
+  user         User          @relation("UserNotificationDeliveries", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextAttemptAt])
+  @@index([userId])
+  @@index([notificationId])
+  @@map("notification_deliveries")
 }

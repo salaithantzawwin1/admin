@@ -146,6 +146,30 @@ export class PurchaseOrdersService {
     return { ...po, receivedByItem: Object.fromEntries(received) };
   }
 
+  /**
+   * P3-4 (Req 17): the PR requester heard nothing between final PR approval
+   * and goods arrival. PO create/approve now tell them directly. Best-effort
+   * and PR-linked only — ad-hoc POs have no requester to tell.
+   */
+  private async notifyPrRequester(kind: 'PO_CREATED' | 'PO_APPROVED', po: { poNumber: string; purchaseRequest?: { request?: { id?: string; docNumber?: string; requesterId?: string } } | null }) {
+    const reqDoc = po.purchaseRequest?.request;
+    if (!reqDoc?.requesterId) return;
+    try {
+      await this.notifications.notify({
+        userId: reqDoc.requesterId,
+        type: kind,
+        title: kind === 'PO_CREATED' ? `Purchase order raised — ${po.poNumber}` : `Purchase order approved — ${po.poNumber}`,
+        body: kind === 'PO_CREATED'
+          ? `A purchase order (${po.poNumber}) was raised for your approved ${reqDoc.docNumber ?? 'request'}.`
+          : `Purchase order ${po.poNumber} for your ${reqDoc.docNumber ?? 'request'} was approved and sent to the vendor.`,
+        link: reqDoc.id ? `/requests/${reqDoc.id}` : undefined,
+        requestId: reqDoc.id,
+      });
+    } catch (e) {
+      // notification failure must never fail the PO act itself
+    }
+  }
+
   async create(data: CreatePoInput, actor: Actor) {
     if (!data.items?.length) throw new BadRequestException('At least one item is required');
     const supplier = await this.prisma.supplier.findUnique({ where: { id: data.supplierId } });
@@ -215,7 +239,7 @@ export class PurchaseOrdersService {
         createdById: actor.userId,
         items: { create: items },
       },
-      include: { items: true },
+      include: { items: true, purchaseRequest: { include: { request: { select: { id: true, docNumber: true, requesterId: true } } } } },
     });
 
     await this.audit.log({
@@ -223,6 +247,7 @@ export class PurchaseOrdersService {
       action: 'PO_CREATED', module: 'PROCUREMENT', recordId: po.id,
       newValue: { poNumber: po.poNumber, supplier: supplier.name, items: items.length, purchaseType: purchase.purchaseType, purchaseReason: purchase.purchaseReason ?? null },
     });
+    await this.notifyPrRequester('PO_CREATED', po as never);
     return po;
   }
 
@@ -239,7 +264,7 @@ export class PurchaseOrdersService {
         items: true,
         purchaseRequest: {
           include: {
-            request: { select: { status: true, docNumber: true } },
+            request: { select: { status: true, docNumber: true, id: true, requesterId: true } },
             items: { select: { quantity: true, estimatedUnitPrice: true } },
           },
         },
@@ -314,6 +339,7 @@ export class PurchaseOrdersService {
       where: { id },
       data: { status: target.to, ...(target.stamp ? { [target.stamp]: new Date() } : {}) },
     });
+    if (action === 'approve') await this.notifyPrRequester('PO_APPROVED', po as never);
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: `PO_${action.toUpperCase()}`, module: 'PROCUREMENT', recordId: id,

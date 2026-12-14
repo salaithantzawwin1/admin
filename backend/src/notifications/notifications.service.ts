@@ -1,14 +1,50 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { NotificationType } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.module';
 import { TelegramService } from '../telegram/telegram.service';
 import { EventsService } from '../events/events.service';
+import { NotificationDeliveriesService } from './notification-deliveries.service';
+import { EmailConfigService } from './email-config.service';
 
+/**
+ * P3-4 (Req 17 / ND-5): in-app stays the system of record. After the
+ * in-app row is committed, the email mirror is QUEUED in the outbox
+ * (notification_deliveries) instead of being sent inline — a drained
+ * worker retries it with backoff, so an SMTP hiccup can never fail or
+ * delay the workflow that produced the notification. Email is off by
+ * default (no SMTP configured → enqueue is a no-op), which keeps today's
+ * behaviour identical until an admin turns the channel on in Settings.
+ */
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
 
-  constructor(private prisma: PrismaService, private telegram: TelegramService, private events: EventsService) {}
+  constructor(
+    private prisma: PrismaService,
+    private telegram: TelegramService,
+    private events: EventsService,
+    // optional: unit tests build this service directly without the outbox
+    @Optional() private deliveries?: NotificationDeliveriesService,
+    @Optional() private emailConfig?: EmailConfigService,
+  ) {}
+
+  /** Queue the email mirror — best-effort, never fails the caller. */
+  private async queueEmail(params: {
+    notificationId?: string;
+    userId: string;
+    type: NotificationType;
+    title: string;
+    body?: string;
+    link?: string;
+  }) {
+    if (!this.deliveries) return;
+    try {
+      const config = this.emailConfig ? await this.emailConfig.getRaw() : undefined;
+      await this.deliveries.enqueueFor({ ...params, config });
+    } catch (e) {
+      this.logger.warn(`email enqueue failed for user ${params.userId}: ${(e as Error).message}`);
+    }
+  }
 
   async notify(params: {
     userId: string;
@@ -25,6 +61,8 @@ export class NotificationsService {
     // best-effort Telegram mirror — DB write stays authoritative, Telegram must never fail the flow
     this.telegram.mirrorToUser(params.userId, params.title, params.body, params.link, params.type)
       .catch((e) => this.logger.warn(`telegram mirror failed: ${(e as Error).message}`));
+    // P3-4: queue the email mirror in the outbox (no-op while email is off)
+    void this.queueEmail({ notificationId: created.id, userId: params.userId, type: params.type, title: params.title, body: params.body, link: params.link });
     // live push for open tabs — best-effort, never fails the write
     try {
       this.events.publish('notification', { userIds: [params.userId], requestId: params.requestId });
@@ -38,10 +76,15 @@ export class NotificationsService {
    *  inside its own transaction — no write here, so the DB row stays
    *  committed by the caller's transaction. Order matches notify(): the
    *  Telegram mirror goes out best-effort first (never fails the flow),
-   *  then the live SSE push for open tabs. */
+   *  then the live SSE push for open tabs. P3-4 queues the email mirror
+   *  the same way (no notificationId known here — the row itself carries
+   *  the user + type, so the outbox row simply leaves it null). */
   publishCorrection(userId: string, title: string, body?: string, link?: string, type?: NotificationType, requestId?: string) {
     this.telegram.mirrorToUser(userId, title, body, link, type)
       .catch((e) => this.logger.warn(`telegram mirror failed: ${(e as Error).message}`));
+    if (type) {
+      void this.queueEmail({ userId, type, title, body, link });
+    }
     this.events.publish('notification', { userIds: [userId], requestId });
   }
 
@@ -70,6 +113,8 @@ export class NotificationsService {
     for (const userId of userIds) {
       this.telegram.mirrorToUser(userId, data.title, data.body, data.link, data.type)
         .catch((e) => this.logger.warn(`telegram mirror failed: ${(e as Error).message}`));
+      // P3-4: queue each recipient's email mirror (no-op while email is off)
+      void this.queueEmail({ userId, type: data.type, title: data.title, body: data.body, link: data.link });
     }
   }
 

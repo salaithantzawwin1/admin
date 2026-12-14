@@ -9,6 +9,9 @@ import { LdapService, AdConfig } from './ldap.service';
 import { HolidaysService, Holiday } from './holidays.service';
 import { TimetableService, CompanyTimetable } from './timetable.service';
 import { TelegramConfigService, TelegramConfig } from './telegram-config.service';
+import { EmailConfigService, type EmailConfig } from '../notifications/email-config.service';
+import { EmailTransportService } from '../notifications/email-transport';
+import { NotificationDeliveriesService } from '../notifications/notification-deliveries.service';
 
 class AdConfigDto {
   @IsOptional() @IsString() @MaxLength(255) url?: string;
@@ -109,6 +112,22 @@ class TelegramTestDto {
   @IsString() chatId!: string;
 }
 
+class EmailConfigDto {
+  @IsOptional() @IsBoolean() enabled?: boolean;
+  @IsOptional() @IsString() @MaxLength(255) host?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(65535) port?: number;
+  @IsOptional() @IsBoolean() secure?: boolean;
+  @IsOptional() @IsString() @MaxLength(255) user?: string;
+  @IsOptional() @IsString() @MaxLength(512) password?: string;
+  @IsOptional() @IsString() @MaxLength(255) from?: string;
+  @IsOptional() @IsArray() types?: string[];
+  @IsOptional() @IsBoolean() notifyRequesterOnIntermediate?: boolean;
+}
+
+class EmailTestDto {
+  @IsString() to!: string;
+}
+
 class JoinApproveDto {
   @IsOptional() @IsString() userId?: string;
   @IsOptional() @IsString() driverId?: string;
@@ -139,7 +158,7 @@ class FleetBufferDto {
 @UseGuards(JwtAuthGuard)
 @Controller('settings')
 export class SettingsController {
-  constructor(private ldap: LdapService, private holidays: HolidaysService, private timetable: TimetableService, private telegramConfig: TelegramConfigService) {}
+  constructor(private ldap: LdapService, private holidays: HolidaysService, private timetable: TimetableService, private telegramConfig: TelegramConfigService, private emailConfig: EmailConfigService, private emailTransport: EmailTransportService, private deliveries: NotificationDeliveriesService) {}
 
   /** Company Time Table — office hours used by leave/absence windows. */
   @Get('timetable')
@@ -238,6 +257,41 @@ export class SettingsController {
   @Post('telegram/test')
   testTelegram(@Body() dto: TelegramTestDto) {
     return this.telegramConfig.sendTest(dto.chatId.trim());
+  }
+
+  // ---------------- Email notifications (P3-4, Req 17 / ND-5) ----------------
+
+  @RequirePermissions(PERMISSIONS.USERS_MANAGE)
+  @Get('email')
+  getEmail() {
+    return this.emailConfig.getConfig();
+  }
+
+  @RequirePermissions(PERMISSIONS.USERS_MANAGE)
+  @Patch('email')
+  setEmail(@Body() dto: EmailConfigDto, @Req() req) {
+    return this.emailConfig.setConfig(dto as Partial<EmailConfig>, { userId: req.user.id, username: req.user.username });
+  }
+
+  /** Send a test email (Settings -> Notifications) to prove host/credentials. */
+  @RequirePermissions(PERMISSIONS.USERS_MANAGE)
+  @Post('email/test')
+  testEmail(@Body() dto: EmailTestDto) {
+    return this.emailTransport.sendTest(dto.to.trim());
+  }
+
+  /** Outbox queue counts (PENDING/SENT/FAILED) for the admin diagnostics view. */
+  @RequirePermissions(PERMISSIONS.USERS_MANAGE)
+  @Get('email/deliveries/counts')
+  emailDeliveryCounts() {
+    return this.deliveries.counts();
+  }
+
+  /** Recent outbox rows — who got queued, sent, or exhausted retries. */
+  @RequirePermissions(PERMISSIONS.USERS_MANAGE)
+  @Get('email/deliveries')
+  listEmailDeliveries(@Query('limit') limit?: string) {
+    return this.deliveries.recent(limit ? Number(limit) : 50);
   }
 
   // ---------------- Telegram join requests (draft → approve) ----------------

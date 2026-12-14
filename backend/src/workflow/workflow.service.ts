@@ -334,6 +334,29 @@ export class WorkflowService {
     return this.workflowFor(request.docType, request.id ? await this.amountFor(request.id, request.docType) : null);
   }
 
+  /**
+   * P3-4 (Req 17): tell the requester an intermediate approval happened.
+   * Gated by the email-config setting notifyRequesterOnIntermediate (default
+   * OFF keeps today's "next approvers only" behaviour). Best-effort: a
+   * settings read failure must never fail the approval itself.
+   */
+  private async notifyRequesterIntermediate(request: { id: string; docNumber: string; requesterId: string; title: string }, nextLevel: number) {
+    try {
+      const row = await this.prisma.systemSetting.findUnique({ where: { key: 'notifications.email' } });
+      let flag = false;
+      try { flag = JSON.parse(row?.value ?? '{}').notifyRequesterOnIntermediate === true; } catch { flag = false; }
+      if (!flag) return;
+      await this.notifications.notify({
+        userId: request.requesterId, type: 'APPROVED_INTERMEDIATE',
+        title: `Request ${request.docNumber} approved at level ${nextLevel - 1}`,
+        body: `Approved so far — ${request.title} now waits at approval level ${nextLevel}.`,
+        link: `/requests/${request.id}`, requestId: request.id,
+      });
+    } catch (e) {
+      this.logger.warn(`intermediate requester notify failed for ${request.docNumber}: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
   private async notifyApprovers(requestId: string, level: number, type: Parameters<NotificationsService['notifyMany']>[1]['type'], title: string, body: string) {
     const request = await this.prisma.requestDocument.findUnique({ where: { id: requestId }, select: { docType: true, departmentId: true, workflowId: true } });
     // resolve the workflow the same way approve/submit does — the frozen chain
@@ -1124,6 +1147,9 @@ export class WorkflowService {
       const signed = await this.autoSignAdministration(id);
       if (signed.status === 'PENDING_APPROVAL') {
         await this.notifyApprovers(id, signed.currentLevel, 'SUBMITTED', `Request ${request.docNumber} needs approval (L${signed.currentLevel})`, request.title);
+        // P3-4: same transition, requester side (setting-gated) — the audit
+        // above recorded level currentLevel; the next level is the signed one
+        await this.notifyRequesterIntermediate(request, signed.currentLevel);
       }
       this.pushRequestUpdated(id);
       return signed;

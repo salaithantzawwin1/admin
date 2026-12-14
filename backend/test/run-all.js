@@ -60,6 +60,7 @@ const SUITES = [
   'overdue-fleet',
   'audit-logs-guard',
   'notification-title-emoji-guard',
+  'notifications-email',
   'messages-send',
   'procurement-visibility',
   'procurement-finance-review',
