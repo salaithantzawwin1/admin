@@ -38,7 +38,20 @@ const { AttachmentsService } = require('../src/attachments/attachments.service')
 const USER = 'u-manager';
 const OTHER = 'u-colleague';
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n');
-const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+// A real PNG header (signature + IHDR with a size): upload now reads the
+// header size for pictures (E(24-25)), so a signature-only stub is refused.
+function pngHeader(width = 800, height = 600) {
+  const b = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b, 0);
+  b.writeUInt32BE(13, 8);
+  b.write('IHDR', 12, 'ascii');
+  b.writeUInt32BE(width, 16);
+  b.writeUInt32BE(height, 20);
+  b[24] = 8;
+  b[25] = 2;
+  return b;
+}
+const PNG_BYTES = pngHeader();
 
 function pdfFile(name = 'quote.pdf') {
   return { mimetype: 'application/pdf', size: PDF.length, buffer: PDF, originalname: name };

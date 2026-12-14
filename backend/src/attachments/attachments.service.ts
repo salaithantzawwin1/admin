@@ -5,7 +5,7 @@ import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { PermissionsService } from '../auth/permissions.service';
-import { declaredTypeMatchesBytes } from '../util/image-sniff';
+import { declaredTypeMatchesBytes, imageSize, sniffAnyImage } from '../util/image-sniff';
 
 const ALLOWED_MIME = [
   'image/jpeg', 'image/png', 'image/gif', 'image/webp',
@@ -71,6 +71,19 @@ export class AttachmentsService {
     // that is really an HTML page (or an .exe) is refused here, not stored.
     if (!declaredTypeMatchesBytes(file.mimetype, file.buffer)) {
       throw new BadRequestException(`The file content does not match ${file.mimetype}`);
+    }
+    // A picture must also parse as the image it claims to be (E(24-25)): JPEG,
+    // PNG and WebP headers are read for their size, so a truncated or fake
+    // picture whose signature merely looks right is refused before it reaches
+    // disk. GIF has no size read in imageSize, so its signature is the check
+    // (the declared-type check above already matched the bytes).
+    if (file.mimetype.startsWith('image/')) {
+      if (!sniffAnyImage(file.buffer)) {
+        throw new BadRequestException('The file content does not match an image type');
+      }
+      if (file.mimetype !== 'image/gif' && !imageSize(file.buffer)) {
+        throw new BadRequestException('The image header could not be read');
+      }
     }
     const owners = [requestId, announcementId, invoiceId, manualSectionId, rfqId, quotationId].filter(Boolean);
     if (owners.length > 1) {

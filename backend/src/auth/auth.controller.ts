@@ -1,11 +1,11 @@
-import { Controller, Body, Get, Patch, Post, Req, UseGuards, Param } from '@nestjs/common';
+import { BadRequestException, Controller, Body, Get, Patch, Post, Req, UseGuards, Param } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsArray, IsIn, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import { RoleName } from '@prisma/client';
 import { AuthService } from './auth.service';
 import { PermissionsService } from './permissions.service';
 import { LoginThrottleService } from './login-throttle.service';
-import { MediaTicketService } from './media-ticket.service';
+import { MediaTicketService, isTicketPath } from './media-ticket.service';
 import { Public } from './public.decorator';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { Roles } from './roles.decorator';
@@ -22,6 +22,8 @@ export class SetRolePermissionsDto {
 export class MediaTicketDto {
   @IsString()
   @MaxLength(512)
+  // first check only: a plain /api/ path. The exact media paths a ticket
+  // may be minted for are enforced in mediaTicket() via isTicketPath().
   @Matches(/^\/api\/[^?#\s]*$/)
   path!: string;
 }
@@ -68,6 +70,12 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @Post('media-ticket')
   mediaTicket(@Body() dto: MediaTicketDto, @Req() req) {
+    // second check (E(24-25)): only the media endpoints below may carry a
+    // ticket. The DTO regex above accepts any plain /api/ path; without
+    // this, a seller could mint a header-less ticket for a data route.
+    if (!isTicketPath(dto.path)) {
+      throw new BadRequestException('Media tickets are only for file and photo paths');
+    }
     return MediaTicketService.shared.issue(req.user.id, dto.path);
   }
 

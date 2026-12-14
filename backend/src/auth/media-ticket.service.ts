@@ -13,6 +13,22 @@ import * as crypto from 'crypto';
  *   - valid for 60 seconds and consumed by its first use,
  * so a leaked line in a log is worthless by the time anyone reads it.
  */
+/**
+ * The exact request paths a ticket may be minted for (E(24-25)). A ticket is
+ * a signed-in user's proof in a URL, so minting is limited to the media
+ * endpoints the browser actually loads as <img>/<a>: attachment files
+ * (download, and the planned docs/raw ticket paths of step D), message
+ * photos, and inventory item images. Anything else is refused — a ticket
+ * mint must never become a way to fetch an arbitrary API route without the
+ * Authorization header. The MediaTicketDto regex stays the first check;
+ * this list is the second.
+ */
+export const TICKET_PATH = /^\/api\/(attachments\/[0-9a-fA-F-]{36}\/(download|docs|raw)|messages\/[0-9a-fA-F-]{36}\/photo|inventory\/items\/[0-9a-fA-F-]{36}\/image)$/;
+
+/** True when a media ticket may be minted for `path` (see TICKET_PATH). */
+export function isTicketPath(path: unknown): boolean {
+  return typeof path === 'string' && TICKET_PATH.test(path);
+}
 const TTL_MS = 60_000;
 const MAX_TICKETS = 2000;
 
@@ -31,6 +47,13 @@ export class MediaTicketService {
    * injecting this service would mean providing it in all of them — the store
    * has to be shared anyway, or a ticket minted by the controller would be
    * invisible to the guard that redeems it.
+   *
+   * LIMIT (decision 3, ANNOUNCEMENTS_RICH_TEXT_PLAN): the store is in-memory
+   * and per-process, so a ticket minted by one backend instance can only be
+   * redeemed inside that same instance. This is accepted while exactly one
+   * backend instance serves the app. If the backend is ever scaled to more
+   * than one instance, this store must move to a shared place (Redis or the
+   * database) before that change — otherwise media links will fail at random.
    */
   static readonly shared = new MediaTicketService();
 
