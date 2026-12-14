@@ -245,6 +245,27 @@ production). Production deploy still needs separate approval.**
   list kept on `p`/`span`; off-list, `em`, `expression`, `position: fixed`
   dropped; gated off without `fontSizes`). Test bodies restored after
   the checks.
+- Note: older saved bodies may still hold pre-Word-list sizes (for
+  example 32px spans on `cover-page` from the first picker). They stay
+  stored as-is; only new picks use the Word list.
+- Manual QA (desktop 1280x800 and phone 390x844, screenshots in
+  `docs/screenshots/`):
+  - `fontsize-qa-desktop.png`: manual editor toolbar shows
+    "Aa Font..." and "A Size..."; the "Administration Management
+    System" heading sits at 36px (caret-only on the block, not saved).
+  - `fontsize-qa-phone390.png`: at 390px the toolbar wraps to two
+    rows and "A Size..." stays visible and tappable; no horizontal
+    clipping of the picker.
+  - `fontsize-qa-reader-my.png`: manual reader shows Myanmar text
+    (with diacritics, e.g. "ချိတ်ဆက်ရပါမည်") rendering correctly.
+  - Checklist comparison: desktop + 390px phone — pass; Myanmar
+    diacritics in the reader — pass; picture float/widths — not
+    re-checked here (unchanged by this commit; reader figure is
+    `float: left` at 40% on `telegram-bot`); keyboard picture select
+    (Tab to the picture, Enter/Space, arrows) — not applicable to
+    this change and not verified (pictures are selected by click;
+    the image carries no tabindex). Before/after pair: this commit
+    adds the picker, so the screenshots above are the "after" state.
 
 ## Manual QA checklist (for every UI commit, with screenshots)
 
