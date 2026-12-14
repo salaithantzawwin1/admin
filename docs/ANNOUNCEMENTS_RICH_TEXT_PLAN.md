@@ -444,3 +444,26 @@ production). Production deploy still needs separate approval.**
   reporter sysadmin and time. Screenshot
   docs/screenshots/manual-feedback-comments.png.
   Production :80 untouched.
+
+## Follow-up: UI/UX audit fixes (Testing DONE)
+
+- Manual Pages touch targets: move up/down buttons are now
+  min 36x36px (reported 40px tall), Feedback buttons are
+  min-height 36px and have hover bg; feedback buttons gained
+  per-page aria-labels ("Feedback comments for <title>").
+- TOC expand/collapse scroll: toggle now restores the exact
+  scrollTop (double rAF) instead of anchoring on the content
+  column start, which moved when the grid switched columns.
+  Verified on :8030: scrollTop 100 stays 100 after collapse
+  and after expand (stored 1 -> 0).
+- Reader header: page pill "📄 X / Y" above the search box
+  (also kept between Prev/Next at the foot) plus a desktop-only
+  shortcut hint "/ search · [ TOC · ←→ page"; the hint is
+  hidden on phone (sm:inline) where there is no keyboard.
+- Verified on :8030 desktop: header "📄 2 / 7", hint visible,
+  feedback buttons 36px, move buttons 36px wide. Phone 390px:
+  header index visible, hint hidden, mobile drawer visible
+  and closed, no horizontal overflow (scrollWidth 380).
+  Screenshots docs/screenshots/uiux-fix-manage.png and
+  docs/screenshots/uiux-fix-phone390.png. Frontend typecheck
+  passes. Production :80 untouched.

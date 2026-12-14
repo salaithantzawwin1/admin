@@ -164,7 +164,7 @@ export default function ManualManage() {
           aria-label={`Move ${row.titleEn} up`}
           disabled={busy || at <= 0}
           onClick={() => move(row, 'up')}
-          className="rounded px-2 py-1 text-sm text-gray-500 hover:bg-gray-100 disabled:opacity-30"
+          className="min-h-[36px] min-w-[36px] rounded px-2.5 py-2 text-base text-gray-600 hover:bg-gray-100 disabled:opacity-30"
         >
           ↑
         </button>
@@ -174,7 +174,7 @@ export default function ManualManage() {
           aria-label={`Move ${row.titleEn} down`}
           disabled={busy || at < 0 || at >= siblings.length - 1}
           onClick={() => move(row, 'down')}
-          className="rounded px-2 py-1 text-sm text-gray-500 hover:bg-gray-100 disabled:opacity-30"
+          className="min-h-[36px] min-w-[36px] rounded px-2.5 py-2 text-base text-gray-600 hover:bg-gray-100 disabled:opacity-30"
         >
           ↓
         </button>
@@ -236,8 +236,9 @@ export default function ManualManage() {
                     <button
                       type="button"
                       onClick={() => openFeedback(chapter)}
-                      className="rounded text-xs text-blue-600 hover:underline"
+                      className="min-h-[36px] rounded px-2 py-2 text-xs font-medium text-blue-600 hover:bg-blue-50"
                       title="ပြဿနာ တင်ပြချက် comment များ"
+                      aria-label={`Feedback comments for ${titleOf(chapter)}`}
                     >
                       💬 Feedback
                     </button>
@@ -271,8 +272,9 @@ export default function ManualManage() {
                           <button
                             type="button"
                             onClick={() => openFeedback(page)}
-                            className="rounded text-xs text-blue-600 hover:underline"
+                            className="min-h-[36px] rounded px-2 py-2 text-xs font-medium text-blue-600 hover:bg-blue-50"
                             title="ပြဿနာ တင်ပြချက် comment များ"
+                            aria-label={`Feedback comments for ${titleOf(page)}`}
                           >
                             💬 {(page.feedbackNotHelpful ?? 0) > 0 ? `ပြဿနာ ${page.feedbackNotHelpful} ခု` : 'Feedback +'}
                           </button>

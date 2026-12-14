@@ -287,25 +287,21 @@ export default function Manual() {
     try { return localStorage.getItem('ams_manual_toc_collapsed') === '1'; } catch { return false; }
   });
   const toggleTocCollapsed = useCallback(() => {
-    // Preserve the reading position: hiding the aside must not jump to the
-    // top. Capture the content start offset relative to the viewport, flip
-    // the state, then restore the same offset after the reflow.
+    // Preserve the exact reading position. The content column start moves
+    // when the grid gains/loses its 260px track, so anchoring on it still
+    // shifts the scroll. Instead: remember scrollTop, flip, then restore
+    // the same scrollTop after the reflow (double rAF for late layout).
     const root = document.scrollingElement;
-    const before = contentRef.current && root
-      ? contentRef.current.getBoundingClientRect().top + root.scrollTop
-      : null;
+    const before = root ? root.scrollTop : null;
     setTocCollapsed((v) => {
       const next = !v;
       try { localStorage.setItem('ams_manual_toc_collapsed', next ? '1' : '0'); } catch { /* ignore */ }
       return next;
     });
     if (before !== null && root) {
-      requestAnimationFrame(() => {
-        if (!contentRef.current) return;
-        const now = contentRef.current.getBoundingClientRect().top + root.scrollTop;
-        const delta = now - before;
-        if (Math.abs(delta) > 1) root.scrollTop += delta;
-      });
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (Math.abs(root.scrollTop - before) > 1) root.scrollTop = before;
+      }));
     }
   }, []);
   const [headings, setHeadings] = useState<HeadingEntry[]>([]);
@@ -553,6 +549,16 @@ export default function Manual() {
             </>
           }
         />
+        <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 print:hidden">
+          {pageIndex >= 0 && flat.length > 0 ? (
+            <span className="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600" aria-label={`Page ${pageIndex + 1} of ${flat.length}`}>
+              📄 {pageIndex + 1} / {flat.length}
+            </span>
+          ) : null}
+          <span className="hidden text-[11px] text-gray-400 sm:inline" title="Keyboard shortcuts">
+            Shortcuts: <kbd className="rounded border border-gray-200 bg-white px-1 font-sans">/</kbd> search · <kbd className="rounded border border-gray-200 bg-white px-1 font-sans">[</kbd> TOC · <kbd className="rounded border border-gray-200 bg-white px-1 font-sans">←</kbd><kbd className="rounded border border-gray-200 bg-white px-1 font-sans">→</kbd> page
+          </span>
+        </div>
         <div className="mb-4">
           <input
             ref={searchRef}
