@@ -34,9 +34,14 @@ export class NotificationsService {
     return created;
   }
 
-  /** Live push for a notification row the caller already wrote inside
-   *  its own transaction — publish only, no write, no Telegram mirror. */
-  publishCorrection(userId: string, requestId?: string) {
+  /** Post-commit delivery for a notification row the caller already wrote
+   *  inside its own transaction — no write here, so the DB row stays
+   *  committed by the caller's transaction. Order matches notify(): the
+   *  Telegram mirror goes out best-effort first (never fails the flow),
+   *  then the live SSE push for open tabs. */
+  publishCorrection(userId: string, title: string, body?: string, link?: string, type?: NotificationType, requestId?: string) {
+    this.telegram.mirrorToUser(userId, title, body, link, type)
+      .catch((e) => this.logger.warn(`telegram mirror failed: ${(e as Error).message}`));
     this.events.publish('notification', { userIds: [userId], requestId });
   }
 

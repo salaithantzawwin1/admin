@@ -799,11 +799,20 @@ export class ProcurementService {
           },
         }),
       ]);
-      // The notification row is committed; a dead tab just misses its push.
+      // The notification row is committed. Best-effort post-commit delivery
+      // only: the Telegram mirror and the SSE push must never reach back
+      // into the transaction or fail the correction.
       try {
-        this.notifications.publishCorrection(request.requesterId, requestId);
+        await this.notifications.publishCorrection(
+          request.requesterId,
+          `Category corrected — ${request.docNumber}`,
+          `Administration corrected the category: ${corrections
+            .map((c) => `${c.description}: ${c.oldValue ?? '—'} → ${c.newValue ?? '—'}`)
+            .join('; ')}. Reason: ${note}`,
+          `/requests/${requestId}`, 'SUBMITTED', requestId,
+        );
       } catch {
-        /* SSE push is best-effort */
+        /* post-commit delivery is best-effort */
       }
     }
     return { success: true, corrections: corrections.length };

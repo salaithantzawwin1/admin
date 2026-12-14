@@ -108,7 +108,7 @@ function makeService(prisma: any, spy: Record<string, any> = {}, setting: { requ
   const notifications = {
     notifyMany: async (users: any[], n: any) => { prisma.__calls.notifyMany.push({ users, n }); },
     notify: async (n: any) => { prisma.__calls.notify.push(n); },
-    publishCorrection: () => { prisma.__calls.publishedCorrection = (prisma.__calls.publishedCorrection ?? 0) + 1; },
+    publishCorrection: async (...a: any[]) => { prisma.__calls.publishedCorrection = (prisma.__calls.publishedCorrection ?? 0) + 1; prisma.__calls.mirroredCorrection = { args: a, notifyRows: prisma.__calls.notify.length }; },
   };
   const workflow = { submit: async (...args: any[]) => { prisma.__calls.submits.push(args); } };
   Object.assign(prisma.__calls, spy);
@@ -387,6 +387,8 @@ async function main() {
     assert.strictEqual(audit.newValue.reason, 'A mouse is IT hardware');
     assert.strictEqual(prisma.__calls.notify[0].title, 'Category corrected — PR-202611-0007');
     assert.strictEqual(prisma.__calls.publishedCorrection, 1, 'the SSE push fires once, after the commit');
+    assert.strictEqual(prisma.__calls.mirroredCorrection.notifyRows, 1, 'the Telegram mirror fires after the commit too');
+    assert.match(prisma.__calls.mirroredCorrection.args[1], /Category corrected/, 'the mirror carries the correction title');
     assert.strictEqual(prisma.__calls.submits.length, 0, 'the request must stay DRAFT');
   });
 

@@ -138,7 +138,7 @@ function makeProcurement(prisma: any, itHeads: string[] = [IT_HEAD, BACKUP]) {
     { log: async (a: any) => { (prisma as any).__calls.audit.push(a); } } as any, // audit
     {} as any, // numbering
     {} as any, // permissions
-    { notify: async () => undefined, notifyMany: async () => undefined, publishCorrection: () => { prisma.__calls.published = (prisma.__calls.published ?? 0) + 1; } } as any, // notifications
+    { notify: async () => undefined, notifyMany: async () => undefined, publishCorrection: async (...a: any[]) => { prisma.__calls.published = (prisma.__calls.published ?? 0) + 1; prisma.__calls.mirrored = { args: a, notifications: prisma.__calls.notifications.length }; } } as any, // notifications
     { submit: async () => undefined } as any, // workflow (stub)
     {} as any, // settings
     heads as any,
@@ -318,6 +318,10 @@ async function main() {
     assert.strictEqual(tx.__calls.auditRows[0].action, 'PURCHASE_REQUEST_CATEGORY_CORRECTED');
     assert.strictEqual(tx.__calls.notifications.length, 1, 'the requester notification rides the same transaction');
     assert.strictEqual(tx.__calls.published ?? 0, 1, 'the SSE push fires after the commit');
+    assert.strictEqual(tx.__calls.mirrored.notifications, 1, 'the Telegram mirror fires only after the commit');
+    assert.strictEqual(tx.__calls.mirrored.args[0], tx.__calls.notifications[0].userId, 'the mirror goes to the requester');
+    assert.strictEqual(tx.__calls.mirrored.args[1], tx.__calls.notifications[0].title, 'the mirror carries the notification title');
+    assert.strictEqual(tx.__calls.mirrored.args[2], tx.__calls.notifications[0].body, 'the mirror carries the notification body');
 
     // atomic: a failed batch applies nothing — line, gate, audit and
     // notification all stay unapplied, and no SSE push fires
@@ -346,6 +350,7 @@ async function main() {
     assert.strictEqual(boom.__calls.auditRows.length, 0, 'no partial audit row');
     assert.strictEqual(boom.__calls.notifications.length, 0, 'no partial notification');
     assert.strictEqual(boom.__calls.published ?? 0, 0, 'no push for a rolled-back correction');
+    assert.strictEqual(boom.__calls.mirrored?.notifications ?? 0, 0, 'no Telegram mirror for a rolled-back correction');
 
     // changed set out of IT scope clears the requirement
     const out = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
