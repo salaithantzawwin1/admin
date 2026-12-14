@@ -389,3 +389,36 @@ production). Production deploy still needs separate approval.**
   overflow (scrollWidth 380). Screenshot
   docs/screenshots/manual-toc-phone390.png. Frontend typecheck
   passes. Production :80 untouched.
+
+## Follow-up: first-page index, keyboard shortcuts, TOC scroll fix (Testing DONE)
+
+- Index on the first page: condition changed pageIndex > 0 to
+  pageIndex >= 0, so introduction now shows "1 / 7".
+- Keyboard shortcuts in the reader: "/" focuses and selects the
+  search box; "[" toggles the desktop TOC collapse; ArrowLeft /
+  ArrowRight open the previous / next page. Guards: keys are
+  ignored while typing in any input, textarea, select or
+  content-editable field, while the edit drawer or lightbox is
+  open, and with Ctrl/Meta/Alt held. The search box is now a
+  native input so the "/" shortcut can focus it.
+- TOC collapse scroll jump FIXED: toggleTocCollapsed captures the
+  content start offset (getBoundingClientRect().top + scrollTop)
+  before flipping state and restores it in requestAnimationFrame,
+  so closing or opening the TOC keeps the reading position
+  instead of jumping to the top. Page navigation still scrolls
+  to the top by design.
+- Verified on :8030 desktop (1281px): "1 / 7" on introduction;
+  synthetic ArrowRight -> telegram-bot; "[" collapses and
+  expands (localStorage 1 -> 0); "/" focuses the search input;
+  ArrowLeft returns to introduction; ArrowRight typed inside the
+  search box does NOT change page. Collapse at scrollTop 254
+  kept the position (footer stayed mid-viewport, no jump to 0).
+- Verified on :8030 phone 390x844: "1 / 7" then "2 / 7" after
+  ArrowRight, "/" focuses search, "[" typed inside the search
+  box is ignored, mobile drawer stays closed, no horizontal
+  overflow (scrollWidth 380). Screenshot
+  docs/screenshots/manual-keyboard-phone390.png.
+  Frontend typecheck passes. Production :80 untouched.
+  Note: synthetic key events only — the preview panel has no OS
+  focus, so a real-keyboard check in a visible browser is still
+  recommended.

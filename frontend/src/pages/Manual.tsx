@@ -281,16 +281,32 @@ export default function Manual() {
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [searching, setSearching] = useState(false);
 
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const [tocOpen, setTocOpen] = useState(false); // mobile drawer
   const [tocCollapsed, setTocCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem('ams_manual_toc_collapsed') === '1'; } catch { return false; }
   });
   const toggleTocCollapsed = useCallback(() => {
+    // Preserve the reading position: hiding the aside must not jump to the
+    // top. Capture the content start offset relative to the viewport, flip
+    // the state, then restore the same offset after the reflow.
+    const root = document.scrollingElement;
+    const before = contentRef.current && root
+      ? contentRef.current.getBoundingClientRect().top + root.scrollTop
+      : null;
     setTocCollapsed((v) => {
       const next = !v;
       try { localStorage.setItem('ams_manual_toc_collapsed', next ? '1' : '0'); } catch { /* ignore */ }
       return next;
     });
+    if (before !== null && root) {
+      requestAnimationFrame(() => {
+        if (!contentRef.current) return;
+        const now = contentRef.current.getBoundingClientRect().top + root.scrollTop;
+        const delta = now - before;
+        if (Math.abs(delta) > 1) root.scrollTop += delta;
+      });
+    }
   }, []);
   const [headings, setHeadings] = useState<HeadingEntry[]>([]);
   const [activeHeading, setActiveHeading] = useState<string | null>(null);
@@ -360,7 +376,7 @@ export default function Manual() {
   }, [toc]);
   const [editOpen, setEditOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0); // bump after a save to refetch
-  const contentRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
   const searchLatest = useLatestRequest();
 
   const loadToc = useCallback(
@@ -480,6 +496,39 @@ export default function Manual() {
   const flat = useMemo(() => toc.flatMap((c) => [c, ...c.children]), [toc]);
   const active = flat.find((s) => s.slug === slug) ?? null;
   const activeChapter = active?.parentId ? toc.find((c) => c.id === active.parentId) ?? null : active;
+  // Keyboard shortcuts: [ toggles the TOC, / focuses search, ←/→ change page.
+  // Range/number inputs, edit dialogs and content-editable fields keep their
+  // own keys; the manual body itself is not editable, so arrows are safe there.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName ?? '';
+      const editing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!target?.isContentEditable;
+      if (e.key === '/') {
+        if (editing) return;
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return;
+      }
+      if (editing) return;
+      if (lightbox || editOpen) return;
+      if (e.key === '[') {
+        e.preventDefault();
+        toggleTocCollapsed();
+      } else if (e.key === 'ArrowLeft' && page?.prev) {
+        e.preventDefault();
+        open(page.prev.slug);
+      } else if (e.key === 'ArrowRight' && page?.next) {
+        e.preventDefault();
+        open(page.next.slug);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [page, lightbox, editOpen, toggleTocCollapsed, open]);
+
   const pageIndex = slug ? flat.findIndex((s) => s.slug === slug) : -1;
 
   return (
@@ -505,12 +554,14 @@ export default function Manual() {
           }
         />
         <div className="mb-4">
-          <Input
+          <input
+            ref={searchRef}
             type="search"
             placeholder="Manual ထဲ ရှာရန် — ဥပမာ: /car, login, telegram"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             aria-label="Search the manual"
+            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
           />
         </div>
       </div>
@@ -805,7 +856,7 @@ export default function Manual() {
                 ) : (
                   <span />
                 )}
-                {pageIndex > 0 && flat.length > 0 ? (
+                {pageIndex >= 0 && flat.length > 0 ? (
                   <span className="text-xs text-gray-400" aria-label={`Page ${pageIndex + 1} of ${flat.length}`}>
                     {pageIndex + 1} / {flat.length}
                   </span>
