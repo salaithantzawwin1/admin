@@ -185,8 +185,11 @@ export class AttachmentsService {
     if (!attachment) throw new NotFoundException('Attachment not found');
 
     if (attachment.announcementId) {
-      // announcement attachments are visible to anyone who can read announcements
-      // (the callers are already permission-guarded)
+      // announcement files follow the announcement itself: managers see any
+      // notice; readers may download only from a notice targeted at them.
+      if (!(await this.canReadAnnouncement(attachment.announcementId, userId))) {
+        throw new ForbiddenException('No access to this attachment');
+      }
     } else if (attachment.requestId) {
       const request = await this.prisma.requestDocument.findUnique({ where: { id: attachment.requestId } });
       if (!request) throw new NotFoundException('Request not found');
@@ -208,10 +211,19 @@ export class AttachmentsService {
         (await this.permissions.userHas(userId, 'procurement.read')) ||
         (await this.permissions.userHas(userId, 'procurement.manage'));
       if (!canRead) throw new ForbiddenException('No access to this attachment');
+    } else if (attachment.manualSectionId) {
+      // User Manual screenshots: reading the manual needs no permission
+      // beyond a signed-in session (see manual.controller.ts), so the
+      // pictures embedded in a page stay readable the same way.
     } else if (attachment.vehicleDocuments.length > 0) {
       // document-register file: readable by anyone who may read the fleet module
       const canRead = await this.permissions.userHas(userId, 'fleet.read');
       if (!canRead) throw new ForbiddenException('No access to this attachment');
+    } else {
+      // Default-deny: a file with no owner set is not downloadable by
+      // anyone. Production held 0 such rows when this rule was added
+      // (counted 2026-12-14), so no existing file is affected.
+      throw new ForbiddenException('No access to this attachment');
     }
 
     const filePath = path.join(this.uploadRoot, attachment.storedName);
@@ -219,10 +231,51 @@ export class AttachmentsService {
     return { attachment, filePath };
   }
 
-  /** Metadata list for an announcement — public to authenticated announcement readers. */
-  async listByAnnouncement(announcementId: string) {
+  /**
+   * The one announcement read rule for attachment files, mirroring
+   * AnnouncementsService.visibleToMeWhere (keep the two in step): a
+   * manager (announcements.manage) may read any notice, draft included;
+   * a reader (announcements.read) may read only a published notice that
+   * is inside its window and targeted at them (ALL, EMPLOYEE, ROLE,
+   * DEPARTMENT or BRANCH).
+   */
+  private async canReadAnnouncement(announcementId: string, userId: string): Promise<boolean> {
+    if (await this.permissions.userHas(userId, 'announcements.manage')) return true;
+    if (!(await this.permissions.userHas(userId, 'announcements.read'))) return false;
+    const announcement = await this.prisma.announcement.findUnique({
+      where: { id: announcementId },
+      include: { targets: { select: { targetType: true, targetId: true } } },
+    });
+    if (!announcement || announcement.status !== 'PUBLISHED') return false;
+    const now = new Date();
+    if (!announcement.publishAt || announcement.publishAt > now) return false;
+    if (announcement.endAt && announcement.endAt <= now) return false;
+    const targets: any[] = announcement.targets ?? [];
+    if (targets.some((t) => t.targetType === 'ALL')) return true;
+    if (targets.some((t) => t.targetType === 'EMPLOYEE' && t.targetId === userId)) return true;
+    if (targets.some((t) => t.targetType === 'ROLE')) {
+      const roles = await this.prisma.userRole.findMany({ where: { userId }, include: { role: true } });
+      const roleNames = roles.map((r: any) => r.role.name as string);
+      if (targets.some((t) => t.targetType === 'ROLE' && roleNames.includes(t.targetId))) return true;
+    }
+    if (targets.some((t) => t.targetType === 'DEPARTMENT') || targets.some((t) => t.targetType === 'BRANCH')) {
+      const mine = await this.prisma.employee.findFirst({
+        where: { userId },
+        select: { departmentId: true, branchId: true },
+      });
+      if (mine?.departmentId && targets.some((t) => t.targetType === 'DEPARTMENT' && t.targetId === mine.departmentId)) return true;
+      if (mine?.branchId && targets.some((t) => t.targetType === 'BRANCH' && t.targetId === mine.branchId)) return true;
+    }
+    return false;
+  }
+
+  /** Metadata list for an announcement — only for users who may read the announcement itself. */
+  async listByAnnouncement(announcementId: string, userId: string) {
     const announcement = await this.prisma.announcement.findUnique({ where: { id: announcementId } });
     if (!announcement) throw new NotFoundException('Announcement not found');
+    if (!(await this.canReadAnnouncement(announcementId, userId))) {
+      throw new ForbiddenException('No access to this announcement');
+    }
     return this.prisma.attachment.findMany({ where: { announcementId }, orderBy: { createdAt: 'asc' } });
   }
 

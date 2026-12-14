@@ -76,7 +76,7 @@ Data repair (SQL written, NOT run):
 - `attachments.download()` announcement branch is filled in. Ticket path
   allows `(docs|download|raw)?` (see plan item in D).
 - Report first: how many attachment rows have no owner column set in
-  production. `download()` stays as it is until you decide on default-deny.
+  production. `download()` now denies files with no owner set (production count was 0, decided 2026-12-14).
 
 ## Step 2 detail — ANN code at publish
 

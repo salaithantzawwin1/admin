@@ -45,8 +45,8 @@ export class AttachmentsController {
 
   /** Metadata list for an announcement (caller is announcements-manage guarded or a reader). */
   @Get('announcement/:announcementId')
-  async listByAnnouncement(@Param('announcementId') announcementId: string) {
-    return this.attachments.listByAnnouncement(announcementId);
+  async listByAnnouncement(@Param('announcementId') announcementId: string, @Req() req) {
+    return this.attachments.listByAnnouncement(announcementId, req.user.id);
   }
 
   @Get('request/:requestId')
