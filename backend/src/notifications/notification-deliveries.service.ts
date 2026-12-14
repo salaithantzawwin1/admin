@@ -58,9 +58,8 @@ export class NotificationDeliveriesService {
     title: string;
     body?: string;
     link?: string;
-    config?: Awaited<ReturnType<EmailConfigService['getRaw']>>;
   }): Promise<number> {
-    const config = params.config ?? (await this.emailConfig.getRaw());
+    const config = await this.emailConfig.getRaw();
     if (!emailAllowedForType(config, params.type)) return 0;
     const user = await this.prisma.user.findUnique({
       where: { id: params.userId },

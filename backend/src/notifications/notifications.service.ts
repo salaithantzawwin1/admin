@@ -39,8 +39,7 @@ export class NotificationsService {
   }) {
     if (!this.deliveries) return;
     try {
-      const config = this.emailConfig ? await this.emailConfig.getRaw() : undefined;
-      await this.deliveries.enqueueFor({ ...params, config });
+      await this.deliveries.enqueueFor({ ...params });
     } catch (e) {
       this.logger.warn(`email enqueue failed for user ${params.userId}: ${(e as Error).message}`);
     }
@@ -109,12 +108,16 @@ export class NotificationsService {
       data: userIds.map((userId) => ({ userId, ...row })),
     });
     this.events.publish('notification', { userIds, requestId: data.requestId });
-    if (skipTelegram) return;
     for (const userId of userIds) {
-      this.telegram.mirrorToUser(userId, data.title, data.body, data.link, data.type)
-        .catch((e) => this.logger.warn(`telegram mirror failed: ${(e as Error).message}`));
+      // skipTelegram only skips the plain Telegram mirror (the caller sends
+      // its own card). Email is a different channel: queueing it here does
+      // not duplicate the card, and announcements must not silently lose
+      // their email copy just because the caller owns the Telegram side.
       // P3-4: queue each recipient's email mirror (no-op while email is off)
       void this.queueEmail({ userId, type: data.type, title: data.title, body: data.body, link: data.link });
+      if (skipTelegram) continue;
+      this.telegram.mirrorToUser(userId, data.title, data.body, data.link, data.type)
+        .catch((e) => this.logger.warn(`telegram mirror failed: ${(e as Error).message}`));
     }
   }
 

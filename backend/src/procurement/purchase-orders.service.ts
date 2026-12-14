@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.module';
 import { NumberingService } from '../numbering/numbering.service';
 import { AuditService } from '../audit/audit.service';
@@ -94,6 +94,7 @@ const PO_TRANSITIONS: Record<string, string[]> = {
  */
 @Injectable()
 export class PurchaseOrdersService {
+  private readonly logger = new Logger(PurchaseOrdersService.name);
   constructor(
     private prisma: PrismaService,
     private audit: AuditService,
@@ -166,7 +167,8 @@ export class PurchaseOrdersService {
         requestId: reqDoc.id,
       });
     } catch (e) {
-      // notification failure must never fail the PO act itself
+      // notification failure must never fail the PO act itself — but keep the reason
+      this.logger.warn(`PO ${kind} requester notify failed for ${po.poNumber}: ${e instanceof Error ? e.message : e}`);
     }
   }
 

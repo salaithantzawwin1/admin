@@ -9,6 +9,7 @@ import { EventsService } from '../events/events.service';
 import { Actor } from '../org/org.service';
 import { DepartmentHeadsService } from '../org/department-heads.service';
 import { PROCUREMENT_SETTINGS_KEY, parseProcurementSettings } from '../procurement/procurement-settings.service';
+import { EMAIL_CONFIG_KEY, parseEmailConfig } from '../notifications/email-config.service';
 
 const DOC_PREFIX: Record<string, string> = {
   GENERIC_REQUEST: 'GEN',
@@ -342,10 +343,8 @@ export class WorkflowService {
    */
   private async notifyRequesterIntermediate(request: { id: string; docNumber: string; requesterId: string; title: string }, nextLevel: number) {
     try {
-      const row = await this.prisma.systemSetting.findUnique({ where: { key: 'notifications.email' } });
-      let flag = false;
-      try { flag = JSON.parse(row?.value ?? '{}').notifyRequesterOnIntermediate === true; } catch { flag = false; }
-      if (!flag) return;
+      const row = await this.prisma.systemSetting.findUnique({ where: { key: EMAIL_CONFIG_KEY } });
+      if (!parseEmailConfig(row?.value).notifyRequesterOnIntermediate) return;
       await this.notifications.notify({
         userId: request.requesterId, type: 'APPROVED_INTERMEDIATE',
         title: `Request ${request.docNumber} approved at level ${nextLevel - 1}`,

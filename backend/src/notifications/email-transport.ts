@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { EmailConfigService, type EmailConfig } from './email-config.service';
+import { EmailConfigService } from './email-config.service';
 
 /** One email to hand to the SMTP transport. */
 export interface OutgoingEmail {
@@ -26,8 +26,8 @@ export class EmailTransportService {
 
   constructor(private emailConfig: EmailConfigService) {}
 
-  async send(mail: OutgoingEmail, config?: EmailConfig): Promise<void> {
-    const cfg = config ?? (await this.emailConfig.getRaw());
+  async send(mail: OutgoingEmail): Promise<void> {
+    const cfg = await this.emailConfig.getRaw();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let nodemailer: any;
     try {
@@ -59,10 +59,7 @@ export class EmailTransportService {
       return { ok: false, message: 'Set the SMTP host first, then send the test.' };
     }
     try {
-      await this.send(
-        { to, subject: 'AMS test email', text: 'This is a test email from AMS notification settings (P3-4).' },
-        cfg,
-      );
+      await this.send({ to, subject: 'AMS test email', text: 'This is a test email from AMS notification settings (P3-4).' });
       return { ok: true, message: `Test email sent to ${to}` };
     } catch (e) {
       this.logger.warn(`email test failed: ${(e as Error).message}`);
