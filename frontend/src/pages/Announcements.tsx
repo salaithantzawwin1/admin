@@ -13,7 +13,6 @@ import type { ThreadsResponse } from './Messages';
 import { NavGlyph } from '../components/NavIcons';
 import { TicketImg, TicketLink } from '../components/TicketMedia';
 import { useLatestRequest } from '../util/latestRequest';
-import { mintPreviewUrl } from '../util/previewTicket';
 import { TicketedBody } from '../components/TicketedBody';
 
 const CATEGORIES = ['GENERAL', 'OFFICE', 'FACILITY', 'TRANSPORT', 'MEETING_ROOM', 'MAINTENANCE', 'SAFETY', 'HOLIDAY', 'IT', 'EMERGENCY', 'OTHER'];
@@ -1092,9 +1091,8 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
       if (!res.ok) throw new Error(`Upload failed (${res.status})`);
       const saved = (await res.json()) as { id: string };
       const path = `/api/attachments/${saved.id}/download`;
-      const preview = await mintPreviewUrl(path).catch(() => '');
       editorApi.current?.insertHtml(
-        `<figure><img src="${preview || path}" data-src-path="${path}" alt="${clean}" width="100%" /><figcaption>${clean}</figcaption></figure><p></p>`,
+        `<figure><img data-src-path="${path}" alt="${clean}" width="100%" /><figcaption>${clean}</figcaption></figure><p></p>`,
       );
       setExistingFiles((prev) => [...prev, { id: saved.id, filename: file.name, size: file.size, mimeType: file.type || 'image/png' }]);
     } catch {

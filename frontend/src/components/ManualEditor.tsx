@@ -85,10 +85,8 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       // watcher (and by the call below), so the figure shows at once instead
       // of a 401 broken placeholder. The width starts at 100% — the slider in
       // the image bar shrinks it; a QR needs far less than full width.
-      const preview = await mintPreviewUrl(path).catch(() => '');
-      // mintPreviewUrl already recorded preview → path for the save swap
       editorApi.current?.insertHtml(
-        `<figure><img src="${preview || path}" data-src-path="${path}" alt="${alt}" width="100%" /><figcaption>${alt}</figcaption></figure><p></p>`,
+        `<figure><img data-src-path="${path}" alt="${alt}" width="100%" /><figcaption>${alt}</figcaption></figure><p></p>`,
       );
       toast('ပုံ ထည့်ပြီးပါပြီ — ပုံကို နှိပ်ပြီး Caption ရေးပါ / စာဘေးတွင် ပတ်စေပါ');
     } catch (e) {

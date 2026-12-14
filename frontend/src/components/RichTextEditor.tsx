@@ -237,16 +237,19 @@ export function RichTextEditor({
     // blob: placeholders are kept on purpose: the announcements create form
     // swaps them for stored paths at submit (see Announcements.tsx).
     if (html.includes('?ticket=') || html.includes('src="data:') || html.includes("src='data:")) {
-      const doc = document.createElement('div');
-      doc.innerHTML = html;
+      // Parse inert (DOMParser), never a live div: setting img.src on a
+      // detached clone still fetches the bare path (401) even though the
+      // clone is never inserted. setAttribute does not fetch, and the
+      // swapped-back stored paths only enter the saved body as strings.
+      const doc = new DOMParser().parseFromString(html, 'text/html');
       for (const img of doc.querySelectorAll('img')) {
         const src = img.getAttribute('src') ?? '';
         if (src.startsWith('data:')) { img.remove(); continue; }
         if (!src.includes('?ticket=')) continue;
         const path = img.dataset?.srcPath ?? previewPathFor(src);
-        if (path) img.src = path;
+        if (path) img.setAttribute('src', path);
       }
-      html = doc.innerHTML;
+      html = doc.body.innerHTML;
     }
     onChange(html);
   };
@@ -265,16 +268,29 @@ export function RichTextEditor({
     if (!root) return;
     const resolveSrc = onImageSrc ?? mintPreviewUrl;
     const resolve = () => {
-      const imgs = [...root.querySelectorAll('img')].filter((img) =>
-        (img.getAttribute('src') ?? '').startsWith('/api/attachments/'),
-      );
+      const imgs = [...root.querySelectorAll('img')].filter((img) => {
+        const src = img.getAttribute('src') ?? '';
+        if (src.includes('?ticket=')) return false; // already ticketed: never re-mint (400)
+        return src.startsWith('/api/attachments/')
+          || (!src && (img.dataset?.srcPath ?? '').startsWith('/api/attachments/'));
+      });
       for (const img of imgs) {
         if (imgsDone.current.has(img)) continue;
-        const path = img.getAttribute('src')!;
+        // Stored path may sit in src (plain paste) or in data-src-path
+        // (upload/paste insert with blank src). Never request the bare
+        // path (401): blank src while the ticket is minted, then set it.
+        // A ticketed src is excluded by the filter above, so it is never
+        // re-minted (400).
+        const curSrc = img.getAttribute('src') ?? '';
+        const path = curSrc.startsWith('/api/attachments/')
+          ? curSrc
+          : (img.dataset.srcPath ?? '');
+        if (!path) continue;
         img.dataset.srcPath = path;
         imgsDone.current.add(img);
+        img.removeAttribute('src');
         void resolveSrc(path).then((url) => {
-          if (img.isConnected) img.src = url;
+          if (img.isConnected && url) img.src = url;
         }).catch(() => undefined);
       }
     };
