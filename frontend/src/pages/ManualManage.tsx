@@ -14,6 +14,9 @@ interface FeedbackRow {
   comment: string | null;
   username: string | null;
   createdAt: string;
+  slug?: string;
+  titleEn?: string;
+  titleMm?: string | null;
 }
 
 /**
@@ -63,6 +66,10 @@ export default function ManualManage() {
   const [feedbackRows, setFeedbackRows] = useState<FeedbackRow[]>([]);
   const [feedbackLoading, setFeedbackLoading] = useState(false);
   const [feedbackError, setFeedbackError] = useState('');
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [inboxRows, setInboxRows] = useState<FeedbackRow[]>([]);
+  const [inboxLoading, setInboxLoading] = useState(false);
+  const [inboxError, setInboxError] = useState('');
 
   const load = useCallback(() => {
     setLoading(true);
@@ -139,6 +146,17 @@ export default function ManualManage() {
       .finally(() => setFeedbackLoading(false));
   };
 
+  const openInbox = () => {
+    setInboxOpen(true);
+    setInboxRows([]);
+    setInboxError('');
+    setInboxLoading(true);
+    api<FeedbackRow[]>('/manual/manage/feedback')
+      .then(setInboxRows)
+      .catch((e) => setInboxError((e as Error).message || 'မဖတ်နိုင်ပါ'))
+      .finally(() => setInboxLoading(false));
+  };
+
   const remove = async () => {
     if (!deleting) return;
     setBusy(true);
@@ -198,6 +216,9 @@ export default function ManualManage() {
         subtitle="အခန်းနှင့် စာမျက်နှာများကို စီစဉ်ပါ — အပြောင်းအလဲပြီးတိုင်း Publish နှိပ်ရန် မမေ့ပါနှင့်"
         actions={
           <>
+            <Button variant="ghost" onClick={openInbox} title="စာမျက်နှာအားလုံးမှ ပြဿနာ တင်ပြချက်များ">
+              💬 ပြဿနာများ{rows.reduce((n, r) => n + (r.feedbackNotHelpful ?? 0), 0) > 0 ? ` (${rows.reduce((n, r) => n + (r.feedbackNotHelpful ?? 0), 0)})` : ''}
+            </Button>
             <Link to="/manual">
               <Button variant="ghost">📖 Open manual</Button>
             </Link>
@@ -330,6 +351,54 @@ export default function ManualManage() {
             setEditing(null);
           }}
         />
+      )}
+
+      {inboxOpen && (
+        <Modal
+          title="စာမျက်နှာအားလုံး — ပြဿနာ တင်ပြချက်များ"
+          onClose={() => setInboxOpen(false)}
+          footer={
+            <div className="flex justify-end">
+              <Button variant="ghost" onClick={() => setInboxOpen(false)}>Close</Button>
+            </div>
+          }
+        >
+          <div>
+            <p className="mb-2 text-xs text-gray-500">အသစ်မှ အဟောင်းသို့ စီထားသည်။ စာမျက်နှာကို နှိပ်လျှင် ထိုစာမျက်နှာ၏ Feedback ကို ဖတ်နိုင်သည်။</p>
+            {inboxLoading ? (
+              <div className="py-6 text-center text-sm text-gray-400">Loading…</div>
+            ) : inboxError ? (
+              <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{inboxError}</div>
+            ) : inboxRows.length === 0 ? (
+              <div className="py-6 text-center text-sm text-gray-400">ပြဿနာ တင်ပြချက် comment မရှိသေးပါ။</div>
+            ) : (
+              <ul className="max-h-[55vh] space-y-2 overflow-y-auto">
+                {inboxRows.map((f) => {
+                  const row = f.slug ? rows.find((r) => r.slug === f.slug) : undefined;
+                  return (
+                    <li key={f.id} className="rounded-lg border border-gray-100 px-3 py-2">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
+                        <span>{f.helpful ? '👍 အသုံးဝင်သည်' : '👎 ပြဿနာ'}</span>
+                        {f.username && <span>· {f.username}</span>}
+                        <span>· {fmtDateTime(f.createdAt)}</span>
+                        {row ? (
+                          <button
+                            type="button"
+                            className="min-h-[28px] rounded bg-gray-100 px-2 py-1 font-medium text-gray-700 hover:bg-gray-200"
+                            onClick={() => { setInboxOpen(false); openFeedback(row); }}
+                          >
+                            📄 {row.titleMm || row.titleEn}
+                          </button>
+                        ) : f.slug ? <span>· {f.slug}</span> : null}
+                      </div>
+                      <p className="mt-1 whitespace-pre-wrap text-sm text-gray-800">{f.comment}</p>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </Modal>
       )}
 
       {feedbackFor && (

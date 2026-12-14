@@ -94,11 +94,11 @@ const prisma: any = {
   },
   auditLog: {
     findMany: async ({ where = {}, orderBy, take, select }: any = {}) => {
-      const ids: string[] = where.recordId ? [where.recordId] : (where.recordId?.in ?? []);
+      const ids: string[] | null = where.recordId ? [where.recordId] : (where.recordId?.in ?? null);
       const actions: string[] = where.action?.in ?? [];
       let rows = logged
         .map((e, i) => ({ id: `a${i + 1}`, username: e.username ?? null, createdAt: new Date(Date.now() + i), ...e }))
-        .filter((e: any) => e.module === 'USER_MANUAL' && ids.includes(e.recordId) && (!actions.length || actions.includes(e.action)));
+        .filter((e: any) => e.module === 'USER_MANUAL' && (ids === null || ids.includes(e.recordId)) && (!actions.length || actions.includes(e.action)));
       if (orderBy?.createdAt === 'desc') rows = [...rows].reverse();
       if (take) rows = rows.slice(0, take);
       return rows.map((r: any) => (select ? Object.fromEntries(Object.keys(select).map((k) => [k, r[k]])) : r));
@@ -337,6 +337,15 @@ async function main() {
   let fbPage404 = false;
   try { await svc.listFeedback('no-such-page'); } catch (e: any) { fbPage404 = e.status === 404; }
   check(fbPage404, 'listFeedback 404s for a missing page');
+
+  // all-pages inbox: commented votes from every page, newest first,
+  // each tagged with its owning page
+  await svc.feedback('introduction', false, 'intro problem', actor);
+  const inbox = await svc.listAllFeedback();
+  check(inbox.length === 3, `listAllFeedback returns every commented vote (got ${inbox.length})`);
+  check(inbox[0]?.comment === 'intro problem' && inbox[0]?.slug === 'introduction' && inbox[0]?.titleEn === 'Introduction', 'inbox is newest first and tagged by page');
+  check(inbox.some((r: any) => r.comment === 'wrong step' && r.slug === 'car-request' && r.titleEn === 'Car Request'), 'inbox carries car-request problems too');
+  check(inbox.every((r: any) => r.comment !== null && r.username === 'sysadmin'), 'inbox rows carry comment + reporter');
 
   // retention cap (#5): 55 more distinct saves keep at most 50 versions
   const carId = ROWS.find((r: any) => r.slug === 'car-request')!.id;

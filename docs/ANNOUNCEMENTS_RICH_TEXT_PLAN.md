@@ -491,3 +491,23 @@ production). Production deploy still needs separate approval.**
   Screenshots docs/screenshots/uiux2-editor-desktop.png and
   docs/screenshots/uiux2-editor-phone390.png. Frontend
   typecheck passes. Production :80 untouched.
+
+## Follow-up: all-pages feedback inbox (Testing DONE)
+
+- Manual Pages header now has a 💬 ပြဿနာများ (N) button (N = total
+  👎 votes across all pages) opening one inbox modal: every commented
+  reader vote from every page, newest first, tagged with its page
+  (📄 title chip), reporter and time.
+- New manage-only endpoint GET /manual/manage/feedback ->
+  listAllFeedback(): commented votes only, newest 200 scanned,
+  joined to manualSection for slug/title; degrades to [] without
+  the audit model. Per-page modal unchanged; clicking a page chip
+  in the inbox opens that page exact Feedback modal.
+- Checks: manual.test.ts 74 checks, 0 failed (4 new inbox checks:
+  all commented votes returned, newest first + page tag,
+  car-request rows included, reporter carried); frontend
+  typecheck passes. On :8030 the header shows ပြဿနာများ (1); the
+  inbox lists the 8030 TEST problem report on the နိဒါန်း page with
+  its chip; the chip opens the per-page Feedback modal for that
+  page. Screenshot docs/screenshots/manual-inbox-desktop.png.
+  Production :80 untouched.

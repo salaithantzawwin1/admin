@@ -92,6 +92,12 @@ export class ManualController {
   }
 
   @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
+  @Get('manage/feedback')
+  listAllFeedback() {
+    return this.manual.listAllFeedback();
+  }
+
+  @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
   @Get('manage/sections/:slug/feedback')
   listFeedback(@Param('slug') slug: string) {
     return this.manual.listFeedback(slug);

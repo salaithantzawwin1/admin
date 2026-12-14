@@ -57,6 +57,10 @@ export interface ManualFeedbackRow {
   comment: string | null;
   username: string | null;
   createdAt: Date;
+  /** Owning page (only on the all-pages list). */
+  slug?: string;
+  titleEn?: string;
+  titleMm?: string | null;
 }
 
 export interface ManualVersionRow {
@@ -452,6 +456,47 @@ export class ManualService {
           const nv = (r.newValue && typeof r.newValue === 'object') ? r.newValue as { comment?: unknown } : {};
           const comment = typeof nv.comment === 'string' && nv.comment.trim() ? nv.comment : null;
           return { id: r.id, helpful: r.action === 'MANUAL_FEEDBACK_HELPFUL', comment, username: r.username ?? null, createdAt: r.createdAt };
+        })
+        .filter((r) => r.comment !== null);
+    } catch { return []; }
+  }
+
+  /**
+   * Every commented reader vote across all pages, newest first
+   * (manage view inbox). Problem reports come first within the same
+   * timestamp window because the query takes the newest 200 rows
+   * overall. Plain votes without a comment are excluded, matching
+   * listFeedback. Degrades to an empty list without an audit model.
+   */
+  async listAllFeedback(): Promise<ManualFeedbackRow[]> {
+    if (!this.prisma.auditLog?.findMany) return [];
+    try {
+      const [rows, sections] = await Promise.all([
+        this.prisma.auditLog.findMany({
+          where: {
+            module: 'USER_MANUAL',
+            action: { in: ['MANUAL_FEEDBACK_HELPFUL', 'MANUAL_FEEDBACK_NOT_HELPFUL'] },
+          },
+          select: { id: true, action: true, username: true, createdAt: true, newValue: true, recordId: true },
+          orderBy: { createdAt: 'desc' },
+          take: 200,
+        }) as Promise<{ id: string; action: string; username: string | null; createdAt: Date; newValue: unknown; recordId: string | null }[]>,
+        this.prisma.manualSection.findMany({
+          select: { id: true, slug: true, titleEn: true, titleMm: true },
+        }) as Promise<{ id: string; slug: string; titleEn: string; titleMm: string | null }[]>,
+      ]);
+      const byId = new Map(sections.map((s) => [s.id, s]));
+      return (rows as { id: string; action: string; username: string | null; createdAt: Date; newValue: unknown; recordId: string | null }[])
+        .map((r) => {
+          const nv = (r.newValue && typeof r.newValue === 'object') ? r.newValue as { comment?: unknown; slug?: unknown } : {};
+          const comment = typeof nv.comment === 'string' && nv.comment.trim() ? nv.comment : null;
+          const sec = r.recordId ? byId.get(r.recordId) : undefined;
+          return {
+            id: r.id, helpful: r.action === 'MANUAL_FEEDBACK_HELPFUL', comment,
+            username: r.username ?? null, createdAt: r.createdAt,
+            slug: sec?.slug ?? (typeof nv.slug === 'string' ? nv.slug : undefined),
+            titleEn: sec?.titleEn, titleMm: sec?.titleMm ?? null,
+          };
         })
         .filter((r) => r.comment !== null);
     } catch { return []; }
