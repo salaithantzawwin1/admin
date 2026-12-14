@@ -467,3 +467,27 @@ production). Production deploy still needs separate approval.**
   Screenshots docs/screenshots/uiux-fix-manage.png and
   docs/screenshots/uiux-fix-phone390.png. Frontend typecheck
   passes. Production :80 untouched.
+
+## Follow-up: un-nested Pages button, visible Slug + Live Preview (Testing DONE)
+
+- Reader header Pages: the nested <Link><Button> is now a single
+  styled <Link> (same ghost chrome), so there is exactly one
+  focusable control to /manual/manage.
+- ManualEditor: Slug stays read-only but is now visible next to
+  Status with a "/manual/<slug>" helper; the value comes from the
+  slug prop (the API never accepted a slug change) — shown, not
+  editable, so a page URL can never silently break.
+- ManualEditor: two-column editor/preview on lg (editor left,
+  sticky Live Preview right, max-w-4xl modal). Preview renders
+  via TicketedBody so attachment images mint tickets exactly as
+  in the reader — no bare download fetch, no ?ticket= stored.
+  Titles, Published/Draft badge, character count and updated
+  time update live. On phone the preview stacks below the editor.
+- Verified on :8030 desktop: Pages is a plain link (no nested
+  button); editor opens with slug input = telegram-bot, Live
+  Preview column visible with the QR image ticketed; console
+  clean. Phone 390px: Pages link single, header index shown,
+  editor + preview stacked, page width = 390 (no overflow).
+  Screenshots docs/screenshots/uiux2-editor-desktop.png and
+  docs/screenshots/uiux2-editor-phone390.png. Frontend
+  typecheck passes. Production :80 untouched.

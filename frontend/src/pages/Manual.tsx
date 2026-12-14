@@ -539,8 +539,8 @@ export default function Manual() {
                 🖨 Print / PDF
               </Button>
               {canManage && (
-                <Link to="/manual/manage">
-                  <Button variant="ghost">📑 Pages</Button>
+                <Link to="/manual/manage" className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50">
+                  📑 Pages
                 </Link>
               )}
               {canManage && page && (

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, getToken } from '../api';
-import { Button, Input, Select } from '../components/ui';
+import { Badge, Button, Input, Select } from '../components/ui';
+import { TicketedBody } from '../components/TicketedBody';
+import { fmtDateTime } from '../util/yangonTime';
 import { Modal } from '../components/Modal';
 import { RichTextEditor } from '../components/RichTextEditor';
 import { toast } from '../components/Toast';
@@ -30,6 +32,7 @@ interface EditableSection {
   bodyHtml: string;
   keywords?: string | null;
   status: string;
+  updatedAt?: string;
 }
 
 export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose: () => void; onSaved: () => void }) {
@@ -337,10 +340,43 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                 <option value="PUBLISHED">Published</option>
               </Select>
             </label>
+            <label className="block min-w-0 flex-1 sm:max-w-xs">
+              <span className="mb-1 block text-xs font-medium text-gray-600">Slug (URL — read-only)</span>
+              <Input value={slug} readOnly aria-readonly="true" title="/manual/<slug> — ပြန်လည် မပြောင်းပါ" />
+            </label>
+            <span className="pb-2 text-xs text-gray-400" title="ဤစာမျက်နှာကို ဖတ်လိုလျှင် /manual/<slug>">
+              /manual/{slug}
+            </span>
           </div>
-          <div>
+          <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_320px]">
+            <div className="min-w-0">
             <span className="mb-1 block text-xs font-medium text-gray-600">Content</span>
             <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} links emoji fonts colors fontSizes onImageFile={(f) => void upload(f)} />
+            </div>
+            <aside className="min-w-0 lg:sticky lg:top-0" aria-label="Live preview">
+              <div className="rounded-lg border border-gray-200 bg-gray-50/60 p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Live Preview</span>
+                  <Badge color={status === 'PUBLISHED' ? 'green' : 'gray'}>{status === 'PUBLISHED' ? 'Published' : 'Draft'}</Badge>
+                </div>
+                <div className="rounded-md border border-gray-200 bg-white p-3">
+                  <h3 className="text-base font-semibold text-gray-900">{titleMm || titleEn || 'Untitled'}</h3>
+                  {titleEn && titleMm && titleMm !== titleEn ? <p className="mt-0.5 text-xs text-gray-400">{titleEn}</p> : null}
+                  <div className="mt-2">
+                    {body.trim() ? (
+                      <TicketedBody html={body} />
+                    ) : (
+                      <p className="text-sm text-gray-400">Preview တွင် ဘာမှ မရှိသေးပါ</p>
+                    )}
+                  </div>
+                </div>
+                <p className="mt-2 text-[11px] text-gray-400">
+                  {body.replace(/<[^>]+>/g, '').length} characters · ပြင်ဆင်ချိန် {section ? fmtDateTime(section.updatedAt ?? new Date().toISOString()) : '—'}
+                </p>
+              </div>
+            </aside>
+          </div>
+          <div>
             <div className="mt-1.5 grid gap-1.5 rounded-md bg-blue-50 px-2.5 py-2 text-xs leading-5 text-blue-900 sm:grid-cols-2">
               <p><strong>🖼 ပုံ:</strong> ပုံကို နှိပ်ပါ → Caption · စာပတ် (ဘယ်/ညာ/အလယ်) · ပုံအောက်စာ · အကျယ်။ ပုံနောက် စာပိုဒ်တွင် ရိုက်လျှင် စာ ပုံဘေးတွင် ပတ်နေမည်။ ပုံကို paste လုပ်လျှင်လည်း upload ဖြစ်ပါသည်။</p>
               <p><strong>🔗 Link:</strong> စာကို ရွေးပါ → 🔗 Link ခလုတ်နှိပ် → URL ထည့်ပါ။ <strong>😀 Emoji:</strong> နှိပ်ပြီး ရွေးပါ။ <strong>Color:</strong> စာရွေးပြီး အရောင်ရွေးပါ။</p>
