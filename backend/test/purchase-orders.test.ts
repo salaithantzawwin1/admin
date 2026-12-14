@@ -47,6 +47,7 @@ function makePrisma(opts: any = {}) {
     grnCreated: null as any,
     auditRows: [] as any[],
     pendingTxAudits: [] as any[],
+    auditQueries: [] as any[], // heal-scope checks: every registration query seen
   };
   const prisma: any = {
     supplier: { findUnique: async () => (opts.supplier ?? { id: 'sup-1', name: 'Yangon Office Supplies', isActive: true }) },
@@ -125,7 +126,13 @@ function makePrisma(opts: any = {}) {
         return {};
       },
       findMany: async ({ where }: any) => {
-        if (where?.action === 'ASSET_REGISTERED_ON_RECEIPT') return opts.auditRegistrations ?? [];
+        if (where?.action === 'ASSET_REGISTERED_ON_RECEIPT') {
+          // scoped heal query: only rows whose recordId (first unit) is in
+          // the queried id set may come back — as the real where does.
+          const idSet = new Set(where.recordId?.in ?? []);
+          state.auditQueries.push(where);
+          return (opts.auditRegistrations ?? []).filter((r: any) => idSet.has(r.recordId));
+        }
         return (opts.auditFailures ?? []).map((newValue: any) => ({ newValue }));
       },
     },
@@ -855,6 +862,75 @@ async function main() {
     assert.ok(heal && heal[1].where.id === 'ast-2' && heal[1].data.purchaseOrderItemId === 'poi-1',
       'the missing link must be stamped from the receipt audit trail');
     assert.strictEqual(notices.filter((n) => n.type === 'PR_COMPLETED').length, 0);
+  });
+
+
+  await test('heal scope: a foreign line row never heals this PR, and the query is scoped to its lines', async () => {
+    const prRef = { current: 'APPROVED' };
+    const prisma = makePrisma({
+      prStatusRef: prRef,
+      completionPr: {
+        id: 'pr-1',
+        request: { id: 'req-1', docNumber: 'PR-202610-0099', status: 'APPROVED', requesterId: 'req-user-1' },
+        purchaseOrders: [{
+          poNumber: 'PO-202610-0001', status: 'FULLY_RECEIVED',
+          items: [{ id: 'poi-1', quantity: 2, assetId: 'ast-1' }],
+          goodsReceipts: [{ grnNumber: 'GRN-202610-0001', items: [{ acceptedQty: 2 }] }],
+        }],
+      },
+      assets: [
+        { id: 'ast-1', assetCode: 'AST-2612-0001', supplierId: 'sup-1', usefulLifeYears: 5, depreciationMethod: 'STRAIGHT_LINE', purchaseOrderItemId: 'poi-1' },
+        // ast-9 belongs to ANOTHER PR's line (poi-9); its receipt row lists a
+        // code that would wrongly heal ast-2 of THIS PR if the query were unscoped
+        { id: 'ast-9', assetCode: 'AST-2612-0009', supplierId: 'sup-1', usefulLifeYears: null, depreciationMethod: 'STRAIGHT_LINE', purchaseOrderItemId: 'poi-9' },
+      ],
+      auditRegistrations: [
+        { recordId: 'ast-9', newValue: { poItemId: 'poi-9', codes: ['AST-2612-0009', 'AST-2612-0001'] } },
+      ],
+    });
+    const svc = makeService(prisma);
+    const notices: any[] = [];
+    (svc as any).notifications = { notify: async (n: any) => { notices.push(n); } };
+    const res = await svc.maybeCompletePr('pr-1', ACTOR);
+    assert.ok(res, 'this PR completes on its own complete unit');
+    assert.deepStrictEqual(res!.assetTags.sort(), ['AST-2612-0001'], 'the foreign unit must not be pulled in');
+    const healOps = prisma.__state.prismaOps.filter((o: any) => o[0] === 'asset.update');
+    assert.strictEqual(healOps.length, 0, 'no stamp from a foreign audit row');
+    // the heal query itself must be scoped to this PR's units only
+    const q = prisma.__state.auditQueries.find((w: any) => w.action === 'ASSET_REGISTERED_ON_RECEIPT');
+    assert.ok(q, 'the heal query ran');
+    assert.deepStrictEqual(q.recordId.in.sort(), ['ast-1'], 'scoped by this PR loaded unit ids');
+  });
+
+  await test('heal scope: an old-era row (no poItemId) still heals via the back-referenced first unit', async () => {
+    const prRef = { current: 'APPROVED' };
+    const prisma = makePrisma({
+      prStatusRef: prRef,
+      completionPr: {
+        id: 'pr-1',
+        request: { id: 'req-1', docNumber: 'PR-202610-0099', status: 'APPROVED', requesterId: 'req-user-1' },
+        purchaseOrders: [{
+          poNumber: 'PO-202610-0001', status: 'FULLY_RECEIVED',
+          items: [{ id: 'poi-1', quantity: 1, assetId: 'ast-1' }],
+          goodsReceipts: [{ grnNumber: 'GRN-202610-0001', items: [{ acceptedQty: 1 }] }],
+        }],
+      },
+      assets: [
+        { id: 'ast-1', assetCode: 'AST-2612-0001', supplierId: 'sup-1', usefulLifeYears: 5, depreciationMethod: 'STRAIGHT_LINE', purchaseOrderItemId: null },
+      ],
+      // old-era row: no poItemId in newValue; recordId = first unit (ast-1)
+      auditRegistrations: [
+        { recordId: 'ast-1', newValue: { codes: ['AST-2612-0001'] } },
+      ],
+    });
+    const svc = makeService(prisma);
+    const notices: any[] = [];
+    (svc as any).notifications = { notify: async (n: any) => { notices.push(n); } };
+    const res = await svc.maybeCompletePr('pr-1', ACTOR);
+    assert.ok(res, 'the old-era row heals the back-referenced unit');
+    const heal = prisma.__state.prismaOps.find((o: any) => o[0] === 'asset.update');
+    assert.ok(heal && heal[1].where.id === 'ast-1' && heal[1].data.purchaseOrderItemId === 'poi-1',
+      'link stamped from the old-era row');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

@@ -725,22 +725,31 @@ export class PurchaseOrdersService {
     // purchaseOrderItemId and (except the first) no line back-reference, so
     // neither lookup above sees them. Their tags are on the receipt audit
     // rows (codes + poItemId): load those assets, stamp the link, and check
-    // them like every other unit. Audited rows since the link landed carry
-    // poItemId too; older rows are matched via the back-referenced first unit
-    // already in `assets` (its id is the row's recordId... codes cover all).
+    // them like every other unit.
+    //
+    // Scoped (2026-12-14 review): the query reads ONLY this PR's rows. Every
+    // receipt row keys its first unit in recordId, and that unit is loaded
+    // above (linked, or the line's back-referenced first) — so one scoped
+    // read by those asset ids covers both eras: new rows carry poItemId in
+    // newValue (matched in memory to this PR's lines), old rows map back
+    // through the back-reference map (line -> first unit). No audit scan.
     if (lineIds.length) {
-      const regRows = await this.prisma.auditLog.findMany({
-        where: { action: 'ASSET_REGISTERED_ON_RECEIPT' },
-        select: { recordId: true, newValue: true },
-      });
+      const firstUnitToLine = new Map<string, string>();
+      for (const [lineId, firstId] of lineAssetId) if (firstId) firstUnitToLine.set(firstId, lineId);
+      const healIds = [...new Set([...assets.map((a) => a.id), ...firstUnitToLine.keys()])];
+      const regRows = healIds.length
+        ? await this.prisma.auditLog.findMany({
+            where: { action: 'ASSET_REGISTERED_ON_RECEIPT', recordId: { in: healIds } },
+            select: { recordId: true, newValue: true },
+          })
+        : [];
       const codeToLine = new Map<string, string>();
       for (const r of regRows) {
         const v = r.newValue as { poItemId?: string; codes?: string[] } | null;
         const lineId = v?.poItemId ?? null;
-        // rows before poItemId was stamped: their recordId is a unit of the
-        // line already loaded via the back-reference — map its line back.
+        // old rows: recordId is the line's back-referenced first unit.
         const viaBackRef = !lineId && r.recordId
-          ? assets.find((a) => a.id === r.recordId)?.purchaseOrderItemId ?? null
+          ? firstUnitToLine.get(r.recordId) ?? null
           : null;
         const effectiveLine = lineId ?? viaBackRef;
         if (!effectiveLine || !lineIds.includes(effectiveLine)) continue;
