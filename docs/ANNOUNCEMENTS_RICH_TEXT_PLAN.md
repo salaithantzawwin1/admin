@@ -186,6 +186,42 @@ separate approval — nothing was deployed to production.**
   a filled `searchText`; publish claims the code; search finds the body
   text; reader no longer carries `whitespace-pre-wrap`).
 
+## Follow-up — reader/editor bare-fetch fixes
+
+**Status: DONE on Testing :8030 (commits `09cf8bd`, `b320c00`, `fe63ba7`,
+`9d9bdab`, pushed; not on production). Production deploy still needs
+separate approval — nothing was deployed to production.**
+
+- Readers (`09cf8bd`): a stored body holds plain paths
+  (`/api/attachments/<id>/download`), and an `<img>` cannot send the session
+  header, so the bare path always failed first (console 401) before any swap
+  ran. `TicketedBody` (new) and the manual reader now blank every attachment
+  `src` before the browser can fetch it, stash the plain path in
+  `data-src-path`, mint one ticket per path, and set `src` only from the
+  minted ticket URL. No request is sent before the ticket lands.
+- Editor paste/upload (`b320c00`): the watcher used to re-mint ticketed
+  `src`s (the DTO rejects `?ticket=` in a path, so 400) and the paste
+  inserts fell back to the bare stored path (401). Ticketed `src`s are now
+  skipped, blank-`src`/`data-src-path` pictures are rescued, and paste and
+  upload inserts use a blank `src` until the ticket lands.
+- Save swaps (`fe63ba7`, `9d9bdab`): `emit()` and `restoreStoredPaths` used
+  to swap ticketed URLs back to stored paths on a live detached clone via
+  `img.src`. A detached clone still fetches, so the bare path 401'd even
+  though the clone was never inserted. Both now parse inert (`DOMParser`)
+  and `setAttribute`: no fetch, and the stored body keeps plain paths only.
+  The editor fill also blanks attachment `src`s inertly before they enter
+  the live DOM, and the watcher re-emits when a ticket lands so a pasted
+  picture survives a save instead of being dropped by the sanitizer.
+  Full-frontend audit: the only remaining `img.src =` assignments set minted
+  ticket URLs on live elements (manual reader, `TicketedBody`, editor
+  watcher); no detached/live clone save swap remains.
+- Verified on :8030: manual reader and editor prefill (ticketed 200, no bare
+  fetch); manual paste + save (console clean, 400 = 0, bare 401 = 0; stored
+  body has plain paths only, no `?ticket=`, no `data-src-path`);
+  announcement edit paste + save (upload 201, ticket 201, ticketed 200;
+  stored body carries the new plain path, no ticket URL). Test attachments
+  were deleted from the testing DB and the test bodies restored.
+
 ## Manual QA checklist (for every UI commit, with screenshots)
 
 - Desktop and 390 px phone.
