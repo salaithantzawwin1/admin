@@ -37,6 +37,10 @@ export const PERMISSIONS = {
   LICENSES_MANAGE: 'licenses.manage',
   PROCUREMENT_READ: 'procurement.read',
   PROCUREMENT_MANAGE: 'procurement.manage',
+  // P2-3: raising a purchase request. Granted to every role that can create
+  // today by default, so restricting it in the matrix never strands a
+  // requester who already raises PRs (deny-memory protects revocations).
+  PROCUREMENT_CREATE: 'procurement.create',
   // read-only AP visibility: vendor bills & the three-way match, WITHOUT the
   // supplier identity (masked server-side) and without approve/post (those
   // stay behind procurement.manage). See invoices.controller.ts.

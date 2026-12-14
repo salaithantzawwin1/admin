@@ -33,6 +33,9 @@ const { PERMISSIONS_KEY } = require('../src/auth/permissions.guard');
 const { PERMISSIONS } = require('../src/auth/permissions');
 const { SuppliersController } = require('../src/suppliers/suppliers.controller');
 const { ProcurementService } = require('../src/procurement/procurement.service');
+const { ProcurementController } = require('../src/procurement/procurement.controller');
+const { PermissionsGuard } = require('../src/auth/permissions.guard');
+
 
 const ACTOR = { userId: 'u-1', username: 'admin1' };
 
@@ -152,6 +155,40 @@ async function main() {
     const svc = makeSvc(detailPrisma('DRAFT'));
     const res: any = await svc.byRequest('pr-1', { ...ACTOR, canReadAll: true });
     assert.strictEqual(res.status, 'DRAFT');
+  });
+
+  console.log('\n== P2-3 procurement.create gate ==');
+
+  await test('POST /procurement/requests requires procurement.create', () => {
+    const sets = guardSets(ProcurementController.prototype.create);
+    assert.ok(accepts(sets, PERMISSIONS.PROCUREMENT_CREATE), `missing procurement.create: ${JSON.stringify(sets)}`);
+  });
+
+  await test('PR update and request-pricing share the create gate', () => {
+    assert.ok(accepts(guardSets(ProcurementController.prototype.update), PERMISSIONS.PROCUREMENT_CREATE));
+    assert.ok(accepts(guardSets(ProcurementController.prototype.requestPricing), PERMISSIONS.PROCUREMENT_CREATE));
+  });
+
+  await test('a user without procurement.create is denied (guard), with it is allowed', async () => {
+    const reflector: any = {
+      getAllAndOverride: (_key: string, _ctxs: any) => guardSets(ProcurementController.prototype.create),
+    };
+    const ctxFor = (userId: string) => ({
+      getHandler: () => ProcurementController.prototype.create,
+      getClass: () => ProcurementController,
+      switchToHttp: () => ({ getRequest: () => ({ user: { id: userId } }) }),
+    }) as any;
+    const svcNo = { forUser: async () => ['requests.read.own'] } as any;
+    const svcYes = { forUser: async () => ['procurement.create'] } as any;
+    const guardNo = new PermissionsGuard(reflector, svcNo);
+    await assert.rejects(() => guardNo.canActivate(ctxFor('u-no')));
+    const guardYes = new PermissionsGuard(reflector, svcYes);
+    assert.strictEqual(await guardYes.canActivate(ctxFor('u-yes')), true);
+  });
+
+  await test('the code is in the catalog (startup seed syncs it to the permissions table)', () => {
+    const { ALL_PERMISSION_CODES } = require('../src/auth/permissions');
+    assert.ok(ALL_PERMISSION_CODES.includes('procurement.create'));
   });
 
   const summary = failures.length ? `\nFAILED (${failures.length}): ${failures.join(' | ')}` : `\n${passed} passed, 0 failed`;

@@ -61,6 +61,7 @@ const PERM_LABELS: Record<string, string> = {
   'licenses.manage': 'Add, edit & delete licenses (reveals stored portal logins)',
   'procurement.read': 'View all purchase requests & orders',
   'procurement.manage': 'Manage purchase orders, GRN receiving & procurement master data',
+  'procurement.create': 'Create purchase requests',
   'invoices.read': 'View vendor bills (read-only, supplier name hidden; approve/post needs procurement.manage)',
   'assets.read': 'View the asset register',
   'assets.manage': 'Create, transfer & dispose assets',

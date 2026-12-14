@@ -143,7 +143,7 @@ export default function Procurement() {
       <PageHeader
         title="Procurement"
         subtitle="Purchase requests — approve first, buy later (Procurement Design §35)"
-        actions={<Button onClick={() => setShowForm(true)}>+ New Purchase Request</Button>}
+        actions={hasPermission('procurement.create') ? <Button onClick={() => setShowForm(true)}>+ New Purchase Request</Button> : undefined}
       />
       {error && <div className="mb-4 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>}
 

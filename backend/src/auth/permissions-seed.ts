@@ -13,20 +13,21 @@ const DEFAULT_GRANTS: Record<string, string[]> = {
   // messages.read → the Messages tab of /announcements: what subscribers sent
   // the bot. Administration handles inboxes, so it is the only default grant;
   // any other role can be given it from the RBAC matrix.
-  ADMINISTRATION: ['inventory.read', 'inventory.manage', 'suppliers.read', 'suppliers.manage', 'procurement.read', 'procurement.manage', 'assets.read', 'assets.manage', 'maintenance.read', 'maintenance.manage', 'pettycash.read', 'announcements.read', 'announcements.manage', 'messages.read', 'messages.reply', 'fleet.types.manage', 'meeting-rooms.facilities.manage', 'ferry.manage', 'org.read', 'departments.manage', 'employees.manage'],
-  EMPLOYEE: ['inventory.read', 'announcements.read'],
-  DEPARTMENT_HEAD: ['inventory.read', 'announcements.read', 'cars.manager-ack'],
-  MANAGEMENT: ['inventory.read', 'announcements.read', 'assets.read', 'maintenance.read', 'pettycash.read', 'payments.read', 'cars.manager-ack'],
-  MAINTENANCE_COORDINATOR: ['inventory.read', 'announcements.read', 'assets.read', 'maintenance.read', 'maintenance.manage'],
+  ADMINISTRATION: ['inventory.read', 'inventory.manage', 'suppliers.read', 'suppliers.manage', 'procurement.read', 'procurement.manage', 'procurement.create', 'assets.read', 'assets.manage', 'maintenance.read', 'maintenance.manage', 'pettycash.read', 'announcements.read', 'announcements.manage', 'messages.read', 'messages.reply', 'fleet.types.manage', 'meeting-rooms.facilities.manage', 'ferry.manage', 'org.read', 'departments.manage', 'employees.manage'],
+  EMPLOYEE: ['inventory.read', 'announcements.read', 'procurement.create'],
+  DEPARTMENT_HEAD: ['inventory.read', 'announcements.read', 'cars.manager-ack', 'procurement.create'],
+  BRANCH_HEAD: ['inventory.read', 'announcements.read', 'procurement.create'],
+  MANAGEMENT: ['inventory.read', 'announcements.read', 'assets.read', 'maintenance.read', 'pettycash.read', 'payments.read', 'cars.manager-ack', 'procurement.create'],
+  MAINTENANCE_COORDINATOR: ['inventory.read', 'announcements.read', 'assets.read', 'maintenance.read', 'maintenance.manage', 'procurement.create'],
   // PURCHASING/FINANCE browse the catalog to raise purchase requests (Plan §6);
   // PURCHASING also owns the vendor master. Procurement (Design §41): PURCHASING
   // runs the PR/PO flow, ADMINISTRATION approves/oversees, FINANCE reads for
   // account/budget visibility (deny-memory still protects any matrix revocation).
-  PURCHASING: ['announcements.read', 'inventory.read', 'suppliers.read', 'suppliers.manage', 'procurement.read', 'procurement.manage', 'assets.read', 'maintenance.read'],
+  PURCHASING: ['announcements.read', 'inventory.read', 'suppliers.read', 'suppliers.manage', 'procurement.read', 'procurement.manage', 'procurement.create', 'assets.read', 'maintenance.read'],
   // GLG ERP §W1: FINANCE records/edits payments (payments.manage) and reads
   // everything payables; MANAGEMENT only reads the register — Administration
   // deliberately does NOT get payments.* (invoices but never marks them paid).
-  FINANCE: ['announcements.read', 'inventory.read', 'suppliers.read', 'procurement.read', 'invoices.read', 'assets.read', 'maintenance.read', 'pettycash.read', 'pettycash.manage', 'payments.read', 'payments.manage'],
+  FINANCE: ['announcements.read', 'inventory.read', 'suppliers.read', 'procurement.read', 'procurement.create', 'invoices.read', 'assets.read', 'maintenance.read', 'pettycash.read', 'pettycash.manage', 'payments.read', 'payments.manage'],
   SYSTEM_ADMIN: [], // superuser — every code is granted dynamically
 };
 

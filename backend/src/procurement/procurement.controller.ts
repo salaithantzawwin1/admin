@@ -283,17 +283,20 @@ export class ProcurementController {
   }
 
   @Post('requests')
+  @RequirePermissions(PERMISSIONS.PROCUREMENT_CREATE)
   create(@Req() req, @Body() body: CreatePurchaseRequestDto) {
     return this.procurement.create(body as CreatePrInput, this.actor(req));
   }
 
   @Patch('requests/:requestId')
+  @RequirePermissions(PERMISSIONS.PROCUREMENT_CREATE)
   update(@Req() req, @Param('requestId') requestId: string, @Body() body: UpdatePurchaseRequestDto) {
     return this.procurement.update(requestId, body as CreatePrInput, this.actor(req));
   }
 
   /** Requester: "I don't know the prices — please estimate them for me." */
   @Post('requests/:requestId/request-pricing')
+  @RequirePermissions(PERMISSIONS.PROCUREMENT_CREATE)
   requestPricing(@Req() req, @Param('requestId') requestId: string) {
     return this.procurement.requestPricing(requestId, this.actor(req));
   }
