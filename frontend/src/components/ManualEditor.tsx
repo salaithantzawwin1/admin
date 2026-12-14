@@ -5,6 +5,7 @@ import { Modal } from '../components/Modal';
 import { RichTextEditor } from '../components/RichTextEditor';
 import { toast } from '../components/Toast';
 import { useLatestRequest } from '../util/latestRequest';
+import { mintPreviewUrl, restoreStoredPaths } from '../util/previewTicket';
 
 /**
  * Edit one manual page (manual.manage).
@@ -15,33 +16,11 @@ import { useLatestRequest } from '../util/latestRequest';
  * editor can caption them and float them beside the text.
  *
  * Preview needs a media ticket (an <img> cannot send the session header).
- * Ticketed URLs are swapped back to stored paths before save, and again on
- * load, so the server only ever sees /api/attachments/<id>/download — a
- * ticketed URL in the body would be dropped by the sanitizer.
+ * Ticketed URLs are swapped back to stored paths before save, so the server
+ * only ever sees /api/attachments/<id>/download — a ticketed URL in the body
+ * would be dropped by the sanitizer. The ticket registry and the swap live
+ * in util/previewTicket, shared with the announcements editor (Step D15-16).
  */
-
-/** @ticketed URL we minted for display → the stored path it points at. */
-const ticketed = new Map<string, string>();
-
-/** Swap ticketed preview URLs (Editor DOM) back to stored attachment paths. */
-function restorePaths(html: string): string {
-  if (!ticketed.size) return html;
-  const doc = document.createElement('div');
-  doc.innerHTML = html;
-  for (const img of doc.querySelectorAll('img')) {
-    const path = ticketed.get(img.getAttribute('src') ?? '') ?? img.dataset?.srcPath;
-    if (path) {
-      img.src = path;
-      delete (img as HTMLElement).dataset.srcPath;
-    }
-  }
-  doc.querySelectorAll('[data-src-path]').forEach((el) => el.removeAttribute('data-src-path'));
-  return doc.innerHTML;
-}
-
-/** Short-lived preview URL for one stored attachment path. */
-const previewUrl = (path: string) =>
-  api<{ url: string }>('/auth/media-ticket', { method: 'POST', body: { path } }).then((res) => res.url);
 
 interface EditableSection {
   id: string;
@@ -64,11 +43,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const [uploading, setUploading] = useState(false);
   const editorApi = useRef<{ insertHtml: (html: string) => void } | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
-  const onImageSrc = useCallback(async (path: string) => {
-    const url = await previewUrl(path);
-    ticketed.set(url, path);
-    return url;
-  }, []);
+  const onImageSrc = useCallback(async (path: string) => mintPreviewUrl(path), []);
 
   const loadLatest = useLatestRequest();
   useEffect(() => {
@@ -110,8 +85,8 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       // watcher (and by the call below), so the figure shows at once instead
       // of a 401 broken placeholder. The width starts at 100% — the slider in
       // the image bar shrinks it; a QR needs far less than full width.
-      const preview = await previewUrl(path).catch(() => '');
-      ticketed.set(preview, path);
+      const preview = await mintPreviewUrl(path).catch(() => '');
+      // mintPreviewUrl already recorded preview → path for the save swap
       editorApi.current?.insertHtml(
         `<figure><img src="${preview || path}" data-src-path="${path}" alt="${alt}" width="100%" /><figcaption>${alt}</figcaption></figure><p></p>`,
       );
@@ -130,7 +105,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     try {
       await api(`/manual/manage/sections/${encodeURIComponent(slug)}`, {
         method: 'PATCH',
-        body: { titleEn, titleMm, bodyHtml: restorePaths(body), status },
+        body: { titleEn, titleMm, bodyHtml: restoreStoredPaths(body), status },
       });
       toast(status === 'PUBLISHED' ? 'Saved and published' : 'Saved as draft');
       onSaved();

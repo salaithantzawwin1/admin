@@ -1517,7 +1517,9 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
               </div>
               <div>
                 <div className="text-xs text-gray-500 mb-1">Message *</div>
-                <RichTextEditor value={form.content} onChange={(html) => setForm((f) => ({ ...f, content: html }))} />
+                {/* onImageSrc omitted: the editor mints preview tickets itself (D15-16),
+    so a picture already in the body previews here too. */}
+<RichTextEditor value={form.content} onChange={(html) => setForm((f) => ({ ...f, content: html }))} />
                 <div className="text-xs text-gray-400 mt-1">Bold, italic, underline, headings, lists, and alignment are supported — Telegram shows plain text.</div>
               </div>
               <div className="grid grid-cols-2 gap-3">

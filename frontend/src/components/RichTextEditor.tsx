@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { mintPreviewUrl, previewPathFor } from '../util/previewTicket';
 
 /**
  * Minimal rich-text composer for announcements (Plan §18).
@@ -162,9 +163,10 @@ export function RichTextEditor({
   /** optional imperative handle — the manual editor inserts uploaded screenshots at the caret */
   apiRef?: { current: { insertHtml: (html: string) => void } | null };
   /**
-   * Resolve a stored attachment path to a displayable URL (media ticket) so
-   * screenshots preview inside the editor. When omitted, images stay broken
-   * placeholders — announcements never insert images, so they never pass it.
+   * Optional override for resolving a stored attachment path to a
+   * displayable URL. When omitted, the editor mints a media ticket itself
+   * (Step D15-16) — that is what lets announcement pictures preview in the
+   * editor too. A caller may still pass its own resolver.
    */
   onImageSrc?: (path: string) => Promise<string>;
   /** manual only: show the font picker (3 fixed options). Announcements never pass it. */
@@ -203,24 +205,41 @@ export function RichTextEditor({
     sel.addRange(saved.cloneRange());
   };
 
-  // Push DOM → state without re-rendering the content under the caret
+  // Push DOM → state without re-rendering the content under the caret.
+  // Preview images carry ticketed URLs in the DOM; the saved body must
+  // keep only the stored paths, so swap them back here (Step D15-16).
+  // The DOM itself keeps the ticketed URL, so the picture stays visible.
   const emit = () => {
     if (!ref.current) return;
     for (const p of ref.current.querySelectorAll('p[data-below-hint]')) { if (p.textContent?.trim()) p.removeAttribute('data-below-hint'); }
-    onChange(ref.current.innerHTML);
+    let html = ref.current.innerHTML;
+    if (html.includes('?ticket=')) {
+      const doc = document.createElement('div');
+      doc.innerHTML = html;
+      for (const img of doc.querySelectorAll('img')) {
+        const src = img.getAttribute('src') ?? '';
+        if (!src.includes('?ticket=')) continue;
+        const path = img.dataset?.srcPath ?? previewPathFor(src);
+        if (path) img.src = path;
+      }
+      html = doc.innerHTML;
+    }
+    onChange(html);
   };
 
   // Attachments sit behind the session header an <img> cannot send, so swap
   // every stored path for a ticketed URL — otherwise the editor shows broken
-  // placeholders and the user cannot tell where a screenshot landed. On save
-  // the caller strips ticketed URLs back to paths (ManualEditor does).
+  // placeholders and the user cannot tell where a picture landed. The swap
+  // is display-only: emit() writes the stored paths back (see below), so a
+  // ticketed URL never reaches the saved body.
   // Watch the DOM for new images (a fresh upload inserts one after this
   // mount pass has already run), then swap each stored path for a ticketed
   // URL. The WeakSet keeps an image from being resolved twice.
   const imgsDone = useRef(new WeakSet<HTMLImageElement>());
   useEffect(() => {
     const root = ref.current;
-    if (!root || !onImageSrc) return;
+    if (!root) return;
+    const resolveSrc = onImageSrc ?? mintPreviewUrl;
     const resolve = () => {
       const imgs = [...root.querySelectorAll('img')].filter((img) =>
         (img.getAttribute('src') ?? '').startsWith('/api/attachments/'),
@@ -230,7 +249,7 @@ export function RichTextEditor({
         const path = img.getAttribute('src')!;
         img.dataset.srcPath = path;
         imgsDone.current.add(img);
-        void onImageSrc(path).then((url) => {
+        void resolveSrc(path).then((url) => {
           if (img.isConnected) img.src = url;
         }).catch(() => undefined);
       }
@@ -239,7 +258,7 @@ export function RichTextEditor({
     const mo = new MutationObserver(resolve);
     mo.observe(root, { childList: true, subtree: true });
     return () => mo.disconnect();
-    // onImageSrc identity is stable in the manual editor
+    // the resolver is stable (mintPreviewUrl, or the caller's useCallback)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
