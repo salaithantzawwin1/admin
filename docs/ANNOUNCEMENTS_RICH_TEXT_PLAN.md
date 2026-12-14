@@ -30,7 +30,7 @@ the next one starts. Production is never changed without your approval.
 
 ## Step A — sanitizer and the double-escape repair
 
-Code (done, tested, not yet deployed):
+Code (done, tested; on Testing :8030, not yet on production):
 
 - `escapeText` escapes only a bare `&`. An `&` that already starts a known
   entity (`&nbsp;`, `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&#39;`, numeric) is kept.
@@ -55,20 +55,25 @@ read-stats 7 — all passed. The two `mine-visibility` /
 `mine-pagination` tests fail on the base commit too (loader error in the
 controller decorator), so they are not caused by this change.
 
-Data repair (SQL written, NOT run):
+Data repair (SQL run on production 2026-12-14, after a backup):
 
 - File: `scripts/server/repair-double-escape.sql`. It changes data. It is
   idempotent (passes until a fixed point) and wrapped in one transaction.
+  Backup first: `/opt/admin/backups/pre_repair_double_escape_20261214_1003.sql.gz`.
 - Dry-run counts, production: manual 8 rows, 2 with `&amp;amp;`, 1 with
   `&amp;nbsp;`, 0 with other double escapes. Announcements: 1 row, 0 affected.
   Testing: 0 affected.
-- The `cover-page` manual page holds `&amp;amp;nbsp;` (two layers). The repair
-  turns it into `&nbsp;`, which the reader shows as a space.
+- The `cover-page` manual page held `&amp;amp;nbsp;` (two layers). The repair
+  turned it into `&nbsp;`, which the reader shows as a space.
+- Result after the run: manual left 0, announcements left 0. The file's
+  final check first used the wrong patterns (it counted single-escaped
+  forms); that check was corrected in commit `68b57f7` and the file was
+  run again to confirm 0 and 0.
 - Literal newline count in stored announcement content: 0 rows. So removing
   `whitespace-pre-wrap` later cannot break a line break today.
 - Empty drafts older than 24 h: 0.
 
-**Stop here. The SQL needs your approval before any run.**
+**Done: the SQL was approved, backed up, run, and verified at 0 and 0.**
 
 ## Step B — attachments and tickets
 
