@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api, hasPermission } from '../api';
+import { api, getUser, hasPermission, hasRole } from '../api';
 import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, Select, Textarea } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { BudgetBlockedModal, budgetBlockFrom, type BudgetBlock } from '../components/BudgetBlockedModal';
@@ -118,6 +118,27 @@ export default function Procurement() {
   const [itBusy, setItBusy] = useState(false);
   const [itError, setItError] = useState('');
   const canManage = hasPermission('procurement.manage');
+  // P3-1 fix: the IT review queue is its own endpoint with its own authority
+  // check (IT heads / IT_HEAD holders / Administration / SYSTEM_ADMIN). The
+  // requests list only shows rows the user may read, so an IT head without
+  // procurement.read never saw the card. Ask if this user may sign, then
+  // load the queue itself — the server still decides who sees what.
+  const me = getUser();
+  const maySignItReview =
+    hasRole(me, 'IT_HEAD') || hasRole(me, 'ADMINISTRATION') || hasRole(me, 'SYSTEM_ADMIN');
+  const [itQueue, setItQueue] = useState<PrRow[]>([]);
+  // An IT department head holds no IT_HEAD role, so the role check above can
+  // miss him — the endpoint resolves the IT head chain server-side. Try the
+  // fetch for any user who could plausibly sign and let it answer []; the
+  // cost is one empty response for everyone else.
+  const loadItQueueLatest = useLatestRequest();
+  const loadItQueue = useCallback(() => {
+    const still = loadItQueueLatest.begin();
+    api<{ items: PrRow[] }>('/procurement/it-review/queue')
+      .then((r) => { if (still()) setItQueue(r.items); })
+      .catch(() => { if (still()) setItQueue([]); });
+  }, [loadItQueueLatest]);
+  useEffect(() => { loadItQueue(); }, [loadItQueue]);
 
   const loadLatest = useLatestRequest();
   const load = useCallback(() => {
@@ -152,6 +173,7 @@ export default function Procurement() {
         toast(`IT review ${decision === 'approve' ? 'approved' : 'returned'} — ${row.docNumber}`);
         setItReviewFor(null); setItComment('');
         load();
+        loadItQueue();
       }
     } catch (e) {
       setItError(e instanceof Error ? e.message : 'IT review failed');
@@ -181,17 +203,17 @@ export default function Procurement() {
       />
       {error && <div className="mb-4 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>}
 
-      {rows.filter(awaitsItReview).length > 0 && (
+      {itQueue.length > 0 && (
         <Card className="mb-4">
           <div className="p-5">
             <h2 className="font-semibold text-gray-800 text-sm uppercase tracking-wide">
-              IT technical review ({rows.filter(awaitsItReview).length})
+              IT technical review ({itQueue.length})
             </h2>
             <p className="text-xs text-gray-500 mt-1 mb-3">
               IT Category purchase requests waiting for the IT head's technical review. Approval starts once IT approves.
             </p>
             <ul className="divide-y divide-gray-100">
-              {rows.filter(awaitsItReview).map((r) => (
+              {itQueue.map((r) => (
                 <li key={r.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-sm">
                   <div className="min-w-0">
                     <Link to={`/requests/${r.id}`} className="text-blue-600 hover:underline font-medium">{r.docNumber}</Link>
@@ -306,7 +328,7 @@ export default function Procurement() {
                     <Badge color={awaitsPricing(r) ? 'yellow' : awaitsItReview(r) ? 'orange' : STATUS_COLORS[r.status] ?? 'gray'}>
                       {awaitsPricing(r) ? 'Awaiting price' : awaitsItReview(r) ? 'IT review' : r.status}
                     </Badge>
-                    {awaitsItReview(r) && (
+                    {awaitsItReview(r) && itQueue.some((q) => q.id === r.id) && (
                       <button className="block mt-1 mx-auto text-xs text-blue-600 hover:underline" onClick={() => { setItReviewFor(r); setItComment(''); setItError(''); }}>
                         Review
                       </button>
