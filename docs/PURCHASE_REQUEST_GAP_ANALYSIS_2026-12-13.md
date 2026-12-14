@@ -1204,7 +1204,7 @@ blocked at the dock. Warehouse: one store for now, named in settings
 (single-store declaration); build the warehouse table (D13) only when a
 second real store exists. Do-Not-Add reason: mandatory for non-service lines.
 
-**Confirmed ND-8 (status names): keep the existing `WorkflowStatus`
+**Confirmed ND-8 (status names): keep the existing `WorkflowStatus` enum, add a stage field on `PurchaseRequest`, show spec names in UI/API. (Built `770f4cd` as a pure derivation `prStageOf` — no stored column, consistent with the 'derives from the gate fields' wording below; `stage` rides the list/detail API and the UI shows the spec labels.)**
 enum, add a stage field on `PurchaseRequest`, show spec names in UI/API.**
 The enum is shared by cars, meeting rooms, and office supplies, so renaming
 or adding values risks every module's status mirror. A PR-only stage
@@ -1301,7 +1301,7 @@ string, started 2026-12-14) and was not touched.
 | ND-4/ND-6 Currency/Warehouse | single MMK currency; D13 only if 2nd store | Warehouse: single named store (P3-7), no table — by decision. Currency: still implicit — no `procurement.currency` setting/code (D19 partial) | Partial |
 | P2-1 Snapshots | role/workflowId snapshots + frozen routing | Written on every action incl. auto-sign/escalation; `workflowId` frozen at submit | Yes |
 | ND-5 Email | provider + queue + retry built | `notifications-email` suite green; config default off/masked; SMTP relay configured at build time by decision | Yes |
-| Stage names (ND-8/D16) | PR stage field + UI names | **Not built**: no `stage`/`stageEnteredAt` on `PurchaseRequest`; UI shows the shared enum. `itReview*` gate fields exist (D16 partial) | No |
+| Stage names (ND-8/D16) | PR stage field + UI names | derived `stage` in API (list + detail) + spec labels in UI (`770f4cd`); no stored column (pure derivation per the confirmed ND-8 approach) | Yes |
 | IT re-review trigger (test 8) | spec change invalidation mapping | `itGate` compares category + description/spec content (`c77d78f`); live: spec-only edit on an APPROVED gate → PENDING + submit 400 | Yes |
 | Serial uniqueness (test 21) | duplicate blocked | partial unique index `assets_serial_key_idx` on upper(trim(serialNumber)) (`7c29606`); loser of a concurrent create gets the same 409 (`44ce46d`); live parallel pair → one 201 + one 409 | Yes |
 | Implementation record §13.9 | all NOT STARTED (2026-12-13) | P1-1 … P3-8 all DONE-TESTING, gate 101/101, Testing build `6a4f070`; **zero DONE-PRODUCTION** — production deploy still awaits business approval | Superseded |
@@ -1313,7 +1313,7 @@ string, started 2026-12-14) and was not touched.
 3. §13 S-14.2 — cancel APPROVED PR: closed by P1-6 (Admin + reason + commitment check).
 4. `update()` still deletes and recreates PR lines (`procurement.service.ts` `deleteMany`) — revision snapshot (D15) is built (full prior lines in audit `oldValue`, `revisionNo`), but line identity is still lost and no changed-fields list is emitted (test 7 Partial).
 
-**Conclusion:** Plan §11 + §13.5 + §13.9 is implemented on Testing; §13.7 now reads 26 Pass / 1 Partial / 1 Absent. Remaining work is narrow and named: category-confirmation gate (test 10), changed-fields list + line identity (test 7), ND-8 stage field, D19 currency setting — and the business-approved Production deploy, which no task has reached. This review changed no code.
+**Conclusion:** Plan §11 + §13.5 + §13.9 is implemented on Testing; §13.7 now reads 26 Pass / 1 Partial / 1 Absent. Remaining work is narrow and named: category-confirmation gate (test 10), changed-fields list + line identity (test 7), D19 currency setting — and the business-approved Production deploy, which no task has reached. ND-8 stage names are built (`770f4cd`, derived from the gate fields, shown in API + UI). This review changed no code.
 
 ### 13.10 (superseded) Plan vs code review (2026-12-13, read-only)
 
