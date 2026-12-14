@@ -45,7 +45,8 @@ function makePrisma(opts: { docType: string; items?: any[]; workflows?: any[]; p
   const calls: any = { docUpdates: [], actions: [], prLookups: 0 };
   const prisma: any = {
     requestDocument: {
-      findUnique: async () => ({ id: 'req-1', docType: opts.docType, status: 'DRAFT', requesterId: ACTOR.userId, docNumber: 'PR-202610-0001', title: 'Test', currentLevel: 0, totalLevels: 0 }),
+      // P1-4: a PR needs a department whose head can sign, or submit is refused
+      findUnique: async () => ({ id: 'req-1', docType: opts.docType, status: 'DRAFT', requesterId: ACTOR.userId, docNumber: 'PR-202610-0001', title: 'Test', currentLevel: 0, totalLevels: 0, departmentId: 'dep-1' }),
       update: async (a: any) => {
         calls.docUpdates.push(a.data);
         return a.data;
@@ -88,6 +89,13 @@ function makeService(prisma: any) {
     {} as any, // numbering (unused on submit)
     { notifyMany: noop, notify: noop } as any,
     { log: noop } as any,
+    undefined,
+    // P1-4: a normal department with one head — the guard lets it through
+    {
+      headUserIds: async () => ['u-head'],
+      headDepartmentIds: async () => [],
+      headSource: async () => ({ userIds: ['u-head'], source: 'DEPARTMENT' }),
+    } as any,
   );
 }
 

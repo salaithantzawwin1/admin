@@ -636,6 +636,9 @@ model RequestDocument {
   headTurnAt     DateTime?
   submittedAt  DateTime?
   cancelReason String? // P1-6: mandatory reason when the requester/Admin cancels
+  /// P1-4: readable fallback recorded at submit when a Department Head step has
+  /// no head in the requester's own department (parent / branch / self-head)
+  fallbackReason String?
   archivedAt   DateTime? // soft archive — cancelled >30d are hidden from default lists
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt

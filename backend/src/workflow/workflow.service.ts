@@ -159,6 +159,74 @@ export class WorkflowService {
   }
 
   /**
+   * P1-4 (Req 7, spec §7.6 / §8 risk 1): a Department Head step with nobody to
+   * sign it deadlocks the request. Check it at submit, before the status moves:
+   *  • requester has no department → refuse with an actionable message;
+   *  • no head in the department, its parents or its branch → refuse;
+   *  • the head comes from a parent or the branch → allow, and record why;
+   *  • the requester IS the only head → allow, record it, and tell
+   *    Administration (self-approval stays blocked, so they must sign).
+   * PR only for now — the guard is reused by the IT review step (P3-1).
+   */
+  private async submitRouting(
+    request: { departmentId: string | null; requesterId: string; docType: string },
+    workflow: { steps: { roleName: string }[] },
+  ): Promise<{ blocked?: string; fallback?: { code: string; reason: string } }> {
+    if (request.docType !== 'PURCHASE_REQUEST') return {};
+    if (!workflow.steps.some((s) => s.roleName === 'DEPARTMENT_HEAD')) return {};
+    if (!request.departmentId) {
+      return {
+        blocked:
+          'Your employee record has no department, so the Department Head step has no approver. Ask Administration to set your department, then submit again.',
+      };
+    }
+    const resolved = this.heads
+      ? await this.heads.headSource(request.departmentId)
+      : { userIds: await this.departmentHeadUserIds(request.departmentId), source: 'DEPARTMENT' as const };
+
+    if (resolved.userIds.length === 0) {
+      return {
+        blocked:
+          'No Department Head is set for your department, its parent departments or its branch, so this request cannot be approved. Ask Administration to name a department head, then submit again.',
+      };
+    }
+    if (resolved.source === 'PARENT' || resolved.source === 'BRANCH') {
+      const reason = resolved.source === 'BRANCH'
+        ? 'Fallback: neither the department nor its parents have a head — the branch head signs this step'
+        : 'Fallback: the department has no head — the nearest parent department head signs this step';
+      return { fallback: { code: `HEAD_FROM_${resolved.source}`, reason } };
+    }
+    if (resolved.userIds.length === 1 && resolved.userIds[0] === request.requesterId) {
+      return {
+        fallback: {
+          code: 'REQUESTER_IS_HEAD',
+          reason: 'The requester is the only Department Head here, so the requester cannot sign this step — Administration must sign on their behalf',
+        },
+      };
+    }
+    return {};
+  }
+
+  /** Submit-time fallback: tell Administration and the requester who will sign (P1-4). */
+  private async notifyRoutingFallback(
+    request: { id: string; docNumber: string; title: string; requesterId: string },
+    fallback: { code: string; reason: string },
+  ) {
+    const staff = await this.prisma.userRole.findMany({
+      where: { role: { name: { in: ['ADMINISTRATION', 'SYSTEM_ADMIN'] } }, user: { status: 'ACTIVE' } },
+      select: { userId: true },
+    });
+    const ids = [...new Set([...staff.map((s) => s.userId), request.requesterId])];
+    await this.notifications.notifyMany(ids, {
+      type: 'SUBMITTED',
+      title: `Approval fallback — ${request.docNumber}`,
+      body: `${request.title}: ${fallback.reason}.`,
+      link: `/requests/${request.id}`,
+      requestId: request.id,
+    });
+  }
+
+  /**
    * The head who holds this request's Department Head step right now.
    *
    * A department or branch can name up to three heads in priority order, but
@@ -675,6 +743,10 @@ export class WorkflowService {
       throw new BadRequestException('No active workflow configured');
     }
 
+    // P1-4: refuse a chain that nobody can sign, record the fallback that works
+    const routing = await this.submitRouting(request, workflow);
+    if (routing.blocked) throw new BadRequestException(routing.blocked);
+
     const firstLevel = workflow.steps[0].level;
     const updated = await this.prisma.requestDocument.update({
       where: { id },
@@ -683,6 +755,7 @@ export class WorkflowService {
         currentLevel: firstLevel,
         totalLevels: workflow.steps.length,
         submittedAt: new Date(),
+        ...(routing.fallback ? { fallbackReason: routing.fallback.reason } : {}),
       },
     });
 
@@ -711,6 +784,15 @@ export class WorkflowService {
       oldValue: { status: 'DRAFT' },
       newValue: { status: 'PENDING_APPROVAL', level: firstLevel, ...(opts.onBehalf ? { onBehalfOf: request.requesterId } : {}) },
     });
+
+    if (routing.fallback) {
+      await this.audit.log({
+        userId: actor.userId, username: actor.username,
+        action: 'REQUEST_ROUTED_FALLBACK', module: 'WORKFLOW', recordId: id,
+        newValue: { docNumber: request.docNumber, code: routing.fallback.code, reason: routing.fallback.reason },
+      });
+      await this.notifyRoutingFallback(request, routing.fallback);
+    }
 
     this.pushRequestUpdated(id);
     return signed;

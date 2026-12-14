@@ -1,6 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.module';
 
+/** Where the resolved head sits relative to the department (P1-4). */
+export type HeadSource = 'DEPARTMENT' | 'PARENT' | 'BRANCH' | 'NONE';
+
 /** Only the department fields the head walk needs. */
 interface Dept {
   id: string;
@@ -29,6 +32,16 @@ export class DepartmentHeadsService {
   async headUserIds(departmentId: string): Promise<string[]> {
     const snapshot = await this.load();
     return this.resolve(snapshot, departmentId);
+  }
+
+  /**
+   * Same resolution as headUserIds(), plus WHERE the head came from (P1-4).
+   * submit() records a fallback reason when the head is not from the request's
+   * own department, and refuses when nobody can sign at all.
+   */
+  async headSource(departmentId: string): Promise<{ userIds: string[]; source: HeadSource }> {
+    const snapshot = await this.load();
+    return this.resolveWithSource(snapshot, departmentId);
   }
 
   /** Departments this user is a resolved head of — the exact inbox scope. */
@@ -126,18 +139,25 @@ export class DepartmentHeadsService {
   }
 
   private resolve(snapshot: Snapshot, departmentId: string): string[] {
+    return this.resolveWithSource(snapshot, departmentId).userIds;
+  }
+
+  private resolveWithSource(snapshot: Snapshot, departmentId: string): { userIds: string[]; source: HeadSource } {
     const first = snapshot.departments.get(departmentId);
-    if (!first) return [];
+    if (!first) return { userIds: [], source: 'NONE' };
     let cursor: Dept | undefined = first;
     for (let guard = 0; cursor && guard < 25; guard++) {
       const ids = [
         ...(snapshot.heads.get(cursor.id) ?? []),
         ...(snapshot.roleHeads.get(cursor.id) ?? []),
       ];
-      if (ids.length > 0) return [...new Set(ids)];
+      if (ids.length > 0) {
+        return { userIds: [...new Set(ids)], source: cursor.id === first.id ? 'DEPARTMENT' : 'PARENT' };
+      }
       cursor = cursor.parentId ? snapshot.departments.get(cursor.parentId) : undefined;
     }
-    return first.branchId ? (snapshot.branchHeads.get(first.branchId) ?? []) : [];
+    const branch = first.branchId ? (snapshot.branchHeads.get(first.branchId) ?? []) : [];
+    return { userIds: branch, source: branch.length ? 'BRANCH' : 'NONE' };
   }
 }
 

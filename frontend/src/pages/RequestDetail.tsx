@@ -45,6 +45,8 @@ interface Detail {
   requester: { username: string; fullName: string };
   department?: { name: string } | null;
   isOwner: boolean;
+  /** P1-4: recorded at submit when the Department Head step uses a fallback */
+  fallbackReason?: string | null;
   currentStep?: { roleName: string } | null;
   actions: {
     id: string; level: number; action: string; comment?: string;
@@ -344,6 +346,9 @@ export default function RequestDetail() {
               </div>
             </dl>
             {detail.escalated && <div className="mt-3 text-xs text-orange-600"><NavGlyph name="alert" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> This request has been escalated.</div>}
+            {detail.fallbackReason && (
+              <div className="mt-3 text-xs text-amber-700 bg-amber-50 rounded-lg px-2.5 py-2">{detail.fallbackReason}</div>
+            )}
           </Card>
         </aside>
 
