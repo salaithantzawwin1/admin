@@ -476,10 +476,18 @@ export class ProcurementService {
     }
     const actingFor = onBehalf ? onTurn : null;
     await this.prisma.$transaction(async (tx) => {
-      await tx.purchaseRequest.update({
-        where: { id: pr.id },
+      // ONE signature wins: the authority check above read a snapshot, so
+      // the IT head and Administration (on-behalf) can both pass it at
+      // once. The conditional claim is the guard — only the write that
+      // flips PENDING -> APPROVED counts; a lost race rolls back the whole
+      // transaction, so the second signature leaves no action row.
+      const claim = await tx.purchaseRequest.updateMany({
+        where: { id: pr.id, itReviewStatus: 'PENDING' },
         data: { itReviewStatus: 'APPROVED' },
       });
+      if (claim.count === 0) {
+        throw new ConflictException('Another reviewer already acted on this IT review — reload the purchase request');
+      }
       await tx.approvalAction.create({
         data: {
           requestId, level: 0, approverId: actor.userId,
@@ -522,10 +530,15 @@ export class ProcurementService {
     }
     const actingFor = onBehalf ? onTurn : null;
     await this.prisma.$transaction(async (tx) => {
-      await tx.purchaseRequest.update({
-        where: { id: pr.id },
+      // ONE signature wins — same conditional claim as approveItReview:
+      // only the write that flips PENDING -> RETURNED counts.
+      const claim = await tx.purchaseRequest.updateMany({
+        where: { id: pr.id, itReviewStatus: 'PENDING' },
         data: { itReviewStatus: 'RETURNED' },
       });
+      if (claim.count === 0) {
+        throw new ConflictException('Another reviewer already acted on this IT review — reload the purchase request');
+      }
       await tx.approvalAction.create({
         data: {
           requestId, level: 0, approverId: actor.userId,

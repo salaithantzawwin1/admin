@@ -74,6 +74,17 @@ function makePrisma(opts: { doc?: any; itHeads?: string[] } = {}) {
     purchaseRequest: {
       findUnique: async () => pr,
       update: async (a: any) => { calls.prUpdates.push(a.data); Object.assign(pr, a.data); return pr; },
+      // Row-level conditional write, like Postgres: the where clause is
+      // checked against the CURRENT row, so a second caller that already
+      // lost the PENDING flip sees count 0 — the race the fix guards.
+      updateMany: async (a: any) => {
+        calls.prUpdates.push(a.data);
+        const match = pr.id === a.where?.id
+          && (!a.where?.itReviewStatus || pr.itReviewStatus === a.where.itReviewStatus);
+        if (!match) return { count: 0 };
+        Object.assign(pr, a.data);
+        return { count: 1 };
+      },
     },
     approvalAction: {
       create: async (a: any) => { calls.actions.push(a.data); return a.data; },
@@ -338,6 +349,44 @@ async function main() {
     assert.strictEqual(prisma.__calls.actions.length, 0);
     const q = await svc.itReviewQueue(actor(FINANCE_IT_HEAD));
     assert.deepStrictEqual(q, { items: [], total: 0 });
+  });
+
+  await test('race: head and on-behalf signing at once leave exactly ONE signature', async () => {
+    // Both callers pass the authority read while the gate is PENDING;
+    // the conditional PENDING claim decides. The loser must leave no
+    // approval action and no audit row (tsx rollback semantics).
+    const prisma = makePrisma();
+    const svc = makeProcurement(prisma);
+    const results = await Promise.allSettled([
+      svc.approveItReview('req-1', 'Head approves', actor(IT_HEAD)),
+      svc.approveItReview('req-1', 'Admin on behalf', actor(ADMIN)),
+    ]);
+    const ok = results.filter((r) => r.status === 'fulfilled');
+    const lost = results.filter((r) => r.status === 'rejected');
+    assert.strictEqual(ok.length, 1, `expected exactly one winner: ${JSON.stringify(results.map((r) => r.status))}`);
+    assert.strictEqual(lost.length, 1);
+    assert.match((lost[0] as PromiseRejectedResult).reason.message, /already (approved|acted)/);
+    assert.strictEqual(prisma.__calls.actions.length, 1, 'exactly one approval action row');
+    assert.strictEqual(prisma.__calls.audit.filter((a: any) => a.action === 'PURCHASE_REQUEST_IT_REVIEW_APPROVED').length, 1);
+    assert.strictEqual(prisma.requestDocument.findUnique ? undefined : undefined, undefined);
+    const pr = (prisma as any).purchaseRequest.findUnique;
+    const row = await pr();
+    assert.strictEqual(row.itReviewStatus, 'APPROVED');
+  });
+
+  await test('race: approve vs return at once — the gate ends in exactly one state', async () => {
+    const prisma = makePrisma();
+    const svc = makeProcurement(prisma);
+    const results = await Promise.allSettled([
+      svc.returnItReview('req-1', 'Head returns', actor(IT_HEAD)),
+      svc.approveItReview('req-1', 'Admin approves on behalf', actor(ADMIN)),
+    ]);
+    const ok = results.filter((r) => r.status === 'fulfilled');
+    assert.strictEqual(ok.length, 1, `expected exactly one winner: ${JSON.stringify(results.map((r) => r.status))}`);
+    assert.strictEqual(prisma.__calls.actions.length, 1);
+    const row = await (prisma as any).purchaseRequest.findUnique();
+    assert.ok(['APPROVED', 'RETURNED'].includes(row.itReviewStatus));
+    assert.strictEqual(prisma.__calls.actions[0].action, row.itReviewStatus === 'APPROVED' ? 'APPROVE' : 'RETURN');
   });
 
   await test('an already-reviewed gate cannot be reviewed again', async () => {
