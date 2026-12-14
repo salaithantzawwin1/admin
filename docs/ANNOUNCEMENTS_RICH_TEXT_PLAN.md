@@ -364,3 +364,28 @@ production). Production deploy still needs separate approval.**
   counts on the manage list, zero counts when unvoted).
   Frontend typecheck passes. Test body restored
   (introduction = <p>D15 test</p>). Production :80 untouched.
+
+## Follow-up: TOC panel collapse + X/Y page index (Testing DONE)
+
+- Desktop TOC collapse: a "◀ TOC ပိတ်" button above the contents
+  card hides the whole aside (lg:hidden, grid drops the 260px
+  column) and leaves a sticky vertical "▶ TOC" strip on the far
+  left. The choice persists in localStorage
+  (ams_manual_toc_collapsed). Phone behaviour is unchanged: the
+  existing drawer button still opens/closes the list, and the
+  desktop collapse/expand controls are lg-only, so a stored
+  collapsed preference can never hide the phone drawer.
+- Page index: "X / Y" (for example "2 / 7") sits between the
+  Prev/Next buttons, from the flattened TOC order, with an
+  aria-label "Page X of Y". It keeps working when the TOC is
+  collapsed because it reads the flat list, not the sidebar.
+- Verified on :8030 desktop (1281px): index "2 / 7" on
+  telegram-bot; collapse -> aside display none, expand strip
+  visible, stored=1; expand -> aside back, stored=0. Screenshot
+  docs/screenshots/manual-toc-collapsed-desktop.png.
+- Verified on :8030 phone 390x844: desktop controls hidden,
+  mobile drawer button visible, drawer opens (wrap block,
+  aria-expanded true), index "2 / 7" still shown, no horizontal
+  overflow (scrollWidth 380). Screenshot
+  docs/screenshots/manual-toc-phone390.png. Frontend typecheck
+  passes. Production :80 untouched.

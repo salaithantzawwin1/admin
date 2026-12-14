@@ -282,6 +282,16 @@ export default function Manual() {
   const [searching, setSearching] = useState(false);
 
   const [tocOpen, setTocOpen] = useState(false); // mobile drawer
+  const [tocCollapsed, setTocCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem('ams_manual_toc_collapsed') === '1'; } catch { return false; }
+  });
+  const toggleTocCollapsed = useCallback(() => {
+    setTocCollapsed((v) => {
+      const next = !v;
+      try { localStorage.setItem('ams_manual_toc_collapsed', next ? '1' : '0'); } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
   const [headings, setHeadings] = useState<HeadingEntry[]>([]);
   const [activeHeading, setActiveHeading] = useState<string | null>(null);
   const [headingsOpen, setHeadingsOpen] = useState(false);
@@ -470,6 +480,7 @@ export default function Manual() {
   const flat = useMemo(() => toc.flatMap((c) => [c, ...c.children]), [toc]);
   const active = flat.find((s) => s.slug === slug) ?? null;
   const activeChapter = active?.parentId ? toc.find((c) => c.id === active.parentId) ?? null : active;
+  const pageIndex = slug ? flat.findIndex((s) => s.slug === slug) : -1;
 
   return (
     <div>
@@ -504,8 +515,19 @@ export default function Manual() {
         </div>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
-        <aside className="print:hidden">
+      <div className={`grid gap-4 ${tocCollapsed ? '' : 'lg:grid-cols-[260px_minmax(0,1fr)]'}`}>
+        <aside className={`print:hidden ${tocCollapsed ? 'lg:hidden' : ''}`}>
+          <button
+            type="button"
+            onClick={toggleTocCollapsed}
+            aria-expanded={!tocCollapsed}
+            aria-label="စားပွဲတင် ကွန်ပျူတာတွင် အခန်းစာရင်းကို ပိတ်ရန်"
+            title="TOC ပိတ်"
+            className="mb-2 hidden w-full items-center justify-between rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-500 hover:bg-gray-50 lg:flex"
+          >
+            <span>◀ TOC ပိတ်</span>
+            <span className="text-gray-400">{flat.length} items</span>
+          </button>
           <button
             type="button"
             onClick={() => setTocOpen((v) => !v)}
@@ -586,6 +608,22 @@ export default function Manual() {
             </Card>
           </div>
         </aside>
+
+        {tocCollapsed && (
+          <div className="print:hidden">
+            <button
+              type="button"
+              onClick={toggleTocCollapsed}
+              aria-expanded={false}
+              aria-label="အခန်းစာရင်းကို ဖွင့်ရန်"
+              title="Expand TOC"
+              className="sticky top-4 hidden flex-col items-center justify-center w-8 py-2.5 rounded-lg border border-gray-200 bg-white shadow-sm hover:border-blue-300 lg:flex"
+            >
+              <span className="text-blue-600 text-xs">▶</span>
+              <span className="mt-1 text-[9px] font-bold text-gray-500" style={{ writingMode: 'vertical-rl' }}>TOC</span>
+            </button>
+          </div>
+        )}
 
         <div ref={contentRef} className="min-w-0">
           {hits !== null ? (
@@ -764,6 +802,13 @@ export default function Manual() {
                   >
                     ← {titleOf(page.prev)}
                   </button>
+                ) : (
+                  <span />
+                )}
+                {pageIndex > 0 && flat.length > 0 ? (
+                  <span className="text-xs text-gray-400" aria-label={`Page ${pageIndex + 1} of ${flat.length}`}>
+                    {pageIndex + 1} / {flat.length}
+                  </span>
                 ) : (
                   <span />
                 )}
