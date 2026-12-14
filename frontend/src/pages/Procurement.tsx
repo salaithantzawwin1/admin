@@ -6,7 +6,7 @@ import { Modal } from '../components/Modal';
 import { BudgetBlockedModal, budgetBlockFrom, type BudgetBlock } from '../components/BudgetBlockedModal';
 import { fmtDate } from '../util/yangonTime';
 import { toast } from '../components/Toast';
-import { pricingPending } from '../util/pricing';
+import { pricingPending, prCurrencyLabel } from '../util/pricing';
 import { prStageLabel } from '../util/prStage';
 import { useLatestRequest } from '../util/latestRequest';
 
@@ -104,6 +104,13 @@ interface CatalogItem {
 }
 
 export default function Procurement() {
+  // D19 (ND-4): the one configured currency for every money label on this page.
+  const [currency, setCurrency] = useState('MMK');
+  useEffect(() => {
+    api<{ currency?: string }>('/procurement/settings')
+      .then((st) => setCurrency(prCurrencyLabel(st.currency)))
+      .catch(() => undefined);
+  }, []);
   const [searchParams, setSearchParams] = useSearchParams();
   // procurement.manage also sees every APPROVED request (the backend opens the
   // list the same way) — requester column and the "Ask for RFQ" action follow.
@@ -402,6 +409,13 @@ export default function Procurement() {
 
 /** Procurement fills the estimates the requester could not know; the PR then enters approval. */
 function PricingModal({ row, onClose, onDone }: { row: PrRow; onClose: () => void; onDone: () => void }) {
+  // D19 (ND-4): the one configured currency next to money in this dialog.
+  const [currency, setCurrency] = useState('MMK');
+  useEffect(() => {
+    api<{ currency?: string }>('/procurement/settings')
+      .then((st) => setCurrency(prCurrencyLabel(st.currency)))
+      .catch(() => undefined);
+  }, []);
   const items = row.purchaseRequest?.items ?? [];
   const missing = items.filter((i) => !(Number(i.estimatedUnitPrice) > 0));
   const [values, setValues] = useState<Record<string, string>>(() =>
@@ -460,7 +474,7 @@ function PricingModal({ row, onClose, onDone }: { row: PrRow; onClose: () => voi
                 <th className="py-2 font-medium">Item</th>
                 <th className="py-2 font-medium">Category</th>
                 <th className="py-2 font-medium text-right">Qty</th>
-                <th className="py-2 font-medium text-right">Unit price (Ks)</th>
+                <th className="py-2 font-medium text-right">Unit price ({currency})</th>
                 <th className="py-2 font-medium text-right">Amount</th>
               </tr>
             </thead>
@@ -500,7 +514,7 @@ function PricingModal({ row, onClose, onDone }: { row: PrRow; onClose: () => voi
             </tbody>
           </table>
           <div className="text-right text-sm">
-            Estimated total: <b>{fmtMoney(total)} Ks</b>
+            Estimated total: <b>{fmtMoney(total)} {currency}</b>
           </div>
           {categoryChanged && (
             <div>
@@ -634,17 +648,19 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
   const [askForPricing, setAskForPricing] = useState(false);
   // P1-2/P1-3: Administration settings shape the form (prices, type, budget code).
   // Defaults are today's form, so a failed read never blocks a request.
-  const [prForm, setPrForm] = useState({ requesterPricing: true, showPurchaseType: true, showBudgetCode: true });
+  const [prForm, setPrForm] = useState({ requesterPricing: true, showPurchaseType: true, showBudgetCode: true, currency: 'MMK' });
   useEffect(() => {
     api<typeof prForm>('/procurement/settings')
       .then((s) => setPrForm({
         requesterPricing: s.requesterPricing !== false,
         showPurchaseType: s.showPurchaseType !== false,
         showBudgetCode: s.showBudgetCode !== false,
+        currency: prCurrencyLabel(s.currency),
       }))
       .catch(() => {});
   }, []);
   const requesterPricing = prForm.requesterPricing;
+  const currency = prForm.currency;
   // catalog rows carry the last paid price, so most lines need no typing
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   // optional OSR link — the purchase then shows up on that supply request
@@ -789,7 +805,7 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
             <div className="col-span-5">Description</div>
             <div className="col-span-1">Qty</div>
             <div className="col-span-1">Unit</div>
-            <div className="col-span-4">Unit price (Ks)</div>
+            <div className="col-span-4">Unit price ({currency})</div>
             <div className="col-span-1 text-right" aria-hidden="true" />
           </div>
           {items.map((it, idx) => (
@@ -843,7 +859,7 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
               + Add item
             </Button>
             <div className="text-sm text-gray-600">
-              Estimated total: <b>{fmtMoney(total)} Ks</b>
+              Estimated total: <b>{fmtMoney(total)} {currency}</b>
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -875,7 +891,7 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
         </div>
         <datalist id="pr-catalog-items">
           {catalog.map((c) => (
-            <option key={c.id} value={c.name}>{c.code}{c.lastUnitPrice != null ? ` · last ${fmtMoney(Number(c.lastUnitPrice))} Ks` : ''}</option>
+            <option key={c.id} value={c.name}>{c.code}{c.lastUnitPrice != null ? ` · last ${fmtMoney(Number(c.lastUnitPrice))} ${currency}` : ''}</option>
           ))}
         </datalist>
 

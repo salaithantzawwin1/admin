@@ -38,6 +38,13 @@ export interface ProcurementUiSettings {
    * Blank/unset falls back to "Administration store" (today's text).
    */
   storeName: string;
+  /**
+   * D19 / ND-4 — the one configured currency for procurement money (ISO-like
+   * code, 3 letters, upper-case). Default MMK keeps today's behaviour:
+   * every amount in procurement is in this one currency, and the API + PR
+   * screens show this code instead of a hard-coded Ks/MMK.
+   */
+  currency: string;
 }
 
 export const DEFAULT_PROCUREMENT_SETTINGS: ProcurementUiSettings = {
@@ -47,7 +54,25 @@ export const DEFAULT_PROCUREMENT_SETTINGS: ProcurementUiSettings = {
   urgentSlaHours: 72,
   grnCustodianDefault: false,
   storeName: '',
+  currency: 'MMK',
 };
+
+/** D19 / ND-4: the default currency when nothing is configured. */
+export const DEFAULT_CURRENCY = 'MMK';
+
+/** A currency code is three letters (ISO 4217 shape), stored upper-case. */
+export const CURRENCY_PATTERN = /^[A-Z]{3}$/;
+
+/**
+ * Clean a configured currency the way the settings API accepts it: trim,
+ * upper-case, and only a three-letter code survives — anything else (blank,
+ * too short/long, digits) falls back to the default MMK.
+ */
+export function normalizeCurrency(value: unknown): string {
+  if (typeof value !== 'string') return DEFAULT_CURRENCY;
+  const code = value.trim().toUpperCase();
+  return CURRENCY_PATTERN.test(code) ? code : DEFAULT_CURRENCY;
+}
 
 /** The fallback pickup place when no store name is set (today's notice text). */
 export const DEFAULT_STORE_NAME = 'Administration store';
@@ -93,6 +118,8 @@ export function parseProcurementSettings(value: string | null | undefined): Proc
       grnCustodianDefault: stored.grnCustodianDefault === true,
       // P3-7 (ND-6): the one named store; blank keeps today's default text
       storeName: normalizeStoreName(stored.storeName),
+      // D19 (ND-4): the one configured currency; invalid keeps MMK
+      currency: normalizeCurrency(stored.currency),
     };
   } catch {
     return { ...DEFAULT_PROCUREMENT_SETTINGS };
@@ -123,6 +150,7 @@ export class ProcurementSettingsService {
           : before.urgentSlaHours,
       grnCustodianDefault: pick(dto.grnCustodianDefault, before.grnCustodianDefault),
       storeName: dto.storeName !== undefined ? normalizeStoreName(dto.storeName) : before.storeName,
+      currency: dto.currency !== undefined ? normalizeCurrency(dto.currency) : before.currency,
     };
     await this.prisma.systemSetting.upsert({
       where: { key: PROCUREMENT_SETTINGS_KEY },

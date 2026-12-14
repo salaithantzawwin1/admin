@@ -210,6 +210,8 @@ interface ProcurementSettings {
   urgentSlaHours: number;
   /** P3-7 (ND-6): the one named store pickup notices point to ('' = default). */
   storeName?: string;
+  /** D19 (ND-4): the one configured procurement currency (default MMK). */
+  currency?: string;
   grnCustodianDefault?: boolean;
 }
 
@@ -234,6 +236,7 @@ export default function Settings() {
   // ---------- Procurement PR-form settings (Req 1 / P1-2) ----------
   const [prSettings, setPrSettings] = useState<ProcurementSettings | null>(null);
   const [storeDraft, setStoreDraft] = useState('');
+  const [currencyDraft, setCurrencyDraft] = useState('MMK');
   const [prSettingsMsg, setPrSettingsMsg] = useState('');
   const [prSettingsError, setPrSettingsError] = useState('');
   const [prSettingsBusy, setPrSettingsBusy] = useState(false);
@@ -451,7 +454,7 @@ export default function Settings() {
     let live = true;
     setPrSettingsError('');
     api<ProcurementSettings>('/procurement/settings')
-      .then((s) => { if (live) { setPrSettings(s); setSlaDraft(String(s.urgentSlaHours)); setStoreDraft(s.storeName ?? ''); } })
+      .then((s) => { if (live) { setPrSettings(s); setSlaDraft(String(s.urgentSlaHours)); setStoreDraft(s.storeName ?? ''); setCurrencyDraft(s.currency ?? 'MMK'); } })
       .catch((e) => { if (live) setPrSettingsError(e instanceof Error ? e.message : 'Failed to load procurement settings'); });
     return () => { live = false; };
   }, [tab]);
@@ -463,6 +466,7 @@ export default function Settings() {
       setPrSettings(saved);
       setSlaDraft(String(saved.urgentSlaHours));
       setStoreDraft(saved.storeName ?? '');
+      setCurrencyDraft(saved.currency ?? 'MMK');
       setPrSettingsMsg('Procurement settings saved.');
     } catch (e) {
       setPrSettingsError(e instanceof Error ? e.message : 'Failed to save procurement settings');
@@ -1456,6 +1460,32 @@ export default function Settings() {
               <p className="text-xs text-gray-500 mt-2">
                 The one store pickup notices point to: “Collect them from the …”. Leave blank for “Administration store”.
                 There is one store; a second store gets its own table later (D13, not now).
+              </p>
+            </div>
+            <div className="border-t border-gray-100 pt-4">
+              <label htmlFor="settings-currency" className="block text-xs text-gray-500 mb-1">Currency (single, ND-4)</label>
+              <div className="flex items-end gap-3">
+                <Input
+                  id="settings-currency"
+                  type="text"
+                  maxLength={3}
+                  placeholder="MMK"
+                  value={currencyDraft}
+                  disabled={prSettingsBusy}
+                  onChange={(e) => setCurrencyDraft(e.target.value.toUpperCase())}
+                  className="w-32"
+                />
+                <Button
+                  variant="ghost"
+                  disabled={prSettingsBusy || !/^[A-Z]{3}$/.test(currencyDraft.trim().toUpperCase())}
+                  onClick={() => void savePrSettings({ currency: currencyDraft.trim().toUpperCase() })}
+                >
+                  Save
+                </Button>
+              </div>
+              <p className="text-xs text-gray-500 mt-2">
+                The one currency every procurement amount is in (three letters, e.g. MMK). It is shown next to money on
+                purchase requests. Changing it changes labels only — amounts already stored stay as they are.
               </p>
             </div>
           </div>

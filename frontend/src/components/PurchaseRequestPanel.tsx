@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { Card, Empty } from './ui';
-import { pricingPending } from '../util/pricing';
+import { pricingPending, prCurrencyLabel } from '../util/pricing';
 import { prStageLabel } from '../util/prStage';
 import { useLatestRequest } from '../util/latestRequest';
 
@@ -34,6 +34,8 @@ const fmtMoney = (n: number) => n.toLocaleString(undefined, { maximumFractionDig
 export function PurchaseRequestPanel({ requestId }: { requestId: string }) {
   const [pr, setPr] = useState<PrDetail | null>(null);
   const [status, setStatus] = useState('');
+  // D19 (ND-4): the configured currency shown next to the estimated total.
+  const [currency, setCurrency] = useState('MMK');
   const [error, setError] = useState('');
 
   const loadLatest = useLatestRequest();
@@ -44,6 +46,12 @@ export function PurchaseRequestPanel({ requestId }: { requestId: string }) {
       .catch((e) => { if (still()) setError(e.message); });
     return () => { loadLatest.cancel(); };
   }, [requestId, loadLatest]);
+
+  useEffect(() => {
+    api<{ currency?: string }>('/procurement/settings')
+      .then((st) => setCurrency(prCurrencyLabel(st.currency)))
+      .catch(() => undefined);
+  }, []);
 
   if (error) return null; // the page-level error area already reports read failures
 
@@ -84,7 +92,7 @@ export function PurchaseRequestPanel({ requestId }: { requestId: string }) {
             </div>
             <div>
               <div className="text-gray-400 text-xs uppercase">Estimated total</div>
-              <div className="mt-1 font-medium">{pendingPricing ? 'Prices pending' : items.length ? fmtMoney(total) : '—'}</div>
+              <div className="mt-1 font-medium">{pendingPricing ? 'Prices pending' : items.length ? `${fmtMoney(total)} ${currency}` : '—'}</div>
             </div>
           </div>
 
@@ -95,7 +103,7 @@ export function PurchaseRequestPanel({ requestId }: { requestId: string }) {
               <tr className="border-b border-gray-200 text-left text-xs text-gray-500 uppercase tracking-wide">
                 <th className="py-2 font-medium">Item</th>
                 <th className="py-2 font-medium text-right">Qty</th>
-                <th className="py-2 font-medium text-right">Unit price</th>
+                <th className="py-2 font-medium text-right">Unit price ({currency})</th>
                 <th className="py-2 font-medium text-right">Amount</th>
                 <th className="py-2 font-medium">Account</th>
                 <th className="py-2 font-medium">Asset</th>

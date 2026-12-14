@@ -106,6 +106,8 @@ class ProcurementSettingsDto {
   @IsOptional() @IsBoolean() grnCustodianDefault?: boolean;
   /** P3-7 (ND-6): the one named store pickup notices point to. */
   @IsOptional() @IsString() @MaxLength(120) storeName?: string;
+  /** D19 (ND-4): the one configured currency (three letters, e.g. MMK). */
+  @IsOptional() @IsString() @MaxLength(3) currency?: string;
 }
 
 class CategoryLineDto {

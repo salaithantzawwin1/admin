@@ -753,6 +753,20 @@ async function main() {
     assert.ok(ready && ready.body.includes('Administration store'), 'blank must keep the default text');
   });
 
+  await test('D19: currency defaults to MMK, upper-cases, and rejects anything but three letters', async () => {
+    const { parseProcurementSettings, normalizeCurrency, DEFAULT_CURRENCY } = require('../src/procurement/procurement-settings.service');
+    assert.strictEqual(DEFAULT_CURRENCY, 'MMK');
+    assert.strictEqual(parseProcurementSettings(null).currency, 'MMK', 'no stored settings -> MMK');
+    assert.strictEqual(parseProcurementSettings(JSON.stringify({})).currency, 'MMK', 'missing key -> MMK');
+    assert.strictEqual(parseProcurementSettings(JSON.stringify({ currency: 'usd' })).currency, 'USD', 'lower-case is upper-cased');
+    assert.strictEqual(parseProcurementSettings(JSON.stringify({ currency: ' THB ' })).currency, 'THB', 'trimmed');
+    assert.strictEqual(normalizeCurrency(''), 'MMK', 'blank -> MMK');
+    assert.strictEqual(normalizeCurrency('US'), 'MMK', 'two letters -> MMK');
+    assert.strictEqual(normalizeCurrency('US1'), 'MMK', 'digits -> MMK');
+    assert.strictEqual(normalizeCurrency(42), 'MMK', 'a non-string -> MMK');
+    assert.strictEqual(normalizeCurrency(null), 'MMK');
+  });
+
   await test('P3-7: store name is trimmed and capped, blank clears to the default', async () => {
     const { parseProcurementSettings, storeNameOrDefault, MAX_STORE_NAME_LENGTH } = require('../src/procurement/procurement-settings.service');
     const s1 = parseProcurementSettings(JSON.stringify({ storeName: '  Yangon Main Store  ' }));
