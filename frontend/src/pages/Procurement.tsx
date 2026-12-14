@@ -6,7 +6,7 @@ import { Modal } from '../components/Modal';
 import { BudgetBlockedModal, budgetBlockFrom, type BudgetBlock } from '../components/BudgetBlockedModal';
 import { fmtDate } from '../util/yangonTime';
 import { toast } from '../components/Toast';
-import { pricingPending, prCurrencyLabel } from '../util/pricing';
+import { pricingPending, prCurrencyLabel, usePrCurrency } from '../util/pricing';
 import { prStageLabel } from '../util/prStage';
 import { useLatestRequest } from '../util/latestRequest';
 
@@ -104,13 +104,6 @@ interface CatalogItem {
 }
 
 export default function Procurement() {
-  // D19 (ND-4): the one configured currency for every money label on this page.
-  const [currency, setCurrency] = useState('MMK');
-  useEffect(() => {
-    api<{ currency?: string }>('/procurement/settings')
-      .then((st) => setCurrency(prCurrencyLabel(st.currency)))
-      .catch(() => undefined);
-  }, []);
   const [searchParams, setSearchParams] = useSearchParams();
   // procurement.manage also sees every APPROVED request (the backend opens the
   // list the same way) — requester column and the "Ask for RFQ" action follow.
@@ -409,13 +402,7 @@ export default function Procurement() {
 
 /** Procurement fills the estimates the requester could not know; the PR then enters approval. */
 function PricingModal({ row, onClose, onDone }: { row: PrRow; onClose: () => void; onDone: () => void }) {
-  // D19 (ND-4): the one configured currency next to money in this dialog.
-  const [currency, setCurrency] = useState('MMK');
-  useEffect(() => {
-    api<{ currency?: string }>('/procurement/settings')
-      .then((st) => setCurrency(prCurrencyLabel(st.currency)))
-      .catch(() => undefined);
-  }, []);
+  const currency = usePrCurrency();
   const items = row.purchaseRequest?.items ?? [];
   const missing = items.filter((i) => !(Number(i.estimatedUnitPrice) > 0));
   const [values, setValues] = useState<Record<string, string>>(() =>

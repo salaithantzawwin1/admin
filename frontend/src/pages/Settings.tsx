@@ -6,6 +6,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
 import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, RowMenu, SearchPicker, Select, Textarea } from '../components/ui';
 import { fmtDate, fmtDateTime } from '../util/yangonTime';
+import { prCurrencyLabel } from '../util/pricing';
 import { NavGlyph, type NavIconName } from '../components/NavIcons';
 import { useLatestRequest } from '../util/latestRequest';
 // trained a tab at a time, next to the fleet whose dashboards it reads — lazy so
@@ -454,7 +455,7 @@ export default function Settings() {
     let live = true;
     setPrSettingsError('');
     api<ProcurementSettings>('/procurement/settings')
-      .then((s) => { if (live) { setPrSettings(s); setSlaDraft(String(s.urgentSlaHours)); setStoreDraft(s.storeName ?? ''); setCurrencyDraft(s.currency ?? 'MMK'); } })
+      .then((s) => { if (live) { setPrSettings(s); setSlaDraft(String(s.urgentSlaHours)); setStoreDraft(s.storeName ?? ''); setCurrencyDraft(prCurrencyLabel(s.currency)); } })
       .catch((e) => { if (live) setPrSettingsError(e instanceof Error ? e.message : 'Failed to load procurement settings'); });
     return () => { live = false; };
   }, [tab]);
@@ -466,7 +467,7 @@ export default function Settings() {
       setPrSettings(saved);
       setSlaDraft(String(saved.urgentSlaHours));
       setStoreDraft(saved.storeName ?? '');
-      setCurrencyDraft(saved.currency ?? 'MMK');
+      setCurrencyDraft(prCurrencyLabel(saved.currency));
       setPrSettingsMsg('Procurement settings saved.');
     } catch (e) {
       setPrSettingsError(e instanceof Error ? e.message : 'Failed to save procurement settings');
@@ -1477,8 +1478,8 @@ export default function Settings() {
                 />
                 <Button
                   variant="ghost"
-                  disabled={prSettingsBusy || !/^[A-Z]{3}$/.test(currencyDraft.trim().toUpperCase())}
-                  onClick={() => void savePrSettings({ currency: currencyDraft.trim().toUpperCase() })}
+                  disabled={prSettingsBusy || prCurrencyLabel(currencyDraft) !== currencyDraft.trim().toUpperCase()}
+                  onClick={() => void savePrSettings({ currency: prCurrencyLabel(currencyDraft) })}
                 >
                   Save
                 </Button>

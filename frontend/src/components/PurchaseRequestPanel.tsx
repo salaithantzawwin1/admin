@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { Card, Empty } from './ui';
-import { pricingPending, prCurrencyLabel } from '../util/pricing';
+import { pricingPending, usePrCurrency } from '../util/pricing';
 import { prStageLabel } from '../util/prStage';
 import { useLatestRequest } from '../util/latestRequest';
 
@@ -34,8 +34,7 @@ const fmtMoney = (n: number) => n.toLocaleString(undefined, { maximumFractionDig
 export function PurchaseRequestPanel({ requestId }: { requestId: string }) {
   const [pr, setPr] = useState<PrDetail | null>(null);
   const [status, setStatus] = useState('');
-  // D19 (ND-4): the configured currency shown next to the estimated total.
-  const [currency, setCurrency] = useState('MMK');
+  const currency = usePrCurrency();
   const [error, setError] = useState('');
 
   const loadLatest = useLatestRequest();
@@ -47,11 +46,6 @@ export function PurchaseRequestPanel({ requestId }: { requestId: string }) {
     return () => { loadLatest.cancel(); };
   }, [requestId, loadLatest]);
 
-  useEffect(() => {
-    api<{ currency?: string }>('/procurement/settings')
-      .then((st) => setCurrency(prCurrencyLabel(st.currency)))
-      .catch(() => undefined);
-  }, []);
 
   if (error) return null; // the page-level error area already reports read failures
 

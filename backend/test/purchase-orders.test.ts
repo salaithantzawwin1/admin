@@ -754,8 +754,7 @@ async function main() {
   });
 
   await test('D19: currency defaults to MMK, upper-cases, and rejects anything but three letters', async () => {
-    const { parseProcurementSettings, normalizeCurrency, DEFAULT_CURRENCY } = require('../src/procurement/procurement-settings.service');
-    assert.strictEqual(DEFAULT_CURRENCY, 'MMK');
+    const { parseProcurementSettings, normalizeCurrency } = require('../src/procurement/procurement-settings.service');
     assert.strictEqual(parseProcurementSettings(null).currency, 'MMK', 'no stored settings -> MMK');
     assert.strictEqual(parseProcurementSettings(JSON.stringify({})).currency, 'MMK', 'missing key -> MMK');
     assert.strictEqual(parseProcurementSettings(JSON.stringify({ currency: 'usd' })).currency, 'USD', 'lower-case is upper-cased');

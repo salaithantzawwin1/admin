@@ -57,21 +57,15 @@ export const DEFAULT_PROCUREMENT_SETTINGS: ProcurementUiSettings = {
   currency: 'MMK',
 };
 
-/** D19 / ND-4: the default currency when nothing is configured. */
-export const DEFAULT_CURRENCY = 'MMK';
-
-/** A currency code is three letters (ISO 4217 shape), stored upper-case. */
-export const CURRENCY_PATTERN = /^[A-Z]{3}$/;
-
 /**
  * Clean a configured currency the way the settings API accepts it: trim,
  * upper-case, and only a three-letter code survives — anything else (blank,
  * too short/long, digits) falls back to the default MMK.
  */
 export function normalizeCurrency(value: unknown): string {
-  if (typeof value !== 'string') return DEFAULT_CURRENCY;
+  if (typeof value !== 'string') return DEFAULT_PROCUREMENT_SETTINGS.currency;
   const code = value.trim().toUpperCase();
-  return CURRENCY_PATTERN.test(code) ? code : DEFAULT_CURRENCY;
+  return /^[A-Z]{3}$/.test(code) ? code : DEFAULT_PROCUREMENT_SETTINGS.currency;
 }
 
 /** The fallback pickup place when no store name is set (today's notice text). */
