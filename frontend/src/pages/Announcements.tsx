@@ -618,7 +618,7 @@ function EmployeeAnnouncements({ items, reload }: { items: Announcement[]; reloa
               <div className="flex items-center gap-2 flex-wrap">
                 {a.priority !== 'NORMAL' && <span className={`text-xs font-medium px-2 py-0.5 rounded ${PRIORITY_STYLE[a.priority]}`}>{nice(a.priority)}</span>}
                 {nice(a.category) !== nice(a.priority) && <span className="text-xs text-gray-400">{nice(a.category)}</span>}
-                <span className="text-xs text-gray-300 font-mono">{a.code}</span>
+                {a.code && <span className="text-xs text-gray-300 font-mono">{a.code}</span>}
               </div>
               <button
                 className="mt-1 inline-flex items-center gap-1 text-left text-[15px] font-semibold leading-snug text-gray-900 hover:text-blue-700 group sm:text-base"
@@ -650,14 +650,14 @@ function EmployeeAnnouncements({ items, reload }: { items: Announcement[]; reloa
       ))}
 
       {open && (
-        <Modal title={`${open.code} — ${open.title}`} onClose={() => setOpen(null)}>
+        <Modal title={`${open.code ? `${open.code} — ` : ''}${open.title}`} onClose={() => setOpen(null)}>
           <div className="flex items-center gap-2 flex-wrap mb-3">
             <span className={`text-xs font-medium px-2 py-0.5 rounded ${PRIORITY_STYLE[open.priority]}`}>{nice(open.priority)}</span>
             {nice(open.category) !== nice(open.priority) && <span className="text-xs text-gray-500">{nice(open.category)}</span>}
             <span className="text-xs text-gray-400">{fmtDate(open.publishAt)}</span>
             <span className="ml-auto"><ShareButton id={open.id} code={open.code} /></span>
           </div>
-          <div className="text-sm text-gray-700 whitespace-pre-wrap rich-content" dangerouslySetInnerHTML={{ __html: open.content }} />
+          <div className="text-sm text-gray-700 rich-content" dangerouslySetInnerHTML={{ __html: open.content }} />
           <AttachmentSections files={files} />
           {open.requiresAck && !open.acked && (
             <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-gray-100 pt-3">
@@ -1224,7 +1224,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
   const unpublish = async (a: Announcement) => {
     try {
       await api(`/announcements/${a.id}/unpublish`, { method: 'POST' });
-      toast(`Unpublished — ${a.code} is back to draft`);
+      toast(a.code ? `Unpublished — ${a.code} is back to draft` : 'Unpublished — back to draft');
       reload();
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Failed');
@@ -1274,8 +1274,8 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
   /** Template: same text, classification and audience, saved as a fresh draft. */
   const duplicate = async (a: Announcement) => {
     try {
-      const copy = await api<{ code: string }>(`/announcements/${a.id}/duplicate`, { method: 'POST' });
-      toast(`Copied to draft ${copy.code} — edit and publish when ready`);
+      const copy = await api<{ code: string | null }>(`/announcements/${a.id}/duplicate`, { method: 'POST' });
+      toast('Copied to a new draft — edit and publish when ready');
       setStatusFilter('DRAFT');
       reload();
     } catch (e) {
@@ -1413,7 +1413,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
                   <span className={`text-xs font-medium px-2 py-0.5 rounded ${STATUS_STYLE[a.status]}`}>{nice(a.status)}</span>
                   {a.priority !== 'NORMAL' && <span className={`text-xs font-medium px-2 py-0.5 rounded ${PRIORITY_STYLE[a.priority]}`}>{nice(a.priority)}</span>}
                   {nice(a.category) !== nice(a.priority) && <span className="text-xs text-gray-400">{nice(a.category)}</span>}
-                  <span className="ml-auto font-mono text-[11px] text-gray-300">{a.code}</span>
+                  {a.code && <span className="ml-auto font-mono text-[11px] text-gray-300">{a.code}</span>}
                 </div>
                 <button
                   className="mt-1 inline-flex items-center gap-1 text-left text-[15px] font-semibold leading-snug text-gray-900 hover:text-blue-700 group sm:text-base"
@@ -1560,7 +1560,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
       {/* create / edit modal */}
       {formOpen && (
         <Modal
-          title={editing ? `Edit ${editing.code}` : 'New announcement'}
+          title={editing ? (editing.code ? `Edit ${editing.code}` : 'Edit announcement') : 'New announcement'}
           onClose={() => setFormOpen(false)}
           error={error && !endAtFieldError ? error : null}
           xl
@@ -1882,7 +1882,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
 
       {/* admin detail modal — photos first, then text, then docs (same as employee view) */}
       {detailFor && (
-        <Modal title={`${detailFor.code} — ${detailFor.title}`} onClose={() => setDetailFor(null)}>
+        <Modal title={`${detailFor.code ? `${detailFor.code} — ` : ''}${detailFor.title}`} onClose={() => setDetailFor(null)}>
           <div className="flex items-center gap-2 flex-wrap mb-3">
             <span className={`text-xs font-medium px-2 py-0.5 rounded ${STATUS_STYLE[detailFor.status]}`}>{nice(detailFor.status)}</span>
             <span className={`text-xs font-medium px-2 py-0.5 rounded ${PRIORITY_STYLE[detailFor.priority]}`}>{nice(detailFor.priority)}</span>
@@ -1890,14 +1890,14 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
             <span className="text-xs text-gray-400">{fmtDate(detailFor.publishAt)}</span>
             <span className="ml-auto"><ShareButton id={detailFor.id} code={detailFor.code} /></span>
           </div>
-          <div className="text-sm text-gray-700 whitespace-pre-wrap rich-content" dangerouslySetInnerHTML={{ __html: detailFor.content }} />
+          <div className="text-sm text-gray-700 rich-content" dangerouslySetInnerHTML={{ __html: detailFor.content }} />
           <AttachmentSections files={detailFiles} />
         </Modal>
       )}
 
       {/* read stats modal — totals + per-department breakdown */}
       {statsFor && (
-        <Modal title={`Read stats — ${statsFor.code}`} onClose={() => setStatsFor(null)}>
+        <Modal title={statsFor.code ? `Read stats — ${statsFor.code}` : 'Read stats'} onClose={() => setStatsFor(null)}>
           {stats ? (
             <div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
@@ -2028,7 +2028,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
       {/* publish is one click away from reaching everyone — show what it will do (F4) */}
       {publishFor && (
         <ConfirmDialog
-          title={publishFor.status === 'SCHEDULED' ? `Publish ${publishFor.code} now?` : `Publish ${publishFor.code}?`}
+          title={publishFor.status === 'SCHEDULED' ? `Publish ${publishFor.code ?? 'this announcement'} now?` : `Publish ${publishFor.code ?? 'this announcement'}?`}
           description={
             <div className="space-y-2">
               <div className="font-medium text-gray-800">{publishFor.title}</div>
@@ -2060,7 +2060,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
       {deleteFor && (
         <ConfirmDialog
           title="Delete announcement"
-          description={`Delete draft ${deleteFor.code} "${deleteFor.title}"? This cannot be undone.`}
+          description={deleteFor.code ? `Delete draft ${deleteFor.code} "${deleteFor.title}"? This cannot be undone.` : `Delete draft "${deleteFor.title}"? This cannot be undone.`}
           confirmLabel="Delete"
           onConfirm={doDelete}
           onClose={() => setDeleteFor(null)}

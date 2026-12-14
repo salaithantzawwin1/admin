@@ -19,6 +19,13 @@ const PRIORITIES = ['NORMAL', 'IMPORTANT', 'URGENT', 'EMERGENCY'] as const;
 /** Only a raise counts as news (F5) — lowering a priority re-notifies nobody. */
 const PRIORITY_RANK: Record<string, number> = { NORMAL: 0, IMPORTANT: 1, URGENT: 2, EMERGENCY: 3 };
 
+/**
+ * Plain-text mirror of a stored body, used for search (Step G). Always built
+ * from the SANITIZED html, so the column holds exactly what readers see as
+ * text (no tags, no entities, no picture captions — htmlToText drops them).
+ */
+const searchTextOf = (sanitizedHtml: string): string => htmlToText(sanitizedHtml);
+
 /** Escape a plain string for Telegram's HTML parse mode. */
 const escapeTgHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -229,14 +236,18 @@ export class AnnouncementsService {
     // DRAFT if no publish date, SCHEDULED if future publish date
     const status: AnnouncementStatus = !publishAt ? 'DRAFT' : publishAt > new Date() ? 'SCHEDULED' : 'DRAFT';
 
+    // The ANN number is claimed at publish, not at create (Step 2): a draft
+    // has no code yet. The sanitized body is computed once here because the
+    // plain-text search mirror (Step G) must match it exactly.
+    const cleanContent = sanitizeHtml(data.content.trim(), { images: true, attachmentIds: [] });
     const a = await this.prisma.announcement.create({
       data: {
-        code: await this.numbering.next('ANN'),
         title: data.title.trim(),
         // rich text is stored as sanitized HTML — scripts/styles/event handlers never survive
         // a brand-new notice owns no file yet, so every picture is dropped here;
         // the pictures arrive later through update() once the draft has an id
-        content: sanitizeHtml(data.content.trim(), { images: true, attachmentIds: [] }),
+        content: cleanContent,
+        searchText: searchTextOf(cleanContent),
         category: category as never,
         priority: priority as never,
         status,
@@ -272,20 +283,24 @@ export class AnnouncementsService {
     }
 
     // content edits after publish stay possible but are audit-logged (decision log 2026-09-23)
+    // The body is sanitized ONCE here: the stored HTML and its plain-text
+    // search mirror (Step G) then always describe the same words.
+    const cleanContent = data.content !== undefined
+      ? sanitizeHtml(data.content.trim(), {
+          images: true,
+          // only the files that belong to THIS notice may stay in its body
+          // (no picture in the body means no lookup at all)
+          attachmentIds: /<img\b/i.test(data.content)
+            ? (await this.prisma.attachment.findMany({ where: { announcementId: id }, select: { id: true } })).map((f) => f.id)
+            : [],
+        })
+      : undefined;
     const updated = await this.prisma.announcement.update({
       where: { id },
       data: {
         title: data.title?.trim(),
-        content: data.content !== undefined
-          ? sanitizeHtml(data.content.trim(), {
-              images: true,
-              // only the files that belong to THIS notice may stay in its body
-              // (no picture in the body means no lookup at all)
-              attachmentIds: /<img\b/i.test(data.content)
-                ? (await this.prisma.attachment.findMany({ where: { announcementId: id }, select: { id: true } })).map((f) => f.id)
-                : [],
-            })
-          : undefined,
+        content: cleanContent,
+        searchText: cleanContent !== undefined ? searchTextOf(cleanContent) : undefined,
         category: (CATEGORIES as readonly string[]).includes(data.category || '') ? data.category as never : undefined,
         priority: data.priority && (PRIORITIES as readonly string[]).includes(data.priority) ? data.priority as never : undefined,
         endAt: data.endAt === null ? null : data.endAt ? new Date(data.endAt) : undefined,
@@ -431,6 +446,8 @@ export class AnnouncementsService {
     const a = await this.prisma.announcement.findUnique({ where: { id } });
     if (!a) throw new NotFoundException('Announcement not found');
     if (a.status !== 'PUBLISHED') throw new ConflictException('Only published announcements can be unpublished');
+    // The ANN number stays: it was claimed at the first publish and must
+    // never be reused or dropped, so a re-publish keeps the same code.
     const updated = await this.prisma.announcement.update({ where: { id }, data: { status: 'DRAFT' } });
     await this.audit.log({
       userId: actor.userId, username: actor.username,
@@ -462,10 +479,25 @@ export class AnnouncementsService {
     if (a.status === 'EXPIRED') throw new ConflictException('Expired announcements cannot be republished');
 
     const now = new Date();
-    const updated = await this.prisma.announcement.update({
-      where: { id },
-      data: { status: 'PUBLISHED', publishAt: a.publishAt && a.publishAt <= now ? a.publishAt : now },
+    // Atomic claim (Step 2): number + status flip in ONE updateMany guarded
+    // by the status we just read. Two admins clicking Publish at once — or a
+    // click racing the scheduler — can only win once; the loser gets count 0
+    // and is refused instead of double-sending the notice. The code is
+    // claimed BEFORE delivery, so the Telegram card and the audit log below
+    // always carry it.
+    const claimed = await this.prisma.announcement.updateMany({
+      where: { id, status: { in: ['DRAFT', 'SCHEDULED'] } },
+      data: {
+        code: a.code ?? (await this.numbering.next('ANN')),
+        status: 'PUBLISHED',
+        publishAt: a.publishAt && a.publishAt <= now ? a.publishAt : now,
+      },
     });
+    if (claimed.count !== 1) {
+      throw new ConflictException('This announcement was already published by someone else');
+    }
+    const updated = await this.prisma.announcement.findUnique({ where: { id } });
+    if (!updated) throw new NotFoundException('Announcement not found');
 
     await this.deliverPublished(updated, { userId: actor.userId, username: actor.username, via: 'publish' });
     return updated;
@@ -483,7 +515,7 @@ export class AnnouncementsService {
    * button (plan §1 G1 / P0.5 F1).
    */
   private async deliverPublished(
-    a: { id: string; code: string; title: string; content: string; priority: string; requiresAck: boolean },
+    a: { id: string; code: string | null; title: string; content: string; priority: string; requiresAck: boolean },
     actor: { userId?: string; username?: string; via: 'publish' | 'schedule' },
   ) {
     const userIds = [...new Set(await this.audienceIds(a.id))];
@@ -516,7 +548,7 @@ export class AnnouncementsService {
    * a ✓ Acknowledge button (callback anack:<id>) that records the ack without
    * opening AMS. Best-effort, never blocks the publish.
    */
-  private async sendPhotosToAudience(announcementId: string, userIds: string[], a: { id: string; code: string; title: string; priority: string; requiresAck: boolean }, body: string, opts: { album?: boolean } = {}) {
+  private async sendPhotosToAudience(announcementId: string, userIds: string[], a: { id: string; code: string | null; title: string; priority: string; requiresAck: boolean }, body: string, opts: { album?: boolean } = {}) {
     try {
       // a re-notify sends only the card — the photos were already seen (F5)
       const photos = opts.album === false ? [] : await this.prisma.attachment.findMany({
@@ -525,7 +557,9 @@ export class AnnouncementsService {
         take: 10,
       });
       const files = photos.map((p) => path.join(this.uploadRoot, p.storedName));
-      const caption = `🖼 <b>${a.priority === 'NORMAL' ? 'Announcement' : a.priority} — ${escapeTgHtml(a.title)}</b> (${a.code})\n${escapeTgHtml(body.slice(0, 300))}`;
+      // code is claimed before delivery, so it is set here; the null guard
+      // only keeps a future caller from printing "(null)" on the card.
+      const caption = `🖼 <b>${a.priority === 'NORMAL' ? 'Announcement' : a.priority} — ${escapeTgHtml(a.title)}</b>${a.code ? ` (${a.code})` : ''}\n${escapeTgHtml(body.slice(0, 300))}`;
       // EVERY bound recipient gets the card. The old `slice(0, 100)` silently
       // dropped the card — and with it the ✓ Acknowledge button — for anyone
       // past the 100th audience member, so acknowledgement stats were wrong on
@@ -715,8 +749,12 @@ export class AnnouncementsService {
         ? {
             OR: [
               { title: { contains: q, mode: 'insensitive' } },
+              // code is null on drafts/scheduled — contains on a null column
+              // simply does not match, which is exactly right
               { code: { contains: q, mode: 'insensitive' } },
-              { content: { contains: q, mode: 'insensitive' } },
+              // Step G: match the plain-text mirror, not the HTML markup
+              // (searching content matched tag names and entities, not words)
+              { searchText: { contains: q, mode: 'insensitive' } },
             ],
           }
         : {}),
@@ -975,7 +1013,7 @@ export class AnnouncementsService {
    * photo album they have already seen.
    */
   private async reNotifyPriorityRaise(
-    a: { id: string; code: string; title: string; content: string; priority: string; requiresAck: boolean },
+    a: { id: string; code: string | null; title: string; content: string; priority: string; requiresAck: boolean },
     oldPriority: string,
     actor: Actor,
   ) {
@@ -1113,10 +1151,13 @@ export class AnnouncementsService {
     for (const { id } of due) {
       try {
         // Claim the row first: a slow tick, an overlapping tick or a second
-        // instance must not deliver the same announcement twice.
+        // instance must not deliver the same announcement twice. The ANN
+        // number rides along in the same claim (Step 2), so the delivered
+        // card carries a code just like a hand publish.
+        const row = await this.prisma.announcement.findUnique({ where: { id }, select: { code: true } });
         const claimed = await this.prisma.announcement.updateMany({
           where: { id, status: 'SCHEDULED' },
-          data: { status: 'PUBLISHED' },
+          data: { status: 'PUBLISHED', code: row?.code ?? (await this.numbering.next('ANN')) },
         });
         if (claimed.count !== 1) continue;
         const a = await this.prisma.announcement.findUnique({ where: { id } });
@@ -1127,8 +1168,11 @@ export class AnnouncementsService {
         // Nothing reached anyone: put it back so the next tick retries instead
         // of leaving an undelivered notice marked published.
         console.error(`[announcements] scheduled publish failed for ${id}: ${(e as Error).message}`);
+        // Nothing reached anyone, so the number claimed above was never
+        // shown anywhere — clear it again so the retry claims a fresh one
+        // instead of two notices ever sharing (or skipping visibly) a code.
         await this.prisma.announcement
-          .updateMany({ where: { id, status: 'PUBLISHED' }, data: { status: 'SCHEDULED' } })
+          .updateMany({ where: { id, status: 'PUBLISHED' }, data: { status: 'SCHEDULED', code: null } })
           .catch(() => undefined);
       }
     }

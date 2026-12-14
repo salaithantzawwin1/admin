@@ -4335,12 +4335,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    */
   async sendAnnouncementCard(
     chatId: string,
-    a: { id: string; code: string; title: string; priority: string; requiresAck: boolean },
+    a: { id: string; code: string | null; title: string; priority: string; requiresAck: boolean },
     body: string,
   ): Promise<{ message_id: number } | null> {
     const lines = [
       `${a.priority === 'NORMAL' ? '📢' : '🚨'} <b>${escapeHtml(a.priority === 'NORMAL' ? 'Announcement' : a.priority)} — ${escapeHtml(a.title)}</b>`,
-      `🏷 ${escapeHtml(a.code)}`,
+      // code is claimed before the card is sent; the guard only keeps a
+      // future caller from printing an empty tag line.
+      ...(a.code ? [`🏷 ${escapeHtml(a.code)}`] : []),
     ];
     if (body) lines.push(escapeHtml(body));
     const { webUrl } = await this.webUrl();

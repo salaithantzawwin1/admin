@@ -856,9 +856,15 @@ model ManualSection {
 
 model Announcement {
   id          String               @id @default(uuid()) @db.Uuid
-  code        String               @unique // ANN-2026-0001 (NumberingService)
+  // ANN number, claimed only when the notice is published (Step 2).
+  // A draft or scheduled notice has none yet, so the column is nullable;
+  // published rows always carry one. Multiple NULLs are fine under @unique.
+  code        String?              @unique // ANN-202612-0001 (NumberingService, at publish)
   title       String
   content     String               @db.Text
+  // Plain text of the body for search (Step G): htmlToText(content), kept in
+  // sync on every create/update. Search must hit the words, not the markup.
+  searchText  String               @default("") @db.Text
   category    AnnouncementCategory @default(GENERAL)
   priority    AnnouncementPriority @default(NORMAL)
   status      AnnouncementStatus   @default(DRAFT)
@@ -881,6 +887,7 @@ model Announcement {
   @@index([status, publishAt])
   @@index([category])
   @@index([pinnedAt])
+  @@index([searchText])
   @@map("announcements")
 }
 
