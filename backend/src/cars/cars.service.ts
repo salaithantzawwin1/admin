@@ -1856,7 +1856,7 @@ export class CarsService {
         endOdoPhoto: true,
         driver: { select: { name: true } },
         vehicle: { select: { vehicleNo: true, brandModel: true, currentMileage: true, serviceIntervalKm: true, lastServiceKm: true } },
-        request: { select: { docNumber: true } },
+        request: { select: { id: true, docNumber: true } },
         carRequest: { select: { destination: true, startDate: true, sharedTripId: true } },
       },
       orderBy: [{ endOdoAt: 'asc' }, { startOdoAt: 'asc' }],
@@ -1883,6 +1883,8 @@ export class CarsService {
 
     type Trip = {
       assignmentId: string;
+      /** the request document — the row links to its trip details page */
+      requestId: string;
       docNumber: string;
       destination: string | null;
       startDate: Date | null;
@@ -1946,6 +1948,7 @@ export class CarsService {
       };
       g.trips.push({
         assignmentId: r.id,
+        requestId: r.request.id,
         docNumber: r.request.docNumber,
         destination: r.carRequest?.destination ?? null,
         startDate: r.carRequest?.startDate ?? null,

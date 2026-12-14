@@ -952,6 +952,8 @@ export default function CarRequests() {
  */
 interface UsageTrip {
   assignmentId: string;
+  /** the request document behind the row — its trip details page */
+  requestId: string;
   docNumber: string;
   destination: string | null;
   startDate: string | null;
@@ -1314,7 +1316,9 @@ function VehicleUsageTab() {
                                 {v.trips.map((t) => (
                                   <tr key={t.assignmentId}>
                                     <td className="px-2 py-1">
-                                      <span className="font-medium text-gray-700">{t.docNumber}</span>
+                                      <Link to={`/car-requests/${t.requestId}`} className="font-medium text-blue-600 hover:underline" title="Open this trip's details">
+                                        {t.docNumber}
+                                      </Link>
                                       {t.hasPhoto && <span title="Odometer photo on file"> <NavGlyph name="camera" className="w-3.5 h-3.5 inline align-[-2px]" /></span>}
                                     </td>
                                     <td className="px-2 py-1 text-gray-600">{t.destination ?? '—'}</td>
