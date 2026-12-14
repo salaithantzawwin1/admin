@@ -978,6 +978,9 @@ export class AssetsService {
 
   private async assertSupplier(supplierId?: string) {
     if (!supplierId) return;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(supplierId)) {
+      throw new BadRequestException('Unknown supplier');
+    }
     const supplier = await this.prisma.supplier.findUnique({ where: { id: supplierId } });
     if (!supplier) throw new BadRequestException('Unknown supplier');
   }

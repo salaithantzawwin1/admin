@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsDateString, IsIn, IsNotEmpty, IsNumber, IsObject, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsArray, IsDateString, IsIn, IsNotEmpty, IsNumber, IsObject, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -25,7 +25,7 @@ export class AssetDto {
   @IsOptional() @IsString() locationId?: string;
   @IsOptional() @IsDateString() purchaseDate?: string;
   @IsOptional() @IsNumber() @Min(0) purchaseCost?: number;
-  @IsOptional() @IsString() supplierId?: string | null;
+  @IsOptional() @IsString() @IsUUID() supplierId?: string | null;
   @IsOptional() @IsNumber() @Min(1) usefulLifeYears?: number | null;
   @IsOptional() @IsString() @MaxLength(60) depreciationMethod?: string | null;
   @IsOptional() @IsString() @MaxLength(500) description?: string;
@@ -54,7 +54,7 @@ export class AssetUpdateDto {
   @IsOptional() @IsDateString() purchaseDate?: string | null;
   /** null clears the cost; undefined leaves it unchanged. */
   @IsOptional() @IsNumber() @Min(0) purchaseCost?: number | null;
-  @IsOptional() @IsString() supplierId?: string | null;
+  @IsOptional() @IsString() @IsUUID() supplierId?: string | null;
   @IsOptional() @IsNumber() @Min(1) usefulLifeYears?: number | null;
   @IsOptional() @IsString() @MaxLength(60) depreciationMethod?: string | null;
   @IsOptional() @IsString() @MaxLength(500) description?: string | null;
