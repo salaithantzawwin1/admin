@@ -11,6 +11,8 @@ import { ProcurementSettingsService, ProcurementUiSettings } from './procurement
 import { Actor } from '../org/org.service';
 
 export class PrItemDto {
+  /** Test 7: an existing line's id — sent back by the edit form so the line keeps its identity */
+  @IsOptional() @IsString() id?: string;
   @IsString() @MinLength(1) @MaxLength(200) description!: string;
   @IsInt() @Min(1) quantity!: number;
   @IsString() @MinLength(1) @MaxLength(32) unit!: string; // spec §3 — Unit is mandatory

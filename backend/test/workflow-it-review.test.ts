@@ -370,6 +370,8 @@ async function main() {
       prisma.purchaseRequestItem = {
         deleteMany: async () => ({ count: 1 }),
         update: async (a: any) => { prisma.__calls.itemUpdates.push(a.data); return a.data; },
+        create: async (a: any) => a.data,
+        delete: async () => ({}),
       };
       const svc = new ProcurementService(prisma, { log: async (a: any) => { prisma.__calls.audit.push(a); } } as any, {} as any, {} as any, { notify: async () => undefined, notifyMany: async () => undefined } as any, { submit: async () => undefined } as any, { get: async () => ui } as any, { itHeadUserIds: async () => [IT_HEAD] } as any);
       // byRequest re-reads through requestDocument.findUnique + access rules

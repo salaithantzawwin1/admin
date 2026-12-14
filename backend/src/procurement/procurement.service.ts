@@ -27,6 +27,10 @@ export interface PrItemInput {
   category?: string;
   accountId?: string;
   assetId?: string;
+  /** Test 7 — the existing line's id when the edit form sends it back. The
+   *  update path then keeps that row (same id) and changes only the fields
+   *  that differ; a different/empty id creates, a missing old line deletes. */
+  id?: string;
 }
 
 /** ND-8 / D16 stage names (spec §9) — a pure derivation, never stored.
@@ -1013,7 +1017,7 @@ export class ProcurementService {
     return { ...request, purchaseRequest: pr };
   }
 
-  /** Edit a PR draft — owner only, only while DRAFT, replaces the items wholesale. */
+  /** Edit a PR draft — owner only, only while DRAFT. Lines keep their ids (test 7): a line that carries its id is updated in place, new lines are created, dropped lines are deleted, and the changed fields are recorded in the audit trail. */
   async update(requestId: string, data: CreatePrInput, actor: Actor, opts: { trustedPricing?: boolean } = {}) {
     const request = await this.prisma.requestDocument.findUnique({ where: { id: requestId } });
     if (!request || request.docType !== 'PURCHASE_REQUEST') throw new NotFoundException('Purchase request not found');
@@ -1048,8 +1052,52 @@ export class ProcurementService {
       : { purchaseType: 'NORMAL', purchaseReason: undefined };
     const budgetCode = ui.showBudgetCode ? data.budgetCode?.trim() || null : null;
 
+    // Test 7 — keep each line's identity: an incoming line that carries the
+    // id of an existing line UPDATEs that row (delta only), a line without a
+    // known id is created, and an existing line the edit no longer sends is
+    // deleted. The old whole-list delete+recreate lost line ids (and any
+    // record that pointed at them). The per-line changed fields are written
+    // to the audit trail (oldValue.changedFields) so a reviewer can see
+    // exactly what changed, per line, without comparing full snapshots.
+    const lineField = (it: any) => ({
+      description: it.description,
+      quantity: it.quantity,
+      unit: it.unit ?? null,
+      estimatedUnitPrice: it.estimatedUnitPrice == null ? null : Number(it.estimatedUnitPrice),
+      category: it.category ?? null,
+      accountId: it.accountId ?? null,
+      assetId: it.assetId ?? null,
+    });
+    const oldById = new Map((pr.items ?? []).map((i: any) => [i.id, lineField(i)]));
+    const keptIds = new Set<string>();
+    const changedFields: { itemId?: string; description: string; added?: true; removed?: true; fields: string[] }[] = [];
+    const itemOps: any[] = [];
+    for (const it of items) {
+      const next = lineField(it);
+      const known = it.id && oldById.has(it.id) ? it.id : null;
+      if (known) {
+        keptIds.add(known);
+        const prev = oldById.get(known)!;
+        const fields = Object.keys(next).filter((f) => String(prev[f] ?? '') !== String(next[f] ?? ''));
+        if (fields.length > 0) {
+          const delta = Object.fromEntries(fields.map((f) => [f, next[f]]));
+          itemOps.push(this.prisma.purchaseRequestItem.update({ where: { id: known }, data: delta }));
+          changedFields.push({ itemId: known, description: next.description, fields });
+        }
+      } else {
+        itemOps.push(this.prisma.purchaseRequestItem.create({ data: { purchaseRequestId: pr.id, ...next } }));
+        changedFields.push({ description: next.description, added: true, fields: ['description', 'quantity', 'unit', 'estimatedUnitPrice', 'category', 'accountId', 'assetId'] });
+      }
+    }
+    for (const [oldId, prev] of oldById) {
+      if (!keptIds.has(oldId)) {
+        itemOps.push(this.prisma.purchaseRequestItem.delete({ where: { id: oldId } }));
+        changedFields.push({ itemId: oldId, description: prev.description, removed: true, fields: [] });
+      }
+    }
+
     await this.prisma.$transaction([
-      this.prisma.purchaseRequestItem.deleteMany({ where: { purchaseRequestId: pr.id } }),
+      ...itemOps,
       this.prisma.purchaseRequest.update({
         where: { id: pr.id },
         data: {
@@ -1065,17 +1113,6 @@ export class ProcurementService {
           // IT RETURN bumps revisionNo (D15).
           ...this.itGate(previousItems, items, pr),
           ...(wasReturned ? { revisionNo: pr.revisionNo + 1 } : {}),
-          items: {
-            create: items.map((it) => ({
-              description: it.description,
-              quantity: it.quantity,
-              unit: it.unit,
-              estimatedUnitPrice: it.estimatedUnitPrice,
-              category: it.category,
-              accountId: it.accountId,
-              assetId: it.assetId,
-            })),
-          },
         },
       }),
       this.prisma.requestDocument.update({
@@ -1092,8 +1129,8 @@ export class ProcurementService {
       action: 'PURCHASE_REQUEST_UPDATED', module: 'PROCUREMENT', recordId: requestId,
       // P3-1: full prior lines preserved (revision memory); the old count
       // alone used to hide what the edit actually changed
-      oldValue: { items: previousItemCount, lines: previousItems, itReviewStatus: pr.itReviewStatus, revisionNo: pr.revisionNo },
-      newValue: { items: items.length, revisionNo: wasReturned ? pr.revisionNo + 1 : pr.revisionNo },
+      oldValue: { items: previousItemCount, lines: previousItems, changedFields, itReviewStatus: pr.itReviewStatus, revisionNo: pr.revisionNo },
+      newValue: { items: items.length, changedFields, revisionNo: wasReturned ? pr.revisionNo + 1 : pr.revisionNo },
     });
 
     await this.notifyPricingNeeded(request, items);
@@ -1824,6 +1861,7 @@ export class ProcurementService {
         );
       }
       return {
+        ...(it.id ? { id: it.id } : {}),
         description,
         quantity,
         unit,

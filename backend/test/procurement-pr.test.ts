@@ -53,7 +53,7 @@ const ACTOR = { userId: 'u-1', username: 'tester' };
 
 /** Minimal mock Prisma that records calls and returns deterministic data. */
 function makePrisma(overrides: any = {}) {
-  const calls: Record<string, any[]> = { requestCreate: [], prCreate: [], prUpdate: [], itemDelete: [], docUpdate: [] };
+  const calls: Record<string, any[]> = { requestCreate: [], prCreate: [], prUpdate: [], itemDelete: [], docUpdate: [], itemUpdates: [], itemCreates: [], itemDeletes: [], audit: [] };
   const prisma: any = {
     employee: { findFirst: async () => ({ departmentId: 'dep-1' }) },
     account: { findFirst: async () => null, findUnique: async () => null, create: async (a: any) => a.data, update: async (a: any) => a.data },
@@ -86,6 +86,9 @@ function makePrisma(overrides: any = {}) {
         calls.itemDelete.push(a.where);
         return { count: 0 };
       },
+      update: async (a: any) => { calls.itemUpdates.push(a); return a.data; },
+      create: async (a: any) => { calls.itemCreates.push(a.data); return a.data; },
+      delete: async (a: any) => { calls.itemDeletes.push(a.where); return {}; },
       count: async () => 3,
     },
     $transaction: async (ops: any[]) => Promise.all(ops.map((op: any) => (typeof op === 'function' ? op(prisma) : op))),
@@ -99,7 +102,7 @@ function makeService(prisma: any, ui: Partial<{ requesterPricing: boolean; showP
   const noop = async () => undefined;
   return new ProcurementService(
     prisma,
-    { log: noop } as any, // audit
+    { log: async (a: any) => { (prisma as any).__calls.audit.push(a); } } as any, // audit (captured for the test-7 cases)
     { next: async (p: string) => `${p}-202610-0001` } as any, // numbering
     {} as any, // permissions (unused on create/update)
     {} as any, // notifications (unused on create/update)
@@ -331,10 +334,80 @@ async function main() {
     const prisma = makePrisma();
     const svc = makeService(prisma);
     await svc.update('req-1', { justification: 'Office restock', items: [GOOD_ITEM] }, ACTOR);
-    assert.strictEqual(prisma.__calls.itemDelete.length, 1);
     assert.strictEqual(prisma.__calls.prUpdate.length, 1);
-    assert.strictEqual(prisma.__calls.prUpdate[0].items.create.length, 1);
     assert.strictEqual(prisma.__calls.docUpdate.length, 1);
+    // test 7: no whole-list re-create — the line is one create, nothing deleted wholesale
+    assert.strictEqual(prisma.__calls.itemDelete.length, 0);
+    assert.strictEqual(prisma.__calls.itemCreates.length, 1);
+    assert.strictEqual(prisma.__calls.prUpdate[0].items, undefined);
+  });
+
+  // ==== test 7: line identity + changed fields ====
+  await test('test7: an edited line keeps its id, only the changed fields are written, and the audit lists them', async () => {
+    const prisma = makePrisma();
+    prisma.purchaseRequest.findUnique = async () => ({
+      id: 'pr-1',
+      itReviewStatus: 'PENDING',
+      itReviewRequired: true,
+      revisionNo: 0,
+      items: [
+        { id: 'line-a', description: 'Laptop', quantity: 2, unit: 'pc', estimatedUnitPrice: 900000, category: 'IT Equipment', accountId: null, assetId: null },
+        { id: 'line-b', description: 'Mouse', quantity: 5, unit: 'pc', estimatedUnitPrice: 15000, category: 'IT Equipment', accountId: null, assetId: null },
+      ],
+    });
+    const svc = makeService(prisma);
+    await svc.update('req-1', {
+      justification: 'Office restock',
+      items: [
+        { id: 'line-a', description: 'Laptop', quantity: 3, unit: 'pc', estimatedUnitPrice: 900000, category: 'IT Equipment' },
+        { id: 'line-b', description: 'Mouse', quantity: 5, unit: 'pc', estimatedUnitPrice: 15000, category: 'IT Equipment' },
+      ],
+    }, ACTOR);
+    // line-a updated in place with its id; line-b unchanged -> no write at all
+    assert.strictEqual(prisma.__calls.itemUpdates.length, 1);
+    assert.strictEqual(prisma.__calls.itemUpdates[0].where.id, 'line-a');
+    assert.deepStrictEqual(Object.keys(prisma.__calls.itemUpdates[0].data).sort(), ['quantity']);
+    assert.strictEqual(prisma.__calls.itemCreates.length, 0);
+    assert.strictEqual(prisma.__calls.itemDeletes.length, 0);
+    assert.strictEqual(prisma.__calls.itemDelete.length, 0);
+    const audit = prisma.__calls.audit[prisma.__calls.audit.length - 1];
+    assert.strictEqual(audit.action, 'PURCHASE_REQUEST_UPDATED');
+    const cf = audit.oldValue.changedFields;
+    assert.strictEqual(cf.length, 1);
+    assert.strictEqual(cf[0].itemId, 'line-a');
+    assert.deepStrictEqual(cf[0].fields, ['quantity']);
+  });
+
+  await test('test7: an added line is created and a dropped line is deleted; the audit marks both', async () => {
+    const prisma = makePrisma();
+    prisma.purchaseRequest.findUnique = async () => ({
+      id: 'pr-1',
+      itReviewStatus: 'PENDING',
+      itReviewRequired: true,
+      revisionNo: 0,
+      items: [
+        { id: 'line-a', description: 'Laptop', quantity: 2, unit: 'pc', estimatedUnitPrice: 900000, category: 'IT Equipment', accountId: null, assetId: null },
+        { id: 'line-b', description: 'Mouse', quantity: 5, unit: 'pc', estimatedUnitPrice: 15000, category: 'IT Equipment', accountId: null, assetId: null },
+      ],
+    });
+    const svc = makeService(prisma);
+    await svc.update('req-1', {
+      justification: 'Office restock',
+      items: [
+        { id: 'line-a', description: 'Laptop', quantity: 2, unit: 'pc', estimatedUnitPrice: 900000, category: 'IT Equipment' },
+        { description: 'Keyboard', quantity: 4, unit: 'pc', estimatedUnitPrice: 40000, category: 'IT Equipment' },
+      ],
+    }, ACTOR);
+    assert.strictEqual(prisma.__calls.itemUpdates.length, 0);
+    assert.strictEqual(prisma.__calls.itemCreates.length, 1);
+    assert.strictEqual(prisma.__calls.itemCreates[0].description, 'Keyboard');
+    assert.strictEqual(prisma.__calls.itemCreates[0].purchaseRequestId, 'pr-1');
+    assert.strictEqual(prisma.__calls.itemDeletes.length, 1);
+    assert.strictEqual(prisma.__calls.itemDeletes[0].id, 'line-b');
+    const audit = prisma.__calls.audit[prisma.__calls.audit.length - 1];
+    const cf = audit.oldValue.changedFields;
+    assert.ok(cf.some((c: any) => c.added === true && c.description === 'Keyboard'));
+    assert.ok(cf.some((c: any) => c.removed === true && c.itemId === 'line-b'));
   });
 
   // ------------------------------------------------------------------ report
