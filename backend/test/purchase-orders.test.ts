@@ -982,16 +982,6 @@ async function main() {
   });
 
 
-  await test('F3: registerFromPoLine stamps the PO supplier (source contract)', async () => {
-    const fs = require('fs');
-    const path = require('path');
-    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'assets', 'assets.service.ts'), 'utf8');
-    const i = src.indexOf('async registerFromPoLine');
-    assert.ok(i >= 0, 'registerFromPoLine exists');
-    const body = src.slice(i, i + 4000);
-    assert.ok(/supplierId:\s*item\.purchaseOrder\.supplierId/.test(body),
-      'the PO-line path stamps supplierId from the PO');
-  });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length > 0) {

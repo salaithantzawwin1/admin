@@ -249,6 +249,7 @@ function poLineFixture(over: any = {}) {
     assetId: null,
     purchaseOrder: {
       poNumber: 'PO-202610-0001',
+      supplierId: 'sup-po-1', // F3: the PO's vendor, stamped onto the asset
       goodsReceipts: [{ receivedAt: new Date('2026-10-15T05:00:00Z') }],
     },
     grnItems: [{ acceptedQty: 1 }],
@@ -362,6 +363,15 @@ async function main() {
     const reg = env.movements.find((m) => m.type === 'REGISTER');
     assert.ok(reg.note.includes('PO-202610-0001'));
     assert.strictEqual(env.audits.at(-1).action, 'ASSET_REGISTERED_FROM_PO');
+  });
+
+  await test('F3: registerFromPoLine stamps the PO supplier onto the created asset', async () => {
+    const { svc, env } = makeSvc({ poLine: poLineFixture() });
+    const asset = await svc.registerFromPoLine('pol-1', {}, ACTOR);
+    assert.strictEqual(asset.supplierId, 'sup-po-1', 'the created asset carries the PO supplier');
+    assert.strictEqual(asset.purchaseOrderItemId, 'pol-1', 'and the PO-line link');
+    const stored = env.assets.get(asset.id);
+    assert.strictEqual(stored.supplierId, 'sup-po-1', 'the stored row carries the PO supplier too');
   });
 
   await test('before any GRN: cost falls back to ordered quantity', async () => {
