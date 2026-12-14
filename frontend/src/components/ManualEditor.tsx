@@ -40,6 +40,15 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const [status, setStatus] = useState('DRAFT');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [discardArmed, setDiscardArmed] = useState(false);
+  const [showVersions, setShowVersions] = useState(false);
+  const [versions, setVersions] = useState<{ id: string; titleEn: string; status: string; savedByName: string | null; createdAt: string }[]>([]);
+  const [restoring, setRestoring] = useState<string | null>(null);
+  const initialRef = useRef<{ titleEn: string; titleMm: string; body: string; status: string } | null>(null);
+  const draftKey = `ams_manual_draft_${slug}`;
   const [uploading, setUploading] = useState(false);
   const editorApi = useRef<{ insertHtml: (html: string) => void } | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
@@ -56,10 +65,107 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
         setTitleMm(s.titleMm ?? '');
         setBody(s.bodyHtml ?? '');
         setStatus(s.status);
+        initialRef.current = { titleEn: s.titleEn, titleMm: s.titleMm ?? '', body: s.bodyHtml ?? '', status: s.status };
+        // Auto-save draft (#3): a local draft for this page wins over the
+        // server copy only when it actually differs, so a stale draft from
+        // an older session never silently replaces newer server text.
+        try {
+          const raw = localStorage.getItem(`ams_manual_draft_${slug}`);
+          if (raw) {
+            const d = JSON.parse(raw) as { titleEn?: string; titleMm?: string; body?: string; status?: string; at?: number };
+            if (d && typeof d.body === 'string' && (d.body !== (s.bodyHtml ?? '') || (d.titleEn ?? s.titleEn) !== s.titleEn || (d.titleMm ?? '') !== (s.titleMm ?? '') || (d.status ?? s.status) !== s.status)) {
+              setTitleEn(d.titleEn ?? s.titleEn);
+              setTitleMm(d.titleMm ?? '');
+              setBody(d.body);
+              setStatus(d.status ?? s.status);
+              setDirty(true);
+              setDraftRestored(true);
+              if (d.at) setDraftSavedAt(new Date(d.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+            }
+          }
+        } catch { /* corrupt draft is ignored */ }
       })
       .catch((e) => { if (still()) setError((e as Error).message || 'Could not load this page'); });
     return () => { loadLatest.cancel(); };
   }, [slug, loadLatest]);
+
+  // Dirty tracking + auto-save draft (#3). Debounced local write only —
+  // the server row changes only on explicit Save, so a draft here can never
+  // publish half-edited text.
+  useEffect(() => {
+    if (!section || !initialRef.current) return;
+    const init = initialRef.current;
+    const isDirty =
+      titleEn !== init.titleEn || titleMm !== init.titleMm || body !== init.body || status !== init.status;
+    setDirty(isDirty);
+    setDiscardArmed(false);
+    if (!isDirty) {
+      try { localStorage.removeItem(draftKey); } catch { /* private mode */ }
+      return;
+    }
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem(draftKey, JSON.stringify({ titleEn, titleMm, body, status, at: Date.now() }));
+        setDraftSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      } catch { /* quota / private mode: dirty warning still protects */ }
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [section, titleEn, titleMm, body, status, draftKey]);
+
+  // Warn before leaving with unsaved changes (#3).
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [dirty]);
+
+  const requestClose = () => {
+    if (!dirty) { onClose(); return; }
+    if (!discardArmed) { setDiscardArmed(true); return; }
+    try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
+    setDirty(false);
+    onClose();
+  };
+
+  const discardDraft = () => {
+    const init = initialRef.current;
+    if (init) { setTitleEn(init.titleEn); setTitleMm(init.titleMm); setBody(init.body); setStatus(init.status); }
+    try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
+    setDirty(false);
+    setDraftRestored(false);
+    setDraftSavedAt(null);
+    setDiscardArmed(false);
+  };
+
+  const loadVersions = async () => {
+    setShowVersions((v) => !v);
+    try {
+      const rows = await api<{ id: string; titleEn: string; status: string; savedByName: string | null; createdAt: string }[]>(
+        `/manual/manage/sections/${encodeURIComponent(slug)}/versions`,
+      );
+      setVersions(rows);
+    } catch (e) {
+      setError((e as Error).message || 'Could not load versions');
+    }
+  };
+
+  const restoreVersion = async (versionId: string) => {
+    setRestoring(versionId);
+    setError('');
+    try {
+      await api(`/manual/manage/sections/${encodeURIComponent(slug)}/versions/${encodeURIComponent(versionId)}/restore`, { method: 'POST' });
+      toast('Version restored — reload the page');
+      try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
+      setDirty(false);
+      onSaved();
+      onClose();
+    } catch (e) {
+      setError((e as Error).message || 'Restore failed');
+    } finally {
+      setRestoring(null);
+    }
+  };
 
   const upload = async (file: File) => {
     if (!section) return;
@@ -114,6 +220,10 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
         method: 'PATCH',
         body: { titleEn, titleMm, bodyHtml: html, status },
       });
+      try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
+      setDirty(false);
+      setDraftRestored(false);
+      setDraftSavedAt(null);
       toast(status === 'PUBLISHED' ? 'Saved and published' : 'Saved as draft');
       onSaved();
       onClose();
@@ -127,7 +237,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   return (
     <Modal
       title={section ? `Edit — ${section.titleEn}` : 'Edit page'}
-      onClose={onClose}
+      onClose={requestClose}
       xl
       error={error}
       footer={
@@ -148,8 +258,20 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
             </Button>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="ghost" onClick={onClose}>
-              Cancel
+            <span className="hidden sm:inline text-xs text-gray-400" aria-live="polite">
+              {dirty
+                ? draftSavedAt
+                  ? `Unsaved changes — draft saved ${draftSavedAt}`
+                  : 'Unsaved changes'
+                : section
+                  ? 'Saved'
+                  : ''}
+            </span>
+            <Button variant="ghost" onClick={() => void loadVersions()}>
+              History
+            </Button>
+            <Button variant="ghost" onClick={requestClose}>
+              {dirty && discardArmed ? 'Discard changes' : 'Cancel'}
             </Button>
             <Button disabled={!section || saving} onClick={save}>
               {saving ? 'Saving…' : 'Save'}
@@ -162,6 +284,41 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
         <div className="py-8 text-center text-sm text-gray-400">Loading…</div>
       ) : (
         <div className="space-y-3">
+          {draftRestored && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              <span>မသိမ်းရသေးသော draft ကို ပြန်ဖွင့်ထားပါသည်{draftSavedAt ? ` (${draftSavedAt})` : ''}။</span>
+              <button type="button" className="font-medium underline" onClick={discardDraft}>Discard draft</button>
+            </div>
+          )}
+          {dirty && !draftRestored && (
+            <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" role="status">
+              Unsaved changes{draftSavedAt ? ` — draft saved ${draftSavedAt}` : ''}. Cancel twice to discard.
+            </div>
+          )}
+          {showVersions && (
+            <div className="rounded-lg border border-gray-200 px-3 py-2 text-xs">
+              <div className="mb-1 font-medium text-gray-700">Version history</div>
+              {versions.length === 0 ? (
+                <div className="text-gray-400">No earlier versions yet.</div>
+              ) : (
+                <ul className="divide-y divide-gray-100">
+                  {versions.map((v) => (
+                    <li key={v.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                      <span>{v.titleEn} · {v.status}{v.savedByName ? ` · ${v.savedByName}` : ''} · {new Date(v.createdAt).toLocaleString()}</span>
+                      <button
+                        type="button"
+                        disabled={restoring !== null}
+                        onClick={() => void restoreVersion(v.id)}
+                        className="rounded bg-blue-600 px-2 py-1 font-medium text-white disabled:opacity-50"
+                      >
+                        {restoring === v.id ? 'Restoring…' : 'Restore'}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-gray-600">Title (English)</span>

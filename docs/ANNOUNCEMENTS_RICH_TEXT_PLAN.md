@@ -293,3 +293,56 @@ production). Production deploy still needs separate approval.**
 - Myanmar text with diacritics (stacked marks) inside and beside pictures.
 - Keyboard picture select (Tab to the picture, Enter/Space, arrows).
 - Before and after screenshots per commit that changes the UI.
+
+## Follow-up: keyboard fresh-eyes review + Manual 1-12 (Testing DONE)
+
+- Keyboard picture select fresh-eyes review fixes (RichTextEditor):
+  Tab/Shift+Tab between pictures is no longer intercepted (the old
+  handler swallowed Tab with no next picture, trapping focus and
+  fighting the modal focus trap); Enter/Space no longer calls
+  saveSelection() on the picture node; Escape returns focus to the
+  editor so the modal does not also close; emit() strips
+  tabindex/aria-pressed artefacts from the saved value (live DOM
+  keeps them). Verified on :8030: picture tabindex=0, synthetic
+  Enter selects (aria-pressed=true, outline), Tab is not prevented,
+  Escape clears selection and keeps the dialog open, saved
+  telegram-bot body carries no tabindex/aria-pressed and the plain
+  attachment path only.
+- Manual 1-12 implemented and verified on :8030 (Testing only;
+  production :80 untouched):
+  1. In-page heading TOC auto-built from h2/h3 with IntersectionObserver
+     active highlight; phone drawer button collapses it.
+  2. Search: server snippet already highlighted; body text now also
+     marks the term in the reader (mark.manual-search-hit).
+  3. Manual editor auto-save draft (localStorage per slug, debounced)
+     + unsaved-changes warning (beforeunload + two-step Cancel) +
+     saved/unsaved time in the footer; draft restore banner with
+     Discard.
+  4. Reader image lightbox (click to enlarge, Esc / click-out closes).
+  5. Version history: every save snapshots the previous title/body/
+     status into manual_versions; History panel lists who/when with
+     Restore; restore itself snapshots the current state first.
+  6. Per-heading anchor copy-link button beside the heading.
+  7. Prev/next buttons already existed and still work.
+  8. Helpful Yes/No + report-issue comment, audited as
+     MANUAL_FEEDBACK_HELPFUL / MANUAL_FEEDBACK_NOT_HELPFUL (draft and
+     missing pages refused).
+  9. Bookmarks (localStorage) with a sidebar Bookmarks section.
+  10. lastCheckedAt stamp + stale (>180d or never) badge in reader,
+      search hits and Manual Pages; Mark reviewed (manual.manage).
+  11. Print/PDF: cover page first, then every published page with
+      page breaks and @page page numbers.
+  12. Table insert in the editor toolbar; sanitizer keeps
+      table/thead/tbody/tr/th/td (manual only, no attributes).
+- Migration 20261215120000_manual_versions_checked adds
+  manual_sections.lastCheckedAt and the manual_versions table.
+- Tests on Docker images: security.test.ts 26 passed (incl. manual
+  table kept with tables on, attrs dropped, dropped without it,
+  announcements never); manual.test.ts 60 checks passed (incl.
+  snapshot on update, restore, feedback audit, mark-checked).
+  Frontend typecheck passes. On :8030: draft auto-save + unsaved
+  banner verified, Discard clears draft and closes, table saved as
+  <table><tbody><tr><th>A</th><td>B</td></tr></tbody></table>,
+  version list + restore verified via API, test bodies restored
+  (introduction = <p>D15 test</p>). Human real-keyboard check in a
+  visible browser is still pending (preview panel has no OS focus).

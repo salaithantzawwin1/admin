@@ -6,6 +6,7 @@ import { ManualEditor } from '../components/ManualEditor';
 import { fmtDateTime } from '../util/yangonTime';
 import { useLatestRequest } from '../util/latestRequest';
 import { mintReaderUrl } from '../components/TicketedBody';
+import { toast } from '../components/Toast';
 
 /**
  * User Manual — read view for every signed-in user.
@@ -35,6 +36,7 @@ interface PageView {
     bodyHtml: string;
     updatedAt: string;
     updatedByName: string | null;
+    lastCheckedAt?: string | null;
   };
   chapter: { slug: string; titleEn: string; titleMm: string | null } | null;
   prev: { slug: string; titleEn: string; titleMm: string | null } | null;
@@ -47,16 +49,45 @@ interface SearchHit {
   titleMm: string | null;
   chapter: string | null;
   snippet: string;
+  lastCheckedAt?: string | null;
 }
 
 const titleOf = (t: { titleEn: string; titleMm: string | null }) => t.titleMm || t.titleEn;
+
+const BOOKMARK_KEY = 'ams_manual_bookmarks';
+const FEEDBACK_KEY = 'ams_manual_feedback';
+
+function loadBookmarks(): string[] {
+  try {
+    const raw = localStorage.getItem(BOOKMARK_KEY);
+    const arr = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string') : [];
+  } catch { return []; }
+}
+
+function slugifyHeading(text: string): string {
+  return text.toLowerCase().trim().replace(/[^a-z0-9\u1000-\u109f]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+}
+
+function isStale(lastCheckedAt?: string | null): boolean {
+  if (!lastCheckedAt) return true;
+  const ms = Date.now() - new Date(lastCheckedAt).getTime();
+  return Number.isFinite(ms) && ms > 180 * 24 * 60 * 60 * 1000;
+}
+
+interface HeadingEntry { id: string; text: string; level: number; }
 
 /**
  * Page body. An <img> cannot send the session header, so every screenshot is
  * pointed at a short-lived media ticket (the same mechanism the announcement
  * attachments use) instead of the bare download URL.
  */
-function ManualBody({ html }: { html: string }) {
+function ManualBody({ html, highlightTerm, onHeadings, onImageClick }: {
+  html: string;
+  highlightTerm?: string;
+  onHeadings?: (heads: HeadingEntry[]) => void;
+  onImageClick?: (src: string, alt: string) => void;
+}) {
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const root = ref.current;
@@ -112,6 +143,52 @@ function ManualBody({ html }: { html: string }) {
         }
       }
     }
+    // Heading anchors (#1/#6): give every h2/h3 a stable id and report them
+    // to the page so the in-page TOC can highlight the visible heading.
+    {
+      const heads: HeadingEntry[] = [];
+      const seen = new Map<string, number>();
+      for (const h of [...root.querySelectorAll('h2, h3')]) {
+        const text = (h.textContent ?? '').trim();
+        if (!text) continue;
+        let id = h.id || slugifyHeading(text);
+        if (!id) id = `heading-${heads.length + 1}`;
+        const n = (seen.get(id) ?? 0) + 1;
+        seen.set(id, n);
+        if (n > 1) id = `${id}-${n}`;
+        h.id = id;
+        heads.push({ id, text, level: h.tagName === 'H2' ? 2 : 3 });
+      }
+      onHeadings?.(heads);
+    }
+    // Full-text highlight (#2): mark the search term inside the body.
+    const term = (highlightTerm ?? '').trim();
+    if (term.length >= 2) {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+        acceptNode(node) {
+          const parent = node.parentElement;
+          if (!parent || parent.tagName === 'SCRIPT' || parent.tagName === 'STYLE') return NodeFilter.FILTER_REJECT;
+          return node.textContent && node.textContent.toLowerCase().includes(term.toLowerCase())
+            ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+        },
+      });
+      const textNodes: Text[] = [];
+      while (walker.nextNode()) textNodes.push(walker.currentNode as Text);
+      for (const node of textNodes) {
+        const text = node.textContent ?? '';
+        const frag = document.createDocumentFragment();
+        const parts = text.split(new RegExp(`(${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'ig'));
+        for (const part of parts) {
+          if (part.toLowerCase() === term.toLowerCase() && part) {
+            const mark = document.createElement('mark');
+            mark.className = 'manual-search-hit rounded bg-yellow-200/80 px-0.5';
+            mark.textContent = part;
+            frag.append(mark);
+          } else if (part) frag.append(document.createTextNode(part));
+        }
+        node.parentNode?.replaceChild(frag, node);
+      }
+    }
     let alive = true;
     const shots = [...root.querySelectorAll('img')].filter((img) =>
       (img.getAttribute('src') ?? '').startsWith('/api/attachments/') || (img.dataset.srcPath ?? '').startsWith('/api/attachments/'),
@@ -131,7 +208,21 @@ function ManualBody({ html }: { html: string }) {
     return () => {
       alive = false;
     };
-  }, [html]);
+  }, [html, highlightTerm, onHeadings]);
+
+  // Lightbox (#4): click a screenshot to view it full-size.
+  useEffect(() => {
+    const root = ref.current;
+    if (!root || !onImageClick) return;
+    const onClick = (e: MouseEvent) => {
+      const img = (e.target as HTMLElement).closest('img') as HTMLImageElement | null;
+      if (!img) return;
+      const src = img.dataset.srcPath || img.src;
+      if (src) onImageClick(src, img.alt || '');
+    };
+    root.addEventListener('click', onClick);
+    return () => root.removeEventListener('click', onClick);
+  }, [html, onImageClick]);
   return (
     <div
       ref={(el) => {
@@ -191,6 +282,72 @@ export default function Manual() {
   const [searching, setSearching] = useState(false);
 
   const [tocOpen, setTocOpen] = useState(false); // mobile drawer
+  const [headings, setHeadings] = useState<HeadingEntry[]>([]);
+  const [activeHeading, setActiveHeading] = useState<string | null>(null);
+  const [headingsOpen, setHeadingsOpen] = useState(false);
+  const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
+  const [bookmarks, setBookmarks] = useState<string[]>(() => loadBookmarks());
+  const [vote, setVote] = useState<boolean | null>(() => {
+    try { const r = localStorage.getItem(FEEDBACK_KEY); return r ? (JSON.parse(r) as Record<string, boolean>)[slug ?? ''] ?? null : null; } catch { return null; }
+  });
+  const [issueOpen, setIssueOpen] = useState(false);
+  const [issueText, setIssueText] = useState('');
+  const [printAll, setPrintAll] = useState(false);
+  const [printPages, setPrintPages] = useState<PageView[]>([]);
+  const [markingChecked, setMarkingChecked] = useState(false);
+  const onHeadings = useCallback((heads: HeadingEntry[]) => {
+    setHeadings(heads);
+    setActiveHeading(heads[0]?.id ?? null);
+  }, []);
+  const openLightbox = useCallback(async (src: string, alt: string) => {
+    const url = src.startsWith('/api/attachments/') ? await mintReaderUrl(src).catch(() => src) : src;
+    setLightbox({ src: url, alt });
+  }, []);
+  const toggleBookmark = useCallback((s: string) => {
+    setBookmarks((prev) => {
+      const next = prev.includes(s) ? prev.filter((x) => x !== s) : [...prev, s];
+      try { localStorage.setItem(BOOKMARK_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
+  const submitFeedback = useCallback(async (helpful: boolean, comment?: string) => {
+    if (!slug) return;
+    try {
+      await api(`/manual/sections/${encodeURIComponent(slug)}/feedback`, { method: 'POST', body: { helpful, comment: comment || undefined } });
+      setVote(helpful);
+      try {
+        const raw = localStorage.getItem(FEEDBACK_KEY);
+        const map = raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+        map[slug] = helpful;
+        localStorage.setItem(FEEDBACK_KEY, JSON.stringify(map));
+      } catch { /* ignore */ }
+      toast('ကျေးဇူးတင်ပါသည်');
+    } catch (e) {
+      toast((e as Error).message || 'မပို့နိုင်ပါ', 'error');
+    }
+  }, [slug]);
+  const markChecked = useCallback(async () => {
+    if (!slug) return;
+    setMarkingChecked(true);
+    try {
+      const res = await api<{ lastCheckedAt: string }>(`/manual/manage/sections/${encodeURIComponent(slug)}/mark-checked`, { method: 'POST' });
+      setPage((pg) => (pg ? { ...pg, section: { ...pg.section, lastCheckedAt: res.lastCheckedAt } } : pg));
+      toast('Reviewed အဖြစ် မှတ်ပြီးပါပြီ');
+    } catch (e) {
+      toast((e as Error).message || 'မမှတ်နိုင်ပါ', 'error');
+    } finally { setMarkingChecked(false); }
+  }, [slug]);
+  const startPrintAll = useCallback(async () => {
+    setPrintAll(true);
+    setPrintPages([]);
+    for (const item of toc.flatMap((c) => [c, ...c.children])) {
+      try {
+        const pg = await api<PageView>(`/manual/sections/${encodeURIComponent(item.slug)}`);
+        setPrintPages((prev) => [...prev, pg]);
+      } catch { /* draft pages for non-managers are skipped */ }
+    }
+    setTimeout(() => window.print(), 600);
+  }, [toc]);
   const [editOpen, setEditOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0); // bump after a save to refetch
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -248,6 +405,39 @@ export default function Manual() {
     };
       }, [slug, canManage, reloadKey]);
 
+  // Heading deep-link (#6): ?h=<id> scrolls to the heading once rendered.
+  useEffect(() => {
+    const h = new URLSearchParams(location.hash.split('?')[1] ?? '').get('h');
+    if (!h || !page) return;
+    const el = document.getElementById(h);
+    if (el) el.scrollIntoView({ block: 'start' });
+  }, [page, headings]);
+
+  // Active heading highlight (#1): IntersectionObserver over the body headings.
+  useEffect(() => {
+    if (headings.length === 0) return;
+    const els = headings.map((h) => document.getElementById(h.id)).filter((el): el is HTMLElement => !!el);
+    if (els.length === 0) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        for (const en of entries) {
+          if (en.isIntersecting) setActiveHeading(en.target.id);
+        }
+      },
+      { rootMargin: '-80px 0px -70% 0px' },
+    );
+    els.forEach((el) => obs.observe(el));
+    return () => obs.disconnect();
+  }, [headings]);
+
+  // Lightbox Esc close (#4).
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setLightbox(null); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [lightbox]);
+
   // debounced search (2+ characters)
   useEffect(() => {
     const term = q.trim();
@@ -289,7 +479,7 @@ export default function Manual() {
           subtitle={`AMS အသုံးပြုနည်း လမ်းညွှန် · ${flat.length} မျက်နှာ`}
           actions={
             <>
-              <Button variant="ghost" onClick={() => window.print()}>
+              <Button variant="ghost" onClick={() => void startPrintAll()}>
                 🖨 Print / PDF
               </Button>
               {canManage && (
@@ -335,6 +525,19 @@ export default function Manual() {
                   {loading ? 'Loading…' : 'Manual မရှိသေးပါ'}
                 </div>
               ) : (
+                <>
+                {bookmarks.length > 0 && (
+                  <div className="mb-2 border-b border-gray-100 pb-2">
+                    <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-400">★ Bookmarks</div>
+                    <ul>
+                      {toc.flatMap((c) => [c, ...c.children]).filter((s) => bookmarks.includes(s.slug)).map((s) => (
+                        <li key={s.id}>
+                          <button type="button" onClick={() => open(s.slug)} className="block w-full rounded-md px-2.5 py-1.5 text-left text-[13px] text-gray-600 hover:bg-gray-50">{titleOf(s)}</button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 <nav aria-label="Manual contents" className="max-h-[70vh] overflow-y-auto">
                   {toc.map((chapter) => {
                     const showPages = chapter.slug === activeChapter?.slug;
@@ -378,6 +581,7 @@ export default function Manual() {
                     );
                   })}
                 </nav>
+                </>
               )}
             </Card>
           </div>
@@ -413,6 +617,7 @@ export default function Manual() {
                         )}
                         <div className="mt-0.5 text-sm font-semibold text-blue-700">
                           <Highlight text={titleOf(h)} term={q} />
+                          {isStale(h.lastCheckedAt) && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-800">မစစ်ဆေးရသေးပါ</span>}
                         </div>
                         <p className="mt-1 text-sm leading-relaxed text-gray-600">
                           <Highlight text={h.snippet} term={q} />
@@ -445,17 +650,109 @@ export default function Manual() {
                   {page.chapter && <span>{titleOf(page.chapter)}</span>}
                   {isDraft && <Badge color="gray">Draft preview</Badge>}
                 </div>
+                <div className="mb-2 flex flex-wrap items-center gap-2 print:hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleBookmark(page.section.slug)}
+                    aria-pressed={bookmarks.includes(page.section.slug)}
+                    className="rounded-full border border-gray-200 px-2.5 py-1 text-xs text-gray-600 hover:bg-gray-50"
+                  >
+                    {bookmarks.includes(page.section.slug) ? '★ Bookmarked' : '☆ Bookmark'}
+                  </button>
+                  {page.section.lastCheckedAt ? (
+                    <span className={isStale(page.section.lastCheckedAt) ? 'text-xs font-medium text-amber-600' : 'text-xs text-gray-400'}>
+                      နောက်ဆုံး စစ်ဆေးချိန် — {fmtDateTime(page.section.lastCheckedAt)}{isStale(page.section.lastCheckedAt) ? ' (၆ လ ကျော်ပြီ)' : ''}
+                    </span>
+                  ) : (
+                    <span className="text-xs font-medium text-amber-600">မစစ်ဆေးရသေးပါ</span>
+                  )}
+                  {canManage && (
+                    <button
+                      type="button"
+                      onClick={() => void markChecked()}
+                      disabled={markingChecked}
+                      className="rounded-full border border-gray-200 px-2.5 py-1 text-xs text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                    >
+                      {markingChecked ? 'Marking…' : 'Mark reviewed'}
+                    </button>
+                  )}
+                </div>
                 <h2 className="text-xl font-bold tracking-tight text-gray-900">
                   {page.section.titleMm || page.section.titleEn}
                 </h2>
                 {page.section.titleMm && page.section.titleMm !== page.section.titleEn && (
                   <div className="mt-0.5 text-sm text-gray-500">{page.section.titleEn}</div>
                 )}
-                <ManualBody html={page.section.bodyHtml} />
+                {headings.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setHeadingsOpen((v) => !v)}
+                      aria-expanded={headingsOpen}
+                      className="mb-2 flex w-full items-center justify-between rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 lg:hidden print:hidden"
+                    >
+                      <span>On this page</span>
+                      <span className="text-gray-400">{headingsOpen ? '▲' : '▼'}</span>
+                    </button>
+                    <nav aria-label="On this page" className={`${headingsOpen ? 'block' : 'hidden'} mb-4 rounded-lg border border-gray-100 bg-gray-50/60 p-2 lg:block print:hidden`}>
+                      <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-400">On this page</div>
+                      <ul>
+                        {headings.map((h) => (
+                          <li key={h.id}>
+                            <a
+                              href={`#/manual/${page.section.slug}?h=${h.id}`}
+                              onClick={(e) => { e.preventDefault(); document.getElementById(h.id)?.scrollIntoView({ block: 'start' }); setActiveHeading(h.id); setHeadingsOpen(false); }}
+                              className={`block rounded px-2 py-1 text-[13px] ${h.level === 3 ? 'pl-5' : ''} ${activeHeading === h.id ? 'bg-blue-50 font-medium text-blue-700' : 'text-gray-600 hover:bg-gray-50'}`}
+                            >
+                              {h.text}
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    </nav>
+                  </>
+                )}
+                <ManualBody html={page.section.bodyHtml} highlightTerm={q.trim().length >= 2 ? q : undefined} onHeadings={onHeadings} onImageClick={(src, alt) => void openLightbox(src, alt)} />
                 <footer className="mt-8 clear-both border-t border-gray-200 pt-3 text-xs text-gray-400">
                   <span>နောက်ဆုံး ပြင်ဆင်ချိန် — {fmtDateTime(page.section.updatedAt)}</span>
                   {page.section.updatedByName ? <span> · {page.section.updatedByName}</span> : null}
+                  {page.section.lastCheckedAt ? <span> · စစ်ဆေးပြီး — {fmtDateTime(page.section.lastCheckedAt)}</span> : null}
                 </footer>
+                <div className="mt-4 rounded-lg border border-gray-100 px-3 py-3 print:hidden">
+                  <div className="text-sm text-gray-700">ဤစာမျက်နှာက အသုံးဝင်ပါသလား?</div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    {vote === null ? (
+                      <>
+                        <button type="button" onClick={() => void submitFeedback(true)} className="rounded-lg border border-gray-200 px-3 py-1.5 text-sm hover:bg-gray-50">👍 Yes</button>
+                        <button type="button" onClick={() => void submitFeedback(false)} className="rounded-lg border border-gray-200 px-3 py-1.5 text-sm hover:bg-gray-50">👎 No</button>
+                      </>
+                    ) : (
+                      <span className="text-xs text-gray-500">{vote ? '👍 အသုံးဝင်သည်' : '👎 အသုံးမဝင်ပါ'} — ကျေးဇူးတင်ပါသည်</span>
+                    )}
+                    <button type="button" onClick={() => setIssueOpen((v) => !v)} className="text-xs text-blue-600 hover:underline">ပြဿနာ တင်ပြရန်</button>
+                  </div>
+                  {issueOpen && (
+                    <div className="mt-2">
+                      <textarea
+                        value={issueText}
+                        onChange={(e) => setIssueText(e.target.value)}
+                        rows={3}
+                        maxLength={1000}
+                        placeholder="ဘာမှားနေသလဲ / ဘာလိုအပ်သလဲ…"
+                        className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                      />
+                      <div className="mt-1 flex justify-end gap-2">
+                        <button type="button" onClick={() => setIssueOpen(false)} className="rounded px-2 py-1 text-xs text-gray-600 hover:bg-gray-50">Cancel</button>
+                        <button
+                          type="button"
+                          disabled={!issueText.trim()}
+                          onClick={() => { void submitFeedback(false, issueText.trim()); setIssueText(''); setIssueOpen(false); }}
+                          className="rounded bg-blue-600 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+                        >Submit</button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </Card>
 
               <div className="mt-3 flex items-center justify-between gap-2 print:hidden">
@@ -486,6 +783,34 @@ export default function Manual() {
           )}
         </div>
       </div>
+
+      {lightbox && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightbox.alt || 'Screenshot'}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 print:hidden"
+          onClick={() => setLightbox(null)}
+        >
+          <img src={lightbox.src} alt={lightbox.alt} className="max-h-[90vh] max-w-full rounded-lg object-contain" />
+          <button type="button" aria-label="Close" onClick={() => setLightbox(null)} className="absolute right-4 top-4 rounded-full bg-white/90 px-3 py-1 text-sm font-medium text-gray-800">× Close (Esc)</button>
+        </div>
+      )}
+
+      {printAll && (
+        <div className="hidden print:block">
+          <div className="manual-print-cover">
+            <div className="manual-print-cover-title">User Manual</div>
+            <div className="manual-print-cover-sub">AMS အသုံးပြုနည်း လမ်းညွှန် · {printPages.length} မျက်နှာ</div>
+          </div>
+          {printPages.map((pg) => (
+            <div key={pg.section.slug} className="manual-print-page">
+              <h1>{titleOf(pg.section)}</h1>
+              <ManualBody html={pg.section.bodyHtml} />
+            </div>
+          ))}
+        </div>
+      )}
 
       {editOpen && page && (
         <ManualEditor

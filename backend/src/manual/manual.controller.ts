@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
-import { IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RequirePermissions } from '../auth/permissions.guard';
 import { PERMISSIONS } from '../auth/permissions';
@@ -20,6 +20,12 @@ class UpdateSectionDto {
   @IsOptional() @IsString() @MaxLength(200000) bodyHtml?: string;
   @IsOptional() @IsString() @MaxLength(500) keywords?: string;
   @IsOptional() @IsIn(['DRAFT', 'PUBLISHED']) status?: string;
+  @IsOptional() @IsBoolean() markChecked?: boolean;
+}
+
+class FeedbackDto {
+  @IsBoolean() helpful!: boolean;
+  @IsOptional() @IsString() @MaxLength(1000) comment?: string;
 }
 
 class MoveSectionDto {
@@ -58,6 +64,11 @@ export class ManualController {
     return this.manual.bySlug(slug);
   }
 
+  @Post('sections/:slug/feedback')
+  feedback(@Req() req, @Param('slug') slug: string, @Body() dto: FeedbackDto) {
+    return this.manual.feedback(slug, dto.helpful, dto.comment, this.actor(req));
+  }
+
   // ---------- manage (manual.manage) ----------
   // Declared before the read routes above would match: 'manage/…' never
   // reaches 'sections/:slug'.
@@ -78,6 +89,24 @@ export class ManualController {
   @Post('manage/sections')
   create(@Req() req, @Body() dto: CreateSectionDto) {
     return this.manual.create(dto, this.actor(req));
+  }
+
+  @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
+  @Get('manage/sections/:slug/versions')
+  listVersions(@Param('slug') slug: string) {
+    return this.manual.listVersions(slug);
+  }
+
+  @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
+  @Post('manage/sections/:slug/versions/:versionId/restore')
+  restoreVersion(@Req() req, @Param('slug') slug: string, @Param('versionId') versionId: string) {
+    return this.manual.restoreVersion(slug, versionId, this.actor(req));
+  }
+
+  @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
+  @Post('manage/sections/:slug/mark-checked')
+  markChecked(@Req() req, @Param('slug') slug: string) {
+    return this.manual.markChecked(slug, this.actor(req));
   }
 
   @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)

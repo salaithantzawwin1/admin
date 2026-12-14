@@ -24,6 +24,13 @@ interface Row {
   status: string;
   updatedAt: string;
   updatedByName: string | null;
+  lastCheckedAt?: string | null;
+}
+
+function isStale(lastCheckedAt?: string | null): boolean {
+  if (!lastCheckedAt) return true;
+  const ms = Date.now() - new Date(lastCheckedAt).getTime();
+  return Number.isFinite(ms) && ms > 180 * 24 * 60 * 60 * 1000;
 }
 
 const byOrder = (a: Row, b: Row) => a.order - b.order || a.titleEn.localeCompare(b.titleEn);
@@ -92,6 +99,19 @@ export default function ManualManage() {
     }
   };
 
+  const markChecked = async (row: Row) => {
+    setBusy(true);
+    try {
+      await api(`/manual/manage/sections/${encodeURIComponent(row.slug)}/mark-checked`, { method: 'POST' });
+      toast('Reviewed အဖြစ် မှတ်ပြီးပါပြီ');
+      load();
+    } catch (e) {
+      toast((e as Error).message || 'မမှတ်နိုင်ပါ', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const remove = async () => {
     if (!deleting) return;
     setBusy(true);
@@ -133,6 +153,9 @@ export default function ManualManage() {
         </button>
         <Button variant="ghost" onClick={() => setEditing(row.slug)}>
           Edit
+        </Button>
+        <Button variant="ghost" onClick={() => void markChecked(row)} disabled={busy}>
+          Reviewed
         </Button>
         <Button variant="ghost" onClick={() => setDeleting(row)}>
           Delete
@@ -179,6 +202,7 @@ export default function ManualManage() {
                     <Badge color={chapter.status === 'PUBLISHED' ? 'green' : 'gray'}>
                       {chapter.status === 'PUBLISHED' ? 'Published' : 'Draft'}
                     </Badge>
+                    {isStale(chapter.lastCheckedAt) && <Badge color="yellow">Stale</Badge>}
                   </div>
                   <div className="flex items-center gap-1">
                     {rowActions(chapter, chapters)}
@@ -202,6 +226,7 @@ export default function ManualManage() {
                           <Badge color={page.status === 'PUBLISHED' ? 'green' : 'gray'}>
                             {page.status === 'PUBLISHED' ? 'Published' : 'Draft'}
                           </Badge>
+                          {isStale(page.lastCheckedAt) && <Badge color="yellow">Stale</Badge>}
                         </div>
                         {rowActions(page, pages)}
                       </li>

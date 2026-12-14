@@ -340,6 +340,16 @@ function test(name: string, fn: () => void | Promise<void>) {
     }
   });
 
+  await test('sanitizer keeps manual tables with tables on, drops attrs and without it', () => {
+    const tbl = '<table><tbody><tr><th>A</th><td onclick="alert(1)" style="position:fixed">B</td></tr></tbody></table>';
+    const manual = sanitizeHtml(tbl, { ...MANUAL, tables: true });
+    assert.ok(manual.includes('<table>') && manual.includes('<th>A</th>') && manual.includes('<td>B</td>'), `manual table lost: ${manual}`);
+    assert.ok(!manual.includes('onclick') && !manual.includes('position'), 'table attributes dropped');
+    const plain = sanitizeHtml(tbl, MANUAL);
+    assert.ok(!plain.includes('<table') && !plain.includes('<td>'), 'table dropped without tables on');
+    assert.ok(!sanitizeHtml(tbl, { images: true }).includes('<table'), 'announcements never carry a table');
+  });
+
   const summary = failures.length ? `\nFAILED (${failures.length}): ${failures.join(' | ')}` : `\n${passed} passed, 0 failed`;
   console.log(summary);
   if (failures.length) process.exit(1);

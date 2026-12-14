@@ -854,6 +854,7 @@ model ManualSection {
   order         Int      @default(0)
   status        String   @default("PUBLISHED") // DRAFT | PUBLISHED
   keywords      String?  @db.Text // extra search terms the page body does not contain
+  lastCheckedAt DateTime?
   updatedById   String?  @db.Uuid
   updatedByName String?
   createdAt     DateTime @default(now())
@@ -862,10 +863,27 @@ model ManualSection {
   parent      ManualSection?  @relation("ManualTree", fields: [parentId], references: [id], onDelete: Cascade)
   children    ManualSection[] @relation("ManualTree")
   attachments Attachment[]
+  versions    ManualVersion[]
 
   @@index([parentId, order])
   @@index([status])
   @@map("manual_sections")
+}
+
+model ManualVersion {
+  id         String        @id @default(uuid()) @db.Uuid
+  sectionId  String        @db.Uuid
+  section    ManualSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  titleEn    String
+  titleMm    String?
+  bodyHtml   String        @db.Text
+  status     String
+  savedById  String?       @db.Uuid
+  savedByName String?
+  createdAt  DateTime      @default(now())
+
+  @@index([sectionId, createdAt])
+  @@map("manual_versions")
 }
 
 model Announcement {

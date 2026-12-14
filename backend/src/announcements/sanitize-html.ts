@@ -32,7 +32,13 @@ const ALLOWED_TAGS = new Set([
   // itself still only survives with `images: true` (see renderTag), so an
   // announcement carrying a bare <figure> caption renders as plain text.
   'figure', 'figcaption',
+  // Tables are manual-only (opt-in via `tables` below): step-by-step
+  // instructions in the manual are tables first. Announcements never turn
+  // this on.
+  'table', 'thead', 'tbody', 'tr', 'th', 'td',
 ]);
+
+const TABLE_TAGS = new Set(['table', 'thead', 'tbody', 'tr', 'th', 'td']);
 
 /** Tags whose entire content is discarded (never render their inner text). */
 const DROP_WITH_CONTENT = ['script', 'style', 'iframe', 'object', 'embed'];
@@ -231,6 +237,7 @@ interface Features {
   fonts: boolean;
   colors: boolean;
   fontSizes: boolean;
+  tables: boolean;
   /** null = no id list given (manual legacy path); a Set = only those ids */
   allowedIds: Set<string> | null;
 }
@@ -248,6 +255,7 @@ function renderTag(tag: string, f: Features): string {
     const attrs = safeImageAttributes(tag, f.allowedIds ?? undefined);
     return attrs ? `<img${attrs} />` : '';
   }
+  if (TABLE_TAGS.has(name) && !f.tables) return '';
   if (!ALLOWED_TAGS.has(name)) return '';
   if (closing) return `</${name}>`;
   const selfClosing = /\/\s*>$/.test(tag);
@@ -281,6 +289,8 @@ export interface SanitizeOptions {
   colors?: boolean;
   /** keep the fixed font sizes */
   fontSizes?: boolean;
+  /** keep tables (manual step-by-step instructions) */
+  tables?: boolean;
   /**
    * Attachment ids this body is allowed to show. When given, an <img> whose id
    * is not in the set is dropped — a notice can only show its own files.
@@ -298,6 +308,7 @@ export function sanitizeHtml(input: string, opts: SanitizeOptions = {}): string 
     fonts: opts.fonts === true,
     colors: opts.colors === true,
     fontSizes: opts.fontSizes === true,
+    tables: opts.tables === true,
     allowedIds: opts.attachmentIds ? new Set([...opts.attachmentIds].map((id) => id.toLowerCase())) : null,
   };
 

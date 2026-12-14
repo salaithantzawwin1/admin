@@ -74,7 +74,18 @@ const sortRows = (rows: any[], orderBy: any) => {
   });
 };
 
+const VERSIONS: any[] = [];
 const prisma: any = {
+  manualVersion: {
+    create: async ({ data }: any) => { const v = { id: `v${VERSIONS.length + 1}`, createdAt: new Date(), ...data }; VERSIONS.push(v); return v; },
+    findMany: async ({ where = {}, orderBy, take }: any = {}) => {
+      let rows = VERSIONS.filter((v) => !where.sectionId || v.sectionId === where.sectionId);
+      if (orderBy?.createdAt === 'desc') rows = [...rows].reverse();
+      if (take) rows = rows.slice(0, take);
+      return rows;
+    },
+    findFirst: async ({ where }: any) => VERSIONS.find((v) => v.id === where.id && (!where.sectionId || v.sectionId === where.sectionId)) ?? null,
+  },
   // one screenshot on the 'car-request' page — the body may show only its own ids
   attachment: {
     findMany: async () => [{ id: '3f7c2b1a-1111-4222-8333-444455556666' }],
@@ -249,7 +260,34 @@ async function main() {
   check(all.every((r: any) => !('bodyHtml' in r)), 'the manage list carries no body');
   check(all.some((r: any) => r.status === 'DRAFT'), 'drafts are listed for editors');
 
-  console.log(`\n${checks} checks, ${failures.length} failed`);
+  // ---------- versions / feedback / checked (#5/#8/#10) ----------
+{
+  const beforeVer = (ROWS.find((r: any) => r.slug === 'car-request')?.bodyHtml ?? '') as string;
+  await svc.update('car-request', { bodyHtml: '<p>changed body</p>' }, actor);
+  check(VERSIONS.length >= 1 && VERSIONS[VERSIONS.length - 1].bodyHtml === beforeVer, 'update snapshots the previous body as a version');
+  const vers = await svc.listVersions('car-request');
+  check(Array.isArray(vers) && vers.length >= 1, 'listVersions returns snapshots');
+  const latest = vers[0];
+  await svc.restoreVersion('car-request', latest.id, actor);
+  const restored = ROWS.find((r: any) => r.slug === 'car-request');
+  check(restored && restored.bodyHtml === latest.bodyHtml, 'restore brings back the snapshot body');
+  check(logged.some((l: any) => l.action === 'MANUAL_SECTION_RESTORED'), 'restore is audited');
+
+  await svc.feedback('car-request', true, 'clear', actor);
+  check(logged.some((l: any) => l.action === 'MANUAL_FEEDBACK_HELPFUL'), 'helpful feedback is audited');
+  await svc.feedback('car-request', false, 'wrong step', actor);
+  check(logged.some((l: any) => l.action === 'MANUAL_FEEDBACK_NOT_HELPFUL'), 'not-helpful feedback is audited');
+  let fb404 = false;
+  try { await svc.feedback('no-such-page', true, undefined, actor); } catch (e: any) { fb404 = e.status === 404; }
+  check(fb404, 'feedback on a draft/missing page is refused');
+
+  await svc.markChecked('car-request', actor);
+  const checkedRow = ROWS.find((r: any) => r.slug === 'car-request');
+  check(!!checkedRow.lastCheckedAt, 'markChecked stamps lastCheckedAt');
+  check(logged.some((l: any) => l.action === 'MANUAL_SECTION_CHECKED'), 'mark-checked is audited');
+}
+
+console.log(`\n${checks} checks, ${failures.length} failed`);
   if (failures.length > 0) {
     for (const f of failures) console.error(`  ✗ ${f}`);
     process.exitCode = 1;

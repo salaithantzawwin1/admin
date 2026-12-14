@@ -216,6 +216,9 @@ export function RichTextEditor({
   const synced = useRef(false);
   const [selectedImg, setSelectedImg] = useState<HTMLImageElement | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [tableOpen, setTableOpen] = useState(false);
+  const [tableRows, setTableRows] = useState(2);
+  const [tableCols, setTableCols] = useState(2);
   const [activeColor, setActiveColor] = useState('#2563eb');
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
@@ -253,6 +256,19 @@ export function RichTextEditor({
     if (!ref.current) return;
     for (const p of ref.current.querySelectorAll('p[data-below-hint]')) { if (p.textContent?.trim()) p.removeAttribute('data-below-hint'); }
     let html = ref.current.innerHTML;
+    // Strip keyboard-select artefacts from the saved value only (the live
+    // DOM keeps them so Tab/aria still work). The server drops them anyway,
+    // but a body that round-trips through here must not accumulate them.
+    if (html.includes('tabindex=') || html.includes('aria-pressed')) {
+      const doc0 = new DOMParser().parseFromString(html, 'text/html');
+      for (const el of doc0.querySelectorAll('img')) {
+        el.removeAttribute('tabindex');
+        el.removeAttribute('aria-pressed');
+        if (el.dataset?.srcPath) el.removeAttribute('data-src-path');
+        if (el.getAttribute('style') === 'outline: 2px solid #2563eb;') el.removeAttribute('style');
+      }
+      html = doc0.body.innerHTML;
+    }
     // Defence in depth for pasted/dragged rich HTML whose pictures the caller
     // did NOT upload (no onImageFile): a data: picture would be dropped by
     // the sanitizer anyway, and its base64 bulk alone can overflow the body
@@ -518,6 +534,30 @@ export function RichTextEditor({
     emit();
   };
 
+  // Insert a simple table at the caret (manual only, gated by the caller).
+  // execCommand insertHTML builds it in the live editor; the server keeps
+  // table/thead/tbody/tr/th/td with no attributes (see sanitize-html.ts),
+  // so the saved body carries structure only.
+  const insertTable = () => {
+    ref.current?.focus();
+    restoreSavedSelection();
+    const rows = Math.max(1, Math.min(20, tableRows || 1));
+    const cols = Math.max(1, Math.min(10, tableCols || 1));
+    let html = '<table><tbody>';
+    for (let r = 0; r < rows; r++) {
+      html += '<tr>';
+      for (let colIdx = 0; colIdx < cols; colIdx++) {
+        html += r === 0 ? '<th>&nbsp;</th>' : '<td>&nbsp;</td>';
+      }
+      html += '</tr>';
+    }
+    html += '</tbody></table><p></p>';
+    document.execCommand('insertHTML', false, html);
+    setTableOpen(false);
+    saveSelection();
+    emit();
+  };
+
   // ---- image block: select, caption / wrap / delete -----------------------
   const findFigure = (img: HTMLElement): HTMLElement =>
     (img.closest('figure') as HTMLElement | null) ?? img;
@@ -539,27 +579,24 @@ export function RichTextEditor({
   // selects the focused picture and opens the image controls; ArrowUp/
   // ArrowDown move focus to the previous/next picture. The event target is
   // the picture itself, never a caption input or a toolbar control.
+  //
+  // Fresh-eyes review fixes (see ANNOUNCEMENTS_RICH_TEXT_PLAN.md):
+  //  - Tab/Shift+Tab between pictures is NOT intercepted here. The old
+  //    handler swallowed a Tab that had no next picture, trapping keyboard
+  //    users inside the editor. Letting the browser move focus also lets
+  //    the modal focus trap cycle normally. Pictures are tabbable, so the
+  //    next Tab simply lands on the next picture.
+  //  - Enter/Space on a focused picture opens the image controls but must
+  //    NOT saveSelection(): the current selection is the picture node
+  //    itself, and restoring it later would try to insert text at the
+  //    picture.
   const onImgKeyDown = (e: React.KeyboardEvent) => {
     const t = e.target as HTMLElement;
     if (t.tagName !== 'IMG') return;
     const img = t as HTMLImageElement;
-    if (e.key === 'Tab' && ref.current) {
-      // Real Tab inside contentEditable does not move to the next tabbable
-      // picture (Chromium keeps focus in the editing host), so move focus
-      // to the next picture ourselves. Shift+Tab goes to the previous one.
-      const imgs = [...ref.current.querySelectorAll('img')];
-      const i = imgs.indexOf(img);
-      const next = e.shiftKey ? imgs[i - 1] : imgs[i + 1];
-      if (next) {
-        e.preventDefault();
-        next.focus();
-        return;
-      }
-    }
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       selectImage(img);
-      saveSelection();
       return;
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -714,6 +751,9 @@ export function RichTextEditor({
     const onSelectedImg = t.tagName === 'IMG' && selectedImg === t;
     if (e.key === 'Escape' && (selectedImg || onSelectedImg)) {
       selectImage(null);
+      // Keep focus in the editor so the modal Escape handler does not also
+      // close the whole dialog on the same keypress.
+      ref.current?.focus();
       return;
     }
     if ((e.key === 'Delete' || e.key === 'Backspace') && (selectedImg || onSelectedImg)) {
@@ -969,6 +1009,44 @@ export function RichTextEditor({
         <span className="w-px h-5 bg-gray-200 mx-1" />
         <ToolBtn label="↺" title="Undo" onClick={() => cmd('undo')} />
         <ToolBtn label="↻" title="Redo" onClick={() => cmd('redo')} />
+        <span className="w-px h-5 bg-gray-200 mx-1" />
+        <div className="relative" onMouseDown={(e) => e.stopPropagation()}>
+          <ToolBtn
+            label="▦ Table"
+            title="Insert a table at the caret"
+            onClick={() => { saveSelection(); setTableOpen((v) => !v); setLinkOpen(false); setEmojiOpen(false); setPaletteOpen(false); }}
+          />
+          {tableOpen ? (
+            <div role="dialog" aria-label="Insert table" className="absolute right-0 top-full z-30 mt-1 w-[220px] rounded-xl border border-gray-200 bg-white p-2.5 shadow-lg">
+              <label className="mb-1 block text-[11px] font-medium text-gray-600" htmlFor="manual-table-rows">Rows</label>
+              <input
+                id="manual-table-rows"
+                type="number"
+                min={1}
+                max={20}
+                value={tableRows}
+                onChange={(e) => setTableRows(Number(e.target.value))}
+                onMouseDown={(e) => e.stopPropagation()}
+                className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
+              />
+              <label className="mb-1 mt-2 block text-[11px] font-medium text-gray-600" htmlFor="manual-table-cols">Columns</label>
+              <input
+                id="manual-table-cols"
+                type="number"
+                min={1}
+                max={10}
+                value={tableCols}
+                onChange={(e) => setTableCols(Number(e.target.value))}
+                onMouseDown={(e) => e.stopPropagation()}
+                className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
+              />
+              <div className="mt-2 flex items-center justify-end gap-1">
+                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => setTableOpen(false)} className="rounded px-2 py-1 text-xs text-gray-600 hover:bg-gray-100">Cancel</button>
+                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={insertTable} className="rounded bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700">Insert</button>
+              </div>
+            </div>
+          ) : null}
+        </div>
       </div>
       {selectedImg ? (
         <div className="border-b border-blue-100 bg-blue-50 px-2 py-1.5 text-xs text-gray-700" aria-label="ပုံ ကိရိယာများ">

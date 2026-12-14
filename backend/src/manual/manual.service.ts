@@ -29,6 +29,7 @@ export interface ManualSearchHit {
   titleMm: string | null;
   chapter: string | null;
   snippet: string;
+  lastCheckedAt?: Date | null;
 }
 
 export interface ManualPage {
@@ -42,6 +43,23 @@ export interface ManualPage {
   status: string;
   updatedAt: Date;
   updatedByName: string | null;
+  lastCheckedAt?: Date | null;
+}
+
+export interface ManualVersionRow {
+  id: string;
+  titleEn: string;
+  titleMm: string | null;
+  status: string;
+  savedByName: string | null;
+  createdAt: Date;
+}
+
+export interface ManualFeedbackRow {
+  id: string;
+  helpful: boolean;
+  comment: string | null;
+  createdAt: Date;
 }
 
 type Actor = { userId: string; username: string };
@@ -97,6 +115,7 @@ export class ManualService {
         bodyHtml: section.bodyHtml,
         updatedAt: section.updatedAt,
         updatedByName: section.updatedByName,
+        lastCheckedAt: section.lastCheckedAt ?? null,
       },
       chapter,
       prev: link(at - 1),
@@ -118,7 +137,7 @@ export class ManualService {
           { bodyHtml: { contains: term, mode: 'insensitive' } },
         ],
       },
-      select: { slug: true, parentId: true, titleEn: true, titleMm: true, bodyHtml: true },
+      select: { slug: true, parentId: true, titleEn: true, titleMm: true, bodyHtml: true, lastCheckedAt: true },
       orderBy: [{ order: 'asc' }],
       take: 40,
     });
@@ -134,6 +153,7 @@ export class ManualService {
       titleMm: r.titleMm,
       chapter: r.parentId ? chapterName.get(r.parentId) ?? null : null,
       snippet: ManualService.snippet(r.bodyHtml, term),
+      lastCheckedAt: r.lastCheckedAt ?? null,
     }));
   }
 
@@ -171,7 +191,7 @@ export class ManualService {
     return this.prisma.manualSection.findMany({
       select: {
         id: true, slug: true, parentId: true, titleEn: true, titleMm: true,
-        order: true, status: true, updatedAt: true, updatedByName: true,
+        order: true, status: true, updatedAt: true, updatedByName: true, lastCheckedAt: true,
       },
       orderBy: [{ parentId: 'asc' }, { order: 'asc' }, { titleEn: 'asc' }],
     }) as unknown as Promise<ManualPage[]>;
@@ -221,7 +241,7 @@ export class ManualService {
   /** Save one page. Body is sanitized; screenshots are the only allowed images. */
   async update(
     slug: string,
-    dto: { titleEn?: string; titleMm?: string; bodyHtml?: string; status?: string; keywords?: string },
+    dto: { titleEn?: string; titleMm?: string; bodyHtml?: string; status?: string; keywords?: string; markChecked?: boolean },
     actor: Actor,
   ) {
     const before = await this.prisma.manualSection.findUnique({ where: { slug } });
@@ -244,11 +264,34 @@ export class ManualService {
         fonts: true,
         fontSizes: true,
         colors: true,
+        tables: true,
         attachmentIds: shots.map((s) => s.id),
       });
     }
     if (dto.keywords !== undefined) data.keywords = dto.keywords.trim() || null;
     if (dto.status !== undefined) data.status = dto.status === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT';
+    if (dto.markChecked) data.lastCheckedAt = new Date();
+    // Version history (#5): snapshot the PREVIOUS state before overwriting,
+    // so any earlier version can be restored. Only when something visible
+    // changes, to avoid a row per keystroke-save.
+    const changed =
+      (dto.titleEn !== undefined && dto.titleEn.trim() !== before.titleEn) ||
+      (dto.titleMm !== undefined && (dto.titleMm.trim() || null) !== (before.titleMm ?? null)) ||
+      (dto.bodyHtml !== undefined && data.bodyHtml !== before.bodyHtml) ||
+      (dto.status !== undefined && data.status !== before.status);
+    if (changed && this.prisma.manualVersion?.create) {
+      await this.prisma.manualVersion.create({
+        data: {
+          sectionId: before.id,
+          titleEn: before.titleEn,
+          titleMm: before.titleMm ?? null,
+          bodyHtml: before.bodyHtml,
+          status: before.status,
+          savedById: before.updatedById ?? null,
+          savedByName: before.updatedByName ?? null,
+        },
+      });
+    }
     const after = await this.prisma.manualSection.update({ where: { slug }, data });
     await this.audit.log({
       userId: actor.userId, username: actor.username,
@@ -310,6 +353,85 @@ export class ManualService {
       newValue: { direction, order: ids.indexOf(row.id) + 1 },
     });
     return { ok: true, moved: true };
+  }
+
+  // ============================================================ feedback / versions / checked
+
+  /** Reader feedback (#8): was this page helpful? Stored in the section keywords-free audit trail. */
+  async feedback(slug: string, helpful: boolean, comment: string | undefined, actor: Actor) {
+    const row = await this.prisma.manualSection.findFirst({
+      where: { slug, status: 'PUBLISHED' },
+      select: { id: true, titleEn: true },
+    });
+    if (!row) throw new NotFoundException('Manual page not found');
+    const text = (comment ?? '').trim().slice(0, 1000) || null;
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: helpful ? 'MANUAL_FEEDBACK_HELPFUL' : 'MANUAL_FEEDBACK_NOT_HELPFUL',
+      module: 'USER_MANUAL', recordId: row.id,
+      newValue: { slug, titleEn: row.titleEn, comment: text },
+    });
+    return { ok: true };
+  }
+
+  /** Version history (#5): previous saves, newest first. */
+  async listVersions(slug: string): Promise<ManualVersionRow[]> {
+    const section = await this.prisma.manualSection.findUnique({ where: { slug }, select: { id: true } });
+    if (!section) throw new NotFoundException('Manual page not found');
+    if (!this.prisma.manualVersion) return [];
+    const rows = await this.prisma.manualVersion.findMany({
+      where: { sectionId: section.id },
+      select: { id: true, titleEn: true, titleMm: true, status: true, savedByName: true, createdAt: true },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    });
+    return rows as ManualVersionRow[];
+  }
+
+  /** Restore one previous version (#5). The current state is snapshotted first. */
+  async restoreVersion(slug: string, versionId: string, actor: Actor) {
+    const section = await this.prisma.manualSection.findUnique({ where: { slug } });
+    if (!section) throw new NotFoundException('Manual page not found');
+    if (!this.prisma.manualVersion) throw new NotFoundException('Version not found');
+    const ver = await this.prisma.manualVersion.findFirst({ where: { id: versionId, sectionId: section.id } });
+    if (!ver) throw new NotFoundException('Version not found');
+    await this.prisma.manualVersion.create({
+      data: {
+        sectionId: section.id, titleEn: section.titleEn, titleMm: section.titleMm ?? null,
+        bodyHtml: section.bodyHtml, status: section.status,
+        savedById: section.updatedById ?? null, savedByName: section.updatedByName ?? null,
+      },
+    });
+    const after = await this.prisma.manualSection.update({
+      where: { slug },
+      data: {
+        titleEn: ver.titleEn, titleMm: ver.titleMm ?? null, bodyHtml: ver.bodyHtml, status: ver.status,
+        updatedById: actor.userId, updatedByName: actor.username,
+      },
+    });
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'MANUAL_SECTION_RESTORED', module: 'USER_MANUAL', recordId: after.id,
+      newValue: { slug, versionId },
+    });
+    return { ok: true, slug: after.slug, status: after.status, updatedAt: after.updatedAt };
+  }
+
+  /** Mark reviewed (#10). */
+  async markChecked(slug: string, actor: Actor) {
+    const before = await this.prisma.manualSection.findUnique({ where: { slug } });
+    if (!before) throw new NotFoundException('Manual page not found');
+    const after = await this.prisma.manualSection.update({
+      where: { slug },
+      data: { lastCheckedAt: new Date(), updatedById: actor.userId, updatedByName: actor.username },
+    });
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'MANUAL_SECTION_CHECKED', module: 'USER_MANUAL', recordId: after.id,
+      oldValue: { lastCheckedAt: before.lastCheckedAt ?? null },
+      newValue: { lastCheckedAt: after.lastCheckedAt },
+    });
+    return { ok: true, slug: after.slug, lastCheckedAt: after.lastCheckedAt };
   }
 
   // ------------------------------------------------------------ helpers
