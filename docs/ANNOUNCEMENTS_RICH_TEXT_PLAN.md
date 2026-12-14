@@ -733,3 +733,38 @@ production). Production deploy still needs separate approval.**
   up -d --no-deps backend frontend. Migration 20261215150000 is
   additive and old code ignores the new column, so old code runs on
   the new schema.
+
+## Phone 390px pass on :80 — Announcements, Car Requests, Procurement, Messages
+
+- Announcements: no page overflow (390), the New announcement button,
+  the filter pills and the card actions (Duplicate / Pin / Read stats)
+  all fit; only the header title truncates, which is intended.
+- Car Requests: FOUND AND FIXED. The tab row was 368px wide inside a
+  356px card, so the Usage tab was clipped by 12px and the labels
+  broke onto two lines. Below sm the four tabs are now a 2x2 grid
+  (each 176x38, single line); sm and up keeps the one-row tab bar.
+  After the fix the bar is 356 wide with no overflow, and the desktop
+  row is unchanged (all four tabs on one line at 1281px).
+- Procurement: the PR table is 732px wide inside its card and scrolls
+  inside the card (scrollbar visible); the page itself does not
+  scroll sideways. Left as is — a scrolling table is the intended
+  pattern for six columns on a phone.
+- Messages: list and an open chat both fit; the chat header buttons
+  (bell / New message / Mark all read) stay on one row, the composer
+  is 218px wide with Send at 301-365, and no element passes the right
+  edge.
+- Deploy: the fix is commit 5244ff7 on main, but HEAD also carried
+  other work (procurement D19 currency, test 10 category gate and
+  migration 20261215160000) that this request did not cover, so the
+  production frontend was rebuilt from the commit :80 already runs
+  (27e0d37) plus this one file, and only the frontend container was
+  replaced. Backend, database and migrations were not touched
+  (still 142 finished migrations). The outgoing chunks were archived
+  first (3743 kept). The next full deploy of main picks the fix up
+  from 5244ff7.
+- Checks after the swap: :80 → 200, /api/health ok, frontend and
+  backend stamps 27e0d37, the bundle carries the new tab classes,
+  and the Car Requests tabs measure 2x2 with no overflow at 390px.
+  Screenshots docs/screenshots/prod-uiux4-car-requests{,-list}-
+  phone390.png and uiux4-{announcements,procurement,messages,
+  messages-chat}-phone390.png.
