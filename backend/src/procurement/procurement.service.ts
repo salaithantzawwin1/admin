@@ -356,6 +356,31 @@ export class ProcurementService {
   }
 
   /**
+   * P3-1 gate fix: the ONLY transition rule when an existing PR's lines
+   * change. The Category set (the multiset of line categories) is what was
+   * approved — if the new set equals the old set the gate keeps its status
+   * (an APPROVED gate survives pricing, a Category confirm, and a draft
+   * edit that touches no category). A different set re-runs the trigger:
+   * still IT lines -> PENDING for a fresh review, no IT lines -> cleared.
+   * RETURNED stays RETURNED on an unchanged set (the requester edits only
+   * after acting on the RETURN — the edit then changes the lines, which
+   * re-triggers).
+   */
+  private itGateAfter(
+    before: { category?: string | null }[],
+    after: { category?: string | null }[],
+    current: { itReviewRequired: boolean; itReviewStatus: string },
+  ): { itReviewRequired: boolean; itReviewStatus: string } {
+    const norm = (items: { category?: string | null }[]) =>
+      items.map((i) => (i.category ?? '').trim()).sort();
+    const a = norm(before);
+    const b = norm(after);
+    const sameSet = a.length === b.length && a.every((v, i) => v === b[i]);
+    if (sameSet && current.itReviewRequired) return { itReviewRequired: true, itReviewStatus: current.itReviewStatus };
+    return this.itGateFor(after);
+  }
+
+  /**
    * P3-1: the IT heads who may sign the gate, primary first. A department
    * without an IT head falls back to IT_HEAD role holders, then to nobody —
    * callers record that (never silently skip) and Administration may sign
@@ -637,11 +662,12 @@ export class ProcurementService {
     const lines = items.map((i) => ({
       description: i.description, quantity: i.quantity, unit: i.unit ?? '', estimatedUnitPrice: i.price,
     }));
-    // P3-1: a corrected category (above) may move the PR in/out of IT scope —
-    // recompute the gate from the priced lines before submitting.
-    const gateAfterPricing = this.itGateFor(items.map((i) => ({ category: i.category })));
+    // P3-1: a corrected category (above) may move the PR in/out of IT scope.
+    // An unchanged Category set keeps the gate as-is — pricing alone must
+    // never reset an APPROVED IT review back to PENDING.
+    const gateAfterPricing = this.itGateAfter(pr.items, items, pr);
     const gateChanged = gateAfterPricing.itReviewRequired !== pr.itReviewRequired
-      || (gateAfterPricing.itReviewRequired && gateAfterPricing.itReviewStatus !== pr.itReviewStatus);
+      || gateAfterPricing.itReviewStatus !== pr.itReviewStatus;
     await this.prisma.$transaction([
       ...items.map((i) =>
         this.prisma.purchaseRequestItem.update({
@@ -734,20 +760,17 @@ export class ProcurementService {
     );
     // P3-1 (§13.4 point 3, selective invalidation): a category change re-runs
     // the IT gate from the corrected lines — into IT scope pends it anew,
-    // out of IT scope clears the requirement. An approved gate therefore
-    // lapses silently never: the correction audit below carries the reason.
+    // out of IT scope clears the requirement. The gate rule is itGateAfter:
+    // a correction that leaves the Category set unchanged keeps the gate
+    // (APPROVED stays APPROVED); a changed set re-triggers, and the
+    // correction audit below carries the reason, so nothing lapses silently.
     if (corrections.length > 0) {
       const after = pr.items.map((i) => {
         const c = corrections.find((x) => x.itemId === i.id);
-        return c ? c.newValue : i.category;
+        return { category: c ? c.newValue : i.category };
       });
-      const gate = this.itGateFor(after.map((category) => ({ category })));
-      await this.prisma.purchaseRequest.update({
-        where: { id: pr.id },
-        data: gate.itReviewRequired
-          ? (gate.itReviewStatus === 'PENDING' ? gate : { itReviewRequired: true, itReviewStatus: pr.itReviewStatus === 'APPROVED' ? 'APPROVED' : 'PENDING' })
-          : gate,
-      });
+      const gate = this.itGateAfter(pr.items, after, pr);
+      await this.prisma.purchaseRequest.update({ where: { id: pr.id }, data: gate });
     }
     for (const c of corrections) {
       await this.audit.log({
@@ -893,10 +916,10 @@ export class ProcurementService {
           budgetCode,
           purchaseType: purchase.purchaseType,
           purchaseReason: purchase.purchaseReason ?? null,
-          // P3-1: re-run the gate from the new lines; an edit after an IT
-          // RETURN bumps the revision counter (D15) and re-pends the gate
-          // when the lines are still IT Category lines.
-          ...this.itGateFor(items),
+          // P3-1: itGateAfter — an edit that keeps the Category set keeps
+          // the gate (APPROVED/RETURNED survive); a changed set re-runs the
+          // trigger. An edit after an IT RETURN bumps revisionNo (D15).
+          ...this.itGateAfter(previousItems, items, pr),
           ...(wasReturned ? { revisionNo: pr.revisionNo + 1 } : {}),
           items: {
             create: items.map((it) => ({

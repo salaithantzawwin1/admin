@@ -108,6 +108,13 @@ function makePrisma(opts: { doc?: any; itHeads?: string[] } = {}) {
   });
 }
 
+/** purchaseRequestItem mock: the pricing/category paths write lines. */
+function addItemMock(prisma: any, calls: any) {
+  prisma.purchaseRequestItem = {
+    update: async (a: any) => { calls.itemUpdates.push(a.data); return a.data; },
+  };
+}
+
 function makeProcurement(prisma: any, itHeads: string[] = [IT_HEAD, BACKUP]) {
   const { ProcurementService } = require('../src/procurement/procurement.service');
   const heads = { itHeadUserIds: async () => itHeads };
@@ -230,6 +237,91 @@ async function main() {
   await test('a RETURN from the approval chain now needs a comment (every step)', async () => {
     const prisma = makePrisma();
     await assert.rejects(() => makeWorkflow(prisma).returnToRequester('req-1', undefined, actor(IT_HEAD)), /required to return/);
+  });
+
+  // P3-1 gate fix: the Category SET is what IT approved. Pricing or a
+  // draft edit that touches no category must never reset APPROVED back to
+  // PENDING; a changed set (corrected into IT scope, or a revision edit
+  // after RETURN) re-pends or clears through the one itGateAfter rule.
+  await test('gate reset fix: pricing keeps APPROVED when the Category set is unchanged', async () => {
+    const prisma = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
+    addItemMock(prisma, prisma.__calls);
+    prisma.__calls.itemUpdates = [];
+    const svc = makeProcurement(prisma);
+    svc.workflow = { submit: async () => undefined } as any;
+    // Admin prices the draft; the category the dialog sends is the SAME one.
+    await (svc as any).priceAndSubmit('req-1', [{ itemId: 'i1', estimatedUnitPrice: 1200000, category: 'IT Equipment' }], actor(ADMIN));
+    const gateWrites = prisma.__calls.prUpdates.filter((u: any) => 'itReviewStatus' in u || 'itReviewRequired' in u);
+    assert.deepStrictEqual(gateWrites, [], 'pricing must not rewrite an APPROVED gate');
+    assert.strictEqual(prisma.__calls.itemUpdates[0].estimatedUnitPrice, 1200000);
+  });
+
+  await test('gate reset fix: confirmCategories keeps APPROVED on an unchanged set, re-pends on a changed set', async () => {
+    // unchanged effective set: a no-op correction (same value) never writes
+    const keep = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
+    await makeProcurement(keep).confirmCategories('req-1', [{ itemId: 'i1', category: 'IT Equipment' }], actor(ADMIN));
+    assert.strictEqual(keep.__calls.prUpdates.filter((u: any) => 'itReviewStatus' in u).length, 0);
+
+    // changed set: IT Equipment -> IT Hardware (still IT) re-pends an APPROVED gate
+    const chg = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
+    chg.__calls.itemUpdates = [];
+    addItemMock(chg, chg.__calls);
+    await makeProcurement(chg).confirmCategories('req-1', [{ itemId: 'i1', category: 'IT Hardware' }], actor(ADMIN), 'renamed');
+    const w = chg.__calls.prUpdates.filter((u: any) => 'itReviewStatus' in u);
+    assert.strictEqual(w.length, 1);
+    assert.strictEqual(w[0].itReviewStatus, 'PENDING');
+
+    // changed set out of IT scope clears the requirement
+    const out = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
+    out.__calls.itemUpdates = [];
+    addItemMock(out, out.__calls);
+    await makeProcurement(out).confirmCategories('req-1', [{ itemId: 'i1', category: 'Office Supplies' }], actor(ADMIN), 'not IT');
+    const w2 = out.__calls.prUpdates.filter((u: any) => 'itReviewStatus' in u);
+    assert.deepStrictEqual(w2[0], { itReviewRequired: false, itReviewStatus: 'NOT_REQUIRED' });
+  });
+
+  await test('gate reset fix: a draft edit keeps APPROVED when the Category set is unchanged, re-pends after RETURN', async () => {
+    const { ProcurementService } = require('../src/procurement/procurement.service');
+    const ui = { showPurchaseType: true, showBudgetCode: true, requesterPricing: true };
+    const grant = (prisma: any) => {
+      prisma.__calls.itemUpdates = [];
+      prisma.purchaseRequestItem = {
+        deleteMany: async () => ({ count: 1 }),
+        update: async (a: any) => { prisma.__calls.itemUpdates.push(a.data); return a.data; },
+      };
+      const svc = new ProcurementService(prisma, { log: async (a: any) => { prisma.__calls.audit.push(a); } } as any, {} as any, {} as any, { notify: async () => undefined, notifyMany: async () => undefined } as any, { submit: async () => undefined } as any, { get: async () => ui } as any, { itHeadUserIds: async () => [IT_HEAD] } as any);
+      // byRequest re-reads through requestDocument.findUnique + access rules
+      return svc;
+    };
+    const edit = { justification: 'More laptops', items: [{ description: 'Laptop', quantity: 3, unit: 'pc', estimatedUnitPrice: 900000, category: 'IT Equipment' }] };
+
+    // APPROVED + same category set (quantity-only edit) -> gate untouched
+    const keep = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
+    const keepSvc = grant(keep);
+    keepSvc.byRequest = async () => ({ id: 'req-1', purchaseRequest: keep.requestDocument ? undefined : undefined });
+    await keepSvc.update('req-1', edit, actor(REQUESTER));
+    const kw = keep.__calls.prUpdates.filter((u: any) => 'itReviewStatus' in u || 'itReviewRequired' in u);
+    assert.strictEqual(kw.length, 1);
+    assert.strictEqual(kw[0].itReviewStatus, 'APPROVED', 'quantity-only edit keeps APPROVED');
+
+    // RETURNED + same category set -> stays RETURNED (requester has not acted)
+    const ret = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'RETURNED' }) });
+    const retSvc = grant(ret);
+    retSvc.byRequest = async () => ({ id: 'req-1' });
+    await retSvc.update('req-1', edit, actor(REQUESTER));
+    const rw = ret.__calls.prUpdates.filter((u: any) => 'itReviewStatus' in u);
+    assert.strictEqual(rw.length, 1);
+    assert.strictEqual(rw[0].itReviewStatus, 'RETURNED', 'an unchanged-set edit keeps RETURNED');
+    assert.strictEqual(ret.__calls.prUpdates[0].revisionNo, 1, 'the RETURN revision still bumps');
+
+    // RETURNED + changed category set -> PENDING again (fresh review round)
+    const chg = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'RETURNED' }) });
+    const chgSvc = grant(chg);
+    chgSvc.byRequest = async () => ({ id: 'req-1' });
+    await chgSvc.update('req-1', { justification: 'Revised', items: [{ description: 'Laptop', quantity: 3, unit: 'pc', estimatedUnitPrice: 900000, category: 'IT Hardware' }] }, actor(REQUESTER));
+    const cw = chg.__calls.prUpdates.filter((u: any) => 'itReviewStatus' in u);
+    assert.strictEqual(cw.length, 1);
+    assert.strictEqual(cw[0].itReviewStatus, 'PENDING');
   });
 
   await test('an already-reviewed gate cannot be reviewed again', async () => {
