@@ -164,7 +164,7 @@ production).**
 separate approval — nothing was deployed to production.**
 
 - Full backend suite (`backend/test/*.test.ts`, 109 files) run on the
-  server: 88 pass, 5 pre-existing failures outside announcements
+  server: 89 pass, 5 pre-existing failures outside announcements
   (`car-odometer-pending-photo`, `car-panel-requester-delay`,
   `latest-guard-shared`, `messages-composer-answerable`,
   `telegram-odo-reject-templates` — all source-pin checks on unrelated
