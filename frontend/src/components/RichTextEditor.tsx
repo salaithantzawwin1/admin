@@ -236,7 +236,16 @@ export function RichTextEditor({
     // size limit — strip it here so the saved body stays small and honest.
     // blob: placeholders are kept on purpose: the announcements create form
     // swaps them for stored paths at submit (see Announcements.tsx).
-    if (html.includes('?ticket=') || html.includes('src="data:') || html.includes("src='data:")) {
+    // An upload/paste insert carries a blank src + data-src-path until the
+    // ticket lands, so a save in that window would lose the picture unless
+    // the stored path is also rescued from the data attribute. Inert parse.
+    if (
+      html.includes('?ticket=') ||
+      html.includes('data-src-path="/api/attachments/') ||
+      html.includes("data-src-path='/api/attachments/") ||
+      html.includes('src="data:') ||
+      html.includes("src='data:")
+    ) {
       // Parse inert (DOMParser), never a live div: setting img.src on a
       // detached clone still fetches the bare path (401) even though the
       // clone is never inserted. setAttribute does not fetch, and the
@@ -245,8 +254,8 @@ export function RichTextEditor({
       for (const img of doc.querySelectorAll('img')) {
         const src = img.getAttribute('src') ?? '';
         if (src.startsWith('data:')) { img.remove(); continue; }
-        if (!src.includes('?ticket=')) continue;
         const path = img.dataset?.srcPath ?? previewPathFor(src);
+        if (!path) continue;
         if (path) img.setAttribute('src', path);
       }
       html = doc.body.innerHTML;
@@ -289,9 +298,15 @@ export function RichTextEditor({
         img.dataset.srcPath = path;
         imgsDone.current.add(img);
         img.removeAttribute('src');
-        void resolveSrc(path).then((url) => {
-          if (img.isConnected && url) img.src = url;
-        }).catch(() => undefined);
+        void resolveSrc(path)
+          .then((url) => {
+            if (img.isConnected && url) img.src = url;
+            // Keep the parent's saved value in step with the DOM: the
+            // picture has a ticket now, but emit() last ran while its src
+            // was still blank, and the server would drop it without a path.
+            emit();
+          })
+          .catch(() => undefined);
       }
     };
     resolve();
