@@ -23,6 +23,14 @@ const DOC_PREFIX: Record<string, string> = {
 
 const OPEN_STATUSES: WorkflowStatus[] = ['SUBMITTED', 'PENDING_APPROVAL', 'ON_HOLD', 'IN_PROGRESS'];
 
+/** P3-8 (D17): comment visibility on an approval action. */
+export type CommentVisibility = 'PUBLIC' | 'INTERNAL';
+
+/** Normalize a caller-supplied visibility; anything else stays PUBLIC. */
+export function normalizeCommentVisibility(v: unknown): CommentVisibility {
+  return String(v ?? '').trim().toUpperCase() === 'INTERNAL' ? 'INTERNAL' : 'PUBLIC';
+}
+
 /**
  * Doc types whose workflow depends on the request's estimated amount
  * (Procurement design §8 — amount-based approval routing).
@@ -799,7 +807,13 @@ export class WorkflowService {
       : null;
 
     const roles = await this.userRoleNames(actor.userId);
-    return { ...request, actions, attachments, currentStep, isOwner, roles, workflow };
+    // P3-8 (D17): INTERNAL comments never reach the requester — the row and
+    // its text are both withheld (no redacted placeholder leak). Everyone
+    // else (approvers, admins, viewers) sees the full history.
+    const visibleActions = isOwner
+      ? actions.filter((a) => (a as any).commentVisibility !== 'INTERNAL')
+      : actions;
+    return { ...request, actions: visibleActions, attachments, currentStep, isOwner, roles, workflow };
   }
 
   // ---------- workflow transitions ----------
@@ -889,6 +903,7 @@ export class WorkflowService {
         action: 'SUBMIT', previousStatus: 'DRAFT', newStatus: 'PENDING_APPROVAL',
         // P2-1 snapshot: the role the chain opens at
         roleName: workflow.steps[0].roleName, workflowId: workflow.id,
+        commentVisibility: 'PUBLIC',
       },
     });
 
@@ -972,7 +987,7 @@ export class WorkflowService {
             comment: 'Auto-approved — Administration department request needs no separate Administration sign-off',
             previousStatus, newStatus,
             // P2-1 snapshot: auto-sign records the step it signed
-            roleName: step.roleName, workflowId: step.workflowId,
+            roleName: step.roleName, workflowId: step.workflowId, commentVisibility: 'PUBLIC',
           },
         });
         await this.mirrorStatus(doc.docType as RequestDocType, requestId, newStatus, tx);
@@ -1012,7 +1027,7 @@ export class WorkflowService {
     }
   }
 
-  async approve(id: string, comment: string | undefined, actor: Actor) {
+  async approve(id: string, comment: string | undefined, actor: Actor, commentVisibility?: CommentVisibility | unknown) {
     const request = await this.mustFind(id);
     if (request.status !== 'PENDING_APPROVAL') throw new BadRequestException(`Cannot approve from status ${request.status}`);
     // separation of duties: a requester can never approve/reject their own request
@@ -1108,6 +1123,7 @@ export class WorkflowService {
           // P2-1 snapshot: the role that signed, the chain it signed on, and the
           // person this signature acts for (delegation / on-behalf)
           roleName: step.roleName, workflowId: workflow.id, actingForId: actingFor,
+          commentVisibility: normalizeCommentVisibility(commentVisibility),
         },
       });
       // module status mirror — same transaction as the document update
@@ -1218,7 +1234,7 @@ export class WorkflowService {
     throw new ForbiddenException(`Requires role ${step.roleName} (or a delegation)`);
   }
 
-  async reject(id: string, comment: string | undefined, actor: Actor) {
+  async reject(id: string, comment: string | undefined, actor: Actor, commentVisibility?: CommentVisibility | unknown) {
     const request = await this.mustFind(id);
     if (request.status !== 'PENDING_APPROVAL') throw new BadRequestException(`Cannot reject from status ${request.status}`);
     if (!comment) throw new BadRequestException('A comment is required when rejecting');
@@ -1234,6 +1250,7 @@ export class WorkflowService {
           requestId: id, level: request.currentLevel, approverId: actor.userId,
           action: 'REJECT', comment, previousStatus: request.status, newStatus: 'REJECTED',
           roleName: step.roleName, workflowId: workflow.id, actingForId,
+          commentVisibility: normalizeCommentVisibility(commentVisibility),
         },
       });
       // module status mirror — same transaction as the document update
@@ -1258,10 +1275,14 @@ export class WorkflowService {
   }
 
   /** Return to requester for correction → back to DRAFT, requester can resubmit. */
-  async returnToRequester(id: string, comment: string | undefined, actor: Actor) {
+  async returnToRequester(id: string, comment: string | undefined, actor: Actor, commentVisibility?: CommentVisibility | unknown) {
     // §13.4 point 3: a RETURN is a revision instruction — without a comment
     // the requester has nothing to act on, so it is mandatory for every step.
     if (!comment?.trim()) throw new BadRequestException('A reason comment is required to return a request');
+    // P3-8 (D17): a RETURN's comment is the revision instruction, so it must
+    // stay requester-visible — an INTERNAL return would strand them.
+    const _vis = normalizeCommentVisibility(commentVisibility);
+    if (_vis === 'INTERNAL') throw new BadRequestException('A return comment must be visible to the requester');
     const request = await this.mustFind(id);
     if (request.status !== 'PENDING_APPROVAL') throw new BadRequestException(`Cannot return from status ${request.status}`);
     const { workflow, step, actingForId } = await this.assertApproverForStep(request, actor);
@@ -1276,6 +1297,7 @@ export class WorkflowService {
           requestId: id, level: request.currentLevel, approverId: actor.userId,
           action: 'RETURN', comment, previousStatus: request.status, newStatus: 'DRAFT',
           roleName: step.roleName, workflowId: workflow.id, actingForId,
+          commentVisibility: 'PUBLIC',
         },
       });
       // module status mirror — back to DRAFT alongside the document
@@ -1647,7 +1669,7 @@ export class WorkflowService {
           action: 'RETURN', comment: `Auto-escalated to ${next.roleName} after ${hours}h pending`,
           previousStatus: 'PENDING_APPROVAL', newStatus: 'PENDING_APPROVAL',
           // P2-1 snapshot: the step the request sat on when the clock ran out
-          roleName: (current ?? next).roleName, workflowId: wf?.id,
+          roleName: (current ?? next).roleName, workflowId: wf?.id, commentVisibility: 'PUBLIC',
         },
       });
       await this.notifyApprovers(request.id, next.level, 'ESCALATED', `Escalated: ${request.docNumber}`, `Pending > ${hours}h at level 1`);

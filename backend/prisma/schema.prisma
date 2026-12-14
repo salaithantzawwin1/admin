@@ -710,6 +710,10 @@ model ApprovalAction {
   workflowId     String?            @db.Uuid
   /// P2-1 (D3) snapshot: the person this signature acts for (delegation / on-behalf)
   actingForId    String?            @db.Uuid
+  /// P3-8 (D17): PUBLIC (default for new rows) or INTERNAL — an internal
+  /// comment is hidden from the requester in the detail history. Old rows
+  /// are NULL and render as today (public).
+  commentVisibility String?          @db.VarChar(16)
   createdAt      DateTime           @default(now())
 
   request  RequestDocument @relation(fields: [requestId], references: [id], onDelete: Cascade)

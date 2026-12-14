@@ -29,6 +29,9 @@ export class UpdateRequestDto {
 
 export class ApprovalCommentDto {
   @IsOptional() @IsString() @MaxLength(2000) comment?: string;
+  /** P3-8 (D17): PUBLIC (default) or INTERNAL — internal comments are hidden
+   *  from the requester in the history. RETURN rejects INTERNAL. */
+  @IsOptional() @IsIn(['PUBLIC', 'INTERNAL']) commentVisibility?: string;
 }
 
 /** P1-6: cancelling always needs a written reason (spec S8). The reason is
@@ -166,17 +169,17 @@ export class WorkflowController {
 
   @Post('requests/:id/approve')
   approve(@Req() req, @Param('id') id: string, @Body() dto: ApprovalCommentDto) {
-    return this.workflow.approve(id, dto.comment, this.actor(req));
+    return this.workflow.approve(id, dto.comment, this.actor(req), dto.commentVisibility);
   }
 
   @Post('requests/:id/reject')
   reject(@Req() req, @Param('id') id: string, @Body() dto: ApprovalCommentDto) {
-    return this.workflow.reject(id, dto.comment, this.actor(req));
+    return this.workflow.reject(id, dto.comment, this.actor(req), dto.commentVisibility);
   }
 
   @Post('requests/:id/return')
   returnRequest(@Req() req, @Param('id') id: string, @Body() dto: ApprovalCommentDto) {
-    return this.workflow.returnToRequester(id, dto.comment, this.actor(req));
+    return this.workflow.returnToRequester(id, dto.comment, this.actor(req), dto.commentVisibility);
   }
 
   @Delete('requests/:id')
