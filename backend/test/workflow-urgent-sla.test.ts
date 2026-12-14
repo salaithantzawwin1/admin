@@ -185,6 +185,18 @@ async function main() {
     }
   });
 
+  await test('the legacy Level-1 cron no longer escalates purchase requests', async () => {
+    const prisma = makePrisma({ rows: [row({ id: 'pr-1', currentLevel: 1 })] });
+    const svc = makeService(prisma);
+    await svc.escalateStaleRequests();
+    const where = prisma.__calls.findManyArgs.where;
+    assert.deepStrictEqual(where.docType, { not: 'PURCHASE_REQUEST' }, 'PRs belong to the Urgent SLA, not this cron');
+    assert.strictEqual(where.currentLevel, 1, 'other doc types keep the L1 escalation');
+    assert.strictEqual(prisma.__calls.updates.length, 0, 'a PR row must never be moved by this cron');
+    assert.strictEqual(prisma.__calls.notify.length, 0);
+    assert.strictEqual(prisma.__calls.audits.length, 0);
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length > 0) {
     for (const f of failures) console.error(`  - ${f}`);

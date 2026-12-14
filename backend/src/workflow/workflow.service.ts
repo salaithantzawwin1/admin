@@ -1508,12 +1508,20 @@ export class WorkflowService {
     const hours = Number(process.env.ESCALATION_AFTER_HOURS || 72);
     const cutoff = new Date(Date.now() - hours * 3600 * 1000);
 
+    // P2-2 follow-up: a PURCHASE_REQUEST now has its own Urgent SLA clock that
+    // notifies without moving the level. This generic cron still SKIPS a level,
+    // so it must never touch a PR — two escalations on one request would
+    // contradict each other.
     const stale = await this.prisma.requestDocument.findMany({
-      where: { status: 'PENDING_APPROVAL', currentLevel: 1, escalated: false, submittedAt: { lt: cutoff } },
+      where: {
+        status: 'PENDING_APPROVAL', currentLevel: 1, escalated: false,
+        submittedAt: { lt: cutoff }, docType: { not: 'PURCHASE_REQUEST' },
+      },
       take: 50,
     });
 
     for (const request of stale) {
+      if (request.docType === 'PURCHASE_REQUEST') continue; // belt and braces
       // only escalate when the resolved workflow actually has a next level
       const wf = await this.workflowForRequest({ id: request.id, docType: request.docType, workflowId: request.workflowId });
       const current = (wf?.steps ?? []).find((s) => s.level === request.currentLevel);
