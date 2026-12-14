@@ -101,12 +101,12 @@ async function main() {
     assert.strictEqual(where.OR, undefined);
   });
 
-  await test('manage-only sees own + every APPROVED PR', async () => {
+  await test('manage-only sees own + every APPROVED/COMPLETED PR (P3-6)', async () => {
     const { prisma, whereSeen } = makeListPrisma();
     const svc = makeSvc(prisma);
     await svc.list({ page: 1, pageSize: 50, canReadAll: false, seeApprovedAll: true, actor: ACTOR });
     const where = whereSeen[0];
-    assert.deepStrictEqual(where.OR, [{ requesterId: 'u-1' }, { status: 'APPROVED' }]);
+    assert.deepStrictEqual(where.OR, [{ requesterId: 'u-1' }, { status: 'APPROVED' }, { status: 'COMPLETED' }]);
     assert.strictEqual(where.requesterId, undefined);
   });
 
@@ -141,6 +141,12 @@ async function main() {
     const svc = makeSvc(detailPrisma('APPROVED'));
     const res: any = await svc.byRequest('pr-1', { ...ACTOR, canReadAll: false, seeApprovedAll: true });
     assert.strictEqual(res.status, 'APPROVED');
+  });
+
+  await test('P3-6: manage-only opens a COMPLETED PR it does not own', async () => {
+    const svc = makeSvc(detailPrisma('COMPLETED'));
+    const res: any = await svc.byRequest('pr-1', { ...ACTOR, canReadAll: false, seeApprovedAll: true });
+    assert.strictEqual(res.status, 'COMPLETED');
   });
 
   await test('manage-only is still Forbidden on someone else\'s DRAFT', async () => {
