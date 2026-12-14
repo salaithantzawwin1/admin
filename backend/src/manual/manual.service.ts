@@ -55,6 +55,9 @@ export const MANUAL_VERSION_CAP = 50;
 /** Feedback inbox page size (commented votes per request, newest first). */
 export const MANUAL_FEEDBACK_PAGE = 200;
 
+/** Per-page feedback page size (one manual page's problem reports). */
+export const MANUAL_PAGE_FEEDBACK_PAGE = 100;
+
 export interface ManualFeedbackRow {
   id: string;
   helpful: boolean;
@@ -471,10 +474,12 @@ export class ManualService {
   /**
    * Reader feedback comments for one page, newest first (manage view).
    * Problem reports carry a comment; plain 👍/👎 votes have none and are
-   * counted on the chapters screen instead of listed here. Degrades to
-   * an empty list when the audit model is unavailable.
+   * counted on the chapters screen instead of listed here. Results are
+   * paged: pass the last row id you already have as `cursor` to load the
+   * next older page (same size). Degrades to an empty list when the
+   * audit model is unavailable.
    */
-  async listFeedback(slug: string): Promise<ManualFeedbackRow[]> {
+  async listFeedback(slug: string, cursor?: string): Promise<ManualFeedbackRow[]> {
     const section = await this.prisma.manualSection.findUnique({ where: { slug }, select: { id: true } });
     if (!section) throw new NotFoundException('Manual page not found');
     if (!this.prisma.auditLog?.findMany) return [];
@@ -488,8 +493,11 @@ export class ManualService {
           newValue: { path: ['comment'], not: Prisma.AnyNull },
         },
         select: { id: true, action: true, username: true, userId: true, createdAt: true, newValue: true },
-        orderBy: { createdAt: 'desc' },
-        take: 100,
+        // createdAt + id keeps paging stable when many rows share a timestamp
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: MANUAL_PAGE_FEEDBACK_PAGE,
+        // "load older": start after the last row the client already has
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       });
       const typed = rows as { id: string; action: string; username: string | null; userId: string | null; createdAt: Date; newValue: unknown }[];
       const names = await this.reporterNames(typed);

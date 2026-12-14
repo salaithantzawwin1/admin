@@ -74,6 +74,8 @@ export default function ManualManage() {
   const [feedbackRows, setFeedbackRows] = useState<FeedbackRow[]>([]);
   const [feedbackLoading, setFeedbackLoading] = useState(false);
   const [feedbackError, setFeedbackError] = useState('');
+  const [feedbackCursor, setFeedbackCursor] = useState<string | null>(null);
+  const [feedbackHasMore, setFeedbackHasMore] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [inboxRows, setInboxRows] = useState<FeedbackRow[]>([]);
   const [inboxLoading, setInboxLoading] = useState(false);
@@ -145,15 +147,30 @@ export default function ManualManage() {
     }
   };
 
+  /** Page size for one page's problem reports (server: MANUAL_PAGE_FEEDBACK_PAGE). */
+  const FEEDBACK_PAGE = 100;
+
+  const loadFeedbackPage = (slug: string, cursor: string | null, append: boolean) => {
+    const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+    setFeedbackLoading(true);
+    api<FeedbackRow[]>(`/manual/manage/sections/${encodeURIComponent(slug)}/feedback${q}`)
+      .then((res) => {
+        setFeedbackRows((prev) => (append ? [...prev, ...res] : res));
+        setFeedbackHasMore(res.length >= FEEDBACK_PAGE);
+        if (res.length > 0) setFeedbackCursor(res[res.length - 1].id);
+        setFeedbackError('');
+      })
+      .catch((e) => setFeedbackError((e as Error).message || 'မဖတ်နိုင်ပါ'))
+      .finally(() => setFeedbackLoading(false));
+  };
+
   const openFeedback = (row: Row) => {
     setFeedbackFor(row);
     setFeedbackRows([]);
+    setFeedbackCursor(null);
+    setFeedbackHasMore(false);
     setFeedbackError('');
-    setFeedbackLoading(true);
-    api<FeedbackRow[]>(`/manual/manage/sections/${encodeURIComponent(row.slug)}/feedback`)
-      .then(setFeedbackRows)
-      .catch((e) => setFeedbackError((e as Error).message || 'မဖတ်နိုင်ပါ'))
-      .finally(() => setFeedbackLoading(false));
+    loadFeedbackPage(row.slug, null, false);
   };
 
   /** Page size for the all-pages inbox (server: MANUAL_FEEDBACK_PAGE). */
@@ -471,6 +488,18 @@ export default function ManualManage() {
                   </li>
                 ))}
               </ul>
+            )}
+            {!feedbackLoading && !feedbackError && feedbackHasMore && (
+              <div className="mt-2 flex justify-center">
+                <Button variant="ghost" onClick={() => feedbackFor && loadFeedbackPage(feedbackFor.slug, feedbackCursor, true)}>
+                  ↓ ပိုဟောင်း ကြည့် (Load older)
+                </Button>
+              </div>
+            )}
+            {!feedbackLoading && feedbackRows.length > 0 && (
+              <p className="mt-2 text-center text-[11px] text-gray-400">
+                ပြသနေသည် {feedbackRows.length} ခု{feedbackHasMore ? ' · နောက်ထပ် ရှိသေးသည်' : ' · အားလုံး ပြပြီး'}
+              </p>
             )}
           </div>
         </Modal>

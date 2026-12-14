@@ -578,3 +578,28 @@ production). Production deploy still needs separate approval.**
   Screenshot docs/screenshots/manual-inbox-load-older.png. The 210
   seeded comments were deleted from the test DB afterwards (2 feedback
   rows left). Production :80 untouched.
+
+## Follow-up: "load older" paging in the per-page Feedback modal (Testing DONE)
+
+- The per-page Feedback modal still read 100 commented rows, so a
+  page with more than 100 problem reports hid the older ones.
+  listFeedback(slug, cursor?) now pages like the inbox:
+  orderBy [{createdAt desc}, {id desc}], take
+  MANUAL_PAGE_FEEDBACK_PAGE (100), cursor + skip 1.
+  GET /manual/manage/sections/:slug/feedback?cursor=<id> serves the
+  next older page (plain array; a short page means the end).
+- The modal got the same controls as the inbox:
+  "↓ ပိုဟောင်း ကြည့် (Load older)" while a full page came back, rows
+  appended, and the "ပြသနေသည် N ခု · နောက်ထပ် ရှိသေးသည် / အားလုံး ပြပြီး"
+  footer.
+- Checks: manual.test.ts 91 checks, 0 failed (5 new per-page paging
+  checks: 100 rows, next 100, last 8, 208 unique ids, oldest report
+  reachable). Frontend typecheck passes.
+- Real DB proof on :8030: 105 marked comments seeded on the
+  car-request page. API: page 1 = 100 (PAGE PAGING TEST #105 .. #6),
+  cursor page 2 = 5 (#1). UI: modal opens with 100 rows + button, one
+  click appends to 105, the oldest report is visible, button gone.
+  Badge (106). Screenshot
+  docs/screenshots/manual-page-feedback-load-older.png. The 105
+  seeded comments were deleted from the test DB afterwards (2 feedback
+  rows left). Production :80 untouched.

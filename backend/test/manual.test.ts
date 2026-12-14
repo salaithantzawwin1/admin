@@ -412,6 +412,18 @@ async function main() {
   check(allIds.size === page1.length + page2.length, 'pages do not overlap');
   check([...page1, ...page2].some((r: any) => r.comment === 'paged problem 0'), 'the oldest seeded report is reachable via the cursor');
 
+  // Per-page feedback pages too: 100 rows per page, then the cursor.
+  // car-request has 208 commented rows at this point (3 early + 205 paged).
+  const fp1 = await svc.listFeedback('car-request');
+  check(fp1.length === 100, `per-page feedback fills 100 rows (got ${fp1.length})`);
+  const fp2 = await svc.listFeedback('car-request', fp1[fp1.length - 1].id);
+  check(fp2.length === 100, `per-page cursor returns the next 100 (got ${fp2.length})`);
+  const fp3 = await svc.listFeedback('car-request', fp2[fp2.length - 1].id);
+  check(fp3.length === 8, `per-page last page holds the rest (got ${fp3.length})`);
+  const fpIds = new Set([...fp1, ...fp2, ...fp3].map((r: any) => r.id));
+  check(fpIds.size === 208, `per-page pages do not overlap (got ${fpIds.size} unique)`);
+  check(fp3.some((r: any) => r.comment === 'clear'), 'per-page last page reaches the oldest report');
+
   // retention cap (#5): 55 more distinct saves keep at most 50 versions
   const carId = ROWS.find((r: any) => r.slug === 'car-request')!.id;
   for (let i = 0; i < 55; i++) {
