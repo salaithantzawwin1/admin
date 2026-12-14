@@ -121,17 +121,70 @@ Data repair (SQL run on production 2026-12-14, after a backup):
 
 ## Step F — reader
 
+**Status: DONE on Testing :8030 (commit `3a5bce7`, pushed; not on
+production).**
+
 - Reader shows pictures. `whitespace-pre-wrap` is removed only after the
   dry-run count above (0 rows today).
+- Both announcement readers (employee detail and admin detail) dropped the
+  `whitespace-pre-wrap` class; pictures render through `.rich-content`.
+- Before/after screenshots for the reader change are in
+  `docs/screenshots/` (`e26-reader-before.png`, `e26-reader-after.png`).
 
 ## Step G — search column
 
+**Status: DONE on Testing :8030 (commit `3a5bce7`, pushed; not on
+production).**
+
 - Add plain-text column to announcements, backfill from `htmlToText`,
   index it, search it in `listAll`.
+- `searchText` holds `htmlToText(content)`. `create()`/`update()` keep it in
+  sync from the same sanitized body. Migration
+  `20261215090000_ann_code_at_publish_search_text` backfills it and adds
+  `announcements_searchText_idx`. `listAll` search matches `searchText`
+  instead of the HTML markup.
+
+## Step 2 — ANN code at publish (status)
+
+**Status: DONE on Testing :8030 (commit `3a5bce7`, pushed; not on
+production).**
+
+- `code` is nullable, unique kept. `create()` takes no number.
+- `publish()` and the lifecycle cron claim the code and the status in one
+  atomic `updateMany`, before `deliverPublished`. The scheduled rollback
+  clears a never-delivered code.
+- Verified on :8030: a scheduled notice claimed `ANN-202612-0060` at cron
+  publish; the `ANNOUNCEMENT_PUBLISHED` audit (`via: schedule`) and the
+  `ANNOUNCEMENT_PHOTOS_TELEGRAM` audit both carry the code, and a chat-send
+  row was recorded. Manual publish verified the same way (`ANN-202612-0059`).
 
 ## Step E (26) — final checks
 
-- Full test run, then your approval before any production deploy.
+**Status: DONE 2026-12-14 on Testing :8030. Production deploy still needs
+separate approval — nothing was deployed to production.**
+
+- Full backend suite (`backend/test/*.test.ts`, 109 files) run on the
+  server: 88 pass, 5 pre-existing failures outside announcements
+  (`car-odometer-pending-photo`, `car-panel-requester-delay`,
+  `latest-guard-shared`, `messages-composer-answerable`,
+  `telegram-odo-reject-templates` — all source-pin checks on unrelated
+  pages; these fail on the base commit too and are not caused by this
+  plan), and 15 files marked skip by the runner because they print a
+  `SKIP` line (each still reports 0 failed checks).
+- One failure WAS caused by Step 2 and is fixed in this commit:
+  `announcement-escalation` (F9 cases) — its fake Prisma returned
+  `count: 0` for every `updateMany`, so the new atomic publish claim read
+  as "already published by someone else". The fake now honours the claim
+  (`status in [DRAFT, SCHEDULED]`, applies the claimed data) and mints the
+  code through a numbering double. Suite: 16 passed, 0 failed.
+- Announcement-relevant suites all pass: attachments 16, chat-sends 6,
+  draft-cleanup 14, end-date 16, escalation 16, inbound-capture 12,
+  list-order 5, mine-pagination 7, mine-visibility 8, past-fifty 6,
+  read-stats 7, scheduled-publish 5, manual 51, security 25,
+  media-ticket 14, ticket-path-upload 10.
+- Step F/G/Step 2 were also verified live on :8030 (draft has null code and
+  a filled `searchText`; publish claims the code; search finds the body
+  text; reader no longer carries `whitespace-pre-wrap`).
 
 ## Manual QA checklist (for every UI commit, with screenshots)
 

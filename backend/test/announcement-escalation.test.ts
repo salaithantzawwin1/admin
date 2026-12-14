@@ -69,15 +69,27 @@ function makeService(opts: {
   const bound = opts.bound ?? [];
   const audience = opts.audience ?? ['u-1', 'u-2', 'u-3'];
 
+  const state = { row: row({ status: 'DRAFT', code: null }) };
   const prisma: any = {
     announcement: {
-      findUnique: async () => row(),
+      findUnique: async () => state.row,
       findMany: async () => [row()],
       // Prisma ignores `undefined` fields and returns the merged row — mimic that,
       // otherwise a partial update would blank every field it did not mention
       update: async ({ data }: any) =>
         row(Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined))),
-      updateMany: async () => ({ count: 0 }),
+      // Step 2 changed publish() to an atomic updateMany claim (status in
+      // [DRAFT, SCHEDULED] -> PUBLISHED, code claimed in the same write).
+      // The fake keeps one mutable row: the claim applies only while the row
+      // still matches the where clause, and later reads then see PUBLISHED
+      // with the claimed code — the same contract the real database gives.
+      updateMany: async ({ where, data }: any) => {
+        const cur = state.row;
+        const ok = !where.status || (Array.isArray(where.status.in) ? where.status.in.includes(cur.status) : cur.status === where.status);
+        if (!ok) return { count: 0 };
+        if (data) Object.assign(state.row, data);
+        return { count: 1 };
+      },
     },
     announcementRead: {
       findMany: async () => acked.map((userId) => ({ announcementId: ANN, userId, ackAt: new Date() })),
@@ -125,7 +137,10 @@ function makeService(opts: {
     },
   };
 
-  const svc: any = new AnnouncementsService(prisma, {} as any, notifications, audit, telegram);
+  // publish() claims the ANN number through NumberingService (Step 2) —
+  // the test double mints the same code the row helper carries.
+  const numbering = { next: async () => 'ANN-202611-0007' };
+  const svc: any = new AnnouncementsService(prisma, numbering as any, notifications, audit, telegram);
   svc.audienceIds = async () => audience;
   return { svc, calls };
 }
@@ -209,7 +224,8 @@ async function main() {
 
   await test('F9: publish skips the Telegram mirror (the card replaces it)', async () => {
     const { svc, calls } = makeService({ bound: ['u-1'] });
-    svc.prisma.announcement.findUnique = async () => row({ status: 'DRAFT' });
+    // the fake row starts DRAFT with no code; the atomic claim in publish()
+    // flips it to PUBLISHED in the same write (Step 2)
     await svc.publish(ANN, { userId: 'admin', username: 'admin' });
     assert.strictEqual(calls.notifyMany.length, 1);
     assert.strictEqual(calls.notifyMany[0].data.skipTelegram, true, 'no duplicate DM');
@@ -218,7 +234,6 @@ async function main() {
 
   await test('F9: a failed card falls back to plain text so the chat is not left silent', async () => {
     const { svc, calls } = makeService({ bound: ['u-1'] });
-    svc.prisma.announcement.findUnique = async () => row({ status: 'DRAFT' });
     svc.telegram.sendAnnouncementCard = async () => {
       throw new Error('telegram 400');
     };
