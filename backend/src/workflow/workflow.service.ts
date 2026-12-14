@@ -205,6 +205,19 @@ export class WorkflowService {
         },
       };
     }
+    // P2-5: a BRANCH_HEAD step with no head for the branch would strand the
+    // top band. Administration signs it on the branch head's behalf — recorded.
+    if (workflow.steps.some((s) => s.roleName === 'BRANCH_HEAD')) {
+      const branchHeads = await this.branchHeadUserIds(request.departmentId);
+      if (branchHeads.length === 0) {
+        return {
+          fallback: {
+            code: 'BRANCH_HEAD_MISSING',
+            reason: 'No Branch Head is set for this branch — Administration signs the Branch Head step on the branch head’s behalf',
+          },
+        };
+      }
+    }
     return {};
   }
 
@@ -236,8 +249,8 @@ export class WorkflowService {
    * holder does not act. A null stamp means "not routed yet", so the first
    * head holds it; that keeps single-head and old in-flight data unchanged.
    */
-  private async headHolder(departmentId: string | null | undefined, stamped: string | null | undefined): Promise<string | null> {
-    const heads = departmentId ? await this.departmentHeadUserIds(departmentId) : [];
+  private async headHolder(roleName: string, departmentId: string | null | undefined, stamped: string | null | undefined): Promise<string | null> {
+    const heads = departmentId ? await this.headUserIdsForStep(roleName, departmentId) : [];
     if (stamped && heads.includes(stamped)) return stamped;
     return heads[0] ?? null;
   }
@@ -338,8 +351,8 @@ export class WorkflowService {
     // told only when advanceHeadTurns() passes the step on. Administration keeps
     // its on-behalf coverage.
     let holderIds: string[];
-    if (step.roleName === 'DEPARTMENT_HEAD') {
-      const heads = request?.departmentId ? await this.departmentHeadUserIds(request.departmentId) : [];
+    if (this.isOrgHeadStep(step.roleName)) {
+      const heads = request?.departmentId ? await this.headUserIdsForStep(step.roleName, request.departmentId) : [];
       // stamp the turn so the handoff clock has a start (a request that already
       // carries a valid holder keeps it — this is the same body for that person)
       if (request?.departmentId) {
@@ -394,10 +407,10 @@ export class WorkflowService {
     // Department Head steps are department-scoped: only that department's head,
     // plus Administration (on-behalf) and SYSTEM_ADMIN, can act.
     // only the head on turn can act, so only that head's card is fanned out
-    const headOnTurn = step.roleName === 'DEPARTMENT_HEAD'
-      ? await this.headHolder(request.departmentId, request.headTurnUserId)
+    const headOnTurn = this.isOrgHeadStep(step.roleName)
+      ? await this.headHolder(step.roleName, request.departmentId, request.headTurnUserId)
       : null;
-    const holderIds: string[] = step.roleName === 'DEPARTMENT_HEAD'
+    const holderIds: string[] = this.isOrgHeadStep(step.roleName)
       ? [
           ...(headOnTurn ? [headOnTurn] : []),
           ...(await this.prisma.userRole.findMany({
@@ -433,6 +446,40 @@ export class WorkflowService {
   private async isHeadOf(userId: string, departmentId: string | null | undefined): Promise<boolean> {
     if (!departmentId) return false;
     return (await this.departmentHeadUserIds(departmentId)).includes(userId);
+  }
+
+  /**
+   * P2-5 (Req 7 / ND-2): steps whose approver comes from the org tree rather
+   * than from a role holder. DEPARTMENT_HEAD resolves the department chain
+   * (own → parent → branch fallback); BRANCH_HEAD resolves the heads of the
+   * branch the requester's department sits in, so the top band can name that
+   * step explicitly instead of relying on the fallback.
+   */
+  private isOrgHeadStep(roleName: string): boolean {
+    return roleName === 'DEPARTMENT_HEAD' || roleName === 'BRANCH_HEAD';
+  }
+
+  /** Who may sign this org-head step for that department, primary first. */
+  private async headUserIdsForStep(roleName: string, departmentId: string): Promise<string[]> {
+    if (roleName === 'BRANCH_HEAD') return this.branchHeadUserIds(departmentId);
+    return this.departmentHeadUserIds(departmentId);
+  }
+
+  private async branchHeadUserIds(departmentId: string): Promise<string[]> {
+    if (this.heads?.branchHeadUserIds) return this.heads.branchHeadUserIds(departmentId);
+    return [];
+  }
+
+  /** Departments inside a branch this user heads. */
+  private async branchScopeDepartmentIds(userId: string): Promise<string[]> {
+    if (this.heads?.branchHeadDepartmentIds) return this.heads.branchHeadDepartmentIds(userId);
+    return [];
+  }
+
+  /** May this user sign this org-head step for that department? */
+  private async isOrgHeadOf(roleName: string, userId: string, departmentId: string | null | undefined): Promise<boolean> {
+    if (!departmentId) return false;
+    return (await this.headUserIdsForStep(roleName, departmentId)).includes(userId);
   }
 
   // ---------- CRUD ----------
@@ -944,17 +991,18 @@ export class WorkflowService {
     // A Department Head step is signed by the chosen head of the requester's
     // department (parent / branch fallback included) — no DEPARTMENT_HEAD role
     // needed — or by the Administration office on that head's behalf.
-    const isHeadStep = step.roleName === 'DEPARTMENT_HEAD';
+    // P2-5: BRANCH_HEAD steps use the same machinery, resolved from the branch.
+    const isHeadStep = this.isOrgHeadStep(step.roleName);
     const isAdministration = roles.includes('ADMINISTRATION');
     const isSuperadmin = roles.includes('SYSTEM_ADMIN');
     // Sequential head routing: one head holds the step at a time. The first head
     // with an active account holds it; a backup holds it only after the handoff
     // clock passed it on, so a backup cannot sign early.
-    const onTurn = isHeadStep ? await this.headHolder(request.departmentId, request.headTurnUserId) : null;
+    const onTurn = isHeadStep ? await this.headHolder(step.roleName, request.departmentId, request.headTurnUserId) : null;
     const isChosenHead = isHeadStep && onTurn !== null && onTurn === actor.userId;
     const actsForHead = isHeadStep && isAdministration && !isChosenHead && !isSuperadmin;
     // a resolved head who is not on turn yet gets a clear reason, not "requires role"
-    if (isHeadStep && !isSuperadmin && !isAdministration && !isChosenHead && (await this.isHeadOf(actor.userId, request.departmentId))) {
+    if (isHeadStep && !isSuperadmin && !isAdministration && !isChosenHead && (await this.isOrgHeadOf(step.roleName, actor.userId, request.departmentId))) {
       throw new ForbiddenException('Another head holds this step right now — it passes to you if they do not act');
     }
     let actingFor: string | null = null; // delegation: approve on behalf of
@@ -976,11 +1024,11 @@ export class WorkflowService {
       if (delegateUserRoles.length > 0) {
         const delegatorId = delegateUserRoles[0].userId;
         // a delegated head keeps that head's department scope
-        if (step.roleName === 'DEPARTMENT_HEAD' && !(await this.isHeadOf(delegatorId, request.departmentId))) {
+        if (this.isOrgHeadStep(step.roleName) && !(await this.isOrgHeadOf(step.roleName, delegatorId, request.departmentId))) {
           throw new ForbiddenException('Department Head approval is limited to that head\u2019s own department');
         }
         // a delegation is only good while the delegator holds the step
-        if (step.roleName === 'DEPARTMENT_HEAD' && onTurn !== delegatorId) {
+        if (this.isOrgHeadStep(step.roleName) && onTurn !== delegatorId) {
           throw new ForbiddenException('Only the head who holds this step can delegate it right now');
         }
         actingFor = delegatorId;
@@ -1088,11 +1136,11 @@ export class WorkflowService {
     // Department Head steps are department-scoped (parent and branch heads
     // included) and signable without the DEPARTMENT_HEAD role;
     // Administration signs on the head's behalf.
-    const isHeadStep = step.roleName === 'DEPARTMENT_HEAD';
+    const isHeadStep = this.isOrgHeadStep(step.roleName);
     // only the head on turn may reject or return the request
-    const onTurn = isHeadStep ? await this.headHolder(request.departmentId, request.headTurnUserId) : null;
+    const onTurn = isHeadStep ? await this.headHolder(step.roleName, request.departmentId, request.headTurnUserId) : null;
     const isChosenHead = isHeadStep && onTurn !== null && onTurn === actor.userId;
-    if (isHeadStep && !isSuperadmin && !isAdministration && !isChosenHead && (await this.isHeadOf(actor.userId, request.departmentId))) {
+    if (isHeadStep && !isSuperadmin && !isAdministration && !isChosenHead && (await this.isOrgHeadOf(step.roleName, actor.userId, request.departmentId))) {
       throw new ForbiddenException('Another head holds this step right now — it passes to you if they do not act');
     }
 
@@ -1114,11 +1162,11 @@ export class WorkflowService {
         where: { userId: { in: delegations }, role: { name: step.roleName } },
       });
       if (delegateUserRoles.length > 0) {
-        if (step.roleName === 'DEPARTMENT_HEAD' && !(await this.isHeadOf(delegateUserRoles[0].userId, request.departmentId))) {
+        if (this.isOrgHeadStep(step.roleName) && !(await this.isOrgHeadOf(step.roleName, delegateUserRoles[0].userId, request.departmentId))) {
           throw new ForbiddenException('Department Head approval is limited to that head\u2019s own department');
         }
         // a delegation is only good while the delegator holds the step
-        if (step.roleName === 'DEPARTMENT_HEAD' && onTurn !== delegateUserRoles[0].userId) {
+        if (this.isOrgHeadStep(step.roleName) && onTurn !== delegateUserRoles[0].userId) {
           throw new ForbiddenException('Only the head who holds this step can delegate it right now');
         }
         return { workflow, step, actingForId: delegateUserRoles[0].userId };
@@ -1235,8 +1283,8 @@ export class WorkflowService {
         // Department Head steps belong to the requester's own department: only
         // that head and the Administration office (which signs on their behalf)
         // are told — other departments' heads never had this request anyway.
-        const onTurn = step.roleName === 'DEPARTMENT_HEAD' ? await this.headHolder(request.departmentId, request.headTurnUserId) : null;
-        const holderIds: string[] = step.roleName === 'DEPARTMENT_HEAD'
+        const onTurn = this.isOrgHeadStep(step.roleName) ? await this.headHolder(step.roleName, request.departmentId, request.headTurnUserId) : null;
+        const holderIds: string[] = this.isOrgHeadStep(step.roleName)
           ? [
               ...(onTurn ? [onTurn] : []),
               ...(await this.prisma.userRole.findMany({
@@ -1400,6 +1448,20 @@ export class WorkflowService {
       }
       return myHeadScopes;
     };
+    // P2-5: a BRANCH_HEAD step looks at the departments inside a branch this
+    // reader heads — separate from the department-head scope, so a dept head
+    // never sees a branch step (and the reverse).
+    let myBranchScopes: string[] | undefined;
+    const branchScopes = async () => {
+      if (myBranchScopes === undefined) {
+        const ids = new Set<string>();
+        for (const owner of [actor.userId, ...delegations.map((d) => d.fromUserId)]) {
+          for (const dept of await this.branchScopeDepartmentIds(owner)) ids.add(dept);
+        }
+        myBranchScopes = [...ids];
+      }
+      return myBranchScopes;
+    };
     // Who can be on turn for this reader: themselves and any head they hold an
     // active delegation for. A head step shows in the inbox only for that id —
     // a backup sees it after advanceHeadTurns() passes the step on.
@@ -1422,14 +1484,15 @@ export class WorkflowService {
         const role = step.roleName as string;
         const viaRole = allRoles.includes(role);
         // Administration covers Department Head steps — signed on the head's behalf.
-        const viaAdministration = role === 'DEPARTMENT_HEAD' && isAdministration;
+        const viaAdministration = this.isOrgHeadStep(role) && isAdministration;
         // a chosen head signs without the role, so their head step belongs here
-        const viaHead = role === 'DEPARTMENT_HEAD' && !seesAllDepartments && (await headScopes()).length > 0;
+        const viaHead = this.isOrgHeadStep(role) && !seesAllDepartments
+          && (await (role === 'BRANCH_HEAD' ? branchScopes() : headScopes())).length > 0;
         if (!(isSuperadmin || viaRole || viaAdministration || viaHead)) continue;
         // Department-level approval is scoped to the request's own department,
         // so the TPT head never sees (or signs) a CY request.
-        if (role === 'DEPARTMENT_HEAD' && !seesAllDepartments) {
-          const scopes = await headScopes();
+        if (this.isOrgHeadStep(role) && !seesAllDepartments) {
+          const scopes = await (role === 'BRANCH_HEAD' ? branchScopes() : headScopes());
           if (scopes.length === 0) continue;
           or.push({
             docType: docType as RequestDocType,
@@ -1462,11 +1525,12 @@ export class WorkflowService {
         if (!step) continue;
         const role = step.roleName as string;
         const viaRole = allRoles.includes(role);
-        const viaAdministration = role === 'DEPARTMENT_HEAD' && isAdministration;
-        const viaHead = role === 'DEPARTMENT_HEAD' && !seesAllDepartments && (await headScopes()).length > 0;
+        const viaAdministration = this.isOrgHeadStep(role) && isAdministration;
+        const viaHead = this.isOrgHeadStep(role) && !seesAllDepartments
+          && (await (role === 'BRANCH_HEAD' ? branchScopes() : headScopes())).length > 0;
         if (!(isSuperadmin || viaRole || viaAdministration || viaHead)) continue;
-        if (role === 'DEPARTMENT_HEAD' && !seesAllDepartments) {
-          const scopes = await headScopes();
+        if (this.isOrgHeadStep(role) && !seesAllDepartments) {
+          const scopes = await (role === 'BRANCH_HEAD' ? branchScopes() : headScopes());
           if (!doc.departmentId || !scopes.includes(doc.departmentId)) continue;
           // sequential routing: a backup sees it only after the step passes on
           if (doc.headTurnUserId && !onTurnIds.includes(doc.headTurnUserId)) continue;
@@ -1642,8 +1706,8 @@ export class WorkflowService {
     for (const request of waiting) {
       const wf = await this.workflowForRequest({ id: request.id, docType: request.docType, workflowId: request.workflowId });
       const step = wf?.steps.find((s) => s.level === request.currentLevel);
-      if (!step || step.roleName !== 'DEPARTMENT_HEAD') continue;
-      const heads = request.departmentId ? await this.departmentHeadUserIds(request.departmentId) : [];
+      if (!step || !this.isOrgHeadStep(step.roleName)) continue;
+      const heads = request.departmentId ? await this.headUserIdsForStep(step.roleName, request.departmentId) : [];
       const current = request.headTurnUserId && heads.includes(request.headTurnUserId) ? request.headTurnUserId : heads[0];
       if (!current) continue;
       const next = heads[heads.indexOf(current) + 1];
@@ -1685,8 +1749,8 @@ export class WorkflowService {
       if (!request.departmentId) continue;
       const wf = await this.workflowForRequest({ id: request.id, docType: request.docType, workflowId: request.workflowId });
       const step = wf?.steps.find((s) => s.level === request.currentLevel);
-      if (!step || step.roleName !== 'DEPARTMENT_HEAD') continue;
-      const heads = await this.departmentHeadUserIds(request.departmentId);
+      if (!step || !this.isOrgHeadStep(step.roleName)) continue;
+      const heads = await this.headUserIdsForStep(step.roleName, request.departmentId);
       if (!heads[0]) continue;
       await this.prisma.requestDocument.update({
         where: { id: request.id },

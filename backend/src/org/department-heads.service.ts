@@ -44,6 +44,27 @@ export class DepartmentHeadsService {
     return this.resolveWithSource(snapshot, departmentId);
   }
 
+  /**
+   * P2-5 (ND-2): active heads of the branch this department sits in, primary
+   * first, then the BranchHead backups. A chosen branch head does not need the
+   * BRANCH_HEAD role, exactly like a chosen department head.
+   */
+  async branchHeadUserIds(departmentId: string): Promise<string[]> {
+    const snapshot = await this.load();
+    return this.branchHeads(snapshot, departmentId);
+  }
+
+  /** Departments inside a branch this user heads — the branch-step inbox scope. */
+  async branchHeadDepartmentIds(userId: string): Promise<string[]> {
+    const snapshot = await this.load();
+    return [...snapshot.departments.keys()].filter((id) => this.branchHeads(snapshot, id).includes(userId));
+  }
+
+  private branchHeads(snapshot: Snapshot, departmentId: string): string[] {
+    const dept = snapshot.departments.get(departmentId);
+    return dept?.branchId ? (snapshot.branchHeads.get(dept.branchId) ?? []) : [];
+  }
+
   /** Departments this user is a resolved head of — the exact inbox scope. */
   async headDepartmentIds(userId: string): Promise<string[]> {
     const snapshot = await this.load();

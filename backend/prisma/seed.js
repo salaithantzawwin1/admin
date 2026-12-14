@@ -15,6 +15,7 @@ const ROLES = [
   ['SYSTEM_ADMIN', 'System Administrator - full technical control'],
   ['ADMINISTRATION', 'Administration office - processes admin requests'],
   ['DEPARTMENT_HEAD', 'Reviews and approves department requests'],
+  ['BRANCH_HEAD', 'Signs the top-band purchase requests for a branch'],
   ['PURCHASING', 'Handles quotations, vendors and POs'],
   ['FINANCE', 'Views purchase/invoice/payment information'],
   ['MANAGEMENT', 'Approves high-value requests, views reports'],
@@ -102,9 +103,11 @@ async function seedWorkflows() {
       bounds: { minAmount: 10000001 },
       steps: [
         [1, 'DEPARTMENT_HEAD'],
-        [2, 'ADMINISTRATION'],
-        [3, 'FINANCE'],
-        [4, 'MANAGEMENT'],
+        // ND-2 (P2-5): the top band names the branch head explicitly
+        [2, 'BRANCH_HEAD'],
+        [3, 'ADMINISTRATION'],
+        [4, 'FINANCE'],
+        [5, 'MANAGEMENT'],
       ],
     },
   ];

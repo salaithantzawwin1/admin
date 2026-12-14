@@ -5,6 +5,7 @@ export const ROLE_LABELS: Record<string, string> = {
   SYSTEM_ADMIN: 'System Admin',
   ADMINISTRATION: 'Administration',
   DEPARTMENT_HEAD: 'Dept Head',
+  BRANCH_HEAD: 'Branch Head',
   PURCHASING: 'Purchasing',
   FINANCE: 'Finance',
   MANAGEMENT: 'Management',
@@ -15,7 +16,7 @@ export const roleLabel = (r: string) => ROLE_LABELS[r] ?? r;
 
 /** Stable badge order (power first, Employee last) so every row reads the same way.
  *  The API returns roles in unpredictable insertion order. */
-const ROLE_ORDER = ['SYSTEM_ADMIN', 'ADMINISTRATION', 'DEPARTMENT_HEAD', 'MANAGEMENT', 'FINANCE', 'PURCHASING', 'MAINTENANCE_COORDINATOR', 'EMPLOYEE'];
+const ROLE_ORDER = ['SYSTEM_ADMIN', 'ADMINISTRATION', 'DEPARTMENT_HEAD', 'BRANCH_HEAD', 'MANAGEMENT', 'FINANCE', 'PURCHASING', 'MAINTENANCE_COORDINATOR', 'EMPLOYEE'];
 export const sortedRoles = (roles: string[]) =>
   [...roles].sort((a, b) => (ROLE_ORDER.indexOf(a) + 1 || 99) - (ROLE_ORDER.indexOf(b) + 1 || 99) || a.localeCompare(b));
 

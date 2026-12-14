@@ -36,6 +36,7 @@ const SUITES = [
   'workflow-amount-routing',
   'workflow-inbox',
   'workflow-urgent-sla',
+  'workflow-branch-head',
   'department-heads',
   'purchase-orders',
   'invoices',

@@ -48,7 +48,7 @@ interface IssuedItem {
   issuedBy: string;
 }
 
-const ROLES = ['SYSTEM_ADMIN', 'ADMINISTRATION', 'DEPARTMENT_HEAD', 'PURCHASING', 'FINANCE', 'MANAGEMENT', 'MAINTENANCE_COORDINATOR', 'EMPLOYEE'];
+const ROLES = ['SYSTEM_ADMIN', 'ADMINISTRATION', 'DEPARTMENT_HEAD', 'BRANCH_HEAD', 'PURCHASING', 'FINANCE', 'MANAGEMENT', 'MAINTENANCE_COORDINATOR', 'EMPLOYEE'];
 
 /** One page of the directory — a view size, not a ceiling on the head-count. */
 const PAGE_SIZE = 25;

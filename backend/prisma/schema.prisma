@@ -18,6 +18,9 @@ enum RoleName {
   SYSTEM_ADMIN
   ADMINISTRATION
   DEPARTMENT_HEAD
+  /// P2-5 (ND-2): explicitly signs the top purchase band; resolved from the
+  /// branch the requester's department sits in (Branch.headEmployeeId + backups)
+  BRANCH_HEAD
   PURCHASING
   FINANCE
   MANAGEMENT

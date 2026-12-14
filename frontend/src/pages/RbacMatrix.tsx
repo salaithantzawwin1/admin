@@ -88,6 +88,7 @@ const ROLE_LABELS: Record<string, string> = {
   SYSTEM_ADMIN: 'System Admin',
   ADMINISTRATION: 'Administration',
   DEPARTMENT_HEAD: 'Dept Head',
+  BRANCH_HEAD: 'Branch Head',
   MANAGEMENT: 'Management',
   MAINTENANCE_COORDINATOR: 'Maintenance Coord.',
   PURCHASING: 'Purchasing',
