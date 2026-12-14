@@ -349,35 +349,31 @@ export class ProcurementService {
     });
   }
 
-  /** Gate fields for a create/update payload (recomputed from the new lines). */
-  private itGateFor(items: { category?: string | null }[]): { itReviewRequired: boolean; itReviewStatus: string } {
-    const required = this.itReviewTrigger(items.map((i) => i.category));
-    return { itReviewRequired: required, itReviewStatus: required ? 'PENDING' : 'NOT_REQUIRED' };
-  }
-
   /**
-   * P3-1 gate fix: the ONLY transition rule when an existing PR's lines
-   * change. The Category set (the multiset of line categories) is what was
-   * approved — if the new set equals the old set the gate keeps its status
-   * (an APPROVED gate survives pricing, a Category confirm, and a draft
-   * edit that touches no category). A different set re-runs the trigger:
-   * still IT lines -> PENDING for a fresh review, no IT lines -> cleared.
-   * RETURNED stays RETURNED on an unchanged set (the requester edits only
-   * after acting on the RETURN — the edit then changes the lines, which
-   * re-triggers).
+   * P3-1 gate — the ONLY gate rule for every line change (create, pricing,
+   * category confirm/correct, draft edit). `before` is null only on create.
+   * The Category set (the multiset of line categories) is what IT approved:
+   * an unchanged set keeps the current gate (APPROVED survives pricing or a
+   * category confirm; RETURNED survives an edit that does not act on it).
+   * A changed set — or a create — re-runs the trigger: IT lines -> PENDING
+   * for a fresh review, no IT lines -> NOT_REQUIRED.
    */
-  private itGateAfter(
-    before: { category?: string | null }[],
+  private itGate(
+    before: { category?: string | null }[] | null,
     after: { category?: string | null }[],
-    current: { itReviewRequired: boolean; itReviewStatus: string },
+    current?: { itReviewRequired: boolean; itReviewStatus: string },
   ): { itReviewRequired: boolean; itReviewStatus: string } {
-    const norm = (items: { category?: string | null }[]) =>
-      items.map((i) => (i.category ?? '').trim()).sort();
-    const a = norm(before);
-    const b = norm(after);
-    const sameSet = a.length === b.length && a.every((v, i) => v === b[i]);
-    if (sameSet && current.itReviewRequired) return { itReviewRequired: true, itReviewStatus: current.itReviewStatus };
-    return this.itGateFor(after);
+    if (before && current?.itReviewRequired) {
+      const norm = (items: { category?: string | null }[]) =>
+        items.map((x) => (x.category ?? '').trim()).sort();
+      const a = norm(before);
+      const b = norm(after);
+      if (a.length === b.length && a.every((v, k) => v === b[k])) {
+        return { itReviewRequired: true, itReviewStatus: current.itReviewStatus };
+      }
+    }
+    const required = this.itReviewTrigger(after.map((x) => x.category));
+    return { itReviewRequired: required, itReviewStatus: required ? 'PENDING' : 'NOT_REQUIRED' };
   }
 
   /**
@@ -462,14 +458,34 @@ export class ProcurementService {
 
   /**
    * P3-1: approve the IT technical review. The comment is mandatory (spec
-   * §6.4) and becomes the approval action's comment; the category lines stay
-   * read-only for IT (this method never touches them). When no IT head is
-   * configured the absence is recorded — Administration signing on behalf is
-   * an audited fallback, never a silent skip.
+   * §6.4); the category lines stay read-only for IT. When no IT head is
+   * configured the absence is recorded — Administration signing on behalf
+   * is an audited fallback, never a silent skip.
    */
   async approveItReview(requestId: string, comment: string, actor: Actor) {
+    return this.signItReview('approve', requestId, comment, actor);
+  }
+
+  /**
+   * P3-1: return the PR to the requester for revision (spec §6.4 — IT
+   * "reject" is RETURN, never terminal REJECT). The comment is mandatory
+   * and is what the requester acts on; the edit that follows snapshots
+   * the old lines (revision memory) and re-runs this gate.
+   */
+  async returnItReview(requestId: string, comment: string, actor: Actor) {
+    return this.signItReview('return', requestId, comment, actor);
+  }
+
+  /** The one IT gate decision path — approve and return differ only by decision values. */
+  private async signItReview(decision: 'approve' | 'return', requestId: string, comment: string, actor: Actor) {
+    const approved = decision === 'approve';
+    const status = approved ? 'APPROVED' : 'RETURNED';
     const note = (comment ?? '').trim();
-    if (!note) throw new BadRequestException('An IT review approval needs a comment');
+    if (!note) {
+      throw new BadRequestException(approved
+        ? 'An IT review approval needs a comment'
+        : 'Returning a purchase request for revision needs a comment — the requester acts on it');
+    }
     const { request, pr, onTurn, onBehalf } = await this.itGateAuthority(requestId, actor);
     if (pr.itReviewStatus !== 'PENDING') {
       throw new BadRequestException(`IT review is already ${pr.itReviewStatus.toLowerCase()}`);
@@ -479,11 +495,11 @@ export class ProcurementService {
       // ONE signature wins: the authority check above read a snapshot, so
       // the IT head and Administration (on-behalf) can both pass it at
       // once. The conditional claim is the guard — only the write that
-      // flips PENDING -> APPROVED counts; a lost race rolls back the whole
-      // transaction, so the second signature leaves no action row.
+      // flips PENDING -> the decision status counts; a lost race rolls
+      // back the whole transaction, so the second signature leaves no row.
       const claim = await tx.purchaseRequest.updateMany({
         where: { id: pr.id, itReviewStatus: 'PENDING' },
-        data: { itReviewStatus: 'APPROVED' },
+        data: { itReviewStatus: status },
       });
       if (claim.count === 0) {
         throw new ConflictException('Another reviewer already acted on this IT review — reload the purchase request');
@@ -491,79 +507,31 @@ export class ProcurementService {
       await tx.approvalAction.create({
         data: {
           requestId, level: 0, approverId: actor.userId,
-          action: 'APPROVE', comment: note, previousStatus: 'DRAFT', newStatus: 'DRAFT',
+          action: approved ? 'APPROVE' : 'RETURN', comment: note,
+          previousStatus: 'DRAFT', newStatus: 'DRAFT',
           roleName: 'IT_HEAD', actingForId: actingFor,
         },
       });
     });
     await this.audit.log({
       userId: actor.userId, username: actor.username,
-      action: 'PURCHASE_REQUEST_IT_REVIEW_APPROVED', module: 'PROCUREMENT', recordId: requestId,
+      action: approved ? 'PURCHASE_REQUEST_IT_REVIEW_APPROVED' : 'PURCHASE_REQUEST_IT_REVIEW_RETURNED',
+      module: 'PROCUREMENT', recordId: requestId,
       oldValue: { itReviewStatus: 'PENDING', itReviewRequired: true },
       newValue: {
-        docNumber: request.docNumber, itReviewStatus: 'APPROVED', comment: note,
-        actingFor: actingFor, onBehalfOfDepartment: onBehalf ? 'IT' : null,
+        docNumber: request.docNumber, itReviewStatus: status, comment: note,
+        actingFor, onBehalfOfDepartment: onBehalf ? 'IT' : null,
         ...(onTurn === null ? { fallback: 'IT_HEAD_MISSING' } : {}),
       },
     });
     await this.notifications.notify({
-      userId: request.requesterId, type: 'SUBMITTED',
-      title: `IT review approved — ${request.docNumber}`,
-      body: `IT review passed: ${note}. You can submit the purchase request for approval now.`,
+      userId: request.requesterId,
+      type: approved ? 'SUBMITTED' : 'RETURNED',
+      title: approved ? `IT review approved — ${request.docNumber}` : `IT review returned — ${request.docNumber}`,
+      body: approved ? `IT review passed: ${note}. You can submit the purchase request for approval now.` : note,
       link: `/requests/${requestId}`, requestId,
     });
-    return { success: true, itReviewStatus: 'APPROVED' };
-  }
-
-  /**
-   * P3-1: return the PR to the requester for revision (spec §6.4 — IT
-   * "reject" is RETURN, never terminal REJECT). The comment is mandatory and
-   * is what the requester acts on; the edit that follows snapshots the old
-   * lines (revision memory) and re-runs this gate.
-   */
-  async returnItReview(requestId: string, comment: string, actor: Actor) {
-    const note = (comment ?? '').trim();
-    if (!note) throw new BadRequestException('Returning a purchase request for revision needs a comment — the requester acts on it');
-    const { request, pr, onTurn, onBehalf } = await this.itGateAuthority(requestId, actor);
-    if (pr.itReviewStatus !== 'PENDING') {
-      throw new BadRequestException(`IT review is already ${pr.itReviewStatus.toLowerCase()}`);
-    }
-    const actingFor = onBehalf ? onTurn : null;
-    await this.prisma.$transaction(async (tx) => {
-      // ONE signature wins — same conditional claim as approveItReview:
-      // only the write that flips PENDING -> RETURNED counts.
-      const claim = await tx.purchaseRequest.updateMany({
-        where: { id: pr.id, itReviewStatus: 'PENDING' },
-        data: { itReviewStatus: 'RETURNED' },
-      });
-      if (claim.count === 0) {
-        throw new ConflictException('Another reviewer already acted on this IT review — reload the purchase request');
-      }
-      await tx.approvalAction.create({
-        data: {
-          requestId, level: 0, approverId: actor.userId,
-          action: 'RETURN', comment: note, previousStatus: 'DRAFT', newStatus: 'DRAFT',
-          roleName: 'IT_HEAD', actingForId: actingFor,
-        },
-      });
-    });
-    await this.audit.log({
-      userId: actor.userId, username: actor.username,
-      action: 'PURCHASE_REQUEST_IT_REVIEW_RETURNED', module: 'PROCUREMENT', recordId: requestId,
-      oldValue: { itReviewStatus: 'PENDING', itReviewRequired: true },
-      newValue: {
-        docNumber: request.docNumber, itReviewStatus: 'RETURNED', comment: note,
-        actingFor: actingFor, onBehalfOfDepartment: onBehalf ? 'IT' : null,
-        ...(onTurn === null ? { fallback: 'IT_HEAD_MISSING' } : {}),
-      },
-    });
-    await this.notifications.notify({
-      userId: request.requesterId, type: 'RETURNED',
-      title: `IT review returned — ${request.docNumber}`,
-      body: note,
-      link: `/requests/${requestId}`, requestId,
-    });
-    return { success: true, itReviewStatus: 'RETURNED' };
+    return { success: true, itReviewStatus: status };
   }
 
   /** DRAFT PR + items for the pricing actions; 404/400 guards shared. */
@@ -683,7 +651,7 @@ export class ProcurementService {
     // P3-1: a corrected category (above) may move the PR in/out of IT scope.
     // An unchanged Category set keeps the gate as-is — pricing alone must
     // never reset an APPROVED IT review back to PENDING.
-    const gateAfterPricing = this.itGateAfter(pr.items, items, pr);
+    const gateAfterPricing = this.itGate(pr.items, items, pr);
     const gateChanged = gateAfterPricing.itReviewRequired !== pr.itReviewRequired
       || gateAfterPricing.itReviewStatus !== pr.itReviewStatus;
     await this.prisma.$transaction([
@@ -778,7 +746,7 @@ export class ProcurementService {
     );
     // P3-1 (§13.4 point 3, selective invalidation): a category change re-runs
     // the IT gate from the corrected lines — into IT scope pends it anew,
-    // out of IT scope clears the requirement. The gate rule is itGateAfter:
+    // out of IT scope clears the requirement. The gate rule is itGate:
     // a correction that leaves the Category set unchanged keeps the gate
     // (APPROVED stays APPROVED); a changed set re-triggers, and the
     // correction audit below carries the reason, so nothing lapses silently.
@@ -787,7 +755,7 @@ export class ProcurementService {
         const c = corrections.find((x) => x.itemId === i.id);
         return { category: c ? c.newValue : i.category };
       });
-      const gate = this.itGateAfter(pr.items, after, pr);
+      const gate = this.itGate(pr.items, after, pr);
       await this.prisma.purchaseRequest.update({ where: { id: pr.id }, data: gate });
     }
     for (const c of corrections) {
@@ -855,7 +823,7 @@ export class ProcurementService {
         budgetCode,
         purchaseType: purchase.purchaseType,
         purchaseReason: purchase.purchaseReason,
-        ...this.itGateFor(items),
+        ...this.itGate(null, items),
         sourceSupplyRequestId: data.sourceSupplyRequestId || undefined,
         items: {
           create: items.map((it) => ({
@@ -934,10 +902,10 @@ export class ProcurementService {
           budgetCode,
           purchaseType: purchase.purchaseType,
           purchaseReason: purchase.purchaseReason ?? null,
-          // P3-1: itGateAfter — an edit that keeps the Category set keeps
+          // P3-1: itGate — an edit that keeps the Category set keeps
           // the gate (APPROVED/RETURNED survive); a changed set re-runs the
           // trigger. An edit after an IT RETURN bumps revisionNo (D15).
-          ...this.itGateAfter(previousItems, items, pr),
+          ...this.itGate(previousItems, items, pr),
           ...(wasReturned ? { revisionNo: pr.revisionNo + 1 } : {}),
           items: {
             create: items.map((it) => ({

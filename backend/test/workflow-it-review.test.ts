@@ -224,7 +224,7 @@ async function main() {
   await test('category trigger: IT word pends the gate, other categories do not', async () => {
     const { ProcurementService } = require('../src/procurement/procurement.service');
     const svc = new ProcurementService({} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any);
-    const trig = (cats: (string | null)[]) => (svc as any).itGateFor(cats.map((category) => ({ category })));
+    const trig = (cats: (string | null)[]) => (svc as any).itGate(null, cats.map((category) => ({ category })));
     assert.deepStrictEqual(trig(['IT Equipment']), { itReviewRequired: true, itReviewStatus: 'PENDING' });
     assert.deepStrictEqual(trig(['it hardware']), { itReviewRequired: true, itReviewStatus: 'PENDING' });
     assert.deepStrictEqual(trig(['Stationery']), { itReviewRequired: false, itReviewStatus: 'NOT_REQUIRED' });
@@ -256,7 +256,7 @@ async function main() {
   // P3-1 gate fix: the Category SET is what IT approved. Pricing or a
   // draft edit that touches no category must never reset APPROVED back to
   // PENDING; a changed set (corrected into IT scope, or a revision edit
-  // after RETURN) re-pends or clears through the one itGateAfter rule.
+  // after RETURN) re-pends or clears through the one itGate rule.
   await test('gate reset fix: pricing keeps APPROVED when the Category set is unchanged', async () => {
     const prisma = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
     addItemMock(prisma, prisma.__calls);

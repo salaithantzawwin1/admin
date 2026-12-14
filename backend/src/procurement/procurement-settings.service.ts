@@ -69,11 +69,6 @@ export class ProcurementSettingsService {
     return parseProcurementSettings(row?.value);
   }
 
-  /** Shorthand for the create/update path. */
-  async requesterPricingEnabled(): Promise<boolean> {
-    return (await this.get()).requesterPricing;
-  }
-
   async update(dto: Partial<ProcurementUiSettings>, actor: Actor): Promise<ProcurementUiSettings> {
     const before = await this.get();
     const pick = (value: boolean | undefined, current: boolean) =>
