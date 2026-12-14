@@ -22,6 +22,11 @@ class ApprovePoDto {
   @IsOptional() @IsBoolean() confirmOverEstimate?: boolean;
 }
 
+class PoReasonDto {
+  /** P3-6 (Spec §17): why this PO closes with an outstanding remainder / cancels. */
+  @IsOptional() @IsString() @MaxLength(1000) reason?: string;
+}
+
 class CreatePoDto {
   @IsOptional() @IsString() purchaseRequestId?: string;
   @IsString() supplierId!: string;
@@ -97,16 +102,16 @@ export class PurchaseOrdersController {
 
   @Post(':id/close')
   @RequirePermissions(PERMISSIONS.PROCUREMENT_MANAGE)
-  close(@Param('id') id: string, @Req() req: Request) {
+  close(@Param('id') id: string, @Body() dto: PoReasonDto, @Req() req: Request) {
     const user = req.user as { id: string; username: string };
-    return this.po.transition(id, 'close', { userId: user.id, username: user.username });
+    return this.po.transition(id, 'close', { userId: user.id, username: user.username }, { reason: dto?.reason });
   }
 
   @Post(':id/cancel')
   @RequirePermissions(PERMISSIONS.PROCUREMENT_MANAGE)
-  cancel(@Param('id') id: string, @Req() req: Request) {
+  cancel(@Param('id') id: string, @Body() dto: PoReasonDto, @Req() req: Request) {
     const user = req.user as { id: string; username: string };
-    return this.po.transition(id, 'cancel', { userId: user.id, username: user.username });
+    return this.po.transition(id, 'cancel', { userId: user.id, username: user.username }, { reason: dto?.reason });
   }
 
   @Post(':id/grn')

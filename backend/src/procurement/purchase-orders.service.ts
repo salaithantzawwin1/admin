@@ -195,7 +195,7 @@ export class PurchaseOrdersService {
         include: { request: { select: { status: true, docNumber: true } } },
       });
       if (!pr) throw new NotFoundException('Purchase request not found');
-      // Control 1 (§35): no approval, no PO
+      // Control 1 (§35): no approval, no PO — and a completed PR takes no new PO
       if (pr.request.status !== 'APPROVED') {
         throw new ConflictException(`PR ${pr.request.docNumber} is not approved yet (${pr.request.status}) — no approval, no PO`);
       }
@@ -269,7 +269,7 @@ export class PurchaseOrdersService {
     id: string,
     action: 'approve' | 'close' | 'cancel',
     actor: Actor,
-    opts: { confirmOverEstimate?: boolean } = {},
+    opts: { confirmOverEstimate?: boolean; reason?: string } = {},
   ) {
     const po = await this.prisma.purchaseOrder.findUnique({
       where: { id },
@@ -297,8 +297,10 @@ export class PurchaseOrdersService {
     }
 
     // Control 1: approving an ad-hoc PO (no PR) is an explicit, audited act;
-    // a PR-linked PO must show an APPROVED PR (defense in depth — create blocks it already)
-    if (action === 'approve' && po.purchaseRequest && po.purchaseRequest.request.status !== 'APPROVED') {
+    // a PR-linked PO must show an APPROVED PR (defense in depth — create blocks it already).
+    // COMPLETED (P3-6) also passes: a second PO finishing the same PR may be
+    // approved after the first one already completed it.
+    if (action === 'approve' && po.purchaseRequest && !['APPROVED', 'COMPLETED'].includes(po.purchaseRequest.request.status)) {
       throw new ConflictException(`Linked PR is ${po.purchaseRequest.request.status} — no approval, no PO`);
     }
 
@@ -357,8 +359,20 @@ export class PurchaseOrdersService {
       userId: actor.userId, username: actor.username,
       action: `PO_${action.toUpperCase()}`, module: 'PROCUREMENT', recordId: id,
       oldValue: { status: po.status },
-      newValue: { status: target.to, ...(overEstimate ? { overEstimate } : {}) },
+      newValue: { status: target.to, ...(overEstimate ? { overEstimate } : {}),
+        // P3-6 (Spec §17): a close-with-outstanding / cancel records its reason
+        ...(opts.reason?.trim() ? { reason: opts.reason.trim() } : {}) },
     });
+    // P3-6 (Spec §17): closing/cancelling the last PO can finish the PR —
+    // re-check completion here; no receipt is needed for this path.
+    if (action !== 'approve' && po.purchaseRequest) {
+      try {
+        await this.maybeCompletePr(po.purchaseRequest.id, actor);
+      } catch (e) {
+        // completion bookkeeping must never fail the PO act itself
+        this.logger.warn(`PR completion check failed after PO ${action} ${po.poNumber}: ${e instanceof Error ? e.message : e}`);
+      }
+    }
     return updated;
   }
 
@@ -373,6 +387,8 @@ export class PurchaseOrdersService {
         // need no second round trip
         purchaseRequest: {
           select: {
+            // P3-6: the PR id lets the completion check run after the receipt
+            id: true,
             request: { select: { id: true, docNumber: true, requesterId: true, requester: { select: { fullName: true } } } },
             sourceSupplyRequest: {
               select: { requestId: true, request: { select: { id: true, docNumber: true, requesterId: true } } },
@@ -537,8 +553,10 @@ export class PurchaseOrdersService {
         assetsCreated.push(...created);
       } catch (e) {
         // The receipt already happened and stays; the warning tells the office
-        // to register that particular line by hand.
+        // to register that particular line by hand. P3-6: also leave a durable
+        // failure row so PR completion stays blocked until the hand register.
         assetErrors.push(l.description + ': ' + (e instanceof Error ? e.message : 'asset registration failed'));
+        await this.assets.registrationFailure(l.poItemId, new Date(), actor);
       }
     }
 
@@ -602,7 +620,129 @@ export class PurchaseOrdersService {
       }
     }
 
-    return { ...grn, poStatus: newStatus, assetsCreated, assetErrors };
+    // P3-6 (Spec §17): this receipt may have finished the whole PR — flip it
+    // to COMPLETED and send the one summary notice (tags + links included).
+    let prCompleted = false;
+    if (po.purchaseRequest) {
+      try {
+        prCompleted = (await this.maybeCompletePr(po.purchaseRequest.id, actor)) !== null;
+      } catch (e) {
+        this.logger.warn(`PR completion check failed after GRN ${grnNumber}: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+
+    return { ...grn, poStatus: newStatus, assetsCreated, assetErrors, ...(prCompleted ? { prCompleted: true } : {}) };
+  }
+
+  /**
+   * P3-6 (Spec §17) — PR completion transition. The PR flips APPROVED →
+   * COMPLETED once every one of its POs is settled (FULLY_RECEIVED / CLOSED /
+   * CANCELLED), every received accepted unit carries a disposition record,
+   * no GRN asset registration is still failing, and every asset registered
+   * for the PR has its accounting fields (supplier / useful life /
+   * depreciation — ND-6: before completion, not at the dock). On the flip
+   * the requester gets ONE summary notice with the asset tags and the
+   * GRN/PO links. Idempotent: a COMPLETED PR is never re-notified, and the
+   * status flip is a conditional update so two racing calls cannot both send.
+   * Returns the summary when this call flipped the PR, else null.
+   */
+  async maybeCompletePr(
+    prId: string,
+    actor: Actor,
+  ): Promise<{ assetTags: string[]; assetLinks: string[]; grns: string[]; pos: string[] } | null> {
+    const load = await this.prisma.purchaseRequest.findUnique({
+      where: { id: prId },
+      select: {
+        id: true,
+        request: { select: { id: true, docNumber: true, status: true, requesterId: true } },
+        purchaseOrders: {
+          select: {
+            poNumber: true, status: true,
+            items: { select: { id: true, quantity: true, assetId: true } },
+            goodsReceipts: { select: { grnNumber: true, items: { select: { acceptedQty: true } } } },
+          },
+        },
+      },
+    });
+    if (!load || load.request.status !== 'APPROVED') return null;
+    const pos = load.purchaseOrders;
+    if (pos.length === 0) return null;
+
+    // every PO settled — received in full, or formally closed/cancelled
+    const settled = pos.every((p) => ['FULLY_RECEIVED', 'CLOSED', 'CANCELLED'].includes(p.status));
+    if (!settled) return null;
+
+    // every ordered unit accounted for: accepted in full, or the PO closed /
+    // cancelled with the remainder written off on the record. Every GRN line
+    // carries its disposition (P3-5), so accepted units are disposed units.
+    const orderedQty = pos.reduce((s, p) => s + p.items.reduce((a, i) => a + i.quantity, 0), 0);
+    const acceptedQty = pos.reduce(
+      (s, p) => s + p.goodsReceipts.reduce((a, g) => a + g.items.reduce((b, i) => b + i.acceptedQty, 0), 0), 0);
+    const fullyAccounted = acceptedQty >= orderedQty ||
+      pos.every((p) => ['CLOSED', 'CANCELLED'].includes(p.status));
+    if (!fullyAccounted) return null;
+
+    // no asset registration still failing on any of this PR's lines — a
+    // durable failure row (ASSET_REGISTRATION_FAILED) counts until the line
+    // is registered by hand (assetId set), which clears the block.
+    const lineAssetId = new Map<string, string | null>();
+    for (const p of pos) for (const i of p.items) lineAssetId.set(i.id, i.assetId);
+    const failures = await this.prisma.auditLog.findMany({
+      where: { action: 'ASSET_REGISTRATION_FAILED', recordId: { in: [...lineAssetId.keys()] } },
+      select: { newValue: true },
+    });
+    const pendingFailure = failures.some((f) => {
+      const v = f.newValue as { poItemId?: string } | null;
+      return !v?.poItemId || !lineAssetId.get(v.poItemId);
+    });
+    if (pendingFailure) return null;
+
+    // ND-6: accounting fields complete on every asset this PR registered
+    const assetIds = [...new Set([...lineAssetId.values()].filter(Boolean) as string[])];
+    const assets = assetIds.length
+      ? await this.prisma.asset.findMany({
+          where: { id: { in: assetIds } },
+          select: { id: true, assetCode: true, supplierId: true, usefulLifeYears: true, depreciationMethod: true },
+        })
+      : [];
+    const incomplete = assets.some(
+      (a) => !a.supplierId || a.usefulLifeYears == null || !a.depreciationMethod?.trim());
+    if (incomplete) return null;
+
+    const assetTags = assets.map((a) => a.assetCode);
+    const assetLinks = assets.map((a) => `/assets/${a.id}`);
+    const grns = pos.flatMap((p) => p.goodsReceipts.map((g) => g.grnNumber));
+    const poNumbers = pos.map((p) => p.poNumber);
+
+    // conditional flip: only the call that moves APPROVED → COMPLETED notifies
+    const flipped = await this.prisma.requestDocument.updateMany({
+      where: { id: load.request.id, status: 'APPROVED' },
+      data: { status: 'COMPLETED' },
+    });
+    if (flipped.count === 0) return null;
+    await this.prisma.purchaseRequest.update({ where: { id: load.id }, data: { completedAt: new Date() } });
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'PR_COMPLETED', module: 'PROCUREMENT', recordId: load.request.id,
+      oldValue: { status: 'APPROVED' },
+      newValue: { status: 'COMPLETED', assetTags, grns, pos: poNumbers, orderedQty, acceptedQty, disposedQty: acceptedQty },
+    });
+    try {
+      await this.notifications.notify({
+        userId: load.request.requesterId, type: 'PR_COMPLETED',
+        title: `Your request is complete — ${load.request.docNumber}`,
+        body: `Everything on ${load.request.docNumber} has arrived: ${acceptedQty} accepted unit(s) ` +
+          `across ${grns.length} receipt(s) (${grns.join(', ') || 'none'}) from ${poNumbers.length} ` +
+          `purchase order(s) (${poNumbers.join(', ')}).` +
+          (assetTags.length ? ` Asset tag(s): ${assetTags.join(', ')}.` : '') +
+          ` Open the request to see every line.`,
+        link: `/requests/${load.request.id}`, requestId: load.request.id,
+      });
+    } catch (e) {
+      // the flip already happened; a lost notice must not hide it — keep the reason
+      this.logger.warn(`PR completion notice failed for ${load.request.docNumber}: ${e instanceof Error ? e.message : e}`);
+    }
+    return { assetTags, assetLinks, grns, pos: poNumbers };
   }
 
   private normalizePoItem(it: PoItemInput, idx: number) {

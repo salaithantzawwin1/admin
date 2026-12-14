@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -92,6 +92,7 @@ function specKeyFrom(label: string): string {
 
 @Injectable()
 export class AssetsService {
+  private readonly logger = new Logger(AssetsService.name);
   private uploadRoot = process.env.UPLOAD_PATH || '/app/uploads';
 
   constructor(
@@ -908,6 +909,29 @@ export class AssetsService {
       newValue: { poNumber: data.poNumber, grnNumber: data.grnNumber, codes: created.map((c) => c.assetCode), unitCost },
     });
     return created;
+  }
+
+  /**
+   * P3-6 (Spec §17): record that GRN auto-register failed for one PO line so
+   * PR completion can see it. The receipt stays; the retry reads the audit
+   * row's assetErrors and registers the line by hand (which clears the block).
+   * Best-effort: a bookkeeping failure must never fail the receipt itself.
+   */
+  async registrationFailure(poItemId: string, failedAt: Date, actor: Actor) {
+    try {
+      const item = await this.prisma.purchaseOrderItem.findUnique({
+        where: { id: poItemId },
+        select: { assetId: true },
+      });
+      if (!item) return;
+      await this.audit.log({
+        userId: actor.userId, username: actor.username,
+        action: 'ASSET_REGISTRATION_FAILED', module: 'ASSETS', recordId: item.assetId ?? poItemId,
+        newValue: { poItemId, failedAt: failedAt.toISOString() },
+      });
+    } catch (e) {
+      this.logger.warn(`registration failure record failed for PO line ${poItemId}: ${e instanceof Error ? e.message : e}`);
+    }
   }
 
   /** §41 asset register CSV — one row per asset incl. acquisition provenance. */

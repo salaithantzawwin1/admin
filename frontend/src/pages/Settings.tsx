@@ -81,6 +81,7 @@ const EMAIL_TYPE_OPTIONS: { value: string; label: string }[] = [
   { value: 'CANCELLED', label: 'Request cancelled' },
   { value: 'PO_CREATED', label: 'Purchase order raised' },
   { value: 'PO_APPROVED', label: 'Purchase order approved' },
+  { value: 'PR_COMPLETED', label: 'Request completed (all received)' },
   { value: 'CAR_ASSIGNED', label: 'Car assigned' },
   { value: 'TRIP_STARTED', label: 'Trip started' },
   { value: 'TRIP_COMPLETED', label: 'Trip completed' },

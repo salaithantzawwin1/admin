@@ -258,7 +258,8 @@ export class ProcurementService {
     const visibility = params.canReadAll
       ? {}
       : params.seeApprovedAll
-        ? { OR: [{ requesterId: params.actor.userId }, { status: 'APPROVED' as const }] }
+        // P3-6: COMPLETED PRs stay in the manager view — the work is done, not gone
+        ? { OR: [{ requesterId: params.actor.userId }, { status: 'APPROVED' as const }, { status: 'COMPLETED' as const }] }
         : { requesterId: params.actor.userId };
     const where = {
       docType: 'PURCHASE_REQUEST' as const,
@@ -312,8 +313,8 @@ export class ProcurementService {
       },
     });
     if (!request || request.docType !== 'PURCHASE_REQUEST') throw new NotFoundException('Purchase request not found');
-    // Mirrors the list visibility: a manager reads every APPROVED request.
-    const seesApproved = !!actor.seeApprovedAll && request.status === 'APPROVED';
+    // Mirrors the list visibility: a manager reads every APPROVED (or COMPLETED, P3-6) request.
+    const seesApproved = !!actor.seeApprovedAll && (request.status === 'APPROVED' || request.status === 'COMPLETED');
     if (
       request.requesterId !== actor.userId &&
       !actor.canReadAll &&

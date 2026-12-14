@@ -44,13 +44,22 @@ function makePrisma(opts: any = {}) {
     balances: opts.balances ?? ({} as Record<string, number>),
     prismaOps: [] as any[],
     grnCreated: null as any,
+    auditRows: [] as any[],
+    pendingTxAudits: [] as any[],
   };
   const prisma: any = {
     supplier: { findUnique: async () => (opts.supplier ?? { id: 'sup-1', name: 'Yangon Office Supplies', isActive: true }) },
     // §17 — PO lines charge an account; the spy knows the seeded accounts
     account: { findMany: async ({ where }: any) => (opts.accounts ?? [{ id: 'acc-1' }]).filter((a: any) => where.id.in.includes(a.id)) },
     purchaseRequest: {
-      findUnique: async () => opts.pr ?? null,
+      findUnique: async (a: any) => {
+        if (a?.select && opts.completionPr) return opts.completionPr;
+        return opts.pr ?? null;
+      },
+      update: async (a: any) => {
+        state.prismaOps.push(['pr.update', a.data]);
+        return a.data;
+      },
     },
     purchaseOrder: {
       findUnique: async () => (state.po ? { ...state.po, items: state.poItems } : null),
@@ -106,8 +115,29 @@ function makePrisma(opts: any = {}) {
         return a.data;
       },
     },
-    auditLog: { create: async () => ({}), log: async () => ({}) },
+    auditLog: {
+      create: async () => ({}),
+      log: async (entry: any) => {
+        state.auditRows.push(entry);
+        (state.pendingTxAudits ??= []).push(entry);
+        if (opts.auditHook) opts.auditHook(entry);
+        return {};
+      },
+      findMany: async () => (opts.auditFailures ?? []).map((newValue: any) => ({ newValue })),
+    },
+    asset: {
+      findMany: async ({ where }: any) => (opts.assets ?? []).filter((a: any) => where.id.in.includes(a.id)),
+    },
+    requestDocument: {
+      updateMany: async (a: any) => {
+        const hit = opts.prStatusRef ? opts.prStatusRef.current === a.where.status : true;
+        state.prismaOps.push(['reqdoc.updateMany', a.data]);
+        if (hit && opts.prStatusRef) opts.prStatusRef.current = a.data.status;
+        return { count: hit ? 1 : 0 };
+      },
+    },
     $transaction: async (fn: any) => (typeof fn === 'function' ? fn(prisma) : Promise.all(fn)),
+    __flushTxAudits: () => { for (const a of state.pendingTxAudits ?? []) state.auditRows.push(a); state.pendingTxAudits = []; },
     $queryRaw: async (strings: any, ...params: any[]) => {
       // the engine's FOR UPDATE row lock — the query interpolates the itemId.
       // Prisma sql`` object: { strings: [...], values: [...] } in arg 0;
@@ -116,8 +146,8 @@ function makePrisma(opts: any = {}) {
       const id = (Array.isArray(vals) ? vals : [vals]).find((p) => typeof p === 'string') as string;
       return [{ id, balance: state.balances[id] ?? 0 }];
     },
-    __state: state,
   };
+  prisma.__state = state;
   return prisma;
 }
 
@@ -128,11 +158,11 @@ function makeService(prisma: any, budget?: { checkTotals(perAccount: Map<string,
   const inventory = new InventoryService(prisma, { log: async () => ({}) } as any, {} as any, {} as any, {} as any, {} as any, {} as any);
   return new PurchaseOrdersService(
     prisma,
-    { log: async () => ({}) } as any,
+    { log: async (entry: any) => { prisma.__state.auditRows.push(entry); return {}; } } as any,
     { next: async (p: string) => `${p}-202610-0001` } as any,
     inventory,
     budget ?? { checkTotals: async () => undefined }, // §9 hook: pass a stub/verdict per test
-    { log: async () => ({}) } as any, // assets (unused in these suites)
+    { log: async () => ({}), registrationFailure: async () => undefined } as any, // assets (P3-6: no-op durable failure note)
     { notify: async () => undefined } as any, // notifications
     { get: async () => ({ grnCustodianDefault: false }) } as any, // P3-3 settings
   );
@@ -492,6 +522,171 @@ async function main() {
       () => svc.createGrn('po-1', { items: [{ poItemId: 'poi-1', receivedQty: 70, acceptedQty: 70, disposition: 'ASSET' }] }, ACTOR),
       /exceed the ordered quantity/i,
     );
+  });
+
+  // ---- P3-6 (Spec §17): PR completion transition + summary notice ----
+
+  await test('P3-6: GRN that finishes every PO flips PR to COMPLETED and sends one PR_COMPLETED notice with tags/links', async () => {
+    const prRef = { current: 'APPROVED' };
+    const prisma = makePrisma({
+      po: { id: 'po-1', poNumber: 'PO-202610-0001', status: 'APPROVED', supplierId: 'sup-1',
+        purchaseRequest: { id: 'pr-1', request: { id: 'req-1', docNumber: 'PR-202610-0099', requesterId: 'req-user-1' } } },
+      poItems: [{ id: 'poi-1', description: 'Laptop', quantity: 1, unitPrice: 500000, inventoryItemId: null }],
+      prStatusRef: prRef,
+      completionPr: {
+        id: 'pr-1',
+        request: { id: 'req-1', docNumber: 'PR-202610-0099', status: 'APPROVED', requesterId: 'req-user-1' },
+        purchaseOrders: [{
+          poNumber: 'PO-202610-0001', status: 'FULLY_RECEIVED',
+          items: [{ id: 'poi-1', quantity: 1, assetId: 'ast-1' }],
+          goodsReceipts: [{ grnNumber: 'GRN-202610-0001', items: [{ acceptedQty: 1 }] }],
+        }],
+      },
+      assets: [{ id: 'ast-1', assetCode: 'AST-2612-0001', supplierId: 'sup-1', usefulLifeYears: 5, depreciationMethod: 'STRAIGHT_LINE' }],
+    });
+    const svc = makeService(prisma);
+    (svc as any).assets = {
+      registerFromGrnLine: async () => [{ id: 'ast-1', assetCode: 'AST-2612-0001', name: 'Laptop' }],
+      registrationFailure: async () => undefined,
+    };
+    const notices: any[] = [];
+    (svc as any).notifications = { notify: async (n: any) => { notices.push(n); } };
+    const res = await svc.createGrn('po-1', { items: [{ poItemId: 'poi-1', receivedQty: 1, acceptedQty: 1 }] }, ACTOR);
+    assert.strictEqual((res as any).prCompleted, true, 'the GRN response must flag the PR completion');
+    assert.strictEqual(prRef.current, 'COMPLETED', 'the PR document must flip to COMPLETED');
+    const done = notices.filter((n) => n.type === 'PR_COMPLETED');
+    assert.strictEqual(done.length, 1, 'exactly one completion notice');
+    assert.strictEqual(done[0].userId, 'req-user-1');
+    assert.strictEqual(done[0].link, '/requests/req-1');
+    assert.ok(done[0].body.includes('AST-2612-0001'), 'the notice body must carry the asset tag');
+    assert.ok(done[0].body.includes('GRN-202610-0001') && done[0].body.includes('PO-202610-0001'), 'the notice body must carry the GRN and PO numbers');
+    const audit = prisma.__state.auditRows.find((r: any) => r.action === 'PR_COMPLETED');
+    assert.ok(audit, 'the flip must be audited');
+    assert.deepStrictEqual(audit.newValue.assetTags, ['AST-2612-0001']);
+    assert.deepStrictEqual(audit.newValue.grns, ['GRN-202610-0001']);
+  });
+
+  await test('P3-6: an asset missing useful life blocks completion — no flip, no notice', async () => {
+    const prRef = { current: 'APPROVED' };
+    const prisma = makePrisma({
+      po: { id: 'po-1', poNumber: 'PO-202610-0001', status: 'APPROVED', supplierId: 'sup-1',
+        purchaseRequest: { id: 'pr-1', request: { id: 'req-1', docNumber: 'PR-202610-0099', requesterId: 'req-user-1' } } },
+      poItems: [{ id: 'poi-1', description: 'Laptop', quantity: 1, unitPrice: 500000, inventoryItemId: null }],
+      prStatusRef: prRef,
+      completionPr: {
+        id: 'pr-1',
+        request: { id: 'req-1', docNumber: 'PR-202610-0099', status: 'APPROVED', requesterId: 'req-user-1' },
+        purchaseOrders: [{
+          poNumber: 'PO-202610-0001', status: 'FULLY_RECEIVED',
+          items: [{ id: 'poi-1', quantity: 1, assetId: 'ast-1' }],
+          goodsReceipts: [{ grnNumber: 'GRN-202610-0001', items: [{ acceptedQty: 1 }] }],
+        }],
+      },
+      assets: [{ id: 'ast-1', assetCode: 'AST-2612-0001', supplierId: 'sup-1', usefulLifeYears: null, depreciationMethod: 'STRAIGHT_LINE' }],
+    });
+    const svc = makeService(prisma);
+    (svc as any).assets = {
+      registerFromGrnLine: async () => [{ id: 'ast-1', assetCode: 'AST-2612-0001', name: 'Laptop' }],
+      registrationFailure: async () => undefined,
+    };
+    const notices: any[] = [];
+    (svc as any).notifications = { notify: async (n: any) => { notices.push(n); } };
+    const res = await svc.createGrn('po-1', { items: [{ poItemId: 'poi-1', receivedQty: 1, acceptedQty: 1 }] }, ACTOR);
+    assert.strictEqual((res as any).prCompleted, undefined, 'no completion while an asset is incomplete');
+    assert.strictEqual(prRef.current, 'APPROVED', 'the PR must stay APPROVED');
+    assert.strictEqual(notices.filter((n) => n.type === 'PR_COMPLETED').length, 0, 'no completion notice may be sent');
+  });
+
+  await test('P3-6: a failed asset registration blocks completion until the line is registered', async () => {
+    const prisma = makePrisma({
+      po: { id: 'po-1', poNumber: 'PO-202610-0001', status: 'APPROVED', supplierId: 'sup-1',
+        purchaseRequest: { id: 'pr-1', request: { id: 'req-1', docNumber: 'PR-202610-0099', requesterId: 'req-user-1' } } },
+      poItems: [{ id: 'poi-1', description: 'Laptop', quantity: 1, unitPrice: 500000, inventoryItemId: null }],
+      completionPr: {
+        id: 'pr-1',
+        request: { id: 'req-1', docNumber: 'PR-202610-0099', status: 'APPROVED', requesterId: 'req-user-1' },
+        purchaseOrders: [{
+          poNumber: 'PO-202610-0001', status: 'FULLY_RECEIVED',
+          items: [{ id: 'poi-1', quantity: 1, assetId: null }],
+          goodsReceipts: [{ grnNumber: 'GRN-202610-0001', items: [{ acceptedQty: 1 }] }],
+        }],
+      },
+      auditFailures: [{ poItemId: 'poi-1' }],
+    });
+    const svc = makeService(prisma);
+    let failureRecorded: any = null;
+    (svc as any).assets = {
+      registerFromGrnLine: async () => { throw new Error('serial clash'); },
+      registrationFailure: async (poi: string, at: Date) => { failureRecorded = { poi, at }; },
+    };
+    const res = await svc.createGrn('po-1', { items: [{ poItemId: 'poi-1', receivedQty: 1, acceptedQty: 1 }] }, ACTOR);
+    assert.strictEqual(res.assetErrors.length, 1, 'the receipt still happened with the warning');
+    assert.strictEqual(failureRecorded?.poi, 'poi-1', 'the failure must be recorded durably');
+    assert.strictEqual((res as any).prCompleted, undefined, 'a pending failure blocks completion');
+  });
+
+  await test('P3-6: completion is idempotent — a second check after the flip sends nothing', async () => {
+    const prRef = { current: 'APPROVED' };
+    const prisma = makePrisma({
+      prStatusRef: prRef,
+      completionPr: {
+        id: 'pr-1',
+        request: { id: 'req-1', docNumber: 'PR-202610-0099', status: 'APPROVED', requesterId: 'req-user-1' },
+        purchaseOrders: [{
+          poNumber: 'PO-202610-0001', status: 'FULLY_RECEIVED',
+          items: [{ id: 'poi-1', quantity: 1, assetId: null }],
+          goodsReceipts: [{ grnNumber: 'GRN-202610-0001', items: [{ acceptedQty: 1 }] }],
+        }],
+      },
+    });
+    const svc = makeService(prisma);
+    const notices: any[] = [];
+    (svc as any).notifications = { notify: async (n: any) => { notices.push(n); } };
+    const first = await svc.maybeCompletePr('pr-1', ACTOR);
+    assert.ok(first, 'the first check completes the PR');
+    const second = await svc.maybeCompletePr('pr-1', ACTOR);
+    assert.strictEqual(second, null, 'after the flip the PR is no longer APPROVED');
+    assert.strictEqual(notices.filter((n) => n.type === 'PR_COMPLETED').length, 1, 'exactly one notice across both checks');
+  });
+
+  await test('P3-6: closing the last PO (write-off) completes the PR and records the reason', async () => {
+    const prRef = { current: 'APPROVED' };
+    const prisma = makePrisma({
+      po: { id: 'po-1', poNumber: 'PO-202610-0001', status: 'FULLY_RECEIVED', supplierId: 'sup-1',
+        purchaseRequest: { id: 'pr-1', request: { id: 'req-1', docNumber: 'PR-202610-0099', status: 'APPROVED', requesterId: 'req-user-1' } } },
+      poItems: [{ id: 'poi-1', description: 'Chairs', quantity: 10, unitPrice: 80000, inventoryItemId: null }],
+      priorGrnAccepted: [{ poItemId: 'poi-1', _sum: { acceptedQty: 10 } }],
+      prStatusRef: prRef,
+      completionPr: {
+        id: 'pr-1',
+        request: { id: 'req-1', docNumber: 'PR-202610-0099', status: 'APPROVED', requesterId: 'req-user-1' },
+        purchaseOrders: [{
+          poNumber: 'PO-202610-0001', status: 'CLOSED',
+          items: [{ id: 'poi-1', quantity: 10, assetId: null }],
+          goodsReceipts: [{ grnNumber: 'GRN-202610-0001', items: [{ acceptedQty: 6 }] }],
+        }],
+      },
+    });
+    const svc = makeService(prisma);
+    const notices: any[] = [];
+    (svc as any).notifications = { notify: async (n: any) => { notices.push(n); } };
+    await svc.transition('po-1', 'close', ACTOR, { reason: 'supplier short-shipped; remainder written off' });
+    assert.strictEqual(prRef.current, 'COMPLETED', 'closing the last PO completes the PR');
+    assert.strictEqual(notices.filter((n) => n.type === 'PR_COMPLETED').length, 1);
+    const closeAudit = prisma.__state.auditRows.find((r: any) => r.action === 'PO_CLOSE');
+    assert.strictEqual(closeAudit?.newValue?.reason, 'supplier short-shipped; remainder written off', 'the close reason must be on the audit record');
+  });
+
+  await test('P3-6: no PO settles nothing — a PR with no purchase orders never completes', async () => {
+    const prisma = makePrisma({
+      completionPr: {
+        id: 'pr-1',
+        request: { id: 'req-1', docNumber: 'PR-202610-0099', status: 'APPROVED', requesterId: 'req-user-1' },
+        purchaseOrders: [],
+      },
+    });
+    const svc = makeService(prisma);
+    assert.strictEqual(await svc.maybeCompletePr('pr-1', ACTOR), null);
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

@@ -429,6 +429,9 @@ enum NotificationType {
   /// P3-4 (Req 17): intermediate workflow approval — requester told the
   /// request moved to the next approval level (gated by a setting)
   APPROVED_INTERMEDIATE
+  /// P3-6 (Spec §17): the requester's PR finished receiving — one summary
+  /// notice carrying the asset tags and the GRN/PO links
+  PR_COMPLETED
 }
 
 enum RequestDocType {
@@ -2176,6 +2179,9 @@ model PurchaseRequest {
   itReviewStatus   String  @default("NOT_REQUIRED") // NOT_REQUIRED | PENDING | APPROVED | RETURNED
   /// P3-1 / D15: bumped on each edit after an IT RETURN (revision loop memory)
   revisionNo       Int     @default(0)
+  /// P3-6 (Spec §17): stamped when the PR flips to COMPLETED — the summary
+  /// notice goes out once, on that transition only.
+  completedAt      DateTime?
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
 

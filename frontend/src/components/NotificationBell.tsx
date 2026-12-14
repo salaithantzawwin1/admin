@@ -56,6 +56,10 @@ const TYPE_META: Record<string, { icon: NavIconName; cls: string }> = {
   TELEGRAM_MIRROR_FAILURE: { icon: 'bell', cls: 'bg-red-100 text-red-600' },
   ANNOUNCEMENT: { icon: 'megaphone', cls: 'bg-amber-100 text-amber-700' },
   REMINDER: { icon: 'clock', cls: 'bg-amber-100 text-amber-600' },
+  // procurement completion (P3-6 / Spec §17): the requester's PR finished receiving
+  PR_COMPLETED: { icon: 'checkCircle', cls: 'bg-teal-100 text-teal-600' },
+  PO_CREATED: { icon: 'fileText', cls: 'bg-blue-100 text-blue-600' },
+  PO_APPROVED: { icon: 'checkCircle', cls: 'bg-green-100 text-green-600' },
   // fleet / VMS document expiry (spec §6.4)
   VEHICLE_DOC_EXPIRY: { icon: 'fileText', cls: 'bg-red-100 text-red-600' },
 };
