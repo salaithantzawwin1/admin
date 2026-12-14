@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { api, hasPermission } from '../api';
-import { Badge, Button, Card, Empty, Input, PageHeader } from '../components/ui';
+import { Badge, Button, Card, Empty, Input, PageHeader, Select } from '../components/ui';
 import { CarPanel, ExpenseList } from '../components/CarPanel';
 import { MeetingRoomPanel } from '../components/MeetingRoomPanel';
 import { PurchaseRequestPanel } from '../components/PurchaseRequestPanel';
@@ -52,6 +52,9 @@ interface Detail {
   workflow?: { id: string; name: string; minAmount: string | number | null; maxAmount: string | number | null } | null;
   actions: {
     id: string; level: number; action: string; comment?: string;
+    /** P3-8 (D17): PUBLIC (default) or INTERNAL — the backend already withholds
+     *  INTERNAL rows from the requester; this only marks them for other viewers */
+    commentVisibility?: string | null;
     /** P2-1 snapshot: the step role that signed, and who the signature acts for */
     roleName?: string | null; actingForId?: string | null;
     previousStatus: string; newStatus: string; createdAt: string;
@@ -80,6 +83,9 @@ export default function RequestDetail() {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState('');
   const [comment, setComment] = useState('');
+  // P3-8 (D17): comment visibility for approve/reject. PUBLIC is the default;
+  // INTERNAL hides the comment from the requester (history + reject notice).
+  const [commentVisibility, setCommentVisibility] = useState<'PUBLIC' | 'INTERNAL'>('PUBLIC');
   const [file, setFile] = useState<File | null>(null);
   // detail tabs under the trip panel: Expenses / Approval History / Attachments.
   // Default: Expenses once the trip started, Approval History while pending.
@@ -183,8 +189,16 @@ export default function RequestDetail() {
       }
     }
     try {
-      await api(`/requests/${id}/${action}`, { method: 'POST', body: { comment: comment || undefined } });
+      await api(`/requests/${id}/${action}`, {
+        method: 'POST',
+        // P3-8: send the visibility only with approve/reject. RETURN always
+        // stays PUBLIC on the server (it is the revision instruction).
+        body: action === 'approve' || action === 'reject'
+          ? { comment: comment || undefined, commentVisibility }
+          : { comment: comment || undefined },
+      });
       setComment('');
+      setCommentVisibility('PUBLIC');
       load();
     } catch (e) {
       const block = budgetBlockFrom(e);
@@ -327,12 +341,31 @@ export default function RequestDetail() {
                 {canCancelApprovedPr && <Button variant="danger" onClick={cancelApprovedPr}>Cancel Approved PR (Admin)</Button>}
               </div>
               {canApprove && (
-                <Input
-                  className="mt-3"
-                  placeholder="Comment (optional for approve/return, required for reject)"
-                  value={comment}
-                  onChange={(e) => setComment(e.target.value)}
-                />
+                <>
+                  <Input
+                    className="mt-3"
+                    placeholder="Comment (optional for approve/return, required for reject)"
+                    value={comment}
+                    onChange={(e) => setComment(e.target.value)}
+                  />
+                  {/* P3-8 (D17): PUBLIC = the requester sees the comment; INTERNAL
+                      = only approvers/other viewers see it. Applies to Approve
+                      and Reject. Return is always visible to the requester. */}
+                  <Select
+                    className="mt-2"
+                    aria-label="Comment visibility"
+                    value={commentVisibility}
+                    onChange={(e) => setCommentVisibility(e.target.value === 'INTERNAL' ? 'INTERNAL' : 'PUBLIC')}
+                  >
+                    <option value="PUBLIC">Public — requester can see this comment</option>
+                    <option value="INTERNAL">Internal — hide from requester</option>
+                  </Select>
+                  {commentVisibility === 'INTERNAL' && (
+                    <p className="mt-1 text-xs text-amber-700">
+                      Internal: the requester will not see this comment in the history or the reject notice.
+                    </p>
+                  )}
+                </>
               )}
             </Card>
           )}
@@ -450,6 +483,7 @@ export default function RequestDetail() {
                       {a.approver?.fullName ?? '—'}
                       {a.actingForId && <span className="text-gray-400"> (on behalf)</span>}
                       {a.comment && <span className="text-gray-400"> — “{a.comment}”</span>}
+                      {a.commentVisibility === 'INTERNAL' && <span className="text-[11px] font-medium text-amber-700 bg-amber-50 rounded px-1 ml-1">Internal</span>}
                     </span>
                     <span className="text-gray-400 whitespace-nowrap">{fmtDateTime(a.createdAt)}</span>
                   </li>
