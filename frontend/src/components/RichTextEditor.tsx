@@ -543,6 +543,19 @@ export function RichTextEditor({
     const t = e.target as HTMLElement;
     if (t.tagName !== 'IMG') return;
     const img = t as HTMLImageElement;
+    if (e.key === 'Tab' && ref.current) {
+      // Real Tab inside contentEditable does not move to the next tabbable
+      // picture (Chromium keeps focus in the editing host), so move focus
+      // to the next picture ourselves. Shift+Tab goes to the previous one.
+      const imgs = [...ref.current.querySelectorAll('img')];
+      const i = imgs.indexOf(img);
+      const next = e.shiftKey ? imgs[i - 1] : imgs[i + 1];
+      if (next) {
+        e.preventDefault();
+        next.focus();
+        return;
+      }
+    }
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       selectImage(img);
@@ -695,11 +708,15 @@ export function RichTextEditor({
   const onImgEscapeOrDelete = (e: React.KeyboardEvent) => {
     const t = e.target as HTMLElement;
     if (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA') return;
-    if (e.key === 'Escape' && selectedImg) {
+    // A real Escape/Delete with the picture focused targets the IMG itself
+    // (contentEditable swallows the synthetic events used earlier, but real
+    // keys also land on the IMG). Allow those too.
+    const onSelectedImg = t.tagName === 'IMG' && selectedImg === t;
+    if (e.key === 'Escape' && (selectedImg || onSelectedImg)) {
       selectImage(null);
       return;
     }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && selectedImg) {
+    if ((e.key === 'Delete' || e.key === 'Backspace') && (selectedImg || onSelectedImg)) {
       e.preventDefault();
       deleteImage();
     }

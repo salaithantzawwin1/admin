@@ -267,12 +267,19 @@ production). Production deploy still needs separate approval.**
 - Keyboard picture select is now implemented: Tab reaches a picture
   (tabindex="0"), Enter/Space selects it and opens the image
   controls, ArrowUp/ArrowDown move focus between pictures, Escape
-  clears the selection. Verified on :8030 (manual `telegram-bot`
-  editor): the picture carries tabindex="0"; Enter and Space both
-  select it (outline + aria-pressed=true, caption box and
-  float/width controls appear); focus stays on the picture. The
-  server sanitizer drops the tabindex attribute, so saved bodies
-  are unchanged.
+  clears the selection. The first check on :8030 used synthetic
+  (dispatched) keyboard events only, which passed. A real-keyboard
+  re-check with Playwright `press` found that the preview browser
+  was hidden (`document.hasFocus()` false), so no real key reached
+  the page at all — that is a test-environment limit, not proven
+  editor behaviour. Two real gaps were still fixed so real keys
+  work in a visible browser: Tab inside contentEditable now moves
+  focus to the next picture (Chromium does not tab to the next
+  tabbable picture inside the editing host), and Escape/Delete now
+  also fire when the focused picture is the target. The server
+  sanitizer drops the tabindex attribute, so saved bodies are
+  unchanged. A human keyboard check in a visible browser is still
+  needed to close this item.
 
 ## Manual QA checklist (for every UI commit, with screenshots)
 
