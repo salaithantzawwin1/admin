@@ -133,7 +133,7 @@ echo "== 5. SSE auth smoke test (deploy gate) =="
 # The stream moved to fetch + Authorization header; this fails the deploy
 # instead of letting a broken live-update path ship quietly.
 GATE_LOG="$(mktemp /tmp/ams-sse-gate.XXXXXX)"
-if ! SSE_BASE=http://127.0.0.1:3000/api SSE_DB=ams-db-1 SSE_BACKEND=ams-backend-1 bash "$DIR/scripts/server/verify-sse.sh" > "$GATE_LOG" 2>&1; then
+if ! SSE_BASE=http://127.0.0.1:3000/api SSE_DB=ams-db-1 SSE_BACKEND=ams-backend-1 SSE_COMPOSE_FILE=compose.prod.yaml SSE_ENV_FILE=.env.prod bash "$DIR/scripts/server/verify-sse.sh" > "$GATE_LOG" 2>&1; then
   cat "$GATE_LOG"
   rm -f "$GATE_LOG"
   echo "ERROR: /api/events did not stream with an Authorization header on production."

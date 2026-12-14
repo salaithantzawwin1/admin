@@ -15,6 +15,21 @@ set -u
 BASE="${SSE_BASE:-http://127.0.0.1:3011/api}"
 DB="${SSE_DB:-ams-test-db-1}"
 BACKEND="${SSE_BACKEND:-ams-test-backend-1}"
+COMPOSE_FILE="${SSE_COMPOSE_FILE:-compose.test.yaml}"
+ENV_FILE="${SSE_ENV_FILE:-.env.test}"
+
+# Resolve the backend container by compose service, not by name. After a
+# restart the container is renamed (<id>_<name>), so `docker exec
+# ams-test-backend-1` misses and token signing fails — the race that failed
+# the 4a46e42 deploy gate. Compose always knows its own container.
+resolve_backend() {
+  local cid=""
+  cid="$(docker compose -f compose.yaml -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps -q backend 2>/dev/null || true)"
+  [ -n "${cid:-}" ] && { echo "$cid"; return 0; }
+  cid="$(docker ps --filter "name=${BACKEND}" --format '{{.ID}}' 2>/dev/null | head -1 || true)"
+  [ -n "${cid:-}" ] && { echo "$cid"; return 0; }
+  BACKEND
+}
 OUT="$(mktemp /tmp/ams-sse.XXXXXX)"
 trap 'rm -f "$OUT"' EXIT
 
@@ -34,9 +49,16 @@ if [ -z "${SYSID:-}" ]; then
   echo "FAIL — no sysadmin row in $DB, so the check cannot open a session"
   exit 1
 fi
-TOK=$(docker exec "$BACKEND" node -e \
-  "const jwt=require('jsonwebtoken');console.log(jwt.sign({sub:process.argv[1],username:'sysadmin'},process.env.JWT_SECRET,{expiresIn:'5m'}))" \
-  "$SYSID" 2>/dev/null | tr -d '\r\n')
+BACKEND="$(resolve_backend)"
+TOK=""
+for _try in 1 2 3 4 5; do
+  TOK=$(docker exec "$BACKEND" node -e \
+    "const jwt=require('jsonwebtoken');console.log(jwt.sign({sub:process.argv[1],username:'sysadmin'},process.env.JWT_SECRET,{expiresIn:'5m'}))" \
+    "$SYSID" 2>/dev/null | tr -d '\r\n')
+  [ -n "${TOK:-}" ] && break
+  BACKEND="$(resolve_backend)"
+  sleep 2
+done
 if [ -z "${TOK:-}" ]; then
   echo "FAIL — could not sign a session token inside $BACKEND (JWT_SECRET?)"
   exit 1
