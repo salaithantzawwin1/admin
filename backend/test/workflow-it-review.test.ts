@@ -288,6 +288,32 @@ async function main() {
     assert.strictEqual(w.length, 1);
     assert.strictEqual(w[0].itReviewStatus, 'PENDING');
 
+    // case-only change keeps APPROVED (gate compare is case-insensitive),
+    // but the line write + audit + reason stay — it is still a correction
+    const ci = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
+    ci.__calls.itemUpdates = [];
+    addItemMock(ci, ci.__calls);
+    await makeProcurement(ci).confirmCategories('req-1', [{ itemId: 'i1', category: 'it equipment' }], actor(ADMIN), 'case tidy');
+    const ciGate = ci.__calls.prUpdates.filter((u: any) => 'itReviewStatus' in u);
+    assert.strictEqual(ciGate[0].itReviewStatus, 'APPROVED', 'a case-only change keeps APPROVED');
+    assert.strictEqual(ci.__calls.itemUpdates.length, 1, 'the case-only correction still writes the line');
+
+    // one transaction: item write and gate write land in a single $transaction call
+    const tx = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
+    tx.__calls.itemUpdates = [];
+    addItemMock(tx, tx.__calls);
+    const origTx = tx.$transaction;
+    let txCalls = 0;
+    let txBatchSize = 0;
+    tx.$transaction = async (fn: any) => {
+      txCalls += 1;
+      if (Array.isArray(fn)) txBatchSize = fn.length;
+      return origTx(fn);
+    };
+    await makeProcurement(tx).confirmCategories('req-1', [{ itemId: 'i1', category: 'IT Hardware' }], actor(ADMIN), 'renamed');
+    assert.strictEqual(txCalls, 1, 'item + gate writes share one transaction');
+    assert.strictEqual(txBatchSize, 2, 'the one transaction carries the item update and the gate update');
+
     // changed set out of IT scope clears the requirement
     const out = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
     out.__calls.itemUpdates = [];
@@ -333,6 +359,18 @@ async function main() {
     assert.strictEqual(rw.length, 1);
     assert.strictEqual(rw[0].itReviewStatus, 'PENDING', 'the first edit after RETURN re-pends the gate for a fresh IT review');
     assert.strictEqual(ret.__calls.prUpdates[0].revisionNo, 1, 'the RETURN revision still bumps');
+
+    // APPROVED + same-category NEW line -> PENDING: IT approved the lines in
+    // front of it; an added line was never under review (multiset compare)
+    const add = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
+    const addSvc = grant(add);
+    addSvc.byRequest = async () => ({ id: 'req-1' });
+    await addSvc.update('req-1', { justification: 'More laptops', items: [
+      { description: 'Laptop', quantity: 3, unit: 'pc', estimatedUnitPrice: 900000, category: 'IT Equipment' },
+      { description: 'Laptop', quantity: 1, unit: 'pc', estimatedUnitPrice: 900000, category: 'IT Equipment' },
+    ] }, actor(REQUESTER));
+    const aw = add.__calls.prUpdates.filter((u: any) => 'itReviewStatus' in u);
+    assert.strictEqual(aw[0].itReviewStatus, 'PENDING', 'a same-category new line re-pends APPROVED');
 
     // RETURNED + changed category set -> PENDING again (fresh review round)
     const chg = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'RETURNED' }) });

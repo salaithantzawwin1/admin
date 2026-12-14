@@ -360,6 +360,16 @@ export class ProcurementService {
    * trigger and re-pends the gate for a fresh IT review.
    * A changed set — or a create, or a RETURNED gate — re-runs the trigger:
    * IT lines -> PENDING for a fresh review, no IT lines -> NOT_REQUIRED.
+   *
+   * Compare decisions (2026-12-14):
+   * - Case-only changes keep APPROVED: categories are free text and the
+   *   trigger is case-insensitive, so "IT Equipment" -> "it equipment" is
+   *   the same category. This applies to the gate compare only — the
+   *   correction checks in pricing/confirmCategories stay case-sensitive,
+   *   so a case-only edit is still a recorded correction with a reason.
+   * - A same-category NEW line re-pends APPROVED: the compare is a multiset
+   *   (line count included). IT approved the lines in front of it; an added
+   *   line was never under review. A price/quantity change is not a new line.
    */
   private itGate(
     before: { category?: string | null }[] | null,
@@ -368,7 +378,7 @@ export class ProcurementService {
   ): { itReviewRequired: boolean; itReviewStatus: string } {
     if (before && current?.itReviewRequired && current.itReviewStatus === 'APPROVED') {
       const norm = (items: { category?: string | null }[]) =>
-        items.map((x) => (x.category ?? '').trim()).sort();
+        items.map((x) => (x.category ?? '').trim().toLowerCase()).sort();
       const a = norm(before);
       const b = norm(after);
       if (a.length === b.length && a.every((v, k) => v === b[k])) {
@@ -742,24 +752,26 @@ export class ProcurementService {
         `A category correction needs a reason (${corrections.map((c) => `${c.description}: ${c.oldValue ?? '—'} → ${c.newValue ?? '—'}`).join('; ')}) — the requester sees the change`,
       );
     }
-    await this.prisma.$transaction(
-      corrections.map((c) =>
-        this.prisma.purchaseRequestItem.update({ where: { id: c.itemId }, data: { category: c.newValue } }),
-      ),
-    );
     // P3-1 (§13.4 point 3, selective invalidation): a category change re-runs
     // the IT gate from the corrected lines — into IT scope pends it anew,
     // out of IT scope clears the requirement. The gate rule is itGate:
     // a correction that leaves the Category set unchanged keeps the gate
     // (APPROVED stays APPROVED); a changed set re-triggers, and the
     // correction audit below carries the reason, so nothing lapses silently.
+    // Item and gate writes share ONE transaction (decision 2026-12-14):
+    // a failure between them would leave corrected lines under a stale
+    // gate — either both land or neither does.
     if (corrections.length > 0) {
       const after = pr.items.map((i) => {
         const c = corrections.find((x) => x.itemId === i.id);
         return { category: c ? c.newValue : i.category };
       });
       const gate = this.itGate(pr.items, after, pr);
-      await this.prisma.purchaseRequest.update({ where: { id: pr.id }, data: gate });
+      await this.prisma.$transaction([
+        ...corrections.map((c) =>
+          this.prisma.purchaseRequestItem.update({ where: { id: c.itemId }, data: { category: c.newValue } })),
+        this.prisma.purchaseRequest.update({ where: { id: pr.id }, data: gate }),
+      ]);
     }
     for (const c of corrections) {
       await this.audit.log({
