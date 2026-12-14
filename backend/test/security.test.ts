@@ -146,13 +146,13 @@ function test(name: string, fn: () => void | Promise<void>) {
     }
     const both = sanitizeHtml('<p style="text-align: justify; font-family: Padauk">t</p>', MANUAL);
     // font sizes: only the fixed list survives, rebuilt; anything else goes
-    for (const px of ['12px', '14px', '16px', '18px', '20px', '24px', '28px', '32px']) {
+    for (const px of ['8px', '9px', '10px', '11px', '12px', '14px', '16px', '18px', '20px', '22px', '24px', '26px', '28px', '36px', '48px', '72px']) {
       const out = sanitizeHtml(`<p style="font-size: ${px}">x</p>`, MANUAL);
       assert.ok(out.includes(`font-size: ${px}`), `size lost: ${px} -> ${out}`);
       const span = sanitizeHtml(`<span style="font-size: ${px}">x</span>`, MANUAL);
       assert.ok(span.includes(`font-size: ${px}`), `span size lost: ${px} -> ${span}`);
     }
-    for (const bad of ['<p style="font-size: 13px">x</p>', '<p style="font-size: 999px">x</p>', '<p style="font-size: 2em">x</p>', '<p style="font-size: expression(alert(1))">x</p>', '<p style="font-size: 16px; position: fixed">x</p>']) {
+    for (const bad of ['<p style="font-size: 13px">x</p>', '<p style="font-size: 32px">x</p>', '<p style="font-size: 999px">x</p>', '<p style="font-size: 2em">x</p>', '<p style="font-size: expression(alert(1))">x</p>', '<p style="font-size: 16px; position: fixed">x</p>']) {
       const out = sanitizeHtml(bad, MANUAL);
       assert.ok(!/expression|position/.test(out), `bad size leaked: ${bad} -> ${out}`);
     }

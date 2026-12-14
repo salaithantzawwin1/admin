@@ -160,11 +160,11 @@ const MANUAL_COLORS = [
 ] as const;
 
 /** Fixed font sizes shared with the editor picker, smallest first. */
-const FONT_SIZES = ['12px', '14px', '16px', '18px', '20px', '24px', '28px', '32px'] as const;
+const FONT_SIZES = ['8px', '9px', '10px', '11px', '12px', '14px', '16px', '18px', '20px', '22px', '24px', '26px', '28px', '36px', '48px', '72px'] as const;
 
 /** `font-size` → one fixed size (rebuilt), or null. */
 function fontSize(style: string): string | null {
-  const m = /font-size\s*:\s*(\d+)\s*px\b/i.exec(style);
+  const m = /font-size\s*:\s*(\d{1,3})\s*px\b/i.exec(style);
   if (!m) return null;
   const px = `${parseInt(m[1], 10)}px`;
   return (FONT_SIZES as readonly string[]).includes(px) ? px : null;

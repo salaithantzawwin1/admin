@@ -222,6 +222,30 @@ separate approval — nothing was deployed to production.**
   stored body carries the new plain path, no ticket URL). Test attachments
   were deleted from the testing DB and the test bodies restored.
 
+## Follow-up — font size picker
+
+**Status: DONE on Testing :8030 (commit `60d5b49`, pushed; not on
+production). Production deploy still needs separate approval.**
+
+- The shared editor (`RichTextEditor`) shows an "A Size" picker in the
+  manual and announcement editors. A selection is wrapped in
+  `<span style="font-size: Npx">`; with no selection (caret only) the size
+  goes on the nearest block (`p`/`div`/`h2`/`h3`/`li`), read-modify-write
+  so a chosen family/colour is not wiped.
+- Server side: the new `fontSizes` sanitize option keeps only the fixed
+  MS Word size list on `p`/`div`/`h2`/`h3`/`li`/`span`, rebuilt from the
+  list (never copied raw). Sizes: 8, 9, 10, 11, 12, 14, 16, 18, 20, 22,
+  24, 26, 28, 36, 48, 72 px (plain numeric labels, no word labels).
+  Manual and announcement services enable it; announcement create still
+  drops pictures as before.
+- Verified on :8030: selection sizing (manual 20px, announcement 24px)
+  saved and read back; caret-only sizing (no selection, caret in text)
+  saved on the block (`<p style="font-size: 18px">`, then 10px after the
+  Word-list change). `security.test.ts` 25 passed, 0 failed (fixed Word
+  list kept on `p`/`span`; off-list, `em`, `expression`, `position: fixed`
+  dropped; gated off without `fontSizes`). Test bodies restored after
+  the checks.
+
 ## Manual QA checklist (for every UI commit, with screenshots)
 
 - Desktop and 390 px phone.

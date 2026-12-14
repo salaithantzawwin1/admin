@@ -19,14 +19,22 @@ const MANUAL_FONTS = [
 
 /** Fixed font sizes — kept in step with the server sanitizer list. */
 const FONT_SIZES = [
-  { value: '12px', label: '\u101e\u1038 (12)' },
-  { value: '14px', label: '\u101e\u1038\u1004\u101a\u103a (14)' },
-  { value: '16px', label: '\u1015\u102f\u1019\u1019\u1014\u103a (16)' },
-  { value: '18px', label: '\u1021\u1014\u100a\u103a\u1004\u101a\u103a \u1000\u103c\u102e\u1038 (18)' },
-  { value: '20px', label: '\u1000\u103c\u102e\u1038 (20)' },
-  { value: '24px', label: '\u1000\u103c\u102e\u1038\u1005\u103d\u102c (24)' },
-  { value: '28px', label: '\u1021\u101c\u103d\u1014\u103a\u1000\u103c\u102e\u1038 (28)' },
-  { value: '32px', label: '\u1021\u1000\u103c\u102e\u1038\u1006\u102f\u1036\u1038 (32)' },
+  { value: '8px', label: '8' },
+  { value: '9px', label: '9' },
+  { value: '10px', label: '10' },
+  { value: '11px', label: '11' },
+  { value: '12px', label: '12' },
+  { value: '14px', label: '14' },
+  { value: '16px', label: '16' },
+  { value: '18px', label: '18' },
+  { value: '20px', label: '20' },
+  { value: '22px', label: '22' },
+  { value: '24px', label: '24' },
+  { value: '26px', label: '26' },
+  { value: '28px', label: '28' },
+  { value: '36px', label: '36' },
+  { value: '48px', label: '48' },
+  { value: '72px', label: '72' },
 ] as const;
 
 /** Fixed font-color palette — kept in step with the server sanitizer list. */
@@ -799,7 +807,7 @@ export function RichTextEditor({
                 e.target.value = '';
               }}
             >
-              <option value="">A Size\u2026</option>
+              <option value="">A Size…</option>
               {FONT_SIZES.map((s) => (
                 <option key={s.value} value={s.value}>
                   {s.label}
