@@ -35,19 +35,16 @@ const SUPPLY_CHAIN_SELECT = {
 
 @Injectable()
 export class InventoryService {
-  // P3-7 (ND-6): cached store name for the pickup notices. Read once lazily
-  // (the settings row) and refreshed by get(); notices are best-effort text,
-  // so a stale read is harmless and a failed read falls back to the default.
-  private storeCache: string | null = null;
+  // P3-7 (ND-6): the pickup notices name the one configured store. Read it
+  // FRESH on every notice — an earlier version cached the first read for the
+  // process lifetime, so a store-name change only appeared after a restart.
+  // Best-effort text: a failed read falls back to the default store name.
   private async storeName(): Promise<string> {
-    if (this.storeCache === null) {
-      try {
-        this.storeCache = (await this.procurementSettings.get()).storeName;
-      } catch {
-        this.storeCache = '';
-      }
+    try {
+      return storeNameOrDefault((await this.procurementSettings.get()).storeName);
+    } catch {
+      return storeNameOrDefault(null);
     }
-    return storeNameOrDefault(this.storeCache);
   }
   constructor(
     private prisma: PrismaService,

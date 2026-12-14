@@ -100,8 +100,9 @@ function makeSvc(opts?: { balance?: number; unitPrice?: string | null }) {
   const env = makeEnv(opts);
   // suppliers / workflow / numbering are not touched by issueToAsset
   // ctor: prisma, numbering, notifications, audit, workflow, permissions
-  const svc = new InventoryService(env.prisma, {} as any, {} as any, env.audit, {} as any, {} as any, { get: async () => ({ storeName: '' }) } as any);
-  return { svc, env };
+  const settings = { storeName: '', get: async () => ({ storeName: settings.storeName }) };
+  const svc = new InventoryService(env.prisma, {} as any, {} as any, env.audit, {} as any, {} as any, settings as any);
+  return { svc, env, settings };
 }
 
 async function main() {
@@ -161,6 +162,30 @@ async function main() {
     assert.strictEqual(env.stockTxns.length, 0);
     assert.strictEqual(env.costs.length, 0);
     assert.strictEqual(env.items.get('it-1').balance, 1);
+  });
+
+
+  // ---- store-name freshness (P3-7 review): a rename shows immediately ----
+
+  await test('store name: a changed setting appears in the next pickup notice without a restart', async () => {
+    const { svc, settings } = makeSvc();
+    const sent: any[] = [];
+    (svc as any).notifications = { notify: async (n: any) => { sent.push(n); } };
+    (svc as any).prisma = {
+      ...((svc as any).prisma),
+      requestDocument: { findUnique: async () => ({ id: 'req-1', docNumber: 'OSR-1', requesterId: 'u-2', status: 'APPROVED',
+        supplyRequest: { status: 'PURCHASING', expectedReadyOn: null } }) },
+      officeSupplyRequest: { update: async () => ({}) },
+    };
+    settings.storeName = 'First Store';
+    await svc.markReady('req-1', ACTOR);
+    assert.ok(sent.at(-1).body.includes('First Store'), 'the first notice names the first store');
+    settings.storeName = 'Second Store';
+    await svc.markReady('req-1', ACTOR);
+    assert.ok(sent.at(-1).body.includes('Second Store'), 'the renamed store must show at once (no stale cache)');
+    settings.storeName = '';
+    await svc.markReady('req-1', ACTOR);
+    assert.ok(sent.at(-1).body.includes('Administration store'), 'blank falls back to the default store');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);
