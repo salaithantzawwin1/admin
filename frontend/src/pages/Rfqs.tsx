@@ -86,6 +86,8 @@ interface RfqDecision {
   id: string;
   selectionReason: string;
   supportingDocument?: string | null;
+  supportingAttachmentId?: string | null;
+  supportingAttachment?: RfqAttachment | null;
   recommendedSupplier: SupplierRef;
   recommendedQuote: Quotation;
   createdBy?: { fullName: string } | null;
@@ -755,6 +757,15 @@ function RfqDetailModal({ rfqId, canManage, onClose }: { rfqId: string; canManag
               <div className="font-medium text-green-800 mb-1"><NavGlyph name="star" className="mr-1 inline-block h-4 w-4 align-[-2px]" />{decision.recommendedSupplier.name} (#{decision.recommendedQuote.quoteNumber})</div>
               <div className="text-gray-700 whitespace-pre-wrap">{decision.selectionReason}</div>
               {decision.supportingDocument && <div className="text-xs text-gray-500 mt-1">Document: {decision.supportingDocument}</div>}
+              {decision.supportingAttachment && (
+                <div className="text-xs text-gray-600 mt-1">
+                  Referenced paper:{' '}
+                  <button type="button" className="text-blue-600 underline hover:text-blue-800"
+                    onClick={() => { downloadAttachment(decision.supportingAttachment!).catch(() => toast('Could not download the file', 'error')); }}>
+                    {decision.supportingAttachment.filename}
+                  </button>
+                </div>
+              )}
             </div>
           ) : canManage && quotes.length > 0 ? (
             <DecisionForm rfqId={doc.id} quotes={quotes} busy={busy} setBusy={setBusy} onDone={load} />
@@ -1186,8 +1197,27 @@ function DecisionForm({
   const [quoteId, setQuoteId] = useState(quotes[0]?.id ?? '');
   const [reason, setReason] = useState('');
   const [supportingDoc, setSupportingDoc] = useState('');
+  const [papers, setPapers] = useState<RfqAttachment[]>([]);
+  const [paperId, setPaperId] = useState('');
   const [error, setError] = useState('');
   const quote = quotes.find((q) => q.id === quoteId);
+  // Papers the decision may reference (§11): the chosen quotation's papers,
+  // then the RFQ's own papers. Reloaded when the recommended quotation changes.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [quotePapers, rfqPapers] = await Promise.all([
+          quoteId ? api<RfqAttachment[]>(`/attachments/quotation/${quoteId}`) : Promise.resolve([] as RfqAttachment[]),
+          api<RfqAttachment[]>(`/attachments/rfq/${rfqId}`),
+        ]);
+        if (cancelled) return;
+        setPapers([...quotePapers, ...rfqPapers]);
+        setPaperId((cur) => (cur && [...quotePapers, ...rfqPapers].some((x) => x.id === cur) ? cur : ''));
+      } catch { if (!cancelled) setPapers([]); }
+    })();
+    return () => { cancelled = true; };
+  }, [quoteId, rfqId]);
 
   const submit = async () => {
     if (!quote) return;
@@ -1201,6 +1231,7 @@ function DecisionForm({
           recommendedQuoteId: quote.id,
           selectionReason: reason.trim(),
           supportingDocument: supportingDoc.trim() || undefined,
+          supportingAttachmentId: paperId || undefined,
         },
       });
       toast('Vendor selected');
@@ -1220,6 +1251,15 @@ function DecisionForm({
           <Select value={quoteId} onChange={(e) => setQuoteId(e.target.value)}>
             {quotes.map((q) => (
               <option key={q.id} value={q.id}>{q.supplier.name} — #{q.quoteNumber}</option>
+            ))}
+          </Select>
+        </div>
+        <div>
+          <label className="text-xs text-gray-500 block mb-1">Referenced paper (optional)</label>
+          <Select value={paperId} onChange={(e) => setPaperId(e.target.value)}>
+            <option value="">None — free-text only</option>
+            {papers.map((p) => (
+              <option key={p.id} value={p.id}>{p.filename}{p.quotationId ? '' : ' (RFQ paper)'}</option>
             ))}
           </Select>
         </div>

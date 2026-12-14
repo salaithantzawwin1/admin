@@ -555,6 +555,7 @@ model QuotationComparison {
   recommendedQuoteId    String    @db.Uuid
   selectionReason       String // justification for vendor selection (§14)
   supportingDocument    String? // file/brief reference (design §14)
+  supportingAttachmentId String? @db.Uuid // §11 — the paper this decision references (must belong to the recommended quotation, or to the RFQ)
   status                String    @default("SELECTED") // SELECTED | REJECTED
   createdById           String    @db.Uuid
   createdAt             DateTime  @default(now())
@@ -564,8 +565,10 @@ model QuotationComparison {
   recommendedSupplier Supplier         @relation("ComparisonSupplier", fields: [recommendedSupplierId], references: [id], onDelete: Restrict)
   recommendedQuote    Quotation @relation("ComparisonQuote", fields: [recommendedQuoteId], references: [id], onDelete: Restrict)
   createdBy           User      @relation("ComparisonCreatedBy", fields: [createdById], references: [id])
+  supportingAttachment Attachment? @relation("ComparisonSupportingPaper", fields: [supportingAttachmentId], references: [id], onDelete: SetNull)
 
   @@index([recommendedSupplierId])
+  @@index([supportingAttachmentId])
   @@map("quotation_comparisons")
 }
 
@@ -774,6 +777,7 @@ model Attachment {
   /// VMS §6.2 — a document record points at its file; the FK lives on
   /// vehicle_documents, so request/announcement attachments are unaffected.
   vehicleDocuments VehicleDocument[]
+  comparisonSupporting QuotationComparison[] @relation("ComparisonSupportingPaper")
 
   @@index([requestId])
   @@index([announcementId])

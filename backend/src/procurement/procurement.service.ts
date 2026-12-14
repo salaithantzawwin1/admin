@@ -1036,7 +1036,7 @@ export class ProcurementService {
           department: { select: { id: true, name: true } },
           rfqVendors: { include: { supplier: { select: { id: true, name: true } } } },
           quotations: { select: { id: true, quoteNumber: true, supplier: { select: { name: true } } } },
-          comparison: { include: { recommendedSupplier: { select: { id: true, name: true } } } },
+          comparison: { include: { recommendedSupplier: { select: { id: true, name: true } }, supportingAttachment: { select: { id: true, filename: true } } } },
         },
       }),
     ]);
@@ -1054,7 +1054,7 @@ export class ProcurementService {
         purchaseRequest: { select: { requestId: true, request: { select: { docNumber: true } } } },
         rfqVendors: { include: { supplier: true }, orderBy: { priority: 'asc' } },
         quotations: { include: { supplier: true, items: { orderBy: { id: 'asc' } } }, orderBy: { quoteDate: 'desc' } },
-        comparison: { include: { recommendedSupplier: true, recommendedQuote: { include: { items: true } } } },
+        comparison: { include: this.decisionPaperInclude() },
       },
     });
     if (!rfq) throw new NotFoundException('RFQ not found');
@@ -1591,15 +1591,20 @@ export class ProcurementService {
   }
 
   // ---------- comparison / vendor selection (design §13-14) ----------
+  private decisionPaperInclude() {
+    return {
+      recommendedSupplier: true,
+      recommendedQuote: { include: { items: true, supplier: true } },
+      createdBy: { select: { id: true, fullName: true } },
+      supportingAttachment: { select: { id: true, filename: true, mimeType: true, size: true, createdAt: true, rfqId: true, quotationId: true } },
+    };
+  }
+
   async findComparison(rfqId: string) {
     const rfq = await this.getRfq(rfqId);
     return this.prisma.quotationComparison.findUnique({
       where: { rfqId: rfq.id },
-      include: {
-        recommendedSupplier: true,
-        recommendedQuote: { include: { items: true, supplier: true } },
-        createdBy: { select: { id: true, fullName: true } },
-      },
+      include: this.decisionPaperInclude(),
     });
   }
 
@@ -1608,6 +1613,7 @@ export class ProcurementService {
     recommendedQuoteId: string;
     selectionReason: string;
     supportingDocument?: string;
+    supportingAttachmentId?: string;
   }, actor: Actor) {
     const rfq = await this.getRfq(rfqId);
     const quote = await this.prisma.quotation.findUnique({
@@ -1619,6 +1625,18 @@ export class ProcurementService {
       throw new BadRequestException('The quoted supplier must own the recommended quotation');
     }
     if (!data.selectionReason?.trim()) throw new BadRequestException('The selection reason is required (design §14 justification)');
+    // §11 acceptance: the decision may reference one real paper. It must
+    // belong to the recommended quotation, or to this RFQ — never to another
+    // quotation or another RFQ. A wrong/unknown id is refused, never dropped.
+    let supportingAttachment: { id: string; filename: string; quotationId: string | null; rfqId: string | null } | null = null;
+    if (data.supportingAttachmentId) {
+      supportingAttachment = await this.prisma.attachment.findUnique({ where: { id: data.supportingAttachmentId } });
+      const belongsToQuote = supportingAttachment?.quotationId === quote.id;
+      const belongsToRfq = supportingAttachment?.rfqId === rfq.id;
+      if (!supportingAttachment || (!belongsToQuote && !belongsToRfq)) {
+        throw new BadRequestException('The referenced paper must belong to the recommended quotation or to this RFQ');
+      }
+    }
     if (await this.prisma.quotationComparison.findUnique({ where: { rfqId: rfq.id } })) {
       throw new ConflictException('One comparison decision per RFQ (§14)');
     }
@@ -1630,16 +1648,17 @@ export class ProcurementService {
         recommendedQuoteId: data.recommendedQuoteId,
         selectionReason: data.selectionReason.trim(),
         supportingDocument: data.supportingDocument?.trim() || undefined,
+        supportingAttachmentId: supportingAttachment?.id ?? undefined,
         status: 'SELECTED',
         createdById: actor.userId,
       },
-      include: { recommendedSupplier: true, recommendedQuote: { include: { items: true } } },
+      include: this.decisionPaperInclude(),
     });
 
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'COMPARISON_CREATED', module: 'PROCUREMENT', recordId: comparison.id,
-      newValue: { rfqId, recommendedSupplier: comparison.recommendedSupplier.name, selectionReason: comparison.selectionReason },
+      newValue: { rfqId, recommendedSupplier: comparison.recommendedSupplier.name, selectionReason: comparison.selectionReason, ...(supportingAttachment ? { supportingAttachmentId: supportingAttachment.id, supportingAttachmentFilename: supportingAttachment.filename } : {}) },
     });
     return comparison;
   }

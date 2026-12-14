@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { IsUUID, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AnyPermission, RequirePermissions } from '../auth/permissions.guard';
@@ -149,6 +149,7 @@ class CreateComparisonDto {
   @IsString() recommendedQuoteId!: string;
   @IsString() @MinLength(1) @MaxLength(2000) selectionReason!: string;
   @IsOptional() @IsString() @MaxLength(300) supportingDocument?: string;
+  @IsOptional() @IsUUID() supportingAttachmentId?: string;
 }
 
 @ApiTags('procurement')
