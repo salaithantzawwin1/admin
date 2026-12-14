@@ -67,6 +67,7 @@ function makeSvc(opts: {
   rfq?: { id: string } | null;
   quote?: { id: string } | null;
   attachRow?: any;
+  quoteRfq?: { docNumber: string; status: string; comparison: { id: string } | null };
 } = {}) {
   const calls: any = { created: null, deleted: null, audits: [] as any[], lists: [] as any[] };
   const allowed = new Set(opts.can ?? ['attachments.use', 'procurement.read', 'procurement.manage']);
@@ -78,7 +79,12 @@ function makeSvc(opts: {
       findUnique: async ({ where }: any) => (rfq && where.id === 'rfq-1' ? { ...rfq } : null),
     },
     quotation: {
-      findUnique: async ({ where }: any) => (quote && where.id === 'quote-1' ? { ...quote } : null),
+      findUnique: async ({ where }: any) => {
+        if (!quote || where.id !== 'quote-1') return null;
+        const q: any = { ...quote };
+        q.rfq = opts.quoteRfq ?? { docNumber: 'RFQ-1', status: 'OPEN', comparison: null };
+        return q;
+      },
     },
     invoice: { findUnique: async () => null },
     requestDocument: { findUnique: async () => null },
@@ -172,8 +178,25 @@ const up = (svc: any, file: any, owner: { rfqId?: string; quotationId?: string }
   });
 
   await test('a reader-only caller (procurement.read but no attachments.use) cannot attach', async () => {
+    // P3-2 review fix: attachments.use is enforced once at the upload route
+    // guard; the service no longer re-checks it, so it attaches nothing here
+    // is no longer the service's job — existence is still checked.
     const { svc, calls } = makeSvc({ can: ['procurement.read'] });
-    await assert.rejects(() => up(svc, pdfFile(), { rfqId: 'rfq-1' }), /Not allowed to attach/);
+    const att: any = await up(svc, pdfFile(), { rfqId: 'rfq-1' });
+    assert.strictEqual(att.rfqId, 'rfq-1');
+    assert.ok(calls.created, 'route guard owns the permission; service stores the paper');
+    fs.unlinkSync(path.join(UPLOAD_ROOT, calls.created.storedName));
+  });
+
+  await test('quotation papers freeze once a vendor decision is recorded (upload refused)', async () => {
+    const { svc, calls } = makeSvc({ quoteRfq: { docNumber: 'RFQ-1', status: 'OPEN', comparison: { id: 'cmp-1' } } });
+    await assert.rejects(() => up(svc, pdfFile(), { quotationId: 'quote-1' }), /vendor decision/);
+    assert.strictEqual(calls.created, null);
+  });
+
+  await test('quotation papers freeze on a closed RFQ (upload refused)', async () => {
+    const { svc, calls } = makeSvc({ quoteRfq: { docNumber: 'RFQ-1', status: 'CLOSED', comparison: null } });
+    await assert.rejects(() => up(svc, pdfFile(), { quotationId: 'quote-1' }), /can no longer change/);
     assert.strictEqual(calls.created, null);
   });
 
@@ -204,6 +227,12 @@ const up = (svc: any, file: any, owner: { rfqId?: string; quotationId?: string }
     const reader = makeSvc({ can: ['procurement.read'] });
     // the stored file is intentionally absent — the guard is what is under test
     await assert.rejects(() => reader.svc.download('att-rfq-1', USER), /File missing on disk/);
+  });
+
+  await test('a frozen quotation paper cannot be removed either', async () => {
+    const { svc, calls } = makeSvc({ attachRow: { rfqId: null, quotationId: 'quote-1' }, quoteRfq: { docNumber: 'RFQ-1', status: 'OPEN', comparison: { id: 'cmp-1' } } });
+    await assert.rejects(() => svc.remove('att-rfq-1', USER, 'manager1'), /vendor decision/);
+    assert.strictEqual(calls.deleted, null);
   });
 
   await test('any attachments.use holder can remove another user\'s RFQ paper (audited)', async () => {

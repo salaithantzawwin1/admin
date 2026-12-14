@@ -130,12 +130,9 @@ export class AttachmentsService {
     if (invoiceId) {
       const invoice = await this.prisma.invoice.findUnique({ where: { id: invoiceId }, select: { id: true } });
       if (!invoice) throw new NotFoundException('Invoice not found');
-      // bill papers follow the attachment permission (the route already
-      // requires attachments.use): the finance user who pays the bill attaches
-      // it. POSTED bills only freeze *removal* — see remove().
-      if (!(await this.permissions.userHas(userId, 'attachments.use'))) {
-        throw new ForbiddenException('Not allowed to attach files to this invoice');
-      }
+      // bill papers follow the attachment permission (the route requires
+      // attachments.use): the finance user who pays the bill attaches it.
+      // POSTED bills only freeze *removal* — see remove().
     }
 
     if (rfqId) {
@@ -143,18 +140,20 @@ export class AttachmentsService {
       if (!rfq) throw new NotFoundException('RFQ not found');
       // RFQ papers follow the attachment route's attachments.use, exactly
       // like invoice bill papers: the procurement user working the RFQ
-      // attaches the paper.
-      if (!(await this.permissions.userHas(userId, 'attachments.use'))) {
-        throw new ForbiddenException('Not allowed to attach files to this RFQ');
-      }
+      // attaches the paper (the route guard enforces it once).
     }
 
     if (quotationId) {
       const quotation = await this.prisma.quotation.findUnique({ where: { id: quotationId }, select: { id: true } });
       if (!quotation) throw new NotFoundException('Quotation not found');
-      if (!(await this.permissions.userHas(userId, 'attachments.use'))) {
-        throw new ForbiddenException('Not allowed to attach files to this quotation');
-      }
+      // P3-2 review fix: the upload route's attachments.use guard is the one
+      // check (see rfqId above); the quotation-paper freeze is below.
+    }
+
+    // Quotation papers freeze with the quotation (closed RFQ or a recorded
+    // decision): refuse before any file is written (P3-2 review fix).
+    if (quotationId) {
+      await this.assertQuotationPapersMutable(quotationId);
     }
 
     this.ensureDir();
@@ -332,6 +331,9 @@ export class AttachmentsService {
     if (attachment.rfqId || attachment.quotationId) {
       // RFQ papers are a shared procurement record, like bill papers: any
       // attachments.use holder may correct this file (audited below).
+      // Quotation papers additionally freeze with the quotation: once the
+      // RFQ is closed or a decision is recorded they cannot be removed.
+      if (attachment.quotationId) await this.assertQuotationPapersMutable(attachment.quotationId);
       sharedEditor = await this.permissions.userHas(userId, 'attachments.use');
       if (!sharedEditor) throw new ForbiddenException('Not allowed to remove this RFQ attachment');
     }
@@ -356,6 +358,33 @@ export class AttachmentsService {
   }
 
   /** Metadata list for an invoice's bill/supporting papers. */
+  /** Quotation papers freeze with the quotation itself: a closed RFQ, or
+   *  one with a recorded vendor decision, takes no new paper and loses none
+   *  — the same rule ProcurementService applies to quotation edits. */
+  private async assertQuotationPapersMutable(quotationId: string) {
+    const quotation = await this.prisma.quotation.findUnique({
+      where: { id: quotationId },
+      select: {
+        id: true,
+        rfq: {
+          select: {
+            docNumber: true, status: true,
+            comparison: { select: { id: true } },
+          },
+        },
+      },
+    });
+    if (!quotation) throw new NotFoundException('Quotation not found');
+    if (quotation.rfq.status !== 'OPEN') {
+      throw new BadRequestException(`RFQ ${quotation.rfq.docNumber} is ${String(quotation.rfq.status).toLowerCase()} — its quotations can no longer change`);
+    }
+    if (quotation.rfq.comparison) {
+      throw new ConflictException(
+        `RFQ ${quotation.rfq.docNumber} has a recorded vendor decision — its quotations can no longer change`,
+      );
+    }
+  }
+
   async listByInvoice(invoiceId: string, userId: string) {
     const invoice = await this.prisma.invoice.findUnique({ where: { id: invoiceId }, select: { id: true } });
     if (!invoice) throw new NotFoundException('Invoice not found');

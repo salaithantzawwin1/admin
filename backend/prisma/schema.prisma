@@ -783,6 +783,8 @@ model Attachment {
   @@index([announcementId])
   @@index([invoiceId])
   @@index([manualSectionId])
+  @@index([rfqId])
+  @@index([quotationId])
   @@map("attachments")
 }
 
@@ -1287,6 +1289,7 @@ model Supplier {
   assetCosts        AssetCost[]
   maintenanceRecords MaintenanceRecord[]      @relation("MaintenanceVendor")
   quotations        Quotation[]             @relation("QuotationSupplier")
+  assets            Asset[]                 @relation("AssetSupplier")
   recommendedIn     QuotationComparison[]   @relation("ComparisonSupplier")
 
   @@map("suppliers")
@@ -1903,6 +1906,9 @@ model Asset {
   locationId   String?   @db.Uuid
   purchaseDate DateTime?
   purchaseCost Decimal?  @db.Decimal(12, 2)
+  supplierId   String?   @db.Uuid // P3-3 / ND-6: filled before PR completion
+  usefulLifeYears Int?   // accounting decision (ND-6), not a receiving input
+  depreciationMethod String? // e.g. STRAIGHT_LINE (ND-6)
   status       String    @default("ACTIVE") // ACTIVE / DISPOSED / IN_STORAGE / MAINTENANCE
   description  String?
   /// Category-specific specification values: { [fieldKey]: string }. Only the
@@ -1920,6 +1926,9 @@ model Asset {
 
   category     AssetCategory?        @relation(fields: [categoryId], references: [id])
   location     Location?             @relation(fields: [locationId], references: [id])
+  supplier     Supplier?             @relation("AssetSupplier", fields: [supplierId], references: [id], onDelete: SetNull)
+
+  @@index([supplierId])
   prItems      PurchaseRequestItem[]
   invoiceItems InvoiceItem[]         @relation("InvoiceItems")
   poItems      PurchaseOrderItem[]   @relation("PoItemAsset") // PO lines this asset was registered from (§39)

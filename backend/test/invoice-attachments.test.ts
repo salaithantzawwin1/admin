@@ -110,12 +110,12 @@ function makeSvc(opts: { invoiceStatus?: string | null; can?: string[]; uploaded
     );
   });
 
-  await test('a caller without attachments.use cannot attach to an invoice', async () => {
-    const { svc } = makeSvc({ can: ['procurement.manage'] });
-    await assert.rejects(
-      () => svc.upload(pdfFile() as any, undefined, USER, 'cy1', undefined, 'inv-1'),
-      /Not allowed to attach/,
-    );
+  await test('the service no longer re-checks attachments.use (route guard owns it)', async () => {
+    const { svc, calls } = makeSvc({ can: ['procurement.manage'] });
+    const att: any = await svc.upload(pdfFile('vendor-bill.pdf') as any, undefined, USER, 'admin1', undefined, 'inv-1');
+    assert.strictEqual(att.invoiceId, 'inv-1');
+    assert.ok(calls.created, 'route guard owns the permission; service stores the paper');
+    fs.unlinkSync(path.join(UPLOAD_ROOT, calls.created.storedName));
   });
 
   await test('a POSTED invoice refuses removal (audit evidence)', async () => {
