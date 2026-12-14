@@ -9,6 +9,8 @@ const EMPTY = {
   // kept as TEXT while typing: a controlled number snapped straight back to 1 the
   // moment the box was cleared, which made the field uneditable on a phone
   passengers: '1', timeSlot: 'FULL_DAY', pickupLocation: '', description: '', specialRequest: '',
+  // self-drive: false = a car only, no company driver. Default keeps the driver.
+  driverRequired: true,
 };
 
 /** Passengers clamp — 1..60, shared by the stepper buttons, blur and submit. */
@@ -178,6 +180,7 @@ export function CarRequestForm({ onCreated }: { onCreated?: (id: string) => void
     endDate: new Date(form.endDate || `${form.startDate.slice(0, 10)}T17:00`).toISOString(),
     passengers: paxOf(form.passengers),
     timeSlot: form.timeSlot,
+    driverRequired: form.driverRequired,
   });
 
   /** Submit an already-created draft; a lost response is not an error. */
@@ -327,6 +330,32 @@ export function CarRequestForm({ onCreated }: { onCreated?: (id: string) => void
             </button>
             <span className="text-xs text-gray-400">1–60</span>
           </div>
+        </div>
+        <div className="sm:col-span-2">
+          <label className="block text-xs text-gray-500 mb-1">Do you need a driver?</label>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              aria-pressed={form.driverRequired}
+              onClick={() => setForm({ ...form, driverRequired: true })}
+              className={`h-11 rounded-lg border px-4 text-sm ${form.driverRequired ? 'border-gold bg-gold/10 font-medium text-gray-900' : 'border-gray-300 bg-white text-gray-600'}`}
+            >
+              Yes — with a company driver
+            </button>
+            <button
+              type="button"
+              aria-pressed={!form.driverRequired}
+              onClick={() => setForm({ ...form, driverRequired: false })}
+              className={`h-11 rounded-lg border px-4 text-sm ${!form.driverRequired ? 'border-gold bg-gold/10 font-medium text-gray-900' : 'border-gray-300 bg-white text-gray-600'}`}
+            >
+              No — vehicle only (I drive myself)
+            </button>
+          </div>
+          <p className="mt-1 text-xs text-gray-400">
+            {form.driverRequired
+              ? 'A driver will get the trip card on Telegram.'
+              : 'No driver is assigned. Administration records the departure and return odometer readings.'}
+          </p>
         </div>
         <Input placeholder="Purpose (optional)" value={form.purpose} onChange={(e) => setForm({ ...form, purpose: e.target.value })} />
         <Input

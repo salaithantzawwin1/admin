@@ -93,6 +93,7 @@ export class CarsService {
     timeSlot?: string;
     pickupLocation?: string;
     specialRequest?: string;
+    driverRequired?: boolean;
   }, actor: Actor) {
     const startDate = new Date(data.startDate);
     // End optional: half-day slots take the Company Time Table window
@@ -142,6 +143,8 @@ export class CarsService {
         endDate,
         timeSlot: (data.timeSlot || 'FULL_DAY') as never,
         pickupLocation: data.pickupLocation,
+        // self-drive choice: absent = the driver is needed (every old request)
+        driverRequired: data.driverRequired ?? true,
       },
     });
 
@@ -410,7 +413,7 @@ export class CarsService {
    */
   async adminEditCarRequest(
     requestId: string,
-    data: { destination?: string; purpose?: string; passengers?: number },
+    data: { destination?: string; purpose?: string; passengers?: number; driverRequired?: boolean },
     actor: Actor,
   ) {
     const request = await this.prisma.requestDocument.findUnique({
@@ -424,8 +427,11 @@ export class CarsService {
       throw new BadRequestException(`Cannot edit a ${request.status.toLowerCase()} request`);
     }
     const car = request.carRequest;
-    if (data.destination === undefined && data.purpose === undefined && data.passengers === undefined) {
-      throw new BadRequestException('Nothing to change — send destination, purpose or passengers');
+    if (
+      data.destination === undefined && data.purpose === undefined && data.passengers === undefined
+      && data.driverRequired === undefined
+    ) {
+      throw new BadRequestException('Nothing to change — send destination, purpose, passengers or driverRequired');
     }
     const destination = data.destination !== undefined ? data.destination.trim() : car.destination;
     if (destination.length < 2) throw new BadRequestException('Destination is required');
@@ -446,10 +452,15 @@ export class CarsService {
     if (passengers !== car.passengers) {
       changes.push({ field: 'Passengers', from: String(car.passengers), to: String(passengers) });
     }
+    // self-drive: the desk may correct a request that never carried the choice
+    const driverRequired = data.driverRequired ?? car.driverRequired;
+    if (driverRequired !== car.driverRequired) {
+      changes.push({ field: 'Driver needed', from: car.driverRequired ? 'Yes' : 'No (self-drive)', to: driverRequired ? 'Yes' : 'No (self-drive)' });
+    }
     if (changes.length === 0) return { success: true, changed: 0 };
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.carRequest.update({ where: { requestId }, data: { destination, purpose, passengers } });
+      await tx.carRequest.update({ where: { requestId }, data: { destination, purpose, passengers, driverRequired } });
       // the document title IS "Car to <destination>" — leaving it behind shows the
       // old place in lists and on the page header
       if (destination !== car.destination) {
@@ -460,8 +471,8 @@ export class CarsService {
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'CAR_REQUEST_ADMIN_EDITED', module: 'CARS', recordId: requestId,
-      oldValue: { destination: car.destination, purpose: car.purpose, passengers: car.passengers },
-      newValue: { destination, purpose, passengers, changes },
+      oldValue: { destination: car.destination, purpose: car.purpose, passengers: car.passengers, driverRequired: car.driverRequired },
+      newValue: { destination, purpose, passengers, driverRequired, changes },
     });
     // a finished trip needs no bell and no Telegram card: the requester reads the
     // change in the trip's Administration changes list, which keeps who, when and
@@ -494,7 +505,7 @@ export class CarsService {
   async updateCarRequest(requestId: string, data: {
     destination?: string; purpose?: string; startDate?: string; endDate?: string;
     passengers?: number; vehicleTypeRequired?: string; timeSlot?: string; pickupLocation?: string;
-    specialRequest?: string;
+    specialRequest?: string; driverRequired?: boolean;
   }, actor: Actor) {
     const car = await this.prisma.carRequest.findUnique({ where: { requestId }, include: { request: true } });
     if (!car) throw new NotFoundException('Car request not found');
@@ -530,6 +541,7 @@ export class CarsService {
         timeSlot: data.timeSlot as never,
         pickupLocation: data.pickupLocation,
         specialRequest: data.specialRequest,
+        driverRequired: data.driverRequired,
         startDate: data.startDate ? new Date(data.startDate) : undefined,
         endDate: data.endDate ? new Date(data.endDate) : undefined,
       },
@@ -1147,6 +1159,13 @@ export class CarsService {
     const share = data.share === true; // explicit opt-in from the Car panel
     if (share && !data.driverId) {
       throw new BadRequestException('Shared trips need a driver — pick the driver of the trip you are joining');
+    }
+    // self-drive = a car and NO company driver. A driver here would contradict
+    // the request (driverRequired false) and hide the driver's own taps.
+    if (carReq.driverRequired === false && data.driverId) {
+      throw new BadRequestException(
+        'This request is self-drive — a car only. Clear "No company driver" first if a driver is really needed',
+      );
     }
 
     const vehicle = await this.prisma.vehicle.findUnique({ where: { id: data.vehicleId } });
@@ -2384,6 +2403,12 @@ export class CarsService {
     }
     if (data.vehicleId === assignment.vehicleId && (data.driverId ?? null) === (assignment.driverId ?? null)) {
       throw new ConflictException('Pick a different vehicle or driver');
+    }
+    // Same rule as assign(): a self-drive request takes a car and no driver.
+    if (carReq.driverRequired === false && data.driverId) {
+      throw new BadRequestException(
+        'This request is self-drive — a car only. Clear "No company driver" first if a driver is really needed',
+      );
     }
 
     const vehicle = await this.prisma.vehicle.findUnique({ where: { id: data.vehicleId } });

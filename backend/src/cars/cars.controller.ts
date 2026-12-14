@@ -33,6 +33,8 @@ class CreateCarRequestDto {
   @IsOptional() @IsIn(['FULL_DAY', 'HALF_DAY_AM', 'HALF_DAY_PM', 'CUSTOM_HOURS']) timeSlot?: string;
   @IsOptional() @IsString() @MaxLength(200) pickupLocation?: string;
   @IsOptional() @IsString() @MaxLength(500) specialRequest?: string;
+  /** self-drive: the requester needs a car but no company driver (default: driver needed) */
+  @IsOptional() @IsBoolean() driverRequired?: boolean;
 }
 
 class UpdateCarRequestDto {
@@ -45,12 +47,15 @@ class UpdateCarRequestDto {
   @IsOptional() @IsIn(['FULL_DAY', 'HALF_DAY_AM', 'HALF_DAY_PM', 'CUSTOM_HOURS']) timeSlot?: string;
   @IsOptional() @IsString() @MaxLength(200) pickupLocation?: string;
   @IsOptional() @IsString() @MaxLength(500) specialRequest?: string;
+  @IsOptional() @IsBoolean() driverRequired?: boolean;
 }
 
 class AdminEditCarRequestDto {
   @IsOptional() @IsString() @MinLength(2) @MaxLength(200) destination?: string;
   @IsOptional() @IsString() @MaxLength(500) purpose?: string;
   @IsOptional() @IsInt() @Min(1) @Max(60) passengers?: number;
+  /** Administration may set the self-drive choice for a request that never carried it */
+  @IsOptional() @IsBoolean() driverRequired?: boolean;
 }
 
 class AssignDto {

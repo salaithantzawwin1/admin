@@ -1646,6 +1646,8 @@ model CarRequest {
   requestId           String             @unique @db.Uuid // link to RequestDocument
   vehicleTypeRequired VehicleType?
   passengers          Int                @default(1)
+  /// self-drive: a car is needed but no company driver (default: driver needed)
+  driverRequired      Boolean            @default(true)
   destination         String
   purpose             String?
   startDate           DateTime

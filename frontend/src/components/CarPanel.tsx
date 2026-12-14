@@ -22,6 +22,8 @@ interface CarRequest {
   pickupLocation?: string;
   specialRequest?: string | null;
   passengers: number;
+  /** false = self-drive: a car only, no company driver (older requests omit it) */
+  driverRequired?: boolean;
   status: string;
   vehicleTypeRequired?: string;
   managerAckAt?: string | null;
@@ -496,6 +498,23 @@ export function CarPanel({
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [error, setError] = useState('');
   const [assignForm, setAssignForm] = useState({ vehicleId: '', driverId: '' });
+  // Self-drive: the request needs a car but no company driver. The flag lives on
+  // the request; Administration flips it here for a request that never carried
+  // the choice (admin-edit, audit-logged). A driver assigned anyway wins, so the
+  // driver taps stay available.
+  const selfDrive = car?.driverRequired === false && !car?.driver;
+  const setSelfDrive = (noDriver: boolean) => {
+    if (noDriver) setAssignForm((f) => ({ ...f, driverId: '' }));
+    void act(() => api(`/cars/requests/${requestId}/admin-edit`, { method: 'PATCH', body: { driverRequired: !noDriver } }));
+  };
+  /** Toggle on an assigned trip: a driver already on it must come off too. */
+  const setSelfDriveAfterAssign = (noDriver: boolean) => {
+    if (noDriver && car?.driver) {
+      setConfirmSelfDrive(true);
+      return;
+    }
+    setSelfDrive(noDriver);
+  };
   // shared-trip opt-in: allow assigning the same car+driver as an overlapping request
   const [share, setShare] = useState(false);
   const [shiftForm, setShiftForm] = useState({ startDate: '', endDate: '' });
@@ -509,6 +528,8 @@ export function CarPanel({
   // change vehicle/driver of a live assignment (fleet plan change)
   const [reassignForm, setReassignForm] = useState({ vehicleId: '', driverId: '' });
   const [confirmReassign, setConfirmReassign] = useState(false);
+  // self-drive chosen while a driver is still on the trip (removes the driver)
+  const [confirmSelfDrive, setConfirmSelfDrive] = useState(false);
   // Administration records the driver's phone confirmation and can hand the car
   // back without cancelling the booking (both endpoints exist in the API)
   const [confirmRelease, setConfirmRelease] = useState(false);
@@ -660,13 +681,18 @@ export function CarPanel({
   const canManageAssignment = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && !trip;
   // Noted is the driver's own tap; Administration records it when the driver
   // phoned instead — only while the stamp is still missing.
-  const canRecordNoted = canManageAssignment && !assignment?.driverNotedAt;
+  const canRecordNoted = canManageAssignment && !assignment?.driverNotedAt && !selfDrive;
   // Kilo gate: Ready / Back at office only move once the driver's odometer photo
   // AND number are recorded, so the desk's way out is this explicit override.
-  const canOverrideReady = canManageAssignment && !assignment?.driverArrivedAt && assignment?.startOdoKm == null;
+  // A self-drive ride has no driver to tap: the departure reading in the
+  // OdometerBox is the Ready, so these desk overrides stay off.
+  const canOverrideReady = canManageAssignment && !assignment?.driverArrivedAt && assignment?.startOdoKm == null && !selfDrive;
   // Back override survives a STARTED trip: the car_trips mirror row exists as
   // soon as Ready lands, and keying this on canManageAssignment (!trip) left the
   // desk unable to record a return whose own photo/number never arrived.
+  // Back at Office stays available on a self-drive ride: there is no driver to
+  // tap it, and the desk's return is what frees the car (Fleet → AVAILABLE) and
+  // closes the request. A late return is handled best by ⏰ Set ETA first.
   const canOverrideBack = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && !assignment?.driverBackAtOfficeAt && assignment?.endOdoKm == null;
   // The department manager's FYI ack: an eligible head, or a superuser recording
   // it on their behalf (managerAck() allows a SYSTEM_ADMIN).
@@ -851,6 +877,14 @@ export function CarPanel({
               {(car.driver ?? car.sharedRide?.driverName) && (
                 <span className="text-xs font-medium text-gray-700">
                   👤 {car.driver?.name ?? car.sharedRide?.driverName}
+                </span>
+              )}
+              {selfDrive && (
+                <span
+                  className="text-xs font-medium text-indigo-700"
+                  title="Self-drive: the requester drives. No driver card on Telegram — Administration records the departure and return readings."
+                >
+                  🚘 Self-drive — no company driver
                 </span>
               )}
               {assignment?.releasedAt && missingTaps(assignment).length > 0 && (
@@ -1272,18 +1306,24 @@ export function CarPanel({
         <div className="border-t border-gray-100 pt-4 mt-4">
           <div className="text-xs font-semibold text-gray-500 uppercase mb-2">Acknowledgements</div>
           <div className="space-y-1.5 text-sm">
-            <AckLine
-              label="Driver Noted"
-              at={assignment?.driverNotedAt ?? car.sharedRide?.notedAt}
-              by={assignment?.driver?.name ?? car.driver?.name ?? car.sharedRide?.driverName}
-              action={canRecordNoted ? { label: '✓ Record Noted', onClick: () => setConfirmNoted(true) } : null}
-            />
-            <AckLine
-              label="Driver Ready (kilo)"
-              at={assignment?.driverArrivedAt ?? car.sharedRide?.arrivedAt}
-              by={assignment?.driver?.name ?? car.driver?.name ?? car.sharedRide?.driverName}
-              action={canOverrideReady ? { label: '🚦 Override Ready', onClick: () => setConfirmKiloOverride('arrived') } : null}
-            />
+            {/* a self-drive ride has no driver to Note or Ready: these rows show
+                only when a stamp exists (history, or a driver assigned anyway) */}
+            {(!selfDrive || assignment?.driverNotedAt || car.sharedRide?.notedAt) && (
+              <AckLine
+                label="Driver Noted"
+                at={assignment?.driverNotedAt ?? car.sharedRide?.notedAt}
+                by={assignment?.driver?.name ?? car.driver?.name ?? car.sharedRide?.driverName}
+                action={canRecordNoted ? { label: '✓ Record Noted', onClick: () => setConfirmNoted(true) } : null}
+              />
+            )}
+            {(!selfDrive || assignment?.driverArrivedAt || car.sharedRide?.arrivedAt) && (
+              <AckLine
+                label="Driver Ready (kilo)"
+                at={assignment?.driverArrivedAt ?? car.sharedRide?.arrivedAt}
+                by={assignment?.driver?.name ?? car.driver?.name ?? car.sharedRide?.driverName}
+                action={canOverrideReady ? { label: '🚦 Override Ready', onClick: () => setConfirmKiloOverride('arrived') } : null}
+              />
+            )}
             <RequesterDelayLine
               until={assignment?.requesterDelayUntil}
               minutes={assignment?.requesterDelayMinutes}
@@ -1293,10 +1333,10 @@ export function CarPanel({
               backAtOfficeAt={assignment?.driverBackAtOfficeAt}
             />
             <AckLine
-              label="Driver Back at office (kilo)"
+              label={selfDrive ? 'Back at office (kilo)' : 'Driver Back at office (kilo)'}
               at={assignment?.driverBackAtOfficeAt ?? car.sharedRide?.backAtOfficeAt}
               by={assignment?.driver?.name ?? car.driver?.name ?? car.sharedRide?.driverName}
-              action={canOverrideBack ? { label: '🏁 Override Back', onClick: () => setConfirmKiloOverride('returned') } : null}
+              action={canOverrideBack ? { label: selfDrive ? '🏁 Back at Office' : '🏁 Override Back', onClick: () => setConfirmKiloOverride('returned') } : null}
             />
             <AckLine
               label="Department manager ack"
@@ -1436,6 +1476,7 @@ export function CarPanel({
                 </option>
               ))}
             </Select>
+            {!selfDrive && (
             <div className="w-full sm:w-56">
               <SearchPicker
                 items={drivers}
@@ -1452,6 +1493,7 @@ export function CarPanel({
                 hint={(d) => (busyDrivers.includes(d.id) ? '· on the way (busy)' : d.absences?.some((a) => new Date(a.startsAt) < tripEnd && new Date(a.endsAt) > tripStart) ? '· on planned absence' : undefined)}
               />
             </div>
+            )}
             <Button
               disabled={!assignForm.vehicleId}
               onClick={() => {
@@ -1461,12 +1503,23 @@ export function CarPanel({
                   setConfirmAssign(true);
                   return;
                 }
-                void act(() => api(`/cars/requests/${requestId}/assign`, { method: 'POST', body: { ...assignForm, share, driverId: assignForm.driverId || undefined } }));
+                void act(() => api(`/cars/requests/${requestId}/assign`, { method: 'POST', body: { ...assignForm, share, driverId: selfDrive ? undefined : assignForm.driverId || undefined } }));
               }}
             >
               Assign
             </Button>
           </div>
+          {/* Self-drive choice — the requester may have picked it, or the desk
+              sets it here for a request that never carried it (audit-logged). */}
+          <label className="flex items-center gap-2 mt-2 text-xs text-gray-500 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={selfDrive}
+              onChange={(e) => setSelfDrive(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-gray-300 text-gold focus:ring-gold/50"
+            />
+            No company driver (self-drive) — the requester drives
+          </label>
           {(typeWarning || paxWarning) && (
             <div className="mt-2 space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" role="status">
               {typeWarning && <div>⚠ {typeWarning} Assign only if this substitute is intended.</div>}
@@ -1501,7 +1554,7 @@ export function CarPanel({
           }
           confirmLabel="Assign anyway"
           onConfirm={async () => {
-            const ok = await act(() => api(`/cars/requests/${requestId}/assign`, { method: 'POST', body: { ...assignForm, share, driverId: assignForm.driverId || undefined } }));
+            const ok = await act(() => api(`/cars/requests/${requestId}/assign`, { method: 'POST', body: { ...assignForm, share, driverId: selfDrive ? undefined : assignForm.driverId || undefined } }));
             if (ok) setConfirmAssign(false);
           }}
           onClose={() => setConfirmAssign(false)}
@@ -1548,6 +1601,16 @@ export function CarPanel({
           <p className="text-xs text-gray-400 mt-1.5">
             The previous driver gets a Telegram notice that the trip is no longer theirs; the new driver gets the route message; the requester is notified.
           </p>
+          <label className="flex items-center gap-2 mt-2 text-xs text-gray-500 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={selfDrive}
+              onChange={(e) => setSelfDriveAfterAssign(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-gray-300 text-gold focus:ring-gold/50"
+            />
+            No company driver (self-drive) — the requester drives
+            {car.driver?.name ? ` (takes ${car.driver.name} off this trip)` : ''}
+          </label>
         </Disclosure>
         );
       })()}
@@ -1615,7 +1678,14 @@ export function CarPanel({
               {confirmKiloOverride === 'arrived'
                 ? 'Stamps Ready and tells the requester the car is ready'
                 : 'Stamps Back at office, frees the car and closes the request'}
-              {' '}for <b>{assignment.driver?.name ?? car.driver?.name ?? 'the driver'}</b> even though the odometer photo
+              {' '}
+              {selfDrive ? (
+                'for this self-drive trip even though the odometer photo'
+              ) : (
+                <>
+                  for <b>{assignment.driver?.name ?? car.driver?.name ?? 'the driver'}</b> even though the odometer photo
+                </>
+              )}
               and number were never recorded. This is the exception, not the rule — it is recorded in the audit log as an
               override, and the trip keeps its missing reading for the usage report.
             </>
@@ -1678,6 +1748,29 @@ export function CarPanel({
             }
           }}
           onClose={() => setConfirmReassign(false)}
+        />
+      )}
+
+      {confirmSelfDrive && (
+        <ConfirmDialog
+          title="Mark this trip self-drive?"
+          description={
+            <>
+              The request becomes <b>No company driver</b> and <b>{car.driver?.name ?? 'the assigned driver'}</b> comes
+              off this trip. The car stays assigned, the driver gets a Telegram notice, and the requester is notified.
+              Administration records the departure and return readings.
+            </>
+          }
+          confirmLabel="Self-drive — remove the driver"
+          onConfirm={async () => {
+            const ok = await act(() => api(`/cars/requests/${requestId}/reassign`, {
+              method: 'POST',
+              body: { vehicleId: car.vehicle?.id, driverId: undefined },
+            }));
+            if (ok) await act(() => api(`/cars/requests/${requestId}/admin-edit`, { method: 'PATCH', body: { driverRequired: false } }));
+            setConfirmSelfDrive(false);
+          }}
+          onClose={() => setConfirmSelfDrive(false)}
         />
       )}
 
@@ -1788,6 +1881,8 @@ export function TripProgress({
   overdueReturn: boolean;
 }) {
   const a = car.assignment;
+  // a self-drive ride has no driver to Note or Ready; only its return counts
+  const selfDrive = car.driverRequired === false && !car.driver;
   // once the booking was released, a tap that never came is history ("– Noted"),
   // not a pending step the driver is still expected to press
   const never: 'off' | 'pending' = a?.releasedAt ? 'off' : 'pending';
@@ -1848,12 +1943,13 @@ export function TripProgress({
         )}
         {a || car.sharedRide?.notedAt || car.sharedRide?.backAtOfficeAt ? (
           <>
-            {chip(a?.driverNotedAt || car.sharedRide?.notedAt ? 'done' : never, 'Noted', a?.driverNotedAt ?? car.sharedRide?.notedAt)}
-            {chip(a?.driverArrivedAt || car.sharedRide?.arrivedAt ? 'done' : never, 'Ready', a?.driverArrivedAt ?? car.sharedRide?.arrivedAt)}
+            {/* self-drive: no driver Notes or Readies the ride — only the return counts */}
+            {!selfDrive && chip(a?.driverNotedAt || car.sharedRide?.notedAt ? 'done' : never, 'Noted', a?.driverNotedAt ?? car.sharedRide?.notedAt)}
+            {!selfDrive && chip(a?.driverArrivedAt || car.sharedRide?.arrivedAt ? 'done' : never, 'Ready', a?.driverArrivedAt ?? car.sharedRide?.arrivedAt)}
             {chip(a?.driverBackAtOfficeAt || car.sharedRide?.backAtOfficeAt ? 'done' : never, 'Back at office', a?.driverBackAtOfficeAt ?? car.sharedRide?.backAtOfficeAt)}
           </>
         ) : (
-          <span className="text-xs text-gray-400">No driver assigned yet</span>
+          <span className="text-xs text-gray-400">{selfDrive ? 'Self-drive — no driver needed' : 'No driver assigned yet'}</span>
         )}
       </div>
     </div>
