@@ -154,7 +154,7 @@ function QueueRowView({ q, past }: { q: QueueRow; past: boolean }) {
   const startPassed = !past && !!q.carRequest && new Date(q.carRequest.startDate) < new Date();
   return (
     <tr className={`hover:bg-gray-50 ${past ? 'bg-red-50/40' : ''}`}>
-      <td className="px-3 py-2 font-medium">
+      <td className="whitespace-nowrap px-3 py-2 font-medium">
         <Link to={`/car-requests/${q.id}`} className="text-blue-600 hover:underline">{q.docNumber}</Link>
         {past && (
           <span className="block text-[11px] font-medium text-red-600 mt-0.5"><NavGlyph name="x" className="w-3.5 h-3.5 inline align-[-2px]" /> window passed</span>
@@ -389,7 +389,7 @@ export default function CarRequests() {
             <tbody className="divide-y divide-gray-100">
               {acks.map((a) => (
                 <tr key={a.id} className="hover:bg-gray-50">
-                  <td className="px-3 py-2 font-medium">
+                  <td className="whitespace-nowrap px-3 py-2 font-medium">
                     <Link to={`/car-requests/${a.id}`} className="text-blue-600 hover:underline">{a.docNumber}</Link>
                   </td>
                   <td className="px-3 py-2">
@@ -704,7 +704,7 @@ export default function CarRequests() {
             )}
             {rows.map((r) => (
               <tr key={r.id} className="hover:bg-gray-50">
-                <td className="px-4 py-3 font-medium">
+                <td className="whitespace-nowrap px-4 py-3 font-medium">
                   <Link to={`/car-requests/${r.id}`} className="text-blue-600 hover:underline">{r.docNumber}</Link>
                 </td>
                 {canAssign && (
