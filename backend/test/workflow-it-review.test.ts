@@ -34,12 +34,15 @@ const BACKUP = 'u-itbackup';
 const ADMIN = 'u-admin';
 const OTHER = 'u-other';
 
+const FINANCE_IT_HEAD = 'u-fin-ithead'; // holds IT_HEAD but sits in Finance
+
 const ROLES: Record<string, string[]> = {
   [REQUESTER]: ['EMPLOYEE'],
   [IT_HEAD]: ['EMPLOYEE'],
   [BACKUP]: ['EMPLOYEE'],
   [ADMIN]: ['ADMINISTRATION'],
   [OTHER]: ['EMPLOYEE'],
+  [FINANCE_IT_HEAD]: ['EMPLOYEE', 'IT_HEAD'],
 };
 
 /** A DRAFT PR document; purchaseRequest carries the gate + lines. */
@@ -322,6 +325,19 @@ async function main() {
     const cw = chg.__calls.prUpdates.filter((u: any) => 'itReviewStatus' in u);
     assert.strictEqual(cw.length, 1);
     assert.strictEqual(cw[0].itReviewStatus, 'PENDING');
+  });
+
+  await test('an IT_HEAD holder based OUTSIDE the IT department cannot sign or see the queue', async () => {
+    // heads list = IT-department chain only (DepartmentHeadsService scope);
+    // FINANCE_IT_HEAD holds the IT_HEAD role but is based in Finance, so
+    // he is not in itHeads() and the role alone must buy him nothing.
+    const prisma = makePrisma();
+    const svc = makeProcurement(prisma);
+    await assert.rejects(() => svc.approveItReview('req-1', 'I hold IT_HEAD', actor(FINANCE_IT_HEAD)), /Only the IT head/);
+    await assert.rejects(() => svc.returnItReview('req-1', 'I hold IT_HEAD', actor(FINANCE_IT_HEAD)), /Only the IT head/);
+    assert.strictEqual(prisma.__calls.actions.length, 0);
+    const q = await svc.itReviewQueue(actor(FINANCE_IT_HEAD));
+    assert.deepStrictEqual(q, { items: [], total: 0 });
   });
 
   await test('an already-reviewed gate cannot be reviewed again', async () => {

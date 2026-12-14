@@ -381,10 +381,12 @@ export class ProcurementService {
   }
 
   /**
-   * P3-1: the IT heads who may sign the gate, primary first. A department
-   * without an IT head falls back to IT_HEAD role holders, then to nobody —
-   * callers record that (never silently skip) and Administration may sign
-   * on their behalf (ND-3).
+   * P3-1: the ONLY authority list for the IT gate, primary first — the IT
+   * department head chain plus IT_HEAD role holders BASED IN the IT
+   * department (DepartmentHeadsService.itHeadUserIds). An IT_HEAD holder
+   * in another department is not in this list and cannot sign. Callers
+   * record a missing head (never silently skip) and Administration may
+   * sign on their behalf (ND-3).
    */
   private async itHeads(): Promise<string[]> {
     if (this.heads?.itHeadUserIds) return this.heads.itHeadUserIds();
@@ -410,8 +412,9 @@ export class ProcurementService {
   async itReviewQueue(actor: Actor) {
     const heads = await this.itHeads();
     const roles = await this.roleNamesOf(actor.userId);
+    // itHeads() alone decides IT-head authority (IT-department scoped);
+    // ADMINISTRATION / SYSTEM_ADMIN only add their on-behalf right.
     const canSign = heads.includes(actor.userId)
-      || roles.includes('IT_HEAD')
       || roles.includes('ADMINISTRATION')
       || roles.includes('SYSTEM_ADMIN');
     if (!canSign) return { items: [], total: 0 };
@@ -430,7 +433,7 @@ export class ProcurementService {
     return { items: rows, total: rows.length };
   }
 
-  /** Who may sign the IT gate for this PR — heads, IT_HEAD holders, Administration on behalf, SYSTEM_ADMIN. */
+  /** Who may sign the IT gate for this PR — itHeads() only (IT-department scoped), plus Administration/SYSTEM_ADMIN on behalf. */
   private async itGateAuthority(requestId: string, actor: Actor) {
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
@@ -444,7 +447,9 @@ export class ProcurementService {
     if (!pr.itReviewRequired) throw new BadRequestException('This purchase request has no IT Category lines — IT review is not required');
     const heads = await this.itHeads();
     const roles = await this.roleNamesOf(actor.userId);
-    const isHead = heads.includes(actor.userId) || roles.includes('IT_HEAD');
+    // IT-head authority is itHeads() only (IT department scope) — an
+    // IT_HEAD role held in another department does not sign here.
+    const isHead = heads.includes(actor.userId);
     const onBehalf = !isHead && (roles.includes('ADMINISTRATION') || roles.includes('SYSTEM_ADMIN'));
     if (!isHead && !onBehalf) {
       throw new ForbiddenException('Only the IT head (or Administration on their behalf) can review this purchase request');
