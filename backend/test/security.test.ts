@@ -29,6 +29,9 @@ function test(name: string, fn: () => void | Promise<void>) {
 
 (async () => {
   const { sanitizeHtml, htmlToText } = require('../src/announcements/sanitize-html');
+  /** the attachment id the fixtures point at — a body may show only its own ids */
+  const IMG_ID = '3f7c2b1a-1111-4222-8333-444455556666';
+  const MANUAL = { images: true, fonts: true, colors: true, attachmentIds: [IMG_ID] } as const;
   const { csvCell, csvRow } = require('../src/util/csv');
   const { assertStrongPassword, PASSWORD_MIN_LENGTH } = require('../src/util/password-policy');
   const { sniffImageType, declaredTypeMatchesBytes } = require('../src/util/image-sniff');
@@ -96,7 +99,7 @@ function test(name: string, fn: () => void | Promise<void>) {
     const body =
       '<figure style="float: left"><img src="/api/attachments/3f7c2b1a-1111-4222-8333-444455556666/download" alt="x" />' +
       '<figcaption>Dance steps</figcaption></figure><p>after</p>';
-    const manual = sanitizeHtml(body, { images: true });
+    const manual = sanitizeHtml(body, MANUAL);
     assert.ok(manual.includes('<figure style="float: left">'), `float lost: ${manual}`);
     assert.ok(manual.includes('<figcaption>Dance steps</figcaption>'), `caption lost: ${manual}`);
     const plain = sanitizeHtml(body);
@@ -106,10 +109,10 @@ function test(name: string, fn: () => void | Promise<void>) {
 
   await test('sanitizer keeps a manual figure width (a number 10-100%) and nothing else', () => {
     const src = '/api/attachments/3f7c2b1a-1111-4222-8333-444455556666/download';
-    const good = sanitizeHtml(`<p><img src="${src}" alt="x" width="60%" /></p>`, { images: true });
+    const good = sanitizeHtml(`<p><img src="${src}" alt="x" width="60%" /></p>`, MANUAL);
     assert.ok(good.includes('width="60%"'), `width lost: ${good}`);
     for (const bad of ['width="5%"', 'width="500%"', 'width="40%;position:fixed"', 'onerror="x" width="40%"']) {
-      const out = sanitizeHtml(`<p><img src="${src}" alt="x" ${bad} /></p>`, { images: true });
+      const out = sanitizeHtml(`<p><img src="${src}" alt="x" ${bad} /></p>`, MANUAL);
       assert.ok(!/onerror|position/i.test(out), `payload survived: ${bad} -> ${out}`);
     }
     assert.ok(!sanitizeHtml(`<img src="${src}" width="60%" />`).includes('width='), 'announcements never carry a width');
@@ -117,13 +120,13 @@ function test(name: string, fn: () => void | Promise<void>) {
 
   await test('sanitizer keeps a clear: both restart marker in a manual only', () => {
     const body = '<p style="clear: both"><br></p><p>next</p>';
-    const manual = sanitizeHtml(body, { images: true });
+    const manual = sanitizeHtml(body, MANUAL);
     assert.ok(manual.includes('<p style="clear: both">'), `clear lost: ${manual}`);
     const plain = sanitizeHtml(body);
     assert.ok(!/clear\s*:/i.test(plain), `announcement gained clear: ${plain}`);
-    const dirty = sanitizeHtml('<p style="clear: both; position:fixed; color:red">x</p>', { images: true });
+    const dirty = sanitizeHtml('<p style="clear: both; position:fixed; color:red">x</p>', MANUAL);
     assert.ok(!/position:|color:/i.test(dirty), `raw CSS survived: ${dirty}`);
-    assert.ok(!/clear\s*:/i.test(sanitizeHtml('<h2 style="clear: both">H</h2>', { images: true })), 'headings never clear');
+    assert.ok(!/clear\s*:/i.test(sanitizeHtml('<h2 style="clear: both">H</h2>', MANUAL)), 'headings never clear');
   });
 
   await test('sanitizer keeps a manual font (3 fixed options) only with images', () => {
@@ -132,23 +135,23 @@ function test(name: string, fn: () => void | Promise<void>) {
       [`font-family: 'Padauk', serif`, `'Padauk'`],
       [`font-family: 'Myanmar Text'`, `'Myanmar Text'`],
     ]) {
-      const out = sanitizeHtml(`<p style="${stack}">t</p>`, { images: true });
+      const out = sanitizeHtml(`<p style="${stack}">t</p>`, MANUAL);
       assert.ok(out.includes(`font-family: ${emitted}`), `font lost: ${out}`);
       assert.ok(!/sans-serif|serif/i.test(out.replace(`font-family: ${emitted}`, '')), `raw stack leaked: ${out}`);
       assert.ok(sanitizeHtml(`<p style="${stack}">t</p>`).includes('<p>t</p>'), 'announcements never carry a font');
     }
     for (const bad of ['<p style="font-family: Arial">x</p>', '<p style="font-family: url(javascript:alert(1))">x</p>', '<figure style="font-family: Padauk">x</figure>', '<figcaption style="font-family: Padauk">x</figcaption>']) {
-      const out = sanitizeHtml(bad, { images: true });
+      const out = sanitizeHtml(bad, MANUAL);
       assert.ok(!/font-family|Arial|javascript:/i.test(out), `bad font survived: ${bad} -> ${out}`);
     }
-    const both = sanitizeHtml('<p style="text-align: justify; font-family: Padauk">t</p>', { images: true });
+    const both = sanitizeHtml('<p style="text-align: justify; font-family: Padauk">t</p>', MANUAL);
     assert.ok(both.includes('text-align: justify') && both.includes("font-family: 'Padauk'"), `both lost: ${both}`);
   });
 
   await test('sanitizer moves stray text out of a figure to sit beside it', () => {
     const src = '/api/attachments/3f7c2b1a-1111-4222-8333-444455556666/download';
     const body = `<figure style="float: left"><img src="${src}" alt="QR" width="30%" />side note<figcaption>cap</figcaption></figure>`;
-    const out = sanitizeHtml(body, { images: true });
+    const out = sanitizeHtml(body, MANUAL);
     assert.ok(out.includes('</figure><p>side note</p>'), `stray not moved: ${out}`);
     assert.ok(!/<img[^>]*>side/.test(out), `text still inside figure: ${out}`);
     assert.ok(out.includes('<figcaption>cap</figcaption>'), `caption lost: ${out}`);
@@ -161,7 +164,7 @@ function test(name: string, fn: () => void | Promise<void>) {
       `<figcaption>QR.png</figcaption><h3>Heading text</h3>` +
       `<figcaption style="text-align: justify"><span>Body paragraph text.</span></figcaption>` +
       `<figcaption><br></figcaption></figure><p></p><ol><li>step</li></ol>`;
-    const out = sanitizeHtml(body, { images: true });
+    const out = sanitizeHtml(body, MANUAL);
     assert.ok(out.includes('<figcaption>QR.png</figcaption>'), `caption lost: ${out}`);
     assert.strictEqual((out.match(/<figcaption/g) || []).length, 1, `extra captions kept: ${out}`);
     assert.strictEqual((out.match(/<\/figure>/g) || []).length, 1, `figure broken: ${out}`);
@@ -171,27 +174,27 @@ function test(name: string, fn: () => void | Promise<void>) {
   });
 
   await test('sanitizer keeps a manual font color (fixed palette) only with images', () => {
-    const span = sanitizeHtml('<p><span style="color: #DC2626">red text</span></p>', { images: true });
+    const span = sanitizeHtml('<p><span style="color: #DC2626">red text</span></p>', MANUAL);
     assert.ok(span.includes('color: #dc2626'), `palette color lost: ${span}`);
-    const block = sanitizeHtml('<p style="color: #2563eb">blue</p>', { images: true });
+    const block = sanitizeHtml('<p style="color: #2563eb">blue</p>', MANUAL);
     assert.ok(block.includes('color: #2563eb'), `block color lost: ${block}`);
-    const bad = sanitizeHtml('<p><span style="color: #123456">off-palette</span></p>', { images: true });
+    const bad = sanitizeHtml('<p><span style="color: #123456">off-palette</span></p>', MANUAL);
     assert.ok(!/color:/i.test(bad), `off-palette color survived: ${bad}`);
-    const evil = sanitizeHtml('<p><span style="color: url(javascript:alert(1))">x</span></p>', { images: true });
+    const evil = sanitizeHtml('<p><span style="color: url(javascript:alert(1))">x</span></p>', MANUAL);
     assert.ok(!/javascript:|url\(/i.test(evil), `evil color survived: ${evil}`);
     const ann = sanitizeHtml('<p><span style="color: #dc2626">x</span></p>');
     assert.ok(!/color:/i.test(ann), `announcements must never carry a color: ${ann}`);
-    const fig = sanitizeHtml('<figure style="color: #dc2626"><figcaption style="color: #dc2626">cap</figcaption></figure>', { images: true });
+    const fig = sanitizeHtml('<figure style="color: #dc2626"><figcaption style="color: #dc2626">cap</figcaption></figure>', MANUAL);
     assert.ok(!/color:/i.test(fig), `figure/caption must not carry a color: ${fig}`);
   });
 
   await test('sanitizer keeps Word-style wrap: beside-text stays in a floated figure', () => {
     const src = '/api/attachments/3f7c2b1a-1111-4222-8333-444455556666/download';
     const body = `<figure style="float: left"><img src="${src}" alt="QR" width="35%" /><figcaption>QR.png</figcaption><p>Beside text wraps the picture.</p></figure>`;
-    const out = sanitizeHtml(body, { images: true });
+    const out = sanitizeHtml(body, MANUAL);
     assert.ok(out.includes('<figure style="float: left">'), `float lost: ${out}`);
     assert.ok(out.indexOf('Beside text') < out.indexOf('</figure>'), `beside text moved out (wrap broken): ${out}`);
-    const below = sanitizeHtml(`<figure style="float: left"><img src="${src}" alt="QR" width="35%" /><figcaption>QR.png</figcaption></figure><p style="clear: both">Below text.</p>`, { images: true });
+    const below = sanitizeHtml(`<figure style="float: left"><img src="${src}" alt="QR" width="35%" /><figcaption>QR.png</figcaption></figure><p style="clear: both">Below text.</p>`, MANUAL);
     assert.ok(below.includes('<p style="clear: both">Below text.</p>'), `below marker lost: ${below}`);
   });
 
@@ -246,6 +249,59 @@ function test(name: string, fn: () => void | Promise<void>) {
     assert.strictEqual(declaredTypeMatchesBytes('text/plain', Buffer.from([0x00, 0x01, 0x02, 0x03])), false);
   });
 
+  await test('sanitizer escapes only a bare & — an existing entity survives every round-trip', () => {
+    assert.strictEqual(sanitizeHtml('<p>&nbsp;</p>'), '<p>&nbsp;</p>');
+    assert.strictEqual(sanitizeHtml('<p>Q&amp;A</p>'), '<p>Q&amp;A</p>');
+    assert.strictEqual(sanitizeHtml('<p>&lt;tag&gt;</p>'), '<p>&lt;tag&gt;</p>');
+    assert.strictEqual(sanitizeHtml('<p>a & b</p>'), '<p>a &amp; b</p>');
+    assert.strictEqual(sanitizeHtml('<p>&#39;quoted&#39;</p>'), '<p>&#39;quoted&#39;</p>');
+    // three saves must not grow the entity layer
+    let round = '<p>Q&amp;A&nbsp;now</p>';
+    for (let i = 0; i < 3; i++) round = sanitizeHtml(round);
+    assert.strictEqual(round, '<p>Q&amp;A&nbsp;now</p>', `entity grew: ${round}`);
+  });
+
+  await test('sanitizer keeps an announcement picture only when it belongs to that notice', () => {
+    const own = `/api/attachments/${IMG_ID}/download`;
+    const other = '/api/attachments/00000000-0000-4000-8000-000000000000/download';
+    assert.ok(sanitizeHtml(`<img src="${own}" alt="x" />`, MANUAL).includes('<img'), 'own picture dropped');
+    assert.strictEqual(sanitizeHtml(`<img src="${other}" alt="x" />`, MANUAL), '', 'foreign picture kept');
+    // remote and data urls never survive, even with images on
+    for (const src of ['https://evil.example/x.png', 'data:image/png;base64,AAAA', 'javascript:alert(1)']) {
+      assert.strictEqual(sanitizeHtml(`<img src="${src}" alt="x" />`, MANUAL), '', `src kept: ${src}`);
+    }
+  });
+
+  await test('sanitizer keeps a width only on a step of 5', () => {
+    const src = `/api/attachments/${IMG_ID}/download`;
+    assert.ok(sanitizeHtml(`<img src="${src}" width="45%" />`, MANUAL).includes('width="45%"'));
+    for (const bad of ['42%', '11%', '101%', '0%']) {
+      assert.ok(!sanitizeHtml(`<img src="${src}" width="${bad}" />`, MANUAL).includes('width='), `width kept: ${bad}`);
+    }
+  });
+
+  await test('sanitizer keeps the exact CSS strings the reader matches', () => {
+    const src = `/api/attachments/${IMG_ID}/download`;
+    for (const side of ['left', 'right']) {
+      const out = sanitizeHtml(`<figure style="float: ${side}"><img src="${src}" alt="x" /></figure>`, MANUAL);
+      assert.ok(out.includes(`style="float: ${side}"`), `float: ${side} changed: ${out}`);
+    }
+    const clear = sanitizeHtml('<p style="clear: both">x</p>', MANUAL);
+    assert.ok(clear.includes('style="clear: both"'), `clear changed: ${clear}`);
+    // announcements get the same float once pictures are on — that is the feature
+    const ann = sanitizeHtml(`<figure style="float: left"><img src="${src}" alt="x" /></figure>`, { images: true, attachmentIds: [IMG_ID] });
+    assert.ok(ann.includes('style="float: left"'), `announcement float lost: ${ann}`);
+    // with pictures off, no float and no clear can appear at all
+    const bare = sanitizeHtml(`<figure style="float: left"><img src="${src}" alt="x" /></figure><p style="clear: both">x</p>`);
+    assert.ok(!/float|clear\s*:/i.test(bare), `float without pictures: ${bare}`);
+  });
+
+  await test('htmlToText drops a caption with its picture', () => {
+    const src = `/api/attachments/${IMG_ID}/download`;
+    const text = htmlToText(`<figure><img src="${src}" alt="x" /><figcaption>GLGQR.png</figcaption></figure><p>Hello</p>`);
+    assert.ok(!text.includes('GLGQR'), `caption text leaked: ${text}`);
+    assert.ok(text.includes('Hello'), `body lost: ${text}`);
+  });
   await test('JWT secret: refuses to run without one outside development', () => {
     const before = { secret: process.env.JWT_SECRET, env: process.env.APP_ENV, nodeEnv: process.env.NODE_ENV };
     try {

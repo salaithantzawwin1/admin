@@ -75,6 +75,10 @@ const sortRows = (rows: any[], orderBy: any) => {
 };
 
 const prisma: any = {
+  // one screenshot on the 'car-request' page — the body may show only its own ids
+  attachment: {
+    findMany: async () => [{ id: '3f7c2b1a-1111-4222-8333-444455556666' }],
+  },
   manualSection: {
     findMany: async ({ where = {}, select, orderBy, take }: any = {}) => {
       let rows = ROWS.filter((r) => matches(r, where));
@@ -192,6 +196,9 @@ async function main() {
   );
   check(img.ok === true && edited.bodyHtml.includes('<img'), 'an attachment screenshot survives sanitizing');
   check(edited.bodyHtml.includes('Figure 1'), 'the screenshot keeps its alt text');
+
+  await svc.update('car-request', { bodyHtml: '<p><img src="/api/attachments/00000000-0000-4000-8000-000000000000/download" alt="other page" /></p>' }, actor);
+  check(!edited.bodyHtml.includes('<img'), 'a picture of another page is dropped');
 
   await svc.update('car-request', { bodyHtml: '<img src="javascript:alert(1)" /><img src="data:image/png;base64,AAA" />' }, actor);
   check(!edited.bodyHtml.includes('javascript:') && !edited.bodyHtml.includes('data:'), 'javascript:/data: image sources are dropped');

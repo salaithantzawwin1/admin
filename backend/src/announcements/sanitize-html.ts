@@ -39,11 +39,35 @@ const DROP_WITH_CONTENT = ['script', 'style', 'iframe', 'object', 'embed'];
 
 const SAFE_HREF = /^https?:\/\/[^\s"'<>`]+$/i;
 
-const escapeText = (s: string) =>
-  s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+/**
+ * Entities the composer / the editor write on purpose. `&` in front of one of
+ * them is already an entity and must NOT be escaped again: the old blanket
+ * `&` → `&amp;` turned a non-breaking space into the literal text
+ * "&amp;nbsp;" that users saw on the manual cover page, and every save added
+ * one more layer.
+ */
+const ENTITY = /^(?:#\d{1,7}|#x[0-9a-fA-F]{1,6}|amp|lt|gt|quot|apos|#39|nbsp);/;
+
+/** Escape text, but keep an `&` that already starts a known entity. */
+export function escapeText(s: string): string {
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '&') {
+      const rest = s.slice(i + 1);
+      const m = ENTITY.exec(rest);
+      if (m) {
+        out += `&${m[0]}`;
+        i += m[0].length;
+        continue;
+      }
+      out += '&amp;';
+      continue;
+    }
+    out += ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch;
+  }
+  return out;
+}
 
 /** The single attribute set we are willing to emit: a safe absolute link. */
 function safeAnchorAttributes(tag: string): string {
@@ -55,20 +79,24 @@ function safeAnchorAttributes(tag: string): string {
 }
 
 /**
- * A manual screenshot is an attachment we stored ourselves: either its download
- * path or an absolute https URL. `data:`, `javascript:` and any other scheme
- * never match.
+ * A picture is an attachment we stored ourselves: only its own download path.
+ * `data:`, `javascript:`, absolute `https://` URLs and any other scheme never
+ * match, so a pasted remote image cannot track a reader or slip past the CSP.
  */
-const SAFE_IMG_SRC = /^(\/api\/attachments\/[0-9a-fA-F-]{36}\/download|https:\/\/[^\s"'<>]+)$/;
+const SAFE_IMG_SRC = /^\/api\/attachments\/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\/download$/;
 
-/** `src` + `alt` (+ an optional manual width %) only — no other attribute we ever emit. */
-function safeImageAttributes(tag: string): string {
+/** `src` + `alt` (+ an optional width %) only — no other attribute we ever emit. */
+function safeImageAttributes(tag: string, allowedIds?: Set<string>): string {
   const pick = (name: string) => {
     const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag);
     return (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim();
   };
   const src = pick('src');
-  if (!SAFE_IMG_SRC.test(src)) return '';
+  const srcMatch = SAFE_IMG_SRC.exec(src);
+  if (!srcMatch) return '';
+  // an id that does not belong to this document (another notice, another
+  // manual page, a deleted file) is dropped here, not rendered as a broken img
+  if (allowedIds && !allowedIds.has(srcMatch[1].toLowerCase())) return '';
   const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const alt = pick('alt').slice(0, 200);
   // a manual figure width (editor slider/buttons). Parsed as a number from the
@@ -77,7 +105,9 @@ function safeImageAttributes(tag: string): string {
   const rawWidth = pick('width').replace(/%$/, '');
   const styleWidth = /width\s*:\s*(\d{1,3})\s*%/.exec(pick('style').toLowerCase())?.[1];
   const pct = parseInt(rawWidth || styleWidth || '', 10);
-  const width = Number.isFinite(pct) && pct >= 10 && pct <= 100 ? ` width="${pct}%"` : '';
+  // the reader CSS has one rule per step of 5 (10…100); any other number would
+  // save fine but render at the wrong size, so only those steps survive
+  const width = Number.isFinite(pct) && pct >= 10 && pct <= 100 && pct % 5 === 0 ? ` width="${pct}%"` : '';
   return ` src="${esc(src)}" alt="${esc(alt)}"${width}`;
 }
 
@@ -174,17 +204,26 @@ const FONT_TAGS = new Set(['p', 'div', 'h2', 'h3', 'li']);
 /** A manual font color may sit on a paragraph/heading (block) or a <span>. */
 const COLOR_TAGS = new Set(['p', 'div', 'h2', 'h3', 'li', 'span']);
 
+/** Which optional features one body may carry (see SanitizeOptions). */
+interface Features {
+  images: boolean;
+  fonts: boolean;
+  colors: boolean;
+  /** null = no id list given (manual legacy path); a Set = only those ids */
+  allowedIds: Set<string> | null;
+}
+
 /** Rebuild one `<…>` run: allow-listed tag or nothing at all. */
-function renderTag(tag: string, images = false): string {
+function renderTag(tag: string, f: Features): string {
   const parsed = /^<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9]*)/.exec(tag);
   if (!parsed) return ''; // <!doctype>, <!-- comment -->, <?xml …>, <  >
   const closing = parsed[1] === '/';
   const name = parsed[2].toLowerCase();
-  // <img> is opt-in: the manual embeds its own uploaded screenshots, and the
+  // <img> is opt-in: the body embeds its own uploaded pictures, and the
   // attribute builder above is the only way one survives
-  if (name === 'img' && images) {
+  if (name === 'img' && f.images) {
     if (closing) return '';
-    const attrs = safeImageAttributes(tag);
+    const attrs = safeImageAttributes(tag, f.allowedIds ?? undefined);
     return attrs ? `<img${attrs} />` : '';
   }
   if (!ALLOWED_TAGS.has(name)) return '';
@@ -194,19 +233,47 @@ function renderTag(tag: string, images = false): string {
     name === 'a'
       ? safeAnchorAttributes(tag)
       : ALIGNABLE.has(name) || COLOR_TAGS.has(name)
-        ? safeStyle(tag, images && name === 'figure', images && (name === 'p' || name === 'div'), images && FONT_TAGS.has(name), images && COLOR_TAGS.has(name))
+        ? safeStyle(
+            tag,
+            f.images && name === 'figure',
+            f.images && (name === 'p' || name === 'div'),
+            f.fonts && FONT_TAGS.has(name),
+            f.colors && COLOR_TAGS.has(name),
+          )
         : '';
   return `<${name}${attrs}${selfClosing ? ' /' : ''}>`;
 }
 
 /**
- * Allow-list sanitizer. `images: true` (User Manual only) also keeps
- * attachment-backed <img> tags; announcements never pass it, so their
- * behaviour is unchanged.
+ * What one body may carry. Announcements and the manual share the allow-list;
+ * each turns on only the parts its screen needs, so enabling pictures for
+ * announcements does not also enable the manual's fonts and colours.
  */
-export function sanitizeHtml(input: string, opts: { images?: boolean } = {}): string {
+export interface SanitizeOptions {
+  /** keep attachment-backed <img> + <figure> + float/clear */
+  images?: boolean;
+  /** keep the three manual font families */
+  fonts?: boolean;
+  /** keep the fixed colour palette */
+  colors?: boolean;
+  /**
+   * Attachment ids this body is allowed to show. When given, an <img> whose id
+   * is not in the set is dropped — a notice can only show its own files.
+   * Lower-case uuids.
+   */
+  attachmentIds?: Iterable<string>;
+}
+
+/** Allow-list sanitizer. */
+export function sanitizeHtml(input: string, opts: SanitizeOptions = {}): string {
   if (!input) return '';
   let out = input;
+  const f: Features = {
+    images: opts.images === true,
+    fonts: opts.fonts === true,
+    colors: opts.colors === true,
+    allowedIds: opts.attachmentIds ? new Set([...opts.attachmentIds].map((id) => id.toLowerCase())) : null,
+  };
 
   // 1) remove dangerous elements together with their content
   for (const tag of DROP_WITH_CONTENT) {
@@ -221,7 +288,7 @@ export function sanitizeHtml(input: string, opts: { images?: boolean } = {}): st
   for (const match of out.matchAll(/<[^>]*>/g)) {
     const at = match.index ?? 0;
     result += escapeText(out.slice(last, at));
-    result += renderTag(match[0], opts.images === true);
+    result += renderTag(match[0], f);
     last = at + match[0].length;
   }
   result += escapeText(out.slice(last));
@@ -303,7 +370,10 @@ export function sanitizeHtml(input: string, opts: { images?: boolean } = {}): st
 export function htmlToText(input: string): string {
   if (!input) return '';
   let text = sanitizeHtml(input);
+  // a caption describes a picture; without the picture it only repeats it in
+  // the Telegram mirror, so drop the whole element rather than its words
   text = text
+    .replace(/<figcaption[^>]*>[\s\S]*?<\/figcaption>/gi, '')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|h2|h3|li|figure|figcaption)>/gi, '\n')
     .replace(/<li[^>]*>/gi, '• ')

@@ -232,7 +232,20 @@ export class ManualService {
       data.titleEn = dto.titleEn.trim();
     }
     if (dto.titleMm !== undefined) data.titleMm = dto.titleMm.trim() || null;
-    if (dto.bodyHtml !== undefined) data.bodyHtml = sanitizeHtml(dto.bodyHtml, { images: true });
+    if (dto.bodyHtml !== undefined) {
+      // this page may show only its own screenshots: the ids go to the sanitizer
+      // so a pasted picture of another page (or another module) is dropped
+      // no picture in the body means no lookup at all
+      const shots = /<img\b/i.test(dto.bodyHtml)
+        ? await this.prisma.attachment.findMany({ where: { manualSectionId: before.id }, select: { id: true } })
+        : [];
+      data.bodyHtml = sanitizeHtml(dto.bodyHtml, {
+        images: true,
+        fonts: true,
+        colors: true,
+        attachmentIds: shots.map((s) => s.id),
+      });
+    }
     if (dto.keywords !== undefined) data.keywords = dto.keywords.trim() || null;
     if (dto.status !== undefined) data.status = dto.status === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT';
     const after = await this.prisma.manualSection.update({ where: { slug }, data });

@@ -234,7 +234,9 @@ export class AnnouncementsService {
         code: await this.numbering.next('ANN'),
         title: data.title.trim(),
         // rich text is stored as sanitized HTML — scripts/styles/event handlers never survive
-        content: sanitizeHtml(data.content.trim()),
+        // a brand-new notice owns no file yet, so every picture is dropped here;
+        // the pictures arrive later through update() once the draft has an id
+        content: sanitizeHtml(data.content.trim(), { images: true, attachmentIds: [] }),
         category: category as never,
         priority: priority as never,
         status,
@@ -274,7 +276,16 @@ export class AnnouncementsService {
       where: { id },
       data: {
         title: data.title?.trim(),
-        content: data.content !== undefined ? sanitizeHtml(data.content.trim()) : undefined,
+        content: data.content !== undefined
+          ? sanitizeHtml(data.content.trim(), {
+              images: true,
+              // only the files that belong to THIS notice may stay in its body
+              // (no picture in the body means no lookup at all)
+              attachmentIds: /<img\b/i.test(data.content)
+                ? (await this.prisma.attachment.findMany({ where: { announcementId: id }, select: { id: true } })).map((f) => f.id)
+                : [],
+            })
+          : undefined,
         category: (CATEGORIES as readonly string[]).includes(data.category || '') ? data.category as never : undefined,
         priority: data.priority && (PRIORITIES as readonly string[]).includes(data.priority) ? data.priority as never : undefined,
         endAt: data.endAt === null ? null : data.endAt ? new Date(data.endAt) : undefined,
