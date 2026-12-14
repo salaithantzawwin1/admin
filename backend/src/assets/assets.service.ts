@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, forwardRef } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -12,6 +12,7 @@ import { stripPhotoMetadata } from './photo-metadata';
 import { csvCell } from '../util/csv';
 import { sniffImageType as sniffImageTypeImpl } from '../util/image-sniff';
 import { maskSupplierName } from '../procurement/ap-visibility';
+import { PurchaseOrdersService } from '../procurement/purchase-orders.service';
 
 const ASSET_STATUSES = ['ACTIVE', 'IN_STORAGE', 'MAINTENANCE', 'DISPOSED'] as const;
 
@@ -99,6 +100,11 @@ export class AssetsService {
     private prisma: PrismaService,
     private audit: AuditService,
     private numbering: NumberingService,
+    // P3-6 review: completing an asset's accounting fields must re-run the
+    // PR completion check — lazy because PurchaseOrdersModule already
+    // depends on AssetsService (same cycle-break as other modules).
+    @Inject(forwardRef(() => PurchaseOrdersService))
+    private purchaseOrders: PurchaseOrdersService,
   ) {}
 
   /** Assets register — filters + text search; `category`/`location` included. */
@@ -394,6 +400,20 @@ export class AssetsService {
       oldValue: { status: asset.status, locationId: asset.locationId, name: asset.name, assetCode: asset.assetCode, custodian: asset.custodian, specs: asset.specs },
       newValue: { status: updated.status, locationId: updated.locationId, name: updated.name, assetCode: updated.assetCode, custodian: updated.custodian, specs: updated.specs },
     });
+    // P3-6 review: an edit can be the last thing a PR was waiting for (the
+    // accounting fields ND-6 needs before completion). Re-check now so a
+    // filled-in asset completes its PR without a further GRN or PO act.
+    // Best-effort: a completion-check failure must not fail the edit itself.
+    try {
+      const linked = await this.prisma.purchaseOrderItem.findFirst({
+        where: { assetId: id },
+        select: { purchaseOrder: { select: { purchaseRequestId: true } } },
+      });
+      const prId = linked?.purchaseOrder?.purchaseRequestId;
+      if (prId) await this.purchaseOrders.maybeCompletePr(prId, actor);
+    } catch (e) {
+      this.logger.warn(`PR completion re-check after asset update ${updated.assetCode} failed: ${e instanceof Error ? e.message : e}`);
+    }
     return updated;
   }
 
@@ -916,17 +936,24 @@ export class AssetsService {
    * PR completion can see it. The receipt stays; the retry reads the audit
    * row's assetErrors and registers the line by hand (which clears the block).
    * Best-effort: a bookkeeping failure must never fail the receipt itself.
+   *
+   * Review (2026-12-14): the recordId is ALWAYS the PO line id, never an
+   * assetId. maybeCompletePr looks failures up by PO line id; the first
+   * version stored `item.assetId ?? poItemId`, so a retry after a partial
+   * register (assetId already set) hid the failure behind the asset id and
+   * the block never cleared. The registered-asset check below then decides
+   * "cleared" purely from whether the line now HAS an assetId.
    */
   async registrationFailure(poItemId: string, failedAt: Date, actor: Actor) {
     try {
       const item = await this.prisma.purchaseOrderItem.findUnique({
         where: { id: poItemId },
-        select: { assetId: true },
+        select: { id: true },
       });
       if (!item) return;
       await this.audit.log({
         userId: actor.userId, username: actor.username,
-        action: 'ASSET_REGISTRATION_FAILED', module: 'ASSETS', recordId: item.assetId ?? poItemId,
+        action: 'ASSET_REGISTRATION_FAILED', module: 'ASSETS', recordId: poItemId,
         newValue: { poItemId, failedAt: failedAt.toISOString() },
       });
     } catch (e) {

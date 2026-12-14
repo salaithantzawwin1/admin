@@ -234,7 +234,7 @@ const { AssetsService } = require('../src/assets/assets.service');
 
 function makeSvc(opts: any = {}) {
   const env = makeEnv(opts);
-  const svc = new AssetsService(env.prisma, env.audit, env.numbering);
+  const svc = new AssetsService(env.prisma, env.audit, env.numbering, { maybeCompletePr: async () => null } as any);
   return { svc, env };
 }
 
