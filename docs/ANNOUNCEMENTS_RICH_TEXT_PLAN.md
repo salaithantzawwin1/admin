@@ -768,3 +768,17 @@ production). Production deploy still needs separate approval.**
   Screenshots docs/screenshots/prod-uiux4-car-requests{,-list}-
   phone390.png and uiux4-{announcements,procurement,messages,
   messages-chat}-phone390.png.
+
+## Car Requests list: doc number on one line at 390px — DONE
+
+- The doc-number cell wrapped CAR-202612-0044 onto three lines in the
+  phone list. The cell is now whitespace-nowrap in the requests list,
+  the handover queue and the acknowledgements table, so the number
+  stays on one line (114x19 at 390px) and the table scrolls inside its
+  card as before (card 354, table 640, page width 380).
+- Shipped the same way as the tab fix: commit a736b62 on main, and the
+  :80 frontend rebuilt from 27e0d37 plus this one file, frontend
+  container only. Backend, database and migrations untouched.
+- Checks: :80 → 200, /api/health ok, stamps 27e0d37, doc numbers
+  measure one line at 390px on :80. Screenshot
+  docs/screenshots/prod-uiux5-car-requests-docno-phone390.png.
