@@ -70,6 +70,7 @@ export class WorkflowAdminService {
 
   async create(data: {
     module: string; name: string; minAmount?: number | null; maxAmount?: number | null;
+    departmentId?: string | null;
     steps: { level: number; roleName: string; minApprovals?: number }[];
   }, actor: Actor) {
     if (!data.module || !data.name?.trim()) throw new BadRequestException('module and name are required');
@@ -97,6 +98,7 @@ export class WorkflowAdminService {
         active: true,
         minAmount: min,
         maxAmount: max,
+        departmentId: data.departmentId ?? null,
         steps: { create: steps },
       },
       include: { steps: { orderBy: { level: 'asc' } } },
@@ -104,7 +106,7 @@ export class WorkflowAdminService {
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'WORKFLOW_CREATED', module: 'WORKFLOW', recordId: wf.id,
-      newValue: { module: wf.module, name: wf.name, minAmount: min, maxAmount: max, steps: steps.length },
+      newValue: { module: wf.module, name: wf.name, minAmount: min, maxAmount: max, departmentId: wf.departmentId, steps: steps.length },
     });
     return wf;
   }
@@ -116,6 +118,7 @@ export class WorkflowAdminService {
    */
   async update(id: string, data: {
     name?: string; active?: boolean; minAmount?: number | null; maxAmount?: number | null;
+    departmentId?: string | null;
     steps?: { level: number; roleName: string; minApprovals?: number }[];
   }, actor: Actor) {
     const wf = await this.prisma.approvalWorkflow.findUnique({ where: { id }, include: { steps: true } });
@@ -176,6 +179,7 @@ export class WorkflowAdminService {
           active: data.active,
           minAmount: data.minAmount !== undefined ? min : undefined,
           maxAmount: data.maxAmount !== undefined ? max : undefined,
+          departmentId: data.departmentId !== undefined ? (data.departmentId ?? null) : undefined,
         },
         include: { steps: { orderBy: { level: 'asc' } } },
       });
@@ -184,8 +188,8 @@ export class WorkflowAdminService {
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'WORKFLOW_UPDATED', module: 'WORKFLOW', recordId: id,
-      oldValue: { name: wf.name, active: wf.active, minAmount: wf.minAmount, maxAmount: wf.maxAmount, steps: wf.steps.length },
-      newValue: { name: updated.name, active: updated.active, minAmount: updated.minAmount, maxAmount: updated.maxAmount, steps: updated.steps.length },
+      oldValue: { name: wf.name, active: wf.active, minAmount: wf.minAmount, maxAmount: wf.maxAmount, departmentId: wf.departmentId, steps: wf.steps.length },
+      newValue: { name: updated.name, active: updated.active, minAmount: updated.minAmount, maxAmount: updated.maxAmount, departmentId: updated.departmentId, steps: updated.steps.length },
     });
     return updated;
   }

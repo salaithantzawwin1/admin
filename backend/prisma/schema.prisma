@@ -595,6 +595,9 @@ model ApprovalWorkflow {
   // both bounds optional). The workflow with no bounds is the module default.
   minAmount Decimal? @db.Decimal(12, 2)
   maxAmount Decimal? @db.Decimal(12, 2)
+  /// P2-1 (D5): department override seam. NULL = global (every department).
+  /// Routing reads global rows only until an override is configured.
+  departmentId String? @db.Uuid
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -639,6 +642,11 @@ model RequestDocument {
   /// P1-4: readable fallback recorded at submit when a Department Head step has
   /// no head in the requester's own department (parent / branch / self-head)
   fallbackReason String?
+  /// P2-1 (D4): the workflow resolved at submit — the chain this document
+  /// finishes on even after a band/step edit (NULL = resolved live, e.g. DRAFT)
+  workflowId   String?        @db.Uuid
+  /// P2-1 (D4): when the current level started — the escalation clock
+  levelEnteredAt DateTime?
   archivedAt   DateTime? // soft archive — cancelled >30d are hidden from default lists
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
@@ -670,6 +678,12 @@ model ApprovalAction {
   comment        String?
   previousStatus WorkflowStatus
   newStatus      WorkflowStatus
+  /// P2-1 (D3) snapshot: the step role that signed this action
+  roleName       RoleName?
+  /// P2-1 (D3) snapshot: the workflow the signature was made on
+  workflowId     String?            @db.Uuid
+  /// P2-1 (D3) snapshot: the person this signature acts for (delegation / on-behalf)
+  actingForId    String?            @db.Uuid
   createdAt      DateTime           @default(now())
 
   request  RequestDocument @relation(fields: [requestId], references: [id], onDelete: Cascade)

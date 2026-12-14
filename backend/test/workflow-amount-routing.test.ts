@@ -168,6 +168,73 @@ async function main() {
     await assert.rejects(() => svc.submit('req-1', ACTOR), /No active workflow configured/);
   });
 
+  await test('submit freezes the resolved chain on the document and snapshots the step role', async () => {
+    const prisma = makePrisma({ docType: 'PURCHASE_REQUEST', items: [item(8000, 50)] });
+    const svc = makeService(prisma);
+    await svc.submit('req-1', ACTOR);
+    const update = prisma.__calls.docUpdates[0];
+    assert.strictEqual(update.workflowId, 'wf-band-1', 'the resolved workflow is frozen on the document');
+    assert.ok(update.levelEnteredAt instanceof Date, 'the level clock starts at submit');
+    const submit = prisma.__calls.actions[0];
+    assert.strictEqual(submit.workflowId, 'wf-band-1', 'the SUBMIT action records its chain');
+    assert.strictEqual(submit.roleName, 'DEPARTMENT_HEAD', 'and the role the chain opens at');
+  });
+
+  await test('an in-flight PR keeps its frozen chain after the bands are edited', async () => {
+    // The document was submitted on wf-frozen-old. The <=500K band now points at
+    // a different workflow — the running approval must not move.
+    const FROZEN = {
+      id: 'wf-frozen-old', module: 'PURCHASE_REQUEST', active: true, minAmount: null, maxAmount: 500000,
+      steps: [{ level: 1, roleName: 'DEPARTMENT_HEAD' }, { level: 2, roleName: 'MANAGEMENT' }],
+    };
+    const EDITED_BAND = {
+      id: 'wf-band-new', module: 'PURCHASE_REQUEST', active: true, minAmount: null, maxAmount: 500000,
+      steps: [{ level: 1, roleName: 'FINANCE' }],
+    };
+    let stepQuery: any = null;
+    const created: any[] = [];
+    const prisma: any = {
+      requestDocument: {
+        findUnique: async () => ({
+          id: 'req-1', docType: 'PURCHASE_REQUEST', status: 'PENDING_APPROVAL', requesterId: 'u-req',
+          docNumber: 'PR-202610-0002', title: 'Test', currentLevel: 2, totalLevels: 2,
+          departmentId: 'dep-1', workflowId: FROZEN.id,
+        }),
+        updateMany: async () => ({ count: 1 }),
+        findMany: async () => [],
+        count: async () => 0,
+      },
+      purchaseRequest: { findUnique: async () => ({ id: 'pr-1', items: [item(8000, 50)] }) },
+      approvalWorkflow: {
+        findUnique: async (a: any) => (a.where.id === FROZEN.id ? FROZEN : null),
+        findMany: async () => [EDITED_BAND],
+        findFirst: async () => null,
+      },
+      approvalStep: {
+        findFirstOrThrow: async (a: any) => {
+          stepQuery = a;
+          return FROZEN.steps.find((s) => s.level === a.where.level);
+        },
+      },
+      approvalAction: {
+        create: async (a: any) => { created.push(a.data); return a.data; },
+        findFirst: async () => null,
+      },
+      userRole: { findMany: async () => [{ userId: 'u-super', role: { name: 'SYSTEM_ADMIN' } }] },
+      approvalDelegation: { findMany: async () => [] },
+      $transaction: async (fn: any) =>
+        typeof fn === 'function' ? fn(prisma) : Promise.all(fn.map((o: any) => (typeof o === 'function' ? o(prisma) : o))),
+    };
+    const svc = makeService(prisma);
+    await svc.approve('req-1', 'ok', { userId: 'u-super', username: 'sysadmin' });
+    assert.strictEqual(stepQuery?.where?.workflowId, FROZEN.id, 'the step must come from the frozen workflow');
+    const final = created.find((a) => a.action === 'FINAL_APPROVE');
+    assert.ok(final, 'the last level must be a final approval');
+    assert.strictEqual(final.workflowId, FROZEN.id, 'the action records the frozen chain');
+    assert.strictEqual(final.roleName, 'MANAGEMENT', 'and the role that actually signed');
+    assert.ok(!created.some((a) => a.roleName === 'FINANCE'), 'the edited band must not leak into the running chain');
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length > 0) {
     for (const f of failures) console.error(`  - ${f}`);

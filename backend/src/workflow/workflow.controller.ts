@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { ArrayMinSize, IsArray, IsIn, IsISO8601, IsInt, IsNumber, IsOptional, IsString, MaxLength, MinLength, Min, ValidateNested } from 'class-validator';
+import { ArrayMinSize, IsArray, IsIn, IsISO8601, IsInt, IsNumber, IsOptional, IsString, IsUUID, MaxLength, MinLength, Min, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { IsNotEmpty, IsBoolean } from 'class-validator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -56,6 +56,8 @@ export class CreateWorkflowDto {
   @IsString() @MinLength(3) @MaxLength(120) name!: string;
   @IsOptional() @IsNumber() @Min(0) minAmount?: number;
   @IsOptional() @IsNumber() @Min(0) maxAmount?: number;
+  /** P2-1 (D5): department override seam — omitted/null means global. */
+  @IsOptional() @IsUUID() departmentId?: string | null;
   @IsArray() @ValidateNested({ each: true }) @Type(() => WorkflowStepDto)
   steps!: WorkflowStepDto[];
 }
@@ -66,6 +68,7 @@ export class UpdateWorkflowDto {
   /** explicit null clears a band side — isNumber allows the DTO to carry null via any. */
   @IsOptional() minAmount?: number | null;
   @IsOptional() maxAmount?: number | null;
+  @IsOptional() @IsUUID() departmentId?: string | null;
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => WorkflowStepDto)
   steps?: WorkflowStepDto[];
 }

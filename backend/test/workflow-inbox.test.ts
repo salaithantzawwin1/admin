@@ -50,8 +50,10 @@ interface PrismaOpts {
   pendingDocTypes?: string[];
   workflows?: any[];
   /** rows for the amount-routed pending query (second findMany, no distinct) */
-  amountPending?: { id: string; docType: string; currentLevel: number; departmentId?: string | null }[];
+  amountPending?: { id: string; docType: string; currentLevel: number; departmentId?: string | null; workflowId?: string | null }[];
   prRow?: any;
+  /** workflows reachable by id — the chain frozen on a submitted document */
+  frozenWorkflows?: any[];
   /** the actor's own department (employee record) */
   departmentId?: string;
 }
@@ -76,6 +78,7 @@ function makePrisma(opts: PrismaOpts) {
     },
     approvalWorkflow: {
       findMany: async (a: any) => (opts.workflows ?? [CAR_WORKFLOW, GENERIC_WORKFLOW]).filter((w) => w.module === a?.where?.module),
+      findUnique: async (a: any) => (opts.frozenWorkflows ?? []).find((w) => w.id === a?.where?.id) ?? null,
       findFirst: async () => null,
     },
     purchaseRequest: {
@@ -249,6 +252,30 @@ async function main() {
     assert.strictEqual(or.length, 0);
     assert.deepStrictEqual(where.id, { in: [] });
     assert.strictEqual(where.requesterId.not, ACTOR.userId, 'requester exclusion applies on the empty branch too');
+  });
+
+  await test('an amount-routed PR is queued on its frozen chain, not the edited bands', async () => {
+    const FROZEN = {
+      id: 'wf-frozen', module: 'PURCHASE_REQUEST', active: true, minAmount: null, maxAmount: 500000,
+      steps: [{ level: 1, roleName: 'FINANCE' }],
+    };
+    const editedBand = {
+      id: 'wf-band-new', module: 'PURCHASE_REQUEST', active: true, minAmount: null, maxAmount: 500000,
+      steps: [{ level: 1, roleName: 'DEPARTMENT_HEAD' }],
+    };
+    const where = await inboxWhere(
+      {
+        roles: { 'u-fin': ['FINANCE'] },
+        pendingDocTypes: ['PURCHASE_REQUEST'],
+        workflows: [editedBand],
+        frozenWorkflows: [FROZEN],
+        amountPending: [{ id: 'pr-2', docType: 'PURCHASE_REQUEST', currentLevel: 1, workflowId: 'wf-frozen' }],
+        prRow: { id: 'pr-2', items: [{ estimatedUnitPrice: 100, quantity: 1 }] },
+      },
+      { userId: 'u-fin', username: 'fin1' },
+    );
+    const or = orClauses(where);
+    assert.ok(or.some((c) => c.id === 'pr-2'), 'FINANCE holds the frozen step, so the request must reach them');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

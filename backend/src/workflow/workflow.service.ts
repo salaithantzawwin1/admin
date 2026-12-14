@@ -273,8 +273,11 @@ export class WorkflowService {
    *  3. else the GENERIC_REQUEST fallback.
    */
   private async workflowFor(docType: string, amount?: number | null) {
+    // D5 seam: a workflow row may name a department, but routing still reads the
+    // global rows only (department overrides are not configured yet). A
+    // half-configured override must never take another department's requests.
     const candidates = await this.prisma.approvalWorkflow.findMany({
-      where: { module: docType, active: true },
+      where: { module: docType, active: true, departmentId: null },
       include: { steps: { orderBy: { level: 'asc' } } },
     });
     const withSteps = candidates.filter((w) => w.steps.length > 0);
@@ -299,10 +302,31 @@ export class WorkflowService {
     return generic && generic.steps.length > 0 ? generic : null;
   }
 
+  /**
+   * P2-1: the workflow that governs THIS request. A document freezes its
+   * workflow id at submit, so an edited amount band or a re-levelled step set
+   * never moves a running approval onto another chain — it finishes on the one
+   * it started with. Drafts and rows submitted before the freeze resolve live.
+   */
+  private async workflowForRequest(request: { id?: string; docType: string; workflowId?: string | null }) {
+    if (request.workflowId) {
+      const frozen = await this.prisma.approvalWorkflow.findUnique({
+        where: { id: request.workflowId },
+        include: { steps: { orderBy: { level: 'asc' } } },
+      });
+      // a workflow with no steps can sign nothing — resolve live instead of stranding
+      if (frozen && frozen.steps.length > 0) return frozen;
+    }
+    return this.workflowFor(request.docType, request.id ? await this.amountFor(request.id, request.docType) : null);
+  }
+
   private async notifyApprovers(requestId: string, level: number, type: Parameters<NotificationsService['notifyMany']>[1]['type'], title: string, body: string) {
-    const request = await this.prisma.requestDocument.findUnique({ where: { id: requestId }, select: { docType: true, departmentId: true } });
-    // resolve the workflow the same way approve/submit does — amount bands included
-    const workflow = await this.workflowFor(request?.docType as string, await this.amountFor(requestId, request?.docType as string));
+    const request = await this.prisma.requestDocument.findUnique({ where: { id: requestId }, select: { docType: true, departmentId: true, workflowId: true } });
+    // resolve the workflow the same way approve/submit does — the frozen chain
+    // of a submitted document, amount bands otherwise
+    const workflow = request
+      ? await this.workflowForRequest({ id: requestId, docType: request.docType, workflowId: request.workflowId })
+      : null;
     const step = workflow?.steps.find((s) => s.level === level);
     if (!step) {
       this.logger.warn(`notifyApprovers: no step at level ${level} for ${request?.docType} ${requestId}`);
@@ -360,10 +384,10 @@ export class WorkflowService {
   async approverUserIds(requestId: string): Promise<string[]> {
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
-      select: { docType: true, currentLevel: true, requesterId: true, departmentId: true, headTurnUserId: true },
+      select: { docType: true, currentLevel: true, requesterId: true, departmentId: true, headTurnUserId: true, workflowId: true },
     });
     if (!request) return [];
-    const workflow = await this.workflowFor(request.docType as string, await this.amountFor(requestId, request.docType as string));
+    const workflow = await this.workflowForRequest({ id: requestId, docType: request.docType, workflowId: request.workflowId });
     const step = workflow?.steps.find((s) => s.level === request.currentLevel);
     if (!step) return [];
     // Department Head steps are department-scoped: only that department's head,
@@ -638,8 +662,8 @@ export class WorkflowService {
     return this.canViewAsNonOwner(request, actor);
   }
 
-  private async canViewAsNonOwner(request: { id: string; docType: RequestDocType }, actor: Actor): Promise<boolean> {
-    const wf = await this.workflowFor(request.docType as string, await this.amountFor(request.id, request.docType as string));
+  private async canViewAsNonOwner(request: { id: string; docType: RequestDocType; workflowId?: string | null }, actor: Actor): Promise<boolean> {
+    const wf = await this.workflowForRequest({ id: request.id, docType: request.docType, workflowId: request.workflowId });
     const stepRoles = (wf?.steps ?? []).map((s) => s.roleName as string);
     // Approver visibility must mirror approve(): a delegate whose principal holds
     // a step role (or SYSTEM_ADMIN) can act on this request from the inbox and
@@ -689,7 +713,7 @@ export class WorkflowService {
     // current step info for approvers
     let currentStep: Awaited<ReturnType<typeof this.prisma.approvalStep.findFirst>> = null;
     if (request.status === 'PENDING_APPROVAL' || request.status === 'SUBMITTED') {
-      const wf = await this.workflowFor(request.docType as string, await this.amountFor(id, request.docType as string));
+      const wf = await this.workflowForRequest({ id, docType: request.docType, workflowId: request.workflowId });
       if (wf) {
         currentStep = await this.prisma.approvalStep.findFirst({
           where: { workflowId: wf.id, level: request.currentLevel },
@@ -697,8 +721,15 @@ export class WorkflowService {
       }
     }
 
+    // P2-1: the chain this request follows (frozen id once submitted) so the
+    // history tab can name the band every action belongs to
+    const chain = await this.workflowForRequest({ id, docType: request.docType, workflowId: request.workflowId });
+    const workflow = chain
+      ? { id: chain.id, name: chain.name, minAmount: chain.minAmount, maxAmount: chain.maxAmount }
+      : null;
+
     const roles = await this.userRoleNames(actor.userId);
-    return { ...request, actions, attachments, currentStep, isOwner, roles };
+    return { ...request, actions, attachments, currentStep, isOwner, roles, workflow };
   }
 
   // ---------- workflow transitions ----------
@@ -755,6 +786,9 @@ export class WorkflowService {
         currentLevel: firstLevel,
         totalLevels: workflow.steps.length,
         submittedAt: new Date(),
+        // P2-1: freeze the resolved chain and start the level clock
+        workflowId: workflow.id,
+        levelEnteredAt: new Date(),
         ...(routing.fallback ? { fallbackReason: routing.fallback.reason } : {}),
       },
     });
@@ -763,6 +797,8 @@ export class WorkflowService {
       data: {
         requestId: id, level: 0, approverId: actor.userId,
         action: 'SUBMIT', previousStatus: 'DRAFT', newStatus: 'PENDING_APPROVAL',
+        // P2-1 snapshot: the role the chain opens at
+        roleName: workflow.steps[0].roleName, workflowId: workflow.id,
       },
     });
 
@@ -818,7 +854,7 @@ export class WorkflowService {
       const requesterRoles = await this.userRoleNames(requesterId);
       if (!requesterRoles.includes('ADMINISTRATION')) return doc;
 
-      const workflow = await this.workflowFor(doc.docType as string, await this.amountFor(requestId, doc.docType as string));
+      const workflow = await this.workflowForRequest({ id: requestId, docType: doc.docType, workflowId: doc.workflowId });
       const step = workflow?.steps.find((s) => s.level === doc.currentLevel);
       if (!step || step.roleName !== 'ADMINISTRATION') return doc;
 
@@ -833,7 +869,11 @@ export class WorkflowService {
       const updated = await this.prisma.$transaction(async (tx) => {
         const r = await tx.requestDocument.update({
           where: { id: requestId },
-          data: { status: newStatus, currentLevel: nextLevel },
+          data: {
+            status: newStatus,
+            currentLevel: nextLevel,
+            ...(isLastLevel ? {} : { levelEnteredAt: new Date() }),
+          },
         });
         await tx.approvalAction.create({
           data: {
@@ -841,6 +881,8 @@ export class WorkflowService {
             action: isLastLevel ? 'FINAL_APPROVE' : 'APPROVE',
             comment: 'Auto-approved — Administration department request needs no separate Administration sign-off',
             previousStatus, newStatus,
+            // P2-1 snapshot: auto-sign records the step it signed
+            roleName: step.roleName, workflowId: step.workflowId,
           },
         });
         await this.mirrorStatus(doc.docType as RequestDocType, requestId, newStatus, tx);
@@ -888,7 +930,7 @@ export class WorkflowService {
       throw new ForbiddenException('You cannot act on your own request');
     }
 
-    const workflow = await this.workflowFor(request.docType as string, await this.amountFor(id, request.docType as string));
+    const workflow = await this.workflowForRequest({ id, docType: request.docType, workflowId: request.workflowId });
     if (!workflow) throw new BadRequestException('No active workflow configured');
     const step = await this.prisma.approvalStep.findFirstOrThrow({
       where: { workflowId: workflow.id, level: request.currentLevel },
@@ -959,7 +1001,7 @@ export class WorkflowService {
       // second signature leaves no trace.
       const claim = await tx.requestDocument.updateMany({
         where: { id, status: 'PENDING_APPROVAL', currentLevel: request.currentLevel },
-        data: { status: newStatus, currentLevel: nextLevel },
+        data: { status: newStatus, currentLevel: nextLevel, ...(isLastLevel ? {} : { levelEnteredAt: new Date() }) },
       });
       if (claim.count === 0) {
         throw new ConflictException('Another approver already acted on this request — reload it');
@@ -972,6 +1014,9 @@ export class WorkflowService {
             ? [comment, `On behalf of the ${onBehalfDeptName} Department Head`].filter(Boolean).join(' — ')
             : comment,
           previousStatus: request.status, newStatus,
+          // P2-1 snapshot: the role that signed, the chain it signed on, and the
+          // person this signature acts for (delegation / on-behalf)
+          roleName: step.roleName, workflowId: workflow.id, actingForId: actingFor,
         },
       });
       // module status mirror — same transaction as the document update
@@ -1024,12 +1069,12 @@ export class WorkflowService {
    * current workflow step's role (or act via an active delegation). Used by the
    * reject/return paths which the controller-level guards cannot scope per-request.
    */
-  private async assertApproverForStep(request: { id: string; docType: string; currentLevel: number; requesterId?: string; departmentId?: string | null; headTurnUserId?: string | null }, actor: Actor) {
+  private async assertApproverForStep(request: { id: string; docType: string; currentLevel: number; requesterId?: string; departmentId?: string | null; headTurnUserId?: string | null; workflowId?: string | null }, actor: Actor) {
     // separation of duties: a requester can never act on their own request
     if (request.requesterId === actor.userId) {
       throw new ForbiddenException('You cannot act on your own request');
     }
-    const workflow = await this.workflowFor(request.docType as string, await this.amountFor(request.id, request.docType));
+    const workflow = await this.workflowForRequest({ id: request.id, docType: request.docType, workflowId: request.workflowId });
     if (!workflow) throw new BadRequestException('No active workflow configured');
     const step = await this.prisma.approvalStep.findFirstOrThrow({
       where: { workflowId: workflow.id, level: request.currentLevel },
@@ -1052,7 +1097,12 @@ export class WorkflowService {
       if (isHeadStep && !isSuperadmin && !isAdministration && !isChosenHead) {
         throw new ForbiddenException('Department Head approval is limited to your own department \u2014 Administration signs on the head\u2019s behalf');
       }
-      return;
+      return {
+        workflow,
+        step,
+        // Administration signing a Department Head step acts for that head
+        actingForId: isHeadStep && isAdministration && !isChosenHead && !isSuperadmin ? onTurn : null,
+      };
     }
 
     const delegations = await this.resolveDelegation(actor.userId, new Date());
@@ -1068,7 +1118,7 @@ export class WorkflowService {
         if (step.roleName === 'DEPARTMENT_HEAD' && onTurn !== delegateUserRoles[0].userId) {
           throw new ForbiddenException('Only the head who holds this step can delegate it right now');
         }
-        return;
+        return { workflow, step, actingForId: delegateUserRoles[0].userId };
       }
     }
     throw new ForbiddenException(`Requires role ${step.roleName} (or a delegation)`);
@@ -1078,7 +1128,7 @@ export class WorkflowService {
     const request = await this.mustFind(id);
     if (request.status !== 'PENDING_APPROVAL') throw new BadRequestException(`Cannot reject from status ${request.status}`);
     if (!comment) throw new BadRequestException('A comment is required when rejecting');
-    await this.assertApproverForStep(request, actor);
+    const { workflow, step, actingForId } = await this.assertApproverForStep(request, actor);
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const r = await tx.requestDocument.update({
@@ -1089,6 +1139,7 @@ export class WorkflowService {
         data: {
           requestId: id, level: request.currentLevel, approverId: actor.userId,
           action: 'REJECT', comment, previousStatus: request.status, newStatus: 'REJECTED',
+          roleName: step.roleName, workflowId: workflow.id, actingForId,
         },
       });
       // module status mirror — same transaction as the document update
@@ -1116,17 +1167,18 @@ export class WorkflowService {
   async returnToRequester(id: string, comment: string | undefined, actor: Actor) {
     const request = await this.mustFind(id);
     if (request.status !== 'PENDING_APPROVAL') throw new BadRequestException(`Cannot return from status ${request.status}`);
-    await this.assertApproverForStep(request, actor);
+    const { workflow, step, actingForId } = await this.assertApproverForStep(request, actor);
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const r = await tx.requestDocument.update({
         where: { id },
-        data: { status: 'DRAFT', currentLevel: 0 },
+        data: { status: 'DRAFT', currentLevel: 0, levelEnteredAt: null },
       });
       await tx.approvalAction.create({
         data: {
           requestId: id, level: request.currentLevel, approverId: actor.userId,
           action: 'RETURN', comment, previousStatus: request.status, newStatus: 'DRAFT',
+          roleName: step.roleName, workflowId: workflow.id, actingForId,
         },
       });
       // module status mirror — back to DRAFT alongside the document
@@ -1174,7 +1226,7 @@ export class WorkflowService {
     });
     // the current-level approvers may still have it in their inbox — clear the stale entry
     try {
-      const workflow = await this.workflowFor(request.docType as string, await this.amountFor(id, request.docType as string));
+      const workflow = await this.workflowForRequest({ id, docType: request.docType, workflowId: request.workflowId });
       const step = workflow?.steps.find((s) => s.level === request.currentLevel) ?? null;
       if (step) {
         // Department Head steps belong to the requester's own department: only
@@ -1399,10 +1451,10 @@ export class WorkflowService {
     if (amountRoutedTypes.length > 0) {
       const amountRoutedPending = await this.prisma.requestDocument.findMany({
         where: { status: 'PENDING_APPROVAL', docType: { in: amountRoutedTypes as RequestDocType[] } },
-        select: { id: true, docType: true, currentLevel: true, departmentId: true, headTurnUserId: true },
+        select: { id: true, docType: true, currentLevel: true, departmentId: true, headTurnUserId: true, workflowId: true },
       });
       for (const doc of amountRoutedPending) {
-        const wf = await this.workflowFor(doc.docType as string, await this.amountFor(doc.id, doc.docType as string));
+        const wf = await this.workflowForRequest({ id: doc.id, docType: doc.docType, workflowId: doc.workflowId });
         const step = wf?.steps.find((s) => s.level === doc.currentLevel);
         if (!step) continue;
         const role = step.roleName as string;
@@ -1460,18 +1512,21 @@ export class WorkflowService {
 
     for (const request of stale) {
       // only escalate when the resolved workflow actually has a next level
-      const wf = await this.workflowFor(request.docType as string, await this.amountFor(request.id, request.docType as string));
+      const wf = await this.workflowForRequest({ id: request.id, docType: request.docType, workflowId: request.workflowId });
+      const current = (wf?.steps ?? []).find((s) => s.level === request.currentLevel);
       const next = (wf?.steps ?? []).find((s) => s.level > request.currentLevel);
       if (!next) continue; // single-level workflow — nothing to escalate to
       await this.prisma.requestDocument.update({
         where: { id: request.id },
-        data: { escalated: true, currentLevel: next.level },
+        data: { escalated: true, currentLevel: next.level, levelEnteredAt: new Date() },
       });
       await this.prisma.approvalAction.create({
         data: {
           requestId: request.id, level: request.currentLevel, approverId: request.requesterId,
           action: 'RETURN', comment: `Auto-escalated to ${next.roleName} after ${hours}h pending`,
           previousStatus: 'PENDING_APPROVAL', newStatus: 'PENDING_APPROVAL',
+          // P2-1 snapshot: the step the request sat on when the clock ran out
+          roleName: (current ?? next).roleName, workflowId: wf?.id,
         },
       });
       await this.notifyApprovers(request.id, next.level, 'ESCALATED', `Escalated: ${request.docNumber}`, `Pending > ${hours}h at level 1`);
@@ -1498,12 +1553,12 @@ export class WorkflowService {
     const cutoff = new Date(Date.now() - hours * 3600 * 1000);
     const waiting = await this.prisma.requestDocument.findMany({
       where: { status: 'PENDING_APPROVAL', headTurnAt: { lt: cutoff } },
-      select: { id: true, docNumber: true, docType: true, currentLevel: true, departmentId: true, headTurnUserId: true },
+      select: { id: true, docNumber: true, docType: true, currentLevel: true, departmentId: true, headTurnUserId: true, workflowId: true },
       take: 100,
     });
     let moved = 0;
     for (const request of waiting) {
-      const wf = await this.workflowFor(request.docType as string, await this.amountFor(request.id, request.docType as string));
+      const wf = await this.workflowForRequest({ id: request.id, docType: request.docType, workflowId: request.workflowId });
       const step = wf?.steps.find((s) => s.level === request.currentLevel);
       if (!step || step.roleName !== 'DEPARTMENT_HEAD') continue;
       const heads = request.departmentId ? await this.departmentHeadUserIds(request.departmentId) : [];
@@ -1541,12 +1596,12 @@ export class WorkflowService {
   async backfillHeadTurns() {
     const pending = await this.prisma.requestDocument.findMany({
       where: { status: 'PENDING_APPROVAL', headTurnUserId: null },
-      select: { id: true, docType: true, currentLevel: true, departmentId: true },
+      select: { id: true, docType: true, currentLevel: true, departmentId: true, workflowId: true },
     });
     let stamped = 0;
     for (const request of pending) {
       if (!request.departmentId) continue;
-      const wf = await this.workflowFor(request.docType as string, await this.amountFor(request.id, request.docType as string));
+      const wf = await this.workflowForRequest({ id: request.id, docType: request.docType, workflowId: request.workflowId });
       const step = wf?.steps.find((s) => s.level === request.currentLevel);
       if (!step || step.roleName !== 'DEPARTMENT_HEAD') continue;
       const heads = await this.departmentHeadUserIds(request.departmentId);

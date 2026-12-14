@@ -48,12 +48,27 @@ interface Detail {
   /** P1-4: recorded at submit when the Department Head step uses a fallback */
   fallbackReason?: string | null;
   currentStep?: { roleName: string } | null;
+  /** P2-1: the approval chain this request follows (frozen once submitted) */
+  workflow?: { id: string; name: string; minAmount: string | number | null; maxAmount: string | number | null } | null;
   actions: {
     id: string; level: number; action: string; comment?: string;
+    /** P2-1 snapshot: the step role that signed, and who the signature acts for */
+    roleName?: string | null; actingForId?: string | null;
     previousStatus: string; newStatus: string; createdAt: string;
     approver: { username: string; fullName: string };
   }[];
   attachments: { id: string; filename: string; size: number; createdAt: string }[];
+}
+
+/** P2-1: readable amount band of the workflow a request follows. */
+function bandLabel(w: { minAmount: string | number | null; maxAmount: string | number | null }) {
+  const min = w.minAmount === null ? null : Number(w.minAmount);
+  const max = w.maxAmount === null ? null : Number(w.maxAmount);
+  const fmt = (v: number) => v.toLocaleString();
+  if (min === null && max === null) return 'default band';
+  if (min === null) return `\u2264 ${fmt(max as number)} MMK`;
+  if (max === null) return `> ${fmt(min)} MMK`;
+  return `${fmt(min)} \u2013 ${fmt(max)} MMK`;
 }
 
 export default function RequestDetail() {
@@ -411,6 +426,12 @@ export default function RequestDetail() {
             detail.actions.length === 0 ? (
               <p className="text-sm text-gray-400">No actions yet.</p>
             ) : (
+              <div>
+                {detail.workflow && (
+                  <p className="text-xs text-gray-400 mb-2">
+                    Chain: {detail.workflow.name} · {bandLabel(detail.workflow)}
+                  </p>
+                )}
               <ol className="space-y-3">
                 {/* phones: level + action share a line, the comment and date go
                     underneath — three fixed columns squeezed a comment to 3 words */}
@@ -419,15 +440,22 @@ export default function RequestDetail() {
                     <div className="flex items-center gap-2 sm:contents">
                       <span className="sm:w-10 text-gray-400">L{a.level}</span>
                       <span className="font-medium sm:w-28">{a.action}</span>
+                      {a.roleName && (
+                        <span className="text-[11px] text-gray-500 sm:w-32 truncate" title={a.roleName}>
+                          {a.roleName}
+                        </span>
+                      )}
                     </div>
                     <span className="text-gray-600 flex-1 min-w-0 break-words">
                       {a.approver?.fullName ?? '—'}
+                      {a.actingForId && <span className="text-gray-400"> (on behalf)</span>}
                       {a.comment && <span className="text-gray-400"> — “{a.comment}”</span>}
                     </span>
                     <span className="text-gray-400 whitespace-nowrap">{fmtDateTime(a.createdAt)}</span>
                   </li>
                 ))}
               </ol>
+              </div>
             )
           )}
           {tab === 'attachments' && (
