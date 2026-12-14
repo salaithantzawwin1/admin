@@ -1139,4 +1139,63 @@ export class AnnouncementsService {
     if (published > 0) console.log(`[announcements] published ${published} scheduled announcement(s)`);
     if (toExpire.count > 0) console.log(`[announcements] expired ${toExpire.count} announcement(s)`);
   }
+
+  /**
+   * Empty-draft cleanup (Step C, ANNOUNCEMENTS_RICH_TEXT_PLAN). Opening the
+   * editor to type a notice creates a DRAFT row first (so pictures can be
+   * uploaded against it); if the author walks away, the empty row — and any
+   * first files they uploaded before leaving — would sit forever. Delete
+   * DRAFTS older than 24 hours that have no title and no body text,
+   * together with their files (the attachment rows cascade).
+   *
+   * 'Empty' is judged on the stored text, not the raw HTML: a row the
+   * editor touched can hold `<p></p>` and still be empty, while a row whose
+   * body is only a picture is NOT empty — the picture is the content. A
+   * draft the author named is never deleted, however old it is.
+   *
+   * The delete itself is the claim (status must still be DRAFT), so a tick
+   * racing an author's save cannot take a live draft. File names are
+   * read before the claim and unlinked only after the row is gone — the
+   * same order remove() uses.
+   */
+  @Cron('0 15 * * * *') // hourly, at :15 — off the minute with lifecycleCron
+  async emptyDraftCleanupCron() {
+    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const stale = await this.prisma.announcement.findMany({
+      where: { status: 'DRAFT', createdAt: { lt: cutoff } },
+      select: { id: true, code: true, title: true, content: true, createdAt: true },
+    });
+    let deleted = 0;
+    for (const a of stale) {
+      if (a.title?.trim()) continue;
+      const hasPicture = /<img\b/i.test(a.content);
+      if (hasPicture || htmlToText(a.content).trim()) continue;
+      try {
+        // Read the file names BEFORE the row goes: the attachment rows
+        // cascade with the announcement, so asking afterwards finds none.
+        // If the claim below loses, nothing is unlinked.
+        const files = await this.prisma.attachment.findMany({
+          where: { announcementId: a.id }, select: { storedName: true },
+        });
+        const claimed = await this.prisma.announcement.deleteMany({
+          where: { id: a.id, status: 'DRAFT' },
+        });
+        if (claimed.count !== 1) continue;
+        for (const f of files) {
+          const p = path.join(this.uploadRoot, f.storedName);
+          if (fs.existsSync(p)) fs.unlinkSync(p);
+        }
+        await this.audit.log({
+          username: 'scheduler',
+          action: 'ANNOUNCEMENT_DRAFT_EXPIRED', module: 'ANNOUNCEMENT', recordId: a.id,
+          oldValue: { code: a.code, title: a.title, createdAt: a.createdAt, files: files.length },
+          severity: 'WARNING',
+        });
+        deleted += 1;
+      } catch (e) {
+        console.error(`[announcements] empty draft cleanup failed for ${a.id}: ${(e as Error).message}`);
+      }
+    }
+    if (deleted > 0) console.log(`[announcements] deleted ${deleted} empty draft announcement(s) older than 24h`);
+  }
 }
