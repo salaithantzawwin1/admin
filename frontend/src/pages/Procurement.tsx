@@ -212,7 +212,7 @@ export default function Procurement() {
                     <Link to={`/requests/${r.id}`} className="text-blue-600 hover:underline font-medium">{r.docNumber}</Link>
                     <span className="text-gray-600"> — {r.title}</span>
                     <div className="text-xs text-gray-400">
-                      {r.requester?.fullName ?? '—'} · {(r.purchaseRequest?.items ?? []).filter((i) => /^it\b/i.test((i.category ?? '').trim()) || /\bIT\b/.test(i.category ?? '')).length} IT line(s)
+                      {r.requester?.fullName ?? '—'} · {(r.purchaseRequest?.items ?? []).filter((i) => /\bit\b/i.test((i.category ?? '').trim())).length} IT line(s)
                       {r.purchaseRequest?.revisionNo ? ` · revision ${r.purchaseRequest.revisionNo}` : ''}
                     </div>
                   </div>
