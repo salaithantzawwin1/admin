@@ -100,6 +100,8 @@ class ProcurementSettingsDto {
   @IsOptional() @IsBoolean() showBudgetCode?: boolean;
   /** P2-2 (ND-7): URGENT SLA in calendar hours, 1–720. */
   @IsOptional() @IsInt() @Min(1) @Max(720) urgentSlaHours?: number;
+  /** P3-3: GRN assets default custodian to the PR requester (default off). */
+  @IsOptional() @IsBoolean() grnCustodianDefault?: boolean;
 }
 
 class CategoryLineDto {

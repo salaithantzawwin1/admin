@@ -6,6 +6,7 @@ import { InventoryService } from '../inventory/inventory.service';
 import { BudgetService } from '../budget/budget.service';
 import { AssetsService } from '../assets/assets.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { ProcurementSettingsService } from './procurement-settings.service';
 import { Actor } from '../org/org.service';
 import { normalizePurchaseType } from './purchase-types';
 
@@ -101,6 +102,7 @@ export class PurchaseOrdersService {
     private budget: BudgetService,
     private assets: AssetsService,
     private notifications: NotificationsService,
+    private procurementSettings: ProcurementSettingsService,
   ) {}
 
   // ---------- PO lifecycle ----------
@@ -332,7 +334,7 @@ export class PurchaseOrdersService {
         // need no second round trip
         purchaseRequest: {
           select: {
-            request: { select: { id: true, docNumber: true, requesterId: true } },
+            request: { select: { id: true, docNumber: true, requesterId: true, requester: { select: { fullName: true } } } },
             sourceSupplyRequest: {
               select: { requestId: true, request: { select: { id: true, docNumber: true, requesterId: true } } },
             },
@@ -347,6 +349,9 @@ export class PurchaseOrdersService {
       throw new ConflictException(`Receiving requires an approved purchase order (current: ${po.status})`);
     }
     if (!data.items?.length) throw new BadRequestException('At least one received line is required');
+    // P3-3: GRN assets take the PO supplier; the requester custodian default
+    // applies only when the setting is on (default off preserves blanks).
+    const grnCustodianDefault = (await this.procurementSettings.get()).grnCustodianDefault;
 
     // already-accepted per line (across prior GRNs) → over-receiving guard
     const prior = await this.prisma.goodsReceiptItem.groupBy({
@@ -470,6 +475,8 @@ export class PurchaseOrdersService {
             locationId: data.locationId || undefined,
             poNumber: po.poNumber,
             grnNumber,
+            supplierId: po.supplierId,
+            custodian: grnCustodianDefault ? (po.purchaseRequest?.request.requester?.fullName ?? undefined) : undefined,
           },
           actor,
         );

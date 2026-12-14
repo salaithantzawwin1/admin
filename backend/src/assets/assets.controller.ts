@@ -25,6 +25,9 @@ export class AssetDto {
   @IsOptional() @IsString() locationId?: string;
   @IsOptional() @IsDateString() purchaseDate?: string;
   @IsOptional() @IsNumber() @Min(0) purchaseCost?: number;
+  @IsOptional() @IsString() supplierId?: string | null;
+  @IsOptional() @IsNumber() @Min(1) usefulLifeYears?: number | null;
+  @IsOptional() @IsString() @MaxLength(60) depreciationMethod?: string | null;
   @IsOptional() @IsString() @MaxLength(500) description?: string;
   /** Category-specific answers: { [fieldKey]: string }. Keys the chosen
    *  category does not define are dropped by the service. */
@@ -51,6 +54,9 @@ export class AssetUpdateDto {
   @IsOptional() @IsDateString() purchaseDate?: string | null;
   /** null clears the cost; undefined leaves it unchanged. */
   @IsOptional() @IsNumber() @Min(0) purchaseCost?: number | null;
+  @IsOptional() @IsString() supplierId?: string | null;
+  @IsOptional() @IsNumber() @Min(1) usefulLifeYears?: number | null;
+  @IsOptional() @IsString() @MaxLength(60) depreciationMethod?: string | null;
   @IsOptional() @IsString() @MaxLength(500) description?: string | null;
   @IsOptional() @IsIn(['ACTIVE', 'IN_STORAGE', 'MAINTENANCE', 'DISPOSED']) status?: string;
   /** null clears every specification answer; undefined leaves them alone. */

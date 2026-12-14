@@ -18,6 +18,10 @@ interface AssetRow {
   model?: string | null;
   serialNumber?: string | null;
   custodian?: string | null;
+  supplierId?: string | null;
+  supplier?: { id: string; name: string } | null;
+  usefulLifeYears?: number | null;
+  depreciationMethod?: string | null;
   purchaseDate?: string | null;
   purchaseCost?: string | null;
   status: 'ACTIVE' | 'IN_STORAGE' | 'MAINTENANCE' | 'DISPOSED';
@@ -36,7 +40,7 @@ interface AssetRow {
  * the custodian (who is answerable). Shown on the "Needs details" review tab.
  */
 interface IncompleteAssetRow extends AssetRow {
-  missing: ('category' | 'custodian')[];
+  missing: ('category' | 'custodian' | 'supplier' | 'usefulLife' | 'depreciationMethod')[];
   /** PO the asset was registered from, when it came in on a goods receipt */
   receivedOn?: string | null;
 }
@@ -313,6 +317,7 @@ const DETAIL_PAGE_SIZE = 5;
 const emptyForm = {
   name: '', assetCode: '', categoryId: '', brand: '', model: '', serialNumber: '',
   custodian: '', locationId: '', purchaseDate: '', purchaseCost: '', description: '',
+  supplierId: '', usefulLifeYears: '', depreciationMethod: '',
   status: 'ACTIVE', specs: {} as Record<string, string>,
 };
 
@@ -322,6 +327,7 @@ export default function Assets() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
   const [custodians, setCustodians] = useState<Custodian[]>([]);
+  const [suppliers, setSuppliers] = useState<{ id: string; name: string }[]>([]);
   // tabs (URL-driven, same pattern as Inventory / Meeting Rooms); the setup tab
   // is admin-only, so a stale ?tab=setup URL falls back to the register
   const [searchParams, setSearchParams] = useSearchParams();
@@ -534,17 +540,19 @@ export default function Assets() {
   const loadPickers = useCallback(async () => {
     const still = pickersLatest.begin();
     try {
-      const [cats, locs, custs] = await Promise.all([
+      const [cats, locs, custs, sups] = await Promise.all([
         // /assets/categories carries each category's specification fields, so
         // the form can ask the right questions as soon as one is picked
         api<Category[]>('/assets/categories'),
         api<Location[]>('/procurement/asset-locations'),
         api<Custodian[]>('/assets/custodians'),
+        api<{ items?: { id: string; name: string }[] } | { id: string; name: string }[]>('/suppliers?pageSize=200').catch(() => [] as { id: string; name: string }[]),
       ]);
       if (!still()) return;
       setCategories(cats);
       setLocations(locs);
       setCustodians(custs);
+      setSuppliers(Array.isArray(sups) ? sups : (sups.items ?? []));
     } catch {
       // pickers degrade to empty — the form still works without them
     }
@@ -632,6 +640,9 @@ export default function Assets() {
       locationId: form.locationId || blank,
       purchaseDate: form.purchaseDate || blank,
       purchaseCost: form.purchaseCost === '' ? blank : Number(form.purchaseCost),
+      supplierId: form.supplierId || blank,
+      usefulLifeYears: form.usefulLifeYears === '' ? blank : Number(form.usefulLifeYears),
+      depreciationMethod: form.depreciationMethod || blank,
       description: form.description || blank,
       // specifications: send the filled ones; edit with none left clears them
       specs: (() => {
@@ -914,6 +925,8 @@ export default function Assets() {
                       locationId: a.location?.id ?? '', status: a.status,
                       purchaseDate: a.purchaseDate ? a.purchaseDate.slice(0, 10) : '',
                       purchaseCost: a.purchaseCost ?? '', description: a.description ?? '',
+                      supplierId: a.supplierId ?? '', usefulLifeYears: a.usefulLifeYears != null ? String(a.usefulLifeYears) : '',
+                      depreciationMethod: a.depreciationMethod ?? '',
                       specs: pruneSpecs(a.category?.specFields, a.specs),
                     })}><IconEdit /></IconButton>
                     <IconButton label="Delete asset" danger onClick={() => setToDelete(a)}><IconTrash /></IconButton>
@@ -1152,6 +1165,24 @@ export default function Assets() {
               <label className="block text-xs font-medium text-gray-500 mb-1">Purchase cost (MMK)</label>
               <Input type="number" min={0} value={form.purchaseCost} onChange={(e) => setForm({ ...form, purchaseCost: e.target.value })} />
             </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Supplier</label>
+              <Select value={form.supplierId} onChange={(e) => setForm({ ...form, supplierId: e.target.value })}>
+                <option value="">— none —</option>
+                {form.supplierId && !suppliers.some((s) => s.id === form.supplierId) && (
+                  <option value={form.supplierId}>{form.supplierId}</option>
+                )}
+                {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </Select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Useful life (years)</label>
+              <Input type="number" min={1} value={form.usefulLifeYears} onChange={(e) => setForm({ ...form, usefulLifeYears: e.target.value })} />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Depreciation method</label>
+              <Input value={form.depreciationMethod} onChange={(e) => setForm({ ...form, depreciationMethod: e.target.value })} placeholder="e.g. STRAIGHT_LINE" />
+            </div>
             <div className="sm:col-span-2">
               <label className="block text-xs font-medium text-gray-500 mb-1">Description</label>
               <Input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
@@ -1256,6 +1287,9 @@ export default function Assets() {
             <div><span className="text-gray-400 text-xs block">Custodian</span>{detail.custodian ?? '—'}</div>
             <div><span className="text-gray-400 text-xs block">Serial</span><span className="font-mono text-xs">{detail.serialNumber ?? '—'}</span></div>
             <div><span className="text-gray-400 text-xs block">Cost</span>{detail.purchaseCost ? Number(detail.purchaseCost).toLocaleString() : '—'}</div>
+            <div><span className="text-gray-400 text-xs block">Supplier</span>{detail.supplier?.name ?? '—'}</div>
+            <div><span className="text-gray-400 text-xs block">Useful life</span>{detail.usefulLifeYears != null ? String(detail.usefulLifeYears) + ' years' : '—'}</div>
+            <div><span className="text-gray-400 text-xs block">Depreciation</span>{detail.depreciationMethod ?? '—'}</div>
             <div><span className="text-gray-400 text-xs block">Brand / Model</span>{[detail.brand, detail.model].filter(Boolean).join(' / ') || '—'}</div>
             <div><span className="text-gray-400 text-xs block">Purchase date</span>{detail.purchaseDate ? detail.purchaseDate.slice(0, 10) : '—'}</div>
             <div><span className="text-gray-400 text-xs block">Acquired via</span>{detail.poItems.map((p) => p.purchaseOrder.poNumber).join(', ') || '—'}</div>

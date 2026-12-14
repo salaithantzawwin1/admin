@@ -132,6 +132,9 @@ function makeService(prisma: any, budget?: { checkTotals(perAccount: Map<string,
     { next: async (p: string) => `${p}-202610-0001` } as any,
     inventory,
     budget ?? { checkTotals: async () => undefined }, // §9 hook: pass a stub/verdict per test
+    { log: async () => ({}) } as any, // assets (unused in these suites)
+    { notify: async () => undefined } as any, // notifications
+    { get: async () => ({ grnCustodianDefault: false }) } as any, // P3-3 settings
   );
 }
 

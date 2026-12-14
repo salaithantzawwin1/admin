@@ -109,6 +109,7 @@ async function main() {
     const svc = new PurchaseOrdersService(
       prisma, audit, numbering,
       {} as never, { checkTotals: async () => undefined } as never, {} as never, {} as never,
+      { get: async () => ({ grnCustodianDefault: false }) } as never,
     );
     await assert.rejects(
       () => svc.create({

@@ -136,6 +136,15 @@ function makeEnv(opts: {
         [...assets.values()]
           .filter((a) => !where?.status || a.status === where.status)
           .map((a) => withRefs({ ...a }, include)),
+      findFirst: async ({ where }: any) => {
+        const serial = where?.serialNumber?.equals;
+        if (!serial) return null;
+        const row = [...assets.values()].find(
+          (a) => String(a.serialNumber ?? '').toLowerCase() === String(serial).toLowerCase()
+            && !(where.NOT?.id && a.id === where.NOT.id),
+        );
+        return row ? { id: row.id, assetCode: row.assetCode } : null;
+      },
       count: async ({ where }: any) =>
         [...assets.values()].filter((a) => Object.entries(where ?? {}).every(([k, v]) => a[k] === v)).length,
       create: async ({ data }: any) => {

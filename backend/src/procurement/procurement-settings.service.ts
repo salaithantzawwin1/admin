@@ -23,6 +23,13 @@ export interface ProcurementUiSettings {
    * Calendar hours. NORMAL requests have no clock.
    */
   urgentSlaHours: number;
+  /**
+   * P3-3 — GRN-created assets default their custodian to the PR requester.
+   * Default OFF keeps today's behaviour (blank custodian, asset team fills
+   * it on the Needs-details list). Turn on only when the business confirms
+   * the requester is answerable for the item.
+   */
+  grnCustodianDefault: boolean;
 }
 
 export const DEFAULT_PROCUREMENT_SETTINGS: ProcurementUiSettings = {
@@ -30,6 +37,7 @@ export const DEFAULT_PROCUREMENT_SETTINGS: ProcurementUiSettings = {
   showPurchaseType: true,
   showBudgetCode: true,
   urgentSlaHours: 72,
+  grnCustodianDefault: false,
 };
 
 /** The range the API and the settings form accept. */
@@ -54,6 +62,8 @@ export function parseProcurementSettings(value: string | null | undefined): Proc
         Number.isFinite(hours) && hours >= MIN_URGENT_SLA_HOURS && hours <= MAX_URGENT_SLA_HOURS
           ? Math.round(hours)
           : DEFAULT_PROCUREMENT_SETTINGS.urgentSlaHours,
+      // explicit true only — anything else keeps the historic blank custodian
+      grnCustodianDefault: stored.grnCustodianDefault === true,
     };
   } catch {
     return { ...DEFAULT_PROCUREMENT_SETTINGS };
@@ -82,6 +92,7 @@ export class ProcurementSettingsService {
         dto.urgentSlaHours !== undefined && Number.isFinite(hours)
           ? Math.min(MAX_URGENT_SLA_HOURS, Math.max(MIN_URGENT_SLA_HOURS, Math.round(hours)))
           : before.urgentSlaHours,
+      grnCustodianDefault: pick(dto.grnCustodianDefault, before.grnCustodianDefault),
     };
     await this.prisma.systemSetting.upsert({
       where: { key: PROCUREMENT_SETTINGS_KEY },

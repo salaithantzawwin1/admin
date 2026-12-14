@@ -143,7 +143,14 @@ export class AssetsService {
   async incomplete() {
     const rows = await this.prisma.asset.findMany({
       where: {
-        OR: [{ categoryId: null }, { custodian: null }, { custodian: '' }],
+        OR: [
+          { categoryId: null },
+          { custodian: null },
+          { custodian: '' },
+          { supplierId: null },
+          { usefulLifeYears: null },
+          { depreciationMethod: null },
+        ],
       },
       orderBy: { assetCode: 'asc' },
       include: {
@@ -163,6 +170,9 @@ export class AssetsService {
       missing: [
         ...(r.categoryId ? [] : ['category']),
         ...(r.custodian && r.custodian.trim() ? [] : ['custodian']),
+        ...(r.supplierId ? [] : ['supplier']),
+        ...(r.usefulLifeYears != null ? [] : ['usefulLife']),
+        ...(r.depreciationMethod && r.depreciationMethod.trim() ? [] : ['depreciationMethod']),
       ],
       receivedOn: r.poItems[0]?.purchaseOrder?.poNumber ?? null,
     }));
@@ -242,6 +252,7 @@ export class AssetsService {
     name: string; assetCode?: string; categoryId?: string; brand?: string; model?: string;
     serialNumber?: string; custodian?: string; locationId?: string; purchaseDate?: string;
     purchaseCost?: number; description?: string; specs?: Record<string, string> | null;
+    supplierId?: string | null; usefulLifeYears?: number | null; depreciationMethod?: string | null;
   }, actor: Actor) {
     const assetCode = data.assetCode?.trim();
     if (assetCode) {
@@ -249,6 +260,9 @@ export class AssetsService {
       if (taken) throw new ConflictException(`Asset code "${assetCode}" already exists`);
     }
     const category = await this.assertRefs(data.categoryId, data.locationId);
+    await this.assertSupplier(data.supplierId ?? undefined);
+    this.assertAccounting(data.usefulLifeYears, data.depreciationMethod);
+    await this.assertSerialFree(data.serialNumber, null);
     if (data.purchaseCost !== undefined && data.purchaseCost !== null && data.purchaseCost < 0) {
       throw new BadRequestException('Purchase cost must be non-negative');
     }
@@ -265,6 +279,9 @@ export class AssetsService {
         locationId: data.locationId || undefined,
         purchaseDate: data.purchaseDate ? new Date(data.purchaseDate) : undefined,
         purchaseCost: data.purchaseCost ?? undefined,
+        supplierId: data.supplierId || undefined,
+        usefulLifeYears: data.usefulLifeYears ?? undefined,
+        depreciationMethod: data.depreciationMethod?.trim() || undefined,
         description: data.description?.trim() || undefined,
         // only the fields this category defines survive; blanks are dropped
         specs: this.normalizeSpecs(category?.specFields, data.specs) ?? undefined,
@@ -293,6 +310,7 @@ export class AssetsService {
     serialNumber?: string | null; custodian?: string | null; locationId?: string | null;
     purchaseDate?: string | null; purchaseCost?: number | null; description?: string | null; status?: string;
     specs?: Record<string, string> | null;
+    supplierId?: string | null; usefulLifeYears?: number | null; depreciationMethod?: string | null;
   }, actor: Actor) {
     const asset = await this.prisma.asset.findUnique({ where: { id } });
     if (!asset) throw new NotFoundException('Asset not found');
@@ -307,6 +325,11 @@ export class AssetsService {
       if (taken && taken.id !== id) throw new ConflictException(`Asset code "${assetCode}" already exists`);
     }
     await this.assertRefs(data.categoryId ?? undefined, data.locationId ?? undefined);
+    if (data.supplierId !== undefined) await this.assertSupplier(data.supplierId ?? undefined);
+    if (data.usefulLifeYears !== undefined || data.depreciationMethod !== undefined) {
+      this.assertAccounting(data.usefulLifeYears, data.depreciationMethod);
+    }
+    if (data.serialNumber !== undefined) await this.assertSerialFree(data.serialNumber, id);
     if (data.purchaseCost != null && data.purchaseCost < 0) {
       throw new BadRequestException('Purchase cost must be non-negative');
     }
@@ -339,6 +362,9 @@ export class AssetsService {
         locationId: data.locationId !== undefined ? (data.locationId || null) : asset.locationId,
         purchaseDate: data.purchaseDate !== undefined ? (data.purchaseDate ? new Date(data.purchaseDate) : null) : undefined,
         purchaseCost: data.purchaseCost !== undefined ? data.purchaseCost : undefined,
+        supplierId: data.supplierId !== undefined ? (data.supplierId || null) : undefined,
+        usefulLifeYears: data.usefulLifeYears !== undefined ? data.usefulLifeYears : undefined,
+        depreciationMethod: data.depreciationMethod !== undefined ? (data.depreciationMethod?.trim() || null) : undefined,
         description: data.description !== undefined ? (data.description?.trim() || null) : undefined,
         specs: specsTouched ? (nextSpecs ?? Prisma.DbNull) : undefined,
         status: data.status ?? asset.status,
@@ -762,6 +788,7 @@ export class AssetsService {
     name?: string; categoryId?: string; locationId?: string; serialNumber?: string;
     brand?: string; model?: string; custodian?: string; purchaseCost?: number;
     specs?: Record<string, string> | null;
+    usefulLifeYears?: number | null; depreciationMethod?: string | null;
   }, actor: Actor) {
     const item = await this.prisma.purchaseOrderItem.findUnique({
       where: { id: poItemId },
@@ -781,6 +808,8 @@ export class AssetsService {
     const accepted = item.grnItems.reduce((s, g) => s + g.acceptedQty, 0);
     const cost = data.purchaseCost ?? Number(item.unitPrice) * (accepted > 0 ? accepted : item.quantity);
     if (cost < 0) throw new BadRequestException('Purchase cost must be non-negative');
+    this.assertAccounting(data.usefulLifeYears, data.depreciationMethod);
+    await this.assertSerialFree(data.serialNumber, null);
     const poCategory = await this.assertRefs(data.categoryId, data.locationId);
 
     const asset = await this.prisma.asset.create({
@@ -795,6 +824,8 @@ export class AssetsService {
         locationId: data.locationId || undefined,
         purchaseDate: item.purchaseOrder.goodsReceipts[0]?.receivedAt ?? new Date(),
         purchaseCost: cost,
+        usefulLifeYears: data.usefulLifeYears ?? undefined,
+        depreciationMethod: data.depreciationMethod?.trim() || undefined,
         specs: this.normalizeSpecs(poCategory?.specFields, data.specs) ?? undefined,
         description: `Registered from ${item.purchaseOrder.poNumber} (line: ${item.description})`,
       },
@@ -830,6 +861,8 @@ export class AssetsService {
     locationId?: string;
     poNumber: string;
     grnNumber: string;
+    supplierId?: string;
+    custodian?: string;
   }, actor: Actor) {
     const quantity = Math.max(1, Math.floor(Number(data.quantity) || 1));
     const category = await this.assertRefs(undefined, data.locationId);
@@ -841,6 +874,10 @@ export class AssetsService {
           assetCode: await this.nextAutoCode(category?.name),
           name: (data.name || 'Received asset').trim().slice(0, 160),
           locationId: data.locationId || undefined,
+          // ND-6: supplier is known at receipt (the PO's vendor); useful life /
+          // depreciation stay blank for the accounting step before completion.
+          supplierId: data.supplierId || undefined,
+          custodian: data.custodian?.trim() || undefined,
           purchaseDate: data.receivedAt,
           purchaseCost: unitCost,
           description: `Received on ${data.grnNumber} from ${data.poNumber}${quantity > 1 ? ` (unit ${i + 1}/${quantity})` : ''}`,
@@ -920,6 +957,40 @@ export class AssetsService {
         toCustodian: custody.toCustodian ?? undefined,
       },
     });
+  }
+
+  /** P3-3 serial rule: a non-blank serial belongs to one asset only.
+   *  Blank serials stay allowed (GRN lines register before the tag is read). */
+  private async assertSerialFree(serialNumber: string | null | undefined, excludeId: string | null) {
+    const serial = serialNumber?.trim();
+    if (!serial) return;
+    const taken = await this.prisma.asset.findFirst({
+      where: {
+        serialNumber: { equals: serial, mode: 'insensitive' },
+        ...(excludeId ? { NOT: { id: excludeId } } : {}),
+      },
+      select: { id: true, assetCode: true },
+    });
+    if (taken) {
+      throw new ConflictException(`Serial number "${serial}" already exists on asset ${taken.assetCode}`);
+    }
+  }
+
+  private async assertSupplier(supplierId?: string) {
+    if (!supplierId) return;
+    const supplier = await this.prisma.supplier.findUnique({ where: { id: supplierId } });
+    if (!supplier) throw new BadRequestException('Unknown supplier');
+  }
+
+  private assertAccounting(usefulLifeYears: number | null | undefined, depreciationMethod: string | null | undefined) {
+    if (usefulLifeYears !== undefined && usefulLifeYears !== null) {
+      if (!Number.isInteger(usefulLifeYears) || usefulLifeYears < 1 || usefulLifeYears > 100) {
+        throw new BadRequestException('Useful life must be a whole number of years between 1 and 100');
+      }
+    }
+    if (depreciationMethod !== undefined && depreciationMethod !== null && depreciationMethod.trim().length > 60) {
+      throw new BadRequestException('Depreciation method is too long (max 60 characters)');
+    }
   }
 
   /** Validates the optional category/location links and returns the category row
