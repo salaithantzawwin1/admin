@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { AttachmentsService } from '../attachments/attachments.service';
@@ -479,6 +480,9 @@ export class ManualService {
         where: {
           module: 'USER_MANUAL', recordId: section.id,
           action: { in: ['MANUAL_FEEDBACK_HELPFUL', 'MANUAL_FEEDBACK_NOT_HELPFUL'] },
+          // only problem reports (comment present) — plain votes are counted
+          // on the chapters screen and must not eat into the row limit
+          newValue: { path: ['comment'], not: Prisma.AnyNull },
         },
         select: { id: true, action: true, username: true, userId: true, createdAt: true, newValue: true },
         orderBy: { createdAt: 'desc' },
@@ -503,10 +507,11 @@ export class ManualService {
 
   /**
    * Every commented reader vote across all pages, newest first
-   * (manage view inbox). Problem reports come first within the same
-   * timestamp window because the query takes the newest 200 rows
-   * overall. Plain votes without a comment are excluded, matching
-   * listFeedback. Degrades to an empty list without an audit model.
+   * (manage view inbox). The comment filter runs in the database
+   * (Json path not null), so a plain 👍/👎 flood can never push older
+   * problem reports past the row limit — the newest 200 *commented*
+   * rows come back, whatever the total vote count is. Degrades to an
+   * empty list without an audit model.
    */
   async listAllFeedback(): Promise<ManualFeedbackRow[]> {
     if (!this.prisma.auditLog?.findMany) return [];
@@ -516,6 +521,8 @@ export class ManualService {
           where: {
             module: 'USER_MANUAL',
             action: { in: ['MANUAL_FEEDBACK_HELPFUL', 'MANUAL_FEEDBACK_NOT_HELPFUL'] },
+            // comment-only rows, filtered by Postgres itself
+            newValue: { path: ['comment'], not: Prisma.AnyNull },
           },
           select: { id: true, action: true, username: true, userId: true, createdAt: true, newValue: true, recordId: true },
           orderBy: { createdAt: 'desc' },

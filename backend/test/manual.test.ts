@@ -96,9 +96,19 @@ const prisma: any = {
     findMany: async ({ where = {}, orderBy, take, select }: any = {}) => {
       const ids: string[] | null = where.recordId ? [where.recordId] : (where.recordId?.in ?? null);
       const actions: string[] = where.action?.in ?? [];
+      // Postgres-side Json filters: { path: ['comment'], not: AnyNull }
+      const jsonPath: string[] | undefined = where.newValue?.path;
+      const jsonNotNull = jsonPath && where.newValue?.not !== undefined;
       let rows = logged
         .map((e, i) => ({ id: `a${i + 1}`, username: e.username ?? null, userId: e.userId ?? null, createdAt: new Date(Date.now() + i), ...e }))
-        .filter((e: any) => e.module === 'USER_MANUAL' && (ids === null || ids.includes(e.recordId)) && (!actions.length || actions.includes(e.action)));
+        .filter((e: any) => e.module === 'USER_MANUAL' && (ids === null || ids.includes(e.recordId)) && (!actions.length || actions.includes(e.action)))
+        .filter((e: any) => {
+          if (!jsonNotNull) return true;
+          // the Json path is relative to the field value (newValue.comment)
+          let v: any = e.newValue;
+          for (const k of jsonPath!) v = v && typeof v === 'object' ? v[k] : undefined;
+          return v !== null && v !== undefined;
+        });
       if (orderBy?.createdAt === 'desc') rows = [...rows].reverse();
       if (take) rows = rows.slice(0, take);
       return rows.map((r: any) => (select ? Object.fromEntries(Object.keys(select).map((k) => [k, r[k]])) : r));
@@ -366,6 +376,20 @@ async function main() {
   const inbox2 = await svc.listAllFeedback();
   const second: any = inbox2.find((r: any) => r.comment === 'second reporter problem');
   check(second?.fullName === 'Aung Khant' && second?.username === 'aung.khant', 'second reporter resolves to full name + login');
+
+  // Plain votes outnumbering the inbox row limit must not hide old
+  // problem reports: the comment filter runs in the database, not over
+  // the newest N rows of every vote.
+  const inboxBefore = await svc.listAllFeedback();
+  for (let i = 0; i < 260; i++) {
+    await svc.feedback('car-request', true, undefined, { userId: 'u1', username: 'sysadmin' });
+  }
+  const inboxAfter = await svc.listAllFeedback();
+  check(inboxAfter.length === inboxBefore.length, `260 plain votes add no inbox rows (${inboxBefore.length} -> ${inboxAfter.length})`);
+  check(inboxAfter.some((r: any) => r.comment === 'wrong step' && r.slug === 'car-request'), 'old problem report survives 260 newer plain votes');
+  check(inboxAfter.some((r: any) => r.comment === 'intro problem' && r.slug === 'introduction'), 'older intro problem report also survives');
+  const pageAfter = await svc.listFeedback('car-request');
+  check(pageAfter.some((r: any) => r.comment === 'wrong step'), 'per-page feedback also keeps the old problem report');
 
   // retention cap (#5): 55 more distinct saves keep at most 50 versions
   const carId = ROWS.find((r: any) => r.slug === 'car-request')!.id;

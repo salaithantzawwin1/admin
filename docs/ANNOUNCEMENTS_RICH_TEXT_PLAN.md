@@ -530,3 +530,26 @@ production). Production deploy still needs separate approval.**
   per-page modal both show "System Administrator (sysadmin)".
   Screenshot docs/screenshots/manual-feedback-who-desktop.png.
   Production :80 untouched.
+
+## Follow-up: feedback inbox no longer skips old comments (Testing DONE)
+
+- Bug: listAllFeedback scanned the newest 200 feedback rows and then
+  dropped the ones without a comment. A run of plain 👍/👎 votes
+  could hide older problem reports. listFeedback had the same
+  pattern with take: 100.
+- Fix: the comment filter now runs in Postgres —
+  `newValue: { path: ["comment"], not: Prisma.AnyNull }` — so only
+  commented rows are read. take stays 100/200 as an inbox page
+  size, but it now counts problem reports, not votes. The app-side
+  comment check stays as a defensive trim.
+- Checks: manual.test.ts 81 checks, 0 failed (4 new: 260 plain
+  votes add no inbox rows; old car-request and introduction
+  problem reports stay; per-page feedback keeps its old report).
+  The test mock implements the same Json path filter.
+- Real DB proof on :8030: 220 plain votes posted on the
+  introduction page (223 feedback audit rows in total, more than
+  the old 200 cap). GET /manual/manage/feedback still returns the
+  old report ("8030 TEST: login steps unclear", sysadmin) and the
+  Manual Pages inbox shows it. Screenshot
+  docs/screenshots/manual-inbox-voteflood.png. Production :80
+  untouched.
