@@ -697,20 +697,91 @@ export class PurchaseOrdersService {
     });
     if (pendingFailure) return null;
 
-    // ND-6: accounting fields complete on every asset this PR registered
-    const assetIds = [...new Set([...lineAssetId.values()].filter(Boolean) as string[])];
-    const assets = assetIds.length
+    // ND-6: accounting fields complete on EVERY unit this PR registered.
+    // A GRN line can register N assets but the PO line's assetId back-reference
+    // holds only the first — checking just that one completed multi-unit PRs
+    // while units 2..N still lacked useful life. Assets now carry
+    // purchaseOrderItemId provenance; pre-link rows are healed from the
+    // ASSET_REGISTERED_ON_RECEIPT audit trail (codes stamped at registration).
+    const lineIds = [...lineAssetId.keys()];
+    let assets = lineIds.length
       ? await this.prisma.asset.findMany({
-          where: { id: { in: assetIds } },
-          select: { id: true, assetCode: true, supplierId: true, usefulLifeYears: true, depreciationMethod: true },
+          where: { purchaseOrderItemId: { in: lineIds } },
+          select: { id: true, assetCode: true, supplierId: true, usefulLifeYears: true, depreciationMethod: true, purchaseOrderItemId: true },
         })
       : [];
+    const seen = new Set(assets.map((a) => a.id));
+    const linkedIds = [...new Set([...lineAssetId.values()].filter(Boolean) as string[])];
+    const unlinked = linkedIds.filter((id) => !seen.has(id));
+    if (unlinked.length) {
+      const extra = await this.prisma.asset.findMany({
+        where: { id: { in: unlinked } },
+        select: { id: true, assetCode: true, supplierId: true, usefulLifeYears: true, depreciationMethod: true, purchaseOrderItemId: true },
+      });
+      assets = [...assets, ...extra];
+      for (const a of extra) seen.add(a.id);
+    }
+    // heal: units registered before the link column existed carry no
+    // purchaseOrderItemId and (except the first) no line back-reference, so
+    // neither lookup above sees them. Their tags are on the receipt audit
+    // rows (codes + poItemId): load those assets, stamp the link, and check
+    // them like every other unit. Audited rows since the link landed carry
+    // poItemId too; older rows are matched via the back-referenced first unit
+    // already in `assets` (its id is the row's recordId... codes cover all).
+    if (lineIds.length) {
+      const regRows = await this.prisma.auditLog.findMany({
+        where: { action: 'ASSET_REGISTERED_ON_RECEIPT' },
+        select: { recordId: true, newValue: true },
+      });
+      const codeToLine = new Map<string, string>();
+      for (const r of regRows) {
+        const v = r.newValue as { poItemId?: string; codes?: string[] } | null;
+        const lineId = v?.poItemId ?? null;
+        // rows before poItemId was stamped: their recordId is a unit of the
+        // line already loaded via the back-reference — map its line back.
+        const viaBackRef = !lineId && r.recordId
+          ? assets.find((a) => a.id === r.recordId)?.purchaseOrderItemId ?? null
+          : null;
+        const effectiveLine = lineId ?? viaBackRef;
+        if (!effectiveLine || !lineIds.includes(effectiveLine)) continue;
+        for (const code of v?.codes ?? []) if (!codeToLine.has(code)) codeToLine.set(code, effectiveLine);
+      }
+      const stamp = async (a: { id: string; assetCode: string; purchaseOrderItemId: string | null }, lineId: string) => {
+        try {
+          await this.prisma.asset.update({ where: { id: a.id }, data: { purchaseOrderItemId: lineId } });
+          a.purchaseOrderItemId = lineId;
+        } catch (e) {
+          // best-effort heal: a failed stamp must not fail the completion check
+          this.logger.warn(`asset link heal failed for ${a.assetCode}: ${e instanceof Error ? e.message : e}`);
+        }
+      };
+      // already-loaded units that still lack the link (back-referenced firsts)
+      for (const a of assets.filter((x) => !x.purchaseOrderItemId)) {
+        const lineId = codeToLine.get(a.assetCode);
+        if (lineId) await stamp(a, lineId);
+      }
+      // units no lookup saw yet: load by tag, stamp, and include in the check
+      const missingCodes = [...codeToLine.keys()].filter((code) => !assets.some((a) => a.assetCode === code));
+      if (missingCodes.length) {
+        const found = await this.prisma.asset.findMany({
+          where: { assetCode: { in: missingCodes } },
+          select: { id: true, assetCode: true, supplierId: true, usefulLifeYears: true, depreciationMethod: true, purchaseOrderItemId: true },
+        });
+        for (const a of found) {
+          const lineId = codeToLine.get(a.assetCode);
+          if (lineId) await stamp(a, lineId);
+          assets.push(a);
+        }
+      }
+    }
     const incomplete = assets.some(
       (a) => !a.supplierId || a.usefulLifeYears == null || !a.depreciationMethod?.trim());
     if (incomplete) return null;
 
     const assetTags = assets.map((a) => a.assetCode);
-    const assetLinks = assets.map((a) => `/assets/${a.id}`);
+    // frontend assets page lives at /asset-register (no /assets/:id route):
+    // link there with the tag as the search text instead of a dead route.
+    const assetLinks = assets.map((a) => `/asset-register?q=${encodeURIComponent(a.assetCode)}`);
     const grns = pos.flatMap((p) => p.goodsReceipts.map((g) => g.grnNumber));
     const poNumbers = pos.map((p) => p.poNumber);
 

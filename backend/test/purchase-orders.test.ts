@@ -124,10 +124,29 @@ function makePrisma(opts: any = {}) {
         if (opts.auditHook) opts.auditHook(entry);
         return {};
       },
-      findMany: async () => (opts.auditFailures ?? []).map((newValue: any) => ({ newValue })),
+      findMany: async ({ where }: any) => {
+        if (where?.action === 'ASSET_REGISTERED_ON_RECEIPT') return opts.auditRegistrations ?? [];
+        return (opts.auditFailures ?? []).map((newValue: any) => ({ newValue }));
+      },
     },
     asset: {
-      findMany: async ({ where }: any) => (opts.assets ?? []).filter((a: any) => where.id.in.includes(a.id)),
+      // both lookup shapes completion uses: by PO-line link, and by id
+      findMany: async ({ where }: any) => {
+        const all = opts.assets ?? [];
+        const byLine = where.purchaseOrderItemId?.in;
+        const byId = where.id?.in;
+        const byCode = where.assetCode?.in;
+        return all.filter((a: any) =>
+          (byLine ? byLine.includes(a.purchaseOrderItemId) : false) ||
+          (byId ? byId.includes(a.id) : false) ||
+          (byCode ? byCode.includes(a.assetCode) : false));
+      },
+      update: async ({ where, data }: any) => {
+        const row = (opts.assets ?? []).find((a: any) => a.id === where.id);
+        if (row) Object.assign(row, data);
+        state.prismaOps.push(['asset.update', { where, data }]);
+        return row ?? { id: where.id, ...data };
+      },
     },
     requestDocument: {
       updateMany: async (a: any) => {
@@ -739,6 +758,103 @@ async function main() {
     assert.strictEqual(storeNameOrDefault('Other Store'), 'Other Store');
     const s3 = parseProcurementSettings(JSON.stringify({ storeName: 42 }));
     assert.strictEqual(s3.storeName, '', 'a non-string falls back to blank');
+  });
+
+
+  // ---- Multi-unit review: every registered unit blocks until complete ----
+
+  await test('multi-unit: a second unit missing useful life blocks completion — no flip, no notice', async () => {
+    const prRef = { current: 'APPROVED' };
+    const prisma = makePrisma({
+      prStatusRef: prRef,
+      completionPr: {
+        id: 'pr-1',
+        request: { id: 'req-1', docNumber: 'PR-202610-0099', status: 'APPROVED', requesterId: 'req-user-1' },
+        purchaseOrders: [{
+          poNumber: 'PO-202610-0001', status: 'FULLY_RECEIVED',
+          items: [{ id: 'poi-1', quantity: 2, assetId: 'ast-1' }],
+          goodsReceipts: [{ grnNumber: 'GRN-202610-0001', items: [{ acceptedQty: 2 }] }],
+        }],
+      },
+      // unit 1 (the line's back-reference) is complete; unit 2 is not — the
+      // old first-unit-only check completed the PR here.
+      assets: [
+        { id: 'ast-1', assetCode: 'AST-2612-0001', supplierId: 'sup-1', usefulLifeYears: 5, depreciationMethod: 'STRAIGHT_LINE', purchaseOrderItemId: 'poi-1' },
+        { id: 'ast-2', assetCode: 'AST-2612-0002', supplierId: 'sup-1', usefulLifeYears: null, depreciationMethod: 'STRAIGHT_LINE', purchaseOrderItemId: 'poi-1' },
+      ],
+    });
+    const svc = makeService(prisma);
+    const notices: any[] = [];
+    (svc as any).notifications = { notify: async (n: any) => { notices.push(n); } };
+    const res = await svc.maybeCompletePr('pr-1', ACTOR);
+    assert.strictEqual(res, null, 'no completion while unit 2 lacks useful life');
+    assert.strictEqual(prRef.current, 'APPROVED', 'the PR must stay APPROVED');
+    assert.strictEqual(notices.filter((n) => n.type === 'PR_COMPLETED').length, 0, 'no completion notice may be sent');
+  });
+
+  await test('multi-unit: when every unit is complete the PR completes and lists all tags', async () => {
+    const prRef = { current: 'APPROVED' };
+    const prisma = makePrisma({
+      prStatusRef: prRef,
+      completionPr: {
+        id: 'pr-1',
+        request: { id: 'req-1', docNumber: 'PR-202610-0099', status: 'APPROVED', requesterId: 'req-user-1' },
+        purchaseOrders: [{
+          poNumber: 'PO-202610-0001', status: 'FULLY_RECEIVED',
+          items: [{ id: 'poi-1', quantity: 2, assetId: 'ast-1' }],
+          goodsReceipts: [{ grnNumber: 'GRN-202610-0001', items: [{ acceptedQty: 2 }] }],
+        }],
+      },
+      assets: [
+        { id: 'ast-1', assetCode: 'AST-2612-0001', supplierId: 'sup-1', usefulLifeYears: 5, depreciationMethod: 'STRAIGHT_LINE', purchaseOrderItemId: 'poi-1' },
+        { id: 'ast-2', assetCode: 'AST-2612-0002', supplierId: 'sup-1', usefulLifeYears: 3, depreciationMethod: 'STRAIGHT_LINE', purchaseOrderItemId: 'poi-1' },
+      ],
+    });
+    const svc = makeService(prisma);
+    const notices: any[] = [];
+    (svc as any).notifications = { notify: async (n: any) => { notices.push(n); } };
+    const res = await svc.maybeCompletePr('pr-1', ACTOR);
+    assert.ok(res, 'all units complete — the PR completes');
+    assert.deepStrictEqual([...res!.assetTags].sort(), ['AST-2612-0001', 'AST-2612-0002'], 'every unit tag is listed');
+    assert.strictEqual(prRef.current, 'COMPLETED');
+    const done = notices.filter((n) => n.type === 'PR_COMPLETED');
+    assert.strictEqual(done.length, 1, 'exactly one completion notice');
+    assert.ok(done[0].body.includes('AST-2612-0001') && done[0].body.includes('AST-2612-0002'), 'the notice carries both tags');
+  });
+
+  await test('multi-unit: a pre-link second unit blocks, and its link heals from the receipt audit', async () => {
+    const prRef = { current: 'APPROVED' };
+    const prisma = makePrisma({
+      prStatusRef: prRef,
+      completionPr: {
+        id: 'pr-1',
+        request: { id: 'req-1', docNumber: 'PR-202610-0099', status: 'APPROVED', requesterId: 'req-user-1' },
+        purchaseOrders: [{
+          poNumber: 'PO-202610-0001', status: 'FULLY_RECEIVED',
+          items: [{ id: 'poi-1', quantity: 2, assetId: 'ast-1' }],
+          goodsReceipts: [{ grnNumber: 'GRN-202610-0001', items: [{ acceptedQty: 2 }] }],
+        }],
+      },
+      // unit 2 was registered before the link column: no purchaseOrderItemId,
+      // reachable only through the ASSET_REGISTERED_ON_RECEIPT codes trail.
+      assets: [
+        { id: 'ast-1', assetCode: 'AST-2612-0001', supplierId: 'sup-1', usefulLifeYears: 5, depreciationMethod: 'STRAIGHT_LINE', purchaseOrderItemId: 'poi-1' },
+        { id: 'ast-2', assetCode: 'AST-2612-0002', supplierId: 'sup-1', usefulLifeYears: null, depreciationMethod: 'STRAIGHT_LINE', purchaseOrderItemId: null },
+      ],
+      auditRegistrations: [
+        { recordId: 'ast-1', newValue: { poItemId: 'poi-1', codes: ['AST-2612-0001', 'AST-2612-0002'] } },
+      ],
+    });
+    const svc = makeService(prisma);
+    const notices: any[] = [];
+    (svc as any).notifications = { notify: async (n: any) => { notices.push(n); } };
+    const res = await svc.maybeCompletePr('pr-1', ACTOR);
+    assert.strictEqual(res, null, 'the healed-but-incomplete unit still blocks');
+    assert.strictEqual(prRef.current, 'APPROVED');
+    const heal = prisma.__state.prismaOps.find((o: any) => o[0] === 'asset.update');
+    assert.ok(heal && heal[1].where.id === 'ast-2' && heal[1].data.purchaseOrderItemId === 'poi-1',
+      'the missing link must be stamped from the receipt audit trail');
+    assert.strictEqual(notices.filter((n) => n.type === 'PR_COMPLETED').length, 0);
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

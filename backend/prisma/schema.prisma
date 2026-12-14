@@ -1946,6 +1946,10 @@ model Asset {
   purchaseDate DateTime?
   purchaseCost Decimal?  @db.Decimal(12, 2)
   supplierId   String?   @db.Uuid // P3-3 / ND-6: filled before PR completion
+  // Multi-unit review: the PO line this unit was registered from. Nullable
+  // for assets created outside procurement. Completion checks every unit
+  // linked to a PR's lines, not only the line's single back-referenced asset.
+  purchaseOrderItemId String? @db.Uuid
   usefulLifeYears Int?   // accounting decision (ND-6), not a receiving input
   depreciationMethod String? // e.g. STRAIGHT_LINE (ND-6)
   status       String    @default("ACTIVE") // ACTIVE / DISPOSED / IN_STORAGE / MAINTENANCE
@@ -1966,8 +1970,10 @@ model Asset {
   category     AssetCategory?        @relation(fields: [categoryId], references: [id])
   location     Location?             @relation(fields: [locationId], references: [id])
   supplier     Supplier?             @relation("AssetSupplier", fields: [supplierId], references: [id], onDelete: SetNull)
+  purchaseOrderItem PurchaseOrderItem? @relation("AssetPoItem", fields: [purchaseOrderItemId], references: [id], onDelete: SetNull)
 
   @@index([supplierId])
+  @@index([purchaseOrderItemId])
   prItems      PurchaseRequestItem[]
   invoiceItems InvoiceItem[]         @relation("InvoiceItems")
   poItems      PurchaseOrderItem[]   @relation("PoItemAsset") // PO lines this asset was registered from (§39)
@@ -2292,6 +2298,7 @@ model PurchaseOrderItem {
   inventoryItem InventoryItem?     @relation("PoItems", fields: [inventoryItemId], references: [id])
   account       Account?           @relation(fields: [accountId], references: [id])
   asset         Asset?             @relation("PoItemAsset", fields: [assetId], references: [id])
+  registeredAssets Asset[]          @relation("AssetPoItem")
   grnItems      GoodsReceiptItem[]
 
   @@index([purchaseOrderId])

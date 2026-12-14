@@ -406,7 +406,7 @@ export class AssetsService {
     // Best-effort: a completion-check failure must not fail the edit itself.
     try {
       const linked = await this.prisma.purchaseOrderItem.findFirst({
-        where: { assetId: id },
+        where: { OR: [{ assetId: id }, { registeredAssets: { some: { id } } }] },
         select: { purchaseOrder: { select: { purchaseRequestId: true } } },
       });
       const prId = linked?.purchaseOrder?.purchaseRequestId;
@@ -845,6 +845,8 @@ export class AssetsService {
         locationId: data.locationId || undefined,
         purchaseDate: item.purchaseOrder.goodsReceipts[0]?.receivedAt ?? new Date(),
         purchaseCost: cost,
+        // provenance for every unit (multi-unit completion checks all of them)
+        purchaseOrderItemId: poItemId,
         usefulLifeYears: data.usefulLifeYears ?? undefined,
         depreciationMethod: data.depreciationMethod?.trim() || undefined,
         specs: this.normalizeSpecs(poCategory?.specFields, data.specs) ?? undefined,
@@ -898,6 +900,10 @@ export class AssetsService {
           // ND-6: supplier is known at receipt (the PO's vendor); useful life /
           // depreciation stay blank for the accounting step before completion.
           supplierId: data.supplierId || undefined,
+          // provenance: every unit of a multi-unit line links back to it, so
+          // PR completion can check accounting fields on ALL units (the PO
+          // line's single assetId back-reference only ever held the first).
+          purchaseOrderItemId: data.poItemId,
           custodian: data.custodian?.trim() || undefined,
           purchaseDate: data.receivedAt,
           purchaseCost: unitCost,
@@ -926,7 +932,9 @@ export class AssetsService {
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'ASSET_REGISTERED_ON_RECEIPT', module: 'ASSETS', recordId: created[0]?.id ?? data.poItemId,
-      newValue: { poNumber: data.poNumber, grnNumber: data.grnNumber, codes: created.map((c) => c.assetCode), unitCost },
+      // poItemId in newValue is the heal key for pre-link units: completion
+      // checks every unit, so it must find this row by the PO line as well.
+      newValue: { poNumber: data.poNumber, grnNumber: data.grnNumber, poItemId: data.poItemId, codes: created.map((c) => c.assetCode), unitCost },
     });
     return created;
   }
