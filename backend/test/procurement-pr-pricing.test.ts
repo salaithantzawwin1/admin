@@ -355,6 +355,66 @@ async function main() {
     assert.strictEqual(prisma.__calls.notify.length, 1, 'only the Priced notice is sent');
   });
 
+  // ============ 6) confirm/correct category on a priced DRAFT ============
+  console.log('\n-- confirmCategories() on a priced draft --');
+
+  await test('corrects a category with a reason, audits it and notifies — without submitting', async () => {
+    const doc = pricingDoc();
+    doc.purchaseRequest.items.forEach((i: any) => (i.estimatedUnitPrice = '5000'));
+    const prisma = makePrisma(doc);
+    const res = await makeService(prisma).confirmCategories(
+      DOC_ID,
+      [{ itemId: 'it-1', category: 'IT Hardware' }, { itemId: 'it-2', category: 'Office Supplies' }],
+      BUYER,
+      'A mouse is IT hardware',
+    );
+    assert.deepStrictEqual(res, { success: true, corrections: 1 });
+    assert.deepStrictEqual(prisma.__calls.itemUpdate[0], { where: { id: 'it-1' }, data: { category: 'IT Hardware' } });
+    const audit = prisma.__calls.audit.at(-1);
+    assert.strictEqual(audit.action, 'PURCHASE_REQUEST_CATEGORY_CORRECTED');
+    assert.strictEqual(audit.oldValue.category, 'IT Equipment');
+    assert.strictEqual(audit.newValue.category, 'IT Hardware');
+    assert.strictEqual(audit.newValue.reason, 'A mouse is IT hardware');
+    assert.strictEqual(prisma.__calls.notify[0].title, 'Category corrected — PR-202611-0007');
+    assert.strictEqual(prisma.__calls.submits.length, 0, 'the request must stay DRAFT');
+  });
+
+  await test('refuses a correction without a reason and writes nothing', async () => {
+    const doc = pricingDoc();
+    doc.purchaseRequest.items.forEach((i: any) => (i.estimatedUnitPrice = '5000'));
+    const prisma = makePrisma(doc);
+    await assert.rejects(
+      () => makeService(prisma).confirmCategories(DOC_ID, [{ itemId: 'it-1', category: 'IT Hardware' }], BUYER),
+      /needs a reason/i,
+    );
+    assert.strictEqual(prisma.__calls.itemUpdate.length, 0);
+    assert.strictEqual(prisma.__calls.audit.length, 0);
+  });
+
+  await test('sending the stored category is a confirmation — no write, no audit, no notice', async () => {
+    const doc = pricingDoc();
+    doc.purchaseRequest.items.forEach((i: any) => (i.estimatedUnitPrice = '5000'));
+    const prisma = makePrisma(doc);
+    const res = await makeService(prisma).confirmCategories(
+      DOC_ID,
+      [{ itemId: 'it-1', category: 'IT Equipment' }],
+      BUYER,
+    );
+    assert.deepStrictEqual(res, { success: true, corrections: 0 });
+    assert.strictEqual(prisma.__calls.itemUpdate.length, 0);
+    assert.strictEqual(prisma.__calls.audit.length, 0);
+    assert.strictEqual(prisma.__calls.notify.length, 0);
+  });
+
+  await test('a request that already left DRAFT is refused', async () => {
+    const doc = pricingDoc({ status: 'PENDING_APPROVAL' });
+    const prisma = makePrisma(doc);
+    await assert.rejects(
+      () => makeService(prisma).confirmCategories(DOC_ID, [{ itemId: 'it-1', category: 'IT Hardware' }], BUYER, 'x'),
+      /draft/i,
+    );
+  });
+
   // ------------------------------------------------------------------ report
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length > 0) {

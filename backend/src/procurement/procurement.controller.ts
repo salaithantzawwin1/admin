@@ -97,6 +97,18 @@ class ProcurementSettingsDto {
   @IsOptional() @IsInt() @Min(1) @Max(720) urgentSlaHours?: number;
 }
 
+class CategoryLineDto {
+  @IsString() itemId!: string;
+  @IsOptional() @IsString() @MaxLength(80) category?: string;
+}
+
+class ConfirmCategoriesDto {
+  @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => CategoryLineDto)
+  items!: CategoryLineDto[];
+  /** mandatory when a line Category differs from the requester's value */
+  @IsOptional() @IsString() @MaxLength(500) reason?: string;
+}
+
 class AddRfqVendorDto {
   @IsString() supplierId!: string;
   @IsOptional() @IsInt() @Min(0) priority?: number;
@@ -291,6 +303,16 @@ export class ProcurementController {
   @RequirePermissions(PERMISSIONS.PROCUREMENT_MANAGE)
   priceAndSubmit(@Req() req, @Param('requestId') requestId: string, @Body() body: PricePurchaseRequestDto) {
     return this.procurement.priceAndSubmit(requestId, body.items, this.actor(req), body.categoryReason);
+  }
+
+  /**
+   * P2-4: confirm/correct the Category on a priced DRAFT purchase request.
+   * No price change and no submit — the request stays DRAFT.
+   */
+  @Patch('requests/:requestId/category')
+  @RequirePermissions(PERMISSIONS.PROCUREMENT_MANAGE)
+  confirmCategories(@Req() req, @Param('requestId') requestId: string, @Body() body: ConfirmCategoriesDto) {
+    return this.procurement.confirmCategories(requestId, body.items, this.actor(req), body.reason);
   }
 
   // ---------- RFQ (design §11): Request for Quotation ----------

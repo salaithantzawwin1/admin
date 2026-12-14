@@ -495,6 +495,66 @@ export class ProcurementService {
     return { success: true, total, categoryCorrections: corrections.length };
   }
 
+  /**
+   * P2-4 follow-up (Req 4): Administration confirms or corrects the per-line
+   * Category on a DRAFT purchase request whose prices are already complete —
+   * without touching a price and without submitting it. Same rules as the
+   * pricing dialog: the same value is a confirmation, a change needs a reason,
+   * every change is audited (actor + old + new + reason) and the requester is
+   * told, so the requester's value is never overwritten silently.
+   */
+  async confirmCategories(
+    requestId: string,
+    lines: { itemId: string; category?: string }[],
+    actor: Actor,
+    reason?: string,
+  ) {
+    const { request, pr } = await this.prForPricing(requestId);
+    const given = new Map(
+      lines
+        .filter((l) => typeof l.category === 'string')
+        .map((l) => [l.itemId, (l.category as string).trim()]),
+    );
+    const corrections = pr.items
+      .filter((i) => given.has(i.id) && (given.get(i.id) ?? '') !== (i.category ?? ''))
+      .map((i) => ({
+        itemId: i.id,
+        description: i.description,
+        oldValue: i.category ?? null,
+        newValue: given.get(i.id) || null,
+      }));
+    const note = (reason ?? '').trim();
+    if (corrections.length > 0 && !note) {
+      throw new BadRequestException(
+        `A category correction needs a reason (${corrections.map((c) => `${c.description}: ${c.oldValue ?? '—'} → ${c.newValue ?? '—'}`).join('; ')}) — the requester sees the change`,
+      );
+    }
+    await this.prisma.$transaction(
+      corrections.map((c) =>
+        this.prisma.purchaseRequestItem.update({ where: { id: c.itemId }, data: { category: c.newValue } }),
+      ),
+    );
+    for (const c of corrections) {
+      await this.audit.log({
+        userId: actor.userId, username: actor.username,
+        action: 'PURCHASE_REQUEST_CATEGORY_CORRECTED', module: 'PROCUREMENT', recordId: requestId,
+        oldValue: { itemId: c.itemId, description: c.description, category: c.oldValue },
+        newValue: { itemId: c.itemId, description: c.description, category: c.newValue, reason: note },
+      });
+    }
+    if (corrections.length > 0) {
+      await this.notifications.notify({
+        userId: request.requesterId, type: 'SUBMITTED',
+        title: `Category corrected — ${request.docNumber}`,
+        body: `Administration corrected the category: ${corrections
+          .map((c) => `${c.description}: ${c.oldValue ?? '—'} → ${c.newValue ?? '—'}`)
+          .join('; ')}. Reason: ${note}`,
+        link: `/requests/${requestId}`, requestId,
+      });
+    }
+    return { success: true, corrections: corrections.length };
+  }
+
   /** Creates a PR as a workflow document (DRAFT). The requester submits it via the standard POST /requests/:id/submit afterwards — same flow as car and meeting-room requests. */
   async create(data: CreatePrInput, actor: Actor, opts: { trustedPricing?: boolean } = {}) {
     const ui = await this.settings.get();

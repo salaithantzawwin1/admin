@@ -102,6 +102,8 @@ export default function Procurement() {
   const [error, setError] = useState('');
   const [showForm, setShowForm] = useState(searchParams.get('new') === '1');
   const [pricingFor, setPricingFor] = useState<PrRow | null>(null);
+  // P2-4: a fully priced DRAFT still needs an Administration Category check
+  const [categoryFor, setCategoryFor] = useState<PrRow | null>(null);
   const canManage = hasPermission('procurement.manage');
 
   const loadLatest = useLatestRequest();
@@ -245,6 +247,11 @@ export default function Procurement() {
                         Set prices
                       </button>
                     )}
+                    {canManage && r.status === 'DRAFT' && !awaitsPricing(r) && (
+                      <button className="block mt-1 mx-auto text-xs text-blue-600 hover:underline" onClick={() => setCategoryFor(r)}>
+                        Category
+                      </button>
+                    )}
                     {canReadAll && r.status === 'APPROVED' && (
                       <Link
                         to={`/rfqs?new=1&pr=${r.id}`}
@@ -275,6 +282,13 @@ export default function Procurement() {
           row={pricingFor}
           onClose={() => setPricingFor(null)}
           onDone={() => { setPricingFor(null); load(); }}
+        />
+      )}
+      {categoryFor && (
+        <CategoryModal
+          row={categoryFor}
+          onClose={() => setCategoryFor(null)}
+          onDone={() => { setCategoryFor(null); load(); }}
         />
       )}
     </div>
@@ -409,6 +423,92 @@ function PricingModal({ row, onClose, onDone }: { row: PrRow; onClose: () => voi
       </Modal>
       {budgetBlock && <BudgetBlockedModal block={budgetBlock} onClose={() => setBudgetBlock(null)} />}
     </>
+  );
+}
+
+/** P2-4: confirm or correct the Category on a priced DRAFT; no price, no submit. */
+function CategoryModal({ row, onClose, onDone }: { row: PrRow; onClose: () => void; onDone: () => void }) {
+  const items = row.purchaseRequest?.items ?? [];
+  const [cats, setCats] = useState<Record<string, string>>(() =>
+    Object.fromEntries(items.map((i) => [i.id, i.category ?? ''])),
+  );
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const changed = items.some((i) => (cats[i.id] ?? '').trim() !== (i.category ?? '').trim());
+
+  const save = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api<{ corrections: number }>(`/procurement/requests/${row.id}/category`, {
+        method: 'PATCH',
+        body: {
+          items: items.map((i) => ({ itemId: i.id, category: (cats[i.id] ?? '').trim() })),
+          reason: changed ? reason.trim() : undefined,
+        },
+      });
+      toast(res.corrections > 0
+        ? `Category corrected — the requester has been told`
+        : `Category confirmed for ${row.docNumber}`);
+      onDone();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title={`Category — ${row.docNumber}`} error={error} onClose={onClose} wide>
+      <div className="space-y-3 text-sm">
+        <p className="text-xs text-gray-500">
+          Administration confirms the requester&apos;s category here, or corrects it with a reason.
+          A correction is audited (old → new) and the requester is notified. The request stays a draft.
+        </p>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-xs text-gray-500 uppercase tracking-wide border-b border-gray-200">
+              <th className="py-2 font-medium">Item</th>
+              <th className="py-2 font-medium">Category</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-100">
+            {items.map((i) => (
+              <tr key={i.id}>
+                <td className="py-2">{i.description}{i.unit ? <span className="text-gray-400"> ({i.unit})</span> : null}</td>
+                <td className="py-2">
+                  <Input
+                    className="!w-56"
+                    aria-label={`Category for ${i.description}`}
+                    value={cats[i.id] ?? ''}
+                    onChange={(e) => setCats((c) => ({ ...c, [i.id]: e.target.value }))}
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {changed && (
+          <div>
+            <label htmlFor="pr-cat-reason" className="text-xs text-gray-500 block mb-1">
+              Reason for the category correction * (audited, the requester sees it)
+            </label>
+            <Input
+              id="pr-cat-reason"
+              placeholder="Why the requester's category is wrong"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </div>
+        )}
+        <div className="flex justify-end gap-2 pt-1">
+          <Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
+          <Button disabled={busy || (changed && !reason.trim())} onClick={() => void save()}>
+            {busy ? 'Saving…' : changed ? 'Save correction' : 'Confirm category'}
+          </Button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 
