@@ -100,7 +100,7 @@ function makeSvc(opts?: { balance?: number; unitPrice?: string | null }) {
   const env = makeEnv(opts);
   // suppliers / workflow / numbering are not touched by issueToAsset
   // ctor: prisma, numbering, notifications, audit, workflow, permissions
-  const settings = { storeName: '', get: async () => ({ storeName: settings.storeName }) };
+  const settings = { storeName: '', reads: 0, get: async () => { settings.reads++; return { storeName: settings.storeName }; } };
   const svc = new InventoryService(env.prisma, {} as any, {} as any, env.audit, {} as any, {} as any, settings as any);
   return { svc, env, settings };
 }
@@ -186,6 +186,31 @@ async function main() {
     settings.storeName = '';
     await svc.markReady('req-1', ACTOR);
     assert.ok(sent.at(-1).body.includes('Administration store'), 'blank falls back to the default store');
+  });
+
+
+  await test('store name: a reminder batch reads the setting once for the whole batch', async () => {
+    const { svc, settings } = makeSvc();
+    const sent: any[] = [];
+    (svc as any).notifications = { notify: async (n: any) => { sent.push(n); }, notifyMany: async () => undefined };
+    (svc as any).permissions = { usersWithPermissions: async () => [] };
+    const stale = [
+      { id: 'osr-1', readyAt: new Date(Date.now() - 4 * 24 * 3600 * 1000),
+        request: { id: 'req-1', docNumber: 'OSR-1', requesterId: 'u-2', requester: { fullName: 'A' } } },
+      { id: 'osr-2', readyAt: new Date(Date.now() - 5 * 24 * 3600 * 1000),
+        request: { id: 'req-2', docNumber: 'OSR-2', requesterId: 'u-3', requester: { fullName: 'B' } } },
+    ];
+    (svc as any).prisma = {
+      ...((svc as any).prisma),
+      officeSupplyRequest: { findMany: async () => stale, update: async () => ({}) },
+      notification: { findFirst: async () => null },
+    };
+    settings.storeName = 'Batch Store';
+    const before = settings.reads;
+    const n = await svc.remindStalePickups(3, 7);
+    assert.strictEqual(n, 2, 'both stale requests are reminded');
+    assert.strictEqual(settings.reads - before, 1, 'one settings read for the whole batch');
+    assert.ok(sent.every((x) => x.body.includes('Batch Store')), 'every notice names the batch store');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

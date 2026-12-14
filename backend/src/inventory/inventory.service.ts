@@ -1571,6 +1571,10 @@ export class InventoryService {
     });
     if (stale.length === 0) return 0;
     let sent = 0;
+    // One settings read for the whole batch (2026-12-14 review): a rename
+    // mid-batch still applies from the NEXT notice (markReady reads fresh);
+    // within one cron run every reminder names the same store.
+    const store = await this.storeName();
     const managers = await this.permissions.usersWithPermissions(['inventory.manage']);
     for (const s of stale) {
       const request = s.request;
@@ -1584,7 +1588,7 @@ export class InventoryService {
       await this.notifications.notify({
         userId: request.requesterId, type: 'SUPPLY_PICKUP_REMINDER',
         title: `Still waiting — ${request.docNumber}`,
-        body: `Your items have been ready for ${days} day${days === 1 ? '' : 's'}. Please collect them from the ${await this.storeName()}.`,
+        body: `Your items have been ready for ${days} day${days === 1 ? '' : 's'}. Please collect them from the ${store}.`,
         link: `/requests/${request.id}`, requestId: request.id,
       });
       if (days >= escalateDays && managers.length > 0) {
