@@ -23,7 +23,7 @@ const DEFAULT_GRANTS: Record<string, string[]> = {
   // PURCHASING also owns the vendor master. Procurement (Design §41): PURCHASING
   // runs the PR/PO flow, ADMINISTRATION approves/oversees, FINANCE reads for
   // account/budget visibility (deny-memory still protects any matrix revocation).
-  PURCHASING: ['announcements.read', 'inventory.read', 'suppliers.read', 'suppliers.manage', 'procurement.read', 'procurement.manage', 'procurement.create', 'assets.read', 'maintenance.read'],
+  PURCHASING: ['announcements.read', 'inventory.read', 'suppliers.read', 'suppliers.manage', 'procurement.read', 'procurement.manage', 'procurement.create', 'attachments.use', 'assets.read', 'maintenance.read'],
   // GLG ERP §W1: FINANCE records/edits payments (payments.manage) and reads
   // everything payables; MANAGEMENT only reads the register — Administration
   // deliberately does NOT get payments.* (invoices but never marks them paid).

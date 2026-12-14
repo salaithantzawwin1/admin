@@ -65,6 +65,23 @@ interface ComparisonRow {
   lines: { description: string; quantity: number; unitPrice: number; lineTotal: number; deliveryDays?: number | null; warrantyMonths?: number | null }[];
 }
 
+/** Download one attachment through the bearer-token blob path. Shared by the
+ *  papers panels and the comparison table (P3-2 follow-up). */
+async function downloadAttachment(a: RfqAttachment) {
+  const res = await fetch(`/api/attachments/${a.id}/download`, {
+    headers: { Authorization: `Bearer ${getToken()}` },
+  });
+  if (!res.ok) throw new Error(`Download failed (${res.status})`);
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = a.filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 interface RfqDecision {
   id: string;
   selectionReason: string;
@@ -470,6 +487,7 @@ function RfqDetailModal({ rfqId, canManage, onClose }: { rfqId: string; canManag
   const [doc, setDoc] = useState<RfqRow | null>(null);
   const [comparison, setComparison] = useState<ComparisonRow[]>([]);
   const [decision, setDecision] = useState<RfqDecision | null>(null);
+  const [papersByQuote, setPapersByQuote] = useState<Record<string, RfqAttachment[]>>({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [showQuoteForm, setShowQuoteForm] = useState(false);
@@ -486,6 +504,15 @@ function RfqDetailModal({ rfqId, canManage, onClose }: { rfqId: string; canManag
       setDecision(d.rfq?.comparison ?? null);
     }).catch((e) => { if (still()) setError(e.message); });
     api<ComparisonRow[]>(`/procurement/rfqs/${rfqId}/comparison`).then((rows) => { if (still()) setComparison(rows); }).catch(() => { if (still()) setComparison([]); });
+    // quotation papers per comparison row, so the decision can reference them
+    api<ComparisonRow[]>(`/procurement/rfqs/${rfqId}/comparison`).then(async (rows) => {
+      if (!still()) return;
+      const entries = await Promise.all(rows.map(async (row) => {
+        try { return [row.quotationId, await api<RfqAttachment[]>(`/attachments/quotation/${row.quotationId}`)] as const; }
+        catch { return [row.quotationId, [] as RfqAttachment[]] as const; }
+      }));
+      if (still()) setPapersByQuote(Object.fromEntries(entries));
+    }).catch(() => { if (still()) setPapersByQuote({}); });
   }, [rfqId, detailLatest]);
 
   useEffect(load, [load]);
@@ -692,6 +719,7 @@ function RfqDetailModal({ rfqId, canManage, onClose }: { rfqId: string; canManag
                     <th className="px-3 py-2 font-medium">Lines</th>
                     <th className="px-3 py-2 font-medium">Net total (Ks)</th>
                     <th className="px-3 py-2 font-medium">Terms</th>
+                    <th className="px-3 py-2 font-medium">Papers</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -703,6 +731,14 @@ function RfqDetailModal({ rfqId, canManage, onClose }: { rfqId: string; canManag
                       <td className="px-3 py-2 text-gray-500">{row.lines.length}</td>
                       <td className="px-3 py-2 font-medium">{fmtMoney(row.subtotal)}</td>
                       <td className="px-3 py-2 text-gray-500">{row.paymentTerms ?? '—'}</td>
+                      <td className="px-3 py-2 text-xs text-gray-500">
+                        {(papersByQuote[row.quotationId] ?? []).length === 0 ? '—' : (papersByQuote[row.quotationId] ?? []).map((a) => (
+                          <button key={a.id} type="button" className="block text-blue-600 underline hover:text-blue-800 text-left"
+                            onClick={() => { downloadAttachment(a).catch(() => toast('Could not download the file', 'error')); }}>
+                            {a.filename}
+                          </button>
+                        ))}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -801,18 +837,7 @@ function RfqAttachments({
   const download = async (a: RfqAttachment) => {
     setError('');
     try {
-      const res = await fetch(`/api/attachments/${a.id}/download`, {
-        headers: { Authorization: `Bearer ${getToken()}` },
-      });
-      if (!res.ok) throw new Error(`Download failed (${res.status})`);
-      const url = URL.createObjectURL(await res.blob());
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = a.filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      await downloadAttachment(a);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not download the file');
     }
