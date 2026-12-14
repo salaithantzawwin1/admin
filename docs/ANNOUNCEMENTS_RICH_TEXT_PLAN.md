@@ -603,3 +603,39 @@ production). Production deploy still needs separate approval.**
   docs/screenshots/manual-page-feedback-load-older.png. The 105
   seeded comments were deleted from the test DB afterwards (2 feedback
   rows left). Production :80 untouched.
+
+## PRODUCTION deploy :80 (2026-12-14 17:5x UTC) — DONE
+
+- Approval: user asked to ship the Manual module to :80, with rollback A
+  (code-only) if anything failed. No failure occurred.
+- Pre-deploy backups: backups/ams-prod_2026-12-14_175140.sql.gz
+  (94 tables, 728K) and backups/ams-uploads_2026-12-14_175141.tgz
+  (158 files, 24M).
+- Migration dry-run: that dump restored into a scratch database
+  (ams_dryrun in ams-test-db-1), then `prisma migrate deploy` ran there.
+  Result: 141 migrations applied, "All migrations have been
+  successfully applied"; announcements.searchText present and backfilled
+  1/1, manual_sections.lastCheckedAt present, manual_versions and
+  notification_deliveries created, 8 manual pages intact. Scratch DB
+  dropped.
+- Deploy: NO_PULL=1 bash scripts/server/deploy-prod.sh (HEAD was 3
+  commits ahead of origin/main; the extra commits 8bf62ea, da09476 are
+  docs-only, so the shipped code equals the pushed main ce60c63).
+  Night gate passed, images built and stamped (da09476), stack
+  recreated, uploads volume guard OK.
+- Verification: /api/health status ok (db up, uploads ok, 158 files,
+  64 refs); _prisma_migrations 141 finished, newest
+  20261215140000_p3_8_comment_visibility; prod DB has manual_versions,
+  lastCheckedAt, searchText (1/1 announcements filled); 8 manual pages,
+  0 version rows, 0 feedback votes (fresh feature); frontend bundle
+  carries "ပိုဟောင်း ကြည့်", ams_manual_draft and
+  ams_manual_toc_collapsed; backend dist has listAllFeedback and
+  manualVersion; http://192.168.100.117/ → 200, /manual → /login (auth
+  gate normal). Backend log: no errors.
+- Not verified: signed-in click-through on :80 (no production password
+  used here). Needs a human pass with Ctrl+Shift+R.
+- Rollback A (unused, still valid): git checkout ce60c63,
+  BUILD_COMMIT=<sha> build backend+frontend with
+  compose.prod.yaml, up -d --no-deps backend frontend, back to main.
+  All 10 applied migrations are additive, so old code runs on the new
+  schema.
