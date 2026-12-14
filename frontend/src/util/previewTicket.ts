@@ -40,15 +40,18 @@ export function previewPathFor(url: string): string | undefined {
  */
 export function restoreStoredPaths(html: string): string {
   if (!html || !ticketed.size) return html;
-  const doc = document.createElement('div');
-  doc.innerHTML = html;
+  // Parse inert (DOMParser), never a live div: setting img.src on a
+  // detached clone still fetches the bare path (401) even though the
+  // clone is never inserted. setAttribute does not fetch; the swapped
+  // paths only enter the saved body as plain strings.
+  const doc = new DOMParser().parseFromString(html, 'text/html');
   for (const img of doc.querySelectorAll('img')) {
     const path = ticketed.get(img.getAttribute('src') ?? '') ?? img.dataset?.srcPath;
     if (path) {
-      img.src = path;
-      delete (img as HTMLElement).dataset.srcPath;
+      img.setAttribute('src', path);
+      img.removeAttribute('data-src-path');
     }
   }
   doc.querySelectorAll('[data-src-path]').forEach((el) => el.removeAttribute('data-src-path'));
-  return doc.innerHTML;
+  return doc.body.innerHTML;
 }
