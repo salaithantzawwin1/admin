@@ -34,6 +34,7 @@ const SUITES = [
   'ferry-reminders',
   'procurement-pr',
   'workflow-amount-routing',
+  'workflow-comment-visibility',
   'workflow-inbox',
   'workflow-urgent-sla',
   'workflow-branch-head',

@@ -1239,6 +1239,10 @@ export class WorkflowService {
     if (request.status !== 'PENDING_APPROVAL') throw new BadRequestException(`Cannot reject from status ${request.status}`);
     if (!comment) throw new BadRequestException('A comment is required when rejecting');
     const { workflow, step, actingForId } = await this.assertApproverForStep(request, actor);
+    // P3-8 leak fix: one normalized value drives both the stored row and the
+    // requester notification below. An INTERNAL reject must never put its
+    // comment text in the REJECTED notice — the requester gets a general body.
+    const visibility = normalizeCommentVisibility(commentVisibility);
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const r = await tx.requestDocument.update({
@@ -1250,7 +1254,7 @@ export class WorkflowService {
           requestId: id, level: request.currentLevel, approverId: actor.userId,
           action: 'REJECT', comment, previousStatus: request.status, newStatus: 'REJECTED',
           roleName: step.roleName, workflowId: workflow.id, actingForId,
-          commentVisibility: normalizeCommentVisibility(commentVisibility),
+          commentVisibility: visibility,
         },
       });
       // module status mirror — same transaction as the document update
@@ -1261,7 +1265,12 @@ export class WorkflowService {
     await this.notifications.notify({
       userId: request.requesterId, type: 'REJECTED',
       title: `Request ${request.docNumber} rejected`,
-      body: comment, link: `/requests/${id}`, requestId: id,
+      // P3-8 leak fix: PUBLIC keeps the exact reason text; INTERNAL sends a
+      // general body only. The stored internal comment stays audit-only.
+      body: visibility === 'INTERNAL'
+        ? 'Your request was rejected. Please contact Administration for details.'
+        : comment,
+      link: `/requests/${id}`, requestId: id,
     });
 
     await this.audit.log({

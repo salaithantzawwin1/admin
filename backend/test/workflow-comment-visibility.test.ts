@@ -134,6 +134,28 @@ async function main() {
     assert.strictEqual(prisma.__calls.actions.at(-1).commentVisibility, 'INTERNAL');
   });
 
+  await test('P3-8 leak fix: an INTERNAL reject notice never carries the internal text', async () => {
+    const secret = 'SECRET-INTERNAL-REJECT-TEXT';
+    const prisma = makePrisma();
+    await makeService(prisma).reject('req-1', secret, APPROVER, 'INTERNAL');
+    const row = prisma.__calls.actions.at(-1);
+    assert.strictEqual(row.commentVisibility, 'INTERNAL', 'the stored row stays INTERNAL');
+    assert.strictEqual(row.comment, secret, 'the audit/internal record keeps the text');
+    const notice = prisma.__calls.notified.find((n: any) => n.type === 'REJECTED');
+    assert.ok(notice, 'the requester still gets a REJECTED notice');
+    assert.strictEqual(notice.userId, REQUESTER.userId);
+    assert.ok(!String(notice.body).includes(secret), 'the notice body must not contain the internal text');
+    assert.strictEqual(notice.body, 'Your request was rejected. Please contact Administration for details.');
+  });
+
+  await test('P3-8 leak fix: a PUBLIC reject notice keeps the exact reason text', async () => {
+    const prisma = makePrisma();
+    await makeService(prisma).reject('req-1', 'please add the missing quote', APPROVER, 'PUBLIC');
+    const notice = prisma.__calls.notified.find((n: any) => n.type === 'REJECTED');
+    assert.ok(notice, 'a REJECTED notice is sent');
+    assert.strictEqual(notice.body, 'please add the missing quote');
+  });
+
   await test('RETURN with INTERNAL is refused (the requester must see the instruction)', async () => {
     const prisma = makePrisma();
     await assert.rejects(
