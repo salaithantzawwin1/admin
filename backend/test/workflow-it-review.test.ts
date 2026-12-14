@@ -257,11 +257,12 @@ async function main() {
     await assert.rejects(() => makeWorkflow(prisma).returnToRequester('req-1', undefined, actor(IT_HEAD)), /required to return/);
   });
 
-  // P3-1 gate fix: the Category SET is what IT approved. Pricing or a
-  // draft edit that touches no category must never reset APPROVED back to
-  // PENDING; a changed set (corrected into IT scope, or a revision edit
-  // after RETURN) re-pends or clears through the one itGate rule.
-  await test('gate reset fix: pricing keeps APPROVED when the Category set is unchanged', async () => {
+  // P3-1 gate fix: the reviewed CONTENT (category + description/spec) is
+  // what IT approved. Pricing must never reset APPROVED back to PENDING;
+  // a changed set (corrected into IT scope, a revision edit after RETURN,
+  // or a spec-only edit — acceptance test 8) re-pends or clears through
+  // the one itGate rule.
+  await test('gate reset fix: pricing keeps APPROVED when the reviewed content is unchanged', async () => {
     const prisma = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
     addItemMock(prisma, prisma.__calls);
     prisma.__calls.itemUpdates = [];
@@ -274,7 +275,7 @@ async function main() {
     assert.strictEqual(prisma.__calls.itemUpdates[0].estimatedUnitPrice, 1200000);
   });
 
-  await test('gate reset fix: confirmCategories keeps APPROVED on an unchanged set, re-pends on a changed set', async () => {
+  await test('gate reset fix: confirmCategories keeps APPROVED on unchanged content, re-pends on a changed set', async () => {
     // unchanged effective set: a no-op correction (same value) never writes
     const keep = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
     await makeProcurement(keep).confirmCategories('req-1', [{ itemId: 'i1', category: 'IT Equipment' }], actor(ADMIN));
@@ -361,7 +362,7 @@ async function main() {
     assert.deepStrictEqual(w2[0], { itReviewRequired: false, itReviewStatus: 'NOT_REQUIRED' });
   });
 
-  await test('gate reset fix: a draft edit keeps APPROVED when the Category set is unchanged, re-pends after RETURN', async () => {
+  await test('gate reset fix: a draft edit keeps APPROVED on unchanged content, re-pends on spec edits and after RETURN', async () => {
     const { ProcurementService } = require('../src/procurement/procurement.service');
     const ui = { showPurchaseType: true, showBudgetCode: true, requesterPricing: true };
     const grant = (prisma: any) => {
@@ -409,6 +410,27 @@ async function main() {
     ] }, actor(REQUESTER));
     const aw = add.__calls.prUpdates.filter((u: any) => 'itReviewStatus' in u);
     assert.strictEqual(aw[0].itReviewStatus, 'PENDING', 'a same-category new line re-pends APPROVED');
+
+    // Acceptance test 8 (spec invalidation): a DESCRIPTION/spec-only edit
+    // with an unchanged Category set re-opens an APPROVED gate. Before this
+    // fix itGate compared categories only and kept APPROVED.
+    const spec = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
+    const specSvc = grant(spec);
+    specSvc.byRequest = async () => ({ id: 'req-1' });
+    await specSvc.update('req-1', { justification: 'More laptops', items: [{ description: 'Laptop, 32GB RAM, RTX card', quantity: 2, unit: 'pc', estimatedUnitPrice: 900000, category: 'IT Equipment' }] }, actor(REQUESTER));
+    const sw = spec.__calls.prUpdates.filter((u: any) => 'itReviewStatus' in u);
+    assert.strictEqual(sw.length, 1);
+    assert.strictEqual(sw[0].itReviewStatus, 'PENDING', 'a spec-only edit re-opens the IT gate');
+
+    // Same content re-sent (identical lines) keeps APPROVED — the widened
+    // compare must not reset an approval on a no-op edit.
+    const same = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
+    const sameSvc = grant(same);
+    sameSvc.byRequest = async () => ({ id: 'req-1' });
+    await sameSvc.update('req-1', edit, actor(REQUESTER));
+    const smw = same.__calls.prUpdates.filter((u: any) => 'itReviewStatus' in u);
+    assert.strictEqual(smw.length, 1);
+    assert.strictEqual(smw[0].itReviewStatus, 'APPROVED', 'an identical edit keeps APPROVED');
 
     // RETURNED + changed category set -> PENDING again (fresh review round)
     const chg = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'RETURNED' }) });

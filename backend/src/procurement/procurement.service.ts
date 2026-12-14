@@ -354,19 +354,23 @@ export class ProcurementService {
   /**
    * P3-1 gate — the ONLY gate rule for every line change (create, pricing,
    * category confirm/correct, draft edit). `before` is null only on create.
-   * The Category set (the multiset of line categories) is what IT approved:
-   * an unchanged set keeps an APPROVED gate (pricing or a category confirm
-   * alone never resets an approval). RETURNED is NOT kept: submit refuses
-   * every status but APPROVED and the queue shows only PENDING, so keeping
-   * RETURNED would trap the PR — the first edit after a return re-runs the
-   * trigger and re-pends the gate for a fresh IT review.
-   * A changed set — or a create, or a RETURNED gate — re-runs the trigger:
-   * IT lines -> PENDING for a fresh review, no IT lines -> NOT_REQUIRED.
+   * What IT approved is the reviewed **content**: each line's category AND
+   * description/spec. Both are compared (multisets, so line order and casing
+   * do not matter); description is what carries the spec text, so a spec
+   * edit re-pends an APPROVED gate even when the Category set is unchanged
+   * (acceptance test 8). Pricing keeps DESCRIPTION on both sides equal by
+   * construction there, so a price-only change still keeps APPROVED.
+   * RETURNED is NOT kept: submit refuses every status but APPROVED and the
+   * queue shows only PENDING, so keeping RETURNED would trap the PR — the
+   * first edit after a return re-runs the trigger and re-pends the gate.
+   * Any content change — or a create, or a RETURNED gate — re-runs the
+   * trigger: IT lines -> PENDING for a fresh review, no IT lines ->
+   * NOT_REQUIRED.
    *
-   * Compare decisions (2026-12-14):
+   * Compare decisions:
    * - Case-only changes keep APPROVED: categories are free text and the
-   *   trigger is case-insensitive, so "IT Equipment" -> "it equipment" is
-   *   the same category. This applies to the gate compare only — the
+   *   trigger is case-insensitive ("IT Equipment" -> "it equipment"); text
+   *   is trimmed and lower-cased before comparing. Gate compare only — the
    *   correction checks in pricing/confirmCategories stay case-sensitive,
    *   so a case-only edit is still a recorded correction with a reason.
    * - A same-category NEW line re-pends APPROVED: the compare is a multiset
@@ -374,13 +378,15 @@ export class ProcurementService {
    *   line was never under review. A price/quantity change is not a new line.
    */
   private itGate(
-    before: { category?: string | null }[] | null,
-    after: { category?: string | null }[],
+    before: { category?: string | null; description?: string | null }[] | null,
+    after: { category?: string | null; description?: string | null }[],
     current?: { itReviewRequired: boolean; itReviewStatus: string },
   ): { itReviewRequired: boolean; itReviewStatus: string } {
     if (before && current?.itReviewRequired && current.itReviewStatus === 'APPROVED') {
-      const norm = (items: { category?: string | null }[]) =>
-        items.map((x) => (x.category ?? '').trim().toLowerCase()).sort();
+      const norm = (items: { category?: string | null; description?: string | null }[]) =>
+        items
+          .map((x) => `${(x.description ?? '').trim().toLowerCase()}|${(x.category ?? '').trim().toLowerCase()}`)
+          .sort();
       const a = norm(before);
       const b = norm(after);
       if (a.length === b.length && a.every((v, k) => v === b[k])) {
@@ -762,7 +768,7 @@ export class ProcurementService {
       // the gate (APPROVED stays APPROVED); a changed set re-triggers.
       const after = pr.items.map((i) => {
         const c = corrections.find((x) => x.itemId === i.id);
-        return { category: c ? c.newValue : i.category };
+        return { category: c ? c.newValue : i.category, description: i.description };
       });
       const gateAfter = this.itGate(pr.items, after, pr);
       const gateChanged = gateAfter.itReviewRequired !== pr.itReviewRequired
@@ -942,9 +948,10 @@ export class ProcurementService {
           budgetCode,
           purchaseType: purchase.purchaseType,
           purchaseReason: purchase.purchaseReason ?? null,
-          // P3-1: itGate — an edit that keeps the Category set keeps
-          // the gate (APPROVED/RETURNED survive); a changed set re-runs the
-          // trigger. An edit after an IT RETURN bumps revisionNo (D15).
+          // P3-1: itGate — an edit that keeps the reviewed content
+          // (category + description/spec) keeps an APPROVED gate; any
+          // content change re-runs the trigger (test 8). An edit after an
+          // IT RETURN bumps revisionNo (D15).
           ...this.itGate(previousItems, items, pr),
           ...(wasReturned ? { revisionNo: pr.revisionNo + 1 } : {}),
           items: {
