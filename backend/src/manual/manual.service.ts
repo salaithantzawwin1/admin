@@ -51,19 +51,20 @@ export interface ManualPage {
 /** Version history retention cap (#5): keep at most this many snapshots per page. */
 export const MANUAL_VERSION_CAP = 50;
 
+export interface ManualFeedbackRow {
+  id: string;
+  helpful: boolean;
+  comment: string | null;
+  username: string | null;
+  createdAt: Date;
+}
+
 export interface ManualVersionRow {
   id: string;
   titleEn: string;
   titleMm: string | null;
   status: string;
   savedByName: string | null;
-  createdAt: Date;
-}
-
-export interface ManualFeedbackRow {
-  id: string;
-  helpful: boolean;
-  comment: string | null;
   createdAt: Date;
 }
 
@@ -424,6 +425,36 @@ export class ManualService {
       newValue: { slug, titleEn: row.titleEn, comment: text },
     });
     return { ok: true };
+  }
+
+  /**
+   * Reader feedback comments for one page, newest first (manage view).
+   * Problem reports carry a comment; plain 👍/👎 votes have none and are
+   * counted on the chapters screen instead of listed here. Degrades to
+   * an empty list when the audit model is unavailable.
+   */
+  async listFeedback(slug: string): Promise<ManualFeedbackRow[]> {
+    const section = await this.prisma.manualSection.findUnique({ where: { slug }, select: { id: true } });
+    if (!section) throw new NotFoundException('Manual page not found');
+    if (!this.prisma.auditLog?.findMany) return [];
+    try {
+      const rows = await this.prisma.auditLog.findMany({
+        where: {
+          module: 'USER_MANUAL', recordId: section.id,
+          action: { in: ['MANUAL_FEEDBACK_HELPFUL', 'MANUAL_FEEDBACK_NOT_HELPFUL'] },
+        },
+        select: { id: true, action: true, username: true, createdAt: true, newValue: true },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+      });
+      return (rows as { id: string; action: string; username: string | null; createdAt: Date; newValue: unknown }[])
+        .map((r) => {
+          const nv = (r.newValue && typeof r.newValue === 'object') ? r.newValue as { comment?: unknown } : {};
+          const comment = typeof nv.comment === 'string' && nv.comment.trim() ? nv.comment : null;
+          return { id: r.id, helpful: r.action === 'MANUAL_FEEDBACK_HELPFUL', comment, username: r.username ?? null, createdAt: r.createdAt };
+        })
+        .filter((r) => r.comment !== null);
+    } catch { return []; }
   }
 
   /** Version history (#5): previous saves, newest first. */

@@ -93,6 +93,16 @@ const prisma: any = {
     },
   },
   auditLog: {
+    findMany: async ({ where = {}, orderBy, take, select }: any = {}) => {
+      const ids: string[] = where.recordId ? [where.recordId] : (where.recordId?.in ?? []);
+      const actions: string[] = where.action?.in ?? [];
+      let rows = logged
+        .map((e, i) => ({ id: `a${i + 1}`, username: e.username ?? null, createdAt: new Date(Date.now() + i), ...e }))
+        .filter((e: any) => e.module === 'USER_MANUAL' && ids.includes(e.recordId) && (!actions.length || actions.includes(e.action)));
+      if (orderBy?.createdAt === 'desc') rows = [...rows].reverse();
+      if (take) rows = rows.slice(0, take);
+      return rows.map((r: any) => (select ? Object.fromEntries(Object.keys(select).map((k) => [k, r[k]])) : r));
+    },
     groupBy: async ({ where = {} }: any = {}) => {
       const ids: string[] = where.recordId?.in ?? [];
       const actions: string[] = where.action?.in ?? [];
@@ -314,6 +324,19 @@ async function main() {
   check(carRow?.feedbackHelpful === 1 && carRow?.feedbackNotHelpful === 1, 'manage list carries feedback counts');
   const introRow: any = withCounts.find((r: any) => r.slug === 'introduction');
   check(introRow?.feedbackHelpful === 0 && introRow?.feedbackNotHelpful === 0, 'unvoted pages show zero counts');
+
+  // feedback comments for one page (manage view): both votes above carried
+  // comments ('clear' helpful, 'wrong step' not-helpful) -> both listed
+  const fbRows = await svc.listFeedback('car-request');
+  check(fbRows.length === 2, `listFeedback returns the commented votes (got ${fbRows.length})`);
+  check(fbRows[0]?.comment === 'wrong step' && fbRows[0]?.helpful === false, 'listFeedback is newest first');
+  check(fbRows[1]?.comment === 'clear' && fbRows[1]?.helpful === true, 'listFeedback keeps helpful comments too');
+  check(fbRows.every((r: any) => r.username === 'sysadmin'), 'listFeedback carries the reporter username');
+  const fbNone = await svc.listFeedback('introduction');
+  check(Array.isArray(fbNone) && fbNone.length === 0, 'listFeedback is empty for a page without comments');
+  let fbPage404 = false;
+  try { await svc.listFeedback('no-such-page'); } catch (e: any) { fbPage404 = e.status === 404; }
+  check(fbPage404, 'listFeedback 404s for a missing page');
 
   // retention cap (#5): 55 more distinct saves keep at most 50 versions
   const carId = ROWS.find((r: any) => r.slug === 'car-request')!.id;

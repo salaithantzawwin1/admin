@@ -422,3 +422,25 @@ production). Production deploy still needs separate approval.**
   Note: synthetic key events only — the preview panel has no OS
   focus, so a real-keyboard check in a visible browser is still
   recommended.
+
+## Follow-up: feedback comments on Manual Pages (Testing DONE)
+
+- New manage-only endpoint GET /manual/manage/sections/:slug/feedback
+  (listFeedback): returns commented votes for one page, newest
+  first, capped at 100. Plain votes without a comment are not
+  listed (they stay as the 👍/👎 counts). Missing audit model
+  degrades to an empty list; a missing page 404s.
+- Manual Pages screen: every chapter/page row now has a
+  "💬 Feedback" button (pages show "💬 ပြဿနာ N ခု" when
+  not-helpful votes exist). It opens a modal listing each
+  comment with helpful/problem label, reporter username and
+  Yangon time; empty state explains votes exist but no comments.
+- manual.test.ts 70 checks passed (2 commented votes listed,
+  newest first, username carried, empty for uncommented page,
+  404 for missing page). Frontend typecheck passes.
+- Verified on :8030: posted a test problem report on
+  introduction ("8030 TEST: login steps unclear"); the manage
+  list shows 👎 1 and the Feedback modal lists the comment with
+  reporter sysadmin and time. Screenshot
+  docs/screenshots/manual-feedback-comments.png.
+  Production :80 untouched.
