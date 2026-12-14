@@ -50,8 +50,8 @@ export class AttachmentsService {
 
   /**
    * Generalized upload (Plan §18): an attachment belongs to a request, an
-   * announcement or an invoice (vendor bill photo/PDF). Exactly one owner id
-   * should be provided.
+   * announcement, an invoice (vendor bill photo/PDF) or an RFQ/quotation
+   * (P3-2, Req 9). Exactly one owner id should be provided.
    */
   async upload(
     file: Express.Multer.File,
@@ -61,6 +61,8 @@ export class AttachmentsService {
     announcementId?: string,
     invoiceId?: string,
     manualSectionId?: string,
+    rfqId?: string,
+    quotationId?: string,
   ) {
     if (!file) throw new BadRequestException('No file provided');
     if (!ALLOWED_MIME.includes(file.mimetype)) throw new BadRequestException(`File type not allowed: ${file.mimetype}`);
@@ -70,9 +72,9 @@ export class AttachmentsService {
     if (!declaredTypeMatchesBytes(file.mimetype, file.buffer)) {
       throw new BadRequestException(`The file content does not match ${file.mimetype}`);
     }
-    const owners = [requestId, announcementId, invoiceId, manualSectionId].filter(Boolean);
+    const owners = [requestId, announcementId, invoiceId, manualSectionId, rfqId, quotationId].filter(Boolean);
     if (owners.length > 1) {
-      throw new BadRequestException('An attachment belongs to one owner only — a request, an announcement or an invoice');
+      throw new BadRequestException('An attachment belongs to one owner only — a request, an announcement, an invoice or an RFQ/quotation');
     }
 
     if (requestId) {
@@ -123,6 +125,25 @@ export class AttachmentsService {
       }
     }
 
+    if (rfqId) {
+      const rfq = await this.prisma.quotationRequest.findUnique({ where: { id: rfqId }, select: { id: true } });
+      if (!rfq) throw new NotFoundException('RFQ not found');
+      // RFQ papers follow the attachment route's attachments.use, exactly
+      // like invoice bill papers: the procurement user working the RFQ
+      // attaches the paper.
+      if (!(await this.permissions.userHas(userId, 'attachments.use'))) {
+        throw new ForbiddenException('Not allowed to attach files to this RFQ');
+      }
+    }
+
+    if (quotationId) {
+      const quotation = await this.prisma.quotation.findUnique({ where: { id: quotationId }, select: { id: true } });
+      if (!quotation) throw new NotFoundException('Quotation not found');
+      if (!(await this.permissions.userHas(userId, 'attachments.use'))) {
+        throw new ForbiddenException('Not allowed to attach files to this quotation');
+      }
+    }
+
     this.ensureDir();
     const ext = EXT_BY_MIME[file.mimetype] ?? '.bin';
     const storedName = `${crypto.randomUUID()}${ext}`;
@@ -134,6 +155,8 @@ export class AttachmentsService {
         announcementId,
         invoiceId,
         manualSectionId,
+        rfqId,
+        quotationId,
         filename: file.originalname || storedName,
         storedName,
         mimeType: file.mimetype,
@@ -147,7 +170,7 @@ export class AttachmentsService {
       action: 'ATTACHMENT_UPLOADED',
       module: 'ATTACHMENTS',
       recordId: attachment.id,
-      newValue: { filename: attachment.filename, requestId, announcementId, invoiceId, manualSectionId },
+      newValue: { filename: attachment.filename, requestId, announcementId, invoiceId, manualSectionId, rfqId, quotationId },
     });
 
     return attachment;
@@ -178,6 +201,12 @@ export class AttachmentsService {
         (await this.permissions.userHas(userId, 'procurement.read')) ||
         (await this.permissions.userHas(userId, 'procurement.manage')) ||
         (await this.permissions.userHas(userId, 'invoices.read'));
+      if (!canRead) throw new ForbiddenException('No access to this attachment');
+    } else if (attachment.rfqId || attachment.quotationId) {
+      // RFQ/quotation papers are read with the RFQ (procurement readers)
+      const canRead =
+        (await this.permissions.userHas(userId, 'procurement.read')) ||
+        (await this.permissions.userHas(userId, 'procurement.manage'));
       if (!canRead) throw new ForbiddenException('No access to this attachment');
     } else if (attachment.vehicleDocuments.length > 0) {
       // document-register file: readable by anyone who may read the fleet module
@@ -218,6 +247,7 @@ export class AttachmentsService {
     // any user with attachments.use (not only the uploader), because the bill
     // paper is a shared AP record rather than a private upload.
     let invoiceEditor = false;
+    let sharedEditor = false;
     if (attachment.invoiceId) {
       const invoice = await this.prisma.invoice.findUnique({
         where: { id: attachment.invoiceId },
@@ -228,13 +258,21 @@ export class AttachmentsService {
           `Invoice ${invoice.invoiceNumber} is POSTED — its attachment is part of the audit trail and cannot be removed`,
         );
       }
-      invoiceEditor = await this.permissions.userHas(userId, 'attachments.use');
+      sharedEditor = await this.permissions.userHas(userId, 'attachments.use');
+      invoiceEditor = sharedEditor;
       if (!invoiceEditor) throw new ForbiddenException('Not allowed to remove this invoice attachment');
+    }
+
+    if (attachment.rfqId || attachment.quotationId) {
+      // RFQ papers are a shared procurement record, like bill papers: any
+      // attachments.use holder may correct this file (audited below).
+      sharedEditor = await this.permissions.userHas(userId, 'attachments.use');
+      if (!sharedEditor) throw new ForbiddenException('Not allowed to remove this RFQ attachment');
     }
 
     // owner, users.manage holder (admin override), or SYSTEM_ADMIN superuser
     const admin = await this.permissions.userHas(userId, 'users.manage');
-    if (!invoiceEditor && attachment.uploadedById !== userId && !admin) throw new ForbiddenException('Not your attachment');
+    if (!sharedEditor && attachment.uploadedById !== userId && !admin) throw new ForbiddenException('Not your attachment');
 
     const filePath = path.join(this.uploadRoot, attachment.storedName);
     if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
@@ -245,7 +283,7 @@ export class AttachmentsService {
       action: 'ATTACHMENT_DELETED',
       module: 'ATTACHMENTS',
       recordId: id,
-      oldValue: { filename: attachment.filename, invoiceId: attachment.invoiceId },
+      oldValue: { filename: attachment.filename, invoiceId: attachment.invoiceId, rfqId: attachment.rfqId, quotationId: attachment.quotationId },
       severity: 'WARNING',
     });
     return { success: true };
@@ -261,5 +299,27 @@ export class AttachmentsService {
       (await this.permissions.userHas(userId, 'invoices.read'));
     if (!canRead) throw new ForbiddenException('No access to this invoice');
     return this.prisma.attachment.findMany({ where: { invoiceId }, orderBy: { createdAt: 'desc' } });
+  }
+
+  /** Metadata list for an RFQ's papers (P3-2, Req 9). */
+  async listByRfq(rfqId: string, userId: string) {
+    const rfq = await this.prisma.quotationRequest.findUnique({ where: { id: rfqId }, select: { id: true } });
+    if (!rfq) throw new NotFoundException('RFQ not found');
+    const canRead =
+      (await this.permissions.userHas(userId, 'procurement.read')) ||
+      (await this.permissions.userHas(userId, 'procurement.manage'));
+    if (!canRead) throw new ForbiddenException('No access to this RFQ');
+    return this.prisma.attachment.findMany({ where: { rfqId }, orderBy: { createdAt: 'desc' } });
+  }
+
+  /** Metadata list for one quotation's papers (P3-2, Req 9). */
+  async listByQuotation(quotationId: string, userId: string) {
+    const quotation = await this.prisma.quotation.findUnique({ where: { id: quotationId }, select: { id: true } });
+    if (!quotation) throw new NotFoundException('Quotation not found');
+    const canRead =
+      (await this.permissions.userHas(userId, 'procurement.read')) ||
+      (await this.permissions.userHas(userId, 'procurement.manage'));
+    if (!canRead) throw new ForbiddenException('No access to this quotation');
+    return this.prisma.attachment.findMany({ where: { quotationId }, orderBy: { createdAt: 'desc' } });
   }
 }

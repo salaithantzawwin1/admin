@@ -26,11 +26,14 @@ export class AttachmentsController {
     @Query('announcementId') announcementId?: string,
     @Query('invoiceId') invoiceId?: string,
     @Query('manualSectionId') manualSectionId?: string,
+    @Query('rfqId') rfqId?: string,
+    @Query('quotationId') quotationId?: string,
   ) {
     if (!file) throw new BadRequestException('No file provided');
     return this.attachments.upload(
       file, requestId || undefined, req.user.id, req.user.username,
       announcementId || undefined, invoiceId || undefined, manualSectionId || undefined,
+      rfqId || undefined, quotationId || undefined,
     );
   }
 
@@ -51,7 +54,18 @@ export class AttachmentsController {
     return this.attachments.listByRequest(requestId, req.user.id);
   }
 
-  @Get(':id/download')
+  /** Metadata list for an RFQ's papers (P3-2, Req 9). */
+  @Get('rfq/:rfqId')
+  async listByRfq(@Param('rfqId') rfqId: string, @Req() req) {
+    return this.attachments.listByRfq(rfqId, req.user.id);
+  }
+
+  /** Metadata list for one quotation's papers (P3-2, Req 9). */
+  @Get('quotation/:quotationId')
+  async listByQuotation(@Param('quotationId') quotationId: string, @Req() req) {
+    return this.attachments.listByQuotation(quotationId, req.user.id);
+  }
+
   async download(@Param('id') id: string, @Req() req, @Res() res: Response) {
     const { attachment, filePath } = await this.attachments.download(id, req.user.id);
     res.setHeader('Content-Type', attachment.mimeType);

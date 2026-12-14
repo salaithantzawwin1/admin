@@ -466,6 +466,7 @@ model QuotationRequest {
   department  Department?          @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   purchaseRequest PurchaseRequest? @relation("RfqForPr", fields: [purchaseRequestId], references: [id], onDelete: SetNull)
   rfqVendors RfqVendor[]
+  attachments Attachment[] @relation("RfqAttachments")
   quotations Quotation[]
   comparison QuotationComparison?
 
@@ -514,6 +515,7 @@ model Quotation {
   items         QuotationItem[]
   createdBy     User                  @relation("QuotationCreatedBy", fields: [createdById], references: [id])
   recommendedIn QuotationComparison[] @relation("ComparisonQuote")
+  attachments   Attachment[]       @relation("QuotationAttachments")
 
   @@unique([rfqId, quoteNumber]) // quoteNumber unique per RFQ (design §12)
   @@index([rfqId])
@@ -752,6 +754,8 @@ model Attachment {
   announcementId String?  @db.Uuid // generalized owner (Plan §18 announcement attachments)
   invoiceId      String?  @db.Uuid // vendor bill photo/PDF (procurement §22)
   manualSectionId String? @db.Uuid // User Manual screenshot (embedded in the page body)
+  rfqId          String?  @db.Uuid // RFQ record paper (P3-2, Req 9)
+  quotationId    String?  @db.Uuid // one vendor quotation's paper (P3-2, Req 9)
 
   filename       String
   storedName     String   @unique
@@ -764,6 +768,8 @@ model Attachment {
   announcement Announcement?    @relation(fields: [announcementId], references: [id], onDelete: Cascade)
   invoice      Invoice?         @relation("InvoiceAttachments", fields: [invoiceId], references: [id], onDelete: Cascade)
   manualSection ManualSection?  @relation(fields: [manualSectionId], references: [id], onDelete: Cascade)
+  rfq          QuotationRequest? @relation("RfqAttachments", fields: [rfqId], references: [id], onDelete: Cascade)
+  quotation    Quotation?        @relation("QuotationAttachments", fields: [quotationId], references: [id], onDelete: Cascade)
   uploadedBy   User             @relation("Attachments", fields: [uploadedById], references: [id])
   /// VMS §6.2 — a document record points at its file; the FK lives on
   /// vehicle_documents, so request/announcement attachments are unaffected.
