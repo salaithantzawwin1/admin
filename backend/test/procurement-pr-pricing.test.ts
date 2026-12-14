@@ -88,6 +88,12 @@ function makePrisma(doc: any = pricingDoc(), recentNotification: any = null) {
     },
     notification: {
       findFirst: async () => recentNotification,
+      // the category-correction rows land via prisma delegates inside the
+      // transaction now; record them in the same audit/notify arrays
+      create: async (a: any) => { calls.notify.push(a.data); return a.data; },
+    },
+    auditLog: {
+      create: async (a: any) => { calls.audit.push(a.data); return a.data; },
     },
     $transaction: async (ops: any[]) => Promise.all(ops),
     __calls: calls,
@@ -102,6 +108,7 @@ function makeService(prisma: any, spy: Record<string, any> = {}, setting: { requ
   const notifications = {
     notifyMany: async (users: any[], n: any) => { prisma.__calls.notifyMany.push({ users, n }); },
     notify: async (n: any) => { prisma.__calls.notify.push(n); },
+    publishCorrection: () => { prisma.__calls.publishedCorrection = (prisma.__calls.publishedCorrection ?? 0) + 1; },
   };
   const workflow = { submit: async (...args: any[]) => { prisma.__calls.submits.push(args); } };
   Object.assign(prisma.__calls, spy);
@@ -379,6 +386,7 @@ async function main() {
     assert.strictEqual(audit.newValue.category, 'IT Hardware');
     assert.strictEqual(audit.newValue.reason, 'A mouse is IT hardware');
     assert.strictEqual(prisma.__calls.notify[0].title, 'Category corrected — PR-202611-0007');
+    assert.strictEqual(prisma.__calls.publishedCorrection, 1, 'the SSE push fires once, after the commit');
     assert.strictEqual(prisma.__calls.submits.length, 0, 'the request must stay DRAFT');
   });
 

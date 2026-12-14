@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { PrismaService } from '../prisma/prisma.module';
 import { NumberingService } from '../numbering/numbering.service';
 import { AuditService } from '../audit/audit.service';
+import { auditContext } from '../audit/request-context';
 import { Actor } from '../org/org.service';
 import { normalizePurchaseType } from './purchase-types';
 import { PermissionsService } from '../auth/permissions.service';
@@ -752,44 +753,58 @@ export class ProcurementService {
         `A category correction needs a reason (${corrections.map((c) => `${c.description}: ${c.oldValue ?? '—'} → ${c.newValue ?? '—'}`).join('; ')}) — the requester sees the change`,
       );
     }
-    // P3-1 (§13.4 point 3, selective invalidation): a category change re-runs
-    // the IT gate from the corrected lines — into IT scope pends it anew,
-    // out of IT scope clears the requirement. The gate rule is itGate:
-    // a correction that leaves the Category set unchanged keeps the gate
-    // (APPROVED stays APPROVED); a changed set re-triggers, and the
-    // correction audit below carries the reason, so nothing lapses silently.
-    // Item and gate writes share ONE transaction (decision 2026-12-14):
-    // a failure between them would leave corrected lines under a stale
-    // gate — either both land or neither does.
     if (corrections.length > 0) {
+      // P3-1 (§13.4 point 3, selective invalidation): a category change
+      // re-runs the IT gate from the corrected lines — into IT scope pends
+      // it anew, out of IT scope clears the requirement. The gate rule is
+      // itGate: a correction that leaves the Category set unchanged keeps
+      // the gate (APPROVED stays APPROVED); a changed set re-triggers.
       const after = pr.items.map((i) => {
         const c = corrections.find((x) => x.itemId === i.id);
         return { category: c ? c.newValue : i.category };
       });
-      const gate = this.itGate(pr.items, after, pr);
+      const gateAfter = this.itGate(pr.items, after, pr);
+      const gateChanged = gateAfter.itReviewRequired !== pr.itReviewRequired
+        || gateAfter.itReviewStatus !== pr.itReviewStatus;
+      // One transaction for line writes, the gate write (skipped when the
+      // gate value is unchanged), the correction audit rows and the
+      // requester notification: all land or none does. Audit's own log()
+      // swallows DB errors by design, so its row is built here directly
+      // with the same fields and request meta.
+      const meta = auditContext.getStore();
       await this.prisma.$transaction([
         ...corrections.map((c) =>
           this.prisma.purchaseRequestItem.update({ where: { id: c.itemId }, data: { category: c.newValue } })),
-        this.prisma.purchaseRequest.update({ where: { id: pr.id }, data: gate }),
+        ...(gateChanged
+          ? [this.prisma.purchaseRequest.update({ where: { id: pr.id }, data: gateAfter })]
+          : []),
+        ...corrections.map((c) =>
+          this.prisma.auditLog.create({
+            data: {
+              userId: actor.userId, username: actor.username,
+              action: 'PURCHASE_REQUEST_CATEGORY_CORRECTED', module: 'PROCUREMENT', recordId: requestId,
+              oldValue: { itemId: c.itemId, description: c.description, category: c.oldValue },
+              newValue: { itemId: c.itemId, description: c.description, category: c.newValue, reason: note },
+              ipAddress: meta?.ip, userAgent: meta?.userAgent, severity: 'INFO',
+            },
+          })),
+        this.prisma.notification.create({
+          data: {
+            userId: request.requesterId, type: 'SUBMITTED',
+            title: `Category corrected — ${request.docNumber}`,
+            body: `Administration corrected the category: ${corrections
+              .map((c) => `${c.description}: ${c.oldValue ?? '—'} → ${c.newValue ?? '—'}`)
+              .join('; ')}. Reason: ${note}`,
+            link: `/requests/${requestId}`, requestId,
+          },
+        }),
       ]);
-    }
-    for (const c of corrections) {
-      await this.audit.log({
-        userId: actor.userId, username: actor.username,
-        action: 'PURCHASE_REQUEST_CATEGORY_CORRECTED', module: 'PROCUREMENT', recordId: requestId,
-        oldValue: { itemId: c.itemId, description: c.description, category: c.oldValue },
-        newValue: { itemId: c.itemId, description: c.description, category: c.newValue, reason: note },
-      });
-    }
-    if (corrections.length > 0) {
-      await this.notifications.notify({
-        userId: request.requesterId, type: 'SUBMITTED',
-        title: `Category corrected — ${request.docNumber}`,
-        body: `Administration corrected the category: ${corrections
-          .map((c) => `${c.description}: ${c.oldValue ?? '—'} → ${c.newValue ?? '—'}`)
-          .join('; ')}. Reason: ${note}`,
-        link: `/requests/${requestId}`, requestId,
-      });
+      // The notification row is committed; a dead tab just misses its push.
+      try {
+        this.notifications.publishCorrection(request.requesterId, requestId);
+      } catch {
+        /* SSE push is best-effort */
+      }
     }
     return { success: true, corrections: corrections.length };
   }

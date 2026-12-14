@@ -63,7 +63,7 @@ function makeDoc(gate: { itReviewRequired: boolean; itReviewStatus: string; revi
 function makePrisma(opts: { doc?: any; itHeads?: string[] } = {}) {
   const doc = opts.doc ?? makeDoc();
   const pr = doc.purchaseRequest;
-  const calls: any = { actions: [], prUpdates: [], docUpdates: [], audit: [] };
+  const calls: any = { actions: [], prUpdates: [], docUpdates: [], audit: [], notifications: [], auditRows: [] };
   const prisma: any = {
     requestDocument: {
       findUnique: async () => doc,
@@ -97,7 +97,8 @@ function makePrisma(opts: { doc?: any; itHeads?: string[] } = {}) {
         return [];
       },
     },
-    notification: { findFirst: async () => null, create: async (a: any) => a.data },
+    notification: { findFirst: async () => null, create: async (a: any) => { calls.notifications.push(a.data); return a.data; } },
+    auditLog: { create: async (a: any) => { calls.auditRows.push(a.data); return a.data; } },
     $transaction: async (fn: any) => (typeof fn === 'function' ? fn(prisma) : Promise.all(fn.map((o: any) => o))),
     __calls: calls,
   };
@@ -137,7 +138,7 @@ function makeProcurement(prisma: any, itHeads: string[] = [IT_HEAD, BACKUP]) {
     { log: async (a: any) => { (prisma as any).__calls.audit.push(a); } } as any, // audit
     {} as any, // numbering
     {} as any, // permissions
-    { notify: async () => undefined, notifyMany: async () => undefined } as any, // notifications
+    { notify: async () => undefined, notifyMany: async () => undefined, publishCorrection: () => { prisma.__calls.published = (prisma.__calls.published ?? 0) + 1; } } as any, // notifications
     { submit: async () => undefined } as any, // workflow (stub)
     {} as any, // settings
     heads as any,
@@ -295,7 +296,7 @@ async function main() {
     addItemMock(ci, ci.__calls);
     await makeProcurement(ci).confirmCategories('req-1', [{ itemId: 'i1', category: 'it equipment' }], actor(ADMIN), 'case tidy');
     const ciGate = ci.__calls.prUpdates.filter((u: any) => 'itReviewStatus' in u);
-    assert.strictEqual(ciGate[0].itReviewStatus, 'APPROVED', 'a case-only change keeps APPROVED');
+    assert.strictEqual(ciGate.length, 0, 'a case-only change keeps APPROVED and writes no gate row');
     assert.strictEqual(ci.__calls.itemUpdates.length, 1, 'the case-only correction still writes the line');
 
     // one transaction: item write and gate write land in a single $transaction call
@@ -312,7 +313,39 @@ async function main() {
     };
     await makeProcurement(tx).confirmCategories('req-1', [{ itemId: 'i1', category: 'IT Hardware' }], actor(ADMIN), 'renamed');
     assert.strictEqual(txCalls, 1, 'item + gate writes share one transaction');
-    assert.strictEqual(txBatchSize, 2, 'the one transaction carries the item update and the gate update');
+    assert.strictEqual(txBatchSize, 4, 'one transaction: item, gate, audit row and notification');
+    assert.strictEqual(tx.__calls.auditRows.length, 1, 'the correction audit row rides the same transaction');
+    assert.strictEqual(tx.__calls.auditRows[0].action, 'PURCHASE_REQUEST_CATEGORY_CORRECTED');
+    assert.strictEqual(tx.__calls.notifications.length, 1, 'the requester notification rides the same transaction');
+    assert.strictEqual(tx.__calls.published ?? 0, 1, 'the SSE push fires after the commit');
+
+    // atomic: a failed batch applies nothing — line, gate, audit and
+    // notification all stay unapplied, and no SSE push fires
+    const boom = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
+    boom.__calls.itemUpdates = [];
+    addItemMock(boom, boom.__calls);
+    // The mock runs each write eagerly when the batch is built, unlike
+    // Prisma's lazy delegates. Stage the rollback here: a failed batch
+    // discards every staged write, exactly like a rolled-back transaction.
+    boom.$transaction = async (fn: any) => {
+      if (Array.isArray(fn)) {
+        boom.__calls.itemUpdates = [];
+        boom.__calls.prUpdates = [];
+        boom.__calls.auditRows = [];
+        boom.__calls.notifications = [];
+        throw new Error('audit write failed');
+      }
+      throw new Error('audit write failed');
+    };
+    await assert.rejects(
+      () => makeProcurement(boom).confirmCategories('req-1', [{ itemId: 'i1', category: 'IT Hardware' }], actor(ADMIN), 'renamed'),
+      /audit write failed/,
+    );
+    assert.strictEqual(boom.__calls.prUpdates.filter((u: any) => 'itReviewStatus' in u).length, 0, 'the gate write never applied');
+    assert.strictEqual(boom.__calls.itemUpdates.length, 0, 'the line update never ran');
+    assert.strictEqual(boom.__calls.auditRows.length, 0, 'no partial audit row');
+    assert.strictEqual(boom.__calls.notifications.length, 0, 'no partial notification');
+    assert.strictEqual(boom.__calls.published ?? 0, 0, 'no push for a rolled-back correction');
 
     // changed set out of IT scope clears the requirement
     const out = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });

@@ -34,6 +34,12 @@ export class NotificationsService {
     return created;
   }
 
+  /** Live push for a notification row the caller already wrote inside
+   *  its own transaction — publish only, no write, no Telegram mirror. */
+  publishCorrection(userId: string, requestId?: string) {
+    this.events.publish('notification', { userIds: [userId], requestId });
+  }
+
   async notifyMany(userIds: string[], data: {
     type: NotificationType;
     title: string;
