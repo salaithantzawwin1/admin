@@ -1135,50 +1135,41 @@ only if ND-5 says so.
 
 ### 13.7 Acceptance-test mapping (spec §21, tests 1–28)
 
-Status key: **Pass*** = code inspection shows the behaviour (tests were not
-re-run in this read-only audit) · **Partial** · **Fail** · **Absent**.
-Existing suites referenced: `procurement-pr`, `procurement-pr-pricing`,
-`purchase-orders`, `workflow-amount-routing`, `workflow-inbox`, `assets`,
-`inventory-asset-issue`, `rfq-*` (all under `backend/test/`).
+Status key: **Pass** = re-run live against the current Testing build on 2026-12-14 (API probes against :8030 backend build `6a4f070`, DB reads, plus the suites named) · **Partial** = behaviour exists but a named piece is missing · **Absent** = not built. The P1–P3-8 rows in §13.9 are the build record; this table is the spec-side re-check.
 
 | # | Scenario | Today | Evidence / missing piece |
 |---|---|---|---|
-| 1 | Non-IT request skips IT review | Absent | No IT review exists to skip (P3-1) |
-| 2 | IT request requires technical review | Absent | No IT role/flag/gate (P3-1, ND-1) |
-| 3 | IT cannot change Category | Absent | No Category field; enforced by construction once built |
-| 4 | Admin corrects Category with reason + audit | Absent | No category; audit JSON pattern exists (P2-4/D14) |
-| 5 | Requester notified of Category correction | Absent | Notification pattern exists; no event/type yet |
-| 6 | IT rejection returns for revision | Partial | RETURN→DRAFT exists; comment optional today (13.4.3 makes it mandatory) |
-| 7 | Requester revises and resubmits | Partial | Edit DRAFT + resubmit works; prior values **not preserved** (delete/recreate) |
-| 8 | Changed specs trigger IT re-review | Absent | No invalidation logic (13.4.3) |
-| 9 | Missing price blocks approval routing | Pass* | `submit()` total-0 400; `priceAndSubmit()` completeness check |
-| 10 | Missing Category confirmation blocks routing | Absent | Gate does not exist (13.4.1) |
-| 11 | Below threshold → Department Head | Pass* | Live band ≤500k is Dept-only — but under ND-2's chosen threshold |
-| 12 | Equal to threshold → Department Head only | Pass* | Band starts at threshold+1 (see S-7.1 decimal caveat) |
-| 13 | Above threshold → Dept Head → Branch Head | Fail | No Branch Head step; live bands add Admin/Finance/Management instead (ND-2) |
-| 14 | Missing Department Head uses defined fallback | Partial | Branch fallback + Admin on-behalf exist; reason/notification/warning missing (S-7.3) |
-| 15 | Requester cannot approve own request | Pass* | Hard block `workflow.service.ts:804` (but see S-8.1 auto-sign caveat) |
-| 16 | Comments + role snapshots preserved | Partial | Comments preserved; **role snapshot absent** (S-18.1, P2-1) |
-| 17 | Internal comments hidden from Requester | Fail | No visibility concept (D17) |
-| 18 | Approval logs cannot be edited/deleted | Pass* | Append-only by code convention; no update/delete paths found |
-| 19 | Urgent SLA escalation without auto-approval | Partial | Escalation exists but skips a level and ignores priority; no manager notify (P2-2 redesign, ND-7) |
-| 20 | Partial receipt does not prematurely complete PR | Partial | PR never completes at all today — partial receipt can't complete it, but full receipt doesn't either (P3-6) |
-| 21 | Duplicate Asset creation blocked | Partial | Tag + PO-line guards yes; **serial duplicate not blocked** |
-| 22 | Inventory movement updates balance correctly | Pass* | Row-locked `applyTransaction`, `balanceAfter` ledger |
-| 23 | Asset custodian changes audited | Partial | Transfer yes; update() delta missing (P1-5) |
-| 24 | Actual price used for Asset/Inventory | Pass* | PO `unitPrice` → `purchaseCost` / stock `unitPrice` |
-| 25 | Completion notification with tags/links | Fail | No completion event; GRN notice has counts only (P3-6) |
-| 26 | Existing PR records remain accessible/valid | Pass* | Additive/nullable evolution pattern (§7 Req 18) |
-| 27 | Notification failure does not corrupt state | Pass* | In-app DB write authoritative; Telegram best-effort |
-| 28 | Threshold change does not silently reroute | Partial | Steps frozen + config audited; band re-resolution still live (P2-1) |
+| 1 | Non-IT request skips IT review | Pass | P3-1 (`2d043e2`). Live re-run 2026-12-14: PR-202612-0080 (Office Equipment) `submit()` → 201 `PENDING_APPROVAL`, no IT gate. |
+| 2 | IT request requires technical review | Pass | Live re-run: PR-202612-0081 (IT Equipment) `submit()` → 400 'IT technical review is pending — approval starts once IT approves it'. Gate data on the PR (`itReviewRequired`/`itReviewStatus`, D16). |
+| 3 | IT cannot change Category | Pass | By construction: the IT decision DTO carries only `comment` (`ItReviewDecisionDto`); `signItReview` writes no category. Live: employee (non-IT head) signs IT gate → 403; admin-on-behalf return left the line category `IT Equipment`. Note: category is free text (no master list — D14 partial, see test 10). |
+| 4 | Admin corrects Category with reason + audit | Pass | P2-4 (`e3cb036`). Live re-run: `PATCH .../category` with reason → 200, stored `Office Supplies`; without reason → 400 'A category correction needs a reason'; audit `PURCHASE_REQUEST_CATEGORY_CORRECTED` carries old/new values. |
+| 5 | Requester notified of Category correction | Pass | Same live run: `SUBMITTED` notice to the requester, title 'Category corrected — PR-202612-0086', body names old → new + reason. |
+| 6 | IT rejection returns for revision | Pass | `POST .../it-review/return` (comment mandatory) → `itReviewStatus=RETURNED`, PR stays DRAFT, never terminal REJECT. Live: admin-on-behalf return → 201, status RETURNED. (The workflow RETURN comment is also mandatory since P1-6.) |
+| 7 | Requester revises and resubmits | Partial | Edit DRAFT + resubmit works; live: PATCH after IT return → 200, `revisionNo` bumped to 1, full prior lines preserved in the update audit `oldValue` (D15). Still partial: `update()` **deletes and recreates** the lines (line identity lost) and no changed-fields list is produced — a checker must diff old/new JSON by hand. |
+| 8 | Changed specs trigger IT re-review | Partial | Category is the only trigger: `itGate` compares the category **set** only. Live: after an IT RETURN, editing only the description (same category) re-pends the gate (`itReviewStatus` RETURNED → PENDING) — so re-review does happen, but a spec change on an **APPROVED** gate with an unchanged category set does **not** re-trigger (spec/quantity/price changes are invisible to `itGate`). Spec §11 invalidation mapping is category-only. |
+| 9 | Missing price blocks approval routing | Pass | Live: create without price → 400 'estimated unit price is required …'; `submit()` also 400s on a zero total. |
+| 10 | Missing Category confirmation blocks routing | Absent | No confirmation gate exists: a line with **no category at all** submits fine (live: PR-202612-0088, category NULL → submit 201). D14's confirmed-by/at fields were never built; category is free text. The P2-4 correction-with-reason path exists, but nothing **requires** confirmation before routing. |
+| 11 | Below threshold → Department Head | Pass | Live: 400,000 MMK → `totalLevels=1` (Dept-only band ≤500k). |
+| 12 | Equal to threshold → Department Head only | Pass | Live: exactly 500,000 MMK → `totalLevels=1` (band starts at 500001). |
+| 13 | Above threshold → Dept Head → Branch Head | Pass | ND-2 confirmed + P2-5 (`2066e9a`). Live DB chain above 10M: `DEPARTMENT_HEAD → BRANCH_HEAD → ADMINISTRATION → FINANCE → MANAGEMENT`, `totalLevels=5`. Spec's single threshold maps to the 10M boundary; the live 4 bands are kept by ND-2. |
+| 14 | Missing Department Head uses defined fallback | Pass | P1-4 (`43290e8`): fallback recorded on the document (`fallbackReason`), audited (`REQUEST_ROUTED_FALLBACK`), notified to Admin + requester. Live DB: `PR-202612-0084` — 'No Branch Head is set for this branch — Administration signs the Branch Head step on the branch head's behalf'. Only 'no department' / 'no head at all' block submit. |
+| 15 | Requester cannot approve own request | Pass | Live: employee approve own PR → 403 'You cannot act on your own request'. ND-3 keeps the SYSTEM_ADMIN bypass + Administration auto-sign by business decision, with P2-1 snapshots recording them. |
+| 16 | Comments + role snapshots preserved | Pass | P2-1 (`c1274f3`): every action row writes `roleName`/`workflowId`/`actingForId`. Live DB: SUBMIT row carries `roleName=DEPARTMENT_HEAD`. Comments preserved; INTERNAL rows are withheld from the requester only (D17/P3-8). |
+| 17 | Internal comments hidden from Requester | Pass | P3-8 (`33d0726` + leak fix `d63b464` + UI `2f5d481`/`6a4f070`). Live: PR-202612-0078 employee detail shows only the PUBLIC SUBMIT row; PR-202612-0079 INTERNAL reject → requester notice body is the general line, secret absent from every notice row (DB-verified). Test suite `workflow-comment-visibility.test.ts` 9/9. |
+| 18 | Approval logs cannot be edited/deleted | Pass | Append-only by convention: grep finds no `approvalAction.update/delete/upsert` anywhere in `backend/src`; only `create`/`findMany`. No DB-level guard (no trigger/permission split) — convention only. |
+| 19 | Urgent SLA escalation without auto-approval | Pass | P2-2 (`c402c0c`, ND-7 Urgent-only calendar hours): escalation notifies approvers + requester, never moves the level, never auto-approves; `slaEscalatedLevel` gives one notice per level entry. Legacy L1 cron excludes PURCHASE_REQUEST (defect fix `ade8b86`). Suite `workflow-urgent-sla`. |
+| 20 | Partial receipt does not prematurely complete PR | Pass | P3-6 (`da79fb8` + multi-unit fix `b5b8566`): flip requires every PO FULLY_RECEIVED/CLOSED/CANCELLED, every ordered qty accounted, no registration failure, and supplier + useful life + depreciation filled on **all** units (DISPOSED units excluded). A partial GRN leaves the PR APPROVED. Live proofs PR-202612-0073 / -0077. |
+| 21 | Duplicate Asset creation blocked | Partial | P3-3 (`eea95ed`): tag + PO-line guards and the serial rule. Live: second asset with `PROBE-SER-DUP-1` → 409. Still partial: `assertSerialFree` is check-then-insert with **no unique constraint** on `serialNumber` (schema: plain nullable String) — two concurrent creates can both pass the check. |
+| 22 | Inventory movement updates balance correctly | Pass | Row-locked `applyTransaction` writes `balanceAfter` on every transaction row; suite `inventory-asset-issue` green in the 101/101 gate. |
+| 23 | Asset custodian changes audited | Pass | P1-5 (`df0bf53`): custodian-only edit writes a CUSTODY movement (`fromCustodian`/`toCustodian`, D8); a location move carries the custody delta; audit old/new include custodian. Suite `assets` 36/36. |
+| 24 | Actual price used for Asset/Inventory | Pass | PO `unitPrice` → asset `purchaseCost` / stock `unitPrice`; P3-5 disposition paths keep actuals per GRN line. Suites `purchase-orders` + `inventory-asset-issue` green. |
+| 25 | Completion notification with tags/links | Pass | P3-6: the APPROVED→COMPLETED flip sends one `PR_COMPLETED` notice with asset tags and the `/requests/<id>` link; conditional `updateMany where status='APPROVED'` makes it fire once. Live: PR-202612-0077 → COMPLETED, exactly one notice. |
+| 26 | Existing PR records remain accessible/valid | Pass | All schema changes additive/nullable (D-item migrations); old action rows (NULL visibility) render as before; pre-existing Testing PRs still readable (all 101 gate suites + live probes above ran against old and new rows alike). |
+| 27 | Notification failure does not corrupt state | Pass | In-app DB write is authoritative; Telegram mirror is `.catch()`-logged best-effort (`notifications.service.ts` — mirror failures warn, never throw into the transition). |
+| 28 | Threshold change does not silently reroute | Pass | P2-1: `workflowId` frozen on the document at submit + `levelEnteredAt` stamped; live detail returns the frozen chain name/band (`Purchase Request — up to 500,000 MMK`) and re-reads show no drift. Band **config** edits are audited by workflow-admin. Note: a not-yet-submitted DRAFT still resolves its band live at submit time (by design). |
 
-**Revised counts against the specification:** of 28 acceptance tests —
-Pass* 9 (9, 11, 12, 15, 18, 22, 24, 26, 27), Partial 9 (6, 7, 14, 16, 19, 20, 21, 23, 28),
-Fail 3 (13, 17, 25), Absent 7 (1, 2, 3, 4, 5, 8, 10). 9 + 9 + 3 + 7 = 28. The build order
-in §13.5 remains: P1 hardening (incl. new P1-6 cancel defect) → P2-1
-snapshots/frozen routing → P2-2 SLA redesign → P3-1 parallel gates →
-P3-6 completion → P3-7 disposition. **Still stop-before-implementation:**
-no item in §13.5 is started without approval of ND-1…ND-8.
+**Revised counts against the specification (re-run 2026-12-14, Testing build `6a4f070`):** of 28 acceptance tests — Pass 24 (1, 2, 3, 4, 5, 6, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 23, 24, 25, 26, 27, 28), Partial 3 (7, 8, 21), Absent 1 (10). 24 + 3 + 1 = 28. The three partials are narrow: test 7 loses line identity on edit (delete/recreate) with no changed-fields list; test 8's re-review trigger reads category only, so spec/quantity/price edits on an APPROVED gate do not re-trigger; test 21's serial guard is check-then-insert with no DB unique constraint. Test 10 (category confirmation gate) is the one absent item — D14 master/confirmation fields were never built. Build record: §13.9 (P1-1 … P3-8 all DONE-TESTING, gate 101/101). **Still stop-before-production:** no task deploys to Production :80 until the business approves (§13.9 rule 6).
+(Supersedes the 2026-12-13 audit counts: Pass* 9 / Partial 9 / Fail 3 / Absent 7.)
 
 ### 13.8 Decision log (business answers, 2026-12-13)
 
@@ -1290,7 +1281,41 @@ deploy until the business approves.
 Testing verified, Production verified, and this row filled with commit
 and dates. A task is not done on code alone.
 
-### 13.10 Plan vs code review (2026-12-13, read-only)
+### 13.10 Plan vs code review (re-run 2026-12-14, Testing build `6a4f070`)
+
+Re-checked against code at HEAD `8bf62ea` and the live Testing :8030 build `6a4f070`
+(health 200). The 2026-12-13 review below the line is superseded: every §13.9 task
+P1-1 … P3-8 is implemented, gate-green (101/101) and live-proven on Testing. New evidence
+was gathered by API probes (PR create/submit/approve/reject/IT-return, category correction,
+serial duplicate) and direct DB reads; production :80 still runs `266739b` ("unknown" build
+string, started 2026-12-14) and was not touched.
+
+| Check | Plan says | Code / live now | Match |
+|---|---|---|---|
+| P1-1 Purpose/Unit/requiredDate | DTO+service mandatory | `validatePrHeader` + Unit in `normalizeItems`; smoke: no-Purpose/no-Unit/past-date 400 | Yes |
+| P1-6 RETURN comment + cancel reason | comment mandatory; post-approval cancel = Admin + reason | `returnToRequester` throws without a comment; `cancelApproved` PR route Admin-only with stored reason | Yes |
+| P2-2 Escalation | Urgent-only SLA, no level skip | Legacy cron excludes `PURCHASE_REQUEST` (`docType: { not: 'PURCHASE_REQUEST' }` + defensive skip); Urgent SLA notifies, keeps level | Yes |
+| ND-3 SYSTEM_ADMIN bypass kept | Decision: keep | Bypass present and now snapshot-recorded (`roleName`/`actingForId` on every action) | Yes |
+| P2-4 Category fields | per-line category, Admin confirm/correct | `PurchaseRequestItem.category` free text (D6); correction requires reason, audits old/new, notifies requester. No master list / confirmed-by fields (D14 partial) | Partial |
+| P3-3 Asset fields | supplier/usefulLife/depreciation before completion | Present on `assets` (D12); `maybeCompletePr` blocks completion until filled on all units | Yes |
+| ND-4/ND-6 Currency/Warehouse | single MMK currency; D13 only if 2nd store | Warehouse: single named store (P3-7), no table — by decision. Currency: still implicit — no `procurement.currency` setting/code (D19 partial) | Partial |
+| P2-1 Snapshots | role/workflowId snapshots + frozen routing | Written on every action incl. auto-sign/escalation; `workflowId` frozen at submit | Yes |
+| ND-5 Email | provider + queue + retry built | `notifications-email` suite green; config default off/masked; SMTP relay configured at build time by decision | Yes |
+| Stage names (ND-8/D16) | PR stage field + UI names | **Not built**: no `stage`/`stageEnteredAt` on `PurchaseRequest`; UI shows the shared enum. `itReview*` gate fields exist (D16 partial) | No |
+| IT re-review trigger (test 8) | spec change invalidation mapping | `itGate` compares category sets only — spec/qty/price edits on an APPROVED gate do not re-trigger | Partial |
+| Serial uniqueness (test 21) | duplicate blocked | Service check + 409 live; **no DB unique constraint** — concurrent creates can race | Partial |
+| Implementation record §13.9 | all NOT STARTED (2026-12-13) | P1-1 … P3-8 all DONE-TESTING, gate 101/101, Testing build `6a4f070`; **zero DONE-PRODUCTION** — production deploy still awaits business approval | Superseded |
+
+**Plan risks re-checked (2026-12-14):**
+
+1. §8 risk 1 — headless chain deadlock: closed by P1-4 (submit guard + recorded fallback).
+2. §8 risk 2 — escalation: closed for PRs by P2-2 + the `ade8b86` exclusion; the generic L1 cron still runs for cars/rooms/supplies by design (ND-7 clarification).
+3. §13 S-14.2 — cancel APPROVED PR: closed by P1-6 (Admin + reason + commitment check).
+4. `update()` still deletes and recreates PR lines (`procurement.service.ts` `deleteMany`) — revision snapshot (D15) is built (full prior lines in audit `oldValue`, `revisionNo`), but line identity is still lost and no changed-fields list is emitted (test 7 Partial).
+
+**Conclusion:** Plan §11 + §13.5 + §13.9 is implemented on Testing; §13.7 now reads 24 Pass / 3 Partial / 1 Absent. Remaining work is narrow and named: category-confirmation gate (test 10), spec-edit re-review trigger (test 8), changed-fields list + line identity (test 7), serial unique constraint (test 21), ND-8 stage field, D19 currency setting — and the business-approved Production deploy, which no task has reached. This review changed no code.
+
+### 13.10 (superseded) Plan vs code review (2026-12-13, read-only)
 
 Re-checked against code at HEAD `5aa4daa`. Testing `:8030` and Production
 `:80` both still report build `266739b`. Only this report file is untracked.
