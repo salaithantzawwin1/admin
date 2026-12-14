@@ -354,11 +354,18 @@ export class AssetsService {
     if (movementType) {
       await this.move(id, movementType, updated.locationId, updated.locationId, `Status ${asset.status} → ${updated.status}`, actor);
     }
+    // P1-5: a custodian handover without a location change is still a move of
+    // custody, so it gets its own timeline row carrying who held it before/after.
+    if ((asset.custodian ?? null) !== (updated.custodian ?? null) && asset.locationId === updated.locationId) {
+      await this.move(id, 'CUSTODY', updated.locationId, updated.locationId,
+        `Custodian ${asset.custodian || '—'} → ${updated.custodian || '—'}`, actor,
+        { fromCustodian: asset.custodian, toCustodian: updated.custodian });
+    }
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'ASSET_UPDATED', module: 'ASSETS', recordId: id,
-      oldValue: { status: asset.status, locationId: asset.locationId, name: asset.name, assetCode: asset.assetCode, specs: asset.specs },
-      newValue: { status: updated.status, locationId: updated.locationId, name: updated.name, assetCode: updated.assetCode, specs: updated.specs },
+      oldValue: { status: asset.status, locationId: asset.locationId, name: asset.name, assetCode: asset.assetCode, custodian: asset.custodian, specs: asset.specs },
+      newValue: { status: updated.status, locationId: updated.locationId, name: updated.name, assetCode: updated.assetCode, custodian: updated.custodian, specs: updated.specs },
     });
     return updated;
   }
@@ -378,7 +385,8 @@ export class AssetsService {
       },
       include: { location: true },
     });
-    await this.move(id, 'TRANSFER', asset.locationId, updated.locationId, data.note?.trim() || undefined, actor);
+    await this.move(id, 'TRANSFER', asset.locationId, updated.locationId, data.note?.trim() || undefined, actor,
+      { fromCustodian: asset.custodian, toCustodian: updated.custodian });
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'ASSET_TRANSFERRED', module: 'ASSETS', recordId: id,
@@ -902,11 +910,14 @@ export class AssetsService {
       .join('; ');
   }
 
-  private async move(assetId: string, type: string, fromLocationId: string | null, toLocationId: string | null, note: string | undefined, actor: Actor) {
+  private async move(assetId: string, type: string, fromLocationId: string | null, toLocationId: string | null, note: string | undefined, actor: Actor,
+    custody: { fromCustodian?: string | null; toCustodian?: string | null } = {}) {
     await this.prisma.assetMovement.create({
       data: {
         assetId, type, fromLocationId: fromLocationId || undefined, toLocationId: toLocationId || undefined,
         note, createdById: actor.userId,
+        fromCustodian: custody.fromCustodian ?? undefined,
+        toCustodian: custody.toCustodian ?? undefined,
       },
     });
   }

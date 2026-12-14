@@ -79,6 +79,8 @@ interface MovementRow {
   createdAt: string;
   fromLocation?: { name: string } | null;
   toLocation?: { name: string } | null;
+  fromCustodian?: string | null;
+  toCustodian?: string | null;
   createdBy?: { username: string } | null;
 }
 
@@ -1437,6 +1439,11 @@ export default function Assets() {
                         ? ` — ${m.fromLocation?.name ?? '—'} → ${m.toLocation?.name ?? '—'}`
                         : ''}
                     </span>
+                    {(m.fromCustodian || m.toCustodian) && m.fromCustodian !== m.toCustodian && (
+                      <span className="text-gray-500">
+                        {` — custodian: ${m.fromCustodian || '—'} → ${m.toCustodian || '—'}`}
+                      </span>
+                    )}
                     {m.note && <div className="text-xs text-gray-400">{m.note}</div>}
                   </div>
                   <div className="text-right text-xs text-gray-400 shrink-0">

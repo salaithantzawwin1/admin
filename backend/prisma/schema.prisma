@@ -1913,6 +1913,10 @@ model AssetMovement {
   type           String // REGISTER / TRANSFER / DISPOSE / RESTORE / MAINTENANCE
   fromLocationId String?   @db.Uuid
   toLocationId   String?   @db.Uuid
+  // P1-5 custody snapshot (D8): who held the asset before/after this move, so
+  // a handover reads straight off the asset timeline without extra lookups
+  fromCustodian  String?
+  toCustodian    String?
   note           String?
   createdById    String    @db.Uuid
   createdAt      DateTime  @default(now())

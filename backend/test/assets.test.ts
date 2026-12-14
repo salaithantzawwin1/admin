@@ -291,6 +291,16 @@ async function main() {
     assert.strictEqual(env.movements.filter((m) => m.type === 'TRANSFER').length, 0);
     await svc.update(asset.id, { custodian: 'U Aung' }, ACTOR);
     assert.strictEqual(env.movements.filter((m) => m.type === 'TRANSFER').length, 0);
+    // P1-5: the handover is a CUSTODY movement carrying before/after custodian
+    const custody = env.movements.filter((m) => m.type === 'CUSTODY');
+    assert.strictEqual(custody.length, 1, 'custodian-only edit writes a CUSTODY movement');
+    assert.strictEqual(custody[0].fromCustodian ?? null, null);
+    assert.strictEqual(custody[0].toCustodian, 'U Aung');
+    // …and the asset audit shows the custodian delta, not just status/location
+    const handover = env.audits.at(-1);
+    assert.strictEqual(handover.action, 'ASSET_UPDATED');
+    assert.strictEqual(handover.oldValue.custodian ?? null, null);
+    assert.strictEqual(handover.newValue.custodian, 'U Aung');
     // unknown status rejected
     await assert.rejects(() => svc.update(asset.id, { status: 'BOGUS' }, ACTOR), /Unknown asset status/);
   });
