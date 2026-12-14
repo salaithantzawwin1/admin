@@ -300,6 +300,11 @@ export function RichTextEditor({
     if (!root) return;
     const resolveSrc = onImageSrc ?? mintPreviewUrl;
     const resolve = () => {
+      // Keyboard picture select: every picture in the editor is Tab-reachable,
+      // including ticketed ones the filter below skips.
+      for (const img of root.querySelectorAll('img')) {
+        if (img.getAttribute('tabindex') !== '0') img.setAttribute('tabindex', '0');
+      }
       const imgs = [...root.querySelectorAll('img')].filter((img) => {
         const src = img.getAttribute('src') ?? '';
         if (src.includes('?ticket=')) return false; // already ticketed: never re-mint (400)
@@ -345,6 +350,13 @@ export function RichTextEditor({
   useEffect(() => {
     if (ref.current && !synced.current) {
       ref.current.innerHTML = value || '';
+      // Keyboard picture select: make every picture Tab-reachable. This is
+      // inert-safe (innerHTML is set once here by design; the tabindex
+      // attribute itself never fetches) and emit() strips nothing here —
+      // tabindex is not in the saved body because the server drops it.
+      for (const img of ref.current.querySelectorAll('img')) {
+        img.setAttribute('tabindex', '0');
+      }
       synced.current = true;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -513,9 +525,41 @@ export function RichTextEditor({
   const selectImage = (img: HTMLImageElement | null) => {
     if (selectedImg && selectedImg.isConnected) {
       selectedImg.style.outline = '';
+      selectedImg.removeAttribute('aria-pressed');
     }
     setSelectedImg(img);
-    if (img) img.style.outline = '2px solid #2563eb';
+    if (img) {
+      img.style.outline = '2px solid #2563eb';
+      img.setAttribute('aria-pressed', 'true');
+    }
+  };
+
+  // Keyboard picture select: pictures carry tabindex="0" (set in the mount
+  // pass and by the watcher below), so Tab reaches them. Enter/Space then
+  // selects the focused picture and opens the image controls; ArrowUp/
+  // ArrowDown move focus to the previous/next picture. The event target is
+  // the picture itself, never a caption input or a toolbar control.
+  const onImgKeyDown = (e: React.KeyboardEvent) => {
+    const t = e.target as HTMLElement;
+    if (t.tagName !== 'IMG') return;
+    const img = t as HTMLImageElement;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      selectImage(img);
+      saveSelection();
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const root = ref.current;
+      if (!root) return;
+      const imgs = [...root.querySelectorAll('img')];
+      const i = imgs.indexOf(img);
+      const next = e.key === 'ArrowDown' ? imgs[i + 1] : imgs[i - 1];
+      if (next) {
+        e.preventDefault();
+        next.focus();
+      }
+    }
   };
 
   const wrapFigure = (img: HTMLImageElement) => {
@@ -645,8 +689,10 @@ export function RichTextEditor({
       .filter((f): f is File => !!f);
   };
 
-  const onImgKeyDown = (e: React.KeyboardEvent) => {
-    // typing in the Caption box (or picking a Font) must never delete the image
+  // Escape/Delete/Backspace for a selected picture. Runs on the wrapper
+  // div (not the contentEditable): typing in the Caption box (or picking a
+  // Font) must never delete the image.
+  const onImgEscapeOrDelete = (e: React.KeyboardEvent) => {
     const t = e.target as HTMLElement;
     if (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA') return;
     if (e.key === 'Escape' && selectedImg) {
@@ -676,7 +722,7 @@ export function RichTextEditor({
   }, [apiRef]);
 
   return (
-    <div className="border border-gray-300 rounded-lg focus-within:border-blue-400 bg-white" onKeyDown={onImgKeyDown}>
+    <div className="border border-gray-300 rounded-lg focus-within:border-blue-400 bg-white" onKeyDown={onImgEscapeOrDelete}>
       <div className="sticky top-0 z-10 flex items-center gap-0.5 flex-wrap px-1.5 py-1 border-b border-gray-200 bg-gray-50 rounded-t-lg">
         <ToolBtn label={<b>B</b>} title="Bold" onClick={() => cmd('bold')} />
         <ToolBtn label={<i>I</i>} title="Italic" onClick={() => cmd('italic')} />
@@ -991,6 +1037,7 @@ export function RichTextEditor({
           const img = (e.target as HTMLElement).closest('img') as HTMLImageElement | null;
           selectImage(img);
         }}
+        onKeyDown={onImgKeyDown}
       />
     </div>
   );

@@ -257,15 +257,22 @@ production). Production deploy still needs separate approval.**
     rows and "A Size..." stays visible and tappable; no horizontal
     clipping of the picker.
   - `fontsize-qa-reader-my.png`: manual reader shows Myanmar text
-    (with diacritics, e.g. "ချိတ်ဆက်ရပါမည်") rendering correctly.
+    (with diacritics) rendering correctly.
   - Checklist comparison: desktop + 390px phone — pass; Myanmar
     diacritics in the reader — pass; picture float/widths — not
     re-checked here (unchanged by this commit; reader figure is
-    `float: left` at 40% on `telegram-bot`); keyboard picture select
-    (Tab to the picture, Enter/Space, arrows) — not applicable to
-    this change and not verified (pictures are selected by click;
-    the image carries no tabindex). Before/after pair: this commit
-    adds the picker, so the screenshots above are the "after" state.
+    `float: left` at 40% on `telegram-bot`). Before/after pair: this
+    commit adds the picker, so the screenshots above are the
+    "after" state.
+- Keyboard picture select is now implemented: Tab reaches a picture
+  (tabindex="0"), Enter/Space selects it and opens the image
+  controls, ArrowUp/ArrowDown move focus between pictures, Escape
+  clears the selection. Verified on :8030 (manual `telegram-bot`
+  editor): the picture carries tabindex="0"; Enter and Space both
+  select it (outline + aria-pressed=true, caption box and
+  float/width controls appear); focus stays on the picture. The
+  server sanitizer drops the tabindex attribute, so saved bodies
+  are unchanged.
 
 ## Manual QA checklist (for every UI commit, with screenshots)
 
