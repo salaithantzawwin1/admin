@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { api, hasPermission } from '../api';
-import { Badge, Button, Card, Empty, Input, PageHeader, Select } from '../components/ui';
+import { Badge, Button, Card, Empty, Input, PageHeader } from '../components/ui';
 import { CarPanel, ExpenseList } from '../components/CarPanel';
 import { MeetingRoomPanel } from '../components/MeetingRoomPanel';
 import { PurchaseRequestPanel } from '../components/PurchaseRequestPanel';
@@ -83,9 +83,10 @@ export default function RequestDetail() {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState('');
   const [comment, setComment] = useState('');
-  // P3-8 (D17): comment visibility for approve/reject. PUBLIC is the default;
-  // INTERNAL hides the comment from the requester (history + reject notice).
-  const [commentVisibility, setCommentVisibility] = useState<'PUBLIC' | 'INTERNAL'>('PUBLIC');
+  // P3-8 (D17): tick to hide the comment from the requester on approve/reject.
+  // Unticked (the default) is PUBLIC. Return never sends it: the server keeps
+  // a RETURN comment visible, because it is the revision instruction.
+  const [internalComment, setInternalComment] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   // detail tabs under the trip panel: Expenses / Approval History / Attachments.
   // Default: Expenses once the trip started, Approval History while pending.
@@ -191,14 +192,16 @@ export default function RequestDetail() {
     try {
       await api(`/requests/${id}/${action}`, {
         method: 'POST',
-        // P3-8: send the visibility only with approve/reject. RETURN always
-        // stays PUBLIC on the server (it is the revision instruction).
-        body: action === 'approve' || action === 'reject'
-          ? { comment: comment || undefined, commentVisibility }
-          : { comment: comment || undefined },
+        body: {
+          comment: comment || undefined,
+          // P3-8: only approve/reject carry a visibility; PUBLIC is the server default.
+          ...((action === 'approve' || action === 'reject') && internalComment
+            ? { commentVisibility: 'INTERNAL' as const }
+            : {}),
+        },
       });
       setComment('');
-      setCommentVisibility('PUBLIC');
+      setInternalComment(false);
       load();
     } catch (e) {
       const block = budgetBlockFrom(e);
@@ -348,23 +351,15 @@ export default function RequestDetail() {
                     value={comment}
                     onChange={(e) => setComment(e.target.value)}
                   />
-                  {/* P3-8 (D17): PUBLIC = the requester sees the comment; INTERNAL
-                      = only approvers/other viewers see it. Applies to Approve
-                      and Reject. Return is always visible to the requester. */}
-                  <Select
-                    className="mt-2"
-                    aria-label="Comment visibility"
-                    value={commentVisibility}
-                    onChange={(e) => setCommentVisibility(e.target.value === 'INTERNAL' ? 'INTERNAL' : 'PUBLIC')}
-                  >
-                    <option value="PUBLIC">Public — requester can see this comment</option>
-                    <option value="INTERNAL">Internal — hide from requester</option>
-                  </Select>
-                  {commentVisibility === 'INTERNAL' && (
-                    <p className="mt-1 text-xs text-amber-700">
-                      Internal: the requester will not see this comment in the history or the reject notice.
-                    </p>
-                  )}
+                  <label className="mt-2 flex items-center gap-2 text-sm text-gray-700">
+                    <input
+                      type="checkbox"
+                      className="rounded accent-amber-600"
+                      checked={internalComment}
+                      onChange={(e) => setInternalComment(e.target.checked)}
+                    />
+                    Internal comment — hide from requester
+                  </label>
                 </>
               )}
             </Card>
