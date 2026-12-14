@@ -343,10 +343,10 @@ export class ProcurementService {
    * line's category. Blank categories never trigger it (today's behaviour).
    */
   private itReviewTrigger(categories: (string | null | undefined)[]): boolean {
-    return categories.some((c) => {
-      const t = (c ?? '').trim();
-      return /^it\b/i.test(t) || /\bIT\b/.test(t);
-    });
+    // one pattern, case-insensitive anywhere in the category: "IT
+    // Equipment", "office it supplies" and "IT-hardware" all pend the gate;
+    // "Stationery" and "Hospitality" do not (no standalone IT word).
+    return categories.some((c) => /\bit\b/i.test((c ?? '').trim()));
   }
 
   /**

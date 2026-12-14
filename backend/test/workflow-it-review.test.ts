@@ -227,7 +227,10 @@ async function main() {
     const trig = (cats: (string | null)[]) => (svc as any).itGate(null, cats.map((category) => ({ category })));
     assert.deepStrictEqual(trig(['IT Equipment']), { itReviewRequired: true, itReviewStatus: 'PENDING' });
     assert.deepStrictEqual(trig(['it hardware']), { itReviewRequired: true, itReviewStatus: 'PENDING' });
+    // lowercase IT mid-phrase now matches too (one case-insensitive pattern)
+    assert.deepStrictEqual(trig(['office it supplies']), { itReviewRequired: true, itReviewStatus: 'PENDING' });
     assert.deepStrictEqual(trig(['Stationery']), { itReviewRequired: false, itReviewStatus: 'NOT_REQUIRED' });
+    assert.deepStrictEqual(trig(['Hospitality']), { itReviewRequired: false, itReviewStatus: 'NOT_REQUIRED' });
     assert.deepStrictEqual(trig([null]), { itReviewRequired: false, itReviewStatus: 'NOT_REQUIRED' });
   });
 
