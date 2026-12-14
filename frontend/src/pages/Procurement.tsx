@@ -385,6 +385,13 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
   const [items, setItems] = useState<DraftItem[]>([emptyItem()]);
   // "I don't know the prices" — Administration fills the estimates first
   const [askForPricing, setAskForPricing] = useState(false);
+  // P1-2: the Administration setting decides whether a requester may price lines
+  const [requesterPricing, setRequesterPricing] = useState(true);
+  useEffect(() => {
+    api<{ requesterPricing: boolean }>('/procurement/settings')
+      .then((s) => setRequesterPricing(s.requesterPricing !== false))
+      .catch(() => setRequesterPricing(true)); // a read failure must not block the form
+  }, []);
   // catalog rows carry the last paid price, so most lines need no typing
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   // optional OSR link — the purchase then shows up on that supply request
@@ -447,13 +454,15 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
   const total = items.reduce((sum, it) => sum + (Number(it.estimatedUnitPrice) || 0) * (Number(it.quantity) || 0), 0);
   const reasonNeeded = purchaseType === 'EMERGENCY' || purchaseType === 'DIRECT';
   const missingPrice = pricingPending(items);
+  // prices off for requesters, or the requester asked: Administration estimates first
+  const needsAdminPrice = askForPricing || !requesterPricing;
   // P1-1: Purpose always, Unit on every line, Required date for URGENT (and
   // never before today) — mirrors the backend rule so the error shows here.
   const todayISO = new Date().toISOString().slice(0, 10);
   const urgent = priority === 'URGENT';
   const valid =
     items.length > 0 &&
-    items.every((it) => it.description.trim() && it.unit.trim() && Number(it.quantity) >= 1 && (askForPricing || Number(it.estimatedUnitPrice) > 0)) &&
+    items.every((it) => it.description.trim() && it.unit.trim() && Number(it.quantity) >= 1 && (needsAdminPrice || Number(it.estimatedUnitPrice) > 0)) &&
     justification.trim().length > 0 &&
     (!urgent || (requiredDate && requiredDate >= todayISO)) &&
     (!requiredDate || requiredDate >= todayISO) &&
@@ -473,18 +482,19 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
           budgetCode: budgetCode.trim() || undefined,
           justification: justification.trim(),
           sourceSupplyRequestId: sourceOsr || undefined,
-          askForPricing: askForPricing || undefined,
+          askForPricing: needsAdminPrice || undefined,
           items: items.map((it) => ({
             description: it.description.trim(),
             quantity: Number(it.quantity),
             unit: it.unit.trim(),
-            estimatedUnitPrice: Number(it.estimatedUnitPrice) > 0 ? Number(it.estimatedUnitPrice) : undefined,
+            estimatedUnitPrice:
+              requesterPricing && Number(it.estimatedUnitPrice) > 0 ? Number(it.estimatedUnitPrice) : undefined,
           })),
         },
       });
       if (!thenSubmitForApproval) {
         toast(`PR ${created.docNumber} saved as draft`);
-      } else if (askForPricing && missingPrice) {
+      } else if (needsAdminPrice && missingPrice) {
         await api(`/procurement/requests/${created.id}/request-pricing`, { method: 'POST' });
         toast(`PR ${created.docNumber} sent to Administration for pricing`);
       } else {
@@ -539,17 +549,23 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
                 <Input placeholder="Unit *" value={it.unit} onChange={(e) => setItem(idx, { unit: e.target.value })} />
               </div>
               <div className="col-span-4 md:col-span-4">
-                <Input
-                  type="number"
-                  min={0}
-                  required={!askForPricing}
-                  placeholder={askForPricing ? 'Price — Administration' : 'Unit price *'}
-                  title={askForPricing
-                    ? 'Optional here — Administration sets the estimate before approval'
-                    : 'Estimated unit price in Kyat — required: the approval chain is chosen from the estimated total'}
-                  value={it.estimatedUnitPrice}
-                  onChange={(e) => setItem(idx, { estimatedUnitPrice: e.target.value })}
-                />
+                {requesterPricing ? (
+                  <Input
+                    type="number"
+                    min={0}
+                    required={!needsAdminPrice}
+                    placeholder={needsAdminPrice ? 'Price — Administration' : 'Unit price *'}
+                    title={needsAdminPrice
+                      ? 'Optional here — Administration sets the estimate before approval'
+                      : 'Estimated unit price in Kyat — required: the approval chain is chosen from the estimated total'}
+                    value={it.estimatedUnitPrice}
+                    onChange={(e) => setItem(idx, { estimatedUnitPrice: e.target.value })}
+                  />
+                ) : (
+                  <div className="text-xs text-gray-500 py-2" title="Administration sets every estimate (Settings → Procurement)">
+                    Priced by Administration
+                  </div>
+                )}
               </div>
               <div className="col-span-12 md:col-span-1 flex justify-end">
                 <Button variant="danger" title={`Remove item ${idx + 1}`} onClick={() => setItems((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev))}>
@@ -567,17 +583,23 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <label className="flex items-center gap-2 text-xs text-gray-600">
-              <input
-                type="checkbox"
-                checked={askForPricing}
-                onChange={(e) => setAskForPricing(e.target.checked)}
-              />
-              I don't know the prices — ask Administration to estimate
-            </label>
-            {askForPricing && missingPrice && <span className="text-xs text-gray-400">↳ prices filled by procurement before approval</span>}
+            {requesterPricing ? (
+              <label className="flex items-center gap-2 text-xs text-gray-600">
+                <input
+                  type="checkbox"
+                  checked={askForPricing}
+                  onChange={(e) => setAskForPricing(e.target.checked)}
+                />
+                I don't know the prices — ask Administration to estimate
+              </label>
+            ) : (
+              <span className="text-xs text-gray-500">
+                Administration sets every price — this request goes to them before approval.
+              </span>
+            )}
+            {needsAdminPrice && missingPrice && <span className="text-xs text-gray-400">↳ prices filled by procurement before approval</span>}
           </div>
-          {missingPrice && !askForPricing && (
+          {missingPrice && !needsAdminPrice && (
             <div className="text-xs text-amber-700">
               Every line needs an estimated unit price — the approval chain is chosen from the estimated total.
               If you don't know it, tick “ask Administration to estimate”.
@@ -654,7 +676,7 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
 
       <div className="sticky bottom-0 -mx-5 px-5 py-3 mt-4 flex flex-wrap gap-2 justify-end bg-white border-t border-gray-100 rounded-b-xl">
         <Button disabled={!valid || busy} onClick={() => submit(true)}>
-          {busy ? 'Submitting…' : askForPricing && missingPrice ? 'Send for pricing' : 'Submit for Approval'}
+          {busy ? 'Submitting…' : needsAdminPrice && missingPrice ? 'Send for pricing' : 'Submit for Approval'}
         </Button>
         <Button variant="ghost" disabled={!valid || busy} onClick={() => submit(false)}>
           Save as Draft

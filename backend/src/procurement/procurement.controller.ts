@@ -1,12 +1,13 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { RequirePermissions } from '../auth/permissions.guard';
+import { AnyPermission, RequirePermissions } from '../auth/permissions.guard';
 import { PERMISSIONS } from '../auth/permissions';
 import { PermissionsService } from '../auth/permissions.service';
 import { ProcurementService, CreatePrInput } from './procurement.service';
+import { ProcurementSettingsService, ProcurementUiSettings } from './procurement-settings.service';
 import { Actor } from '../org/org.service';
 
 export class PrItemDto {
@@ -81,6 +82,11 @@ class UpdateAccountDto {
   @IsOptional() @IsBoolean() active?: boolean;
 }
 
+/** Req 1 (P1-2) — PR form settings. Default ON = today's behaviour. */
+class ProcurementSettingsDto {
+  @IsOptional() @IsBoolean() requesterPricing?: boolean;
+}
+
 class AddRfqVendorDto {
   @IsString() supplierId!: string;
   @IsOptional() @IsInt() @Min(0) priority?: number;
@@ -126,6 +132,7 @@ export class ProcurementController {
   constructor(
     private procurement: ProcurementService,
     private permissions: PermissionsService,
+    private settings: ProcurementSettingsService,
   ) {}
 
   private actor(req): Actor {
@@ -172,6 +179,20 @@ export class ProcurementController {
   @Get('asset-locations')
   assetLocations() {
     return this.procurement.listAssetLocations();
+  }
+
+  // ---------- PR form settings (design §5) ----------
+  /** Any signed-in user may read them — the PR form shapes itself from this. */
+  @Get('settings')
+  getSettings(): Promise<ProcurementUiSettings> {
+    return this.settings.get();
+  }
+
+  /** Administration (procurement.manage) or a settings admin may change them. */
+  @Put('settings')
+  @AnyPermission([PERMISSIONS.USERS_MANAGE], [PERMISSIONS.PROCUREMENT_MANAGE])
+  setSettings(@Req() req, @Body() body: ProcurementSettingsDto): Promise<ProcurementUiSettings> {
+    return this.settings.update(body, this.actor(req));
   }
 
   // ---------- chart of accounts CRUD (Settings → Accounts) ----------

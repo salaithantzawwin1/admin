@@ -7,6 +7,7 @@ import { normalizePurchaseType } from './purchase-types';
 import { PermissionsService } from '../auth/permissions.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { WorkflowService } from '../workflow/workflow.service';
+import { ProcurementSettingsService } from './procurement-settings.service';
 
 /** Every WorkflowStatus value — the only statuses /procurement/requests filters by. */
 const DOC_STATUSES = [
@@ -58,7 +59,26 @@ export class ProcurementService {
     private permissions: PermissionsService,
     private notifications: NotificationsService,
     private workflow: WorkflowService,
+    private settings: ProcurementSettingsService,
   ) {}
+
+  /**
+   * Req 1 (P1-2): the global setting decides whether the requester may type
+   * prices. OFF = Administration estimates every line, so a request that still
+   * carries prices is refused (silently dropping them would hide the mistake).
+   * Returns whether requester pricing is allowed.
+   */
+  private async requesterPricingAllowed(items: PrItemInput[], trusted: boolean): Promise<boolean> {
+    if (trusted) return true;
+    if (await this.settings.requesterPricingEnabled()) return true;
+    const priced = items.find((i) => Number(i.estimatedUnitPrice) > 0);
+    if (priced) {
+      throw new BadRequestException(
+        `Requesters cannot set prices — Administration estimates them (line: ${priced.description})`,
+      );
+    }
+    return false;
+  }
 
   /**
    * Spec S3/S3.1 (P1-1): Purpose/justification is always mandatory. For URGENT
@@ -422,8 +442,9 @@ export class ProcurementService {
   }
 
   /** Creates a PR as a workflow document (DRAFT). The requester submits it via the standard POST /requests/:id/submit afterwards — same flow as car and meeting-room requests. */
-  async create(data: CreatePrInput, actor: Actor) {
-    const items = this.normalizeItems(data.items, data.askForPricing !== true);
+  async create(data: CreatePrInput, actor: Actor, opts: { trustedPricing?: boolean } = {}) {
+    const pricingAllowed = await this.requesterPricingAllowed(data.items, opts.trustedPricing === true);
+    const items = this.normalizeItems(data.items, data.askForPricing !== true && pricingAllowed);
     // link back to the supply request this PR is buying for — a dangling id
     // would make the traceability chain lie, so refuse it here
     if (data.sourceSupplyRequestId) {
@@ -491,13 +512,14 @@ export class ProcurementService {
   }
 
   /** Edit a PR draft — owner only, only while DRAFT, replaces the items wholesale. */
-  async update(requestId: string, data: CreatePrInput, actor: Actor) {
+  async update(requestId: string, data: CreatePrInput, actor: Actor, opts: { trustedPricing?: boolean } = {}) {
     const request = await this.prisma.requestDocument.findUnique({ where: { id: requestId } });
     if (!request || request.docType !== 'PURCHASE_REQUEST') throw new NotFoundException('Purchase request not found');
     if (request.requesterId !== actor.userId) throw new ForbiddenException('Not your request');
     if (request.status !== 'DRAFT') throw new BadRequestException('Only DRAFT purchase requests can be edited');
 
-    const items = this.normalizeItems(data.items, data.askForPricing !== true);
+    const pricingAllowed = await this.requesterPricingAllowed(data.items, opts.trustedPricing === true);
+    const items = this.normalizeItems(data.items, data.askForPricing !== true && pricingAllowed);
     const pr = await this.prisma.purchaseRequest.findUnique({ where: { requestId } });
     if (!pr) throw new NotFoundException('Purchase request not found');
     const previousItemCount = await this.prisma.purchaseRequestItem.count({ where: { purchaseRequestId: pr.id } });
@@ -580,6 +602,8 @@ export class ProcurementService {
         items,
       },
       actor,
+      // the draft already carries vendor prices — Administration, not a requester
+      { trustedPricing: true },
     );
   }
 

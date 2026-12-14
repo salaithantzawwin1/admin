@@ -3,11 +3,12 @@ import { AuthModule } from '../auth/auth.module';
 import { WorkflowModule } from '../workflow/workflow.module';
 import { ProcurementController } from './procurement.controller';
 import { ProcurementService } from './procurement.service';
+import { ProcurementSettingsService } from './procurement-settings.service';
 
 @Module({
   imports: [AuthModule, WorkflowModule],
   controllers: [ProcurementController],
-  providers: [ProcurementService],
-  exports: [ProcurementService],
+  providers: [ProcurementService, ProcurementSettingsService],
+  exports: [ProcurementService, ProcurementSettingsService],
 })
 export class ProcurementModule {}

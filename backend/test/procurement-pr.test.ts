@@ -104,6 +104,7 @@ function makeService(prisma: any) {
     {} as any, // permissions (unused on create/update)
     {} as any, // notifications (unused on create/update)
     {} as any, // workflow (unused on create/update)
+    { requesterPricingEnabled: async () => true } as any, // P1-2 setting (ON = historic behaviour)
   );
 }
 

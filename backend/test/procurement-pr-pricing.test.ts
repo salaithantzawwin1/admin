@@ -92,7 +92,7 @@ function makePrisma(doc: any = pricingDoc(), recentNotification: any = null) {
   return prisma;
 }
 
-function makeService(prisma: any, spy: Record<string, any> = {}) {
+function makeService(prisma: any, spy: Record<string, any> = {}, setting: { requesterPricing: boolean } = { requesterPricing: true }) {
   const { ProcurementService } = require('../src/procurement/procurement.service');
   const audit = { log: async (e: any) => { prisma.__calls.audit.push(e); } };
   const permissions = { usersWithPermissions: async () => [BUYER, { userId: 'u-10' }] };
@@ -109,6 +109,7 @@ function makeService(prisma: any, spy: Record<string, any> = {}) {
     permissions as any,
     notifications as any,
     workflow as any,
+    { requesterPricingEnabled: async () => setting.requesterPricing } as any,
   );
 }
 
@@ -152,6 +153,33 @@ async function main() {
       () => makeService(prisma).create({ justification: 'New mice', askForPricing: true, items: [{ ...UNPRICED, estimatedUnitPrice: -1 }] }, ACTOR),
       /must be a positive number/i,
     );
+  });
+
+  // ================= 2b) requester-pricing setting (P1-2) =================
+  console.log('\n-- requester-pricing setting (P1-2) --');
+
+  await test('OFF refuses a price typed by the requester', async () => {
+    const prisma = makePrisma();
+    await assert.rejects(
+      () => makeService(prisma, {}, { requesterPricing: false })
+        .create({ justification: 'New mice', items: [{ ...UNPRICED, estimatedUnitPrice: 5000 }] }, ACTOR),
+      /Requesters cannot set prices/i,
+    );
+    assert.strictEqual(prisma.__calls.requestCreate.length, 0, 'nothing may be written');
+  });
+
+  await test('OFF accepts an unpriced request and queues it for pricing', async () => {
+    const prisma = makePrisma();
+    await makeService(prisma, {}, { requesterPricing: false })
+      .create({ justification: 'New mice', items: [UNPRICED] }, ACTOR);
+    assert.strictEqual(prisma.__calls.prCreate[0].items.create[0].estimatedUnitPrice, null);
+    assert.strictEqual(prisma.__calls.notifyMany.length, 1, 'buyers are told about the unpriced request');
+  });
+
+  await test('ON keeps a requester price', async () => {
+    const prisma = makePrisma();
+    await makeService(prisma).create({ justification: 'New mice', items: [{ ...UNPRICED, estimatedUnitPrice: 5000 }] }, ACTOR);
+    assert.strictEqual(prisma.__calls.prCreate[0].items.create[0].estimatedUnitPrice, 5000);
   });
 
   // ========================= 3) requestPricing =========================

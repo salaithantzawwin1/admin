@@ -124,7 +124,7 @@ function relTime(iso: string): string {
 
 const ROLES = ['EMPLOYEE', 'ADMINISTRATION', 'DEPARTMENT_HEAD', 'MANAGEMENT', 'PURCHASING', 'FINANCE', 'MAINTENANCE_COORDINATOR', 'SYSTEM_ADMIN'];
 
-type SettingsTab = 'ad' | 'timetable' | 'holidays' | 'telegram' | 'joins' | 'fleet' | 'workflows' | 'budgets' | 'accounts' | 'odometer' | 'driver-messages';
+type SettingsTab = 'ad' | 'timetable' | 'holidays' | 'telegram' | 'joins' | 'fleet' | 'workflows' | 'budgets' | 'accounts' | 'procurement' | 'odometer' | 'driver-messages';
 
 /** Company Time Table — office hours the leave windows are derived from. */
 interface Timetable {
@@ -142,7 +142,7 @@ export default function Settings() {
   // active tab lives in the URL (?tab=holidays) so refresh / back / shared links keep it
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab') as SettingsTab | null;
-  const tab: SettingsTab = tabParam === 'holidays' || tabParam === 'telegram' || tabParam === 'joins' || tabParam === 'timetable' || tabParam === 'fleet' || tabParam === 'workflows' || tabParam === 'budgets' || tabParam === 'accounts' || tabParam === 'odometer' || tabParam === 'driver-messages' ? tabParam : 'ad';
+  const tab: SettingsTab = tabParam === 'holidays' || tabParam === 'telegram' || tabParam === 'joins' || tabParam === 'timetable' || tabParam === 'fleet' || tabParam === 'workflows' || tabParam === 'budgets' || tabParam === 'accounts' || tabParam === 'procurement' || tabParam === 'odometer' || tabParam === 'driver-messages' ? tabParam : 'ad';
   const setTab = (t: SettingsTab) => setSearchParams(t === 'ad' ? {} : { tab: t }, { replace: false });
   const [cfg, setCfg] = useState<AdConfig | null>(null);
   const [msg, setMsg] = useState('');
@@ -155,6 +155,12 @@ export default function Settings() {
   const [ttMsg, setTtMsg] = useState('');
   const [ttError, setTtError] = useState('');
   const [ttBusy, setTtBusy] = useState(false);
+
+  // ---------- Procurement PR-form settings (Req 1 / P1-2) ----------
+  const [prSettings, setPrSettings] = useState<{ requesterPricing: boolean } | null>(null);
+  const [prSettingsMsg, setPrSettingsMsg] = useState('');
+  const [prSettingsError, setPrSettingsError] = useState('');
+  const [prSettingsBusy, setPrSettingsBusy] = useState(false);
 
   // ---------- Monthly budgets (R7, design §9) state ----------
   interface BudgetRow { id: string; accountId: string; year: number; month: number; amount: string; note?: string | null; account?: { id: string; code?: string | null; name: string } | null; spent: number; remaining: number; usedPercent: number }
@@ -341,6 +347,30 @@ export default function Settings() {
       setTtError(e instanceof Error ? e.message : 'Failed to save the time table');
     } finally {
       setTtBusy(false);
+    }
+  };
+
+  // ---------- Procurement PR-form settings (Req 1 / P1-2) ----------
+  useEffect(() => {
+    if (tab !== 'procurement') return;
+    let live = true;
+    setPrSettingsError('');
+    api<{ requesterPricing: boolean }>('/procurement/settings')
+      .then((s) => { if (live) setPrSettings(s); })
+      .catch((e) => { if (live) setPrSettingsError(e instanceof Error ? e.message : 'Failed to load procurement settings'); });
+    return () => { live = false; };
+  }, [tab]);
+
+  const savePrSettings = async (patch: { requesterPricing: boolean }) => {
+    setPrSettingsBusy(true); setPrSettingsMsg(''); setPrSettingsError('');
+    try {
+      const saved = await api<{ requesterPricing: boolean }>('/procurement/settings', { method: 'PUT', body: patch });
+      setPrSettings(saved);
+      setPrSettingsMsg('Procurement settings saved.');
+    } catch (e) {
+      setPrSettingsError(e instanceof Error ? e.message : 'Failed to save procurement settings');
+    } finally {
+      setPrSettingsBusy(false);
     }
   };
 
@@ -972,6 +1002,7 @@ export default function Settings() {
           { key: 'workflows', label: 'Approval Workflows' },
           { key: 'accounts', label: 'Accounts' },
           { key: 'budgets', label: 'Budgets' },
+          { key: 'procurement', label: 'Procurement' },
           { key: 'telegram', label: 'Telegram' },
           { key: 'joins', label: 'Telegram Joins' },
           { key: 'driver-messages', label: 'Driver Messages' },
@@ -1133,6 +1164,40 @@ export default function Settings() {
           </Button>
         </div>
         </>
+        )}
+      </div>
+      )}
+
+      {/* ---------- Tab: Procurement (purchase request form settings) ---------- */}
+      {tab === 'procurement' && (
+      <div className="bg-white rounded-xl border border-gray-200/80 shadow-card p-5 mb-5">
+        <div className="flex items-center justify-between mb-1">
+          <h2 className="font-semibold text-gray-800">Purchase request form</h2>
+          {prSettings && <Badge color="blue">{prSettings.requesterPricing ? 'Requester prices ON' : 'Requester prices OFF'}</Badge>}
+        </div>
+        <p className="text-sm text-gray-500 mb-4">
+          These settings change what the purchase request form asks for. They apply to every department.
+        </p>
+        {prSettingsError && <div className="mb-3 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{prSettingsError}</div>}
+        {prSettingsMsg && <div className="mb-3 text-sm text-green-700 bg-green-50 rounded-lg px-3 py-2">{prSettingsMsg}</div>}
+        {!prSettings && !prSettingsError && <div className="text-sm text-gray-500">Loading…</div>}
+        {prSettings && (
+          <label className="flex items-start gap-3 text-sm text-gray-700">
+            <input
+              type="checkbox"
+              className="mt-0.5 rounded border-gray-300"
+              checked={prSettings.requesterPricing}
+              disabled={prSettingsBusy}
+              onChange={(e) => void savePrSettings({ requesterPricing: e.target.checked })}
+            />
+            <span>
+              <span className="font-medium">Requester can enter prices</span>
+              <span className="block text-xs text-gray-500">
+                ON: the requester types the estimated unit prices (current behaviour).
+                OFF: Administration estimates every line, and the request waits in the pricing queue first.
+              </span>
+            </span>
+          </label>
         )}
       </div>
       )}
