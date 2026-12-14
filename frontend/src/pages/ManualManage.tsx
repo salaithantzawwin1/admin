@@ -78,6 +78,8 @@ export default function ManualManage() {
   const [inboxRows, setInboxRows] = useState<FeedbackRow[]>([]);
   const [inboxLoading, setInboxLoading] = useState(false);
   const [inboxError, setInboxError] = useState('');
+  const [inboxCursor, setInboxCursor] = useState<string | null>(null);
+  const [inboxHasMore, setInboxHasMore] = useState(false);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -154,15 +156,30 @@ export default function ManualManage() {
       .finally(() => setFeedbackLoading(false));
   };
 
+  /** Page size for the all-pages inbox (server: MANUAL_FEEDBACK_PAGE). */
+  const INBOX_PAGE = 200;
+
+  const loadInboxPage = (cursor: string | null, append: boolean) => {
+    const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+    setInboxLoading(true);
+    api<FeedbackRow[]>(`/manual/manage/feedback${q}`)
+      .then((res) => {
+        setInboxRows((prev) => (append ? [...prev, ...res] : res));
+        setInboxHasMore(res.length >= INBOX_PAGE);
+        if (res.length > 0) setInboxCursor(res[res.length - 1].id);
+        setInboxError('');
+      })
+      .catch((e) => setInboxError((e as Error).message || 'မဖတ်နိုင်ပါ'))
+      .finally(() => setInboxLoading(false));
+  };
+
   const openInbox = () => {
     setInboxOpen(true);
     setInboxRows([]);
+    setInboxCursor(null);
+    setInboxHasMore(false);
     setInboxError('');
-    setInboxLoading(true);
-    api<FeedbackRow[]>('/manual/manage/feedback')
-      .then(setInboxRows)
-      .catch((e) => setInboxError((e as Error).message || 'မဖတ်နိုင်ပါ'))
-      .finally(() => setInboxLoading(false));
+    loadInboxPage(null, false);
   };
 
   const remove = async () => {
@@ -404,6 +421,18 @@ export default function ManualManage() {
                   );
                 })}
               </ul>
+            )}
+            {!inboxLoading && !inboxError && inboxHasMore && (
+              <div className="mt-2 flex justify-center">
+                <Button variant="ghost" onClick={() => loadInboxPage(inboxCursor, true)}>
+                  ↓ ပိုဟောင်း ကြည့် (Load older)
+                </Button>
+              </div>
+            )}
+            {!inboxLoading && inboxRows.length > 0 && (
+              <p className="mt-2 text-center text-[11px] text-gray-400">
+                ပြသနေသည် {inboxRows.length} ခု{inboxHasMore ? ' · နောက်ထပ် ရှိသေးသည်' : ' · အားလုံး ပြပြီး'}
+              </p>
             )}
           </div>
         </Modal>

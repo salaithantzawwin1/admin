@@ -93,8 +93,8 @@ export class ManualController {
 
   @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
   @Get('manage/feedback')
-  listAllFeedback() {
-    return this.manual.listAllFeedback();
+  listAllFeedback(@Query('cursor') cursor?: string) {
+    return this.manual.listAllFeedback(cursor);
   }
 
   @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)

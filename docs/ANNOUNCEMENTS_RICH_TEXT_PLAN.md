@@ -553,3 +553,28 @@ production). Production deploy still needs separate approval.**
   Manual Pages inbox shows it. Screenshot
   docs/screenshots/manual-inbox-voteflood.png. Production :80
   untouched.
+
+## Follow-up: "load older" paging in the feedback inbox (Testing DONE)
+
+- The inbox still read 200 commented rows, so with more than 200
+  comments the older ones were unreachable. listAllFeedback now takes
+  an optional cursor (last row id already shown): orderBy
+  [{createdAt desc}, {id desc}], take MANUAL_FEEDBACK_PAGE (200),
+  cursor + skip 1. GET /manual/manage/feedback?cursor=<id> serves the
+  next older page; the JSON stays a plain array (a short page means
+  the end).
+- Manual Pages inbox: "↓ ပိုဟောင်း ကြည့် (Load older)" button under the
+  list while a full page came back, a footer line "ပြသနေသည် N ခု ·
+  နောက်ထပ် ရှိသေးသည် / အားလုံး ပြပြီး", and appending instead of
+  replacing rows.
+- Checks: manual.test.ts 86 checks, 0 failed (5 new: first page 200
+  rows, no blank rows, cursor returns only the last 9, no overlap,
+  oldest seeded report reachable). Frontend typecheck passes.
+- Real DB proof on :8030: 210 marked comments seeded on the
+  car-request page. API: page 1 = 200 (PAGING TEST #210 .. #11),
+  cursor page 2 = 11 with the old report. UI: badge (211), inbox opens
+  with 200 rows + button, one click appends to 211, the old
+  "8030 TEST: login steps unclear" report is visible, button gone.
+  Screenshot docs/screenshots/manual-inbox-load-older.png. The 210
+  seeded comments were deleted from the test DB afterwards (2 feedback
+  rows left). Production :80 untouched.

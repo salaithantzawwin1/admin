@@ -52,6 +52,9 @@ export interface ManualPage {
 /** Version history retention cap (#5): keep at most this many snapshots per page. */
 export const MANUAL_VERSION_CAP = 50;
 
+/** Feedback inbox page size (commented votes per request, newest first). */
+export const MANUAL_FEEDBACK_PAGE = 200;
+
 export interface ManualFeedbackRow {
   id: string;
   helpful: boolean;
@@ -509,11 +512,11 @@ export class ManualService {
    * Every commented reader vote across all pages, newest first
    * (manage view inbox). The comment filter runs in the database
    * (Json path not null), so a plain 👍/👎 flood can never push older
-   * problem reports past the row limit — the newest 200 *commented*
-   * rows come back, whatever the total vote count is. Degrades to an
-   * empty list without an audit model.
+   * problem reports out. Results are paged: pass the last row id you
+   * already have as `cursor` to load the next older page (same size).
+   * Degrades to an empty list without an audit model.
    */
-  async listAllFeedback(): Promise<ManualFeedbackRow[]> {
+  async listAllFeedback(cursor?: string): Promise<ManualFeedbackRow[]> {
     if (!this.prisma.auditLog?.findMany) return [];
     try {
       const [rows, sections] = await Promise.all([
@@ -525,8 +528,11 @@ export class ManualService {
             newValue: { path: ['comment'], not: Prisma.AnyNull },
           },
           select: { id: true, action: true, username: true, userId: true, createdAt: true, newValue: true, recordId: true },
-          orderBy: { createdAt: 'desc' },
-          take: 200,
+          // createdAt + id keeps paging stable when many rows share a timestamp
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: MANUAL_FEEDBACK_PAGE,
+          // "load older": start after the last row the client already has
+          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
         }) as Promise<{ id: string; action: string; username: string | null; userId: string | null; createdAt: Date; newValue: unknown; recordId: string | null }[]>,
         this.prisma.manualSection.findMany({
           select: { id: true, slug: true, titleEn: true, titleMm: true },

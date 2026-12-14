@@ -93,7 +93,9 @@ const prisma: any = {
     },
   },
   auditLog: {
-    findMany: async ({ where = {}, orderBy, take, select }: any = {}) => {
+    findMany: async ({ where: w = {}, orderBy, take, select, cursor, skip }: any = {}) => {
+      const where: any = { ...w };
+      if (cursor?.id) where.cursorId = cursor.id;
       const ids: string[] | null = where.recordId ? [where.recordId] : (where.recordId?.in ?? null);
       const actions: string[] = where.action?.in ?? [];
       // Postgres-side Json filters: { path: ['comment'], not: AnyNull }
@@ -109,7 +111,12 @@ const prisma: any = {
           for (const k of jsonPath!) v = v && typeof v === 'object' ? v[k] : undefined;
           return v !== null && v !== undefined;
         });
-      if (orderBy?.createdAt === 'desc') rows = [...rows].reverse();
+      const desc = Array.isArray(orderBy) ? orderBy.some((o: any) => o?.createdAt === 'desc') : orderBy?.createdAt === 'desc';
+      if (desc) rows = [...rows].reverse();
+      if (where.cursorId) {
+        const at = rows.findIndex((r: any) => r.id === where.cursorId);
+        rows = at >= 0 ? rows.slice(at + 1) : [];
+      }
       if (take) rows = rows.slice(0, take);
       return rows.map((r: any) => (select ? Object.fromEntries(Object.keys(select).map((k) => [k, r[k]])) : r));
     },
@@ -390,6 +397,20 @@ async function main() {
   check(inboxAfter.some((r: any) => r.comment === 'intro problem' && r.slug === 'introduction'), 'older intro problem report also survives');
   const pageAfter = await svc.listFeedback('car-request');
   check(pageAfter.some((r: any) => r.comment === 'wrong step'), 'per-page feedback also keeps the old problem report');
+
+  // Paging: the inbox returns 200 commented rows per page and the
+  // cursor hands back the older ones, with no gaps or repeats.
+  for (let i = 0; i < 205; i++) {
+    await svc.feedback('car-request', false, `paged problem ${i}`, actor);
+  }
+  const page1 = await svc.listAllFeedback();
+  check(page1.length === 200, `first inbox page fills 200 rows (got ${page1.length})`);
+  check(page1.every((r: any) => r.comment !== null), 'first page has no blank rows');
+  const page2 = await svc.listAllFeedback(page1[page1.length - 1].id);
+  check(page2.length === 9, `cursor returns the older rows only (got ${page2.length})`);
+  const allIds = new Set([...page1, ...page2].map((r: any) => r.id));
+  check(allIds.size === page1.length + page2.length, 'pages do not overlap');
+  check([...page1, ...page2].some((r: any) => r.comment === 'paged problem 0'), 'the oldest seeded report is reachable via the cursor');
 
   // retention cap (#5): 55 more distinct saves keep at most 50 versions
   const carId = ROWS.find((r: any) => r.slug === 'car-request')!.id;
