@@ -428,9 +428,10 @@ export default function CarRequests() {
       )}
 
       {/* Tabs (URL-driven, same pattern as Inventory/Meeting Rooms) */}
-      <div className="flex gap-1 border-b border-gray-200 mb-5">
+      {/* phone: 2x2 grid so all four tabs stay visible; one row from sm up */}
+      <div className="mb-5 grid grid-cols-2 gap-1 border-b border-gray-200 sm:flex">
         <button
-          className={`px-4 py-2 text-sm font-medium rounded-t-lg -mb-px border-b-2 transition-colors ${
+          className={`px-3 py-2 text-center text-sm font-medium rounded-t-lg -mb-px border-b-2 transition-colors sm:px-4 sm:text-left ${
             tab === 'availability'
               ? 'border-yellow-600 text-yellow-800 bg-yellow-50/60'
               : 'border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-50'
@@ -440,7 +441,7 @@ export default function CarRequests() {
           Fleet Availability
         </button>
         <button
-          className={`px-4 py-2 text-sm font-medium rounded-t-lg -mb-px border-b-2 transition-colors ${
+          className={`px-3 py-2 text-center text-sm font-medium rounded-t-lg -mb-px border-b-2 transition-colors sm:px-4 sm:text-left ${
             tab === 'requests'
               ? 'border-yellow-600 text-yellow-800 bg-yellow-50/60'
               : 'border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-50'
@@ -451,7 +452,7 @@ export default function CarRequests() {
         </button>
         {canSeeQueue && (
         <button
-          className={`px-4 py-2 text-sm font-medium rounded-t-lg -mb-px border-b-2 transition-colors ${
+          className={`px-3 py-2 text-center text-sm font-medium rounded-t-lg -mb-px border-b-2 transition-colors sm:px-4 sm:text-left ${
             tab === 'handover'
               ? 'border-yellow-600 text-yellow-800 bg-yellow-50/60'
               : 'border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-50'
@@ -463,7 +464,7 @@ export default function CarRequests() {
         )}
         {canAssign && (
         <button
-          className={`px-4 py-2 text-sm font-medium rounded-t-lg -mb-px border-b-2 transition-colors ${
+          className={`px-3 py-2 text-center text-sm font-medium rounded-t-lg -mb-px border-b-2 transition-colors sm:px-4 sm:text-left ${
             tab === 'usage'
               ? 'border-yellow-600 text-yellow-800 bg-yellow-50/60'
               : 'border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-50'
