@@ -782,3 +782,38 @@ production). Production deploy still needs separate approval.**
 - Checks: :80 → 200, /api/health ok, stamps 27e0d37, doc numbers
   measure one line at 390px on :80. Screenshot
   docs/screenshots/prod-uiux5-car-requests-docno-phone390.png.
+
+## Full deploy of main to :80 (20a46eb) — DONE
+
+- Pre-check: tree clean, HEAD 20a46eb (one commit ahead of
+  origin/main at the time), 143 migrations in the repo.
+- Backups: backups/ams-prod_2026-12-14_185051.sql.gz (96 tables,
+  732K) and ams-uploads_2026-12-14_185051.tgz.
+- Migration dry-run: the first run used the old backend image (142
+  migrations) and reported nothing pending, so the backend image was
+  built from 20a46eb first and the dry run repeated. The copy went
+  142 → 143, applying 20261215160000_test10_category_confirmation,
+  and purchase_request_items gained categoryConfirmedById and
+  categoryConfirmedAt. Both columns are nullable, so the 1 existing
+  PR item was untouched.
+- Deploy: NO_PULL=1 bash scripts/server/deploy-prod.sh on 20a46eb.
+  Night gate green, both images stamped 20a46eb, provenance OK,
+  uploads volume guard OK, SSE auth gate PASS, backend boot applied
+  the migration.
+- Verification: /api/health ok (db up, uploads ok, 158 files, 64
+  refs); _prisma_migrations 143, newest
+  20261215160000_test10_category_confirmation; both new columns
+  present; assets_serial_key_idx still there; assets 3, announcements
+  1, car_requests 165; :80 → 200; no error lines in the backend log.
+- Signed-in UI check on :80 (build 20a46eb): Car Requests at 390px
+  keeps the 2x2 tabs and one-line doc numbers; Manual Pages rows wrap
+  with no card overflow; the reader shows the 72x26 Reviewed pill and
+  hides the TOC strip on phone; /api/procurement/settings returns 200
+  with currency MMK and the page shows no error; at 1281px the Car
+  Requests tabs are back on one row and the procurement table fits.
+  Screenshots docs/screenshots/prod-deploy20a46eb-{car-requests-
+  phone390,procurement}.png.
+- Rollback A not used. Still valid: git checkout 27e0d37,
+  BUILD_COMMIT=27e0d37 build backend+frontend, up -d --no-deps
+  backend frontend, back to main. The new migration is additive, so
+  the older code runs on the new schema.
