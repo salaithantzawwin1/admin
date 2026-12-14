@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, Fragment, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, fetchAll, getToken, hasPermission } from '../api';
 import { Modal } from '../components/Modal';
@@ -37,6 +37,68 @@ interface TelegramConfig {
   odoReject?: { belowDeparture: string; belowLastReturn: string; samePhoto: string; generic: string };
   driverTemplates?: Record<string, string>;
 }
+
+/** P3-4 email config (Settings -> Email). Password comes back masked from the
+ *  API, so the field starts empty and only a newly typed value replaces it. */
+interface EmailConfig {
+  enabled: boolean;
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  password: string;
+  passwordSet?: boolean;
+  from: string;
+  /** empty list = every notification type may send email */
+  types: string[];
+  notifyRequesterOnIntermediate: boolean;
+}
+
+interface EmailDelivery {
+  id: string;
+  recipient: string;
+  subject: string;
+  body: string | null;
+  link: string | null;
+  status: string;
+  attempts: number;
+  nextAttemptAt: string | null;
+  lastError: string | null;
+  sentAt: string | null;
+  createdAt: string;
+}
+
+const EMAIL_TYPE_OPTIONS: { value: string; label: string }[] = [
+  { value: 'SUBMITTED', label: 'Request submitted' },
+  { value: 'APPROVED', label: 'Approved' },
+  { value: 'REJECTED', label: 'Rejected' },
+  { value: 'RETURNED', label: 'Returned for revision' },
+  { value: 'FINAL_APPROVED', label: 'Final approval (all levels done)' },
+  { value: 'APPROVED_INTERMEDIATE', label: 'Intermediate approval (one level done)' },
+  { value: 'DELEGATED', label: 'Delegated to you' },
+  { value: 'ESCALATED', label: 'Escalated (SLA)' },
+  { value: 'REMINDER', label: 'Reminder' },
+  { value: 'CANCELLED', label: 'Request cancelled' },
+  { value: 'PO_CREATED', label: 'Purchase order raised' },
+  { value: 'PO_APPROVED', label: 'Purchase order approved' },
+  { value: 'CAR_ASSIGNED', label: 'Car assigned' },
+  { value: 'TRIP_STARTED', label: 'Trip started' },
+  { value: 'TRIP_COMPLETED', label: 'Trip completed' },
+  { value: 'MEETING_ROOM_ASSIGNED', label: 'Meeting room assigned' },
+  { value: 'MEETING_COMPLETED', label: 'Meeting completed' },
+  { value: 'LOW_STOCK', label: 'Low stock' },
+  { value: 'SUPPLY_PURCHASING', label: 'Supply purchasing' },
+  { value: 'SUPPLY_READY_FOR_PICKUP', label: 'Supply ready for pickup' },
+  { value: 'SUPPLY_COLLECTED', label: 'Supply collected' },
+  { value: 'SUPPLY_PICKUP_REMINDER', label: 'Supply pickup reminder' },
+  { value: 'ANNOUNCEMENT', label: 'Announcement' },
+  { value: 'VEHICLE_DOC_EXPIRY', label: 'Vehicle document expiry' },
+  { value: 'LICENSE_EXPIRY', label: 'Licence expiry' },
+];
+
+const EMAIL_STATUS_TONE: Record<string, 'green' | 'red' | 'blue' | 'gray'> = {
+  SENT: 'green', FAILED: 'red', PENDING: 'blue',
+};
 
 type JoinStatusFilter = 'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL';
 interface JoinCounts { pending: number; approved: number; rejected: number; total: number }
@@ -124,7 +186,7 @@ function relTime(iso: string): string {
 
 const ROLES = ['EMPLOYEE', 'ADMINISTRATION', 'DEPARTMENT_HEAD', 'BRANCH_HEAD', 'MANAGEMENT', 'PURCHASING', 'FINANCE', 'MAINTENANCE_COORDINATOR', 'SYSTEM_ADMIN'];
 
-type SettingsTab = 'ad' | 'timetable' | 'holidays' | 'telegram' | 'joins' | 'fleet' | 'workflows' | 'budgets' | 'accounts' | 'procurement' | 'odometer' | 'driver-messages';
+type SettingsTab = 'ad' | 'timetable' | 'holidays' | 'telegram' | 'joins' | 'fleet' | 'workflows' | 'budgets' | 'accounts' | 'procurement' | 'odometer' | 'driver-messages' | 'email';
 
 /** Company Time Table — office hours the leave windows are derived from. */
 interface Timetable {
@@ -151,7 +213,7 @@ export default function Settings() {
   // active tab lives in the URL (?tab=holidays) so refresh / back / shared links keep it
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab') as SettingsTab | null;
-  const tab: SettingsTab = tabParam === 'holidays' || tabParam === 'telegram' || tabParam === 'joins' || tabParam === 'timetable' || tabParam === 'fleet' || tabParam === 'workflows' || tabParam === 'budgets' || tabParam === 'accounts' || tabParam === 'procurement' || tabParam === 'odometer' || tabParam === 'driver-messages' ? tabParam : 'ad';
+  const tab: SettingsTab = tabParam === 'holidays' || tabParam === 'telegram' || tabParam === 'joins' || tabParam === 'timetable' || tabParam === 'fleet' || tabParam === 'workflows' || tabParam === 'budgets' || tabParam === 'accounts' || tabParam === 'procurement' || tabParam === 'odometer' || tabParam === 'driver-messages' || tabParam === 'email' ? tabParam : 'ad';
   const setTab = (t: SettingsTab) => setSearchParams(t === 'ad' ? {} : { tab: t }, { replace: false });
   const [cfg, setCfg] = useState<AdConfig | null>(null);
   const [msg, setMsg] = useState('');
@@ -262,6 +324,21 @@ export default function Settings() {
   const [tgTestResult, setTgTestResult] = useState<{ ok: boolean; error?: string } | null>(null);
   const [tgBusy, setTgBusy] = useState(false);
 
+  // ---------- Email notifications (P3-4, Req 17 / ND-5) state ----------
+  const [emCfg, setEmCfg] = useState<EmailConfig | null>(null);
+  const [emMsg, setEmMsg] = useState('');
+  const [emError, setEmError] = useState('');
+  const [emBusy, setEmBusy] = useState(false);
+  const [emPortDraft, setEmPortDraft] = useState('');
+  const [emTestTo, setEmTestTo] = useState('');
+  const [emTestResult, setEmTestResult] = useState<{ ok: boolean; message?: string } | null>(null);
+  const [emDeliveries, setEmDeliveries] = useState<EmailDelivery[] | null>(null);
+  const [emCounts, setEmCounts] = useState<{ pending: number; sent: number; failed: number } | null>(null);
+  const [emDeliveryError, setEmDeliveryError] = useState('');
+  const [emDeliveryBusy, setEmDeliveryBusy] = useState(false);
+  /** expanded delivery row ids (body + last error stay hidden until opened) */
+  const [emOpen, setEmOpen] = useState<Record<string, boolean>>({});
+
   // ---------- Telegram join requests (draft → approve / re-assign) ----------
   const [joins, setJoins] = useState<TgJoin[] | null>(null);
   const [joinsLoading, setJoinsLoading] = useState(false);
@@ -302,6 +379,8 @@ export default function Settings() {
   const workflowsLatest = useLatestRequest();
   const accountsLatest = useLatestRequest();
   const tgCfgLatest = useLatestRequest();
+  const emCfgLatest = useLatestRequest();
+  const emDelLatest = useLatestRequest();
   const tgBotLatest = useLatestRequest();
   const pickersLatest = useLatestRequest();
   const adLatest = useLatestRequest();
@@ -857,6 +936,83 @@ export default function Settings() {
     }
   };
 
+  const loadEmail = useCallback(() => {
+    const still = emCfgLatest.begin();
+    api<EmailConfig>('/settings/email')
+      .then((c) => { if (still()) { setEmCfg({ ...c, password: '' }); setEmPortDraft(String(c.port)); } })
+      .catch((e) => { if (still()) setEmError(e.message); });
+  }, [emCfgLatest]);
+
+  const loadEmailDeliveries = useCallback(() => {
+    setEmDeliveryBusy(true);
+    setEmDeliveryError('');
+    const still = emDelLatest.begin();
+    Promise.all([
+      api<EmailDelivery[]>('/settings/email/deliveries?limit=50'),
+      api<{ pending: number; sent: number; failed: number }>('/settings/email/deliveries/counts'),
+    ])
+      .then(([rows, counts]) => { if (still()) { setEmDeliveries(rows); setEmCounts(counts); } })
+      .catch((e) => { if (still()) setEmDeliveryError(e instanceof Error ? e.message : 'Failed to load email deliveries'); })
+      .finally(() => { if (still()) setEmDeliveryBusy(false); });
+  }, [emDelLatest]);
+
+  useEffect(() => {
+    if (tab !== 'email') return;
+    loadEmail();
+    loadEmailDeliveries();
+  }, [tab, loadEmail, loadEmailDeliveries]);
+
+  const saveEmail = async () => {
+    if (!emCfg) return;
+    setEmBusy(true); setEmMsg(''); setEmError(''); setEmTestResult(null);
+    try {
+      const port = Number(emPortDraft);
+      if (!Number.isFinite(port) || port < 1 || port > 65535) {
+        setEmError('Port must be a number from 1 to 65535.');
+        return;
+      }
+      const typed = (emCfg.password || '').trim();
+      const saved = await api<EmailConfig>('/settings/email', {
+        method: 'PATCH',
+        // an empty password field means "keep the stored password" — never blank it by accident
+        body: {
+          enabled: emCfg.enabled,
+          host: emCfg.host.trim(),
+          port: Math.round(port),
+          secure: emCfg.secure,
+          user: emCfg.user.trim(),
+          ...(typed ? { password: typed } : {}),
+          from: emCfg.from.trim(),
+          types: emCfg.types,
+          notifyRequesterOnIntermediate: emCfg.notifyRequesterOnIntermediate,
+        },
+      });
+      emCfgLatest.cancel(); // a load that started before the save must not overwrite it
+      setEmCfg({ ...saved, password: '' });
+      setEmPortDraft(String(saved.port));
+      setEmMsg('Email settings saved.');
+    } catch (e) {
+      setEmError(e instanceof Error ? e.message : 'Failed to save email settings');
+    } finally {
+      setEmBusy(false);
+    }
+  };
+
+  const testEmail = async () => {
+    setEmTestResult(null);
+    setEmBusy(true);
+    try {
+      setEmTestResult(await api<{ ok: boolean; message?: string }>('/settings/email/test', {
+        method: 'POST',
+        body: { to: emTestTo.trim() },
+      }));
+    } catch (e) {
+      setEmTestResult({ ok: false, message: e instanceof Error ? e.message : 'Test failed' });
+    } finally {
+      setEmBusy(false);
+    }
+  };
+
   const loadHolidays = useCallback(() => {
     setHolidays(null);
     setHolDirty(false);
@@ -1018,6 +1174,7 @@ export default function Settings() {
           { key: 'telegram', label: 'Telegram' },
           { key: 'joins', label: 'Telegram Joins' },
           { key: 'driver-messages', label: 'Driver Messages' },
+          { key: 'email', label: 'Email' },
           // only the people who see the dashboard photos can train the reader
           { key: 'odometer', label: 'Odometer Training', show: () => hasPermission('cars.assign') },
         ] as { key: SettingsTab; label: string; show?: () => boolean }[])
@@ -2539,6 +2696,261 @@ export default function Settings() {
         <div className="flex justify-end mt-4">
           <Button onClick={saveTelegram} disabled={tgBusy}>{tgBusy ? 'Saving…' : 'Save settings'}</Button>
         </div>
+      </div>
+      </>)}
+
+      {/* ---------- Tab: Email (P3-4) ---------- */}
+      {tab === 'email' && (
+      <>
+      <div className="bg-white rounded-xl border border-gray-200/80 shadow-card p-5 mb-5">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="font-semibold text-gray-800">Email Notifications</h2>
+          {emCfg && <Badge color={emCfg.enabled && emCfg.host.trim() ? 'green' : 'gray'}>{emCfg.enabled && emCfg.host.trim() ? 'ENABLED' : 'DISABLED'}</Badge>}
+        </div>
+
+        <p className="text-sm text-gray-500 mb-4">
+          The first copy of every notification stays inside AMS. Email is the second copy: when this is on,
+          the system also sends a copy to the person's email address. A failed email never stops the in-app
+          notification. Off is the default — nothing is sent until a mail server (host) is set here.
+        </p>
+
+        {emError && <div className="mb-3 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{emError}</div>}
+        {emMsg && <div className="mb-3 text-sm text-green-700 bg-green-50 rounded-lg px-3 py-2">{emMsg}</div>}
+        {!emCfg && !emError && <div className="text-sm text-gray-500">Loading…</div>}
+        {emCfg && (
+        <>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="settings-email-host" className="block text-xs text-gray-500 mb-1">Mail server host (SMTP)</label>
+            <Input
+              id="settings-email-host"
+              placeholder="mail.example.com"
+              value={emCfg.host}
+              onChange={(e) => setEmCfg({ ...emCfg, host: e.target.value })}
+            />
+          </div>
+          <div>
+            <label htmlFor="settings-email-port" className="block text-xs text-gray-500 mb-1">Port (1–65535)</label>
+            <Input
+              id="settings-email-port"
+              type="number"
+              min={1}
+              max={65535}
+              step={1}
+              value={emPortDraft}
+              onChange={(e) => setEmPortDraft(e.target.value)}
+            />
+            <div className="mt-1 text-xs text-gray-500">Common: 587 (STARTTLS), 465 (SSL), 25.</div>
+          </div>
+          <div className="sm:col-span-2">
+            <label htmlFor="settings-email-from" className="block text-xs text-gray-500 mb-1">From address (the sender people see)</label>
+            <Input
+              id="settings-email-from"
+              placeholder="ams@your-company.com"
+              value={emCfg.from}
+              onChange={(e) => setEmCfg({ ...emCfg, from: e.target.value })}
+            />
+          </div>
+          <div>
+            <label htmlFor="settings-email-user" className="block text-xs text-gray-500 mb-1">User name (mail server login)</label>
+            <Input
+              id="settings-email-user"
+              placeholder="optional"
+              value={emCfg.user}
+              onChange={(e) => setEmCfg({ ...emCfg, user: e.target.value })}
+            />
+          </div>
+          <div>
+            <label htmlFor="settings-email-password" className="block text-xs text-gray-500 mb-1">Password</label>
+            <Input
+              id="settings-email-password"
+              type="password"
+              placeholder={emCfg.passwordSet ? '•••••••• saved — leave blank to keep it' : 'optional'}
+              autoComplete="new-password"
+              value={emCfg.password}
+              onChange={(e) => setEmCfg({ ...emCfg, password: e.target.value })}
+            />
+            {emCfg.passwordSet && (
+              <div className="mt-1 text-xs text-gray-500">
+                A password is saved. Type a new one here only to replace it.
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-4 space-y-3">
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input
+              type="checkbox"
+              checked={emCfg.enabled}
+              onChange={(e) => setEmCfg({ ...emCfg, enabled: e.target.checked })}
+              className="w-4 h-4 accent-yellow-600"
+            />
+            <span>
+              <span className="font-medium">Enable email</span>
+              <span className="block text-xs text-gray-500">
+                ON: notifications are also queued as email. OFF: nothing is queued, even if a host is set below.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input
+              type="checkbox"
+              checked={emCfg.secure}
+              onChange={(e) => setEmCfg({ ...emCfg, secure: e.target.checked })}
+              className="w-4 h-4 accent-yellow-600"
+            />
+            <span>
+              <span className="font-medium">Use SSL/TLS from the first connection</span>
+              <span className="block text-xs text-gray-500">
+                ON for port 465. OFF for port 587 (the connection upgrades with STARTTLS).
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3 text-sm text-gray-700">
+            <input
+              type="checkbox"
+              className="mt-0.5 rounded border-gray-300"
+              checked={emCfg.notifyRequesterOnIntermediate}
+              onChange={(e) => setEmCfg({ ...emCfg, notifyRequesterOnIntermediate: e.target.checked })}
+            />
+            <span>
+              <span className="font-medium">Tell the requester at each approval step</span>
+              <span className="block text-xs text-gray-500">
+                ON: after an intermediate approval (not the last step), the requester also gets a notification.
+                OFF: only the next approvers are told, as before.
+              </span>
+            </span>
+          </label>
+        </div>
+
+        <div className="mt-4 border-t border-gray-100 pt-4">
+          <h3 className="text-sm font-semibold text-gray-800 mb-1">Which notifications also go by email</h3>
+          <p className="text-xs text-gray-500 mb-3">
+            Tick the kinds you want. <b>Nothing ticked sends every kind.</b> This list only matters when
+            Enable email is ON.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
+            {EMAIL_TYPE_OPTIONS.map((o) => (
+              <label key={o.value} className="flex items-center gap-2 text-sm text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={emCfg.types.includes(o.value)}
+                  onChange={(e) =>
+                    setEmCfg({
+                      ...emCfg,
+                      types: e.target.checked ? [...emCfg.types, o.value] : emCfg.types.filter((v) => v !== o.value),
+                    })
+                  }
+                  className="w-4 h-4 accent-yellow-600"
+                />
+                <span>
+                  {o.label}
+                  <span className="block text-[11px] text-gray-400">{o.value}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-4 border-t border-gray-100 pt-4">
+          <label className="block text-xs text-gray-500 mb-1">Send test email — to address</label>
+          <div className="flex gap-2">
+            <div className="flex-1">
+              <Input
+                placeholder="you@example.com"
+                value={emTestTo}
+                onChange={(e) => setEmTestTo(e.target.value)}
+              />
+            </div>
+            <Button variant="ghost" onClick={testEmail} disabled={emBusy || !emTestTo.trim()}>Send test</Button>
+          </div>
+          <div className="mt-1 text-xs text-gray-500">
+            Save the settings first — the test uses the saved host, port and password.
+          </div>
+          {emTestResult && (
+            <div className={'mt-2 text-sm rounded-lg px-3 py-2 ' + (emTestResult.ok ? 'text-green-700 bg-green-50' : 'text-red-600 bg-red-50')}>
+              {emTestResult.ok ? (emTestResult.message || 'Test email sent') : 'Test failed: ' + (emTestResult.message || 'unknown error')}
+            </div>
+          )}
+        </div>
+
+        <div className="flex justify-end mt-4">
+          <Button onClick={saveEmail} disabled={emBusy}>{emBusy ? 'Saving…' : 'Save settings'}</Button>
+        </div>
+        </>
+        )}
+      </div>
+
+      <div className="bg-white rounded-xl border border-gray-200/80 shadow-card p-5 mb-5">
+        <div className="flex items-center justify-between mb-1">
+          <h2 className="font-semibold text-gray-800">Email Outbox (recent deliveries)</h2>
+          <Button variant="ghost" onClick={loadEmailDeliveries} disabled={emDeliveryBusy}>Refresh</Button>
+        </div>
+        <p className="text-sm text-gray-500 mb-3">
+          The waiting list for emails. When sending fails, the system tries again after 1 minute, 5 minutes,
+          15 minutes, then 1 hour. After the 5th failure the email is marked FAILED and its error stays here.
+        </p>
+        {emCounts && (
+          <div className="flex flex-wrap gap-2 mb-3">
+            <Badge color="blue">Pending {emCounts.pending}</Badge>
+            <Badge color="green">Sent {emCounts.sent}</Badge>
+            <Badge color="red">Failed {emCounts.failed}</Badge>
+          </div>
+        )}
+        {emDeliveryError && <div className="mb-3 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{emDeliveryError}</div>}
+        {emDeliveryBusy && !emDeliveries && <div className="text-sm text-gray-500">Loading…</div>}
+        {emDeliveries && emDeliveries.length === 0 && (
+          <div className="text-sm text-gray-500">No emails have been queued yet.</div>
+        )}
+        {emDeliveries && emDeliveries.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-gray-500">
+                  <th className="px-2 py-1 font-semibold">To</th>
+                  <th className="px-2 py-1 font-semibold">Subject</th>
+                  <th className="px-2 py-1 font-semibold">Status</th>
+                  <th className="px-2 py-1 font-semibold">Tries</th>
+                  <th className="px-2 py-1 font-semibold">Queued</th>
+                  <th className="px-2 py-1 font-semibold">Sent</th>
+                </tr>
+              </thead>
+              <tbody>
+                {emDeliveries.map((d) => (
+                  <Fragment key={d.id}>
+                  <tr key={d.id} className="border-t border-gray-100 align-top">
+                    <td className="px-2 py-1.5">
+                      <button
+                        type="button"
+                        className="text-blue-600 hover:underline text-left"
+                        onClick={() => setEmOpen((p) => ({ ...p, [d.id]: !p[d.id] }))}
+                      >
+                        {d.recipient}
+                      </button>
+                    </td>
+                    <td className="px-2 py-1.5">{d.subject}</td>
+                    <td className="px-2 py-1.5"><Badge color={EMAIL_STATUS_TONE[d.status] ?? 'gray'}>{d.status}</Badge></td>
+                    <td className="px-2 py-1.5">{d.attempts}</td>
+                    <td className="px-2 py-1.5 whitespace-nowrap">{fmtDateTime(d.createdAt)}</td>
+                    <td className="px-2 py-1.5 whitespace-nowrap">{d.sentAt ? fmtDateTime(d.sentAt) : '—'}</td>
+                  </tr>
+                  {emOpen[d.id] && (
+                  <tr key={d.id + '-detail'} className="border-t border-gray-100 bg-gray-50">
+                    <td colSpan={6} className="px-2 py-2 text-xs text-gray-600">
+                      <div><span className="font-medium">Body:</span> {d.body || '—'}</div>
+                      {d.nextAttemptAt && <div className="mt-1"><span className="font-medium">Next try:</span> {fmtDateTime(d.nextAttemptAt)}</div>}
+                      {d.lastError && <div className="mt-1 text-red-600"><span className="font-medium">Last error:</span> {d.lastError}</div>}
+                      {d.link && <div className="mt-1"><span className="font-medium">Link:</span> {d.link}</div>}
+                    </td>
+                  </tr>
+                  )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
       </>
       )}
