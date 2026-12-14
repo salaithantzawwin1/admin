@@ -34,6 +34,8 @@ export interface CreatePoInput {
   items: PoItemInput[];
 }
 
+export type GrnDisposition = 'ASSET' | 'INVENTORY' | 'SERVICE' | 'DO_NOT_ADD';
+
 export interface GrnItemInput {
   poItemId: string;
   receivedQty: number;
@@ -42,6 +44,15 @@ export interface GrnItemInput {
   condition?: string;
   /** false = this accepted line is a service, do not create a fixed asset. */
   registerAsset?: boolean;
+  /**
+   * P3-5 (Req 12): where this receipt's accepted units go. Overrides the
+   * PO-line default (stock line -> INVENTORY, plain line -> ASSET) and
+   * the legacy registerAsset flag. DO_NOT_ADD keeps the units out of
+   * both the store and the asset register.
+   */
+  disposition?: GrnDisposition;
+  /** Required when disposition is DO_NOT_ADD; optional override note otherwise. */
+  dispositionReason?: string;
 }
 
 export interface CreateGrnInput {
@@ -411,6 +422,18 @@ export class PurchaseOrdersService {
         throw new ConflictException(`Line ${idx + 1}: would exceed the ordered quantity (${already}/${poItem.quantity} already accepted)`);
       }
       planned.set(poItem.id, (planned.get(poItem.id) ?? 0) + acceptedQty);
+      // P3-5: resolve the per-receipt disposition. Explicit disposition
+      // wins; the legacy registerAsset flag maps onto it; otherwise the
+      // PO line shape decides (stock line -> INVENTORY, plain -> ASSET).
+      const disposition: GrnDisposition = it.disposition
+        ?? (it.registerAsset === false ? 'SERVICE' : poItem.inventoryItemId ? 'INVENTORY' : 'ASSET');
+      const dispositionReason = it.dispositionReason?.trim() || undefined;
+      if (disposition === 'DO_NOT_ADD' && !dispositionReason) {
+        throw new BadRequestException(`Line ${idx + 1}: a reason is required when disposition is DO_NOT_ADD`);
+      }
+      if (disposition === 'INVENTORY' && !poItem.inventoryItemId) {
+        throw new BadRequestException(`Line ${idx + 1}: cannot post to inventory — this PO line has no inventory item`);
+      }
       return {
         poItemId: poItem.id,
         orderedQty: poItem.quantity,
@@ -421,14 +444,16 @@ export class PurchaseOrdersService {
         inventoryItemId: poItem.inventoryItemId, // for stock posting
         // received goods belong in the fixed-asset register by default;
         // service lines opt out per GRN line
-        registerAsset: it.registerAsset !== false,
+        registerAsset: disposition === 'ASSET',
+        disposition,
+        dispositionReason,
         unitPrice: Number(poItem.unitPrice), // ledger spending data (Decimal → number)
         description: poItem.description,
       };
     });
 
     const grnNumber = await this.numbering.next('GRN');
-    const stockLines = lines.filter((l) => l.inventoryItemId && l.acceptedQty > 0);
+    const stockLines = lines.filter((l) => l.disposition === 'INVENTORY' && l.inventoryItemId && l.acceptedQty > 0);
 
     const grn = await this.prisma.$transaction(async (tx) => {
       const created = await tx.goodsReceipt.create({
@@ -443,6 +468,7 @@ export class PurchaseOrdersService {
             create: lines.map((l) => ({
               poItemId: l.poItemId, orderedQty: l.orderedQty, receivedQty: l.receivedQty,
               acceptedQty: l.acceptedQty, rejectedQty: l.rejectedQty, condition: l.condition,
+              disposition: l.disposition, dispositionReason: l.dispositionReason,
             })),
           },
         },
@@ -488,7 +514,7 @@ export class PurchaseOrdersService {
     // Stock lines keep posting to the consumable ledger instead.
     const assetsCreated: { id: string; assetCode: string; name: string }[] = [];
     const assetErrors: string[] = [];
-    const assetCandidates = lines.filter((l) => !l.inventoryItemId && l.acceptedQty > 0 && l.registerAsset);
+    const assetCandidates = lines.filter((l) => l.disposition === 'ASSET' && l.acceptedQty > 0);
     for (const l of assetCandidates) {
       const poItem = po.items.find((p) => p.id === l.poItemId);
       if (!poItem || poItem.assetId) continue; // already registered by hand
@@ -525,6 +551,12 @@ export class PurchaseOrdersService {
         accepted: lines.reduce((s, l) => s + l.acceptedQty, 0),
         rejected: lines.reduce((s, l) => s + l.rejectedQty, 0),
         stockPosted: stockLines.reduce((s, l) => s + l.acceptedQty, 0),
+        dispositions: Object.fromEntries(
+          (['ASSET', 'INVENTORY', 'SERVICE', 'DO_NOT_ADD'] as GrnDisposition[]).map((d) => [
+            d,
+            lines.filter((l) => l.disposition === d).reduce((s, l) => s + l.acceptedQty, 0),
+          ]),
+        ),
         poStatus: newStatus,
         assetsCreated: assetsCreated.map((a) => a.assetCode),
         assetErrors,
@@ -539,7 +571,7 @@ export class PurchaseOrdersService {
       // "collect them from the store" only makes sense for goods: a service
       // line is accepted but has nothing to pick up, so it must not inflate
       // the count the requester reads
-      const collectable = lines.filter((l) => l.inventoryItemId || l.registerAsset).reduce((s, l) => s + l.acceptedQty, 0);
+      const collectable = lines.filter((l) => l.disposition === 'INVENTORY' || l.disposition === 'ASSET').reduce((s, l) => s + l.acceptedQty, 0);
       await this.notifications.notify({
         userId: pr.request.requesterId, type: 'SUPPLY_READY_FOR_PICKUP',
         title: `Goods received — ${pr.request.docNumber}`,

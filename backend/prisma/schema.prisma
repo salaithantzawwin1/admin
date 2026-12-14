@@ -2276,6 +2276,13 @@ model PurchaseOrderItem {
   @@map("purchase_order_items")
 }
 
+enum GrnItemDisposition {
+  ASSET
+  INVENTORY
+  SERVICE
+  DO_NOT_ADD
+}
+
 // GRN — Goods Received Note (design §18–19): ordered/received/accepted/rejected
 // per line, multiple GRNs per PO line = partial deliveries. Accepted consumable
 // quantity posts stock IN into the EXISTING StockTransaction ledger (spec §23 —
@@ -2309,6 +2316,13 @@ model GoodsReceiptItem {
   acceptedQty    Int
   rejectedQty    Int
   condition      String? // damage notes for rejected units
+  // P3-5 (Req 12): per-GRN-line disposition — what happens to the
+  // accepted units of THIS receipt. Defaults reproduce today's PO-line
+  // behaviour (stock line -> INVENTORY, plain line -> ASSET unless the
+  // caller unticked). DO_NOT_ADD records units kept out of both the
+  // store and the asset register, with the reason beside them.
+  disposition    GrnItemDisposition @default(ASSET)
+  dispositionReason String? // why DO_NOT_ADD (required then), or override note
 
   goodsReceipt GoodsReceipt      @relation(fields: [goodsReceiptId], references: [id], onDelete: Cascade)
   poItem       PurchaseOrderItem @relation(fields: [poItemId], references: [id])

@@ -381,6 +381,119 @@ async function main() {
     assert.strictEqual(res.poStatus, 'FULLY_RECEIVED');
   });
 
+  // ---- P3-5 (Req 12): per-GRN-line disposition + Do-Not-Add reason ----
+
+  await test('P3-5: stock line default posts stock; recorded disposition is INVENTORY', async () => {
+    const prisma = makePrisma({
+      po: { id: 'po-1', poNumber: 'PO-202610-0001', status: 'APPROVED', supplierId: 'sup-1' },
+      poItems: [{ id: 'poi-1', description: 'A4 paper', quantity: 10, unitPrice: 8000, inventoryItemId: 'itm-1' }],
+      balances: { 'itm-1': 0 },
+    });
+    const svc = makeService(prisma);
+    const res = await svc.createGrn('po-1', { items: [{ poItemId: 'poi-1', receivedQty: 10, acceptedQty: 10 }] }, ACTOR);
+    assert.strictEqual(res.poStatus, 'FULLY_RECEIVED');
+    assert.strictEqual(prisma.__state.balances['itm-1'], 10);
+    const gi = prisma.__state.grnItems[0];
+    assert.strictEqual(gi.disposition, 'INVENTORY', 'stock line default disposition must be recorded as INVENTORY');
+  });
+
+  await test('P3-5: one line split across two GRNs — first to stock, second to asset', async () => {
+    const prisma = makePrisma({
+      po: { id: 'po-1', poNumber: 'PO-202610-0001', status: 'APPROVED', supplierId: 'sup-1' },
+      poItems: [{ id: 'poi-1', description: 'Monitor', quantity: 100, unitPrice: 8000, inventoryItemId: 'itm-1' }],
+      balances: { 'itm-1': 0 },
+    });
+    // assets stub that records registrations instead of writing rows
+    const svc = makeService(prisma);
+    const registered: any[] = [];
+    (svc as any).assets = {
+      registerFromGrnLine: async (d: any) => {
+        registered.push(d);
+        return [{ id: 'ast-1', assetCode: 'AST-1', name: d.name }];
+      },
+    };
+    const r1 = await svc.createGrn('po-1', { items: [{ poItemId: 'poi-1', receivedQty: 40, acceptedQty: 40 }] }, ACTOR);
+    assert.strictEqual(r1.poStatus, 'PARTIALLY_RECEIVED');
+    assert.strictEqual(prisma.__state.balances['itm-1'], 40, 'first receipt posts to stock');
+    const r2 = await svc.createGrn('po-1', { items: [{ poItemId: 'poi-1', receivedQty: 60, acceptedQty: 60, disposition: 'ASSET' }] }, ACTOR);
+    assert.strictEqual(r2.poStatus, 'FULLY_RECEIVED');
+    assert.strictEqual(prisma.__state.balances['itm-1'], 40, 'second receipt must NOT post to stock');
+    assert.strictEqual(registered.length, 1, 'second receipt registers assets');
+    assert.strictEqual(registered[0].quantity, 60);
+    assert.strictEqual(prisma.__state.grnItems[1].disposition, 'ASSET');
+  });
+
+  await test('P3-5: DO_NOT_ADD posts nothing and stores the reason', async () => {
+    const prisma = makePrisma({
+      po: { id: 'po-1', poNumber: 'PO-202610-0001', status: 'APPROVED', supplierId: 'sup-1' },
+      poItems: [{ id: 'poi-1', description: 'A4 paper', quantity: 10, unitPrice: 8000, inventoryItemId: 'itm-1' }],
+      balances: { 'itm-1': 0 },
+    });
+    const svc = makeService(prisma);
+    const assets: any[] = [];
+    (svc as any).assets = { registerFromGrnLine: async (d: any) => { assets.push(d); return []; } };
+    const res = await svc.createGrn('po-1', {
+      items: [{ poItemId: 'poi-1', receivedQty: 10, acceptedQty: 10, disposition: 'DO_NOT_ADD', dispositionReason: 'kept at supplier warehouse' }],
+    }, ACTOR);
+    assert.strictEqual(res.poStatus, 'FULLY_RECEIVED');
+    assert.strictEqual(prisma.__state.balances['itm-1'], 0, 'DO_NOT_ADD must not post stock');
+    assert.strictEqual(prisma.__state.stockTx.length, 0);
+    assert.strictEqual(assets.length, 0, 'DO_NOT_ADD must not register assets');
+    const gi = prisma.__state.grnItems[0];
+    assert.strictEqual(gi.disposition, 'DO_NOT_ADD');
+    assert.strictEqual(gi.dispositionReason, 'kept at supplier warehouse');
+  });
+
+  await test('P3-5: DO_NOT_ADD without a reason is rejected before anything is written', async () => {
+    const prisma = makePrisma({
+      po: { id: 'po-1', poNumber: 'PO-202610-0001', status: 'APPROVED', supplierId: 'sup-1' },
+      poItems: [{ id: 'poi-1', description: 'A4 paper', quantity: 10, unitPrice: 8000, inventoryItemId: 'itm-1' }],
+    });
+    const svc = makeService(prisma);
+    await assert.rejects(
+      () => svc.createGrn('po-1', { items: [{ poItemId: 'poi-1', receivedQty: 10, acceptedQty: 10, disposition: 'DO_NOT_ADD' }] }, ACTOR),
+      /reason is required/i,
+    );
+    assert.strictEqual(prisma.__state.grnCreated, null, 'no GRN row may be written');
+  });
+
+  await test('P3-5: INVENTORY on a plain line (no inventory item) is rejected', async () => {
+    const prisma = makePrisma({
+      po: { id: 'po-1', poNumber: 'PO-202610-0001', status: 'APPROVED', supplierId: 'sup-1' },
+      poItems: [{ id: 'poi-1', description: 'Laptop', quantity: 2, unitPrice: 500000, inventoryItemId: null }],
+    });
+    const svc = makeService(prisma);
+    await assert.rejects(
+      () => svc.createGrn('po-1', { items: [{ poItemId: 'poi-1', receivedQty: 2, acceptedQty: 2, disposition: 'INVENTORY' }] }, ACTOR),
+      /no inventory item/i,
+    );
+  });
+
+  await test('P3-5: legacy registerAsset=false still resolves to SERVICE (no asset, no stock)', async () => {
+    const prisma = makePrisma({
+      po: { id: 'po-1', poNumber: 'PO-202610-0001', status: 'APPROVED', supplierId: 'sup-1' },
+      poItems: [{ id: 'poi-1', description: 'Aircon maintenance service', quantity: 1, unitPrice: 250000, inventoryItemId: null }],
+    });
+    const svc = makeService(prisma);
+    const res = await svc.createGrn('po-1', { items: [{ poItemId: 'poi-1', receivedQty: 1, acceptedQty: 1, registerAsset: false }] }, ACTOR);
+    assert.strictEqual(res.poStatus, 'FULLY_RECEIVED');
+    assert.strictEqual(prisma.__state.stockTx.length, 0);
+    assert.strictEqual(prisma.__state.grnItems[0].disposition, 'SERVICE');
+  });
+
+  await test('P3-5: over-receive guard still holds across dispositions', async () => {
+    const prisma = makePrisma({
+      po: { id: 'po-1', poNumber: 'PO-202610-0001', status: 'PARTIALLY_RECEIVED', supplierId: 'sup-1' },
+      poItems: [{ id: 'poi-1', description: 'Monitor', quantity: 100, unitPrice: 8000, inventoryItemId: 'itm-1' }],
+      priorGrnAccepted: [{ poItemId: 'poi-1', _sum: { acceptedQty: 40 } }],
+    });
+    const svc = makeService(prisma);
+    await assert.rejects(
+      () => svc.createGrn('po-1', { items: [{ poItemId: 'poi-1', receivedQty: 70, acceptedQty: 70, disposition: 'ASSET' }] }, ACTOR),
+      /exceed the ordered quantity/i,
+    );
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length > 0) {
     for (const f of failures) console.error(`  - ${f}`);

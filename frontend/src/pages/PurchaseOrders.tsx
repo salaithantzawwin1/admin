@@ -43,7 +43,7 @@ interface PoDetail extends PoRow {
     grnNumber: string;
     receivedAt: string;
     remarks?: string | null;
-    items: { poItemId: string; receivedQty: number; acceptedQty: number; rejectedQty: number }[];
+    items: { poItemId: string; receivedQty: number; acceptedQty: number; rejectedQty: number; disposition?: string; dispositionReason?: string | null }[];
   }[];
 }
 
@@ -228,7 +228,7 @@ export default function PurchaseOrders() {
 
   const [detail, setDetail] = useState<PoDetail | null>(null);
   const [grnOpen, setGrnOpen] = useState(false);
-  const [grnLines, setGrnLines] = useState<Record<string, { received: string; accepted: string; rejected: string; condition: string; registerAsset: boolean }>>({});
+  const [grnLines, setGrnLines] = useState<Record<string, { received: string; accepted: string; rejected: string; condition: string; registerAsset: boolean; disposition: string; dispositionReason: string }>>({});
   const [grnRemarks, setGrnRemarks] = useState('');
   // received goods land in the asset register at this location
   const [grnLocationId, setGrnLocationId] = useState('');
@@ -576,12 +576,12 @@ export default function PurchaseOrders() {
   const receivedFor = accepted;
 
   const grnDefaults = (d: PoDetail) => {
-    const state: Record<string, { received: string; accepted: string; rejected: string; condition: string; registerAsset: boolean }> = {};
+    const state: Record<string, { received: string; accepted: string; rejected: string; condition: string; registerAsset: boolean; disposition: string; dispositionReason: string }> = {};
     for (const it of d.items) {
       const remaining = Math.max(0, it.quantity - receivedFor(it));
       // a non-stock line is a fixed asset by default; the receiver unticks a
       // service/installation line so no junk asset is created for it
-      state[it.id] = { received: String(remaining), accepted: String(remaining), rejected: '0', condition: '', registerAsset: !it.inventoryItem };
+      state[it.id] = { received: String(remaining), accepted: String(remaining), rejected: '0', condition: '', registerAsset: !it.inventoryItem, disposition: it.inventoryItem ? 'INVENTORY' : 'ASSET', dispositionReason: '' };
     }
     return state;
   };
@@ -621,12 +621,18 @@ export default function PurchaseOrders() {
         rejectedQty: Number(grnLines[it.id]?.rejected ?? 0),
         condition: grnLines[it.id]?.condition.trim() || undefined,
         registerAsset: grnLines[it.id]?.registerAsset ?? !it.inventoryItem,
+        disposition: grnLines[it.id]?.disposition ?? (it.inventoryItem ? 'INVENTORY' : 'ASSET'),
+        dispositionReason: grnLines[it.id]?.dispositionReason?.trim() || undefined,
       }))
       .filter((g) => g.receivedQty > 0 || g.acceptedQty > 0 || g.rejectedQty > 0);
     if (items.length === 0) { toast('Nothing received', 'error'); return; }
     for (const g of items) {
       if (g.acceptedQty + g.rejectedQty !== g.receivedQty) {
         toast('Accepted + rejected must equal received on every line', 'error');
+        return;
+      }
+      if (g.disposition === 'DO_NOT_ADD' && !g.dispositionReason) {
+        toast('A reason is required when disposition is Do not add', 'error');
         return;
       }
     }
@@ -1037,6 +1043,11 @@ export default function PurchaseOrders() {
                   <div key={g.id}>
                     • {g.grnNumber} — {fmtDate(g.receivedAt)} —{' '}
                     {g.items.reduce((s, i) => s + i.acceptedQty, 0)} accepted / {g.items.reduce((s, i) => s + i.rejectedQty, 0)} rejected
+                    {g.items.filter((i) => i.disposition).map((i) => (
+                      <div key={i.poItemId} className="ml-4 text-gray-500">
+                        {i.disposition === 'DO_NOT_ADD' ? 'Do not add' : i.disposition === 'INVENTORY' ? 'Inventory' : i.disposition === 'ASSET' ? 'Asset' : 'Service'}: {i.acceptedQty} accepted{i.dispositionReason ? ` — ${i.dispositionReason}` : ''}
+                      </div>
+                    ))}
                   </div>
                 ))}
               </div>
@@ -1062,7 +1073,7 @@ export default function PurchaseOrders() {
           <div className="space-y-3">
             <div className="text-sm text-gray-600">
               Accepted stock quantities post straight into the inventory ledger. Stock-marked lines are stock items; plain lines are assets/services (no stock).
-              Accepted units of a plain line are registered as assets automatically — untick a line that is a service, not a thing.
+              Choose per line where this receipt goes: inventory, fixed asset, service, or do not add (kept out, with a reason).
             </div>
             <div className="max-w-sm">
               <label htmlFor="grn-location" className="text-xs text-gray-500 block mb-1">Delivered to (asset location)</label>
@@ -1078,7 +1089,7 @@ export default function PurchaseOrders() {
               <div>Condition notes</div>
             </div>
             {detail.items.map((it) => {
-              const g = grnLines[it.id] ?? { received: '0', accepted: '0', rejected: '0', condition: '', registerAsset: !it.inventoryItem };
+              const g = grnLines[it.id] ?? { received: '0', accepted: '0', rejected: '0', condition: '', registerAsset: !it.inventoryItem, disposition: it.inventoryItem ? 'INVENTORY' : 'ASSET', dispositionReason: '' };
               return (
                 <div key={it.id} className="border border-gray-200 rounded-lg p-2">
                   <div className="flex justify-between text-sm mb-2">
@@ -1103,26 +1114,32 @@ export default function PurchaseOrders() {
                       <Input value={g.condition} onChange={(e) => setGrnLines((s) => ({ ...s, [it.id]: { ...g, condition: e.target.value } }))} />
                     </label>
                   </div>
-                  {it.inventoryItem ? (
-                    <div className="mt-2 text-xs text-green-700">
-                      <NavGlyph name="box" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> Stock line ({it.inventoryItem.code}) — accepted units post into the inventory ledger.
-                    </div>
-                  ) : (
-                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-600">
-                      <Select
-                        className="!w-60"
-                        aria-label={`Receipt handling for ${it.description}`}
-                        value={g.registerAsset ? 'ASSET' : 'SERVICE'}
-                        onChange={(e) => setGrnLines((s) => ({ ...s, [it.id]: { ...g, registerAsset: e.target.value === 'ASSET' } }))}
-                      >
-                        <option value="ASSET">Fixed asset — register</option>
-                        <option value="SERVICE">Service — no asset</option>
-                      </Select>
-                      <span className="text-gray-400">
-                        {g.registerAsset
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-600">
+                    <Select
+                      className="!w-60"
+                      aria-label={`Receipt handling for ${it.description}`}
+                      value={g.disposition}
+                      onChange={(e) => setGrnLines((s) => ({ ...s, [it.id]: { ...g, disposition: e.target.value, registerAsset: e.target.value === 'ASSET' } }))}
+                    >
+                      {it.inventoryItem && <option value="INVENTORY">Inventory — post to store</option>}
+                      <option value="ASSET">Fixed asset — register</option>
+                      <option value="SERVICE">Service — no asset</option>
+                      <option value="DO_NOT_ADD">Do not add — keep out</option>
+                    </Select>
+                    <span className="text-gray-400">
+                      {g.disposition === 'INVENTORY'
+                        ? `Stock line (${it.inventoryItem?.code}) — accepted units post into the inventory ledger.`
+                        : g.disposition === 'ASSET'
                           ? 'Accepted units become asset records (no stock).'
-                          : 'Accepted units are received but register nothing.'}
-                      </span>
+                          : g.disposition === 'SERVICE'
+                            ? 'Accepted units are received but register nothing.'
+                            : 'Accepted units are kept out of the store and the asset register.'}
+                    </span>
+                  </div>
+                  {g.disposition === 'DO_NOT_ADD' && (
+                    <div className="mt-2">
+                      <label className="text-xs text-gray-500 block mb-1" htmlFor={`grn-dna-${it.id}`}>Reason for do not add *</label>
+                      <Input id={`grn-dna-${it.id}`} value={g.dispositionReason} placeholder="Why are these units kept out?" onChange={(e) => setGrnLines((s) => ({ ...s, [it.id]: { ...g, dispositionReason: e.target.value } }))} />
                     </div>
                   )}
                 </div>

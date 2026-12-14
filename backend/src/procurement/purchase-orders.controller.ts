@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { ArrayMinSize, IsArray, IsBoolean, IsISO8601, IsInt, IsNumber, IsOptional, IsString, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMinSize, IsArray, IsBoolean, IsIn, IsISO8601, IsInt, IsNumber, IsOptional, IsString, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AnyPermission, RequirePermissions } from '../auth/permissions.guard';
@@ -44,6 +44,10 @@ class GrnLineDto {
   @IsOptional() @IsString() @MaxLength(300) condition?: string;
   /** Accepted non-stock units are registered as assets unless this is false. */
   @IsOptional() @IsBoolean() registerAsset?: boolean;
+  /** P3-5 (Req 12): per-GRN-line disposition. Overrides registerAsset when present. */
+  @IsOptional() @IsIn(['ASSET', 'INVENTORY', 'SERVICE', 'DO_NOT_ADD']) disposition?: 'ASSET' | 'INVENTORY' | 'SERVICE' | 'DO_NOT_ADD';
+  /** Required when disposition is DO_NOT_ADD; optional override note otherwise. */
+  @IsOptional() @IsString() @MaxLength(500) dispositionReason?: string;
 }
 
 class CreateGrnDto {
