@@ -97,7 +97,7 @@ const prisma: any = {
       const ids: string[] | null = where.recordId ? [where.recordId] : (where.recordId?.in ?? null);
       const actions: string[] = where.action?.in ?? [];
       let rows = logged
-        .map((e, i) => ({ id: `a${i + 1}`, username: e.username ?? null, createdAt: new Date(Date.now() + i), ...e }))
+        .map((e, i) => ({ id: `a${i + 1}`, username: e.username ?? null, userId: e.userId ?? null, createdAt: new Date(Date.now() + i), ...e }))
         .filter((e: any) => e.module === 'USER_MANUAL' && (ids === null || ids.includes(e.recordId)) && (!actions.length || actions.includes(e.action)));
       if (orderBy?.createdAt === 'desc') rows = [...rows].reverse();
       if (take) rows = rows.slice(0, take);
@@ -116,6 +116,19 @@ const prisma: any = {
         const [recordId, action] = k.split('|');
         return { recordId, action, _count: { _all: n } };
       });
+    },
+  },
+  user: {
+    findMany: async ({ where = {}, select }: any = {}) => {
+      const EVERYONE = [
+        { id: 'u1', username: 'sysadmin', fullName: 'System Administrator' },
+        { id: 'u2', username: 'aung.khant', fullName: 'Aung Khant' },
+      ];
+      const ids: string[] = where.OR?.find((c: any) => c.id?.in)?.id?.in ?? [];
+      const names: string[] = where.OR?.find((c: any) => c.username?.in)?.username?.in ?? [];
+      return EVERYONE
+        .filter((u) => ids.includes(u.id) || names.includes(u.username))
+        .map((r) => (select ? Object.fromEntries(Object.keys(select).map((k) => [k, (r as any)[k]])) : r));
     },
   },
   // one screenshot on the 'car-request' page — the body may show only its own ids
@@ -346,6 +359,13 @@ async function main() {
   check(inbox[0]?.comment === 'intro problem' && inbox[0]?.slug === 'introduction' && inbox[0]?.titleEn === 'Introduction', 'inbox is newest first and tagged by page');
   check(inbox.some((r: any) => r.comment === 'wrong step' && r.slug === 'car-request' && r.titleEn === 'Car Request'), 'inbox carries car-request problems too');
   check(inbox.every((r: any) => r.comment !== null && r.username === 'sysadmin'), 'inbox rows carry comment + reporter');
+  check(inbox.every((r: any) => r.fullName === 'System Administrator'), 'inbox rows carry the reporter full name');
+  check(fbRows.every((r: any) => r.fullName === 'System Administrator'), 'per-page feedback carries the reporter full name');
+  // a second reporter resolves by userId (and by username when the id is gone)
+  await svc.feedback('car-request', false, 'second reporter problem', { userId: 'u2', username: 'aung.khant' });
+  const inbox2 = await svc.listAllFeedback();
+  const second: any = inbox2.find((r: any) => r.comment === 'second reporter problem');
+  check(second?.fullName === 'Aung Khant' && second?.username === 'aung.khant', 'second reporter resolves to full name + login');
 
   // retention cap (#5): 55 more distinct saves keep at most 50 versions
   const carId = ROWS.find((r: any) => r.slug === 'car-request')!.id;

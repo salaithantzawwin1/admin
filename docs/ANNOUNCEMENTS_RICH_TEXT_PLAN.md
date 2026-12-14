@@ -511,3 +511,22 @@ production). Production deploy still needs separate approval.**
   its chip; the chip opens the per-page Feedback modal for that
   page. Screenshot docs/screenshots/manual-inbox-desktop.png.
   Production :80 untouched.
+
+## Follow-up: reporter full name on feedback (Testing DONE)
+
+- Feedback rows previously showed only the login username. Both the
+  all-pages inbox and the per-page Feedback modal now show the
+  reporter as "Full Name (username)" (hover title: "Login: <name>"),
+  falling back to the username, then "Unknown user".
+- Backend: ManualFeedbackRow gains fullName. listFeedback and
+  listAllFeedback select audit userId and resolve display names via
+  reporterNames() — one batched User lookup by userId, then by
+  username (older rows / renamed accounts still resolve; missing
+  users keep the stored username). Degrades to username-only when
+  the user model is unavailable.
+- Checks: manual.test.ts 77 checks, 0 failed (3 new: inbox and
+  per-page rows carry the full name; a second reporter resolves by
+  userId). Frontend typecheck passes. On :8030 the inbox and the
+  per-page modal both show "System Administrator (sysadmin)".
+  Screenshot docs/screenshots/manual-feedback-who-desktop.png.
+  Production :80 untouched.

@@ -13,6 +13,7 @@ interface FeedbackRow {
   helpful: boolean;
   comment: string | null;
   username: string | null;
+  fullName?: string | null;
   createdAt: string;
   slug?: string;
   titleEn?: string;
@@ -50,6 +51,13 @@ function isStale(lastCheckedAt?: string | null): boolean {
 const byOrder = (a: Row, b: Row) => a.order - b.order || a.titleEn.localeCompare(b.titleEn);
 const titleOf = (r: Row) => r.titleMm || r.titleEn;
 const feedbackTotal = (r: Row) => (r.feedbackHelpful ?? 0) + (r.feedbackNotHelpful ?? 0);
+
+
+/** "Full Name (username)" when both are known, else whichever exists. */
+const reporterLabel = (f: FeedbackRow): string =>
+  f.fullName && f.username && f.fullName !== f.username
+    ? `${f.fullName} (${f.username})`
+    : f.fullName || f.username || 'Unknown user';
 
 export default function ManualManage() {
   const [rows, setRows] = useState<Row[]>([]);
@@ -379,7 +387,7 @@ export default function ManualManage() {
                     <li key={f.id} className="rounded-lg border border-gray-100 px-3 py-2">
                       <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
                         <span>{f.helpful ? '👍 အသုံးဝင်သည်' : '👎 ပြဿနာ'}</span>
-                        {f.username && <span>· {f.username}</span>}
+                        <span title={f.username ? `Login: ${f.username}` : undefined}>· {reporterLabel(f)}</span>
                         <span>· {fmtDateTime(f.createdAt)}</span>
                         {row ? (
                           <button
@@ -427,7 +435,7 @@ export default function ManualManage() {
                   <li key={f.id} className="rounded-lg border border-gray-100 px-3 py-2">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
                       <span>{f.helpful ? '👍 အသုံးဝင်သည်' : '👎 ပြဿနာ တင်ပြချက်'}</span>
-                      {f.username && <span>· {f.username}</span>}
+                      <span title={f.username ? `Login: ${f.username}` : undefined}>· {reporterLabel(f)}</span>
                       <span>· {fmtDateTime(f.createdAt)}</span>
                     </div>
                     <p className="mt-1 whitespace-pre-wrap text-sm text-gray-800">{f.comment}</p>

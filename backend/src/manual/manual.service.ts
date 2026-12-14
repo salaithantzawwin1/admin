@@ -56,6 +56,8 @@ export interface ManualFeedbackRow {
   helpful: boolean;
   comment: string | null;
   username: string | null;
+  /** Reporter's display name (User.fullName), when the account still exists. */
+  fullName: string | null;
   createdAt: Date;
   /** Owning page (only on the all-pages list). */
   slug?: string;
@@ -431,6 +433,37 @@ export class ManualService {
     return { ok: true };
   }
 
+
+  /**
+   * Display names for feedback reporters. Audit rows keep the login
+   * username snapshot from submit time; lookup by userId first (the
+   * stable key), then by current username, so renamed accounts and
+   * older rows still resolve. Missing users keep null — the UI then
+   * shows the stored username alone.
+   */
+  private async reporterNames(
+    rows: { userId: string | null; username: string | null }[],
+  ): Promise<Map<string, string>> {
+    const names = new Map<string, string>();
+    const user = this.prisma.user;
+    if (!user?.findMany || rows.length === 0) return names;
+    try {
+      const ids = [...new Set(rows.map((r) => r.userId).filter((v): v is string => !!v))];
+      const usernames = [...new Set(rows.map((r) => r.username).filter((v): v is string => !!v))];
+      const users = await user.findMany({
+        where: {
+          OR: [
+            ...(ids.length ? [{ id: { in: ids } }] : []),
+            ...(usernames.length ? [{ username: { in: usernames } }] : []),
+          ],
+        },
+        select: { id: true, username: true, fullName: true },
+      }) as { id: string; username: string; fullName: string }[];
+      for (const u of users) { names.set(u.id, u.fullName); names.set(u.username, u.fullName); }
+    } catch { /* keep the stored username only */ }
+    return names;
+  }
+
   /**
    * Reader feedback comments for one page, newest first (manage view).
    * Problem reports carry a comment; plain 👍/👎 votes have none and are
@@ -447,15 +480,22 @@ export class ManualService {
           module: 'USER_MANUAL', recordId: section.id,
           action: { in: ['MANUAL_FEEDBACK_HELPFUL', 'MANUAL_FEEDBACK_NOT_HELPFUL'] },
         },
-        select: { id: true, action: true, username: true, createdAt: true, newValue: true },
+        select: { id: true, action: true, username: true, userId: true, createdAt: true, newValue: true },
         orderBy: { createdAt: 'desc' },
         take: 100,
       });
-      return (rows as { id: string; action: string; username: string | null; createdAt: Date; newValue: unknown }[])
+      const typed = rows as { id: string; action: string; username: string | null; userId: string | null; createdAt: Date; newValue: unknown }[];
+      const names = await this.reporterNames(typed);
+      return typed
         .map((r) => {
           const nv = (r.newValue && typeof r.newValue === 'object') ? r.newValue as { comment?: unknown } : {};
           const comment = typeof nv.comment === 'string' && nv.comment.trim() ? nv.comment : null;
-          return { id: r.id, helpful: r.action === 'MANUAL_FEEDBACK_HELPFUL', comment, username: r.username ?? null, createdAt: r.createdAt };
+          return {
+            id: r.id, helpful: r.action === 'MANUAL_FEEDBACK_HELPFUL', comment,
+            username: r.username ?? null,
+            fullName: (r.userId ? names.get(r.userId) : undefined) ?? (r.username ? names.get(r.username) : undefined) ?? null,
+            createdAt: r.createdAt,
+          };
         })
         .filter((r) => r.comment !== null);
     } catch { return []; }
@@ -477,23 +517,26 @@ export class ManualService {
             module: 'USER_MANUAL',
             action: { in: ['MANUAL_FEEDBACK_HELPFUL', 'MANUAL_FEEDBACK_NOT_HELPFUL'] },
           },
-          select: { id: true, action: true, username: true, createdAt: true, newValue: true, recordId: true },
+          select: { id: true, action: true, username: true, userId: true, createdAt: true, newValue: true, recordId: true },
           orderBy: { createdAt: 'desc' },
           take: 200,
-        }) as Promise<{ id: string; action: string; username: string | null; createdAt: Date; newValue: unknown; recordId: string | null }[]>,
+        }) as Promise<{ id: string; action: string; username: string | null; userId: string | null; createdAt: Date; newValue: unknown; recordId: string | null }[]>,
         this.prisma.manualSection.findMany({
           select: { id: true, slug: true, titleEn: true, titleMm: true },
         }) as Promise<{ id: string; slug: string; titleEn: string; titleMm: string | null }[]>,
       ]);
       const byId = new Map(sections.map((s) => [s.id, s]));
-      return (rows as { id: string; action: string; username: string | null; createdAt: Date; newValue: unknown; recordId: string | null }[])
+      const names = await this.reporterNames(rows as { userId: string | null; username: string | null }[]);
+      return (rows as { id: string; action: string; username: string | null; userId: string | null; createdAt: Date; newValue: unknown; recordId: string | null }[])
         .map((r) => {
           const nv = (r.newValue && typeof r.newValue === 'object') ? r.newValue as { comment?: unknown; slug?: unknown } : {};
           const comment = typeof nv.comment === 'string' && nv.comment.trim() ? nv.comment : null;
           const sec = r.recordId ? byId.get(r.recordId) : undefined;
           return {
             id: r.id, helpful: r.action === 'MANUAL_FEEDBACK_HELPFUL', comment,
-            username: r.username ?? null, createdAt: r.createdAt,
+            username: r.username ?? null,
+            fullName: (r.userId ? names.get(r.userId) : undefined) ?? (r.username ? names.get(r.username) : undefined) ?? null,
+            createdAt: r.createdAt,
             slug: sec?.slug ?? (typeof nv.slug === 'string' ? nv.slug : undefined),
             titleEn: sec?.titleEn, titleMm: sec?.titleMm ?? null,
           };
