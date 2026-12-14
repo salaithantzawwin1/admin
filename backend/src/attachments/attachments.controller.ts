@@ -66,6 +66,7 @@ export class AttachmentsController {
     return this.attachments.listByQuotation(quotationId, req.user.id);
   }
 
+  @Get(':id/download')
   async download(@Param('id') id: string, @Req() req, @Res() res: Response) {
     const { attachment, filePath } = await this.attachments.download(id, req.user.id);
     res.setHeader('Content-Type', attachment.mimeType);
