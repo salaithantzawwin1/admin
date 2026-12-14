@@ -94,7 +94,7 @@ function makePrisma(overrides: any = {}) {
   return prisma;
 }
 
-function makeService(prisma: any) {
+function makeService(prisma: any, ui: Partial<{ requesterPricing: boolean; showPurchaseType: boolean; showBudgetCode: boolean }> = {}) {
   const { ProcurementService } = require('../src/procurement/procurement.service');
   const noop = async () => undefined;
   return new ProcurementService(
@@ -104,7 +104,8 @@ function makeService(prisma: any) {
     {} as any, // permissions (unused on create/update)
     {} as any, // notifications (unused on create/update)
     {} as any, // workflow (unused on create/update)
-    { requesterPricingEnabled: async () => true } as any, // P1-2 setting (ON = historic behaviour)
+    // P1-2/P1-3 settings — defaults are today's form
+    { get: async () => ({ requesterPricing: true, showPurchaseType: true, showBudgetCode: true, ...ui }) } as any,
   );
 }
 
@@ -191,6 +192,47 @@ async function main() {
     const desc = prisma.__calls.requestCreate[0].description as string;
     assert.ok(desc.includes('A4 Paper ×10 ream @ 8000'), `description: ${desc}`);
     assert.ok(desc.includes('Estimated total: 80,000'), `total line: ${desc}`);
+  });
+
+  // ==================== 2b) form visibility settings (P1-3) ====================
+  console.log('\n-- PR form visibility settings (P1-3) --');
+
+  await test('showPurchaseType OFF forces NORMAL and drops the reason', async () => {
+    const prisma = makePrisma();
+    const svc = makeService(prisma, { showPurchaseType: false });
+    await svc.create(
+      { justification: 'Urgent fix', purchaseType: 'EMERGENCY', purchaseReason: 'fire damage', items: [GOOD_ITEM] },
+      ACTOR,
+    );
+    assert.strictEqual(prisma.__calls.prCreate[0].purchaseType, 'NORMAL');
+    assert.strictEqual(prisma.__calls.prCreate[0].purchaseReason, undefined);
+  });
+
+  await test('showPurchaseType OFF does not demand a reason for a stray EMERGENCY', async () => {
+    const prisma = makePrisma();
+    const svc = makeService(prisma, { showPurchaseType: false });
+    // no purchaseReason: the hidden field must be ignored, not validated
+    await svc.create({ justification: 'Urgent fix', purchaseType: 'EMERGENCY', items: [GOOD_ITEM] }, ACTOR);
+    assert.strictEqual(prisma.__calls.prCreate[0].purchaseType, 'NORMAL');
+  });
+
+  await test('showBudgetCode OFF stores no budget code', async () => {
+    const prisma = makePrisma();
+    const svc = makeService(prisma, { showBudgetCode: false });
+    await svc.create({ justification: 'Office restock', budgetCode: 'B-2026', items: [GOOD_ITEM] }, ACTOR);
+    assert.strictEqual(prisma.__calls.prCreate[0].budgetCode, undefined);
+  });
+
+  await test('both fields ON keep today\'s behaviour', async () => {
+    const prisma = makePrisma();
+    const svc = makeService(prisma);
+    await svc.create(
+      { justification: 'Urgent fix', purchaseType: 'DIRECT', purchaseReason: 'sole supplier', budgetCode: 'B-2026', items: [GOOD_ITEM] },
+      ACTOR,
+    );
+    assert.strictEqual(prisma.__calls.prCreate[0].purchaseType, 'DIRECT');
+    assert.strictEqual(prisma.__calls.prCreate[0].purchaseReason, 'sole supplier');
+    assert.strictEqual(prisma.__calls.prCreate[0].budgetCode, 'B-2026');
   });
 
   // ========================= 3) Service: supplier draft bridge =========================

@@ -109,7 +109,9 @@ function makeService(prisma: any, spy: Record<string, any> = {}, setting: { requ
     permissions as any,
     notifications as any,
     workflow as any,
-    { requesterPricingEnabled: async () => setting.requesterPricing } as any,
+    {
+      get: async () => ({ requesterPricing: setting.requesterPricing, showPurchaseType: true, showBudgetCode: true }),
+    } as any,
   );
 }
 

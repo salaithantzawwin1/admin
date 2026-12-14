@@ -7,7 +7,7 @@ import { normalizePurchaseType } from './purchase-types';
 import { PermissionsService } from '../auth/permissions.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { WorkflowService } from '../workflow/workflow.service';
-import { ProcurementSettingsService } from './procurement-settings.service';
+import { ProcurementSettingsService, ProcurementUiSettings } from './procurement-settings.service';
 
 /** Every WorkflowStatus value — the only statuses /procurement/requests filters by. */
 const DOC_STATUSES = [
@@ -68,9 +68,9 @@ export class ProcurementService {
    * carries prices is refused (silently dropping them would hide the mistake).
    * Returns whether requester pricing is allowed.
    */
-  private async requesterPricingAllowed(items: PrItemInput[], trusted: boolean): Promise<boolean> {
+  private async requesterPricingAllowed(items: PrItemInput[], trusted: boolean, ui: ProcurementUiSettings): Promise<boolean> {
     if (trusted) return true;
-    if (await this.settings.requesterPricingEnabled()) return true;
+    if (ui.requesterPricing) return true;
     const priced = items.find((i) => Number(i.estimatedUnitPrice) > 0);
     if (priced) {
       throw new BadRequestException(
@@ -443,7 +443,8 @@ export class ProcurementService {
 
   /** Creates a PR as a workflow document (DRAFT). The requester submits it via the standard POST /requests/:id/submit afterwards — same flow as car and meeting-room requests. */
   async create(data: CreatePrInput, actor: Actor, opts: { trustedPricing?: boolean } = {}) {
-    const pricingAllowed = await this.requesterPricingAllowed(data.items, opts.trustedPricing === true);
+    const ui = await this.settings.get();
+    const pricingAllowed = await this.requesterPricingAllowed(data.items, opts.trustedPricing === true, ui);
     const items = this.normalizeItems(data.items, data.askForPricing !== true && pricingAllowed);
     // link back to the supply request this PR is buying for — a dangling id
     // would make the traceability chain lie, so refuse it here
@@ -457,8 +458,12 @@ export class ProcurementService {
     const total = items.reduce((sum, it) => sum + (it.estimatedUnitPrice ?? 0) * it.quantity, 0);
     const title = (data.title?.trim() || items[0].description).slice(0, 200);
     const { priority, requiredDate } = this.validatePrHeader(data);
-    // §W4 — purchase classification (EMERGENCY/DIRECT require a written reason)
-    const purchase = normalizePurchaseType(data.purchaseType, data.purchaseReason);
+    // §W4 — purchase classification (EMERGENCY/DIRECT require a written reason).
+    // P1-3: when the form hides the field the input is ignored, not trusted.
+    const purchase = ui.showPurchaseType
+      ? normalizePurchaseType(data.purchaseType, data.purchaseReason)
+      : { purchaseType: 'NORMAL', purchaseReason: undefined };
+    const budgetCode = ui.showBudgetCode ? data.budgetCode?.trim() || undefined : undefined;
 
     const request = await this.prisma.requestDocument.create({
       data: {
@@ -477,7 +482,7 @@ export class ProcurementService {
         requiredDate,
         priority: priority as never,
         justification: data.justification?.trim() || undefined,
-        budgetCode: data.budgetCode?.trim() || undefined,
+        budgetCode,
         purchaseType: purchase.purchaseType,
         purchaseReason: purchase.purchaseReason,
         sourceSupplyRequestId: data.sourceSupplyRequestId || undefined,
@@ -518,7 +523,8 @@ export class ProcurementService {
     if (request.requesterId !== actor.userId) throw new ForbiddenException('Not your request');
     if (request.status !== 'DRAFT') throw new BadRequestException('Only DRAFT purchase requests can be edited');
 
-    const pricingAllowed = await this.requesterPricingAllowed(data.items, opts.trustedPricing === true);
+    const ui = await this.settings.get();
+    const pricingAllowed = await this.requesterPricingAllowed(data.items, opts.trustedPricing === true, ui);
     const items = this.normalizeItems(data.items, data.askForPricing !== true && pricingAllowed);
     const pr = await this.prisma.purchaseRequest.findUnique({ where: { requestId } });
     if (!pr) throw new NotFoundException('Purchase request not found');
@@ -527,7 +533,11 @@ export class ProcurementService {
     const header = this.validatePrHeader(data);
     const priority = header.priority;
     const requiredDate = header.requiredDate ?? null;
-    const purchase = normalizePurchaseType(data.purchaseType, data.purchaseReason);
+    // P1-3: a hidden field is ignored on edit too (stored back as NORMAL / null)
+    const purchase = ui.showPurchaseType
+      ? normalizePurchaseType(data.purchaseType, data.purchaseReason)
+      : { purchaseType: 'NORMAL', purchaseReason: undefined };
+    const budgetCode = ui.showBudgetCode ? data.budgetCode?.trim() || null : null;
 
     await this.prisma.$transaction([
       this.prisma.purchaseRequestItem.deleteMany({ where: { purchaseRequestId: pr.id } }),
@@ -537,7 +547,7 @@ export class ProcurementService {
           requiredDate,
           priority: priority as never,
           justification: data.justification?.trim() || null,
-          budgetCode: data.budgetCode?.trim() || null,
+          budgetCode,
           purchaseType: purchase.purchaseType,
           purchaseReason: purchase.purchaseReason ?? null,
           items: {

@@ -138,6 +138,13 @@ interface Timetable {
 }
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+/** Procurement → purchase request form settings (P1-2, P1-3). */
+interface ProcurementSettings {
+  requesterPricing: boolean;
+  showPurchaseType: boolean;
+  showBudgetCode: boolean;
+}
+
 export default function Settings() {
   // active tab lives in the URL (?tab=holidays) so refresh / back / shared links keep it
   const [searchParams, setSearchParams] = useSearchParams();
@@ -157,7 +164,7 @@ export default function Settings() {
   const [ttBusy, setTtBusy] = useState(false);
 
   // ---------- Procurement PR-form settings (Req 1 / P1-2) ----------
-  const [prSettings, setPrSettings] = useState<{ requesterPricing: boolean } | null>(null);
+  const [prSettings, setPrSettings] = useState<ProcurementSettings | null>(null);
   const [prSettingsMsg, setPrSettingsMsg] = useState('');
   const [prSettingsError, setPrSettingsError] = useState('');
   const [prSettingsBusy, setPrSettingsBusy] = useState(false);
@@ -350,21 +357,21 @@ export default function Settings() {
     }
   };
 
-  // ---------- Procurement PR-form settings (Req 1 / P1-2) ----------
+  // ---------- Procurement PR-form settings (Req 1 / P1-2, Req 3 / P1-3) ----------
   useEffect(() => {
     if (tab !== 'procurement') return;
     let live = true;
     setPrSettingsError('');
-    api<{ requesterPricing: boolean }>('/procurement/settings')
+    api<ProcurementSettings>('/procurement/settings')
       .then((s) => { if (live) setPrSettings(s); })
       .catch((e) => { if (live) setPrSettingsError(e instanceof Error ? e.message : 'Failed to load procurement settings'); });
     return () => { live = false; };
   }, [tab]);
 
-  const savePrSettings = async (patch: { requesterPricing: boolean }) => {
+  const savePrSettings = async (patch: Partial<ProcurementSettings>) => {
     setPrSettingsBusy(true); setPrSettingsMsg(''); setPrSettingsError('');
     try {
-      const saved = await api<{ requesterPricing: boolean }>('/procurement/settings', { method: 'PUT', body: patch });
+      const saved = await api<ProcurementSettings>('/procurement/settings', { method: 'PUT', body: patch });
       setPrSettings(saved);
       setPrSettingsMsg('Procurement settings saved.');
     } catch (e) {
@@ -1182,22 +1189,56 @@ export default function Settings() {
         {prSettingsMsg && <div className="mb-3 text-sm text-green-700 bg-green-50 rounded-lg px-3 py-2">{prSettingsMsg}</div>}
         {!prSettings && !prSettingsError && <div className="text-sm text-gray-500">Loading…</div>}
         {prSettings && (
-          <label className="flex items-start gap-3 text-sm text-gray-700">
-            <input
-              type="checkbox"
-              className="mt-0.5 rounded border-gray-300"
-              checked={prSettings.requesterPricing}
-              disabled={prSettingsBusy}
-              onChange={(e) => void savePrSettings({ requesterPricing: e.target.checked })}
-            />
-            <span>
-              <span className="font-medium">Requester can enter prices</span>
-              <span className="block text-xs text-gray-500">
-                ON: the requester types the estimated unit prices (current behaviour).
-                OFF: Administration estimates every line, and the request waits in the pricing queue first.
+          <div className="space-y-4">
+            <label className="flex items-start gap-3 text-sm text-gray-700">
+              <input
+                type="checkbox"
+                className="mt-0.5 rounded border-gray-300"
+                checked={prSettings.requesterPricing}
+                disabled={prSettingsBusy}
+                onChange={(e) => void savePrSettings({ requesterPricing: e.target.checked })}
+              />
+              <span>
+                <span className="font-medium">Requester can enter prices</span>
+                <span className="block text-xs text-gray-500">
+                  ON: the requester types the estimated unit prices (current behaviour).
+                  OFF: Administration estimates every line, and the request waits in the pricing queue first.
+                </span>
               </span>
-            </span>
-          </label>
+            </label>
+            <label className="flex items-start gap-3 text-sm text-gray-700">
+              <input
+                type="checkbox"
+                className="mt-0.5 rounded border-gray-300"
+                checked={prSettings.showPurchaseType}
+                disabled={prSettingsBusy}
+                onChange={(e) => void savePrSettings({ showPurchaseType: e.target.checked })}
+              />
+              <span>
+                <span className="font-medium">Show Purchase type</span>
+                <span className="block text-xs text-gray-500">
+                  ON: the form asks Normal / Emergency / Direct / Petty cash (current behaviour).
+                  OFF: the field is hidden and every new request is stored as Normal — an old value is ignored.
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-3 text-sm text-gray-700">
+              <input
+                type="checkbox"
+                className="mt-0.5 rounded border-gray-300"
+                checked={prSettings.showBudgetCode}
+                disabled={prSettingsBusy}
+                onChange={(e) => void savePrSettings({ showBudgetCode: e.target.checked })}
+              />
+              <span>
+                <span className="font-medium">Show Budget code</span>
+                <span className="block text-xs text-gray-500">
+                  ON: the form has the optional Budget code box (current behaviour).
+                  OFF: the field is hidden and the code is stored empty.
+                </span>
+              </span>
+            </label>
+          </div>
         )}
       </div>
       )}

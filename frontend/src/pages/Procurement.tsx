@@ -385,13 +385,19 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
   const [items, setItems] = useState<DraftItem[]>([emptyItem()]);
   // "I don't know the prices" — Administration fills the estimates first
   const [askForPricing, setAskForPricing] = useState(false);
-  // P1-2: the Administration setting decides whether a requester may price lines
-  const [requesterPricing, setRequesterPricing] = useState(true);
+  // P1-2/P1-3: Administration settings shape the form (prices, type, budget code).
+  // Defaults are today's form, so a failed read never blocks a request.
+  const [prForm, setPrForm] = useState({ requesterPricing: true, showPurchaseType: true, showBudgetCode: true });
   useEffect(() => {
-    api<{ requesterPricing: boolean }>('/procurement/settings')
-      .then((s) => setRequesterPricing(s.requesterPricing !== false))
-      .catch(() => setRequesterPricing(true)); // a read failure must not block the form
+    api<typeof prForm>('/procurement/settings')
+      .then((s) => setPrForm({
+        requesterPricing: s.requesterPricing !== false,
+        showPurchaseType: s.showPurchaseType !== false,
+        showBudgetCode: s.showBudgetCode !== false,
+      }))
+      .catch(() => {});
   }, []);
+  const requesterPricing = prForm.requesterPricing;
   // catalog rows carry the last paid price, so most lines need no typing
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   // optional OSR link — the purchase then shows up on that supply request
@@ -452,7 +458,7 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
   };
 
   const total = items.reduce((sum, it) => sum + (Number(it.estimatedUnitPrice) || 0) * (Number(it.quantity) || 0), 0);
-  const reasonNeeded = purchaseType === 'EMERGENCY' || purchaseType === 'DIRECT';
+  const reasonNeeded = prForm.showPurchaseType && (purchaseType === 'EMERGENCY' || purchaseType === 'DIRECT');
   const missingPrice = pricingPending(items);
   // prices off for requesters, or the requester asked: Administration estimates first
   const needsAdminPrice = askForPricing || !requesterPricing;
@@ -476,10 +482,10 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
         method: 'POST',
         body: {
           priority,
-          purchaseType,
+          purchaseType: prForm.showPurchaseType ? purchaseType : undefined,
           purchaseReason: reasonNeeded ? purchaseReason.trim() : undefined,
           requiredDate: requiredDate || undefined,
-          budgetCode: budgetCode.trim() || undefined,
+          budgetCode: prForm.showBudgetCode ? budgetCode.trim() || undefined : undefined,
           justification: justification.trim(),
           sourceSupplyRequestId: sourceOsr || undefined,
           askForPricing: needsAdminPrice || undefined,
@@ -624,23 +630,27 @@ function NewPurchaseRequestModal({ onClose }: { onClose: () => void }) {
               <option value="URGENT">Urgent</option>
             </Select>
           </div>
-          <div>
-            <label htmlFor="pr-type" className="text-xs text-gray-500 block mb-1">Purchase type (§36)</label>
-            <Select id="pr-type" value={purchaseType} onChange={(e) => setPurchaseType(e.target.value)}>
-              <option value="NORMAL">Normal</option>
-              <option value="EMERGENCY">Emergency — reason required</option>
-              <option value="DIRECT">Direct — reason required</option>
-              <option value="PETTY_CASH">Petty cash</option>
-            </Select>
-          </div>
+          {prForm.showPurchaseType && (
+            <div>
+              <label htmlFor="pr-type" className="text-xs text-gray-500 block mb-1">Purchase type (§36)</label>
+              <Select id="pr-type" value={purchaseType} onChange={(e) => setPurchaseType(e.target.value)}>
+                <option value="NORMAL">Normal</option>
+                <option value="EMERGENCY">Emergency — reason required</option>
+                <option value="DIRECT">Direct — reason required</option>
+                <option value="PETTY_CASH">Petty cash</option>
+              </Select>
+            </div>
+          )}
           <div>
             <label htmlFor="pr-required-date" className="text-xs text-gray-500 block mb-1">{urgent ? 'Required date * (mandatory for URGENT)' : 'Required date (optional)'}</label>
             <Input id="pr-required-date" type="date" value={requiredDate} onChange={(e) => setRequiredDate(e.target.value)} />
           </div>
-          <div>
-            <label htmlFor="pr-budget-code" className="text-xs text-gray-500 block mb-1">Budget code (optional)</label>
-            <Input id="pr-budget-code" placeholder="Budget code" value={budgetCode} onChange={(e) => setBudgetCode(e.target.value)} />
-          </div>
+          {prForm.showBudgetCode && (
+            <div>
+              <label htmlFor="pr-budget-code" className="text-xs text-gray-500 block mb-1">Budget code (optional)</label>
+              <Input id="pr-budget-code" placeholder="Budget code" value={budgetCode} onChange={(e) => setBudgetCode(e.target.value)} />
+            </div>
+          )}
           {reasonNeeded && (
             <div className="sm:col-span-2">
               <label htmlFor="pr-type-reason" className="text-xs text-gray-500 block mb-1">Reason for {purchaseType} purchase * (audited exception path)</label>

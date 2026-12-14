@@ -82,9 +82,11 @@ class UpdateAccountDto {
   @IsOptional() @IsBoolean() active?: boolean;
 }
 
-/** Req 1 (P1-2) — PR form settings. Default ON = today's behaviour. */
+/** Req 1 (P1-2) + Req 3 (P1-3) — PR form settings. Default ON = today's behaviour. */
 class ProcurementSettingsDto {
   @IsOptional() @IsBoolean() requesterPricing?: boolean;
+  @IsOptional() @IsBoolean() showPurchaseType?: boolean;
+  @IsOptional() @IsBoolean() showBudgetCode?: boolean;
 }
 
 class AddRfqVendorDto {

@@ -13,10 +13,16 @@ export interface ProcurementUiSettings {
    * goes to the pricing queue before it can enter approval.
    */
   requesterPricing: boolean;
+  /** Req 3 — show the Purchase type picker on the PR form (default ON). */
+  showPurchaseType: boolean;
+  /** Req 3 — show the Budget code box on the PR form (default ON). */
+  showBudgetCode: boolean;
 }
 
 export const DEFAULT_PROCUREMENT_SETTINGS: ProcurementUiSettings = {
   requesterPricing: true,
+  showPurchaseType: true,
+  showBudgetCode: true,
 };
 
 @Injectable()
@@ -29,7 +35,11 @@ export class ProcurementSettingsService {
     try {
       const stored = JSON.parse(row.value) as Partial<ProcurementUiSettings>;
       // anything but an explicit false keeps the historic behaviour
-      return { requesterPricing: stored.requesterPricing !== false };
+      return {
+        requesterPricing: stored.requesterPricing !== false,
+        showPurchaseType: stored.showPurchaseType !== false,
+        showBudgetCode: stored.showBudgetCode !== false,
+      };
     } catch {
       return { ...DEFAULT_PROCUREMENT_SETTINGS };
     }
@@ -42,9 +52,12 @@ export class ProcurementSettingsService {
 
   async update(dto: Partial<ProcurementUiSettings>, actor: Actor): Promise<ProcurementUiSettings> {
     const before = await this.get();
+    const pick = (value: boolean | undefined, current: boolean) =>
+      typeof value === 'boolean' ? value : current;
     const next: ProcurementUiSettings = {
-      requesterPricing:
-        typeof dto.requesterPricing === 'boolean' ? dto.requesterPricing : before.requesterPricing,
+      requesterPricing: pick(dto.requesterPricing, before.requesterPricing),
+      showPurchaseType: pick(dto.showPurchaseType, before.showPurchaseType),
+      showBudgetCode: pick(dto.showBudgetCode, before.showBudgetCode),
     };
     await this.prisma.systemSetting.upsert({
       where: { key: PROCUREMENT_SETTINGS_KEY },
