@@ -814,6 +814,57 @@ async function main() {
     assert.deepStrictEqual(keys, ['AST-202610', 'AST-202610', 'AST-202610'], 'one monthly counter for old and new styles');
   });
 
+  console.log('\n== test 21: serial duplicate under concurrent creates ==');
+
+  await test('serial race: a P2002 on the serial index becomes the same 409 as the up-front check', async () => {
+    const { PrismaClientKnownRequestError } = require('@prisma/client');
+    const { svc, env } = makeSvc();
+    const first = await svc.create({ name: 'Laptop A', serialNumber: 'RACE-SER-1' }, ACTOR);
+    assert.strictEqual(first.serialNumberNormalized, 'RACE-SER-1', 'create writes the normalized key');
+    assert.strictEqual(first.serialNumber, 'RACE-SER-1');
+
+    // Two requests pass the up-front check before either row lands.
+    // Model the database losing the race: the second insert hits the unique
+    // index (P2002 on assets_serial_key_idx). The service must answer with
+    // the same 409 the up-front check throws — not a raw 500.
+    const orig = env.prisma.asset.create;
+    env.prisma.asset.create = async () => {
+      throw new PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+        meta: { target: ['assets_serial_key_idx'] },
+      });
+    };
+    let err: any = null;
+    try {
+      await svc.create({ name: 'Laptop B', serialNumber: 'race-ser-1' }, ACTOR);
+    } catch (e) { err = e; }
+    assert.ok(err, 'the losing create must fail');
+    assert.strictEqual(err.getStatus?.() ?? 409, 409, 'loser gets Conflict (409)');
+    assert.match(String(err.message), /already exists/, 'same wording as the up-front check');
+    env.prisma.asset.create = orig;
+
+    // An unrelated P2002 (e.g. assetCode) must NOT be masked as a serial error.
+    env.prisma.asset.create = async () => {
+      throw new PrismaClientKnownRequestError('assetCode unique', {
+        code: 'P2002',
+        clientVersion: 'test',
+        meta: { target: ['assets_assetCode_key'] },
+      });
+    };
+    await assert.rejects(
+      () => svc.create({ name: 'Laptop C', serialNumber: 'OTHER-SER-9' }, ACTOR),
+      (e: any) => e instanceof PrismaClientKnownRequestError,
+      'a non-serial P2002 rethrows untouched',
+    );
+    env.prisma.asset.create = orig;
+
+    // update() writes the same normalized key.
+    const upd = await svc.update(first.id, { serialNumber: ' race-ser-2 ' }, ACTOR);
+    assert.strictEqual(upd.serialNumberNormalized, 'RACE-SER-2');
+    assert.strictEqual(upd.serialNumber, 'race-ser-2');
+  });
+
   const summary = failures.length ? `\nFAILED (${failures.length}): ${failures.join(' | ')}` : `\n${passed} passed, 0 failed`;
   console.log(summary);
   process.exitCode = failures.length ? 1 : 0;

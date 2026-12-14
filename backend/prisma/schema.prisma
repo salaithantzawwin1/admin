@@ -1945,6 +1945,9 @@ model Asset {
   brand        String?
   model        String?
   serialNumber String?
+  // Test-21 race-proof key: upper(trim(serialNumber)) unique when non-null
+  // (partial index assets_serial_key_idx, raw SQL migration). NULL = no serial.
+  serialNumberNormalized String?
   custodian    String? // current responsible person/department (§40 custody)
   locationId   String?   @db.Uuid
   purchaseDate DateTime?

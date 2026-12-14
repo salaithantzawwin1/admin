@@ -282,6 +282,7 @@ export class AssetsService {
         brand: data.brand?.trim() || undefined,
         model: data.model?.trim() || undefined,
         serialNumber: data.serialNumber?.trim() || undefined,
+        serialNumberNormalized: this.serialKey(data.serialNumber) ?? undefined,
         custodian: data.custodian?.trim() || undefined,
         locationId: data.locationId || undefined,
         purchaseDate: data.purchaseDate ? new Date(data.purchaseDate) : undefined,
@@ -294,7 +295,7 @@ export class AssetsService {
         specs: this.normalizeSpecs(category?.specFields, data.specs) ?? undefined,
       },
       include: { category: true, location: true },
-    });
+    }).catch((e) => this.serialConflict(e, data.serialNumber));
     await this.prisma.assetMovement.create({
       data: {
         assetId: asset.id, type: 'REGISTER', toLocationId: asset.locationId,
@@ -357,6 +358,7 @@ export class AssetsService {
     const updated = await this.prisma.asset.update({
       where: { id },
       data: {
+        serialNumberNormalized: data.serialNumber !== undefined ? this.serialKey(data.serialNumber) : undefined,
         name: data.name?.trim() || asset.name,
         // code stays as-is when untouched/blank; a real change lands here
         assetCode: assetCode || undefined,
@@ -377,7 +379,7 @@ export class AssetsService {
         status: data.status ?? asset.status,
       },
       include: { category: true, location: true },
-    });
+    }).catch((e) => this.serialConflict(e, data.serialNumber));
 
     if (asset.locationId !== updated.locationId) {
       await this.move(id, 'TRANSFER', asset.locationId, updated.locationId, 'Location changed via edit', actor);
@@ -841,6 +843,7 @@ export class AssetsService {
         brand: data.brand?.trim() || undefined,
         model: data.model?.trim() || undefined,
         serialNumber: data.serialNumber?.trim() || undefined,
+        serialNumberNormalized: this.serialKey(data.serialNumber) ?? undefined,
         custodian: data.custodian?.trim() || undefined,
         locationId: data.locationId || undefined,
         purchaseDate: item.purchaseOrder.goodsReceipts[0]?.receivedAt ?? new Date(),
@@ -857,7 +860,7 @@ export class AssetsService {
         description: `Registered from ${item.purchaseOrder.poNumber} (line: ${item.description})`,
       },
       include: { category: true, location: true },
-    });
+    }).catch((e) => this.serialConflict(e, data.serialNumber));
     await this.prisma.purchaseOrderItem.update({ where: { id: poItemId }, data: { assetId: asset.id } });
     await this.prisma.assetMovement.create({
       data: {
@@ -1024,6 +1027,28 @@ export class AssetsService {
 
   /** P3-3 serial rule: a non-blank serial belongs to one asset only.
    *  Blank serials stay allowed (GRN lines register before the tag is read). */
+  /** Test-21 race-proof keying: ONE normalized key shared by every serial write
+   *  and by the unique index (`assets_serial_key_idx` on upper(trim(...))).
+   *  Two creates at the same moment cannot both win — the loser hits P2002 and
+   *  `serialConflict()` answers with the same 409 as the up-front check. */
+  private serialKey(serialNumber: string | null | undefined): string | null {
+    const s = serialNumber?.trim();
+    return s ? s.toUpperCase() : null;
+  }
+
+  /** Translate a serial unique-index rejection (P2002 on the serial index)
+   *  into the same 409 the up-front check throws; anything else rethrows. */
+  private serialConflict(e: unknown, serialNumber: string | null | undefined): never {
+    const key = this.serialKey(serialNumber);
+    if (key && e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+      const target = JSON.stringify((e.meta as any)?.target ?? '');
+      if (target.includes('assets_serial_key_idx')) {
+        throw new ConflictException(`Serial number "${serialNumber!.trim()}" already exists`);
+      }
+    }
+    throw e;
+  }
+
   private async assertSerialFree(serialNumber: string | null | undefined, excludeId: string | null) {
     const serial = serialNumber?.trim();
     if (!serial) return;
