@@ -9,6 +9,7 @@
 import { useEffect, useState } from 'react';
 import { api, hasPermission } from '../api';
 import { PageHeader, Card, Button, Input, Select, Empty } from '../components/ui';
+import { usePrCurrency } from '../util/pricing';
 
 interface AssetOption { id: string; assetCode: string; name: string }
 interface ItemOption { id: string; code: string; name: string; unit: string; balance: number }
@@ -43,6 +44,7 @@ const emptyForm = () => ({
 });
 
 export default function Spending() {
+  const currency = usePrCurrency();
   const canSpend = hasPermission('pettycash.manage');
   const canAssets = hasPermission('assets.manage');
   const canStock = hasPermission('inventory.manage');
@@ -170,8 +172,8 @@ export default function Spending() {
         <Card className="mb-4">
           <h3 className="font-semibold text-gray-800 mb-2">Recorded</h3>
           <ul className="text-sm text-gray-700 space-y-1">
-            {result.pettyCash && <li>Petty cash EXPENSE <span className="font-mono">{result.pettyCash.code}</span> — {Number(result.pettyCash.amount).toLocaleString()} Ks</li>}
-            {result.assetCost && <li>Asset cost row — {result.assetCost.kind}, {Number(result.assetCost.amount).toLocaleString()} Ks</li>}
+            {result.pettyCash && <li>Petty cash EXPENSE <span className="font-mono">{result.pettyCash.code}</span> — {Number(result.pettyCash.amount).toLocaleString()} {currency}</li>}
+            {result.assetCost && <li>Asset cost row — {result.assetCost.kind}, {Number(result.assetCost.amount).toLocaleString()} {currency}</li>}
             {result.maintenance && <li>Service log <span className="font-mono">{result.maintenance.code}</span></li>}
             {result.purchases?.map((p) => (
               <li key={`buy-${p.itemCode}`}>{p.itemCode} — {p.quantity} bought, {p.balanceAfter} in the store</li>
@@ -215,7 +217,7 @@ export default function Spending() {
             </Select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Amount (Ks)</label>
+            <label className="block text-xs font-medium text-gray-500 mb-1">Amount ({currency})</label>
             <Input
               type="number"
               min={0}
@@ -317,7 +319,7 @@ export default function Spending() {
                     <li key={l.itemId} className="flex items-center gap-3">
                       <span className="font-mono text-xs">{item?.code}</span>
                       <span>{item?.name}</span>
-                      <span className="text-gray-500">{l.quantity} {item?.unit} @ {Number(l.unitPrice).toLocaleString()} Ks</span>
+                      <span className="text-gray-500">{l.quantity} {item?.unit} @ {Number(l.unitPrice).toLocaleString()} {currency}</span>
                       <button
                         className="text-red-600 hover:underline text-xs"
                         onClick={() => setPurchaseLines(purchaseLines.filter((x) => x.itemId !== l.itemId))}
@@ -328,7 +330,7 @@ export default function Spending() {
                   );
                 })}
                 <li className="text-xs text-gray-500">
-                  Purchase value: {purchaseLines.reduce((s, l) => s + Number(l.unitPrice) * l.quantity, 0).toLocaleString()} Ks
+                  Purchase value: {purchaseLines.reduce((s, l) => s + Number(l.unitPrice) * l.quantity, 0).toLocaleString()} {currency}
                 </li>
               </ul>
             ) : (

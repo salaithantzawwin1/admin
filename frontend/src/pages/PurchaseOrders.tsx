@@ -5,6 +5,7 @@ import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { BudgetBlockedModal, budgetBlockFrom, type BudgetBlock } from '../components/BudgetBlockedModal';
 import { fmtDate } from '../util/yangonTime';
+import { moneyLabel, usePrCurrency } from '../util/pricing';
 import { useLatestRequest } from '../util/latestRequest';
 import { toast } from '../components/Toast';
 import { NavGlyph } from '../components/NavIcons';
@@ -165,9 +166,6 @@ function estimateOverrunFrom(e: unknown): EstimateOverrun | null {
   };
 }
 
-const money = (v: string | number) =>
-  `${Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 })} Ks`;
-
 const accepted = (it: PoItem) => (it.grnItems ?? []).reduce((s, g) => s + g.acceptedQty, 0);
 const acceptedTotal = (items: PoItem[]) => items.reduce((s, i) => s + accepted(i), 0);
 const orderedTotal = (items: PoItem[]) => items.reduce((s, i) => s + i.quantity, 0);
@@ -187,6 +185,8 @@ interface LineDraft {
 const emptyLine = (): LineDraft => ({ track: 'ASSET', inventoryItemId: '', description: '', quantity: '1', unit: '', unitPrice: '', accountId: '' });
 
 export default function PurchaseOrders() {
+  const currency = usePrCurrency();
+  const money = (v: string | number) => moneyLabel(v, currency);
   const canManage = hasPermission('procurement.manage');
   const [pos, setPos] = useState<PoRow[]>([]);
   const [total, setTotal] = useState(0);
@@ -822,7 +822,7 @@ export default function PurchaseOrders() {
                 <div className="col-span-3">Description *</div>
                 <div className="col-span-1">Qty *</div>
                 <div className="col-span-1">Unit</div>
-                <div className="col-span-2">Unit price (Ks) *</div>
+                <div className="col-span-2">Unit price ({currency}) *</div>
                 <div className="col-span-2">Account *</div>
               </div>
               {lines.map((l, idx) => (
@@ -868,7 +868,7 @@ export default function PurchaseOrders() {
                     <Input placeholder="Unit" value={l.unit} onChange={(e) => setLines((ls) => ls.map((x, i) => i === idx ? { ...x, unit: e.target.value } : x))} />
                   </div>
                   <div className="col-span-6 md:col-span-2">
-                    <Input type="number" min={0} placeholder="Unit price (Ks)" title="Unit price in Kyat" value={l.unitPrice} onChange={(e) => setLines((ls) => ls.map((x, i) => i === idx ? { ...x, unitPrice: e.target.value } : x))} />
+                    <Input type="number" min={0} placeholder={`Unit price (${currency})`} title={`Unit price in ${currency}`} value={l.unitPrice} onChange={(e) => setLines((ls) => ls.map((x, i) => i === idx ? { ...x, unitPrice: e.target.value } : x))} />
                   </div>
                   <div className="col-span-9 md:col-span-2">
                     <Select value={l.accountId} onChange={(e) => setLines((ls) => ls.map((x, i) => i === idx ? { ...x, accountId: e.target.value } : x))} aria-label={`Account for line ${idx + 1}`}>

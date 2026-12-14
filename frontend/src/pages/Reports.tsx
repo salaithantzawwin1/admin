@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { Badge, Card, Empty, Input, PageHeader, Select } from '../components/ui';
 import { useLatestRequest } from '../util/latestRequest';
+import { usePrCurrency } from '../util/pricing';
 
 // ---------------------------------------------------------------------------
 // Procurement reports (R7, design §9/§33–34) — everything below is aggregated
@@ -105,6 +106,7 @@ function Tile({ label, value, tone = 'gray' }: { label: string; value: number | 
 }
 
 export default function Reports() {
+  const currency = usePrCurrency();
   const now = useMemo(() => new Date(), []);
   const [tiles, setTiles] = useState<TileData | null>(null);
   const [error, setError] = useState('');
@@ -208,7 +210,7 @@ export default function Reports() {
                 <th className="px-4 py-3 font-semibold first:pl-5">#</th>
                 <th className="px-4 py-3 font-semibold">Vendor</th>
                 <th className="px-4 py-3 font-semibold">Invoices</th>
-                <th className="px-4 py-3 font-semibold">Spend (Ks)</th>
+                <th className="px-4 py-3 font-semibold">Spend ({currency})</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -241,7 +243,7 @@ export default function Reports() {
               <tr className="border-b border-gray-200 text-left text-xs text-gray-500 uppercase tracking-wider bg-gray-50/70">
                 <th className="px-4 py-3 font-semibold first:pl-5">Vendor</th>
                 <th className="px-4 py-3 font-semibold">POs</th>
-                <th className="px-4 py-3 font-semibold">PO value (Ks)</th>
+                <th className="px-4 py-3 font-semibold">PO value ({currency})</th>
                 <th className="px-4 py-3 font-semibold">GRNs</th>
                 <th className="px-4 py-3 font-semibold">Avg days late</th>
                 <th className="px-4 py-3 font-semibold">Reject rate</th>
@@ -292,7 +294,7 @@ export default function Reports() {
                 <th className="px-4 py-3 font-semibold first:pl-5">Account</th>
                 <th className="px-4 py-3 font-semibold">Code</th>
                 <th className="px-4 py-3 font-semibold">Lines</th>
-                <th className="px-4 py-3 font-semibold">Spend (Ks)</th>
+                <th className="px-4 py-3 font-semibold">Spend ({currency})</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -326,10 +328,10 @@ export default function Reports() {
                 <th className="px-4 py-3 font-semibold first:pl-5">Asset</th>
                 <th className="px-4 py-3 font-semibold">Code</th>
                 <th className="px-4 py-3 font-semibold">PO lines</th>
-                <th className="px-4 py-3 font-semibold">Purchase cost (Ks)</th>
+                <th className="px-4 py-3 font-semibold">Purchase cost ({currency})</th>
                 <th className="px-4 py-3 font-semibold">Cost entries</th>
-                <th className="px-4 py-3 font-semibold">Recorded spend (Ks)</th>
-                <th className="px-4 py-3 font-semibold">Total (Ks)</th>
+                <th className="px-4 py-3 font-semibold">Recorded spend ({currency})</th>
+                <th className="px-4 py-3 font-semibold">Total ({currency})</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">

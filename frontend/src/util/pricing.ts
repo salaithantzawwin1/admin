@@ -13,7 +13,12 @@ export function prCurrencyLabel(value: unknown): string {
   return /^[A-Z]{3}$/.test(code) ? code : 'MMK';
 }
 
-/** Load the one configured currency for a PR screen (never blocks: MMK first). */
+/** Number plus the configured code, e.g. "1,234 USD". Default MMK. */
+export function moneyLabel(value: string | number, currency: string): string {
+  return `${Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 })} ${prCurrencyLabel(currency)}`;
+}
+
+/** Load the one configured currency for a procurement screen (never blocks: MMK first). */
 export function usePrCurrency(): string {
   const [currency, setCurrency] = useState('MMK');
   useEffect(() => {

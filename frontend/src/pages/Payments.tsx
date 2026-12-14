@@ -4,6 +4,7 @@ import { PageHeader, Card, Button, Input, Select, Table, Empty, Badge } from '..
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
+import { usePrCurrency } from '../util/pricing';
 import { NavGlyph } from '../components/NavIcons';
 import { useLatestRequest } from '../util/latestRequest';
 
@@ -75,6 +76,7 @@ type PaymentBody = {
 };
 
 export default function Payments() {
+  const currency = usePrCurrency();
   const canManage = hasPermission('payments.manage');
   // the supplier identity is masked server-side for callers without the
   // procurement view — say so, so the placeholder reads as policy
@@ -247,7 +249,7 @@ export default function Payments() {
 
       {/* ---------- payment register ---------- */}
       <h2 className="text-sm font-semibold text-gray-700 mb-2">Payment register</h2>
-      <Table head={['CODE', 'DATE', 'INVOICE', 'SUPPLIER', 'AMOUNT (MMK)', 'SOURCE', 'METHOD', 'PAID BY', 'REFERENCE', 'RECORDED BY', 'ACTIONS']}>
+      <Table head={['CODE', 'DATE', 'INVOICE', 'SUPPLIER', `AMOUNT (${currency})`, 'SOURCE', 'METHOD', 'PAID BY', 'REFERENCE', 'RECORDED BY', 'ACTIONS']}>
         {loading ? (
           <tr><td colSpan={11}><Empty label="Loading…" /></td></tr>
         ) : items.length === 0 ? (
@@ -330,7 +332,7 @@ export default function Payments() {
               </Select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Amount (MMK) *</label>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Amount ({currency}) *</label>
               <Input
                 type="number" min={0.01} step="0.01" value={form.amount}
                 onChange={(e) => setForm({ ...form, amount: e.target.value })}
@@ -340,7 +342,7 @@ export default function Payments() {
                 const p = payables.find((x) => x.id === form.invoiceId);
                 return p && Number(form.amount) > p.balance ? (
                   <p className="text-xs text-orange-600 mt-1">
-                    More than the balance due ({p.balance.toLocaleString()} Ks) — the server rejects an over-payment.
+                    More than the balance due ({p.balance.toLocaleString()} {currency}) — the server rejects an over-payment.
                   </p>
                 ) : null;
               })()}
@@ -394,7 +396,7 @@ export default function Payments() {
       {duplicate && (
         <ConfirmDialog
           title="Record this payment again?"
-          description={`MMK ${Number(duplicate.amount).toLocaleString()} on this date is already recorded for the same invoice. Confirm only if this is a second, separate payment — otherwise close this and correct the amount or date.`}
+          description={`${Number(duplicate.amount).toLocaleString()} ${currency} on this date is already recorded for the same invoice. Confirm only if this is a second, separate payment — otherwise close this and correct the amount or date.`}
           confirmLabel="Yes, record a second payment"
           onClose={() => setDuplicate(null)}
           onConfirm={confirmDuplicate}
@@ -405,7 +407,7 @@ export default function Payments() {
       {toDelete && (
         <ConfirmDialog
           title={`Delete ${toDelete.paymentNumber}?`}
-          description={`A payment is never edited — delete (audited) and re-enter the corrected row. Amount: MMK ${Number(toDelete.amount).toLocaleString()} against ${toDelete.invoice.invoiceNumber}.`}
+          description={`A payment is never edited — delete (audited) and re-enter the corrected row. Amount: ${Number(toDelete.amount).toLocaleString()} ${currency} against ${toDelete.invoice.invoiceNumber}.`}
           variant="danger"
           confirmLabel="Delete payment"
           withNote

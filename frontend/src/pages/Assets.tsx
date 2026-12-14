@@ -6,6 +6,7 @@ import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { AssetSetupTab } from '../components/AssetSetupTab';
 import { categorySegment } from '../util/assetCode';
+import { usePrCurrency } from '../util/pricing';
 import { toast } from '../components/Toast';
 import { NavGlyph } from '../components/NavIcons';
 import { useLatestRequest } from '../util/latestRequest';
@@ -322,6 +323,7 @@ const emptyForm = {
 };
 
 export default function Assets() {
+  const currency = usePrCurrency();
   const canManage = hasPermission('assets.manage');
   const [rows, setRows] = useState<AssetRow[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -784,7 +786,7 @@ export default function Assets() {
     <div>
       <PageHeader
         title="Asset Register"
-        subtitle={`${rows.length} asset(s) · book value MMK ${totalCost.toLocaleString()}`}
+        subtitle={`${rows.length} asset(s) · book value ${totalCost.toLocaleString()}`}
         actions={
           tab === 'register' ? (
             <>
@@ -875,7 +877,7 @@ export default function Assets() {
         <div className="mb-4 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>
       )}
 
-      <Table head={['PHOTO', 'CODE', 'NAME', 'CATEGORY', ...registerSpecFields.map((f) => f.label.toUpperCase()), 'SERIAL', 'CUSTODIAN', 'LOCATION', 'STATUS', 'COST (MMK)', 'ACTIONS']}>
+      <Table head={['PHOTO', 'CODE', 'NAME', 'CATEGORY', ...registerSpecFields.map((f) => f.label.toUpperCase()), 'SERIAL', 'CUSTODIAN', 'LOCATION', 'STATUS', `COST (${currency})`, 'ACTIONS']}>
         {loading ? (
           <tr><td colSpan={10 + registerSpecFields.length}><Empty label="Loading…" /></td></tr>
         ) : rows.length === 0 ? (
@@ -1162,7 +1164,7 @@ export default function Assets() {
               <Input type="date" value={form.purchaseDate} onChange={(e) => setForm({ ...form, purchaseDate: e.target.value })} />
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Purchase cost (MMK)</label>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Purchase cost ({currency})</label>
               <Input type="number" min={0} value={form.purchaseCost} onChange={(e) => setForm({ ...form, purchaseCost: e.target.value })} />
             </div>
             <div>
@@ -1334,7 +1336,7 @@ export default function Assets() {
                       <div className="text-xs text-gray-400">
                         {p.removedAt ? `removed ${p.removedAt.slice(0, 10)}` : `fitted ${p.installedAt.slice(0, 10)}`}
                         {p.component.purchaseCost
-                          ? ` · ${Number(p.component.purchaseCost).toLocaleString()} MMK on this asset`
+                          ? ` · ${Number(p.component.purchaseCost).toLocaleString()} {currency} on this asset`
                           : ''}
                         {p.note ? ` · ${p.note}` : ''}
                       </div>
@@ -1538,7 +1540,7 @@ export default function Assets() {
                 <Input type="date" value={costForm.date} onChange={(e) => setCostForm({ ...costForm, date: e.target.value })} />
               </div>
               <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Amount (Ks)</label>
+                <label className="block text-xs font-medium text-gray-500 mb-1">Amount ({currency})</label>
                 <Input
                   type="number"
                   min={0}
@@ -1605,7 +1607,7 @@ export default function Assets() {
       {costToDelete && (
         <ConfirmDialog
           title={`Remove this ${costToDelete.kind.toLowerCase()} cost?`}
-          description={`${Number(costToDelete.amount).toLocaleString()} Ks on ${costToDelete.date.slice(0, 10)} will be removed from this asset's history.`}
+          description={`${Number(costToDelete.amount).toLocaleString()} ${currency} on ${costToDelete.date.slice(0, 10)} will be removed from this asset's history.`}
           variant="danger"
           confirmLabel="Remove"
           onClose={() => setCostToDelete(null)}

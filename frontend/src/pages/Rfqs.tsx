@@ -5,6 +5,7 @@ import { Badge, Button, Card, Empty, Input, PageHeader, Select, Textarea } from 
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { fmtDate } from '../util/yangonTime';
+import { usePrCurrency } from '../util/pricing';
 import { toast } from '../components/Toast';
 import { NavGlyph } from '../components/NavIcons';
 import { useLatestRequest } from '../util/latestRequest';
@@ -486,6 +487,7 @@ const emptyQuoteItem = (): DraftQuoteItem => ({
 });
 
 function RfqDetailModal({ rfqId, canManage, onClose }: { rfqId: string; canManage: boolean; onClose: () => void }) {
+  const currency = usePrCurrency();
   const [doc, setDoc] = useState<RfqRow | null>(null);
   const [comparison, setComparison] = useState<ComparisonRow[]>([]);
   const [decision, setDecision] = useState<RfqDecision | null>(null);
@@ -719,7 +721,7 @@ function RfqDetailModal({ rfqId, canManage, onClose }: { rfqId: string; canManag
                     <th className="px-3 py-2 font-medium">Vendor</th>
                     <th className="px-3 py-2 font-medium">Quote</th>
                     <th className="px-3 py-2 font-medium">Lines</th>
-                    <th className="px-3 py-2 font-medium">Net total (Ks)</th>
+                    <th className="px-3 py-2 font-medium">Net total ({currency})</th>
                     <th className="px-3 py-2 font-medium">Terms</th>
                     <th className="px-3 py-2 font-medium">Papers</th>
                   </tr>

@@ -1485,8 +1485,10 @@ export default function Settings() {
                 </Button>
               </div>
               <p className="text-xs text-gray-500 mt-2">
-                The one currency every procurement amount is in (three letters, e.g. MMK). It is shown next to money on
-                purchase requests. Changing it changes labels only — amounts already stored stay as they are.
+                The one currency procurement amounts are in (three letters, e.g. MMK). It is shown next to money on
+                purchase requests, purchase orders, quotations, invoices, payments, reports, inventory and spend
+                screens. It does not change car fleet fuel costs, maintenance parts and labour, or amounts on screens
+                that show no currency code. Changing it changes labels only — amounts already stored stay as they are.
               </p>
             </div>
           </div>
@@ -1605,7 +1607,7 @@ export default function Settings() {
                       <Badge color="blue">default (all amounts)</Badge>
                     ) : (
                       <span>
-                        {wf.minAmount != null ? `${Number(wf.minAmount).toLocaleString()} Ks` : '0'} ≤ total{wf.maxAmount != null ? ` ≤ ${Number(wf.maxAmount).toLocaleString()} Ks` : ' and above'}
+                        {wf.minAmount != null ? `${Number(wf.minAmount).toLocaleString()} ${prCurrencyLabel(prSettings?.currency)}` : '0'} ≤ total{wf.maxAmount != null ? ` ≤ ${Number(wf.maxAmount).toLocaleString()} ${prCurrencyLabel(prSettings?.currency)}` : ' and above'}
                       </span>
                     )}
                   </td>
@@ -1643,11 +1645,11 @@ export default function Settings() {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-sm">
-                <span className="text-gray-600">Min amount (Ks, optional)</span>
+                <span className="text-gray-600">Min amount ({prCurrencyLabel(prSettings?.currency)}, optional)</span>
                 <Input type="number" min="0" value={wfMin} onChange={(e) => setWfMin(e.target.value)} />
               </label>
               <label className="block text-sm">
-                <span className="text-gray-600">Max amount (Ks, optional)</span>
+                <span className="text-gray-600">Max amount ({prCurrencyLabel(prSettings?.currency)}, optional)</span>
                 <Input type="number" min="0" value={wfMax} onChange={(e) => setWfMax(e.target.value)} />
               </label>
             </div>
@@ -1844,7 +1846,7 @@ export default function Settings() {
             </Select>
           </div>
           <div>
-            <label htmlFor="settings-budget-amount" className="block text-xs text-gray-500 mb-1">Amount (Ks)</label>
+            <label htmlFor="settings-budget-amount" className="block text-xs text-gray-500 mb-1">Amount ({prCurrencyLabel(prSettings?.currency)})</label>
             <Input
               id="settings-budget-amount"
               type="number"

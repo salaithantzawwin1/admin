@@ -4,6 +4,7 @@ import { Badge, Button, Card, Empty, Input, PageHeader, Select, Textarea } from 
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { fmtDate } from '../util/yangonTime';
+import { moneyLabel, usePrCurrency } from '../util/pricing';
 import { useLatestRequest } from '../util/latestRequest';
 import { toast } from '../components/Toast';
 import { NavGlyph } from '../components/NavIcons';
@@ -139,9 +140,6 @@ const PAY_COLORS: Record<string, 'gray' | 'yellow' | 'green'> = {
   PAID: 'green',
 };
 
-const money = (v: string | number) =>
-  `${Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 })} Ks`;
-
 interface LineDraft {
   description: string;
   quantity: string;
@@ -153,6 +151,8 @@ interface LineDraft {
 const emptyLine = (): LineDraft => ({ description: '', quantity: '1', unit: '', unitPrice: '', accountId: '' });
 
 export default function Invoices() {
+  const currency = usePrCurrency();
+  const money = (v: string | number) => moneyLabel(v, currency);
   const canManage = hasPermission('procurement.manage');
   // full AP view (supplier visible, transitions available) — mirrors the
   // procurement.* gates; invoices.read alone gets the read-only, masked view
@@ -570,6 +570,8 @@ function NewInvoiceModal({
   onClose: () => void;
   onDone: () => void;
 }) {
+  const currency = usePrCurrency();
+  const money = (v: string | number) => moneyLabel(v, currency);
   const [supplierId, setSupplierId] = useState('');
   const [billNo, setBillNo] = useState('');
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
@@ -680,7 +682,7 @@ function NewInvoiceModal({
             <div className="col-span-4">Description *</div>
             <div className="col-span-2">Qty *</div>
             <div className="col-span-1">Unit</div>
-            <div className="col-span-2">Unit price (Ks) *</div>
+            <div className="col-span-2">Unit price ({currency}) *</div>
             <div className="col-span-2">Account</div>
             <div className="col-span-1 text-right" aria-hidden="true" />
           </div>
@@ -696,7 +698,7 @@ function NewInvoiceModal({
                 <Input placeholder="Unit" value={l.unit} onChange={(e) => setLine(idx, { unit: e.target.value })} />
               </div>
               <div className="col-span-6 md:col-span-2">
-                <Input type="number" min={0} placeholder="Unit price (Ks)" title="Unit price in Kyat" value={l.unitPrice} onChange={(e) => setLine(idx, { unitPrice: e.target.value })} />
+                <Input type="number" min={0} placeholder={`Unit price (${currency})`} title={`Unit price in ${currency}`} value={l.unitPrice} onChange={(e) => setLine(idx, { unitPrice: e.target.value })} />
               </div>
               <div className="col-span-6 md:col-span-2">
                 <Select value={l.accountId} onChange={(e) => setLine(idx, { accountId: e.target.value })}>
@@ -717,7 +719,7 @@ function NewInvoiceModal({
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
-            <label htmlFor="inv-tax" className="text-xs text-gray-500 block mb-1">Tax (Ks)</label>
+            <label htmlFor="inv-tax" className="text-xs text-gray-500 block mb-1">Tax ({currency})</label>
             <Input id="inv-tax" type="number" min={0} value={tax} onChange={(e) => setTax(e.target.value)} />
           </div>
           <div className="sm:col-span-2">
@@ -928,6 +930,8 @@ function PaymentPanel({
   canManage: boolean;
   onChanged: () => Promise<void> | void;
 }) {
+  const currency = usePrCurrency();
+  const money = (v: string | number) => moneyLabel(v, currency);
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<LinkableExpense[]>([]);
   const [loading, setLoading] = useState(false);
@@ -1124,7 +1128,7 @@ function PaymentPanel({
                       />
                       <span className="flex-1">
                         <span className="font-medium text-gray-900">{e.code}</span>
-                        <span className="text-gray-500"> · {fmtDate(e.date)} · {money(e.amount)} MMK</span>
+                        <span className="text-gray-500"> · {fmtDate(e.date)} · {money(e.amount)}</span>
                         <span className="block text-xs text-gray-500">
                           {e.payee ?? '—'}{e.description ? ` — ${e.description}` : ''}
                           {tooBig ? ' · more than the outstanding balance' : ''}
@@ -1137,7 +1141,7 @@ function PaymentPanel({
             )}
             {overBalance && (
               <p className="text-xs text-red-600">
-                The selected expense is larger than the outstanding balance (MMK {money(outstanding)}).
+                The selected expense is larger than the outstanding balance ({money(outstanding)}).
               </p>
             )}
           </div>
@@ -1155,15 +1159,15 @@ function PaymentPanel({
         <Modal title={`Record a payment against ${invoice.invoiceNumber}`} onClose={() => setRecOpen(false)} error={recError}>
           <div className="space-y-3">
             <p className="text-sm text-gray-600">
-              Outstanding: <span className="font-medium">{money(outstanding)} MMK</span>. Petty-cash money is not
+              Outstanding: <span className="font-medium">{money(outstanding)}</span>. Petty-cash money is not
               recorded here — link the expense that paid the shop instead.
             </p>
             <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Amount (MMK) *</label>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Amount ({currency}) *</label>
               <Input
                 type="number" min={0.01} step="0.01" value={rec.amount}
                 onChange={(e) => setRec({ ...rec, amount: e.target.value })}
-                error={Number(rec.amount) > outstanding ? `More than the balance due (${money(outstanding)} Ks) — the server rejects an over-payment.` : undefined}
+                error={Number(rec.amount) > outstanding ? `More than the balance due (${money(outstanding)}) — the server rejects an over-payment.` : undefined}
               />
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -1210,7 +1214,7 @@ function PaymentPanel({
       {recDuplicate && (
         <ConfirmDialog
           title="Record this payment again?"
-          description={`MMK ${money(Number(recDuplicate.amount))} on this date is already recorded for ${invoice.invoiceNumber}. Confirm only if this is a second, separate payment.`}
+          description={`${money(Number(recDuplicate.amount))} on this date is already recorded for ${invoice.invoiceNumber}. Confirm only if this is a second, separate payment.`}
           confirmLabel="Yes, record a second payment"
           onClose={() => setRecDuplicate(null)}
           onConfirm={async () => {

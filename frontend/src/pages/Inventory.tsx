@@ -7,6 +7,7 @@ import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
 import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, RowMenu, Select, Textarea } from '../components/ui';
 import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
+import { usePrCurrency } from '../util/pricing';
 import { useLatestRequest } from '../util/latestRequest';
 import { TicketImg } from '../components/TicketMedia';
 
@@ -209,6 +210,7 @@ const spendWindow = (d: Date) => ({
 const fmtMoney = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
 
 export default function Inventory() {
+  const currency = usePrCurrency();
   const canManage = hasPermission('inventory.manage');
   // /inventory/requests/mine is `requests.read.own` on the backend — a role
   // with inventory.read need not hold it, so the list is asked for only when
@@ -1771,7 +1773,7 @@ export default function Inventory() {
                   </div>
                   <div className="border border-gray-200 rounded-lg p-3">
                     <div className="text-xs text-gray-500">Value</div>
-                    <div className="text-lg font-semibold">{fmtMoney(consumption.totalValue)} Ks</div>
+                    <div className="text-lg font-semibold">{fmtMoney(consumption.totalValue)} {currency}</div>
                   </div>
                   <div className="border border-gray-200 rounded-lg p-3">
                     <div className="text-xs text-gray-500">Lines without a price</div>
@@ -1784,7 +1786,7 @@ export default function Inventory() {
                     <tr className="border-b border-gray-200 text-left text-xs text-gray-500 uppercase tracking-wide">
                       <th className="px-3 py-2 font-medium">Department</th>
                       <th className="px-3 py-2 font-medium text-right">Qty issued</th>
-                      <th className="px-3 py-2 font-medium text-right">Value (Ks)</th>
+                      <th className="px-3 py-2 font-medium text-right">Value ({currency})</th>
                       <th className="px-3 py-2 font-medium text-right">Lines</th>
                     </tr>
                   </thead>
@@ -1806,7 +1808,7 @@ export default function Inventory() {
                     <tr className="border-b border-gray-200 text-left text-xs text-gray-500 uppercase tracking-wide">
                       <th className="px-3 py-2 font-medium">Item</th>
                       <th className="px-3 py-2 font-medium text-right">Qty issued</th>
-                      <th className="px-3 py-2 font-medium text-right">Value (Ks)</th>
+                      <th className="px-3 py-2 font-medium text-right">Value ({currency})</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
@@ -2275,7 +2277,7 @@ export default function Inventory() {
             </div>
             <p className="text-xs text-gray-400">
               The units leave the store and are added to the asset's cost history at
-              {issueFor.lastUnitPrice != null ? ` ${Number(issueFor.lastUnitPrice).toLocaleString()} Ks each` : ' no price (no purchase price recorded yet)'}.
+              {issueFor.lastUnitPrice != null ? ` ${Number(issueFor.lastUnitPrice).toLocaleString()} ${currency} each` : ' no price (no purchase price recorded yet)'}.
             </p>
           </div>
           <div className="flex justify-end gap-2 mt-4">
