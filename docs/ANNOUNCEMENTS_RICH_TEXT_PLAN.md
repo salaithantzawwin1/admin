@@ -664,3 +664,32 @@ production). Production deploy still needs separate approval.**
   feedback rows 0, version rows 0, introduction body back to 3109
   chars. /api/health ok afterwards.
 - No rollback needed.
+
+## Follow-up: remaining UI/UX audit items (Testing DONE)
+
+- Manual Pages row actions: the ↑/↓ pair is now one bordered
+  segmented control, separated from Edit (gold primary), Reviewed
+  (ghost) and Delete (red outline); + Page stays on the chapter row.
+  Deleting no longer sits next to a small arrow.
+- Collapsed TOC strip: gold bar (40x66, amber border) with ▶ and a
+  vertical TOC label and a Burmese tooltip, so it reads as a control
+  instead of a faint sliver. Still lg-only; phone uses the drawer.
+- Editor: "🖼 Add screenshot" moved out of the footer (where it sat
+  next to Save) to the Content label row, directly above the editor
+  it inserts into. The footer now shows the saved/unsaved status on
+  the left and History/Cancel/Save on the right.
+- Phone reader: the "Mark reviewed" pill is nowrap and shows the
+  short label "Reviewed" below sm; the stale/never-checked text is
+  nowrap too, so the meta line wraps as whole pills, not squeezed
+  words.
+- Checked on :8030 desktop 1281px and phone 390x844: move pill
+  74x42 with 36px buttons, Edit bg rgb(201,162,39), Delete red;
+  TOC strip gold 40x66 visible after collapse; editor shows one
+  Add screenshot button above the editor, footer has History |
+  Cancel | Save; phone row actions wrap onto their own full-width
+  line with no card-level horizontal scroll (0 of 5 cards
+  overflowing) and page width 390; phone meta row 2 lines with the
+  Reviewed pill 72x26 on one line. Frontend typecheck passes.
+  Screenshots docs/screenshots/uiux3-{manage-desktop2,
+  manage-phone390b,toc-strip-desktop,reader-phone390,
+  editor-desktop}.png. Production :80 untouched.

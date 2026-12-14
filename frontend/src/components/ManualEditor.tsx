@@ -245,31 +245,16 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       error={error}
       footer={
         <div className="flex items-center justify-between gap-2">
+          <span className="hidden truncate text-xs text-gray-400 sm:inline" aria-live="polite">
+            {dirty
+              ? draftSavedAt
+                ? `Unsaved changes — draft saved ${draftSavedAt}`
+                : 'Unsaved changes'
+              : section
+                ? 'Saved'
+                : ''}
+          </span>
           <div className="flex items-center gap-2">
-            <input
-              ref={fileInput}
-              type="file"
-              accept="image/png,image/jpeg,image/gif,image/webp"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void upload(f);
-              }}
-            />
-            <Button variant="ghost" disabled={!section || uploading} onClick={() => fileInput.current?.click()}>
-              {uploading ? 'Uploading…' : '🖼 Add screenshot'}
-            </Button>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="hidden sm:inline text-xs text-gray-400" aria-live="polite">
-              {dirty
-                ? draftSavedAt
-                  ? `Unsaved changes — draft saved ${draftSavedAt}`
-                  : 'Unsaved changes'
-                : section
-                  ? 'Saved'
-                  : ''}
-            </span>
             <Button variant="ghost" onClick={() => void loadVersions()}>
               History
             </Button>
@@ -350,7 +335,26 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           </div>
           <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_320px]">
             <div className="min-w-0">
-            <span className="mb-1 block text-xs font-medium text-gray-600">Content</span>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-gray-600">Content</span>
+              {/* Screenshot upload sits with the text it inserts into, not in
+                  the footer next to Save. */}
+              <div className="flex items-center gap-2">
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept="image/png,image/jpeg,image/gif,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void upload(f);
+                  }}
+                />
+                <Button variant="ghost" disabled={!section || uploading} onClick={() => fileInput.current?.click()}>
+                  {uploading ? 'Uploading…' : '🖼 Add screenshot'}
+                </Button>
+              </div>
+            </div>
             <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} links emoji fonts colors fontSizes onImageFile={(f) => void upload(f)} />
             </div>
             <aside className="min-w-0 lg:sticky lg:top-0" aria-label="Live preview">

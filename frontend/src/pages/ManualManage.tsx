@@ -217,36 +217,42 @@ export default function ManualManage() {
   const rowActions = (row: Row, siblings: Row[]) => {
     const at = siblings.findIndex((s) => s.id === row.id);
     return (
-      <div className="flex items-center justify-end gap-1">
-        <button
-          type="button"
-          title="Move up"
-          aria-label={`Move ${row.titleEn} up`}
-          disabled={busy || at <= 0}
-          onClick={() => move(row, 'up')}
-          className="min-h-[36px] min-w-[36px] rounded px-2.5 py-2 text-base text-gray-600 hover:bg-gray-100 disabled:opacity-30"
-        >
-          ↑
-        </button>
-        <button
-          type="button"
-          title="Move down"
-          aria-label={`Move ${row.titleEn} down`}
-          disabled={busy || at < 0 || at >= siblings.length - 1}
-          onClick={() => move(row, 'down')}
-          className="min-h-[36px] min-w-[36px] rounded px-2.5 py-2 text-base text-gray-600 hover:bg-gray-100 disabled:opacity-30"
-        >
-          ↓
-        </button>
-        <Button variant="ghost" onClick={() => setEditing(row.slug)}>
-          Edit
-        </Button>
-        <Button variant="ghost" onClick={() => void markChecked(row)} disabled={busy}>
-          Reviewed
-        </Button>
-        <Button variant="ghost" onClick={() => setDeleting(row)}>
-          Delete
-        </Button>
+      // Two clusters: reorder (icon pair) then the row actions, so the
+      // destructive button never sits next to a small arrow.
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="inline-flex overflow-hidden rounded-lg border border-gray-200 bg-white" role="group" aria-label="အစီအစဉ် ပြောင်းရန်">
+          <button
+            type="button"
+            title="အပေါ်သို့ ရွှေ့ရန်"
+            aria-label={`Move ${row.titleEn} up`}
+            disabled={busy || at <= 0}
+            onClick={() => move(row, 'up')}
+            className="min-h-[36px] min-w-[36px] px-2.5 py-2 text-base text-gray-600 hover:bg-gray-100 disabled:opacity-30"
+          >
+            ↑
+          </button>
+          <button
+            type="button"
+            title="အောက်သို့ ရွှေ့ရန်"
+            aria-label={`Move ${row.titleEn} down`}
+            disabled={busy || at < 0 || at >= siblings.length - 1}
+            onClick={() => move(row, 'down')}
+            className="min-h-[36px] min-w-[36px] border-l border-gray-200 px-2.5 py-2 text-base text-gray-600 hover:bg-gray-100 disabled:opacity-30"
+          >
+            ↓
+          </button>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button onClick={() => setEditing(row.slug)}>
+            Edit
+          </Button>
+          <Button variant="ghost" onClick={() => void markChecked(row)} disabled={busy}>
+            Reviewed
+          </Button>
+          <Button variant="danger" onClick={() => setDeleting(row)}>
+            Delete
+          </Button>
+        </div>
       </div>
     );
   };
@@ -283,8 +289,8 @@ export default function ManualManage() {
             const pages = rows.filter((r) => r.parentId === chapter.id).sort(byOrder);
             return (
               <Card key={chapter.id} className="p-0">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 px-3 py-2.5">
-                  <div className="flex min-w-0 items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-gray-100 px-3 py-2.5">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="text-sm font-semibold text-gray-900">{titleOf(chapter)}</span>
                     {chapter.titleMm && chapter.titleMm !== chapter.titleEn && (
                       <span className="truncate text-xs text-gray-400">{chapter.titleEn}</span>
@@ -294,19 +300,20 @@ export default function ManualManage() {
                     </Badge>
                     {isStale(chapter.lastCheckedAt) && <Badge color="yellow">Stale</Badge>}
                     {feedbackTotal(chapter) > 0 && (
-                      <span className="text-xs text-gray-500" title="Reader feedback">👍 {chapter.feedbackHelpful ?? 0} · 👎 {chapter.feedbackNotHelpful ?? 0}</span>
+                      <span className="whitespace-nowrap text-xs text-gray-500" title="Reader feedback">👍 {chapter.feedbackHelpful ?? 0} · 👎 {chapter.feedbackNotHelpful ?? 0}</span>
                     )}
                     <button
                       type="button"
                       onClick={() => openFeedback(chapter)}
-                      className="min-h-[36px] rounded px-2 py-2 text-xs font-medium text-blue-600 hover:bg-blue-50"
+                      className="min-h-[36px] whitespace-nowrap rounded px-2 py-2 text-xs font-medium text-blue-600 hover:bg-blue-50"
                       title="ပြဿနာ တင်ပြချက် comment များ"
                       aria-label={`Feedback comments for ${titleOf(chapter)}`}
                     >
                       💬 Feedback
                     </button>
                   </div>
-                  <div className="flex items-center gap-1">
+                  {/* phone: actions take their own full-width line so the card never scrolls sideways */}
+                  <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2 sm:w-auto">
                     {rowActions(chapter, chapters)}
                     <Button variant="ghost" onClick={() => openAdd(chapter.id)}>
                       + Page
@@ -319,8 +326,8 @@ export default function ManualManage() {
                 ) : (
                   <ul className="divide-y divide-gray-50">
                     {pages.map((page) => (
-                      <li key={page.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 pl-6">
-                        <div className="flex min-w-0 items-center gap-2">
+                      <li key={page.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 pl-6">
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                           <span className="text-sm text-gray-700">{titleOf(page)}</span>
                           {page.titleMm && page.titleMm !== page.titleEn && (
                             <span className="truncate text-xs text-gray-400">{page.titleEn}</span>
@@ -330,12 +337,12 @@ export default function ManualManage() {
                           </Badge>
                           {isStale(page.lastCheckedAt) && <Badge color="yellow">Stale</Badge>}
                           {feedbackTotal(page) > 0 && (
-                            <span className="text-xs text-gray-500" title="Reader feedback">👍 {page.feedbackHelpful ?? 0} · 👎 {page.feedbackNotHelpful ?? 0}</span>
+                            <span className="whitespace-nowrap text-xs text-gray-500" title="Reader feedback">👍 {page.feedbackHelpful ?? 0} · 👎 {page.feedbackNotHelpful ?? 0}</span>
                           )}
                           <button
                             type="button"
                             onClick={() => openFeedback(page)}
-                            className="min-h-[36px] rounded px-2 py-2 text-xs font-medium text-blue-600 hover:bg-blue-50"
+                            className="min-h-[36px] whitespace-nowrap rounded px-2 py-2 text-xs font-medium text-blue-600 hover:bg-blue-50"
                             title="ပြဿနာ တင်ပြချက် comment များ"
                             aria-label={`Feedback comments for ${titleOf(page)}`}
                           >

@@ -668,16 +668,18 @@ export default function Manual() {
 
         {tocCollapsed && (
           <div className="print:hidden">
+            {/* Collapsed TOC: a gold strip so it reads as a control, not
+                decoration. Visible only on lg+, phone uses the drawer. */}
             <button
               type="button"
               onClick={toggleTocCollapsed}
               aria-expanded={false}
               aria-label="အခန်းစာရင်းကို ဖွင့်ရန်"
-              title="Expand TOC"
-              className="sticky top-4 hidden flex-col items-center justify-center w-8 py-2.5 rounded-lg border border-gray-200 bg-white shadow-sm hover:border-blue-300 lg:flex"
+              title="အခန်းစာရင်း ဖွင့်ရန် ( [ ခလုတ် )"
+              className="sticky top-4 hidden flex-col items-center justify-center gap-1 w-10 py-3 rounded-lg border border-amber-400 bg-gold text-gray-900 shadow-md transition-shadow hover:shadow-lg lg:flex"
             >
-              <span className="text-blue-600 text-xs">▶</span>
-              <span className="mt-1 text-[9px] font-bold text-gray-500" style={{ writingMode: 'vertical-rl' }}>TOC</span>
+              <span className="text-sm leading-none">▶</span>
+              <span className="text-[10px] font-bold tracking-widest" style={{ writingMode: 'vertical-rl' }}>TOC</span>
             </button>
           </div>
         )}
@@ -745,7 +747,7 @@ export default function Manual() {
                   {page.chapter && <span>{titleOf(page.chapter)}</span>}
                   {isDraft && <Badge color="gray">Draft preview</Badge>}
                 </div>
-                <div className="mb-2 flex flex-wrap items-center gap-2 print:hidden">
+                <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 print:hidden">
                   <button
                     type="button"
                     onClick={() => toggleBookmark(page.section.slug)}
@@ -755,20 +757,22 @@ export default function Manual() {
                     {bookmarks.includes(page.section.slug) ? '★ Bookmarked' : '☆ Bookmark'}
                   </button>
                   {page.section.lastCheckedAt ? (
-                    <span className={isStale(page.section.lastCheckedAt) ? 'text-xs font-medium text-amber-600' : 'text-xs text-gray-400'}>
+                    <span className={`whitespace-nowrap ${isStale(page.section.lastCheckedAt) ? 'text-xs font-medium text-amber-600' : 'text-xs text-gray-400'}`}>
                       နောက်ဆုံး စစ်ဆေးချိန် — {fmtDateTime(page.section.lastCheckedAt)}{isStale(page.section.lastCheckedAt) ? ' (၆ လ ကျော်ပြီ)' : ''}
                     </span>
                   ) : (
-                    <span className="text-xs font-medium text-amber-600">မစစ်ဆေးရသေးပါ</span>
+                    <span className="whitespace-nowrap text-xs font-medium text-amber-600">မစစ်ဆေးရသေးပါ</span>
                   )}
                   {canManage && (
                     <button
                       type="button"
                       onClick={() => void markChecked()}
                       disabled={markingChecked}
-                      className="rounded-full border border-gray-200 px-2.5 py-1 text-xs text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                      className="whitespace-nowrap rounded-full border border-gray-200 px-2.5 py-1 text-xs text-gray-600 hover:bg-gray-50 disabled:opacity-50"
                     >
-                      {markingChecked ? 'Marking…' : 'Mark reviewed'}
+                      {/* phone: short label so the pill never wraps */}
+                      <span className="sm:hidden">{markingChecked ? '…' : 'Reviewed'}</span>
+                      <span className="hidden sm:inline">{markingChecked ? 'Marking…' : 'Mark reviewed'}</span>
                     </button>
                   )}
                 </div>
