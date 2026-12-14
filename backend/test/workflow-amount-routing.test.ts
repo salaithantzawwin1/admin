@@ -62,6 +62,12 @@ function makePrisma(opts: { docType: string; items?: any[]; workflows?: any[]; p
         return opts.items ? { id: 'pr-1', items: opts.items } : null;
       },
     },
+    // Test 10 gate: the amount suite's lines are confirmed by construction,
+    // so the submit guard reads an empty unconfirmed list (the dedicated
+    // test-10 cases below override this mock)
+    purchaseRequestItem: {
+      findMany: async () => [],
+    },
     approvalWorkflow: {
       findMany: async () => opts.workflows ?? PR_BAND_WORKFLOWS,
       findFirst: async () => null,
@@ -100,7 +106,7 @@ function makeService(prisma: any) {
 }
 
 function item(unitPrice: number, quantity: number) {
-  return { estimatedUnitPrice: unitPrice, quantity };
+  return { estimatedUnitPrice: unitPrice, quantity, category: 'Office Supplies', categoryConfirmedAt: new Date() };
 }
 
 async function submitAndGetUpdate(opts: { docType: string; items?: any[]; workflows?: any[]; prRow?: any }) {
@@ -233,6 +239,33 @@ async function main() {
     assert.strictEqual(final.workflowId, FROZEN.id, 'the action records the frozen chain');
     assert.strictEqual(final.roleName, 'MANAGEMENT', 'and the role that actually signed');
     assert.ok(!created.some((a) => a.roleName === 'FINANCE'), 'the edited band must not leak into the running chain');
+  });
+
+
+  // ==== acceptance test 10: category confirmation gate ====
+  await test('test10: a line with no category does not submit', async () => {
+    const prisma = makePrisma({ docType: 'PURCHASE_REQUEST', items: [item(8000, 50)] });
+    prisma.purchaseRequestItem.findMany = async () => [{ description: 'Blank category line' }];
+    const svc = makeService(prisma);
+    await assert.rejects(() => svc.submit('req-1', ACTOR), /confirm or set the category/i);
+    assert.strictEqual(prisma.__calls.docUpdates.length, 0, 'no routing before confirmation');
+  });
+
+  await test('test10: a line Administration never confirmed does not submit', async () => {
+    const prisma = makePrisma({ docType: 'PURCHASE_REQUEST', items: [item(8000, 50)] });
+    prisma.purchaseRequestItem.findMany = async () => [{ description: 'Unconfirmed line' }];
+    const svc = makeService(prisma);
+    await assert.rejects(() => svc.submit('req-1', ACTOR), /Unconfirmed line/);
+    assert.strictEqual(prisma.__calls.docUpdates.length, 0);
+  });
+
+  await test('test10: every line confirmed -> submit proceeds', async () => {
+    const prisma = makePrisma({ docType: 'PURCHASE_REQUEST', items: [item(8000, 50)] });
+    // default mock answers [] (all confirmed)
+    const svc = makeService(prisma);
+    await svc.submit('req-1', ACTOR);
+    assert.strictEqual(prisma.__calls.docUpdates.length, 1);
+    assert.strictEqual(prisma.__calls.docUpdates[0].status, 'PENDING_APPROVAL');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

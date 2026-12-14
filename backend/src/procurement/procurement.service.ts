@@ -776,6 +776,9 @@ export class ProcurementService {
       price: given.get(i.id) ?? Number(i.estimatedUnitPrice ?? 0),
       // a line the caller did not send keeps its stored category untouched
       category: givenCategory.has(i.id) ? givenCategory.get(i.id) || null : i.category ?? null,
+      // Test 10: a line sent with a category is confirmed here — the same
+      // value confirms it, a changed value corrects it (reason above).
+      sentCategory: givenCategory.has(i.id),
     }));
     const missing = items.filter((i) => !(i.price > 0));
     if (missing.length > 0) {
@@ -794,7 +797,10 @@ export class ProcurementService {
       ...items.map((i) =>
         this.prisma.purchaseRequestItem.update({
           where: { id: i.id },
-          data: { estimatedUnitPrice: i.price, category: i.category },
+          data: {
+            estimatedUnitPrice: i.price, category: i.category,
+            ...(i.sentCategory ? { categoryConfirmedById: actor.userId, categoryConfirmedAt: new Date() } : {}),
+          },
         }),
       ),
       ...(gateChanged
@@ -875,6 +881,13 @@ export class ProcurementService {
         `A category correction needs a reason (${corrections.map((c) => `${c.description}: ${c.oldValue ?? '—'} → ${c.newValue ?? '—'}`).join('; ')}) — the requester sees the change`,
       );
     }
+    // Test 10: every line the caller sends a category for is confirmed by
+    // this call — the same value confirms it (no correction), a changed
+    // value corrects it (reason required above). Until a line carries this
+    // stamp, workflow submit refuses it.
+    const stamps = pr.items.filter(
+      (i) => given.has(i.id) && (given.get(i.id) ?? '') !== '',
+    );
     if (corrections.length > 0) {
       // P3-1 (§13.4 point 3, selective invalidation): a category change
       // re-runs the IT gate from the corrected lines — into IT scope pends
@@ -895,6 +908,15 @@ export class ProcurementService {
       // with the same fields and request meta.
       const meta = auditContext.getStore();
       await this.prisma.$transaction([
+        ...stamps.map((i) =>
+          this.prisma.purchaseRequestItem.update({
+            where: { id: i.id },
+            data: {
+              // a corrected line takes the new value; a confirmed line keeps its own
+              category: given.get(i.id) || (i.category ?? null),
+              categoryConfirmedById: actor.userId, categoryConfirmedAt: new Date(),
+            },
+          })),
         ...corrections.map((c) =>
           this.prisma.purchaseRequestItem.update({ where: { id: c.itemId }, data: { category: c.newValue } })),
         ...(gateChanged
@@ -936,6 +958,23 @@ export class ProcurementService {
       } catch {
         /* post-commit delivery is best-effort */
       }
+    }
+    if (corrections.length === 0 && stamps.length > 0) {
+      await this.prisma.$transaction([
+        ...stamps.map((i) =>
+          this.prisma.purchaseRequestItem.update({
+            where: { id: i.id },
+            data: { categoryConfirmedById: actor.userId, categoryConfirmedAt: new Date() },
+          })),
+      ]);
+      await this.audit.log({
+        userId: actor.userId, username: actor.username,
+        action: 'PURCHASE_REQUEST_CATEGORY_CONFIRMED', module: 'PROCUREMENT', recordId: requestId,
+        newValue: {
+          docNumber: request.docNumber,
+          lines: stamps.map((i) => ({ itemId: i.id, description: i.description, category: i.category ?? null })),
+        },
+      });
     }
     return { success: true, corrections: corrections.length };
   }

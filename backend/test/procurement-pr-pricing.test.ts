@@ -379,7 +379,11 @@ async function main() {
       'A mouse is IT hardware',
     );
     assert.deepStrictEqual(res, { success: true, corrections: 1 });
-    assert.deepStrictEqual(prisma.__calls.itemUpdate[0], { where: { id: 'it-1' }, data: { category: 'IT Hardware' } });
+    // test 10: the corrected line carries the confirmation stamp too
+    const upd0 = prisma.__calls.itemUpdate.find((x: any) => x.where.id === 'it-1' && x.data.category === 'IT Hardware');
+    assert.ok(upd0, 'the corrected line is written');
+    assert.strictEqual(upd0.data.categoryConfirmedById, BUYER.userId);
+    assert.ok(upd0.data.categoryConfirmedAt instanceof Date);
     const audit = prisma.__calls.audit.at(-1);
     assert.strictEqual(audit.action, 'PURCHASE_REQUEST_CATEGORY_CORRECTED');
     assert.strictEqual(audit.oldValue.category, 'IT Equipment');
@@ -404,7 +408,7 @@ async function main() {
     assert.strictEqual(prisma.__calls.audit.length, 0);
   });
 
-  await test('sending the stored category is a confirmation — no write, no audit, no notice', async () => {
+  await test('sending the stored category is a confirmation — stamps the line, no correction audit, no notice', async () => {
     const doc = pricingDoc();
     doc.purchaseRequest.items.forEach((i: any) => (i.estimatedUnitPrice = '5000'));
     const prisma = makePrisma(doc);
@@ -414,8 +418,13 @@ async function main() {
       BUYER,
     );
     assert.deepStrictEqual(res, { success: true, corrections: 0 });
-    assert.strictEqual(prisma.__calls.itemUpdate.length, 0);
-    assert.strictEqual(prisma.__calls.audit.length, 0);
+    // test 10: a same-value confirmation now stamps the line (one write) and
+    // records the confirmation audit — still no correction, no requester notice
+    assert.strictEqual(prisma.__calls.itemUpdate.length, 1);
+    assert.strictEqual(prisma.__calls.itemUpdate[0].data.categoryConfirmedById, BUYER.userId);
+    assert.ok(prisma.__calls.itemUpdate[0].data.categoryConfirmedAt instanceof Date);
+    assert.ok(!prisma.__calls.audit.some((a: any) => a.action === 'PURCHASE_REQUEST_CATEGORY_CORRECTED'));
+    assert.ok(prisma.__calls.audit.some((a: any) => a.action === 'PURCHASE_REQUEST_CATEGORY_CONFIRMED'));
     assert.strictEqual(prisma.__calls.notify.length, 0);
   });
 

@@ -860,8 +860,20 @@ export class WorkflowService {
     if (request.docType === 'PURCHASE_REQUEST') {
       const pr = await this.prisma.purchaseRequest.findUnique({
         where: { requestId: id },
-        select: { itReviewRequired: true, itReviewStatus: true },
+        select: { id: true, itReviewRequired: true, itReviewStatus: true },
       });
+      // Test 10 (D14): every line's Category must be confirmed by
+      // Administration before routing — a line with no category at all, or
+      // one Administration never confirmed/set, stays DRAFT here.
+      const unconfirmed = await this.prisma.purchaseRequestItem.findMany({
+        where: { purchaseRequestId: pr?.id, OR: [{ category: null }, { categoryConfirmedAt: null }] },
+        select: { description: true },
+      });
+      if (unconfirmed.length > 0) {
+        throw new BadRequestException(
+          `Administration must confirm or set the category for every line before submission: ${unconfirmed.map((i) => i.description).join(', ')}`,
+        );
+      }
       if (pr?.itReviewRequired && pr.itReviewStatus !== 'APPROVED') {
         throw new BadRequestException(
           pr.itReviewStatus === 'RETURNED'

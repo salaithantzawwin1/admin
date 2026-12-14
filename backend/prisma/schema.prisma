@@ -2237,6 +2237,12 @@ model PurchaseRequestItem {
   /// Req 4 / D6: Category typed by the requester; Administration confirms or
   /// corrects it (with a reason + audit) before approval. NULL = not given.
   category           String?
+  /// Test 10 / D14: Administration's confirmation stamp. Set by the pricing
+  /// and confirm-categories paths (same value = confirm, changed = correct).
+  /// Workflow submit refuses any line without one, so a missing category
+  /// cannot reach approval routing.
+  categoryConfirmedById String? @db.Uuid
+  categoryConfirmedAt   DateTime?
   accountId          String?  @db.Uuid
   assetId            String?  @db.Uuid
 

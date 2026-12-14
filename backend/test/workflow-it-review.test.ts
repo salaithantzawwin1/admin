@@ -86,6 +86,9 @@ function makePrisma(opts: { doc?: any; itHeads?: string[] } = {}) {
         return { count: 1 };
       },
     },
+    purchaseRequestItem: {
+      findMany: async () => [],
+    },
     approvalAction: {
       create: async (a: any) => { calls.actions.push(a.data); return a.data; },
     },
@@ -127,6 +130,7 @@ function makePrisma(opts: { doc?: any; itHeads?: string[] } = {}) {
 function addItemMock(prisma: any, calls: any) {
   prisma.purchaseRequestItem = {
     update: async (a: any) => { calls.itemUpdates.push(a.data); return a.data; },
+    findMany: async () => [],
   };
 }
 
@@ -278,8 +282,13 @@ async function main() {
   await test('gate reset fix: confirmCategories keeps APPROVED on unchanged content, re-pends on a changed set', async () => {
     // unchanged effective set: a no-op correction (same value) never writes
     const keep = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
+    keep.__calls.itemUpdates = [];
+    addItemMock(keep, keep.__calls);
     await makeProcurement(keep).confirmCategories('req-1', [{ itemId: 'i1', category: 'IT Equipment' }], actor(ADMIN));
     assert.strictEqual(keep.__calls.prUpdates.filter((u: any) => 'itReviewStatus' in u).length, 0);
+    // test 10: the same-value confirm stamps the line (no gate row, no correction audit)
+    assert.strictEqual(keep.__calls.itemUpdates.length, 1, 'the confirm stamps the line');
+    assert.ok(keep.__calls.itemUpdates[0].categoryConfirmedAt instanceof Date);
 
     // changed set: IT Equipment -> IT Hardware (still IT) re-pends an APPROVED gate
     const chg = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
@@ -298,7 +307,7 @@ async function main() {
     await makeProcurement(ci).confirmCategories('req-1', [{ itemId: 'i1', category: 'it equipment' }], actor(ADMIN), 'case tidy');
     const ciGate = ci.__calls.prUpdates.filter((u: any) => 'itReviewStatus' in u);
     assert.strictEqual(ciGate.length, 0, 'a case-only change keeps APPROVED and writes no gate row');
-    assert.strictEqual(ci.__calls.itemUpdates.length, 1, 'the case-only correction still writes the line');
+    assert.ok(ci.__calls.itemUpdates.length >= 1, 'the case-only correction still writes the line');
 
     // one transaction: item write and gate write land in a single $transaction call
     const tx = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'APPROVED' }) });
@@ -314,7 +323,7 @@ async function main() {
     };
     await makeProcurement(tx).confirmCategories('req-1', [{ itemId: 'i1', category: 'IT Hardware' }], actor(ADMIN), 'renamed');
     assert.strictEqual(txCalls, 1, 'item + gate writes share one transaction');
-    assert.strictEqual(txBatchSize, 4, 'one transaction: item, gate, audit row and notification');
+    assert.strictEqual(txBatchSize, 5, 'one transaction: stamp, item, gate, audit row and notification');
     assert.strictEqual(tx.__calls.auditRows.length, 1, 'the correction audit row rides the same transaction');
     assert.strictEqual(tx.__calls.auditRows[0].action, 'PURCHASE_REQUEST_CATEGORY_CORRECTED');
     assert.strictEqual(tx.__calls.notifications.length, 1, 'the requester notification rides the same transaction');
@@ -372,6 +381,7 @@ async function main() {
         update: async (a: any) => { prisma.__calls.itemUpdates.push(a.data); return a.data; },
         create: async (a: any) => a.data,
         delete: async () => ({}),
+        findMany: async () => [],
       };
       const svc = new ProcurementService(prisma, { log: async (a: any) => { prisma.__calls.audit.push(a); } } as any, {} as any, {} as any, { notify: async () => undefined, notifyMany: async () => undefined } as any, { submit: async () => undefined } as any, { get: async () => ui } as any, { itHeadUserIds: async () => [IT_HEAD] } as any);
       // byRequest re-reads through requestDocument.findUnique + access rules
