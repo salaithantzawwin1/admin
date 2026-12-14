@@ -639,3 +639,28 @@ production). Production deploy still needs separate approval.**
   compose.prod.yaml, up -d --no-deps backend frontend, back to main.
   All 10 applied migrations are additive, so old code runs on the new
   schema.
+
+## PRODUCTION :80 smoke test with sysadmin — DONE
+
+- Signed in as sysadmin on :80 (login API 201 from the page, token stored
+  the way the app does; the preview panel cannot deliver real mouse/key
+  events because the page is not focused, so buttons were activated with
+  programmatic clicks).
+- Reader: /manual/introduction loads, header index 1/8 and 2/8, TOC 8
+  items, Print/PDF and Edit visible, "ဤစာမျက်နှာက အသုံးဝင်ပါသလား?" with
+  👍/👎 and "ပြဿနာ တင်ပြရန်".
+- Problem report: 👎 No → thank-you, then the form, comment posted
+  (201), stored row has the comment and resolves the reporter as
+  "System Administrator (sysadmin)".
+- Editor: Edit opens with read-only Slug = introduction and the Live
+  Preview column; a body edit set the dirty banner, Save persisted the
+  new body (API showed the marker) and wrote a version snapshot;
+  removing the marker and saving again restored the original body
+  (3109 chars).
+- Manual Pages: header "💬 ပြဿနာများ (2)", inbox modal lists the problem
+  report with full name and page chip, the chip opens the per-page
+  Feedback modal for နိဒါန်း.
+- Test data removed: 2 feedback rows and 2 version snapshots deleted;
+  feedback rows 0, version rows 0, introduction body back to 3109
+  chars. /api/health ok afterwards.
+- No rollback needed.
