@@ -849,7 +849,7 @@ async function main() {
       throw new PrismaClientKnownRequestError('assetCode unique', {
         code: 'P2002',
         clientVersion: 'test',
-        meta: { target: ['assets_assetCode_key'] },
+        meta: { target: ['assetCode'] },
       });
     };
     await assert.rejects(

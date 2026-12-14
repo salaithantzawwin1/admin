@@ -1039,12 +1039,13 @@ export class AssetsService {
   /** Translate a serial unique-index rejection (P2002 on the serial index)
    *  into the same 409 the up-front check throws; anything else rethrows. */
   private serialConflict(e: unknown, serialNumber: string | null | undefined): never {
-    const key = this.serialKey(serialNumber);
-    if (key && e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-      const target = JSON.stringify((e.meta as any)?.target ?? '');
-      if (target.includes('assets_serial_key_idx')) {
-        throw new ConflictException(`Serial number "${serialNumber!.trim()}" already exists`);
-      }
+    const fields = (e as any)?.meta?.target;
+    const named = Array.isArray(fields) ? fields.join(',') : String(fields ?? '');
+    const isSerialField = named === 'serialNumberNormalized';
+    const isIndexError =
+      e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002' && isSerialField;
+    if (isIndexError) {
+      throw new ConflictException(`Serial number "${serialNumber!.trim()}" already exists`);
     }
     throw e;
   }
