@@ -353,17 +353,20 @@ export class ProcurementService {
    * P3-1 gate — the ONLY gate rule for every line change (create, pricing,
    * category confirm/correct, draft edit). `before` is null only on create.
    * The Category set (the multiset of line categories) is what IT approved:
-   * an unchanged set keeps the current gate (APPROVED survives pricing or a
-   * category confirm; RETURNED survives an edit that does not act on it).
-   * A changed set — or a create — re-runs the trigger: IT lines -> PENDING
-   * for a fresh review, no IT lines -> NOT_REQUIRED.
+   * an unchanged set keeps an APPROVED gate (pricing or a category confirm
+   * alone never resets an approval). RETURNED is NOT kept: submit refuses
+   * every status but APPROVED and the queue shows only PENDING, so keeping
+   * RETURNED would trap the PR — the first edit after a return re-runs the
+   * trigger and re-pends the gate for a fresh IT review.
+   * A changed set — or a create, or a RETURNED gate — re-runs the trigger:
+   * IT lines -> PENDING for a fresh review, no IT lines -> NOT_REQUIRED.
    */
   private itGate(
     before: { category?: string | null }[] | null,
     after: { category?: string | null }[],
     current?: { itReviewRequired: boolean; itReviewStatus: string },
   ): { itReviewRequired: boolean; itReviewStatus: string } {
-    if (before && current?.itReviewRequired) {
+    if (before && current?.itReviewRequired && current.itReviewStatus === 'APPROVED') {
       const norm = (items: { category?: string | null }[]) =>
         items.map((x) => (x.category ?? '').trim()).sort();
       const a = norm(before);

@@ -321,14 +321,17 @@ async function main() {
     assert.strictEqual(kw.length, 1);
     assert.strictEqual(kw[0].itReviewStatus, 'APPROVED', 'quantity-only edit keeps APPROVED');
 
-    // RETURNED + same category set -> stays RETURNED (requester has not acted)
+    // RETURNED trap fix: an unchanged-set edit must NOT keep RETURNED —
+    // submit refuses everything but APPROVED and the queue shows only
+    // PENDING, so keeping RETURNED would trap the PR forever. The first
+    // edit after a return re-runs the trigger and re-pends the gate.
     const ret = makePrisma({ doc: makeDoc({ itReviewRequired: true, itReviewStatus: 'RETURNED' }) });
     const retSvc = grant(ret);
     retSvc.byRequest = async () => ({ id: 'req-1' });
     await retSvc.update('req-1', edit, actor(REQUESTER));
     const rw = ret.__calls.prUpdates.filter((u: any) => 'itReviewStatus' in u);
     assert.strictEqual(rw.length, 1);
-    assert.strictEqual(rw[0].itReviewStatus, 'RETURNED', 'an unchanged-set edit keeps RETURNED');
+    assert.strictEqual(rw[0].itReviewStatus, 'PENDING', 'the first edit after RETURN re-pends the gate for a fresh IT review');
     assert.strictEqual(ret.__calls.prUpdates[0].revisionNo, 1, 'the RETURN revision still bumps');
 
     // RETURNED + changed category set -> PENDING again (fresh review round)
