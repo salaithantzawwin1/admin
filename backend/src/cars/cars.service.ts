@@ -2154,6 +2154,30 @@ export class CarsService {
         carRequest: { select: { sharedTripId: true, startDate: true } },
       },
     });
+    // P7 — CLOSED ferry runs belong in the trend too, bucketed by the day the
+    // trip ran (startedAt), the same rule as the monthly report, so the trend
+    // line and the month's total show the same kilometres.
+    const ferryRows = await (async () => {
+      try {
+        return await this.prisma.ferryTrip.findMany({
+          where: {
+            status: 'CLOSED',
+            startedAt: { gte: from, lt: to },
+            startOdoKm: { not: null },
+            endOdoKm: { not: null },
+          },
+          select: {
+            vehicleId: true,
+            startOdoKm: true,
+            endOdoKm: true,
+            startedAt: true,
+            vehicle: { select: { vehicleNo: true, brandModel: true } },
+          },
+        });
+      } catch {
+        return [] as Array<{ vehicleId: string; startOdoKm: number | null; endOdoKm: number | null; startedAt: Date | null; vehicle: { vehicleNo: string; brandModel: string | null } | null }>;
+      }
+    })();
     const fuelRows = await (async () => {
       try {
         return await this.prisma.carExpense.findMany({
@@ -2190,6 +2214,13 @@ export class CarsService {
       if (!Number.isFinite(distance) || distance < 0) continue;
       bump(km, r.vehicleId, key, distance);
       if (r.vehicle) meta.set(r.vehicleId, { vehicleNo: r.vehicle.vehicleNo, brandModel: r.vehicle.brandModel ?? null });
+    }
+    for (const f of ferryRows) {
+      if (!f.vehicleId || !f.startedAt || f.startOdoKm == null || f.endOdoKm == null) continue;
+      const distance = f.endOdoKm - f.startOdoKm;
+      if (!Number.isFinite(distance) || distance < 0) continue;
+      bump(km, f.vehicleId, monthKey(f.startedAt), distance);
+      if (f.vehicle) meta.set(f.vehicleId, { vehicleNo: f.vehicle.vehicleNo, brandModel: f.vehicle.brandModel ?? null });
     }
     for (const f of fuelRows) {
       if (!f.vehicleId || !f.expenseDate) continue;

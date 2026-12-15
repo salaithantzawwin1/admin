@@ -970,6 +970,16 @@ interface UsageTrip {
   shared: boolean;
   sharedDuplicate: boolean;
 }
+/** One closed ferry run of the month — already counted in totalKm (P7). */
+interface UsageFerryTrip {
+  id: string;
+  vehicleNo: string;
+  driverName: string | null;
+  startOdoKm: number;
+  endOdoKm: number;
+  endedAt: string | null;
+  usageKm: number;
+}
 interface UsageVehicle {
   vehicleId: string;
   vehicleNo: string;
@@ -982,6 +992,7 @@ interface UsageVehicle {
   ferryKm: number;
   ferryTripCount: number;
   trips: UsageTrip[];
+  ferryTrips: UsageFerryTrip[];
   /** fuel bought for this vehicle in the month, and what a kilometre cost */
   fuelCost: number;
   fuelLitres: number;
@@ -1246,6 +1257,11 @@ function VehicleUsageTab() {
                         </td>
                         <td className="px-3 py-2 text-gray-600">
                           {v.tripCount}
+                          {v.ferryTripCount > 0 && (
+                            <span className="ml-1 text-[10px] text-gray-400" title={`includes ${v.ferryTripCount} closed ferry trip(s)`}>
+                              ({v.ferryTripCount} ferry)
+                            </span>
+                          )}
                           {v.pendingCount > 0 && (
                             <span
                               className="ml-1 rounded-full border border-amber-200 bg-amber-50 px-1.5 text-[10px] font-medium text-amber-800"
@@ -1341,6 +1357,20 @@ function VehicleUsageTab() {
                                     </td>
                                   </tr>
                                 ))}
+                                {v.ferryTrips.map((f) => (
+                                  <tr key={f.id} className="bg-sky-50/40">
+                                    <td className="px-2 py-1">
+                                      <span className="font-medium text-sky-700" title="Ferry trip — not a car request">FERRY</span>
+                                    </td>
+                                    <td className="px-2 py-1 text-gray-600">ferry</td>
+                                    <td className="px-2 py-1 text-gray-600">{f.driverName ?? '—'}</td>
+                                    <td className="px-2 py-1 text-gray-600">
+                                      {km(f.startOdoKm)} → {km(f.endOdoKm)}
+                                      {f.endedAt && <span className="text-gray-400"> · {fmtShort(f.endedAt)}</span>}
+                                    </td>
+                                    <td className="px-2 py-1 text-right font-medium text-gray-800">{km(f.usageKm)}</td>
+                                  </tr>
+                                ))}
                               </tbody>
                             </table>
                           </td>
@@ -1355,7 +1385,8 @@ function VehicleUsageTab() {
           <p className="text-[11px] text-gray-400 mt-3">
             The trend line covers the six months ending {report.month}; the alert marks a vehicle spending more than 30% above the
             fleet's MMK per kilometre.{' '}
-            A trip counts once both readings exist. Missing readings are entered in the request's Car panel (Odometer),
+            A trip counts once both readings exist. Closed ferry runs count in the month they started; open ferry runs wait
+            for the return reading. Missing readings are entered in the request's Car panel (Odometer),
             or by the driver right after the Telegram tap.
           </p>
         </>

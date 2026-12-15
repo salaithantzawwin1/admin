@@ -1372,6 +1372,18 @@ export class TripRemindersService {
         carRequest: { select: { sharedTripId: true } },
       },
     });
+    // Closed ferry runs are distance too (same rule as the monthly report): a
+    // run that returned in the window counts once, an open run is skipped.
+    const ferryRows = await (async () => {
+      try {
+        return await this.prisma.ferryTrip.findMany({
+          where: { status: 'CLOSED', endedAt: { gte: from, lt: to }, startOdoKm: { not: null }, endOdoKm: { not: null } },
+          select: { vehicleId: true, startOdoKm: true, endOdoKm: true, vehicle: { select: { vehicleNo: true } } },
+        });
+      } catch {
+        return [] as Array<{ vehicleId: string; startOdoKm: number | null; endOdoKm: number | null; vehicle: { vehicleNo: string } | null }>;
+      }
+    })();
     const fuelRows = await this.prisma.carExpense.findMany({
       where: { type: 'FUEL', expenseDate: { gte: from, lt: to } },
       select: { vehicleId: true, amount: true, litres: true },
@@ -1393,6 +1405,15 @@ export class TripRemindersService {
       const cur = kmByVehicle.get(id) ?? { plate: r.vehicle?.vehicleNo ?? '—', km: 0 };
       cur.km += distance;
       kmByVehicle.set(id, cur);
+      totalKm += distance;
+    }
+    for (const f of ferryRows) {
+      if (!f.vehicleId || f.startOdoKm == null || f.endOdoKm == null) continue;
+      const distance = f.endOdoKm - f.startOdoKm;
+      if (!Number.isFinite(distance) || distance < 0) continue;
+      const cur = kmByVehicle.get(f.vehicleId) ?? { plate: f.vehicle?.vehicleNo ?? '—', km: 0 };
+      cur.km += distance;
+      kmByVehicle.set(f.vehicleId, cur);
       totalKm += distance;
     }
     const fuelByVehicle = new Map<string, number>();

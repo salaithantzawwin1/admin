@@ -655,6 +655,74 @@ async function main() {
     assert.deepStrictEqual(where.AND[2].request.status.notIn, ['CANCELLED', 'REJECTED', 'DRAFT'], 'a closed trip is not chased');
   });
 
+
+  await test('vehicleUsage + trend: a closed ferry run counts once in the month, same km in both', async () => {
+    const ferryRow = {
+      id: 'f1', vehicleId: 'v1', startOdoKm: 1000, endOdoKm: 1120,
+      startedAt: new Date('2026-11-10T03:00:00Z'), endedAt: new Date('2026-11-10T05:00:00Z'),
+      driver: { name: 'U Aung' }, vehicle: { vehicleNo: 'YGN-1234', brandModel: null, currentMileage: 1120, serviceIntervalKm: null, lastServiceKm: null },
+    };
+    const assignmentRow = {
+      id: 'a1', vehicleId: 'v1', startOdoKm: 900, endOdoKm: 940,
+      startOdoAt: new Date('2026-11-02T01:00:00Z'), endOdoAt: new Date('2026-11-02T03:00:00Z'),
+      startOdoPhoto: 'p1.jpg', endOdoPhoto: 'p2.jpg',
+      driver: { name: 'U Aung' }, vehicle: { vehicleNo: 'YGN-1234', brandModel: null, currentMileage: 1120, serviceIntervalKm: null, lastServiceKm: null },
+      request: { id: 'r1', docNumber: 'CAR-202611-0001' },
+      carRequest: { destination: 'Mandalay', startDate: new Date('2026-11-02T01:00:00Z'), sharedTripId: null },
+    };
+    let ferryWhere: any = null;
+    const prisma: any = {
+      carAssignment: { findMany: async () => [assignmentRow] },
+      carExpense: { findMany: async () => [] },
+      ferryTrip: { findMany: async (args: any) => { ferryWhere = args?.where ?? ferryWhere; return [ferryRow]; } },
+    };
+    const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, { log: async () => undefined }, {} as any, {} as any, { publish: () => undefined } as any);
+    const usage = await svc.vehicleUsage('2026-11');
+    const v = usage.vehicles.find((x: any) => x.vehicleId === 'v1');
+    assert.strictEqual(v.totalKm, 160, '40 km car trip + 120 km ferry');
+    assert.strictEqual(v.ferryKm, 120);
+    assert.strictEqual(v.ferryTripCount, 1);
+    assert.strictEqual(v.tripCount, 2, 'ferry trip counts as one trip');
+    assert.strictEqual(v.ferryTrips.length, 1);
+    assert.strictEqual(v.ferryTrips[0].usageKm, 120);
+    const trend = await svc.vehicleUsageTrend('2026-11', 3);
+    const tv = trend.vehicles.find((x: any) => x.vehicleId === 'v1');
+    assert.strictEqual(tv.series[2].totalKm, 160, 'the trend shows the same 160 km for the month');
+    assert.strictEqual(tv.totalKm, 160);
+    assert.strictEqual(ferryWhere?.status, 'CLOSED', 'trend reads only closed ferry runs');
+  });
+
+  await test('weeklyUsageDigest: closed ferry km joins the weekly total, open runs do not', async () => {
+    let ferryWhere: any = null;
+    const prisma: any = {
+      carAssignment: {
+        findMany: async () => [
+          { startOdoKm: 1000, endOdoKm: 1100, vehicle: { id: 'v1', vehicleNo: 'YGN-1234' }, carRequest: { sharedTripId: null } },
+        ],
+      },
+      ferryTrip: {
+        findMany: async (args: any) => {
+          ferryWhere = args?.where ?? ferryWhere;
+          return [
+            { vehicleId: 'v2', startOdoKm: 5000, endOdoKm: 5120, vehicle: { vehicleNo: 'YGN-9012' } },
+          ];
+        },
+      },
+      carExpense: { findMany: async () => [] },
+      user: { findMany: async () => [{ telegramChatId: '777' }] },
+    };
+    const sent: string[] = [];
+    const telegram: any = { sendRaw: async (_c: string, text: string) => { sent.push(text); } };
+    const svc: any = new TripRemindersService(prisma, { notifyMany: async () => undefined } as any, telegram, { usersWithPermissions: async () => ['a1'] } as any);
+    const res = await svc.weeklyUsageDigest();
+    assert.strictEqual(ferryWhere?.status, 'CLOSED', 'only closed ferry runs are read');
+    assert.ok(ferryWhere?.endedAt?.gte instanceof Date && ferryWhere?.endedAt?.lt instanceof Date, 'ferry runs are bucketed by their return time');
+    assert.strictEqual(res.totalKm, 220, '100 km car trip + 120 km ferry');
+    assert.ok(sent[0].includes('220 km'));
+    const ferryLine = sent[0].split('\n').find((l) => l.includes('YGN-9012'));
+    assert.ok(ferryLine && ferryLine.includes('120 km'), 'the ferry car shows its 120 km');
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     failures.forEach((f) => console.error(` - ${f}`));
