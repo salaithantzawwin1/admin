@@ -123,7 +123,7 @@ function safeImageAttributes(tag: string, allowedIds?: Set<string>): string {
  * `text-align` (left/center/right/justify) is what the composer's alignment
  * buttons produce (Chrome writes it as a style, Firefox as an `align`
  * attribute); `float` is how a manual screenshot sits beside its text, and
- * it is kept only where `images` is on — announcements never float.
+ * it is kept only where `images` is on (manual + notices).
  * `clear` is what the editor's "restart text below" button writes: it ends
  * the wrap so the next paragraph starts under the picture again. Same rule:
  * manual blocks only.
@@ -135,6 +135,11 @@ function safeImageAttributes(tag: string, allowedIds?: Set<string>): string {
  * `font-size` is the shared font-size picker: only the fixed sizes below
  * survive (rebuilt from the list, never copied raw), and only where
  * `fontSizes` is on.
+ * `width` (figure only, images on) is the editor's image width: the same
+ * 10-100 step-5 percents the `<img width>` keeps, rebuilt from the style.
+ * For a floated figure it is the figure's share of the column (the reader
+ * CSS sizes the figure, the picture fills it) — without it a floated
+ * picture saves at its natural size while the editor shows the cap.
  */
 const pickAttr = (tag: string, name: string) => {
   const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag);
@@ -186,7 +191,7 @@ function manualColor(style: string): string | null {
   return (MANUAL_COLORS as readonly string[]).includes(hex) ? hex : null;
 }
 
-function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFont = false, allowColor = false, allowFontSize = false): string {
+function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFont = false, allowColor = false, allowFontSize = false, allowWidth = false): string {
   const decls: string[] = [];
   const style = pickAttr(tag, 'style').toLowerCase();
   const align = pickAttr(tag, 'align').toLowerCase();
@@ -209,6 +214,11 @@ function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFo
   if (allowFloat) {
     const float = /float\s*:\s*(left|right)\b/.exec(style)?.[1];
     if (float) decls.push(`float: ${float}`);
+  }
+  if (allowWidth) {
+    // same step-5 percents as the <img width> (10-100), rebuilt — never raw
+    const wpct = parseInt(/width\s*:\s*(\d{1,3})\s*%/.exec(style)?.[1] ?? '', 10);
+    if (Number.isFinite(wpct) && wpct >= 10 && wpct <= 100 && wpct % 5 === 0) decls.push(`width: ${wpct}%`);
   }
   if (allowClear && /clear\s*:\s*both\b/.test(style)) decls.push('clear: both');
   return decls.length ? ` style="${decls.join('; ')}"` : '';
@@ -270,6 +280,7 @@ function renderTag(tag: string, f: Features): string {
             f.fonts && FONT_TAGS.has(name),
             f.colors && COLOR_TAGS.has(name),
             f.fontSizes && SIZE_TAGS.has(name),
+            f.images && name === 'figure',
           )
         : '';
   return `<${name}${attrs}${selfClosing ? ' /' : ''}>`;
@@ -281,7 +292,7 @@ function renderTag(tag: string, f: Features): string {
  * announcements does not also enable the manual's fonts and colours.
  */
 export interface SanitizeOptions {
-  /** keep attachment-backed <img> + <figure> + float/clear */
+  /** keep attachment-backed <img> + <figure> + float/width/clear */
   images?: boolean;
   /** keep the three manual font families */
   fonts?: boolean;

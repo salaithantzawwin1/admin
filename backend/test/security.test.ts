@@ -314,6 +314,21 @@ function test(name: string, fn: () => void | Promise<void>) {
     // announcements get the same float once pictures are on — that is the feature
     const ann = sanitizeHtml(`<figure style="float: left"><img src="${src}" alt="x" /></figure>`, { images: true, attachmentIds: [IMG_ID] });
     assert.ok(ann.includes('style="float: left"'), `announcement float lost: ${ann}`);
+    // a floated figure's width is kept too (step-5 percents only, rebuilt):
+    // the reader CSS sizes the FIGURE from <img width>, so dropping the
+    // figure width left a floated picture at its natural tiny size after save
+    const annW = sanitizeHtml(`<figure style="float: left; width: 45%"><img src="${src}" alt="x" width="45%" /></figure>`, { images: true, attachmentIds: [IMG_ID] });
+    assert.ok(annW.includes('<figure style="float: left; width: 45%">'), `announcement figure width lost: ${annW}`);
+    const manW = sanitizeHtml(`<figure style="float: right; width: 35%"><img src="${src}" alt="x" width="35%" /></figure>`, MANUAL);
+    assert.ok(manW.includes('<figure style="float: right; width: 35%">'), `manual figure width lost: ${manW}`);
+    for (const bad of ['width: 42%', 'width: 200%', 'width: 45%;position:fixed']) {
+      const out = sanitizeHtml(`<figure style="float: left; ${bad}"><img src="${src}" alt="x" /></figure>`, { images: true, attachmentIds: [IMG_ID] });
+      assert.ok(!/position/i.test(out), `figure width payload survived: ${bad} -> ${out}`);
+      assert.ok(!/width:\s*42%|width:\s*200%/.test(out), `bad figure width kept: ${bad} -> ${out}`);
+    }
+    // centered (non-float) figure width is kept too: safeStyle rebuilds it for every figure
+    const ctr = sanitizeHtml(`<figure style="width: 60%"><img src="${src}" alt="x" width="60%" /></figure>`, { images: true, attachmentIds: [IMG_ID] });
+    assert.ok(ctr.includes('<figure style="width: 60%">'), `centered figure width lost: ${ctr}`);
     // with pictures off, no float and no clear can appear at all
     const bare = sanitizeHtml(`<figure style="float: left"><img src="${src}" alt="x" /></figure><p style="clear: both">x</p>`);
     assert.ok(!/float|clear\s*:/i.test(bare), `float without pictures: ${bare}`);
