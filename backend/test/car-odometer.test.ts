@@ -25,7 +25,7 @@ function test(name: string, fn: () => void | Promise<void>) {
     });
 }
 
-const { CarsService } = require('../src/cars/cars.service');
+const { CarsService, csvEsc } = require('../src/cars/cars.service');
 const { TripRemindersService } = require('../src/cars/trip-reminders.service');
 
 const ACTOR = { userId: '11111111-1111-1111-1111-111111111111', username: 'admin' };
@@ -949,7 +949,24 @@ async function main() {
     }
   });
 
-  await test('csvCell: space or tab before = + - @ is still escaped', async () => {
+  await test('csvEsc: one shared helper quotes and guards every cell', async () => {
+    assert.strictEqual(csvEsc(null), '', 'null becomes an empty cell');
+    assert.strictEqual(csvEsc(undefined), '', 'undefined becomes an empty cell');
+    assert.strictEqual(csvEsc(40), '40', 'numbers are not changed');
+    assert.strictEqual(csvEsc('YGN-1234'), 'YGN-1234', 'plain text is not changed');
+    const q = String.fromCharCode(34);
+    assert.strictEqual(csvEsc('Bago, ' + q + 'East' + q), q + 'Bago, ' + q + q + 'East' + q + q + q, 'comma and quotes are quoted');
+    assert.strictEqual(csvEsc('line1\nline2'), '"line1\nline2"', 'a line break is quoted');
+    for (const ch of ['=', '+', '-', '@']) {
+      assert.strictEqual(csvEsc(`${ch}1`), `'${ch}1`, `leading ${ch} gets a single quote`);
+      assert.strictEqual(csvEsc(`  ${ch}1`), `'  ${ch}1`, `spaces before ${ch} still get a single quote`);
+      assert.strictEqual(csvEsc(`\t${ch}1`), `'\t${ch}1`, `a tab before ${ch} still gets a single quote`);
+    }
+    assert.strictEqual(csvEsc(' =SUM(1,2)'), '\"' + "' =SUM(1,2)" + '\"', 'guarded text with a comma is also quoted');
+    assert.strictEqual(csvEsc(' Sales'), ' Sales', 'a leading space alone is not changed');
+  });
+
+  await test('csvEsc: space or tab before = + - @ is still escaped', async () => {
     const reqRows = [
       {
         id: 'p1', status: 'REJECTED', startDate: new Date('2026-05-01T01:00:00Z'), sharedTripId: null,
