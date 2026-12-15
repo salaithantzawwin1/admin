@@ -227,7 +227,12 @@ export function FerryTripsPanel({
   const [error, setError] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
-  const [dialog, setDialog] = useState<'car' | 'km' | 'cancel' | 'end' | null>(null);
+  const [dialog, setDialog] = useState<'car' | 'km' | 'cancel' | 'end' | 'photo' | null>(null);
+  const [photoStage, setPhotoStage] = useState<'START' | 'END'>('END');
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoNote, setPhotoNote] = useState('');
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState('');
   const [newCar, setNewCar] = useState('');
   const [kmDraft, setKmDraft] = useState<{ start: number | null; end: number | null }>({ start: null, end: null });
 
@@ -368,6 +373,43 @@ export function FerryTripsPanel({
     toast('Trip cancelled — the note is in the audit trail');
     setDialog(null);
     replaceTrip(saved);
+  };
+
+  /**
+   * Follow-up photo for a leg — mainly the return leg of a number-only close:
+   * the trip is already closed, so this only adds evidence (note required,
+   * audited). Multipart PATCH, the same shape as the car odometer upload.
+   */
+  const savePhoto = async () => {
+    if (!opened || !photoFile || photoNote.trim().length < 2) return;
+    setPhotoBusy(true);
+    setPhotoError('');
+    try {
+      const fd = new FormData();
+      fd.append('note', photoNote.trim());
+      fd.append('endOdoPhoto', photoStage);
+      fd.append('file', photoFile);
+      const res = await fetch(`/api/cars/ferry/${opened.id}`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${getToken() ?? ''}` },
+        body: fd,
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        const msg = Array.isArray(body?.message) ? body.message.join(', ') : body?.message;
+        throw new Error(msg || `Could not save the photo (${res.status})`);
+      }
+      const saved = (await res.json()) as FerryTrip;
+      toast('Photo added — the change is recorded in the audit trail');
+      setDialog(null);
+      setPhotoFile(null);
+      setPhotoNote('');
+      replaceTrip(saved);
+    } catch (e) {
+      setPhotoError(e instanceof Error ? e.message : 'Could not save the photo');
+    } finally {
+      setPhotoBusy(false);
+    }
   };
 
   const endTrip = async (note: string) => {
@@ -655,6 +697,19 @@ export function FerryTripsPanel({
                   >
                     Edit km
                   </Button>
+                  <Button
+                    variant="ghost"
+                    title={opened.status === 'CLOSED' && opened.endOdoKm != null && !opened.endOdoPhoto ? 'Trip closed on the typed number — add the return photo found later' : 'Replace/start photo from a follow-up dashboard picture'}
+                    onClick={() => {
+                      setPhotoStage(opened.status === 'CLOSED' && opened.endOdoKm != null && !opened.endOdoPhoto ? 'END' : opened.startOdoPhoto ? 'END' : 'START');
+                      setPhotoFile(null);
+                      setPhotoNote('');
+                      setPhotoError('');
+                      setDialog('photo');
+                    }}
+                  >
+                    Add photo
+                  </Button>
                 </>
               )}
               {opened.status === 'OPEN' && (
@@ -727,6 +782,45 @@ export function FerryTripsPanel({
             <p className="text-[11px] text-gray-400">The return leg has not arrived yet — only the start km can be corrected.</p>
           )}
         </ConfirmDialog>
+      )}
+
+      {dialog === 'photo' && opened && (
+        <Modal title="Add a follow-up odometer photo" onClose={() => setDialog(null)}>
+          <div className="space-y-3">
+            <p className="text-sm text-gray-600">
+              {photoStage === 'END'
+                ? 'This photo becomes the return dashboard photo. Use it when the trip closed on the typed number and the correct picture arrived later.'
+                : 'This photo becomes the departure dashboard photo.'}
+            </p>
+            <label className="text-xs text-gray-500 block">
+              Leg
+              <Select className="mt-1 w-full" value={photoStage} onChange={(e) => setPhotoStage(e.target.value as 'START' | 'END')}>
+                <option value="END">Return (End)</option>
+                <option value="START">Departure (Start)</option>
+              </Select>
+            </label>
+            <label className="text-xs text-gray-500 block">
+              Dashboard photo
+              <input
+                type="file"
+                accept="image/*"
+                className="mt-1 block w-full text-sm"
+                onChange={(e) => setPhotoFile(e.target.files?.[0] ?? null)}
+              />
+            </label>
+            <label className="text-xs text-gray-500 block">
+              Why this photo is being added (required — goes into the audit trail)
+              <Input className="mt-1" value={photoNote} onChange={(e) => setPhotoNote(e.target.value)} placeholder="Driver re-sent the return dashboard" />
+            </label>
+            {photoError && <p className="text-sm text-red-600">{photoError}</p>}
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="ghost" onClick={() => setDialog(null)} disabled={photoBusy}>Cancel</Button>
+              <Button onClick={savePhoto} disabled={photoBusy || !photoFile || photoNote.trim().length < 2}>
+                {photoBusy ? 'Saving…' : 'Save photo'}
+              </Button>
+            </div>
+          </div>
+        </Modal>
       )}
 
       {dialog === 'end' && opened && (

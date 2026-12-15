@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { Response } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
@@ -95,11 +96,23 @@ export class FerryController {
     res.sendFile(filePath);
   }
 
-  /** Correction: wrong car, wrong kilo — audited, both cars' mileage re-derived (P5). */
+  /**
+   * Correction: wrong car, wrong kilo, or a follow-up photo — audited, both
+   * cars' mileage re-derived (P5). Multipart: `note` required, `file` =
+   * dashboard photo (default the return leg; `endOdoPhoto=START` for the
+   * departure leg). A plain JSON body still works for car/kilo-only fixes.
+   */
   @RequirePermissions(PERMISSIONS.FERRY_MANAGE)
   @Patch(':id')
-  correct(@Req() req, @Param('id', new ParseUUIDPipe()) id: string, @Body() dto: FerryCorrectDto) {
-    return this.ferry.correct(id, dto, this.actor(req));
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
+  correct(
+    @Req() req,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: FerryCorrectDto & { endOdoPhoto?: string },
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    const photo = file?.buffer?.length ? { buffer: file.buffer, size: file.size } : undefined;
+    return this.ferry.correct(id, { ...dto, photo, endOdoPhoto: dto.endOdoPhoto }, this.actor(req));
   }
 
   /** A mis-started / duplicated trip is cancelled, never deleted (D5, P5.3). */

@@ -188,6 +188,12 @@ export class FerryTelegramService {
       return true;
     } catch (e) {
       const msg = (e as Error).message;
+      if (msg === SAME_PHOTO_REASON && startDone) {
+        // END leg with no number: the picture cannot close anything — ask for
+        // the number, which is what closes the return leg now
+        await this.say(chatId, (await this.tpl()).ferryAskNumber);
+        return true;
+      }
       if (msg === SAME_PHOTO_REASON) {
         const stageWord = startDone ? 'End (ရုံးပြန်ရောက်)' : 'Start (ထွက်ခွာ)';
         const kmWord = leg.km != null ? leg.km.toLocaleString() : '';
@@ -214,10 +220,11 @@ export class FerryTelegramService {
     if (!trip) return false;
 
     const startDone = trip.startOdoKm != null && !!trip.startOdoPhoto;
-    // that reading is already on the row — the leg is waiting for its PHOTO, so
-    // say so instead of leaving the driver's message unanswered
-    if (startDone ? trip.endOdoKm != null : trip.startOdoKm != null) {
-      await this.say(chatId, startDone ? (await this.tpl()).ferryAskReturnPhoto : (await this.tpl()).ferryAskPhoto);
+    // START leg: a number already on the row means the photo is still missing.
+    // The END leg is different now: a typed return number closes the trip by
+    // itself, so it is never answered with "send the photo" here.
+    if (!startDone && trip.startOdoKm != null) {
+      await this.say(chatId, (await this.tpl()).ferryAskPhoto);
       return true;
     }
 
@@ -226,7 +233,7 @@ export class FerryTelegramService {
         ? await this.ferry.attachEnd(trip.id, { km: digits }, DRIVER_ACTOR, driver.id)
         : await this.ferry.attachStart(trip.id, { km: digits }, DRIVER_ACTOR, driver.id);
       if (!result.complete) {
-        await this.say(chatId, startDone ? (await this.tpl()).ferryAskReturnPhoto : (await this.tpl()).ferryAskPhoto);
+        await this.say(chatId, (await this.tpl()).ferryAskPhoto);
         return true;
       }
       if (startDone) await this.finishEnd(chatId, trip.id);
@@ -340,6 +347,7 @@ export class FerryTelegramService {
     const parts = [fillTemplate(tpl.ferryReturnDone, { vehicleNo: escapeHtml(trip.vehicle.vehicleNo), from, to, kmPart, timePart: '' })];
 
     if (hours != null) parts.push(`· ${hours < 1 ? Math.round(hours * 60) + ' မိနစ်' : Math.round(hours) + ' နာရီ'}`);
+    if (!trip.endOdoPhoto) parts.push('(return photo not on file — Administration may ask for it later)');
     await this.say(chatId, parts.join(' ') + '\n' + (await this.tpl()).ferryReturnNewTrip);
   }
 

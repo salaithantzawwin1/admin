@@ -22,8 +22,10 @@ import { ferryOffRoadReason } from './ferry-eligibility';
  *    driver reaches is on the API (R30).
  *
  * The rules themselves live in the plan, not here: §7 D2 (a leg records only
- * with photo + number), D4 (one open trip per driver, no live assignment) and
- * D5 (a correction needs a note, a driver, and stays inside 30 days).
+ * with photo + number — except the END leg, where a valid typed number alone
+ * closes the trip and the photo follows later), D4 (one open trip per driver,
+ * no live assignment) and D5 (a correction needs a note, a driver, and stays
+ * inside 30 days).
  */
 /**
  * Who performed the write: a real user from the routes, or the bot, which has no
@@ -58,6 +60,8 @@ export interface FerryCorrectInput extends FerryLegInput {
   startOdoKm?: number | string | null;
   endOdoKm?: number | string | null;
   note: string;
+  /** follow-up photo leg: 'END' (default) or 'START' — anything else means END */
+  endOdoPhoto?: string;
 }
 
 /** D5: a correction may not reach further back than this. */
@@ -548,13 +552,13 @@ export class FerryService {
     return { id: trip.id, stage: 'START' as FerryStage, km: nextKm, complete, distanceKm: null };
   }
 
-  /** The return leg closes the trip only with photo + number (D2) — never on a number alone. */
+  /** The return leg closes on its number (D2, amended): a valid return km closes the trip even without a usable photo; the photo is evidence to follow up, not a gate. */
   async attachEnd(tripId: string, input: FerryLegInput, actor: FerryActor, driverId?: string) {
     const trip = await this.loadForLeg(tripId, driverId);
     const km = this.kmOf(input.km);
     const hasPhoto = !!input.photo?.buffer?.length;
     if (km == null && !hasPhoto) {
-      throw new BadRequestException('Send the odometer photo and the number to record the return');
+      throw new BadRequestException('Send the return odometer number to close the trip (photo welcome, but the number is what closes it)');
     }
     const nextKm = km ?? trip.endOdoKm;
 
@@ -569,16 +573,24 @@ export class FerryService {
       throw new BadRequestException(reason);
     }
 
-    // the departure picture sent again as the return (same photo twice) is
-    // kept as rejected evidence, like the car panel's pending photo
+    // The departure picture sent again as the return (same photo twice) is NOT
+    // used as the return photo — the guard stays. But the typed number is a
+    // real reading, so with a km the trip closes on the number and the picture
+    // is kept only as rejected evidence for Administration to check later
+    // (2026-12-14 Lay Win / 2P2942). Without a km nothing is recorded.
     if (hasPhoto && trip.startOdoPhoto && (await this.isSameAsOther(input.photo as { buffer: Buffer }, trip.startOdoPhoto))) {
-      if (nextKm != null) await this.recordRejected(trip.id, 'END', nextKm, SAME_PHOTO_REASON, actor, input.photo);
-      else await this.recordRejectedPhotoOnly(trip.id, 'END', SAME_PHOTO_REASON, actor, input.photo);
+      if (nextKm != null) {
+        await this.recordRejected(trip.id, 'END', nextKm, SAME_PHOTO_REASON, actor, input.photo);
+        return this.closeEndOnNumber(trip, nextKm, actor);
+      }
+      await this.recordRejectedPhotoOnly(trip.id, 'END', SAME_PHOTO_REASON, actor, input.photo);
       throw new BadRequestException(SAME_PHOTO_REASON);
     }
     const stored = hasPhoto ? await this.storePhoto(input.photo as { buffer: Buffer }, trip.endOdoPhoto, trip.startOdoPhoto) : trip.endOdoPhoto;
 
-    const complete = nextKm != null && !!stored;
+    // number alone closes the return leg (text sent first, photo to follow);
+    // a photo alone (no km yet) still keeps the trip open waiting for its number
+    const complete = nextKm != null;
     const now = new Date();
     await this.prisma.ferryTrip.update({
       where: { id: trip.id },
@@ -606,7 +618,7 @@ export class FerryService {
       module: 'CARS',
       recordId: trip.id,
       oldValue: { endOdoKm: trip.endOdoKm, endOdoPhoto: trip.endOdoPhoto, status: trip.status },
-      newValue: { endOdoKm: nextKm, endOdoPhoto: stored, complete },
+      newValue: { endOdoKm: nextKm, endOdoPhoto: stored, complete, photoOnFile: !!stored },
     });
     return {
       id: trip.id,
@@ -614,6 +626,52 @@ export class FerryService {
       km: nextKm,
       complete,
       distanceKm: complete ? (nextKm as number) - (trip.startOdoKm as number) : null,
+    };
+  }
+
+  /**
+   * Close the return leg on its typed number after the duplicate-photo guard
+   * refused the picture. The km is written as the end reading (photo stays
+   * blank), the refusal stays on the row as rejected evidence — resolved,
+   * because the number it carried is now the recorded reading — and the car
+   * and driver are freed exactly as a photo-complete close frees them.
+   * Administration adds the correct return photo later via correct().
+   */
+  private async closeEndOnNumber(
+    trip: { id: string; vehicleId: string; driverId: string; startOdoKm: number | null; endOdoPhoto: string | null; rejectedOdoStage?: string | null },
+    nextKm: number,
+    actor: FerryActor,
+  ) {
+    const now = new Date();
+    await this.prisma.ferryTrip.update({
+      where: { id: trip.id },
+      data: {
+        endOdoKm: nextKm,
+        endOdoPhoto: trip.endOdoPhoto,
+        lastActivityAt: now,
+        rejectedOdoResolvedAt: now,
+        status: 'CLOSED' as const,
+        endedAt: now,
+      },
+    });
+    await this.releaseVehicle(trip.vehicleId);
+    await this.releaseDriver(trip.driverId);
+    await this.bumpMileage(trip.vehicleId, nextKm);
+    await this.audit.log({
+      userId: actor.userId,
+      username: actor.username,
+      action: 'FERRY_TRIP_CLOSED',
+      module: 'CARS',
+      recordId: trip.id,
+      oldValue: { endOdoKm: null, endOdoPhoto: trip.endOdoPhoto, status: 'OPEN' },
+      newValue: { endOdoKm: nextKm, endOdoPhoto: trip.endOdoPhoto, complete: true, closedOnNumberOnly: true, photoOnFile: !!trip.endOdoPhoto },
+    });
+    return {
+      id: trip.id,
+      stage: 'END' as FerryStage,
+      km: nextKm,
+      complete: true,
+      distanceKm: trip.startOdoKm != null ? nextKm - trip.startOdoKm : null,
     };
   }
 
@@ -734,7 +792,8 @@ export class FerryService {
     const startKm = input.startOdoKm === undefined ? trip.startOdoKm : this.kmOf(input.startOdoKm);
     const endKm = input.endOdoKm === undefined ? trip.endOdoKm : this.kmOf(input.endOdoKm);
     const kmChanged = startKm !== trip.startOdoKm || endKm !== trip.endOdoKm;
-    if (!vehicleChanged && !kmChanged) throw new BadRequestException('Nothing to correct — send a vehicle or a reading');
+    const hasPhoto = !!input.photo?.buffer?.length;
+    if (!vehicleChanged && !kmChanged && !hasPhoto) throw new BadRequestException('Nothing to correct — send a vehicle, a reading, or a photo');
 
     if (startKm != null && endKm != null && endKm < startKm) {
       throw new BadRequestException(
@@ -810,12 +869,30 @@ export class FerryService {
       target = vehicle;
     }
 
+    // Administration follow-up photo: the return photo is the default (the
+    // number-only close left it blank); endOdoPhoto === 'START' targets the
+    // departure leg instead. The other leg's picture is refused the same way
+    // the driver path refuses it — a duplicate can never become evidence.
+    let photoStage: 'START' | 'END' | null = null;
+    let storedPhoto: string | null = null;
+    if (hasPhoto) {
+      photoStage = (input as { endOdoPhoto?: unknown }).endOdoPhoto === 'START' ? 'START' : 'END';
+      const other = photoStage === 'END' ? trip.startOdoPhoto : trip.endOdoPhoto;
+      if (other && (await this.isSameAsOther(input.photo as { buffer: Buffer }, other))) {
+        throw new BadRequestException(SAME_PHOTO_REASON);
+      }
+      storedPhoto = await this.storePhoto(input.photo as { buffer: Buffer }, photoStage === 'END' ? trip.endOdoPhoto : trip.startOdoPhoto, other);
+    }
+    const now2 = new Date();
     await this.prisma.ferryTrip.update({
       where: { id: trip.id },
       data: {
         vehicleId: newVehicleId,
         startOdoKm: startKm,
         endOdoKm: endKm,
+        ...(storedPhoto && photoStage === 'END' ? { endOdoPhoto: storedPhoto } : {}),
+        ...(storedPhoto && photoStage === 'START' ? { startOdoPhoto: storedPhoto } : {}),
+        ...(storedPhoto && trip.rejectedOdoStage === photoStage ? { rejectedOdoResolvedAt: now2 } : {}),
         ...(startKm != null && !trip.startOdoAt ? { startOdoAt: new Date() } : {}),
         correctedById: actor.userId ?? null,
         correctedAt: new Date(),
@@ -860,6 +937,7 @@ export class FerryService {
         startOdoKm: startKm,
         endOdoKm: endKm,
         note,
+        ...(storedPhoto ? { photoStage, endOdoPhoto: storedPhoto } : {}),
       },
     });
     await this.notifyDriver(

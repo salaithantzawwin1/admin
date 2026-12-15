@@ -10,7 +10,7 @@
  * is the bot's own routing/state decisions:
  *
  *  - an unfinished start is resumed, never turned into a return (R21);
- *  - a number alone never closes a leg (D2);
+ *  - the START leg needs photo + number; the END leg closes on its number (D2 amended);
  *  - photo/number work in either order, on both legs;
  *  - a restart loses nothing — the row holds the half-capture;
  *  - `/ferry` is one command for both legs (P4);
@@ -113,7 +113,7 @@ function makeDb() {
   return db;
 }
 
-/** FerryService's rules, in memory: the leg completes only with both halves. */
+/** FerryService's rules, in memory: START needs both halves; END closes on its number. */
 function makeFerry(db: any) {
   const calls: any[] = [];
   const ferry: any = {
@@ -163,7 +163,7 @@ function makeFerry(db: any) {
       trip[which + 'OdoKm'] = Number(input.km);
     }
     if (input.photo) trip[which + 'OdoPhoto'] = `/uploads/ferry/${tripId}-${which}.jpg`;
-    const complete = trip[which + 'OdoKm'] != null && !!trip[which + 'OdoPhoto'];
+    const complete = which === 'end' ? trip[which + 'OdoKm'] != null : trip[which + 'OdoKm'] != null && !!trip[which + 'OdoPhoto'];
     if (complete && which === 'end') {
       trip.status = 'CLOSED';
       trip.endedAt = new Date();
@@ -357,7 +357,7 @@ async function main() {
     assert.doesNotMatch(h.last().text, /🏁/);
   });
 
-  await test('/ferry with a complete start shows the return card (no picker), and the number alone keeps the trip OPEN', async () => {
+  await test('/ferry with a complete start shows the return card (no picker), and the typed return number alone closes the trip', async () => {
     const h = makeHarness((db) => {
       db.driver(CHAT);
       db.car('CAR-1');
@@ -373,8 +373,8 @@ async function main() {
 
     await h.bot.handleText(CHAT, '45268');
     assert.strictEqual(h.db.trips[0].endOdoKm, 45268);
-    assert.strictEqual(h.db.trips[0].status, 'OPEN', 'a number alone is not evidence (D2)');
-    assert.match(h.last().text, /ဓာတ်ပုံ/);
+    assert.strictEqual(h.db.trips[0].status, 'CLOSED', 'the typed return number closes the trip');
+    assert.match(h.last().text, /45,210 → 45,268 km/);
   });
 
   await test('the return photo closes the trip, frees the car and the driver, and sends no card', async () => {
@@ -452,7 +452,7 @@ async function main() {
     assert.strictEqual(h.db.trips[0].status, 'OPEN');
   });
 
-  await test('retyping the return number asks for the photo instead of staying silent', async () => {
+  await test('retyping the return number after a photo still closes on the number', async () => {
     const h = makeHarness((db) => {
       db.driver(CHAT);
       db.car('CAR-1');
@@ -463,11 +463,11 @@ async function main() {
     await h.bot.handleText(CHAT, '45210');
 
     await h.bot.handleText(CHAT, '45268');
-    assert.match(h.last().text, /ဓာတ်ပုံ/, 'the number alone asks for the photo');
+    assert.match(h.last().text, /45,210 → 45,268 km/, 'the number closes and confirms');
+    assert.strictEqual(h.db.trips[0].endOdoKm, 45268, 'the recorded number');
+    assert.strictEqual(h.db.trips[0].status, 'CLOSED');
     await h.bot.handleText(CHAT, '45269');
-    assert.match(h.last().text, /ဓာတ်ပုံ/, 'the photo is still what is missing');
-    assert.strictEqual(h.db.trips[0].endOdoKm, 45268, 'the recorded number is not overwritten');
-    assert.strictEqual(h.db.trips[0].status, 'OPEN');
+    assert.strictEqual(h.db.trips[0].endOdoKm, 45268, 'a closed trip is not overwritten');
   });
 
   await test('a return below the departure is refused and the trip stays open', async () => {
@@ -495,14 +495,11 @@ async function main() {
     await h.bot.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
     await h.bot.handleText(CHAT, '45210');
     await h.bot.handleText(CHAT, '45268'); // the return number, before the crash
+    assert.strictEqual(h.db.trips[0].status, 'CLOSED', 'the typed number already closed it');
 
     const restarted = h.build(); // no in-memory state at all
     restarted.wire();
-    await restarted.handleCommand(CHAT);
-    assert.match(h.last().text, /🏁 ရုံးပြန်ရောက်/);
-    assert.match(h.last().text, /ဓာတ်ပုံ/, 'only the missing half is asked for');
-    await restarted.handlePhoto(CHAT, { buffer: PHOTO, size: PHOTO.length });
-    assert.strictEqual(h.db.trips[0].status, 'CLOSED');
+    assert.strictEqual(h.db.trips[0].status, 'CLOSED', 'a restart loses nothing: the close is on the row');
     assert.strictEqual(h.db.trips[0].endOdoKm, 45268);
   });
 

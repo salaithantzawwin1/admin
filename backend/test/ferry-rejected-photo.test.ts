@@ -1,8 +1,9 @@
 /**
  * A refused ferry reading keeps its photo as panel evidence (the car panel's
  * pending-photo pattern):
- *  - the same picture sent for the return leg is refused AND kept
- *    (rejectedOdoPhoto + reason + km), the recorded readings untouched;
+ *  - the same picture sent for the return leg is NOT used as the return
+ *    photo, but its number closes the trip (2026-12-14 rule) and the picture
+ *    is kept as rejected evidence for Administration to check later;
  *  - a number below the departure keeps its photo too;
  *  - a different photo records normally and resolves the refusal;
  *  - the REJECTED photo route serves the kept file.
@@ -148,18 +149,40 @@ async function main() {
       assert.ok(trip.startOdoPhoto, 'start photo stored');
     });
 
-    await test('same picture as the return is refused AND kept as evidence', async () => {
-      await assert.rejects(
-        () => svc.attachEnd(trip.id, { km: 10120, photo: { buffer: photoA } }, ACTOR),
-        new RegExp(SAME_PHOTO_REASON.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
-      );
+    await test('same picture as the return: number closes the trip, photo kept as evidence only', async () => {
+      const r = await svc.attachEnd(trip.id, { km: 10120, photo: { buffer: photoA } }, ACTOR);
+      assert.ok(r.complete, 'the typed number closes the trip');
+      assert.strictEqual(trip.status, 'CLOSED');
+      assert.ok(trip.endedAt, 'closed with a stamp');
       assert.strictEqual(trip.rejectedOdoKm, 10120, 'refused km kept');
       assert.strictEqual(trip.rejectedOdoReason, SAME_PHOTO_REASON);
-      assert.ok(trip.rejectedOdoPhoto, 'refused photo kept');
+      assert.ok(trip.rejectedOdoPhoto, 'refused photo kept as evidence');
       assert.ok(fs.existsSync(path.join(root, 'ferry', trip.rejectedOdoPhoto)), 'file on disk');
-      assert.strictEqual(trip.endOdoKm, null, 'no return recorded');
+      assert.strictEqual(trip.endOdoKm, 10120, 'the number is the recorded return reading');
+      assert.strictEqual(trip.endOdoPhoto, null, 'the duplicate picture is never the return photo');
+      assert.ok(trip.rejectedOdoResolvedAt instanceof Date, 'refusal resolved by the close');
       const hit = audit.find((a) => a.action === 'FERRY_END_REJECTED');
       assert.ok(hit && hit.newValue.photo === true, 'audit carries the photo flag');
+    });
+
+    await test('a typed return number alone closes the trip (text-first)', async () => {
+      trip.status = 'OPEN';
+      trip.endOdoKm = null;
+      trip.endOdoPhoto = null;
+      trip.endedAt = null;
+      trip.rejectedOdoResolvedAt = null;
+      const r = await svc.attachEnd(trip.id, { km: 10155 }, ACTOR);
+      assert.ok(r.complete, 'number alone completes the return leg');
+      assert.strictEqual(trip.status, 'CLOSED');
+      assert.strictEqual(trip.endOdoKm, 10155);
+      assert.strictEqual(trip.endOdoPhoto, null, 'no photo invented');
+    });
+
+    await test('Administration follow-up: a correct photo can be added after the number-only close', async () => {
+      const r = await svc.correct(trip.id, { note: 'driver re-sent the return dashboard', photo: { buffer: photoB } }, ACTOR);
+      assert.strictEqual(trip.endOdoPhoto && fs.existsSync(path.join(root, 'ferry', trip.endOdoPhoto)), true, 'return photo now on file');
+      assert.strictEqual(trip.endOdoKm, 10155, 'the closed number is untouched');
+      assert.ok(r, 'correction returns the trip');
     });
 
     await test('REJECTED photo route serves the kept file', async () => {
@@ -169,6 +192,9 @@ async function main() {
     });
 
     await test('a different return photo records and resolves the refusal', async () => {
+      trip.status = 'OPEN';
+      trip.endOdoKm = null;
+      trip.endOdoPhoto = null;
       const r = await svc.attachEnd(trip.id, { km: 10120, photo: { buffer: photoB } }, ACTOR);
       assert.ok(r.complete, JSON.stringify(r));
       assert.ok(trip.rejectedOdoResolvedAt instanceof Date, 'refusal resolved');
