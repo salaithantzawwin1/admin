@@ -102,7 +102,7 @@ export class PettyCashService {
    */
   async create(data: {
     type: string; amount: number; date?: string; payee?: string; accountId?: string; description?: string;
-    invoiceId?: string;
+    invoiceId?: string; allowDuplicate?: boolean;
   }, actor: Actor) {
     if (!PETTY_CASH_TYPES.includes(data.type as never)) throw new BadRequestException('Type must be TOPUP or EXPENSE');
     const amount = Number(data.amount);
@@ -129,6 +129,40 @@ export class PettyCashService {
         );
       }
       link = { invoiceId: inv.id, supplierId: inv.supplierId, invoiceNumber: inv.invoiceNumber };
+    }
+
+    // duplicate tripwire (mirrors the Spend Entry guard): the identical EXPENSE
+    // already in the ledger - same UTC day, amount, payee, description and
+    // account - is refused before any number is allocated, so re-entering the
+    // same spend here and on Spend Entry cannot count the money twice. Only an
+    // exact repeat trips it; a genuinely separate spend is sent again with
+    // allowDuplicate after the operator confirms. TOPUPs never trip it (cash
+    // in, not spend) and an invoice-linked expense is already constrained by
+    // the bill's outstanding balance.
+    if (data.type === 'EXPENSE' && !data.allowDuplicate && !data.invoiceId) {
+      const dayStart = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+      const payee = data.payee?.trim() || null;
+      const description = data.description?.trim() || null;
+      const rows = await this.prisma.pettyCashTransaction.findMany({
+        where: {
+          type: 'EXPENSE',
+          date: { gte: dayStart, lt: new Date(dayStart.getTime() + 24 * 60 * 60 * 1000) },
+          amount,
+          payee: payee ?? undefined,
+          description: description ?? undefined,
+          ...(data.accountId ? { accountId: data.accountId } : { accountId: null }),
+        },
+        select: { id: true, code: true },
+        take: 1,
+      });
+      if (rows.length) {
+        throw new ConflictException(
+          `This looks like the same spend already recorded as ${rows[0].code}: ` +
+          `${amount.toLocaleString()} on ${date.toISOString().slice(0, 10)}` +
+          `${payee ? ` to ${payee}` : ''}${description ? ` - "${description}"` : ''}. ` +
+          `If it is a genuinely separate spend, submit again with "allowDuplicate": true.`,
+        );
+      }
     }
 
     // numbers are allocated outside the transaction: a rollback leaves a gap in

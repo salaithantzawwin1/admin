@@ -107,6 +107,7 @@ export class MaintenanceService {
     problem?: string; workDone?: string; vendorId?: string; technician?: string;
     costParts?: number; costLabor?: number; costOther?: number;
     downtimeHours?: number; warrantyEndDate?: string; nextDueDate?: string; note?: string;
+    allowDuplicate?: boolean;
   }, actor: Actor) {
     const asset = await this.prisma.asset.findUnique({ where: { id: data.assetId } });
     if (!asset) throw new BadRequestException('Unknown asset');
@@ -118,6 +119,38 @@ export class MaintenanceService {
 
     // MRC-2611-0001 — the stamp follows the service date, not today, so a
     // back-filled record still reads in the month the work happened.
+    // duplicate tripwire for cost-bearing jobs (mirrors the Spend Entry
+    // guard): the identical completed job for this asset - same UTC day,
+    // type, parts/labor/other split, problem and workDone - is refused
+    // before an MRC number is allocated, so logging the same service here
+    // and on Spend Entry cannot write the asset cost twice. Free visits
+    // (total 0) write no cost row and are never refused here.
+    if (!data.allowDuplicate && costs.total > 0) {
+      const dayStart = new Date(Date.UTC((date as Date).getUTCFullYear(), (date as Date).getUTCMonth(), (date as Date).getUTCDate()));
+      const rows = await this.prisma.maintenanceRecord.findMany({
+        where: {
+          assetId: data.assetId,
+          type,
+          status: 'COMPLETED',
+          date: { gte: dayStart, lt: new Date(dayStart.getTime() + 24 * 60 * 60 * 1000) },
+          costParts: costs.parts,
+          costLabor: costs.labor,
+          costOther: costs.other,
+          ...(data.problem?.trim() ? { problem: data.problem.trim() } : {}),
+          ...(data.workDone?.trim() ? { workDone: data.workDone.trim() } : {}),
+        },
+        select: { id: true, code: true },
+        take: 1,
+      });
+      if (rows.length) {
+        throw new ConflictException(
+          `This looks like the same service already recorded as ${rows[0].code}: ` +
+          `${costs.total.toLocaleString()} on ${(date as Date).toISOString().slice(0, 10)} for this asset. ` +
+          `If it is a genuinely separate job, submit again with "allowDuplicate": true.`,
+        );
+      }
+    }
+
     const code = await this.numbering.next('MRC', date as Date, 2);
 
     const row = await this.prisma.maintenanceRecord.create({

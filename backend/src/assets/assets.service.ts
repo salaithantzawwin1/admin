@@ -454,6 +454,7 @@ export class AssetsService {
   async addCost(assetId: string, data: {
     kind: string; amount: number; date?: string; quantity?: number;
     accountId?: string; supplierId?: string; description?: string;
+    allowDuplicate?: boolean;
   }, actor: Actor) {
     const asset = await this.prisma.asset.findUnique({ where: { id: assetId }, select: { id: true, assetCode: true } });
     if (!asset) throw new NotFoundException('Asset not found');
@@ -476,6 +477,39 @@ export class AssetsService {
     if (data.supplierId) {
       const supplier = await this.prisma.supplier.findUnique({ where: { id: data.supplierId } });
       if (!supplier) throw new BadRequestException('Unknown supplier');
+    }
+
+    // duplicate tripwire (mirrors the Spend Entry guard): the identical
+    // hand-typed cost for this asset - same UTC day, kind, amount, quantity,
+    // account, supplier and description - is refused before anything is
+    // written, so entering the same cost here and on Spend Entry cannot
+    // count it twice. Only MANUAL rows can collide (the row this method
+    // writes), so invoice/system rows never trip it.
+    if (!data.allowDuplicate) {
+      const when = data.date ? new Date(data.date) : new Date();
+      const dayStart = new Date(Date.UTC(when.getUTCFullYear(), when.getUTCMonth(), when.getUTCDate()));
+      const rows = await this.prisma.assetCost.findMany({
+        where: {
+          assetId,
+          sourceType: 'MANUAL',
+          kind,
+          amount,
+          date: { gte: dayStart, lt: new Date(dayStart.getTime() + 24 * 60 * 60 * 1000) },
+          ...(data.quantity != null ? { quantity: data.quantity } : {}),
+          ...(data.accountId ? { accountId: data.accountId } : { accountId: null }),
+          ...(data.supplierId ? { supplierId: data.supplierId } : { supplierId: null }),
+          ...(data.description?.trim() ? { description: data.description.trim() } : {}),
+        },
+        select: { id: true },
+        take: 1,
+      });
+      if (rows.length) {
+        throw new ConflictException(
+          `This looks like the same cost already recorded for this asset: ` +
+          `${amount.toLocaleString()} on ${when.toISOString().slice(0, 10)} (${kind}). ` +
+          `If it is a genuinely separate cost, submit again with "allowDuplicate": true.`,
+        );
+      }
     }
 
     const row = await this.prisma.assetCost.create({

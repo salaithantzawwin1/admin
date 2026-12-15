@@ -51,8 +51,15 @@ function makeEnv() {
       findMany: async ({ where }: any) => {
         let list = [...rows.values()].sort((a, b) => b.date.getTime() - a.date.getTime());
         if (where?.type) list = list.filter((r) => r.type === where.type);
-        if (where?.date?.gte) list = list.filter((r) => r.date >= where.date.gte);
+        if (where?.date?.gte && where?.date?.lt) list = list.filter((r) => r.date >= where.date.gte && r.date < where.date.lt);
+        else if (where?.date?.gte) list = list.filter((r) => r.date >= where.date.gte);
         if (where?.date?.lte) list = list.filter((r) => r.date <= where.date.lte);
+        // the duplicate tripwire reads the ledger back: filter like Prisma would
+        if (where?.amount != null) list = list.filter((r) => Number(r.amount) === Number(where.amount));
+        if (where?.payee != null) list = list.filter((r) => r.payee === where.payee);
+        if (where?.description != null) list = list.filter((r) => r.description === where.description);
+        if (where && 'accountId' in where) list = list.filter((r) => (r.accountId ?? null) === (where.accountId ?? null));
+        if (where?.select) return list.slice(0, where.take ?? list.length).map((r) => ({ id: r.id, code: r.code }));
         return list.map((r) => ({
           ...r,
           account: r.accountId === 'acc-1' ? { id: 'acc-1', code: 'ACC-PETTY', name: 'Petty Cash' } : null,
@@ -148,6 +155,28 @@ async function main() {
     assert.strictEqual(a.severity, 'WARNING');
     assert.strictEqual(a.newValue.reason, 'entered twice by mistake');
     await assert.rejects(() => svc.remove('missing', ACTOR, 'x'), /not found/);
+  });
+
+  console.log('\n== duplicate tripwire (manual EXPENSE) ==');
+
+  await test('an identical EXPENSE is refused 409, writes nothing; a TOPUP never trips it', async () => {
+    const { svc, env } = makeSvc();
+    const body = { type: 'EXPENSE', amount: 9000, payee: 'Tea shop', description: 'Snacks', date: '2026-12-15', accountId: 'acc-1' };
+    await svc.create(body, ACTOR);
+    await assert.rejects(() => svc.create(body, ACTOR), /already recorded/);
+    assert.strictEqual(env.rows.size, 1, 'the repeat wrote nothing');
+    // cash in is never a spend - the same numbers as a TOPUP go through
+    await svc.create({ ...body, type: 'TOPUP' }, ACTOR);
+    assert.strictEqual(env.rows.size, 2);
+  });
+
+  await test('a genuinely separate spend and a confirmed repeat both record', async () => {
+    const { svc, env } = makeSvc();
+    const body = { type: 'EXPENSE', amount: 9000, payee: 'Tea shop', description: 'Snacks', date: '2026-12-15', accountId: 'acc-1' };
+    await svc.create(body, ACTOR);
+    await svc.create({ ...body, description: 'Lunch' }, ACTOR);
+    await svc.create({ ...body, allowDuplicate: true }, ACTOR);
+    assert.strictEqual(env.rows.size, 3);
   });
 
   console.log('\n== csv export (§41) ==');

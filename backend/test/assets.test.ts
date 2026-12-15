@@ -175,8 +175,18 @@ function makeEnv(opts: {
     },
     assetCost: {
       findUnique: async ({ where }: any) => assetCosts.find((c) => c.id === where.id) ?? null,
-      findMany: async ({ where }: any = {}) =>
-        assetCosts.filter((c) => !where?.assetId || c.assetId === where.assetId),
+      findMany: async ({ where }: any = {}) => {
+        let list = assetCosts.filter((c) => !where?.assetId || c.assetId === where.assetId);
+        if (where?.sourceType) list = list.filter((c) => c.sourceType === where.sourceType);
+        if (where?.kind) list = list.filter((c) => c.kind === where.kind);
+        if (where?.amount != null) list = list.filter((c) => Number(c.amount) === Number(where.amount));
+        if (where?.date?.gte && where?.date?.lt) list = list.filter((c) => c.date >= where.date.gte && c.date < where.date.lt);
+        if (where?.quantity != null) list = list.filter((c) => c.quantity === where.quantity);
+        if (where && 'accountId' in where) list = list.filter((c) => (c.accountId ?? null) === (where.accountId ?? null));
+        if (where && 'supplierId' in where) list = list.filter((c) => (c.supplierId ?? null) === (where.supplierId ?? null));
+        if (where?.description != null) list = list.filter((c) => c.description === where.description);
+        return list;
+      },
       create: async ({ data }: any) => {
         const row = {
           id: `cost-${++costSeq}`, date: new Date('2026-10-20T00:00:00Z'),
@@ -534,6 +544,17 @@ async function main() {
       /Unknown supplier/,
     );
     await assert.rejects(() => svc.addCost('missing-asset', { kind: 'SERVICE', amount: 10 }, ACTOR), /not found/);
+  });
+
+  await test('an identical hand-typed cost is refused 409; a confirmed repeat records', async () => {
+    const { svc, env } = makeSvc();
+    const pc = await svc.create({ name: 'Printer' }, ACTOR);
+    const cost = { kind: 'SERVICE', amount: 12000, date: '2026-11-05', description: 'Drum unit' };
+    await svc.addCost(pc.id, cost, ACTOR);
+    await assert.rejects(() => svc.addCost(pc.id, cost, ACTOR), /already recorded/);
+    assert.strictEqual(env.assetCosts.length, 1, 'the repeat wrote nothing');
+    await svc.addCost(pc.id, { ...cost, allowDuplicate: true }, ACTOR);
+    assert.strictEqual(env.assetCosts.length, 2);
   });
 
   await test('a hand-typed cost can be removed, an invoice-posted one cannot', async () => {

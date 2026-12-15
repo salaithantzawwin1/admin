@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsDateString, IsIn, IsNotEmpty, IsNumber, IsObject, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsDateString, IsIn, IsNotEmpty, IsNumber, IsObject, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -87,6 +87,8 @@ export class AssetCostDto {
   @IsOptional() @IsString() accountId?: string;
   @IsOptional() @IsString() supplierId?: string;
   @IsOptional() @IsString() @MaxLength(300) description?: string;
+  /** Only after confirming a genuinely separate repeat of an identical cost. */
+  @IsOptional() @IsBoolean() allowDuplicate?: boolean;
 }
 
 /** Asset Setup (New) master-list body: {name} for category/location/custodian. */

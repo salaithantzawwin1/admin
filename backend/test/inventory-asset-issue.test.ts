@@ -61,6 +61,14 @@ function makeEnv(opts: { balance?: number; unitPrice?: string | null } = {}) {
   };
 
   const stockTransaction = {
+    findMany: async ({ where }: any) => stockTxns.filter((t) =>
+      (!where?.itemId || t.itemId === where.itemId) &&
+      (!where?.assetId || t.assetId === where.assetId) &&
+      (!where?.type || t.type === where.type) &&
+      (where?.quantity == null || t.quantity === where.quantity) &&
+      (where?.reference == null || t.reference === where.reference) &&
+      (!where?.createdAt?.gte || t.createdAt >= where.createdAt.gte) &&
+      (!where?.createdAt?.lt || t.createdAt < where.createdAt.lt)),
     create: async ({ data }: any) => {
       const row = { id: `tx-${++tseq}`, createdAt: new Date(), ...data };
       stockTxns.push(row);
@@ -143,6 +151,20 @@ async function main() {
     await svc.issueToAsset({ itemId: 'it-1', assetId: 'a-1', quantity: 1, maintenanceRecordId: 'mr-1' }, ACTOR);
     assert.strictEqual(env.stockTxns[0].purpose, 'MAINTENANCE');
     assert.match(env.stockTxns[0].reference, /^MRC-2611-0002 — /);
+  });
+
+  await test('the identical issue to the same asset is refused 409 until confirmed', async () => {
+    const { svc, env } = makeSvc();
+    await svc.issueToAsset({ itemId: 'it-1', assetId: 'a-1', quantity: 1, note: 'Toner swap' }, ACTOR);
+    await assert.rejects(
+      () => svc.issueToAsset({ itemId: 'it-1', assetId: 'a-1', quantity: 1, note: 'Toner swap' }, ACTOR),
+      /already recorded/,
+    );
+    assert.strictEqual(env.stockTxns.length, 1, 'the repeat moved no stock');
+    assert.strictEqual(env.items.get('it-1').balance, 9);
+    await svc.issueToAsset({ itemId: 'it-1', assetId: 'a-1', quantity: 1, note: 'Toner swap', allowDuplicate: true }, ACTOR);
+    assert.strictEqual(env.stockTxns.length, 2);
+    assert.strictEqual(env.items.get('it-1').balance, 8);
   });
 
   await test('insufficient stock, an unknown asset or a bad quantity writes nothing', async () => {

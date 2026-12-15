@@ -348,6 +348,7 @@ export class InventoryService {
    */
   async issueToAsset(data: {
     itemId: string; assetId: string; quantity: number; note?: string; maintenanceRecordId?: string;
+    allowDuplicate?: boolean;
   }, actor: Actor) {
     if (!Number.isInteger(data.quantity) || data.quantity <= 0) {
       throw new BadRequestException('Quantity must be a positive whole number');
@@ -362,6 +363,33 @@ export class InventoryService {
       const record = await this.prisma.maintenanceRecord.findUnique({ where: { id: data.maintenanceRecordId } });
       if (!record) throw new BadRequestException('Unknown maintenance record');
       reference = `${record.code} — ${reference}`;
+    }
+
+    // duplicate tripwire (mirrors the Spend Entry guard): the identical
+    // issue to this asset already in the store ledger - same item, asset,
+    // quantity and reference, on the same UTC day - is refused before any
+    // stock moves, so issuing here and on Spend Entry cannot take the same
+    // units twice. Only an exact repeat trips it.
+    if (!data.allowDuplicate) {
+      const dayStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()));
+      const rows = await this.prisma.stockTransaction.findMany({
+        where: {
+          itemId: data.itemId,
+          assetId: data.assetId,
+          type: 'ISSUE',
+          quantity: -data.quantity,
+          reference,
+          createdAt: { gte: dayStart, lt: new Date(dayStart.getTime() + 24 * 60 * 60 * 1000) },
+        },
+        select: { id: true },
+        take: 1,
+      });
+      if (rows.length) {
+        throw new ConflictException(
+          `This looks like the same stock issue already recorded: ${data.quantity} x ${item.code} to this asset today. ` +
+          `If the units were handed over again, submit again with "allowDuplicate": true.`,
+        );
+      }
     }
 
     const unitPrice = item.lastUnitPrice != null ? Number(item.lastUnitPrice) : undefined;

@@ -28,6 +28,8 @@ export class MaintenanceRecordDto {
   @IsOptional() @IsDateString() warrantyEndDate?: string;
   @IsOptional() @IsDateString() nextDueDate?: string;
   @IsOptional() @IsString() @MaxLength(1000) note?: string;
+  /** Only after confirming a genuinely separate repeat of an identical job. */
+  @IsOptional() @IsBoolean() allowDuplicate?: boolean;
 }
 
 /** Every field optional; null clears a text/date field, undefined leaves it. */

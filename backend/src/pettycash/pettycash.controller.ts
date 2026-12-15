@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsDateString, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsDateString, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import { Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AnyPermission, RequirePermissions } from '../auth/permissions.guard';
@@ -19,6 +19,8 @@ export class PettyCashDto {
   @IsOptional() @IsString() @IsNotEmpty() @MaxLength(500) description?: string;
   /** v2 P1-1: the bill this expense settled (EXPENSE only). */
   @IsOptional() @IsString() invoiceId?: string;
+  /** Only after confirming a genuinely separate repeat of an identical expense. */
+  @IsOptional() @IsBoolean() allowDuplicate?: boolean;
 }
 
 export class LinkInvoiceDto {

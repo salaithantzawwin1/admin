@@ -176,6 +176,12 @@ class VehicleFuelFillDto {
   @IsOptional() @IsBoolean() allowDuplicate?: boolean;
 }
 
+class DeleteFuelFillDto {
+  /** Why the fill is being removed; kept in the audit entry.
+   *  Presence is checked in the service (it owns the wording). */
+  @IsOptional() @IsString() @MaxLength(500) reason?: string;
+}
+
 class AbsenceUpdateDto {
   @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) date!: string;
   @IsIn(['FULL', 'HALF']) dayType!: 'FULL' | 'HALF';
@@ -380,6 +386,14 @@ export class FleetController {
   @Get('vehicles/:id/fuel-fills')
   vehicleFuelFills(@Param('id') id: string) {
     return this.fleet.listVehicleFuelFills(id);
+  }
+
+  /** Audited correction: remove one standalone fill (reason required). */
+  @AnyPermission([PERMISSIONS.FLEET_MANAGE], [PERMISSIONS.PETTYCASH_MANAGE])
+  @Delete('vehicles/:id/fuel-fills/:fillId')
+  removeVehicleFuelFill(@Req() req, @Param('id') id: string, @Param('fillId') fillId: string, @Body() dto: DeleteFuelFillDto) {
+    // belt and braces: the service re-checks the row belongs to this vehicle
+    return this.fleet.removeVehicleFuelFill(id, fillId, dto?.reason, this.actor(req));
   }
 
   @AnyPermission([PERMISSIONS.FLEET_MANAGE], [PERMISSIONS.PETTYCASH_MANAGE])

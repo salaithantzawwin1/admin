@@ -67,7 +67,19 @@ function makeEnv() {
         const row = records.get(where.id);
         return row ? { ...row, asset: assets.get(row.assetId) ?? null } : null;
       },
-      findMany: async () => [...records.values()].map((r) => ({ ...r })),
+      findMany: async ({ where }: any = {}) => {
+        let list = [...records.values()];
+        if (where?.assetId) list = list.filter((r) => r.assetId === where.assetId);
+        if (where?.type) list = list.filter((r) => r.type === where.type);
+        if (where?.status) list = list.filter((r) => r.status === where.status);
+        if (where?.date?.gte && where?.date?.lt) list = list.filter((r) => r.date >= where.date.gte && r.date < where.date.lt);
+        if (where?.costParts != null) list = list.filter((r) => Number(r.costParts) === Number(where.costParts));
+        if (where?.costLabor != null) list = list.filter((r) => Number(r.costLabor) === Number(where.costLabor));
+        if (where?.costOther != null) list = list.filter((r) => Number(r.costOther) === Number(where.costOther));
+        if (where?.problem != null) list = list.filter((r) => r.problem === where.problem);
+        if (where?.workDone != null) list = list.filter((r) => r.workDone === where.workDone);
+        return list.map((r) => ({ ...r }));
+      },
       delete: async ({ where }: any) => {
         records.delete(where.id);
         return { id: where.id };
@@ -196,6 +208,22 @@ async function main() {
     assert.strictEqual(env.records.size, 0);
     assert.strictEqual(env.costs.length, 0);
     assert.strictEqual(env.audits.at(-1).action, 'MAINTENANCE_RECORD_DELETED');
+  });
+
+  await test('an identical cost-bearing job is refused 409; a free visit never trips it', async () => {
+    const { svc, env } = makeSvc();
+    const job = { assetId: 'a-1', type: 'CORRECTIVE', date: '2026-11-02', problem: 'Not cooling', workDone: 'Gas refill', costParts: 20000, costLabor: 30000 };
+    await svc.create(job, ACTOR);
+    await assert.rejects(() => svc.create(job, ACTOR), /already recorded/);
+    assert.strictEqual(env.records.size, 1, 'the repeat wrote nothing');
+    // a confirmed genuinely-separate repeat records (and writes its own cost row)
+    await svc.create({ ...job, allowDuplicate: true }, ACTOR);
+    assert.strictEqual(env.records.size, 2);
+    assert.strictEqual(env.costs.length, 2);
+    // a zero-cost visit writes no money, so the tripwire never refuses it
+    await svc.create({ assetId: 'a-1', date: '2026-11-02', workDone: 'Free check' }, ACTOR);
+    await svc.create({ assetId: 'a-1', date: '2026-11-02', workDone: 'Free check' }, ACTOR);
+    assert.strictEqual(env.records.size, 4);
   });
 
   await test('a bad type, an unknown asset/vendor or a negative cost is refused', async () => {

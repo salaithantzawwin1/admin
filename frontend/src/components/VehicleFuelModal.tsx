@@ -59,6 +59,8 @@ export function VehicleFuelModal({
   /** The fill body the server refused as a duplicate (409); confirming
    *  resubmits it with allowDuplicate. */
   const [dupBody, setDupBody] = useState<Record<string, unknown> | null>(null);
+  /** Standalone fill chosen for audited removal (reason required). */
+  const [toRemove, setToRemove] = useState<FuelFill | null>(null);
   const [dupMessage, setDupMessage] = useState('');
   const latest = useLatestRequest();
 
@@ -166,6 +168,25 @@ export function VehicleFuelModal({
 
   return (
     <Modal title={`Fuel — ${vehicle.vehicleNo} (${vehicle.brandModel})`} onClose={onClose} wide>
+      {toRemove && (
+        <ConfirmDialog
+          title={`Remove this fuel fill?`}
+          description={`Date: ${fmtDate(toRemove.expenseDate)} · ${toRemove.amount.toLocaleString()} MMK${toRemove.litres != null ? ` · ${toRemove.litres.toLocaleString()} L` : ''}${toRemove.odometerKm != null ? ` · ${toRemove.odometerKm.toLocaleString()} km` : ''}. Removing it also removes it from the km/L history. Any petty-cash entry that paid for it is NOT deleted here - delete that on the Petty Cash page if the money itself was wrong. The removal is audited.`}
+          variant="danger"
+          confirmLabel="Remove fill"
+          withNote
+          noteRequired
+          notePlaceholder="Reason for removing this fill (required - kept in the audit log)"
+          onClose={() => setToRemove(null)}
+          onConfirm={async (note) => {
+            await api(`/fleet/vehicles/${vehicle.id}/fuel-fills/${toRemove.id}`, { method: 'DELETE', body: { reason: note } });
+            toast('Fuel fill removed');
+            setToRemove(null);
+            load();
+            onChanged();
+          }}
+        />
+      )}
       {dupBody && (
         <ConfirmDialog
           title="This fuel fill is already on file"
@@ -245,6 +266,7 @@ export function VehicleFuelModal({
                 <th className="px-3 py-2 font-medium">Odometer</th>
                 <th className="px-3 py-2 font-medium">Since last fill</th>
                 <th className="px-3 py-2 font-medium">km/L</th>
+                {canManage && <th className="px-3 py-2 font-medium">Action</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -272,6 +294,11 @@ export function VehicleFuelModal({
                           ? <span className="text-gray-400 font-normal">next fill</span>
                           : '—'}
                     </td>
+                    {canManage && (
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        <Button variant="danger" title="Remove this fill (audited)" onClick={() => setToRemove(f)}>Remove</Button>
+                      </td>
+                    )}
                   </tr>
                 );
               })}

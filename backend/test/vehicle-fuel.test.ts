@@ -81,6 +81,21 @@ function makeEnv(opts: { perms?: string[] } = {}) {
         fills.push(row);
         return row;
       },
+      findMany: async ({ where }: any = {}) => {
+        const gte = where?.expenseDate?.gte;
+        const lt = where?.expenseDate?.lt;
+        return fills.filter((f) =>
+          (!where?.vehicleId || f.vehicleId === where.vehicleId) &&
+          (!where?.type || f.type === where.type) &&
+          (!gte || f.expenseDate >= gte) && (!lt || f.expenseDate < lt));
+      },
+      findUnique: async ({ where }: any) => fills.find((f) => f.id === where.id) ?? null,
+      delete: async ({ where }: any) => {
+        const i = fills.findIndex((f) => f.id === where.id);
+        if (i < 0) throw new Error('Record not found');
+        const [row] = fills.splice(i, 1);
+        return row;
+      },
       findFirst: async () => {
         const withOdo = fills.filter((f) => f.odometerKm != null);
         if (!withOdo.length) return null;
@@ -245,6 +260,32 @@ function makeEnv(opts: { perms?: string[] } = {}) {
     );
     assert.strictEqual(env.fills.length, 1);
     assert.strictEqual(env.vehicles.get('v-1').currentMileage, 342000, 'mileage follows the valid reading');
+  });
+
+  await test('fleet fuel: removeVehicleFuelFill deletes a standalone fill with a reason', async () => {
+    const env = makeEnv();
+    const fill = await env.fleet.addVehicleFuelFill('v-1', { litres: 6, amount: 18000, expenseDate: '2026-12-14', odometerKm: 341000 }, ACTOR);
+    const kept = await env.fleet.addVehicleFuelFill('v-1', { litres: 7, amount: 21000, expenseDate: '2026-12-15', odometerKm: 341100 }, ACTOR);
+    // a reason is required, like petty-cash deletion
+    await env.fleet.removeVehicleFuelFill('v-1', fill.id, '', ACTOR).then(
+      () => { throw new Error('fill removed without a reason'); },
+      (e: any) => assert.ok(/reason is required/.test(e.message), e.message),
+    );
+    assert.strictEqual(env.fills.length, 2, 'a refusal deletes nothing');
+    // unknown fill / wrong vehicle is a 404-style refusal
+    await env.fleet.removeVehicleFuelFill('v-1', 'missing', 'cleanup', ACTOR).then(
+      () => { throw new Error('unknown fill removed'); },
+      (e: any) => assert.ok(/not found/.test(e.message), e.message),
+    );
+    const res = await env.fleet.removeVehicleFuelFill('v-1', fill.id, 'entered against the wrong car', ACTOR);
+    assert.strictEqual(res.success, true);
+    assert.strictEqual(env.fills.length, 1);
+    assert.strictEqual(env.fills[0].id, kept.id);
+    const a = env.audits.at(-1);
+    assert.strictEqual(a.action, 'VEHICLE_FUEL_DELETED');
+    assert.strictEqual(a.severity, 'WARNING');
+    assert.strictEqual(a.newValue.reason, 'entered against the wrong car');
+    assert.strictEqual(Number(a.oldValue.amount), 18000);
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

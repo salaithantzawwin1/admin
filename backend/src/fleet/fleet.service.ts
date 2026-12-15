@@ -1455,6 +1455,42 @@ export class FleetService {
     return wantMoney ? { ...fill, pettyCash: written.pettyCash } : fill;
   }
 
+  /**
+   * Remove one standalone fuel fill (tripId null) - audited correction for a
+   * fill recorded by mistake. A fill is never edited: it is deleted (with a
+   * required reason, kept in the audit log) and re-entered if needed, the
+   * same rule as petty-cash rows. Trip expenses are refused here - they
+   * belong to the trip record. The petty-cash EXPENSE that paid for a fill
+   * is NOT touched: deleting the money row is the petty-cash correction,
+   * kept separate so a fill can be removed without silently rewriting the
+   * float ledger (and vice versa).
+   */
+  async removeVehicleFuelFill(vehicleId: string, fillId: string, reason: string | undefined, actor: Actor) {
+    const fill = await this.prisma.carExpense.findUnique({ where: { id: fillId } });
+    if (!fill || fill.vehicleId !== vehicleId || fill.type !== 'FUEL' || fill.tripId != null) {
+      throw new NotFoundException('Fuel fill not found');
+    }
+    const why = (reason ?? '').trim();
+    if (!why) {
+      throw new BadRequestException('A reason is required to delete a fuel fill - it is kept in the audit log');
+    }
+    await this.prisma.carExpense.delete({ where: { id: fillId } });
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'VEHICLE_FUEL_DELETED', module: 'FLEET', recordId: fillId,
+      oldValue: {
+        vehicleId, expenseDate: fill.expenseDate,
+        amount: Number(fill.amount),
+        litres: fill.litres != null ? Number(fill.litres) : null,
+        odometerKm: fill.odometerKm ?? null,
+        description: fill.description ?? null,
+      },
+      newValue: { reason: why },
+      severity: 'WARNING',
+    });
+    return { success: true };
+  }
+
   /** Vehicle 360: assignments + trips + expenses + upcoming bookings. */
   async vehicleDetail(id: string) {
     const vehicle = await this.prisma.vehicle.findUnique({

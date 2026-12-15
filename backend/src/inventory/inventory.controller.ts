@@ -70,6 +70,8 @@ export class IssueToAssetDto {
   @IsOptional() @IsString() @MaxLength(200) note?: string;
   /** When the part is used inside a service job, stamp its MRC number. */
   @IsOptional() @IsString() maintenanceRecordId?: string;
+  /** Only after confirming a genuinely separate repeat of an identical issue. */
+  @IsOptional() @IsBoolean() allowDuplicate?: boolean;
 }
 
 export class SupplierDto {
