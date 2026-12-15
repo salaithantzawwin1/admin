@@ -3,7 +3,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import * as fs from 'fs';
-import { IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { DriverStatus, VehicleStatus, VehicleType } from '@prisma/client';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RequirePermissions } from '../auth/permissions.guard';
@@ -159,6 +159,14 @@ class VehicleUnavailabilityUpdateDto {
   @IsDateString() startsAt!: string;
   @IsDateString() endsAt!: string;
   @IsOptional() @IsString() @MaxLength(300) reason?: string;
+}
+
+class VehicleFuelFillDto {
+  @IsNumber() @Min(0.01) @Max(10000) litres!: number;
+  @IsNumber() @Min(0.01) @Max(100000000) amount!: number;
+  @IsOptional() @IsDateString() expenseDate?: string;
+  @IsOptional() @IsInt() @Min(0) @Max(2000000) odometerKm?: number;
+  @IsOptional() @IsString() @MaxLength(300) description?: string;
 }
 
 class AbsenceUpdateDto {
@@ -358,6 +366,19 @@ export class FleetController {
   @Get('vehicles/:id/compliance')
   vehicleCompliance(@Param('id') id: string) {
     return this.fleet.vehicleCompliance(id);
+  }
+
+  // ---------- standalone fuel fills (no trip) ----------
+  @RequirePermissions(PERMISSIONS.FLEET_READ)
+  @Get('vehicles/:id/fuel-fills')
+  vehicleFuelFills(@Param('id') id: string) {
+    return this.fleet.listVehicleFuelFills(id);
+  }
+
+  @RequirePermissions(PERMISSIONS.FLEET_MANAGE)
+  @Post('vehicles/:id/fuel-fills')
+  addVehicleFuelFill(@Req() req, @Param('id') id: string, @Body() dto: VehicleFuelFillDto) {
+    return this.fleet.addVehicleFuelFill(id, dto, this.actor(req));
   }
 
   @RequirePermissions(PERMISSIONS.FLEET_MANAGE)

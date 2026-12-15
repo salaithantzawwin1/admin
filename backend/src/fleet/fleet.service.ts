@@ -1257,6 +1257,117 @@ export class FleetService {
     return { ok: true, droppedCancelledAssignments: deadAssignmentIds.length };
   }
 
+  // ---------- standalone fuel fills (no trip needed) ----------
+
+  /**
+   * Fuel fills for one vehicle, oldest first, each annotated with the
+   * distance driven since the previous fill — computed from the odometer
+   * readings on the fills themselves (previous fill's km → this fill's km),
+   * so km/L for a fill needs no re-typing. The newest fill has no distance
+   * yet (it fills in when the next fill is recorded). Rows are CarExpense
+   * rows of type FUEL with no trip, so they count as fleet expenses
+   * everywhere FUEL already counts (weekly digest, vehicle 360).
+   */
+  async listVehicleFuelFills(vehicleId: string) {
+    const vehicle = await this.prisma.vehicle.findUnique({
+      where: { id: vehicleId },
+      select: { id: true, vehicleNo: true, currentMileage: true },
+    });
+    if (!vehicle) throw new NotFoundException('Vehicle not found');
+    const fills = await this.prisma.carExpense.findMany({
+      where: { vehicleId, type: 'FUEL', tripId: null },
+      orderBy: [{ expenseDate: 'asc' }, { createdAt: 'asc' }],
+    });
+    let prevKm: number | null = null;
+    let prevLitres = 0;
+    const rows = fills.map((f) => {
+      const km = f.odometerKm ?? null;
+      const distanceKm = km != null && prevKm != null ? km - prevKm : null;
+      const entry = {
+        id: f.id,
+        expenseDate: f.expenseDate,
+        litres: f.litres != null ? Number(f.litres) : null,
+        amount: Number(f.amount),
+        pricePerLitre: f.litres != null && Number(f.litres) > 0 ? Number(f.amount) / Number(f.litres) : null,
+        description: f.description ?? null,
+        odometerKm: km,
+        distanceSincePrevKm: distanceKm,
+        /** km per litre of the PREVIOUS fill — the fuel it burned to get here */
+        prevKmPerLitre: null as number | null,
+      };
+      if (distanceKm != null && prevLitres > 0) entry.prevKmPerLitre = distanceKm / prevLitres;
+      prevKm = km;
+      prevLitres = f.litres != null ? Number(f.litres) : 0;
+      return entry;
+    });
+    return { vehicle, fills: rows };
+  }
+
+  /**
+   * Record one standalone fuel fill for a vehicle — no trip required.
+   * Date + litres + amount (price) are required; the odometer reading is
+   * optional but recommended: the distance to the next fill (and its km/L)
+   * is derived from it. Stores a FUEL CarExpense with no trip so the fill
+   * counts in fleet expense totals automatically. Raises the vehicle's
+   * currentMileage to the reading when it is ahead (never lowers it).
+   */
+  async addVehicleFuelFill(
+    vehicleId: string,
+    data: { litres: number; amount: number; expenseDate?: string; odometerKm?: number; description?: string },
+    actor: Actor,
+  ) {
+    const vehicle = await this.prisma.vehicle.findUnique({ where: { id: vehicleId }, select: { id: true, vehicleNo: true, currentMileage: true } });
+    if (!vehicle) throw new NotFoundException('Vehicle not found');
+    if (!Number.isFinite(data.litres) || data.litres <= 0) throw new BadRequestException('Litres must be a positive number');
+    if (!Number.isFinite(data.amount) || data.amount <= 0) throw new BadRequestException('Amount (price) must be positive');
+    const date = data.expenseDate ? new Date(data.expenseDate) : new Date();
+    if (Number.isNaN(date.getTime())) throw new BadRequestException('Date must be a valid date');
+    if (data.odometerKm != null && (!Number.isInteger(data.odometerKm) || data.odometerKm < 0)) {
+      throw new BadRequestException('Odometer must be a whole number of kilometres');
+    }
+    // guard the distance maths: a fill dated before the last one must not
+    // carry a lower odometer, or km/L would go negative downstream
+    if (data.odometerKm != null) {
+      const last = await this.prisma.carExpense.findFirst({
+        where: { vehicleId, type: 'FUEL', tripId: null, odometerKm: { not: null } },
+        orderBy: [{ expenseDate: 'desc' }, { createdAt: 'desc' }],
+        select: { odometerKm: true, expenseDate: true },
+      });
+      if (last?.odometerKm != null && date >= last.expenseDate && data.odometerKm < last.odometerKm) {
+        throw new BadRequestException(
+          `Odometer (${data.odometerKm.toLocaleString()} km) is less than the last fill (${last.odometerKm.toLocaleString()} km)`,
+        );
+      }
+    }
+    const fill = await this.prisma.carExpense.create({
+      data: {
+        vehicleId,
+        tripId: null,
+        type: 'FUEL',
+        amount: new Prisma.Decimal(data.amount),
+        litres: new Prisma.Decimal(data.litres),
+        odometerKm: data.odometerKm ?? null,
+        description: data.description?.trim() ? data.description.trim() : null,
+        expenseDate: date,
+        createdById: actor.userId,
+      },
+    });
+    if (data.odometerKm != null && data.odometerKm > (vehicle.currentMileage ?? 0)) {
+      await this.prisma.vehicle.update({ where: { id: vehicleId }, data: { currentMileage: data.odometerKm } });
+    }
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'VEHICLE_FUEL_ADDED', module: 'FLEET', recordId: fill.id,
+      newValue: {
+        vehicleId, vehicleNo: vehicle.vehicleNo,
+        litres: data.litres, amount: data.amount,
+        odometerKm: data.odometerKm ?? null,
+        expenseDate: date.toISOString(),
+      },
+    });
+    return fill;
+  }
+
   /** Vehicle 360: assignments + trips + expenses + upcoming bookings. */
   async vehicleDetail(id: string) {
     const vehicle = await this.prisma.vehicle.findUnique({

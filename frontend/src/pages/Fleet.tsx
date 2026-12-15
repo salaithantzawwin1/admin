@@ -9,6 +9,7 @@ import { useLiveReload } from '../hooks/useLiveReload';
 import { useLatestRequest } from '../util/latestRequest';
 import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
 import { FleetDocumentsModal, FleetDocType } from '../components/FleetDocumentsModal';
+import { VehicleFuelModal } from '../components/VehicleFuelModal';
 import { DriverTripHistoryModal } from '../components/DriverTripHistoryModal';
 import { DriverDiscipline } from '../components/DriverDiscipline';
 import { FerryTripsPanel } from '../components/FerryTripsPanel';
@@ -207,6 +208,7 @@ export default function Fleet() {
   const [deletingType, setDeletingType] = useState<VehicleTypeRow | null>(null);
   // document register (VMS Phase B §6.1/§6.2) — modal + Setup-tab master data
   const [docsFor, setDocsFor] = useState<Vehicle | null>(null);
+  const [fuelFor, setFuelFor] = useState<Vehicle | null>(null);
   const [photosFor, setPhotosFor] = useState<Vehicle | null>(null);
   const [docTypes, setDocTypes] = useState<FleetDocType[]>([]);
   const [dtForm, setDtForm] = useState({ code: '', name: '', vehicleType: '', mandatoryForDispatch: false, allowNoExpiry: false, warningDays: '30, 14, 7, 1' });
@@ -1456,6 +1458,9 @@ export default function Fleet() {
                         <button className="text-xs text-blue-600 hover:underline" onClick={() => setDocsFor(v)}>
                           Docs
                         </button>
+                        <button className="text-xs text-blue-600 hover:underline" onClick={() => setFuelFor(v)}>
+                          Fuel
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -2088,6 +2093,14 @@ export default function Fleet() {
         <FleetDocumentsModal
           vehicle={docsFor}
           onClose={() => setDocsFor(null)}
+          onChanged={load}
+        />
+      )}
+
+      {fuelFor && (
+        <VehicleFuelModal
+          vehicle={fuelFor}
+          onClose={() => setFuelFor(null)}
           onChanged={load}
         />
       )}

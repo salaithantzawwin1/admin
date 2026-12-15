@@ -1841,7 +1841,9 @@ model CarTrip {
 
 model CarExpense {
   id          String         @id @default(uuid()) @db.Uuid
-  tripId      String         @db.Uuid
+  /// NULL = a standalone vehicle fuel fill (no trip) — see VehicleFuelFill.
+  /// Trip expenses keep their trip link; fuel fills are recorded per vehicle.
+  tripId      String?        @db.Uuid
   vehicleId   String         @db.Uuid
   type        CarExpenseType
   description String?
@@ -1849,11 +1851,14 @@ model CarExpense {
   /// Fuel bought, in litres, straight off the receipt. The price per litre is
   /// derived (amount ÷ litres) so the two can never disagree.
   litres      Decimal?       @db.Decimal(10, 2)
+  /// Odometer (km) at a standalone fuel fill — distance to the NEXT fill
+  /// (and so km/L for this fill) is derived from the next fill, never typed.
+  odometerKm  Int?
   expenseDate DateTime       @default(now())
   createdById String         @db.Uuid
   createdAt   DateTime       @default(now())
 
-  trip      CarTrip @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  trip      CarTrip? @relation(fields: [tripId], references: [id], onDelete: Cascade)
   vehicle   Vehicle @relation(fields: [vehicleId], references: [id])
   createdBy User    @relation("CarExpenseCreator", fields: [createdById], references: [id])
 
