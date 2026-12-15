@@ -20,6 +20,19 @@ import { isHeldRide, isOutOnRoad, liveRideWhere, outOnRoadWhere } from './overdu
 import { OdometerCaptureService, SAME_PHOTO_REASON } from './odometer-capture.service';
 import { syncTripMirror } from './trip-mirror';
 
+interface RequesterUsageRow {
+  requesterId: string;
+  name: string;
+  username: string;
+  department: string | null;
+  requested: number;
+  approved: number;
+  completed: number;
+  trips: number;
+  km: number;
+  vehicles: number;
+}
+
 @Injectable()
 export class CarsService {
   constructor(
@@ -44,6 +57,10 @@ export class CarsService {
   private get odo(): OdometerCaptureService {
     return (this.odoCapture ??= new OdometerCaptureService());
   }
+
+  /** Requester usage rows are reused across page flips and CSV for this long. */
+  private static readonly REQUESTER_USAGE_TTL_MS = 45_000;
+  private requesterUsageCache: { at: number; version: string; rows: RequesterUsageRow[] } | null = null;
 
   /**
    * Live push for open panels — every transition that already notifies someone
@@ -2128,8 +2145,15 @@ export class CarsService {
    * so the numbers never double and a booking without readings does not hide
    * the trip.
    * Ferry runs have no requester and are not part of this report.
+   * Rows are cached for 45 s and re-checked against a cheap data version, so a
+   * page flip or CSV export does not re-read the whole table.
    */
-  private async requesterUsageRows() {
+  private async requesterUsageRows(): Promise<RequesterUsageRow[]> {
+    const version = await this.requesterUsageVersion();
+    const cached = this.requesterUsageCache;
+    if (cached && Date.now() - cached.at < CarsService.REQUESTER_USAGE_TTL_MS && cached.version === version) {
+      return cached.rows;
+    }
     const APPROVED = new Set(['APPROVED', 'IN_PROGRESS', 'COMPLETED', 'CLOSED']);
     const COMPLETED = new Set(['COMPLETED', 'CLOSED']);
     const rows = await this.prisma.carRequest.findMany({
@@ -2181,9 +2205,34 @@ export class CarsService {
       }
       byRequester.set(uid, g);
     }
-    return [...byRequester.values()]
+    const computed = [...byRequester.values()]
       .map(({ vehicleIds, ...g }) => ({ ...g, vehicles: vehicleIds.size }))
       .sort((a, b) => b.km - a.km || b.requested - a.requested || a.name.localeCompare(b.name) || a.requesterId.localeCompare(b.requesterId));
+    this.requesterUsageCache = { at: Date.now(), version, rows: computed };
+    return computed;
+  }
+
+  /**
+   * Cheap data version for the requester usage cache: row count + newest update
+   * on car requests, and the odometer columns on assignments. New bookings,
+   * status/date/shared-trip edits and odometer readings all change it. User
+   * name or department edits are not covered; the 45 s TTL bounds that.
+   */
+  private async requesterUsageVersion() {
+    const [req, asg] = await Promise.all([
+      this.prisma.carRequest.aggregate({ _count: { _all: true }, _max: { updatedAt: true } }),
+      this.prisma.carAssignment.aggregate({
+        _count: { _all: true },
+        _max: { startOdoAt: true, endOdoAt: true },
+        _sum: { startOdoKm: true, endOdoKm: true },
+      }),
+    ]);
+    const ms = (d: Date | null | undefined) => (d ? new Date(d).getTime() : 0);
+    return [
+      req._count._all, ms(req._max.updatedAt),
+      asg._count._all, ms(asg._max.startOdoAt), ms(asg._max.endOdoAt),
+      asg._sum.startOdoKm ?? 0, asg._sum.endOdoKm ?? 0,
+    ].join(':');
   }
 
   /** One page of the all-time requester report (`?page=1&limit=20`). */

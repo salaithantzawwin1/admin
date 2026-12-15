@@ -768,7 +768,15 @@ async function main() {
         assignment: null,
       },
     ];
-    const prisma: any = { carRequest: { findMany: async () => reqRows } };
+    const prisma: any = {
+      carRequest: {
+        findMany: async () => reqRows,
+        aggregate: async () => ({ _count: { _all: reqRows.length }, _max: { updatedAt: null } }),
+      },
+      carAssignment: {
+        aggregate: async () => ({ _count: { _all: 0 }, _max: { startOdoAt: null, endOdoAt: null }, _sum: { startOdoKm: null, endOdoKm: null } }),
+      },
+    };
     const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, { log: async () => undefined }, {} as any, {} as any, { publish: () => undefined } as any);
     const all = await svc.requesterUsage(1, 10);
     assert.strictEqual(all.total, 3);
@@ -822,7 +830,15 @@ async function main() {
         assignment: { vehicleId: 'v2', startOdoKm: 300, endOdoKm: 330 },
       },
     ];
-    const prisma: any = { carRequest: { findMany: async () => reqRows } };
+    const prisma: any = {
+      carRequest: {
+        findMany: async () => reqRows,
+        aggregate: async () => ({ _count: { _all: reqRows.length }, _max: { updatedAt: null } }),
+      },
+      carAssignment: {
+        aggregate: async () => ({ _count: { _all: 0 }, _max: { startOdoAt: null, endOdoAt: null }, _sum: { startOdoKm: null, endOdoKm: null } }),
+      },
+    };
     const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, { log: async () => undefined }, {} as any, {} as any, { publish: () => undefined } as any);
     const all = await svc.requesterUsage(1, 10);
     const byId = (id: string) => all.requesters.find((r: any) => r.requesterId === id);
@@ -861,7 +877,15 @@ async function main() {
       mk('t5', 'um', '-1', 'minus', '2026-04-05T01:00:00Z', { vehicleId: 'v3', startOdoKm: 10, endOdoKm: 20 }),
       mk('t6', 'ua', '@at', 'at', '2026-04-06T01:00:00Z', { vehicleId: 'v4', startOdoKm: 10, endOdoKm: 20 }),
     ];
-    const prisma: any = { carRequest: { findMany: async () => reqRows } };
+    const prisma: any = {
+      carRequest: {
+        findMany: async () => reqRows,
+        aggregate: async () => ({ _count: { _all: reqRows.length }, _max: { updatedAt: null } }),
+      },
+      carAssignment: {
+        aggregate: async () => ({ _count: { _all: 0 }, _max: { startOdoAt: null, endOdoAt: null }, _sum: { startOdoKm: null, endOdoKm: null } }),
+      },
+    };
     const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, { log: async () => undefined }, {} as any, {} as any, { publish: () => undefined } as any);
     const all = await svc.requesterUsage(1, 20);
     const ids = all.requesters.map((r: any) => r.requesterId);
@@ -874,6 +898,55 @@ async function main() {
     assert.ok(lines.some((l: string) => l.startsWith("'-1,")), 'leading - is escaped');
     assert.ok(lines.some((l: string) => l.startsWith("'@at,")), 'leading @ is escaped');
     assert.ok(lines.some((l: string) => l.startsWith('Same Name,')), 'a normal name is not changed');
+  });
+
+  await test('requesterUsage: caches pages and CSV, refreshes on data change and TTL', async () => {
+    const reqRows = [
+      {
+        id: 'c1', status: 'APPROVED', startDate: new Date('2026-01-01T01:00:00Z'), sharedTripId: null,
+        request: { requesterId: 'u1', requester: { fullName: 'U Aung', username: 'aung' }, department: null },
+        assignment: { vehicleId: 'v1', startOdoKm: 100, endOdoKm: 130 },
+      },
+    ];
+    let finds = 0;
+    let aggs = 0;
+    let stamp: Date | null = new Date('2026-01-01T02:00:00Z');
+    const prisma: any = {
+      carRequest: {
+        findMany: async () => { finds += 1; return reqRows.map((r) => ({ ...r })); },
+        aggregate: async () => { aggs += 1; return { _count: { _all: reqRows.length }, _max: { updatedAt: stamp } }; },
+      },
+      carAssignment: {
+        aggregate: async () => ({ _count: { _all: 1 }, _max: { startOdoAt: null, endOdoAt: null }, _sum: { startOdoKm: 100, endOdoKm: 130 } }),
+      },
+    };
+    const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, { log: async () => undefined }, {} as any, {} as any, { publish: () => undefined } as any);
+    const realNow = Date.now;
+    let offset = 0;
+    Date.now = () => realNow() + offset;
+    try {
+      const p1 = await svc.requesterUsage(1, 1);
+      await svc.requesterUsage(2, 1);
+      await svc.requesterUsageCsv();
+      assert.strictEqual(finds, 1, 'a page flip and CSV export reuse the cached rows');
+      assert.strictEqual(aggs, 3, 'each call only checks the cheap data version');
+      assert.strictEqual(p1.totals.km, 30);
+      assert.strictEqual(p1.totals.completed, 0);
+
+      stamp = new Date('2026-01-01T03:00:00Z');
+      reqRows[0].status = 'COMPLETED';
+      const p2 = await svc.requesterUsage(1, 1);
+      assert.strictEqual(finds, 2, 'a changed data version reads fresh rows');
+      assert.strictEqual(p2.totals.completed, 1);
+
+      reqRows[0].request.requester.fullName = 'U Aung Updated';
+      offset = 46_000;
+      const p3 = await svc.requesterUsage(1, 1);
+      assert.strictEqual(finds, 3, 'the cache expires after 45 s even without a version change');
+      assert.strictEqual(p3.requesters[0].name, 'U Aung Updated', 'the TTL covers name and department edits');
+    } finally {
+      Date.now = realNow;
+    }
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);
