@@ -9,7 +9,11 @@
  *    the asset — the ledger must not count it twice;
  *  - stock taken from the store is usage, not payment: an amount alongside it is
  *    refused, and the CONSUMABLE row uses the item's last purchase price;
- *  - an unknown asset or an empty entry fails before anything is written.
+ *  - an unknown asset or an empty entry fails before anything is written;
+ *  - an identical repeat submission (same date, amount, payee, description
+ *    and account — or the same fuel fill) is refused with 409 and writes
+ *    nothing, while a genuinely separate same-day spend and a confirmed
+ *    repeat (allowDuplicate) are both still recorded.
  *
  * Run:  cd backend && node -r ts-node/register/transpile-only test/spending.test.ts
  */
@@ -43,6 +47,7 @@ function makeEnv() {
     ['i-2', { id: 'i-2', code: 'ITM-0008', name: 'Cleaning kit', unit: 'set', balance: 2, lastUnitPrice: null }],
   ]);
   const pettyCash: any[] = [];
+  const fills: any[] = [];
   const costs: any[] = [];
   const records: any[] = [];
   const stockTx: any[] = [];
@@ -59,6 +64,33 @@ function makeEnv() {
         const row = { id: nextId('pc'), ...data };
         pettyCash.push(row);
         return row;
+      },
+      // the duplicate tripwire reads the ledger back: filter like Prisma would
+      findMany: async ({ where }: any) => pettyCash.filter((r: any) =>
+        r.type === where.type &&
+        (where.amount == null || Number(r.amount) === Number(where.amount)) &&
+        (where.payee == null || r.payee === where.payee) &&
+        (where.description == null || r.description === where.description) &&
+        ('accountId' in where ? (r.accountId ?? null) === (where.accountId ?? null) : true) &&
+        (!where.date || (r.date >= where.date.gte && r.date < where.date.lt)),
+      ),
+    },
+    carExpense: {
+      create: async ({ data }: any) => {
+        const row = { id: nextId('fill'), ...data };
+        fills.push(row);
+        return row;
+      },
+      findMany: async ({ where }: any) => fills.filter((r: any) =>
+        r.vehicleId === where.vehicleId && r.type === where.type && r.tripId === where.tripId &&
+        (!where.expenseDate || (r.expenseDate >= where.expenseDate.gte && r.expenseDate < where.expenseDate.lt)),
+      ),
+      findFirst: async ({ where, orderBy }: any) => {
+        const rows = fills
+          .filter((r: any) => r.vehicleId === where.vehicleId && r.type === where.type &&
+            r.tripId === where.tripId && r.odometerKm != null)
+          .sort((a: any, b: any) => (b.expenseDate - a.expenseDate) || 0);
+        return rows[0] ?? null;
       },
     },
     assetCost: {
@@ -108,7 +140,7 @@ function makeEnv() {
   };
   const audit: any = { log: async (entry: any) => { audits.push(entry); } };
 
-  return { prisma, numbering, audit, items, pettyCash, costs, records, stockTx, audits };
+  return { prisma, numbering, audit, items, pettyCash, costs, records, stockTx, audits, fills };
 }
 
 function svc(env: ReturnType<typeof makeEnv>) {
@@ -265,6 +297,82 @@ const SpendingService = require('../src/spending/spending.service').SpendingServ
       .then(() => { throw new Error('mixed entry accepted'); })
       .catch((e: any) => assert.ok(/separate entries/.test(e.message), e.message));
     assert.strictEqual(env.pettyCash.length + env.stockTx.length, 0, 'nothing written');
+  });
+
+  await test('an identical repeat spend is refused (409) and writes nothing new', async () => {
+    const env = makeEnv();
+    const spend = {
+      date: '2026-12-15', amount: 45000, payee: 'Smart Print Co', description: 'Toner drum',
+      paidFrom: 'PETTY_CASH', accountId: 'acc-1',
+    };
+    await svc(env).create(spend, ACTOR);
+    let err: any = null;
+    await svc(env).create(spend, ACTOR).catch((e: any) => { err = e; });
+    assert.ok(err, 'the repeat was refused');
+    assert.strictEqual(err.getStatus ? err.getStatus() : 409, 409, '409 Conflict');
+    assert.ok(/already recorded/.test(err.message), err.message);
+    assert.ok(/PC-/.test(err.message), 'names the first PC code');
+    assert.strictEqual(env.pettyCash.length, 1, 'the ledger still has one row');
+  });
+
+  await test('a genuinely separate same-day spend is still recorded', async () => {
+    const env = makeEnv();
+    await svc(env).create({ date: '2026-12-15', amount: 10000, payee: 'Shop A', description: 'Paper x10', paidFrom: 'PETTY_CASH' }, ACTOR);
+    // same date, same shop, same money — different description: the ribbon.
+    await svc(env).create({ date: '2026-12-15', amount: 10000, payee: 'Shop A', description: 'Paper x10 — second pack', paidFrom: 'PETTY_CASH' }, ACTOR);
+    // same shop and description, different amount: a bigger order.
+    await svc(env).create({ date: '2026-12-15', amount: 20000, payee: 'Shop A', description: 'Paper x10', paidFrom: 'PETTY_CASH' }, ACTOR);
+    // a different day is a different spend even when everything else matches.
+    await svc(env).create({ date: '2026-12-16', amount: 10000, payee: 'Shop A', description: 'Paper x10', paidFrom: 'PETTY_CASH' }, ACTOR);
+    assert.strictEqual(env.pettyCash.length, 4, 'all four are separate spends');
+  });
+
+  await test('a confirmed repeat (allowDuplicate) is recorded again', async () => {
+    const env = makeEnv();
+    const spend = { date: '2026-12-15', amount: 30000, payee: 'Cafe', description: 'Lunch', paidFrom: 'PETTY_CASH' };
+    await svc(env).create(spend, ACTOR);
+    await svc(env).create({ ...spend, allowDuplicate: true }, ACTOR);
+    assert.strictEqual(env.pettyCash.length, 2, 'the confirmed second spend is in the ledger');
+  });
+
+  await test('an identical fuel fill is refused; a different one is recorded', async () => {
+    const env = makeEnv();
+    (env.prisma as any).vehicle = {
+      findUnique: async ({ where }: any) => ({ id: where.id, vehicleNo: 'YGN-9999', currentMileage: 100000 }),
+    };
+    (env.prisma as any).vehicle.update = async () => ({});
+    const fill = { date: '2026-12-15', amount: 15000, paidFrom: 'PETTY_CASH', fuel: { vehicleId: 'v-1', litres: 10, odometerKm: 100500 } };
+    await svc(env).create(fill, ACTOR);
+    let err: any = null;
+    await svc(env).create(fill, ACTOR).catch((e: any) => { err = e; });
+    assert.ok(err && /already recorded/.test(err.message), `repeat refused: ${err && err.message}`);
+    assert.strictEqual(env.fills.length, 1, 'one fill only');
+    assert.strictEqual(env.pettyCash.length, 1, 'one PC row only');
+    await svc(env).create({ ...fill, amount: 16000 }, ACTOR);
+    assert.strictEqual(env.fills.length, 2, 'a different-priced fill is a new spend');
+  });
+
+  await test('a fleet shortcut duplicate fill is refused before writing', async () => {
+    const env = makeEnv();
+    (env.prisma as any).vehicle = {
+      findUnique: async ({ where }: any) => ({ id: where.id, vehicleNo: 'YGN-8888', currentMileage: 50000 }),
+    };
+    (env.prisma as any).vehicle.update = async () => ({});
+    // FleetService ctor: prisma first; numbering/permissions optional here.
+    const FleetService = require('../src/fleet/fleet.service').FleetService;
+    const fleet = new FleetService(
+      env.prisma,
+      { log: async () => undefined } as never,
+      {} as never, {} as never, {} as never, {} as never, {} as never,
+    );
+    const data = { litres: 12, amount: 18000, expenseDate: '2026-12-15', odometerKm: 50500 };
+    await fleet.addVehicleFuelFill('v-9', data, ACTOR, { withPettyCash: false });
+    let err: any = null;
+    await fleet.addVehicleFuelFill('v-9', data, ACTOR, { withPettyCash: false }).catch((e: any) => { err = e; });
+    assert.ok(err && /already recorded/.test(err.message), `repeat refused: ${err && err.message}`);
+    assert.strictEqual(env.fills.length, 1, 'the fleet shortcut wrote one fill only');
+    await fleet.addVehicleFuelFill('v-9', { ...data, allowDuplicate: true }, ACTOR, { withPettyCash: false });
+    assert.strictEqual(env.fills.length, 2, 'a confirmed repeat is written');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

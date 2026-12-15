@@ -172,6 +172,8 @@ class VehicleFuelFillDto {
   @IsOptional() @IsString() @MaxLength(160) payee?: string;
   @IsOptional() @IsString() accountId?: string;
   @IsOptional() @IsString() supplierId?: string;
+  /** Only after confirming a genuinely separate repeat of an identical fill. */
+  @IsOptional() @IsBoolean() allowDuplicate?: boolean;
 }
 
 class AbsenceUpdateDto {

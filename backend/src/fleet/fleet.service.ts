@@ -1317,7 +1317,7 @@ export class FleetService {
    */
   async addVehicleFuelFill(
     vehicleId: string,
-    data: { litres: number; amount: number; expenseDate?: string; odometerKm?: number; description?: string },
+    data: { litres: number; amount: number; expenseDate?: string; odometerKm?: number; description?: string; allowDuplicate?: boolean },
     actor: Actor,
     opts?: { withPettyCash?: boolean; paidFrom?: string; payee?: string; accountId?: string; supplierId?: string },
   ) {
@@ -1329,6 +1329,33 @@ export class FleetService {
     if (Number.isNaN(date.getTime())) throw new BadRequestException('Date must be a valid date');
     if (data.odometerKm != null && (!Number.isInteger(data.odometerKm) || data.odometerKm < 0)) {
       throw new BadRequestException('Odometer must be a whole number of kilometres');
+    }
+    // duplicate tripwire (mirrors the Spend Entry guard): the identical fill
+    // already recorded for this vehicle — same day, litres and amount, and
+    // the same odometer when both carry one — is refused before anything is
+    // written. Only an exact repeat trips it; a genuinely separate fill is
+    // sent again with allowDuplicate after the operator confirms.
+    if (!data.allowDuplicate) {
+      const sameDay = {
+        expenseDate: {
+          gte: new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())),
+          lt: new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) + 24 * 60 * 60 * 1000),
+        },
+      };
+      const fills = await this.prisma.carExpense.findMany({
+        where: { vehicleId, type: 'FUEL', tripId: null, ...sameDay },
+        select: { id: true, amount: true, litres: true, odometerKm: true },
+      });
+      const hit = fills.find((f) =>
+        Number(f.amount) === Number(data.amount) &&
+        f.litres != null && Number(f.litres) === Number(data.litres) &&
+        (data.odometerKm == null || f.odometerKm == null || f.odometerKm === data.odometerKm));
+      if (hit) {
+        throw new ConflictException(
+          `This fuel fill looks already recorded: ${Number(data.amount).toLocaleString()} on ${date.toISOString().slice(0, 10)}, ${data.litres} L, for this vehicle. ` +
+          `If it is a genuinely separate fill, submit again with "allowDuplicate": true.`,
+        );
+      }
     }
     // guard the distance maths: a fill dated before the last one must not
     // carry a lower odometer, or km/L would go negative downstream

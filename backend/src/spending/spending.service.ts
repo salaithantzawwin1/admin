@@ -29,6 +29,16 @@ function round2(n: number): number {
  * Double counting is refused rather than silently allowed: stock issued from
  * the store was already paid for when it was bought, so such an entry carries
  * no amount — recording both would put the same money on the asset twice.
+ *
+ * A SECOND entry for the same spend is refused too. A retry (double click,
+ * lost response, operator re-sends) writes nothing new: an identical money
+ * row — same date, amount, payee, description and account, paid from petty
+ * cash, already in the ledger — answers 409 before any number is allocated.
+ * The same tripwire guards the standalone fuel fill (same vehicle, date,
+ * litres, amount and odometer) and is applied by the Fleet shortcut as well.
+ * Only an exact repeat trips it: two genuinely separate same-day purchases
+ * from the same shop are still recorded (differing description or amount),
+ * and an entry paid from OTHER has no ledger row to match against.
  */
 @Injectable()
 export class SpendingService {
@@ -37,6 +47,75 @@ export class SpendingService {
     private audit: AuditService,
     private numbering: NumberingService,
   ) {}
+
+  /**
+   * The one spend this submission would repeat, if it is already recorded:
+   *  - money entries: the EXPENSE row with the same date to the day, amount,
+   *    payee, description and account (a petty-cash row is the only ledger
+   *    row an entry can collide with);
+   *  - fuel fills: the FUEL fill with the same vehicle, date, litres and
+   *    amount (odometer compared only when both sides carry one).
+   * A stock purchase's money is priced from its lines, so the same rows are
+   * compared for it too — the purchase history itself has no dedupe key.
+   */
+  private async assertNotDuplicate(
+    data: {
+      date: Date; paidFrom: string; amount: number; payee?: string;
+      description?: string; accountId?: string; purchaseLines?: { itemId: string; quantity: number; unitPrice?: number }[];
+      fuel?: { vehicleId?: string; litres?: number; odometerKm?: number } | null;
+      allowDuplicate?: boolean;
+    },
+    env: { money: number; purchaseValue: number; supplierName: string | null },
+  ) {
+    if (data.allowDuplicate) return;
+    const dayStart = new Date(Date.UTC(data.date.getUTCFullYear(), data.date.getUTCMonth(), data.date.getUTCDate()));
+    const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+    const sameDay = { date: { gte: dayStart, lt: dayEnd } };
+
+    if (data.fuel?.vehicleId) {
+      const litres = data.fuel.litres != null ? Number(data.fuel.litres) : null;
+      const fills = await this.prisma.carExpense.findMany({
+        where: { vehicleId: data.fuel.vehicleId, type: 'FUEL', tripId: null, ...sameDay },
+        select: { id: true, amount: true, litres: true, odometerKm: true, expenseDate: true },
+      });
+      const hit = fills.find((f) =>
+        Number(f.amount) === data.amount &&
+        (litres == null ? f.litres == null : f.litres != null && Number(f.litres) === litres) &&
+        (data.fuel?.odometerKm == null || f.odometerKm == null || f.odometerKm === data.fuel.odometerKm));
+      if (hit) {
+        throw new ConflictException(
+          `This fuel fill looks already recorded: ${data.amount.toLocaleString()} on ${data.date.toISOString().slice(0, 10)}` +
+          `${litres != null ? `, ${litres} L` : ''} for this vehicle. If it is a genuinely separate fill, submit again with "allowDuplicate": true.`,
+        );
+      }
+      return;
+    }
+
+    if (data.paidFrom !== 'PETTY_CASH' || !(env.money > 0)) return;
+    const payee = data.payee?.trim() || env.supplierName || null;
+    const description = data.description?.trim() || null;
+    const rows = await this.prisma.pettyCashTransaction.findMany({
+      where: {
+        type: 'EXPENSE',
+        ...sameDay,
+        amount: env.money,
+        payee: payee ?? undefined,
+        description: description ?? undefined,
+        accountId: data.accountId || undefined,
+        ...(data.accountId ? {} : { accountId: null }),
+      },
+      select: { id: true, code: true, date: true },
+      take: 1,
+    });
+    if (rows.length) {
+      throw new ConflictException(
+        `This looks like the same spend already recorded as ${rows[0].code}: ` +
+        `${env.money.toLocaleString()} on ${data.date.toISOString().slice(0, 10)}` +
+        `${payee ? ` to ${payee}` : ''}${description ? ` — "${description}"` : ''}. ` +
+        `If it is a genuinely separate spend, submit again with "allowDuplicate": true.`,
+      );
+    }
+  }
 
   async create(data: {
     date?: string; description?: string; amount?: number; payee?: string;
@@ -48,6 +127,9 @@ export class SpendingService {
     stockLines?: { itemId: string; quantity: number }[];
     /** Bought into the store this time: [{ itemId, quantity, unitPrice }]. */
     purchaseLines?: { itemId: string; quantity: number; unitPrice?: number }[];
+    /** Set only after the operator confirms a genuinely separate repeat — a
+     *  double-clicked or retried submission must never send this. */
+    allowDuplicate?: boolean;
   }, actor: Actor) {
     const stockLines = Array.isArray(data.stockLines) ? data.stockLines : [];
     const fuel = data.fuel && typeof data.fuel === 'object' ? data.fuel : null;
@@ -165,6 +247,16 @@ export class SpendingService {
     if (nextDueDate && Number.isNaN(nextDueDate.getTime())) {
       throw new BadRequestException('Next service date is not a valid date');
     }
+
+    // duplicate tripwire: an identical repeat is refused BEFORE any number is
+    // allocated, so a retry leaves no gap in the PC/MRC sequences either
+    await this.assertNotDuplicate(
+      {
+        date, paidFrom, amount, payee: data.payee, description: data.description,
+        accountId: data.accountId, fuel, allowDuplicate: data.allowDuplicate,
+      },
+      { money, purchaseValue, supplierName },
+    );
 
     // Codes are allocated BEFORE the transaction: NumberingService opens its own
     // transaction, and nesting one inside another would hold two connections for

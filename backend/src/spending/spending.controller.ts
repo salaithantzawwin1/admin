@@ -1,6 +1,6 @@
 import { Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsDateString, IsIn, IsNumber, IsObject, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsDateString, IsIn, IsNumber, IsObject, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AnyPermission } from '../auth/permissions.guard';
 import { PERMISSIONS } from '../auth/permissions';
@@ -35,6 +35,8 @@ export class SpendEntryDto {
   @IsOptional() @IsArray() stockLines?: { itemId: string; quantity: number }[];
   /** Bought into the store: [{ itemId, quantity, unitPrice }]. */
   @IsOptional() @IsArray() purchaseLines?: { itemId: string; quantity: number; unitPrice?: number }[];
+  /** Only after confirming a genuinely separate repeat of an identical spend. */
+  @IsOptional() @IsBoolean() allowDuplicate?: boolean;
 }
 
 @ApiTags('spending')
