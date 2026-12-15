@@ -1032,9 +1032,10 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
           headers: { Authorization: `Bearer ${getToken()}` },
           body: fd,
         });
-        const saved = res.ok ? ((await res.json().catch(() => null)) as { id: string } | null) : null;
+        const body = await res.json().catch(() => null);
+        const saved = res.ok ? (body as { id: string } | null) : null;
         if (saved?.id) uploaded.push({ file: f, id: saved.id });
-        else failed.push(f.name);
+        else failed.push(`${f.name}${body?.message ? ` (${body.message})` : ''}`);
       } catch {
         failed.push(f.name);
       }
@@ -1065,7 +1066,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
     const targetId = editing?.id;
     if (!targetId) {
       if (pendingFiles.length + pastQueue.current.length >= 10) {
-        toast('Up to 10 files per announcement');
+        toast(`Not added ${file.name} — this announcement already has 10 files (the limit). Delete a file first.`, 'error');
         return;
       }
       const url = URL.createObjectURL(file);
@@ -1077,7 +1078,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
       return;
     }
     if (existingFiles.length >= 10) {
-      toast('Up to 10 files per announcement');
+      toast(`Not added ${file.name} — this announcement already has 10 files (the limit). Delete a file first.`, 'error');
       return;
     }
     try {
@@ -1088,15 +1089,19 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
         headers: { Authorization: `Bearer ${getToken()}` },
         body: fd,
       });
-      if (!res.ok) throw new Error(`Upload failed (${res.status})`);
+      if (!res.ok) {
+        const detail = await res.json().catch(() => null);
+        throw new Error(detail?.message || `Upload failed (${res.status})`);
+      }
       const saved = (await res.json()) as { id: string };
       const path = `/api/attachments/${saved.id}/download`;
       editorApi.current?.insertHtml(
         `<figure><img data-src-path="${path}" alt="${clean}" /><figcaption>${clean}</figcaption></figure><p></p>`,
       );
       setExistingFiles((prev) => [...prev, { id: saved.id, filename: file.name, size: file.size, mimeType: file.type || 'image/png' }]);
-    } catch {
-      toast(`Could not upload ${file.name}`, 'error');
+    } catch (e) {
+      const reason = e instanceof Error && e.message ? `: ${e.message}` : '';
+      toast(`Could not upload ${file.name}${reason}`, 'error');
     }
   };
 
