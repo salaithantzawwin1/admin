@@ -54,7 +54,6 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
   const initialRef = useRef<{ titleEn: string; titleMm: string; body: string; status: string } | null>(null);
   const draftKey = `ams_manual_draft_${slug}`;
-  const [uploading, setUploading] = useState(false);
   const [layoutMode, setLayoutMode] = useState<'editor' | 'preview'>('editor');
   const editorApi = useRef<{ insertHtml: (html: string) => void } | null>(null);
   const onImageSrc = useCallback(async (path: string) => mintPreviewUrl(path), []);
@@ -176,7 +175,6 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
 
   const upload = async (file: File) => {
     if (!section) return;
-    setUploading(true);
     setError('');
     try {
       const fd = new FormData();
@@ -207,8 +205,6 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       toast('ပုံ ထည့်ပြီးပါပြီ — ပုံကို နှိပ်ပြီး Caption ရေးပါ / စာဘေးတွင် ပတ်စေပါ');
     } catch (e) {
       setError((e as Error).message || 'Upload failed');
-    } finally {
-      setUploading(false);
     }
   };
 
@@ -365,15 +361,13 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
               ))}
             </div>
           </div>
-          <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)]">
-            <div className={`min-w-0 ${layoutMode === 'preview' ? 'hidden' : ''}`}>
-            <div className="mb-1 flex items-center gap-2">
+          <div className={`min-w-0 ${layoutMode === 'preview' ? 'hidden' : ''}`}>
+            <div className="mb-1">
               <span className="text-xs font-medium text-gray-600">Content</span>
-              {uploading ? <span className="text-xs text-gray-400" aria-live="polite">Uploading…</span> : null}
             </div>
             <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} links emoji fonts colors fontSizes insertImage onImageFile={(f) => void upload(f)} />
-            </div>
-            <aside className={`min-w-0 ${layoutMode === 'editor' ? 'hidden' : ''}`} aria-label="Live preview">
+          </div>
+          <aside className={`min-w-0 ${layoutMode === 'editor' ? 'hidden' : ''}`} aria-label="Live preview">
               <div className="rounded-lg border border-gray-200 bg-gray-50/60 p-3">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Live Preview</span>
@@ -394,8 +388,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                   {body.replace(/<[^>]+>/g, '').length} characters · ပြင်ဆင်ချိန် {section ? fmtDateTime(section.updatedAt ?? new Date().toISOString()) : '—'}
                 </p>
               </div>
-            </aside>
-          </div>
+          </aside>
           <div>
             <div className="mt-1.5 grid gap-1.5 rounded-md bg-blue-50 px-2.5 py-2 text-xs leading-5 text-blue-900 sm:grid-cols-2">
               <p><strong>🖼 ပုံ:</strong> ပုံကို နှိပ်ပါ → Caption · စာပတ် (ဘယ်/ညာ/အလယ်) · ပုံအောက်စာ · အကျယ်။ ပုံနောက် စာပိုဒ်တွင် ရိုက်လျှင် စာ ပုံဘေးတွင် ပတ်နေမည်။ ပုံကို paste လုပ်လျှင်လည်း upload ဖြစ်ပါသည်။</p>
