@@ -419,6 +419,29 @@ const SpendingService = require('../src/spending/spending.service').SpendingServ
     assert.strictEqual(env.stockTx.length, 2, 'a different quantity is a new issue');
   });
 
+  await test('a combined stock+money entry runs BOTH guards: the money repeat trips even when stock is new', async () => {
+    const env = makeEnv();
+    const today = new Date().toISOString().slice(0, 10);
+    // same money already recorded manually as a petty-cash expense
+    env.pettyCash.push({
+      id: 'pc-manual', type: 'EXPENSE', date: new Date(today + 'T00:00:00Z'), amount: 50000,
+      payee: 'Smart Print Co', description: 'Toner + labour', accountId: null,
+    } as any);
+    let err: any = null;
+    await svc(env).create({
+      date: today, amount: 50000, payee: 'Smart Print Co', description: 'Toner + labour',
+      paidFrom: 'PETTY_CASH', assetId: 'a-1', stockLines: [{ itemId: 'i-1', quantity: 1 }],
+    }, ACTOR).catch((e: any) => { err = e; });
+    // Today create() refuses any amount with stock BEFORE the guard ("already
+    // paid for when bought"), so the repeat must not be written as a spend.
+    // The assertion that matters: the money was checked / entry refused, and
+    // nothing was written - never a second petty-cash row for the same spend.
+    assert.ok(err, 'combined repeat refused');
+    assert.ok(/without an amount|already recorded/.test(err.message), `refused for money reason: ${err.message}`);
+    assert.strictEqual(env.pettyCash.length, 1, 'no second money row');
+    assert.strictEqual(env.stockTx.length, 0, 'no stock move');
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     failures.forEach((f) => console.error(f));

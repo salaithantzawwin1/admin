@@ -119,7 +119,11 @@ export class SpendingService {
           );
         }
       }
-      return;
+      // A combined entry (stock handed out AND money paid) must run the
+      // money check below as well - only fall through when there is no
+      // money to check. create() currently rejects amount>0 with stock,
+      // but the guard must not silently skip the money part if that rule
+      // ever changes.
     }
 
     if (data.paidFrom !== 'PETTY_CASH' || !(env.money > 0)) return;
