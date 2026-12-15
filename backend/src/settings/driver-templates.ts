@@ -17,10 +17,18 @@
  * layout, not wording, and tests pin its shape — it stays in code. Only the
  * card's free-text sentences (cardGuide / cardNotedPrompt) are editable here.
  * Everything else — the driver's odometer ask/record/cancel/fail prompts and
- * the /ferry prompts — is editable too. The odometer-refusal templates live in odo-reject-templates.ts
- * (below/start guards). The same-photo templates (rejectSamePhotoCar /
- * rejectSamePhotoFerry) live HERE so they show in Settings -> Driver Messages;
- * their {reason} is the plain reason only (see telegram odoRejectedText).
+ * the /ferry prompts — is editable too. The CAR odometer-refusal templates
+ * (below/start guards) also live HERE (rejectBelowDeparture /
+ * rejectBelowLastReturn / rejectGeneric); together with rejectSamePhotoCar
+ * they are filled by odoRejectedText with {stage} {km} {startKm}
+ * {lastReturnKm} {lastReturnDate} {reason}.
+ *
+ * NOTE: odo-reject-templates.ts STAYS — it holds fillTemplate plus
+ * DEFAULT_ODO_REJECT_TEMPLATES, which tests call through the
+ * odoRejectedText(stage, km, reason, tpl) shim (tpl omitted = defaults);
+ * production passes the DriverTemplates (TelegramService.odoRejectedText),
+ * and the legacy odo-reject settings row is folded into the driver-templates
+ * row by TelegramConfigService, so saved refusal wording is never lost.
  */
 
 export interface DriverTemplates {
@@ -50,6 +58,9 @@ export interface DriverTemplates {
   confirmDoneToast: string;
   confirmFailedToast: string;
   rejectRetryPrompt: string;
+  rejectBelowDeparture: string;
+  rejectBelowLastReturn: string;
+  rejectGeneric: string;
   rejectSamePhotoCar: string;
   rejectSamePhotoFerry: string;
   gateReadyFirstToast: string;
@@ -112,6 +123,9 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   confirmNoNumberToast: "မှတ်တမ်းတင် မရပါ — ဂဏန်း ပြန်ရိုက်ပါ",
   confirmDoneToast: "မှတ်တမ်းတင်ပြီး",
   confirmFailedToast: "မှတ်တမ်းတင် မရပါ",
+  rejectBelowDeparture: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ\nStart Kilo က \"{startKm} km\" ဖြစ်ပြီး END Kilo က \"{km} km\" ဖြစ်နေလို့ END Kilo ကို စစ်ပြီး ပြန်ပို့ပါ။\nဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ (ဥပမာ: 342500) သို့မဟုတ် /cancel\n({reason})",
+  rejectBelowLastReturn: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ\nဒီကားရဲ့ နောက်ဆုံး မှတ်တမ်းတင်ထားတဲ့ ပြန်ရောက် Kilo က \"{lastReturnKm} km\" ({lastReturnDate}) ဖြစ်လို့ Start Kilo ကို စစ်ပြီး ပြန်ပို့ပါ။\nဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ (ဥပမာ: 342500) သို့မဟုတ် /cancel\n({reason})",
+  rejectGeneric: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ — {reason}\nဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းကို စစ်ပြီး ပြန်ရိုက်ထည့်ပါ သို့မဟုတ် /cancel",
   rejectRetryPrompt: "⚠️ {reason} — ဂဏန်း ပြန်ရိုက်ပါ သို့မဟုတ် /cancel",
   rejectSamePhotoCar: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ\nပို့လိုက်တဲ့ ဓာတ်ပုံက အခြားတစ်ဖက်က ဖတ်ထားတဲ့ ပုံနှင့် တူနေပါတယ် — ပုံအသစ် ပြန်ရိုက်ပို့ပါ။\n({reason})",
   rejectSamePhotoFerry: "⚠️ {stage} — ပို့လိုက်တဲ့ ဓာတ်ပုံက အခြားတစ်ဖက်က ဖတ်ထားတဲ့ ပုံနှင့် တူနေပါတယ်\nစထွက်ချိန် (Start) ဆိုရင် ပုံအသစ် ပြန်ရိုက်ပို့ပါ။ ပြန်ရောက်ချိန် (End) ဆိုရင် ဂဏန်းကို ရိုက်ထည့်ပါ — ဂဏန်းနဲ့တင် ပိတ်လိုက်ပါမယ်၊ ပုံကို Administration က နောက်မှ စစ်ပါမယ်။\n({reason})",

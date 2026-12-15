@@ -49,12 +49,25 @@ export class TelegramConfigService {
     try { stored = map[ODO_REJECT_KEY] ? (JSON.parse(map[ODO_REJECT_KEY]) as Partial<OdoRejectTemplates>) : null; } catch { stored = null; }
     let storedDriver: Partial<DriverTemplates> | null = null;
     try { storedDriver = map[DRIVER_TEMPLATES_KEY] ? (JSON.parse(map[DRIVER_TEMPLATES_KEY]) as Partial<DriverTemplates>) : null; } catch { storedDriver = null; }
+    // Legacy odo-reject row (Settings -> Telegram, before the move to Driver
+    // Messages): fold its custom refusal wording into the driver templates so
+    // nothing an admin saved is lost. Driver-templates values win field-by-field.
+    if (stored) {
+      const legacy: Partial<DriverTemplates> = {
+        rejectBelowDeparture: stored.belowDeparture,
+        rejectBelowLastReturn: stored.belowLastReturn,
+        rejectGeneric: stored.generic,
+        rejectSamePhotoCar: stored.samePhoto,
+      };
+      storedDriver = { ...legacy, ...(storedDriver ?? {}) };
+    }
     return {
       botToken: maskToken(token),
       botTokenSet: token !== '',
       enabled: map['telegram.enabled'] === 'true',
       webUrl: map['telegram.web_url'] ?? '',
-      odoReject: normalizeOdoReject(stored),
+      // the effective refusal wording (legacy patch folded into the driver row)
+      odoReject: { belowDeparture: normalizeDriverTemplates(storedDriver).rejectBelowDeparture, belowLastReturn: normalizeDriverTemplates(storedDriver).rejectBelowLastReturn, samePhoto: normalizeDriverTemplates(storedDriver).rejectSamePhotoCar, generic: normalizeDriverTemplates(storedDriver).rejectGeneric },
       driverTemplates: normalizeDriverTemplates(storedDriver),
     };
   }
@@ -74,9 +87,12 @@ export class TelegramConfigService {
     const wanted = patch.botToken?.trim();
     // empty = keep what is stored; masked = the form echoing it back, not a secret
     const nextToken = wanted && !looksMasked(wanted) ? wanted : undefined;
+    // odoReject is the legacy Settings -> Telegram shape: still accepted (old
+    // clients/tests) and folded into the driver-templates row. The UI no
+    // longer sends it — Settings -> Driver Messages is the only editor now.
     const nextTpl = patch.odoReject === undefined
       ? undefined
-      : JSON.stringify(normalizeOdoReject({ ...before.odoReject, ...patch.odoReject }));
+      : JSON.stringify(normalizeDriverTemplates({ ...before.driverTemplates, rejectBelowDeparture: patch.odoReject.belowDeparture ?? before.driverTemplates.rejectBelowDeparture, rejectBelowLastReturn: patch.odoReject.belowLastReturn ?? before.driverTemplates.rejectBelowLastReturn, rejectGeneric: patch.odoReject.generic ?? before.driverTemplates.rejectGeneric, rejectSamePhotoCar: patch.odoReject.samePhoto ?? before.driverTemplates.rejectSamePhotoCar }));
     const nextDriver = patch.driverTemplates === undefined
       ? undefined
       : JSON.stringify(normalizeDriverTemplates({ ...before.driverTemplates, ...patch.driverTemplates }));
@@ -84,8 +100,9 @@ export class TelegramConfigService {
       ['telegram.bot_token', nextToken],
       ['telegram.enabled', patch.enabled === undefined ? undefined : String(patch.enabled)],
       ['telegram.web_url', patch.webUrl === undefined ? undefined : patch.webUrl.trim()],
-      [ODO_REJECT_KEY, nextTpl],
-      [DRIVER_TEMPLATES_KEY, nextDriver],
+      // the legacy row is no longer written — nextTpl folds a legacy
+      // odoReject patch into the driver-templates row instead.
+      [DRIVER_TEMPLATES_KEY, nextTpl ?? nextDriver],
     ];
     for (const [key, value] of entries) {
       if (value === undefined) continue;

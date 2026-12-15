@@ -815,6 +815,11 @@ export default function Settings() {
           ['rejectRetryPrompt', 'Retry after refusal', 1],
           ['rejectSamePhotoCar', 'Same photo sent twice — CAR trips (Telegram)', 3],
         ] },
+        { sub: 'Refusal wording', fields: [
+          ['rejectBelowDeparture', 'Number below the last/start kilo', 4],
+          ['rejectBelowLastReturn', 'Start number below the last recorded return', 4],
+          ['rejectGeneric', 'Other refusals', 3],
+        ] },
         { sub: 'Toasts', fields: [
           ['fixNumberToast', 'Fix toast', 1],
           ['confirmExpiredToast', 'Confirm expired toast', 1],
@@ -893,7 +898,7 @@ export default function Settings() {
   const [dmOpenSubs, setDmOpenSubs] = useState<Record<string, boolean>>({});
   const [dmSearch, setDmSearch] = useState('');
   const [dmPreviewKey, setDmPreviewKey] = useState<string | null>(null);
-  const DRIVERSAMPLE: Record<string, string> = { docNumber: 'CAR-202612-0036', km: '342,429', stageAction: '"Ready"', reason: 'Return reading cannot be less', name: 'U Aung Kyaw', vehicleNo: 'YGN-1234', from: '342,423', to: '342,429', kmPart: ' (6 km)', timePart: '', hours: '3' };
+  const DRIVERSAMPLE: Record<string, string> = { docNumber: 'CAR-202612-0036', km: '342,429', stageAction: '"Ready"', reason: 'Return reading cannot be less', name: 'U Aung Kyaw', vehicleNo: 'YGN-1234', from: '342,423', to: '342,429', kmPart: ' (6 km)', timePart: '', hours: '3', stage: 'End', startKm: '342,423', lastReturnKm: '342,423', lastReturnDate: '2026-12-05' };
   const previewDriver = (key: string) => {
     const raw = tgCfg?.driverTemplates?.[key] ?? '';
     let out = raw;
@@ -932,7 +937,7 @@ export default function Settings() {
       const saved = await api<TelegramConfig>('/settings/telegram', {
         method: 'PATCH',
         // an empty field means "keep the stored token" — never blank it by accident
-        body: { enabled: tgCfg.enabled, ...(typed ? { botToken: typed } : {}), ...(tgCfg.odoReject ? { odoReject: tgCfg.odoReject } : {}), ...(tgCfg.driverTemplates ? { driverTemplates: tgCfg.driverTemplates } : {}) },
+        body: { enabled: tgCfg.enabled, ...(typed ? { botToken: typed } : {}), ...(tgCfg.driverTemplates ? { driverTemplates: tgCfg.driverTemplates } : {}) },
       });
       tgCfgLatest.cancel(); // a load that started before the save must not overwrite it
       setTgCfg({ ...saved, botToken: '' });
@@ -2690,51 +2695,6 @@ export default function Settings() {
             <div className="mt-1 text-xs text-gray-500">
               Set this to the address users type in their browser — Telegram notifications then get an
               <b> Open in AMS</b> button that jumps straight to the related request.
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-4 border-t border-gray-100 pt-4">
-          <h3 className="text-sm font-semibold text-gray-800 mb-1">Driver odometer message — edit the wording</h3>
-          <p className="text-xs text-gray-500 mb-3">
-            Shown to the driver in Telegram when his kilo is refused. Placeholders: {'{stage}'}, {'{km}'}, {'{startKm}'}, {'{lastReturnKm}'}, {'{lastReturnDate}'}, {'{reason}'}.
-          </p>
-          <div className="space-y-3">
-            <div>
-              <label htmlFor="settings-odo-reject-below" className="block text-xs text-gray-500 mb-1">Number below the last/start kilo</label>
-              <Textarea
-                id="settings-odo-reject-below"
-                rows={4}
-                value={tgCfg.odoReject?.belowDeparture ?? ''}
-                onChange={(e) => setTgCfg({ ...tgCfg, odoReject: { belowDeparture: e.target.value, belowLastReturn: tgCfg.odoReject?.belowLastReturn ?? '', samePhoto: tgCfg.odoReject?.samePhoto ?? '', generic: tgCfg.odoReject?.generic ?? '' } })}
-              />
-            </div>
-            <div>
-              <label htmlFor="settings-odo-reject-below-return" className="block text-xs text-gray-500 mb-1">Start number below the last recorded return</label>
-              <Textarea
-                id="settings-odo-reject-below-return"
-                rows={4}
-                value={tgCfg.odoReject?.belowLastReturn ?? ''}
-                onChange={(e) => setTgCfg({ ...tgCfg, odoReject: { belowLastReturn: e.target.value, belowDeparture: tgCfg.odoReject?.belowDeparture ?? '', samePhoto: tgCfg.odoReject?.samePhoto ?? '', generic: tgCfg.odoReject?.generic ?? '' } })}
-              />
-            </div>
-            <div>
-              <label htmlFor="settings-odo-reject-same-photo" className="block text-xs text-gray-500 mb-1">Same photo sent twice</label>
-              <Textarea
-                id="settings-odo-reject-same-photo"
-                rows={3}
-                value={tgCfg.odoReject?.samePhoto ?? ''}
-                onChange={(e) => setTgCfg({ ...tgCfg, odoReject: { samePhoto: e.target.value, belowDeparture: tgCfg.odoReject?.belowDeparture ?? '', belowLastReturn: tgCfg.odoReject?.belowLastReturn ?? '', generic: tgCfg.odoReject?.generic ?? '' } })}
-              />
-            </div>
-            <div>
-              <label htmlFor="settings-odo-reject-generic" className="block text-xs text-gray-500 mb-1">Other refusals</label>
-              <Textarea
-                id="settings-odo-reject-generic"
-                rows={3}
-                value={tgCfg.odoReject?.generic ?? ''}
-                onChange={(e) => setTgCfg({ ...tgCfg, odoReject: { generic: e.target.value, belowDeparture: tgCfg.odoReject?.belowDeparture ?? '', belowLastReturn: tgCfg.odoReject?.belowLastReturn ?? '', samePhoto: tgCfg.odoReject?.samePhoto ?? '' } })}
-              />
             </div>
           </div>
         </div>

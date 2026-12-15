@@ -2329,7 +2329,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    */
   odoRejectedText(stage: 'READY' | 'BACK', km: number, reason: string, tpl: Partial<OdoRejectTemplates> = DEFAULT_ODO_REJECT_TEMPLATES, driverTpl?: Partial<DriverTemplates>): string {
     const stageWord = stage === 'READY' ? 'Start (ထွက်ခွာ)' : 'End (ရုံးပြန်ရောက်)';
-    const templates = normalizeOdoReject(tpl);
+    // Driver-templates path (production): refusal wording lives in
+    // Settings -> Driver Messages; tpl is only the test/legacy shim.
+    const driver = driverTpl ? normalizeDriverTemplates(driverTpl) : null;
+    const templates = driver
+      ? { belowDeparture: driver.rejectBelowDeparture, belowLastReturn: driver.rejectBelowLastReturn, samePhoto: driver.rejectSamePhotoCar, generic: driver.rejectGeneric }
+      : normalizeOdoReject(tpl);
     const base = { stage: stageWord, km: km.toLocaleString(), reason };
     const m = /\((\d[\d,]*) km\) cannot be less than the departure reading \((\d[\d,]*) km\)/.exec(reason);
     const below = /below the last recorded return of \S+ \((\d[\d,]*) km on ([^)]+)\)/.exec(reason);
@@ -2345,7 +2350,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // Settings -> Driver Messages owns this wording (rejectSamePhotoCar);
       // fall back to the odo-reject default only when no driver template set
       // is supplied (unit tests call this with tpl only).
-      const samePhotoTpl = driverTpl ? normalizeDriverTemplates(driverTpl).rejectSamePhotoCar : templates.samePhoto;
+      const samePhotoTpl = templates.samePhoto;
       return fillTemplate(samePhotoTpl, {
         ...base, startKm: '', lastReturnKm: '', lastReturnDate: '', exampleKm: '342500',
       });

@@ -116,9 +116,14 @@ const EXPECTED_GENERIC = "⚠️ End (ရုံးပြန်ရောက်) K
     assert.strictEqual(saved.odoReject.belowDeparture, 'MINE {km}');
     assert.strictEqual(saved.odoReject.samePhoto, DEFAULT_ODO_REJECT_TEMPLATES.samePhoto);
     assert.strictEqual(saved.odoReject.generic, DEFAULT_ODO_REJECT_TEMPLATES.generic);
-    assert.ok(store.has(ODO_REJECT_KEY), 'templates row written');
-    const row = JSON.parse(store.get(ODO_REJECT_KEY) as string);
-    assert.strictEqual(row.belowDeparture, 'MINE {km}');
+    assert.ok(!store.has(ODO_REJECT_KEY), 'legacy row no longer written');
+    const row = JSON.parse(store.get('telegram.driver.templates') as string);
+    assert.strictEqual(row.rejectBelowDeparture, 'MINE {km}');
+    assert.strictEqual(saved.driverTemplates.rejectBelowDeparture, 'MINE {km}');
+    assert.strictEqual(saved.driverTemplates.rejectGeneric, DEFAULT_ODO_REJECT_TEMPLATES.generic);
+    const driverEffective = await cfg.getDriverTemplates();
+    assert.strictEqual(svc.odoRejectedText('BACK', 342329, BACK_REASON, DEFAULT_ODO_REJECT_TEMPLATES, driverEffective), 'MINE 342,329');
+    assert.strictEqual(svc.odoRejectedText('BACK', 100, 'Attach a photo of the odometer', DEFAULT_ODO_REJECT_TEMPLATES, driverEffective), EXPECTED_GENERIC);
 
     // an empty patch does not clobber the saved wording, and the driver gets it verbatim
     await cfg.setConfig({}, { userId: 'u-1', username: 'sysadmin' });
@@ -128,7 +133,7 @@ const EXPECTED_GENERIC = "⚠️ End (ရုံးပြန်ရောက်) K
     assert.strictEqual(msg, `MINE 342,329`);
   });
 
-  await test('source pins: Settings UI edits + saves the templates; DTO carries the nested object', async () => {
+  await test('source pins: Driver Messages UI edits + saves the templates (moved from Telegram tab); DTO carries the nested object', async () => {
     const candidates = [
       process.env.FRONTEND_SRC,
       path.join(__dirname, '../../frontend/src'),
@@ -139,11 +144,12 @@ const EXPECTED_GENERIC = "⚠️ End (ရုံးပြန်ရောက်) K
       try { settingsSrc = fs.readFileSync(path.join(c, 'pages/Settings.tsx'), 'utf8'); break; } catch { /* next */ }
     }
     assert.ok(settingsSrc, 'Settings.tsx found');
-    assert.ok(settingsSrc.includes('settings-odo-reject-below'), 'below-departure textarea');
-    assert.ok(settingsSrc.includes('settings-odo-reject-below-return'), 'below-last-return textarea');
-    assert.ok(settingsSrc.includes('settings-odo-reject-same-photo'), 'same-photo textarea');
-    assert.ok(settingsSrc.includes('settings-odo-reject-generic'), 'generic textarea');
-    assert.ok(settingsSrc.includes('odoReject: tgCfg.odoReject'), 'telegram save sends the templates');
+    // the refusal fields now live in the Driver Messages groups (not the Telegram tab)
+    for (const key of ['rejectBelowDeparture', 'rejectBelowLastReturn', 'rejectGeneric', 'rejectSamePhotoCar']) {
+      assert.ok(settingsSrc.includes("['" + key + "'"), 'driver-messages field ' + key);
+    }
+    assert.ok(!settingsSrc.includes('settings-odo-reject-below'), 'Telegram-tab textarea removed');
+    assert.ok(settingsSrc.includes('driverTemplates: tgCfg.driverTemplates'), 'driver-messages save sends the templates');
 
     const ctrl = fs.readFileSync(path.join(__dirname, '../src/settings/settings.controller.ts'), 'utf8');
     assert.ok(ctrl.includes('samePhoto?: string'), 'DTO carries samePhoto');
