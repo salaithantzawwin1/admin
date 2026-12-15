@@ -356,21 +356,23 @@ export function RichTextEditor({
   // The DOM itself keeps the ticketed URL, so the picture stays visible.
   const emit = () => {
     if (!ref.current) return;
-    // Clear hints the user typed past; drop hint paragraphs that stay
-    // empty (the orphan <p style="clear: both"><br></p> the reader
-    // showed as a blank line) so a save never persists them.
+    // Empty "text below" hint paragraphs must not reach the saved body
+    // (the reader showed them as blank lines), but the live hint has to
+    // stay: deleting it from the DOM here would pull the caret out from
+    // under the user before they type. So hints are only cleared when
+    // already typed past, and the empty ones are dropped from the
+    // serialized body below (this also cleans orphans saved earlier).
     for (const p of ref.current.querySelectorAll('p[data-below-hint]')) {
       if (p.textContent?.trim()) p.removeAttribute('data-below-hint');
-      else p.remove();
     }
     let html = ref.current.innerHTML;
-    // Old bodies may already carry orphan empty clear paragraphs
-    // (previous saves of the hint): dropping them on the serialized
-    // body cleans the page without touching the live editor DOM.
     if (html.includes('clear: both')) {
       const docB = new DOMParser().parseFromString(html, 'text/html');
       for (const p of docB.querySelectorAll('p')) {
-        if ((p.getAttribute('style') || '').includes('clear: both') && !p.textContent?.trim()) p.remove();
+        const isHint = p.hasAttribute('data-below-hint');
+        const isOrphanClear = (p.getAttribute('style') || '').includes('clear: both');
+        if ((isHint || isOrphanClear) && !p.textContent?.trim()) p.remove();
+        else if (isHint) p.removeAttribute('data-below-hint');
       }
       html = docB.body.innerHTML;
     }
@@ -819,7 +821,12 @@ export function RichTextEditor({
     const range = document.createRange();
     range.setStart(target, 0);
     sel?.addRange(range);
-    emit();
+    // No emit() here: emit() drops the still-empty hint from the
+    // serialized body and pushes the hint-less value up, and the
+    // parent re-render then deletes the live hint (caret included)
+    // before the user can type. The next onInput/onBlur emit() sends
+    // the paragraph once it holds text; if nothing is typed, the hint
+    // never reaches the saved body at all.
   };
 
   /** Current width % of the selected figure (100 = full width when unset). */
