@@ -202,8 +202,9 @@ html::-webkit-scrollbar-thumb:hover {
 .rich-content figure[style*="float: right"] { float: right; max-width: 45%; margin: 0.25em 0 0.75em 1.75em; }
 /* a chosen width wins over the float cap, whatever order the declarations are in */
 /* A chosen width: the slider writes it on the <img> (saved) and mirrors it on
-   the <figure> (editor preview only, stripped on save). Centred box, so a
-   narrow QR sits in the middle instead of hugging the left edge. */
+   the <figure> (also saved — the server keeps the figure width too, for
+   floated pictures). Centred box, so a narrow QR sits in the middle instead
+   of hugging the left edge. */
 
 /* Saved <img width> percents must beat the generic figure rules above. */
 .rich-content figure > img[width="10%"] { width: 10% !important; }

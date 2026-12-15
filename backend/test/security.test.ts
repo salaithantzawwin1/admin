@@ -326,7 +326,11 @@ function test(name: string, fn: () => void | Promise<void>) {
       assert.ok(!/position/i.test(out), `figure width payload survived: ${bad} -> ${out}`);
       assert.ok(!/width:\s*42%|width:\s*200%/.test(out), `bad figure width kept: ${bad} -> ${out}`);
     }
-    // centered (non-float) figure width is kept too: safeStyle rebuilds it for every figure
+    // centered (non-float) figure width is kept too: safeStyle rebuilds it for every figure.
+    // Note: in the reader the centered box is sized by the <img width> rules
+    // below (fit-content wins over the inline style), so the saved figure
+    // width is belt-and-braces there — this check only pins that the
+    // sanitizer does not drop it.
     const ctr = sanitizeHtml(`<figure style="width: 60%"><img src="${src}" alt="x" width="60%" /></figure>`, { images: true, attachmentIds: [IMG_ID] });
     assert.ok(ctr.includes('<figure style="width: 60%">'), `centered figure width lost: ${ctr}`);
     // with pictures off, no float and no clear can appear at all

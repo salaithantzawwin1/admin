@@ -644,12 +644,13 @@ export function RichTextEditor({
   const setFloat = (side: 'left' | 'right' | null) => {
     if (!selectedImg) return;
     const fig = wrapFigure(selectedImg);
-    // a width on the <img> is the one dimension we save; float stays on the figure.
+    // The width is saved twice: as an attribute on the <img> and mirrored
+    // in the figure's style. The server keeps both (step-5 percents rebuilt).
     // A floated picture must not take the whole column: a CSS rule gives a
     // floated figure with width="100%" the full width, which is exactly the
     // "align left and the picture blows up" bug. Cap the saved width at 45%
     // (the old CSS float cap) when floating, unless the user already picked
-    // a smaller width. The attribute stays saved for announcements too.
+    // a smaller width. The width stays saved for announcements too.
     const float = side ? `float: ${side}` : '';
     let widthDecl = fig.style.width;
     if (side && (!widthDecl || parseFloat(widthDecl) > 45)) {
@@ -668,8 +669,9 @@ export function RichTextEditor({
     const float =
       fig.style.float === 'left' || fig.style.float === 'right' ? fig.style.float : '';
     const widthDecl = `${pct}%`;
-    // the width attribute is what the server keeps; mirror it in the figure's
-    // style so the editor shows the same size the reader will see
+    // The server keeps both: the width attribute and the figure's mirrored
+    // style width (see setFloat). The mirror makes the editor show the same
+    // size the reader will see.
     selectedImg.setAttribute('width', widthDecl);
     fig.style.width = widthDecl;
     fig.setAttribute('style', [float ? `float: ${float}` : '', `width: ${widthDecl}`].filter(Boolean).join('; '));
