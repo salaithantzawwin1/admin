@@ -3,12 +3,13 @@
 - မူရင်းနေ့စွဲ: 2026-12-15 · Deep check: 2026-12-15 · Single entry point update: 2026-12-15
 - စာမျက်နှာ: `/spend` (Spend Entry, `frontend/src/pages/Spending.tsx`, ကြောင်း 584)
 - Server HEAD (check စဉ်): `01d3469` (Announcements) — `a7c1432` ထက် နောက်ကျသော commit များ ရှိသည်
-- ဤဖိုင်မှာ server ပေါ်တွင် untracked အဖြစ် ရှိသည်။ Commit မလုပ်ရသေးပါ
-- Prod data ကို မပြောင်းပါ။ ဤ update မှာ စာရွက်စာတမ်းသာ ဖြစ်သည်
+- ဤဖိုင်မှာ `docs/SPEND_ENTRY_PLAN.md` — commit `a7a730e` (2026-12-15) ဖြင့် သိမ်းထားပြီးဖြစ်သည်
+- Prod data ကို မပြောင်းပါ။ Phase 1 ကို :8030 တွင်သာ စမ်းသပ်ပြီး၊ Prod deploy မလုပ်သေးပါ (§၁၀ အတန်း ၂၀)
 - Fleet Fuel ဆုံးဖြတ်ချက်: 2026-12-15 — Modal ကို မပိတ်ပါ။ shortcut အဖြစ် ဆက်ထားသည် (§၂ အန္တရာယ် ၄)
 - Audit ပြင်ဆင်ချက်: 2026-12-15 — Plan ကို code နှင့် ကိုက်စစ်ပြီး မှားသော အချက်များကို ပြင်ထားသည် (§၉ Audit အချုပ်)
 - Progress record စည်းမျဉ်း: အလုပ်တစ်ခု ပြီးတိုင်း §၁၀ Progress record ဇယားတွင် မှတ်တမ်းတင်ရန်
 - ဆုံးဖြတ်ချက်များ (2026-12-15): §၈ အမှတ် ၁, ၂, ၄, ၅, ၆, ၁၁ ကို ဆုံးဖြတ်ပြီး မှတ်တမ်းတင်ထားသည်။ အမှတ် ၇, ၈, ၉ ကို Phase 2 တွင် ဆုံးဖြတ်ရန် ချန်ထားသည်
+- Phase 1 implementation: 2026-12-15 — commit `b6acc87`, :8030 deploy PASS (gate 101/101၊ provenance/SSE PASS)၊ Prod deploy မလုပ်သေးပါ
 
 ## 0. ဆုံးဖြတ် အနှစ်ချုပ် — Single entry point
 
@@ -326,21 +327,21 @@ Plan ပါ claim တစ်ခုချင်းစီတိုင်းကိ�
 | 3 | ဆုံးဖြတ်ချက် | Fleet Fuel shortcut ဆက်ထား (§၂ အန္တရာယ် ၄) | ပြီးပြီ | 2026-12-15 | Docs-only | ပိတ်ရန် မဟုတ်ပါ |
 | 4 | Plan | Audit ပြန်စစ် + အမှားပြင်ဆင် (§၉) | ပြီးပြီ (Plan) | 2026-12-15 | Docs-only | အချက် ၁၀ ချက် ပြင်ထား |
 | 5 | Plan | Progress record စည်းမျဉ်း ထည့်သွင်း (ဤအပိုင်း) | ပြီးပြီ (Plan) | 2026-12-15 | Docs-only | အလုပ်တိုင်း ပြီးတိုင်း မှတ်တမ်းတင်ရန် |
-| 6 | Phase 1 | `/spend` List စာမျက်နှာ + “+ Add Spend Entry” ခလုတ် (§၅.1-2) | မစတင်ရသေးပါ | — | — | ပုံစံ A ဆုံးဖြတ်ပြီး (2026-12-15) |
-| 7 | Phase 1 | Modal + Preset ၅ ခု + Form ၃ ဆင့် ရွှေ့ပြောင်း (§၅.3-5) | မစတင်ရသေးပါ | — | — | — |
-| 8 | Phase 1 | အောင်မြင်ချက် banner/toast + List ပြန်ဆွဲ (§၅.6) | မစတင်ရသေးပါ | — | — | — |
-| 9 | Phase 1 | Entry List (`GET /petty-cash?type=EXPENSE`) + permission စာသား (§၅.7) | မစတင်ရသေးပါ | — | — | — |
-| 10 | Phase 1 | Loader gates ပြင်ရန် (§၄ ဃ) | မစတင်ရသေးပါ | — | — | Assets → assets.read စသည် |
-| 11 | Phase 1 | Supplier picker (§၄ က) | မစတင်ရသေးပါ | — | — | Phase 1 တွင် ထည့်ရန် ဆုံးဖြတ်ပြီး (2026-12-15)။ PC row တွင် supplierId မထည့်ပါ |
-| 12 | Phase 1 | Invoice link picker — two-call (§၄ ခ-က) | မစတင်ရသေးပါ | — | — | Phase 1 တွင် ထည့်ရန် ဆုံးဖြတ်ပြီး (2026-12-15) |
-| 13 | Phase 1 | အခြားစာမျက်နှာ entry forms ပိတ်ရန်/လမ်းညွှန်ရန် (§၃) | မစတင်ရသေးပါ | — | — | Fleet Fuel shortcut မှလွဲ၍ |
-| 14 | Phase 1 | Petty Cash EXPENSE form ဖယ်ရှားခြင်း + TOPUP ဆက်ထား (§၂.၁, §၃) | မစတင်ရသေးပါ | — | — | — |
-| 15 | Phase 1 | Fleet Fuel သတိပေးစာသား + PC code ပြသခြင်း (§၂.၄) | မစတင်ရသေးပါ | — | — | — |
-| 16 | Test | Backend tests (`spending`, `vehicle-fuel`, `petty-cash`) (§၇.1) | မစတင်ရသေးပါ | — | — | Docker network-none gate |
-| 17 | Test | Testing deploy :8030 + night gate (§၇.2-3) | မစတင်ရသေးပါ | — | — | 101/101 PASS လိုသည် |
-| 18 | Test | Preset ၅ မျိုး + Duplicate + Permission + Invoice link စမ်းသပ်ခြင်း (§၇.4-6) | မစတင်ရသေးပါ | — | — | — |
-| 19 | Test | :8030 cleanup + Mobile Modal စစ်ဆေးခြင်း (§၇.7-8) | မစတင်ရသေးပါ | — | — | Orphan rows ဖျက်ရန် |
-| 20 | Prod | Prod deploy (PASS ပြီးမှသာ) (§၇.9) | မစတင်ရသေးပါ | — | — | Progress record အပြည့် လိုသည် |
+| 6 | Phase 1 | `/spend` List စာမျက်နှာ + “+ Add Spend Entry” ခလုတ် (§၅.1-2) | ပြီးပြီ | 2026-12-15 | `b6acc87` | PageHeader `actions` တွင် ခလုတ် — `canWrite` (pettycash.manage/assets.manage) သာမြင် |
+| 7 | Phase 1 | Modal + Preset ၅ ခု + Form ၃ ဆင့် ရွှေ့ပြောင်း (§၅.3-5) | ပြီးပြီ | 2026-12-15 | `b6acc87` | ရှိပြီးသား `Modal.tsx` (xl) သုံးသည်။ Preset မှာ UI state သာ — payload မပြောင်း |
+| 8 | Phase 1 | အောင်မြင်ချက် banner/toast + List ပြန်ဆွဲ (§၅.6) | ပြီးပြီ | 2026-12-15 | `b6acc87` | toast + result banner (PC/MRC code) + `loadEntries()` ပြန်ဆွဲသည် |
+| 9 | Phase 1 | Entry List (`GET /petty-cash?type=EXPENSE`) + permission စာသား (§၅.7) | ပြီးပြီ | 2026-12-15 | `b6acc87` | Date filter ပါ။ `pettycash.read` မရှိလျှင် စာသား + List မပြပါ။ Delete မထည့်ပါ (§၄ င) |
+| 10 | Phase 1 | Loader gates ပြင်ရန် (§၄ ဃ) | ပြီးပြီ | 2026-12-15 | `b6acc87` | Assets→assets.read, Items→inventory.read/procurement.manage, Accounts→gate ဖြုတ် |
+| 11 | Phase 1 | Supplier picker (§၄ က) | ပြီးပြီ | 2026-12-15 | `b6acc87` | ရွေးလျှင် payee auto-fill + supplierId ပို့။ PC row တွင် supplierId မထည့်ပါ (backendまま) |
+| 12 | Phase 1 | Invoice link picker — two-call (§၄ ခ-က) | ပြီးပြီ (ကုဒ်) | 2026-12-15 | `b6acc87` | `POST /spending/entries` → `POST /petty-cash/:id/link-invoice`။ Live link ကို :8030 တွင် open bill မရှိသောကြောင့် မစမ်းရသေးပါ — အတန်း ၁၈ ကြည့်ပါ |
+| 13 | Phase 1 | အခြားစာမျက်နှာ entry forms ပိတ်ရန်/လမ်းညွှန်ရန် (§၃) | ပြီးပြီ | 2026-12-15 | `b6acc87` | Maintenance အသစ်/Assets cost/Inventory Issue တို့ကို `/spend` link ဖြင့် အစားထိုး။ Backend endpoint မပိတ် |
+| 14 | Phase 1 | Petty Cash EXPENSE form ဖယ်ရှားခြင်း + TOPUP ဆက်ထား (§၂.၁, §၃) | ပြီးပြီ | 2026-12-15 | `b6acc87` | Modal မှာ TOPUP သာ + `/spend` လမ်းညွှန်။ EXPENSE ရွေးစရာ မပါ |
+| 15 | Phase 1 | Fleet Fuel သတိပေးစာသား + PC code ပြသခြင်း (§၂.၄) | ပြီးပြီ | 2026-12-15 | `b6acc87` | Modal ထိပ်တွင် သတိပေးစာ + toast တွင် PC code။ Trip ExpenseList တွင် လမ်းညွှန်စာ ထည့် |
+| 16 | Test | Backend tests (`spending`, `vehicle-fuel`, `petty-cash`) (§၇.1) | ပြီးပြီ | 2026-12-15 | `b6acc87` (night gate အတွင်း) | Frontend-only ပြောင်းလဲမှု — backend suite 101/101 PASS |
+| 17 | Test | Testing deploy :8030 + night gate (§၇.2-3) | ပြီးပြီ | 2026-12-15 | `b6acc87` | gate 101/101 PASS, provenance `b6acc87`, health ok, SSE PASS |
+| 18 | Test | Preset ၅ မျိုး + Duplicate + Permission + Invoice link စမ်းသပ်ခြင်း (§၇.4-6) | လုပ်နေဆဲ | 2026-12-15 | API + Browser (:8030) | API: spending create 201 + list ပါဝင်ပြီး cleanup ဖျက်ပြီး။ Preset ၅ ခု/Modal ကို browser တွင် မြင်။ **ကျန်ရှိသည်မှာ** — Invoice link live စမ်းသပ်ခြင်း (open bill မရှိ)၊ အခြား preset များ (fuel/service/purchase/issue) live စမ်းသပ်ခြင်း |
+| 19 | Test | :8030 cleanup + Mobile Modal စစ်ဆေးခြင်း (§၇.7-8) | ပြီးပြီ | 2026-12-15 | Browser screenshot (desktop + 390×844) | Test PC row ၁ ခု (PC-202612-0010, general spend မှသာ — orphan မပါ) ဖျက်ပြီး။ Mobile/modal ကိုက်ညီ |
+| 20 | Prod | Prod deploy (PASS ပြီးမှသာ) (§၇.9) | မစတင်ရသေးပါ | — | — | :8030 PASS ပြီးမှ — အတန်း ၁၈ ကျန်အပိုင်း (invoice link live check) ပြီးမှ ဆုံးဖြတ်ရန် |
 | 21 | Phase 2 | Unified list Option ရွေးချယ်ခြင်း (§၆ က) | ဆုံးဖြတ်ရန် လိုသည် | — | — | §၈ မေးခွန်း ၈ |
 | 22 | Phase 2 | Backend per-part permission check (§၆ ခ) | ဆုံးဖြတ်ရန် လိုသည် | — | — | Phase 1 တွင် မထည့်ပါ — ဆုံးဖြတ်ပြီး (2026-12-15)။ Phase 2 တွင် ထည့်ပါ |
 | 23 | Phase 2 | ကား Maintenance ပုံစံ ရွေးချယ်ခြင်း (§၆ ဂ) | ဆုံးဖြတ်ရန် လိုသည် | — | — | §၈ မေးခွန်း ၉ |
