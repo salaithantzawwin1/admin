@@ -1,0 +1,354 @@
+# Spend Entry ပြင်ဆင်ရန် Plan (Deep-check + Single entry point update)
+
+- မူရင်းနေ့စွဲ: 2026-12-15 · Deep check: 2026-12-15 · Single entry point update: 2026-12-15
+- စာမျက်နှာ: `/spend` (Spend Entry, `frontend/src/pages/Spending.tsx`, ကြောင်း 584)
+- Server HEAD (check စဉ်): `01d3469` (Announcements) — `a7c1432` ထက် နောက်ကျသော commit များ ရှိသည်
+- ဤဖိုင်မှာ server ပေါ်တွင် untracked အဖြစ် ရှိသည်။ Commit မလုပ်ရသေးပါ
+- Prod data ကို မပြောင်းပါ။ ဤ update မှာ စာရွက်စာတမ်းသာ ဖြစ်သည်
+- Fleet Fuel ဆုံးဖြတ်ချက်: 2026-12-15 — Modal ကို မပိတ်ပါ။ shortcut အဖြစ် ဆက်ထားသည် (§၂ အန္တရာယ် ၄)
+- Audit ပြင်ဆင်ချက်: 2026-12-15 — Plan ကို code နှင့် ကိုက်စစ်ပြီး မှားသော အချက်များကို ပြင်ထားသည် (§၉ Audit အချုပ်)
+- Progress record စည်းမျဉ်း: အလုပ်တစ်ခု ပြီးတိုင်း §၁၀ Progress record ဇယားတွင် မှတ်တမ်းတင်ရန်
+- ဆုံးဖြတ်ချက်များ (2026-12-15): §၈ အမှတ် ၁, ၂, ၄, ၅, ၆, ၁၁ ကို ဆုံးဖြတ်ပြီး မှတ်တမ်းတင်ထားသည်။ အမှတ် ၇, ၈, ၉ ကို Phase 2 တွင် ဆုံးဖြတ်ရန် ချန်ထားသည်
+
+## 0. ဆုံးဖြတ် အနှစ်ချုပ် — Single entry point
+
+**Spend Entry တစ်ခုတည်းကိုသာ ဝင်ပေါက်အဖြစ် ထားပါ။**
+
+အခြား စာမျက်နှာများ (Petty Cash, Maintenance, Assets, Fleet, Inventory) မှာ အသစ်သွင်းတဲ့ form များကို ပိတ်ပါ သို့မဟုတ် အဲ့ဒီနေရာကနေ Spend Entry modal ကိုပဲ ဖွင့်ပါ။ ရှိနေသော list / ကြည့်ရန် နေရာများကို ဆက်သုံးပါ။ Backend ရဲ့ ရေးသားမှုအားလုံးကို ပိတ်စရာ မလိုပါ — UI မှာ ဝင်ပေါက်တစ်ခု ဖြစ်စေရန် လုပ်ရုံသာ ဖြစ်သည်။ အကြောင်းမှာ backend endpoint များသည် အခြား module service များမှ တိုက်ရိုက် ခေါ်နိုင်သည့် အတွက် ဖြစ်သည်။
+
+အကြောင်း — အခု ဝင်ပေါက် ၇ ခုအထက် ရှိသည် (Spend Entry, Petty Cash manual, Maintenance manual, Assets manual cost, Fleet Fuel, Inventory issue-to-asset, Trip expense)။ လူတစ်ယောက်တည်းက တစ်ကြိမ်တည်း လုပ်သော အလုပ်ကို နေရာ နှစ်ခု သုံးခုတွင် ထပ်ထည့်မိပါက ငွေကို နှစ်ကြိမ် သုံးကြိမ် ရေတွက်မိသွားမည်။
+
+## ၁။ လက်ရှိ System — ရေးသူ (writer) အပြည့် စာရင်း
+
+Backend မှာ တူညီသော table ကို ရေးသော service များ (grep ဖြင့် အတည်ပြုပြီး):
+
+### PettyCashTransaction (EXPENSE)
+
+| # | Writer | ခေါ်သော နေရာ | PC row ရေးသလား |
+|---|---|---|---|
+| 1 | `SpendingService.create()` | `POST /spending/entries` | ဟုတ် — `paidFrom=PETTY_CASH` နှင့် `money>0` တွင် (pcCode ရှိမှ) |
+| 2 | `PettyCashService.create()` | `POST /petty-cash` — Petty Cash စာမျက်နှာ manual form | ဟုတ် — TOPUP နှင့် EXPENSE နှစ်မျိုးလုံး |
+| 3 | `FleetService.addVehicleFuelFill()` | `POST /fleet/vehicles/:id/fuel-fills` — Fleet Fuel modal | ဟုတ် — `paidFrom=PETTY_CASH` ရွေးမှ (`wantMoney` နှင့် pcCode ရှိမှ) |
+
+### AssetCost
+
+| Writer | ခေါ်သော နေရာ | sourceType |
+|---|---|---|
+| `SpendingService` — asset + amount | Spend Entry form | `PETTY_CASH` သို့မဟုတ် `MANUAL` |
+| `SpendingService` — stock issue | Spend Entry form | `STOCK_ISSUE` (sourceId = stock tx id) |
+| `AssetsService.addCost()` | `POST /assets/:id/costs` — Assets စာမျက်နှာ manual cost form | `MANUAL` |
+| `InventoryService.issueToAsset()` | `POST /inventory/items/:id/issue-to-asset` | `STOCK_ISSUE` |
+| `InvoicesService.recordAssetCosts()` | Invoice posting | `INVOICE` (unique `(sourceType, sourceId)`) |
+| `AssetsService.installComponent()` | Part တပ်ဆင်ခြင်း | `ASSET_INSTALL` |
+| `MaintenanceService.syncCost()` | Maintenance record create/update — cost 0 ထက် ကျော်လျှင် | `MAINTENANCE` (unique `(sourceType, sourceId)`) |
+
+### MaintenanceRecord (MRC-…)
+
+| Writer | ခေါ်သော နေရာ |
+|---|---|
+| `SpendingService` — service log checkbox | Spend Entry form — cost 0 |
+| `MaintenanceService.createRecord()` | `POST /maintenance/records` — Maintenance စာမျက်နှာ manual form — costParts/Labor/Other ထည့်နိုင် |
+| `MaintenanceService.completeSchedule()` | Schedule “Mark done” — cost 0, PREVENTIVE |
+
+**မှတ်ချက်** — `MaintenanceRecord.assetId` မှာ Asset သာဖြစ်သည်။ Vehicle Maintenance model မရှိပါ။ ကား ပြင်စရိတ်ကို Spend Entry မှ သွင်းမရပါ (Phase 2 တွင် ဆုံးဖြတ်ရန် လိုသည် — §၆ ဂ ကြည့်ပါ)။
+
+### CarExpense
+
+| Writer | tripId | Type |
+|---|---|---|
+| `SpendingService` — fuel fill | null | FUEL |
+| `FleetService.addVehicleFuelFill()` | null | FUEL |
+| `CarsService.addExpense()` | Trip id | FUEL / TOLL / PARKING / REPAIR / OTHER — Trip စနစ်ထဲ |
+
+### StockTransaction (PURCHASE / ISSUE)
+
+| Writer | ခေါ်သော နေရာ |
+|---|---|
+| `SpendingService` — stock issue / purchase | Spend Entry form |
+| `InventoryService.applyTransaction()` | Inventory internal — purchase/restock (manual), adjustment, issue-to-asset |
+| GRN receiving (`InventoryService.postStockIn` → `applyTransaction`) | PO lines disposition INVENTORY တွင် stock ထည့်သည် (PO workflow ၏ အစိတ်အပိုင်း) |
+| `InventoryService.issueToAsset()` | `POST /inventory/items/:id/issue-to-asset` |
+| GRN receiving (`purchase-orders.service.ts`) | PO lines disposition INVENTORY တွင် stock ထည့်သည် |
+
+### Payment (PY-…)
+
+| Writer | fundingSource |
+|---|---|
+| `PettyCashService.create()` — invoiceId ပါလျှင် | `PETTY_CASH` |
+| `PettyCashService.linkInvoice()` | `PETTY_CASH` |
+| `PaymentsService.create()` | `COMPANY_CASH` / `COMPANY_BANK` — `PETTY_CASH` ကို ပယ်သည် (BR-7) |
+
+**Spend Entry မှာ Payment မဖြစ်ပါ။ Invoice picker လည်း မရှိပါ။**
+
+## ၂။ Duplicate entry အန္တရာယ် — နေရာအလိုက်
+
+### အန္တရာယ် ၁ — Petty Cash နှင့် Spend Entry (HIGH)
+
+- **ပြဿနာ** — တူညီသော အသုံးစရိတ်ကို Petty Cash manual form နှင့် Spend Entry နှစ်ခုလုံးတွင် ထည့်ပါက PC EXPENSE နှစ်ကြိမ် ဖြစ်လာမည်။ Budget report (`BudgetService.spendBreakdown`) သည် PC EXPENSE အားလုံးကို ပေါင်းသောကြောင့် နှစ်ဆဖြစ်သွားမည်။
+- **ပိတ်ရန်** — Petty Cash စာမျက်နှာတွင် EXPENSE ထည့်တဲ့ ခလုတ်ကို ဖယ်ပါ။ “+ Add Spend Entry” ခလုတ်သို့ လမ်းညွှန်ပါ။ TOPUP (ငွေဖြည့်ခြင်း) ကိုတော့ ဆက်ထားပါ — Spend Entry တွင် TOPUP မရှိပါ။
+- **ကျန်ရှိသော အန္တရာယ်** — Backend `POST /petty-cash` ကို API တိုက်ရိုက် ခေါ်နိုင်သေးသည်။ Role များကို ပြန်စစ်ရန် လိုသည်။
+
+### အန္တရာယ် ၂ — Maintenance နှင့် Spend Entry (HIGH)
+
+- **ပြဿနာ** — Spend Entry မှ Service log (cost 0) ထည့်ပြီး နောက်မှ Maintenance စာမျက်နှာတွင် တူညီသော service ကို cost ထည့်သွင်း၍ ထပ်ထည့်ပါက Maintenance history တွင် မှတ်တမ်းနှစ်ခု ဖြစ်လာမည်။ AssetCost ဘက်တွင်လည်း Spend ဘက်က `PETTY_CASH`/`MANUAL` row ရေးထားပြီး Maintenance ဘက်က `syncCost()` ဖြင့် `MAINTENANCE` row (sourceId = record id, unique) ရေးသောကြောင့် စုစုပေါင်းကုန်ကျစရိတ်ကို နှစ်ဆဖြစ်စေနိုင်သည် (`purchaseByAsset` က AssetCost အားလုံးကို ပေါင်းသည်)။
+- **syncCost ကာကွယ်မှု** — `syncCost()` မှာ **upsert** ဖြစ်သည် — တူညီသော Maintenance record တစ်ခုမှ AssetCost row တစ်ခုတည်း ဖြစ်လာမည်။ Update တွင် amount ပြောင်းနိုင်သည်။ Delete တွင် `deleteMany` ဖြင့် ဖျက်ပေးသည်။ သို့သော် Spend Entry မှ ဖန်တီးသော MRC (cost 0) နှင့် Maintenance manual မှ ဖန်တီးသော MRC (cost > 0) တို့မှာ **record နှစ်ခု** ဖြစ်သောကြောင့် နှစ်ဆဖြစ်နိုင်ခြေ ကျန်နေဆဲ ဖြစ်သည်။
+- **ပိတ်ရန်** — Maintenance စာမျက်နှာမှာ အသစ် record ထည့်တဲ့ form ကို ပိတ်ပါ။ ကြည့်ရန်၊ ပြင်ရန် (PATCH)၊ Schedule “Mark done” ကိုတော့ ဆက်ထားပါ — ၎င်းမှာ cost 0 ဖြစ်ပြီး schedule ချိတ်ဆက်မှု လိုအပ်သည်။
+- **ခြွင်းချက်** — Maintenance record တွင် costParts / costLabor / costOther ထည့်နိုင်သည်။ Spend Entry ၏ service log မှာ cost 0 သာ ဖြစ်သည်။ Cost ထည့်သွင်းရန် လိုလျှင် Maintenance ကို ဆက်သုံးရန် လိုမလား၊ Spend Entry တွင် cost fields ထည့်မလား ဆုံးဖြတ်ပါ (§၇ မေးခွန်း ၇)။
+
+### အန္တရာယ် ၃ — Assets cost နှင့် Spend Entry + Invoice (HIGH)
+
+- **ပြဿနာ** — တူညီသော ကုန်ကျစရိတ်ကို Assets စာမျက်နှာ manual cost form နှင့် Spend Entry နှစ်ခုလုံးတွင် ထည့်ပါက AssetCost row နှစ်ခု ဖြစ်လာမည်။ Invoice posting မှာလည်း `sourceType=INVOICE` ဖြင့် ရေးသောကြောင့် Invoice မှာလည်း ရှိသည်၊ Spend မှာလည်း ထပ်ထည့်ပါက သုံးကြိမ်ဖြစ်နိုင်သည်။
+- **Unique ကာကွယ်မှု** — `@@unique([sourceType, sourceId])` မှာ INVOICE rows အတွက်သာ အလုပ်လုပ်သည်။ MANUAL rows တွင် sourceId null ဖြစ်၍ unique မဖြစ်ပါ — ထပ်ထည့်ခြင်းကို မကာကွယ်နိုင်ပါ။
+- **ပိတ်ရန်** — Assets စာမျက်နှာမှာ manual cost ထည့်တဲ့ form ကို ပိတ်ပါ။ Asset cost history ကို ကြည့်ရုံပဲ ထား။ Delete ကိုတော့ ပြင်ဆင်ရန် လိုအပ်ပါက ဆက်ထားနိုင်သည် (`removeCost` မှာ MANUAL rows သာဖျက်နိုင်ပြီး INVOICE rows ကို ပယ်သည် — schema comment အရ)။ သို့သော် past record များကို ရှင်းထုတ်ရန် အန္တရာယ်ရှိသည် — §၄ င ကြည့်ပါ။
+- **ခြွင်းချက်** — `installComponent` (ASSET_INSTALL) နှင့် `recordAssetCosts` (INVOICE) တို့မှာ အလိုအလျောက် ရေးသော system rows ဖြစ်သောကြောင့် ပိတ်စရာ မလိုပါ။ ၎င်းတို့မှာ sourceId ချိတ်ဆက်မှု ရှိသောကြောင့် နှစ်ခါ ရေတွက်မှု မဖြစ်ပါ။
+
+### အန္တရာယ် ၄ — Fleet Fuel နှင့် Spend Entry (MEDIUM — ဆုံးဖြတ်ပြီး: shortcut အဖြစ် ဆက်ထား)
+
+- **ပြဿနာ** — ကား ဆီဖြည့်ခြင်းကို Fleet Fuel modal နှင့် Spend Entry နှစ်ခုလုံးတွင် သွင်းနိုင်သည်။ နှစ်ခုလုံးမှာ PC EXPENSE နှင့် CarExpense FUEL (tripId null) ကို တစ်ပြိုင်တည်း ရေးသောကြောင့် တူညီသော ဆီဖြည့်ခြင်းကို နှစ်ကြိမ် ထည့်ပါက PC နှင့် Fuel နှစ်ခုလုံး နှစ်ဆဖြစ်မည်။
+- **ဆုံးဖြတ်ချက် (2026-12-15): Fleet Fuel modal ကို မပိတ်ပါ။ Shortcut အဖြစ် ဆက်ထားပါ။**
+  - ကားအလိုက် ဝင်ပေါက်ဖြစ်သည် — အသုံးပြုသူက ကားစာရင်းတွင် ရှိနေပြီးသား ကားကို နှိပ်ရုံဖြင့် ဆီဖြည့်နိုင်သည်။ Vehicle ကို ပြန်ရွေးစရာ မလိုပါ။
+  - မှတ်တမ်းတစ်ခု၊ အာမခံချက်နှစ်ထပ် — Fleet နှင့် Spend နှစ်ခုလုံးမှာ PC EXPENSE + CarExpense FUEL (tripId null) ကို တစ်ခု­တည်း transaction တွင် ရေးသည်။ Fleet ဘက်တွင် service-level `pettycash.manage` စစ်ဆေးမှု ရှိပြီး Spend ဘက်ထက် ပိုအားကောင်းသည်။
+  - ယခင် ဆုံးဖြတ်ချက် “နှစ်နေရာ တစ်ခုတည်း” နှင့် ကိုက်ညီသည်။ ပိတ်လိုက်ပါက backend endpoint က ဆက်ရှိနေဦးမည် ဖြစ်သောကြောင့် အန္တရာယ်ကို လျော့ချမှု အနည်းငယ်သာရပြီး အသုံးပြုမှု အခက်အခဲသာ တိုးလာမည်။
+- **ကျန်ရှိသော အန္တရာယ်ကို လျော့ချရန် လုပ်ဆောင်ချက်များ (Phase 1 တွင် ထည့်ရန်)**
+  1. Modal တွင် ရှင်းလင်းသော သတိပေးစာသား ထည့်ပါ — “ဤဆီဖြည့်ခြင်းကို Spend Entry တွင်လည်း သွင်းနိုင်သည်။ တစ်နေရာတည်းသာ သွင်းပါ — နှစ်ကြိမ် သွင်းပါက ငွေကို နှစ်ဆ ရေတွက်မိမည်။”
+  2. အောင်မြင်ပါက PC code ကို toast နှင့် modal history တွင် ရှင်းရှင်းလင်းလင်း ပြပါ။
+  3. Odometer guard (နှစ်လမ်းလုံးတွင် ရှိ) က **တူညီသော odometer ဖြင့်** နှစ်ကြိမ် သွင်းခြင်းကို မပိတ်ပါ — guard မှာ “နောက်ဆုံး fill ထက် နည်းသော odometer” ကိုသာ ပယ်သည်။ တူညီသော odometer (တက္ကသိုလ်ထပ်) နှင့် ပိုကြီးသော odometer တို့ဖြင့် ပြန်သွင်းပါက **အောင်မြင်မည်**။ Odometer မထည့်လျှင်လည်း guard မလည်ပါ။ ဤကျန်ရှိသော အန္တရာယ်ကို လက်ခံထားပြီး Phase 2 unified list တွင် ပြန်စစ်မည်ဖြစ်သည်။
+- **ပြန်စဉ်းစားရန် အချက်များ** — Phase 2 Option A (header table) အကောင်အထည်ဖော်ပြီးလျှင် သို့မဟုတ် duplicate fuel fill ဖြစ်ရပ်ကို audit/history တွင် တွေ့ရှိလျှင် ဤဆုံးဖြတ်ချက်ကို ပြန်သုံးသပ်ပါ။
+
+### အန္တရာယ် ၅ — Inventory issue/purchase နှင့် Spend Entry + GRN (MEDIUM–HIGH)
+
+- **ပြဿနာ ၁ (Issue)** — `POST /inventory/items/:id/issue-to-asset` သည် Stock ISSUE နှင့် AssetCost CONSUMABLE row ကို ရေးသည်။ Spend Entry ၏ stock issue မှာလည်း တူညီသော rows များကို ရေးသည် (`sourceType=STOCK_ISSUE`, `sourceId` = အသစ်ဖန်တီးသော stock tx id)။ နှစ်ခုလုံးတွင် ထည့်ပါက stock နှစ်ဆ လျော့သွားပြီး AssetCost နှစ်ဆ ဖြစ်မည်။ `(sourceType, sourceId)` unique မှာ tx id နှစ်ခု မတူသောကြောင့် **မတိုက်မိပါ** — ကာကွယ်မှု မရှိပေ။
+- **ပြဿနာ ၂ (Purchase)** — Spend Entry ၏ purchase lines သည် Stock PURCHASE + (ရွေးလျှင်) PC EXPENSE ကို ရေးသည်။ PO GRN receiving မှာလည်း INVENTORY disposition ဖြင့် stock ထည့်သည်။ တူညီသော ပစ္စည်းဝယ်ယူမှုကို နှစ်နေရာတွင် ထည့်ပါက stock နှစ်ထပ် တက်သွားမည်။
+- **ပိတ်ရန်** — Inventory စာမျက်နှာမှာ “Issue to asset” ခလုတ်ကို ပိတ်ပါ သို့မဟုတ် Spend Entry modal ကိုပဲ ဖွင့်ပါ။ GRN receiving ကိုတော့ ပိတ်မရပါ — ၎င်းမှာ PO workflow ၏ အစိတ်အပိုင်း ဖြစ်သောကြောင့် Purchase preset ကို “GRN မရှိသော တိုက်ရိုက်ဝယ်ယူမှု” အတွက်သာ သုံးကြောင်း UI တွင် ရှင်းပြပါ။
+
+### အန္တရာယ် ၆ — Payment နှင့် Invoice link (MEDIUM)
+
+- **ပြဿနာ** — Petty Cash manual EXPENSE မှာ invoiceId ချိတ်ထားလျှင် Payment (`PY-…`, fundingSource PETTY_CASH) အလိုအလျောက် ဖြစ်လာသည်။ Spend Entry မှာ invoice link မရှိပါ။ Payment စာမျက်နှာတွင် PETTY_CASH funding source ကို ပယ်ထားသောကြောင့် Spend Entry မှ ဖန်တီးသော PC row ကို Payment အဖြစ် တိုက်ရိုက် မပြောင်းနိုင်ပါ။
+- **လုပ်ရန်** — Spend Entry modal တွင် “Invoice ချိတ်ရန်” picker ထည့်ပါ။ ရွေးချယ်သော အခါတွင် `PettyCashService.create()` ၏ invoice link logic ကို ပြန်သုံးပါ (သို့မဟုတ် PC row ဖန်တီးပြီးနောက် `linkInvoice()` ကို ခေါ်ပါ)။ Supplier picker မရှိလျှင် `linkInvoice` ၏ same-supplier check (`payee` free text vs supplier name) မှာ မှားနိုင်သည် — Supplier picker ထည့်ရန် လိုသည်။
+- **အန္တရာယ်** — Spend Entry တွင် Payment ဖန်တီးပြီးနောက် Payment စာမျက်နှာတွင် ထပ်ဖန်တီးပါက နှစ်ကြိမ် ပေးချေမှု ဖြစ်နိုင်သည်။ `Payment.pettyCashTransactionId @unique` မှာ PC row တစ်ခုတည်းမှ Payment နှစ်ခု မဖြစ်နိုင်စေရန် ကာကွယ်ပေးသည် — ၎င်းမှာ ကောင်းသော ကာကွယ်ချက်ဖြစ်သည်။ သို့သော် **သီးခြား PC row နှစ်ခုဖြင့်** ပေးချေပါက နှစ်ကြိမ် ပေးချေမှု ဖြစ်နိုင်ဆဲဖြစ်သည်။
+
+### အန္တရာယ် ၇ — Trip expense နှင့် standalone fuel (LOW)
+
+- `CarsService.addExpense()` မှာ tripId ပါသော CarExpense ကို ရေးသည်။ Spend နှင့် Fleet မှာ tripId null ဖြစ်သည်။ တစ်ခုတည်းသော ဆီဖြည့်ခြင်းကို Trip ထဲတွင်လည်း ထည့်နိုင်သည် (Trip ဖွင့်နေဆဲ အခြေအနေတွင်)။ နှစ်ခုလုံးတွင် ထည့်ပါက Fuel နှစ်ဆ ဖြစ်မည်။
+- **လျှော့ချရန်** — Trip expense form မှာ “ဆီဖြည့်ခြင်းကို Spend Entry / Fleet Fuel တွင် ထည့်ပါ” ဟု လမ်းညွှန်စာသား ထည့်ပါ။ Trip FUEL ကို လုံးဝ ပိတ်ရန် မလိုပါ — Trip အတွင်း ဆီဖြည့်ခြင်းမှာ ဖြစ်နိုင်သောကြောင့် ဖြစ်သည်။
+
+## ၃။ Single entry point — နေရာအလိုက် လုပ်ဆောင်ချက်
+
+| စာမျက်နှာ / Modal | ပိတ်ရမည့် form / ခလုတ် | ဆက်ထားရမည့် အရာ | ပြောင်းလဲမှု အမျိုးအစား |
+|---|---|---|---|
+| Spend Entry (`/spend`) | — (ဝင်ပေါက်) | Form ၃ ဆင့် + Preset ၅ ခု + Invoice/Supplier picker | Phase 1 UI (Modal အဖြစ် ပြောင်းရန်) |
+| Petty Cash (`/petty-cash`) | EXPENSE manual entry form (“Record petty cash entry” မှာ EXPENSE ရွေးချယ်မှု) | TOPUP entry, List, Filter, CSV, Delete (audited), Invoice link (`linkInvoice`) | UI သာ — Backend `POST /petty-cash` မှာ EXPENSE ကို ဆက်လက်ခံပါ (linkInvoice အတွက် လိုသည်) |
+| Maintenance | အသစ် record ထည့်တဲ့ form (POST /maintenance/records) | List, Schedule, Mark done, PATCH edit | UI သာ — Backend endpoint ကို မပိတ်ပါ |
+| Assets | Manual cost ထည့်တဲ့ form (`POST /assets/:id/costs`) | Cost history ကြည့်ရန်, Asset CRUD, Install component | UI သာ |
+| Fleet Fuel Modal | **မပိတ်ပါ — ဆုံးဖြတ်ပြီး (2026-12-15)** | Fuel history, km/L, PC code (toast) | UI သတိပေးစာသား ထည့်ရန် — §၂ အန္တရာယ် ၄ ကြည့်ပါ |
+| Inventory | “Issue to asset” ခလုတ် (POST /inventory/items/:id/issue-to-asset) | Item list, Requests, GRN receiving (PO workflow) | UI သာ — Backend endpoint ကို မပိတ်ပါ |
+| Payments | PETTY_CASH funding source ကို လက်ရှိ ပယ်ထားသည့်အတိုင်း ဆက်ထား | Manual payment (COMPANY_CASH/BANK) | ပြောင်းစရာ မလိုပါ |
+| Trip expense form | ပိတ်စရာ မလိုပါ | Trip FUEL/TOLL/PARKING/REPAIR | UI လမ်းညွှန်စာသား ထည့်ရန် |
+
+**Backend endpoint များကို မပိတ်ပါ။** အကြောင်း:
+
+1. `POST /petty-cash` EXPENSE မှာ invoice link logic ရှိသည် — Spend Entry မှ ပြန်သုံးရန် လိုသည်။
+2. `POST /maintenance/records` မှာ costParts/Labor ထည့်နိုင်သည် — Spend Entry မှာ မရှိပါ။
+3. `issue-to-asset` မှာ maintenanceRecordId ချိတ်နိုင်သည် — Spend Entry မှာ မရှိပါ။
+4. Endpoint များကို ပိတ်လိုက်ပါက အခြား service များ (integration, test) မှာ ကျိုးနိုင်သည်။
+5. GRN receiving မှာ `InventoryService.postStockIn` ကို ခေါ်သည် — PO workflow ၏ အစိတ်အပိုင်း ဖြစ်သောကြောင့် ပိတ်မရပါ။
+
+UI မှာ ခလုတ်များကို ပိတ်ရုံဖြင့် အသုံးပြုသူ၏ အလေ့အထကို ပြောင်းနိုင်သည်။ API တိုက်ရိုက် ခေါ်သူများအတွက် role များကို ပြန်စစ်ရန် လိုသည် (§၄ က ဂ ကြည့်ပါ)။
+
+**ခြွင်းချက် တစ်ခု — Fleet Fuel modal (2026-12-15 ဆုံးဖြတ်ပြီး):** ပိတ်မည့်စာရင်းထဲတွင် မပါပါ။ Shortcut အဖြစ် ဆက်ထားသည်။ အကြောင်းပြချက်နှင့် ကျန်ရှိသော အန္တရာယ်ကို §၂ အန္တရာယ် ၄ တွင် မှတ်တမ်းတင်ထားသည်။
+
+## ၄။ အထွေထွေ လိုအပ်ချက်များ
+
+### က. Supplier picker
+
+- Backend မှာ `supplierId` ကို လက်ခံထားပြီးသား ဖြစ်သည် (`SpendingService` input interface, DTO မရှိပါ — controller မှာ `@Body()` raw data ဖြစ်သည်)။ UI မှာ payee free text ပဲ ပို့သည် — supplierId ကို မပို့ပါ။
+- **သတိထားရန်** — SpendingService မှာ PC row ဖန်တီးစဉ်တွင် `supplierId` ကို PC row ထဲသို့ **မထည့်ပါ** — payee တွင် supplier name ကိုသာ ချရေးသည် (`payee: data.payee || supplierName`)။ AssetCost/MRC/stock rows များတွင်သာ supplierId ပါဝင်သည်။ ထို့ကြောင့် `linkInvoice` ၏ same-supplier စစ်ဆေးမှုမှာ PC row ၏ `supplierId` ကို မသုံးနိုင်ပါ — payee စာသားနှင့် နှိုင်းယှဉ်သော လမ်းကြောင်း (name-match) ကို ပဲ သုံးရမည် သို့မဟုတ် SpendingService ကို ပြင်ပြီး PC row တွင် supplierId ထည့်ရမည် (Phase 1 UI-only စည်းမျဉ်း ချိုးဖောက်မည် — ကြည့်ပါ §၉)။
+- လုပ်ရန် — Spend modal တွင် Supplier picker ထည့်ပါ (`GET /suppliers`, `suppliers.read` သို့မဟုတ် `procurement.manage` လိုသည်)။ ရွေးချယ်လျှင် payee ကို auto-fill လုပ်ပြီး supplierId ကို ပို့ပါ။
+- အကျိုး — PC row တွင် supplierId ပါလျှင် `linkInvoice` မှာ ID တိုက်ရိုက် နှိုင်းယှဉ်နိုင်သည်။ မပါလျှင် payee စာသားနှင့် supplier name ကိုcase-insensitive နှိုင်းယှဉ်သော လမ်းကြောင်းကို သုံးရသည် (ဥပမာ “ABC Co., Ltd” vs “ABC Co Ltd” မှာ မတူပါက ပယ်ခံရမည်)။ Supplier picker ထည့်ခြင်းသည် payee ကို supplier name ဖြင့် auto-fill လုပ်ပေးသောကြောင့် name-match လမ်းကြောင်းကို သုံးလျှင်ပင် အမှားနည်းသွားမည်။
+
+### ခ. Invoice link
+
+- Spend Entry modal တွင် “Invoice ချိတ်ရန် (optional)” picker ထည့်ပါ — `GET /petty-cash/open-bills` ကို ပြန်သုံးပါ (ပိတ်ထားသော/ပေးချေပြီးသော bill များကို backend မှ ပယ်ထားပြီး balance ပါ ပါလာသည်)။
+- ရွေးချယ်လျှင် နည်းလမ်း နှစ်ခုရှိသည်။ **(က) Two-call:** Spend Entry ဖန်တီးပြီးနောက် `linkInvoice` ကို ခေါ်ပါ — UI-only စည်းမျဉ်းကို မချိုးဖောက်ပါ။ သို့သော် linkInvoice မှာ အချိန်နှောင့်နှေးမှု/ယိုယွင်းမှု (partial failure) ဖြစ်နိုင်ပြီး same-supplier check မှာ payee name-match လမ်းကြောင်းကို သုံးရမည် (PC row တွင် supplierId မရှိပါ — §၄ က ကြည့်ပါ)။ **(ခ) One-call (backend ပြင်ရန်):** SpendingService input တွင် `invoiceId` ထည့်ပြီး PC row + Payment + rollup ကို တစ်ခု­တည်းသော transaction တွင် ရေးပါ — `PettyCashService.create()` ၏ logic ကို ပြန်သုံးပါ။ Payment number allocation မှာ transaction ပြင်ပ (numbering.next) ဖြစ်ပြီး rollback တွင် gap ကျန်နိုင်သည်။ Amount က outstanding balance ထက် ကျော်ပါက backend မှ ပယ်လိမ့်မည် (over-payment guard)။ Phase 1 တွင် UI-only လိုလျှင် (က) ကို သုံးပါ။
+- Picker ကို ဖွင့်ရန်လိုသော ခွင့်ပြုချက်: `pettycash.read` / `payments.read` / `procurement.read` / `procurement.manage` (Petty Cash စာမျက်နှာ `canSeeBills` ပုံစံအတိုင်း)။
+
+### ဂ. Backend permission ပြဿနာ
+
+- `SpendingService` တွင် PermissionsService မရှိပါ။ `assets.manage` ရှိသူသည် Petty Cash, Stock, Fuel အားလုံးကို API တိုက်ရိုက် သွင်းနိုင်သည်။ UI က ဖျောက်ထားရုံသာ ဖြစ်သည်။
+- `FleetService.addVehicleFuelFill()` မှာ service-level တွင် `pettycash.manage` စစ်ထားသည် — ဤပုံစံကို Spending တွင်လည်း ထည့်သင့်သည်။
+- လုပ်ရန် (ရွေးချယ်စရာ) — SpendingService ထဲသို့ per-part permission check ထည့်ပါ။ ထည့်လျှင် backend test အသစ် လိုမည်။ မထည့်လျှင် အန္တရာယ်ကို plan တွင် လက်ခံထားကြောင်း မှတ်တမ်းတင်ရမည်။
+- Petty Cash EXPENSE endpoint ကိုလည်း UI မှ ပိတ်ထားသော်လည်း API မှာ ဆက်ဖွင့်ထားသည် — role များကို ပြန်စစ်ရန် လိုသည်။
+
+### ဃ. Loader gate များ ပြင်ရန်
+
+Spend form က Assets ကို `assets.manage` ရှိမှ ခေါ်သည်။ တကယ် လိုသည်မှာ `assets.read` ဖြစ်သည်။ Accounts list ကိုလည်း `inventory.manage` အောက်မှာ ထားသည်။ Petty Cash စာမျက်နှာက accounts ကို စည်းကမ်းမရှိ ခေါ်သည်။
+
+- Assets: `assets.read`
+- Items: `inventory.read` သို့မဟုတ် `procurement.manage`
+- Vehicles: `fleet.read`
+- Accounts: gate ဖြုတ်ပါ (Petty Cash စာမျက်နှာနည်းအတိုင်း) — သို့မဟုတ် သင့်လျော်သော read permission ဖြင့် ထား
+
+### င. Delete အန္တရာယ်
+
+PC row တစ်ခုကို ဖျက်လျှင် ချိတ်ထားသော AssetCost (sourceType PETTY_CASH/MANUAL), Fuel fill, Stock rows များ **မပျက်ပါ** — orphan ဖြစ်သည်။ `PettyCashService.remove()` မှာ PC row နှင့် ၎င်းနှင့်ချိတ်ထားသော Payment (ရှိလျှင်) ကိုသာ ဖျက်ပြီး rollup ကို ပြန်လုပ်သည်။ AssetCost ၏ `sourceId` မှာ PC-linked rows တွင် PC id ဖြစ်နိုင်သော်လည်း FK cascade မရှိပါ (sourceId မှာ plain `@db.Uuid` column သာဖြစ်သည်)။
+
+- Spend List ထဲတွင် Delete ခလုတ် မထည့်ပါနှင့်။
+- လိုလျှင် Petty Cash စာမျက်နှာသို့ သွားဖျက်ရန် လမ်းညွှန်ပါ။ Delete မှာ audited ဖြစ်ပြီး reason လိုသည် (D-9/BR-14)။
+- :8030 test data cleanup တွင် PC rows ဖျက်ရုံဖြင့် မရပါ — orphan CarExpense / AssetCost / Stock rows များပါ ဖျက်ပြီး Vehicle mileage ကို ပြန်ထားပါ။
+
+## ၅။ Phase 1 — UI သာ ပြောင်းရန်
+
+Backend code နှင့် Data ပုံစံကို မပြောင်းပါ။ Frontend တွင်သာ ပြင်ရန် လိုသည် (§၄ ဃ Loader gate အပါအဝင်)။ Invoice link picker ကို (က) two-call နည်းဖြင့် ထည့်လျှင် UI-only ဖြစ်ဆဲဖြစ်သည် (§၄ ခ ကြည့်ပါ)။
+
+0. **အလုပ်တိုင်း ပြီးတိုင်း §၁၀ Progress record ဇယားတွင် မှတ်တမ်းတင်ပါ။** အဆင့်၊ လုပ်ဆောင်ချက်၊ ရက်စွဲ၊ commit/test အထောက်အထား၊ မှတ်ချက်တို့ကို ဖြည့်ပါ။ မှတ်တမ်းမရှိသော အလုပ်ကို ပြီးမြောက်သည်ဟု မှတ်ယူပါနှင့်။
+1. `/spend` ကို List စာမျက်နှာအဖြစ် ပြောင်းပါ။
+2. “+ Add Spend Entry” ခလုတ် ထည့်ပါ။ ခလုတ်သည် `pettycash.manage` သို့မဟုတ် `assets.manage` ရှိသူသာ မြင်ရမည်။
+3. လက်ရှိ **ရှိပြီးသား** `Modal` component (`frontend/src/components/Modal.tsx`, `xl` size + footer) ကို သုံးပါ။ အသစ် မဆောက်ပါနှင့်။
+4. Modal အပေါ်တွင် Preset ခလုတ် ၅ ခု ထည့်ပါ — ယေဘုယျ၊ ကား ဆီဖြည့်၊ စက် ပြင်/Service၊ ပစ္စည်း အဝင် (Purchase)၊ ပစ္စည်း အထွက် (Issue)။ Backend payload မပြောင်းပါ (UI state သာ)။
+5. လက်ရှိ form ၃ ဆင့်ကို Modal ထဲသို့ ရွှေ့ပါ။ ရှိပြီးသား `ready` / `missing` / `Will record` summary logic ကို ဆက်သုံးပါ။
+6. အောင်မြင်လျှင် Modal ပိတ်ပါ။ `toast` ပြပါ။ List ကို အသစ် ပြန်ဆွဲပါ။ Result အသေးစိတ် (PC code, MRC code) ကို List အပေါ်တွင် banner အဖြစ် ဆက်ပြပါ။
+7. အောက်တွင် Entry List ပြပါ — `GET /petty-cash?type=EXPENSE` (+ date range) ကို ပြန်သုံးပါ။ `pettycash.read` မရှိသူအတွက် “စာရင်း ကြည့်ခွင့် မရှိပါ” စာသား ပြပါ (crash မဖြစ်စေရန်)။
+8. Loader gate များ ပြင်ပါ (§၄ ဃ)။
+9. Supplier picker နှင့် Invoice link picker ထည့်ပါ (§၄ က, ခ) — Phase 1 တွင် ထည့်ရန် အကြံပြုသည်။
+10. အခြား စာမျက်နှာများ၏ entry form များကို §၃ ဇယားအတိုင်း ပိတ်ပါ/လမ်းညွှန်ပါ။
+11. Spend List ထဲတွင် Delete ခလုတ် မထည့်ပါနှင့် (§၄ င)။
+
+**Phase 1 ၏ အားသာချက်**
+
+- လုပ်ရန် အန္တရာယ်နည်းသည်။ လက်ရှိ tests (`spending.test.ts` 9, `vehicle-fuel.test.ts` 9, `petty-cash.test.ts`) ကို ပြန်သုံးနိုင်သည်။
+- Prod data ကို မထိခိုက်ပါ။
+
+**Phase 1 ၏ ကန့်သတ်ချက်**
+
+- List မှာ `paidFrom=PETTY_CASH` PC rows များသာ ပေါ်မည် — OTHER entries နှင့် Stock issue များ မပေါ်ပါ။ Fleet Fuel shortcut မှ ဖန်တီးသော PC rows များလည်း ဤစာရင်းတွင် ပါလာမည် (ခွဲခြားရန် မဖြစ်နိုင်ပါ)။
+- Manual PC expenses များလည်း ပါလာမည်။ Spend entry ဟုတ် မဟုတ် ခွဲမရပါ (Phase 2 header table မှ ဖြေရှင်းနိုင်သည်)။
+- Backend endpoint များ ဆက်ဖွင့်ထားသောကြောင့် API တိုက်ရိုက် duplicate entry ကို UI ဖြင့် မကာကွယ်နိုင်ပါ (§၄ ဂ)။
+
+## ၆။ Phase 2 — လိုအပ်မှ လုပ်ရန်
+
+### က. Unified list
+
+ရွေးချယ်စရာ နှစ်မျိုးရှိသည်။ နှစ်မျိုးအနက် တစ်ခုကို ရွေးရမည်။
+
+**Option A — SpendEntry header table အသစ် ဆောက်ရန် (အကြံပြုချက်)**
+
+1. Entry အားလုံးကို တစ်စုတည်း ပြနိုင်သော header row တစ်ခုကို ရသောအချိန်တိုင်း (တစ်ပြိုင်တည်း transaction ထဲတွင်) ရေးပါ။
+2. Header တွင် preset, paidFrom, account, createdBy နှင့် ချိတ်ထားသော row id များ (PC id, MRC code, Fuel id, Stock tx ids) သိမ်းပါ။
+3. Unified list API မှာ date / account / preset filter နှင့် pagination ထည့်ပါ။
+4. **အခက်အခဲ** — အဟောင်း entry များကို ပြန်ဖြည့်ရန် မလွယ်ပါ။ Audit log ၏ newValue မှာ တစ်စိတ်တစ်ပိုင်းသာ ရှိပြီး recordId `'n/a'` ဖြစ်သော အဟောင်းများလည်း ရှိသည်။ အဟောင်း entry များ list ထဲ မပါသည်ကို လက်ခံရန် လိုသည်။
+
+**Option B — Tab ခွဲ၍ ပြရန် (schema မပြောင်း)**
+
+| Tab | ပြန်သုံးနိုင်သော စာရင်း | ကန့်သတ်ချက် |
+|---|---|---|
+| Petty Cash Expenses | `GET /petty-cash?type=EXPENSE` | OTHER entries မပါ |
+| ကား ဆီဖြည့် | `GET /fleet/vehicles/:id/fuel-fills` (vehicle တစ်ခုချင်းစီ) | Global fuel list API မရှိပါ — API အသစ် လိုမည် |
+| စက် ပြင် / Service | `GET /maintenance/records` | Asset maintenance သာ။ ကား မရ |
+| Stock အဝင် / အထွက် | `GET /inventory/spending` | `inventory.manage` လိုသည်။ လအလိုက် အနှစ်ချုပ်သာ၊ entry list မဟုတ် |
+
+### ခ. Backend per-part permission check
+
+`SpendingService` ထဲသို့ per-part permission check ထည့်ပါ — PC ရေးလျှင် `pettycash.manage`, Stock ရေးလျှင် `inventory.manage`, Fuel ရေးလျှင် fleet right စစ်ပါ။ Phase 1 တွင် ထည့်လျှင် backend test အသစ် လိုမည်။
+
+### ဂ. ကား Maintenance
+
+ကား ပြင်စရိတ်ကို Spend Entry မှ သွင်းနိုင်အောင် လုပ်ရန် ဆုံးဖြတ်ရန် လိုသည်။
+
+1. **အပေါ့စား** — `CarExpense` type REPAIR, tripId null ကို သုံးပါ။ Schema အသစ် မလိုပါ။ သို့သော် next due date / km မှတ်တမ်း မရှိပါ။
+2. **အပြည့်** — `VehicleMaintenanceRecord` model အသစ် ဆောက်ပါ (`MaintenanceRecord` ပုံစံအတိုင်း၊ vehicleId, code, nextDueKm/date)။ Migration လိုသည်။
+
+Phase 2 ကို Phase 1 လုပ်ပြီး လအနည်းငယ် သုံးကြည့်ပြီးမှ ဆုံးဖြတ်သင့်သည်။
+
+## ၇။ စမ်းသပ်ရန် အဆင့်များ
+
+1. Backend tests: `spending.test.ts`, `vehicle-fuel.test.ts`, `petty-cash.test.ts` (gate ပုံစံ `docker run --network none`)
+2. Frontend build PASS, Testing deploy (night gate 101/101) PASS
+3. :8030 Testing တွင် Preset ၅ မျိုး အကုန်စမ်းပါ — ယေဘုယျ၊ Fuel၊ စက် Service၊ Purchase၊ Issue
+4. Duplicate entry စမ်းသပ်ပါ — Spend Entry တွင် ထည့်ပြီးနောက် Petty Cash / Maintenance / Assets / Fleet Fuel / Inventory issue နေရာများတွင် ထပ်ထည့်နိုင်သေးသလား စစ်ပါ (UI ပိတ်ထားသော နေရာများမှာ ခလုတ် မပေါ်စေရန်။ Fleet Fuel ကိုတော့ shortcut အဖြစ် ဆက်ပေါ်နေစေရန်၊ သတိပေးစာသား ပေါ်နေစေရန်၊ တူညီသော odometer ဖြင့် နှစ်ကြိမ် သွင်းပါက guard မှ **မပယ်**ကြောင်း (သိရှိထားရန်)၊ နောက်ဆုံး fill ထက် နည်းသော odometer ဖြင့်သာ ပယ်ကြောင်း စစ်ပါ)
+5. Permission case များ စမ်းပါ — `assets.manage` only, `pettycash.read` only, `inventory.read` only
+6. Invoice link စမ်းပါ — Spend Entry မှ Invoice ချိတ်ရန် picker ဖြင့် Payment ဖြစ်လာသလား၊ over-payment guard အလုပ်လုပ်သလား စစ်ပါ
+7. :8030 test data cleanup: PC rows ဖျက်ရုံဖြင့် မရပါ — orphan CarExpense / AssetCost / Stock rows များပါ ဖျက်ပြီး Vehicle mileage ကို ပြန်ထားပါ
+8. Mobile ဖုန်းတွင်လည်း Modal ကို အဆင်ပြေပြေ သုံးနိုင်မလား စစ်ပါ (Modal က body scroll lock နှင့် focus trap ရှိပြီး)
+9. **Progress record အပြည့် မှတ်တမ်းတင်ပြီးမှ** PASS ကို Prod သို့ တင်ပါ။ §၁၀ ဇယားတွင် ကျန်ရှိသော အလုပ်များကို ရှင်းလင်းစွာ ချန်ထားပါ။
+
+## ၈။ ဆုံးဖြတ်ရန် လိုအပ်ချက်များ (လက်မှတ်ထိုးရန်)
+
+1. ✅ ဆုံးဖြတ်ပြီး (2026-12-15): **ပုံစံ A — Phase 1 အရင်လုပ်ပါ။** Phase 2 ကို Plan ထဲတွင် ဆက်ထားပါ။ Phase 1 ပြီးမှ Phase 2 ကို ဆုံးဖြတ်ပါ။
+2. ✅ ဆုံးဖြတ်ပြီး (2026-12-15): **Single entry point ပုံစံကို လက်ခံသည်။** (§၃ ဇယားအတိုင်း — Petty Cash EXPENSE form, Maintenance record form, Assets manual cost form, Inventory issue-to-asset တို့ကို UI မှာ ပိတ်ရန်။ TOPUP, Schedule Mark done, GRN, Fleet Fuel shortcut ကို ဆက်ထားပါ။ Backend endpoint ကို မပိတ်ပါ။)
+3. ✅ ဆုံးဖြတ်ပြီး (2026-12-15): Fleet Fuel modal ကို မပိတ်ပါ — shortcut အဖြစ် ဆက်ထားသည်။ မေးခွန်းအဖြစ် မဟုတ်တော့ပါ (§၂ အန္တရာယ် ၄ တွင် အကြောင်းပြချက်၊ လျော့ချမှု၊ ပြန်သုံးသပ်ရန် အချက်များ မှတ်တမ်းတင်ထားသည်)
+4. ✅ ဆုံးဖြတ်ပြီး (2026-12-15): **Preset ၅ ခုပုံစံကို လက်ခံသည်။** ယေဘုယျ သုံးငွေ၊ ကား ဆီဖြည့်၊ စက် ပြင်/Service၊ ပစ္စည်း အဝင် (Purchase)၊ ပစ္စည်း အထွက် (Issue)။ Backend payload မပြောင်းပါ (UI state သာ)။
+5. ✅ ဆုံးဖြတ်ပြီး (2026-12-15): **Supplier picker နှင့် Invoice link picker ကို Phase 1 တွင် ထည့်ပါ။** UI-only two-call နည်းလမ်းကို သုံးပါ (§၄ ခ-က)။ Same-supplier check မှာ payee name-match ကို အားကိုးရမည်။ One-call လိုလျှင် backend ပြင်ရန် လိုသည် — Phase 1 တွင် မလုပ်ပါ။
+6. ✅ ဆုံးဖြတ်ပြီး (2026-12-15): **Backend per-part permission check ကို Phase 1 တွင် မထည့်ပါ။** Phase 1 မှာ UI သာ ပြောင်းပါ။ API တိုက်ရိုက် အန္တရာယ်ကို လက်ခံထားပါ။ Phase 2 တွင် backend test အသစ်နှင့် အတူ ထည့်ပါ။ (§၄ ဂ)
+7. ⏳ Phase 2 တွင် ဆုံးဖြတ်ရန် လိုသည်: Maintenance cost (parts/labor) ကို Spend Entry တွင် ထည့်မလား၊ Maintenance စာမျက်နှာကို ဆက်သုံးမလား? (§၂ အန္တရာယ် ၂ ခြွင်းချက်၊ §၆ ခ)
+8. ⏳ Phase 2 တွင် ဆုံးဖြတ်ရန် လိုသည်: Option A (header table) နှင့် Option B (tabbed lists) — ဘယ်ဟာကို ရွေးမလား? (§၆ က)
+9. ⏳ Phase 2 တွင် ဆုံးဖြတ်ရန် လိုသည်: ကား Maintenance ကို `CarExpense REPAIR` ဖြင့် အပေါ့စား လုပ်မလား၊ မဟုတ်ရင် model အသစ် ဆောက်မလား? (§၆ ဂ)
+10. ဤ plan ဖိုင်ကို commit လုပ်မလား? (ယခု server ပေါ်တွင် untracked ဖြစ်သည်)
+11. ✅ ဆုံးဖြတ်ပြီး (2026-12-15): **§၁၀ Progress record စည်းမျဉ်း (အလုပ်တစ်ခု ပြီးတိုင်း မှတ်တမ်းတင်) ကို လက်ခံသည်။**
+
+
+## ၉။ Audit အချုပ် (2026-12-15 ပြန်စစ်ပြီး ပြင်ထားသောအချက်များ)
+
+Plan ပါ claim တစ်ခုချင်းစီတိုင်းကို server code (HEAD `01d3469`) နှင့် ကိုက်စစ်ခဲ့သည်။ မှားသား/မပြည့်စုံသော အချက်များကို အောက်ပါအတိုင်း ပြင်ထားပြီး ဖြစ်သည်။
+
+| # | အဟောင်းအချက်အလက် | အမှန်တရား | အရေးပါမှု |
+|---|---|---|---|
+| 1 | Maintenance မှာ AssetCost writer မရှိဟု မှတ်ထားသည် | `MaintenanceService.syncCost()` က AssetCost (sourceType MAINTENANCE) ကို upsert လုပ်သည်။ Update/Delete တွင်လည်း sync လုပ်သည် | HIGH — Risk 2 က ပိုဆိုးသည် |
+| 2 | Stock issue unique ကာကွယ်မှု မရှိ (အကြောင်းပြချက် မရှင်းပါ) | `(STOCK_ISSUE, sourceId)` unique မှာ tx id ကွဲပြားသောကြောင့် မတိုက်မိပါ | MEDIUM — နိဂုံးတူ၊ အကြောင်းပြချက် ပြင်ထား |
+| 3 | Odometer guard က တူညီသော odometer ဖြင့် နှစ်ကြိမ် သွင်းခြင်းကို ပိတ်သည်ဟု ရေးထားသည် | Guard မှာ “နောက်ဆုံး fill ထက် နည်းခြင်း” ကိုသာ ပယ်သည်။ တူ/ပိုကြီးလျှင် အောင်မြင်သည် | HIGH — Risk 4 ကျန်ရှိသော အန္တရာယ် ပိုကြီးသည် |
+| 4 | Supplier picker ထည့်လျှင် supplierId ကို PC row တွင် သိမ်းနိုင်သည်ဟု အဓိပ္ပာယ်ရသည် | SpendingService မှာ PC row တွင် supplierId မထည့်ပါ — payee သာဖြစ်သည် | HIGH — Invoice link two-call နည်းတွင် name-match ကို အားကိုးရသည် |
+| 5 | Invoice link ကို PC row ဖန်တီးစဉ်တွင် ထည့်နိုင်သည်ဟု ရေးထားသည် | SpendingService input တွင် invoiceId မရှိပါ။ Two-call (linkInvoice) သို့မဟုတ် backend ပြင်ရန် လိုသည် | HIGH — Phase 1 UI-only စည်းမျဉ်း ချိုးဖောက်နိုင်သည် |
+| 6 | GRN receiving မှာ stock ထည့်သည်ဟု ယေဘုယျရေးထားသည် | `postStockIn` → `applyTransaction` လမ်းကြောင်းဖြစ်သည်။ Manual restock လည်း ရှိသည် | LOW |
+| 7 | Phase 1 တွင် “နှစ်ချက်” ပြင်ရန်ဟု ရေးထားသည် | အမှန်မှာ loader gate အပါအဝင် frontend အပြောင်းအလဲ အများအပြား လိုသည် | LOW |
+| 8 | Fleet Fuel shortcut ၏ PC rows များမှာ Spend list တွင် ပေါ်မည်ကို မဖော်ပြထားပါ | `GET /petty-cash?type=EXPENSE` မှာ Fleet PC rows များလည်း ပါလာမည် | MEDIUM |
+| 9 | §၄ ဂ/ဃ အညွှန်းများ မှားယွင်းနေသည် (§၅ ဂ၊ §၁ ဇယား) | အမှန်မှာ §၆ ဂ၊ preset အဓိပ္ပာယ် ပြည့်စုံစွာ ရေးထားသည် | LOW |
+| 10 | Test အရေအတွက် (spending 9, vehicle-fuel 9) | လက်ရှိ `it/test(` အရေအတွက်မှာ spending 16၊ vehicle-fuel 18 (grep) — သုံးသပ်ရမည့် အရေအတွက်မှာ မတူညီနိုင်ပါ | LOW — gate အတွင်း suites 101/101 မှာ အဓိက |
+
+**ကိုက်ညီသော အချက်များ** — SpendingService ၏ transaction တစ်ခုတည်း ရေးသားပုံ၊ SpendEntryDto မရှိခြင်း၊ controller မှာ POST တစ်ခုတည်း၊ loader gate များ (assets.manage, accounts ကို inventory.manage အောက်ထား)၊ Budget spendBreakdown ၏ pettyCashId null စည်းမျဉ်း၊ AssetCost unique constraint၊ PurchaseByAsset မှာ AssetCost အားလုံးကို ပေါင်းခြင်း၊ Fleet ၏ pettycash.manage service-level check၊ PettyCash remove() မှာ Payment သာ ဖျက်ပြီး AssetCost/Fuel/Stock ကို orphan ထား၊ Modal component နှင့် xl size — အားလုံး code နှင့် ကိုက်ညီပါသည်။
+
+
+## ၁၀။ Progress record
+
+**စည်းမျဉ်း — အလုပ်တစ်ခု ပြီးတိုင်း ဤဇယားတွင် မှတ်တမ်းတင်ပါ။**
+
+- အဆင့် (Phase 1 / Phase 2 / ဆုံးဖြတ်ချက်) ကို ရွေးပါ။
+- လုပ်ဆောင်ချက်ကို တိုတိုရှင်းရှင်း ရေးပါ။
+- ရက်စွဲ၊ commit hash (ရှိလျှင်)၊ test ရလဒ် (PASS/FAIL)၊ အထောက်အထား လင့်ခ်/ဖိုင် ကို ဖြည့်ပါ။
+- **မပြီးသေးသော အလုပ်ကို မှတ်တမ်းမတင်ပါနှင့်။** ပြီးမြောက်ကြောင်း အထောက်အထား ရှိမှသာ “ပြီးပြီ” ဟု မှတ်ပါ။
+- အခက်အခဲ၊ rollback၊ သို့မဟုတ် စောင့်ဆိုင်းရသည့် အကြောင်းကို “မှတ်ချက်” တွင် ရေးပါ။
+- §၈ ဆုံးဖြတ်ချက်များကို ဤဇယားတွင် မှတ်တမ်းတင်ပါ (ဆုံးဖြတ်ချက် ရက်စွဲနှင့် အတူ)။
+
+### Progress ဇယား
+
+| # | အဆင့် | လုပ်ဆောင်ချက် | အခြေအနေ | ရက်စွဲ | Commit / Test အထောက်အထား | မှတ်ချက် |
+|---|---|---|---|---|---|---|
+| 1 | Plan | Spend Entry Modal + List plan ရေးသား (§၅ Phase 1) | ပြီးပြီ (Plan) | 2026-12-15 | Docs-only, HEAD 01d3469 | Implementation မစတင်ရသေးပါ |
+| 2 | Plan | Deep-check + Single entry point + Duplicate risk ထည့်သွင်း (§၀-၄) | ပြီးပြီ (Plan) | 2026-12-15 | Docs-only | §၂ အန္တရာယ် ၇ ချက် |
+| 3 | ဆုံးဖြတ်ချက် | Fleet Fuel shortcut ဆက်ထား (§၂ အန္တရာယ် ၄) | ပြီးပြီ | 2026-12-15 | Docs-only | ပိတ်ရန် မဟုတ်ပါ |
+| 4 | Plan | Audit ပြန်စစ် + အမှားပြင်ဆင် (§၉) | ပြီးပြီ (Plan) | 2026-12-15 | Docs-only | အချက် ၁၀ ချက် ပြင်ထား |
+| 5 | Plan | Progress record စည်းမျဉ်း ထည့်သွင်း (ဤအပိုင်း) | ပြီးပြီ (Plan) | 2026-12-15 | Docs-only | အလုပ်တိုင်း ပြီးတိုင်း မှတ်တမ်းတင်ရန် |
+| 6 | Phase 1 | `/spend` List စာမျက်နှာ + “+ Add Spend Entry” ခလုတ် (§၅.1-2) | မစတင်ရသေးပါ | — | — | ပုံစံ A ဆုံးဖြတ်ပြီး (2026-12-15) |
+| 7 | Phase 1 | Modal + Preset ၅ ခု + Form ၃ ဆင့် ရွှေ့ပြောင်း (§၅.3-5) | မစတင်ရသေးပါ | — | — | — |
+| 8 | Phase 1 | အောင်မြင်ချက် banner/toast + List ပြန်ဆွဲ (§၅.6) | မစတင်ရသေးပါ | — | — | — |
+| 9 | Phase 1 | Entry List (`GET /petty-cash?type=EXPENSE`) + permission စာသား (§၅.7) | မစတင်ရသေးပါ | — | — | — |
+| 10 | Phase 1 | Loader gates ပြင်ရန် (§၄ ဃ) | မစတင်ရသေးပါ | — | — | Assets → assets.read စသည် |
+| 11 | Phase 1 | Supplier picker (§၄ က) | မစတင်ရသေးပါ | — | — | Phase 1 တွင် ထည့်ရန် ဆုံးဖြတ်ပြီး (2026-12-15)။ PC row တွင် supplierId မထည့်ပါ |
+| 12 | Phase 1 | Invoice link picker — two-call (§၄ ခ-က) | မစတင်ရသေးပါ | — | — | Phase 1 တွင် ထည့်ရန် ဆုံးဖြတ်ပြီး (2026-12-15) |
+| 13 | Phase 1 | အခြားစာမျက်နှာ entry forms ပိတ်ရန်/လမ်းညွှန်ရန် (§၃) | မစတင်ရသေးပါ | — | — | Fleet Fuel shortcut မှလွဲ၍ |
+| 14 | Phase 1 | Petty Cash EXPENSE form ဖယ်ရှားခြင်း + TOPUP ဆက်ထား (§၂.၁, §၃) | မစတင်ရသေးပါ | — | — | — |
+| 15 | Phase 1 | Fleet Fuel သတိပေးစာသား + PC code ပြသခြင်း (§၂.၄) | မစတင်ရသေးပါ | — | — | — |
+| 16 | Test | Backend tests (`spending`, `vehicle-fuel`, `petty-cash`) (§၇.1) | မစတင်ရသေးပါ | — | — | Docker network-none gate |
+| 17 | Test | Testing deploy :8030 + night gate (§၇.2-3) | မစတင်ရသေးပါ | — | — | 101/101 PASS လိုသည် |
+| 18 | Test | Preset ၅ မျိုး + Duplicate + Permission + Invoice link စမ်းသပ်ခြင်း (§၇.4-6) | မစတင်ရသေးပါ | — | — | — |
+| 19 | Test | :8030 cleanup + Mobile Modal စစ်ဆေးခြင်း (§၇.7-8) | မစတင်ရသေးပါ | — | — | Orphan rows ဖျက်ရန် |
+| 20 | Prod | Prod deploy (PASS ပြီးမှသာ) (§၇.9) | မစတင်ရသေးပါ | — | — | Progress record အပြည့် လိုသည် |
+| 21 | Phase 2 | Unified list Option ရွေးချယ်ခြင်း (§၆ က) | ဆုံးဖြတ်ရန် လိုသည် | — | — | §၈ မေးခွန်း ၈ |
+| 22 | Phase 2 | Backend per-part permission check (§၆ ခ) | ဆုံးဖြတ်ရန် လိုသည် | — | — | Phase 1 တွင် မထည့်ပါ — ဆုံးဖြတ်ပြီး (2026-12-15)။ Phase 2 တွင် ထည့်ပါ |
+| 23 | Phase 2 | ကား Maintenance ပုံစံ ရွေးချယ်ခြင်း (§၆ ဂ) | ဆုံးဖြတ်ရန် လိုသည် | — | — | §၈ မေးခွန်း ၉ |
+
+**အခြေအနေ အဓိပ္ပာယ်များ**
+
+- **ပြီးပြီ** — အလုပ်ပြီးမြောက်ပြီး အထောက်အထား (commit/test) ရှိသည်။
+- **ပြီးပြီ (Plan)** — Plan ရေးသားခြင်း ပြီးမြောက်သည်; Implementation မဟုတ်ပါ။
+- **လုပ်နေဆဲ** — စတင်ပြီးပြီး မပြီးသေးပါ။ မှတ်ချက်တွင် blocker ကို ရေးပါ။
+- **မစတင်ရသေးပါ** — အလုပ်ကို မစတင်ရသေးပါ။
+- **ဆုံးဖြတ်ရန် လိုသည်** — §၈ တွင် ဆုံးဖြတ်ချက်မချရသေးပါ။
