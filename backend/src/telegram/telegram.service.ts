@@ -491,7 +491,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // R4 — /msg <text> files a message in the inbox without touching any flow.
     if (text && /^\/msg(@\w+)?(\s|$)/i.test(text)) {
       await this.markInbound(rec?.id, 'GENERAL');
-      await this.call('sendMessage', { chat_id: chatId, text: '✓ မှတ်တမ်းတင်ပြီး' });
+      await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).msgReceivedAck });
       return;
     }
     // 🛣️ dashboard photo for an armed Ready / Back-at-office capture
@@ -1437,7 +1437,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const minutes = Number(assignmentId);
       const targetId = data.split(':')[2] ?? '';
       if (!Number.isFinite(minutes) || !targetId) {
-        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'မမှန်ကန်သော delay တောင်းခံမှု' });
+        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastDelayBadRequest });
         return;
       }
       if (minutes === 0) {
@@ -1477,12 +1477,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       },
     });
     if (!assignment) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခရီးစဉ် တာဝန်ပေးမှု မတွေ့ပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastAssignmentNotFound });
       return;
     }
     // Security: only the bound driver's chat may act on their assignment
     if (!assignment.driver?.telegramChatId || assignment.driver.telegramChatId !== fromChatId) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခွင့်ပြုချက် မရှိပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastNoPermission });
       return;
     }
     // Stale-card guard: re-assigning rewrites the same assignment row and sends a
@@ -3542,11 +3542,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   ): Promise<boolean> {
     const chatId = a.driver?.telegramChatId;
     if (!a.telegramMessageId || !chatId) return false;
-    const body = this.assignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, null, await this.driverTemplates());
+    const tpl = await this.driverTemplates();
+    const body = this.assignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, null, tpl);
     const banner =
-      `❌ <b>ပယ်ဖျက်လိုက်ပါပြီ — ${escapeHtml(docNumber)}</b>\n` +
-      `<i>${byWhom} ပယ်ဖျက်လိုက်သည်${comment ? ` — ${escapeHtml(comment)}` : ''}</i>\n` +
-      `<i>ဒီ card ရဲ့ ခလုတ်တွေ အသုံးမပြုတော့ပါ — ကား ပြန်လွှတ်ပြီးပါပြီ။</i>\n\n`;
+      fillTemplate(tpl.cardCancelledBanner, { docNumber: escapeHtml(docNumber) }) + '\n' +
+      fillTemplate(tpl.cardCancelledBy, { byWhom, commentPart: comment ? ` — ${escapeHtml(comment)}` : '' }) + '\n' +
+      tpl.cardCancelledButtonsDead + '\n\n';
     return this.editMessage(chatId, Number(a.telegramMessageId), `${banner}${body}`, { inline_keyboard: [] }).catch(() => false);
   }
 
@@ -3564,7 +3565,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const [, minsRaw, assignmentId] = data.split(':');
     const minutes = Number(minsRaw);
     if (!assignmentId || !Number.isFinite(minutes) || minutes <= 0 || minutes > 180) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'မမှန်ကန်သော delay တောင်းခံမှု' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastDelayBadRequest });
       return;
     }
     const a = await this.prisma.carAssignment.findUnique({
@@ -3572,12 +3573,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       select: { request: { select: { id: true, requesterId: true, requester: { select: { telegramChatId: true } } } } },
     });
     if (!a) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခရီးစဉ် တာဝန်ပေးမှု မတွေ့ပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastAssignmentNotFound });
       return;
     }
     // security: only the requester's own chat may report their delay
     if (!a.request.requester.telegramChatId || a.request.requester.telegramChatId !== fromChatId) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခွင့်ပြုချက် မရှိပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastNoPermission });
       return;
     }
     try {
@@ -3611,7 +3612,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // Telegram always answers in Burmese
       await this.call('answerCallbackQuery', {
         callback_query_id: callbackId,
-        text: this.delayErrorText(e),
+        text: this.delayErrorText(e, await this.driverTemplates()),
       });
     }
   }
@@ -3629,7 +3630,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private async handleRequesterArrived(data: string, fromChatId: string, callbackId: string, tappedMessageId?: number) {
     const [, assignmentId] = data.split(':');
     if (!assignmentId) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'မမှန်ကန်သော တောင်းခံမှု' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastInvalidRequest });
       return;
     }
     const a = await this.prisma.carAssignment.findUnique({
@@ -3652,11 +3653,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     // security: only the driver of THIS trip (their bound chat) may stamp it
     if (!a.driver?.telegramChatId || a.driver.telegramChatId !== fromChatId) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခွင့်ပြုချက် မ‌ရှိပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastNoPermission });
       return;
     }
     if (a.releasedAt || a.driverBackAtOfficeAt || a.request.status !== 'IN_PROGRESS') {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခရီးစဉ် ပြီးသွားပါပြီ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastTripFinished });
       return;
     }
     // no ⏰ ask → nobody was waiting on a promise, so there is nothing to record
@@ -3747,7 +3748,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private async handleDriverNoShow(data: string, fromChatId: string, callbackId: string, tappedMessageId?: number) {
     const [, assignmentId] = data.split(':');
     if (!assignmentId) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'မမှန်ကန်သော တောင်းခံမှု' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastInvalidRequest });
       return;
     }
     const a = await this.prisma.carAssignment.findUnique({
@@ -3772,11 +3773,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     // security: only the driver of THIS trip (their bound chat) may report it
     if (!a.driver?.telegramChatId || a.driver.telegramChatId !== fromChatId) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခွင့်ပြုချက် မ‌ရှိပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastNoPermission });
       return;
     }
     if (a.releasedAt || a.driverBackAtOfficeAt || a.request.status !== 'IN_PROGRESS') {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခရီးစဉ် ပြီးသွားပါပြီ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastTripFinished });
       return;
     }
     // a no-show only means something while somebody is actually being waited for
@@ -3858,13 +3859,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Burmese answer for a failed ⏰ delay report (the web endpoint keeps the English one). */
-  private delayErrorText(e: unknown): string {
-    if (e instanceof ForbiddenException) return 'ခွင့်ပြုချက် မရှိပါ — ဒီခရီးစဉ်ရဲ့ တောင်းခံသူ မဟုတ်ပါ';
-    if (e instanceof NotFoundException) return 'ခရီးစဉ် တာဝန်ပေးမှု မတွေ့ပါ';
+  private delayErrorText(e: unknown, tpl: DriverTemplates): string {
+    if (e instanceof ForbiddenException) return tpl.toastNotRequester;
+    if (e instanceof NotFoundException) return tpl.toastAssignmentNotFound;
     if (e instanceof BadRequestException) {
       const msg = (e.message ?? '').toLowerCase();
       if (msg.includes('released')) return 'ကား ပြန်လွှတ်ပြီးပါပြီ — ခရီးစဉ် ပြန်တာဝန်ပေးမှသာ delay မှတ်နိုင်ပါသည်';
-      if (msg.includes('closed')) return 'ခရီးစဉ် ပြီးသွားပါပြီ — delay မှတ်လို့ မရတော့ပါ';
+      if (msg.includes('closed')) return tpl.toastTripFinishedDelay;
       if (msg.includes('not arrived')) return 'ကား မ‌ရောက်သေးပါ — ဒရိုင်ဘာ ရောက်ပြီးမှ စောင့်ခိုင်းနိုင်ပါသည်';
       return 'မမှန်ကန်သော delay တောင်းခံမှု — ၁၅ သို့မဟုတ် ၃၀ မိနစ်သာ ရွေးနိုင်ပါသည်';
     }
@@ -3872,12 +3873,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Burmese answer for a failed ⏰ return-ETA report. */
-  private etaErrorText(e: unknown): string {
-    if (e instanceof ForbiddenException) return 'ခွင့်ပြုချက် မရှိပါ — ဒီခရီးစဉ်ရဲ့ တောင်းခံသူ မဟုတ်ပါ';
-    if (e instanceof NotFoundException) return 'ခရီးစဉ် တာဝန်ပေးမှု မတွေ့ပါ';
+  private etaErrorText(e: unknown, tpl: DriverTemplates): string {
+    if (e instanceof ForbiddenException) return tpl.toastNotRequester;
+    if (e instanceof NotFoundException) return tpl.toastAssignmentNotFound;
     if (e instanceof BadRequestException) {
       const msg = (e.message ?? '').toLowerCase();
-      if (msg.includes('closed')) return 'ခရီးစဉ် ပြီးသွားပါပြီ — ပြန်ရောက်ချိန် ရွှေ့လို့ မရတော့ပါ';
+      if (msg.includes('closed')) return tpl.toastTripFinishedEta;
       if (msg.includes('not started')) return 'ခရီးစဉ် မ‌စတင်သေးပါ — ကားထွက်ပြီးမှ ပြန်ရောက်ချိန် ရွှေ့နိုင်ပါသည်';
       if (msg.includes('only reach forward')) return 'ပြန်ရောက်ချိန်ကို နောက်ရက်သို့သာ ရွှေ့နိုင်ပါသည် — အချိန်ကို ပြန်စစ်ပါ';
       return 'မမှန်ကန်သော အချိန် — 15:30 / 3:30pm သို့မဟုတ် မိနစ် (45) လိုမျိုး ရေးပါ';
@@ -3895,7 +3896,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const assignmentId = custom ? data.slice('retacustom:'.length) : data.split(':')[2];
     const minutes = custom ? null : Number(data.split(':')[1]);
     if (!assignmentId || (!custom && (!Number.isFinite(minutes) || (minutes as number) <= 0))) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'မမှန်ကန်သော တောင်းခံမှု' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastInvalidRequest });
       return;
     }
     const a = await this.prisma.carAssignment.findUnique({
@@ -3903,11 +3904,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       select: { requestId: true, request: { select: { requesterId: true, requester: { select: { fullName: true, telegramChatId: true } } } } },
     });
     if (!a) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခရီးစဉ် တာဝန်ပေးမှု မတွေ့ပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastAssignmentNotFound });
       return;
     }
     if (!a.request.requester.telegramChatId || a.request.requester.telegramChatId !== fromChatId) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခွင့်ပြုချက် မရှိပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastNoPermission });
       return;
     }
     if (custom) {
@@ -3934,7 +3935,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         parse_mode: 'HTML',
       }).catch(() => undefined);
     } catch (e) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: this.etaErrorText(e) });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: this.etaErrorText(e, await this.driverTemplates()) });
     }
   }
 
@@ -3966,7 +3967,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         parse_mode: 'HTML',
       }).catch(() => undefined);
     } catch (e) {
-      await this.call('sendMessage', { chat_id: fromChatId, text: `❌ ${this.etaErrorText(e)}` }).catch(() => undefined);
+      await this.call('sendMessage', { chat_id: fromChatId, text: `❌ ${this.etaErrorText(e, await this.driverTemplates())}` }).catch(() => undefined);
     }
   }
 

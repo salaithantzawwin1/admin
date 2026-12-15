@@ -150,6 +150,21 @@ async function main() {
     assert.strictEqual(normalizeDriverTemplates({}).btnBothTrips, DEFAULT_DRIVER_TEMPLATES.btnBothTrips);
   });
 
+  await test('defaults: error toasts, cancel banner, /msg ack and ferry cancel are byte-identical', () => {
+    assert.strictEqual(DEFAULT_DRIVER_TEMPLATES.toastNoPermission.replace('‌', ''), DEFAULT_DRIVER_TEMPLATES.toastNoPermission);
+    assert.strictEqual(DEFAULT_DRIVER_TEMPLATES.msgReceivedAck, '✓ မှတ်တမ်းတင်ပြီး');
+    assert.strictEqual(DEFAULT_DRIVER_TEMPLATES.ferryCancelButton, '✖️ ပယ်ဖျက်');
+    assert.strictEqual(fillTemplate(DEFAULT_DRIVER_TEMPLATES.cardCancelledBanner, { docNumber: 'CAR-202612-0036' }), '❌ <b>ပယ်ဖျက်လိုက်ပါပြီ — CAR-202612-0036</b>');
+    assert.strictEqual(fillTemplate(DEFAULT_DRIVER_TEMPLATES.cardCancelledBy, { byWhom: 'Administration', commentPart: ' — test' }), '<i>Administration ပယ်ဖျက်လိုက်သည် — test</i>');
+    assert.strictEqual(fillTemplate(DEFAULT_DRIVER_TEMPLATES.cardCancelledBy, { byWhom: 'Administration', commentPart: '' }), '<i>Administration ပယ်ဖျက်လိုက်သည်</i>');
+  });
+
+  await test('normalize: error toast override wins, blank falls back', () => {
+    assert.strictEqual(normalizeDriverTemplates({ toastNoPermission: 'CUSTOM-DENIED' }).toastNoPermission, 'CUSTOM-DENIED');
+    assert.strictEqual(normalizeDriverTemplates({ ferryCancelButton: '   ' }).ferryCancelButton, DEFAULT_DRIVER_TEMPLATES.ferryCancelButton);
+    assert.strictEqual(normalizeDriverTemplates({}).msgReceivedAck, DEFAULT_DRIVER_TEMPLATES.msgReceivedAck);
+  });
+
   await test('merge: current row wins, old row fills gaps, built-in fills the rest', () => {
     const merged = mergeLegacyRefusal(
       { rejectBelowDeparture: 'NEW {km}', rejectGeneric: '   ' },
@@ -185,6 +200,11 @@ async function main() {
     assert.ok(tg.includes('assignmentKeyboard(a, a.id, { sharedTripId: cr.sharedTripId ?? null }, await this.driverTemplates())'), 'keyboard caller passes templates');
     assert.ok(!tg.includes("'✓ Noted'"), 'no hard-coded Noted label left');
     assert.ok(!tg.includes("'⏰ နောက်ကျ'"), 'no hard-coded Late label left');
+    for (const k of ['toastAssignmentNotFound','toastNoPermission','toastInvalidRequest','toastTripFinished','toastDelayBadRequest','toastNotRequester','toastTripFinishedDelay','toastTripFinishedEta','cardCancelledBanner','cardCancelledBy','cardCancelledButtonsDead','msgReceivedAck']) {
+      assert.ok(tg.includes(k), 'error/cancel wording ' + k + ' readable in telegram.service');
+    }
+    assert.ok(ferry.includes('ferryCancelButton'), 'ferry cancel button is template-driven');
+    assert.ok(!tg.includes("text: '✓ မှတ်တမ်းတင်ပြီး'"), 'no hard-coded /msg ack left');
     // the CAR refusal wording moved here from the Telegram tab (rejectBelow*/rejectGeneric)
     for (const k of ['rejectBelowDeparture', 'rejectBelowLastReturn', 'rejectGeneric']) {
       assert.ok(tg.includes(k), 'refusal wording ' + k + ' readable in telegram.service');

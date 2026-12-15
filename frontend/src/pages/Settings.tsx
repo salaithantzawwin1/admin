@@ -838,6 +838,10 @@ export default function Settings() {
           fields: [
             ['cardGuide', 'Guide paragraph (📌 Odometer reminder)', 4],
             ['cardNotedPrompt', 'Prompt before Noted (fresh card)', 2],
+            ['cardCancelledBanner', 'Cancelled card: banner (uses {docNumber})', 1],
+            ['cardCancelledBy', 'Cancelled card: who cancelled (uses {byWhom} {commentPart})', 1],
+            ['cardCancelledButtonsDead', 'Cancelled card: buttons dead note', 1],
+            ['msgReceivedAck', '/msg acknowledgement', 1],
           ],
         },
         { sub: 'Button labels', fields: [
@@ -878,6 +882,16 @@ export default function Settings() {
           ['ackReady', 'Toast: Ready', 1],
           ['ackBack', 'Toast: Back at Office', 1],
         ] },
+        { sub: 'Error toasts', fields: [
+          ['toastAssignmentNotFound', 'Error: assignment not found', 1],
+          ['toastNoPermission', 'Error: no permission', 1],
+          ['toastInvalidRequest', 'Error: invalid request', 1],
+          ['toastTripFinished', 'Error: trip already finished', 1],
+          ['toastDelayBadRequest', 'Error: bad delay request', 1],
+          ['toastNotRequester', 'Error: not the requester', 1],
+          ['toastTripFinishedDelay', 'Error: trip finished — delay', 1],
+          ['toastTripFinishedEta', 'Error: trip finished — return ETA', 1],
+        ] },
       ],
     },
     {
@@ -907,6 +921,7 @@ export default function Settings() {
           ['ferryCancelAfterStart', 'Cancel after start', 2],
           ['ferryError', 'Error prefix', 1],
           ['ferryRejectedOdoNudge', 'Refused kilo reminder (1 h later, OPEN trips)', 6],
+          ['ferryCancelButton', 'Cancel button (ferry return, long-open trip)', 1],
           ['rejectSamePhotoFerry', 'Same photo sent twice — FERRY trips (Telegram)', 3],
         ] },
       ],
@@ -917,7 +932,7 @@ export default function Settings() {
   const [dmOpenSubs, setDmOpenSubs] = useState<Record<string, boolean>>({});
   const [dmSearch, setDmSearch] = useState('');
   const [dmPreviewKey, setDmPreviewKey] = useState<string | null>(null);
-  const DRIVERSAMPLE: Record<string, string> = { time: '14:30', docNumber: 'CAR-202612-0036', km: '342,429', stageAction: '"Ready"', reason: 'Return reading cannot be less', name: 'U Aung Kyaw', vehicleNo: 'YGN-1234', from: '342,423', to: '342,429', kmPart: ' (6 km)', timePart: '', hours: '3', stage: 'End', startKm: '342,423', lastReturnKm: '342,423', lastReturnDate: '2026-12-05' };
+  const DRIVERSAMPLE: Record<string, string> = { time: '14:30', byWhom: 'Administration', commentPart: ' — test', docNumber: 'CAR-202612-0036', km: '342,429', stageAction: '"Ready"', reason: 'Return reading cannot be less', name: 'U Aung Kyaw', vehicleNo: 'YGN-1234', from: '342,423', to: '342,429', kmPart: ' (6 km)', timePart: '', hours: '3', stage: 'End', startKm: '342,423', lastReturnKm: '342,423', lastReturnDate: '2026-12-05' };
   const previewDriver = (key: string) => {
     const raw = tgCfg?.driverTemplates?.[key] ?? '';
     let out = raw;
@@ -2546,7 +2561,7 @@ export default function Settings() {
           Every message the bot sends to a driver. Edit the text, then Save settings. Blank fields fall back to the built-in wording.
         </p>
         <p className="text-xs text-gray-400">
-          Placeholders: {'{docNumber}'}, {'{km}'}, {'{stageAction}'}, {'{reason}'}, {'{name}'}, {'{vehicleNo}'}, {'{from}'}, {'{to}'}, {'{kmPart}'}, {'{timePart}'}, {'{hours}'}, {'{stage}'}, {'{startKm}'}, {'{lastReturnKm}'}, {'{lastReturnDate}'}, {'{time}'}.
+          Placeholders: {'{docNumber}'}, {'{km}'}, {'{stageAction}'}, {'{reason}'}, {'{name}'}, {'{vehicleNo}'}, {'{from}'}, {'{to}'}, {'{kmPart}'}, {'{timePart}'}, {'{hours}'}, {'{stage}'}, {'{startKm}'}, {'{lastReturnKm}'}, {'{lastReturnDate}'}, {'{time}'}, {'{docNumber}'}, {'{byWhom}'}, {'{commentPart}'}.
           A mistyped {'{name}'} stays visible in the message — it is never silently dropped. This tab changes wording only; the assignment card layout is unchanged.
         </p>
 

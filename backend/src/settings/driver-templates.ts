@@ -91,6 +91,19 @@ export interface DriverTemplates {
   etaCustomPrompt: string;
   etaChooseToast: string;
   etaTypeTimeToast: string;
+  toastAssignmentNotFound: string;
+  toastNoPermission: string;
+  toastInvalidRequest: string;
+  toastTripFinished: string;
+  toastDelayBadRequest: string;
+  toastNotRequester: string;
+  toastTripFinishedDelay: string;
+  toastTripFinishedEta: string;
+  cardCancelledBanner: string;
+  cardCancelledBy: string;
+  cardCancelledButtonsDead: string;
+  msgReceivedAck: string;
+  ferryCancelButton: string;
   ferryCommandWhileOdoPending: string;
   ferryNotDriver: string;
   ferryAskPhoto: string;
@@ -172,6 +185,19 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   etaCustomPrompt: "✏️ ပြန်ရောက်မယ့် အချိန်ကို ရေးပါ — (ဥပမာ: 15:30 သို့မဟုတ် 3:30pm)",
   etaChooseToast: "နောက်ကျမည့် အချိန်ကို ရွေးပါ",
   etaTypeTimeToast: "အချိန်ကို ရိုက်ထည့်ပါ",
+  toastAssignmentNotFound: "ခရီးစဉ် တာဝန်ပေးမှု မတွေ့ပါ",
+  toastNoPermission: "ခွင့်ပြုချက် မရှိပါ",
+  toastInvalidRequest: "မမှန်ကန်သော တောင်းခံမှု",
+  toastTripFinished: "ခရီးစဉ် ပြီးသွားပါပြီ",
+  toastDelayBadRequest: "မမှန်ကန်သော delay တောင်းခံမှု",
+  toastNotRequester: "ခွင့်ပြုချက် မရှိပါ — ဒီခရီးစဉ်ရဲ့ တောင်းခံသူ မဟုတ်ပါ",
+  toastTripFinishedDelay: "ခရီးစဉ် ပြီးသွားပါပြီ — delay မှတ်လို့ မရတော့ပါ",
+  toastTripFinishedEta: "ခရီးစဉ် ပြီးသွားပါပြီ — ပြန်ရောက်ချိန် ရွှေ့လို့ မရတော့ပါ",
+  cardCancelledBanner: "❌ <b>ပယ်ဖျက်လိုက်ပါပြီ — {docNumber}</b>",
+  cardCancelledBy: "<i>{byWhom} ပယ်ဖျက်လိုက်သည်{commentPart}</i>",
+  cardCancelledButtonsDead: "<i>ဒီ card ရဲ့ ခလုတ်တွေ အသုံးမပြုတော့ပါ — ကား ပြန်လွှတ်ပြီးပါပြီ။</i>",
+  msgReceivedAck: "✓ မှတ်တမ်းတင်ပြီး",
+  ferryCancelButton: "✖️ ပယ်ဖျက်",
   ferryCommandWhileOdoPending: "⚠️ Odometer မှတ်တမ်း မပြီးသေးပါ — ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (ပြီးမှ /ferry)၊ ဒါမှမဟုတ် /cancel",
   ferryNotDriver: "⛔ /ferry ကို ယာဉ်မောင်း အကောင့်သာ အသုံးပြုနိုင်သည်",
   ferryAskPhoto: "📷 မထွက်ခွာမီ odometer ဓာတ်ပုံကို ပို့ပါ",

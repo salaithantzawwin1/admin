@@ -326,7 +326,7 @@ export class FerryTelegramService {
       chatId,
       lines.join('\n'),
       long
-        ? { reply_markup: { inline_keyboard: [[{ text: '✖️ ပယ်ဖျက်', callback_data: `ferry:cancel:${trip.id}` }]] } }
+        ? { reply_markup: { inline_keyboard: [[{ text: tpl.ferryCancelButton, callback_data: `ferry:cancel:${trip.id}` }]] } }
         : {},
     );
   }
