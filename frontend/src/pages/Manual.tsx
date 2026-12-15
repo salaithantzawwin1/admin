@@ -536,7 +536,7 @@ export default function Manual() {
 
   return (
     <div>
-      <div className={tocCollapsed ? 'sticky top-3 z-30 rounded-xl bg-white/95 p-2 shadow-sm ring-1 ring-gray-200 print:hidden' : 'print:hidden'}>
+      <div className={tocCollapsed ? 'rounded-xl bg-white/95 lg:sticky lg:top-3 lg:z-30 lg:p-2 lg:shadow-sm lg:ring-1 lg:ring-gray-200 print:hidden' : 'print:hidden'}>
         <PageHeader
           title="User Manual"
           subtitle={`AMS အသုံးပြုနည်း လမ်းညွှန် · ${flat.length} မျက်နှာ`}

@@ -244,10 +244,18 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       onClose={requestClose}
       xl
       resizable
-      error={error}
       footer={
-        <div className="flex items-center justify-between gap-2">
-          <span className="hidden truncate text-xs text-gray-400 sm:inline" aria-live="polite">
+        <div>
+          {error ? (
+            <div
+              className="mb-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600"
+              role="alert"
+            >
+              {error}
+            </div>
+          ) : null}
+          <div className="flex items-center justify-between gap-2">
+            <span className="hidden truncate text-xs text-gray-400 sm:inline" aria-live="polite">
             {dirty
               ? draftSavedAt
                 ? `Unsaved changes — draft saved ${draftSavedAt}`
@@ -266,6 +274,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
             <Button disabled={!section || saving} onClick={save}>
               {saving ? 'Saving…' : 'Save'}
             </Button>
+          </div>
           </div>
         </div>
       }
