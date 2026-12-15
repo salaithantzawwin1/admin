@@ -76,6 +76,7 @@ export class AnnouncementsController {
   @RequirePermissions(PERMISSIONS.ANNOUNCEMENTS_MANAGE)
   @Get()
   listAll(
+    @Req() req,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
     @Query('status') status?: string,
@@ -88,6 +89,7 @@ export class AnnouncementsController {
       page ? Number(page) : 1,
       pageSize ? Number(pageSize) : 20,
       { status, priority, q },
+      this.actor(req),
     );
   }
 

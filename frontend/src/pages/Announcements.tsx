@@ -1123,11 +1123,19 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
     setFormOpen(true);
   };
 
-  /** Admin detail view — same layout as the employee one (photos first). */
+  /** Admin detail view — same layout as the employee one (photos first).
+   *  Opening it also marks the admin's own read (best-effort, like the
+   *  employee view): admins are in the audience too, so without this the
+   *  read stats would never count the people who open notices most. */
   const openDetail = (a: Announcement) => {
     setDetailFor(a);
     setDetailFiles([]);
     loadFiles(a.id);
+    if (!a.read) {
+      void api(`/announcements/${a.id}/read`, { method: 'POST' })
+        .then(() => reload())
+        .catch(() => { /* best-effort */ });
+    }
   };
 
   // the shared ?ann=<id> link is copied from this very list, so it has to open here

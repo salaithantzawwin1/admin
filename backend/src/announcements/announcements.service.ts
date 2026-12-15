@@ -723,11 +723,13 @@ export class AnnouncementsService {
 
   // ---------- admin views ----------
 
-  /** Admin list — pinned first, then newest; each row carries audience-size + department member counts. */
+  /** Admin list — pinned first, then newest; each row carries audience-size + department member counts.
+   *  Also flags the caller's own read/ack so the admin view can mark-read on open (like /mine). */
   async listAll(
     page = 1,
     pageSize = 20,
     opts: { status?: string; priority?: string; q?: string } = {},
+    actor?: Actor,
   ) {
     // Bounded page (default 20, max 100) so a long history cannot slow the
     // admin list. `total` counts every row matching the filters so the UI can
@@ -788,6 +790,15 @@ export class AnnouncementsService {
         })
       : [];
     const ackMap = new Map(ackGroups.map((g) => [g.announcementId, g._count._all]));
+    // the caller's own reads, same one-query shape — the admin detail view
+    // marks read on open, so it needs to know whether it already has.
+    const myReads = actor && ids.length
+      ? await this.prisma.announcementRead.findMany({
+          where: { announcementId: { in: ids }, userId: actor.userId },
+          select: { announcementId: true, ackAt: true },
+        })
+      : [];
+    const myReadMap = new Map(myReads.map((r) => [r.announcementId, r.ackAt]));
     const deptCounts = await this.prisma.$queryRaw<{ departmentId: string; memberCount: number }[]>`
       SELECT "departmentId", "memberCount" FROM "department_member_counts"`;
     const countMap = new Map(deptCounts.map((d) => [d.departmentId, d.memberCount]));
@@ -797,6 +808,8 @@ export class AnnouncementsService {
         ...a,
         audienceCount: audience.length,
         ackCount: ackMap.get(a.id) ?? 0,
+        read: myReadMap.has(a.id),
+        acked: myReadMap.get(a.id) ?? null,
         targetsWithCounts: a.targets.map((t) => ({
           ...t,
           memberCount: t.targetType === 'DEPARTMENT' && t.targetId ? (countMap.get(t.targetId) ?? null) : null,
