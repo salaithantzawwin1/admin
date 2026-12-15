@@ -356,23 +356,17 @@ export function RichTextEditor({
   // The DOM itself keeps the ticketed URL, so the picture stays visible.
   const emit = () => {
     if (!ref.current) return;
-    // Empty "text below" hint paragraphs must not reach the saved body
-    // (the reader showed them as blank lines), but the live hint has to
-    // stay: deleting it from the DOM here would pull the caret out from
-    // under the user before they type. So hints are only cleared when
-    // already typed past, and the empty ones are dropped from the
-    // serialized body below (this also cleans orphans saved earlier).
-    for (const p of ref.current.querySelectorAll('p[data-below-hint]')) {
-      if (p.textContent?.trim()) p.removeAttribute('data-below-hint');
-    }
     let html = ref.current.innerHTML;
-    if (html.includes('clear: both')) {
+    // Empty "text below" paragraphs are dropped from the saved body
+    // only (the reader showed them as blank lines; this also cleans
+    // orphans saved by earlier versions). The live hint stays in the
+    // editor — deleting it from the DOM would pull the caret out from
+    // under the user before they type (see restartTextBelow).
+    if (html.includes('data-below-hint') || html.includes('clear: both')) {
       const docB = new DOMParser().parseFromString(html, 'text/html');
-      for (const p of docB.querySelectorAll('p')) {
-        const isHint = p.hasAttribute('data-below-hint');
-        const isOrphanClear = (p.getAttribute('style') || '').includes('clear: both');
-        if ((isHint || isOrphanClear) && !p.textContent?.trim()) p.remove();
-        else if (isHint) p.removeAttribute('data-below-hint');
+      for (const p of docB.querySelectorAll('p[data-below-hint], p[style*="clear: both"]')) {
+        if (p.textContent?.trim()) p.removeAttribute('data-below-hint');
+        else p.remove();
       }
       html = docB.body.innerHTML;
     }
