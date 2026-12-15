@@ -2116,6 +2116,120 @@ export class CarsService {
     return { filename: `vehicle-usage-${r.month}.csv`, csv: `\ufeff${lines.join('\r\n')}\r\n` };
   }
 
+
+  /**
+   * All-time usage per requester: how many car requests each person made, how
+   * many were approved and completed, how many cars and trips they used and the
+   * distance those trips drove. Paged (`page`, `limit`), sorted by distance.
+   * A shared ride (one car, several bookings) adds its distance, car and trip
+   * once — on the first booking of the group — so the numbers never double.
+   * Ferry runs have no requester and are not part of this report.
+   */
+  private async requesterUsageRows() {
+    const APPROVED = new Set(['APPROVED', 'IN_PROGRESS', 'COMPLETED', 'CLOSED']);
+    const COMPLETED = new Set(['COMPLETED', 'CLOSED']);
+    const rows = await this.prisma.carRequest.findMany({
+      select: {
+        id: true,
+        status: true,
+        startDate: true,
+        sharedTripId: true,
+        request: {
+          select: {
+            requesterId: true,
+            requester: { select: { fullName: true, username: true } },
+            department: { select: { name: true } },
+          },
+        },
+        assignment: { select: { vehicleId: true, startOdoKm: true, endOdoKm: true } },
+      },
+      orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
+    });
+    const byRequester = new Map<string, {
+      requesterId: string; name: string; username: string; department: string | null;
+      requested: number; approved: number; completed: number;
+      trips: number; km: number; vehicleIds: Set<string>;
+    }>();
+    const countedShared = new Set<string>();
+    for (const r of rows) {
+      const uid = r.request?.requesterId;
+      if (!uid) continue;
+      const g = byRequester.get(uid) ?? {
+        requesterId: uid,
+        name: r.request.requester?.fullName ?? r.request.requester?.username ?? '—',
+        username: r.request.requester?.username ?? '',
+        department: r.request.department?.name ?? null,
+        requested: 0, approved: 0, completed: 0, trips: 0, km: 0, vehicleIds: new Set<string>(),
+      };
+      g.requested += 1;
+      if (APPROVED.has(String(r.status))) g.approved += 1;
+      if (COMPLETED.has(String(r.status))) g.completed += 1;
+      const a = r.assignment;
+      const shared = r.sharedTripId ?? null;
+      const duplicate = shared ? countedShared.has(shared) : false;
+      if (shared && !duplicate) countedShared.add(shared);
+      if (a && a.startOdoKm != null && a.endOdoKm != null && !duplicate) {
+        g.km += a.endOdoKm - a.startOdoKm;
+        g.trips += 1;
+        if (a.vehicleId) g.vehicleIds.add(a.vehicleId);
+      }
+      byRequester.set(uid, g);
+    }
+    return [...byRequester.values()]
+      .map(({ vehicleIds, ...g }) => ({ ...g, vehicles: vehicleIds.size }))
+      .sort((a, b) => b.km - a.km || b.requested - a.requested || a.name.localeCompare(b.name));
+  }
+
+  /** One page of the all-time requester report (`?page=1&limit=20`). */
+  async requesterUsage(page?: string | number, limit?: string | number) {
+    const lim = Math.min(Math.max(Math.trunc(Number(limit)) || 20, 1), 100);
+    const pg = Math.max(Math.trunc(Number(page)) || 1, 1);
+    const all = await this.requesterUsageRows();
+    const total = all.length;
+    const totalPages = Math.max(1, Math.ceil(total / lim));
+    const safePage = Math.min(pg, totalPages);
+    const requesters = all.slice((safePage - 1) * lim, safePage * lim);
+    return {
+      page: safePage,
+      limit: lim,
+      total,
+      totalPages,
+      totals: {
+        requested: all.reduce((n, r) => n + r.requested, 0),
+        approved: all.reduce((n, r) => n + r.approved, 0),
+        completed: all.reduce((n, r) => n + r.completed, 0),
+        trips: all.reduce((n, r) => n + r.trips, 0),
+        km: all.reduce((n, r) => n + r.km, 0),
+      },
+      requesters,
+    };
+  }
+
+  /** The whole requester report as CSV (all pages, same numbers as the screen). */
+  async requesterUsageCsv() {
+    const all = await this.requesterUsageRows();
+    const esc = (v: unknown) => {
+      const s = v == null ? '' : String(v);
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const lines: string[] = [
+      ['Requester', 'Username', 'Department', 'Requested', 'Approved', 'Completed', 'Vehicles', 'Trips', 'Distance km']
+        .map(esc).join(','),
+    ];
+    for (const r of all) {
+      lines.push(
+        [r.name, r.username, r.department ?? '', r.requested, r.approved, r.completed, r.vehicles, r.trips, r.km]
+          .map(esc).join(','),
+      );
+    }
+    lines.push(
+      ['TOTAL', '', '', all.reduce((n, r) => n + r.requested, 0), all.reduce((n, r) => n + r.approved, 0),
+        all.reduce((n, r) => n + r.completed, 0), '', '', all.reduce((n, r) => n + r.km, 0)]
+        .map(esc).join(','),
+    );
+    return { filename: 'requester-usage.csv', csv: `\ufeff${lines.join('\r\n')}\r\n` };
+  }
+
   /**
    * Monthly distance history per vehicle (last `months` months ending at the
    * selected one) with the fuel spent in each month. The Usage tab draws the

@@ -1060,7 +1060,7 @@ function thisMonth(): string {
   return `${y.getUTCFullYear()}-${String(y.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
-function VehicleUsageTab() {
+function VehicleUsagePanel() {
   const [month, setMonth] = useState(thisMonth);
   const [report, setReport] = useState<UsageReport | null>(null);
   const [error, setError] = useState('');
@@ -1392,5 +1392,187 @@ function VehicleUsageTab() {
         </>
       )}
     </Card>
+  );
+}
+
+interface RequesterUsageRow {
+  requesterId: string;
+  name: string;
+  username: string;
+  department: string | null;
+  requested: number;
+  approved: number;
+  completed: number;
+  vehicles: number;
+  trips: number;
+  km: number;
+}
+interface RequesterUsageReport {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  totals: { requested: number; approved: number; completed: number; trips: number; km: number };
+  requesters: RequesterUsageRow[];
+}
+
+const REQUESTER_PAGE_SIZE = 20;
+
+/** All-time usage per requester, one page at a time. */
+function RequesterUsagePanel() {
+  const [page, setPage] = useState(1);
+  const [report, setReport] = useState<RequesterUsageReport | null>(null);
+  const [error, setError] = useState('');
+  const [exporting, setExporting] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setError('');
+    api<RequesterUsageReport>(`/cars/usage/requesters?page=${page}&limit=${REQUESTER_PAGE_SIZE}`)
+      .then((r) => !cancelled && setReport(r))
+      .catch((e) => !cancelled && setError(e instanceof Error ? e.message : 'Could not load requester usage'));
+    return () => {
+      cancelled = true;
+    };
+  }, [page]);
+
+  const downloadCsv = async () => {
+    setExporting(true);
+    setError('');
+    try {
+      const res = await fetch('/api/cars/usage/requesters.csv', {
+        headers: { Authorization: `Bearer ${getToken() ?? ''}` },
+      });
+      if (!res.ok) throw new Error(`Export failed (${res.status})`);
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'requester-usage.csv';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Export failed');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <Card className="p-5">
+      <div className="flex flex-wrap items-end justify-between gap-3 mb-4">
+        <div>
+          <h2 className="font-semibold text-gray-800 text-sm uppercase tracking-wide flex items-center gap-1.5">
+            <NavGlyph name="gauge" className="w-3.5 h-3.5 inline align-[-2px]" />
+            <span>Usage by requester</span>
+          </h2>
+          <p className="text-xs text-gray-400 mt-1">
+            All car requests, all time — one row per requester, sorted by distance.
+          </p>
+        </div>
+        <Button variant="ghost" onClick={() => void downloadCsv()} disabled={exporting}>
+          {exporting ? 'Preparing…' : (<>
+            <NavGlyph name="download" className="w-3.5 h-3.5 inline align-[-2px]" />
+            <span>CSV</span>
+          </>)}
+        </Button>
+      </div>
+
+      {error && <div className="mb-3 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>}
+      {!report ? (
+        <Empty label="Loading requester usage…" />
+      ) : report.requesters.length === 0 ? (
+        <Empty label="No car requests yet" />
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-3 mb-4 text-sm">
+            <span className="px-3 py-1 rounded-full bg-yellow-50 border border-yellow-200 text-yellow-800 font-medium">
+              {report.totals.km.toLocaleString()} km total · {report.totals.requested} request{report.totals.requested === 1 ? '' : 's'}
+            </span>
+            <span className="px-3 py-1 rounded-full bg-gray-50 border border-gray-200 text-gray-700">
+              {report.total} requester{report.total === 1 ? '' : 's'}
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-gray-200 text-left text-xs text-gray-500 uppercase tracking-wide">
+                  <th className="px-3 py-2 font-medium">Requester</th>
+                  <th className="px-3 py-2 font-medium text-right">Requested</th>
+                  <th className="px-3 py-2 font-medium text-right">Approved</th>
+                  <th className="px-3 py-2 font-medium text-right">Completed</th>
+                  <th className="px-3 py-2 font-medium text-right">Vehicles</th>
+                  <th className="px-3 py-2 font-medium text-right">Trips</th>
+                  <th className="px-3 py-2 font-medium text-right">Distance</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {report.requesters.map((r) => (
+                  <tr key={r.requesterId} className="hover:bg-gray-50">
+                    <td className="px-3 py-2">
+                      <span className="font-medium text-gray-800">{r.name}</span>
+                      <span className="text-xs text-gray-400">
+                        {r.department ? ` · ${r.department}` : ''}{r.username ? ` · ${r.username}` : ''}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2 text-right text-gray-700">{r.requested}</td>
+                    <td className="px-3 py-2 text-right text-gray-700">{r.approved}</td>
+                    <td className="px-3 py-2 text-right text-gray-700">{r.completed}</td>
+                    <td className="px-3 py-2 text-right text-gray-700">{r.vehicles}</td>
+                    <td className="px-3 py-2 text-right text-gray-700">{r.trips}</td>
+                    <td className="px-3 py-2 text-right font-medium text-gray-800">
+                      {r.km > 0 ? `${r.km.toLocaleString()} km` : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex items-center justify-between mt-3 text-xs text-gray-500">
+            <span>
+              Page {report.page} of {report.totalPages} · {report.total} requester{report.total === 1 ? '' : 's'}
+            </span>
+            <div className="flex gap-2">
+              <Button variant="ghost" disabled={report.page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+                Previous
+              </Button>
+              <Button variant="ghost" disabled={report.page >= report.totalPages} onClick={() => setPage((p) => p + 1)}>
+                Next
+              </Button>
+            </div>
+          </div>
+          <p className="text-[11px] text-gray-400 mt-3">
+            Requested = all car requests made. Approved = approved, in progress, completed or closed. Completed = completed or closed.{' '}
+            Vehicles = different cars used, Trips = completed trips with both odometer readings, Distance = their kilometres.{' '}
+            A shared ride counts once, on its first booking. Ferry runs have no requester and are not listed here.
+          </p>
+        </>
+      )}
+    </Card>
+  );
+}
+
+/** Usage tab: distance per vehicle (monthly) and usage per requester (all time). */
+function VehicleUsageTab() {
+  const [view, setView] = useState<'vehicle' | 'requester'>('vehicle');
+  const tab = (key: 'vehicle' | 'requester', label: string) => (
+    <button
+      key={key}
+      type="button"
+      onClick={() => setView(key)}
+      className={`px-3 py-1.5 text-xs font-medium rounded-t border-b-2 ${
+        view === key ? 'border-yellow-500 text-gray-800' : 'border-transparent text-gray-400 hover:text-gray-600'
+      }`}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div>
+      <div className="flex gap-1 border-b border-gray-200 mb-4">
+        {tab('vehicle', 'By vehicle')}
+        {tab('requester', 'By requester')}
+      </div>
+      {view === 'vehicle' ? <VehicleUsagePanel /> : <RequesterUsagePanel />}
+    </div>
   );
 }

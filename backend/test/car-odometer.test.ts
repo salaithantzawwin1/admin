@@ -723,6 +723,55 @@ async function main() {
     assert.ok(ferryLine && ferryLine.includes('120 km'), 'the ferry car shows its 120 km');
   });
 
+  await test('requesterUsage: per-requester counts, all time, paged, shared ride counted once', async () => {
+    const reqRows = [
+      {
+        id: 'r1', status: 'COMPLETED', startDate: new Date('2026-01-02T01:00:00Z'), sharedTripId: 'g1',
+        request: { requesterId: 'u1', requester: { fullName: 'U Aung', username: 'aung' }, department: { name: 'Sales' } },
+        assignment: { vehicleId: 'v1', startOdoKm: 100, endOdoKm: 140 },
+      },
+      {
+        id: 'r2', status: 'APPROVED', startDate: new Date('2026-01-03T01:00:00Z'), sharedTripId: 'g1',
+        request: { requesterId: 'u2', requester: { fullName: 'Daw Mya', username: 'mya' }, department: null },
+        assignment: { vehicleId: 'v1', startOdoKm: 100, endOdoKm: 140 },
+      },
+      {
+        id: 'r3', status: 'CLOSED', startDate: new Date('2026-02-01T01:00:00Z'), sharedTripId: null,
+        request: { requesterId: 'u1', requester: { fullName: 'U Aung', username: 'aung' }, department: { name: 'Sales' } },
+        assignment: { vehicleId: 'v2', startOdoKm: 500, endOdoKm: 560 },
+      },
+      {
+        id: 'r4', status: 'REJECTED', startDate: new Date('2026-02-05T01:00:00Z'), sharedTripId: null,
+        request: { requesterId: 'u3', requester: { fullName: 'Ko Zaw', username: 'zaw' }, department: null },
+        assignment: null,
+      },
+    ];
+    const prisma: any = { carRequest: { findMany: async () => reqRows } };
+    const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, { log: async () => undefined }, {} as any, {} as any, { publish: () => undefined } as any);
+    const all = await svc.requesterUsage(1, 10);
+    assert.strictEqual(all.total, 3);
+    assert.strictEqual(all.requesters[0].requesterId, 'u1', 'sorted by distance');
+    const aung = all.requesters.find((r: any) => r.requesterId === 'u1');
+    assert.deepStrictEqual([aung.requested, aung.approved, aung.completed], [2, 2, 2]);
+    assert.strictEqual(aung.vehicles, 2, 'two different cars used');
+    assert.strictEqual(aung.trips, 2);
+    assert.strictEqual(aung.km, 100, '40 km shared ride + 60 km own trip');
+    const mya = all.requesters.find((r: any) => r.requesterId === 'u2');
+    assert.strictEqual(mya.requested, 1);
+    assert.strictEqual(mya.approved, 1);
+    assert.strictEqual(mya.completed, 0);
+    assert.strictEqual(mya.km, 0, 'the shared ride is counted on its first booking only');
+    const zaw = all.requesters.find((r: any) => r.requesterId === 'u3');
+    assert.deepStrictEqual([zaw.requested, zaw.approved, zaw.completed, zaw.km], [1, 0, 0, 0], 'a rejected request with no trip');
+    const p2 = await svc.requesterUsage(2, 2);
+    assert.strictEqual(p2.totalPages, 2);
+    assert.strictEqual(p2.page, 2);
+    assert.strictEqual(p2.requesters.length, 1);
+    const csv = await svc.requesterUsageCsv();
+    assert.strictEqual(csv.filename, 'requester-usage.csv');
+    assert.ok(csv.csv.includes('Requester') && csv.csv.includes('U Aung') && csv.csv.includes('TOTAL'));
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     failures.forEach((f) => console.error(` - ${f}`));

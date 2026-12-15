@@ -256,6 +256,24 @@ export class CarsController {
     res.send(csv);
   }
 
+  /** All-time usage per requester (`?page=1&limit=20`), sorted by distance. */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Get('usage/requesters')
+  requesterUsage(@Query('page') page?: string, @Query('limit') limit?: string) {
+    return this.cars.requesterUsage(page, limit);
+  }
+
+  /** The whole requester report as CSV (all requesters, not just one page). */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Get('usage/requesters.csv')
+  async requesterUsageCsv(@Res() res: Response) {
+    const { filename, csv } = await this.cars.requesterUsageCsv();
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(csv);
+  }
+
   @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
   @Post('assignments/simulate-ack')
   simulateAck(@Req() req, @Body() dto: { assignmentId?: string; action?: string; override?: boolean }) {
