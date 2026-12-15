@@ -2977,7 +2977,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   /**
    * Body of the driver's assignment message — the SAME full card at every stage
    * (route, vehicle, requester, maps link); only the progress timestamp lines
-   * appear under it as the driver works through Noted → Ready → Back.
+   * appear under it as the driver works through Noted → Ready → Back. The card
+   * layout is code-pinned; only its two free-text sentences (the 📌 guide and
+   * the "✓ Noted" prompt) come from the Driver Templates (Settings -> Driver
+   * Messages) — HTML-escaped here so a saved wording can never break the card.
+   * Callers pass `tpl`; omitted = built-in wording (tests / legacy paths).
    */
   private assignmentBody(
     a: {
@@ -2989,7 +2993,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       sharedRiders?: { docNumber: string; destination: string; requester: { fullName: string } }[] | null;
     },
     stages?: { noted?: Date | null; arrived?: Date | null; back?: Date | null } | null,
-    sharedRiders?: { docNumber: string; destination: string; requester: { fullName: string } }[] | null,  ): string {
+    sharedRiders?: { docNumber: string; destination: string; requester: { fullName: string } }[] | null,
+    tpl?: Pick<DriverTemplates, 'cardGuide' | 'cardNotedPrompt'> | null,
+  ): string {
     const cr = a.carRequest;
     if (!cr) return escapeHtml(`🚗 ကား တာဝန်ပေးအပ်ပြီး — ${a.request.docNumber}`);
     // the rider list arrives as the 3rd parameter (sendAssignment / editStageMessage);
@@ -3031,13 +3037,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       'ရုံးပြန်ရောက်ရင် "🏁 Back at Office" နှိပ်ပြီး ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။ ' +
       'ဓာတ်ပုံနဲ့ ဂဏန်း နှစ်ခုလုံး ပြီးမှ အဆင့် မှတ်တမ်းတင်မည်။ ' +
       'မနှိပ်ဘဲထားခဲ့ရင် window ကုန်ပြီး မကြာမီ အလိုအလျောက် ပိတ်သွားမည်။</i>';
+    const cardGuide = tpl ? `<i>${escapeHtml(tpl.cardGuide)}</i>` : guide;
     if (stages) {
       if (stages.noted) lines.push(`✓ လက်ခံပြီး · ${fmtTime(stages.noted)}`);
       if (stages.arrived) lines.push(`🚦 ကား အသင့် · ${fmtTime(stages.arrived)}`);
       if (stages.back) lines.push(`🏁 ရုံးပြန်ရောက် · ${fmtTime(stages.back)}`);
-      lines.push('', guide);
+      lines.push('', cardGuide);
     } else {
-      lines.push(`ခရီးစဉ်ကို လက်ခံကြောင်း သိရအောင် "✓ Noted" ကို နှိပ်ပါ။`, '', guide);
+      lines.push(tpl ? escapeHtml(tpl.cardNotedPrompt) : 'ခရီးစဉ်ကို လက်ခံကြောင်း သိရအောင် "✓ Noted" ကို နှိပ်ပါ။', '', cardGuide);
     }
     return `${lines.join('\n')}\n🗺 <a href="${mapsUrl}">မြေပုံတွင် ကြည့်ရန်</a>`;
   }
@@ -3069,12 +3076,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
     const keyboard = this.assignmentKeyboard(a, a.id, { sharedTripId: cr.sharedTripId ?? null });
     if (editInPlace && a.telegramMessageId) {
-      const edited = await this.editMessage(a.driver.telegramChatId, Number(a.telegramMessageId), this.assignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, sharedRiders), keyboard).catch(() => false);
+      const edited = await this.editMessage(a.driver.telegramChatId, Number(a.telegramMessageId), this.assignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, sharedRiders, await this.driverTemplates()), keyboard).catch(() => false);
       if (edited) return; // card repainted in place — no duplicate posted
     }
     const message = await this.call<{ message_id: number }>('sendMessage', {
       chat_id: a.driver.telegramChatId,
-      text: this.assignmentBody(a, undefined, sharedRiders),
+      text: this.assignmentBody(a, undefined, sharedRiders, await this.driverTemplates()),
       parse_mode: 'HTML',
       link_preview_options: { is_disabled: true },
       reply_markup: keyboard,
@@ -3103,7 +3110,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     await this.call('editMessageText', {
       chat_id: a.driver.telegramChatId,
       message_id: Number(a.telegramMessageId),
-      text: this.assignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, riders),
+      text: this.assignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, riders, await this.driverTemplates()),
       parse_mode: 'HTML',
       link_preview_options: { is_disabled: true },
       reply_markup: this.assignmentKeyboard(a, a.id, sharedCtx),
@@ -3532,7 +3539,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   ): Promise<boolean> {
     const chatId = a.driver?.telegramChatId;
     if (!a.telegramMessageId || !chatId) return false;
-    const body = this.assignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, null);
+    const body = this.assignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, null, await this.driverTemplates());
     const banner =
       `❌ <b>ပယ်ဖျက်လိုက်ပါပြီ — ${escapeHtml(docNumber)}</b>\n` +
       `<i>${byWhom} ပယ်ဖျက်လိုက်သည်${comment ? ` — ${escapeHtml(comment)}` : ''}</i>\n` +

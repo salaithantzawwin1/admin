@@ -80,6 +80,8 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) ackNoted?: string;
   @IsOptional() @IsString() @MaxLength(2000) ackReady?: string;
   @IsOptional() @IsString() @MaxLength(2000) ackBack?: string;
+  @IsOptional() @IsString() @MaxLength(2000) cardGuide?: string;
+  @IsOptional() @IsString() @MaxLength(2000) cardNotedPrompt?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryCommandWhileOdoPending?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryNotDriver?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryAskPhoto?: string;

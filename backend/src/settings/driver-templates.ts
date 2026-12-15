@@ -13,10 +13,11 @@
  *  {docNumber} {km} {stageAction} {reason} {name} {vehicleNo} {from} {to}
  *  {kmPart} {timePart} {hours}
  *
- * NOTE: the assignment CARD body (route/vehicle/stages/buttons) is NOT here —
- * it is data-driven layout, not wording, and tests pin its shape. Only the
- * driver's odometer ask/record/cancel/fail prompts and the /ferry prompts are
- * editable. The odometer-refusal templates live in odo-reject-templates.ts
+ * NOTE: the assignment CARD body (route/vehicle/stages/buttons) is data-driven
+ * layout, not wording, and tests pin its shape — it stays in code. Only the
+ * card's free-text sentences (cardGuide / cardNotedPrompt) are editable here.
+ * Everything else — the driver's odometer ask/record/cancel/fail prompts and
+ * the /ferry prompts — is editable too. The odometer-refusal templates live in odo-reject-templates.ts
  * (below/start guards). The same-photo templates (rejectSamePhotoCar /
  * rejectSamePhotoFerry) live HERE so they show in Settings -> Driver Messages;
  * their {reason} is the plain reason only (see telegram odoRejectedText).
@@ -60,6 +61,8 @@ export interface DriverTemplates {
   ackNoted: string;
   ackReady: string;
   ackBack: string;
+  cardGuide: string;
+  cardNotedPrompt: string;
   ferryCommandWhileOdoPending: string;
   ferryNotDriver: string;
   ferryAskPhoto: string;
@@ -121,6 +124,8 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   ackNoted: "✓ လက်ခံပြီး — Administration ကို အသိပေးပြီးပါပြီ",
   ackReady: "🚦 ကား အသင့် — တောင်းခံသူနှင့် Administration ကို အသိပေးပြီးပါပြီ",
   ackBack: "🏁 ရုံးပြန်ရောက် — ကား ပြန်လွတ်ပါပြီ",
+  cardGuide: "📌 ထွက်ခွာမီ \"🚦 Ready\" နှိပ်ပြီး odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။ ရုံးပြန်ရောက်ရင် \"🏁 Back at Office\" နှိပ်ပြီး ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။ ဓာတ်ပုံနဲ့ ဂဏန်း နှစ်ခုလုံး ပြီးမှ အဆင့် မှတ်တမ်းတင်မည်။ မနှိပ်ဘဲထားခဲ့ရင် window ကုန်ပြီး မကြာမီ အလိုအလျောက် ပိတ်သွားမည်။",
+  cardNotedPrompt: "ခရီးစဉ်ကို လက်ခံကြောင်း သိရအောင် \"✓ Noted\" ကို နှိပ်ပါ။",
   ferryCommandWhileOdoPending: "⚠️ Odometer မှတ်တမ်း မပြီးသေးပါ — ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (ပြီးမှ /ferry)၊ ဒါမှမဟုတ် /cancel",
   ferryNotDriver: "⛔ /ferry ကို ယာဉ်မောင်း အကောင့်သာ အသုံးပြုနိုင်သည်",
   ferryAskPhoto: "📷 မထွက်ခွာမီ odometer ဓာတ်ပုံကို ပို့ပါ",

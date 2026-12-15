@@ -825,6 +825,19 @@ export default function Settings() {
       ],
     },
     {
+      group: 'Assignment card text',
+      hint: 'The two free-text sentences on the driver assignment card. The route/vehicle lines are layout and stay in code.',
+      subs: [
+        {
+          sub: 'Card wording',
+          fields: [
+            ['cardGuide', 'Guide paragraph (📌 Odometer reminder)', 4],
+            ['cardNotedPrompt', 'Prompt before Noted (fresh card)', 2],
+          ],
+        },
+      ],
+    },
+    {
       group: 'Stage Gates & Button Acks',
       hint: 'Short pop-up toasts when a tap is blocked, and button acknowledgements.',
       subs: [
