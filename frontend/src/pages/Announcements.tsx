@@ -173,6 +173,7 @@ const LIVE_RULE = 'A live notice cannot expire in the past — unpublish it inst
 
 /** The server refuses anything larger; checking here keeps it visible. */
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_FILES = 10; // per announcement (server enforces the same limit)
 
 const fmtSize = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
@@ -1016,6 +1017,10 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
     setFormOpen(true);
   };
 
+  /** The server's own reason for a failed upload, else the status. */
+  const serverMessage = (body: { message?: string } | null, status: number) =>
+    body?.message || `Upload failed (${status})`;
+
   /** Upload files for a created announcement (best-effort — name+content already saved).
    *  Returns the uploads that landed, so pasted pictures can be swapped into the body. */
   const uploadFiles = async (announcementId: string, files: File[] = pendingFiles) => {
@@ -1033,9 +1038,8 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
           body: fd,
         });
         const body = await res.json().catch(() => null);
-        const saved = res.ok ? (body as { id: string } | null) : null;
-        if (saved?.id) uploaded.push({ file: f, id: saved.id });
-        else failed.push(`${f.name}${body?.message ? ` (${body.message})` : ''}`);
+        if (res.ok && body?.id) uploaded.push({ file: f, id: body.id });
+        else failed.push(`${f.name} (${serverMessage(body, res.status)})`);
       } catch {
         failed.push(f.name);
       }
@@ -1064,21 +1068,18 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
     }
     const clean = file.name.replace(/["<>&]/g, '') || 'picture';
     const targetId = editing?.id;
+    const held = targetId ? existingFiles.length : pendingFiles.length + pastQueue.current.length;
+    if (held >= MAX_FILES) {
+      toast(`Not added ${file.name} — this announcement already has ${held} of ${MAX_FILES} files (the limit). Delete a file first.`, 'error');
+      return;
+    }
     if (!targetId) {
-      if (pendingFiles.length + pastQueue.current.length >= 10) {
-        toast(`Not added ${file.name} — this announcement already has 10 files (the limit). Delete a file first.`, 'error');
-        return;
-      }
       const url = URL.createObjectURL(file);
       pastedBlobs.current.set(url, file);
       pastQueue.current.push(file);
       editorApi.current?.insertHtml(
         `<figure><img src="${url}" alt="${clean}" /><figcaption>${clean}</figcaption></figure><p></p>`,
       );
-      return;
-    }
-    if (existingFiles.length >= 10) {
-      toast(`Not added ${file.name} — this announcement already has 10 files (the limit). Delete a file first.`, 'error');
       return;
     }
     try {
@@ -1089,10 +1090,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
         headers: { Authorization: `Bearer ${getToken()}` },
         body: fd,
       });
-      if (!res.ok) {
-        const detail = await res.json().catch(() => null);
-        throw new Error(detail?.message || `Upload failed (${res.status})`);
-      }
+      if (!res.ok) throw new Error(serverMessage(await res.json().catch(() => null), res.status));
       const saved = (await res.json()) as { id: string };
       const path = `/api/attachments/${saved.id}/download`;
       editorApi.current?.insertHtml(
@@ -1100,8 +1098,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
       );
       setExistingFiles((prev) => [...prev, { id: saved.id, filename: file.name, size: file.size, mimeType: file.type || 'image/png' }]);
     } catch (e) {
-      const reason = e instanceof Error && e.message ? `: ${e.message}` : '';
-      toast(`Could not upload ${file.name}${reason}`, 'error');
+      toast(`Could not upload ${file.name}: ${e instanceof Error ? e.message : 'network error'}`, 'error');
     }
   };
 
@@ -1791,7 +1788,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
               </div>
               {!editing && (
                 <div>
-                  <label className="text-xs text-gray-500">Photos &amp; documents (optional, up to 10 — images show in the announcement, PDFs ride along as download cards; max 5 MB each)</label>
+                  <label className="text-xs text-gray-500">Photos &amp; documents (optional, up to {MAX_FILES} — images show in the announcement, PDFs ride along as download cards; max 5 MB each)</label>
                   <input
                     type="file"
                     multiple
@@ -1805,12 +1802,12 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
                         toast(`Max 5 MB each — skipped ${tooBig.map((f) => f.name).join(', ')}`);
                       }
                       const fits = picked.filter((f) => f.size <= MAX_FILE_BYTES);
-                      const room = Math.max(0, 10 - pendingFiles.length - pastQueue.current.length);
-                      const admitted = fits.slice(0, room);
-                      const leftOut = fits.slice(room);
+                      const held = pendingFiles.length + pastQueue.current.length;
+                      const leftOut = fits.slice(MAX_FILES - held);
                       if (leftOut.length > 0) {
-                        toast(`Not added ${leftOut.map((f) => f.name).join(', ')} — this announcement already has ${pendingFiles.length + pastQueue.current.length} of 10 files (the limit). Delete a file first.`, 'error');
+                        toast(`Not added ${leftOut.map((f) => f.name).join(', ')} — this announcement already has ${held} of ${MAX_FILES} files (the limit). Delete a file first.`, 'error');
                       }
+                      const admitted = fits.slice(0, Math.max(0, MAX_FILES - held));
                       if (admitted.length > 0) setPendingFiles((prev) => [...prev, ...admitted]);
                     }}
                   />
