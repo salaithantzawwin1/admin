@@ -55,7 +55,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const initialRef = useRef<{ titleEn: string; titleMm: string; body: string; status: string } | null>(null);
   const draftKey = `ams_manual_draft_${slug}`;
   const [uploading, setUploading] = useState(false);
-  const [layoutMode, setLayoutMode] = useState<'editor' | 'split' | 'preview'>('editor');
+  const [layoutMode, setLayoutMode] = useState<'editor' | 'preview'>('editor');
   const editorApi = useRef<{ insertHtml: (html: string) => void } | null>(null);
   const onImageSrc = useCallback(async (path: string) => mintPreviewUrl(path), []);
 
@@ -352,7 +352,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           </div>
           <div className="mb-1 flex justify-end" role="group" aria-label="Editor layout">
             <div className="flex items-center rounded-lg bg-gray-100 p-0.5">
-              {([['editor', 'Editor'], ['split', 'Split'], ['preview', 'Preview']] as const).map(([mode, label]) => (
+              {([['editor', 'Editor'], ['preview', 'Preview']] as const).map(([mode, label]) => (
                 <button
                   key={mode}
                   type="button"
@@ -365,7 +365,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
               ))}
             </div>
           </div>
-          <div className={`grid items-start gap-3 ${layoutMode === 'split' ? 'lg:grid-cols-[minmax(0,1fr)_320px]' : 'lg:grid-cols-[minmax(0,1fr)]'}`}>
+          <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)]">
             <div className={`min-w-0 ${layoutMode === 'preview' ? 'hidden' : ''}`}>
             <div className="mb-1 flex items-center gap-2">
               <span className="text-xs font-medium text-gray-600">Content</span>
@@ -373,7 +373,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
             </div>
             <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} links emoji fonts colors fontSizes insertImage onImageFile={(f) => void upload(f)} />
             </div>
-            <aside className={`min-w-0 ${layoutMode === 'split' ? 'lg:sticky lg:top-0' : ''} ${layoutMode === 'editor' ? 'hidden' : ''}`} aria-label="Live preview">
+            <aside className={`min-w-0 ${layoutMode === 'editor' ? 'hidden' : ''}`} aria-label="Live preview">
               <div className="rounded-lg border border-gray-200 bg-gray-50/60 p-3">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Live Preview</span>
