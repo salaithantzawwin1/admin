@@ -13,7 +13,7 @@
  * complete, with the missing piece named next to it.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { api, hasPermission, isDuplicateError } from '../api';
+import { api, hasPermission, isDuplicateError, duplicateDialogText } from '../api';
 import { PageHeader, Card, Button, Input, Select, Table, Empty } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
@@ -276,51 +276,20 @@ export default function Spending() {
     setError('');
   };
 
-  const submit = async (allowDuplicate = false) => {
+  /**
+   * Send this entry. On a repeated-record refusal, store the exact body and
+   * show the confirm dialog. Confirming sends the same body once more with
+   * the repeat allowed.
+   */
+  const sendEntry = async (body: Record<string, unknown>): Promise<unknown> => {
     setError('');
     setResult(null);
     setBusy(true);
-    // declared outside the try: the 409 catch below needs the exact body
-    const body: Record<string, unknown> = {
-        date: form.date,
-        description: form.description.trim() || undefined,
-        payee: form.payee.trim() || undefined,
-        paidFrom: form.paidFrom,
-        // a fuel fill is charged to the car, not to an asset — never send both
-        assetId: logFuel ? undefined : form.assetId || undefined,
-      };
-      if (logFuel && form.vehicleId) {
-        body.fuel = {
-          vehicleId: form.vehicleId,
-          litres: form.litres === '' ? undefined : Number(form.litres),
-          odometerKm: form.odometerKm === '' ? undefined : Number(form.odometerKm),
-        };
-      }
-      body.accountId = form.accountId || undefined;
-      body.supplierId = supplierId || undefined;
-      if (usingStock) {
-        body.stockLines = stockLines;
-      } else if (usingPurchase) {
-        body.purchaseLines = purchaseLines;
-        if (amount > 0) body.amount = amount;
-      } else {
-        body.amount = amount;
-        if (!logFuel) body.costKind = form.costKind;
-      }
-      if (logService && form.assetId && !logFuel) {
-        body.maintenance = {
-          type: form.serviceType,
-          problem: form.problem.trim() || undefined,
-          workDone: form.workDone.trim() || undefined,
-          nextDueDate: form.nextDueDate || undefined,
-        };
-      }
-      if (allowDuplicate) body.allowDuplicate = true;
     try {
       const res = await api<SpendResult>('/spending/entries', { method: 'POST', body });
       // Two-call invoice link (plan section 4b): the spend entry has no
       // invoiceId, so settle the bill afterwards via linkInvoice. The spend
-      // itself is already saved — a failed link is reported, never hidden.
+      // itself is already saved - a failed link is reported, never hidden.
       let linkErr = '';
       if (invoiceId && res.pettyCash) {
         try {
@@ -335,59 +304,66 @@ export default function Spending() {
       setResult(res);
       resetForm();
       setModalOpen(false);
-      toast(linkErr ? 'Spend recorded — but the invoice was not linked (see note above).' : 'Spend recorded');
+      toast(linkErr ? 'Spend recorded, but the invoice was not linked. See the note above.' : 'Spend recorded');
       void loadEntries();
+      return null;
     } catch (e) {
-      // The backend calls this an identical repeat (409). Offer the confirm
-      // path with the exact body it refused, so "Record again anyway" can
-      // resubmit it byte-for-byte with allowDuplicate.
       if (isDuplicateError(e)) {
-        setDupMessage(e instanceof Error ? e.message : '');
+        setDupMessage(duplicateDialogText(e));
         setDupBody(body);
-        setError('');
       } else {
         setError(e instanceof Error ? e.message : 'Failed to save');
       }
+      return e;
     } finally {
       setBusy(false);
     }
   };
 
-  /** Confirm-path resubmit: the body the server refused, plus allowDuplicate. */
+  const submit = () => {
+    const body: Record<string, unknown> = {
+      date: form.date,
+      description: form.description.trim() || undefined,
+      payee: form.payee.trim() || undefined,
+      paidFrom: form.paidFrom,
+      // a fuel fill is charged to the car, not to an asset - never send both
+      assetId: logFuel ? undefined : form.assetId || undefined,
+      accountId: form.accountId || undefined,
+      supplierId: supplierId || undefined,
+    };
+    if (logFuel && form.vehicleId) {
+      body.fuel = {
+        vehicleId: form.vehicleId,
+        litres: form.litres === '' ? undefined : Number(form.litres),
+        odometerKm: form.odometerKm === '' ? undefined : Number(form.odometerKm),
+      };
+    }
+    if (usingStock) {
+      body.stockLines = stockLines;
+    } else if (usingPurchase) {
+      body.purchaseLines = purchaseLines;
+      if (amount > 0) body.amount = amount;
+    } else {
+      body.amount = amount;
+      if (!logFuel) body.costKind = form.costKind;
+    }
+    if (logService && form.assetId && !logFuel) {
+      body.maintenance = {
+        type: form.serviceType,
+        problem: form.problem.trim() || undefined,
+        workDone: form.workDone.trim() || undefined,
+        nextDueDate: form.nextDueDate || undefined,
+      };
+    }
+    void sendEntry(body);
+  };
+
+  /** Confirm path: send the stored body once more, with the repeat allowed. */
   const resubmitDuplicate = async () => {
     if (!dupBody) return;
-    setError('');
-    setBusy(true);
-    try {
-      const res = await api<SpendResult>('/spending/entries', {
-        method: 'POST',
-        body: { ...dupBody, allowDuplicate: true },
-      });
-      let linkErr = '';
-      if (invoiceId && res.pettyCash) {
-        try {
-          await api(`/petty-cash/${res.pettyCash.id}/link-invoice`, { method: 'POST', body: { invoiceId } });
-        } catch (le) {
-          linkErr = le instanceof Error ? le.message : 'Invoice link failed';
-        }
-      }
-      setLinkError(linkErr);
-      setDupBody(null);
-      setDupMessage('');
-      setResult(res);
-      resetForm();
-      setModalOpen(false);
-      toast(linkErr ? 'Spend recorded — but the invoice was not linked (see note above).' : 'Spend recorded');
-      void loadEntries();
-    } catch (e) {
-      // A second refusal here (e.g. the record was deleted and re-entered in
-      // between) lands back on the dialog with the new message — the dialog
-      // stays open and shows it, so the operator can retry or cancel.
-      if (isDuplicateError(e)) setDupMessage(e instanceof Error ? e.message : '');
-      else throw e;
-    } finally {
-      setBusy(false);
-    }
+    const err = await sendEntry({ ...dupBody, allowDuplicate: true });
+    // a repeat refusal updates the dialog text; any other error stays in the dialog
+    if (err && !isDuplicateError(err)) throw err;
   };
 
   const ready = (logFuel
@@ -536,10 +512,10 @@ export default function Spending() {
         <Modal title="Add Spend Entry" onClose={closeModal} error={error || null} xl>
           {dupBody && (
             <ConfirmDialog
-              title="This looks like the same spend again"
+              title="This spend is already on file"
               description={dupMessage}
-              confirmLabel="Record again anyway"
-              onConfirm={() => resubmitDuplicate()}
+              confirmLabel="Record it again"
+              onConfirm={resubmitDuplicate}
               onClose={() => { setDupBody(null); setDupMessage(''); }}
             />
           )}
@@ -895,7 +871,7 @@ export default function Spending() {
           {!ready && missing && <span className="text-xs text-gray-400 mr-auto">{missing}</span>}
           <Button variant="ghost" disabled={busy} onClick={resetForm}>Clear</Button>
           <Button variant="ghost" disabled={busy} onClick={closeModal}>Cancel</Button>
-          <Button disabled={!ready || busy} onClick={() => void submit()}>
+          <Button disabled={!ready || busy} onClick={submit}>
             {busy ? 'Saving…' : 'Record spend'}
           </Button>
         </div>

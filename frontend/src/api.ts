@@ -113,12 +113,21 @@ export async function api<T = unknown>(
 }
 
 /**
- * True when a failed call is the backend's duplicate tripwire (409 with an
- * "already recorded" message). The spend and fuel forms use this to offer
- * the confirm-and-resubmit path instead of a plain error.
+ * True when a failed call is the repeated-record refusal.
+ * The text after the colon names the record on file.
  */
 export function isDuplicateError(e: unknown): boolean {
   return e instanceof ApiError && e.status === 409 && /already recorded/i.test(e.message);
+}
+
+/** Plain dialog text for that refusal. Drops the retry instruction. */
+export function duplicateDialogText(e: unknown): string {
+  const raw = e instanceof Error ? e.message : '';
+  const detail = raw.split(':')[1]?.trim().replace(/\. If it is a genuinely separate.*$/, '') ?? '';
+  const noun = /fuel fill/i.test(raw.split(':')[0] ?? '') ? 'fuel fill' : 'spend';
+  return detail
+    ? `This ${noun} is already on file: ${detail}. Record it again only if this is a new, separate ${noun}.`
+    : `This ${noun} is already on file. Record it again only if this is a new, separate ${noun}.`;
 }
 
 export function hasRole(user: AuthUser | null, role: string): boolean {

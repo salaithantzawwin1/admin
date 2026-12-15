@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, hasPermission, isDuplicateError } from '../api';
+import { api, hasPermission, isDuplicateError, duplicateDialogText } from '../api';
 import { Modal } from './Modal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { toast } from './Toast';
@@ -85,17 +85,15 @@ export function VehicleFuelModal({
     allowDuplicate?: boolean;
   };
 
-  /** One POST + its bookkeeping; the confirm path reuses it with allowDuplicate. */
+  /** Send one fill; on success clear the form and reload. The caller handles errors. */
   const postFill = async (body: FuelBody) => {
     const res = await api<{ pettyCash?: { code?: string } | null }>(`/fleet/vehicles/${vehicle.id}/fuel-fills`, {
       method: 'POST',
       body,
     });
     const pcCode = res?.pettyCash?.code;
-    // a confirmed repeat can also be refused again in rare races — the caller
-    // keeps the dialog open and shows the new message
     toast(canMoney && (body.paidFrom ?? 'PETTY_CASH') === 'PETTY_CASH'
-      ? `Fuel fill recorded — petty cash ${pcCode ?? ''} written too.`
+      ? `Fuel fill recorded - petty cash ${pcCode ?? ''} written too.`
       : 'Fuel fill recorded.');
     setDupBody(null);
     setDupMessage('');
@@ -104,19 +102,40 @@ export function VehicleFuelModal({
     onChanged();
   };
 
-  const submit = async (allowDuplicate = false) => {
+  /**
+   * Send one fill. Returns the error, or null on success.
+   * A repeated-record refusal stores the body so the confirm dialog can
+   * send it again with the repeat allowed.
+   */
+  const sendFill = async (body: FuelBody): Promise<unknown> => {
+    setBusy(true);
+    setError(null);
+    try {
+      await postFill(body);
+      return null;
+    } catch (e) {
+      if (isDuplicateError(e)) {
+        setDupMessage(duplicateDialogText(e));
+        setDupBody(body);
+      } else {
+        setError(e instanceof Error ? e.message : 'Failed to save fuel fill');
+      }
+      return e;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submit = async () => {
     const litres = Number(form.litres);
     const amount = Number(form.amount);
     if (!form.expenseDate || !Number.isFinite(litres) || litres <= 0 || !Number.isFinite(amount) || amount <= 0) {
       setError('Date, litres and price are required.');
       return;
     }
-    setBusy(true);
-    setError(null);
     const odo = form.odometerKm === '' ? undefined : Number(form.odometerKm);
     if (odo != null && (!Number.isInteger(odo) || odo < 0)) {
       setError('Odometer must be a whole number of kilometres.');
-      setBusy(false);
       return;
     }
     const body: FuelBody = {
@@ -126,34 +145,15 @@ export function VehicleFuelModal({
       odometerKm: odo,
       description: form.description || undefined,
       paidFrom: canMoney ? form.paidFrom : 'OTHER',
-      ...(allowDuplicate ? { allowDuplicate: true } : {}),
     };
-    try {
-      await postFill(body);
-    } catch (e) {
-      if (isDuplicateError(e)) {
-        setDupMessage(e instanceof Error ? e.message : '');
-        setDupBody(body);
-      } else {
-        setError(e instanceof Error ? e.message : 'Failed to save fuel fill');
-      }
-    } finally {
-      setBusy(false);
-    }
+    await sendFill(body);
   };
 
-  /** Confirm-path resubmit: the refused fill body, plus allowDuplicate. */
+  /** Confirm path: send the stored body once more, with the repeat allowed. */
   const resubmitDuplicate = async () => {
     if (!dupBody) return;
-    try {
-      await postFill({ ...(dupBody as FuelBody), allowDuplicate: true });
-    } catch (e) {
-      if (isDuplicateError(e)) {
-        setDupMessage(e instanceof Error ? e.message : '');
-        return;
-      }
-      throw e;
-    }
+    const err = await sendFill({ ...(dupBody as FuelBody), allowDuplicate: true });
+    if (err && !isDuplicateError(err)) throw err;
   };
 
   // newest first for display; the km/L of a fill is the distance to the fill after it
@@ -168,10 +168,10 @@ export function VehicleFuelModal({
     <Modal title={`Fuel — ${vehicle.vehicleNo} (${vehicle.brandModel})`} onClose={onClose} wide>
       {dupBody && (
         <ConfirmDialog
-          title="This looks like the same fuel fill again"
+          title="This fuel fill is already on file"
           description={dupMessage}
-          confirmLabel="Add fill anyway"
-          onConfirm={() => resubmitDuplicate()}
+          confirmLabel="Add it again"
+          onConfirm={resubmitDuplicate}
           onClose={() => { setDupBody(null); setDupMessage(''); }}
         />
       )}
