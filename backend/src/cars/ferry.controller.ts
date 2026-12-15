@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UploadedFile, UploadedFiles, UseGuards, UseInterceptors } from '@nestjs/common';
+import { AnyFilesInterceptor, FileInterceptor } from '@nestjs/platform-express';
 import { Response } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
@@ -22,6 +22,17 @@ class FerryCorrectDto {
   @IsOptional() @IsInt() @Min(0) @Max(9_999_999) startOdoKm?: number;
   @IsOptional() @IsInt() @Min(0) @Max(9_999_999) endOdoKm?: number;
   /** D5: every correction carries a reason into the audit trail */
+  @IsString() @MinLength(2) @MaxLength(300) note!: string;
+}
+
+class FerryManualDto {
+  @IsString() driverId!: string;
+  @IsString() vehicleId!: string;
+  @IsOptional() @IsString() startedAt?: string;
+  @IsOptional() @IsString() endedAt?: string;
+  @IsOptional() @IsInt() @Min(0) @Max(9_999_999) startOdoKm?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(9_999_999) endOdoKm?: number;
+  /** D5: every manual entry carries a reason into the audit trail */
   @IsString() @MinLength(2) @MaxLength(300) note!: string;
 }
 
@@ -94,6 +105,36 @@ export class FerryController {
     res.setHeader('Content-Type', mime);
     res.setHeader('Cache-Control', 'private, max-age=60');
     res.sendFile(filePath);
+  }
+
+  /**
+   * Manual entry (backfill): a ferry run Administration records by hand —
+   * date, driver, car, kilo text and photos — for a run the driver never
+   * started in the bot. Multipart like the correction: `startFile` = departure
+   * photo, `endFile` = return photo (either optional; the kilo text and the
+   * note are never optional). Plain JSON works too (no photos).
+   */
+  @RequirePermissions(PERMISSIONS.FERRY_MANAGE)
+  @Post('manual')
+  @UseInterceptors(AnyFilesInterceptor({ limits: { fileSize: 5 * 1024 * 1024, files: 2 } }))
+  manual(
+    @Req() req,
+    @Body() dto: FerryManualDto,
+    @UploadedFiles() files?: Express.Multer.File[],
+  ) {
+    const num = (v: unknown) => (v == null || v === '' ? undefined : Number(v));
+    const startFile = (files ?? []).find((f) => f.fieldname === 'startFile');
+    const endFile = (files ?? []).find((f) => f.fieldname === 'endFile');
+    return this.ferry.createManual(
+      {
+        ...dto,
+        startOdoKm: num(dto.startOdoKm),
+        endOdoKm: num(dto.endOdoKm),
+        startPhoto: startFile?.buffer?.length ? { buffer: startFile.buffer, size: startFile.size } : undefined,
+        endPhoto: endFile?.buffer?.length ? { buffer: endFile.buffer, size: endFile.size } : undefined,
+      },
+      this.actor(req),
+    );
   }
 
   /**

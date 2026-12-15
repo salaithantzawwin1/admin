@@ -65,6 +65,13 @@ function isCorrectable(trip: { startedAt: string }) {
   return Date.now() - new Date(trip.startedAt).getTime() <= CORRECTION_DAYS * 86_400_000;
 }
 
+/** A backfill row: Administration created it by hand (FERRY_TRIP_MANUAL), so the
+ *  correctionNote starts with the Manual prefix the service stamps. The column
+ *  that shows corrections is where the requester asked to see it. */
+function isManual(trip: { correctionNote: string | null }) {
+  return (trip.correctionNote ?? '').startsWith('Manual entry:');
+}
+
 /** "3 h 12 min" — how long an OPEN trip has been waiting for its return leg. */
 function waitingFor(iso: string) {
   const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
@@ -227,7 +234,18 @@ export function FerryTripsPanel({
   const [error, setError] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
-  const [dialog, setDialog] = useState<'car' | 'km' | 'cancel' | 'end' | 'photo' | null>(null);
+  const [dialog, setDialog] = useState<'car' | 'km' | 'cancel' | 'end' | 'photo' | 'manual' | null>(null);
+  const [mDriver, setMDriver] = useState('');
+  const [mVehicle, setMVehicle] = useState('');
+  const [mOut, setMOut] = useState('');
+  const [mBack, setMBack] = useState('');
+  const [mStartKm, setMStartKm] = useState('');
+  const [mEndKm, setMEndKm] = useState('');
+  const [mStartFile, setMStartFile] = useState<File | null>(null);
+  const [mEndFile, setMEndFile] = useState<File | null>(null);
+  const [mNote, setMNote] = useState('');
+  const [mBusy, setMBusy] = useState(false);
+  const [mError, setMError] = useState('');
   const [photoStage, setPhotoStage] = useState<'START' | 'END'>('END');
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoNote, setPhotoNote] = useState('');
@@ -420,6 +438,55 @@ export function FerryTripsPanel({
     replaceTrip(saved);
   };
 
+  /**
+   * Manual entry (backfill): a run the driver never started in the bot.
+   * Multipart POST /cars/ferry/manual — kilo text, both times and the note
+   * are required; the two photos are optional (a backfill may have only the
+   * return picture, or none). On success the new trip joins the list on top.
+   */
+  const saveManual = async () => {
+    if (!mDriver || !mVehicle || !mOut || mStartKm.trim() === '' || mNote.trim().length < 2) return;
+    if (mEndKm.trim() !== '' && Number(mEndKm) < Number(mStartKm)) {
+      setMError('Return km cannot be less than start km.');
+      return;
+    }
+    setMBusy(true);
+    setMError('');
+    try {
+      const fd = new FormData();
+      fd.append('driverId', mDriver);
+      fd.append('vehicleId', mVehicle);
+      fd.append('startedAt', new Date(mOut).toISOString());
+      if (mBack) fd.append('endedAt', new Date(mBack).toISOString());
+      fd.append('startOdoKm', String(Number(mStartKm)));
+      if (mEndKm.trim() !== '') fd.append('endOdoKm', String(Number(mEndKm)));
+      fd.append('note', mNote.trim());
+      if (mStartFile) fd.append('startFile', mStartFile);
+      if (mEndFile) fd.append('endFile', mEndFile);
+      const res = await fetch('/api/cars/ferry/manual', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getToken() ?? ''}` },
+        body: fd,
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        const msg = Array.isArray(body?.message) ? body.message.join(', ') : body?.message;
+        throw new Error(msg || `Could not save the manual entry (${res.status})`);
+      }
+      const saved = (await res.json()) as FerryTrip;
+      toast('Manual ferry entry added — the change is recorded in the audit trail');
+      setDialog(null);
+      setMDriver(''); setMVehicle(''); setMOut(''); setMBack('');
+      setMStartKm(''); setMEndKm(''); setMStartFile(null); setMEndFile(null); setMNote('');
+      setRows((rs) => [saved, ...rs.filter((r) => r.id !== saved.id)]);
+      setTotal((n) => n + 1);
+    } catch (e) {
+      setMError(e instanceof Error ? e.message : 'Could not save the manual entry');
+    } finally {
+      setMBusy(false);
+    }
+  };
+
   return (
     <div>
       <Card className="p-4 mb-3">
@@ -465,6 +532,9 @@ export function FerryTripsPanel({
             </Select>
           </label>
           <div className="flex gap-2 ml-auto">
+            <Button onClick={() => { setMError(''); setDialog('manual'); }}>
+              + Manual trip
+            </Button>
             <Button
               variant="ghost"
               onClick={() => { setFrom(''); setTo(''); setDriverId(''); setVehicleId(''); setStatus(''); }}
@@ -492,7 +562,7 @@ export function FerryTripsPanel({
 
       {error && <div className="mb-3 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>}
 
-      <Table head={['Date', 'Driver', 'Car', 'Start km', 'End km', 'Distance', 'Status', 'Corrected']}>
+      <Table head={['Date', 'Driver', 'Car', 'Start km', 'End km', 'Distance', 'Status', 'Corrected / Manual']}>
         {rows.length === 0 && (
           <tr>
             <td colSpan={8}>
@@ -547,7 +617,11 @@ export function FerryTripsPanel({
             <td className="px-4 py-2.5 text-center">
               {/* a cancellation also stamps correctedAt/correctionNote — the
                   row already says CANCELLED, so it must not read as a correction */}
-              {t.correctedAt && t.status !== 'CANCELLED' && (
+              {isManual(t) && t.status !== 'CANCELLED' ? (
+                <Badge color="teal" title={`${fmtDateTime(t.correctedAt)} — ${t.correctionNote ?? ''}`.trim()}>
+                  ✏️ manual
+                </Badge>
+              ) : t.correctedAt && t.status !== 'CANCELLED' && (
                 <Badge color="orange" title={`${fmtDateTime(t.correctedAt)} — ${t.correctionNote ?? ''}`.trim()}>
                   ⚠️ corrected
                 </Badge>
@@ -665,7 +739,14 @@ export function FerryTripsPanel({
                 })}
               </div>
             )}
-            {opened.correctedAt && (
+            {isManual(opened) && (
+              <div className="text-xs text-teal-800 bg-teal-50 border border-teal-200 rounded-lg px-3 py-2">
+                ✏️ Manual entry {fmtDateTime(opened.correctedAt)}
+                {' — '}
+                {opened.correctionNote}
+              </div>
+            )}
+            {opened.correctedAt && !isManual(opened) && (
               <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                 {opened.status === 'CANCELLED' ? '✖️ Cancelled' : '⚠️ Corrected'} {fmtDateTime(opened.correctedAt)}
                 {' — '}
@@ -817,6 +898,82 @@ export function FerryTripsPanel({
               <Button variant="ghost" onClick={() => setDialog(null)} disabled={photoBusy}>Cancel</Button>
               <Button onClick={savePhoto} disabled={photoBusy || !photoFile || photoNote.trim().length < 2}>
                 {photoBusy ? 'Saving…' : 'Save photo'}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {dialog === 'manual' && (
+        <Modal title="Manual ferry entry (backfill)" onClose={() => setDialog(null)}>
+          <div className="space-y-3">
+            <p className="text-sm text-gray-600">
+              Record a ferry run that never happened in the bot — for example the driver used /ferry on another
+              car. The entry is marked <b>Manual</b> in the table and in the audit trail, with your note.
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs text-gray-500 block">
+                Driver *
+                <SearchPicker
+                  items={drivers}
+                  value={mDriver}
+                  onChange={setMDriver}
+                  keyOf={(d) => d.id}
+                  label={(d) => d.name}
+                  placeholder="Pick the driver"
+                  notFound="No driver matches."
+                />
+              </label>
+              <label className="text-xs text-gray-500 block">
+                Car *
+                <Select className="mt-1 w-full" value={mVehicle} onChange={(e) => setMVehicle(e.target.value)}>
+                  <option value="">Pick the car</option>
+                  {vehicles.map((v) => <option key={v.id} value={v.id}>{v.vehicleNo}</option>)}
+                </Select>
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs text-gray-500 block">
+                Date and time out *
+                <Input type="datetime-local" className="mt-1 w-full" value={mOut} onChange={(e) => setMOut(e.target.value)} />
+              </label>
+              <label className="text-xs text-gray-500 block">
+                Date and time back
+                <Input type="datetime-local" className="mt-1 w-full" value={mBack} onChange={(e) => setMBack(e.target.value)} />
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs text-gray-500 block">
+                Start km (text) *
+                <Input type="number" min="0" className="mt-1 w-full" value={mStartKm} onChange={(e) => setMStartKm(e.target.value)} placeholder="e.g. 180242" />
+              </label>
+              <label className="text-xs text-gray-500 block">
+                End km (text)
+                <Input type="number" min="0" className="mt-1 w-full" value={mEndKm} onChange={(e) => setMEndKm(e.target.value)} placeholder="Leave blank if still out" />
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs text-gray-500 block">
+                Start dashboard photo
+                <input type="file" accept="image/*" className="mt-1 block w-full text-sm" onChange={(e) => setMStartFile(e.target.files?.[0] ?? null)} />
+              </label>
+              <label className="text-xs text-gray-500 block">
+                Return dashboard photo
+                <input type="file" accept="image/*" className="mt-1 block w-full text-sm" onChange={(e) => setMEndFile(e.target.files?.[0] ?? null)} />
+              </label>
+            </div>
+            <label className="text-xs text-gray-500 block">
+              Why this entry is being added by hand (required — goes into the audit trail) *
+              <Input className="mt-1" value={mNote} onChange={(e) => setMNote(e.target.value)} placeholder="e.g. Driver used /ferry on another car this morning; this run was never started" />
+            </label>
+            {mError && <p className="text-sm text-red-600">{mError}</p>}
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="ghost" onClick={() => setDialog(null)} disabled={mBusy}>Cancel</Button>
+              <Button
+                onClick={saveManual}
+                disabled={mBusy || !mDriver || !mVehicle || !mOut || mStartKm.trim() === '' || mNote.trim().length < 2}
+              >
+                {mBusy ? 'Saving…' : 'Save manual entry'}
               </Button>
             </div>
           </div>

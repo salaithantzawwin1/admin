@@ -55,6 +55,25 @@ export interface FerryLegInput {
   photo?: { buffer: Buffer; size?: number };
 }
 
+/** Manual Ferry entry: Administration fills back a run the driver never started
+ *  in the bot (e.g. /ferry in Telegram on another car). The backfill's own proof
+ *  — date/time out and back, kilo text, photos, a note — all required by the
+ *  caller; here every field is optional so the same shape serves a CLOSED run
+ *  (end leg given) and an OPEN one still out (no end leg). */
+export interface FerryManualInput {
+  driverId?: string;
+  vehicleId?: string;
+  /** ISO date-time the car went out (Yangon wall time converted by the UI) */
+  startedAt?: string;
+  /** ISO date-time the car came back — omitted = still out (OPEN) */
+  endedAt?: string | null;
+  startOdoKm?: number | string | null;
+  endOdoKm?: number | string | null;
+  startPhoto?: { buffer: Buffer; size?: number };
+  endPhoto?: { buffer: Buffer; size?: number };
+  note: string;
+}
+
 export interface FerryCorrectInput extends FerryLegInput {
   vehicleId?: string;
   startOdoKm?: number | string | null;
@@ -183,7 +202,7 @@ export class FerryService {
         : '';
     const km = (n: number | null) => (n == null ? '' : String(n));
     const lines: string[] = [
-      ['Started', 'Ended', 'Driver', 'Car', 'Start km', 'End km', 'Distance km', 'Status', 'Note', 'Corrected at', 'Correction note']
+      ['Started', 'Ended', 'Driver', 'Car', 'Start km', 'End km', 'Distance km', 'Status', 'Note', 'Corrected at', 'Correction note', 'Manual']
         .map(esc)
         .join(','),
     ];
@@ -192,7 +211,7 @@ export class FerryService {
         [
           stamp(t.startedAt), stamp(t.endedAt), t.driver?.name ?? '', t.vehicle?.vehicleNo ?? '',
           km(t.startOdoKm), km(t.endOdoKm), km(distanceOf(t)), t.status, t.note ?? '',
-          stamp(t.correctedAt), t.correctionNote ?? '',
+          stamp(t.correctedAt), t.correctionNote ?? '', (t.correctionNote ?? '').startsWith('Manual entry:') ? 'Manual' : '',
         ].map(esc).join(','),
       );
     }
@@ -681,6 +700,214 @@ export class FerryService {
     if (!trip) throw new NotFoundException('Ferry trip not found');
     if (trip.driverId !== driverId) throw new ConflictException('That ferry trip belongs to another driver');
     return this.cancel(tripId, 'Cancelled by the driver', actor, { notifyDriver: false });
+  }
+
+  // ---------- Manual entry (backfill) ----------
+
+  /**
+   * Administration fills back a ferry run that never happened in the bot — the
+   * driver used /ferry on another car, the phone died, the run was driven but
+   * never registered. This is the ONLY way an Administration user creates a
+   * trip: the driver path (startForDriver) stays Telegram-only, so a backfill
+   * can never be mistaken for a driver start, and the row is marked Manual
+   * (correctedAt/correctionNote + the FERRY_TRIP_MANUAL audit) so the panel
+   * and the CSV say so wherever a correction is shown.
+   *
+   * Rules — the same evidence rules as the legs, written as one row:
+   *  - driver must exist and be in service (not ON_LEAVE / INACTIVE), car must
+   *    exist and be in service (ferryOffRoadReason);
+   *  - the window [out, back] must not overlap another ferry trip of the same
+   *    car or the same driver, nor a car assignment of the car in that window;
+   *  - start km is required (a backfill without it is a guess), end km >= start
+   *    km, and neither reading may sit below the car's last recorded return;
+   *  - when an end leg is given, the back time must not precede the out time;
+   *  - a photo pair may not be the same picture twice (SAME_PHOTO_REASON);
+   *  - the 30-day correction window applies to the OUT time, like correct().
+   * A run still out (no back time, no end leg) is created OPEN and holds the
+   * car + driver exactly like a bot start; a completed run is CLOSED with its
+   * endedAt, and the car's mileage learns its return reading.
+   */
+  async createManual(input: FerryManualInput, actor: FerryActor) {
+    const note = (input.note ?? '').trim();
+    if (note.length < 2) throw new BadRequestException('A manual entry needs a short note');
+    const driverId = (input.driverId ?? '').trim();
+    const vehicleId = (input.vehicleId ?? '').trim();
+    if (!driverId) throw new BadRequestException('Pick the driver for this manual entry');
+    if (!vehicleId) throw new BadRequestException('Pick the car for this manual entry');
+    const startKm = this.kmOf(input.startOdoKm);
+    if (startKm == null) throw new BadRequestException('Start km is required for a manual entry');
+    const endKm = this.kmOf(input.endOdoKm);
+    if (endKm != null && endKm < startKm) {
+      throw new BadRequestException(
+        'Return reading (' + endKm.toLocaleString() + ' km) cannot be less than the departure reading (' + startKm.toLocaleString() + ' km)',
+      );
+    }
+
+    const startedAt = input.startedAt ? new Date(input.startedAt) : new Date();
+    if (Number.isNaN(startedAt.getTime())) throw new BadRequestException('Date and time out must be a date and time');
+    this.assertInsideCorrectionWindow(startedAt);
+    let endedAt: Date | null = null;
+    if (input.endedAt) {
+      endedAt = new Date(input.endedAt);
+      if (Number.isNaN(endedAt.getTime())) throw new BadRequestException('Date and time back must be a date and time');
+      if (endedAt.getTime() < startedAt.getTime()) {
+        throw new BadRequestException('The return time cannot be before the departure time');
+      }
+    }
+    // No back time but a return reading (or photo) was typed: the run came back,
+    // just un-stamped — close it at the save moment rather than invent a time.
+    const closed = endedAt != null || endKm != null || !!input.endPhoto?.buffer?.length;
+    const endStamp = endedAt ?? (closed ? new Date() : null);
+
+    const [driver, vehicle] = await Promise.all([
+      this.prisma.driver.findUnique({
+        where: { id: driverId },
+        select: { id: true, name: true, status: true },
+      }),
+      this.prisma.vehicle.findUnique({
+        where: { id: vehicleId },
+        select: { id: true, vehicleNo: true, brandModel: true, status: true },
+      }),
+    ]);
+    if (!driver) throw new NotFoundException('Driver not found');
+    if (!vehicle) throw new NotFoundException('Vehicle not found');
+    if (driver.status === 'ON_LEAVE' || driver.status === 'INACTIVE') {
+      throw new ConflictException(
+        driver.name + ' is ' + driver.status + ' — a manual entry needs a driver in service',
+      );
+    }
+    const offRoad = ferryOffRoadReason(vehicle.status);
+    if (offRoad) throw new ConflictException(vehicle.vehicleNo + ' ' + offRoad + ' — pick a car that is in service');
+
+    // one car, one driver, one window: a backfill sits in the past, so "no live
+    // trip right now" is not the rule — the run's own window must be free.
+    const windowTo = endStamp ?? startedAt;
+    const [carRide, carTrip, driverTrip, driverRide] = await Promise.all([
+      this.prisma.carAssignment.findFirst({
+        where: {
+          vehicleId,
+          assignedAt: { lt: windowTo },
+          OR: [{ releasedAt: null }, { releasedAt: { gt: startedAt } }],
+        },
+        select: { id: true },
+      }),
+      this.prisma.ferryTrip.findFirst({
+        where: {
+          vehicleId,
+          status: { not: 'CANCELLED' },
+          startedAt: { lt: windowTo },
+          OR: [{ endedAt: null }, { endedAt: { gt: startedAt } }],
+        },
+        select: { id: true, startedAt: true },
+      }),
+      this.prisma.ferryTrip.findFirst({
+        where: {
+          driverId,
+          status: { not: 'CANCELLED' },
+          startedAt: { lt: windowTo },
+          OR: [{ endedAt: null }, { endedAt: { gt: startedAt } }],
+        },
+        select: { id: true, startedAt: true },
+      }),
+      this.prisma.carAssignment.findFirst({
+        where: {
+          driverId,
+          assignedAt: { lt: windowTo },
+          OR: [{ releasedAt: null }, { releasedAt: { gt: startedAt } }],
+        },
+        select: { id: true },
+      }),
+    ]);
+    if (carRide) throw new ConflictException(vehicle.vehicleNo + ' was out on an assignment in that window — pick another car or time');
+    if (carTrip) {
+      throw new ConflictException(
+        vehicle.vehicleNo + ' already has a ferry trip in that window (started ' + carTrip.startedAt.toISOString().slice(0, 16).replace('T', ' ') + ') — pick another car or time',
+      );
+    }
+    if (driverTrip) {
+      throw new ConflictException(
+        driver.name + ' already has a ferry trip in that window (started ' + driverTrip.startedAt.toISOString().slice(0, 16).replace('T', ' ') + ') — pick another driver or time',
+      );
+    }
+    if (driverRide) throw new ConflictException(driver.name + ' was out on an assignment in that window — pick another driver or time');
+
+    // the readings may not undercut what the car already recorded (R26, like correct())
+    const baseline = await this.lastReading(vehicleId, '');
+    if (baseline) {
+      for (const [label, km] of [['Departure', startKm], ['Return', endKm]] as Array<[string, number | null]>) {
+        if (km != null && km < baseline.km) {
+          throw new BadRequestException(
+            label + ' reading (' + km.toLocaleString() + ' km) is below the car\'s last reading (' + baseline.km.toLocaleString() + ' km) — correct that other trip instead',
+          );
+        }
+      }
+    }
+
+    // the duplicate trap, backfilled: the pair may not be one picture twice
+    if (input.startPhoto?.buffer?.length && input.endPhoto?.buffer?.length) {
+      const type = sniffImageType(input.endPhoto.buffer);
+      if (type && samePhoto(photoFingerprint(input.endPhoto.buffer, type.mime), photoFingerprint(input.startPhoto.buffer, sniffImageType(input.startPhoto.buffer)?.mime ?? type.mime))) {
+        throw new BadRequestException(SAME_PHOTO_REASON);
+      }
+    }
+    const storedStart = input.startPhoto?.buffer?.length ? await this.storePhoto(input.startPhoto, null, null) : null;
+    const storedEnd = input.endPhoto?.buffer?.length ? await this.storePhoto(input.endPhoto, null, storedStart) : null;
+
+    const now = new Date();
+    const stampNote = 'Manual entry: ' + note;
+    const trip = await this.prisma.ferryTrip.create({
+      data: {
+        driverId,
+        vehicleId,
+        status: closed ? 'CLOSED' : 'OPEN',
+        startedAt,
+        startOdoKm: startKm,
+        startOdoPhoto: storedStart,
+        startOdoAt: storedStart ? startedAt : null,
+        endedAt: endStamp,
+        endOdoKm: endKm,
+        endOdoPhoto: storedEnd,
+        lastActivityAt: now,
+        // the Manual mark: the panel's Corrected column and the CSV read
+        // correctedAt/correctionNote, so a backfill shows there, never silently
+        correctedById: actor.userId ?? null,
+        correctedAt: now,
+        correctionNote: stampNote,
+        note: stampNote,
+      },
+    });
+
+    if (closed) {
+      if (endKm != null) await this.bumpMileage(vehicleId, endKm);
+    } else {
+      // still out: hold the car and the driver like a bot start does
+      await this.prisma.vehicle.update({ where: { id: vehicleId }, data: { status: 'IN_USE' } }).catch(() => undefined);
+      await this.prisma.driver.update({ where: { id: driverId }, data: { status: 'ON_TRIP' } }).catch(() => undefined);
+    }
+
+    await this.audit.log({
+      userId: actor.userId,
+      username: actor.username,
+      action: 'FERRY_TRIP_MANUAL',
+      module: 'CARS',
+      recordId: trip.id,
+      newValue: {
+        manual: true,
+        driverId,
+        driverName: driver.name,
+        vehicleId,
+        vehicleNo: vehicle.vehicleNo,
+        startedAt,
+        endedAt: endStamp,
+        startOdoKm: startKm,
+        endOdoKm: endKm,
+        startPhoto: !!storedStart,
+        endPhoto: !!storedEnd,
+        status: closed ? 'CLOSED' : 'OPEN',
+        note,
+      },
+    });
+    return this.getOne(trip.id);
   }
 
   // ---------- Administration ----------
