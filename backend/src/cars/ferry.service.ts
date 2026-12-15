@@ -1316,7 +1316,7 @@ export class FerryService {
         select: { endOdoKm: true, endOdoAt: true },
       }),
       this.prisma.ferryTrip.findFirst({
-        where: { vehicleId, id: { not: excludeTripId }, status: 'CLOSED', endOdoKm: { not: null } },
+        where: { vehicleId, ...(excludeTripId ? { id: { not: excludeTripId } } : {}), status: 'CLOSED', endOdoKm: { not: null } },
         orderBy: { endedAt: 'desc' },
         select: { endOdoKm: true, endedAt: true },
       }),
