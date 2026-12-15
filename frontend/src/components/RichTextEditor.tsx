@@ -324,9 +324,23 @@ export function RichTextEditor({
     // (e.g. "AMS သို့ ဝင်ရောက်ခြင်း" on :80: ol, figure, ol). The second
     // list then restarts at 1 on save. Continue its numbering from the
     // list above the figure so a plain re-save fixes the page.
+    // Walk siblings outward past empty markers (<p></p>, wrapper divs):
+    // the :80 login page is ol, div(figure + p), ol — the figure's own
+    // siblings are not the lists.
+    const nearestList = (from: Element | null, dir: 'prev' | 'next') => {
+      let el: Element | null = from;
+      while (el) {
+        if (el.tagName === 'OL' || el.tagName === 'UL') return el;
+        if ((el.textContent ?? '').trim().length > 0) return null;
+        el = dir === 'prev' ? el.previousElementSibling : el.nextElementSibling;
+      }
+      return null;
+    };
     for (const fig of [...doc.querySelectorAll('figure')]) {
-      const prev = fig.previousElementSibling;
-      const next = fig.nextElementSibling;
+      const prev = nearestList(fig.previousElementSibling, 'prev')
+        ?? nearestList(fig.parentElement?.previousElementSibling ?? null, 'prev');
+      const next = nearestList(fig.nextElementSibling, 'next')
+        ?? nearestList(fig.parentElement?.nextElementSibling ?? null, 'next');
       if (prev?.tagName === 'OL' && next?.tagName === 'OL'
         && next.querySelector(':scope > li')) {
         const base = Number(prev.getAttribute('start') ?? '1') || 1;
