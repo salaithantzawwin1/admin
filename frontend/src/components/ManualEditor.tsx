@@ -365,7 +365,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
             <div className="mb-1">
               <span className="text-xs font-medium text-gray-600">Content</span>
             </div>
-            <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} links emoji fonts colors fontSizes insertImage onImageFile={(f) => void upload(f)} />
+            <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} links emoji fonts colors fontSizes insertImage onImageFile={(f) => upload(f)} />
           </div>
           <aside className={`min-w-0 ${layoutMode === 'editor' ? 'hidden' : ''}`} aria-label="Live preview">
               <div className="rounded-lg border border-gray-200 bg-gray-50/60 p-3">

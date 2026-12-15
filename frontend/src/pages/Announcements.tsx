@@ -1611,7 +1611,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
                 <div className="text-xs text-gray-500 mb-1">Message *</div>
                 {/* onImageSrc omitted: the editor mints preview tickets itself (D15-16),
     so a picture already in the body previews here too. */}
-<RichTextEditor value={form.content} onChange={(html) => setForm((f) => ({ ...f, content: html }))} apiRef={editorApi} links emoji fontSizes insertImage onImageFile={(f) => void pasteImage(f)} />
+<RichTextEditor value={form.content} onChange={(html) => setForm((f) => ({ ...f, content: html }))} apiRef={editorApi} links emoji fontSizes insertImage onImageFile={(f) => pasteImage(f)} />
                 <div className="text-xs text-gray-400 mt-1">Bold, italic, underline, headings, lists, and alignment are supported — paste or drop a picture to insert it. Telegram shows plain text.</div>
               </div>
               <div className="grid grid-cols-2 gap-3">

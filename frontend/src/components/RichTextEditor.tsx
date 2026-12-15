@@ -211,7 +211,7 @@ export function RichTextEditor({
    * attachment paths — the browser default embeds the picture as a data:
    * URL, which the server drops and which blows the body size limit first.
    */
-  onImageFile?: (file: File) => void;
+  onImageFile?: (file: File) => void | Promise<void>;
   /**
    * Show the toolbar "Insert image" button, which opens the file picker and
    * feeds the chosen file to onImageFile (manual + announcements pass it).
@@ -766,6 +766,23 @@ export function RichTextEditor({
       .filter((f): f is File => !!f);
   };
 
+  // Paste/drop can carry several pictures at once. Upload + insert is async
+  // in the caller, so launching every file at once let a small/fast upload
+  // finish (and insert) before a large/slow one started earlier — the
+  // pictures landed out of order. Chain the files through one promise so
+  // they upload and insert strictly in the order they were pasted, each at
+  // the caret the previous insert left behind.
+  const imageQueue = useRef<Promise<void>>(Promise.resolve());
+  const queueImageFiles = (files: File[]) => {
+    if (!onImageFile) return;
+    saveSelection();
+    for (const f of files) {
+      imageQueue.current = imageQueue.current
+        .then(() => onImageFile(f))
+        .catch(() => { /* the caller has already reported the failure */ });
+    }
+  };
+
   // Escape/Delete/Backspace for a selected picture. Runs on the wrapper
   // div (not the contentEditable): typing in the Caption box (or picking a
   // Font) must never delete the image.
@@ -1053,7 +1070,7 @@ export function RichTextEditor({
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 e.target.value = '';
-                if (f) onImageFile(f);
+                if (f) queueImageFiles([f]);
               }}
             />
             <ToolBtn label="🖼" title="Insert image" onClick={openImagePicker} />
@@ -1161,13 +1178,13 @@ export function RichTextEditor({
         role="textbox"
         aria-multiline="true"
         className="px-3 py-2 text-sm text-gray-800 outline-none rich-content"
-        style={{ minHeight }}
+        style={{ minHeight, maxHeight: '60vh', overflowY: 'auto' }}
         onPaste={(e) => {
           if (!onImageFile) return;
           const files = imageFilesFrom(e.clipboardData);
           if (!files.length) return;
           e.preventDefault();
-          files.forEach((f) => onImageFile(f));
+          queueImageFiles(files);
         }}
         onDragOver={(e) => { if (onImageFile) e.preventDefault(); }}
         onDrop={(e) => {
@@ -1175,7 +1192,7 @@ export function RichTextEditor({
           const files = imageFilesFrom(e.dataTransfer);
           if (!files.length) return;
           e.preventDefault();
-          files.forEach((f) => onImageFile(f));
+          queueImageFiles(files);
         }}
         onInput={() => { saveSelection(); emit(); }}
         onBlur={emit}
