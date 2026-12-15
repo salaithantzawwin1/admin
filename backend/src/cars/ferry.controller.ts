@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, R
 import { AnyFilesInterceptor, FileInterceptor } from '@nestjs/platform-express';
 import { Response } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RequirePermissions } from '../auth/permissions.guard';
@@ -16,10 +17,21 @@ import { FerryService } from './ferry.service';
  * through here — it calls FerryService directly (R30). The photo route is the
  * same shape as `cars.controller.ts` `assignments/:id/odometer/:stage/photo`.
  */
+
+/** Multipart fields arrive as strings: '' is a cleared field (no value), a
+ *  numeric string is the number. JSON callers already send numbers. */
+const toKmNumber = (value: unknown): number | undefined => {
+  if (value == null || value === '') return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : (value as number);
+};
+
 class FerryCorrectDto {
   /** the car the trip actually used — omitted leaves it unchanged */
   @IsOptional() @IsString() vehicleId?: string;
+  @Transform(({ value }) => toKmNumber(value))
   @IsOptional() @IsInt() @Min(0) @Max(9_999_999) startOdoKm?: number;
+  @Transform(({ value }) => toKmNumber(value))
   @IsOptional() @IsInt() @Min(0) @Max(9_999_999) endOdoKm?: number;
   /** D5: every correction carries a reason into the audit trail */
   @IsString() @MinLength(2) @MaxLength(300) note!: string;
@@ -30,7 +42,9 @@ class FerryManualDto {
   @IsString() vehicleId!: string;
   @IsOptional() @IsString() startedAt?: string;
   @IsOptional() @IsString() endedAt?: string;
+  @Transform(({ value }) => toKmNumber(value))
   @IsOptional() @IsInt() @Min(0) @Max(9_999_999) startOdoKm?: number;
+  @Transform(({ value }) => toKmNumber(value))
   @IsOptional() @IsInt() @Min(0) @Max(9_999_999) endOdoKm?: number;
   /** D5: every manual entry carries a reason into the audit trail */
   @IsString() @MinLength(2) @MaxLength(300) note!: string;
