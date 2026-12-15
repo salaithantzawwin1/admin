@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { NavGlyph, type NavIconName } from '../components/NavIcons';
-import { api, ApiError, getToken, hasPermission } from '../api';
+import { api, ApiError, getToken, hasPermission, isDuplicateError, duplicateDialogText } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
@@ -247,6 +247,16 @@ export default function Inventory() {
   const [requestQty, setRequestQty] = useState(1);
   const [requestNote, setRequestNote] = useState('');
 
+  // issue-to-asset modal: item is preselected, pick the asset + quantity
+  const [issueFor, setIssueFor] = useState<Item | null>(null);
+  const [issueAssets, setIssueAssets] = useState<{ id: string; assetCode: string; name: string }[]>([]);
+  const [issueForm, setIssueForm] = useState({ assetId: '', quantity: 1, note: '' });
+  const [issueBusy, setIssueBusy] = useState(false);
+  const [issueError, setIssueError] = useState('');
+  /** The exact issue body the server refused as a duplicate (409). */
+  const [issueDupBody, setIssueDupBody] = useState<Record<string, unknown> | null>(null);
+  const [issueDupMessage, setIssueDupMessage] = useState('');
+
   // multi-item cart for the "new request" flow
   const [cart, setCart] = useState<Record<string, number>>({});
   const [cartNote, setCartNote] = useState('');
@@ -315,6 +325,61 @@ export default function Inventory() {
   const [imageRemove, setImageRemove] = useState(false);
   const [imgBusy, setImgBusy] = useState(false);
   const [imgError, setImgError] = useState('');
+
+  const openIssue = async (item: Item) => {
+    setIssueFor(item);
+    setIssueError('');
+    setIssueDupBody(null);
+    setIssueDupMessage('');
+    setIssueForm({ assetId: '', quantity: 1, note: '' });
+    if (issueAssets.length === 0) {
+      try {
+        setIssueAssets(await api<{ id: string; assetCode: string; name: string }[]>('/assets'));
+      } catch {
+        setIssueAssets([]);
+      }
+    }
+  };
+
+  const sendIssue = async (body: Record<string, unknown>): Promise<unknown> => {
+    if (!issueFor) return null;
+    setIssueError('');
+    setIssueBusy(true);
+    try {
+      await api(`/inventory/items/${issueFor.id}/issue-to-asset`, { method: 'POST', body });
+      setIssueDupBody(null);
+      setIssueDupMessage('');
+      setIssueFor(null);
+      toast('Stock issued to asset');
+      load();
+      return null;
+    } catch (e) {
+      if (isDuplicateError(e)) {
+        setIssueDupMessage(duplicateDialogText(e));
+        setIssueDupBody(body);
+      } else {
+        setIssueError(e instanceof Error ? e.message : 'Failed to issue stock');
+      }
+      return e;
+    } finally {
+      setIssueBusy(false);
+    }
+  };
+
+  const submitIssue = () => {
+    if (!issueFor || !issueForm.assetId || !(issueForm.quantity > 0)) return;
+    void sendIssue({
+      assetId: issueForm.assetId,
+      quantity: issueForm.quantity,
+      note: issueForm.note.trim() || undefined,
+    });
+  };
+
+  const resubmitIssueDuplicate = async () => {
+    if (!issueDupBody) return;
+    const err = await sendIssue({ ...issueDupBody, allowDuplicate: true });
+    if (err && !isDuplicateError(err)) throw err;
+  };
 
   const itemsLatest = useLatestRequest(); // only the newest item load may write the lists
   const spendLatest = useLatestRequest(); // only the newest spend month may write the chart
@@ -992,13 +1057,13 @@ export default function Inventory() {
                       </button>
                       {canManage && (
                         <>
-                          <Link
-                            to="/spend"
+                          <button
                             className="text-gray-500 hover:underline mr-3"
-                            title="Issue to an asset happens on Spend Entry (one place — no double entry)"
+                            title="Issue stock to a fixed asset (spend entry can also do this)"
+                            onClick={() => void openIssue(i)}
                           >
                             Issue
-                          </Link>
+                          </button>
                           <button className="text-gray-500 hover:underline" title="Stock ledger — who issued/received, when, what" onClick={() => openHistory(i)}>Ledger</button>
                         </>
                       )}
@@ -2185,6 +2250,42 @@ export default function Inventory() {
           }}
           onClose={() => setDeletingItem(null)}
         />
+      )}
+
+      {/* issue-to-asset modal (§14/§24) — stock handed to a fixed asset */}
+      {issueFor && (
+        <Modal title={`Issue to asset — ${issueFor.code} ${issueFor.name}`} onClose={() => { setIssueFor(null); setIssueDupBody(null); setIssueDupMessage(''); }} error={issueError || null}>
+          {issueDupBody && (
+            <ConfirmDialog
+              title="This stock issue is already on file"
+              description={issueDupMessage}
+              confirmLabel="Issue it again"
+              onConfirm={resubmitIssueDuplicate}
+              onClose={() => { setIssueDupBody(null); setIssueDupMessage(''); }}
+            />
+          )}
+          <div className="grid gap-3">
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Asset</label>
+              <Select value={issueForm.assetId} onChange={(e) => setIssueForm({ ...issueForm, assetId: e.target.value })}>
+                <option value="">— choose asset —</option>
+                {issueAssets.map((a) => <option key={a.id} value={a.id}>{a.assetCode} · {a.name}</option>)}
+              </Select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Quantity (balance {issueFor.balance} {issueFor.unit})</label>
+              <Input type="number" min={1} value={issueForm.quantity} onChange={(e) => setIssueForm({ ...issueForm, quantity: Number(e.target.value) })} />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Note</label>
+              <Input value={issueForm.note} onChange={(e) => setIssueForm({ ...issueForm, note: e.target.value })} placeholder="e.g. Toner swap" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 mt-4">
+            <Button variant="ghost" onClick={() => setIssueFor(null)}>Cancel</Button>
+            <Button disabled={issueBusy || !issueForm.assetId || !(issueForm.quantity > 0)} onClick={submitIssue}>{issueBusy ? 'Issuing…' : 'Issue stock'}</Button>
+          </div>
+        </Modal>
       )}
 
       {/* ledger drawer — Who / When / What for every stock movement */}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api, hasPermission } from '../api';
+import { api, hasPermission, isDuplicateError, duplicateDialogText } from '../api';
 import { PageHeader, Card, Button, Input, Select, Table, Empty, Badge } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -132,6 +132,9 @@ export default function Maintenance() {
   const [dueOnly, setDueOnly] = useState(false);
 
   const [recordForm, setRecordForm] = useState<RecordForm | null>(null);
+  /** The exact edit body the server refused as a duplicate (409). */
+  const [recordDupBody, setRecordDupBody] = useState<Record<string, unknown> | null>(null);
+  const [recordDupMessage, setRecordDupMessage] = useState('');
   const [scheduleForm, setScheduleForm] = useState<typeof emptySchedule | null>(null);
   const [toDelete, setToDelete] = useState<{ kind: 'record' | 'schedule'; id: string; label: string } | null>(null);
   // "Mark done" writes a service record and rolls the due date forward, so it
@@ -213,7 +216,31 @@ export default function Maintenance() {
       toast('Service record updated');
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to save the record');
+      if (isDuplicateError(e)) {
+        setRecordDupMessage(duplicateDialogText(e));
+        setRecordDupBody(body);
+      } else {
+        setError(e instanceof Error ? e.message : 'Failed to save the record');
+      }
+    }
+  };
+
+  /** Confirm path: re-send the refused edit once, with the repeat allowed. */
+  const resubmitRecordDuplicate = async () => {
+    if (!recordForm || !recordDupBody) return;
+    try {
+      await api(`/maintenance/records/${recordForm.id}`, { method: 'PATCH', body: { ...recordDupBody, allowDuplicate: true } });
+      setRecordDupBody(null);
+      setRecordDupMessage('');
+      setRecordForm(null);
+      toast('Service record updated');
+      await load();
+    } catch (e) {
+      if (isDuplicateError(e)) {
+        setRecordDupMessage(duplicateDialogText(e));
+      } else {
+        throw e;
+      }
     }
   };
 
@@ -449,10 +476,19 @@ export default function Maintenance() {
       {recordForm && (
         <Modal
           title="Edit service record"
-          onClose={() => setRecordForm(null)}
+          onClose={() => { setRecordForm(null); setRecordDupBody(null); setRecordDupMessage(''); }}
           error={error}
           wide
         >
+          {recordDupBody && (
+            <ConfirmDialog
+              title="This edit matches another service"
+              description={recordDupMessage}
+              confirmLabel="Save it anyway"
+              onConfirm={resubmitRecordDuplicate}
+              onClose={() => { setRecordDupBody(null); setRecordDupMessage(''); }}
+            />
+          )}
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-gray-500 mb-1">Asset</label>

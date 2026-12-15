@@ -117,14 +117,29 @@ export async function api<T = unknown>(
  * The text after the colon names the record on file.
  */
 export function isDuplicateError(e: unknown): boolean {
-  return e instanceof ApiError && e.status === 409 && /already recorded/i.test(e.message);
+  if (!(e instanceof ApiError) || e.status !== 409) return false;
+  // Spend Entry / fuel / stock messages say "already recorded"; the
+  // maintenance edit guard says the edit "would make the job identical to".
+  return /already recorded/i.test(e.message) || /would make the job identical/i.test(e.message);
 }
 
 /** Plain dialog text for that refusal. Drops the retry instruction. */
 export function duplicateDialogText(e: unknown): string {
   const raw = e instanceof Error ? e.message : '';
+  // maintenance edit: "This edit would make the job identical to MRC-…: 50,000 on …"
+  const editMatch = raw.match(/identical to ([^:]+):\s*(.*?)\.?\s*If it is a genuinely separate.*$/s);
+  if (editMatch) {
+    return `This edit would make the job the same as ${editMatch[1].trim()}: ${editMatch[2].trim()}. Save it again only if this is a genuinely separate job.`;
+  }
   const detail = raw.split(':')[1]?.trim().replace(/\. If it is a genuinely separate.*$/, '') ?? '';
-  const noun = /fuel fill/i.test(raw.split(':')[0] ?? '') ? 'fuel fill' : 'spend';
+  const head = raw.split(':')[0] ?? '';
+  // stock issues: "…the same stock issue already recorded: 2 x ITM-… today"
+  if (/stock issue/i.test(head)) {
+    return detail
+      ? `This stock issue is already on file: ${detail}. Issue it again only if these units were truly handed over a second time today.`
+      : `This stock issue is already on file. Issue it again only if these units were truly handed over a second time today.`;
+  }
+  const noun = /fuel fill/i.test(head) ? 'fuel fill' : 'spend';
   return detail
     ? `This ${noun} is already on file: ${detail}. Record it again only if this is a new, separate ${noun}.`
     : `This ${noun} is already on file. Record it again only if this is a new, separate ${noun}.`;
