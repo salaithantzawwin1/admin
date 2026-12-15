@@ -11,7 +11,7 @@
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates } from '../src/settings/driver-templates';
+import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal } from '../src/settings/driver-templates';
 import { fillTemplate } from '../src/settings/odo-reject-templates';
 import { TelegramConfigService } from '../src/settings/telegram-config.service';
 
@@ -129,12 +129,26 @@ async function main() {
     assert.strictEqual(after.driverTemplates.ferryNoCars, DEFAULT_DRIVER_TEMPLATES.ferryNoCars);
   });
 
+  await test('merge: current row wins, old row fills gaps, built-in fills the rest', () => {
+    const merged = mergeLegacyRefusal(
+      { rejectBelowDeparture: 'NEW {km}', rejectGeneric: '   ' },
+      { rejectBelowDeparture: 'OLD', rejectGeneric: 'OLD GEN', rejectBelowLastReturn: 'OLD RET' },
+    );
+    assert.strictEqual(merged.rejectBelowDeparture, 'NEW {km}');
+    assert.strictEqual(merged.rejectBelowLastReturn, 'OLD RET');
+    assert.strictEqual(merged.rejectGeneric, 'OLD GEN');
+    assert.strictEqual(merged.askReadyHead, DEFAULT_DRIVER_TEMPLATES.askReadyHead);
+    assert.deepStrictEqual(mergeLegacyRefusal(null, null), DEFAULT_DRIVER_TEMPLATES);
+  });
+
   await test('source pins: both services resolve wording via the template loaders', () => {
     const dir = path.join(__dirname, '..', 'src');
     const tg = fs.readFileSync(path.join(dir, 'telegram', 'telegram.service.ts'), 'utf8');
     const ferry = fs.readFileSync(path.join(dir, 'cars', 'ferry-telegram.service.ts'), 'utf8');
     assert.ok(tg.includes('driverTemplates()'), 'telegram loader present');
     assert.ok(tg.includes('DRIVER_TEMPLATES_KEY'), 'telegram reads the settings key');
+    assert.ok(tg.includes('mergeLegacyRefusal'), 'bot loader merges the old refusal row');
+    assert.ok(tg.includes('ODO_REJECT_KEY'), 'bot loader reads the old refusal row');
     assert.ok(ferry.includes('DRIVER_TEMPLATES_KEY'), 'ferry reads the settings key');
     const reminders = fs.readFileSync(path.join(dir, 'cars', 'ferry-reminders.service.ts'), 'utf8');
     assert.ok(reminders.includes('DRIVER_TEMPLATES_KEY'), 'ferry reminders read the settings key');

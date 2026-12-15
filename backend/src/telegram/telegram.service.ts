@@ -10,7 +10,8 @@ import { yangonShort, yangonClock } from '../util/yangon-time';
 import { ODO_FILE_TTL_MS, ODO_PENDING_DIR, odoPath } from '../cars/odometer-files';
 import { SAME_PHOTO_REASON } from '../cars/odometer-capture.service';
 import { fillTemplate } from '../settings/odo-reject-templates';
-import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
+import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
+import { ODO_REJECT_KEY, type OdoRejectTemplates } from '../settings/odo-reject-templates';
 
 /**
  * Telegram driver-notification bot (Plan: Car assignment → Noted/Arrived/Back flow).
@@ -2290,15 +2291,28 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return true;
   }
 
-  /** Driver ask/record/cancel wording from system_settings (Settings -> Driver Messages); built-in when unset. */
+  /** Driver ask/record/cancel wording from system_settings (Settings -> Driver Messages); built-in when unset.
+   *  Reads both rows in one call and folds the old refusal row in with the same
+   *  rule Settings uses (mergeLegacyRefusal), so the bot never speaks older words
+   *  than the screen shows. */
   private lastDriverTplCheck = 0;
   private cachedDriverTpl: DriverTemplates | null = null;
   private async driverTemplates(): Promise<DriverTemplates> {
     const now = Date.now();
     if (!this.cachedDriverTpl || now - this.lastDriverTplCheck > CONFIG_REFRESH_MS) {
       try {
-        const row = await this.prisma.systemSetting.findUnique({ where: { key: DRIVER_TEMPLATES_KEY } });
-        this.cachedDriverTpl = normalizeDriverTemplates(row?.value ? (JSON.parse(row.value) as Partial<DriverTemplates>) : null);
+        const rows = await this.prisma.systemSetting.findMany({ where: { key: { in: [DRIVER_TEMPLATES_KEY, ODO_REJECT_KEY] } } });
+        const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+        let current: Partial<DriverTemplates> | null = null;
+        try { current = map[DRIVER_TEMPLATES_KEY] ? (JSON.parse(map[DRIVER_TEMPLATES_KEY]) as Partial<DriverTemplates>) : null; } catch { current = null; }
+        let legacy: Partial<OdoRejectTemplates> | null = null;
+        try { legacy = map[ODO_REJECT_KEY] ? (JSON.parse(map[ODO_REJECT_KEY]) as Partial<OdoRejectTemplates>) : null; } catch { legacy = null; }
+        this.cachedDriverTpl = mergeLegacyRefusal(current, legacy ? {
+          rejectBelowDeparture: legacy.belowDeparture,
+          rejectBelowLastReturn: legacy.belowLastReturn,
+          rejectGeneric: legacy.generic,
+          rejectSamePhotoCar: legacy.samePhoto,
+        } : null);
         this.lastDriverTplCheck = now;
       } catch { /* keep last known wording */ }
     }

@@ -4,7 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { TelegramService } from '../telegram/telegram.service';
 import { Actor } from '../org/org.service';
 import { normalizeOdoReject, ODO_REJECT_KEY, type OdoRejectTemplates } from './odo-reject-templates';
-import { normalizeDriverTemplates, DRIVER_TEMPLATES_KEY, type DriverTemplates } from './driver-templates';
+import { normalizeDriverTemplates, mergeLegacyRefusal, DRIVER_TEMPLATES_KEY, type DriverTemplates } from './driver-templates';
 export interface TelegramConfig {
   /** masked for display — the real token never leaves the server */
   botToken: string;
@@ -63,23 +63,24 @@ export class TelegramConfigService {
     try { storedDriver = map[DRIVER_TEMPLATES_KEY] ? (JSON.parse(map[DRIVER_TEMPLATES_KEY]) as Partial<DriverTemplates>) : null; } catch { storedDriver = null; }
     // Legacy odo-reject row (Settings -> Telegram, before the move to Driver
     // Messages): fold its custom refusal wording into the driver templates so
-    // nothing an admin saved is lost. Driver-templates values win field-by-field.
-    if (stored) {
-      const legacy: Partial<DriverTemplates> = {
+    // nothing an admin saved is lost. mergeLegacyRefusal is the one rule;
+    // the bot loader uses it too.
+    const effectiveDriver = mergeLegacyRefusal(
+      storedDriver,
+      stored ? {
         rejectBelowDeparture: stored.belowDeparture,
         rejectBelowLastReturn: stored.belowLastReturn,
         rejectGeneric: stored.generic,
         rejectSamePhotoCar: stored.samePhoto,
-      };
-      storedDriver = { ...legacy, ...(storedDriver ?? {}) };
-    }
+      } : null,
+    );
     return {
       botToken: maskToken(token),
       botTokenSet: token !== '',
       enabled: map['telegram.enabled'] === 'true',
       webUrl: map['telegram.web_url'] ?? '',
-      odoReject: odoRejectLegacyView(normalizeDriverTemplates(storedDriver)),
-      driverTemplates: normalizeDriverTemplates(storedDriver),
+      odoReject: odoRejectLegacyView(effectiveDriver),
+      driverTemplates: effectiveDriver,
     };
   }
 

@@ -25,9 +25,9 @@
  *
  * NOTE: odo-reject-templates.ts stays only for fillTemplate (all
  * services import it) and the legacy row key; the default refusal
- * wording now lives HERE. The legacy odo-reject settings row is folded
- * into the driver-templates row by TelegramConfigService, so saved
- * refusal wording is never lost.
+ * wording now lives HERE. TelegramConfigService and the bot loader
+ * both fold the legacy odo-reject row in (mergeLegacyRefusal below),
+ * so saved refusal wording is never lost.
  */
 
 export interface DriverTemplates {
@@ -165,6 +165,24 @@ function cleanTpl(v: unknown, fallback: string): string {
 }
 
 /** Merge a saved/stored template set over the defaults (missing/blank -> default). */
+/** Fold the old refusal wording under the driver wording, field by field.
+ * The old row was edited in Settings -> Telegram before the move. A field set
+ * in the current row wins. A blank or missing field falls through to the old
+ * words, then to the built-in words. Settings and the bot both use this. */
+export function mergeLegacyRefusal(current: Partial<DriverTemplates> | null | undefined, legacy: Partial<DriverTemplates> | null | undefined): DriverTemplates {
+  const out = { ...DEFAULT_DRIVER_TEMPLATES };
+  const pick = (key: keyof DriverTemplates): string => {
+    const cur = current?.[key];
+    if (typeof cur === 'string' && cur.trim() !== '') return cur;
+    const old = legacy?.[key];
+    return typeof old === 'string' && old.trim() !== '' ? old : DEFAULT_DRIVER_TEMPLATES[key];
+  };
+  for (const key of Object.keys(DEFAULT_DRIVER_TEMPLATES) as Array<keyof DriverTemplates>) {
+    out[key] = pick(key);
+  }
+  return out;
+}
+
 export function normalizeDriverTemplates(input: Partial<DriverTemplates> | null | undefined): DriverTemplates {
   const out = { ...DEFAULT_DRIVER_TEMPLATES };
   for (const key of Object.keys(DEFAULT_DRIVER_TEMPLATES) as Array<keyof DriverTemplates>) {
