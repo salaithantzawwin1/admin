@@ -772,6 +772,59 @@ async function main() {
     assert.ok(csv.csv.includes('Requester') && csv.csv.includes('U Aung') && csv.csv.includes('TOTAL'));
   });
 
+  await test('requesterUsage: shared ride counted on the first booking with full odometer readings', async () => {
+    const reqRows = [
+      {
+        id: 's1', status: 'APPROVED', startDate: new Date('2026-03-01T01:00:00Z'), sharedTripId: 'g2',
+        request: { requesterId: 'u1', requester: { fullName: 'U Aung', username: 'aung' }, department: null },
+        assignment: null,
+      },
+      {
+        id: 's2', status: 'COMPLETED', startDate: new Date('2026-03-02T01:00:00Z'), sharedTripId: 'g2',
+        request: { requesterId: 'u2', requester: { fullName: 'Daw Mya', username: 'mya' }, department: null },
+        assignment: { vehicleId: 'v1', startOdoKm: 200, endOdoKm: 260 },
+      },
+      {
+        id: 's3', status: 'APPROVED', startDate: new Date('2026-03-03T01:00:00Z'), sharedTripId: 'g2',
+        request: { requesterId: 'u3', requester: { fullName: 'Ko Zaw', username: 'zaw' }, department: null },
+        assignment: { vehicleId: 'v1', startOdoKm: 200, endOdoKm: 260 },
+      },
+      {
+        id: 's4', status: 'IN_PROGRESS', startDate: new Date('2026-03-04T01:00:00Z'), sharedTripId: 'g3',
+        request: { requesterId: 'u1', requester: { fullName: 'U Aung', username: 'aung' }, department: null },
+        assignment: { vehicleId: 'v2', startOdoKm: 300, endOdoKm: null },
+      },
+      {
+        id: 's5', status: 'COMPLETED', startDate: new Date('2026-03-05T01:00:00Z'), sharedTripId: 'g3',
+        request: { requesterId: 'u4', requester: { fullName: 'Ma Hla', username: 'hla' }, department: null },
+        assignment: { vehicleId: 'v2', startOdoKm: 300, endOdoKm: 330 },
+      },
+    ];
+    const prisma: any = { carRequest: { findMany: async () => reqRows } };
+    const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, { log: async () => undefined }, {} as any, {} as any, { publish: () => undefined } as any);
+    const all = await svc.requesterUsage(1, 10);
+    const byId = (id: string) => all.requesters.find((r: any) => r.requesterId === id);
+    const u1 = byId('u1');
+    assert.strictEqual(u1.requested, 2, 'both of U Aung requests are counted');
+    assert.strictEqual(u1.km, 0, 'a booking with no readings adds no distance');
+    assert.strictEqual(u1.trips, 0);
+    assert.strictEqual(u1.vehicles, 0);
+    const u2 = byId('u2');
+    assert.strictEqual(u2.km, 60, 'the first booking with full readings adds the distance');
+    assert.strictEqual(u2.trips, 1);
+    assert.strictEqual(u2.vehicles, 1);
+    const u3 = byId('u3');
+    assert.strictEqual(u3.km, 0, 'a later booking of the same shared ride does not add it again');
+    assert.strictEqual(u3.trips, 0);
+    assert.strictEqual(u3.vehicles, 0);
+    const u4 = byId('u4');
+    assert.strictEqual(u4.km, 30, 'a partial start-only reading does not hide the next booking');
+    assert.strictEqual(u4.trips, 1);
+    assert.strictEqual(u4.vehicles, 1);
+    assert.strictEqual(all.totals.km, 90, 'shared rides counted once each');
+    assert.strictEqual(all.totals.trips, 2);
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     failures.forEach((f) => console.error(` - ${f}`));

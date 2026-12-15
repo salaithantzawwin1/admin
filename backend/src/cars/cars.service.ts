@@ -2122,7 +2122,9 @@ export class CarsService {
    * many were approved and completed, how many cars and trips they used and the
    * distance those trips drove. Paged (`page`, `limit`), sorted by distance.
    * A shared ride (one car, several bookings) adds its distance, car and trip
-   * once — on the first booking of the group — so the numbers never double.
+   * once — on the first booking of the group that has both odometer readings —
+   * so the numbers never double and a booking without readings does not hide
+   * the trip.
    * Ferry runs have no requester and are not part of this report.
    */
   private async requesterUsageRows() {
@@ -2166,12 +2168,14 @@ export class CarsService {
       if (COMPLETED.has(String(r.status))) g.completed += 1;
       const a = r.assignment;
       const shared = r.sharedTripId ?? null;
-      const duplicate = shared ? countedShared.has(shared) : false;
-      if (shared && !duplicate) countedShared.add(shared);
-      if (a && a.startOdoKm != null && a.endOdoKm != null && !duplicate) {
-        g.km += a.endOdoKm - a.startOdoKm;
-        g.trips += 1;
-        if (a.vehicleId) g.vehicleIds.add(a.vehicleId);
+      if (a && a.startOdoKm != null && a.endOdoKm != null) {
+        const duplicate = shared ? countedShared.has(shared) : false;
+        if (!duplicate) {
+          if (shared) countedShared.add(shared);
+          g.km += a.endOdoKm - a.startOdoKm;
+          g.trips += 1;
+          if (a.vehicleId) g.vehicleIds.add(a.vehicleId);
+        }
       }
       byRequester.set(uid, g);
     }
