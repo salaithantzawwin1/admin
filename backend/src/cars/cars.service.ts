@@ -20,6 +20,17 @@ import { isHeldRide, isOutOnRoad, liveRideWhere, outOnRoadWhere } from './overdu
 import { OdometerCaptureService, SAME_PHOTO_REASON } from './odometer-capture.service';
 import { syncTripMirror } from './trip-mirror';
 
+/**
+ * One CSV cell: a leading = + - @ gets a single quote so spreadsheet apps do
+ * not run it as a formula, and cells with a comma, quote or line break are
+ * wrapped in quotes.
+ */
+function csvCell(v: unknown) {
+  let s = v == null ? '' : String(v);
+  if (typeof v === 'string' && /^[=+\-@]/.test(s)) s = `'${s}`;
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
 interface RequesterUsageRow {
   requesterId: string;
   name: string;
@@ -2086,17 +2097,12 @@ export class CarsService {
    */
   async vehicleUsageCsv(month?: string) {
     const r = await this.vehicleUsage(month);
-    const esc = (v: unknown) => {
-      let s = v == null ? '' : String(v);
-      if (typeof v === 'string' && /^[=+\-@]/.test(s)) s = `'${s}`;
-      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
     const day = (d: Date | null) =>
       d ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Yangon', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d) : '';
     const km = (n: number | null) => (n == null ? '' : String(n));
     const lines: string[] = [
       ['Vehicle', 'Brand/Model', 'Doc No.', 'Trip date', 'Destination', 'Driver', 'Departure km', 'Return km', 'Distance km', 'Status', 'Fuel cost (MMK)', 'Fuel litres', 'Price per litre', 'Fuel per km', 'Source']
-        .map(esc)
+        .map(csvCell)
         .join(','),
     ];
     for (const v of r.vehicles) {
@@ -2106,7 +2112,7 @@ export class CarsService {
             v.vehicleNo, v.brandModel ?? '', t.docNumber, day(t.startDate), t.destination ?? '', t.driverName ?? '',
             km(t.startOdoKm), km(t.endOdoKm), t.complete ? String(t.usageKm) : '', t.complete ? 'COMPLETE' : 'PENDING',
             '', '', '', '', 'assignment',
-          ].map(esc).join(','),
+          ].map(csvCell).join(','),
         );
       }
       // P7 — this car's ferry runs, one row each: the same kilometres the monthly
@@ -2115,14 +2121,14 @@ export class CarsService {
         lines.push(
           [v.vehicleNo, v.brandModel ?? '', 'FERRY', day(f.endedAt), 'ferry', f.driverName ?? '',
             km(f.startOdoKm), km(f.endOdoKm), km(f.usageKm), 'COMPLETE', '', '', '', '', 'ferry']
-            .map(esc).join(','),
+            .map(csvCell).join(','),
         );
       }
       lines.push(
         [v.vehicleNo, v.brandModel ?? '', 'SUBTOTAL', '', '', '', '', '', String(v.totalKm), `${v.tripCount} trip(s)`,
           v.fuelCost ? String(v.fuelCost) : '', v.fuelLitres ? String(v.fuelLitres) : '',
           v.fuelPricePerLitre != null ? String(v.fuelPricePerLitre) : '', v.fuelCostPerKm != null ? String(v.fuelCostPerKm) : '', '']
-          .map(esc).join(','),
+          .map(csvCell).join(','),
       );
     }
     lines.push(
@@ -2130,7 +2136,7 @@ export class CarsService {
         String(r.grandTotalFuel), String(r.grandTotalFuelLitres),
         r.grandTotalFuelLitres > 0 ? String(Math.round((r.grandTotalFuel / r.grandTotalFuelLitres) * 100) / 100) : '',
         r.grandTotalKm > 0 && r.grandTotalFuel > 0 ? String(Math.round((r.grandTotalFuel / r.grandTotalKm) * 100) / 100) : '', '']
-        .map(esc).join(','),
+        .map(csvCell).join(','),
     );
     return { filename: `vehicle-usage-${r.month}.csv`, csv: `\ufeff${lines.join('\r\n')}\r\n` };
   }
@@ -2263,25 +2269,20 @@ export class CarsService {
   /** The whole requester report as CSV (all pages, same numbers as the screen). */
   async requesterUsageCsv() {
     const all = await this.requesterUsageRows();
-    const esc = (v: unknown) => {
-      let s = v == null ? '' : String(v);
-      if (typeof v === 'string' && /^[=+\-@]/.test(s)) s = `'${s}`;
-      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
     const lines: string[] = [
       ['Requester', 'Username', 'Department', 'Requested', 'Approved', 'Completed', 'Vehicles', 'Trips', 'Distance km']
-        .map(esc).join(','),
+        .map(csvCell).join(','),
     ];
     for (const r of all) {
       lines.push(
         [r.name, r.username, r.department ?? '', r.requested, r.approved, r.completed, r.vehicles, r.trips, r.km]
-          .map(esc).join(','),
+          .map(csvCell).join(','),
       );
     }
     lines.push(
       ['TOTAL', '', '', all.reduce((n, r) => n + r.requested, 0), all.reduce((n, r) => n + r.approved, 0),
         all.reduce((n, r) => n + r.completed, 0), '', '', all.reduce((n, r) => n + r.km, 0)]
-        .map(esc).join(','),
+        .map(csvCell).join(','),
     );
     return { filename: 'requester-usage.csv', csv: `\ufeff${lines.join('\r\n')}\r\n` };
   }
