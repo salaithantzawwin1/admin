@@ -23,6 +23,7 @@
  * Run:  cd backend && node -r ts-node/register/transpile-only test/vehicle-fuel.test.ts
  */
 const assert = require('assert');
+const { randomUUID } = require('crypto');
 
 let passed = 0;
 const failures: string[] = [];
@@ -61,7 +62,9 @@ function makeEnv(opts: { perms?: string[] } = {}) {
   const fills: any[] = [];
   const audits: any[] = [];
   let seq = 0;
-  const nextId = (p: string) => `${p}-${++seq}`;
+  // real fills carry UUID ids (@db.Uuid); the mock must too, or the
+  // UUID guard in removeVehicleFuelFill (0e2792d) rejects every mock fill
+  const nextId = (_p: string) => randomUUID();
 
   const prisma: any = {
     vehicle: {
