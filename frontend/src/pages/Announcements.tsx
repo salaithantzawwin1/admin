@@ -1805,11 +1805,13 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
                         toast(`Max 5 MB each — skipped ${tooBig.map((f) => f.name).join(', ')}`);
                       }
                       const fits = picked.filter((f) => f.size <= MAX_FILE_BYTES);
-                      if (fits.length + pendingFiles.length > 10) {
-                        toast('Up to 10 files per announcement');
-                        return;
+                      const room = Math.max(0, 10 - pendingFiles.length - pastQueue.current.length);
+                      const admitted = fits.slice(0, room);
+                      const leftOut = fits.slice(room);
+                      if (leftOut.length > 0) {
+                        toast(`Not added ${leftOut.map((f) => f.name).join(', ')} — this announcement already has ${pendingFiles.length + pastQueue.current.length} of 10 files (the limit). Delete a file first.`, 'error');
                       }
-                      if (fits.length > 0) setPendingFiles((prev) => [...prev, ...fits]);
+                      if (admitted.length > 0) setPendingFiles((prev) => [...prev, ...admitted]);
                     }}
                   />
                   {pendingFiles.length > 0 && (
