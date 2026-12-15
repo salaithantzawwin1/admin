@@ -184,6 +184,9 @@ export function ExpenseList({
         </div>
       )}
       {expenses.length === 0 && <div className="text-xs text-gray-400 mb-2">No expenses recorded.</div>}
+      <p className="text-xs text-gray-400 mb-2">
+        Fuel for this trip is best recorded on Spend Entry or the Fleet Fuel shortcut — record each fill in one place only.
+      </p>
       {expenses.length > 0 && (
         <ul className="mb-3 space-y-1 text-sm">
           {expenses.map((x) => (

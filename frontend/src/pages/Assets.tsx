@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, hasPermission, getToken } from '../api';
 import { PageHeader, Card, Button, Input, Select, Table, Empty, Badge } from '../components/ui';
 import { Modal } from '../components/Modal';
@@ -1390,17 +1390,7 @@ export default function Assets() {
           <div className="flex items-center justify-between gap-2 mb-2">
             <h3 className="text-sm font-semibold text-gray-700">Cost &amp; spending</h3>
             {canManage && (
-              <Button
-                variant="ghost"
-                onClick={() => setCostForm({
-                  kind: 'SERVICE',
-                  date: new Date().toISOString().slice(0, 10),
-                  amount: '',
-                  description: '',
-                })}
-              >
-                + Add cost
-              </Button>
+              <Link to="/spend" className="text-sm text-blue-700 hover:underline">+ Add cost on Spend Entry</Link>
             )}
           </div>
           <div className="grid grid-cols-3 gap-3 text-sm mb-3">
@@ -1516,57 +1506,6 @@ export default function Assets() {
           <p className="text-[11px] text-gray-400 mt-3">
             Served through the signed-in photo route — the picture is never a public file.
           </p>
-        </Modal>
-      )}
-
-      {/* §14.5 add a cost against the open asset */}
-      {costForm && detail && (
-        <Modal title={`Add cost — ${detail.assetCode}`} onClose={() => setCostForm(null)} error={error}>
-          <div className="space-y-3">
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">What was it for?</label>
-              <Select value={costForm.kind} onChange={(e) => setCostForm({ ...costForm, kind: e.target.value })}>
-                <option value="SERVICE">SERVICE — service / maintenance visit</option>
-                <option value="REPAIR">REPAIR — breakdown repair</option>
-                <option value="PART">PART — spare part</option>
-                <option value="CONSUMABLE">CONSUMABLE — toner, cartridge, filters…</option>
-                <option value="PURCHASE">PURCHASE — accessories / other purchase</option>
-                <option value="OTHER">OTHER</option>
-              </Select>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Date</label>
-                <Input type="date" value={costForm.date} onChange={(e) => setCostForm({ ...costForm, date: e.target.value })} />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Amount ({currency})</label>
-                <Input
-                  type="number"
-                  min={0}
-                  value={costForm.amount}
-                  onChange={(e) => setCostForm({ ...costForm, amount: e.target.value })}
-                  placeholder="0"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Note</label>
-              <Input
-                value={costForm.description}
-                onChange={(e) => setCostForm({ ...costForm, description: e.target.value })}
-                placeholder="e.g. Gas refill + compressor cleaning"
-              />
-            </div>
-            <p className="text-xs text-gray-400">
-              Recorded against this asset only — the purchase price stays on the asset row, so the
-              total never counts the same money twice.
-            </p>
-          </div>
-          <div className="flex justify-end gap-2 mt-4">
-            <Button variant="ghost" onClick={() => setCostForm(null)}>Cancel</Button>
-            <Button disabled={!costForm.amount || Number(costForm.amount) <= 0} onClick={() => void submitCost()}>Save</Button>
-          </div>
         </Modal>
       )}
 

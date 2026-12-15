@@ -86,7 +86,7 @@ export function VehicleFuelModal({
         setBusy(false);
         return;
       }
-      await api(`/fleet/vehicles/${vehicle.id}/fuel-fills`, {
+      const res = await api<{ pettyCash?: { code?: string } | null }>(`/fleet/vehicles/${vehicle.id}/fuel-fills`, {
         method: 'POST',
         body: {
           expenseDate: form.expenseDate,
@@ -97,8 +97,9 @@ export function VehicleFuelModal({
           paidFrom: canMoney ? form.paidFrom : 'OTHER',
         },
       });
+      const pcCode = res?.pettyCash?.code;
       toast(canMoney && (form.paidFrom ?? 'PETTY_CASH') === 'PETTY_CASH'
-        ? 'Fuel fill recorded — the petty cash expense was written too.'
+        ? `Fuel fill recorded — petty cash ${pcCode ?? ''} written too.`
         : 'Fuel fill recorded.');
       setForm({ expenseDate: form.expenseDate, litres: '', amount: '', odometerKm: '', description: '', paidFrom: form.paidFrom });
       load();
@@ -121,6 +122,11 @@ export function VehicleFuelModal({
   return (
     <Modal title={`Fuel — ${vehicle.vehicleNo} (${vehicle.brandModel})`} onClose={onClose} wide>
       {error && <div className="mb-3 rounded bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2">{error}</div>}
+
+      <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">
+        Shortcut note: this fill can also be recorded on Spend Entry. Record it in
+        ONE place only — entering it twice counts the money twice.
+      </p>
 
       <p className="text-xs text-gray-500 mb-3">
         Current odometer: <span className="font-medium text-gray-700">{odometer != null ? `${odometer.toLocaleString()} km` : '—'}</span>.

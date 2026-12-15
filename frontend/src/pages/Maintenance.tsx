@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, hasPermission } from '../api';
 import { PageHeader, Card, Button, Input, Select, Table, Empty, Badge } from '../components/ui';
 import { Modal } from '../components/Modal';
@@ -328,9 +328,17 @@ export default function Maintenance() {
         title="Maintenance"
         subtitle="Service history and preventive schedules for every maintainable asset"
         actions={canManage ? (
-          <Button onClick={() => (tab === 'records' ? openRecord() : openSchedule())}>
-            {tab === 'records' ? '+ Service record' : '+ Schedule'}
-          </Button>
+          tab === 'records' ? (
+            <span className="flex items-center gap-3">
+              <span className="text-xs text-gray-500">
+                New spend or service cost? Record it on
+                <Link to="/spend" className="text-blue-700 hover:underline"> Spend Entry</Link> (one place — no double entry).
+              </span>
+              <Button onClick={() => openSchedule()}>+ Schedule</Button>
+            </span>
+          ) : (
+            <Button onClick={() => openSchedule()}>+ Schedule</Button>
+          )
         ) : undefined}
       />
 
@@ -376,7 +384,7 @@ export default function Maintenance() {
             {loading ? (
               <tr><td colSpan={9}><Empty label="Loading…" /></td></tr>
             ) : records.length === 0 ? (
-              <tr><td colSpan={9}><Empty label={canManage ? 'No service records yet — add the first one' : 'No service records yet'} /></td></tr>
+              <tr><td colSpan={9}><Empty label={canManage ? 'No service records yet — record a spend on Spend Entry' : 'No service records yet'} /></td></tr>
             ) : records.map((r) => (
               <tr key={r.id} className="hover:bg-gray-50/60">
                 <td className="px-4 py-2.5 font-mono text-xs text-gray-500">{r.code}</td>
@@ -443,8 +451,8 @@ export default function Maintenance() {
         </Card>
       )}
 
-      {/* ---------- service record form ---------- */}
-      {recordForm && (
+      {/* ---------- service record form (edit an existing record; new records come from Spend Entry) ---------- */}
+      {recordForm && recordForm.id && (
         <Modal
           title={recordForm.id ? 'Edit service record' : 'New service record'}
           onClose={() => setRecordForm(null)}

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, hasPermission, getToken } from '../api';
 import { PageHeader, Card, Button, Input, Select, Table, Empty, Badge } from '../components/ui';
 import { Modal } from '../components/Modal';
@@ -24,6 +25,9 @@ interface Txn {
 
 interface Totals { topup: number; expense: number; balance: number }
 
+/** Mirrors the Petty Cash page's old bill picker types (kept for the link flow). */
+interface BillOptionLegacy { id: string; invoiceNumber: string; balance: number; supplier: { id: string; name: string } }
+
 interface Account { id: string; code?: string | null; name: string }
 
 /** An open invoice an expense may settle (v2 §4.2 step 3 picker). */
@@ -39,17 +43,15 @@ interface BillOption {
   supplier: { id: string; name: string };
 }
 
-const emptyForm = { type: 'TOPUP', amount: '', date: '', payee: '', accountId: '', description: '', invoiceId: '' };
+// Single entry point (SPEND_ENTRY_PLAN section 3): this form is TOPUP only.
+// EXPENSE rows are written on the Spend Entry page (/spend) — typing the same
+// expense in both places counted the money twice.
+const emptyForm = { type: 'TOPUP', amount: '', date: '', payee: '', accountId: '', description: '' };
 
 const money = (v: string | number) => Number(v ?? 0).toLocaleString();
 
 export default function PettyCash() {
   const canManage = hasPermission('pettycash.manage');
-  // mirrors GET /petty-cash/open-bills: Finance reads bills with pettycash.read /
-  // payments.read, so a Finance user (not only Procurement) gets the picker
-  const canSeeBills =
-    hasPermission('procurement.read') || hasPermission('procurement.manage') ||
-    hasPermission('pettycash.read') || hasPermission('payments.read');
   const [items, setItems] = useState<Txn[]>([]);
   const [totals, setTotals] = useState<Totals>({ topup: 0, expense: 0, balance: 0 });
   // unfiltered balance — "cash on hand" must not follow the list filters
@@ -67,7 +69,6 @@ export default function PettyCash() {
   const [toDelete, setToDelete] = useState<Txn | null>(null);
 
   const loadLatest = useLatestRequest();
-  const billsLatest = useLatestRequest();
   const cashLatest = useLatestRequest();
   const accountsLatest = useLatestRequest();
 
@@ -109,36 +110,10 @@ export default function PettyCash() {
     return () => { accountsLatest.cancel(); };
   }, [accountsLatest]);
 
-  // v2 §4.2 step 3: the bills an expense can settle — open (not cancelled or
-  // rejected) and still carrying a balance. Fetched server-side on EVERY open,
-  // because a cached first page meant a bill entered later (or the 101st bill)
-  // never appeared in the picker.
-  const loadBills = useCallback(async () => {
-    if (!canSeeBills) return;
-    const still = billsLatest.begin();
-    try {
-      const r = await api<{ items: BillOption[] }>('/petty-cash/open-bills');
-      if (still()) setBills(r.items ?? []);
-    } catch {
-      if (still()) setBills([]);
-    }
-  }, [billsLatest, canSeeBills]);
-
   const openForm = () => {
     setForm({ ...emptyForm });
     setFormError('');
-    void loadBills();
   };
-
-  // server already dropped closed and settled bills; only the order is ours
-  const openBills = useMemo(
-    () => [...bills].sort((a, b) => a.invoiceNumber.localeCompare(b.invoiceNumber)),
-    [bills],
-  );
-
-  const pickedBill = form?.invoiceId ? openBills.find((b) => b.id === form.invoiceId) : undefined;
-  const pickedBalance = pickedBill ? pickedBill.balance : 0;
-  const overOutstanding = Boolean(pickedBill) && Number(form?.amount ?? 0) > pickedBalance;
 
   // keeps "cash on hand" honest after a write even while the list is filtered
   const refreshCash = useCallback(() => {
@@ -156,23 +131,15 @@ export default function PettyCash() {
       await api('/petty-cash', {
         method: 'POST',
         body: {
-          type: form.type,
+          type: 'TOPUP',
           amount: Number(form.amount),
           date: form.date || undefined,
           payee: form.payee || undefined,
           accountId: form.accountId || undefined,
           description: form.description || undefined,
-          // only an expense may name a bill; the server refuses a linked top-up
-          invoiceId: form.type === 'EXPENSE' && form.invoiceId ? form.invoiceId : undefined,
         },
       });
-      toast(
-        form.type === 'TOPUP'
-          ? 'Petty cash top-up recorded'
-          : form.invoiceId
-            ? 'Expense recorded and the invoice marked paid'
-            : 'Petty cash expense recorded',
-      );
+      toast('Petty cash top-up recorded');
       setForm(null);
       await load();
       refreshCash();
@@ -216,7 +183,8 @@ export default function PettyCash() {
         actions={
           <>
             <Button variant="ghost" onClick={() => void downloadCsv()}><NavGlyph name="download" className="mr-1 inline-block h-4 w-4 align-[-2px]" />CSV</Button>
-            {canManage && <Button onClick={openForm}>+ Record entry</Button>}
+            {canManage && <Button onClick={openForm}>+ Top-up</Button>}
+            <Link to="/spend" className="text-sm text-blue-700 hover:underline self-center">Record a spend →</Link>
           </>
         }
       />
@@ -299,67 +267,29 @@ export default function PettyCash() {
         ))}
       </Table>
 
-      {/* record entry */}
+      {/* top-up entry — EXPENSE rows live on the Spend Entry page (/spend) */}
       {form && (
         <Modal
-          title="Record petty cash entry"
+          title="Record petty cash top-up"
           onClose={() => { setForm(null); setFormError(''); }}
           error={formError}
         >
           <div className="space-y-3">
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Type *</label>
-              <Select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value, invoiceId: '' })}>
-                <option value="TOPUP">TOPUP — cash received</option>
-                <option value="EXPENSE">EXPENSE — cash paid out</option>
-              </Select>
-            </div>
+            <p className="text-xs text-gray-500 rounded-lg bg-gray-50 border border-gray-200 px-3 py-2">
+              This form only adds cash (top-up). Money paid out is recorded on
+              <Link to="/spend" className="text-blue-700 hover:underline"> Spend Entry</Link> — one place, so nothing is counted twice.
+            </p>
             <div>
               <label className="block text-xs font-medium text-gray-500 mb-1">Amount (MMK) *</label>
               <Input type="number" min={0.01} step="0.01" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder="e.g. 50000" />
-              {form.type === 'EXPENSE' && Number(form.amount) > cashBalance && (
-                <p className="text-xs text-orange-600 mt-1">
-                  More than the cash on hand (MMK {cashBalance.toLocaleString()}). The float figure is advisory — the entry saves anyway.
-                </p>
-              )}
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-500 mb-1">Date</label>
               <Input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
             </div>
-
-            {form.type === 'EXPENSE' && canSeeBills && (
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Invoice paid (optional)</label>
-                <Select
-                  value={form.invoiceId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    const bill = openBills.find((b) => b.id === id);
-                    setForm({ ...form, invoiceId: id, payee: bill ? bill.supplier.name : form.payee });
-                  }}
-                >
-                  <option value="">— none (ordinary expense) —</option>
-                  {openBills.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.invoiceNumber} · {b.supplier.name} · balance {money(b.balance)}
-                    </option>
-                  ))}
-                </Select>
-                <p className="text-xs text-gray-500 mt-1">
-                  Linking records the payment to the supplier and marks the bill paid. Leave it empty when the cash was not for a bill.
-                </p>
-                {overOutstanding && (
-                  <p className="text-xs text-red-600 mt-1">
-                    More than the outstanding balance on {pickedBill?.invoiceNumber} (MMK {money(pickedBalance)}) — record a separate expense per instalment.
-                  </p>
-                )}
-              </div>
-            )}
-
             <div>
               <label className="block text-xs font-medium text-gray-500 mb-1">Payee</label>
-              <Input value={form.payee} onChange={(e) => setForm({ ...form, payee: e.target.value })} placeholder={form.type === 'EXPENSE' ? 'Paid to' : 'Drawn from'} />
+              <Input value={form.payee} onChange={(e) => setForm({ ...form, payee: e.target.value })} placeholder="Drawn from" />
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-500 mb-1">Account</label>
@@ -376,10 +306,10 @@ export default function PettyCash() {
           <div className="flex justify-end gap-2 mt-4">
             <Button variant="ghost" onClick={() => { setForm(null); setFormError(''); }}>Cancel</Button>
             <Button
-              disabled={!form.amount || Number(form.amount) <= 0 || formBusy || overOutstanding}
+              disabled={!form.amount || Number(form.amount) <= 0 || formBusy}
               onClick={() => void submitForm()}
             >
-              {formBusy ? 'Recording…' : 'Record'}
+              {formBusy ? 'Recording…' : 'Record top-up'}
             </Button>
           </div>
         </Modal>

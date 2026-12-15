@@ -12,14 +12,49 @@
  * the submit will write, and the button stays disabled until the entry is
  * complete, with the missing piece named next to it.
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api, hasPermission } from '../api';
-import { PageHeader, Card, Button, Input, Select, Empty } from '../components/ui';
+import { PageHeader, Card, Button, Input, Select, Table, Empty } from '../components/ui';
+import { Modal } from '../components/Modal';
+import { toast } from '../components/Toast';
 import { usePrCurrency } from '../util/pricing';
 
 interface AssetOption { id: string; assetCode: string; name: string }
 interface VehicleOption { id: string; vehicleNo: string; brandModel: string; currentMileage?: number }
 interface ItemOption { id: string; code: string; name: string; unit: string; balance: number }
+interface SupplierOption { id: string; name: string }
+
+/** An open bill an expense may settle — fetched from GET /petty-cash/open-bills. */
+interface BillOption {
+  id: string;
+  invoiceNumber: string;
+  balance: number;
+  supplier: { id: string; name: string };
+}
+
+/** One EXPENSE row of the petty-cash ledger — the Entry List on this page. */
+interface EntryRow {
+  id: string;
+  code: string;
+  date: string;
+  amount: string;
+  payee?: string | null;
+  description?: string | null;
+  account?: { code?: string | null; name: string } | null;
+  createdBy?: { username: string; fullName?: string } | null;
+  invoice?: { id: string; invoiceNumber: string } | null;
+  payment?: { id: string; paymentNumber: string; invoiceId: string } | null;
+}
+
+type PresetId = 'general' | 'fuel' | 'service' | 'purchase' | 'issue';
+
+const PRESETS: { id: PresetId; label: string; hint: string }[] = [
+  { id: 'general', label: 'General spend', hint: 'Money out, with an optional asset charge.' },
+  { id: 'fuel', label: 'Vehicle fuel fill', hint: "Writes the money and the car's fuel record together." },
+  { id: 'service', label: 'Machine service', hint: 'Money out plus a service log on the asset — counted once.' },
+  { id: 'purchase', label: 'Stock purchase', hint: 'Direct buy into the store (no PO / goods receipt). The stock rises.' },
+  { id: 'issue', label: 'Stock issue', hint: 'Stock already paid for goes onto an asset — no money now.' },
+];
 
 interface SpendResult {
   pettyCash: { id: string; code: string; amount: string } | null;
@@ -81,9 +116,20 @@ function FieldLabel({ children, required }: { children: React.ReactNode; require
 export default function Spending() {
   const currency = usePrCurrency();
   const canSpend = hasPermission('pettycash.manage');
-  const canAssets = hasPermission('assets.manage');
-  const canStock = hasPermission('inventory.manage');
+  const canAssetsManage = hasPermission('assets.manage');
+  const canWrite = canSpend || canAssetsManage;
+  // Loader gates (Plan section 4d): pickers only need READ rights — the write
+  // right is enforced by the POST route itself.
+  const canReadAssets = hasPermission('assets.read');
+  const canStockRead = hasPermission('inventory.read') || hasPermission('procurement.manage');
+  const canStock = canStockRead;
   const canFleet = hasPermission('fleet.read');
+  const canReadEntries = hasPermission('pettycash.read');
+  // mirrors GET /petty-cash/open-bills (same set as the Petty Cash page)
+  const canSeeBills =
+    hasPermission('procurement.read') || hasPermission('procurement.manage') ||
+    hasPermission('pettycash.read') || hasPermission('payments.read');
+  const canPickSupplier = hasPermission('suppliers.read') || hasPermission('procurement.manage');
 
   const [form, setForm] = useState(emptyForm());
   const [stockLines, setStockLines] = useState<{ itemId: string; quantity: number }[]>([]);
@@ -97,21 +143,66 @@ export default function Spending() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<SpendResult | null>(null);
+  const [linkError, setLinkError] = useState('');
+  const [modalOpen, setModalOpen] = useState(false);
+  const [supplierId, setSupplierId] = useState('');
+  const [suppliers, setSuppliers] = useState<SupplierOption[]>([]);
+  const [invoiceId, setInvoiceId] = useState('');
+  const [bills, setBills] = useState<BillOption[]>([]);
+  const [entries, setEntries] = useState<EntryRow[]>([]);
+  const [entriesLoading, setEntriesLoading] = useState(true);
+  const [entriesError, setEntriesError] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
 
   useEffect(() => {
     void (async () => {
-      if (canAssets) {
-        try { setAssets(await api<AssetOption[]>('/assets')); } catch { /* no assets.read → free-text stays out */ }
+      if (canReadAssets) {
+        try { setAssets(await api<AssetOption[]>('/assets')); } catch { /* no assets.read → no asset picker */ }
       }
       if (canFleet) {
         try { setVehicles(await api<VehicleOption[]>('/fleet/vehicles')); } catch { /* no fleet.read → no fuel form */ }
       }
-      if (canStock) {
+      if (canStockRead) {
         try { setItems(await api<ItemOption[]>('/inventory/items')); } catch { /* same */ }
-        try { setAccounts(await api<{ id: string; code?: string | null; name: string }[]>('/procurement/accounts')); } catch { /* optional */ }
+      }
+      // Accounts: no gate — the Petty Cash page loads them the same way and
+      // the picker is optional (the row still records without an account).
+      try { setAccounts(await api<{ id: string; code?: string | null; name: string }[]>('/procurement/accounts')); } catch { /* optional */ }
+      if (canPickSupplier) {
+        try { setSuppliers(await api<SupplierOption[]>('/suppliers')); } catch { /* free-text payee stays */ }
       }
     })();
-  }, [canAssets, canStock, canFleet]);
+  }, [canReadAssets, canStockRead, canFleet, canPickSupplier]);
+
+  const loadEntries = useCallback(async () => {
+    if (!canReadEntries) return;
+    setEntriesLoading(true);
+    setEntriesError('');
+    try {
+      const params = new URLSearchParams({ type: 'EXPENSE' });
+      if (from) params.set('from', from);
+      if (to) params.set('to', to);
+      const data = await api<{ items: EntryRow[] }>(`/petty-cash?${params.toString()}`);
+      setEntries(data.items ?? []);
+    } catch (e) {
+      setEntriesError(e instanceof Error ? e.message : 'Failed to load entries');
+    } finally {
+      setEntriesLoading(false);
+    }
+  }, [canReadEntries, from, to]);
+
+  useEffect(() => { void loadEntries(); }, [loadEntries]);
+
+  const loadBills = useCallback(async () => {
+    if (!canSeeBills) return;
+    try {
+      const r = await api<{ items: BillOption[] }>('/petty-cash/open-bills');
+      setBills(r.items ?? []);
+    } catch {
+      setBills([]);
+    }
+  }, [canSeeBills]);
 
   const usingStock = stockLines.length > 0;
   const usingPurchase = purchaseLines.length > 0;
@@ -120,6 +211,9 @@ export default function Spending() {
   const vehicle = vehicles.find((v) => v.id === form.vehicleId) ?? null;
   const asset = assets.find((a) => a.id === form.assetId) ?? null;
   const purchaseTotal = purchaseLines.reduce((s, l) => s + Number(l.unitPrice) * l.quantity, 0);
+  const pickedBill = invoiceId ? bills.find((b) => b.id === invoiceId) : undefined;
+  const invoiceOver = Boolean(pickedBill) && !usingStock && !usingPurchase && amount > (pickedBill?.balance ?? 0);
+  const activePreset: PresetId = form.logFuel ? 'fuel' : usingPurchase ? 'purchase' : usingStock ? 'issue' : form.logService ? 'service' : 'general';
 
   const addLine = () => {
     if (!pick.itemId || pick.quantity <= 0) return;
@@ -144,6 +238,43 @@ export default function Spending() {
     setBuy({ itemId: '', quantity: 1, unitPrice: '' });
   };
 
+  /** Preset buttons only arrange the existing form state (plan section 5.4) — the
+   *  payload is unchanged. Switching preset clears the conflicting extras. */
+  const applyPreset = (p: PresetId) => {
+    setError('');
+    if (p !== 'issue') setStockLines([]);
+    if (p !== 'purchase') setPurchaseLines([]);
+    setForm((f) => ({
+      ...f,
+      logFuel: p === 'fuel',
+      logService: p === 'service',
+      assetId: p === 'fuel' ? '' : f.assetId,
+    }));
+  };
+
+  const resetForm = () => {
+    setForm(emptyForm());
+    setStockLines([]);
+    setPurchaseLines([]);
+    setSupplierId('');
+    setInvoiceId('');
+    setError('');
+  };
+
+  const openModal = () => {
+    resetForm();
+    setResult(null);
+    setLinkError('');
+    setModalOpen(true);
+    void loadBills();
+  };
+
+  const closeModal = () => {
+    if (busy) return;
+    setModalOpen(false);
+    setError('');
+  };
+
   const submit = async () => {
     setError('');
     setResult(null);
@@ -165,6 +296,7 @@ export default function Spending() {
         };
       }
       body.accountId = form.accountId || undefined;
+      body.supplierId = supplierId || undefined;
       if (usingStock) {
         body.stockLines = stockLines;
       } else if (usingPurchase) {
@@ -183,10 +315,23 @@ export default function Spending() {
         };
       }
       const res = await api<SpendResult>('/spending/entries', { method: 'POST', body });
+      // Two-call invoice link (plan section 4b): the spend entry has no
+      // invoiceId, so settle the bill afterwards via linkInvoice. The spend
+      // itself is already saved — a failed link is reported, never hidden.
+      let linkErr = '';
+      if (invoiceId && res.pettyCash) {
+        try {
+          await api(`/petty-cash/${res.pettyCash.id}/link-invoice`, { method: 'POST', body: { invoiceId } });
+        } catch (le) {
+          linkErr = le instanceof Error ? le.message : 'Invoice link failed';
+        }
+      }
+      setLinkError(linkErr);
       setResult(res);
-      setForm(emptyForm());
-      setStockLines([]);
-      setPurchaseLines([]);
+      resetForm();
+      setModalOpen(false);
+      toast(linkErr ? 'Spend recorded — but the invoice was not linked (see note above).' : 'Spend recorded');
+      void loadEntries();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to save');
     } finally {
@@ -194,13 +339,13 @@ export default function Spending() {
     }
   };
 
-  const ready = usingPurchase
+  const ready = (usingPurchase
     ? true
     : form.logFuel
       ? !!form.vehicleId && amount > 0
       : form.assetId
         ? usingStock || amount > 0
-        : usingStock ? false : amount > 0;
+        : usingStock ? false : amount > 0) && !invoiceOver;
 
   /** Why Record spend is still disabled — one plain sentence, shown next to the button. */
   const missing = !ready
@@ -229,25 +374,24 @@ export default function Spending() {
     summary.push(`Asset cost (${form.costKind}) on ${asset?.assetCode ?? 'the asset'}`);
   }
   if (form.logService && form.assetId && !form.logFuel) summary.push('Service log (no extra cost)');
-
-  if (!canSpend && !canAssets) {
-    return (
-      <>
-        <PageHeader title="Administration Spend" subtitle="Record what the office paid for" />
-        <Card><Empty label="You need petty cash or asset rights to record spending." /></Card>
-      </>
-    );
-  }
+  if (pickedBill && !usingStock && !usingPurchase) summary.push(`Link invoice ${pickedBill.invoiceNumber} as paid`);
 
   return (
     <>
       <PageHeader
         title="Administration Spend"
         subtitle="One entry writes the money, the machine or car it was for, and its service record — nothing typed twice"
+        actions={canWrite ? <Button onClick={openModal}>+ Add Spend Entry</Button> : undefined}
       />
 
-      {error && (
+      {error && !modalOpen && (
         <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+      )}
+
+      {linkError && (
+        <div role="alert" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Spend recorded, but the invoice was not linked: {linkError} Link it from the Petty Cash page instead.
+        </div>
       )}
 
       {result && (
@@ -275,7 +419,91 @@ export default function Spending() {
       )}
 
       <Card className="p-4 sm:p-5">
-        {/* -------------------------------------------------- 1 · the money */}
+        <div className="mb-4 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+          This is the one place to record office spending. Petty Cash, Maintenance,
+          Assets and Inventory now point here — entering the same bill twice counts
+          the money twice.
+        </div>
+        {!canWrite && (
+          <p className="text-sm text-gray-500">
+            You can view the entries below. To record a spend you need petty cash
+            or asset rights (pettycash.manage or assets.manage).
+          </p>
+        )}
+        {!canReadEntries && (
+          <p className="text-sm text-gray-500">
+            You do not have permission to view the entry list (pettycash.read).
+          </p>
+        )}
+      </Card>
+
+      {canReadEntries && (
+        <Card className="mt-4 p-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">From</label>
+              <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">To</label>
+              <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+            </div>
+            <div className="flex items-end gap-2">
+              <Button variant="ghost" disabled={!from && !to} onClick={() => { setFrom(''); setTo(''); }}>Clear dates</Button>
+            </div>
+          </div>
+          {entriesError && (
+            <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{entriesError}</div>
+          )}
+          <Table head={['CODE', 'DATE', 'AMOUNT', 'PAYEE', 'DESCRIPTION', 'ACCOUNT', 'RECORDED BY']}>
+            {entriesLoading ? (
+              <tr><td colSpan={7}><Empty label="Loading..." /></td></tr>
+            ) : entries.length === 0 ? (
+              <tr><td colSpan={7}><Empty label="No spend entries in this range" /></td></tr>
+            ) : entries.map((t) => (
+              <tr key={t.id} className="hover:bg-gray-50/60">
+                <td className="px-4 py-2.5 font-medium text-gray-900">{t.code}</td>
+                <td className="px-4 py-2.5">{new Date(t.date).toISOString().slice(0, 10)}</td>
+                <td className="px-4 py-2.5 text-right tabular-nums font-medium text-red-700">-{Number(t.amount).toLocaleString()} {currency}</td>
+                <td className="px-4 py-2.5">
+                  {t.payee ?? '—'}
+                  {t.invoice && (
+                    <div className="text-xs text-gray-500 whitespace-nowrap" title={t.payment ? `paid as ${t.payment.paymentNumber}` : undefined}>
+                      → {t.invoice.invoiceNumber}{t.payment ? ` · ${t.payment.paymentNumber}` : ''}
+                    </div>
+                  )}
+                </td>
+                <td className="px-4 py-2.5 max-w-[280px] truncate" title={t.description ?? ''}>{t.description ?? '—'}</td>
+                <td className="px-4 py-2.5">{t.account ? `${t.account.code ?? ''} ${t.account.name}` : '—'}</td>
+                <td className="px-4 py-2.5 text-gray-500">{t.createdBy?.fullName || t.createdBy?.username || '—'}</td>
+              </tr>
+            ))}
+          </Table>
+          <p className="text-[11px] text-gray-400 mt-2 leading-tight">
+            To correct a row, delete it on the Petty Cash page (audited, with a reason) and re-enter it here — there is no delete button on this list.
+          </p>
+        </Card>
+      )}
+
+      {modalOpen && (
+        <Modal title="Add Spend Entry" onClose={closeModal} error={error || null} xl>
+          <div className="mb-4">
+            <p className="text-sm font-medium text-gray-700 mb-1.5">What kind of spend is this?</p>
+            <div className="flex flex-wrap gap-1.5">
+              {PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => applyPreset(p.id)}
+                  className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${activePreset === p.id ? 'border-gold/70 bg-gold/10 text-gray-900' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] leading-tight text-gray-400 mt-1.5">{PRESETS.find((p) => p.id === activePreset)?.hint}</p>
+          </div>
+
         <Step n={1} title="The money" hint="what left the office, and from where">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div>
@@ -293,6 +521,21 @@ export default function Spending() {
             <div>
               <FieldLabel>Paid to</FieldLabel>
               <Input value={form.payee} onChange={(e) => setForm({ ...form, payee: e.target.value })} placeholder="Supplier / person" />
+              {canPickSupplier && suppliers.length > 0 && (
+                <Select
+                  className="mt-1.5"
+                  value={supplierId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    const sup = suppliers.find((x) => x.id === id);
+                    setSupplierId(id);
+                    if (sup) setForm((f) => ({ ...f, payee: sup.name }));
+                  }}
+                >
+                  <option value="">— pick a supplier —</option>
+                  {suppliers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                </Select>
+              )}
             </div>
           </div>
 
@@ -564,7 +807,43 @@ export default function Spending() {
           )}
         </Step>
 
-        {/* summary + actions */}
+          {canSeeBills && !usingStock && !usingPurchase && (
+            <div className="mt-4">
+              <FieldLabel>Invoice paid (optional)</FieldLabel>
+              <Select
+                value={invoiceId}
+                disabled={form.paidFrom !== 'PETTY_CASH'}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  const bill = bills.find((b) => b.id === id);
+                  setInvoiceId(id);
+                  if (bill) setForm((f) => ({ ...f, payee: bill.supplier.name }));
+                }}
+              >
+                <option value="">— none (ordinary expense) —</option>
+                {bills.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.invoiceNumber} · {b.supplier.name} · balance {Number(b.balance).toLocaleString()}
+                  </option>
+                ))}
+              </Select>
+              <p className="text-[11px] leading-tight text-gray-400 mt-1">
+                Linking marks the bill paid with this petty-cash expense. The supplier must match the payee.
+              </p>
+              {form.paidFrom !== 'PETTY_CASH' && invoiceId && (
+                <p className="text-[11px] leading-tight text-gray-400 mt-1">
+                  Invoice link needs petty cash money — choose Petty cash above.
+                </p>
+              )}
+              {invoiceOver && (
+                <p className="text-xs text-red-600 mt-1">
+                  More than the outstanding balance on {pickedBill?.invoiceNumber} ({Number(pickedBill?.balance).toLocaleString()} {currency}) — record a separate entry per instalment.
+                </p>
+              )}
+            </div>
+          )}
+
+
         {summary.length > 0 && (
           <p className="mt-6 rounded-lg bg-gray-50 border border-gray-200 px-3 py-2 text-xs text-gray-600">
             <span className="font-semibold text-gray-700">Will record: </span>
@@ -573,12 +852,14 @@ export default function Spending() {
         )}
         <div className="flex flex-wrap items-center justify-end gap-2 mt-4">
           {!ready && missing && <span className="text-xs text-gray-400 mr-auto">{missing}</span>}
-          <Button variant="ghost" onClick={() => { setForm(emptyForm()); setStockLines([]); setPurchaseLines([]); setError(''); }}>Clear</Button>
+          <Button variant="ghost" disabled={busy} onClick={resetForm}>Clear</Button>
+          <Button variant="ghost" disabled={busy} onClick={closeModal}>Cancel</Button>
           <Button disabled={!ready || busy} onClick={() => void submit()}>
             {busy ? 'Saving…' : 'Record spend'}
           </Button>
         </div>
-      </Card>
+        </Modal>
+      )}
     </>
   );
 }
