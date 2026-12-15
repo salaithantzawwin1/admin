@@ -4,6 +4,7 @@ import { Badge, Button, Input, Select } from '../components/ui';
 import { TicketedBody } from '../components/TicketedBody';
 import { fmtDateTime } from '../util/yangonTime';
 import { Modal } from '../components/Modal';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { RichTextEditor } from '../components/RichTextEditor';
 import { toast } from '../components/Toast';
 import { useLatestRequest } from '../util/latestRequest';
@@ -50,6 +51,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const [showVersions, setShowVersions] = useState(false);
   const [versions, setVersions] = useState<{ id: string; titleEn: string; status: string; savedByName: string | null; createdAt: string }[]>([]);
   const [restoring, setRestoring] = useState<string | null>(null);
+  const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
   const initialRef = useRef<{ titleEn: string; titleMm: string; body: string; status: string } | null>(null);
   const draftKey = `ams_manual_draft_${slug}`;
   const [uploading, setUploading] = useState(false);
@@ -166,8 +168,10 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       onClose();
     } catch (e) {
       setError((e as Error).message || 'Restore failed');
+      throw e instanceof Error ? e : new Error('Restore failed');
     } finally {
       setRestoring(null);
+      setConfirmRestore(null);
     }
   };
 
@@ -239,6 +243,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   };
 
   return (
+    <>
     <Modal
       title={section ? `Edit — ${section.titleEn}` : 'Edit page'}
       onClose={requestClose}
@@ -307,7 +312,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                       <button
                         type="button"
                         disabled={restoring !== null}
-                        onClick={() => void restoreVersion(v.id)}
+                        onClick={() => setConfirmRestore(v.id)}
                         className="rounded bg-blue-600 px-2 py-1 font-medium text-white disabled:opacity-50"
                       >
                         {restoring === v.id ? 'Restoring…' : 'Restore'}
@@ -415,5 +420,23 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
         </div>
       )}
     </Modal>
+    {confirmRestore ? (
+      <ConfirmDialog
+        title="Restore this version?"
+        description={
+          dirty ? (
+            <>Unsaved changes{draftSavedAt ? ` (draft saved ${draftSavedAt})` : ''} will be lost. The page will revert to the selected version and the editor will close.</>
+          ) : (
+            <>The page will revert to the selected version and the editor will close.</>
+          )
+        }
+        confirmLabel="Restore version"
+        variant="danger"
+        confirmDisabled={restoring !== null}
+        onConfirm={() => restoreVersion(confirmRestore)}
+        onClose={() => setConfirmRestore(null)}
+      />
+    ) : null}
+  </>
   );
 }
