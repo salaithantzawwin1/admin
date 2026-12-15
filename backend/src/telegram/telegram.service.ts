@@ -9,7 +9,7 @@ import { EventsService } from '../events/events.service';
 import { yangonShort, yangonClock } from '../util/yangon-time';
 import { ODO_FILE_TTL_MS, ODO_PENDING_DIR, odoPath } from '../cars/odometer-files';
 import { SAME_PHOTO_REASON } from '../cars/odometer-capture.service';
-import { DEFAULT_ODO_REJECT_TEMPLATES, fillTemplate, normalizeOdoReject, ODO_REJECT_KEY, type OdoRejectTemplates } from '../settings/odo-reject-templates';
+import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
 
 /**
@@ -2305,21 +2305,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return this.cachedDriverTpl ?? DEFAULT_DRIVER_TEMPLATES;
   }
 
-  /** Editable refusal wording from system_settings (Settings \u2192 Telegram); built-in text when unset. */
-  private lastTplCheck = 0;
-  private cachedTpl: OdoRejectTemplates | null = null;
-  private async odoRejectTemplates(): Promise<OdoRejectTemplates> {
-    const now = Date.now();
-    if (!this.cachedTpl || now - this.lastTplCheck > CONFIG_REFRESH_MS) {
-      try {
-        const row = await this.prisma.systemSetting.findUnique({ where: { key: ODO_REJECT_KEY } });
-        this.cachedTpl = normalizeOdoReject(row?.value ? (JSON.parse(row.value) as Partial<OdoRejectTemplates>) : null);
-        this.lastTplCheck = now;
-      } catch { /* keep last known wording */ }
-    }
-    return this.cachedTpl ?? DEFAULT_ODO_REJECT_TEMPLATES;
-  }
-
   /**
    * The Burmese wording for a refused odometer number. The English reason still
    * rides along in brackets for the audit trail / Administration, but the driver
@@ -2327,14 +2312,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * dashboard photo and send the number again — the photo itself is already
    * saved, so he does not need to send it twice.
    */
-  odoRejectedText(stage: 'READY' | 'BACK', km: number, reason: string, tpl: Partial<OdoRejectTemplates> = DEFAULT_ODO_REJECT_TEMPLATES, driverTpl?: Partial<DriverTemplates>): string {
+  odoRejectedText(stage: 'READY' | 'BACK', km: number, reason: string, driverTpl: Partial<DriverTemplates> = DEFAULT_DRIVER_TEMPLATES): string {
     const stageWord = stage === 'READY' ? 'Start (ထွက်ခွာ)' : 'End (ရုံးပြန်ရောက်)';
-    // Driver-templates path (production): refusal wording lives in
-    // Settings -> Driver Messages; tpl is only the test/legacy shim.
-    const driver = driverTpl ? normalizeDriverTemplates(driverTpl) : null;
-    const templates = driver
-      ? { belowDeparture: driver.rejectBelowDeparture, belowLastReturn: driver.rejectBelowLastReturn, samePhoto: driver.rejectSamePhotoCar, generic: driver.rejectGeneric }
-      : normalizeOdoReject(tpl);
+    // Refusal wording lives in Settings -> Driver Messages.
+    const driver = normalizeDriverTemplates(driverTpl);
+    const templates = { belowDeparture: driver.rejectBelowDeparture, belowLastReturn: driver.rejectBelowLastReturn, samePhoto: driver.rejectSamePhotoCar, generic: driver.rejectGeneric };
     const base = { stage: stageWord, km: km.toLocaleString(), reason };
     const m = /\((\d[\d,]*) km\) cannot be less than the departure reading \((\d[\d,]*) km\)/.exec(reason);
     const below = /below the last recorded return of \S+ \((\d[\d,]*) km on ([^)]+)\)/.exec(reason);
@@ -2347,9 +2329,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       });
     }
     if (reason === SAME_PHOTO_REASON) {
-      // Settings -> Driver Messages owns this wording (rejectSamePhotoCar);
-      // fall back to the odo-reject default only when no driver template set
-      // is supplied (unit tests call this with tpl only).
+      // Settings -> Driver Messages owns this wording (rejectSamePhotoCar).
       const samePhotoTpl = templates.samePhoto;
       return fillTemplate(samePhotoTpl, {
         ...base, startKm: '', lastReturnKm: '', lastReturnDate: '', exampleKm: '342500',
@@ -2430,7 +2410,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }
       await this.call('sendMessage', {
         chat_id: chatId,
-        text: this.odoRejectedText(pending.stage, km, (e as Error).message || 'မှန်တမ်တင် မဋညအု', await this.odoRejectTemplates(), await this.driverTemplates()),
+        text: this.odoRejectedText(pending.stage, km, (e as Error).message || 'မှန်တမ်တင် မဋညအု', await this.driverTemplates()),
       });
     }
   }

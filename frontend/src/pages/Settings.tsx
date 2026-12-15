@@ -34,7 +34,7 @@ interface TelegramConfig {
   botTokenSet?: boolean;
   enabled: boolean;
   webUrl: string;
-  /** driver-facing odometer-refusal wording (see Settings → Telegram) */
+  /** legacy shape from the API; the wording is edited in Driver Messages */
   odoReject?: { belowDeparture: string; belowLastReturn: string; samePhoto: string; generic: string };
   driverTemplates?: Record<string, string>;
 }
@@ -912,7 +912,7 @@ export default function Settings() {
     setTgError('');
   };
 
-  // The API returns all 53 built-in lines merged over any saved overrides, so a
+  // The API returns all built-in lines merged over any saved overrides, so a
   // non-empty line alone does not mean "custom". A field counts as changed only
   // when its text differs from the line as first loaded (dmBaseline).
   const [dmBaseline, setDmBaseline] = useState<Record<string, string>>({});
@@ -2527,7 +2527,7 @@ export default function Settings() {
           Every message the bot sends to a driver. Edit the text, then Save settings. Blank fields fall back to the built-in wording.
         </p>
         <p className="text-xs text-gray-400">
-          Placeholders: {'{docNumber}'}, {'{km}'}, {'{stageAction}'}, {'{reason}'}, {'{name}'}, {'{vehicleNo}'}, {'{from}'}, {'{to}'}, {'{kmPart}'}, {'{timePart}'}, {'{hours}'}.
+          Placeholders: {'{docNumber}'}, {'{km}'}, {'{stageAction}'}, {'{reason}'}, {'{name}'}, {'{vehicleNo}'}, {'{from}'}, {'{to}'}, {'{kmPart}'}, {'{timePart}'}, {'{hours}'}, {'{stage}'}, {'{startKm}'}, {'{lastReturnKm}'}, {'{lastReturnDate}'}.
           A mistyped {'{name}'} stays visible in the message — it is never silently dropped. This tab changes wording only; the assignment card layout is unchanged.
         </p>
 

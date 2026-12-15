@@ -12,8 +12,8 @@ export interface TelegramConfig {
   botTokenSet: boolean;
   enabled: boolean;
   webUrl: string;
-  /** driver-facing odometer-refusal wording — editable in Settings \u2192 Telegram.
-      Placeholders: {stage} {km} {startKm} {lastReturnKm} {lastReturnDate} {reason} */
+  /** legacy shape of the refusal wording, returned for old API readers.
+      The wording itself is edited in Settings -> Driver Messages. */
   odoReject: OdoRejectTemplates;
   /** all other driver-facing wording — editable in Settings -> Driver Messages */
   driverTemplates: DriverTemplates;
@@ -37,6 +37,18 @@ function maskToken(token: string): string {
 const looksMasked = (value: string) => value.includes(MASK_CHAR);
 
 /** Telegram bot configuration — same storage pattern as the AD/LDAP settings. */
+
+/** The Telegram-tab shape (belowDeparture/samePhoto/...) as a view of the
+ *  driver-templates refusal fields. Kept so API readers that still read
+ *  odoReject get the effective wording; new code reads driverTemplates. */
+function odoRejectLegacyView(d: DriverTemplates): OdoRejectTemplates {
+  return {
+    belowDeparture: d.rejectBelowDeparture,
+    belowLastReturn: d.rejectBelowLastReturn,
+    samePhoto: d.rejectSamePhotoCar,
+    generic: d.rejectGeneric,
+  };
+}
 @Injectable()
 export class TelegramConfigService {
   constructor(private prisma: PrismaService, private audit: AuditService, private telegram: TelegramService) {}
@@ -66,15 +78,9 @@ export class TelegramConfigService {
       botTokenSet: token !== '',
       enabled: map['telegram.enabled'] === 'true',
       webUrl: map['telegram.web_url'] ?? '',
-      // the effective refusal wording (legacy patch folded into the driver row)
-      odoReject: { belowDeparture: normalizeDriverTemplates(storedDriver).rejectBelowDeparture, belowLastReturn: normalizeDriverTemplates(storedDriver).rejectBelowLastReturn, samePhoto: normalizeDriverTemplates(storedDriver).rejectSamePhotoCar, generic: normalizeDriverTemplates(storedDriver).rejectGeneric },
+      odoReject: odoRejectLegacyView(normalizeDriverTemplates(storedDriver)),
       driverTemplates: normalizeDriverTemplates(storedDriver),
     };
-  }
-
-  /** Current refusal templates \u2014 also consumed by TelegramService when it answers the driver. */
-  async getOdoRejectTemplates(): Promise<OdoRejectTemplates> {
-    return (await this.getConfig()).odoReject;
   }
 
   /** Current driver templates \u2014 also consumed by TelegramService / FerryTelegramService. */
@@ -100,8 +106,7 @@ export class TelegramConfigService {
       ['telegram.bot_token', nextToken],
       ['telegram.enabled', patch.enabled === undefined ? undefined : String(patch.enabled)],
       ['telegram.web_url', patch.webUrl === undefined ? undefined : patch.webUrl.trim()],
-      // the legacy row is no longer written — nextTpl folds a legacy
-      // odoReject patch into the driver-templates row instead.
+      // a legacy odoReject patch wins over a driverTemplates patch in the same call
       [DRIVER_TEMPLATES_KEY, nextTpl ?? nextDriver],
     ];
     for (const [key, value] of entries) {

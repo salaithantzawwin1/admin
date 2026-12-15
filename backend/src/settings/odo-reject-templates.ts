@@ -1,16 +1,11 @@
 /**
- * Driver-facing odometer-refusal wording (editable, see Settings -> Telegram).
- *
- * Kept in its own module so TelegramService can import it without a cycle:
- * telegram-config.service already depends on TelegramService, so importing
- * the templates from there broke Nest DI (undefined dependency at boot).
- *
- * Stored in system_settings under `telegram.odo_reject.templates` (JSON) and
- * editable by a sysadmin in Settings -> Telegram. Placeholders: {stage} {km}
- * {startKm} {lastReturnKm} {lastReturnDate} {exampleKm} {reason}. The built-in
- * defaults below are byte-identical to the sentences that used to be
- * hard-coded in TelegramService.odoRejectedText.
+ * fillTemplate + the legacy refusal-template shape. The refusal wording
+ * itself now lives in driver-templates.ts (Settings -> Driver Messages);
+ * this module stays because every Telegram service imports fillTemplate
+ * from here, and TelegramConfigService still reads the one legacy
+ * settings row under `telegram.odo_reject.templates`.
  */
+
 
 export interface OdoRejectTemplates {
   /** refused return/start number is below the departure reading */
@@ -23,10 +18,10 @@ export interface OdoRejectTemplates {
   generic: string;
 }
 
-/** Editable driver message for a refused odometer number (key `telegram.odo_reject.templates`, JSON). */
+/** Legacy settings key for the refusal wording (read-only now). */
 export const ODO_REJECT_KEY = 'telegram.odo_reject.templates';
 
-/** Built-in wording — used until a sysadmin saves their own in Settings -> Telegram. */
+/** Built-in wording. Kept for the legacy view tests; production defaults live in driver-templates.ts. */
 export const DEFAULT_ODO_REJECT_TEMPLATES: OdoRejectTemplates = {
   belowDeparture: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ\nStart Kilo က \"{startKm} km\" ဖြစ်ပြီး END Kilo က \"{km} km\" ဖြစ်နေလို့ END Kilo ကို စစ်ပြီး ပြန်ပို့ပါ။\nဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ (ဥပမာ: 342500) သို့မဟုတ် /cancel\n({reason})",
   belowLastReturn: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ\nဒီကားရဲ့ နောက်ဆုံး မှတ်တမ်းတင်ထားတဲ့ ပြန်ရောက် Kilo က \"{lastReturnKm} km\" ({lastReturnDate}) ဖြစ်လို့ Start Kilo ကို စစ်ပြီး ပြန်ပို့ပါ။\nဓာတ်ပုံက သိမ်းထားပြီးပါပြီ — ဂဏန်းသာ ပြန်ရိုက်ထည့်ပါ (ဥပမာ: 342500) သို့မဟုတ် /cancel\n({reason})",

@@ -21,14 +21,13 @@
  * (below/start guards) also live HERE (rejectBelowDeparture /
  * rejectBelowLastReturn / rejectGeneric); together with rejectSamePhotoCar
  * they are filled by odoRejectedText with {stage} {km} {startKm}
- * {lastReturnKm} {lastReturnDate} {reason}.
+ * {lastReturnKm} {lastReturnDate} {exampleKm} {reason}.
  *
- * NOTE: odo-reject-templates.ts STAYS — it holds fillTemplate plus
- * DEFAULT_ODO_REJECT_TEMPLATES, which tests call through the
- * odoRejectedText(stage, km, reason, tpl) shim (tpl omitted = defaults);
- * production passes the DriverTemplates (TelegramService.odoRejectedText),
- * and the legacy odo-reject settings row is folded into the driver-templates
- * row by TelegramConfigService, so saved refusal wording is never lost.
+ * NOTE: odo-reject-templates.ts stays only for fillTemplate (all
+ * services import it) and the legacy row key; the default refusal
+ * wording now lives HERE. The legacy odo-reject settings row is folded
+ * into the driver-templates row by TelegramConfigService, so saved
+ * refusal wording is never lost.
  */
 
 export interface DriverTemplates {
