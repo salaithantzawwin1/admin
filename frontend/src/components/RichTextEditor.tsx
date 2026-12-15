@@ -356,8 +356,24 @@ export function RichTextEditor({
   // The DOM itself keeps the ticketed URL, so the picture stays visible.
   const emit = () => {
     if (!ref.current) return;
-    for (const p of ref.current.querySelectorAll('p[data-below-hint]')) { if (p.textContent?.trim()) p.removeAttribute('data-below-hint'); }
+    // Clear hints the user typed past; drop hint paragraphs that stay
+    // empty (the orphan <p style="clear: both"><br></p> the reader
+    // showed as a blank line) so a save never persists them.
+    for (const p of ref.current.querySelectorAll('p[data-below-hint]')) {
+      if (p.textContent?.trim()) p.removeAttribute('data-below-hint');
+      else p.remove();
+    }
     let html = ref.current.innerHTML;
+    // Old bodies may already carry orphan empty clear paragraphs
+    // (previous saves of the hint): dropping them on the serialized
+    // body cleans the page without touching the live editor DOM.
+    if (html.includes('clear: both')) {
+      const docB = new DOMParser().parseFromString(html, 'text/html');
+      for (const p of docB.querySelectorAll('p')) {
+        if ((p.getAttribute('style') || '').includes('clear: both') && !p.textContent?.trim()) p.remove();
+      }
+      html = docB.body.innerHTML;
+    }
     // Strip keyboard-select artefacts from the saved value only (the live
     // DOM keeps them so Tab/aria still work). The server drops them anyway,
     // but a body that round-trips through here must not accumulate them.
