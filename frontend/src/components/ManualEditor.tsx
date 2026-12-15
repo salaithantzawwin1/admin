@@ -335,18 +335,20 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
               /manual/{slug}
             </span>
           </div>
-          <div className="mb-1 flex flex-wrap items-center justify-end gap-2" role="group" aria-label="Editor layout">
-            {([['editor', 'Editor'], ['split', 'Split'], ['preview', 'Preview']] as const).map(([mode, label]) => (
-              <button
-                key={mode}
-                type="button"
-                aria-pressed={layoutMode === mode}
-                onClick={() => setLayoutMode(mode)}
-                className={`rounded-md border px-2.5 py-1 text-xs font-medium ${layoutMode === mode ? 'border-blue-600 bg-blue-600 text-white' : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'}`}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="mb-1 flex justify-end" role="group" aria-label="Editor layout">
+            <div className="flex items-center rounded-lg bg-gray-100 p-0.5">
+              {([['editor', 'Editor'], ['split', 'Split'], ['preview', 'Preview']] as const).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={layoutMode === mode}
+                  onClick={() => setLayoutMode(mode)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${layoutMode === mode ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
           <div className={`grid items-start gap-3 ${layoutMode === 'split' ? 'lg:grid-cols-[minmax(0,1fr)_320px]' : 'lg:grid-cols-[minmax(0,1fr)]'}`}>
             <div className={`min-w-0 ${layoutMode === 'preview' ? 'hidden' : ''}`}>
