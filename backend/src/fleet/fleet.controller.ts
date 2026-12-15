@@ -6,7 +6,7 @@ import * as fs from 'fs';
 import { IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { DriverStatus, VehicleStatus, VehicleType } from '@prisma/client';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { RequirePermissions } from '../auth/permissions.guard';
+import { AnyPermission, RequirePermissions } from '../auth/permissions.guard';
 import { PERMISSIONS } from '../auth/permissions';
 import { FleetService } from './fleet.service';
 import { VehiclePhotosService } from './vehicle-photos.service';
@@ -167,6 +167,11 @@ class VehicleFuelFillDto {
   @IsOptional() @IsDateString() expenseDate?: string;
   @IsOptional() @IsInt() @Min(0) @Max(2000000) odometerKm?: number;
   @IsOptional() @IsString() @MaxLength(300) description?: string;
+  /** PETTY_CASH also writes the petty-cash EXPENSE row in the same write; OTHER records the fill only. */
+  @IsOptional() @IsIn(['PETTY_CASH', 'OTHER']) paidFrom?: string;
+  @IsOptional() @IsString() @MaxLength(160) payee?: string;
+  @IsOptional() @IsString() accountId?: string;
+  @IsOptional() @IsString() supplierId?: string;
 }
 
 class AbsenceUpdateDto {
@@ -375,10 +380,17 @@ export class FleetController {
     return this.fleet.listVehicleFuelFills(id);
   }
 
-  @RequirePermissions(PERMISSIONS.FLEET_MANAGE)
+  @AnyPermission([PERMISSIONS.FLEET_MANAGE], [PERMISSIONS.PETTYCASH_MANAGE])
   @Post('vehicles/:id/fuel-fills')
   addVehicleFuelFill(@Req() req, @Param('id') id: string, @Body() dto: VehicleFuelFillDto) {
-    return this.fleet.addVehicleFuelFill(id, dto, this.actor(req));
+    // belt and braces: the service re-checks petty-cash rights before writing money rows
+    return this.fleet.addVehicleFuelFill(id, dto, this.actor(req), {
+      withPettyCash: true,
+      paidFrom: dto.paidFrom,
+      payee: dto.payee,
+      accountId: dto.accountId,
+      supplierId: dto.supplierId,
+    });
   }
 
   @RequirePermissions(PERMISSIONS.FLEET_MANAGE)

@@ -41,7 +41,8 @@ export function VehicleFuelModal({
   /** parent reloads (a fill may have raised the vehicle's odometer) */
   onChanged: () => void;
 }) {
-  const canManage = hasPermission('fleet.manage');
+  const canManage = hasPermission('fleet.manage') || hasPermission('pettycash.manage');
+  const canMoney = hasPermission('pettycash.manage');
   const [fills, setFills] = useState<FuelFill[]>([]);
   const [odometer, setOdometer] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -51,6 +52,7 @@ export function VehicleFuelModal({
     amount: '',
     odometerKm: '',
     description: '',
+    paidFrom: 'PETTY_CASH',
   });
   const [busy, setBusy] = useState(false);
   const latest = useLatestRequest();
@@ -92,10 +94,13 @@ export function VehicleFuelModal({
           amount,
           odometerKm: odo,
           description: form.description || undefined,
+          paidFrom: canMoney ? form.paidFrom : 'OTHER',
         },
       });
-      toast('Fuel fill recorded.');
-      setForm({ expenseDate: form.expenseDate, litres: '', amount: '', odometerKm: '', description: '' });
+      toast(canMoney && (form.paidFrom ?? 'PETTY_CASH') === 'PETTY_CASH'
+        ? 'Fuel fill recorded — the petty cash expense was written too.'
+        : 'Fuel fill recorded.');
+      setForm({ expenseDate: form.expenseDate, litres: '', amount: '', odometerKm: '', description: '', paidFrom: form.paidFrom });
       load();
       onChanged();
     } catch (e) {
@@ -147,6 +152,19 @@ export function VehicleFuelModal({
             <span className="block text-xs text-gray-500 mb-1">Note</span>
             <Input placeholder="optional" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
           </label>
+          {canMoney && (
+            <label className="block">
+              <span className="block text-xs text-gray-500 mb-1">Money came from</span>
+              <select
+                className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
+                value={form.paidFrom}
+                onChange={(e) => setForm({ ...form, paidFrom: e.target.value })}
+              >
+                <option value="PETTY_CASH">Petty cash</option>
+                <option value="OTHER">Already paid (just record it)</option>
+              </select>
+            </label>
+          )}
           <div className="col-span-full flex justify-end">
             <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Add Fuel Fill'}</Button>
           </div>

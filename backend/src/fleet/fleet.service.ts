@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { DriverStatus, Prisma, VehicleStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.module';
@@ -12,6 +12,7 @@ import { EventsService } from '../events/events.service';
 import { Actor } from '../org/org.service';
 import { FleetComplianceService, ComplianceViolation } from './compliance.service';
 import { VehiclePhotosService } from './vehicle-photos.service';
+import { NumberingService } from '../numbering/numbering.service';
 import { isHeldRide, liveRideWhere, outOnRoadWhere } from '../cars/overdue.util';
 
 /**
@@ -105,6 +106,9 @@ export class FleetService {
     @Optional() private compliance?: FleetComplianceService,
     /** Vehicle pictures — optional so legacy test constructions keep working. */
     @Optional() private vehiclePhotos?: VehiclePhotosService,
+    /** PC numbering for fuel fills paid from petty cash — optional so legacy
+     *  test constructions (7/8 args) keep working; the app injects the global. */
+    @Optional() private numbering?: NumberingService,
   ) {}
 
   // ---------- vehicle type master data (Plan §6) ----------
@@ -1315,6 +1319,7 @@ export class FleetService {
     vehicleId: string,
     data: { litres: number; amount: number; expenseDate?: string; odometerKm?: number; description?: string },
     actor: Actor,
+    opts?: { withPettyCash?: boolean; paidFrom?: string; payee?: string; accountId?: string; supplierId?: string },
   ) {
     const vehicle = await this.prisma.vehicle.findUnique({ where: { id: vehicleId }, select: { id: true, vehicleNo: true, currentMileage: true } });
     if (!vehicle) throw new NotFoundException('Vehicle not found');
@@ -1339,22 +1344,76 @@ export class FleetService {
         );
       }
     }
-    const fill = await this.prisma.carExpense.create({
-      data: {
-        vehicleId,
-        tripId: null,
-        type: 'FUEL',
-        amount: new Prisma.Decimal(data.amount),
-        litres: new Prisma.Decimal(data.litres),
-        odometerKm: data.odometerKm ?? null,
-        description: data.description?.trim() ? data.description.trim() : null,
-        expenseDate: date,
-        createdById: actor.userId,
-      },
-    });
-    if (data.odometerKm != null && data.odometerKm > (vehicle.currentMileage ?? 0)) {
-      await this.prisma.vehicle.update({ where: { id: vehicleId }, data: { currentMileage: data.odometerKm } });
+    // Money out also leaves the petty-cash ledger (driver-chosen): the fill
+    // and the EXPENSE row are written in ONE transaction so the money can
+    // never be recorded without the fill, nor the fill without the money.
+    // paidFrom OTHER = already paid, record the fill only.
+    const paidFrom = String(opts?.paidFrom ?? 'PETTY_CASH').toUpperCase();
+    const wantMoney = !!opts?.withPettyCash && paidFrom === 'PETTY_CASH';
+    let pcCode: string | null = null;
+    let pcSupplierName: string | null = null;
+    if (opts?.withPettyCash && !['PETTY_CASH', 'OTHER'].includes(paidFrom)) {
+      throw new BadRequestException('paidFrom must be PETTY_CASH or OTHER');
     }
+    if (wantMoney) {
+      const mine = await this.permissions.forUser(actor.userId);
+      if (!mine.includes(PERMISSIONS.PETTYCASH_MANAGE)) {
+        throw new ForbiddenException('Petty cash rights are needed to pay a fuel fill from petty cash');
+      }
+      if (!this.numbering) throw new BadRequestException('Petty cash numbering is not available');
+      if (opts?.accountId) {
+        const account = await this.prisma.account.findUnique({ where: { id: opts.accountId } });
+        if (!account) throw new BadRequestException('Unknown account');
+      }
+      if (opts?.supplierId) {
+        const supplier = await this.prisma.supplier.findUnique({ where: { id: opts.supplierId } });
+        if (!supplier) throw new BadRequestException('Unknown supplier');
+        pcSupplierName = supplier.name;
+      }
+      pcCode = await this.numbering.next('PC');
+    }
+    const writeFill = async (tx: any) => {
+      const f = await tx.carExpense.create({
+        data: {
+          vehicleId,
+          tripId: null,
+          type: 'FUEL',
+          amount: new Prisma.Decimal(data.amount),
+          litres: new Prisma.Decimal(data.litres),
+          odometerKm: data.odometerKm ?? null,
+          description: data.description?.trim()
+            ? data.description.trim()
+            : wantMoney
+              ? `Fuel — ${vehicle.vehicleNo} · ${pcCode}`
+              : null,
+          expenseDate: date,
+          createdById: actor.userId,
+        },
+      });
+      if (data.odometerKm != null && data.odometerKm > (vehicle.currentMileage ?? 0)) {
+        await tx.vehicle.update({ where: { id: vehicleId }, data: { currentMileage: data.odometerKm } });
+      }
+      let pcRow: any = null;
+      if (wantMoney && pcCode) {
+        pcRow = await tx.pettyCashTransaction.create({
+          data: {
+            code: pcCode,
+            date,
+            type: 'EXPENSE',
+            amount: new Prisma.Decimal(data.amount),
+            payee: opts?.payee?.trim() || pcSupplierName || undefined,
+            accountId: opts?.accountId || undefined,
+            description: data.description?.trim() ? data.description.trim() : `Fuel — ${vehicle.vehicleNo} (${data.litres} L)`,
+            createdById: actor.userId,
+          },
+        });
+      }
+      return { fill: f, pettyCash: pcRow };
+    };
+    const written = wantMoney
+      ? await this.prisma.$transaction(writeFill)
+      : await writeFill(this.prisma);
+    const fill = written.fill;
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'VEHICLE_FUEL_ADDED', module: 'FLEET', recordId: fill.id,
@@ -1363,9 +1422,10 @@ export class FleetService {
         litres: data.litres, amount: data.amount,
         odometerKm: data.odometerKm ?? null,
         expenseDate: date.toISOString(),
+        pettyCashCode: pcCode,
       },
     });
-    return fill;
+    return wantMoney ? { ...fill, pettyCash: written.pettyCash } : fill;
   }
 
   /** Vehicle 360: assignments + trips + expenses + upcoming bookings. */
