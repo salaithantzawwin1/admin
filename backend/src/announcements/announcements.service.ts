@@ -729,7 +729,7 @@ export class AnnouncementsService {
     page = 1,
     pageSize = 20,
     opts: { status?: string; priority?: string; q?: string } = {},
-    actor?: Actor,
+    actor: Actor,
   ) {
     // Bounded page (default 20, max 100) so a long history cannot slow the
     // admin list. `total` counts every row matching the filters so the UI can
@@ -792,7 +792,7 @@ export class AnnouncementsService {
     const ackMap = new Map(ackGroups.map((g) => [g.announcementId, g._count._all]));
     // the caller's own reads, same one-query shape — the admin detail view
     // marks read on open, so it needs to know whether it already has.
-    const myReads = actor && ids.length
+    const myReads = ids.length
       ? await this.prisma.announcementRead.findMany({
           where: { announcementId: { in: ids }, userId: actor.userId },
           select: { announcementId: true, ackAt: true },
@@ -991,7 +991,7 @@ export class AnnouncementsService {
 
   /** How many notices visible to this user are still unread — the sidebar badge.
    *  Same visibility as listMine (visibleToMeWhere), so the badge can never
-   *  count a notice the employee cannot open. One COUNT query. */
+   *  count a notice the employee cannot open. Two COUNTs, no rows loaded. */
   async unreadCount(actor: Actor) {
     const where = await this.visibleToMeWhere(actor);
     const [visible, read] = await Promise.all([

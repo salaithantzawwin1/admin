@@ -67,7 +67,7 @@ function makeService(opts: { audience?: string[]; requiresAck?: boolean } = {}) 
       ]; },
     },
     announcementRead: {
-      findMany: async () => READS,
+      findMany: async (a: any) => READS.filter((r) => a?.where?.userId ? r.userId === a.where.userId : (a?.where?.announcementId ? r.announcementId === a.where.announcementId : true)),
       groupBy: async () => [{ announcementId: ANN, _count: { _all: 1 } }],
     },
     user: { findMany: async (a: any) => USERS.filter((u) => a.where.id.in.includes(u.id)) },
@@ -81,8 +81,10 @@ function makeService(opts: { audience?: string[]; requiresAck?: boolean } = {}) 
 async function main() {
   console.log('announcement read stats');
 
+  const ACTOR = { userId: 'u-2', username: 'zaw' };
+
   await test('listAll() carries ackCount for the card (F2)', async () => {
-    const out = await makeService().listAll();
+    const out = await makeService().listAll(1, 20, {}, ACTOR);
     assert.strictEqual(out.total, 1, 'paginated shape carries the full count');
     assert.strictEqual(out.page, 1);
     assert.strictEqual(out.pageSize, 20);
@@ -93,9 +95,32 @@ async function main() {
     assert.strictEqual(rows[0]._count.reads, 2);
   });
 
+  await test('listAll() flags the caller\'s own read/ack for the admin detail', async () => {
+    const svc: any = makeService();
+    const out = await svc.listAll(1, 20, {}, { userId: 'u-2', username: 'zaw' });
+    assert.strictEqual(out.items[0].read, true, 'u-2 has a read row');
+    assert.strictEqual(out.items[0].acked, null, 'u-2 read but never acked');
+    const out1 = await svc.listAll(1, 20, {}, { userId: 'u-1', username: 'aung' });
+    assert.ok(out1.items[0].acked instanceof Date, 'u-1 acked');
+    const out3 = await svc.listAll(1, 20, {}, { userId: 'u-3', username: 'su' });
+    assert.strictEqual(out3.items[0].read, false, 'u-3 never opened it');
+    assert.strictEqual(out3.items[0].acked, null);
+  });
+
+  await test('unreadCount(): visible minus read, floored at 0', async () => {
+    const svc: any = makeService();
+    svc.prisma.userRole = { findMany: async () => [{ role: { name: 'EMPLOYEE' } }] };
+    svc.prisma.employee = { findFirst: async () => ({ departmentId: 'd-1', branchId: null }) };
+    svc.prisma.announcement.count = async () => 4; // 4 visible notices
+    svc.prisma.announcementRead.count = async () => 2; // u-2 read 2 of them
+    assert.strictEqual((await svc.unreadCount({ userId: 'u-2', username: 'zaw' })).unread, 2);
+    svc.prisma.announcementRead.count = async () => 9; // stale reads cannot go negative
+    assert.strictEqual((await svc.unreadCount({ userId: 'u-2', username: 'zaw' })).unread, 0);
+  });
+
   await test('listAll() filters on the server over ALL rows, not the loaded page', async () => {
     const svc: any = makeService();
-    const out = await svc.listAll(2, 10, { status: 'DRAFT', priority: 'URGENT', q: 'power' });
+    const out = await svc.listAll(2, 10, { status: 'DRAFT', priority: 'URGENT', q: 'power' }, ACTOR);
     const where = svc.prisma.__findManyArgs.where;
     assert.strictEqual(where.status, 'DRAFT');
     assert.strictEqual(where.priority, 'URGENT');
@@ -109,7 +134,7 @@ async function main() {
 
   await test('listAll() ignores unknown status/priority values', async () => {
     const svc: any = makeService();
-    await svc.listAll(1, 10, { status: 'ALL', priority: 'NOPE', q: '  ' });
+    await svc.listAll(1, 10, { status: 'ALL', priority: 'NOPE', q: '  ' }, ACTOR);
     const where = svc.prisma.__findManyArgs.where;
     assert.strictEqual(where.status, undefined);
     assert.strictEqual(where.priority, undefined);
@@ -119,7 +144,7 @@ async function main() {
   await test('a notice with no ack-requiring reads shows 0, not undefined', async () => {
     const svc: any = makeService();
     svc.prisma.announcementRead.groupBy = async () => [];
-    const out = await svc.listAll();
+    const out = await svc.listAll(1, 20, {}, ACTOR);
     assert.strictEqual(out.items[0].ackCount, 0);
   });
 

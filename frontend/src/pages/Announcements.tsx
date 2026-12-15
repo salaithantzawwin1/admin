@@ -1132,9 +1132,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
     setDetailFiles([]);
     loadFiles(a.id);
     if (!a.read) {
-      void api(`/announcements/${a.id}/read`, { method: 'POST' })
-        .then(() => reload())
-        .catch(() => { /* best-effort */ });
+      void api(`/announcements/${a.id}/read`, { method: 'POST' }).catch(() => { /* best-effort */ });
     }
   };
 
