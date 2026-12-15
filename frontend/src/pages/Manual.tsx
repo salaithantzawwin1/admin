@@ -190,9 +190,13 @@ function ManualBody({ html, highlightTerm, onHeadings, onImageClick }: {
       }
     }
     let alive = true;
-    const shots = [...root.querySelectorAll('img')].filter((img) =>
-      (img.getAttribute('src') ?? '').startsWith('/api/attachments/') || (img.dataset.srcPath ?? '').startsWith('/api/attachments/'),
-    );
+    const shots = [...root.querySelectorAll('img')].filter((img) => {
+      const src = img.getAttribute('src') ?? '';
+      const stored = img.dataset.srcPath ?? '';
+      // A ticketed URL (src or stored) is already display-ready: never re-mint it
+      if (src.includes('?ticket=') || stored.includes('?ticket=')) return false;
+      return src.startsWith('/api/attachments/') || stored.startsWith('/api/attachments/');
+    });
     for (const img of shots) {
       const path = img.getAttribute('src') || img.dataset.srcPath!;
       // blank first: a bare src would be fetched (and 401) before the ticket
@@ -232,7 +236,10 @@ function ManualBody({ html, highlightTerm, onHeadings, onImageClick }: {
         if (!el) return;
         for (const img of el.querySelectorAll('img')) {
           const src = img.getAttribute('src') ?? '';
-          if (src.startsWith('/api/attachments/')) {
+          // Only a bare stored path is blanked before its ticket arrives. A
+          // ticketed URL is display-ready: blanking it on a re-render would
+          // leave the picture broken with no effect re-run to restore it.
+          if (src.startsWith('/api/attachments/') && !src.includes('?ticket=')) {
             img.dataset.srcPath = src;
             img.removeAttribute('src');
           }
