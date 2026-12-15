@@ -278,86 +278,44 @@ export function RichTextEditor({
       const items = [...list.querySelectorAll(':scope > li')];
       const at = items.indexOf(li);
       // The figure often lands INSIDE an inline wrapper (a caret at the
-      // start of a bold run puts the figure inside <b>…</b>). Collect the
-      // item's inline nodes level by level: a wrapper holding both sides
-      // is cloned, its before-half stays here and its after-half goes to
-      // the second list — formatting survives on both sides.
-      type Half = { before: Node[]; after: Node[] };
-      const splitAtFigure = (parent: Node, target: Node): Half => {
-        const before: Node[] = [];
-        const after: Node[] = [];
-        // A wrapper holding the figure is split at its own level: its
-        // before-half goes to before, its after-half to after, and the
-        // level's position flips once the wrapper is passed. Plain
-        // siblings are classified by their index vs the target child.
-        let mode: 'before' | 'after' = 'before';
-        for (const child of [...parent.childNodes]) {
-          if (child === target) { mode = 'after'; continue; }
-          if (child.contains(target)) {
-            const inner = splitAtFigure(child, target);
-            const mk = (nodes: Node[]) => {
-              const clone = child.cloneNode(false) as Element;
-              for (const n of nodes) clone.append(n);
-              return clone;
-            };
-            const b = inner.before.length ? mk(inner.before) : null;
-            const a = inner.after.length ? mk(inner.after) : null;
-            if (mode === 'before') {
-              if (b) before.push(b);
-              if (a) after.push(a);
-              mode = 'after';
-            } else {
-              if (b) after.push(b);
-              if (a) after.push(a);
-            }
-          } else if (mode === 'before') {
-            before.push(child);
-          } else {
-            after.push(child);
-          }
-        }
-        return { before, after };
+      // start of a bold run puts the figure inside <b>…</b>). Split the
+      // item at the figure with a Range: extractContents() re-wraps the
+      // partial boundary elements (<b>…</b>) automatically, so formatting
+      // survives on both sides without bespoke recursion.
+      const splitAtFigure = (parent: Node, target: Node) => {
+        const range = new Range();
+        range.setStartBefore(target);
+        range.setEnd(parent, parent.childNodes.length);
+        const frag = range.extractContents();
+        return {
+          before: [...parent.childNodes],
+          after: [...frag.childNodes],
+        };
       };
       const { before: beforeNodes, after: afterNodes } = splitAtFigure(li, fig);
       const hasBefore = beforeNodes.some((n) => (n.textContent ?? '').trim().length > 0);
       const hasAfter = afterNodes.some((n) => (n.textContent ?? '').trim().length > 0);
-      let secondList: HTMLElement | null = null;
-      if (hasAfter) {
-        secondList = list.cloneNode(false) as HTMLElement;
-        const head = document.createElement('li');
-        for (const n of afterNodes) {
-          if (n.nodeType === 3 && !(n.textContent ?? '').trim()) continue;
-          head.append(n);
-        }
-        // Case 3: only whitespace text nodes followed the figure — the
-        // step is done, no head item; the next step keeps its number.
-        if (head.textContent?.trim()) secondList.append(head);
-        for (const item of items.slice(at + 1)) secondList.append(item);
-        list.after(fig);
-        fig.after(secondList);
-        if (hasBefore) {
-          for (const n of beforeNodes) li.append(n);
-        } else {
-          li.remove();
-        }
-      } else {
-        secondList = list.cloneNode(false) as HTMLElement;
-        list.after(fig);
-        fig.after(secondList);
-        for (const item of items.slice(at + 1)) secondList.append(item);
-        if (hasBefore) {
-          for (const n of beforeNodes) li.append(n);
-        } else {
-          li.remove();
-        }
+      const secondList = list.cloneNode(false) as HTMLElement;
+      const head = document.createElement('li');
+      for (const n of afterNodes) {
+        if (n.nodeType === 3 && !(n.textContent ?? '').trim()) continue;
+        head.append(n);
       }
-      if (secondList && !secondList.querySelector(':scope > li')) secondList.remove();
-      if (list.tagName === 'OL' && secondList && secondList.isConnected) {
+      if (head.textContent?.trim()) secondList.append(head);
+      for (const item of items.slice(at + 1)) secondList.append(item);
+      list.after(fig);
+      fig.after(secondList);
+      if (hasBefore) {
+        for (const n of beforeNodes) li.append(n);
+      } else {
+        li.remove();
+      }
+      if (!secondList.querySelector(':scope > li')) secondList.remove();
+      if (list.tagName === 'OL' && secondList.isConnected) {
         const firstStart = Number(list.getAttribute('start') ?? '1') || 1;
-        // This item's number is firstStart+at. Text after the figure is
-        // this same step continuing, so the second list resumes at the
-        // same number; with no text after, the next step follows.
-        const start = firstStart + at + (hasAfter ? 0 : hasBefore ? 1 : -1);
+        // Text after the figure continues this item's step, so the second
+        // list resumes at its number; with no text after, at the next.
+        const start = firstStart + at + (hasAfter ? 0 : 1);
         secondList.setAttribute('start', String(start));
       }
       if (!list.querySelector(':scope > li')) list.remove();
@@ -366,18 +324,10 @@ export function RichTextEditor({
     // (e.g. "AMS သို့ ဝင်ရောက်ခြင်း" on :80: ol, figure, ol). The second
     // list then restarts at 1 on save. Continue its numbering from the
     // list above the figure so a plain re-save fixes the page.
-    const seq = [...doc.querySelectorAll('ol, ul, figure')];
-    for (let i = 0; i < seq.length; i++) {
-      if (seq[i].tagName !== 'FIGURE') continue;
-      let prev: Element | null = null;
-      for (let j = i - 1; j >= 0; j--) {
-        if (seq[j].tagName === 'OL' || seq[j].tagName === 'UL') { prev = seq[j]; break; }
-      }
-      let next: Element | null = null;
-      for (let j = i + 1; j < seq.length; j++) {
-        if (seq[j].tagName === 'OL' || seq[j].tagName === 'UL') { next = seq[j]; break; }
-      }
-      if (prev?.tagName === 'OL' && next?.tagName === 'OL' && prev !== next
+    for (const fig of [...doc.querySelectorAll('figure')]) {
+      const prev = fig.previousElementSibling;
+      const next = fig.nextElementSibling;
+      if (prev?.tagName === 'OL' && next?.tagName === 'OL'
         && next.querySelector(':scope > li')) {
         const base = Number(prev.getAttribute('start') ?? '1') || 1;
         next.setAttribute('start', String(base + prev.querySelectorAll(':scope > li').length));
