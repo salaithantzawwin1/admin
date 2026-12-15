@@ -472,16 +472,20 @@ export class CarsService {
       : car.passengers;
     // Trip Instructions live on the assignment row (they belong to the driver,
     // not the request); the Car Panel edits them together with the trip words.
-    const currentAssignment = (car as { assignment?: { id: string; tripInstruction?: string | null; releasedAt?: Date | null; driverBackAtOfficeAt?: Date | null } | null }).assignment ?? null;
+    const currentAssignment = car.assignment ?? null;
+    const previousInstruction = currentAssignment?.tripInstruction ?? null;
     let tripInstruction: string | null | undefined;
     if (data.tripInstruction !== undefined) {
       tripInstruction = data.tripInstruction.trim() || null;
       if (tripInstruction && tripInstruction.length > 1000) {
         throw new BadRequestException('Trip instructions are too long (1000 characters max)');
       }
+      if (tripInstruction && !currentAssignment) {
+        throw new BadRequestException('Assign a vehicle and driver first — trip instructions belong to the assignment');
+      }
     }
     const instructionChanged = tripInstruction !== undefined && !!currentAssignment
-      && tripInstruction !== (currentAssignment.tripInstruction ?? null);
+      && tripInstruction !== previousInstruction;
 
     const changes: { field: string; from: string; to: string }[] = [];
     if (destination !== car.destination) {
@@ -498,14 +502,8 @@ export class CarsService {
     if (driverRequired !== car.driverRequired) {
       changes.push({ field: 'Driver needed', from: car.driverRequired ? 'Yes' : 'No (self-drive)', to: driverRequired ? 'Yes' : 'No (self-drive)' });
     }
-    if (tripInstruction !== undefined) {
-      const beforeInstruction = currentAssignment?.tripInstruction ?? null;
-      if (tripInstruction !== beforeInstruction) {
-        if (!currentAssignment) {
-          throw new BadRequestException('Assign a vehicle and driver first — trip instructions belong to the assignment');
-        }
-        changes.push({ field: 'Trip instructions', from: beforeInstruction ?? '—', to: tripInstruction ?? '—' });
-      }
+    if (instructionChanged) {
+      changes.push({ field: 'Trip instructions', from: previousInstruction ?? '—', to: tripInstruction ?? '—' });
     }
     if (changes.length === 0) return { success: true, changed: 0 };
 
@@ -516,15 +514,15 @@ export class CarsService {
       if (destination !== car.destination) {
         await tx.requestDocument.update({ where: { id: requestId }, data: { title: `Car to ${destination}` } });
       }
-      if (instructionChanged && currentAssignment && tripInstruction !== undefined) {
-        await tx.carAssignment.update({ where: { id: currentAssignment.id }, data: { tripInstruction } });
+      if (instructionChanged && currentAssignment) {
+        await tx.carAssignment.update({ where: { id: currentAssignment.id }, data: { tripInstruction: tripInstruction ?? null } });
       }
     });
 
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'CAR_REQUEST_ADMIN_EDITED', module: 'CARS', recordId: requestId,
-      oldValue: { destination: car.destination, purpose: car.purpose, passengers: car.passengers, driverRequired: car.driverRequired, tripInstruction: currentAssignment?.tripInstruction ?? null },
+      oldValue: { destination: car.destination, purpose: car.purpose, passengers: car.passengers, driverRequired: car.driverRequired, tripInstruction: previousInstruction },
       newValue: { destination, purpose, passengers, driverRequired, ...(tripInstruction !== undefined ? { tripInstruction } : {}), changes },
     });
     // the driver's Telegram card carries the instructions — repaint it in place

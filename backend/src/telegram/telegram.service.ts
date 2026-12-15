@@ -2694,15 +2694,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: label });
   }
 
-  /** The English line both the bell and the card carry. */
-  private readyBody(a: {
-    driver?: { name: string | null } | null;
-    vehicle?: { brandModel: string | null; vehicleNo: string } | null;
-    carRequest?: { pickupLocation: string | null; destination: string | null } | null;
-  }): string {
-    return `Driver ${a.driver?.name ?? 'Driver'} (${a.vehicle?.brandModel ?? 'vehicle'} · ${a.vehicle?.vehicleNo ?? '-'}) is ready. Pickup: ${a.carRequest?.pickupLocation || '-'} → ${a.carRequest?.destination ?? ''}.`;
-  }
-
   /**
    * The requester's one-tap ⏰ 15/30 card. Sent from notifyStage('arrived') only
    * after the Ready stage is stamped — i.e. after the start odometer (photo +
