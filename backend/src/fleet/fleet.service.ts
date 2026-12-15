@@ -1466,6 +1466,11 @@ export class FleetService {
    * float ledger (and vice versa).
    */
   async removeVehicleFuelFill(vehicleId: string, fillId: string, reason: string | undefined, actor: Actor) {
+    // a non-UUID id can never name a fill - answer 404 here rather than
+    // letting Prisma reject the query as an invalid uuid (500)
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(fillId)) {
+      throw new NotFoundException('Fuel fill not found');
+    }
     const fill = await this.prisma.carExpense.findUnique({ where: { id: fillId } });
     if (!fill || fill.vehicleId !== vehicleId || fill.type !== 'FUEL' || fill.tripId != null) {
       throw new NotFoundException('Fuel fill not found');

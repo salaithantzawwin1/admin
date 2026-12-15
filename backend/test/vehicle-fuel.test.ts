@@ -273,6 +273,11 @@ function makeEnv(opts: { perms?: string[] } = {}) {
     );
     assert.strictEqual(env.fills.length, 2, 'a refusal deletes nothing');
     // unknown fill / wrong vehicle is a 404-style refusal
+    await env.fleet.removeVehicleFuelFill('v-1', '00000000-0000-0000-0000-000000000000', 'cleanup', ACTOR).then(
+      () => { throw new Error('unknown fill removed'); },
+      (e: any) => assert.ok(/not found/.test(e.message), e.message),
+    );
+    // a non-UUID id is a 404 too, never a driver error
     await env.fleet.removeVehicleFuelFill('v-1', 'missing', 'cleanup', ACTOR).then(
       () => { throw new Error('unknown fill removed'); },
       (e: any) => assert.ok(/not found/.test(e.message), e.message),
