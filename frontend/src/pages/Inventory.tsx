@@ -300,7 +300,6 @@ export default function Inventory() {
 
   // history viewer
   const [historyFor, setHistoryFor] = useState<Item | null>(null);
-  // §14/§24 — issue stock to a fixed asset (toner to a printer, filter to an Aircon)
   // Ledger modal filters — movement type + date window
   const [ledgerFilter, setLedgerFilter] = useState<'ALL' | 'IN' | 'OUT'>('ALL');
   const [ledgerFrom, setLedgerFrom] = useState('');

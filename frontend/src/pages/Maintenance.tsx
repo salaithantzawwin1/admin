@@ -85,24 +85,24 @@ const today = () => new Date().toISOString().slice(0, 10);
 const money = (v: unknown) => Number(v ?? 0).toLocaleString();
 const day = (v?: string | null) => (v ? v.slice(0, 10) : '—');
 
-const emptyRecord = {
-  id: undefined as string | undefined,
-  assetId: '',
-  type: 'CORRECTIVE',
-  status: 'COMPLETED',
-  date: today(),
-  problem: '',
-  workDone: '',
-  vendorId: '',
-  technician: '',
-  costParts: '',
-  costLabor: '',
-  costOther: '',
-  downtimeHours: '',
-  warrantyEndDate: '',
-  nextDueDate: '',
-  note: '',
-};
+interface RecordForm {
+  id: string;
+  assetId: string;
+  type: string;
+  status: string;
+  date: string;
+  problem: string;
+  workDone: string;
+  vendorId: string;
+  technician: string;
+  costParts: string;
+  costLabor: string;
+  costOther: string;
+  downtimeHours: string;
+  warrantyEndDate: string;
+  nextDueDate: string;
+  note: string;
+}
 
 const emptySchedule = {
   id: undefined as string | undefined,
@@ -131,7 +131,7 @@ export default function Maintenance() {
   const [typeFilter, setTypeFilter] = useState('');
   const [dueOnly, setDueOnly] = useState(false);
 
-  const [recordForm, setRecordForm] = useState<typeof emptyRecord | null>(null);
+  const [recordForm, setRecordForm] = useState<RecordForm | null>(null);
   const [scheduleForm, setScheduleForm] = useState<typeof emptySchedule | null>(null);
   const [toDelete, setToDelete] = useState<{ kind: 'record' | 'schedule'; id: string; label: string } | null>(null);
   // "Mark done" writes a service record and rolls the due date forward, so it
@@ -182,37 +182,35 @@ export default function Maintenance() {
   const overdue = useMemo(() => schedules.filter((s) => s.dueState === 'OVERDUE').length, [schedules]);
   const dueSoon = useMemo(() => schedules.filter((s) => s.dueState === 'DUE_SOON').length, [schedules]);
 
+  // Edit-only: new service records are created on Spend Entry. An emptied
+  // field must be cleared (null), not skipped — `undefined` would mean
+  // "leave unchanged" to the API.
   const saveRecord = async () => {
-    if (!recordForm) return;
+    if (!recordForm?.id) return;
     setError(null);
-    // On an existing record an emptied field must be cleared (null), not
-    // skipped — `undefined` means "leave unchanged" to the API.
-    const blankable = (v: string) => (recordForm.id ? (v.trim() || null) : (v.trim() || undefined));
+    const blankable = (v: string) => v.trim() || null;
     const body: Record<string, unknown> = {
-      // the asset a service belongs to never changes: the update DTO rejects the
-      // property, and sending it made every edit fail with
-      // "property assetId should not exist" (400)
-      ...(recordForm.id ? {} : { assetId: recordForm.assetId }),
+      // the asset a service belongs to never changes: the update DTO rejects
+      // assetId, and sending it made every edit fail with 400
       type: recordForm.type,
       status: recordForm.status,
       date: recordForm.date || undefined,
       problem: blankable(recordForm.problem),
       workDone: blankable(recordForm.workDone),
-      vendorId: recordForm.id ? (recordForm.vendorId || null) : (recordForm.vendorId || undefined),
+      vendorId: recordForm.vendorId || null,
       technician: blankable(recordForm.technician),
       costParts: recordForm.costParts === '' ? 0 : Number(recordForm.costParts),
       costLabor: recordForm.costLabor === '' ? 0 : Number(recordForm.costLabor),
       costOther: recordForm.costOther === '' ? 0 : Number(recordForm.costOther),
       downtimeHours: recordForm.downtimeHours === '' ? undefined : Number(recordForm.downtimeHours),
-      warrantyEndDate: recordForm.id ? (recordForm.warrantyEndDate || null) : (recordForm.warrantyEndDate || undefined),
-      nextDueDate: recordForm.id ? (recordForm.nextDueDate || null) : (recordForm.nextDueDate || undefined),
+      warrantyEndDate: recordForm.warrantyEndDate || null,
+      nextDueDate: recordForm.nextDueDate || null,
       note: blankable(recordForm.note),
     };
     try {
-      if (recordForm.id) await api(`/maintenance/records/${recordForm.id}`, { method: 'PATCH', body });
-      else await api('/maintenance/records', { method: 'POST', body });
+      await api(`/maintenance/records/${recordForm.id}`, { method: 'PATCH', body });
       setRecordForm(null);
-      toast(recordForm.id ? 'Service record updated' : 'Service record saved');
+      toast('Service record updated');
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to save the record');
@@ -266,29 +264,25 @@ export default function Maintenance() {
     }
   };
 
-  const openRecord = (row?: RecordRow) => {
-    if (row) {
-      setRecordForm({
-        id: row.id,
-        assetId: row.assetId,
-        type: row.type,
-        status: row.status,
-        date: row.date.slice(0, 10),
-        problem: row.problem ?? '',
-        workDone: row.workDone ?? '',
-        vendorId: row.vendorId ?? '',
-        technician: row.technician ?? '',
-        costParts: row.costParts ?? '',
-        costLabor: row.costLabor ?? '',
-        costOther: row.costOther ?? '',
-        downtimeHours: row.downtimeHours ?? '',
-        warrantyEndDate: row.warrantyEndDate ? row.warrantyEndDate.slice(0, 10) : '',
-        nextDueDate: row.nextDueDate ? row.nextDueDate.slice(0, 10) : '',
-        note: row.note ?? '',
-      });
-    } else {
-      setRecordForm({ ...emptyRecord, assetId: assetFilter || assets[0]?.id || '' });
-    }
+  const openRecord = (row: RecordRow) => {
+    setRecordForm({
+      id: row.id,
+      assetId: row.assetId,
+      type: row.type,
+      status: row.status,
+      date: row.date.slice(0, 10),
+      problem: row.problem ?? '',
+      workDone: row.workDone ?? '',
+      vendorId: row.vendorId ?? '',
+      technician: row.technician ?? '',
+      costParts: row.costParts ?? '',
+      costLabor: row.costLabor ?? '',
+      costOther: row.costOther ?? '',
+      downtimeHours: row.downtimeHours ?? '',
+      warrantyEndDate: row.warrantyEndDate ? row.warrantyEndDate.slice(0, 10) : '',
+      nextDueDate: row.nextDueDate ? row.nextDueDate.slice(0, 10) : '',
+      note: row.note ?? '',
+    });
   };
 
   const openSchedule = (row?: ScheduleRow) => {
@@ -452,9 +446,9 @@ export default function Maintenance() {
       )}
 
       {/* ---------- service record form (edit an existing record; new records come from Spend Entry) ---------- */}
-      {recordForm && recordForm.id && (
+      {recordForm && (
         <Modal
-          title={recordForm.id ? 'Edit service record' : 'New service record'}
+          title="Edit service record"
           onClose={() => setRecordForm(null)}
           error={error}
           wide
@@ -462,11 +456,7 @@ export default function Maintenance() {
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-gray-500 mb-1">Asset</label>
-              <Select
-                value={recordForm.assetId}
-                disabled={!!recordForm.id}
-                onChange={(e) => setRecordForm({ ...recordForm, assetId: e.target.value })}
-              >
+              <Select value={recordForm.assetId} disabled>
                 <option value="">— choose —</option>
                 {assets.map((a) => <option key={a.id} value={a.id}>{a.assetCode} · {a.name}</option>)}
               </Select>
@@ -541,7 +531,7 @@ export default function Maintenance() {
           </p>
           <div className="flex justify-end gap-2 mt-4">
             <Button variant="ghost" onClick={() => setRecordForm(null)}>Cancel</Button>
-            <Button disabled={!recordForm.assetId} onClick={() => void saveRecord()}>Save</Button>
+            <Button onClick={() => void saveRecord()}>Save</Button>
           </div>
         </Modal>
       )}

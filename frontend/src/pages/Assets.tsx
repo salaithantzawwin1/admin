@@ -351,8 +351,8 @@ export default function Assets() {
   const [detail, setDetail] = useState<AssetDetail | null>(null);
   const [transfer, setTransfer] = useState<{ id: string; name: string; toLocationId: string; custodian: string; note: string } | null>(null);
   const [toDelete, setToDelete] = useState<AssetRow | null>(null);
-  // §14.5 cost ledger: add form + the row queued for removal
-  const [costForm, setCostForm] = useState<{ kind: string; date: string; amount: string; description: string } | null>(null);
+  // §14.5 cost ledger: the row queued for removal (new costs are recorded on
+  // Spend Entry — see the link in the cost panel)
   const [costToDelete, setCostToDelete] = useState<CostRow | null>(null);
   // asset parts (a cartridge fitted into a printer) + the QR label dialog —
   // held as the asset it belongs to, so a row can print a label without the
@@ -682,29 +682,6 @@ export default function Assets() {
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Transfer failed');
-    }
-  };
-
-  /** §14.5 — record money spent on this asset (service / part / consumable). */
-  const submitCost = async () => {
-    if (!detail || !costForm) return;
-    setError(null);
-    try {
-      await api(`/assets/${detail.id}/costs`, {
-        method: 'POST',
-        body: {
-          kind: costForm.kind,
-          amount: Number(costForm.amount),
-          date: costForm.date || undefined,
-          description: costForm.description.trim() || undefined,
-        },
-      });
-      setCostForm(null);
-      await openDetail(detail.id);
-      await load();
-    } catch (e) {
-      // keep the dialog open and say why (the API rejects a 0 amount etc.)
-      setError(e instanceof Error ? e.message : 'Failed to add the cost');
     }
   };
 

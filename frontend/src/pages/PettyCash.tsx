@@ -25,28 +25,12 @@ interface Txn {
 
 interface Totals { topup: number; expense: number; balance: number }
 
-/** Mirrors the Petty Cash page's old bill picker types (kept for the link flow). */
-interface BillOptionLegacy { id: string; invoiceNumber: string; balance: number; supplier: { id: string; name: string } }
-
 interface Account { id: string; code?: string | null; name: string }
-
-/** An open invoice an expense may settle (v2 §4.2 step 3 picker). */
-interface BillOption {
-  id: string;
-  invoiceNumber: string;
-  status: string;
-  invoiceDate: string;
-  total: number;
-  paidAmount: number;
-  /** total − paidAmount, computed server-side */
-  balance: number;
-  supplier: { id: string; name: string };
-}
 
 // Single entry point (SPEND_ENTRY_PLAN section 3): this form is TOPUP only.
 // EXPENSE rows are written on the Spend Entry page (/spend) — typing the same
 // expense in both places counted the money twice.
-const emptyForm = { type: 'TOPUP', amount: '', date: '', payee: '', accountId: '', description: '' };
+const emptyForm = { amount: '', date: '', payee: '', accountId: '', description: '' };
 
 const money = (v: string | number) => Number(v ?? 0).toLocaleString();
 
@@ -57,7 +41,6 @@ export default function PettyCash() {
   // unfiltered balance — "cash on hand" must not follow the list filters
   const [cashBalance, setCashBalance] = useState(0);
   const [accounts, setAccounts] = useState<Account[]>([]);
-  const [bills, setBills] = useState<BillOption[]>([]);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [type, setType] = useState('');

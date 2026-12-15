@@ -80,10 +80,8 @@ const emptyForm = () => ({
   vehicleId: '',
   litres: '',
   odometerKm: '',
-  logFuel: false,
   costKind: 'SERVICE',
   accountId: '',
-  logService: false,
   serviceType: 'CORRECTIVE',
   problem: '',
   workDone: '',
@@ -122,7 +120,6 @@ export default function Spending() {
   // right is enforced by the POST route itself.
   const canReadAssets = hasPermission('assets.read');
   const canStockRead = hasPermission('inventory.read') || hasPermission('procurement.manage');
-  const canStock = canStockRead;
   const canFleet = hasPermission('fleet.read');
   const canReadEntries = hasPermission('pettycash.read');
   // mirrors GET /petty-cash/open-bills (same set as the Petty Cash page)
@@ -145,6 +142,7 @@ export default function Spending() {
   const [result, setResult] = useState<SpendResult | null>(null);
   const [linkError, setLinkError] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
+  const [preset, setPreset] = useState<PresetId>('general');
   const [supplierId, setSupplierId] = useState('');
   const [suppliers, setSuppliers] = useState<SupplierOption[]>([]);
   const [invoiceId, setInvoiceId] = useState('');
@@ -213,7 +211,8 @@ export default function Spending() {
   const purchaseTotal = purchaseLines.reduce((s, l) => s + Number(l.unitPrice) * l.quantity, 0);
   const pickedBill = invoiceId ? bills.find((b) => b.id === invoiceId) : undefined;
   const invoiceOver = Boolean(pickedBill) && !usingStock && !usingPurchase && amount > (pickedBill?.balance ?? 0);
-  const activePreset: PresetId = form.logFuel ? 'fuel' : usingPurchase ? 'purchase' : usingStock ? 'issue' : form.logService ? 'service' : 'general';
+  const logFuel = preset === 'fuel';
+  const logService = preset === 'service';
 
   const addLine = () => {
     if (!pick.itemId || pick.quantity <= 0) return;
@@ -238,22 +237,19 @@ export default function Spending() {
     setBuy({ itemId: '', quantity: 1, unitPrice: '' });
   };
 
-  /** Preset buttons only arrange the existing form state (plan section 5.4) — the
-   *  payload is unchanged. Switching preset clears the conflicting extras. */
+  /** One preset drives the whole form (plan section 5.4): the payload is
+   *  unchanged, switching preset clears the conflicting extras. */
   const applyPreset = (p: PresetId) => {
+    setPreset(p);
     setError('');
     if (p !== 'issue') setStockLines([]);
     if (p !== 'purchase') setPurchaseLines([]);
-    setForm((f) => ({
-      ...f,
-      logFuel: p === 'fuel',
-      logService: p === 'service',
-      assetId: p === 'fuel' ? '' : f.assetId,
-    }));
+    if (p === 'fuel') setForm((f) => ({ ...f, assetId: '' }));
   };
 
   const resetForm = () => {
     setForm(emptyForm());
+    setPreset('general');
     setStockLines([]);
     setPurchaseLines([]);
     setSupplierId('');
@@ -286,9 +282,9 @@ export default function Spending() {
         payee: form.payee.trim() || undefined,
         paidFrom: form.paidFrom,
         // a fuel fill is charged to the car, not to an asset — never send both
-        assetId: form.logFuel ? undefined : form.assetId || undefined,
+        assetId: logFuel ? undefined : form.assetId || undefined,
       };
-      if (form.logFuel && form.vehicleId) {
+      if (logFuel && form.vehicleId) {
         body.fuel = {
           vehicleId: form.vehicleId,
           litres: form.litres === '' ? undefined : Number(form.litres),
@@ -304,9 +300,9 @@ export default function Spending() {
         if (amount > 0) body.amount = amount;
       } else {
         body.amount = amount;
-        if (!form.logFuel) body.costKind = form.costKind;
+        if (!logFuel) body.costKind = form.costKind;
       }
-      if (form.logService && form.assetId && !form.logFuel) {
+      if (logService && form.assetId && !logFuel) {
         body.maintenance = {
           type: form.serviceType,
           problem: form.problem.trim() || undefined,
@@ -339,23 +335,19 @@ export default function Spending() {
     }
   };
 
-  const ready = (usingPurchase
-    ? true
-    : form.logFuel
-      ? !!form.vehicleId && amount > 0
-      : form.assetId
-        ? usingStock || amount > 0
-        : usingStock ? false : amount > 0) && !invoiceOver;
+  const ready = (logFuel
+    ? !!form.vehicleId && amount > 0
+    : form.assetId
+      ? usingStock || amount > 0
+      : !usingStock && amount > 0) && !invoiceOver;
 
   /** Why Record spend is still disabled — one plain sentence, shown next to the button. */
   const missing = !ready
-    ? usingPurchase
-      ? ''
-      : form.logFuel
-        ? !form.vehicleId ? 'Pick the vehicle to continue.' : 'Enter the amount spent on the fuel.'
-        : usingStock && !form.assetId
-          ? 'Pick an asset — stock can only be issued to one.'
-          : 'Enter an amount, or add stock from the store below.'
+    ? logFuel
+      ? !form.vehicleId ? 'Pick the vehicle to continue.' : 'Enter the amount spent on the fuel.'
+      : usingStock && !form.assetId
+        ? 'Pick an asset — stock can only be issued to one.'
+        : 'Enter an amount, or add stock from the store below.'
     : '';
 
   /** Live preview of exactly what this entry will write. */
@@ -368,12 +360,12 @@ export default function Spending() {
   } else if (amount > 0) {
     summary.push(form.paidFrom === 'PETTY_CASH' ? `Petty cash expense — ${amount.toLocaleString()} ${currency}` : `${amount.toLocaleString()} ${currency} (already paid)`);
   }
-  if (form.logFuel && form.vehicleId) {
+  if (logFuel && form.vehicleId) {
     summary.push(`Fuel fill${litres > 0 ? ` — ${litres.toLocaleString()} L` : ''} for ${vehicle?.vehicleNo ?? 'the car'}${form.odometerKm ? ` @ ${Number(form.odometerKm).toLocaleString()} km` : ''}`);
   } else if (form.assetId && amount > 0 && !usingStock && !usingPurchase) {
     summary.push(`Asset cost (${form.costKind}) on ${asset?.assetCode ?? 'the asset'}`);
   }
-  if (form.logService && form.assetId && !form.logFuel) summary.push('Service log (no extra cost)');
+  if (logService && form.assetId && !logFuel) summary.push('Service log (no extra cost)');
   if (pickedBill && !usingStock && !usingPurchase) summary.push(`Link invoice ${pickedBill.invoiceNumber} as paid`);
 
   return (
@@ -495,13 +487,13 @@ export default function Spending() {
                   key={p.id}
                   type="button"
                   onClick={() => applyPreset(p.id)}
-                  className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${activePreset === p.id ? 'border-gold/70 bg-gold/10 text-gray-900' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
+                  className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${preset === p.id ? 'border-gold/70 bg-gold/10 text-gray-900' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
                 >
                   {p.label}
                 </button>
               ))}
             </div>
-            <p className="text-[11px] leading-tight text-gray-400 mt-1.5">{PRESETS.find((p) => p.id === activePreset)?.hint}</p>
+            <p className="text-[11px] leading-tight text-gray-400 mt-1.5">{PRESETS.find((p) => p.id === preset)?.hint}</p>
           </div>
 
         <Step n={1} title="The money" hint="what left the office, and from where">
@@ -576,11 +568,11 @@ export default function Spending() {
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div className="md:col-span-2">
               <FieldLabel>Asset (optional)</FieldLabel>
-              <Select value={form.assetId} disabled={usingPurchase || form.logFuel} onChange={(e) => setForm({ ...form, assetId: e.target.value })}>
+              <Select value={form.assetId} disabled={usingPurchase || logFuel} onChange={(e) => setForm({ ...form, assetId: e.target.value })}>
                 <option value="">— none —</option>
                 {assets.map((a) => <option key={a.id} value={a.id}>{a.assetCode} · {a.name}</option>)}
               </Select>
-              {form.logFuel
+              {logFuel
                 ? <p className="text-[11px] leading-tight text-gray-400 mt-1">A fuel fill goes on the car below, not on an asset.</p>
                 : usingPurchase
                   ? <p className="text-[11px] leading-tight text-gray-400 mt-1">Store purchases are not charged to an asset.</p>
@@ -590,7 +582,7 @@ export default function Spending() {
               <FieldLabel>Kind of spend</FieldLabel>
               <Select
                 value={form.costKind}
-                disabled={usingStock || usingPurchase || form.logFuel || !form.assetId}
+                disabled={usingStock || usingPurchase || logFuel || !form.assetId}
                 onChange={(e) => setForm({ ...form, costKind: e.target.value })}
               >
                 {COST_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
@@ -598,7 +590,7 @@ export default function Spending() {
             </div>
           </div>
 
-          {!form.assetId && amount > 0 && !form.logFuel && !usingStock && !usingPurchase && (
+          {!form.assetId && amount > 0 && !logFuel && !usingStock && !usingPurchase && (
             <p className="text-xs text-gray-500 mt-2">
               No asset chosen — the money goes to petty cash only. Pick a machine to put it on its cost history.
             </p>
@@ -606,18 +598,12 @@ export default function Spending() {
 
           {/* vehicle fuel fill — one entry writes the money AND the fill */}
           {vehicles.length > 0 && (
-            <div className={`mt-4 rounded-lg border p-3 transition-colors ${form.logFuel ? 'border-gold/70 bg-gold/5' : 'border-gray-200'}`}>
-              <label className="flex items-center gap-2 text-sm font-medium text-gray-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={form.logFuel}
-                  disabled={usingStock || usingPurchase}
-                  onChange={(e) => setForm({ ...form, logFuel: e.target.checked })}
-                />
-                Fuel fill for a vehicle
+            <div className={`mt-4 rounded-lg border p-3 transition-colors ${logFuel ? 'border-gold/70 bg-gold/5' : 'border-gray-200'}`}>
+              <p className="text-sm font-medium text-gray-700">
+                Fuel fill for a vehicle{' '}
                 <span className="text-xs font-normal text-gray-400">no trip needed — writes the petty cash expense and the car's fuel record together</span>
-              </label>
-              {form.logFuel && (
+              </p>
+              {logFuel && (
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-3">
                   <div>
                     <FieldLabel required>Vehicle</FieldLabel>
@@ -651,17 +637,11 @@ export default function Spending() {
         {/* ------------------------------------------------ 3 · extra records */}
         <Step n={3} title="Extra records" hint="only if this spend includes them">
           {/* service log */}
-          <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={form.logService}
-              disabled={!form.assetId || usingStock || usingPurchase || form.logFuel}
-              onChange={(e) => setForm({ ...form, logService: e.target.checked })}
-            />
-            Also log this as a service on that asset
-            {!form.assetId && !form.logFuel && <span className="text-xs text-gray-400">(pick an asset first)</span>}
-          </label>
-          {form.logService && (
+          <p className="text-sm text-gray-700">
+            Service log on that asset{' '}
+            <span className="text-xs font-normal text-gray-400">(choose the Machine service preset above)</span>
+          </p>
+          {logService && (
             <>
               <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-3">
                 <div>
@@ -690,7 +670,7 @@ export default function Spending() {
           )}
 
           {/* bought into the store */}
-          {canStock && (
+          {canStockRead && preset === 'purchase' && (
             <div className="mt-5">
               <p className="text-sm font-medium text-gray-700">
                 Bought into the store{' '}
@@ -736,18 +716,18 @@ export default function Spending() {
                     <Input type="number" inputMode="decimal" min={0} placeholder="0" value={buy.unitPrice} onChange={(e) => setBuy({ ...buy, unitPrice: e.target.value })} />
                   </div>
                   <div>
-                    <Button variant="ghost" disabled={!buy.itemId || buy.quantity <= 0 || form.logFuel} onClick={addPurchase} className="w-full md:w-auto">Add purchase</Button>
+                    <Button variant="ghost" disabled={!buy.itemId || buy.quantity <= 0 || logFuel} onClick={addPurchase} className="w-full md:w-auto">Add purchase</Button>
                   </div>
                 </div>
               )}
-              {form.logFuel && !usingPurchase && (
+              {logFuel && !usingPurchase && (
                 <p className="text-[11px] leading-tight text-gray-400 mt-1">Turn off the fuel fill above to buy stock instead — one entry does one job.</p>
               )}
             </div>
           )}
 
           {/* stock taken from the store */}
-          {canStock && (
+          {canStockRead && preset === 'issue' && (
             <div className="mt-5">
               <p className="text-sm font-medium text-gray-700">
                 Stock taken from the store{' '}
@@ -807,7 +787,7 @@ export default function Spending() {
           )}
         </Step>
 
-          {canSeeBills && !usingStock && !usingPurchase && (
+          {canSeeBills && (preset === 'general' || preset === 'fuel' || preset === 'service') && (
             <div className="mt-4">
               <FieldLabel>Invoice paid (optional)</FieldLabel>
               <Select
@@ -828,13 +808,10 @@ export default function Spending() {
                 ))}
               </Select>
               <p className="text-[11px] leading-tight text-gray-400 mt-1">
-                Linking marks the bill paid with this petty-cash expense. The supplier must match the payee.
+                {form.paidFrom !== 'PETTY_CASH'
+                  ? 'Invoice link needs petty cash money — choose Petty cash above.'
+                  : 'Linking marks the bill paid with this petty-cash expense. The supplier must match the payee.'}
               </p>
-              {form.paidFrom !== 'PETTY_CASH' && invoiceId && (
-                <p className="text-[11px] leading-tight text-gray-400 mt-1">
-                  Invoice link needs petty cash money — choose Petty cash above.
-                </p>
-              )}
               {invoiceOver && (
                 <p className="text-xs text-red-600 mt-1">
                   More than the outstanding balance on {pickedBill?.invoiceNumber} ({Number(pickedBill?.balance).toLocaleString()} {currency}) — record a separate entry per instalment.
