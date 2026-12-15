@@ -343,19 +343,17 @@ const tap = (svc: any, data: string, from: string, messageId = 900) =>
     assert(cb.text.includes('ခွင့်ပြုချက်'), 'refused politely');
   });
 
-  await test('an ARMED Ready capture accepts the delay (the kilo gate only defers the stamp)', async () => {
-    // P1-4: driver tapped Ready, photo/number still missing → driverArrivedAt
-    // null but pendingOdoStage='READY'. The requester standing at the pickup
-    // point must still be able to say they are late.
+  await test('an ARMED Ready capture does not accept the delay yet (start odometer not accepted)', async () => {
+    // New rule: the Ready tap only arms the odometer capture and sends no
+    // requester card. The delay is accepted only after the start odometer
+    // (photo + number) is accepted and driverArrivedAt is stamped.
     const row = assignmentRow({ driverArrivedAt: null, startOdoKm: null, pendingOdoStage: 'READY' });
-    const { svc, calls, notes, writes, writeArgs } = build(row);
+    const { svc, calls, writes } = build(row);
     await tap(svc, `rlate:15:${ASSIGN}`, REQ_CHAT);
 
-    assert.strictEqual(writes.length, 1, 'the wait is persisted');
-    assert.strictEqual(writeArgs[0].data.requesterDelayMinutes, 15);
-    const toDriver = calls.filter((c) => c.method === 'sendMessage' && String(c.chat_id) === DRIVER_CHAT);
-    assert.strictEqual(toDriver.length, 1, 'the driver is told to wait');
-    assert(notes.some((n) => n.type === 'CAR_ETA_SET'), 'Administration hears it');
+    assert.strictEqual(writes.length, 0, 'nothing recorded');
+    const cb = calls.find((c) => c.method === 'answerCallbackQuery');
+    assert(cb.text.includes('ရောက်ပြီးမှ'), 'the car has not arrived yet');
   });
 
   await test('before the Ready tap the delay is still refused', async () => {
@@ -374,13 +372,15 @@ const tap = (svc: any, data: string, from: string, messageId = 900) =>
     assert(cb.text.includes('ပြန်လွှတ်ပြီးပါပြီ'), 'told the booking was released');
   });
 
-  await test('the Ready tap sends the card once — the capture completing does not repeat it', async () => {
+  await test('the Ready tap sends no requester card — the accepted odometer sends it once', async () => {
     const armed = assignmentRow({ driverArrivedAt: null, startOdoKm: null, pendingOdoStage: 'READY' });
     const { svc, calls } = build(armed);
-    await svc.askOdometer(ASSIGN, 'READY'); // the tap arms the capture
+    await svc.askOdometer(ASSIGN, 'READY'); // the tap arms the capture only
+    const before = calls.filter((c) => c.method === 'sendMessage' && String(c.chat_id) === REQ_CHAT);
+    assert.strictEqual(before.length, 0, 'no ready card before the start odometer is accepted');
     await svc.notifyStage(assignmentRow(), 'arrived'); // the kilo gate completes
     const toReq = calls.filter((c) => c.method === 'sendMessage' && String(c.chat_id) === REQ_CHAT);
-    assert.strictEqual(toReq.length, 1, 'one card for one ready moment');
+    assert.strictEqual(toReq.length, 1, 'one card when the start odometer is accepted');
     const datas = toReq[0].reply_markup.inline_keyboard.flat().map((b: Row) => b.callback_data);
     assert.deepStrictEqual(datas, [`rlate:15:${ASSIGN}`, `rlate:30:${ASSIGN}`]);
   });

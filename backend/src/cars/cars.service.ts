@@ -442,12 +442,12 @@ export class CarsService {
    */
   async adminEditCarRequest(
     requestId: string,
-    data: { destination?: string; purpose?: string; passengers?: number; driverRequired?: boolean },
+    data: { destination?: string; purpose?: string; passengers?: number; driverRequired?: boolean; tripInstruction?: string },
     actor: Actor,
   ) {
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
-      include: { carRequest: true },
+      include: { carRequest: { include: { assignment: true } } },
     });
     if (!request || request.docType !== 'CAR_REQUEST' || !request.carRequest) {
       throw new NotFoundException('Car request not found');
@@ -458,9 +458,9 @@ export class CarsService {
     const car = request.carRequest;
     if (
       data.destination === undefined && data.purpose === undefined && data.passengers === undefined
-      && data.driverRequired === undefined
+      && data.driverRequired === undefined && data.tripInstruction === undefined
     ) {
-      throw new BadRequestException('Nothing to change — send destination, purpose, passengers or driverRequired');
+      throw new BadRequestException('Nothing to change — send destination, purpose, passengers, driverRequired or tripInstruction');
     }
     const destination = data.destination !== undefined ? data.destination.trim() : car.destination;
     if (destination.length < 2) throw new BadRequestException('Destination is required');
@@ -470,6 +470,18 @@ export class CarsService {
     const passengers = data.passengers !== undefined
       ? Math.min(60, Math.max(1, Math.floor(Number(data.passengers) || 1)))
       : car.passengers;
+    // Trip Instructions live on the assignment row (they belong to the driver,
+    // not the request); the Car Panel edits them together with the trip words.
+    const currentAssignment = (car as { assignment?: { id: string; tripInstruction?: string | null; releasedAt?: Date | null; driverBackAtOfficeAt?: Date | null } | null }).assignment ?? null;
+    let tripInstruction: string | null | undefined;
+    if (data.tripInstruction !== undefined) {
+      tripInstruction = data.tripInstruction.trim() || null;
+      if (tripInstruction && tripInstruction.length > 1000) {
+        throw new BadRequestException('Trip instructions are too long (1000 characters max)');
+      }
+    }
+    const instructionChanged = tripInstruction !== undefined && !!currentAssignment
+      && tripInstruction !== (currentAssignment.tripInstruction ?? null);
 
     const changes: { field: string; from: string; to: string }[] = [];
     if (destination !== car.destination) {
@@ -486,6 +498,15 @@ export class CarsService {
     if (driverRequired !== car.driverRequired) {
       changes.push({ field: 'Driver needed', from: car.driverRequired ? 'Yes' : 'No (self-drive)', to: driverRequired ? 'Yes' : 'No (self-drive)' });
     }
+    if (tripInstruction !== undefined) {
+      const beforeInstruction = currentAssignment?.tripInstruction ?? null;
+      if (tripInstruction !== beforeInstruction) {
+        if (!currentAssignment) {
+          throw new BadRequestException('Assign a vehicle and driver first — trip instructions belong to the assignment');
+        }
+        changes.push({ field: 'Trip instructions', from: beforeInstruction ?? '—', to: tripInstruction ?? '—' });
+      }
+    }
     if (changes.length === 0) return { success: true, changed: 0 };
 
     await this.prisma.$transaction(async (tx) => {
@@ -495,14 +516,23 @@ export class CarsService {
       if (destination !== car.destination) {
         await tx.requestDocument.update({ where: { id: requestId }, data: { title: `Car to ${destination}` } });
       }
+      if (instructionChanged && currentAssignment && tripInstruction !== undefined) {
+        await tx.carAssignment.update({ where: { id: currentAssignment.id }, data: { tripInstruction } });
+      }
     });
 
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'CAR_REQUEST_ADMIN_EDITED', module: 'CARS', recordId: requestId,
-      oldValue: { destination: car.destination, purpose: car.purpose, passengers: car.passengers, driverRequired: car.driverRequired },
-      newValue: { destination, purpose, passengers, driverRequired, changes },
+      oldValue: { destination: car.destination, purpose: car.purpose, passengers: car.passengers, driverRequired: car.driverRequired, tripInstruction: currentAssignment?.tripInstruction ?? null },
+      newValue: { destination, purpose, passengers, driverRequired, ...(tripInstruction !== undefined ? { tripInstruction } : {}), changes },
     });
+    // the driver's Telegram card carries the instructions — repaint it in place
+    // while the ride is live so the new words reach the driver without a re-send
+    if (instructionChanged && currentAssignment && request.status === 'IN_PROGRESS'
+      && !currentAssignment.releasedAt && !currentAssignment.driverBackAtOfficeAt) {
+      await this.telegram.sendAssignment(currentAssignment.id, true).catch(() => undefined);
+    }
     // a finished trip needs no bell and no Telegram card: the requester reads the
     // change in the trip's Administration changes list, which keeps who, when and
     // what. A live trip still needs the warning — the car may be on its way to
@@ -1169,7 +1199,7 @@ export class CarsService {
    *  `share=true` explicitly joins an overlapping request onto the same car+driver
    *  (convoy mode) — the overlap/driver-busy guards deliberately step aside, but
    *  maintenance/out-of-service vehicles and planned-absent drivers still block. */
-  async assign(requestId: string, data: { vehicleId: string; driverId?: string; share?: boolean }, actor: Actor) {
+  async assign(requestId: string, data: { vehicleId: string; driverId?: string; share?: boolean; tripInstruction?: string }, actor: Actor) {
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
       include: { carRequest: { include: { assignment: true } } },
@@ -1183,6 +1213,10 @@ export class CarsService {
     // a released assignment (releasedAt set) may be re-assigned, so its row is updated.
     if (request.carRequest.assignment && request.carRequest.assignment.releasedAt === null) {
       throw new ConflictException('Vehicle already assigned to this request');
+    }
+    const tripInstruction = data.tripInstruction?.trim() || null;
+    if (tripInstruction && tripInstruction.length > 1000) {
+      throw new BadRequestException('Trip instructions are too long (1000 characters max)');
     }
 
     const share = data.share === true; // explicit opt-in from the Car panel
@@ -1373,6 +1407,7 @@ export class CarsService {
           vehicleId: data.vehicleId,
           driverId: data.driverId,
           assignedById: actor.userId,
+          tripInstruction,
         },
         update: {
           // keep the backlink to the car request — sendAssignment() needs it to
@@ -1382,6 +1417,8 @@ export class CarsService {
           driverId: data.driverId,
           assignedById: actor.userId,
           assignedAt: new Date(),
+          // a fresh assignment cycle takes the instructions entered in the assign form
+          tripInstruction,
           releasedAt: null,
           // a re-used assignment row starts a fresh ack cycle (previous trip's
           // Noted/Arrived/Back timestamps and Telegram message must not leak)
@@ -1466,6 +1503,7 @@ export class CarsService {
       action: 'CAR_ASSIGNED', module: 'CARS', recordId: requestId,
       newValue: {
         vehicleId: data.vehicleId, driverId: data.driverId,
+        ...(tripInstruction ? { tripInstruction } : {}),
         ...(share ? { sharedTrip: true } : {}),
         // a substitute car / tight seat count stays visible for later review
         ...(warnings.length ? { warnings } : {}),

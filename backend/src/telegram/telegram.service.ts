@@ -1648,19 +1648,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const chatId = a?.driver?.telegramChatId;
     if (!a || !chatId) return;
     if (stage === 'READY' ? a.startOdoKm != null : a.endOdoKm != null) return; // already captured
-    // The car is ready NOW: the driver is at it and only the kilo stamp is
-    // deferred. The requester's ⏰ 15/30 card goes out on this tap, not at the
-    // confirmation — the capture can lag for hours and that wait is exactly what
-    // the card is for (audit P1-4). Idempotent: a second tap sends nothing.
-    if (stage === 'READY' && a.request.requester.telegramChatId) {
-      await this.sendRequesterReadyCard(
-        assignmentId,
-        a.assignedAt,
-        a.request.requester.telegramChatId,
-        a.request.docNumber,
-        this.readyBody(a),
-      ).catch(() => undefined);
-    }
+    // The Ready tap only arms the odometer capture. The requester's ⏰ 15/30
+    // card is NOT sent here: it goes out from notifyStage('arrived') once the
+    // start odometer (photo + number) is accepted and the Ready stage is
+    // stamped (finishKiloGate), or when Administration records the override.
     // Keep a kilo the driver typed a few seconds BEFORE this tap. It is already in
     // the inbound log, and asking for it again is how 341,626 on CAR-202611-0039 was
     // lost (sent 09:29, Ready tapped 09:30, never recorded). A prefilled number turns
@@ -2713,11 +2704,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * The requester's one-tap ⏰ 15/30 card. Sent the moment the car is ready —
-   * on the Ready tap (an armed kilo capture counts: the driver is at the car and
-   * only the stamp is deferred) and from notifyStage() when the capture
-   * completes, whichever happens first. The guard stops the second moment from
-   * repeating a card the requester already has.
+   * The requester's one-tap ⏰ 15/30 card. Sent from notifyStage('arrived') only
+   * after the Ready stage is stamped — i.e. after the start odometer (photo +
+   * number) is accepted, or an Administration override. requesterReadyAt keeps
+   * it to one card per assignment cycle (cleared on re-assign).
    */
   private async sendRequesterReadyCard(
     assignmentId: string,
@@ -2904,7 +2894,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // message they get IS the place to report it (no phone call needed)
       const requesterChat = a.request.requester.telegramChatId;
       if (requesterChat) {
-        // the same card the Ready tap already sent — only if it did not
+        // sent once the Ready stage is stamped (start odometer accepted, or override)
         await this.sendRequesterReadyCard(a.id, a.assignedAt, requesterChat, doc, requesterBody);
       } else {
         await this.mirrorToUser(a.request.requesterId, `🚗 Car is ready — ${doc}`, requesterBody, link, 'CAR_DRIVER_ARRIVED').catch(() => undefined);
@@ -3003,6 +2993,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       request: { docNumber: string; requester: { fullName: string; employee?: { phone: string | null } | null } };
       vehicle?: { brandModel: string; vehicleNo: string } | null;
       carRequest?: { destination: string; pickupLocation: string | null; startDate: Date; endDate: Date; timeSlot: string; purpose: string | null; specialRequest?: string | null; sharedTripId?: string | null; passengers?: number | null } | null;
+      tripInstruction?: string | null;
       estimatedReturnAt?: Date | null;
       sharedRiders?: { docNumber: string; destination: string; requester: { fullName: string } }[] | null;
     },
@@ -3027,6 +3018,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `👥 လူဦးရေ: ${cr.passengers ?? 1}`,
       `👤 တောင်းခံသူ: ${escapeHtml(a.request.requester.fullName)}${phone ? ` (${escapeHtml(phone)})` : ''}`,
       cr.purpose ? `📝 ${escapeHtml(cr.purpose)}` : '',
+      // Administration's optional Trip Instructions for the driver — entered at
+      // assign time or edited later in the Car Request Details panel
+      a.tripInstruction?.trim() ? `🧭 ခရီးစဉ် ညွှန်ကြားချက်: ${escapeHtml(a.tripInstruction.trim())}` : '',
       // driver-reported ETA (⏰ Delay) — replaces the planned end on the card
       // until Back at Office clears it
       a.estimatedReturnAt ? `⏰ ခန့်မှန်း ပြန်ရောက်ချိန်: ${fmtTime(a.estimatedReturnAt)} (${fmtDate(a.estimatedReturnAt)})` : '',
@@ -4048,13 +4042,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           : 'The trip is already closed — a delay can no longer be recorded',
       );
     }
-    // somebody is only kept waiting by a car that is actually there: reporting a
-    // delay before the Ready tap is noise (spec §8 #15). An ARMED Ready capture
-    // IS that tap — the kilo gate only defers the stamp, so refusing here left
-    // the requester without the one lever they have (audit P1-4).
-    const armedReady =
-      a.pendingOdoStage === 'READY' && !a.releasedAt && !a.driverBackAtOfficeAt;
-    if (!a.driverArrivedAt && !armedReady) {
+    // somebody is only kept waiting by a car that is actually there: the Ready
+    // tap alone only arms the odometer capture and sends no requester card, so
+    // a delay can only be reported after the start odometer (photo + number) is
+    // accepted and the Ready stage is stamped (driverArrivedAt).
+    if (!a.driverArrivedAt) {
       throw new BadRequestException('The car has not arrived yet — a delay can only be reported once the driver is there');
     }
     // same base as every other minutes ETA path (admin ETA, driver Delay,

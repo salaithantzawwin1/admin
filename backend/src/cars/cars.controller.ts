@@ -56,6 +56,8 @@ class AdminEditCarRequestDto {
   @IsOptional() @IsInt() @Min(1) @Max(60) passengers?: number;
   /** Administration may set the self-drive choice for a request that never carried it */
   @IsOptional() @IsBoolean() driverRequired?: boolean;
+  /** Optional Trip Instructions for the driver — stored on the assignment */
+  @IsOptional() @IsString() @MaxLength(1000) tripInstruction?: string;
 }
 
 class AssignDto {
@@ -63,6 +65,8 @@ class AssignDto {
   @IsOptional() @IsString() driverId?: string;
   /** Shared trip: allow an overlapping same-car/driver assignment (convoy mode). */
   @IsOptional() @IsBoolean() share?: boolean;
+  /** Optional Trip Instructions for the driver — stored on the assignment */
+  @IsOptional() @IsString() @MaxLength(1000) tripInstruction?: string;
 }
 
 class StartTripDto {

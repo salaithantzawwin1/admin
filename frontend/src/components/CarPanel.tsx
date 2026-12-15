@@ -70,6 +70,8 @@ interface CarRequest {
   assignment?: {
     id: string;
     assignedAt: string;
+    /** optional Trip Instructions Administration entered for the driver */
+    tripInstruction?: string | null;
     /** set = the assignment was handed back (release / janitor auto-release) */
     releasedAt?: string | null;
     driverNotedAt?: string | null;
@@ -497,7 +499,7 @@ export function CarPanel({
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [error, setError] = useState('');
-  const [assignForm, setAssignForm] = useState({ vehicleId: '', driverId: '' });
+  const [assignForm, setAssignForm] = useState({ vehicleId: '', driverId: '', tripInstruction: '' });
   // Self-drive: the request needs a car but no company driver. The flag lives on
   // the request; Administration flips it here for a request that never carried
   // the choice (admin-edit, audit-logged). A driver assigned anyway wins, so the
@@ -561,7 +563,7 @@ export function CarPanel({
   // Administration edit of destination / purpose / passengers — allowed after
   // approval and on a COMPLETED trip (the desk fixes what the requester phoned in)
   const [adminEditing, setAdminEditing] = useState(false);
-  const [adminForm, setAdminForm] = useState<{ destination: string; purpose: string; passengers: string } | null>(null);
+  const [adminForm, setAdminForm] = useState<{ destination: string; purpose: string; passengers: string; tripInstruction: string } | null>(null);
   const sysAdmin = hasRole(getUser(), 'SYSTEM_ADMIN');
   const canAssign = hasPermission('cars.assign');
   // SYSTEM_ADMIN may record the department manager's acknowledgement on their
@@ -779,6 +781,7 @@ export function CarPanel({
       destination: car.destination ?? '',
       purpose: car.purpose ?? '',
       passengers: String(car.passengers ?? 1),
+      tripInstruction: assignment?.tripInstruction ?? '',
     });
     setAdminEditing(true);
   };
@@ -791,6 +794,7 @@ export function CarPanel({
         destination: adminForm.destination.trim(),
         purpose: adminForm.purpose.trim(),
         passengers: Math.max(1, Math.floor(Number(adminForm.passengers) || 1)),
+        ...(assignment ? { tripInstruction: adminForm.tripInstruction.trim() } : {}),
       },
     }));
     if (ok) {
@@ -821,6 +825,12 @@ export function CarPanel({
         {car.specialRequest && (
           <div className="col-span-full">
             <Badge color="yellow">⭐ {car.specialRequest}</Badge>
+          </div>
+        )}
+        {assignment?.tripInstruction && (
+          <div className="col-span-full rounded-lg border border-blue-100 bg-blue-50/50 px-2.5 py-1.5">
+            <div className="text-gray-400 text-[11px] uppercase tracking-wide">Trip instructions · driver</div>
+            <div className="mt-0.5 whitespace-pre-wrap break-words">{assignment.tripInstruction}</div>
           </div>
         )}
         {/* the requester's own words — the one place Administration reads WHY the
@@ -1233,7 +1243,7 @@ export function CarPanel({
           sit on the last changed line, and on a phone it takes the full width */}
       {canAssign && ['APPROVED', 'IN_PROGRESS', 'COMPLETED'].includes(status) && !adminEditing && (
         <div className="mt-3 mb-4 flex flex-col gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm sm:flex-row sm:flex-wrap sm:items-center">
-          <span className="text-gray-600 sm:flex-1">Wrong destination, purpose or passenger count?</span>
+          <span className="text-gray-600 sm:flex-1">Wrong destination, purpose, passengers — or trip instructions for the driver?</span>
           <Button variant="ghost" className="w-full shrink-0 sm:w-auto" onClick={openAdminEdit}>
             ✏️ Edit trip details
           </Button>
@@ -1275,6 +1285,22 @@ export function CarPanel({
                 describe="1–60"
               />
             </div>
+            {assignment && (
+              <div className="sm:col-span-3">
+                <label htmlFor="car-admin-instruction" className="block text-xs text-gray-500 mb-1">
+                  Trip instructions for driver
+                </label>
+                <textarea
+                  id="car-admin-instruction"
+                  rows={2}
+                  maxLength={1000}
+                  value={adminForm.tripInstruction}
+                  onChange={(e) => setAdminForm({ ...adminForm, tripInstruction: e.target.value })}
+                  placeholder="Instructions shown on the driver’s Telegram assignment card"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gold focus:outline-none focus:ring-1 focus:ring-gold/40"
+                />
+              </div>
+            )}
           </div>
           <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Button variant="ghost" className="w-full sm:w-auto" onClick={() => setAdminEditing(false)}>
@@ -1508,6 +1534,23 @@ export function CarPanel({
             >
               Assign
             </Button>
+          </div>
+          <div className="mt-2">
+            <label htmlFor="car-assign-instruction" className="block text-xs text-gray-500 mb-1">
+              Trip instructions for driver (optional)
+            </label>
+            <textarea
+              id="car-assign-instruction"
+              rows={2}
+              maxLength={1000}
+              value={assignForm.tripInstruction}
+              onChange={(e) => setAssignForm({ ...assignForm, tripInstruction: e.target.value })}
+              placeholder="e.g. Pick up documents at gate 2, call the requester before arriving"
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-gold focus:outline-none focus:ring-1 focus:ring-gold/40"
+            />
+            <p className="mt-1 text-[11px] text-gray-400">
+              Shown on the driver’s Telegram assignment card. You can edit it later in Car Request Details.
+            </p>
           </div>
           {/* Self-drive choice — the requester may have picked it, or the desk
               sets it here for a request that never carried it (audit-logged). */}
