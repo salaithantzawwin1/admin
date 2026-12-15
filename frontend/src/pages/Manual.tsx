@@ -536,7 +536,7 @@ export default function Manual() {
 
   return (
     <div>
-      <div className="print:hidden">
+      <div className={tocCollapsed ? 'sticky top-3 z-30 rounded-xl bg-white/95 p-2 shadow-sm ring-1 ring-gray-200 print:hidden' : 'print:hidden'}>
         <PageHeader
           title="User Manual"
           subtitle={`AMS အသုံးပြုနည်း လမ်းညွှန် · ${flat.length} မျက်နှာ`}
@@ -566,7 +566,20 @@ export default function Manual() {
             Shortcuts: <kbd className="rounded border border-gray-200 bg-white px-1 font-sans">/</kbd> search · <kbd className="rounded border border-gray-200 bg-white px-1 font-sans">[</kbd> TOC · <kbd className="rounded border border-gray-200 bg-white px-1 font-sans">←</kbd><kbd className="rounded border border-gray-200 bg-white px-1 font-sans">→</kbd> page
           </span>
         </div>
-        <div className="mb-4">
+        <div className="mb-4 flex items-center gap-2">
+          {tocCollapsed && (
+            <button
+              type="button"
+              onClick={toggleTocCollapsed}
+              aria-expanded={false}
+              aria-label="အခန်းစာရင်းကို ဖွင့်ရန်"
+              title="အခန်းစာရင်း ဖွင့်ရန် ( [ ခလုတ် )"
+              className="hidden shrink-0 items-center gap-1.5 rounded-lg border border-amber-400 bg-gold px-2.5 py-2 text-xs font-bold text-gray-900 shadow-sm transition-shadow hover:shadow lg:flex"
+            >
+              <span className="text-sm leading-none">▶</span>
+              <span>TOC</span>
+            </button>
+          )}
           <input
             ref={searchRef}
             type="search"
@@ -574,7 +587,7 @@ export default function Manual() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             aria-label="Search the manual"
-            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+            className="min-w-0 flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
           />
         </div>
       </div>
@@ -673,23 +686,7 @@ export default function Manual() {
           </div>
         </aside>
 
-        {tocCollapsed && (
-          <div className="print:hidden">
-            {/* Collapsed TOC: a gold strip so it reads as a control, not
-                decoration. Visible only on lg+, phone uses the drawer. */}
-            <button
-              type="button"
-              onClick={toggleTocCollapsed}
-              aria-expanded={false}
-              aria-label="အခန်းစာရင်းကို ဖွင့်ရန်"
-              title="အခန်းစာရင်း ဖွင့်ရန် ( [ ခလုတ် )"
-              className="sticky top-4 hidden flex-col items-center justify-center gap-1 w-10 py-3 rounded-lg border border-amber-400 bg-gold text-gray-900 shadow-md transition-shadow hover:shadow-lg lg:flex"
-            >
-              <span className="text-sm leading-none">▶</span>
-              <span className="text-[10px] font-bold tracking-widest" style={{ writingMode: 'vertical-rl' }}>TOC</span>
-            </button>
-          </div>
-        )}
+        
 
         <div ref={contentRef} className="min-w-0">
           {hits !== null ? (
@@ -824,13 +821,13 @@ export default function Manual() {
                   {page.section.updatedByName ? <span> · {page.section.updatedByName}</span> : null}
                   {page.section.lastCheckedAt ? <span> · စစ်ဆေးပြီး — {fmtDateTime(page.section.lastCheckedAt)}</span> : null}
                 </footer>
-                <div className="mt-4 rounded-lg border border-gray-100 px-3 py-3 print:hidden">
-                  <div className="text-sm text-gray-700">ဤစာမျက်နှာက အသုံးဝင်ပါသလား?</div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-gray-100 px-3 py-2 print:hidden">
+                  <span className="text-xs text-gray-600">ဤစာမျက်နှာက အသုံးဝင်ပါသလား?</span>
+                  <div className="flex items-center gap-1.5">
                     {vote === null ? (
                       <>
-                        <button type="button" onClick={() => void submitFeedback(true)} className="rounded-lg border border-gray-200 px-3 py-1.5 text-sm hover:bg-gray-50">👍 Yes</button>
-                        <button type="button" onClick={() => void submitFeedback(false)} className="rounded-lg border border-gray-200 px-3 py-1.5 text-sm hover:bg-gray-50">👎 No</button>
+                        <button type="button" onClick={() => void submitFeedback(true)} className="min-h-7 rounded-md border border-gray-200 px-2.5 py-1 text-xs hover:bg-gray-50">👍 Yes</button>
+                        <button type="button" onClick={() => void submitFeedback(false)} className="min-h-7 rounded-md border border-gray-200 px-2.5 py-1 text-xs hover:bg-gray-50">👎 No</button>
                       </>
                     ) : (
                       <span className="text-xs text-gray-500">{vote ? '👍 အသုံးဝင်သည်' : '👎 အသုံးမဝင်ပါ'} — ကျေးဇူးတင်ပါသည်</span>
@@ -838,7 +835,7 @@ export default function Manual() {
                     <button type="button" onClick={() => setIssueOpen((v) => !v)} className="text-xs text-blue-600 hover:underline">ပြဿနာ တင်ပြရန်</button>
                   </div>
                   {issueOpen && (
-                    <div className="mt-2">
+                    <div className="w-full">
                       <textarea
                         value={issueText}
                         onChange={(e) => setIssueText(e.target.value)}
