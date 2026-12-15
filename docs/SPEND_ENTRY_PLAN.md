@@ -10,6 +10,7 @@
 - Progress record စည်းမျဉ်း: အလုပ်တစ်ခု ပြီးတိုင်း §၁၀ Progress record ဇယားတွင် မှတ်တမ်းတင်ရန်
 - ဆုံးဖြတ်ချက်များ (2026-12-15): §၈ အမှတ် ၁, ၂, ၄, ၅, ၆, ၁၁ ကို ဆုံးဖြတ်ပြီး မှတ်တမ်းတင်ထားသည်။ အမှတ် ၇, ၈, ၉ ကို Phase 2 တွင် ဆုံးဖြတ်ရန် ချန်ထားသည်
 - Phase 1 implementation: 2026-12-15 — commit `b6acc87`, :8030 deploy PASS (gate 101/101၊ provenance/SSE PASS)၊ Prod deploy မလုပ်သေးပါ
+- Phase 1 review cleanup: 2026-12-16 — commit `9c89b3b` (dead code ဖယ်ခြင်း + Preset single-state)၊ :8030 deploy PASS (gate 101/101၊ provenance/SSE PASS)၊ Prod deploy မလုပ်သေးပါ
 - Phase 1 live tests: 2026-12-15 — Preset ၅ ခု + Invoice two-call + Permission အားလုံး :8030 PASS (အထောက်အထား အတန်း ၁၈)၊ cleanup ပြီးပြီ (orphan fill ၁ ခုနှင့် deactivate item ၁ ခုသာ ကျန်)၊ Prod deploy မလုပ်သေးပါ
 
 ## 0. ဆုံးဖြတ် အနှစ်ချုပ် — Single entry point
@@ -346,6 +347,7 @@ Plan ပါ claim တစ်ခုချင်းစီတိုင်းကိ�
 | 21 | Phase 2 | Unified list Option ရွေးချယ်ခြင်း (§၆ က) | ဆုံးဖြတ်ရန် လိုသည် | — | — | §၈ မေးခွန်း ၈ |
 | 22 | Phase 2 | Backend per-part permission check (§၆ ခ) | ဆုံးဖြတ်ရန် လိုသည် | — | — | Phase 1 တွင် မထည့်ပါ — ဆုံးဖြတ်ပြီး (2026-12-15)။ Phase 2 တွင် ထည့်ပါ |
 | 23 | Phase 2 | ကား Maintenance ပုံစံ ရွေးချယ်ခြင်း (§၆ ဂ) | ဆုံးဖြတ်ရန် လိုသည် | — | — | §၈ မေးခွန်း ၉ |
+| 24 | Phase 1 Review | Fresh-eyes review + dead-code cleanup of `b6acc87` | ပြီးပြီ | 2026-12-16 | `9c89b3b` | PettyCash BillOption interfaces/bills state၊ Assets costForm/submitCost၊ Inventory orphan comment၊ Maintenance create branches (Edit-only + RecordForm type) ဖယ်ပြီး။ Spending တွင် preset single state (logFuel/logService flags + fuel/service checkboxes ဖယ်၊ purchase/issue sections ကို preset gate)၊ ready/missing dead branch ဖယ်၊ canStock alias ဖယ်။ Behaviour/payload မပြောင်း — build PASS, gate 101/101, provenance `9c89b3b`, :8030 browser စမ်းချက် PASS (List/modal/preset ပတ်လမ်း၊ Stock purchase နှင့် Vehicle fuel fill တို့ preset အပြောင်းအလဲ အလုပ်လုပ်)။ Prod မထိပါ |
 
 **အခြေအနေ အဓိပ္ပာယ်များ**
 
