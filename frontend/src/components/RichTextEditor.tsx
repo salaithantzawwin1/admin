@@ -793,7 +793,15 @@ export function RichTextEditor({
     apiRef.current = {
       insertHtml: (html: string) => {
         ref.current?.focus();
+        // Restore the caret saved before the file picker / upload stole
+        // focus. Without this the insert lands at the paragraph start (or
+        // the top of the editor) whenever the picker opened first — the
+        // toolbar "Insert image" flow. Paste/drop keeps the live caret, and
+        // restoreSavedSelection only applies a range still inside the
+        // editor, so this is a no-op in that case.
+        restoreSavedSelection();
         document.execCommand('insertHTML', false, html);
+        saveSelection();
         emit();
       },
     };
