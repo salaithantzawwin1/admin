@@ -13,9 +13,12 @@
  *  {docNumber} {km} {stageAction} {reason} {name} {vehicleNo} {from} {to}
  *  {kmPart} {timePart} {hours}
  *
- * NOTE: the assignment CARD body (route/vehicle/stages/buttons) is data-driven
- * layout, not wording, and tests pin its shape — it stays in code. Only the
- * card's free-text sentences (cardGuide / cardNotedPrompt) are editable here.
+ * NOTE: the assignment CARD body (route/vehicle/stages) is data-driven
+ * layout, not wording, and tests pin its shape — it stays in code. The card's
+ * free-text sentences (cardGuide / cardNotedPrompt) and its button labels
+ * (btnNoted / btnReady / btnBackAtOffice / btnLate / btnRequesterArrived /
+ * btnRequesterArrivedDone / btnBothTrips) are editable here. One label uses
+ * {time}: the done state of the requester-arrived button.
  * Everything else — the driver's odometer ask/record/cancel/fail prompts and
  * the /ferry prompts — is editable too. The CAR odometer-refusal templates
  * (below/start guards) also live HERE (rejectBelowDeparture /
@@ -73,6 +76,21 @@ export interface DriverTemplates {
   ackBack: string;
   cardGuide: string;
   cardNotedPrompt: string;
+  btnNoted: string;
+  btnReady: string;
+  btnBackAtOffice: string;
+  btnLate: string;
+  btnRequesterArrived: string;
+  btnRequesterArrivedDone: string;
+  btnBothTrips: string;
+  etaAskPrompt: string;
+  etaMinutes30: string;
+  etaMinutes60: string;
+  etaMinutes180: string;
+  etaCustomButton: string;
+  etaCustomPrompt: string;
+  etaChooseToast: string;
+  etaTypeTimeToast: string;
   ferryCommandWhileOdoPending: string;
   ferryNotDriver: string;
   ferryAskPhoto: string;
@@ -139,6 +157,21 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   ackBack: "🏁 ရုံးပြန်ရောက် — ကား ပြန်လွတ်ပါပြီ",
   cardGuide: "📌 ထွက်ခွာမီ \"🚦 Ready\" နှိပ်ပြီး odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။ ရုံးပြန်ရောက်ရင် \"🏁 Back at Office\" နှိပ်ပြီး ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။ ဓာတ်ပုံနဲ့ ဂဏန်း နှစ်ခုလုံး ပြီးမှ အဆင့် မှတ်တမ်းတင်မည်။ မနှိပ်ဘဲထားခဲ့ရင် window ကုန်ပြီး မကြာမီ အလိုအလျောက် ပိတ်သွားမည်။",
   cardNotedPrompt: "ခရီးစဉ်ကို လက်ခံကြောင်း သိရအောင် \"✓ Noted\" ကို နှိပ်ပါ။",
+  btnNoted: "✓ Noted",
+  btnReady: "🚦 Ready",
+  btnBackAtOffice: "🏁 Back at Office",
+  btnLate: "⏰ နောက်ကျ",
+  btnRequesterArrived: "✅ Requester ရောက်ပြီ",
+  btnRequesterArrivedDone: "✅ Requester ရောက်ပြီ · {time}",
+  btnBothTrips: "🏁 Back at Office — BOTH trips",
+  etaAskPrompt: "⏰ ဘယ်လောက်နောက်ကျမလဲ? — ကား ပြန်ရောက်မယ့် ခန့်မှန်းချိန် (ETA) ကို Administration နှင့် တောင်းခံသူ သိရမည်။",
+  etaMinutes30: "+30 မိနစ်",
+  etaMinutes60: "+1 နာရီ",
+  etaMinutes180: "+3 နာရီ",
+  etaCustomButton: "✏️ အချိန်ကိုယ်တိုင်ရေး",
+  etaCustomPrompt: "✏️ ပြန်ရောက်မယ့် အချိန်ကို ရေးပါ — (ဥပမာ: 15:30 သို့မဟုတ် 3:30pm)",
+  etaChooseToast: "နောက်ကျမည့် အချိန်ကို ရွေးပါ",
+  etaTypeTimeToast: "အချိန်ကို ရိုက်ထည့်ပါ",
   ferryCommandWhileOdoPending: "⚠️ Odometer မှတ်တမ်း မပြီးသေးပါ — ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (ပြီးမှ /ferry)၊ ဒါမှမဟုတ် /cancel",
   ferryNotDriver: "⛔ /ferry ကို ယာဉ်မောင်း အကောင့်သာ အသုံးပြုနိုင်သည်",
   ferryAskPhoto: "📷 မထွက်ခွာမီ odometer ဓာတ်ပုံကို ပို့ပါ",

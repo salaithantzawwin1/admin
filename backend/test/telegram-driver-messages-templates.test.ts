@@ -129,6 +129,27 @@ async function main() {
     assert.strictEqual(after.driverTemplates.ferryNoCars, DEFAULT_DRIVER_TEMPLATES.ferryNoCars);
   });
 
+  await test('defaults: button labels and ETA texts are byte-identical to the old hard-coded words', () => {
+    assert.strictEqual(DEFAULT_DRIVER_TEMPLATES.btnNoted, '✓ Noted');
+    assert.strictEqual(DEFAULT_DRIVER_TEMPLATES.btnReady, '🚦 Ready');
+    assert.strictEqual(DEFAULT_DRIVER_TEMPLATES.btnBackAtOffice, '🏁 Back at Office');
+    assert.strictEqual(DEFAULT_DRIVER_TEMPLATES.btnLate, '⏰ နောက်ကျ');
+    assert.strictEqual(DEFAULT_DRIVER_TEMPLATES.btnRequesterArrived, '✅ Requester ရောက်ပြီ');
+    assert.strictEqual(DEFAULT_DRIVER_TEMPLATES.btnRequesterArrivedDone, '✅ Requester ရောက်ပြီ · {time}');
+    assert.strictEqual(DEFAULT_DRIVER_TEMPLATES.btnBothTrips, '🏁 Back at Office — BOTH trips');
+    assert.strictEqual(DEFAULT_DRIVER_TEMPLATES.etaMinutes30, '+30 မိနစ်');
+    assert.strictEqual(DEFAULT_DRIVER_TEMPLATES.etaMinutes60, '+1 နာရီ');
+    assert.strictEqual(DEFAULT_DRIVER_TEMPLATES.etaMinutes180, '+3 နာရီ');
+    assert.strictEqual(DEFAULT_DRIVER_TEMPLATES.etaCustomButton, '✏️ အချိန်ကိုယ်တိုင်ရေး');
+    assert.strictEqual(fillTemplate(DEFAULT_DRIVER_TEMPLATES.btnRequesterArrivedDone, { time: '14:30' }), '✅ Requester ရောက်ပြီ · 14:30');
+  });
+
+  await test('normalize: button/ETA override wins, blank falls back', () => {
+    assert.strictEqual(normalizeDriverTemplates({ btnLate: 'CUSTOM-LATE' }).btnLate, 'CUSTOM-LATE');
+    assert.strictEqual(normalizeDriverTemplates({ etaMinutes60: '   ' }).etaMinutes60, DEFAULT_DRIVER_TEMPLATES.etaMinutes60);
+    assert.strictEqual(normalizeDriverTemplates({}).btnBothTrips, DEFAULT_DRIVER_TEMPLATES.btnBothTrips);
+  });
+
   await test('merge: current row wins, old row fills gaps, built-in fills the rest', () => {
     const merged = mergeLegacyRefusal(
       { rejectBelowDeparture: 'NEW {km}', rejectGeneric: '   ' },
@@ -158,6 +179,12 @@ async function main() {
     assert.ok(tg.includes('assignmentBody'), 'assignment body untouched');
     assert.ok(tg.includes('cardGuide'), 'card guide wording is template-driven');
     assert.ok(tg.includes('cardNotedPrompt'), 'card Noted prompt wording is template-driven');
+    for (const k of ['btnNoted','btnReady','btnBackAtOffice','btnLate','btnRequesterArrived','btnRequesterArrivedDone','btnBothTrips','etaAskPrompt','etaMinutes30','etaMinutes60','etaMinutes180','etaCustomButton','etaCustomPrompt','etaChooseToast','etaTypeTimeToast']) {
+      assert.ok(tg.includes(k), 'button/ETA wording ' + k + ' readable in telegram.service');
+    }
+    assert.ok(tg.includes('assignmentKeyboard(a, a.id, { sharedTripId: cr.sharedTripId ?? null }, await this.driverTemplates())'), 'keyboard caller passes templates');
+    assert.ok(!tg.includes("'✓ Noted'"), 'no hard-coded Noted label left');
+    assert.ok(!tg.includes("'⏰ နောက်ကျ'"), 'no hard-coded Late label left');
     // the CAR refusal wording moved here from the Telegram tab (rejectBelow*/rejectGeneric)
     for (const k of ['rejectBelowDeparture', 'rejectBelowLastReturn', 'rejectGeneric']) {
       assert.ok(tg.includes(k), 'refusal wording ' + k + ' readable in telegram.service');

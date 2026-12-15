@@ -1441,22 +1441,23 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       if (minutes === 0) {
+        const tpl = await this.driverTemplates();
         const options: { text: string; minutes: number }[] = [
-          { text: '+30 မိနစ်', minutes: 30 },
-          { text: '+1 နာရီ', minutes: 60 },
-          { text: '+3 နာရီ', minutes: 180 },
+          { text: tpl.etaMinutes30, minutes: 30 },
+          { text: tpl.etaMinutes60, minutes: 60 },
+          { text: tpl.etaMinutes180, minutes: 180 },
         ];
         await this.call('sendMessage', {
           chat_id: fromChatId,
-          text: '⏰ ဘယ်လောက်နောက်ကျမလဲ? — ကား ပြန်ရောက်မယ့် ခန့်မှန်းချိန် (ETA) ကို Administration နှင့် တောင်းခံသူ သိရမည်။',
+          text: tpl.etaAskPrompt,
           reply_markup: {
             inline_keyboard: [
               ...options.map((o) => [{ text: o.text, callback_data: `eta:${o.minutes}:${targetId}` }]),
-              [{ text: '✏️ အချိန်ကိုယ်တိုင်ရေး', callback_data: `etacustom:${targetId}` }],
+              [{ text: tpl.etaCustomButton, callback_data: `etacustom:${targetId}` }],
             ],
           },
         });
-        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'နောက်ကျမည့် အချိန်ကို ရွေးပါ' });
+        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.etaChooseToast });
         return;
       }
       if (!this.etaRef) {
@@ -1535,11 +1536,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // (the assignment was already auth-checked above — this chat owns the card)
       this.pendingEtaCustom.set(fromChatId, { assignmentId: assignmentId, at: Date.now() });
       setTimeout(() => this.pendingEtaCustom.delete(fromChatId), 10 * 60_000).unref?.();
+      const tpl = await this.driverTemplates();
       await this.call('sendMessage', {
         chat_id: fromChatId,
-        text: '✏️ ပြန်ရောက်မယ့် အချိန်ကို ရေးပါ — (ဥပမာ: 15:30 သို့မဟုတ် 3:30pm)',
+        text: tpl.etaCustomPrompt,
       });
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'အချိန်ကို ရိုက်ထည့်ပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.etaTypeTimeToast });
       return;
     }
     // 🛣️ KILO GATE — "Ready" and "Back at Office" are only stamped once the
@@ -2939,36 +2941,38 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     },
     assignmentId: string,
     sharedCtx?: { sharedTripId: string | null },
+    tpl?: DriverTemplates | null,
   ) {
+    const t: DriverTemplates = tpl ?? DEFAULT_DRIVER_TEMPLATES;
     const btn = (done: boolean, label: string, action: string) => ({
       text: done ? `✅ ${label}` : label,
       callback_data: done ? 'noop' : `${action}:${assignmentId}`,
     });
     const rows = [[
-      btn(!!a.driverNotedAt, '✓ Noted', 'noted'),
-      btn(!!a.driverArrivedAt, '🚦 Ready', 'arrived'),
-      btn(!!a.driverBackAtOfficeAt, '🏁 Back at Office', 'returned'),
+      btn(!!a.driverNotedAt, t.btnNoted, 'noted'),
+      btn(!!a.driverArrivedAt, t.btnReady, 'arrived'),
+      btn(!!a.driverBackAtOfficeAt, t.btnBackAtOffice, 'returned'),
     ]];
     // ⏰ Delay — running late? report the new expected return time. Quick options
     // (+30 မိနစ် / +1 နာရီ / +3 နာရီ) arm a one-tap report; AMS + the requester
     // are notified and the car stays blocked until the ETA (or Back at Office).
     if (!a.driverBackAtOfficeAt) {
-      rows.push([{ text: '⏰ နောက်ကျ', callback_data: `eta:0:${assignmentId}` }]);
+      rows.push([{ text: t.btnLate, callback_data: `eta:0:${assignmentId}` }]);
     }
     // ✅ Requester ရောက်ပြီ — offered ONLY while a requester-reported ⏰ wait is
     // on the row: nobody else observes the requester turning up, and with no
     // ask there is nothing to measure the arrival against (spec 6.2). Once
     // stamped it stays as a ✅ label so the card keeps its shape.
     if (a.requesterArrivedAt) {
-      rows.push([{ text: `✅ Requester ရောက်ပြီ · ${fmtTime(a.requesterArrivedAt)}`, callback_data: 'noop' }]);
+      rows.push([{ text: fillTemplate(t.btnRequesterArrivedDone, { time: fmtTime(a.requesterArrivedAt) }), callback_data: 'noop' }]);
     } else if (a.requesterDelayUntil && !a.driverBackAtOfficeAt) {
-      rows.push([{ text: '✅ Requester ရောက်ပြီ', callback_data: `reqin:${assignmentId}` }]);
+      rows.push([{ text: t.btnRequesterArrived, callback_data: `reqin:${assignmentId}` }]);
     }
     // shared trip: a one-tap way to close BOTH rides at once (two-tap confirm).
     // Only until this card's own Back is pressed — after that the peer keeps its
     // own button and the regular per-card flow finishes it.
     if (sharedCtx?.sharedTripId && !a.driverBackAtOfficeAt) {
-      rows.push([{ text: '🏁 Back at Office — BOTH trips', callback_data: `b2b:${assignmentId}` }]);
+      rows.push([{ text: t.btnBothTrips, callback_data: `b2b:${assignmentId}` }]);
     }
     return { inline_keyboard: rows };
   }
@@ -2978,7 +2982,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * (route, vehicle, requester, maps link); only the progress timestamp lines
    * appear under it as the driver works through Noted → Ready → Back. The card
    * layout is code-pinned; only its two free-text sentences (the 📌 guide and
-   * the "✓ Noted" prompt) come from the Driver Templates (Settings -> Driver
+   * the "✓ Noted" prompt, and the button labels) come from the Driver Templates (Settings -> Driver
    * Messages) — HTML-escaped here so a saved wording can never break the card.
    * Callers pass `tpl`; omitted = built-in wording (tests / legacy paths).
    */
@@ -3073,7 +3077,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const { token, enabled } = await this.config();
     if (!token || !enabled) return;
 
-    const keyboard = this.assignmentKeyboard(a, a.id, { sharedTripId: cr.sharedTripId ?? null });
+    const keyboard = this.assignmentKeyboard(a, a.id, { sharedTripId: cr.sharedTripId ?? null }, await this.driverTemplates());
     if (editInPlace && a.telegramMessageId) {
       const edited = await this.editMessage(a.driver.telegramChatId, Number(a.telegramMessageId), this.assignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, sharedRiders, await this.driverTemplates()), keyboard).catch(() => false);
       if (edited) return; // card repainted in place — no duplicate posted
@@ -3112,7 +3116,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       text: this.assignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, riders, await this.driverTemplates()),
       parse_mode: 'HTML',
       link_preview_options: { is_disabled: true },
-      reply_markup: this.assignmentKeyboard(a, a.id, sharedCtx),
+      reply_markup: this.assignmentKeyboard(a, a.id, sharedCtx, await this.driverTemplates()),
     });
   }
 

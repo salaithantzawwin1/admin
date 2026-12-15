@@ -831,7 +831,7 @@ export default function Settings() {
     },
     {
       group: 'Assignment card text',
-      hint: 'The two free-text sentences on the driver assignment card. The route/vehicle lines are layout and stay in code.',
+      hint: 'The two free-text sentences and the button labels on the driver assignment card. The route/vehicle lines are layout and stay in code.',
       subs: [
         {
           sub: 'Card wording',
@@ -840,6 +840,25 @@ export default function Settings() {
             ['cardNotedPrompt', 'Prompt before Noted (fresh card)', 2],
           ],
         },
+        { sub: 'Button labels', fields: [
+          ['btnNoted', 'Button: Noted', 1],
+          ['btnReady', 'Button: Ready', 1],
+          ['btnBackAtOffice', 'Button: Back at Office', 1],
+          ['btnLate', 'Button: Late (ETA delay)', 1],
+          ['btnRequesterArrived', 'Button: Requester arrived', 1],
+          ['btnRequesterArrivedDone', 'Button: Requester arrived — after tap (uses {time})', 1],
+          ['btnBothTrips', 'Button: Back at Office — BOTH trips', 1],
+        ] },
+        { sub: 'ETA delay (clock button flow)', fields: [
+          ['etaAskPrompt', 'ETA: how late prompt', 2],
+          ['etaMinutes30', 'ETA: +30 minutes', 1],
+          ['etaMinutes60', 'ETA: +1 hour', 1],
+          ['etaMinutes180', 'ETA: +3 hours', 1],
+          ['etaCustomButton', 'ETA: type my own time', 1],
+          ['etaCustomPrompt', 'ETA: type the time prompt', 2],
+          ['etaChooseToast', 'ETA: choose a time toast', 1],
+          ['etaTypeTimeToast', 'ETA: type the time toast', 1],
+        ] },
       ],
     },
     {
@@ -898,7 +917,7 @@ export default function Settings() {
   const [dmOpenSubs, setDmOpenSubs] = useState<Record<string, boolean>>({});
   const [dmSearch, setDmSearch] = useState('');
   const [dmPreviewKey, setDmPreviewKey] = useState<string | null>(null);
-  const DRIVERSAMPLE: Record<string, string> = { docNumber: 'CAR-202612-0036', km: '342,429', stageAction: '"Ready"', reason: 'Return reading cannot be less', name: 'U Aung Kyaw', vehicleNo: 'YGN-1234', from: '342,423', to: '342,429', kmPart: ' (6 km)', timePart: '', hours: '3', stage: 'End', startKm: '342,423', lastReturnKm: '342,423', lastReturnDate: '2026-12-05' };
+  const DRIVERSAMPLE: Record<string, string> = { time: '14:30', docNumber: 'CAR-202612-0036', km: '342,429', stageAction: '"Ready"', reason: 'Return reading cannot be less', name: 'U Aung Kyaw', vehicleNo: 'YGN-1234', from: '342,423', to: '342,429', kmPart: ' (6 km)', timePart: '', hours: '3', stage: 'End', startKm: '342,423', lastReturnKm: '342,423', lastReturnDate: '2026-12-05' };
   const previewDriver = (key: string) => {
     const raw = tgCfg?.driverTemplates?.[key] ?? '';
     let out = raw;
@@ -2527,7 +2546,7 @@ export default function Settings() {
           Every message the bot sends to a driver. Edit the text, then Save settings. Blank fields fall back to the built-in wording.
         </p>
         <p className="text-xs text-gray-400">
-          Placeholders: {'{docNumber}'}, {'{km}'}, {'{stageAction}'}, {'{reason}'}, {'{name}'}, {'{vehicleNo}'}, {'{from}'}, {'{to}'}, {'{kmPart}'}, {'{timePart}'}, {'{hours}'}, {'{stage}'}, {'{startKm}'}, {'{lastReturnKm}'}, {'{lastReturnDate}'}.
+          Placeholders: {'{docNumber}'}, {'{km}'}, {'{stageAction}'}, {'{reason}'}, {'{name}'}, {'{vehicleNo}'}, {'{from}'}, {'{to}'}, {'{kmPart}'}, {'{timePart}'}, {'{hours}'}, {'{stage}'}, {'{startKm}'}, {'{lastReturnKm}'}, {'{lastReturnDate}'}, {'{time}'}.
           A mistyped {'{name}'} stays visible in the message — it is never silently dropped. This tab changes wording only; the assignment card layout is unchanged.
         </p>
 
