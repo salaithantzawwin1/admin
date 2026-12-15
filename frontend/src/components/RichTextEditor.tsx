@@ -254,6 +254,95 @@ export function RichTextEditor({
     sel.addRange(saved.cloneRange());
   };
 
+  // A picture pasted/dropped in the middle of a numbered list lands inside
+  // one <li> (chrome keeps the caret's item). Rendered as-is the figure
+  // fills that item: centred it blows the marker into a fake step, floated
+  // it fills the item and the following steps climb up beside it — the
+  // "AMS သို့ ဝင်ရောက်ခြင်း" layout on :80. Instead park the figure outside
+  // the list, between the halves, and continue numbering with start="":
+  // 1,2, figure, 3,4… A floated figure then wraps the following steps
+  // beside it (Word-style), the steps above stay above, and a centred
+  // figure sits between the steps at full column width. Text before the
+  // figure stays in its item; text after becomes the head of the next
+  // item in the second half. Runs on the serialized body inside emit(),
+  // so the live editor DOM is never rebuilt under the caret.
+  const normalizeListsWithFigures = (html: string) => {
+    if (!html.includes('<img') || !html.includes('<li')) return html;
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    for (const img of [...doc.querySelectorAll('img')]) {
+      const li = img.closest('li');
+      if (!li) continue;
+      const list = li.closest('ol, ul');
+      if (!list) continue;
+      const fig = (img.closest('figure') ?? img) as HTMLElement;
+      const items = [...list.querySelectorAll(':scope > li')];
+      const at = items.indexOf(li);
+      // text strictly before / after the figure inside this item
+      let before = '';
+      let node = li.firstChild;
+      while (node && node !== fig) {
+        if (node.nodeType === 3) before += node.textContent ?? '';
+        node = node.nextSibling;
+      }
+      let after = '';
+      node = fig.nextSibling;
+      while (node) {
+        if (node.nodeType === 3) after += node.textContent ?? '';
+        node = node.nextSibling;
+      }
+      const hasBefore = before.trim().length > 0;
+      const hasAfter = after.trim().length > 0;
+      let secondList: HTMLElement | null = null;
+      if (hasAfter) {
+        secondList = list.cloneNode(false) as HTMLElement;
+        const head = document.createElement('li');
+        head.textContent = after.trim();
+        secondList.append(head);
+        for (const item of items.slice(at + 1)) secondList.append(item);
+        list.after(fig);
+        fig.after(secondList);
+        if (hasBefore) li.textContent = before;
+        else li.remove();
+      } else {
+        secondList = list.cloneNode(false) as HTMLElement;
+        list.after(fig);
+        fig.after(secondList);
+        for (const item of items.slice(at + 1)) secondList.append(item);
+        if (!hasBefore) li.remove();
+      }
+      if (list.tagName === 'OL' && secondList) {
+        const firstStart = Number(list.getAttribute('start') ?? '1') || 1;
+        // This item's number is firstStart+at. Text after the figure is
+        // this same step continuing, so the second list resumes at the
+        // same number; with no text after, the next step follows.
+        const start = firstStart + at + (hasAfter ? 0 : 1);
+        secondList.setAttribute('start', String(start));
+      }
+      if (!list.querySelector(':scope > li')) list.remove();
+    }
+    // Existing bodies may already park the figure between two lists
+    // (e.g. "AMS သို့ ဝင်ရောက်ခြင်း" on :80: ol, figure, ol). The second
+    // list then restarts at 1 on save. Continue its numbering from the
+    // list above the figure so a plain re-save fixes the page.
+    const seq = [...doc.querySelectorAll('ol, ul, figure')];
+    for (let i = 0; i < seq.length; i++) {
+      if (seq[i].tagName !== 'FIGURE') continue;
+      let prev: Element | null = null;
+      for (let j = i - 1; j >= 0; j--) {
+        if (seq[j].tagName === 'OL' || seq[j].tagName === 'UL') { prev = seq[j]; break; }
+      }
+      let next: Element | null = null;
+      for (let j = i + 1; j < seq.length; j++) {
+        if (seq[j].tagName === 'OL' || seq[j].tagName === 'UL') { next = seq[j]; break; }
+      }
+      if (prev?.tagName === 'OL' && next?.tagName === 'OL' && prev !== next) {
+        const base = Number(prev.getAttribute('start') ?? '1') || 1;
+        next.setAttribute('start', String(base + prev.querySelectorAll(':scope > li').length));
+      }
+    }
+    return doc.body.innerHTML;
+  };
+
   // Push DOM → state without re-rendering the content under the caret.
   // Preview images carry ticketed URLs in the DOM; the saved body must
   // keep only the stored paths, so swap them back here (Step D15-16).
@@ -305,6 +394,10 @@ export function RichTextEditor({
       }
       html = doc.body.innerHTML;
     }
+    // normalizeListsWithFigures(html): a picture parked inside a list item
+    // (paste in the middle of a numbered list) becomes its own block
+    // between two list halves — see the helper below.
+    html = normalizeListsWithFigures(html);
     onChange(html);
   };
 

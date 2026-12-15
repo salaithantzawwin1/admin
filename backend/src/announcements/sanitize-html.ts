@@ -252,6 +252,20 @@ interface Features {
   allowedIds: Set<string> | null;
 }
 
+/**
+ * An <ol start> the editor left when it split a numbered list around a
+ * figure (see normalizeListsWithFigures in RichTextEditor.tsx). Only a
+ * plain positive integer (1…999) survives, rebuilt — anything else (a
+ * quote, a handler, a huge index) drops to nothing, so the opening tag
+ * can never break out of its attribute.
+ */
+function safeOlStart(tag: string): string {
+  const raw = pickAttr(tag, 'start');
+  if (!/^\d+$/.test(raw)) return '';
+  const n = Number(raw);
+  return n >= 1 && n <= 999 ? ` start="${n}"` : '';
+}
+
 /** Rebuild one `<…>` run: allow-listed tag or nothing at all. */
 function renderTag(tag: string, f: Features): string {
   const parsed = /^<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9]*)/.exec(tag);
@@ -270,19 +284,21 @@ function renderTag(tag: string, f: Features): string {
   if (closing) return `</${name}>`;
   const selfClosing = /\/\s*>$/.test(tag);
   const attrs =
-    name === 'a'
-      ? safeAnchorAttributes(tag)
-      : ALIGNABLE.has(name) || COLOR_TAGS.has(name) || SIZE_TAGS.has(name)
-        ? safeStyle(
+    name === 'ol'
+      ? safeOlStart(tag)
+      : name === 'a'
+        ? safeAnchorAttributes(tag)
+        : ALIGNABLE.has(name) || COLOR_TAGS.has(name) || SIZE_TAGS.has(name)
+          ? safeStyle(
             tag,
             f.images && name === 'figure',
             f.images && (name === 'p' || name === 'div'),
             f.fonts && FONT_TAGS.has(name),
             f.colors && COLOR_TAGS.has(name),
             f.fontSizes && SIZE_TAGS.has(name),
-            f.images && name === 'figure',
-          )
-        : '';
+              f.images && name === 'figure',
+            )
+          : '';
   return `<${name}${attrs}${selfClosing ? ' /' : ''}>`;
 }
 
