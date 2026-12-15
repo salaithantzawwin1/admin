@@ -63,6 +63,8 @@ export class SpendingService {
       date: Date; paidFrom: string; amount: number; payee?: string;
       description?: string; accountId?: string; purchaseLines?: { itemId: string; quantity: number; unitPrice?: number }[];
       fuel?: { vehicleId?: string; litres?: number; odometerKm?: number } | null;
+      stockLines?: { itemId: string; quantity: number }[];
+      assetId?: string;
       allowDuplicate?: boolean;
     },
     env: { money: number; purchaseValue: number; supplierName: string | null },
@@ -87,6 +89,35 @@ export class SpendingService {
           `This fuel fill looks already recorded: ${data.amount.toLocaleString()} on ${data.date.toISOString().slice(0, 10)}` +
           `${litres != null ? `, ${litres} L` : ''} for this vehicle. If it is a genuinely separate fill, submit again with "allowDuplicate": true.`,
         );
+      }
+      return;
+    }
+
+    // stock issues taken from the store: the same units issued again today
+    // through the manual issue-to-asset route (or a repeat Spend Entry) must
+    // not move twice. Matches on item + asset + quantity only, deliberately
+    // NOT on the ledger reference: the two routes write different reference
+    // text ("Spend entry PC-… — AST-…" vs the operator note / "Issued to
+    // AST-…"), so a reference match can never see the cross-route repeat.
+    if (data.stockLines?.length) {
+      for (const line of data.stockLines) {
+        const rows = await this.prisma.stockTransaction.findMany({
+          where: {
+            itemId: line.itemId,
+            assetId: data.assetId ?? undefined,
+            type: 'ISSUE',
+            quantity: -line.quantity,
+            createdAt: { gte: dayStart, lt: dayEnd },
+          },
+          select: { id: true },
+          take: 1,
+        });
+        if (rows.length) {
+          throw new ConflictException(
+            `This looks like the same stock issue already recorded: ${line.quantity} x this item to this asset today. ` +
+            `If the units were handed over again, submit again with "allowDuplicate": true.`,
+          );
+        }
       }
       return;
     }
@@ -253,7 +284,7 @@ export class SpendingService {
     await this.assertNotDuplicate(
       {
         date, paidFrom, amount, payee: data.payee, description: data.description,
-        accountId: data.accountId, fuel, allowDuplicate: data.allowDuplicate,
+        accountId: data.accountId, fuel, stockLines, assetId: data.assetId, allowDuplicate: data.allowDuplicate,
       },
       { money, purchaseValue, supplierName },
     );

@@ -188,6 +188,7 @@ export class MaintenanceService {
     problem?: string | null; workDone?: string | null; vendorId?: string | null; technician?: string | null;
     costParts?: number; costLabor?: number; costOther?: number;
     downtimeHours?: number | null; warrantyEndDate?: string | null; nextDueDate?: string | null; note?: string | null;
+    allowDuplicate?: boolean;
   }, actor: Actor) {
     const prev = await this.prisma.maintenanceRecord.findUnique({ where: { id }, include: { asset: true } });
     if (!prev) throw new NotFoundException('Maintenance record not found');
@@ -197,6 +198,56 @@ export class MaintenanceService {
       costOther: data.costOther ?? Number(prev.costOther),
     });
     if (data.vendorId) await this.assertVendor(data.vendorId);
+
+    // duplicate tripwire on edit (mirrors create): syncCost upserts THIS
+    // record's cost by (sourceType, sourceId), so it can never double-write
+    // its own row - but editing the job to match ANOTHER completed job
+    // (same UTC day, type, cost split, problem and workDone) would leave
+    // two records charging the same service to the asset. Refuse a match
+    // against any other record before anything is written. No-op edits
+    // (the record already holds these values) never trip it, and a free
+    // visit (total 0) writes no cost row either.
+    if (!data.allowDuplicate && costs.total > 0) {
+      const effDate = (data.date !== undefined ? parseDate(data.date, 'maintenance date') : null) ?? prev.date;
+      const effType = data.type !== undefined ? this.checkType(data.type) : prev.type;
+      const effStatus = data.status !== undefined ? this.checkStatus(data.status) : prev.status;
+      const effProblem = data.problem !== undefined ? (data.problem?.trim() || null) : prev.problem;
+      const effWorkDone = data.workDone !== undefined ? (data.workDone?.trim() || null) : prev.workDone;
+      const sameAsPrev =
+        new Date(effDate).getTime() === new Date(prev.date).getTime() &&
+        effType === prev.type && effStatus === prev.status &&
+        (effProblem ?? null) === (prev.problem ?? null) &&
+        (effWorkDone ?? null) === (prev.workDone ?? null) &&
+        costs.parts === Number(prev.costParts) &&
+        costs.labor === Number(prev.costLabor) &&
+        costs.other === Number(prev.costOther);
+      if (!sameAsPrev && effStatus === 'COMPLETED') {
+        const dayStart = new Date(Date.UTC(new Date(effDate).getUTCFullYear(), new Date(effDate).getUTCMonth(), new Date(effDate).getUTCDate()));
+        const rows = await this.prisma.maintenanceRecord.findMany({
+          where: {
+            assetId: prev.assetId,
+            id: { not: id },
+            type: effType,
+            status: 'COMPLETED',
+            date: { gte: dayStart, lt: new Date(dayStart.getTime() + 24 * 60 * 60 * 1000) },
+            costParts: costs.parts,
+            costLabor: costs.labor,
+            costOther: costs.other,
+            ...(effProblem ? { problem: effProblem } : {}),
+            ...(effWorkDone ? { workDone: effWorkDone } : {}),
+          },
+          select: { id: true, code: true },
+          take: 1,
+        });
+        if (rows.length) {
+          throw new ConflictException(
+            `This edit would make the job identical to ${rows[0].code}: ` +
+            `${costs.total.toLocaleString()} on ${new Date(effDate).toISOString().slice(0, 10)} for this asset. ` +
+            `If it is a genuinely separate job, submit again with "allowDuplicate": true.`,
+          );
+        }
+      }
+    }
 
     const row = await this.prisma.maintenanceRecord.update({
       where: { id },

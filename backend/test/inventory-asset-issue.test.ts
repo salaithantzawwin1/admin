@@ -235,6 +235,22 @@ async function main() {
     assert.ok(sent.every((x) => x.body.includes('Batch Store')), 'every notice names the batch store');
   });
 
+  await test('a cross-route repeat with a different note is refused (reference is not the match key)', async () => {
+    const { svc, env } = makeSvc();
+    await svc.issueToAsset({ itemId: 'it-1', assetId: 'a-1', quantity: 1, note: 'Toner swap' }, ACTOR);
+    // same item/asset/quantity today but a different note (the Spend Entry
+    // reference would read differently again) - still the same hand-out
+    await assert.rejects(
+      () => svc.issueToAsset({ itemId: 'it-1', assetId: 'a-1', quantity: 1, note: 'Spend entry PC-202612-0001 \u2014 AST-PRI-2611-0003' }, ACTOR),
+      /already recorded/,
+    );
+    assert.strictEqual(env.stockTxns.length, 1, 'the repeat moved no stock');
+    assert.strictEqual(env.items.get('it-1').balance, 9);
+    // a different quantity is a genuinely separate hand-out
+    await svc.issueToAsset({ itemId: 'it-1', assetId: 'a-1', quantity: 2, note: 'Toner swap' }, ACTOR);
+    assert.strictEqual(env.stockTxns.length, 2);
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     console.error(failures.join('\n'));

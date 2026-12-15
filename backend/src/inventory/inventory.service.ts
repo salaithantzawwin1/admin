@@ -366,10 +366,14 @@ export class InventoryService {
     }
 
     // duplicate tripwire (mirrors the Spend Entry guard): the identical
-    // issue to this asset already in the store ledger - same item, asset,
-    // quantity and reference, on the same UTC day - is refused before any
-    // stock moves, so issuing here and on Spend Entry cannot take the same
-    // units twice. Only an exact repeat trips it.
+    // issue to this asset already in the store ledger - same item, asset
+    // and quantity, on the same UTC day - is refused before any stock moves,
+    // so issuing here and on Spend Entry cannot take the same units twice.
+    // The ledger reference is deliberately NOT matched: this route stores the
+    // operator note ("Toner swap" / "Issued to AST-…") while Spend Entry
+    // stores "Spend entry PC-… — AST-…", so a reference match could never
+    // see a cross-route repeat. Two genuinely separate hand-outs of the same
+    // item to the same asset on one day are confirmed with allowDuplicate.
     if (!data.allowDuplicate) {
       const dayStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()));
       const rows = await this.prisma.stockTransaction.findMany({
@@ -378,7 +382,6 @@ export class InventoryService {
           assetId: data.assetId,
           type: 'ISSUE',
           quantity: -data.quantity,
-          reference,
           createdAt: { gte: dayStart, lt: new Date(dayStart.getTime() + 24 * 60 * 60 * 1000) },
         },
         select: { id: true },

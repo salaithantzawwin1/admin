@@ -226,6 +226,26 @@ async function main() {
     assert.strictEqual(env.records.size, 4);
   });
 
+  await test('editing a job to duplicate another completed job is refused until confirmed', async () => {
+    const { svc, env } = makeSvc();
+    const job = { assetId: 'a-1', type: 'CORRECTIVE', date: '2026-11-02', problem: 'Not cooling', workDone: 'Gas refill', costParts: 20000, costLabor: 30000 };
+    await svc.create(job, ACTOR);
+    const other = await svc.create({ assetId: 'a-1', type: 'CORRECTIVE', date: '2026-11-03', problem: 'Noise', workDone: 'Belt change', costParts: 5000, costLabor: 5000 }, ACTOR);
+    assert.strictEqual(env.costs.length, 2);
+    // edit the second job onto the first one's day/type/costs/text
+    await assert.rejects(
+      () => svc.update(other.id, { date: '2026-11-02', problem: 'Not cooling', workDone: 'Gas refill', costParts: 20000, costLabor: 30000, costOther: 0 }, ACTOR),
+      /identical to/,
+    );
+    assert.strictEqual(env.costs.length, 2, 'the refused edit wrote no cost row');
+    // a confirmed duplicate records its own cost row
+    await svc.update(other.id, { date: '2026-11-02', problem: 'Not cooling', workDone: 'Gas refill', costParts: 20000, costLabor: 30000, costOther: 0, allowDuplicate: true }, ACTOR);
+    assert.strictEqual(env.costs.length, 2, 'syncCost upserts this record row, never a second one');
+    assert.strictEqual(Number(env.costs.find((c: any) => c.sourceId === other.id).amount), 50000);
+    // a no-op edit on the original never trips the guard
+    await svc.update(other.id, { note: 'checked' }, ACTOR);
+  });
+
   await test('a bad type, an unknown asset/vendor or a negative cost is refused', async () => {
     const { svc } = makeSvc();
     await assert.rejects(() => svc.create({ assetId: 'nope' }, ACTOR), /Unknown asset/);

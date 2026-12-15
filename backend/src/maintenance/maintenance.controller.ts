@@ -48,6 +48,8 @@ export class MaintenanceRecordUpdateDto {
   @IsOptional() @IsDateString() warrantyEndDate?: string | null;
   @IsOptional() @IsDateString() nextDueDate?: string | null;
   @IsOptional() @IsString() @MaxLength(1000) note?: string | null;
+  /** Only after confirming this edit keeps a genuinely separate job. */
+  @IsOptional() @IsBoolean() allowDuplicate?: boolean;
 }
 
 // ---------- §15 preventive schedules ----------

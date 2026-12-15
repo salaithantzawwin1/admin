@@ -116,10 +116,18 @@ function makeEnv() {
     },
     stockTransaction: {
       create: async ({ data }: any) => {
-        const row = { id: nextId('tx'), ...data };
+        const row = { id: nextId('tx'), createdAt: new Date(), ...data };
         stockTx.push(row);
         return row;
       },
+      // the stock duplicate tripwire reads the ledger back: filter like Prisma
+      findMany: async ({ where }: any = {}) => stockTx.filter((t: any) =>
+        (!where?.itemId || t.itemId === where.itemId) &&
+        (!where?.assetId || t.assetId === where.assetId) &&
+        (!where?.type || t.type === where.type) &&
+        (where?.quantity == null || t.quantity === where.quantity) &&
+        (!where?.createdAt?.gte || t.createdAt >= where.createdAt.gte) &&
+        (!where?.createdAt?.lt || t.createdAt < where.createdAt.lt)),
     },
     // the service opens ONE transaction; the spy runs the callback inline
     $transaction: async (fn: (tx: any) => Promise<any>) => fn(prisma),
@@ -373,6 +381,42 @@ const SpendingService = require('../src/spending/spending.service').SpendingServ
     assert.strictEqual(env.fills.length, 1, 'the fleet shortcut wrote one fill only');
     await fleet.addVehicleFuelFill('v-9', { ...data, allowDuplicate: true }, ACTOR, { withPettyCash: false });
     assert.strictEqual(env.fills.length, 2, 'a confirmed repeat is written');
+  });
+
+  await test('a stock issue already handed out today is refused on Spend Entry (cross-route guard)', async () => {
+    const env = makeEnv();
+    // the item was already issued through the manual issue-to-asset route:
+    // same item/asset/quantity today, but a different ledger reference text
+    env.stockTx.push({
+      id: 'tx-manual', itemId: 'i-1', assetId: 'a-1', type: 'ISSUE', quantity: -1,
+      balanceAfter: 4, reference: 'Toner swap', createdAt: new Date(),
+    } as any);
+    let err: any = null;
+    await svc(env).create({
+      date: new Date().toISOString().slice(0, 10), assetId: 'a-1',
+      stockLines: [{ itemId: 'i-1', quantity: 1 }],
+    }, ACTOR).catch((e: any) => { err = e; });
+    assert.ok(err && /already recorded/.test(err.message), `cross-route repeat refused: ${err && err.message}`);
+    assert.strictEqual(env.stockTx.length, 1, 'no second stock move');
+    // a confirmed genuine hand-out records
+    await svc(env).create({
+      date: new Date().toISOString().slice(0, 10), assetId: 'a-1',
+      stockLines: [{ itemId: 'i-1', quantity: 1 }], allowDuplicate: true,
+    }, ACTOR);
+    assert.strictEqual(env.stockTx.length, 2, 'confirmed hand-out recorded');
+  });
+
+  await test('a repeat Spend Entry stock issue is refused; a different quantity is a new issue', async () => {
+    const env = makeEnv();
+    const today = new Date().toISOString().slice(0, 10);
+    await svc(env).create({ date: today, assetId: 'a-1', stockLines: [{ itemId: 'i-1', quantity: 1 }] }, ACTOR);
+    let err: any = null;
+    await svc(env).create({ date: today, assetId: 'a-1', stockLines: [{ itemId: 'i-1', quantity: 1 }] }, ACTOR)
+      .catch((e: any) => { err = e; });
+    assert.ok(err && /already recorded/.test(err.message), `repeat refused: ${err && err.message}`);
+    assert.strictEqual(env.stockTx.length, 1, 'one issue only');
+    await svc(env).create({ date: today, assetId: 'a-1', stockLines: [{ itemId: 'i-1', quantity: 2 }] }, ACTOR);
+    assert.strictEqual(env.stockTx.length, 2, 'a different quantity is a new issue');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);
