@@ -1870,7 +1870,7 @@ export default function Messages() {
                             unread={m.state === 'NEW'}
                             onRead={readOne}
                             // only offered where an admin answer may land at all
-                            onReply={canAnswer ? pickReply : undefined}
+                            onReply={canAnswer && isAnswerable(m) ? pickReply : undefined}
                             selected={replyTo?.id === m.id}
                             focused={focusId === m.id}
                             onFocusBubble={setFocusId}
