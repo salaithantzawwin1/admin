@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, getToken } from '../api';
-import { Badge, Button, Card, Empty, Input, NumberField, SearchPicker, Select, Table } from './ui';
+import { Badge, Button, Card, Empty, Input, NumberField, SearchPicker, Select, Table, Textarea } from './ui';
 import { Modal } from './Modal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { NavGlyph } from './NavIcons';
@@ -438,6 +438,27 @@ export function FerryTripsPanel({
     replaceTrip(saved);
   };
 
+  /** Open the Manual dialog with a clean slate (a stale error or half-typed
+   *  row from a previous visit must never greet the next entry). */
+  const openManual = () => {
+    setMDriver(''); setMVehicle(''); setMOut(''); setMBack('');
+    setMStartKm(''); setMEndKm(''); setMStartFile(null); setMEndFile(null);
+    setMNote(''); setMError(''); setMBusy(false);
+    setDialog('manual');
+  };
+
+  const mStartKmNum = mStartKm.trim() === '' ? null : Number(mStartKm);
+  const mEndKmNum = mEndKm.trim() === '' ? null : Number(mEndKm);
+  const mKmOrderError =
+    mStartKmNum != null && mEndKmNum != null && mEndKmNum < mStartKmNum
+      ? 'Return km cannot be less than start km.'
+      : '';
+  const mClosed = mBack !== '' || mEndKmNum != null;
+  const mValid =
+    mDriver !== '' && mVehicle !== '' && mOut !== '' &&
+    mStartKmNum != null && Number.isFinite(mStartKmNum) && mStartKmNum >= 0 &&
+    mNote.trim().length >= 2 && !mKmOrderError;
+
   /**
    * Manual entry (backfill): a run the driver never started in the bot.
    * Multipart POST /cars/ferry/manual — kilo text, both times and the note
@@ -446,8 +467,9 @@ export function FerryTripsPanel({
    */
   const saveManual = async () => {
     if (!mDriver || !mVehicle || !mOut || mStartKm.trim() === '' || mNote.trim().length < 2) return;
-    if (mEndKm.trim() !== '' && Number(mEndKm) < Number(mStartKm)) {
-      setMError('Return km cannot be less than start km.');
+    if (mKmOrderError) { setMError(mKmOrderError); return; }
+    if (mBack && new Date(mBack) < new Date(mOut)) {
+      setMError('The back time cannot be before the out time.');
       return;
     }
     setMBusy(true);
@@ -458,8 +480,8 @@ export function FerryTripsPanel({
       fd.append('vehicleId', mVehicle);
       fd.append('startedAt', new Date(mOut).toISOString());
       if (mBack) fd.append('endedAt', new Date(mBack).toISOString());
-      fd.append('startOdoKm', String(Number(mStartKm)));
-      if (mEndKm.trim() !== '') fd.append('endOdoKm', String(Number(mEndKm)));
+      fd.append('startOdoKm', String(mStartKmNum));
+      if (mEndKmNum != null) fd.append('endOdoKm', String(mEndKmNum));
       fd.append('note', mNote.trim());
       if (mStartFile) fd.append('startFile', mStartFile);
       if (mEndFile) fd.append('endFile', mEndFile);
@@ -532,7 +554,7 @@ export function FerryTripsPanel({
             </Select>
           </label>
           <div className="flex gap-2 ml-auto">
-            <Button onClick={() => { setMError(''); setDialog('manual'); }}>
+            <Button onClick={openManual}>
               + Manual trip
             </Button>
             <Button
@@ -905,77 +927,120 @@ export function FerryTripsPanel({
       )}
 
       {dialog === 'manual' && (
-        <Modal title="Manual ferry entry (backfill)" onClose={() => setDialog(null)}>
-          <div className="space-y-3">
+        <Modal
+          title="Manual ferry entry (backfill)"
+          onClose={() => setDialog(null)}
+          wide
+          error={mError || null}
+          footer={
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs text-gray-500">
+                {mClosed
+                  ? 'This entry will be saved as a closed trip.'
+                  : 'No back time and no return km — this entry will be saved as a trip still out (OPEN).'}
+              </span>
+              <div className="flex gap-2 shrink-0">
+                <Button variant="ghost" onClick={() => setDialog(null)} disabled={mBusy}>Cancel</Button>
+                <Button onClick={saveManual} disabled={mBusy || !mValid}>
+                  {mBusy ? 'Saving…' : 'Save manual entry'}
+                </Button>
+              </div>
+            </div>
+          }
+        >
+          <div className="space-y-5">
             <p className="text-sm text-gray-600">
               Record a ferry run that never happened in the bot — for example the driver used /ferry on another
               car. The entry is marked <b>Manual</b> in the table and in the audit trail, with your note.
             </p>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="text-xs text-gray-500 block">
-                Driver *
-                <SearchPicker
-                  items={drivers}
-                  value={mDriver}
-                  onChange={setMDriver}
-                  keyOf={(d) => d.id}
-                  label={(d) => d.name}
-                  placeholder="Pick the driver"
-                  notFound="No driver matches."
+
+            <section>
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-400">Driver and car</h3>
+              <div className="grid sm:grid-cols-2 gap-3 mt-2">
+                <label className="text-xs text-gray-500 block">
+                  Driver *
+                  <SearchPicker
+                    items={drivers}
+                    value={mDriver}
+                    onChange={setMDriver}
+                    keyOf={(d) => d.id}
+                    label={(d) => d.name}
+                    placeholder="Pick the driver"
+                    notFound="No driver matches."
+                  />
+                </label>
+                <label className="text-xs text-gray-500 block">
+                  Car *
+                  <Select className="mt-1 w-full" value={mVehicle} onChange={(e) => setMVehicle(e.target.value)}>
+                    <option value="">Pick the car</option>
+                    {vehicles.map((v) => <option key={v.id} value={v.id}>{v.vehicleNo}</option>)}
+                  </Select>
+                </label>
+              </div>
+            </section>
+
+            <section>
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-400">Date and kilometres</h3>
+              <div className="grid sm:grid-cols-2 gap-3 mt-2">
+                <label className="text-xs text-gray-500 block">
+                  Date and time out *
+                  <Input type="datetime-local" className="mt-1 w-full" value={mOut} onChange={(e) => setMOut(e.target.value)} />
+                </label>
+                <label className="text-xs text-gray-500 block">
+                  Date and time back
+                  <Input type="datetime-local" className="mt-1 w-full" value={mBack} onChange={(e) => setMBack(e.target.value)} />
+                </label>
+                <label className="text-xs text-gray-500 block">
+                  Start km (text) *
+                  <Input type="number" min="0" inputMode="numeric" className="mt-1 w-full" value={mStartKm} onChange={(e) => setMStartKm(e.target.value)} placeholder="e.g. 180242" />
+                </label>
+                <label className="text-xs text-gray-500 block">
+                  End km (text)
+                  <Input type="number" min="0" inputMode="numeric" className="mt-1 w-full" value={mEndKm} onChange={(e) => setMEndKm(e.target.value)} placeholder="Leave blank if still out" describe="Typed numbers are the evidence. Leave blank while the car is still out." />
+                </label>
+              </div>
+              {mKmOrderError && <p className="mt-2 text-sm text-red-600">{mKmOrderError}</p>}
+              {mStartKmNum != null && mEndKmNum != null && !mKmOrderError && (
+                <p className="mt-2 text-xs text-gray-500">Distance: {(mEndKmNum - mStartKmNum).toLocaleString()} km</p>
+              )}
+            </section>
+
+            <section>
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-400">Dashboard photos <span className="normal-case font-normal">(optional)</span></h3>
+              <div className="grid sm:grid-cols-2 gap-3 mt-2">
+                <label className="block rounded-lg border border-dashed border-gray-300 bg-gray-50 px-3 py-3 text-xs text-gray-500 hover:border-gray-400 cursor-pointer">
+                  <span className="font-medium text-gray-700">Start dashboard photo</span>
+                  <input type="file" accept="image/*" className="mt-2 block w-full text-sm" onChange={(e) => setMStartFile(e.target.files?.[0] ?? null)} />
+                  <span className="mt-1 block truncate">
+                    {mStartFile ? mStartFile.name : 'No photo chosen — optional'}
+                  </span>
+                </label>
+                <label className="block rounded-lg border border-dashed border-gray-300 bg-gray-50 px-3 py-3 text-xs text-gray-500 hover:border-gray-400 cursor-pointer">
+                  <span className="font-medium text-gray-700">Return dashboard photo</span>
+                  <input type="file" accept="image/*" className="mt-2 block w-full text-sm" onChange={(e) => setMEndFile(e.target.files?.[0] ?? null)} />
+                  <span className="mt-1 block truncate">
+                    {mEndFile ? mEndFile.name : 'No photo chosen — optional'}
+                  </span>
+                </label>
+              </div>
+              {mStartFile && mEndFile && mStartFile.name === mEndFile.name && mStartFile.size === mEndFile.size && (
+                <p className="mt-2 text-xs text-amber-700">
+                  Both photos have the same name and size. If it is the same picture twice, the save will be refused.
+                </p>
+              )}
+            </section>
+
+            <section>
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-400">Reason</h3>
+              <div className="mt-2">
+                <Textarea
+                  rows={3}
+                  value={mNote}
+                  onChange={(e) => setMNote(e.target.value)}
+                  placeholder="Why this entry is being added by hand (required — goes into the audit trail). e.g. Driver used /ferry on another car this morning; this run was never started."
                 />
-              </label>
-              <label className="text-xs text-gray-500 block">
-                Car *
-                <Select className="mt-1 w-full" value={mVehicle} onChange={(e) => setMVehicle(e.target.value)}>
-                  <option value="">Pick the car</option>
-                  {vehicles.map((v) => <option key={v.id} value={v.id}>{v.vehicleNo}</option>)}
-                </Select>
-              </label>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="text-xs text-gray-500 block">
-                Date and time out *
-                <Input type="datetime-local" className="mt-1 w-full" value={mOut} onChange={(e) => setMOut(e.target.value)} />
-              </label>
-              <label className="text-xs text-gray-500 block">
-                Date and time back
-                <Input type="datetime-local" className="mt-1 w-full" value={mBack} onChange={(e) => setMBack(e.target.value)} />
-              </label>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="text-xs text-gray-500 block">
-                Start km (text) *
-                <Input type="number" min="0" className="mt-1 w-full" value={mStartKm} onChange={(e) => setMStartKm(e.target.value)} placeholder="e.g. 180242" />
-              </label>
-              <label className="text-xs text-gray-500 block">
-                End km (text)
-                <Input type="number" min="0" className="mt-1 w-full" value={mEndKm} onChange={(e) => setMEndKm(e.target.value)} placeholder="Leave blank if still out" />
-              </label>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="text-xs text-gray-500 block">
-                Start dashboard photo
-                <input type="file" accept="image/*" className="mt-1 block w-full text-sm" onChange={(e) => setMStartFile(e.target.files?.[0] ?? null)} />
-              </label>
-              <label className="text-xs text-gray-500 block">
-                Return dashboard photo
-                <input type="file" accept="image/*" className="mt-1 block w-full text-sm" onChange={(e) => setMEndFile(e.target.files?.[0] ?? null)} />
-              </label>
-            </div>
-            <label className="text-xs text-gray-500 block">
-              Why this entry is being added by hand (required — goes into the audit trail) *
-              <Input className="mt-1" value={mNote} onChange={(e) => setMNote(e.target.value)} placeholder="e.g. Driver used /ferry on another car this morning; this run was never started" />
-            </label>
-            {mError && <p className="text-sm text-red-600">{mError}</p>}
-            <div className="flex justify-end gap-2 pt-1">
-              <Button variant="ghost" onClick={() => setDialog(null)} disabled={mBusy}>Cancel</Button>
-              <Button
-                onClick={saveManual}
-                disabled={mBusy || !mDriver || !mVehicle || !mOut || mStartKm.trim() === '' || mNote.trim().length < 2}
-              >
-                {mBusy ? 'Saving…' : 'Save manual entry'}
-              </Button>
-            </div>
+              </div>
+            </section>
           </div>
         </Modal>
       )}
