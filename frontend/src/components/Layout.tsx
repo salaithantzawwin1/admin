@@ -263,9 +263,12 @@ export function Layout() {
   const [pricingQueue, setPricingQueue] = useState(0);
   // requests waiting for my approval → badge on Pending Approvals
   const [approvalsQueue, setApprovalsQueue] = useState(0);
+  // notices addressed to me that I have not opened yet → badge on Announcements
+  const [annUnread, setAnnUnread] = useState(0);
   const canSeeSettings = hasPermission('users.manage');
   const canPrice = hasPermission('procurement.manage');
   const canApprove = hasPermission('approvals.act');
+  const canAnnounce = hasPermission('announcements.read');
   const location = useLocation();
 
   /**
@@ -290,15 +293,19 @@ export function Layout() {
       ? pricingQueue
       : to === '/approvals'
         ? approvalsQueue
-        : to === '/settings'
-          ? pendingJoins
-          : 0;
+        : to === '/announcements'
+          ? annUnread
+          : to === '/settings'
+            ? pendingJoins
+            : 0;
   const navCountTitle = (to: string) =>
     to === '/procurement'
       ? `${pricingQueue} purchase request(s) awaiting price`
       : to === '/approvals'
         ? `${approvalsQueue} request(s) awaiting your approval`
-        : `${pendingJoins} pending Telegram join request(s)`;
+        : to === '/announcements'
+          ? `${annUnread} unread announcement(s)`
+          : `${pendingJoins} pending Telegram join request(s)`;
 
   const toggleGroup = (title: string) => {
     setCollapsedGroups((prev) =>
@@ -341,6 +348,26 @@ export function Layout() {
       clearInterval(t);
     };
   }, [canPrice, activePath]);
+
+  // Announcements badge: same 15s poll, paused while the tab is hidden.
+  // Refetched on navigation so opening a notice clears it without a reload.
+  useEffect(() => {
+    if (!canAnnounce) return;
+    let alive = true;
+    const poll = () => {
+      api<{ unread: number }>('/announcements/unread-count')
+        .then((r) => alive && setAnnUnread(Number(r?.unread) || 0))
+        .catch(() => {});
+    };
+    poll();
+    const t = setInterval(() => {
+      if (!document.hidden) poll();
+    }, 15_000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [canAnnounce, activePath]);
 
   // Approvals badge: same 15s poll, paused while the tab is hidden.
   useEffect(() => {

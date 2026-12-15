@@ -59,6 +59,13 @@ export class AnnouncementsController {
     return this.announcements.findOneForMe(id, this.actor(req));
   }
 
+  /** Unread visible notices — the sidebar Announcements badge (count only). */
+  @RequirePermissions(PERMISSIONS.ANNOUNCEMENTS_READ)
+  @Get('unread-count')
+  unreadCount(@Req() req) {
+    return this.announcements.unreadCount(this.actor(req));
+  }
+
   /** Called when a user opens the detail view — marks it read. */
   @RequirePermissions(PERMISSIONS.ANNOUNCEMENTS_READ)
   @Post(':id/read')

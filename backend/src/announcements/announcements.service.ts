@@ -989,6 +989,20 @@ export class AnnouncementsService {
     return { items, total, page: pageNo, pageSize: take };
   }
 
+  /** How many notices visible to this user are still unread — the sidebar badge.
+   *  Same visibility as listMine (visibleToMeWhere), so the badge can never
+   *  count a notice the employee cannot open. One COUNT query. */
+  async unreadCount(actor: Actor) {
+    const where = await this.visibleToMeWhere(actor);
+    const [visible, read] = await Promise.all([
+      this.prisma.announcement.count({ where }),
+      this.prisma.announcementRead.count({
+        where: { userId: actor.userId, announcement: where },
+      }),
+    ]);
+    return { unread: Math.max(0, visible - read) };
+  }
+
   /** Mark read on open; returns the announcement if visible to the user.
    *  Checks the one notice via findOneForMe, not listMine: listMine is capped
    *  (take 50), so a visible notice past the cap must still pass here. */
