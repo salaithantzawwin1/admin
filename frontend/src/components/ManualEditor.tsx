@@ -53,6 +53,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const initialRef = useRef<{ titleEn: string; titleMm: string; body: string; status: string } | null>(null);
   const draftKey = `ams_manual_draft_${slug}`;
   const [uploading, setUploading] = useState(false);
+  const [layoutMode, setLayoutMode] = useState<'editor' | 'split' | 'preview'>('split');
   const editorApi = useRef<{ insertHtml: (html: string) => void } | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const onImageSrc = useCallback(async (path: string) => mintPreviewUrl(path), []);
@@ -334,8 +335,21 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
               /manual/{slug}
             </span>
           </div>
-          <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_320px]">
-            <div className="min-w-0">
+          <div className="mb-1 flex flex-wrap items-center justify-end gap-2" role="group" aria-label="Editor layout">
+            {([['editor', 'Editor'], ['split', 'Split'], ['preview', 'Preview']] as const).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={layoutMode === mode}
+                onClick={() => setLayoutMode(mode)}
+                className={`rounded-md border px-2.5 py-1 text-xs font-medium ${layoutMode === mode ? 'border-blue-600 bg-blue-600 text-white' : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className={`grid items-start gap-3 ${layoutMode === 'split' ? 'lg:grid-cols-[minmax(0,1fr)_320px]' : 'lg:grid-cols-[minmax(0,1fr)]'}`}>
+            <div className={`min-w-0 ${layoutMode === 'preview' ? 'hidden' : ''}`}>
             <div className="mb-1 flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-gray-600">Content</span>
               {/* Screenshot upload sits with the text it inserts into, not in
@@ -358,7 +372,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
             </div>
             <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} links emoji fonts colors fontSizes onImageFile={(f) => void upload(f)} />
             </div>
-            <aside className="min-w-0 lg:sticky lg:top-0" aria-label="Live preview">
+            <aside className={`min-w-0 ${layoutMode === 'split' ? 'lg:sticky lg:top-0' : ''} ${layoutMode === 'editor' ? 'hidden' : ''}`} aria-label="Live preview">
               <div className="rounded-lg border border-gray-200 bg-gray-50/60 p-3">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Live Preview</span>
