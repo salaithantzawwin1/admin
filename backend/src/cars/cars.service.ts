@@ -21,13 +21,13 @@ import { OdometerCaptureService, SAME_PHOTO_REASON } from './odometer-capture.se
 import { syncTripMirror } from './trip-mirror';
 
 /**
- * One CSV cell: a leading = + - @ gets a single quote so spreadsheet apps do
- * not run it as a formula, and cells with a comma, quote or line break are
- * wrapped in quotes.
+ * One CSV cell: = + - @ at the start, or after leading spaces/tabs/control
+ * characters, gets a single quote so spreadsheet apps do not run it as a
+ * formula. Cells with a comma, quote or line break are wrapped in quotes.
  */
 function csvCell(v: unknown) {
   let s = v == null ? '' : String(v);
-  if (typeof v === 'string' && /^[=+\-@]/.test(s)) s = `'${s}`;
+  if (typeof v === 'string' && /^[\s\u0000-\u001f]*[=+\-@]/.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

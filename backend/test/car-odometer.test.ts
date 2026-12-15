@@ -949,6 +949,56 @@ async function main() {
     }
   });
 
+  await test('csvCell: space or tab before = + - @ is still escaped', async () => {
+    const reqRows = [
+      {
+        id: 'p1', status: 'REJECTED', startDate: new Date('2026-05-01T01:00:00Z'), sharedTripId: null,
+        request: { requesterId: 'u1', requester: { fullName: ' =SUM(A1)', username: '\t+cmd' }, department: { name: ' Sales' } },
+        assignment: null,
+      },
+      {
+        id: 'p2', status: 'REJECTED', startDate: new Date('2026-05-02T01:00:00Z'), sharedTripId: null,
+        request: { requesterId: 'u2', requester: { fullName: ' -1', username: ' @at' }, department: { name: ' =dept' } },
+        assignment: null,
+      },
+    ];
+    const prisma: any = {
+      carRequest: {
+        findMany: async () => reqRows,
+        aggregate: async () => ({ _count: { _all: reqRows.length }, _max: { updatedAt: null } }),
+      },
+      carAssignment: {
+        aggregate: async () => ({ _count: { _all: 0 }, _max: { startOdoAt: null, endOdoAt: null }, _sum: { startOdoKm: null, endOdoKm: null } }),
+      },
+    };
+    const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, { log: async () => undefined }, {} as any, {} as any, { publish: () => undefined } as any);
+    const reqCsv = (await svc.requesterUsageCsv()).csv;
+    assert.ok(reqCsv.includes("' =SUM(A1),"), 'space then = is escaped');
+    assert.ok(reqCsv.includes("'\t+cmd,"), 'tab then + is escaped');
+    assert.ok(reqCsv.includes("' -1,"), 'space then - is escaped');
+    assert.ok(reqCsv.includes(",' @at,"), 'space then @ is escaped');
+    assert.ok(reqCsv.includes(",' =dept,"), 'space then = in a third column is escaped');
+    assert.ok(reqCsv.includes(', Sales,'), 'a space without a formula character is not changed');
+
+    const { svc: vsvc } = build({
+      usageRows: [
+        {
+          id: 'f1', vehicleId: 'v1', startOdoKm: 1000, endOdoKm: 1040,
+          startOdoAt: new Date('2026-05-02T01:00:00Z'), endOdoAt: new Date('2026-05-02T09:00:00Z'),
+          startOdoPhoto: null, endOdoPhoto: null,
+          driver: { name: ' @cmd' }, vehicle: { vehicleNo: '\t+veh', brandModel: ' -model' },
+          request: { docNumber: ' =1+1' }, carRequest: { destination: '\t=SUM(1,2)', startDate: new Date('2026-05-01T18:00:00Z') },
+        },
+      ],
+    });
+    const vehCsv = (await vsvc.vehicleUsageCsv('2026-05')).csv;
+    assert.ok(vehCsv.includes("'\t+veh,"), 'tab then + in the vehicle column is escaped');
+    assert.ok(vehCsv.includes(",' -model,"), 'space then - in the model column is escaped');
+    assert.ok(vehCsv.includes("' =1+1,"), 'space then = in the doc column is escaped');
+    assert.ok(vehCsv.includes(",' @cmd,"), 'space then @ in the driver column is escaped');
+    assert.ok(vehCsv.includes('"\'\t=SUM(1,2)"'), 'tab then = with a comma is quoted and escaped');
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     failures.forEach((f) => console.error(` - ${f}`));
