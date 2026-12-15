@@ -1048,6 +1048,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
     if (failed.length > 0) {
       toast(
         `Announcement saved, but ${failed.length} file${failed.length === 1 ? '' : 's'} could not be uploaded: ${failed.join(', ')}`,
+        'error',
       );
     }
     return uploaded;
