@@ -181,6 +181,7 @@ export function RichTextEditor({
   colors,
   fontSizes,
   onImageFile,
+  insertImage,
 }: {
   value: string;
   onChange: (html: string) => void;
@@ -211,6 +212,11 @@ export function RichTextEditor({
    * URL, which the server drops and which blows the body size limit first.
    */
   onImageFile?: (file: File) => void;
+  /**
+   * Show the toolbar "Insert image" button, which opens the file picker and
+   * feeds the chosen file to onImageFile (manual + announcements pass it).
+   */
+  insertImage?: boolean;
 }): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
   const synced = useRef(false);
@@ -638,9 +644,19 @@ export function RichTextEditor({
   const setFloat = (side: 'left' | 'right' | null) => {
     if (!selectedImg) return;
     const fig = wrapFigure(selectedImg);
-    // a width on the <img> is the one dimension we save; float stays on the figure
+    // a width on the <img> is the one dimension we save; float stays on the figure.
+    // A floated picture must not take the whole column: a CSS rule gives a
+    // floated figure with width="100%" the full width, which is exactly the
+    // "align left and the picture blows up" bug. Cap the saved width at 45%
+    // (the old CSS float cap) when floating, unless the user already picked
+    // a smaller width. The attribute stays saved for announcements too.
     const float = side ? `float: ${side}` : '';
-    const widthDecl = fig.style.width;
+    let widthDecl = fig.style.width;
+    if (side && (!widthDecl || parseFloat(widthDecl) > 45)) {
+      const pct = 45;
+      selectedImg.setAttribute('width', `${pct}%`);
+      widthDecl = `${pct}%`;
+    }
     fig.setAttribute('style', [float, widthDecl ? `width: ${widthDecl}` : ''].filter(Boolean).join('; '));
     if (!fig.getAttribute('style')) fig.removeAttribute('style');
     emit();
@@ -696,6 +712,15 @@ export function RichTextEditor({
     if (Number.isFinite(fromStyle)) return fromStyle;
     const fromAttr = parseFloat(selectedImg.getAttribute('width') || '');
     return Number.isFinite(fromAttr) ? fromAttr : 100;
+  };
+
+  // Toolbar "Insert image": the picker lives here so every editor that passes
+  // onImageFile gets the button. saveSelection first, so the picture lands
+  // where the caret was even though the picker takes focus away.
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const openImagePicker = () => {
+    saveSelection();
+    imageInputRef.current?.click();
   };
 
   const deleteImage = () => {
@@ -1006,6 +1031,24 @@ export function RichTextEditor({
         <ToolBtn label="⇆" title="Align center" onClick={() => cmd('justifyCenter')} />
         <ToolBtn label="⇥" title="Align right" onClick={() => cmd('justifyRight')} />
         <ToolBtn label="☰" title="Justify" onClick={() => cmd('justifyFull')} />
+        {insertImage && onImageFile ? (
+          <>
+            <span className="w-px h-5 bg-gray-200 mx-1" />
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/gif,image/webp"
+              className="hidden"
+              aria-label="Insert image file"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) onImageFile(f);
+              }}
+            />
+            <ToolBtn label="🖼" title="Insert image" onClick={openImagePicker} />
+          </>
+        ) : null}
         <span className="w-px h-5 bg-gray-200 mx-1" />
         <ToolBtn label="↺" title="Undo" onClick={() => cmd('undo')} />
         <ToolBtn label="↻" title="Redo" onClick={() => cmd('redo')} />

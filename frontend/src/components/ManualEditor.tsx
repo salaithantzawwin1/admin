@@ -55,9 +55,8 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const initialRef = useRef<{ titleEn: string; titleMm: string; body: string; status: string } | null>(null);
   const draftKey = `ams_manual_draft_${slug}`;
   const [uploading, setUploading] = useState(false);
-  const [layoutMode, setLayoutMode] = useState<'editor' | 'split' | 'preview'>('split');
+  const [layoutMode, setLayoutMode] = useState<'editor' | 'split' | 'preview'>('editor');
   const editorApi = useRef<{ insertHtml: (html: string) => void } | null>(null);
-  const fileInput = useRef<HTMLInputElement | null>(null);
   const onImageSrc = useCallback(async (path: string) => mintPreviewUrl(path), []);
 
   const loadLatest = useLatestRequest();
@@ -197,17 +196,19 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       const alt = saved.filename.replace(/["<>]/g, '');
       // Insert immediately: the preview ticket is minted by the editor's DOM
       // watcher (and by the call below), so the figure shows at once instead
-      // of a 401 broken placeholder. The width starts at 100% — the slider in
-      // the image bar shrinks it; a QR needs far less than full width.
+      // of a 401 broken placeholder. No width attribute: the picture keeps
+      // its natural size (capped by CSS), and the image-bar slider sets an
+      // explicit width only when the user asks. Writing width="100%" here
+      // made "float left" blow the picture up to the full column (the CSS
+      // floated-figure width rule reads the attribute as the figure width).
       editorApi.current?.insertHtml(
-        `<figure><img data-src-path="${path}" alt="${alt}" width="100%" /><figcaption>${alt}</figcaption></figure><p></p>`,
+        `<figure><img data-src-path="${path}" alt="${alt}" /><figcaption>${alt}</figcaption></figure><p></p>`,
       );
       toast('ပုံ ထည့်ပြီးပါပြီ — ပုံကို နှိပ်ပြီး Caption ရေးပါ / စာဘေးတွင် ပတ်စေပါ');
     } catch (e) {
       setError((e as Error).message || 'Upload failed');
     } finally {
       setUploading(false);
-      if (fileInput.current) fileInput.current.value = '';
     }
   };
 
@@ -221,7 +222,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       // D-rest added upload-on-paste) blows straight past that and came
       // back as an opaque 400 — say so here, before sending.
       if (html.length > 200000) {
-        setError('This page body is too large to save. A picture may be embedded in the text instead of uploaded — remove it and add pictures with “Add screenshot”, or paste them into the editor (pasting uploads them now).');
+        setError('This page body is too large to save. A picture may be embedded in the text instead of uploaded — remove it and add pictures with “Insert image”, or paste them into the editor (pasting uploads them now).');
         return;
       }
       await api(`/manual/manage/sections/${encodeURIComponent(slug)}`, {
@@ -366,27 +367,11 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           </div>
           <div className={`grid items-start gap-3 ${layoutMode === 'split' ? 'lg:grid-cols-[minmax(0,1fr)_320px]' : 'lg:grid-cols-[minmax(0,1fr)]'}`}>
             <div className={`min-w-0 ${layoutMode === 'preview' ? 'hidden' : ''}`}>
-            <div className="mb-1 flex items-center justify-between gap-2">
+            <div className="mb-1 flex items-center gap-2">
               <span className="text-xs font-medium text-gray-600">Content</span>
-              {/* Screenshot upload sits with the text it inserts into, not in
-                  the footer next to Save. */}
-              <div className="flex items-center gap-2">
-                <input
-                  ref={fileInput}
-                  type="file"
-                  accept="image/png,image/jpeg,image/gif,image/webp"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void upload(f);
-                  }}
-                />
-                <Button variant="ghost" disabled={!section || uploading} onClick={() => fileInput.current?.click()}>
-                  {uploading ? 'Uploading…' : '🖼 Add screenshot'}
-                </Button>
-              </div>
+              {uploading ? <span className="text-xs text-gray-400" aria-live="polite">Uploading…</span> : null}
             </div>
-            <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} links emoji fonts colors fontSizes onImageFile={(f) => void upload(f)} />
+            <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} links emoji fonts colors fontSizes insertImage onImageFile={(f) => void upload(f)} />
             </div>
             <aside className={`min-w-0 ${layoutMode === 'split' ? 'lg:sticky lg:top-0' : ''} ${layoutMode === 'editor' ? 'hidden' : ''}`} aria-label="Live preview">
               <div className="rounded-lg border border-gray-200 bg-gray-50/60 p-3">

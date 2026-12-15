@@ -260,6 +260,12 @@ html::-webkit-scrollbar-thumb:hover {
 .rich-content figure[style*="float"]:has(> img[width="90%"]) { width: 90% !important; }
 .rich-content figure[style*="float"]:has(> img[width="95%"]) { width: 95% !important; }
 .rich-content figure[style*="float"]:has(> img[width="100%"]) { width: 100% !important; }
+/* ...but a floated 100% figure must not take the whole column (the old
+   upload default made every "align left" picture huge). Cap it at the
+   float cap used above; an explicit slider choice replaces the attribute,
+   so this only touches pictures saved before that fix. Same specificity
+   as the rule above and later, so it wins. */
+.rich-content figure[style*="float"]:has(> img[width="100%"]) { width: 45% !important; }
 .rich-content figure[style*="float"]:has(> img[width]) > img { width: 100% !important; }
 
 @media (max-width: 767px) {
