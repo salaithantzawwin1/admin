@@ -825,6 +825,35 @@ async function main() {
     assert.strictEqual(all.totals.trips, 2);
   });
 
+  await test('requesterUsage: sort tie-break by requesterId and CSV formula guard', async () => {
+    const mk = (id: string, uid: string, name: string, username: string, date: string, odo: any) => ({
+      id, status: odo ? 'COMPLETED' : 'REJECTED', startDate: new Date(date), sharedTripId: null,
+      request: { requesterId: uid, requester: { fullName: name, username }, department: null },
+      assignment: odo,
+    });
+    const reqRows = [
+      mk('t1', 'u9', 'Same Name', 'same9', '2026-04-01T01:00:00Z', null),
+      mk('t2', 'u1', 'Same Name', 'same1', '2026-04-02T01:00:00Z', null),
+      mk('t3', 'uf', '=SUM(A1)', 'plus1', '2026-04-03T01:00:00Z', { vehicleId: 'v1', startOdoKm: 10, endOdoKm: 20 }),
+      mk('t4', 'up', '+cmd', 'plus2', '2026-04-04T01:00:00Z', { vehicleId: 'v2', startOdoKm: 10, endOdoKm: 20 }),
+      mk('t5', 'um', '-1', 'minus', '2026-04-05T01:00:00Z', { vehicleId: 'v3', startOdoKm: 10, endOdoKm: 20 }),
+      mk('t6', 'ua', '@at', 'at', '2026-04-06T01:00:00Z', { vehicleId: 'v4', startOdoKm: 10, endOdoKm: 20 }),
+    ];
+    const prisma: any = { carRequest: { findMany: async () => reqRows } };
+    const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, { log: async () => undefined }, {} as any, {} as any, { publish: () => undefined } as any);
+    const all = await svc.requesterUsage(1, 20);
+    const ids = all.requesters.map((r: any) => r.requesterId);
+    assert.ok(ids.indexOf('u1') < ids.indexOf('u9'), 'equal distance, requested and name sorts by requesterId');
+    assert.deepStrictEqual(ids.slice(-2), ['u1', 'u9'], 'tie-break is the last sort key');
+    const csv = await svc.requesterUsageCsv();
+    const lines = csv.csv.split('\r\n');
+    assert.ok(lines.some((l: string) => l.startsWith("'=SUM(A1),")), 'leading = is escaped');
+    assert.ok(lines.some((l: string) => l.startsWith("'+cmd,")), 'leading + is escaped');
+    assert.ok(lines.some((l: string) => l.startsWith("'-1,")), 'leading - is escaped');
+    assert.ok(lines.some((l: string) => l.startsWith("'@at,")), 'leading @ is escaped');
+    assert.ok(lines.some((l: string) => l.startsWith('Same Name,')), 'a normal name is not changed');
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     failures.forEach((f) => console.error(` - ${f}`));

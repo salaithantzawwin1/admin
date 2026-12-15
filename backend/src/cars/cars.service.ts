@@ -2181,7 +2181,7 @@ export class CarsService {
     }
     return [...byRequester.values()]
       .map(({ vehicleIds, ...g }) => ({ ...g, vehicles: vehicleIds.size }))
-      .sort((a, b) => b.km - a.km || b.requested - a.requested || a.name.localeCompare(b.name));
+      .sort((a, b) => b.km - a.km || b.requested - a.requested || a.name.localeCompare(b.name) || a.requesterId.localeCompare(b.requesterId));
   }
 
   /** One page of the all-time requester report (`?page=1&limit=20`). */
@@ -2213,7 +2213,8 @@ export class CarsService {
   async requesterUsageCsv() {
     const all = await this.requesterUsageRows();
     const esc = (v: unknown) => {
-      const s = v == null ? '' : String(v);
+      let s = v == null ? '' : String(v);
+      if (typeof v === 'string' && /^[=+\-@]/.test(s)) s = `'${s}`;
       return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
     const lines: string[] = [
