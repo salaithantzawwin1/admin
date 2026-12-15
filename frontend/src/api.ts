@@ -112,6 +112,15 @@ export async function api<T = unknown>(
   return data as T;
 }
 
+/**
+ * True when a failed call is the backend's duplicate tripwire (409 with an
+ * "already recorded" message). The spend and fuel forms use this to offer
+ * the confirm-and-resubmit path instead of a plain error.
+ */
+export function isDuplicateError(e: unknown): boolean {
+  return e instanceof ApiError && e.status === 409 && /already recorded/i.test(e.message);
+}
+
 export function hasRole(user: AuthUser | null, role: string): boolean {
   return !!user?.roles?.includes(role);
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, hasPermission } from '../api';
+import { api, hasPermission, isDuplicateError } from '../api';
 import { Modal } from './Modal';
+import { ConfirmDialog } from './ConfirmDialog';
 import { toast } from './Toast';
 import { Button, Input } from './ui';
 import { fmtDate } from '../util/yangonTime';
@@ -55,6 +56,10 @@ export function VehicleFuelModal({
     paidFrom: 'PETTY_CASH',
   });
   const [busy, setBusy] = useState(false);
+  /** The fill body the server refused as a duplicate (409); confirming
+   *  resubmits it with allowDuplicate. */
+  const [dupBody, setDupBody] = useState<Record<string, unknown> | null>(null);
+  const [dupMessage, setDupMessage] = useState('');
   const latest = useLatestRequest();
 
   const load = useCallback(() => {
@@ -70,7 +75,36 @@ export function VehicleFuelModal({
 
   useEffect(load, [load]);
 
-  const submit = async () => {
+  type FuelBody = {
+    expenseDate: string;
+    litres: number;
+    amount: number;
+    odometerKm?: number;
+    description?: string;
+    paidFrom: string;
+    allowDuplicate?: boolean;
+  };
+
+  /** One POST + its bookkeeping; the confirm path reuses it with allowDuplicate. */
+  const postFill = async (body: FuelBody) => {
+    const res = await api<{ pettyCash?: { code?: string } | null }>(`/fleet/vehicles/${vehicle.id}/fuel-fills`, {
+      method: 'POST',
+      body,
+    });
+    const pcCode = res?.pettyCash?.code;
+    // a confirmed repeat can also be refused again in rare races — the caller
+    // keeps the dialog open and shows the new message
+    toast(canMoney && (body.paidFrom ?? 'PETTY_CASH') === 'PETTY_CASH'
+      ? `Fuel fill recorded — petty cash ${pcCode ?? ''} written too.`
+      : 'Fuel fill recorded.');
+    setDupBody(null);
+    setDupMessage('');
+    setForm((f) => ({ expenseDate: f.expenseDate, litres: '', amount: '', odometerKm: '', description: '', paidFrom: f.paidFrom }));
+    load();
+    onChanged();
+  };
+
+  const submit = async (allowDuplicate = false) => {
     const litres = Number(form.litres);
     const amount = Number(form.amount);
     if (!form.expenseDate || !Number.isFinite(litres) || litres <= 0 || !Number.isFinite(amount) || amount <= 0) {
@@ -79,35 +113,46 @@ export function VehicleFuelModal({
     }
     setBusy(true);
     setError(null);
+    const odo = form.odometerKm === '' ? undefined : Number(form.odometerKm);
+    if (odo != null && (!Number.isInteger(odo) || odo < 0)) {
+      setError('Odometer must be a whole number of kilometres.');
+      setBusy(false);
+      return;
+    }
+    const body: FuelBody = {
+      expenseDate: form.expenseDate,
+      litres,
+      amount,
+      odometerKm: odo,
+      description: form.description || undefined,
+      paidFrom: canMoney ? form.paidFrom : 'OTHER',
+      ...(allowDuplicate ? { allowDuplicate: true } : {}),
+    };
     try {
-      const odo = form.odometerKm === '' ? undefined : Number(form.odometerKm);
-      if (odo != null && (!Number.isInteger(odo) || odo < 0)) {
-        setError('Odometer must be a whole number of kilometres.');
-        setBusy(false);
-        return;
-      }
-      const res = await api<{ pettyCash?: { code?: string } | null }>(`/fleet/vehicles/${vehicle.id}/fuel-fills`, {
-        method: 'POST',
-        body: {
-          expenseDate: form.expenseDate,
-          litres,
-          amount,
-          odometerKm: odo,
-          description: form.description || undefined,
-          paidFrom: canMoney ? form.paidFrom : 'OTHER',
-        },
-      });
-      const pcCode = res?.pettyCash?.code;
-      toast(canMoney && (form.paidFrom ?? 'PETTY_CASH') === 'PETTY_CASH'
-        ? `Fuel fill recorded — petty cash ${pcCode ?? ''} written too.`
-        : 'Fuel fill recorded.');
-      setForm({ expenseDate: form.expenseDate, litres: '', amount: '', odometerKm: '', description: '', paidFrom: form.paidFrom });
-      load();
-      onChanged();
+      await postFill(body);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to save fuel fill');
+      if (isDuplicateError(e)) {
+        setDupMessage(e instanceof Error ? e.message : '');
+        setDupBody(body);
+      } else {
+        setError(e instanceof Error ? e.message : 'Failed to save fuel fill');
+      }
     } finally {
       setBusy(false);
+    }
+  };
+
+  /** Confirm-path resubmit: the refused fill body, plus allowDuplicate. */
+  const resubmitDuplicate = async () => {
+    if (!dupBody) return;
+    try {
+      await postFill({ ...(dupBody as FuelBody), allowDuplicate: true });
+    } catch (e) {
+      if (isDuplicateError(e)) {
+        setDupMessage(e instanceof Error ? e.message : '');
+        return;
+      }
+      throw e;
     }
   };
 
@@ -121,6 +166,15 @@ export function VehicleFuelModal({
 
   return (
     <Modal title={`Fuel — ${vehicle.vehicleNo} (${vehicle.brandModel})`} onClose={onClose} wide>
+      {dupBody && (
+        <ConfirmDialog
+          title="This looks like the same fuel fill again"
+          description={dupMessage}
+          confirmLabel="Add fill anyway"
+          onConfirm={() => resubmitDuplicate()}
+          onClose={() => { setDupBody(null); setDupMessage(''); }}
+        />
+      )}
       {error && <div className="mb-3 rounded bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2">{error}</div>}
 
       <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">

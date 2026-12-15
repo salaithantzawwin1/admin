@@ -13,10 +13,11 @@
  * complete, with the missing piece named next to it.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { api, hasPermission } from '../api';
+import { api, hasPermission, isDuplicateError } from '../api';
 import { PageHeader, Card, Button, Input, Select, Table, Empty } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { usePrCurrency } from '../util/pricing';
 
 interface AssetOption { id: string; assetCode: string; name: string }
@@ -138,6 +139,10 @@ export default function Spending() {
   const [buy, setBuy] = useState({ itemId: '', quantity: 1, unitPrice: '' });
   const [accounts, setAccounts] = useState<{ id: string; code?: string | null; name: string }[]>([]);
   const [busy, setBusy] = useState(false);
+  /** The exact body the server refused as a duplicate (409). Confirming
+   *  resubmits it with allowDuplicate; anything else in the form discards it. */
+  const [dupBody, setDupBody] = useState<Record<string, unknown> | null>(null);
+  const [dupMessage, setDupMessage] = useState('');
   const [error, setError] = useState('');
   const [result, setResult] = useState<SpendResult | null>(null);
   const [linkError, setLinkError] = useState('');
@@ -271,12 +276,12 @@ export default function Spending() {
     setError('');
   };
 
-  const submit = async () => {
+  const submit = async (allowDuplicate = false) => {
     setError('');
     setResult(null);
     setBusy(true);
-    try {
-      const body: Record<string, unknown> = {
+    // declared outside the try: the 409 catch below needs the exact body
+    const body: Record<string, unknown> = {
         date: form.date,
         description: form.description.trim() || undefined,
         payee: form.payee.trim() || undefined,
@@ -310,6 +315,8 @@ export default function Spending() {
           nextDueDate: form.nextDueDate || undefined,
         };
       }
+      if (allowDuplicate) body.allowDuplicate = true;
+    try {
       const res = await api<SpendResult>('/spending/entries', { method: 'POST', body });
       // Two-call invoice link (plan section 4b): the spend entry has no
       // invoiceId, so settle the bill afterwards via linkInvoice. The spend
@@ -323,13 +330,61 @@ export default function Spending() {
         }
       }
       setLinkError(linkErr);
+      setDupBody(null);
+      setDupMessage('');
       setResult(res);
       resetForm();
       setModalOpen(false);
       toast(linkErr ? 'Spend recorded — but the invoice was not linked (see note above).' : 'Spend recorded');
       void loadEntries();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to save');
+      // The backend calls this an identical repeat (409). Offer the confirm
+      // path with the exact body it refused, so "Record again anyway" can
+      // resubmit it byte-for-byte with allowDuplicate.
+      if (isDuplicateError(e)) {
+        setDupMessage(e instanceof Error ? e.message : '');
+        setDupBody(body);
+        setError('');
+      } else {
+        setError(e instanceof Error ? e.message : 'Failed to save');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Confirm-path resubmit: the body the server refused, plus allowDuplicate. */
+  const resubmitDuplicate = async () => {
+    if (!dupBody) return;
+    setError('');
+    setBusy(true);
+    try {
+      const res = await api<SpendResult>('/spending/entries', {
+        method: 'POST',
+        body: { ...dupBody, allowDuplicate: true },
+      });
+      let linkErr = '';
+      if (invoiceId && res.pettyCash) {
+        try {
+          await api(`/petty-cash/${res.pettyCash.id}/link-invoice`, { method: 'POST', body: { invoiceId } });
+        } catch (le) {
+          linkErr = le instanceof Error ? le.message : 'Invoice link failed';
+        }
+      }
+      setLinkError(linkErr);
+      setDupBody(null);
+      setDupMessage('');
+      setResult(res);
+      resetForm();
+      setModalOpen(false);
+      toast(linkErr ? 'Spend recorded — but the invoice was not linked (see note above).' : 'Spend recorded');
+      void loadEntries();
+    } catch (e) {
+      // A second refusal here (e.g. the record was deleted and re-entered in
+      // between) lands back on the dialog with the new message — the dialog
+      // stays open and shows it, so the operator can retry or cancel.
+      if (isDuplicateError(e)) setDupMessage(e instanceof Error ? e.message : '');
+      else throw e;
     } finally {
       setBusy(false);
     }
@@ -479,6 +534,15 @@ export default function Spending() {
 
       {modalOpen && (
         <Modal title="Add Spend Entry" onClose={closeModal} error={error || null} xl>
+          {dupBody && (
+            <ConfirmDialog
+              title="This looks like the same spend again"
+              description={dupMessage}
+              confirmLabel="Record again anyway"
+              onConfirm={() => resubmitDuplicate()}
+              onClose={() => { setDupBody(null); setDupMessage(''); }}
+            />
+          )}
           <div className="mb-4">
             <p className="text-sm font-medium text-gray-700 mb-1.5">What kind of spend is this?</p>
             <div className="flex flex-wrap gap-1.5">
