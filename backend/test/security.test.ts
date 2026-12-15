@@ -95,6 +95,15 @@ function test(name: string, fn: () => void | Promise<void>) {
     assert.ok(!/color:|position:|javascript:/i.test(out), `raw CSS survived: ${out}`);
   });
 
+  await test('sanitizer keeps alignment inside table cells (td/th)', () => {
+    const out = sanitizeHtml(
+      '<table><tbody><tr><th style="text-align: center">H</th><td style="text-align: right">C</td></tr></tbody></table>',
+      { ...MANUAL, tables: true },
+    );
+    assert.ok(out.includes('<th style="text-align: center">H</th>'), `th alignment lost: ${out}`);
+    assert.ok(out.includes('<td style="text-align: right">C</td>'), `td alignment lost: ${out}`);
+  });
+
   await test('sanitizer keeps a manual figure (float + caption) only with images', () => {
     const body =
       '<figure style="float: left"><img src="/api/attachments/3f7c2b1a-1111-4222-8333-444455556666/download" alt="x" />' +

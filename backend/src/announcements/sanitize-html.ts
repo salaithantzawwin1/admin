@@ -214,8 +214,8 @@ function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFo
   return decls.length ? ` style="${decls.join('; ')}"` : '';
 }
 
-/** Inline text styling is alignment only; headings/lists get the same treatment. */
-const ALIGNABLE = new Set(['p', 'div', 'h2', 'h3', 'li', 'figure', 'figcaption']);
+/** Inline text styling is alignment only; headings/lists/table cells get the same treatment. */
+const ALIGNABLE = new Set(['p', 'div', 'h2', 'h3', 'li', 'figure', 'figcaption', 'td', 'th']);
 
 /**
  * A manual font may sit on a paragraph or heading and carry into its inline

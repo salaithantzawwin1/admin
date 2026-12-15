@@ -242,6 +242,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       title={section ? `Edit — ${section.titleEn}` : 'Edit page'}
       onClose={requestClose}
       xl
+      resizable
       error={error}
       footer={
         <div className="flex items-center justify-between gap-2">

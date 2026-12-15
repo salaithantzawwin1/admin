@@ -71,6 +71,7 @@ export function Modal({
   error,
   wide,
   xl,
+  resizable,
   footer,
 }: {
   title: string;
@@ -82,11 +83,51 @@ export function Modal({
   wide?: boolean;
   /** widest dialog (max-w-4xl) for dense line-item grids (PO / purchase forms) */
   xl?: boolean;
+  /** show a corner grip so the mouse can resize the dialog */
+  resizable?: boolean;
   /** action row that stays fixed below the scrolling body */
   footer?: ReactNode;
 }) {
   useScrollLock(true);
   const trapRef = useFocusTrap<HTMLDivElement>(true);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const resizeCleanup = useRef<(() => void) | null>(null);
+
+  // A drag must not leave window listeners behind if the dialog closes mid-drag.
+  useEffect(() => () => resizeCleanup.current?.(), []);
+
+  const startResize = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const el = dialogRef.current;
+    if (!el) return;
+    resizeCleanup.current?.();
+    const rect = el.getBoundingClientRect();
+    const start = { x: e.clientX, y: e.clientY, w: rect.width, h: rect.height };
+    // The grip is a mouse affordance: keep the dialog inside the viewport and
+    // never smaller than a usable form.
+    const maxW = () => Math.max(320, window.innerWidth - 24);
+    const maxH = () => Math.max(280, window.innerHeight - 24);
+    const onMove = (ev: PointerEvent) => {
+      const w = Math.min(maxW(), Math.max(Math.min(360, maxW()), start.w + ev.clientX - start.x));
+      const h = Math.min(maxH(), Math.max(Math.min(320, maxH()), start.h + ev.clientY - start.y));
+      el.style.width = `${w}px`;
+      el.style.height = `${h}px`;
+      el.style.maxWidth = 'calc(100vw - 24px)';
+      el.style.maxHeight = 'calc(100vh - 24px)';
+    };
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      resizeCleanup.current = null;
+    };
+    resizeCleanup.current = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', cleanup);
+    window.addEventListener('pointercancel', cleanup);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -97,12 +138,15 @@ export function Modal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onMouseDown={onClose}>
       <div
-        ref={trapRef}
+        ref={(el) => {
+          trapRef.current = el;
+          dialogRef.current = el;
+        }}
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`bg-white rounded-xl shadow-xl w-full mx-3 sm:mx-0 ${xl ? 'max-w-4xl' : wide ? 'max-w-2xl' : 'max-w-lg'} max-h-[85vh] flex flex-col overflow-hidden outline-none animate-[modalIn_.15s_ease-out]`}
+        className={`relative bg-white rounded-xl shadow-xl w-full mx-3 sm:mx-0 ${xl ? 'max-w-4xl' : wide ? 'max-w-2xl' : 'max-w-lg'} max-h-[85vh] flex flex-col overflow-hidden outline-none animate-[modalIn_.15s_ease-out]`}
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-4 sm:px-5 py-4 border-b border-gray-100 shrink-0">
@@ -117,6 +161,19 @@ export function Modal({
         </div>
         {footer ? (
           <div className="px-4 sm:px-5 py-3 border-t border-gray-100 bg-white shrink-0">{footer}</div>
+        ) : null}
+        {resizable ? (
+          <button
+            type="button"
+            aria-label="Resize dialog"
+            title="Drag to resize"
+            className="absolute bottom-0 right-0 z-20 hidden h-5 w-5 cursor-nwse-resize touch-none select-none items-end justify-end p-0.5 text-gray-400 hover:text-gray-600 sm:flex"
+            onPointerDown={startResize}
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+              <path d="M11 1 1 11M11 5 5 11M11 9l-2 2" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+            </svg>
+          </button>
         ) : null}
       </div>
     </div>
