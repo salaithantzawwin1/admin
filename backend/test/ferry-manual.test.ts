@@ -142,12 +142,30 @@ async function main() {
       vehicle: {
         findUnique: async ({ where }: any) => vehicles.find((v) => v.id === where.id) ?? null,
         update: async ({ where, data }: any) => { Object.assign(vehicles.find((v) => v.id === where.id), data); return {}; },
-        updateMany: async () => ({ count: 1 }),
+        updateMany: async ({ where, data }: any) => {
+          const v = vehicles.find((x) => x.id === where.id);
+          if (!v) return { count: 0 };
+          const st = where.status ?? {};
+          const blocked = [...(st.notIn ?? []), ...(st.not ? [st.not] : [])];
+          if (st.in) { if (!st.in.includes(v.status)) return { count: 0 }; }
+          else if (blocked.includes(v.status)) return { count: 0 };
+          Object.assign(v, data);
+          return { count: 1 };
+        },
       },
       driver: {
         findUnique: async ({ where }: any) => drivers.find((d) => d.id === where.id) ?? null,
         update: async ({ where, data }: any) => { Object.assign(drivers.find((d) => d.id === where.id), data); return {}; },
-        updateMany: async () => ({ count: 1 }),
+        updateMany: async ({ where, data }: any) => {
+          const d = drivers.find((x) => x.id === where.id);
+          if (!d) return { count: 0 };
+          const st = where.status ?? {};
+          const blocked = [...(st.notIn ?? []), ...(st.not ? [st.not] : [])];
+          if (st.in) { if (!st.in.includes(d.status)) return { count: 0 }; }
+          else if (blocked.includes(d.status)) return { count: 0 };
+          Object.assign(d, data);
+          return { count: 1 };
+        },
       },
       auditLog: { findMany: async () => audit.map((a) => ({ ...a })) },
     };
@@ -251,6 +269,17 @@ async function main() {
       assert.strictEqual(saved.endOdoKm, null);
       assert.strictEqual(vehicles[2].status, 'IN_USE', 'car held in use');
       assert.strictEqual(drivers[0].status, 'ON_TRIP', 'driver held on trip');
+    });
+
+    await test('a backfill without a departure time is refused (no silent now)', async () => {
+      await assert.rejects(
+        () => svc.createManual({
+          driverId: 'd1', vehicleId: 'v1',
+          startOdoKm: 180275, endOdoKm: 180290,
+          note: 'no departure time',
+        }, ACTOR),
+        /Date and time out is required/,
+      );
     });
 
     await test('the CSV marks the backfill as Manual', async () => {

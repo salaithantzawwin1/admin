@@ -40,7 +40,7 @@ class FerryCorrectDto {
 class FerryManualDto {
   @IsString() driverId!: string;
   @IsString() vehicleId!: string;
-  @IsOptional() @IsString() startedAt?: string;
+  @IsString() startedAt!: string;
   @IsOptional() @IsString() endedAt?: string;
   @Transform(({ value }) => toKmNumber(value))
   @IsOptional() @IsInt() @Min(0) @Max(9_999_999) startOdoKm?: number;
@@ -136,14 +136,11 @@ export class FerryController {
     @Body() dto: FerryManualDto,
     @UploadedFiles() files?: Express.Multer.File[],
   ) {
-    const num = (v: unknown) => (v == null || v === '' ? undefined : Number(v));
     const startFile = (files ?? []).find((f) => f.fieldname === 'startFile');
     const endFile = (files ?? []).find((f) => f.fieldname === 'endFile');
     return this.ferry.createManual(
       {
         ...dto,
-        startOdoKm: num(dto.startOdoKm),
-        endOdoKm: num(dto.endOdoKm),
         startPhoto: startFile?.buffer?.length ? { buffer: startFile.buffer, size: startFile.size } : undefined,
         endPhoto: endFile?.buffer?.length ? { buffer: endFile.buffer, size: endFile.size } : undefined,
       },

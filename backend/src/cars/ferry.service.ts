@@ -60,6 +60,12 @@ export interface FerryLegInput {
  *  — date/time out and back, kilo text, photos, a note — all required by the
  *  caller; here every field is optional so the same shape serves a CLOSED run
  *  (end leg given) and an OPEN one still out (no end leg). */
+export const MANUAL_MARK = 'Manual entry: ';
+
+export function isManualNote(note: string | null | undefined) {
+  return (note ?? '').startsWith(MANUAL_MARK);
+}
+
 export interface FerryManualInput {
   driverId?: string;
   vehicleId?: string;
@@ -211,7 +217,7 @@ export class FerryService {
         [
           stamp(t.startedAt), stamp(t.endedAt), t.driver?.name ?? '', t.vehicle?.vehicleNo ?? '',
           km(t.startOdoKm), km(t.endOdoKm), km(distanceOf(t)), t.status, t.note ?? '',
-          stamp(t.correctedAt), t.correctionNote ?? '', (t.correctionNote ?? '').startsWith('Manual entry:') ? 'Manual' : '',
+          stamp(t.correctedAt), t.correctionNote ?? '', isManualNote(t.correctionNote) ? 'Manual' : '',
         ].map(esc).join(','),
       );
     }
@@ -743,7 +749,8 @@ export class FerryService {
       );
     }
 
-    const startedAt = input.startedAt ? new Date(input.startedAt) : new Date();
+    if (!input.startedAt) throw new BadRequestException('Date and time out is required for a manual entry');
+    const startedAt = new Date(input.startedAt);
     if (Number.isNaN(startedAt.getTime())) throw new BadRequestException('Date and time out must be a date and time');
     this.assertInsideCorrectionWindow(startedAt);
     let endedAt: Date | null = null;
@@ -832,7 +839,7 @@ export class FerryService {
     if (driverRide) throw new ConflictException(driver.name + ' was out on an assignment in that window — pick another driver or time');
 
     // the readings may not undercut what the car already recorded (R26, like correct())
-    const baseline = await this.lastReading(vehicleId, '');
+    const baseline = await this.lastReading(vehicleId);
     if (baseline) {
       for (const [label, km] of [['Departure', startKm], ['Return', endKm]] as Array<[string, number | null]>) {
         if (km != null && km < baseline.km) {
@@ -843,18 +850,14 @@ export class FerryService {
       }
     }
 
-    // the duplicate trap, backfilled: the pair may not be one picture twice
-    if (input.startPhoto?.buffer?.length && input.endPhoto?.buffer?.length) {
-      const type = sniffImageType(input.endPhoto.buffer);
-      if (type && samePhoto(photoFingerprint(input.endPhoto.buffer, type.mime), photoFingerprint(input.startPhoto.buffer, sniffImageType(input.startPhoto.buffer)?.mime ?? type.mime))) {
-        throw new BadRequestException(SAME_PHOTO_REASON);
-      }
-    }
+    // the duplicate trap: the second photo is stored with the first as its
+    // "other leg" file, so storePhoto refuses the same picture twice (and a
+    // too-small or non-image file) before anything is written.
     const storedStart = input.startPhoto?.buffer?.length ? await this.storePhoto(input.startPhoto, null, null) : null;
     const storedEnd = input.endPhoto?.buffer?.length ? await this.storePhoto(input.endPhoto, null, storedStart) : null;
 
     const now = new Date();
-    const stampNote = 'Manual entry: ' + note;
+    const stampNote = MANUAL_MARK + note;
     const trip = await this.prisma.ferryTrip.create({
       data: {
         driverId,
@@ -878,11 +881,18 @@ export class FerryService {
     });
 
     if (closed) {
+      // a finished run frees nothing and holds nothing; it only teaches the car
       if (endKm != null) await this.bumpMileage(vehicleId, endKm);
     } else {
-      // still out: hold the car and the driver like a bot start does
-      await this.prisma.vehicle.update({ where: { id: vehicleId }, data: { status: 'IN_USE' } }).catch(() => undefined);
-      await this.prisma.driver.update({ where: { id: driverId }, data: { status: 'ON_TRIP' } }).catch(() => undefined);
+      // still out: hold the car and the driver like a bot start does. The
+      // partial unique indexes already refused a second OPEN trip for the car
+      // or the driver, so these updates are the hold, not a race guard.
+      await this.prisma.vehicle
+        .updateMany({ where: { id: vehicleId, status: { notIn: ['IN_USE', 'OUT_OF_SERVICE', 'UNDER_MAINTENANCE'] } }, data: { status: 'IN_USE' } })
+        .catch(() => undefined);
+      await this.prisma.driver
+        .updateMany({ where: { id: driverId, status: { not: 'ON_TRIP' } }, data: { status: 'ON_TRIP' } })
+        .catch(() => undefined);
     }
 
     await this.audit.log({
@@ -1308,7 +1318,7 @@ export class FerryService {
   }
 
   /** The newest reading the car already had — one rule for both flows (R26). */
-  private async lastReading(vehicleId: string, excludeTripId: string): Promise<{ km: number; at: Date } | null> {
+  private async lastReading(vehicleId: string, excludeTripId?: string): Promise<{ km: number; at: Date } | null> {
     const [assignment, ferry] = await Promise.all([
       this.prisma.carAssignment.findFirst({
         where: { vehicleId, endOdoKm: { not: null } },

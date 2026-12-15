@@ -69,6 +69,7 @@ function isCorrectable(trip: { startedAt: string }) {
  *  correctionNote starts with the Manual prefix the service stamps. The column
  *  that shows corrections is where the requester asked to see it. */
 function isManual(trip: { correctionNote: string | null }) {
+  // keep in step with MANUAL_MARK in backend ferry.service.ts
   return (trip.correctionNote ?? '').startsWith('Manual entry:');
 }
 
@@ -438,12 +439,16 @@ export function FerryTripsPanel({
     replaceTrip(saved);
   };
 
-  /** Open the Manual dialog with a clean slate (a stale error or half-typed
-   *  row from a previous visit must never greet the next entry). */
-  const openManual = () => {
+  const resetManual = () => {
     setMDriver(''); setMVehicle(''); setMOut(''); setMBack('');
     setMStartKm(''); setMEndKm(''); setMStartFile(null); setMEndFile(null);
     setMNote(''); setMError(''); setMBusy(false);
+  };
+
+  /** Open the Manual dialog with a clean slate (a stale error or half-typed
+   *  row from a previous visit must never greet the next entry). */
+  const openManual = () => {
+    resetManual();
     setDialog('manual');
   };
 
@@ -454,10 +459,14 @@ export function FerryTripsPanel({
       ? 'Return km cannot be less than start km.'
       : '';
   const mClosed = mBack !== '' || mEndKmNum != null;
+  const mTimeOrderError =
+    mOut !== '' && mBack !== '' && new Date(mBack) < new Date(mOut)
+      ? 'The back time cannot be before the out time.'
+      : '';
   const mValid =
     mDriver !== '' && mVehicle !== '' && mOut !== '' &&
     mStartKmNum != null && Number.isFinite(mStartKmNum) && mStartKmNum >= 0 &&
-    mNote.trim().length >= 2 && !mKmOrderError;
+    mNote.trim().length >= 2 && !mKmOrderError && !mTimeOrderError;
 
   /**
    * Manual entry (backfill): a run the driver never started in the bot.
@@ -468,10 +477,7 @@ export function FerryTripsPanel({
   const saveManual = async () => {
     if (!mDriver || !mVehicle || !mOut || mStartKm.trim() === '' || mNote.trim().length < 2) return;
     if (mKmOrderError) { setMError(mKmOrderError); return; }
-    if (mBack && new Date(mBack) < new Date(mOut)) {
-      setMError('The back time cannot be before the out time.');
-      return;
-    }
+    if (mTimeOrderError) { setMError(mTimeOrderError); return; }
     setMBusy(true);
     setMError('');
     try {
@@ -498,8 +504,7 @@ export function FerryTripsPanel({
       const saved = (await res.json()) as FerryTrip;
       toast('Manual ferry entry added — the change is recorded in the audit trail');
       setDialog(null);
-      setMDriver(''); setMVehicle(''); setMOut(''); setMBack('');
-      setMStartKm(''); setMEndKm(''); setMStartFile(null); setMEndFile(null); setMNote('');
+      resetManual();
       setRows((rs) => [saved, ...rs.filter((r) => r.id !== saved.id)]);
       setTotal((n) => n + 1);
     } catch (e) {
@@ -1000,6 +1005,7 @@ export function FerryTripsPanel({
                 </label>
               </div>
               {mKmOrderError && <p className="mt-2 text-sm text-red-600">{mKmOrderError}</p>}
+              {mTimeOrderError && <p className="mt-2 text-sm text-red-600">{mTimeOrderError}</p>}
               {mStartKmNum != null && mEndKmNum != null && !mKmOrderError && (
                 <p className="mt-2 text-xs text-gray-500">Distance: {(mEndKmNum - mStartKmNum).toLocaleString()} km</p>
               )}
