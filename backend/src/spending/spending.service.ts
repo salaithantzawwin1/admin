@@ -75,7 +75,7 @@ export class SpendingService {
     if (data.fuel?.vehicleId) {
       const litres = data.fuel.litres != null ? Number(data.fuel.litres) : null;
       const fills = await this.prisma.carExpense.findMany({
-        where: { vehicleId: data.fuel.vehicleId, type: 'FUEL', tripId: null, ...sameDay },
+        where: { vehicleId: data.fuel.vehicleId, type: 'FUEL', tripId: null, expenseDate: sameDay.date },
         select: { id: true, amount: true, litres: true, odometerKm: true, expenseDate: true },
       });
       const hit = fills.find((f) =>
