@@ -351,6 +351,28 @@ async function main() {
     assert.ok(out.csv.includes(',40,'), 'the complete trip carries its distance');
   });
 
+  await test('vehicleUsageCsv: escapes leading = + - @ to stop formula injection', async () => {
+    const { svc } = build({
+      usageRows: [
+        {
+          id: 'f1', vehicleId: 'v1', startOdoKm: 1000, endOdoKm: 1040,
+          startOdoAt: new Date('2026-11-02T01:00:00Z'), endOdoAt: new Date('2026-11-02T09:00:00Z'),
+          startOdoPhoto: null, endOdoPhoto: null,
+          driver: { name: '@cmd' }, vehicle: { vehicleNo: '+v1', brandModel: '-model' },
+          request: { docNumber: '=1+1' }, carRequest: { destination: '=SUM(1,2)', startDate: new Date('2026-11-01T18:00:00Z') },
+        },
+      ],
+    });
+    const out = await svc.vehicleUsageCsv('2026-11');
+    assert.ok(out.csv.includes("'+v1,"), 'leading + is escaped');
+    assert.ok(out.csv.includes("'-model,"), 'leading - is escaped');
+    assert.ok(out.csv.includes("'@cmd,"), 'leading @ is escaped');
+    assert.ok(out.csv.includes("'=1+1,"), 'leading = is escaped');
+    const q = String.fromCharCode(34);
+    assert.ok(out.csv.includes(q + "'=SUM(1,2)" + q), 'escaped value with a comma is still quoted');
+    assert.ok(out.csv.includes('ALL VEHICLES'), 'plain labels are not changed');
+  });
+
   await test('odometerMissingNudge: one nudge per assignment, with what is missing', async () => {
     const rows = [
       { id: 'a1', startOdoKm: null, endOdoKm: null, driver: { name: 'U Aung' }, vehicle: { vehicleNo: 'YGN-1234' }, request: { id: 'r1', docNumber: 'CAR-202611-0001' } },

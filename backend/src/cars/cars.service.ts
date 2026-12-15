@@ -2064,12 +2064,14 @@ export class CarsService {
    * the distance) followed by a subtotal per vehicle and the fleet total. Trips
    * with a missing reading are exported as PENDING instead of being dropped, so
    * the spreadsheet shows the same gap the screen does. Excel needs the BOM and
-   * CRLF to open UTF-8 in one piece.
+   * CRLF to open UTF-8 in one piece. Text starting with = + - @ gets a leading
+   * single quote so spreadsheet apps do not run it as a formula.
    */
   async vehicleUsageCsv(month?: string) {
     const r = await this.vehicleUsage(month);
     const esc = (v: unknown) => {
-      const s = v == null ? '' : String(v);
+      let s = v == null ? '' : String(v);
+      if (typeof v === 'string' && /^[=+\-@]/.test(s)) s = `'${s}`;
       return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
     const day = (d: Date | null) =>
