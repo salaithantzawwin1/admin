@@ -131,7 +131,10 @@ export function duplicateDialogText(e: unknown): string {
   if (editMatch) {
     return `This edit would make the job the same as ${editMatch[1].trim()}: ${editMatch[2].trim()}. Save it again only if this is a genuinely separate job.`;
   }
-  const detail = raw.split(':')[1]?.trim().replace(/\. If it is a genuinely separate.*$/, '') ?? '';
+  const afterColon = raw.includes(':') ? raw.slice(raw.indexOf(':') + 1) : '';
+  const detail = afterColon.trim()
+    .replace(/\. If the units were handed over again, submit again with.*$/, '')
+    .replace(/\. If it is a genuinely separate.*$/, '') ?? '';
   const head = raw.split(':')[0] ?? '';
   // stock issues: "…the same stock issue already recorded: 2 x ITM-… today"
   if (/stock issue/i.test(head)) {
