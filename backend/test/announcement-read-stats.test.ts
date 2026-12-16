@@ -49,7 +49,7 @@ function makeService(opts: { audience?: string[]; requiresAck?: boolean } = {}) 
   const prisma: any = {
     announcement: {
       groupBy: async () => [{ status: 'PUBLISHED', _count: { _all: 1 } }],
-      count: async (a: any) => { (prisma.__countArgs ||= []).push(a); return 1; },
+      count: async (a: any) => { (prisma.__countCalls ||= []).push(a); return 1; },
       findUnique: async () => ({ id: ANN, code: 'ANN-1', title: 'Power cut', requiresAck: opts.requiresAck ?? true }),
       findMany: async (a: any) => { prisma.__findManyArgs = a; return [
         {
@@ -126,21 +126,23 @@ async function main() {
     assert.strictEqual(where.priority, 'URGENT');
     assert.ok(Array.isArray(where.OR) && where.OR.length === 3, 'search covers title, code and content');
     assert.strictEqual(where.OR[0].title.contains, 'power');
-    assert.deepStrictEqual(svc.prisma.__countArgs[0].where, where, 'total counts the filtered set');
+    assert.deepStrictEqual(svc.prisma.__countCalls[0].where, where, 'total counts the filtered set');
     assert.strictEqual(svc.prisma.__findManyArgs.skip, 10);
     assert.strictEqual(svc.prisma.__findManyArgs.take, 10);
     assert.deepStrictEqual(out.statusCounts, { ALL: 1, LIVE: 1, PUBLISHED: 1, DRAFT: 0, SCHEDULED: 0, EXPIRED: 0 });
   });
 
-  await test('listAll() LIVE narrows to published notices inside their date window', async () => {
+  await test('listAll() LIVE narrows to published notices not past their end date', async () => {
     const svc: any = makeService();
     const out = await svc.listAll(1, 10, { status: 'LIVE' }, ACTOR);
     const where = svc.prisma.__findManyArgs.where;
     assert.ok(Array.isArray(where.AND) && where.AND.length === 2, 'live condition is ANDed with the base filter');
-    assert.strictEqual(where.AND[1].status, 'PUBLISHED');
-    assert.ok(typeof where.AND[1].publishAt.lte === 'object', 'publish date is not in the future');
-    assert.deepStrictEqual(where.AND[1].OR, [{ endAt: null }, { endAt: { gt: where.AND[1].publishAt.lte } }]);
+    const live = where.AND[1];
+    assert.strictEqual(live.status, 'PUBLISHED');
+    assert.strictEqual(live.OR[0].endAt, null);
+    assert.ok(live.OR[1].endAt.gt instanceof Date, 'end date must be in the future');
     assert.strictEqual(out.total, 1);
+    assert.strictEqual(out.statusCounts.LIVE, 1);
   });
 
   await test('listAll() ignores unknown status/priority values', async () => {

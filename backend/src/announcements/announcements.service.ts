@@ -740,14 +740,13 @@ export class AnnouncementsService {
     const skip = (pageNo - 1) * take;
     const STATUSES = ['PUBLISHED', 'DRAFT', 'SCHEDULED', 'EXPIRED'];
     const PRIORITIES = ['NORMAL', 'IMPORTANT', 'URGENT', 'EMERGENCY'];
-    const now = new Date();
     // LIVE is a view, not a stored status: published and not past its end date.
     const liveWhere = {
       status: 'PUBLISHED' as const,
-      publishAt: { lte: now },
-      OR: [{ endAt: null }, { endAt: { gt: now } }],
+      OR: [{ endAt: null }, { endAt: { gt: new Date() } }],
     };
-    const status = opts.status === 'LIVE' ? 'LIVE' : opts.status && STATUSES.includes(opts.status) ? opts.status : undefined;
+    const requested = opts.status;
+    const status = requested === 'LIVE' || (requested && STATUSES.includes(requested)) ? requested : undefined;
     const priority = opts.priority && PRIORITIES.includes(opts.priority) ? opts.priority : undefined;
     const q = (opts.q ?? '').trim().slice(0, 200);
     // Priority + search shape the base set; the status chip then narrows it.
