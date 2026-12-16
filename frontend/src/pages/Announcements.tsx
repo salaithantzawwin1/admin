@@ -904,7 +904,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   // list controls — status chips, priority filter, search
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PUBLISHED' | 'DRAFT' | 'SCHEDULED' | 'EXPIRED'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'LIVE' | 'PUBLISHED' | 'DRAFT' | 'SCHEDULED' | 'EXPIRED'>('ALL');
   const [priorityFilter, setPriorityFilter] = useState('ALL');
   const [search, setSearch] = useState('');
   const [searchDebounced, setSearchDebounced] = useState('');
@@ -1304,6 +1304,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
     statusCounts ? (statusCounts[key] ?? 0) : key === 'ALL' ? total : items.filter((a) => a.status === key).length;
   const statusChips: { key: typeof statusFilter; label: string; count: number }[] = [
     { key: 'ALL', label: 'All', count: chipCount('ALL') },
+    { key: 'LIVE', label: 'Live', count: chipCount('LIVE') },
     { key: 'PUBLISHED', label: 'Published', count: chipCount('PUBLISHED') },
     { key: 'DRAFT', label: 'Drafts', count: chipCount('DRAFT') },
     { key: 'SCHEDULED', label: 'Scheduled', count: chipCount('SCHEDULED') },

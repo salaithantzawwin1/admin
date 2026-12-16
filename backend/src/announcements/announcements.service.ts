@@ -740,7 +740,14 @@ export class AnnouncementsService {
     const skip = (pageNo - 1) * take;
     const STATUSES = ['PUBLISHED', 'DRAFT', 'SCHEDULED', 'EXPIRED'];
     const PRIORITIES = ['NORMAL', 'IMPORTANT', 'URGENT', 'EMERGENCY'];
-    const status = opts.status && STATUSES.includes(opts.status) ? opts.status : undefined;
+    const now = new Date();
+    // LIVE is a view, not a stored status: published and not past its end date.
+    const liveWhere = {
+      status: 'PUBLISHED' as const,
+      publishAt: { lte: now },
+      OR: [{ endAt: null }, { endAt: { gt: now } }],
+    };
+    const status = opts.status === 'LIVE' ? 'LIVE' : opts.status && STATUSES.includes(opts.status) ? opts.status : undefined;
     const priority = opts.priority && PRIORITIES.includes(opts.priority) ? opts.priority : undefined;
     const q = (opts.q ?? '').trim().slice(0, 200);
     // Priority + search shape the base set; the status chip then narrows it.
@@ -762,8 +769,9 @@ export class AnnouncementsService {
           }
         : {}),
     };
-    const where: Record<string, unknown> = { ...baseWhere, ...(status ? { status } : {}) };
-    const [total, rows, statusGroups] = await Promise.all([
+    const where: Record<string, unknown> =
+      status === 'LIVE' ? { AND: [baseWhere, liveWhere] } : { ...baseWhere, ...(status ? { status } : {}) };
+    const [total, rows, statusGroups, liveCount] = await Promise.all([
       this.prisma.announcement.count({ where }),
       this.prisma.announcement.findMany({
         where,
@@ -773,8 +781,9 @@ export class AnnouncementsService {
         include: { targets: true, createdBy: { select: { fullName: true } }, _count: { select: { reads: true } } },
       }),
       this.prisma.announcement.groupBy({ by: ['status'], where: baseWhere, _count: { _all: true } }),
+      this.prisma.announcement.count({ where: { AND: [baseWhere, liveWhere] } }),
     ]);
-    const statusCounts: Record<string, number> = { ALL: 0, PUBLISHED: 0, DRAFT: 0, SCHEDULED: 0, EXPIRED: 0 };
+    const statusCounts: Record<string, number> = { ALL: 0, LIVE: liveCount, PUBLISHED: 0, DRAFT: 0, SCHEDULED: 0, EXPIRED: 0 };
     for (const g of statusGroups ?? []) {
       const n = (g as any)?._count?._all ?? 0;
       if (STATUSES.includes((g as any).status)) statusCounts[(g as any).status] = n;
