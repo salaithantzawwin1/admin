@@ -338,11 +338,11 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                 <option value="PUBLISHED">Published</option>
               </Select>
             </label>
-            <label className="block min-w-0 flex-1 sm:max-w-xs">
+            <label className="block w-full min-w-0 sm:w-auto sm:flex-1 sm:max-w-xs">
               <span className="mb-1 block text-xs font-medium text-gray-600">Slug (URL — read-only)</span>
               <Input value={slug} readOnly aria-readonly="true" title="/manual/<slug> — ပြန်လည် မပြောင်းပါ" />
             </label>
-            <span className="pb-2 text-xs text-gray-400" title="ဤစာမျက်နှာကို ဖတ်လိုလျှင် /manual/<slug>">
+            <span className="w-full pb-2 text-xs text-gray-400 sm:w-auto" title="ဤစာမျက်နှာကို ဖတ်လိုလျှင် /manual/<slug>">
               /manual/{slug}
             </span>
           </div>

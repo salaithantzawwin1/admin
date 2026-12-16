@@ -1860,7 +1860,7 @@ export function RichTextEditor({
         ) : null}
       </div>
       {tables && activeCell ? (
-        <div className="border-b border-emerald-100 bg-emerald-50 px-2 py-1.5 text-xs text-gray-700" aria-label="Table tools">
+        <div className="border-b border-emerald-100 bg-emerald-50 px-2 py-1.5 text-xs text-gray-700 max-sm:sticky max-sm:top-0 max-sm:z-20" aria-label="Table tools">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="shrink-0 font-medium text-emerald-800">▦ Table</span>
             <ToolBtn label="+ Row ↑" title="ဒီအတန်း အပေါ် အတန်းအသစ် ထည့်ရန်" onClick={() => addTableRow('above')} />
@@ -1872,7 +1872,7 @@ export function RichTextEditor({
         </div>
       ) : null}
       {selectedImg ? (
-        <div className="border-b border-blue-100 bg-gradient-to-b from-blue-50 to-blue-50/60 px-3 py-2.5 text-xs text-gray-700" aria-label="ပုံ ကိရိယာများ">
+        <div className="border-b border-blue-100 bg-blue-50 px-3 py-2.5 text-xs text-gray-700 max-sm:sticky max-sm:top-0 max-sm:z-20" aria-label="ပုံ ကိရိယာများ">
           <div className="flex items-center gap-2">
             <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-white px-2 py-1 font-semibold text-blue-800 ring-1 ring-blue-200">🖼 ပုံ</span>
             <input

@@ -65,6 +65,10 @@ body {
   .bg-white.rounded-xl table {
     min-width: 640px;
   }
+  /* Manual body tables are content, not data grids: they must fit the phone. */
+  .bg-white.rounded-xl .rich-content table {
+    min-width: 0;
+  }
 }
 
 /* Number inputs: hide the always-visible Chrome/Edge spin buttons — in a
@@ -279,6 +283,18 @@ html::-webkit-scrollbar-thumb:hover {
   .rich-content figure[style*="float: left"]:has(> img[width]), .rich-content figure[style*="float: right"]:has(> img[width]) { width: 100% !important; }
   .rich-content figure[style*="float: left"] img, .rich-content figure[style*="float: right"] img,
   .rich-content figure > img { width: 100% !important; }
+  /* Beside-photo text is a deliberate choice: keep the float on phones so
+     the paragraph really sits beside the picture instead of below it. */
+  .rich-content figure[style*="float: left"]:has(> img[width]),
+  .rich-content figure[style*="float: right"]:has(> img[width]) {
+    float: left !important;
+    max-width: 45% !important;
+    margin: 0.25em 0.75em 0.75em 0 !important;
+  }
+  .rich-content figure[style*="float: right"]:has(> img[width]) {
+    float: right !important;
+    margin: 0.25em 0 0.75em 0.75em !important;
+  }
 }
 
 /* "Restart text below" marker (editor button): the next block starts under
