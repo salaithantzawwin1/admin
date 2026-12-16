@@ -233,6 +233,8 @@ export function RichTextEditor({
   const [tableAnchor, setTableAnchor] = useState<{ r: number; c: number } | null>(null);
   const [tableFocus, setTableFocus] = useState<{ r: number; c: number } | null>(null);
   const [activeCell, setActiveCell] = useState<HTMLElement | null>(null);
+  const [tableBox, setTableBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
   const [activeColor, setActiveColor] = useState('#2563eb');
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
@@ -370,11 +372,15 @@ export function RichTextEditor({
     // orphans saved by earlier versions). The live hint stays in the
     // editor — deleting it from the DOM would pull the caret out from
     // under the user before they type (see restartTextBelow).
-    if (html.includes('data-below-hint') || html.includes('clear: both')) {
+    if (html.includes('data-below-hint') || html.includes('data-beside-hint') || html.includes('clear: both')) {
       const docB = new DOMParser().parseFromString(html, 'text/html');
-      for (const p of docB.querySelectorAll('p[data-below-hint], p[style*="clear: both"]')) {
-        if (p.textContent?.trim()) p.removeAttribute('data-below-hint');
-        else p.remove();
+      for (const p of docB.querySelectorAll('p[data-below-hint], p[data-beside-hint], p[style*="clear: both"]')) {
+        if (p.textContent?.trim()) {
+          p.removeAttribute('data-below-hint');
+          p.removeAttribute('data-beside-hint');
+        } else {
+          p.remove();
+        }
       }
       html = docB.body.innerHTML;
     }
@@ -730,8 +736,74 @@ export function RichTextEditor({
     setTableFocus(null);
   };
 
+  const formatPct = (n: number) => `${Number(n.toFixed(2))}%`;
+  const equalPercents = (n: number) => {
+    const safe = Math.max(1, n);
+    const totalUnits = 10000; // 100% in 0.01% units
+    const base = Math.floor(totalUnits / safe);
+    const rem = totalUnits - base * safe;
+    return Array.from({ length: safe }, (_, i) => (base + (i < rem ? 1 : 0)) / 100);
+  };
+  type TableGridPos = { cell: HTMLTableCellElement; start: number; span: number; rowSpan: number };
+  const buildTableGrid = (table: HTMLTableElement) => {
+    const rows = Array.from(table.rows);
+    const layout: TableGridPos[][] = rows.map(() => []);
+    const occ: Array<Array<TableGridPos | undefined>> = rows.map(() => []);
+    rows.forEach((tr, r) => {
+      let c = 0;
+      for (const cell of Array.from(tr.cells)) {
+        while (occ[r][c]) c++;
+        const cs = cell.colSpan || 1;
+        const rs = cell.rowSpan || 1;
+        const pos: TableGridPos = { cell, start: c, span: cs, rowSpan: rs };
+        layout[r].push(pos);
+        for (let dr = 0; dr < rs && r + dr < rows.length; dr++) {
+          for (let dc = 0; dc < cs; dc++) occ[r + dr][c + dc] = pos;
+        }
+        c += cs;
+      }
+    });
+    const colCount = Math.max(1, ...occ.map((row) => row.length));
+    return { rows, layout, occ, colCount };
+  };
+  const syncColgroupWidths = (table: HTMLTableElement, widths: number[]) => {
+    let cg = Array.from(table.children).find((c) => c.tagName === 'COLGROUP') as HTMLTableColElement | undefined;
+    if (!cg) {
+      cg = document.createElement('colgroup');
+      table.insertBefore(cg, table.firstChild);
+    }
+    while (cg.children.length < widths.length) cg.append(document.createElement('col'));
+    while (cg.children.length > widths.length) cg.lastElementChild?.remove();
+    widths.forEach((w, i) => (cg!.children[i] as HTMLElement).setAttribute('style', `width: ${formatPct(w)}`));
+  };
+  const measureColPercents = (table: HTMLTableElement) => {
+    const { layout, colCount } = buildTableGrid(table);
+    const sums = Array.from({ length: colCount }, () => 0);
+    const counts = Array.from({ length: colCount }, () => 0);
+    layout.forEach((rowLayout) => {
+      rowLayout.forEach((p) => {
+        const w = p.cell.getBoundingClientRect().width;
+        if (!(w > 0)) return;
+        for (let c = p.start; c < p.start + p.span && c < colCount; c++) {
+          sums[c] += w / p.span;
+          counts[c] += 1;
+        }
+      });
+    });
+    const tableW = table.getBoundingClientRect().width || 1;
+    const px = sums.map((s, i) => (counts[i] ? s / counts[i] : tableW / colCount));
+    const total = px.reduce((a, b) => a + b, 0) || 1;
+    const raw = px.map((v) => (v / total) * 10000);
+    const units = raw.map(Math.floor);
+    let left = 10000 - units.reduce((a, b) => a + b, 0);
+    const order = raw.map((v, i) => ({ i, frac: v - units[i] })).sort((a, b) => b.frac - a.frac);
+    for (let k = 0; left > 0 && order.length; k++, left--) units[order[k % order.length].i] += 1;
+    return units.map((u) => u / 100);
+  };
+
   // Insert a table at the caret. Header rows become <th>, merged cells carry
   // colspan/rowspan (rebuilt by the server sanitizer), and rest rows are <td>.
+  // Equal <col> widths start every table with a stable fixed grid, ready to resize.
   const insertTable = () => {
     if (!tables) return;
     ref.current?.focus();
@@ -739,7 +811,8 @@ export function RichTextEditor({
     const rows = clampInt(tableRows, 1, 20);
     const cols = clampInt(tableCols, 1, 10);
     const headerRows = clampInt(tableHeaderRows, 0, rows);
-    let html = '<table><tbody>';
+    const colWidths = equalPercents(cols);
+    let html = `<table><colgroup>${colWidths.map((w) => `<col style="width: ${formatPct(w)}" />`).join('')}</colgroup><tbody>`;
     for (let r = 0; r < rows; r++) {
       html += '<tr>';
       for (let c = 0; c < cols; c++) {
@@ -779,8 +852,24 @@ export function RichTextEditor({
     setActiveCell(cell);
   };
 
-  const tableColCount = (table: HTMLTableElement) =>
-    Math.max(1, ...Array.from(table.rows).map((tr) => Array.from(tr.cells).reduce((n, c) => n + (c.colSpan || 1), 0)));
+  const tableColCount = (table: HTMLTableElement) => buildTableGrid(table).colCount;
+
+  // ---- table resize handles (manual only) ----------------------------------
+  const placeTableBox = (cell: HTMLElement | null) => {
+    const wrap = wrapRef.current;
+    if (!tables || !cell?.isConnected || !wrap || !wrap.contains(cell)) {
+      setTableBox(null);
+      return;
+    }
+    const wr = wrap.getBoundingClientRect();
+    const cr = cell.getBoundingClientRect();
+    if (!(cr.width > 0) || !(cr.height > 0)) {
+      setTableBox(null);
+      return;
+    }
+    setTableBox({ left: cr.left - wr.left, top: cr.top - wr.top, width: cr.width, height: cr.height });
+  };
+  const syncTableBox = () => placeTableBox(activeCell);
 
   const addTableRow = (where: 'above' | 'below') => {
     const cell = activeCell;
@@ -811,23 +900,11 @@ export function RichTextEditor({
     // Work out each cell's real column in the grid, counting rowspans that
     // come down from rows above. Without this, a cell in a lower row looked
     // one column further left than it really is when a header had rowspan.
-    const rowsArr = Array.from(table.rows);
-    const layout = rowsArr.map(() => [] as { cell: HTMLTableCellElement; start: number; span: number }[]);
-    const occ = rowsArr.map(() => [] as Array<{ cell: HTMLTableCellElement; start: number; span: number } | undefined>);
-    rowsArr.forEach((tr, r) => {
-      let c = 0;
-      for (const cEl of Array.from(tr.cells)) {
-        while (occ[r][c]) c++;
-        const cs = cEl.colSpan || 1;
-        const rs = cEl.rowSpan || 1;
-        const pos = { cell: cEl, start: c, span: cs };
-        layout[r].push(pos);
-        for (let dr = 0; dr < rs && r + dr < rowsArr.length; dr++) {
-          for (let dc = 0; dc < cs; dc++) occ[r + dr][c + dc] = pos;
-        }
-        c += cs;
-      }
-    });
+    const existingCg = Array.from(table.children).find((c) => c.tagName === 'COLGROUP') as HTMLTableColElement | undefined;
+    const cgWidthsBefore = existingCg
+      ? Array.from(existingCg.children).map((c) => parseFloat((c as HTMLElement).style.width))
+      : [];
+    const { rows: rowsArr, layout, occ, colCount: colCountBefore } = buildTableGrid(table);
     const activeRowIdx = rowsArr.indexOf(row);
     const activePos = layout[activeRowIdx]?.find((p) => p.cell === cell);
     if (!activePos) return;
@@ -862,8 +939,110 @@ export function RichTextEditor({
       if (before) before.before(nc);
       else tr.append(nc);
     });
+    if (existingCg) {
+      const old = cgWidthsBefore.length === colCountBefore && cgWidthsBefore.every(Number.isFinite)
+        ? cgWidthsBefore
+        : equalPercents(colCountBefore);
+      const factor = old.length / (old.length + 1);
+      const scaled = old.map((w) => Math.round(w * factor * 100) / 100);
+      const newWidth = Math.round((100 - scaled.reduce((a, b) => a + b, 0)) * 100) / 100;
+      scaled.splice(Math.max(0, Math.min(scaled.length, target)), 0, newWidth);
+      syncColgroupWidths(table, scaled);
+    }
     focusCell(cell);
     emit();
+    placeTableBox(cell);
+  };
+
+  const startTableColResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    const cell = activeCell;
+    const table = cell?.closest('table') as HTMLTableElement | null;
+    if (!tables || !cell || !table || !cell.isConnected) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const { layout, colCount } = buildTableGrid(table);
+    const row = cell.closest('tr') as HTMLTableRowElement;
+    const rowIdx = Array.from(table.rows).indexOf(row);
+    const pos = layout[rowIdx]?.find((p) => p.cell === cell);
+    if (!pos) return;
+    const colIdx = pos.start + pos.span - 1;
+    const neighbor = colIdx < colCount - 1 ? colIdx + 1 : colIdx - 1;
+    if (neighbor < 0) return;
+    const widths = measureColPercents(table);
+    const tableWidth = table.getBoundingClientRect().width || 1;
+    const startX = e.clientX;
+    const minPct = 5;
+    const prevUserSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+    const onMove = (ev: PointerEvent) => {
+      const raw = ((ev.clientX - startX) / tableWidth) * 100;
+      const minDelta = minPct - widths[colIdx];
+      const maxDelta = widths[neighbor] - minPct;
+      const delta = Math.max(minDelta, Math.min(maxDelta, raw));
+      const next = widths.slice();
+      next[colIdx] = Math.round((widths[colIdx] + delta) * 100) / 100;
+      next[neighbor] = Math.round((widths[neighbor] - delta) * 100) / 100;
+      const drift = Math.round(((widths[colIdx] + widths[neighbor]) - (next[colIdx] + next[neighbor])) * 100) / 100;
+      next[neighbor] = Math.round((next[neighbor] + drift) * 100) / 100;
+      syncColgroupWidths(table, next);
+      placeTableBox(cell);
+    };
+    const finish = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
+      placeTableBox(cell);
+      saveSelection();
+      emit();
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+  };
+
+  const startTableRowResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    const cell = activeCell;
+    const table = cell?.closest('table') as HTMLTableElement | null;
+    const row0 = cell?.closest('tr') as HTMLTableRowElement | null;
+    if (!tables || !cell || !table || !row0 || !cell.isConnected) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const { rows, layout } = buildTableGrid(table);
+    const rowIdx = rows.indexOf(row0);
+    const pos = layout[rowIdx]?.find((p) => p.cell === cell);
+    if (!pos) return;
+    // the dragged line is the bottom edge of the cell; a rowspan cell ends at
+    // the last row it covers
+    const targetRow = rows[Math.min(rows.length - 1, rowIdx + pos.rowSpan - 1)];
+    if (!targetRow) return;
+    const startY = e.clientY;
+    const startHeight = targetRow.getBoundingClientRect().height;
+    const prevUserSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'row-resize';
+    const onMove = (ev: PointerEvent) => {
+      const next = clampInt(startHeight + (ev.clientY - startY), 24, 600);
+      targetRow.style.height = `${next}px`;
+      placeTableBox(cell);
+    };
+    const finish = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
+      placeTableBox(cell);
+      saveSelection();
+      emit();
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
   };
 
   // The table tools follow the caret: show them while it sits in a <td>/<th>.
@@ -884,6 +1063,20 @@ export function RichTextEditor({
     document.addEventListener('selectionchange', onSelection);
     return () => document.removeEventListener('selectionchange', onSelection);
   }, [tables]);
+
+  // Keep the table resize handles glued to the active cell on scroll/resize.
+  useEffect(() => {
+    if (!tables) return;
+    placeTableBox(activeCell);
+    const onMove = () => placeTableBox(activeCell);
+    window.addEventListener('resize', onMove);
+    window.addEventListener('scroll', onMove, true);
+    return () => {
+      window.removeEventListener('resize', onMove);
+      window.removeEventListener('scroll', onMove, true);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tables, activeCell]);
 
   // ---- image block: select, caption / wrap / delete -----------------------
   const findFigure = (img: HTMLElement): HTMLElement =>
@@ -962,8 +1155,8 @@ export function RichTextEditor({
     emit();
   };
 
-  const setFloat = (side: 'left' | 'right' | null) => {
-    if (!selectedImg) return;
+  const applyFloatStyle = (side: 'left' | 'right' | null) => {
+    if (!selectedImg) return null;
     const fig = wrapFigure(selectedImg);
     // The width is saved twice: as an attribute on the <img> and mirrored
     // in the figure's style. The server keeps both (step-5 percents rebuilt).
@@ -982,6 +1175,73 @@ export function RichTextEditor({
     fig.setAttribute('style', [float, widthDecl ? `width: ${widthDecl}` : ''].filter(Boolean).join('; '));
     if (!fig.getAttribute('style')) fig.removeAttribute('style');
     emit();
+    return fig;
+  };
+
+  /** Make the paragraph right after the figure ready for typing (beside the float). */
+  const focusBesideText = (fig: HTMLElement) => {
+    const root = ref.current;
+    if (!root) return;
+    const next = fig.nextElementSibling as HTMLElement | null;
+    const nextIsText =
+      !!next &&
+      /^(P|DIV|H2|H3)$/.test(next.tagName) &&
+      !(next.getAttribute('style') || '').includes('clear: both') &&
+      !next.hasAttribute('data-below-hint');
+    let target: HTMLElement;
+    if (nextIsText) {
+      target = next!;
+    } else {
+      target = document.createElement('p');
+      fig.after(target);
+    }
+    const hasText = !!target.textContent?.trim();
+    if (!hasText) {
+      target.setAttribute('data-beside-hint', '');
+      if (!target.querySelector('br')) target.append(document.createElement('br'));
+    }
+    target.scrollIntoView({ block: 'nearest' });
+    root.focus();
+    const sel = window.getSelection();
+    if (!sel) return;
+    const range = document.createRange();
+    if (hasText) {
+      range.selectNodeContents(target);
+      range.collapse(false);
+    } else {
+      range.setStart(target, 0);
+      range.collapse(true);
+    }
+    sel.removeAllRanges();
+    sel.addRange(range);
+    setActiveCell(null);
+  };
+
+  const setFloat = (side: 'left' | 'right' | null) => {
+    const fig = applyFloatStyle(side);
+    if (!fig) return;
+    // Floating left/right is almost always the step before typing beside the
+    // picture: put the caret in the beside paragraph right away and close the
+    // image controls so the next keystroke lands where the user expects.
+    if (side) {
+      selectImage(null);
+      focusBesideText(fig);
+    }
+  };
+
+  const startBesideText = () => {
+    if (!selectedImg) return;
+    const fig = findFigure(selectedImg);
+    const cur = fig.style.float;
+    if (cur === 'left' || cur === 'right') {
+      selectImage(null);
+      focusBesideText(fig);
+      return;
+    }
+    const floated = applyFloatStyle('left');
+    if (!floated) return;
+    selectImage(null);
+    focusBesideText(floated);
   };
 
   const setWidth = (pct: number) => {
@@ -1002,6 +1262,10 @@ export function RichTextEditor({
   const restartTextBelow = () => {
     if (!selectedImg) return;
     const fig = wrapFigure(selectedImg);
+    // drop an untouched beside-placeholder so it does not leave an empty line
+    for (const hint of Array.from(ref.current?.querySelectorAll('p[data-beside-hint]') ?? [])) {
+      if (!hint.textContent?.trim()) hint.remove();
+    }
     const target = document.createElement('p');
     target.style.clear = 'both';
     target.setAttribute('style', 'clear: both');
@@ -1017,6 +1281,7 @@ export function RichTextEditor({
       sib = sib.nextElementSibling as HTMLElement | null;
     }
     anchor.after(target);
+    selectImage(null);
     target.scrollIntoView({ block: 'center' });
     ref.current?.focus();
     const sel = window.getSelection();
@@ -1041,6 +1306,14 @@ export function RichTextEditor({
     const fromAttr = parseFloat(selectedImg.getAttribute('width') || '');
     return Number.isFinite(fromAttr) ? fromAttr : 100;
   };
+
+  const selectedFloat: 'left' | 'right' | 'center' = selectedImg
+    ? findFigure(selectedImg).style.float === 'left'
+      ? 'left'
+      : findFigure(selectedImg).style.float === 'right'
+        ? 'right'
+        : 'center'
+    : 'center';
 
   // Toolbar "Insert image": the picker lives here so every editor that passes
   // onImageFile gets the button. saveSelection first, so the picture lands
@@ -1184,7 +1457,7 @@ export function RichTextEditor({
   }, [apiRef]);
 
   return (
-    <div className="border border-gray-300 rounded-lg focus-within:border-blue-400 bg-white" onKeyDown={onImgEscapeOrDelete}>
+    <div ref={wrapRef} className="relative border border-gray-300 rounded-lg focus-within:border-blue-400 bg-white" onKeyDown={onImgEscapeOrDelete}>
       <div className="sticky top-0 z-10 flex items-center gap-0.5 flex-wrap px-1.5 py-1 border-b border-gray-200 bg-gray-50 rounded-t-lg">
         <ToolBtn label={<b>B</b>} title="Bold" onClick={() => cmd('bold')} />
         <ToolBtn label={<i>I</i>} title="Italic" onClick={() => cmd('italic')} />
@@ -1573,21 +1846,21 @@ export function RichTextEditor({
             <ToolBtn label="+ Row ↓" title="ဒီအတန်း အောက် အတန်းအသစ် ထည့်ရန်" onClick={() => addTableRow('below')} />
             <ToolBtn label="+ Col ←" title="ဒီကော်လံ ဘယ်ဘက် ကော်လံအသစ် ထည့်ရန်" onClick={() => addTableColumn('left')} />
             <ToolBtn label="+ Col →" title="ဒီကော်လံ ညာဘက် ကော်လံအသစ် ထည့်ရန်" onClick={() => addTableColumn('right')} />
-            <span className="text-[11px] text-emerald-900/70">Cell တစ်ခုကို နှိပ်ပြီး row / column တိုးပါ</span>
+            <span className="text-[11px] text-emerald-900/70">Cell ကို နှိပ်ပြီး row / column တိုးပါ · ရွေးထားတဲ့ cell ရဲ့ ↔ မျဉ်း / ↕ မျဉ်းကို ဆွဲပြီး Column အကျယ် / Row အမြင့် ပြောင်းပါ</span>
           </div>
         </div>
       ) : null}
       {selectedImg ? (
-        <div className="border-b border-blue-100 bg-blue-50 px-2 py-1.5 text-xs text-gray-700" aria-label="ပုံ ကိရိယာများ">
-          <div className="flex items-center gap-1.5">
-            <span className="shrink-0 font-medium text-blue-800">🖼 ပုံ</span>
+        <div className="border-b border-blue-100 bg-gradient-to-b from-blue-50 to-blue-50/60 px-3 py-2.5 text-xs text-gray-700" aria-label="ပုံ ကိရိယာများ">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-white px-2 py-1 font-semibold text-blue-800 ring-1 ring-blue-200">🖼 ပုံ</span>
             <input
               key={selectedImg.dataset.srcPath ?? selectedImg.src}
               type="text"
               defaultValue={selectedImg.alt || selectedImg.closest('figure')?.querySelector('figcaption')?.textContent || ''}
               placeholder="ပုံအောက် Caption စာ ရေးပါ — ဥပမာ: QR Code"
               aria-label="Caption"
-              className="min-w-[160px] flex-1 rounded border border-gray-300 px-2 py-1 text-sm bg-white"
+              className="min-w-[140px] flex-1 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-gray-800 placeholder:text-gray-400 focus:border-blue-400 focus:outline-none"
               onMouseDown={(e) => e.stopPropagation()}
               onChange={(e) => setCaption(e.target.value)}
             />
@@ -1595,21 +1868,56 @@ export function RichTextEditor({
               type="button"
               title="ပုံ ရွေးချယ်မှုကို ပိတ်ရန် (Escape လည်း ရသည်)"
               aria-label="ပုံ ရွေးချယ်မှု ပိတ်ရန်"
-              className="shrink-0 rounded px-1.5 py-1 text-gray-500 hover:bg-blue-100 hover:text-gray-800"
+              className="shrink-0 rounded-md px-2 py-1.5 text-gray-500 hover:bg-blue-100 hover:text-gray-800"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => selectImage(null)}
             >
               ✕
             </button>
           </div>
-          <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
-            <span className="font-medium text-blue-800">စာပတ်:</span>
-            <ToolBtn label="⬅ ဘယ်" title="ပုံကို ဘယ်ဘက်မှာ ထား၍ စာကို ပုံဘေးတွင် ပတ်စေရန်" onClick={() => setFloat('left')} />
-            <ToolBtn label="ညာ ➡" title="ပုံကို ညာဘက်မှာ ထား၍ စာကို ပုံဘေးတွင် ပတ်စေရန်" onClick={() => setFloat('right')} />
-            <ToolBtn label="⬌ အလယ်" title="စာကို ပုံဘေးမှ ဖယ်ပြီး ပုံကို အလယ်တွင် ပြန်ထားရန်" onClick={() => setFloat(null)} />
-            <ToolBtn label="⏎ ပုံအောက် စာအသစ်ထည့်ရန်" title="ပုံအောက်၌ စာအသစ် ပြန်စရန် — ပုံဘေးတွင် ပတ်နေသော စာကို ပုံအောက်သို့ ဆင်းစေရန်" onClick={restartTextBelow} />
-            <span className="w-px h-5 bg-blue-200 mx-0.5" />
-            <span className="flex items-center gap-1" title="ပုံ အကျယ် (%)">
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <div className="flex items-center gap-1.5">
+              <span className="shrink-0 font-medium text-blue-800">စာပတ်</span>
+              {([
+                { key: 'left' as const, label: '⬅ ဘယ်', title: 'ပုံကို ဘယ်ဘက်မှာ ထားပြီး စာကို ပုံဘေးမှာ ရိုက်ရန်' },
+                { key: 'center' as const, label: '⬌ အလယ်', title: 'ပုံကို အလယ်မှာ ထားရန်' },
+                { key: 'right' as const, label: 'ညာ ➡', title: 'ပုံကို ညာဘက်မှာ ထားပြီး စာကို ပုံဘေးမှာ ရိုက်ရန်' },
+              ]).map((b) => (
+                <button
+                  key={b.key}
+                  type="button"
+                  aria-pressed={selectedFloat === b.key}
+                  title={b.title}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => (b.key === 'center' ? setFloat(null) : setFloat(b.key))}
+                  className={`rounded-md border px-2 py-1 text-xs font-medium transition-colors ${selectedFloat === b.key ? 'border-blue-600 bg-blue-600 text-white shadow-sm' : 'border-blue-200 bg-white text-blue-800 hover:bg-blue-100'}`}
+                >
+                  {b.label}
+                </button>
+              ))}
+            </div>
+            <span className="hidden h-5 w-px bg-blue-200 sm:inline-block" />
+            <button
+              type="button"
+              title="ပုံဘေးမှာ စာရိုက်ရန် စာပိုဒ်ကို ဖွင့်ပြီး စာရိုက်နိုင်အောင် လုပ်ရန်"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={startBesideText}
+              className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 active:bg-blue-800"
+            >
+              ✍ ပုံဘေးမှာ စာရိုက်ရန်
+            </button>
+            <button
+              type="button"
+              title="ပုံအောက်၌ စာအသစ် ပြန်စရန် — ပုံဘေးတွင် ပတ်နေသော စာကို ပုံအောက်သို့ ဆင်းစေရန်"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={restartTextBelow}
+              className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-white px-2 py-1.5 text-xs font-medium text-blue-800 hover:bg-blue-100"
+            >
+              ⏎ ပုံအောက် စာရိုက်ရန်
+            </button>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <div className="flex items-center gap-1.5">
               <span className="font-medium text-blue-800">အကျယ်</span>
               <input
                 type="range"
@@ -1618,16 +1926,35 @@ export function RichTextEditor({
                 step={5}
                 value={currentWidth()}
                 aria-label="Image width percent"
-                className="w-24 accent-blue-600"
+                className="w-28 accent-blue-600"
                 onMouseDown={(e) => e.stopPropagation()}
                 onChange={(e) => setWidth(Number(e.target.value))}
               />
-              <span className="w-9 text-right tabular-nums">{currentWidth()}%</span>
-              <ToolBtn label="100%" title="အပြည့် အကျယ် ပြန်ထားရန်" onClick={() => setWidth(100)} />
-            </span>
-            <ToolBtn label="🗑 ဖျက်ရန်" title="ပုံကို ဖျက်ရန်" onClick={deleteImage} />
+              <span className="w-10 rounded-md bg-white px-1 py-0.5 text-right font-medium tabular-nums text-blue-800 ring-1 ring-blue-200">{currentWidth()}%</span>
+              <button
+                type="button"
+                title="အပြည့် အကျယ် ပြန်ထားရန်"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setWidth(100)}
+                className="rounded-md border border-blue-200 bg-white px-2 py-1 text-xs font-medium text-blue-800 hover:bg-blue-100"
+              >
+                100%
+              </button>
+            </div>
+            <span className="hidden h-5 w-px bg-blue-200 sm:inline-block" />
+            <button
+              type="button"
+              title="ပုံကို ဖျက်ရန်"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={deleteImage}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50"
+            >
+              🗑 ဖျက်ရန်
+            </button>
           </div>
-          <p className="mt-1 text-blue-900/70">ပုံဘေးတွင် စာထည့်ရန်: ပုံနောက် စာပိုဒ်တွင် ရိုက်ပါ။ ပုံအောက်တွင် စာထည့်ရန်: ပုံအောက် စာအသစ်ထည့်ရန် ကို နှိပ်ပြီး ရိုက်ပါ — ပုံနောက်။ ပုံမရွေးချင်တော့လျှင် ✕ သို့မဟုတ် Esc ကို နှိပ်ပါ။</p>
+          <p className="mt-2 text-[11px] leading-relaxed text-blue-900/70">
+            💡 ပုံဘေးမှာ စာရိုက်ရန် <b>“✍ ပုံဘေးမှာ စာရိုက်ရန်”</b> ကို နှိပ်ပါ — caret ကို ပုံဘေးမှာ အလိုအလျောက် ထားပေးမယ်။ ပုံအောက်မှာ စာရိုက်ရန် <b>“⏎ ပုံအောက် စာရိုက်ရန်”</b> ကို နှိပ်ပါ။
+          </p>
         </div>
       ) : null}
       <div
@@ -1661,7 +1988,21 @@ export function RichTextEditor({
           }
           queueImageFiles(files);
         }}
-        onInput={() => { saveSelection(); emit(); }}
+        onScroll={() => placeTableBox(activeCell)}
+        onInput={() => {
+          const root = ref.current;
+          if (root) {
+            for (const p of Array.from(root.querySelectorAll('p[data-below-hint], p[data-beside-hint]'))) {
+              if (p.textContent?.trim()) {
+                p.removeAttribute('data-below-hint');
+                p.removeAttribute('data-beside-hint');
+              }
+            }
+          }
+          placeTableBox(activeCell);
+          saveSelection();
+          emit();
+        }}
         onBlur={emit}
         onMouseUp={saveSelection}
         onKeyUp={saveSelection}
@@ -1671,6 +2012,34 @@ export function RichTextEditor({
         }}
         onKeyDown={onImgKeyDown}
       />
+      {tables && activeCell && tableBox ? (
+        <>
+          <div
+            role="separator"
+            aria-label="Resize column"
+            title="ဆွဲပြီး Column အကျယ် ပြောင်းပါ"
+            onPointerDown={startTableColResize}
+            onMouseDown={(e) => e.preventDefault()}
+            className="group absolute z-[9] w-3 -translate-x-1/2 cursor-col-resize touch-none"
+            style={{ left: tableBox.left + tableBox.width, top: tableBox.top, height: tableBox.height }}
+          >
+            <span className="pointer-events-none absolute inset-y-0 left-1/2 w-[3px] -translate-x-1/2 rounded-full bg-blue-400/60 transition-colors group-hover:bg-blue-600 group-active:bg-blue-700" />
+            <span className="pointer-events-none absolute left-1/2 top-1/2 flex h-4 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-blue-500 bg-white text-[9px] font-bold text-blue-600 shadow-sm">↔</span>
+          </div>
+          <div
+            role="separator"
+            aria-label="Resize row"
+            title="ဆွဲပြီး Row အမြင့် ပြောင်းပါ"
+            onPointerDown={startTableRowResize}
+            onMouseDown={(e) => e.preventDefault()}
+            className="group absolute z-[9] h-3 -translate-y-1/2 cursor-row-resize touch-none"
+            style={{ left: tableBox.left, top: tableBox.top + tableBox.height, width: tableBox.width }}
+          >
+            <span className="pointer-events-none absolute inset-x-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-blue-400/60 transition-colors group-hover:bg-blue-600 group-active:bg-blue-700" />
+            <span className="pointer-events-none absolute left-1/2 top-1/2 flex h-4 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-blue-500 bg-white text-[9px] font-bold text-blue-600 shadow-sm">↕</span>
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }

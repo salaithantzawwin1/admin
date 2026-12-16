@@ -405,6 +405,17 @@ function test(name: string, fn: () => void | Promise<void>) {
     assert.ok(!/font-family: 'Padauk'[^<]*<figcaption|<figcaption[^>]*font-family/i.test(fig), `figure/caption gained a font: ${fig}`);
   });
 
+  await test('sanitizer keeps table column widths and row heights only when tables on', () => {
+    const tbl = '<table><colgroup><col style="width: 33.33%" /></colgroup><tbody><tr style="height: 48px"><th>A</th></tr></tbody></table>';
+    const out = sanitizeHtml(tbl, { ...MANUAL, tables: true });
+    assert.ok(out.includes('<colgroup><col style="width: 33.33%" /></colgroup>'), `column width lost: ${out}`);
+    assert.ok(out.includes('<tr style="height: 48px">'), `row height lost: ${out}`);
+    const bad = sanitizeHtml('<table><colgroup><col style="width: 1%; position: fixed" /><col style="width: 150%" /></colgroup><tbody><tr style="height: 5px; color: red"><td>x</td></tr></tbody></table>', { ...MANUAL, tables: true });
+    assert.ok(!/width:\s*1%|width:\s*150%|position|color|height/i.test(bad), `bad resize attrs survived: ${bad}`);
+    const plain = sanitizeHtml(tbl, MANUAL);
+    assert.ok(!/<col|height/i.test(plain), `resize markup kept without tables: ${plain}`);
+  });
+
   const summary = failures.length ? `\nFAILED (${failures.length}): ${failures.join(' | ')}` : `\n${passed} passed, 0 failed`;
   console.log(summary);
   if (failures.length) process.exit(1);

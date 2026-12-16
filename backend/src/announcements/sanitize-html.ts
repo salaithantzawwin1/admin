@@ -35,10 +35,10 @@ const ALLOWED_TAGS = new Set([
   // Tables are manual-only (opt-in via `tables` below): step-by-step
   // instructions in the manual are tables first. Announcements never turn
   // this on.
-  'table', 'thead', 'tbody', 'tr', 'th', 'td',
+  'table', 'thead', 'tbody', 'colgroup', 'col', 'tr', 'th', 'td',
 ]);
 
-const TABLE_TAGS = new Set(['table', 'thead', 'tbody', 'tr', 'th', 'td']);
+const TABLE_TAGS = new Set(['table', 'thead', 'tbody', 'colgroup', 'col', 'tr', 'th', 'td']);
 
 /** Tags whose entire content is discarded (never render their inner text). */
 const DROP_WITH_CONTENT = ['script', 'style', 'iframe', 'object', 'embed'];
@@ -191,7 +191,7 @@ function manualColor(style: string): string | null {
   return (MANUAL_COLORS as readonly string[]).includes(hex) ? hex : null;
 }
 
-function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFont = false, allowColor = false, allowFontSize = false, allowWidth = false): string {
+function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFont = false, allowColor = false, allowFontSize = false, allowWidth = false, allowHeight = false): string {
   const decls: string[] = [];
   const style = pickAttr(tag, 'style').toLowerCase();
   const align = pickAttr(tag, 'align').toLowerCase();
@@ -220,8 +220,27 @@ function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFo
     const wpct = parseInt(/width\s*:\s*(\d{1,3})\s*%/.exec(style)?.[1] ?? '', 10);
     if (Number.isFinite(wpct) && wpct >= 10 && wpct <= 100 && wpct % 5 === 0) decls.push(`width: ${wpct}%`);
   }
+  if (allowHeight) {
+    // row resize (manual tables): an integer pixel height, bounded so a bad
+    // paste cannot make a 60000px row
+    const hpx = parseInt(/(?:^|;)\s*height\s*:\s*(\d{1,4})\s*px\b/.exec(style)?.[1] ?? '', 10);
+    if (Number.isFinite(hpx) && hpx >= 20 && hpx <= 600) decls.push(`height: ${hpx}px`);
+  }
   if (allowClear && /clear\s*:\s*both\b/.test(style)) decls.push('clear: both');
   return decls.length ? ` style="${decls.join('; ')}"` : '';
+}
+
+/**
+ * Column width for the manual table resizer: a percent 2…100 with at most two
+ * decimals, rebuilt — never copied raw. The editor writes all columns so the
+ * widths add up to 100% (fixed table layout).
+ */
+function safeColWidth(tag: string): string {
+  const raw = /(?:^|;)\s*width\s*:\s*(\d{1,3}(?:\.\d{1,2})?)\s*%/i.exec(pickAttr(tag, 'style'))?.[1];
+  if (!raw) return '';
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 2 || n > 100) return '';
+  return ` style="width: ${Number(n.toFixed(2))}%"`;
 }
 
 /** Inline text styling is alignment only; headings/lists/table cells get the same treatment. */
@@ -292,6 +311,13 @@ function renderTag(tag: string, f: Features): string {
     return attrs ? `<img${attrs} />` : '';
   }
   if (TABLE_TAGS.has(name) && !f.tables) return '';
+  if (name === 'col') {
+    if (closing) return '';
+    return `<col${safeColWidth(tag)} />`;
+  }
+  if (name === 'colgroup') {
+    return closing ? '</colgroup>' : '<colgroup>';
+  }
   if (!ALLOWED_TAGS.has(name)) return '';
   if (closing) return `</${name}>`;
   const selfClosing = /\/\s*>$/.test(tag);
@@ -300,7 +326,9 @@ function renderTag(tag: string, f: Features): string {
       ? safeOlStart(tag)
       : name === 'a'
         ? safeAnchorAttributes(tag)
-        : ALIGNABLE.has(name) || COLOR_TAGS.has(name) || SIZE_TAGS.has(name)
+        : name === 'tr'
+          ? (f.tables ? safeStyle(tag, false, false, false, false, false, false, true) : '')
+          : ALIGNABLE.has(name) || COLOR_TAGS.has(name) || SIZE_TAGS.has(name)
           ? (name === 'th' || name === 'td'
               ? safeTableSpan(tag, 'colspan') + safeTableSpan(tag, 'rowspan')
               : '') +

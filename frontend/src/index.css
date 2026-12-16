@@ -193,8 +193,12 @@ html::-webkit-scrollbar-thumb:hover {
 .rich-content figure h2, .rich-content figure h3 { font-size: 1.1rem; font-weight: 600; color: #111827; text-align: left; }
 /* Manual tables (#12): structure only, readable on screen and on paper. */
 .rich-content table { border-collapse: collapse; width: 100%; margin: 0.6em 0; }
-.rich-content th, .rich-content td { border: 1px solid #d1d5db; padding: 0.35em 0.6em; text-align: left; }
+/* The editor writes a <colgroup> when columns are resized; fixed layout makes
+   those saved percent widths exact in Editor, Preview and Live. */
+.rich-content table:has(> colgroup) { table-layout: fixed; }
+.rich-content th, .rich-content td { border: 1px solid #d1d5db; padding: 0.35em 0.6em; text-align: left; vertical-align: top; }
 .rich-content th { background: #f3f4f6; font-weight: 600; }
+.rich-content colgroup + tbody > tr, .rich-content colgroup + tr { min-height: 32px; }
 
 /* Text the editor put below a picture (clear: both) starts under the picture, full width. */
 .rich-content p[style*="clear: both"] { clear: both; }
@@ -286,8 +290,10 @@ html::-webkit-scrollbar-thumb:hover {
    Scoped to the editable div so the reader keeps the slim marker. */
 /* keyed on data-below-hint (set by the editor, removed once text is typed)
    because the empty paragraph holds a <br>, so :empty never matches it */
-[contenteditable="true"] p[data-below-hint] { min-height: 1.6em; outline: 1px dashed #93c5fd; outline-offset: 2px; border-radius: 4px; padding: 2px 4px; }
+[contenteditable="true"] p[data-below-hint],
+[contenteditable="true"] p[data-beside-hint] { min-height: 1.6em; outline: 1px dashed #93c5fd; outline-offset: 2px; border-radius: 4px; padding: 2px 4px; background: #f8fbff; }
 [contenteditable="true"] p[data-below-hint]::before { content: "ဤနေရာတွင် စာရိုက်ပါ"; color: #2563eb; font-size: 12px; pointer-events: none; }
+[contenteditable="true"] p[data-beside-hint]::before { content: "ပုံဘေးမှာ ဒီနေရာတွင် စာရိုက်ပါ…"; color: #2563eb; font-size: 12px; pointer-events: none; }
 
 /* Phones: a wrapped (floated) screenshot would squeeze the text beside it
    to a sliver, so on narrow screens every figure goes full-width and the
