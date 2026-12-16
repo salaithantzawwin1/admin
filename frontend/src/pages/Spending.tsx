@@ -512,7 +512,7 @@ export default function Spending() {
         <Modal title="Add Spend Entry" onClose={closeModal} error={error || null} xl>
           {dupBody && (
             <ConfirmDialog
-              title="This spend is already on file"
+              title={dupMessage.startsWith('This service record is already on file') ? 'This service record is already on file' : 'This spend is already on file'}
               description={dupMessage}
               confirmLabel="Record it again"
               onConfirm={resubmitDuplicate}
