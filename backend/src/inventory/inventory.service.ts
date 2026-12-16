@@ -1314,8 +1314,8 @@ export class InventoryService {
 
   /**
    * Push the reorder queue to whoever manages inventory (RBAC-native:
-   * inventory.manage holders — Telegram mirror included). Idempotent per day
-   * per item; also runs on the daily 08:00 stock pass.
+   * inventory.manage holders — Telegram mirror included). One combined
+   * message per Yangon calendar day; also runs on the daily 08:00 stock pass.
    */
   async alertReorder() {
     const suggestions = await this.reorderSuggestions();
@@ -1327,24 +1327,32 @@ export class InventoryService {
     ]);
     const recipients = [...new Set([...managers, ...buyers])];
     if (recipients.length === 0) return 0;
-    const since = new Date(Date.now() - 24 * 3600 * 1000);
-    let sent = 0;
-    for (const s of suggestions) {
-      const recent = await this.prisma.notification.findFirst({
-        where: { type: 'LOW_STOCK', title: `Reorder — ${s.name}`, createdAt: { gte: since } },
-        select: { id: true },
-      });
-      if (recent) continue;
-      await this.notifications.notifyMany(recipients, {
-        type: 'LOW_STOCK',
-        title: `Reorder — ${s.name}`,
-        body: `${s.code} has ${s.available} ${s.unit} free${s.reserved > 0 ? ` (${s.balance} on shelf, ${s.reserved} reserved for approved requests)` : ''} (reorder level ${s.reorderLevel ?? `≈3× threshold ${s.threshold}`}). Suggested order: ${s.suggestedQty} ${s.unit}${s.estimatedCost !== null ? ` (≈ ${s.estimatedCost.toLocaleString()})` : ''}.`,
-        link: '/inventory',
-      });
-      sent++;
-    }
-    if (sent > 0) console.log(`[inventory] reorder alert(s) sent: ${sent}`);
-    return sent;
+    // One combined message per Yangon calendar day. Dedupe on the day boundary,
+    // not on a rolling 24 h window, so every item is listed once a day and a
+    // second run on the same day never duplicates it.
+    const now = new Date();
+    const ymd = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Yangon', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(now);
+    const dayStart = new Date(`${ymd}T00:00:00+06:30`);
+    const recent = await this.prisma.notification.findFirst({
+      where: { type: 'LOW_STOCK', title: { startsWith: 'Reorder — ' }, createdAt: { gte: dayStart } },
+      select: { id: true },
+    });
+    if (recent) return 0;
+    const lines = suggestions.map((s) =>
+      `${s.code} ${s.name}: ${s.available} ${s.unit} free${s.reserved > 0 ? ` (${s.balance} on shelf, ${s.reserved} reserved)` : ''} (reorder level ${s.reorderLevel ?? `≈3× threshold ${s.threshold}`}); suggested order ${s.suggestedQty} ${s.unit}${s.estimatedCost !== null ? ` (≈ ${s.estimatedCost.toLocaleString()})` : ''}.`,
+    );
+    const title = `Reorder — ${suggestions.length} item${suggestions.length === 1 ? '' : 's'}`;
+    const body = `${suggestions.length} item${suggestions.length === 1 ? '' : 's'} below reorder level:\n${lines.join('\n')}\nOpen Inventory to act.`;
+    await this.notifications.notifyMany(recipients, {
+      type: 'LOW_STOCK',
+      title,
+      body,
+      link: '/inventory',
+    });
+    console.log(`[inventory] reorder alert sent: ${suggestions.length} item(s) to ${recipients.length} recipient(s)`);
+    return 1;
   }
 
   /**
