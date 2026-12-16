@@ -378,6 +378,33 @@ function test(name: string, fn: () => void | Promise<void>) {
     assert.ok(!sanitizeHtml(tbl, { images: true }).includes('<table'), 'announcements never carry a table');
   });
 
+  await test('sanitizer keeps merged table cells (colspan/rowspan) inside the allowed range', () => {
+    const tbl = '<table><tbody><tr><th colspan="2" rowspan="2">H</th><td colspan="3">C</td></tr></tbody></table>';
+    const out = sanitizeHtml(tbl, { ...MANUAL, tables: true });
+    assert.ok(out.includes('<th colspan="2" rowspan="2">H</th>'), `merged header lost: ${out}`);
+    assert.ok(out.includes('<td colspan="3">C</td>'), `merged cell lost: ${out}`);
+    for (const bad of ['colspan="0"', 'colspan="1"', 'colspan="11"', 'colspan="2;position:fixed"', 'rowspan="-2"', 'rowspan="21"']) {
+      const out2 = sanitizeHtml(`<table><tbody><tr><th ${bad}>X</th></tr></tbody></table>`, { ...MANUAL, tables: true });
+      assert.ok(!/colspan|rowspan|position/i.test(out2), `bad span survived: ${bad} -> ${out2}`);
+    }
+    const plain = sanitizeHtml(tbl, MANUAL);
+    assert.ok(!plain.includes('<table') && !plain.includes('colspan'), 'merged table dropped without tables on');
+  });
+
+  await test('sanitizer keeps manual font/size/color on a span and table cells only when enabled', () => {
+    const span = sanitizeHtml('<p><span style="font-family: \'Padauk\'; font-size: 18px; color: #dc2626">run</span></p>', MANUAL);
+    assert.ok(span.includes("font-family: 'Padauk'"), `span font lost: ${span}`);
+    assert.ok(span.includes('font-size: 18px'), `span size lost: ${span}`);
+    assert.ok(span.includes('color: #dc2626'), `span color lost: ${span}`);
+    const ann = sanitizeHtml('<p><span style="font-family: \'Padauk\'; font-size: 18px; color: #dc2626">run</span></p>');
+    assert.ok(!/font-family|font-size|color:/i.test(ann), `announcement gained manual styling: ${ann}`);
+    const cell = sanitizeHtml('<table><tbody><tr><th style="font-family: Padauk; font-size: 16px; color: #2563eb">H</th></tr></tbody></table>', { ...MANUAL, tables: true });
+    assert.ok(cell.includes("font-family: 'Padauk'") && cell.includes('font-size: 16px') && cell.includes('color: #2563eb'), `cell styling lost: ${cell}`);
+    const fig = sanitizeHtml('<span style="font-family: Padauk">x</span><figure style="font-family: Padauk"><figcaption style="font-family: Padauk">c</figcaption></figure>', MANUAL);
+    assert.ok(fig.includes("<span style=\"font-family: 'Padauk'\">x</span>"), `span font lost: ${fig}`);
+    assert.ok(!/font-family: 'Padauk'[^<]*<figcaption|<figcaption[^>]*font-family/i.test(fig), `figure/caption gained a font: ${fig}`);
+  });
+
   const summary = failures.length ? `\nFAILED (${failures.length}): ${failures.join(' | ')}` : `\n${passed} passed, 0 failed`;
   console.log(summary);
   if (failures.length) process.exit(1);

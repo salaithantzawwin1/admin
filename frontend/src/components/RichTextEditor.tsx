@@ -182,6 +182,7 @@ export function RichTextEditor({
   fontSizes,
   onImageFile,
   insertImage,
+  tables,
 }: {
   value: string;
   onChange: (html: string) => void;
@@ -217,6 +218,8 @@ export function RichTextEditor({
    * feeds the chosen file to onImageFile (manual + announcements pass it).
    */
   insertImage?: boolean;
+  /** manual only: show the Table button (with header merge) and the in-table row/column tools */
+  tables?: boolean;
 }): ReactNode {
   const ref = useRef<HTMLDivElement>(null);
   const synced = useRef(false);
@@ -225,6 +228,11 @@ export function RichTextEditor({
   const [tableOpen, setTableOpen] = useState(false);
   const [tableRows, setTableRows] = useState(2);
   const [tableCols, setTableCols] = useState(2);
+  const [tableHeaderRows, setTableHeaderRows] = useState(1);
+  const [tableMerges, setTableMerges] = useState<{ r1: number; c1: number; r2: number; c2: number }[]>([]);
+  const [tableAnchor, setTableAnchor] = useState<{ r: number; c: number } | null>(null);
+  const [tableFocus, setTableFocus] = useState<{ r: number; c: number } | null>(null);
+  const [activeCell, setActiveCell] = useState<HTMLElement | null>(null);
   const [activeColor, setActiveColor] = useState('#2563eb');
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
@@ -379,7 +387,9 @@ export function RichTextEditor({
         el.removeAttribute('tabindex');
         el.removeAttribute('aria-pressed');
         if (el.dataset?.srcPath) el.removeAttribute('data-src-path');
-        if (el.getAttribute('style') === 'outline: 2px solid #2563eb;') el.removeAttribute('style');
+        // the blue selection ring is editor-only — strip it however Chrome serializes it
+        const st = el.getAttribute('style');
+        if (!st || /outline/i.test(st)) el.removeAttribute('style');
       }
       html = doc0.body.innerHTML;
     }
@@ -502,20 +512,39 @@ export function RichTextEditor({
     emit();
   };
 
-  // manual font picker: apply one of the three fixed families to the
-  // selection, then lift it onto the nearest block. execCommand writes
-  // <span style="font-family: …"> (Chrome) or <font face> (older browsers);
-  // the server only keeps font-family on p/div/h2/h3/li, so the block lift is
-  // what makes the choice survive a save.
+  // manual font picker: wrap the selected run in a <span style="font-family: …">
+  // (the same shape as color/size, kept by the server sanitizer), or lift the
+  // choice onto the nearest block when nothing is selected.
   const applyFont = (family: string) => {
+    if (!family) return;
     ref.current?.focus();
-    document.execCommand('fontName', false, family);
     const sel = window.getSelection();
     const anchor = sel?.anchorNode;
-    const block = anchor ? (anchor.nodeType === 1 ? (anchor as HTMLElement).closest('p,div,h2,h3,li') : anchor.parentElement?.closest('p,div,h2,h3,li')) : null;
-    if (block instanceof HTMLElement) {
-      block.style.fontFamily = family;
-      setBlockDecl(block, 'font-family', family);
+    const block = anchor ? (anchor.nodeType === 1 ? (anchor as HTMLElement).closest('p,div,h2,h3,li,td,th') : anchor.parentElement?.closest('p,div,h2,h3,li,td,th')) : null;
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      if (block instanceof HTMLElement) {
+        block.style.fontFamily = family;
+        setBlockDecl(block, 'font-family', family);
+      }
+      emit();
+      return;
+    }
+    const span = document.createElement('span');
+    span.setAttribute('style', `font-family: ${family}`);
+    try {
+      const range = sel.getRangeAt(0);
+      span.appendChild(range.extractContents());
+      range.insertNode(span);
+      sel.removeAllRanges();
+      const after = document.createRange();
+      after.setStartAfter(span);
+      after.collapse(true);
+      sel.addRange(after);
+    } catch {
+      if (block instanceof HTMLElement) {
+        block.style.fontFamily = family;
+        setBlockDecl(block, 'font-family', family);
+      }
     }
     emit();
   };
@@ -529,7 +558,7 @@ export function RichTextEditor({
   const nearestBlock = (): HTMLElement | null => {
     const sel = window.getSelection();
     const anchor = sel?.anchorNode;
-    const block = anchor ? (anchor.nodeType === 1 ? (anchor as HTMLElement).closest('p,div,h2,h3,li') : anchor.parentElement?.closest('p,div,h2,h3,li')) : null;
+    const block = anchor ? (anchor.nodeType === 1 ? (anchor as HTMLElement).closest('p,div,h2,h3,li,td,th') : anchor.parentElement?.closest('p,div,h2,h3,li,td,th')) : null;
     return block instanceof HTMLElement ? block : null;
   };
 
@@ -581,7 +610,7 @@ export function RichTextEditor({
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed) {
       const anchor = sel?.anchorNode;
-      const block = anchor ? (anchor.nodeType === 1 ? (anchor as HTMLElement).closest('p,div,h2,h3,li') : anchor.parentElement?.closest('p,div,h2,h3,li')) : null;
+      const block = anchor ? (anchor.nodeType === 1 ? (anchor as HTMLElement).closest('p,div,h2,h3,li,td,th') : anchor.parentElement?.closest('p,div,h2,h3,li,td,th')) : null;
       if (block instanceof HTMLElement) {
         block.style.color = hex;
         emit();
@@ -652,29 +681,188 @@ export function RichTextEditor({
     emit();
   };
 
-  // Insert a simple table at the caret (manual only, gated by the caller).
-  // execCommand insertHTML builds it in the live editor; the server keeps
-  // table/thead/tbody/tr/th/td with no attributes (see sanitize-html.ts),
-  // so the saved body carries structure only.
+  // ---- tables (manual only): header rows, merged header cells, row/column tools ----
+  const clampInt = (n: number, min: number, max: number) =>
+    Math.max(min, Math.min(max, Math.floor(Number.isFinite(n) ? n : min)));
+
+  const tableRect = (() => {
+    if (!tableAnchor || !tableFocus) return null;
+    return {
+      r1: Math.min(tableAnchor.r, tableFocus.r),
+      c1: Math.min(tableAnchor.c, tableFocus.c),
+      r2: Math.max(tableAnchor.r, tableFocus.r),
+      c2: Math.max(tableAnchor.c, tableFocus.c),
+    };
+  })();
+  const mergeAt = (r: number, c: number) => tableMerges.find((m) => r >= m.r1 && r <= m.r2 && c >= m.c1 && c <= m.c2);
+  const tableRectFree =
+    !!tableRect &&
+    !tableMerges.some((m) => !(tableRect.r2 < m.r1 || tableRect.r1 > m.r2 || tableRect.c2 < m.c1 || tableRect.c1 > m.c2));
+  const canMergeTable =
+    !!tableRect && (tableRect.r1 !== tableRect.r2 || tableRect.c1 !== tableRect.c2) && tableRectFree;
+
+  const setTableSize = (nextRows: number, nextCols: number) => {
+    const rows = clampInt(nextRows, 1, 20);
+    const cols = clampInt(nextCols, 1, 10);
+    setTableRows(rows);
+    setTableCols(cols);
+    setTableMerges([]);
+    setTableAnchor(null);
+    setTableFocus(null);
+    setTableHeaderRows((h) => Math.min(h, rows));
+  };
+
+  const pickTableCell = (r: number, c: number) => {
+    // a single selected cell extends to the next clicked cell; a finished
+    // rectangle (or a new start) begins a fresh selection
+    if (!tableAnchor || (tableFocus && (tableAnchor.r !== tableFocus.r || tableAnchor.c !== tableFocus.c))) {
+      setTableAnchor({ r, c });
+      setTableFocus({ r, c });
+    } else {
+      setTableFocus({ r, c });
+    }
+  };
+
+  const mergeSelectedCells = () => {
+    if (!tableRect || !canMergeTable) return;
+    setTableMerges((prev) => [...prev, tableRect]);
+    setTableAnchor(null);
+    setTableFocus(null);
+  };
+
+  // Insert a table at the caret. Header rows become <th>, merged cells carry
+  // colspan/rowspan (rebuilt by the server sanitizer), and rest rows are <td>.
   const insertTable = () => {
+    if (!tables) return;
     ref.current?.focus();
     restoreSavedSelection();
-    const rows = Math.max(1, Math.min(20, tableRows || 1));
-    const cols = Math.max(1, Math.min(10, tableCols || 1));
+    const rows = clampInt(tableRows, 1, 20);
+    const cols = clampInt(tableCols, 1, 10);
+    const headerRows = clampInt(tableHeaderRows, 0, rows);
     let html = '<table><tbody>';
     for (let r = 0; r < rows; r++) {
       html += '<tr>';
-      for (let colIdx = 0; colIdx < cols; colIdx++) {
-        html += r === 0 ? '<th>&nbsp;</th>' : '<td>&nbsp;</td>';
+      for (let c = 0; c < cols; c++) {
+        const anchorMerge = tableMerges.find((m) => m.r1 === r && m.c1 === c);
+        const covered = tableMerges.some(
+          (m) => !(m.r1 === r && m.c1 === c) && r >= m.r1 && r <= m.r2 && c >= m.c1 && c <= m.c2,
+        );
+        if (covered) continue;
+        const tag = r < headerRows ? 'th' : 'td';
+        let attrs = '';
+        if (anchorMerge) {
+          if (anchorMerge.c2 > anchorMerge.c1) attrs += ` colspan="${anchorMerge.c2 - anchorMerge.c1 + 1}"`;
+          if (anchorMerge.r2 > anchorMerge.r1) attrs += ` rowspan="${anchorMerge.r2 - anchorMerge.r1 + 1}"`;
+        }
+        html += `<${tag}${attrs}>&nbsp;</${tag}>`;
       }
       html += '</tr>';
     }
     html += '</tbody></table><p></p>';
     document.execCommand('insertHTML', false, html);
     setTableOpen(false);
+    setTableAnchor(null);
+    setTableFocus(null);
     saveSelection();
     emit();
   };
+
+  const focusCell = (cell: HTMLElement) => {
+    ref.current?.focus();
+    const sel = window.getSelection();
+    if (!sel) return;
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    range.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    setActiveCell(cell);
+  };
+
+  const tableColCount = (table: HTMLTableElement) =>
+    Math.max(1, ...Array.from(table.rows).map((tr) => Array.from(tr.cells).reduce((n, c) => n + (c.colSpan || 1), 0)));
+
+  const addTableRow = (where: 'above' | 'below') => {
+    const cell = activeCell;
+    if (!cell?.isConnected || !ref.current?.contains(cell)) return;
+    const row = cell.closest('tr') as HTMLTableRowElement | null;
+    const table = cell.closest('table') as HTMLTableElement | null;
+    if (!row || !table) return;
+    const cols = tableColCount(table);
+    const tr = document.createElement('tr');
+    for (let i = 0; i < cols; i++) {
+      const td = document.createElement('td');
+      td.innerHTML = '&nbsp;';
+      tr.append(td);
+    }
+    if (where === 'above') row.before(tr);
+    else row.after(tr);
+    const first = tr.cells[0] as HTMLElement | undefined;
+    if (first) focusCell(first);
+    emit();
+  };
+
+  const addTableColumn = (where: 'left' | 'right') => {
+    const cell = activeCell;
+    if (!cell?.isConnected || !ref.current?.contains(cell)) return;
+    const row = cell.closest('tr') as HTMLTableRowElement | null;
+    const table = cell.closest('table') as HTMLTableElement | null;
+    if (!row || !table) return;
+    let start = 0;
+    for (const c of Array.from(row.cells)) {
+      if (c === cell) break;
+      start += c.colSpan || 1;
+    }
+    const target = where === 'left' ? start : start + ((cell as HTMLTableCellElement).colSpan || 1);
+    for (const tr of Array.from(table.rows)) {
+      const cells = Array.from(tr.cells);
+      const tag = cells.some((c) => c.tagName === 'TH') ? 'th' : 'td';
+      let colAt = 0;
+      let inserted = false;
+      for (const c of cells) {
+        const span = c.colSpan || 1;
+        if (colAt < target && target < colAt + span) {
+          c.setAttribute('colspan', String(span + 1));
+          inserted = true;
+          break;
+        }
+        if (colAt >= target) {
+          const nc = document.createElement(tag);
+          nc.innerHTML = '&nbsp;';
+          c.before(nc);
+          inserted = true;
+          break;
+        }
+        colAt += span;
+      }
+      if (!inserted) {
+        const nc = document.createElement(tag);
+        nc.innerHTML = '&nbsp;';
+        tr.append(nc);
+      }
+    }
+    focusCell(cell);
+    emit();
+  };
+
+  // The table tools follow the caret: show them while it sits in a <td>/<th>.
+  useEffect(() => {
+    if (!tables) return;
+    const onSelection = () => {
+      const root = ref.current;
+      const sel = window.getSelection();
+      const node = sel?.anchorNode;
+      if (!root || !node || !root.contains(node)) {
+        setActiveCell(null);
+        return;
+      }
+      const el = node.nodeType === 1 ? (node as HTMLElement) : node.parentElement;
+      const cell = el?.closest('td,th') as HTMLElement | null;
+      setActiveCell(cell && root.contains(cell) ? cell : null);
+    };
+    document.addEventListener('selectionchange', onSelection);
+    return () => document.removeEventListener('selectionchange', onSelection);
+  }, [tables]);
 
   // ---- image block: select, caption / wrap / delete -----------------------
   const findFigure = (img: HTMLElement): HTMLElement =>
@@ -937,6 +1125,33 @@ export function RichTextEditor({
         // editor, so this is a no-op in that case.
         restoreSavedSelection();
         document.execCommand('insertHTML', false, html);
+        // A picture dropped into a numbered list item is parked between the two
+        // list halves in the saved/preview/live body (normalizeListsWithFigures).
+        // Apply the same split to the live DOM so Editor shows what Preview and
+        // the reader show, then put the caret after the parked figure.
+        const root = ref.current;
+        if (root && root.querySelector('li figure, li img')) {
+          const before = root.innerHTML;
+          const after = normalizeListsWithFigures(before);
+          if (after !== before) {
+            root.innerHTML = after;
+            const figs = root.querySelectorAll('figure');
+            const fig = figs[figs.length - 1] as HTMLElement | undefined;
+            let target = fig?.nextElementSibling as HTMLElement | null;
+            if (target && (target.tagName === 'OL' || target.tagName === 'UL')) {
+              target = target.querySelector(':scope > li') as HTMLElement | null;
+            }
+            const sel = window.getSelection();
+            if (sel && target) {
+              root.focus();
+              const range = document.createRange();
+              range.selectNodeContents(target);
+              range.collapse(true);
+              sel.removeAllRanges();
+              sel.addRange(range);
+            }
+          }
+        }
         saveSelection();
         emit();
       },
@@ -1196,45 +1411,151 @@ export function RichTextEditor({
         <span className="w-px h-5 bg-gray-200 mx-1" />
         <ToolBtn label="↺" title="Undo" onClick={() => cmd('undo')} />
         <ToolBtn label="↻" title="Redo" onClick={() => cmd('redo')} />
-        <span className="w-px h-5 bg-gray-200 mx-1" />
-        <div className="relative" onMouseDown={(e) => e.stopPropagation()}>
-          <ToolBtn
-            label="▦ Table"
-            title="Insert a table at the caret"
-            onClick={() => { saveSelection(); setTableOpen((v) => !v); setLinkOpen(false); setEmojiOpen(false); setPaletteOpen(false); }}
-          />
-          {tableOpen ? (
-            <div role="dialog" aria-label="Insert table" className="absolute right-0 top-full z-30 mt-1 w-[220px] rounded-xl border border-gray-200 bg-white p-2.5 shadow-lg">
-              <label className="mb-1 block text-[11px] font-medium text-gray-600" htmlFor="manual-table-rows">Rows</label>
-              <input
-                id="manual-table-rows"
-                type="number"
-                min={1}
-                max={20}
-                value={tableRows}
-                onChange={(e) => setTableRows(Number(e.target.value))}
-                onMouseDown={(e) => e.stopPropagation()}
-                className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
+        {tables ? (
+          <>
+            <span className="w-px h-5 bg-gray-200 mx-1" />
+            <div className="relative" onMouseDown={(e) => e.stopPropagation()}>
+              <ToolBtn
+                label="▦ Table"
+                title="Insert a table at the caret (with header rows and merges)"
+                onClick={() => { saveSelection(); setTableOpen((v) => !v); setLinkOpen(false); setEmojiOpen(false); setPaletteOpen(false); }}
               />
-              <label className="mb-1 mt-2 block text-[11px] font-medium text-gray-600" htmlFor="manual-table-cols">Columns</label>
-              <input
-                id="manual-table-cols"
-                type="number"
-                min={1}
-                max={10}
-                value={tableCols}
-                onChange={(e) => setTableCols(Number(e.target.value))}
-                onMouseDown={(e) => e.stopPropagation()}
-                className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
-              />
-              <div className="mt-2 flex items-center justify-end gap-1">
-                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => setTableOpen(false)} className="rounded px-2 py-1 text-xs text-gray-600 hover:bg-gray-100">Cancel</button>
-                <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={insertTable} className="rounded bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700">Insert</button>
-              </div>
+              {tableOpen ? (
+                <div role="dialog" aria-label="Insert table" className="absolute right-0 top-full z-30 mt-1 w-[300px] rounded-xl border border-gray-200 bg-white p-2.5 shadow-lg">
+                  <div className="grid grid-cols-3 gap-2">
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-gray-600">Rows</span>
+                      <input
+                        id="manual-table-rows"
+                        type="number"
+                        min={1}
+                        max={20}
+                        value={tableRows}
+                        onChange={(e) => setTableSize(Number(e.target.value), tableCols)}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-gray-600">Columns</span>
+                      <input
+                        id="manual-table-cols"
+                        type="number"
+                        min={1}
+                        max={10}
+                        value={tableCols}
+                        onChange={(e) => setTableSize(tableRows, Number(e.target.value))}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-gray-600">Header rows</span>
+                      <input
+                        id="manual-table-header-rows"
+                        type="number"
+                        min={0}
+                        max={tableRows}
+                        value={tableHeaderRows}
+                        onChange={(e) => setTableHeaderRows(clampInt(Number(e.target.value), 0, tableRows))}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
+                      />
+                    </label>
+                  </div>
+                  <div className="mt-2">
+                    <div className="mb-1 flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-medium text-gray-600">Merge header/cells — click first, then last</span>
+                      <button
+                        type="button"
+                        disabled={tableMerges.length === 0}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => { setTableMerges([]); setTableAnchor(null); setTableFocus(null); }}
+                        className="text-[11px] text-blue-600 hover:underline disabled:opacity-40"
+                      >
+                        Reset
+                      </button>
+                    </div>
+                    <div className="max-h-40 overflow-auto rounded-lg border border-gray-200 p-1">
+                      <table className="border-collapse">
+                        <tbody>
+                          {Array.from({ length: tableRows }, (_, r) => (
+                            <tr key={r}>
+                              {Array.from({ length: tableCols }, (_, c) => {
+                                const m = mergeAt(r, c);
+                                if (m && (m.r1 !== r || m.c1 !== c)) return null;
+                                const cs = m ? m.c2 - m.c1 + 1 : 1;
+                                const rs = m ? m.r2 - m.r1 + 1 : 1;
+                                const inSel = !!tableRect && r >= tableRect.r1 && r <= tableRect.r2 && c >= tableRect.c1 && c <= tableRect.c2;
+                                const isHeader = r < tableHeaderRows;
+                                return (
+                                  <td key={c} colSpan={cs} rowSpan={rs} className="p-0">
+                                    <button
+                                      type="button"
+                                      disabled={!!m}
+                                      title={m ? 'Merged cell' : `Row ${r + 1}, Column ${c + 1}`}
+                                      onMouseDown={(e) => e.preventDefault()}
+                                      onClick={() => pickTableCell(r, c)}
+                                      className={`h-5 w-6 border text-[10px] ${inSel ? 'border-blue-600 bg-blue-600 text-white' : isHeader ? 'border-gray-300 bg-gray-100 text-gray-500' : 'border-gray-200 bg-white text-gray-400 hover:bg-blue-50'}`}
+                                    >
+                                      {m ? '▦' : ''}
+                                    </button>
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-gray-500">
+                        {tableMerges.length ? `${tableMerges.length} merged` : 'No merge'}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={tableMerges.length === 0}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => { setTableMerges((prev) => prev.slice(0, -1)); setTableAnchor(null); setTableFocus(null); }}
+                          className="rounded px-2 py-1 text-xs text-gray-600 hover:bg-gray-100 disabled:opacity-40"
+                        >
+                          Undo
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canMergeTable}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={mergeSelectedCells}
+                          className="rounded bg-gray-900 px-2 py-1 text-xs font-medium text-white disabled:opacity-40"
+                        >
+                          Merge selected
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mt-2 flex items-center justify-end gap-1">
+                    <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => setTableOpen(false)} className="rounded px-2 py-1 text-xs text-gray-600 hover:bg-gray-100">Cancel</button>
+                    <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={insertTable} className="rounded bg-blue-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-blue-700">Insert</button>
+                  </div>
+                </div>
+              ) : null}
             </div>
-          ) : null}
-        </div>
+          </>
+        ) : null}
       </div>
+      {tables && activeCell ? (
+        <div className="border-b border-emerald-100 bg-emerald-50 px-2 py-1.5 text-xs text-gray-700" aria-label="Table tools">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="shrink-0 font-medium text-emerald-800">▦ Table</span>
+            <ToolBtn label="+ Row ↑" title="ဒီအတန်း အပေါ် အတန်းအသစ် ထည့်ရန်" onClick={() => addTableRow('above')} />
+            <ToolBtn label="+ Row ↓" title="ဒီအတန်း အောက် အတန်းအသစ် ထည့်ရန်" onClick={() => addTableRow('below')} />
+            <ToolBtn label="+ Col ←" title="ဒီကော်လံ ဘယ်ဘက် ကော်လံအသစ် ထည့်ရန်" onClick={() => addTableColumn('left')} />
+            <ToolBtn label="+ Col →" title="ဒီကော်လံ ညာဘက် ကော်လံအသစ် ထည့်ရန်" onClick={() => addTableColumn('right')} />
+            <span className="text-[11px] text-emerald-900/70">Cell တစ်ခုကို နှိပ်ပြီး row / column တိုးပါ</span>
+          </div>
+        </div>
+      ) : null}
       {selectedImg ? (
         <div className="border-b border-blue-100 bg-blue-50 px-2 py-1.5 text-xs text-gray-700" aria-label="ပုံ ကိရိယာများ">
           <div className="flex items-center gap-1.5">
@@ -1294,7 +1615,7 @@ export function RichTextEditor({
         suppressContentEditableWarning
         role="textbox"
         aria-multiline="true"
-        className="px-3 py-2 text-sm text-gray-800 outline-none rich-content"
+        className="px-3 py-2 rich-content text-[15px] leading-7 text-gray-800 outline-none [&_img]:my-3 [&_figure_img]:my-0 [&_img]:max-w-full [&_img]:rounded-lg [&_img]:ring-1 [&_img]:ring-gray-200 [overflow-wrap:anywhere]"
         style={{ minHeight, maxHeight: '60vh', overflowY: 'auto' }}
         onPaste={(e) => {
           if (!onImageFile) return;
@@ -1309,6 +1630,14 @@ export function RichTextEditor({
           const files = imageFilesFrom(e.dataTransfer);
           if (!files.length) return;
           e.preventDefault();
+          // A dropped picture belongs where the pointer is, not at the old caret.
+          const doc = document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null };
+          const range = doc.caretRangeFromPoint?.(e.clientX, e.clientY) ?? null;
+          if (range && ref.current?.contains(range.startContainer)) {
+            const sel = window.getSelection();
+            sel?.removeAllRanges();
+            sel?.addRange(range);
+          }
           queueImageFiles(files);
         }}
         onInput={() => { saveSelection(); emit(); }}

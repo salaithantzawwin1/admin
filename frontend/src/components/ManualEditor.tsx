@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, getToken } from '../api';
 import { Badge, Button, Input, Select } from '../components/ui';
-import { TicketedBody } from '../components/TicketedBody';
+import { ManualBody } from '../components/ManualBody';
 import { fmtDateTime } from '../util/yangonTime';
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -365,7 +365,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
             <div className="mb-1">
               <span className="text-xs font-medium text-gray-600">Content</span>
             </div>
-            <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} links emoji fonts colors fontSizes insertImage onImageFile={(f) => upload(f)} />
+            <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} links emoji fonts colors fontSizes insertImage tables onImageFile={(f) => upload(f)} />
           </div>
           <aside className={`min-w-0 ${layoutMode === 'editor' ? 'hidden' : ''}`} aria-label="Live preview">
               <div className="rounded-lg border border-gray-200 bg-gray-50/60 p-3">
@@ -374,11 +374,11 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                   <Badge color={status === 'PUBLISHED' ? 'green' : 'gray'}>{status === 'PUBLISHED' ? 'Published' : 'Draft'}</Badge>
                 </div>
                 <div className="rounded-md border border-gray-200 bg-white p-3">
-                  <h3 className="text-base font-semibold text-gray-900">{titleMm || titleEn || 'Untitled'}</h3>
-                  {titleEn && titleMm && titleMm !== titleEn ? <p className="mt-0.5 text-xs text-gray-400">{titleEn}</p> : null}
-                  <div className="mt-2">
+                  <h2 className="text-xl font-bold tracking-tight text-gray-900">{titleMm || titleEn || 'Untitled'}</h2>
+                  {titleEn && titleMm && titleMm !== titleEn ? <div className="mt-0.5 text-sm text-gray-500">{titleEn}</div> : null}
+                  <div>
                     {body.trim() ? (
-                      <TicketedBody html={body} />
+                      <ManualBody html={body} />
                     ) : (
                       <p className="text-sm text-gray-400">Preview တွင် ဘာမှ မရှိသေးပါ</p>
                     )}

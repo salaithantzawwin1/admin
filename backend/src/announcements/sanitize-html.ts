@@ -228,18 +228,17 @@ function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFo
 const ALIGNABLE = new Set(['p', 'div', 'h2', 'h3', 'li', 'figure', 'figcaption', 'td', 'th']);
 
 /**
- * A manual font may sit on a paragraph or heading and carry into its inline
- * children — but not on a figure/caption: the caption keeps the page font,
- * and a float/width figure must not inherit a stray stack. Same gate as
- * `clear`: `images` on, `p`/`div` only.
+ * A manual font may sit on a block, a table cell, or a <span> run — but not on
+ * a figure/caption: the caption keeps the page font, and a float/width figure
+ * must not inherit a stray stack. Gated by fonts on.
  */
-const FONT_TAGS = new Set(['p', 'div', 'h2', 'h3', 'li']);
+const FONT_TAGS = new Set(['p', 'div', 'h2', 'h3', 'li', 'span', 'td', 'th']);
 
-/** A manual font color may sit on a paragraph/heading (block) or a <span>. */
-const COLOR_TAGS = new Set(['p', 'div', 'h2', 'h3', 'li', 'span']);
+/** A manual font color may sit on a block, table cell, or a <span>. */
+const COLOR_TAGS = new Set(['p', 'div', 'h2', 'h3', 'li', 'span', 'td', 'th']);
 
-/** A chosen font size may sit on a paragraph/heading (block) or a <span>. */
-const SIZE_TAGS = new Set(['p', 'div', 'h2', 'h3', 'li', 'span']);
+/** A chosen font size may sit on a block, table cell, or a <span>. */
+const SIZE_TAGS = new Set(['p', 'div', 'h2', 'h3', 'li', 'span', 'td', 'th']);
 
 /** Which optional features one body may carry (see SanitizeOptions). */
 interface Features {
@@ -266,6 +265,19 @@ function safeOlStart(tag: string): string {
   return n >= 1 && n <= 999 ? ` start="${n}"` : '';
 }
 
+/**
+ * Merged table cells (the manual editor's header merge): colspan 1…10,
+ * rowspan 1…20. Rebuilt from digits only; a value of 1 is the default and is
+ * dropped, and anything outside the range or non-numeric is ignored.
+ */
+function safeTableSpan(tag: string, name: 'colspan' | 'rowspan'): string {
+  const raw = pickAttr(tag, name);
+  if (!/^\d+$/.test(raw)) return '';
+  const n = Number(raw);
+  const max = name === 'colspan' ? 10 : 20;
+  return n >= 2 && n <= max ? ` ${name}="${n}"` : '';
+}
+
 /** Rebuild one `<…>` run: allow-listed tag or nothing at all. */
 function renderTag(tag: string, f: Features): string {
   const parsed = /^<\s*(\/?)\s*([a-zA-Z][a-zA-Z0-9]*)/.exec(tag);
@@ -289,13 +301,16 @@ function renderTag(tag: string, f: Features): string {
       : name === 'a'
         ? safeAnchorAttributes(tag)
         : ALIGNABLE.has(name) || COLOR_TAGS.has(name) || SIZE_TAGS.has(name)
-          ? safeStyle(
-            tag,
-            f.images && name === 'figure',
-            f.images && (name === 'p' || name === 'div'),
-            f.fonts && FONT_TAGS.has(name),
-            f.colors && COLOR_TAGS.has(name),
-            f.fontSizes && SIZE_TAGS.has(name),
+          ? (name === 'th' || name === 'td'
+              ? safeTableSpan(tag, 'colspan') + safeTableSpan(tag, 'rowspan')
+              : '') +
+            safeStyle(
+              tag,
+              f.images && name === 'figure',
+              f.images && (name === 'p' || name === 'div'),
+              f.fonts && FONT_TAGS.has(name),
+              f.colors && COLOR_TAGS.has(name),
+              f.fontSizes && SIZE_TAGS.has(name),
               f.images && name === 'figure',
             )
           : '';
