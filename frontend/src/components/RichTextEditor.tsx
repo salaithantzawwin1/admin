@@ -808,39 +808,60 @@ export function RichTextEditor({
     const row = cell.closest('tr') as HTMLTableRowElement | null;
     const table = cell.closest('table') as HTMLTableElement | null;
     if (!row || !table) return;
-    let start = 0;
-    for (const c of Array.from(row.cells)) {
-      if (c === cell) break;
-      start += c.colSpan || 1;
-    }
-    const target = where === 'left' ? start : start + ((cell as HTMLTableCellElement).colSpan || 1);
-    for (const tr of Array.from(table.rows)) {
-      const cells = Array.from(tr.cells);
-      const tag = cells.some((c) => c.tagName === 'TH') ? 'th' : 'td';
-      let colAt = 0;
-      let inserted = false;
-      for (const c of cells) {
-        const span = c.colSpan || 1;
-        if (colAt < target && target < colAt + span) {
-          c.setAttribute('colspan', String(span + 1));
-          inserted = true;
-          break;
+    // Work out each cell's real column in the grid, counting rowspans that
+    // come down from rows above. Without this, a cell in a lower row looked
+    // one column further left than it really is when a header had rowspan.
+    const rowsArr = Array.from(table.rows);
+    const layout = rowsArr.map(() => [] as { cell: HTMLTableCellElement; start: number; span: number }[]);
+    const occ = rowsArr.map(() => [] as Array<{ cell: HTMLTableCellElement; start: number; span: number } | undefined>);
+    rowsArr.forEach((tr, r) => {
+      let c = 0;
+      for (const cEl of Array.from(tr.cells)) {
+        while (occ[r][c]) c++;
+        const cs = cEl.colSpan || 1;
+        const rs = cEl.rowSpan || 1;
+        const pos = { cell: cEl, start: c, span: cs };
+        layout[r].push(pos);
+        for (let dr = 0; dr < rs && r + dr < rowsArr.length; dr++) {
+          for (let dc = 0; dc < cs; dc++) occ[r + dr][c + dc] = pos;
         }
-        if (colAt >= target) {
-          const nc = document.createElement(tag);
-          nc.innerHTML = '&nbsp;';
-          c.before(nc);
-          inserted = true;
-          break;
+        c += cs;
+      }
+    });
+    const activeRowIdx = rowsArr.indexOf(row);
+    const activePos = layout[activeRowIdx]?.find((p) => p.cell === cell);
+    if (!activePos) return;
+    const target = where === 'left' ? activePos.start : activePos.start + activePos.span;
+    const makeCell = (tr: HTMLTableRowElement) => {
+      const tag = Array.from(tr.cells).some((c) => c.tagName === 'TH') ? 'th' : 'td';
+      const nc = document.createElement(tag);
+      nc.innerHTML = '&nbsp;';
+      return nc;
+    };
+    rowsArr.forEach((tr, r) => {
+      const cover = occ[r]?.[target];
+      if (cover) {
+        const own = cover.cell.parentElement === tr;
+        if (own) {
+          if (target > cover.start) {
+            cover.cell.colSpan = cover.span + 1;
+            return;
+          }
+          cover.cell.before(makeCell(tr));
+          return;
         }
-        colAt += span;
+        // a cell from a higher row (rowspan) covers this column: its own row
+        // widens it, so only rows that start after it need a new cell
+        if (cover.start < target) return;
       }
-      if (!inserted) {
-        const nc = document.createElement(tag);
-        nc.innerHTML = '&nbsp;';
-        tr.append(nc);
-      }
-    }
+      const before = Array.from(tr.cells).find((c) => {
+        const p = layout[r].find((x) => x.cell === c);
+        return !!p && p.start > target;
+      });
+      const nc = makeCell(tr);
+      if (before) before.before(nc);
+      else tr.append(nc);
+    });
     focusCell(cell);
     emit();
   };
