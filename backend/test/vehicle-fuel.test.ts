@@ -121,7 +121,7 @@ function makeEnv(opts: { perms?: string[] } = {}) {
   const numbering = numberingStub();
   const permissions: any = { forUser: async () => opts.perms ?? ['pettycash.manage'] };
 
-  const spending = new SpendingService(prisma, audit, numbering);
+  const spending = new SpendingService(prisma, audit, numbering, permissions);
   const fleet = new FleetService(
     prisma, audit, {} as any, {} as any,
     { notify: async () => ({}) } as any,

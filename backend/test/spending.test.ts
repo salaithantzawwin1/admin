@@ -151,9 +151,12 @@ function makeEnv() {
   return { prisma, numbering, audit, items, pettyCash, costs, records, stockTx, audits, fills };
 }
 
-function svc(env: ReturnType<typeof makeEnv>) {
-  // ctor: prisma, audit, numbering
-  return new SpendingService(env.prisma, env.audit, env.numbering);
+const ALL_SPEND_PERMS = ['pettycash.manage', 'inventory.manage', 'fleet.manage', 'assets.manage'];
+
+function svc(env: ReturnType<typeof makeEnv>, perms: string[] = ALL_SPEND_PERMS) {
+  // ctor: prisma, audit, numbering, permissions
+  const permissions: any = { forUser: async () => perms };
+  return new SpendingService(env.prisma, env.audit, env.numbering, permissions);
 }
 
 const SpendingService = require('../src/spending/spending.service').SpendingService;
@@ -460,6 +463,70 @@ const SpendingService = require('../src/spending/spending.service').SpendingServ
     assert.ok(/without an amount|already recorded/.test(err.message), `refused for money reason: ${err.message}`);
     assert.strictEqual(env.pettyCash.length, 1, 'no second money row');
     assert.strictEqual(env.stockTx.length, 0, 'no stock move');
+  });
+
+  await test('a spend paid from petty cash needs pettycash.manage (assets.manage alone is refused)', async () => {
+    const env = makeEnv();
+    let err: any = null;
+    await svc(env, ['assets.manage']).create({
+      date: '2026-12-15', amount: 5000, payee: 'Shop A', description: 'Paper', paidFrom: 'PETTY_CASH',
+    }, ACTOR).catch((e: any) => { err = e; });
+    assert.ok(err && /pettycash\.manage/.test(err.message), `refused: ${err && err.message}`);
+    assert.strictEqual(err.getStatus ? err.getStatus() : 403, 403, '403 Forbidden');
+    assert.strictEqual(env.pettyCash.length, 0, 'no petty-cash row written');
+    // already paid (OTHER) writes no ledger row — asset rights alone suffice
+    await svc(env, ['assets.manage']).create({
+      date: '2026-12-15', amount: 5000, payee: 'Shop A', description: 'Paper', paidFrom: 'OTHER', assetId: 'a-1',
+    }, ACTOR);
+    assert.strictEqual(env.pettyCash.length, 0, 'no ledger row for OTHER');
+    assert.strictEqual(env.costs.length, 1, 'asset cost written without petty-cash rights');
+  });
+
+  await test('stock parts need inventory.manage (petty-cash rights alone are refused)', async () => {
+    const env = makeEnv();
+    const today = new Date().toISOString().slice(0, 10);
+    let err: any = null;
+    await svc(env, ['pettycash.manage', 'assets.manage']).create({
+      date: today, assetId: 'a-1', stockLines: [{ itemId: 'i-1', quantity: 1 }],
+    }, ACTOR).catch((e: any) => { err = e; });
+    assert.ok(err && /inventory\.manage/.test(err.message), `stock issue refused: ${err && err.message}`);
+    assert.strictEqual(err.getStatus ? err.getStatus() : 403, 403, '403 Forbidden');
+    assert.strictEqual(env.stockTx.length, 0, 'no stock move');
+    err = null;
+    await svc(env, ['pettycash.manage', 'assets.manage']).create({
+      date: today, purchaseLines: [{ itemId: 'i-1', quantity: 2, unitPrice: 1000 }],
+    }, ACTOR).catch((e: any) => { err = e; });
+    assert.ok(err && /inventory\.manage/.test(err.message), `stock purchase refused: ${err && err.message}`);
+    assert.strictEqual(env.stockTx.length, 0, 'no purchase move');
+    assert.strictEqual(env.pettyCash.length, 0, 'no money row either');
+    // a purchase paid from petty cash needs both rights; both together write it
+    await svc(env, ['pettycash.manage', 'inventory.manage']).create({
+      date: today, purchaseLines: [{ itemId: 'i-1', quantity: 2, unitPrice: 1000 }],
+    }, ACTOR);
+    assert.strictEqual(env.stockTx.length, 1, 'purchase written with inventory rights');
+    assert.strictEqual(env.pettyCash.length, 1, 'money row written with petty-cash rights');
+  });
+
+  await test('a fuel fill needs fleet rights (or petty cash rights) — assets.manage alone is refused', async () => {
+    const env = makeEnv();
+    (env.prisma as any).vehicle = {
+      findUnique: async ({ where }: any) => ({ id: where.id, vehicleNo: 'YGN-7777', currentMileage: 100000 }),
+    };
+    (env.prisma as any).vehicle.update = async () => ({});
+    const fill = { date: '2026-12-15', amount: 15000, paidFrom: 'OTHER', fuel: { vehicleId: 'v-1', litres: 10 } };
+    let err: any = null;
+    await svc(env, ['assets.manage']).create(fill, ACTOR).catch((e: any) => { err = e; });
+    assert.ok(err && /fleet\.manage/.test(err.message), `refused: ${err && err.message}`);
+    assert.strictEqual(err.getStatus ? err.getStatus() : 403, 403, '403 Forbidden');
+    assert.strictEqual(env.fills.length, 0, 'no fuel fill written');
+    // fleet.manage alone records the fill (paid OTHER → no petty-cash row)
+    await svc(env, ['fleet.manage']).create(fill, ACTOR);
+    assert.strictEqual(env.fills.length, 1, 'fill written with fleet rights');
+    // pettycash.manage also covers a fill paid from petty cash
+    await svc(env, ['pettycash.manage']).create({
+      date: '2026-12-15', amount: 15000, paidFrom: 'PETTY_CASH', fuel: { vehicleId: 'v-1', litres: 20 },
+    }, ACTOR);
+    assert.strictEqual(env.fills.length, 2, 'fill written with petty-cash rights');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

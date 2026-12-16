@@ -1,8 +1,10 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { NumberingService } from '../numbering/numbering.service';
+import { PermissionsService } from '../auth/permissions.service';
+import { PERMISSIONS } from '../auth/permissions';
 import { Actor } from '../org/org.service';
 
 /** What the money bought — mirrors the asset cost ledger's kinds. */
@@ -46,7 +48,34 @@ export class SpendingService {
     private prisma: PrismaService,
     private audit: AuditService,
     private numbering: NumberingService,
+    private permissions: PermissionsService,
   ) {}
+
+  /**
+   * Per-part permission check (plan §၆ ခ). The controller gate only asks for
+   * money OR asset rights, so each part this submission would write is
+   * re-checked here, before any number is allocated:
+   *  - petty-cash ledger row → pettycash.manage
+   *  - stock issue / purchase → inventory.manage
+   *  - vehicle fuel fill → fleet.manage or pettycash.manage (the same pair
+   *    FleetService.addVehicleFuelFill accepts for a standalone fill)
+   */
+  private async assertPartPermissions(
+    actor: Actor,
+    parts: { pettyCash: boolean; stock: boolean; fuel: boolean },
+  ) {
+    if (!parts.pettyCash && !parts.stock && !parts.fuel) return;
+    const mine = await this.permissions.forUser(actor.userId);
+    if (parts.pettyCash && !mine.includes(PERMISSIONS.PETTYCASH_MANAGE)) {
+      throw new ForbiddenException('Petty cash rights (pettycash.manage) are needed to pay a spend from petty cash');
+    }
+    if (parts.stock && !mine.includes(PERMISSIONS.INVENTORY_MANAGE)) {
+      throw new ForbiddenException('Inventory rights (inventory.manage) are needed to move stock in a spend entry');
+    }
+    if (parts.fuel && !(mine.includes(PERMISSIONS.FLEET_MANAGE) || mine.includes(PERMISSIONS.PETTYCASH_MANAGE))) {
+      throw new ForbiddenException('Fleet rights (fleet.manage) are needed to record a vehicle fuel fill');
+    }
+  }
 
   /**
    * The one spend this submission would repeat, if it is already recorded:
@@ -214,6 +243,14 @@ export class SpendingService {
     if (money > 0 && !(COST_KINDS as readonly string[]).includes(costKind)) {
       throw new BadRequestException(`Unknown cost kind "${data.costKind}" (${COST_KINDS.join(', ')})`);
     }
+
+    // per-part permissions: the money row, the stock move and the fuel fill
+    // each need their own right — checked before anything is allocated or written
+    await this.assertPartPermissions(actor, {
+      pettyCash: paidFrom === 'PETTY_CASH' && money > 0,
+      stock: stockLines.length > 0 || purchaseLines.length > 0,
+      fuel: !!fuel,
+    });
 
     // references are resolved up front so a bad id fails before anything is written
     let asset: { id: string; assetCode: string; name: string } | null = null;
