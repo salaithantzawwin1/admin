@@ -188,9 +188,8 @@ export default function Maintenance() {
   // Edit-only: new service records are created on Spend Entry. An emptied
   // field must be cleared (null), not skipped — `undefined` would mean
   // "leave unchanged" to the API.
-  const saveRecord = async () => {
+  const saveRecord = () => {
     if (!recordForm?.id) return;
-    setError(null);
     const blankable = (v: string) => v.trim() || null;
     const body: Record<string, unknown> = {
       // the asset a service belongs to never changes: the update DTO rejects
@@ -210,11 +209,21 @@ export default function Maintenance() {
       nextDueDate: recordForm.nextDueDate || null,
       note: blankable(recordForm.note),
     };
+    void sendRecord(body);
+  };
+
+  /** One PATCH for the record; a duplicate refusal is stored for the dialog. */
+  const sendRecord = async (body: Record<string, unknown>): Promise<unknown> => {
+    if (!recordForm?.id) return null;
+    setError(null);
     try {
       await api(`/maintenance/records/${recordForm.id}`, { method: 'PATCH', body });
+      setRecordDupBody(null);
+      setRecordDupMessage('');
       setRecordForm(null);
       toast('Service record updated');
       await load();
+      return null;
     } catch (e) {
       if (isDuplicateError(e)) {
         setRecordDupMessage(duplicateDialogText(e));
@@ -222,26 +231,16 @@ export default function Maintenance() {
       } else {
         setError(e instanceof Error ? e.message : 'Failed to save the record');
       }
+      return e;
     }
   };
 
   /** Confirm path: re-send the refused edit once, with the repeat allowed. */
   const resubmitRecordDuplicate = async () => {
     if (!recordForm || !recordDupBody) return;
-    try {
-      await api(`/maintenance/records/${recordForm.id}`, { method: 'PATCH', body: { ...recordDupBody, allowDuplicate: true } });
-      setRecordDupBody(null);
-      setRecordDupMessage('');
-      setRecordForm(null);
-      toast('Service record updated');
-      await load();
-    } catch (e) {
-      if (isDuplicateError(e)) {
-        setRecordDupMessage(duplicateDialogText(e));
-      } else {
-        throw e;
-      }
-    }
+    const err = await sendRecord({ ...recordDupBody, allowDuplicate: true });
+    // a repeat refusal updates the dialog text; any other error stays in the dialog
+    if (err && !isDuplicateError(err)) throw err;
   };
 
   const saveSchedule = async () => {
@@ -567,7 +566,7 @@ export default function Maintenance() {
           </p>
           <div className="flex justify-end gap-2 mt-4">
             <Button variant="ghost" onClick={() => setRecordForm(null)}>Cancel</Button>
-            <Button onClick={() => void saveRecord()}>Save</Button>
+            <Button onClick={saveRecord}>Save</Button>
           </div>
         </Modal>
       )}

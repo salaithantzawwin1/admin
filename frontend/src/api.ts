@@ -134,13 +134,19 @@ export function duplicateDialogText(e: unknown): string {
   const afterColon = raw.includes(':') ? raw.slice(raw.indexOf(':') + 1) : '';
   const detail = afterColon.trim()
     .replace(/\. If the units were handed over again, submit again with.*$/, '')
-    .replace(/\. If it is a genuinely separate.*$/, '') ?? '';
+    .replace(/\. If it is a genuinely separate.*$/, '');
   const head = raw.split(':')[0] ?? '';
   // stock issues: "…the same stock issue already recorded: 2 x ITM-… today"
   if (/stock issue/i.test(head)) {
     return detail
       ? `This stock issue is already on file: ${detail}. Issue it again only if these units were truly handed over a second time today.`
       : `This stock issue is already on file. Issue it again only if these units were truly handed over a second time today.`;
+  }
+  // maintenance create: "the same service already recorded as MRC-\u2026"
+  if (/same service/i.test(head)) {
+    return detail
+      ? `This service record is already on file: ${detail}. Record it again only if this is a new, separate job.`
+      : `This service record is already on file. Record it again only if this is a new, separate job.`;
   }
   const noun = /fuel fill/i.test(head) ? 'fuel fill' : 'spend';
   return detail
