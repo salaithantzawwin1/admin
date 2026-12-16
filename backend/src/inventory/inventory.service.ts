@@ -1264,7 +1264,7 @@ export class InventoryService {
         const available = Math.max(0, i.balance - held);
         const target = i.reorderLevel ?? (i.minStock > 0 ? i.minStock * 3 : null);
         if (target === null || available > target) return null;
-        const suggestedQty = Math.max(target - available, i.minStock, 1);
+        const suggestedQty = Math.max(target - available, 1);
         const lastUnitPrice = i.lastUnitPrice !== null ? Number(i.lastUnitPrice) : null;
         return {
           itemId: i.id, code: i.code, name: i.name, unit: i.unit,
