@@ -904,7 +904,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   // list controls — status chips, priority filter, search
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'LIVE' | 'PUBLISHED' | 'DRAFT' | 'SCHEDULED' | 'EXPIRED'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'LIVE' | 'PUBLISHED' | 'DRAFT' | 'SCHEDULED' | 'EXPIRED'>('LIVE');
   const [priorityFilter, setPriorityFilter] = useState('ALL');
   const [search, setSearch] = useState('');
   const [searchDebounced, setSearchDebounced] = useState('');
@@ -1303,27 +1303,30 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
   const chipCount = (key: string) =>
     statusCounts ? (statusCounts[key] ?? 0) : key === 'ALL' ? total : items.filter((a) => a.status === key).length;
   const statusChips: { key: typeof statusFilter; label: string; count: number }[] = [
-    { key: 'ALL', label: 'All', count: chipCount('ALL') },
     { key: 'LIVE', label: 'Live', count: chipCount('LIVE') },
+    { key: 'ALL', label: 'All', count: chipCount('ALL') },
     { key: 'PUBLISHED', label: 'Published', count: chipCount('PUBLISHED') },
     { key: 'DRAFT', label: 'Drafts', count: chipCount('DRAFT') },
     { key: 'SCHEDULED', label: 'Scheduled', count: chipCount('SCHEDULED') },
     { key: 'EXPIRED', label: 'Expired', count: chipCount('EXPIRED') },
   ];
-  const hasActiveFilter = statusFilter !== 'ALL' || priorityFilter !== 'ALL' || search.trim() !== '';
+  // LIVE is the default view, so it alone does not count as a filter.
+  const hasActiveFilter = statusFilter !== 'LIVE' || priorityFilter !== 'ALL' || search.trim() !== '';
 
   return (
     <>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
         <p className="text-xs text-gray-500">
           {total === 0
-            ? 'No notices yet'
+            ? (statusFilter === 'LIVE' ? 'No live notices' : 'No notices yet')
             : `${total} notice${total === 1 ? '' : 's'}`}
         </p>
         <Button onClick={() => openCreate()} className="!bg-[#c5a017] hover:!bg-[#a98613]">+ New announcement</Button>
       </div>
 
-      {total === 0 && !hasActiveFilter && <Empty label="No announcements yet" />}
+      {total === 0 && !hasActiveFilter && (
+        <Empty label={statusFilter === 'LIVE' ? 'No live announcements' : 'No announcements yet'} />
+      )}
 
       {(total > 0 || hasActiveFilter) && (
         <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -1384,7 +1387,7 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
           </div>
           <button
             className="mt-3 rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
-            onClick={() => { setStatusFilter('ALL'); setPriorityFilter('ALL'); setSearch(''); }}
+            onClick={() => { setStatusFilter('LIVE'); setPriorityFilter('ALL'); setSearch(''); }}
           >
             Clear filters
           </button>
