@@ -198,7 +198,6 @@ html::-webkit-scrollbar-thumb:hover {
 .rich-content table:has(> colgroup) { table-layout: fixed; }
 .rich-content th, .rich-content td { border: 1px solid #d1d5db; padding: 0.35em 0.6em; text-align: left; vertical-align: top; }
 .rich-content th { background: #f3f4f6; font-weight: 600; }
-.rich-content colgroup + tbody > tr, .rich-content colgroup + tr { min-height: 32px; }
 
 /* Text the editor put below a picture (clear: both) starts under the picture, full width. */
 .rich-content p[style*="clear: both"] { clear: both; }

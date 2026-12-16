@@ -852,8 +852,6 @@ export function RichTextEditor({
     setActiveCell(cell);
   };
 
-  const tableColCount = (table: HTMLTableElement) => buildTableGrid(table).colCount;
-
   // ---- table resize handles (manual only) ----------------------------------
   const placeTableBox = (cell: HTMLElement | null) => {
     const wrap = wrapRef.current;
@@ -869,7 +867,6 @@ export function RichTextEditor({
     }
     setTableBox({ left: cr.left - wr.left, top: cr.top - wr.top, width: cr.width, height: cr.height });
   };
-  const syncTableBox = () => placeTableBox(activeCell);
 
   const addTableRow = (where: 'above' | 'below') => {
     const cell = activeCell;
@@ -877,9 +874,29 @@ export function RichTextEditor({
     const row = cell.closest('tr') as HTMLTableRowElement | null;
     const table = cell.closest('table') as HTMLTableElement | null;
     if (!row || !table) return;
-    const cols = tableColCount(table);
+    const { rows, layout, colCount } = buildTableGrid(table);
+    const rowIdx = rows.indexOf(row);
+    const insertIdx = rowIdx + (where === 'below' ? 1 : 0);
+    // Rowspans from rows above can already cover columns in the new row.
+    // Extend those spans so they keep covering the original rows below the
+    // insertion point, and leave their columns out of the new row.
+    const covered = new Set<number>();
+    for (let r = 0; r < insertIdx; r++) {
+      for (const p of layout[r]) {
+        if (r + p.rowSpan > insertIdx) {
+          for (let c = p.start; c < p.start + p.span; c++) covered.add(c);
+        }
+      }
+    }
+    if (covered.size >= colCount) return;
+    for (let r = 0; r < insertIdx; r++) {
+      for (const p of layout[r]) {
+        if (r + p.rowSpan > insertIdx) p.cell.rowSpan = p.rowSpan + 1;
+      }
+    }
     const tr = document.createElement('tr');
-    for (let i = 0; i < cols; i++) {
+    for (let c = 0; c < colCount; c++) {
+      if (covered.has(c)) continue;
       const td = document.createElement('td');
       td.innerHTML = '&nbsp;';
       tr.append(td);
@@ -889,6 +906,7 @@ export function RichTextEditor({
     const first = tr.cells[0] as HTMLElement | undefined;
     if (first) focusCell(first);
     emit();
+    placeTableBox(first ?? null);
   };
 
   const addTableColumn = (where: 'left' | 'right') => {
@@ -1234,8 +1252,11 @@ export function RichTextEditor({
     const fig = findFigure(selectedImg);
     const cur = fig.style.float;
     if (cur === 'left' || cur === 'right') {
+      // A floated picture can still be 100% wide (the width slider allows it).
+      // Re-apply the float so the beside paragraph has room for text.
+      const floated = applyFloatStyle(cur);
       selectImage(null);
-      focusBesideText(fig);
+      if (floated) focusBesideText(floated);
       return;
     }
     const floated = applyFloatStyle('left');
