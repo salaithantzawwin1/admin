@@ -237,7 +237,7 @@ export default function Maintenance() {
 
   /** Confirm path: re-send the refused edit once, with the repeat allowed. */
   const resubmitRecordDuplicate = async () => {
-    if (!recordForm || !recordDupBody) return;
+    if (!recordDupBody) return;
     const err = await sendRecord({ ...recordDupBody, allowDuplicate: true });
     // a repeat refusal updates the dialog text; any other error stays in the dialog
     if (err && !isDuplicateError(err)) throw err;

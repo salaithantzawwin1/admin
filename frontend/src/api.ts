@@ -142,12 +142,6 @@ export function duplicateDialogText(e: unknown): string {
       ? `This stock issue is already on file: ${detail}. Issue it again only if these units were truly handed over a second time today.`
       : `This stock issue is already on file. Issue it again only if these units were truly handed over a second time today.`;
   }
-  // maintenance create: "the same service already recorded as MRC-\u2026"
-  if (/same service/i.test(head)) {
-    return detail
-      ? `This service record is already on file: ${detail}. Record it again only if this is a new, separate job.`
-      : `This service record is already on file. Record it again only if this is a new, separate job.`;
-  }
   const noun = /fuel fill/i.test(head) ? 'fuel fill' : 'spend';
   return detail
     ? `This ${noun} is already on file: ${detail}. Record it again only if this is a new, separate ${noun}.`
