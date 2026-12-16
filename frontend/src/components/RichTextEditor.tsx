@@ -1873,109 +1873,116 @@ export function RichTextEditor({
       ) : null}
       {selectedImg ? (
         <div className="border-b border-blue-100 bg-blue-50 px-3 py-2.5 text-xs text-gray-700 max-sm:sticky max-sm:top-0 max-sm:z-20" aria-label="ပုံ ကိရိယာများ">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-white px-2 py-1 font-semibold text-blue-800 ring-1 ring-blue-200">🖼 ပုံ</span>
-            <input
-              key={selectedImg.dataset.srcPath ?? selectedImg.src}
-              type="text"
-              defaultValue={selectedImg.alt || selectedImg.closest('figure')?.querySelector('figcaption')?.textContent || ''}
-              placeholder="ပုံအောက် Caption စာ ရေးပါ — ဥပမာ: QR Code"
-              aria-label="Caption"
-              className="min-w-[140px] flex-1 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-gray-800 placeholder:text-gray-400 focus:border-blue-400 focus:outline-none"
-              onMouseDown={(e) => e.stopPropagation()}
-              onChange={(e) => setCaption(e.target.value)}
-            />
-            <button
-              type="button"
-              title="ပုံ ရွေးချယ်မှုကို ပိတ်ရန် (Escape လည်း ရသည်)"
-              aria-label="ပုံ ရွေးချယ်မှု ပိတ်ရန်"
-              className="shrink-0 rounded-md px-2 py-1.5 text-gray-500 hover:bg-blue-100 hover:text-gray-800"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => selectImage(null)}
-            >
-              ✕
-            </button>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-            <div className="flex items-center gap-1.5">
-              <span className="shrink-0 font-medium text-blue-800">စာပတ်</span>
-              {([
-                { key: 'left' as const, label: '⬅ ဘယ်', title: 'ပုံကို ဘယ်ဘက်မှာ ထားပြီး စာကို ပုံဘေးမှာ ရိုက်ရန်' },
-                { key: 'center' as const, label: '⬌ အလယ်', title: 'ပုံကို အလယ်မှာ ထားရန်' },
-                { key: 'right' as const, label: 'ညာ ➡', title: 'ပုံကို ညာဘက်မှာ ထားပြီး စာကို ပုံဘေးမှာ ရိုက်ရန်' },
-              ]).map((b) => (
-                <button
-                  key={b.key}
-                  type="button"
-                  aria-pressed={selectedFloat === b.key}
-                  title={b.title}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => (b.key === 'center' ? setFloat(null) : setFloat(b.key))}
-                  className={`rounded-md border px-2 py-1 text-xs font-medium transition-colors ${selectedFloat === b.key ? 'border-blue-600 bg-blue-600 text-white shadow-sm' : 'border-blue-200 bg-white text-blue-800 hover:bg-blue-100'}`}
-                >
-                  {b.label}
-                </button>
-              ))}
-            </div>
-            <span className="hidden h-5 w-px bg-blue-200 sm:inline-block" />
-            <button
-              type="button"
-              title="ပုံဘေးမှာ စာရိုက်ရန် စာပိုဒ်ကို ဖွင့်ပြီး စာရိုက်နိုင်အောင် လုပ်ရန်"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={startBesideText}
-              className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 active:bg-blue-800"
-            >
-              ✍ ပုံဘေးမှာ စာရိုက်ရန်
-            </button>
-            <button
-              type="button"
-              title="ပုံအောက်၌ စာအသစ် ပြန်စရန် — ပုံဘေးတွင် ပတ်နေသော စာကို ပုံအောက်သို့ ဆင်းစေရန်"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={restartTextBelow}
-              className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-white px-2 py-1.5 text-xs font-medium text-blue-800 hover:bg-blue-100"
-            >
-              ⏎ ပုံအောက် စာရိုက်ရန်
-            </button>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-            <div className="flex items-center gap-1.5">
-              <span className="font-medium text-blue-800">အကျယ်</span>
+          <div className="rounded-lg border border-blue-200 bg-white p-2.5 shadow-sm">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-blue-50 px-2 py-1 font-semibold text-blue-800 ring-1 ring-blue-200">🖼 ပုံ</span>
               <input
-                type="range"
-                min={10}
-                max={100}
-                step={5}
-                value={currentWidth()}
-                aria-label="Image width percent"
-                className="w-28 accent-blue-600"
+                key={selectedImg.dataset.srcPath ?? selectedImg.src}
+                type="text"
+                defaultValue={selectedImg.alt || selectedImg.closest('figure')?.querySelector('figcaption')?.textContent || ''}
+                placeholder="ပုံအောက် Caption စာ (ဥပမာ: QR Code)"
+                aria-label="Caption"
+                className="min-w-0 flex-1 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-gray-800 placeholder:text-gray-400 focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100"
                 onMouseDown={(e) => e.stopPropagation()}
-                onChange={(e) => setWidth(Number(e.target.value))}
+                onChange={(e) => setCaption(e.target.value)}
               />
-              <span className="w-10 rounded-md bg-white px-1 py-0.5 text-right font-medium tabular-nums text-blue-800 ring-1 ring-blue-200">{currentWidth()}%</span>
               <button
                 type="button"
-                title="အပြည့် အကျယ် ပြန်ထားရန်"
+                title="ပုံ ရွေးချယ်မှုကို ပိတ်ရန် (Escape လည်း ရသည်)"
+                aria-label="ပုံ ရွေးချယ်မှု ပိတ်ရန်"
+                className="shrink-0 rounded-md p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => setWidth(100)}
-                className="rounded-md border border-blue-200 bg-white px-2 py-1 text-xs font-medium text-blue-800 hover:bg-blue-100"
+                onClick={() => selectImage(null)}
               >
-                100%
+                ✕
               </button>
             </div>
-            <span className="hidden h-5 w-px bg-blue-200 sm:inline-block" />
-            <button
-              type="button"
-              title="ပုံကို ဖျက်ရန်"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={deleteImage}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50"
-            >
-              🗑 ဖျက်ရန်
-            </button>
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-blue-100 pt-2.5">
+              <div className="flex items-center gap-1.5">
+                <span className="shrink-0 font-medium text-gray-600">ပုံနေရာ</span>
+                <div className="inline-flex overflow-hidden rounded-md border border-blue-200 bg-white" role="group" aria-label="ပုံ တည်နေရာ">
+                  {([
+                    { key: 'left' as const, label: '⬅ ဘယ်', title: 'ပုံကို ဘယ်ဘက်မှာ ထားပြီး စာကို ပုံဘေးမှာ ရိုက်ရန်' },
+                    { key: 'center' as const, label: '⬌ အလယ်', title: 'ပုံကို အလယ်မှာ ထားရန်' },
+                    { key: 'right' as const, label: 'ညာ ➡', title: 'ပုံကို ညာဘက်မှာ ထားပြီး စာကို ပုံဘေးမှာ ရိုက်ရန်' },
+                  ]).map((b) => (
+                    <button
+                      key={b.key}
+                      type="button"
+                      aria-pressed={selectedFloat === b.key}
+                      title={b.title}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => (b.key === 'center' ? setFloat(null) : setFloat(b.key))}
+                      className={`border-r border-blue-200 px-2.5 py-1.5 text-xs font-medium transition-colors last:border-r-0 ${selectedFloat === b.key ? 'bg-blue-600 text-white shadow-sm' : 'bg-white text-blue-800 hover:bg-blue-50'}`}
+                    >
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <span className="hidden h-5 w-px bg-blue-100 sm:inline-block" />
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  title="ပုံဘေးမှာ စာရိုက်ရန် စာပိုဒ်ကို ဖွင့်ပြီး စာရိုက်နိုင်အောင် လုပ်ရန်"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={startBesideText}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 active:bg-blue-800"
+                >
+                  ✍ ပုံဘေးမှာ စာရိုက်ရန်
+                </button>
+                <button
+                  type="button"
+                  title="ပုံအောက်၌ စာအသစ် ပြန်စရန် — ပုံဘေးတွင် ပတ်နေသော စာကို ပုံအောက်သို့ ဆင်းစေရန်"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={restartTextBelow}
+                  className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-white px-2.5 py-1.5 text-xs font-medium text-blue-800 transition-colors hover:bg-blue-50"
+                >
+                  ⏎ ပုံအောက် စာရိုက်ရန်
+                </button>
+              </div>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+              <div className="flex items-center gap-2">
+                <span className="shrink-0 font-medium text-gray-600">အကျယ်</span>
+                <input
+                  type="range"
+                  min={10}
+                  max={100}
+                  step={5}
+                  value={currentWidth()}
+                  aria-label="Image width percent"
+                  className="w-28 accent-blue-600 sm:w-36"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onChange={(e) => setWidth(Number(e.target.value))}
+                />
+                <span className="w-11 rounded-md bg-blue-50 px-1.5 py-1 text-center font-semibold tabular-nums text-blue-800 ring-1 ring-blue-200">{currentWidth()}%</span>
+                <button
+                  type="button"
+                  title="အပြည့် အကျယ် 100% ပြန်ထားရန်"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setWidth(100)}
+                  className="rounded-md border border-blue-200 bg-white px-2 py-1 text-xs font-medium text-blue-800 transition-colors hover:bg-blue-50"
+                >
+                  အပြည့်
+                </button>
+              </div>
+              <span className="hidden h-5 w-px bg-blue-100 sm:inline-block" />
+              <button
+                type="button"
+                title="ပုံကို ဖျက်ရန်"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={deleteImage}
+                className="ml-auto inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50"
+              >
+                🗑 ဖျက်ရန်
+              </button>
+            </div>
+            <p className="mt-2 hidden items-start gap-1.5 text-[11px] leading-relaxed text-gray-500 sm:flex">
+              <span aria-hidden="true">💡</span>
+              <span><b className="font-medium text-blue-800">✍ ပုံဘေးမှာ စာရိုက်ရန်</b> ကို နှိပ်ရင် caret ကို ပုံဘေးမှာ ထားပေးမည်။ <b className="font-medium text-blue-800">⏎ ပုံအောက်</b> ကို နှိပ်ရင် စာက ပုံအောက်မှာ ဆင်းမည်။</span>
+            </p>
           </div>
-          <p className="mt-2 text-[11px] leading-relaxed text-blue-900/70">
-            💡 ပုံဘေးမှာ စာရိုက်ရန် <b>“✍ ပုံဘေးမှာ စာရိုက်ရန်”</b> ကို နှိပ်ပါ — caret ကို ပုံဘေးမှာ အလိုအလျောက် ထားပေးမယ်။ ပုံအောက်မှာ စာရိုက်ရန် <b>“⏎ ပုံအောက် စာရိုက်ရန်”</b> ကို နှိပ်ပါ။
-          </p>
         </div>
       ) : null}
       <div
