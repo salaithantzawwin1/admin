@@ -443,7 +443,7 @@ export class TelegramCarActionsService {
     // /car form buttons — slot pick, quick time, extra fields toggle, submit, cancel.
     // Any form-mode tap settles the chooser stage into that form.
     if (['carslot', 'carquick', 'carextra', 'carback', 'carnew'].includes(action)) {
-      const e0 = this.pendingCarRequests.get(chatId);
+      const e0 = this.liveCarDraft(chatId);
       if (e0) delete (e0.draft as Record<string, unknown>).choose;
     }
     if (action === 'carslot') {
@@ -455,7 +455,7 @@ export class TelegramCarActionsService {
       return true;
     }
     if (action === 'carextra') {
-      const entry = this.pendingCarRequests.get(chatId);
+      const entry = this.liveCarDraft(chatId);
       if (!entry) {
         await this.telegram.answer(callbackId, 'Expired — send /car again');
         return true;
@@ -934,6 +934,19 @@ export class TelegramCarActionsService {
    */
   private pendingCarRequests = new Map<string, { draft: Record<string, string | number | undefined>; at: number }>();
 
+  /** Live /car draft for a chat — undefined when missing OR older than the
+   *  15-min TTL (an expired draft is dropped here, so button taps cannot revive it). */
+  private liveCarDraft(chatId: string): { draft: Record<string, string | number | undefined>; at: number } | undefined {
+    const entry = this.pendingCarRequests.get(chatId);
+    if (!entry) return undefined;
+    if (Date.now() - entry.at > TelegramCarActionsService.CAR_TTL_MS) {
+      this.pendingCarRequests.delete(chatId);
+      this.carCardMessages.delete(chatId);
+      return undefined;
+    }
+    return entry;
+  }
+
   /** Bare one-word slot answers — "full day", "am", "custom" … (no label needed). */
   private static readonly BARE_SLOTS: Record<string, string> = {
     full: 'FULL_DAY',
@@ -1331,7 +1344,7 @@ export class TelegramCarActionsService {
   /** [🆕 အသစ်တောင်းခံမယ်] (chooser / return mini-card) — open the FULL /car form
    *  with a fresh draft (NOT via handleCarCommand — that would re-show the chooser). */
   private async actCarNew(chatId: string, callbackId: string): Promise<void> {
-    const entry = this.pendingCarRequests.get(chatId);
+    const entry = this.liveCarDraft(chatId);
     if (!entry) {
       await this.telegram.answer(callbackId, 'Expired — send /car again');
       return;
@@ -1344,7 +1357,7 @@ export class TelegramCarActionsService {
 
   /** [↩️ ရုံးချုပ်ပြန်] on the card — instant return-trip draft. */
   private async actCarBack(chatId: string, callbackId: string): Promise<void> {
-    const entry = this.pendingCarRequests.get(chatId);
+    const entry = this.liveCarDraft(chatId);
     if (!entry) {
       await this.telegram.answer(callbackId, 'Expired — send /car again');
       return;
@@ -1357,7 +1370,7 @@ export class TelegramCarActionsService {
 
   /** Slot chosen via the card's inline buttons. */
   private async actCarSlot(slot: string, chatId: string, callbackId: string): Promise<void> {
-    const entry = this.pendingCarRequests.get(chatId);
+    const entry = this.liveCarDraft(chatId);
     if (!entry) {
       await this.telegram.answer(callbackId, 'Expired — send /car again');
       return;
@@ -1370,7 +1383,7 @@ export class TelegramCarActionsService {
 
   /** Quick-pick time tapped on the card — fills Start (Yangon today/tomorrow). */
   private async actCarQuickTime(raw: string, chatId: string, callbackId: string): Promise<void> {
-    const entry = this.pendingCarRequests.get(chatId);
+    const entry = this.liveCarDraft(chatId);
     if (!entry) {
       await this.telegram.answer(callbackId, 'Expired — send /car again');
       return;
@@ -1392,7 +1405,7 @@ export class TelegramCarActionsService {
 
   /** ✅ Submit — validate, create + submit as the bound user, confirm. */
   private async actCarSubmit(chatId: string, callbackId: string): Promise<void> {
-    const entry = this.pendingCarRequests.get(chatId);
+    const entry = this.liveCarDraft(chatId);
     if (!entry) {
       await this.telegram.answer(callbackId, 'Expired — send /car again');
       return;
@@ -1511,10 +1524,7 @@ export class TelegramCarActionsService {
       // Submit buttons must not survive a submitted request (a later tap only
       // bounced "Expired", leaving a dead form sitting in the chat). Only the
       // "Open in AMS" row remains.
-      const opened = await this.openInAmsRow(`/requests/${draftId}`);
-      const openMarkup = opened?.reply_markup as
-        | { inline_keyboard: Array<Array<{ text: string; url?: string }>> }
-        | undefined;
+      const openMarkup = await this.openInAmsRow(`/requests/${draftId}`);
       await this.sendRawCard(
         chatId,
         `✅ တောင်းခံလိုက်ပါပြီ — <b>${escapeHtml(docNumber ?? draftId)}</b> — ခွင့်ပြုချက် စောင့်နေပါသည်။\n(Submitted — waiting for approval.)`,
@@ -1972,11 +1982,12 @@ export class TelegramCarActionsService {
     return dt.toISOString();
   }
 
-  /** "Open in AMS" button row when a web URL is configured. */
-  private async openInAmsRow(link: string): Promise<Record<string, unknown>> {
+  /** "Open in AMS" keyboard when a web URL is configured — the inline_keyboard
+   *  object itself (sendRawCard/editMessage take the markup, not a reply_markup wrapper). */
+  private async openInAmsRow(link: string): Promise<{ inline_keyboard: Array<Array<{ text: string; url: string }>> } | null> {
     const { webUrl } = await this.telegramWebUrl();
-    if (!webUrl) return {};
-    return { reply_markup: { inline_keyboard: [[{ text: '👁 Open in AMS', url: `${webUrl.replace(/\/$/, '')}${link}` }]] } };
+    if (!webUrl) return null;
+    return { inline_keyboard: [[{ text: '👁 Open in AMS', url: `${webUrl.replace(/\/$/, '')}${link}` }]] };
   }
 
   private async telegramWebUrl(): Promise<{ webUrl: string | null }> {

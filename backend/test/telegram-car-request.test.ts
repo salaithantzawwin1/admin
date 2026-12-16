@@ -270,9 +270,18 @@ async function main() {
       String(l.payload?.text ?? '').includes('Submitted'),
   );
   check(successCards.length === 1, 'exactly one success card (the form is repainted, not duplicated)');
+  // the keyboard must be a TOP-LEVEL inline_keyboard — a nested
+  // reply_markup.reply_markup object is rejected by Telegram and hides the card
+  const successKb = successCards[0]?.payload?.reply_markup;
   assert.ok(
-    JSON.stringify(successCards.map((l) => l.payload?.reply_markup ?? {})).includes('Open in AMS'),
-    'success card has Open in AMS',
+    Array.isArray(successKb?.inline_keyboard) && successKb.inline_keyboard.length === 1,
+    'success card keyboard is a top-level inline_keyboard',
+  );
+  assert.ok(!('reply_markup' in (successKb ?? {})), 'success card reply_markup is not nested');
+  const openBtn = successKb.inline_keyboard[0]?.[0];
+  assert.ok(
+    openBtn?.text === '👁 Open in AMS' && String(openBtn?.url ?? '').includes('/requests/'),
+    'success card has top-level Open in AMS url button',
   );
   check(
     !JSON.stringify(successCards.map((l) => l.payload?.reply_markup ?? {})).includes('wfa:carsubmit'),
@@ -380,6 +389,19 @@ async function main() {
   await svc.handleCarText('Destination: late answer', CHAT);
   check(allText().includes('အချိန်ကုန်သွားပါပြီ'), 'expired conversation reports TTL (may arrive as card edit)');
   check(!svc.pendingCarRequests.has(CHAT), 'expired state cleared');
+
+  // 11b. TTL is enforced on BUTTON taps too — an old card cannot submit or edit
+  await openFullForm();
+  (svc.pendingCarRequests.get(CHAT) as any).at = Date.now() - 16 * 60 * 1000;
+  apiLog.length = 0;
+  const createdBeforeTap = createdRequests.length;
+  await tap('wfa:carsubmit', 'cb-ttl-tap');
+  check(!svc.pendingCarRequests.has(CHAT), 'expired draft dropped on button tap');
+  check(createdRequests.length === createdBeforeTap, 'expired Submit tap creates nothing');
+  check(
+    apiLog.some((l) => l.method === 'answerCallbackQuery' && String(l.payload?.text ?? '').includes('Expired')),
+    'expired button tap is answered as expired',
+  );
 
   // 12. unlinked chat cannot open the form
   apiLog.length = 0;
