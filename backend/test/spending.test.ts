@@ -323,6 +323,26 @@ const SpendingService = require('../src/spending/spending.service').SpendingServ
     assert.strictEqual(env.pettyCash.length, 1, 'the ledger still has one row');
   });
 
+  await test('an identical repeat service spend is refused with the service wording', async () => {
+    const env = makeEnv();
+    const service = {
+      date: '2026-12-15', amount: 1500, payee: 'AC Fix', description: 'Aircon service',
+      paidFrom: 'PETTY_CASH', assetId: 'a-1', costKind: 'SERVICE',
+      maintenance: { type: 'CORRECTIVE', problem: 'Not cooling', workDone: 'Gas refill' },
+    };
+    await svc(env).create(service, ACTOR);
+    let err: any = null;
+    await svc(env).create(service, ACTOR).catch((e: any) => { err = e; });
+    assert.ok(err, 'the repeat was refused');
+    assert.strictEqual(err.getStatus ? err.getStatus() : 409, 409, '409 Conflict');
+    assert.ok(/same service already recorded/.test(err.message), err.message);
+    assert.ok(/separate job/.test(err.message), err.message);
+    assert.strictEqual(env.pettyCash.length, 1, 'one PC row only');
+    assert.strictEqual(env.records.length, 1, 'one service record only');
+    await svc(env).create({ ...service, allowDuplicate: true }, ACTOR);
+    assert.strictEqual(env.records.length, 2, 'a confirmed repeat records a second service');
+  });
+
   await test('a genuinely separate same-day spend is still recorded', async () => {
     const env = makeEnv();
     await svc(env).create({ date: '2026-12-15', amount: 10000, payee: 'Shop A', description: 'Paper x10', paidFrom: 'PETTY_CASH' }, ACTOR);

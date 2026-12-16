@@ -65,6 +65,8 @@ export class SpendingService {
       fuel?: { vehicleId?: string; litres?: number; odometerKm?: number } | null;
       stockLines?: { itemId: string; quantity: number }[];
       assetId?: string;
+      /** a service log rides on this entry: a repeat is reported as a service record */
+      service?: boolean;
       allowDuplicate?: boolean;
     },
     env: { money: number; purchaseValue: number; supplierName: string | null },
@@ -143,11 +145,12 @@ export class SpendingService {
       take: 1,
     });
     if (rows.length) {
+      const what = data.service ? 'service' : 'spend';
       throw new ConflictException(
-        `This looks like the same spend already recorded as ${rows[0].code}: ` +
+        `This looks like the same ${what} already recorded as ${rows[0].code}: ` +
         `${env.money.toLocaleString()} on ${data.date.toISOString().slice(0, 10)}` +
         `${payee ? ` to ${payee}` : ''}${description ? ` — "${description}"` : ''}. ` +
-        `If it is a genuinely separate spend, submit again with "allowDuplicate": true.`,
+        `If it is a genuinely separate ${data.service ? 'job' : 'spend'}, submit again with "allowDuplicate": true.`,
       );
     }
   }
@@ -288,7 +291,8 @@ export class SpendingService {
     await this.assertNotDuplicate(
       {
         date, paidFrom, amount, payee: data.payee, description: data.description,
-        accountId: data.accountId, fuel, stockLines, assetId: data.assetId, allowDuplicate: data.allowDuplicate,
+        accountId: data.accountId, fuel, stockLines, assetId: data.assetId,
+        service: !!data.maintenance, allowDuplicate: data.allowDuplicate,
       },
       { money, purchaseValue, supplierName },
     );
