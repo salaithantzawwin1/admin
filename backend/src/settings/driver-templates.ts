@@ -128,7 +128,7 @@ export const DRIVER_TEMPLATES_KEY = 'telegram.driver.templates';
 
 /** Built-in wording — used until a sysadmin saves their own in Settings. */
 export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
-  askReadyHead: "🚦 Ready — {docNumber}\nခရီးမစရသေးပါ — ကားမထွက်ခွာမီ odometer (ကီလိုမီတာ) ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷\n(ဓာတ်ပုံ + ဂဏန်း နှစ်ခုလုံး ပြီးမှ \"Ready\" မှတ်တမ်းတင်မည်)",
+  askReadyHead: "🚦 Ready — {docNumber}\nခရီးမစရသေးပါ — ကားမထွက်ခွာမီ odometer (ကီလိုမီတာ) ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷\n(ဓာတ်ပုံ + ဂဏန်း နှစ်ခုလုံး ပြီးမှ \"Ready\" မှတ်တမ်းတင်မည်)\n⚠️ Requester ဆီကို Ready မပို့သေးပါ။",
   askBackHead: "🏁 ရုံးပြန်ရောက် — {docNumber}\nပြန်ရောက်ချိန် odometer ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷\n(ဓာတ်ပုံ + ဂဏန်း နှစ်ခုလုံး ပြီးမှ ခရီးစဉ် ပိတ်မည်)",
   askConfirmPhotoNumber: "📷 {docNumber} — သင်ပို့ထားတဲ့ ဓာတ်ပုံနှင့် ဂဏန်း {km} ကို မှတ်ထားပါတယ်။\nကိုက်ညီပါသလား? ✓ နှိပ်လိုက်ရင် {stageAction} ကို မှတ်တမ်းတင်မည်။",
   askConfirmButtonOk: "✓ မှန်တယ် — မှတ်တမ်းတင်",
@@ -139,7 +139,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   askSendNumberOnly: "🔢 ဂဏန်းသက်သက် ရိုက်ထည့်ပါ သို့မဟုတ် odometer ဓာတ်ပုံကို ပို့ပါ (/cancel ဖြင့် ပယ်ဖျက်)",
   askNumberOnlyWithPhoto: "🔢 ဂဏန်းသက်သက် ရိုက်ထည့်ပါ (ဥပမာ: 45210)",
   bareNumberKept: "🔢 ဂဏန်း {km} ကို မှတ်ထားပါတယ် — ဒါပေမယ့် odometer မှတ်တမ်းတင်ဖို့ \"🚦 Ready\" သို့မဟုတ် \"🏁 Back at Office\" ကို အရင်နှိပ်ပါ။\nပြီးရင် ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷 (ဂဏန်း ပြန်ရိုက်စရာ မလိုပါ)",
-  recordSuccessReady: "✅ Odometer {km} km မှတ်တမ်းတင်ပြီး — ကျေးဇူးတင်ပါသည်\n🚦 ခရီးစဉ် စတင်ပြီး (Ready) ",
+  recordSuccessReady: "✅ Odometer {km} km မှတ်တမ်းတင်ပြီး — ကျေးဇူးတင်ပါသည်\n🚦 ခရီးစဉ် စတင်ပြီး (Ready)\n📨 Requester ဆီကို Ready ပို့လိုက်ပါပြီ။",
   recordSuccessBack: "✅ Odometer {km} km မှတ်တမ်းတင်ပြီး — ကျေးဇူးတင်ပါသည်\n🏁 ရုံးပြန်ရောက် မှတ်တမ်းတင်ပြီး (Back at Office)",
   confirmRecorded: "✅ Odometer {km} km မှတ်တမ်းတင်ပြီး",
   cancelDone: "🛣️ Odometer ထည့်သွင်းမှု ပယ်ဖျက်ပြီး — Administration မှ နောက်မှ ထည့်နိုင်သည်",
@@ -160,7 +160,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   rejectSamePhotoCar: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ\nပို့လိုက်တဲ့ ဓာတ်ပုံက အခြားတစ်ဖက်က ဖတ်ထားတဲ့ ပုံနှင့် တူနေပါတယ် — ပုံအသစ် ပြန်ရိုက်ပို့ပါ။\n({reason})",
   rejectSamePhotoFerry: "⚠️ {stage} — ပို့လိုက်တဲ့ ဓာတ်ပုံက အခြားတစ်ဖက်က ဖတ်ထားတဲ့ ပုံနှင့် တူနေပါတယ်\nစထွက်ချိန် (Start) ဆိုရင် ပုံအသစ် ပြန်ရိုက်ပို့ပါ။ ပြန်ရောက်ချိန် (End) ဆိုရင် ဂဏန်းကို ရိုက်ထည့်ပါ — ဂဏန်းနဲ့တင် ပိတ်လိုက်ပါမယ်၊ ပုံကို Administration က နောက်မှ စစ်ပါမယ်။\n({reason})",
   gateReadyFirstToast: "🛣️ မထွက်ခွာမီ odometer ဓာတ်ပုံ + ဂဏန်း (Ready) အရင်ပြီးပါ — ပြီးမှ Back at Office",
-  gateReadyToast: "🛣️ Ready မမှတ်ရသေးပါ — odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ",
+  gateReadyToast: "🛣️ Ready မမှတ်ရသေးပါ — Requester ဆီကို Ready မပို့သေးပါ။ odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ",
   gateBackToast: "🏁 မပြီးသေးပါ — ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ",
   bothNeedOdoToast: "🛣️ ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ — ပြီးမှ BOTH နှိပ်ပါ",
   bothDoneToast: "✅ ရုံးပြန်ရောက် — ခရီးစဉ် နှစ်ခုလုံး ပြီးပါပြီ",

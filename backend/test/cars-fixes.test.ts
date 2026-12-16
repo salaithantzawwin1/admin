@@ -1596,6 +1596,7 @@ async function main() {
     // bans the ⏰ prefix, so the delay has to be recognisable from the words.
     assert.strictEqual(notice.type, 'CAR_ETA_SET', 'the notice is the ETA/delay type, not a generic one');
     assert.match(notice.title, /^Delay reported — CAR-ETA$/, 'the heading names the delay and the trip it belongs to');
+    assert.ok(notice.body.includes('Driver Kyaw reports the car'), 'the body names the driver who reported the delay');
     assert.ok(notice.body.includes('will be back around'), 'the body states the reported return time');
     assert.ok(notice.body.includes('planned') || notice.body.includes('will be back around'), 'and the planned end it is measured against');
   });

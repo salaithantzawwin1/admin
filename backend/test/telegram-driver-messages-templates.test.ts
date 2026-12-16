@@ -22,7 +22,7 @@ async function test(name: string, fn: () => void | Promise<void>) {
 }
 
 const EXPECTED_ASK_READY =
-  '🚦 Ready — CAR-202612-0036\nခရီးမစရသေးပါ — ကားမထွက်ခွာမီ odometer (ကီလိုမီတာ) ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷\n(ဓာတ်ပုံ + ဂဏန်း နှစ်ခုလုံး ပြီးမှ "Ready" မှတ်တမ်းတင်မည်)';
+  '🚦 Ready — CAR-202612-0036\nခရီးမစရသေးပါ — ကားမထွက်ခွာမီ odometer (ကီလိုမီတာ) ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷\n(ဓာတ်ပုံ + ဂဏန်း နှစ်ခုလုံး ပြီးမှ "Ready" မှတ်တမ်းတင်မည်)\n⚠️ Requester ဆီကို Ready မပို့သေးပါ။';
 const EXPECTED_RECORD_BACK =
   '✅ Odometer 342,429 km မှတ်တမ်းတင်ပြီး — ကျေးဇူးတင်ပါသည်\n🏁 ရုံးပြန်ရောက် မှတ်တမ်းတင်ပြီး (Back at Office)';
 
@@ -30,6 +30,12 @@ async function main() {
   await test('defaults: askReadyHead fills {docNumber} byte-identically', () => {
     const t = fillTemplate(DEFAULT_DRIVER_TEMPLATES.askReadyHead, { docNumber: 'CAR-202612-0036' });
     assert.strictEqual(t, EXPECTED_ASK_READY);
+  });
+
+  await test('defaults: Ready wording says requester is not notified until odometer is accepted', () => {
+    assert.match(DEFAULT_DRIVER_TEMPLATES.askReadyHead, /Requester ဆီကို Ready မပို့သေးပါ။/);
+    assert.match(DEFAULT_DRIVER_TEMPLATES.gateReadyToast, /Requester ဆီကို Ready မပို့သေးပါ။/);
+    assert.match(DEFAULT_DRIVER_TEMPLATES.recordSuccessReady, /Requester ဆီကို Ready ပို့လိုက်ပါပြီ။/);
   });
 
   await test('defaults: recordSuccessBack matches CAR-202612-0036 wording', () => {

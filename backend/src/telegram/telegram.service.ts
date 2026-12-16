@@ -1705,10 +1705,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     assignmentId: string,
     stage: 'READY' | 'BACK',
     actor?: { userId?: string; username: string },
-  ) {
+  ): Promise<boolean> {
     try {
       const a = await this.prisma.carAssignment.findUnique({ where: { id: assignmentId } });
-      if (!a) return;
+      if (!a) return false;
       // a closed or dropped request has nothing left to move — an odometer entered
       // later is a correction, not a stage
       try {
@@ -1716,13 +1716,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           where: { id: a.requestId },
           select: { status: true },
         });
-        if (doc && ['COMPLETED', 'CANCELLED', 'REJECTED'].includes(doc.status)) return;
+        if (doc && ['COMPLETED', 'CANCELLED', 'REJECTED'].includes(doc.status)) return false;
       } catch {
         /* older callers mock prisma without requestDocument — carry on */
       }
       const action = stage === 'READY' ? 'arrived' : 'returned';
       // already moved (a second confirm tap, or an admin override landed first)
-      if (stage === 'READY' ? !!a.driverArrivedAt : !!a.driverBackAtOfficeAt) return;
+      if (stage === 'READY' ? !!a.driverArrivedAt : !!a.driverBackAtOfficeAt) return true;
       const now = new Date();
       const patch: Record<string, Date> = {};
       if (stage === 'READY') {
@@ -1760,8 +1760,26 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           ...(stage === 'READY' ? { startOdoKm: a.startOdoKm } : { endOdoKm: a.endOdoKm }),
         },
       });
+      // AMS OdometerBox acceptance: the driver did not send this photo/number in
+      // Telegram, so tell them the Ready went out to the requester there too.
+      if (stage === 'READY' && actor?.userId) {
+        const chatId = updated.driver?.telegramChatId;
+        if (chatId) {
+          try {
+            const tpl = await this.driverTemplates();
+            await this.call('sendMessage', {
+              chat_id: chatId,
+              text: fillTemplate(tpl.recordSuccessReady, { km: Number(a.startOdoKm ?? 0).toLocaleString() }),
+            });
+          } catch {
+            /* the stage and requester notice already landed */
+          }
+        }
+      }
+      return true;
     } catch (e) {
       this.logger.warn(`kilo gate could not stamp ${stage} on ${assignmentId}: ${(e as Error).message}`);
+      return false;
     }
   }
 
@@ -1964,10 +1982,18 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (!this.odoRef) throw new Error('Odometer handler not ready');
       await this.odoRef.capture(assignmentId, { stage: pending.stage, km, photo }, { username: 'driver-telegram' });
       // 🛣️ the gate: the tap only armed this capture — the stage moves NOW
-      await this.finishKiloGate(assignmentId, pending.stage);
+      const gateOk = await this.finishKiloGate(assignmentId, pending.stage);
       await this.clearPending(assignmentId);
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmDoneToast });
-      await this.editCallbackMessage(chatId, callbackId, fillTemplate((await this.driverTemplates()).confirmRecorded, { km: km.toLocaleString() }));
+      const tpl = await this.driverTemplates();
+      if (pending.stage === 'READY') {
+        const readyText = gateOk
+          ? fillTemplate(tpl.recordSuccessReady, { km: km.toLocaleString() })
+          : '⚠️ Odometer မှတ်တမ်းတင်ပြီး — ဒါပေမယ့် Ready မမှတ်ရသေးပါ။ Requester ဆီကို Ready မပို့သေးပါ။ Administration ကို အကြောင်းကြားပါ။';
+        await this.editCallbackMessage(chatId, callbackId, readyText);
+      } else {
+        await this.editCallbackMessage(chatId, callbackId, fillTemplate(tpl.confirmRecorded, { km: km.toLocaleString() }));
+      }
     } catch (e) {
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmFailedToast });
       await this.call('sendMessage', {
@@ -2379,9 +2405,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         { username: 'driver-telegram' },
       );
       // 🛣️ the gate: the tap only armed this capture — the stage moves NOW
-      await this.finishKiloGate(pending.assignmentId, pending.stage);
+      const gateOk = await this.finishKiloGate(pending.assignmentId, pending.stage);
       // the reading landed — the kept photo and the pending row are done
       await this.clearPending(pending.assignmentId);
+      if (pending.stage === 'READY' && !gateOk) {
+        await this.call('sendMessage', {
+          chat_id: chatId,
+          text: '⚠️ Odometer မှတ်တမ်းတင်ပြီး — ဒါပေမယ့် Ready မမှတ်ရသေးပါ။ Requester ဆီကို Ready မပို့သေးပါ။ Administration ကို အကြောင်းကြားပါ။',
+        });
+        return;
+      }
       await this.call('sendMessage', {
         chat_id: chatId,
         text:

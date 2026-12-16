@@ -3212,6 +3212,9 @@ export class CarsService {
     const plannedTxt = yangonShort(planned);
     const late = eta > planned;
     const veh = assignment.vehicle ? `${assignment.vehicle.brandModel} · ${assignment.vehicle.vehicleNo}` : 'vehicle';
+    const reporterLabel = actor?.username?.trim()
+      ? `AMS user ${actor.username.trim()}`
+      : `Driver ${assignment.driver?.name?.trim() || 'Unknown'}`;
     const clashLine = driverClash
       ? `⚠️ Driver clash: they are also booked on ${driverClash.request.docNumber} from ${yangonShort(driverClash.startDate)} — one driver cannot take both, reassign or shift that trip.`
       : null;
@@ -3220,8 +3223,8 @@ export class CarsService {
       : `Delay reported — ${assignment.request.docNumber}`;
     const body = [
       late
-        ? `Driver reports the car (${veh}) will be back around ${when} — past the planned ${plannedTxt}. The car stays blocked until then (or Back at Office).`
-        : `Driver reports the car (${veh}) will be back around ${when} (planned: ${plannedTxt}).`,
+        ? `${reporterLabel} reports the car (${veh}) will be back around ${when} — past the planned ${plannedTxt}. The car stays blocked until then (or Back at Office).`
+        : `${reporterLabel} reports the car (${veh}) will be back around ${when} (planned: ${plannedTxt}).`,
       clashLine,
     ].filter(Boolean).join(' ');
     await this.notifications.notifyMany(recipients, {

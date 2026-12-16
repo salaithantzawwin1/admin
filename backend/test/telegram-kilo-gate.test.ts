@@ -172,6 +172,7 @@ async function main() {
       assert.ok(h.photos[0].photo?.buffer?.length, 'the photo is the evidence');
       assert.strictEqual(h.stamps.length, 1, 'the gate stamps the stage right after the reading');
       assert.ok(h.stamps[0].patch.driverArrivedAt instanceof Date, 'Ready is stamped');
+      assert.ok(h.messages().some((t) => t.includes('Requester ဆီကို Ready ပို့လိုက်ပါပြီ')), 'driver is told the requester was notified');
     } finally {
       global.fetch = realFetch;
     }
@@ -206,6 +207,7 @@ async function main() {
     assert.strictEqual(h.stamps.length, 0, 'no stage stamp on a bare tap');
     assert.deepStrictEqual(h.armed, [{ id: ASSIGN, stage: 'READY' }], 'the photo + number capture is armed');
     assert.match(h.toast(), /odometer/, 'the driver is told why nothing moved');
+    assert.match(h.toast(), /Requester ဆီကို Ready မပို့သေးပါ။/, 'driver is told the requester was not notified');
   });
 
   await test('a Ready tap on a trip whose departure reading exists still stamps (older data)', async () => {
