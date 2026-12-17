@@ -1589,8 +1589,8 @@ export class CarsService {
         await this.recordRejectedCar(a, stage, km, reason, actor, photo);
         throw new BadRequestException(reason);
       }
-      if (km > a.startOdoKm + 1000) {
-        const reason = `Return reading (${km.toLocaleString()} km) is more than 1,000 km above the departure reading (${a.startOdoKm.toLocaleString()} km) — check the number or the vehicle`;
+      if (km > a.startOdoKm + 200) {
+        const reason = `Return reading (${km.toLocaleString()} km) is more than 200 km above the departure reading (${a.startOdoKm.toLocaleString()} km) — check the number or the vehicle`;
         await this.recordRejectedCar(a, stage, km, reason, actor, photo);
         throw new BadRequestException(reason);
       }
@@ -1607,9 +1607,9 @@ export class CarsService {
         await this.recordRejectedCar(a, stage, km, reason, actor, photo);
         throw new BadRequestException(reason);
       }
-      if (lastReturn?.endOdoKm != null && km > lastReturn.endOdoKm + 1000) {
+      if (lastReturn?.endOdoKm != null && km > lastReturn.endOdoKm + 200) {
         const on = lastReturn.endOdoAt ? lastReturn.endOdoAt.toISOString().slice(0, 10) : 'an earlier trip';
-        const reason = `Departure reading (${km.toLocaleString()} km) is more than 1,000 km above the last recorded return of ${a.vehicle.vehicleNo} (${lastReturn.endOdoKm.toLocaleString()} km on ${on}) — check the number or the vehicle`;
+        const reason = `Departure reading (${km.toLocaleString()} km) is more than 200 km above the last recorded return of ${a.vehicle.vehicleNo} (${lastReturn.endOdoKm.toLocaleString()} km on ${on}) — check the number or the vehicle`;
         await this.recordRejectedCar(a, stage, km, reason, actor, photo);
         throw new BadRequestException(reason);
       }
