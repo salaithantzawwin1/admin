@@ -1103,7 +1103,7 @@ export default function Assets() {
         </div>
       )}
 
-      <Table minWidth={(canManage ? 1180 : 980) + registerSpecFields.length * 110} head={[...(canManage ? ['SELECT'] : []), 'PHOTO', 'CODE', 'NAME', 'CATEGORY', ...registerSpecFields.map((f) => f.label.toUpperCase()), 'SERIAL', 'CUSTODIAN', 'LOCATION', 'STATUS', `COST (${currency})`, 'ACTIONS']}>
+      <Table className="asset-register-table" minWidth={(canManage ? 1180 : 980) + registerSpecFields.length * 110} head={[...(canManage ? ['SELECT'] : []), 'PHOTO', 'CODE', 'NAME', 'CATEGORY', ...registerSpecFields.map((f) => f.label.toUpperCase()), 'SERIAL', 'CUSTODIAN', 'LOCATION', 'STATUS', `COST (${currency})`, 'ACTIONS']}>
         {loading ? (
           <tr><td colSpan={(canManage ? 11 : 10) + registerSpecFields.length}><Empty label="Loading…" /></td></tr>
         ) : rows.length === 0 ? (

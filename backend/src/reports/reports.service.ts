@@ -338,7 +338,7 @@ export class ReportsService {
         r.usefulLifeYears ?? '', isoDay(r.lastVerifiedAt),
       ]));
     }
-    return lines.join('\r\n');
+    return lines.join('\r\n') + '\r\n';
   }
 
   /** P10b: assets per person (custodian) — who holds what. DISPOSED assets are left out. */
@@ -400,7 +400,7 @@ export class ReportsService {
         ]));
       }
     }
-    return lines.join('\r\n');
+    return lines.join('\r\n') + '\r\n';
   }
 
   /** P10c: warranty expiry — expiring within the next N months (plus already expired). */
@@ -451,7 +451,7 @@ export class ReportsService {
         isoDay(r.warrantyUntil), r.daysLeft, r.state,
       ]));
     }
-    return lines.join('\r\n');
+    return lines.join('\r\n') + '\r\n';
   }
 
   /** P10d: age / useful life / depreciation (straight-line) per live asset. */
@@ -529,7 +529,7 @@ export class ReportsService {
         r.annualDepreciation ?? '', r.accumulatedDepreciation ?? '', r.bookValue ?? '', r.state,
       ]));
     }
-    return lines.join('\r\n');
+    return lines.join('\r\n') + '\r\n';
   }
 
   /** P10e: stock-take discrepancy — LOST assets and assets not verified in the period. */
@@ -585,7 +585,7 @@ export class ReportsService {
         r.reason ?? '', isoDay(r.lastVerifiedAt), r.purchaseCost ?? '',
       ]));
     }
-    return lines.join('\r\n');
+    return lines.join('\r\n') + '\r\n';
   }
 
   /** P10f: disposed register — date, reason, wipe date and original cost. */
@@ -636,7 +636,7 @@ export class ReportsService {
         isoDay(r.purchaseDate), r.purchaseCost ?? '', isoDay(r.disposedAt), r.disposalNote ?? '', isoDay(r.wipedAt),
       ]));
     }
-    return lines.join('\r\n');
+    return lines.join('\r\n') + '\r\n';
   }
 
   /** §9: budget vs actual for one month across all budgeted accounts. */

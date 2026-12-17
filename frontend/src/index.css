@@ -69,6 +69,13 @@ body {
   .bg-white.rounded-xl .rich-content table {
     min-width: 0;
   }
+  /* Asset register: on phones the pinned ACTIONS column would cover half the
+     table, so let it scroll with the row; the row action buttons stay on one
+     line and the table scrolls sideways inside its card. */
+  .asset-register-table th:last-child,
+  .asset-register-table td:last-child {
+    position: static !important;
+  }
 }
 
 /* Number inputs: hide the always-visible Chrome/Edge spin buttons — in a

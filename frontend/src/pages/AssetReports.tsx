@@ -83,14 +83,14 @@ function Tile({ label, value, tone = 'gray' }: { label: string; value: number | 
   );
 }
 
-function ReportTable({ head, minWidth, children }: { head: string[]; minWidth: number; children: ReactNode }) {
+function ReportTable({ head, minWidth, right = [], children }: { head: string[]; minWidth: number; right?: string[]; children: ReactNode }) {
   return (
     <Card>
       <table className="w-full text-sm" style={{ minWidth: `${minWidth}px` }}>
         <thead>
           <tr className="border-b border-gray-200 text-left text-xs text-gray-500 uppercase tracking-wider bg-gray-50/70">
             {head.map((h) => (
-              <th key={h} className="px-4 py-3 font-semibold whitespace-nowrap first:pl-5 last:pr-5">{h}</th>
+              <th key={h} className={`px-4 py-3 font-semibold whitespace-nowrap first:pl-5 last:pr-5 ${right.includes(h) ? 'text-right' : ''}`}>{h}</th>
             ))}
           </tr>
         </thead>
@@ -224,7 +224,7 @@ export default function AssetReports() {
       {tab === 'list' && (
         <Card className="p-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search code / name / serial / custodian" aria-label="Search assets" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search assets…" aria-label="Search code, name, serial or custodian" />
             <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} aria-label="Filter by category">
               <option value="">All categories</option>
               {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -315,7 +315,7 @@ export default function AssetReports() {
                 </div>
               </Card>
             )}
-            <ReportTable head={['Code', 'Name', 'Category', 'Custodian', 'Location', 'Status', 'Serial', 'Purchased', `Cost (${currency})`]} minWidth={980}>
+            <ReportTable head={['Code', 'Name', 'Category', 'Custodian', 'Location', 'Status', 'Serial', 'Purchased', `Cost (${currency})`]} right={[`Cost (${currency})`]} minWidth={980}>
               {d.rows.length === 0 && <tr><td colSpan={9}><Empty label="No assets match the filters" /></td></tr>}
               {d.rows.map((r) => (
                 <tr key={r.id} className="hover:bg-gray-50/60">
@@ -430,7 +430,7 @@ export default function AssetReports() {
             <p className="text-xs text-gray-400">
               Straight-line depreciation: (purchase cost ÷ useful life) × age, capped at cost. Assets without a purchase date or useful life show “—”.
             </p>
-            <ReportTable head={['Code', 'Name', 'Category', 'Purchased', 'Age (yrs)', `Cost (${currency})`, 'Life (yrs)', 'Disposal due', `Annual (${currency})`, `Accum. (${currency})`, `Book value (${currency})`, 'State']} minWidth={1240}>
+            <ReportTable head={['Code', 'Name', 'Category', 'Purchased', 'Age (yrs)', `Cost (${currency})`, 'Life (yrs)', 'Disposal due', `Annual (${currency})`, `Accum. (${currency})`, `Book value (${currency})`, 'State']} right={['Age (yrs)', `Cost (${currency})`, 'Life (yrs)', `Annual (${currency})`, `Accum. (${currency})`, `Book value (${currency})`]} minWidth={1240}>
               {d.rows.length === 0 && <tr><td colSpan={12}><Empty label="No assets yet" /></td></tr>}
               {d.rows.map((r) => (
                 <tr key={r.id} className="hover:bg-gray-50/60">
@@ -438,9 +438,9 @@ export default function AssetReports() {
                   <td className={td}>{r.name}</td>
                   <td className={td}>{r.category ?? '—'}</td>
                   <td className={`${td} whitespace-nowrap`}>{fmtDay(r.purchaseDate)}</td>
-                  <td className={`${td} tabular-nums`}>{r.ageYears ?? '—'}</td>
+                  <td className={tdRight}>{r.ageYears ?? '—'}</td>
                   <td className={tdRight}>{fmtMoney(r.purchaseCost)}</td>
-                  <td className={`${td} tabular-nums`}>{r.usefulLifeYears ?? '—'}</td>
+                  <td className={tdRight}>{r.usefulLifeYears ?? '—'}</td>
                   <td className={`${td} whitespace-nowrap`}>{fmtDay(r.dueDate)}</td>
                   <td className={tdRight}>{fmtMoney(r.annualDepreciation)}</td>
                   <td className={tdRight}>{fmtMoney(r.accumulatedDepreciation)}</td>
@@ -503,7 +503,7 @@ export default function AssetReports() {
               <Tile label={`Original cost (${currency})`} value={fmtMoney(d.summary.totalPurchaseCost)} tone="blue" />
               <Tile label="Data wiped (recorded)" value={d.summary.wiped} tone="green" />
             </div>
-            <ReportTable head={['Code', 'Name', 'Category', 'Disposed on', 'Reason / note', 'Wiped on', 'Custodian', 'Location', `Original cost (${currency})`]} minWidth={1080}>
+            <ReportTable head={['Code', 'Name', 'Category', 'Disposed on', 'Reason / note', 'Wiped on', 'Custodian', 'Location', `Original cost (${currency})`]} right={[`Original cost (${currency})`]} minWidth={1080}>
               {d.rows.length === 0 && <tr><td colSpan={9}><Empty label="No disposed assets yet" /></td></tr>}
               {d.rows.map((r) => (
                 <tr key={r.id} className="hover:bg-gray-50/60">
