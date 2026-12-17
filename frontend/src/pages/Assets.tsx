@@ -973,7 +973,7 @@ export default function Assets() {
     <div>
       <PageHeader
         title="Asset Register"
-        subtitle={`${rows.length} asset(s) · book value ${totalCost.toLocaleString()} ${currency}`}
+        subtitle={`${rows.length} asset(s) · total purchase cost ${totalCost.toLocaleString()} ${currency}`}
         actions={
           tab === 'register' ? (
             <>
@@ -1103,7 +1103,7 @@ export default function Assets() {
         </div>
       )}
 
-      <Table head={[...(canManage ? ['SELECT'] : []), 'PHOTO', 'CODE', 'NAME', 'CATEGORY', ...registerSpecFields.map((f) => f.label.toUpperCase()), 'SERIAL', 'CUSTODIAN', 'LOCATION', 'STATUS', `COST (${currency})`, 'ACTIONS']}>
+      <Table minWidth={(canManage ? 1180 : 980) + registerSpecFields.length * 110} head={[...(canManage ? ['SELECT'] : []), 'PHOTO', 'CODE', 'NAME', 'CATEGORY', ...registerSpecFields.map((f) => f.label.toUpperCase()), 'SERIAL', 'CUSTODIAN', 'LOCATION', 'STATUS', `COST (${currency})`, 'ACTIONS']}>
         {loading ? (
           <tr><td colSpan={(canManage ? 11 : 10) + registerSpecFields.length}><Empty label="Loading…" /></td></tr>
         ) : rows.length === 0 ? (
@@ -1133,8 +1133,8 @@ export default function Assets() {
                 onOpen={() => setPhotoModal({ assetId: a.id, code: a.assetCode, name: a.name, version: a.photo?.updatedAt ?? null })}
               />
             </td>
-            <td className="px-4 py-2.5 font-medium text-gray-900">{a.assetCode}</td>
-            <td className="px-4 py-2.5">{a.name}</td>
+            <td className="px-4 py-2.5 font-medium text-gray-900 whitespace-nowrap">{a.assetCode}</td>
+            <td className="px-4 py-2.5 min-w-[140px]">{a.name}</td>
             <td className="px-4 py-2.5">{a.category?.name ?? '—'}</td>
             {registerSpecFields.map((f) => (
               <td key={f.key} className="px-4 py-2.5 text-xs text-gray-600">
@@ -1144,10 +1144,10 @@ export default function Assets() {
             <td className="px-4 py-2.5 font-mono text-xs">{a.serialNumber ?? '—'}</td>
             <td className="px-4 py-2.5">{a.custodian ?? '—'}</td>
             <td className="px-4 py-2.5">{a.location?.name ?? '—'}</td>
-            <td className="px-4 py-2.5 text-center">{statusBadge(a.status)}</td>
-            <td className="px-4 py-2.5 text-right tabular-nums">{a.purchaseCost ? Number(a.purchaseCost).toLocaleString() : '—'}</td>
-            <td className="px-4 py-2.5 text-center">
-              <div className="flex flex-wrap justify-center gap-1">
+            <td className="px-4 py-2.5 text-center whitespace-nowrap">{statusBadge(a.status)}</td>
+            <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">{a.purchaseCost ? Number(a.purchaseCost).toLocaleString() : '—'}</td>
+            <td className="px-4 py-2.5 text-center sticky right-0 z-10 bg-white border-l border-gray-200/70">
+              <div className="flex flex-nowrap justify-center gap-1">
                 <IconButton label="View details" onClick={() => void openDetail(a.id)}><IconEye /></IconButton>
                 <IconButton label="Print QR label" onClick={() => setQrAsset({ id: a.id, assetCode: a.assetCode, name: a.name })}>
                   <IconQr />

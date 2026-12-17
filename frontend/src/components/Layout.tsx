@@ -74,6 +74,7 @@ const navGroups: Array<{ title: string; items: NavItemDef[] }> = [
       // NOTE: route must NOT be '/assets' — that path is Vite's static chunk
       // directory; nginx 301s it into /assets/ (403) and the page never loads.
       { to: '/asset-register', label: 'Assets', icon: 'tag', show: () => hasPermission('assets.read') },
+      { to: '/asset-reports', label: 'Asset Reports', icon: 'barChart', show: () => hasPermission('assets.read') },
       { to: '/maintenance', label: 'Maintenance', icon: 'wrench', show: () => hasPermission('maintenance.read') },
       { to: '/fleet', label: 'Fleet', icon: 'bus', show: () => hasPermission('fleet.read') },
       // A day normally has two runs (morning pick-up, evening drop-off) and the

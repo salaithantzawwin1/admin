@@ -1,6 +1,15 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.module';
 import { BudgetService } from '../budget/budget.service';
+import { csvRow } from '../util/csv';
+
+export interface AssetListFilters {
+  categoryId?: string;
+  status?: string;
+  locationId?: string;
+  custodian?: string;
+  q?: string;
+}
 
 const ACTIVE_INVOICE = ['APPROVED', 'POSTED'];
 
@@ -231,6 +240,405 @@ export class ReportsService {
       .sort((a, b) => b.poValue - a.poValue);
   }
 
+  // -------------------------------------------------------------------------
+  // Phase 5 — IT asset reports. All six read live asset rows (plus the DISPOSE
+  // movement for disposal dates) so they can never disagree with the register.
+  // -------------------------------------------------------------------------
+
+  private readonly assetRefs = {
+    category: { select: { id: true, name: true } },
+    location: { select: { id: true, name: true } },
+  };
+
+  private optionalId(value: string | undefined, label: string): string | undefined {
+    const v = value?.trim();
+    if (!v) return undefined;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) {
+      throw new BadRequestException(`Invalid ${label}`);
+    }
+    return v;
+  }
+
+  /** P10a: asset list by category / status / location / custodian, with totals. */
+  async assetList(filters: AssetListFilters = {}) {
+    const categoryId = this.optionalId(filters.categoryId, 'categoryId');
+    const locationId = this.optionalId(filters.locationId, 'locationId');
+    const where: Record<string, unknown> = {};
+    if (categoryId) where.categoryId = categoryId;
+    if (locationId) where.locationId = locationId;
+    if (filters.status?.trim()) where.status = filters.status.trim();
+    if (filters.custodian?.trim()) where.custodian = { equals: filters.custodian.trim(), mode: 'insensitive' };
+    const q = filters.q?.trim();
+    if (q) {
+      where.OR = [
+        { assetCode: { contains: q, mode: 'insensitive' } },
+        { name: { contains: q, mode: 'insensitive' } },
+        { serialNumber: { contains: q, mode: 'insensitive' } },
+        { custodian: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+    const assets = await this.prisma.asset.findMany({
+      where,
+      include: this.assetRefs,
+      orderBy: { assetCode: 'asc' },
+    });
+    const rows = assets.map((a) => ({
+      id: a.id,
+      assetCode: a.assetCode,
+      name: a.name,
+      category: a.category?.name ?? null,
+      location: a.location?.name ?? null,
+      custodian: a.custodian,
+      status: a.status,
+      serialNumber: a.serialNumber,
+      purchaseDate: a.purchaseDate,
+      purchaseCost: a.purchaseCost == null ? null : Number(a.purchaseCost),
+      warrantyUntil: a.warrantyUntil,
+      usefulLifeYears: a.usefulLifeYears,
+      lastVerifiedAt: a.lastVerifiedAt,
+    }));
+    const byStatusMap = new Map<string, { key: string; count: number; totalPurchaseCost: number }>();
+    const byCategoryMap = new Map<string, { key: string; count: number; totalPurchaseCost: number }>();
+    const byLocationMap = new Map<string, { key: string; count: number; totalPurchaseCost: number }>();
+    let totalPurchaseCost = 0;
+    for (const r of rows) {
+      const cost = r.purchaseCost ?? 0;
+      totalPurchaseCost += cost;
+      const bump = (m: Map<string, { key: string; count: number; totalPurchaseCost: number }>, key: string) => {
+        const cur = m.get(key) ?? { key, count: 0, totalPurchaseCost: 0 };
+        cur.count += 1;
+        cur.totalPurchaseCost = round2(cur.totalPurchaseCost + cost);
+        m.set(key, cur);
+      };
+      bump(byStatusMap, r.status);
+      bump(byCategoryMap, r.category ?? 'Uncategorised');
+      bump(byLocationMap, r.location ?? 'Unassigned');
+    }
+    return {
+      rows,
+      summary: {
+        count: rows.length,
+        totalPurchaseCost: round2(totalPurchaseCost),
+        byStatus: [...byStatusMap.values()].sort((a, b) => b.count - a.count),
+        byCategory: [...byCategoryMap.values()].sort((a, b) => b.count - a.count),
+        byLocation: [...byLocationMap.values()].sort((a, b) => b.count - a.count),
+      },
+    };
+  }
+
+  async assetListCsv(filters: AssetListFilters = {}) {
+    const { rows } = await this.assetList(filters);
+    const lines = [
+      csvRow(['Code', 'Name', 'Category', 'Status', 'Serial', 'Custodian', 'Location', 'Purchase date', 'Purchase cost', 'Warranty until', 'Useful life (years)', 'Last verified']),
+    ];
+    for (const r of rows) {
+      lines.push(csvRow([
+        r.assetCode, r.name, r.category ?? '', r.status, r.serialNumber ?? '', r.custodian ?? '',
+        r.location ?? '', isoDay(r.purchaseDate), r.purchaseCost ?? '', isoDay(r.warrantyUntil),
+        r.usefulLifeYears ?? '', isoDay(r.lastVerifiedAt),
+      ]));
+    }
+    return lines.join('\r\n');
+  }
+
+  /** P10b: assets per person (custodian) — who holds what. DISPOSED assets are left out. */
+  async assetsPerPerson() {
+    const assets = await this.prisma.asset.findMany({
+      where: { status: { not: 'DISPOSED' } },
+      include: this.assetRefs,
+      orderBy: [{ custodian: 'asc' }, { assetCode: 'asc' }],
+    });
+    const groups = new Map<string, {
+      custodian: string;
+      count: number;
+      totalPurchaseCost: number;
+      assets: { id: string; assetCode: string; name: string; category: string | null; location: string | null; status: string; purchaseCost: number | null }[];
+    }>();
+    for (const a of assets) {
+      const key = a.custodian?.trim() || '(Unassigned)';
+      let g = groups.get(key);
+      if (!g) {
+        g = { custodian: key, count: 0, totalPurchaseCost: 0, assets: [] };
+        groups.set(key, g);
+      }
+      const cost = a.purchaseCost == null ? null : Number(a.purchaseCost);
+      g.count += 1;
+      g.totalPurchaseCost = round2(g.totalPurchaseCost + (cost ?? 0));
+      g.assets.push({
+        id: a.id,
+        assetCode: a.assetCode,
+        name: a.name,
+        category: a.category?.name ?? null,
+        location: a.location?.name ?? null,
+        status: a.status,
+        purchaseCost: cost,
+      });
+    }
+    const rows = [...groups.values()].sort((a, b) => {
+      if (a.custodian === '(Unassigned)') return 1;
+      if (b.custodian === '(Unassigned)') return -1;
+      return a.custodian.localeCompare(b.custodian);
+    });
+    return {
+      rows,
+      summary: {
+        people: rows.filter((r) => r.custodian !== '(Unassigned)').length,
+        assetCount: assets.length,
+        totalPurchaseCost: round2(rows.reduce((s, r) => s + r.totalPurchaseCost, 0)),
+      },
+    };
+  }
+
+  async assetsPerPersonCsv() {
+    const { rows } = await this.assetsPerPerson();
+    const lines = [csvRow(['Custodian', 'Total assets', 'Total purchase cost', 'Code', 'Asset', 'Category', 'Location', 'Status', 'Purchase cost'])];
+    for (const g of rows) {
+      for (const a of g.assets) {
+        lines.push(csvRow([
+          g.custodian, g.count, g.totalPurchaseCost, a.assetCode, a.name,
+          a.category ?? '', a.location ?? '', a.status, a.purchaseCost ?? '',
+        ]));
+      }
+    }
+    return lines.join('\r\n');
+  }
+
+  /** P10c: warranty expiry — expiring within the next N months (plus already expired). */
+  async warrantyExpiry(months = 3) {
+    const m = Number.isFinite(Number(months)) && Number(months) > 0 ? Math.min(60, Math.floor(Number(months))) : 3;
+    const now = new Date();
+    const until = new Date(now);
+    until.setUTCMonth(until.getUTCMonth() + m);
+    const assets = await this.prisma.asset.findMany({
+      where: { warrantyUntil: { not: null, lte: until }, status: { not: 'DISPOSED' } },
+      include: this.assetRefs,
+      orderBy: { warrantyUntil: 'asc' },
+    });
+    const rows = assets.map((a) => {
+      const end = a.warrantyUntil as Date;
+      const daysLeft = Math.ceil((end.getTime() - now.getTime()) / 86400000);
+      return {
+        id: a.id,
+        assetCode: a.assetCode,
+        name: a.name,
+        category: a.category?.name ?? null,
+        location: a.location?.name ?? null,
+        custodian: a.custodian,
+        status: a.status,
+        warrantyUntil: end,
+        daysLeft,
+        state: daysLeft < 0 ? 'EXPIRED' : daysLeft <= 30 ? 'DUE_SOON' : 'UPCOMING',
+      };
+    });
+    return {
+      rows,
+      summary: {
+        windowMonths: m,
+        count: rows.length,
+        expired: rows.filter((r) => r.state === 'EXPIRED').length,
+        dueSoon: rows.filter((r) => r.state === 'DUE_SOON').length,
+        upcoming: rows.filter((r) => r.state === 'UPCOMING').length,
+      },
+    };
+  }
+
+  async warrantyExpiryCsv(months = 3) {
+    const { rows } = await this.warrantyExpiry(months);
+    const lines = [csvRow(['Code', 'Name', 'Category', 'Custodian', 'Location', 'Status', 'Warranty until', 'Days left', 'State'])];
+    for (const r of rows) {
+      lines.push(csvRow([
+        r.assetCode, r.name, r.category ?? '', r.custodian ?? '', r.location ?? '', r.status,
+        isoDay(r.warrantyUntil), r.daysLeft, r.state,
+      ]));
+    }
+    return lines.join('\r\n');
+  }
+
+  /** P10d: age / useful life / depreciation (straight-line) per live asset. */
+  async assetAgeDepreciation() {
+    const assets = await this.prisma.asset.findMany({
+      where: { status: { not: 'DISPOSED' } },
+      include: this.assetRefs,
+      orderBy: { assetCode: 'asc' },
+    });
+    const now = new Date();
+    const rows = assets.map((a) => {
+      const cost = a.purchaseCost == null ? null : Number(a.purchaseCost);
+      const life = a.usefulLifeYears && a.usefulLifeYears > 0 ? a.usefulLifeYears : null;
+      let ageYears: number | null = null;
+      let dueDate: Date | null = null;
+      let daysToDue: number | null = null;
+      let annualDepreciation: number | null = null;
+      let accumulatedDepreciation: number | null = null;
+      let bookValue: number | null = null;
+      const rawAge = a.purchaseDate ? (now.getTime() - a.purchaseDate.getTime()) / (365.25 * 86400000) : null;
+      if (rawAge !== null) ageYears = round2(Math.max(0, rawAge));
+      if (a.purchaseDate && life) {
+        dueDate = new Date(a.purchaseDate);
+        dueDate.setUTCFullYear(dueDate.getUTCFullYear() + life);
+        daysToDue = Math.ceil((dueDate.getTime() - now.getTime()) / 86400000);
+      }
+      if (cost !== null && life) {
+        annualDepreciation = round2(cost / life);
+        const elapsed = rawAge === null ? 0 : Math.max(0, Math.min(life, rawAge));
+        accumulatedDepreciation = round2(cost - Math.max(0, cost * (1 - elapsed / life)));
+        accumulatedDepreciation = round2(Math.min(cost, accumulatedDepreciation));
+        bookValue = round2(Math.max(0, cost - accumulatedDepreciation));
+      }
+      return {
+        id: a.id,
+        assetCode: a.assetCode,
+        name: a.name,
+        category: a.category?.name ?? null,
+        location: a.location?.name ?? null,
+        custodian: a.custodian,
+        status: a.status,
+        purchaseDate: a.purchaseDate,
+        purchaseCost: cost,
+        ageYears,
+        usefulLifeYears: life,
+        depreciationMethod: a.depreciationMethod ?? (life ? 'STRAIGHT_LINE' : null),
+        dueDate,
+        daysToDue,
+        annualDepreciation,
+        accumulatedDepreciation,
+        bookValue,
+        state: daysToDue === null ? 'NO_LIFE' : daysToDue <= 0 ? 'DUE' : daysToDue <= 365 ? 'DUE_SOON' : 'IN_USE',
+      };
+    });
+    return {
+      rows,
+      summary: {
+        count: rows.length,
+        totalPurchaseCost: round2(rows.reduce((s, r) => s + (r.purchaseCost ?? 0), 0)),
+        totalBookValue: round2(rows.reduce((s, r) => s + (r.bookValue ?? 0), 0)),
+        dueSoon: rows.filter((r) => r.state === 'DUE_SOON' || r.state === 'DUE').length,
+        fullyDepreciated: rows.filter((r) => r.bookValue !== null && r.bookValue === 0).length,
+        noLife: rows.filter((r) => r.state === 'NO_LIFE').length,
+      },
+    };
+  }
+
+  async assetAgeDepreciationCsv() {
+    const { rows } = await this.assetAgeDepreciation();
+    const lines = [csvRow(['Code', 'Name', 'Category', 'Status', 'Purchase date', 'Purchase cost', 'Age (years)', 'Useful life (years)', 'Method', 'Disposal due', 'Days to due', 'Annual depreciation', 'Accumulated depreciation', 'Book value', 'State'])];
+    for (const r of rows) {
+      lines.push(csvRow([
+        r.assetCode, r.name, r.category ?? '', r.status, isoDay(r.purchaseDate), r.purchaseCost ?? '',
+        r.ageYears ?? '', r.usefulLifeYears ?? '', r.depreciationMethod ?? '', isoDay(r.dueDate), r.daysToDue ?? '',
+        r.annualDepreciation ?? '', r.accumulatedDepreciation ?? '', r.bookValue ?? '', r.state,
+      ]));
+    }
+    return lines.join('\r\n');
+  }
+
+  /** P10e: stock-take discrepancy — LOST assets and assets not verified in the period. */
+  async stockTakeDiscrepancy(days = 180) {
+    const d = Number.isFinite(Number(days)) && Number(days) > 0 ? Math.min(3650, Math.floor(Number(days))) : 180;
+    const since = new Date(Date.now() - d * 86400000);
+    const assets = await this.prisma.asset.findMany({
+      where: { status: { not: 'DISPOSED' } },
+      include: this.assetRefs,
+      orderBy: { assetCode: 'asc' },
+    });
+    const all = assets.map((a) => {
+      const verified = !!a.lastVerifiedAt && a.lastVerifiedAt >= since;
+      const reason = a.status === 'LOST' ? 'LOST' : !a.lastVerifiedAt ? 'NEVER_VERIFIED' : !verified ? 'NOT_VERIFIED_RECENTLY' : null;
+      return {
+        id: a.id,
+        assetCode: a.assetCode,
+        name: a.name,
+        category: a.category?.name ?? null,
+        location: a.location?.name ?? null,
+        custodian: a.custodian,
+        status: a.status,
+        purchaseCost: a.purchaseCost == null ? null : Number(a.purchaseCost),
+        lastVerifiedAt: a.lastVerifiedAt,
+        verified,
+        discrepancy: reason !== null,
+        reason,
+      };
+    });
+    const rows = all
+      .filter((r) => r.discrepancy)
+      .sort((a, b) => (a.reason === 'LOST' ? 0 : 1) - (b.reason === 'LOST' ? 0 : 1) || a.assetCode.localeCompare(b.assetCode));
+    return {
+      rows,
+      summary: {
+        periodDays: d,
+        since,
+        total: all.length,
+        verified: all.filter((r) => r.verified).length,
+        notVerified: all.filter((r) => !r.verified).length,
+        lost: all.filter((r) => r.status === 'LOST').length,
+        discrepancy: rows.length,
+      },
+    };
+  }
+
+  async stockTakeDiscrepancyCsv(days = 180) {
+    const { rows } = await this.stockTakeDiscrepancy(days);
+    const lines = [csvRow(['Code', 'Name', 'Category', 'Custodian', 'Location', 'Status', 'Reason', 'Last verified', 'Purchase cost'])];
+    for (const r of rows) {
+      lines.push(csvRow([
+        r.assetCode, r.name, r.category ?? '', r.custodian ?? '', r.location ?? '', r.status,
+        r.reason ?? '', isoDay(r.lastVerifiedAt), r.purchaseCost ?? '',
+      ]));
+    }
+    return lines.join('\r\n');
+  }
+
+  /** P10f: disposed register — date, reason, wipe date and original cost. */
+  async disposedRegister() {
+    const assets = await this.prisma.asset.findMany({
+      where: { status: 'DISPOSED' },
+      include: {
+        ...this.assetRefs,
+        movements: {
+          where: { type: 'DISPOSE' },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: { createdAt: true, note: true },
+        },
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
+    const rows = assets.map((a) => ({
+      id: a.id,
+      assetCode: a.assetCode,
+      name: a.name,
+      category: a.category?.name ?? null,
+      location: a.location?.name ?? null,
+      custodian: a.custodian,
+      serialNumber: a.serialNumber,
+      purchaseDate: a.purchaseDate,
+      purchaseCost: a.purchaseCost == null ? null : Number(a.purchaseCost),
+      disposedAt: a.movements[0]?.createdAt ?? a.updatedAt,
+      disposalNote: a.disposalNote ?? a.movements[0]?.note ?? null,
+      wipedAt: a.wipedAt,
+    }));
+    return {
+      rows,
+      summary: {
+        count: rows.length,
+        totalPurchaseCost: round2(rows.reduce((s, r) => s + (r.purchaseCost ?? 0), 0)),
+        wiped: rows.filter((r) => r.wipedAt).length,
+      },
+    };
+  }
+
+  async disposedRegisterCsv() {
+    const { rows } = await this.disposedRegister();
+    const lines = [csvRow(['Code', 'Name', 'Category', 'Serial', 'Custodian', 'Location', 'Purchase date', 'Purchase cost', 'Disposed on', 'Disposal note', 'Wiped on'])];
+    for (const r of rows) {
+      lines.push(csvRow([
+        r.assetCode, r.name, r.category ?? '', r.serialNumber ?? '', r.custodian ?? '', r.location ?? '',
+        isoDay(r.purchaseDate), r.purchaseCost ?? '', isoDay(r.disposedAt), r.disposalNote ?? '', isoDay(r.wipedAt),
+      ]));
+    }
+    return lines.join('\r\n');
+  }
+
   /** §9: budget vs actual for one month across all budgeted accounts. */
   async budgetVsActual(year: number, month: number) {
     const rows = await this.budget.list({ year, month });
@@ -268,4 +676,8 @@ export class ReportsService {
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function isoDay(d: Date | null | undefined): string {
+  return d ? d.toISOString().slice(0, 10) : '';
 }

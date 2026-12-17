@@ -34,6 +34,7 @@ const Rfqs = lazy(() => import('./pages/Rfqs'));
 const Invoices = lazy(() => import('./pages/Invoices'));
 const Reports = lazy(() => import('./pages/Reports'));
 const Assets = lazy(() => import('./pages/Assets'));
+const AssetReports = lazy(() => import('./pages/AssetReports'));
 const Maintenance = lazy(() => import('./pages/Maintenance'));
 const PettyCash = lazy(() => import('./pages/PettyCash'));
 const Spending = lazy(() => import('./pages/Spending'));
@@ -94,6 +95,7 @@ export default function App() {
           <Route path="invoices" element={<Invoices />} />
           <Route path="purchase-reports" element={<Reports />} />
           <Route path="asset-register" element={<Assets />} />
+          <Route path="asset-reports" element={<AssetReports />} />
           <Route path="maintenance" element={<Maintenance />} />
           <Route path="petty-cash" element={<PettyCash />} />
           <Route path="spend" element={<Spending />} />
