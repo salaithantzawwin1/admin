@@ -1703,16 +1703,29 @@ export class TelegramCarActionsService {
     return lines.join('\n');
   }
 
-  /** Time buttons for the selected Day: 08:00–17:30 every 30 minutes.
-   *  Past times (before now) are hidden — 17:30 is the last slot. */
+  /** Time buttons for the selected Day: +15, +30, +45 minutes from the day's
+   *  base (today = now, later days = 08:00), then hourly up to 15:30.
+   *  Past times and anything after 17:30 are never shown. */
   private static dayTimeSlotsStatic(ymd: string, nowMs: number): { hhmm: string; timeText: string; data: string }[] {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
     if (!m) return [];
-    const y = Number(m[1]); const mo = Number(m[2]); const da = Number(m[3]);
     const p2 = (n: number) => String(n).padStart(2, '0');
+    const y = Number(m[1]); const mo = Number(m[2]); const da = Number(m[3]);
+    const nowY = new Date(nowMs + 6.5 * 3600 * 1000);
+    const todayYmd = `${nowY.getUTCFullYear()}-${p2(nowY.getUTCMonth() + 1)}-${p2(nowY.getUTCDate())}`;
+    // base: today = now floored to 15 min, later days = 08:00
+    const baseMin = ymd === todayYmd ? Math.floor((nowY.getUTCHours() * 60 + nowY.getUTCMinutes()) / 15) * 15 : 8 * 60;
+    const capMin = 15 * 60 + 30; // last button 15:30
+    const mins: number[] = [baseMin + 15, baseMin + 30, baseMin + 45];
+    for (let k = 1; baseMin + k * 60 <= capMin; k++) mins.push(baseMin + k * 60);
+    mins.push(capMin); // always end at 15:30
     const out: { hhmm: string; timeText: string; data: string }[] = [];
-    for (let mins = 8 * 60; mins <= 17 * 60 + 30; mins += 30) {
-      const hh = Math.floor(mins / 60); const mm = mins % 60;
+    const seen = new Set<number>();
+    for (const minsOfDay of mins.sort((x, z) => x - z)) {
+      if (seen.has(minsOfDay)) continue;
+      seen.add(minsOfDay);
+      if (minsOfDay < baseMin || minsOfDay > capMin) continue;
+      const hh = Math.floor(minsOfDay / 60); const mm = minsOfDay % 60;
       const isoMs = Date.UTC(y, mo - 1, da, hh, mm) - 6.5 * 3600 * 1000;
       if (isoMs < nowMs) continue; // past time hidden
       const ampm = hh >= 12 ? 'PM' : 'AM';
