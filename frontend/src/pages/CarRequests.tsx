@@ -1330,47 +1330,57 @@ function VehicleUsagePanel() {
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-gray-100">
-                                {v.trips.map((t) => (
-                                  <tr key={t.assignmentId}>
-                                    <td className="px-2 py-1">
-                                      <Link to={`/car-requests/${t.requestId}`} className="font-medium text-blue-600 hover:underline" title="Open this trip's details">
-                                        {t.docNumber}
-                                      </Link>
-                                      {t.hasPhoto && <span title="Odometer photo on file"> <NavGlyph name="camera" className="w-3.5 h-3.5 inline align-[-2px]" /></span>}
-                                    </td>
-                                    <td className="px-2 py-1 text-gray-600">{t.destination ?? '—'}</td>
-                                    <td className="px-2 py-1 text-gray-600">{t.driverName ?? '—'}</td>
-                                    <td className="px-2 py-1 text-gray-600">
-                                      {km(t.startOdoKm)} → {km(t.endOdoKm)}
-                                      {t.endOdoAt && <span className="text-gray-400"> · {fmtShort(t.endOdoAt)}</span>}
-                                    </td>
-                                    <td className="px-2 py-1 text-right font-medium text-gray-800">
-                                      {!t.complete ? (
-                                        <span className="text-amber-700"><NavGlyph name="clock" className="w-3.5 h-3.5 inline align-[-2px]" /> pending</span>
-                                      ) : t.usageKm != null ? (
-                                        km(t.usageKm)
-                                      ) : (
-                                        <span className="text-sky-700" title="Shared ride — the distance is counted on the partner booking">
-                                          <NavGlyph name="link" className="w-3.5 h-3.5 inline align-[-2px]" /> shared
-                                        </span>
-                                      )}
-                                    </td>
-                                  </tr>
-                                ))}
-                                {v.ferryTrips.map((f) => (
-                                  <tr key={f.id} className="bg-sky-50/40">
-                                    <td className="px-2 py-1">
-                                      <span className="font-medium text-sky-700" title="Ferry trip — not a car request">FERRY</span>
-                                    </td>
-                                    <td className="px-2 py-1 text-gray-600">ferry</td>
-                                    <td className="px-2 py-1 text-gray-600">{f.driverName ?? '—'}</td>
-                                    <td className="px-2 py-1 text-gray-600">
-                                      {km(f.startOdoKm)} → {km(f.endOdoKm)}
-                                      {f.endedAt && <span className="text-gray-400"> · {fmtShort(f.endedAt)}</span>}
-                                    </td>
-                                    <td className="px-2 py-1 text-right font-medium text-gray-800">{km(f.usageKm)}</td>
-                                  </tr>
-                                ))}
+                                {[
+                                  ...v.trips.map((t) => ({ kind: 'trip' as const, t })),
+                                  ...v.ferryTrips.map((f) => ({ kind: 'ferry' as const, f })),
+                                ]
+                                  .sort((a, b) => {
+                                    const aAt = a.kind === 'trip' ? (a.t.endOdoAt || a.t.startOdoAt) : a.f.endedAt;
+                                    const bAt = b.kind === 'trip' ? (b.t.endOdoAt || b.t.startOdoAt) : b.f.endedAt;
+                                    return new Date(aAt || 0).getTime() - new Date(bAt || 0).getTime();
+                                  })
+                                  .map((item) =>
+                                    item.kind === 'trip' ? (
+                                      <tr key={item.t.assignmentId}>
+                                        <td className="px-2 py-1">
+                                          <Link to={`/car-requests/${item.t.requestId}`} className="font-medium text-blue-600 hover:underline" title="Open this trip's details">
+                                            {item.t.docNumber}
+                                          </Link>
+                                          {item.t.hasPhoto && <span title="Odometer photo on file"> <NavGlyph name="camera" className="w-3.5 h-3.5 inline align-[-2px]" /></span>}
+                                        </td>
+                                        <td className="px-2 py-1 text-gray-600">{item.t.destination ?? '—'}</td>
+                                        <td className="px-2 py-1 text-gray-600">{item.t.driverName ?? '—'}</td>
+                                        <td className="px-2 py-1 text-gray-600">
+                                          {km(item.t.startOdoKm)} → {km(item.t.endOdoKm)}
+                                          {item.t.endOdoAt && <span className="text-gray-400"> · {fmtShort(item.t.endOdoAt)}</span>}
+                                        </td>
+                                        <td className="px-2 py-1 text-right font-medium text-gray-800">
+                                          {!item.t.complete ? (
+                                            <span className="text-amber-700"><NavGlyph name="clock" className="w-3.5 h-3.5 inline align-[-2px]" /> pending</span>
+                                          ) : item.t.usageKm != null ? (
+                                            km(item.t.usageKm)
+                                          ) : (
+                                            <span className="text-sky-700" title="Shared ride — the distance is counted on the partner booking">
+                                              <NavGlyph name="link" className="w-3.5 h-3.5 inline align-[-2px]" /> shared
+                                            </span>
+                                          )}
+                                        </td>
+                                      </tr>
+                                    ) : (
+                                      <tr key={item.f.id} className="bg-sky-50/40">
+                                        <td className="px-2 py-1">
+                                          <span className="font-medium text-sky-700" title="Ferry trip — not a car request">FERRY</span>
+                                        </td>
+                                        <td className="px-2 py-1 text-gray-600">ferry</td>
+                                        <td className="px-2 py-1 text-gray-600">{item.f.driverName ?? '—'}</td>
+                                        <td className="px-2 py-1 text-gray-600">
+                                          {km(item.f.startOdoKm)} → {km(item.f.endOdoKm)}
+                                          {item.f.endedAt && <span className="text-gray-400"> · {fmtShort(item.f.endedAt)}</span>}
+                                        </td>
+                                        <td className="px-2 py-1 text-right font-medium text-gray-800">{km(item.f.usageKm)}</td>
+                                      </tr>
+                                    )
+                                  )}
                               </tbody>
                             </table>
                           </td>
