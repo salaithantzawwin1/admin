@@ -55,6 +55,14 @@ const CATEGORY_CODES: Record<string, string> = {
   copier: 'PRI',
   printercopier: 'PRI',
   copierprinter: 'PRI',
+  desktop: 'DTP',
+  laptop: 'LTP',
+  server: 'SRV',
+  switch: 'SWT',
+  nas: 'NAS',
+  monitor: 'MON',
+  keyboard: 'KEY',
+  mouse: 'MOU',
 };
 
 /** Asset cost ledger (§14.5) — what the money was spent on. The purchase
@@ -261,7 +269,7 @@ export class AssetsService {
     purchaseCost?: number; description?: string; specs?: Record<string, string> | null;
     supplierId?: string | null; usefulLifeYears?: number | null; depreciationMethod?: string | null;
   }, actor: Actor) {
-    const assetCode = data.assetCode?.trim();
+    const assetCode = data.assetCode?.trim().toUpperCase();
     if (assetCode) {
       const taken = await this.prisma.asset.findUnique({ where: { assetCode } });
       if (taken) throw new ConflictException(`Asset code "${assetCode}" already exists`);
@@ -327,7 +335,7 @@ export class AssetsService {
     }
     // editable asset code — the Edit dialog posts the row's own code, so only a
     // genuinely CHANGED code is uniqueness-checked (same 409 wording as create)
-    const assetCode = data.assetCode?.trim();
+    const assetCode = data.assetCode?.trim().toUpperCase();
     if (assetCode && assetCode !== asset.assetCode) {
       const taken = await this.prisma.asset.findUnique({ where: { assetCode } });
       if (taken && taken.id !== id) throw new ConflictException(`Asset code "${assetCode}" already exists`);

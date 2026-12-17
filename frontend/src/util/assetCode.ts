@@ -12,6 +12,14 @@ const FIXED_CATEGORY_CODES: Record<string, string> = {
   copier: 'PRI',
   printercopier: 'PRI',
   copierprinter: 'PRI',
+  desktop: 'DTP',
+  laptop: 'LTP',
+  server: 'SRV',
+  switch: 'SWT',
+  nas: 'NAS',
+  monitor: 'MON',
+  keyboard: 'KEY',
+  mouse: 'MOU',
 };
 
 export function categorySegment(name?: string | null): string {

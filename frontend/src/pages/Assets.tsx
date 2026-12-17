@@ -1032,7 +1032,7 @@ export default function Assets() {
               <label className="block text-xs font-medium text-gray-500 mb-1">Asset code</label>
               <Input
                 value={form.assetCode}
-                onChange={(e) => setForm({ ...form, assetCode: e.target.value })}
+                onChange={(e) => setForm({ ...form, assetCode: e.target.value.toUpperCase() })}
                 placeholder="Leave blank → auto from category"
                 describe={form.assetCode
                   ? 'Custom code must be unique'
