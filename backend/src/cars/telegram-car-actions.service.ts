@@ -1099,6 +1099,11 @@ export class TelegramCarActionsService {
           this.applyReturnPickup(entry.draft, line);
           continue;
         }
+        // new form: a second bare answer (no label) becomes Pickup automatically
+        if (!entry.draft.pickup) {
+          this.setCarField(entry.draft, 'pickup', line);
+          continue;
+        }
         unknownKeys.push(line.slice(0, 40));
         continue;
       }

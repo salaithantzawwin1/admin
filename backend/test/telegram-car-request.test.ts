@@ -626,10 +626,13 @@ async function main() {
   await svc.handleCarText('custom', CHAT);
   check((svc.pendingCarRequests.get(CHAT) as any).draft.slot === 'CUSTOM_HOURS', 'bare "custom" sets slot');
 
-  // 17d. once destination exists, a second bare line is flagged (not silently swallowed)
+  // 17d. a second bare line becomes Pickup; a third is flagged (not silently swallowed)
   apiLog.length = 0;
   await svc.handleCarText('Yangon downtown', CHAT);
-  check(sent('မသိပါသော အကွက်များ').length === 1, 'second bare line still flagged so nothing is silently lost');
+  check((svc.pendingCarRequests.get(CHAT) as any).draft.pickup === 'Yangon downtown', 'second bare line fills Pickup');
+  check(!sent('မသိပါသော အကွက်များ').length, 'bare pickup raises NO unknown-field error');
+  await svc.handleCarText('Extra word', CHAT);
+  check(sent('မသိပါသော အကွက်များ').length === 1, 'third bare line still flagged so nothing is silently lost');
   await svc.handleCarText('/cancel', CHAT);
 
   // 18. HYBRID UX — one living card, quick-time buttons, optional-fields toggle
