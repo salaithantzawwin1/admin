@@ -346,7 +346,7 @@ export default function AssetReports() {
             </div>
             {d.rows.length === 0 && <Card><Empty label="No assets yet" /></Card>}
             {d.rows.map((g) => (
-              <Card key={g.custodian} className="overflow-hidden">
+              <Card key={g.custodian}>
                 <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-gray-50/70 border-b border-gray-200">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="font-semibold text-gray-900 truncate">{g.custodian}</span>
@@ -469,7 +469,7 @@ export default function AssetReports() {
               <Tile label="Discrepancies" value={d.summary.discrepancy} tone="orange" />
             </div>
             <p className="text-xs text-gray-400">
-              Period: last {d.summary.periodDays} days (since {fmtDay(d.summary.since)}). LOST assets and assets with no verification in this period are listed as discrepancies.
+              Period: last {d.summary.periodDays} days (since {fmtDay(d.summary.since)}). Verified + not verified + lost = assets checked. A LOST asset never counts as verified.
             </p>
             <ReportTable head={['Code', 'Name', 'Category', 'Custodian', 'Location', 'Status', 'Reason', 'Last verified']} minWidth={980}>
               {d.rows.length === 0 && <tr><td colSpan={8}><Empty label="No discrepancies — every live asset was verified in the period" /></td></tr>}

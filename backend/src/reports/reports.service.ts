@@ -355,10 +355,12 @@ export class ReportsService {
       assets: { id: string; assetCode: string; name: string; category: string | null; location: string | null; status: string; purchaseCost: number | null }[];
     }>();
     for (const a of assets) {
-      const key = a.custodian?.trim() || '(Unassigned)';
+      const raw = a.custodian?.trim();
+      // Merge legacy spelling differences ("u aung" / "U Aung") into one person.
+      const key = raw ? raw.toLowerCase() : '(unassigned)';
       let g = groups.get(key);
       if (!g) {
-        g = { custodian: key, count: 0, totalPurchaseCost: 0, assets: [] };
+        g = { custodian: raw || '(Unassigned)', count: 0, totalPurchaseCost: 0, assets: [] };
         groups.set(key, g);
       }
       const cost = a.purchaseCost == null ? null : Number(a.purchaseCost);
@@ -481,8 +483,7 @@ export class ReportsService {
       if (cost !== null && life) {
         annualDepreciation = round2(cost / life);
         const elapsed = rawAge === null ? 0 : Math.max(0, Math.min(life, rawAge));
-        accumulatedDepreciation = round2(cost - Math.max(0, cost * (1 - elapsed / life)));
-        accumulatedDepreciation = round2(Math.min(cost, accumulatedDepreciation));
+        accumulatedDepreciation = round2(Math.min(cost, cost * (elapsed / life)));
         bookValue = round2(Math.max(0, cost - accumulatedDepreciation));
       }
       return {
@@ -542,8 +543,11 @@ export class ReportsService {
       orderBy: { assetCode: 'asc' },
     });
     const all = assets.map((a) => {
-      const verified = !!a.lastVerifiedAt && a.lastVerifiedAt >= since;
-      const reason = a.status === 'LOST' ? 'LOST' : !a.lastVerifiedAt ? 'NEVER_VERIFIED' : !verified ? 'NOT_VERIFIED_RECENTLY' : null;
+      const isLost = a.status === 'LOST';
+      const recent = !!a.lastVerifiedAt && a.lastVerifiedAt >= since;
+      // A LOST asset is never "verified", even if it was scanned recently.
+      const verified = !isLost && recent;
+      const reason = isLost ? 'LOST' : !a.lastVerifiedAt ? 'NEVER_VERIFIED' : !recent ? 'NOT_VERIFIED_RECENTLY' : null;
       return {
         id: a.id,
         assetCode: a.assetCode,
@@ -562,15 +566,19 @@ export class ReportsService {
     const rows = all
       .filter((r) => r.discrepancy)
       .sort((a, b) => (a.reason === 'LOST' ? 0 : 1) - (b.reason === 'LOST' ? 0 : 1) || a.assetCode.localeCompare(b.assetCode));
+    const lost = all.filter((r) => r.status === 'LOST').length;
+    const verified = all.filter((r) => r.verified).length;
+    const notVerified = all.length - lost - verified;
     return {
       rows,
       summary: {
         periodDays: d,
         since,
         total: all.length,
-        verified: all.filter((r) => r.verified).length,
-        notVerified: all.filter((r) => !r.verified).length,
-        lost: all.filter((r) => r.status === 'LOST').length,
+        verified,
+        notVerified,
+        lost,
+        // Every asset is either verified, not verified, or lost.
         discrepancy: rows.length,
       },
     };

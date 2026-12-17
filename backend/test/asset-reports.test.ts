@@ -197,6 +197,18 @@ async function main() {
     assert.strictEqual(res.summary.totalPurchaseCost, 3800);
   });
 
+  await test('merges legacy custodian spelling differences into one person (case-insensitive)', async () => {
+    const { svc, env } = makeSvc();
+    env.seedAsset({ assetCode: 'C-1', custodian: 'U Aung', purchaseCost: 1000 });
+    env.seedAsset({ assetCode: 'C-2', custodian: 'u aung', purchaseCost: 500 });
+    const res = await svc.assetsPerPerson();
+    assert.strictEqual(res.rows.length, 1, 'one person, not two');
+    assert.strictEqual(res.rows[0].custodian, 'U Aung', 'first spelling becomes the display name');
+    assert.strictEqual(res.rows[0].count, 2);
+    assert.strictEqual(res.rows[0].totalPurchaseCost, 1500);
+    assert.strictEqual(res.summary.people, 1);
+  });
+
   console.log('\n== Phase 5: warranty expiry ==');
 
   await test('default 3-month window includes expired/due-soon/upcoming, excludes far/disposed/none', async () => {
@@ -283,14 +295,19 @@ async function main() {
     ]);
     assert.strictEqual(res.summary.periodDays, 180);
     assert.strictEqual(res.summary.total, 4, 'DISPOSED excluded');
-    assert.strictEqual(res.summary.verified, 2, 'S-OK and S-LOST');
-    assert.strictEqual(res.summary.notVerified, 2);
+    assert.strictEqual(res.summary.verified, 1, 'only S-OK is verified; a LOST asset never counts');
+    assert.strictEqual(res.summary.notVerified, 2, 'S-STALE and S-NEVER');
     assert.strictEqual(res.summary.lost, 1);
     assert.strictEqual(res.summary.discrepancy, 3);
+    assert.strictEqual(res.summary.verified + res.summary.notVerified + res.summary.lost, res.summary.total, 'buckets partition the checked assets');
+    assert.strictEqual(res.summary.discrepancy, res.summary.notVerified + res.summary.lost);
+    assert.strictEqual(res.rows.find((r: any) => r.assetCode === 'S-LOST').verified, false, 'LOST verified=false');
 
     const short = await svc.stockTakeDiscrepancy(5);
     assert.strictEqual(short.summary.periodDays, 5);
-    assert.strictEqual(short.summary.verified, 1, 'only S-LOST verified within 5 days');
+    assert.strictEqual(short.summary.verified, 0, 'S-STALE was 10 days ago and S-LOST is not verified');
+    assert.strictEqual(short.summary.notVerified, 3);
+    assert.strictEqual(short.summary.lost, 1);
     assert.ok(short.rows.some((r: any) => r.assetCode === 'S-OK' && r.reason === 'NOT_VERIFIED_RECENTLY'));
     assert.strictEqual(short.summary.discrepancy, 4);
   });
