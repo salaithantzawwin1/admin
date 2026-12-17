@@ -208,24 +208,25 @@ async function main() {
   // instead of sending new bubbles — assert against BOTH transports.
   apiLog.length = 0;
   await svc.handleCarText(
-    'သွားမယ့်နေရာ: မန္တလေး လုပ်ငန်းသွားရေး\nထွက်မယ့်အချိန်: 2026-09-28 08:30\nလိုက်ပါသူ: 3\nကားအမျိုးအစား: VAN\nတက်မည့်နေရာ: ရုံးချုပ်',
+    'သွားမယ့်နေရာ: မန္တလေး လုပ်ငန်းသွားရေး\nထွက်မယ့်အချိန်: 2026-09-28 08:30\nလိုက်ပါသူ: 3\nတက်မည့်နေရာ: ရုံးချုပ်',
     CHAT,
   );
     const card = apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText').map((l) => String(l.payload?.text ?? '')).join('\n');
   check(card.includes('မန္တလေး လုပ်ငန်းသွားရေး'), 'destination filled');
-  check(card.includes('2026-09-28 08:30'), 'start filled');
+  check(card.includes('28/9') && card.includes('08:30'), 'start filled (Day + time shown)');
   check(card.includes('ရုံးချုပ်'), 'pickup filled');
-  check(card.includes('VAN'), 'vehicle fuzzy-matched to VAN');
+  check(!card.includes('ကားအမျိုးအစား'), 'vehicle type field is hidden on the simple form');
 
   // 3. English keys also match
   apiLog.length = 0;
   await svc.handleCarText('Purpose: Site inspection', CHAT);
   check((lastText()).includes('Site inspection'), 'English key Purpose matched');
 
-  // 4. slot via inline button callback
+  // 4. slot callback still works for older cards in chat history (slot buttons
+  // are hidden on the simple form)
   apiLog.length = 0;
   await tap('wfa:carslot:HALF_DAY_PM', 'cb-slot-1');
-  check((lastText()).includes('Half PM'), 'slot button updated card');
+  check((svc.pendingCarRequests.get(CHAT) as any).draft.slot === 'HALF_DAY_PM', 'slot callback still sets the slot');
 
   // 5. unknown key re-echoes the field list, never aborts
   apiLog.length = 0;
@@ -239,20 +240,74 @@ async function main() {
   check((lastText()).includes('နားမလည်ပါ'), 'bad date warns inline with the expected format');
   check((svc.pendingCarRequests.get(CHAT) as any).draft.start === '2026-09-28 08:30', 'unparseable value does NOT clobber the earlier valid start');
 
-  // 7. missing required fields block Submit with the card re-shown
+  // 7. the simple form has a default Start + 1 passenger — only Destination is
+  // required, so Submit with nothing filled is blocked on Destination alone
   apiLog.length = 0;
   await svc.handleCarText('/cancel', CHAT); // clear, start fresh
   await openFullForm();
   apiLog.length = 0;
-  await svc.handleCarText('Destination: Only destination', CHAT);
-  apiLog.length = 0;
   await tap('wfa:carsubmit', 'cb-sub-1');
-  check(createdRequests.length === 0, 'submit blocked when Start missing');
-  check(allText().includes('ထွက်မယ့်အချိန် (Start)'), 'missing Start reported (may arrive as card edit)');
+  check(createdRequests.length === 0, 'submit blocked when Destination missing');
+  check(allText().includes('သွားမယ့်နေရာ (Destination) လိုအပ်ပါသည်'), 'missing Destination reported (may arrive as card edit)');
   check(apiLog.some((l) => l.method === 'answerCallbackQuery'), 'toast answered');
+
+  // 7b. SIMPLE form — Destination, Pickup, Day buttons (7 days with dates),
+  // time buttons, Passenger (default 1); no vehicle type / slot / extra toggle
+  await svc.handleCarText('/cancel', CHAT);
+  await openFullForm();
+  const initDraft = (svc.pendingCarRequests.get(CHAT) as any).draft;
+  check(typeof initDraft.start === 'string' && /^\d{1,2}\/\d{1,2} \d{2}:\d{2}$/.test(initDraft.start), 'default Start is prefilled (next half hour)');
+  check(initDraft.passengers === 1, 'passenger defaults to 1');
+  apiLog.length = 0;
+  await svc.handleCarText('  ', CHAT);
+  const simpleText = lastText();
+  check(simpleText.includes('သွားမယ့်နေရာ'), 'Destination shown');
+  check(simpleText.includes('တက်မည့်နေရာ (Pickup)'), 'Pickup shown');
+  check(simpleText.includes('ထွက်မယ့်ရက်') && simpleText.includes('ထွက်မယ့်အချိန်'), 'Day and Start time shown');
+  check(simpleText.includes('လိုက်ပါသူ: 1'), 'Passenger shown with default 1');
+  check(!simpleText.includes('ကားအမျိုးအစား'), 'vehicle type hidden on the card');
+  check(!simpleText.includes('ထပ်ဖြည့်မယ်'), 'no extra-fields toggle on the card');
+  const simpleLog = apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText');
+  const simpleKb = simpleLog[simpleLog.length - 1]?.payload?.reply_markup?.inline_keyboard ?? [];
+  const flatBtns = simpleKb.flat();
+  const days = TelegramCarActionsMod.TelegramCarActionsService.weekDaysStatic(Date.now());
+  const dayBtns = flatBtns.filter((b: any) => String(b.callback_data ?? '').startsWith('wfa:carday:'));
+  check(days.length === 7 && dayBtns.length === 7, 'seven Day buttons (today + next 6 days)');
+  check(dayBtns.every((b: any) => /\d{1,2}\/\d{1,2}/.test(b.text)), 'every Day button shows its date');
+  check(dayBtns.some((b: any) => b.text.includes('ယနေ့') && b.text.includes('✓')), 'today is selected by default');
+  check(!JSON.stringify(simpleKb).includes('carslot') && !JSON.stringify(simpleKb).includes('carextra'), 'slot buttons and extra toggle removed');
+  check(flatBtns.some((b: any) => b.text === '👥 1 ✓') && flatBtns.filter((b: any) => String(b.callback_data ?? '').startsWith('wfa:carpax:')).length === 4, 'passenger buttons 1–4 with 1 selected');
+  // Day button: moves the date, keeps the chosen time
+  apiLog.length = 0;
+  await tap(`wfa:carday:${days[2].ymd}`, 'cb-day-2');
+  const dDay = (svc.pendingCarRequests.get(CHAT) as any).draft;
+  const parsedDay = dDay.start ? TelegramCarActionsMod.TelegramCarActionsService.parseCarDateStatic(dDay.start) : null;
+  const dayYangon = new Date(Date.now() + 6.5 * 3600e3 + 2 * 24 * 3600e3);
+  check(!!parsedDay && new Date(parsedDay).getUTCDate() === dayYangon.getUTCDate() && new Date(parsedDay).getUTCMonth() === dayYangon.getUTCMonth(), 'Day button moves Start to that day');
+  check(String(dDay.start).endsWith('11:00'), 'Day button keeps the chosen time');
+  check((lastText()).includes(days[2].text), 'card shows the chosen Day label');
+  // Passenger button
+  apiLog.length = 0;
+  await tap('wfa:carpax:3', 'cb-pax-3');
+  check((svc.pendingCarRequests.get(CHAT) as any).draft.passengers === 3, 'passenger button sets 3');
+  // one-tap Submit: only Destination + Pickup typed, everything else default
+  await svc.handleCarText('/cancel', CHAT);
+  await openFullForm();
+  await svc.handleCarText('Destination: ရန်ကင်း+အင်းစိန်\nPickup: KBZ 7 Mile', CHAT);
+  createdRequests.length = 0; submittedIds.length = 0; apiLog.length = 0;
+  await tap('wfa:carsubmit', 'cb-sub-simple');
+  check(createdRequests.length === 1, 'simple form submits with defaults after Destination + Pickup');
+  check(createdRequests[0]?.data?.destination === 'ရန်ကင်း+အင်းစိန်', 'destination carried');
+  check(createdRequests[0]?.data?.pickupLocation === 'KBZ 7 Mile', 'pickup carried');
+  check(createdRequests[0]?.data?.passengers === 1, 'passenger default 1 submitted');
+  check(createdRequests[0]?.data?.timeSlot === 'FULL_DAY', 'slot defaults to FULL_DAY');
+  check(!!createdRequests[0]?.data?.startDate, 'default Start time submitted');
+  check(!svc.pendingCarRequests.has(CHAT), 'conversation cleared after simple submit');
+  createdRequests.length = 0; submittedIds.length = 0; apiLog.length = 0;
 
   // 8. happy path: submit → createCarRequest + workflow.submit as the BOUND user
   apiLog.length = 0;
+  await openFullForm();
   await svc.handleCarText('Destination: Bago trip\nStart: 2026-09-30 09:00', CHAT);
   apiLog.length = 0;
   await tap('wfa:carsubmit', 'cb-sub-2');
@@ -409,11 +464,13 @@ async function main() {
   check(sent('not linked').length === 1, 'unlinked chat rejected');
   check(!svc.pendingCarRequests.has('unlinked-chat'), 'no state for unlinked chat');
 
-  // 13. vehicle fuzzy match invalid → unchanged + card still renders
+  // 13. vehicle type is no longer part of the simple form — typing it is an unknown field
   await openFullForm();
-  await svc.handleCarText('ကားအမျိုးအစား: ROCKETSHIP', CHAT);
+  apiLog.length = 0;
+  await svc.handleCarText('ကားအမျိုးအစား: VAN', CHAT);
   const draftAfterBadVehicle = (svc.pendingCarRequests.get(CHAT) as any).draft;
-  check(!draftAfterBadVehicle.vehicle, 'invalid vehicle type not stored');
+  check(!draftAfterBadVehicle.vehicle, 'vehicle type is not stored (field hidden)');
+  check(sent('မသိပါသော အကွက်များ').length === 1, 'vehicle type is not a known form field');
 
   // 14. /skip semantics
   await svc.handleCarText('Pickup: /skip', CHAT);
@@ -467,11 +524,11 @@ async function main() {
   check((lastText()).includes('နားမလည်ပါ'), 'unparseable date warns with the expected format');
   check((lastText()).includes('2026-10-05 08:30'), 'warning shows a concrete example');
 
-  // 16e. invalid vehicle type warns with the option list
+  // 16e. vehicle type is hidden — typing it flags an unknown field, never stores it
   apiLog.length = 0;
   await svc.handleCarText('Vehicle: ROCKETSHIP', CHAT);
-  check((lastText()).includes('ကားအမျိုးအစား နားမလည်ပါ'), 'invalid vehicle warns');
-  check((lastText()).includes('MINIVAN'), 'vehicle warning lists valid options');
+  check(sent('မသိပါသော အကွက်များ').length === 1, 'vehicle type is flagged as unknown');
+  check(!(svc.pendingCarRequests.get(CHAT) as any).draft.vehicle, 'vehicle type is not stored');
 
   // 16f. Myanmar digits are normalised (၅ = 5)
   apiLog.length = 0;
@@ -551,20 +608,19 @@ async function main() {
   const tomorrowY = new Date(Date.now() + 6.5 * 3600 * 1000 + 24 * 3600 * 1000);
   check(parsedT.getUTCDate() === tomorrowY.getUTCDate(), 'tomorrow quick-pick lands on tomorrow (Yangon)');
 
-  // 18d. optional fields hidden by default, revealed by [➕ ထပ်ဖြည့်မယ်]
+  // 18d. simple form always shows Passenger + Pickup; hidden extras stay hidden
   apiLog.length = 0;
   await openFullForm();
-  check(!(lastText()).includes('လိုက်ပါသူ'), 'optional fields hidden until toggled');
-  check((lastText()).includes('ထပ်ဖြည့်မယ်'), 'hidden state points at the toggle button');
-  await tap('wfa:carextra', 'cb-extra-1');
-  check((lastText()).includes('လိုက်ပါသူ'), 'toggle reveals the optional fields');
-  await tap('wfa:carextra', 'cb-extra-2');
-  check(!(lastText()).includes('လိုက်ပါသူ'), 'toggle hides them again');
+  const simpleCard = lastText();
+  check(simpleCard.includes('လိုက်ပါသူ: 1'), 'passenger is visible with default 1');
+  check(simpleCard.includes('တက်မည့်နေရာ (Pickup)'), 'pickup is visible by default');
+  check(!simpleCard.includes('ကားအမျိုးအစား'), 'vehicle type stays hidden');
+  check(!simpleCard.includes('ထပ်ဖြည့်မယ်'), 'no extra-fields toggle');
 
-  // 18e. auto-reveal: filling an optional field shows the block without the toggle
+  // 18e. a typed optional field (purpose) is still stored and shown
   await svc.handleCarText('Purpose: Site visit', CHAT);
   check((lastText()).includes('Site visit'), 'filled optional value visible');
-  check((lastText()).includes('လိုက်ပါသူ'), 'auto-revealed after an optional fill');
+  check((lastText()).includes('လိုက်ပါသူ: 1'), 'passenger stays visible');
   await svc.handleCarText('/cancel', CHAT);
 
   console.log(`\n${checks} checks, ${failures.length} failed`);
@@ -635,11 +691,13 @@ async function regressionTests() {
   prisma.approvalWorkflow.findFirst = realWf;
   await svc.handleCarText('/cancel', CHAT);
 
-  // 19d. the toggle button label is spelled correctly
+  // 19d. the simple form keyboard has no slot buttons and no extra toggle
+  apiLog.length = 0;
   await openFullForm();
   const kb = JSON.stringify(apiLog.map((l) => l.payload?.reply_markup ?? []));
-  check(kb.includes('ထပ်ဖြည့်မယ်'), 'keyboard offers [➕ ထပ်ဖြည့်မယ်]');
-  check(!kb.includes('ထပ်ဖြည့်ဖြည့်'), 'keyboard never shows the duplicated typo label');
+  check(!kb.includes('ထပ်ဖြည့်မယ်'), 'no [➕ ထပ်ဖြည့်မယ်] toggle on the simple form');
+  check(!kb.includes('carslot'), 'no slot buttons on the simple form');
+  check(kb.includes('wfa:carday:') && kb.includes('wfa:carpax:'), 'day + passenger buttons present');
   await svc.handleCarText('/cancel', CHAT);
 
   console.log(`\n${checks} checks, ${failures.length} failed`);
@@ -1180,7 +1238,7 @@ async function shorthandTests() {
   await svc.handleCarText('  ', CHAT);
   const full = lastText();
   check(full.includes('ကားတောင်းခံမှု — New car request'), 'normal card keeps the full title');
-  check(full.includes('အချိန်အပိုင်းအခြား'), 'normal card keeps the slot row');
+  check(full.includes('ထွက်မယ့်ရက်') && full.includes('တက်မည့်နေရာ (Pickup)'), 'normal card keeps the simple Day + Pickup rows');
   await svc.handleCarText('/cancel', CHAT);
 
   // 22h. [🆕 အသစ်တောင်းခံမယ်] — mini-card → full form, no /car re-typing
@@ -1189,10 +1247,10 @@ async function shorthandTests() {
   apiLog.length = 0;
   await tap('wfa:carnew', 'cb-new-2');
   const dNew = (svc.pendingCarRequests.get(CHAT) as any)?.draft ?? {};
-  check(dNew.returnTrip == null && !dNew.destination && !dNew.start, 'carnew resets to a fresh draft (return flag gone)');
+  check(dNew.returnTrip == null && !dNew.destination && typeof dNew.start === 'string' && dNew.passengers === 1, 'carnew resets to a fresh simple draft (return flag gone, defaults on)');
   const miniKb = JSON.stringify(apiLog.filter((l) => l.method === 'editMessageText' || l.method === 'sendMessage').map((l) => l.payload?.reply_markup ?? []));
   check(!miniKb.includes('wfa:carnew'), 'full form keyboard has no carnew button');
-  check(miniKb.includes('wfa:carextra'), 'full form keyboard restores the extra-fields toggle');
+  check(miniKb.includes('wfa:carday:') && !miniKb.includes('wfa:carextra'), 'full form keyboard is the simple form (Day buttons, no extra toggle)');
   check(!sent('မသိပါသော အကွက်များ').length, 'carnew sends no unknown-field error');
   await svc.handleCarText('/cancel', CHAT);
 
