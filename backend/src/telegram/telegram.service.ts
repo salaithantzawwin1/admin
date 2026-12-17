@@ -1640,7 +1640,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       select: {
         vehicle: { select: { vehicleNo: true, brandModel: true } },
         driver: { select: { telegramChatId: true } },
-        request: { select: { docNumber: true } },
       },
     });
     const chatId = a?.driver?.telegramChatId;
