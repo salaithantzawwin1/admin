@@ -286,6 +286,57 @@ async function main() {
   check(!!parsedDay && new Date(parsedDay).getUTCDate() === dayYangon.getUTCDate() && new Date(parsedDay).getUTCMonth() === dayYangon.getUTCMonth(), 'Day button moves Start to that day');
   check(String(dDay.start).endsWith('11:00'), 'Day button keeps the chosen time');
   check((lastText()).includes(days[2].text), 'card shows the chosen Day label');
+  // 7c. time buttons: day on every button, ✓ on the chosen time, and an
+  // immediate warning for a past time or a time after the 17:30 office close
+  await svc.handleCarText('/cancel', CHAT);
+  await openFullForm();
+  apiLog.length = 0;
+  await svc.handleCarText('  ', CHAT);
+  const kbOf = () => {
+    const m = apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText');
+    return (m[m.length - 1]?.payload?.reply_markup?.inline_keyboard ?? []).flat();
+  };
+  const quickBtns = kbOf().filter((b: any) => String(b.callback_data ?? '').startsWith('wfa:carquick:'));
+  check(quickBtns.length >= 1, 'simple form has time buttons');
+  check(quickBtns.every((b: any) => /(ယနေ့|မနက်ဖြန်|\d{1,2}\/\d{1,2})/.test(b.text)), 'every time button shows its day');
+  apiLog.length = 0;
+  await tap('wfa:carquick:today|12:00', 'cb-q-1');
+  check(apiLog.some((l) => l.method === 'answerCallbackQuery' && /Start:/.test(String(l.payload?.text ?? ''))), 'valid quick time answers with the new Start');
+  apiLog.length = 0;
+  await svc.handleCarText('  ', CHAT);
+  const qbtns2 = kbOf().filter((b: any) => String(b.callback_data ?? '').startsWith('wfa:carquick:'));
+  const picked = qbtns2.find((b: any) => b.callback_data === 'wfa:carquick:today|12:00');
+  check(!!picked && picked.text.includes('12:00 PM') && picked.text.includes('ယနေ့') && picked.text.includes('✓'), 'chosen time button shows day + ✓');
+  const otherPick = qbtns2.find((b: any) => b.callback_data === 'wfa:carquick:today|13:00');
+  check(!!otherPick && !otherPick.text.includes('✓'), 'other time buttons are not ticked');
+  // past time → immediate warning (toast + card line), Submit blocked
+  apiLog.length = 0;
+  await tap('wfa:carquick:today|09:00', 'cb-q-past');
+  check(apiLog.some((l) => l.method === 'answerCallbackQuery' && /ကုန်သွားတဲ့အချိန်/.test(String(l.payload?.text ?? ''))), 'past time warns at once (toast)');
+  check(lastText().includes('ကုန်သွားတဲ့အချိန်'), 'past time warning shows on the card');
+  await svc.handleCarText('Destination: Past start test', CHAT);
+  const createdBefore = createdRequests.length;
+  apiLog.length = 0;
+  await tap('wfa:carsubmit', 'cb-sub-past-start');
+  check(createdRequests.length === createdBefore, 'past Start time blocks submit');
+  check(allText().includes('ပြီးသွားပြီဖြစ်တဲ့ အချိန်ဖြစ်နေပါသည်'), 'past Start refusal is named in Burmese');
+  // after 17:30 → immediate warning; 17:30 exact is still allowed
+  apiLog.length = 0;
+  await tap('wfa:carquick:tomorrow|18:00', 'cb-q-late');
+  check(apiLog.some((l) => l.method === 'answerCallbackQuery' && /၁၇:၃၀/.test(String(l.payload?.text ?? ''))), 'time after 17:30 warns at once (toast)');
+  check(lastText().includes('၁၇:၃၀ ကျော်'), 'time after 17:30 warning shows on the card');
+  apiLog.length = 0;
+  await tap('wfa:carquick:tomorrow|17:30', 'cb-q-close');
+  const closeToast = String(apiLog.find((l) => l.method === 'answerCallbackQuery')?.payload?.text ?? '');
+  check(closeToast.includes('Start:') && !closeToast.includes('၁၇:၃၀'), '17:30 exact is allowed (no warning)');
+  // Day tap that keeps a past time warns at once too
+  await tap(`wfa:carday:${days[0].ymd}`, 'cb-day-today');
+  await tap('wfa:carquick:today|09:00', 'cb-q-past-2');
+  apiLog.length = 0;
+  await tap(`wfa:carday:${days[0].ymd}`, 'cb-day-warn');
+  check(apiLog.some((l) => l.method === 'answerCallbackQuery' && /ကုန်သွားတဲ့အချိန်/.test(String(l.payload?.text ?? ''))), 'Day tap that keeps a past time warns at once');
+  await svc.handleCarText('/cancel', CHAT);
+  await openFullForm();
   // Passenger button
   apiLog.length = 0;
   await tap('wfa:carpax:3', 'cb-pax-3');

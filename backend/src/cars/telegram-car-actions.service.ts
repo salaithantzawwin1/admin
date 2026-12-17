@@ -1391,7 +1391,8 @@ export class TelegramCarActionsService {
     const time = cur ? TelegramCarActionsService.yangonTimeLabelStatic(cur) : '09:00';
     entry.draft.start = `${day.ymd} ${time}`;
     TelegramCarActionsService.ensureEndAfterStart(entry.draft);
-    await this.telegram.answer(callbackId, `ရက်: ${day.text}`);
+    const warn = TelegramCarActionsService.startTimeWarningStatic(TelegramCarActionsService.parseCarDateStatic(entry.draft.start), Date.now());
+    await this.telegram.answer(callbackId, warn ?? `ရက်: ${day.text}`);
     await this.sendRawCard(chatId, this.renderCarCard(chatId));
   }
 
@@ -1442,7 +1443,8 @@ export class TelegramCarActionsService {
     }
     entry.draft.start = label;
     TelegramCarActionsService.ensureEndAfterStart(entry.draft);
-    await this.telegram.answer(callbackId, `Start: ${label}`);
+    const warn = TelegramCarActionsService.startTimeWarningStatic(TelegramCarActionsService.parseCarDateStatic(label), Date.now());
+    await this.telegram.answer(callbackId, warn ?? `Start: ${label}`);
     await this.sendRawCard(chatId, this.renderCarCard(chatId));
   }
 
@@ -1488,7 +1490,10 @@ export class TelegramCarActionsService {
     // no backdated trips — a window that already ended reads as a typing
     // slip (yesterday picked by mistake). The web form blocks the same case
     // and CarsService refuses it too; Administration no longer shifts them.
-    if (endIso && new Date(endIso).getTime() <= Date.now()) {
+    if (
+      (endIso && new Date(endIso).getTime() <= Date.now()) ||
+      (startIso && new Date(startIso).getTime() < Date.now())
+    ) {
       problems.push('❌ ပြီးသွားပြီဖြစ်တဲ့ အချိန်ဖြစ်နေပါသည် — အခုအချိန်မှစ၍ ရွေးပါ');
     }
     if (problems.length > 0) {
@@ -1632,6 +1637,7 @@ export class TelegramCarActionsService {
     const dayEntry = TelegramCarActionsService.weekDaysStatic(Date.now()).find((d) => d.short === dayShort);
     const dayLabel = dayEntry ? dayEntry.text : dayShort;
     const timeLabel = startIso ? TelegramCarActionsService.yangonTimeLabelStatic(startIso) : '';
+    const startWarn = TelegramCarActionsService.startTimeWarningStatic(startIso, Date.now());
     const endHint =
       draft.slot === 'HALF_DAY_AM' || draft.slot === 'HALF_DAY_PM'
         ? 'ပြန်ရောက်ချိန် — Company Time Table အတိုင်း'
@@ -1646,6 +1652,7 @@ export class TelegramCarActionsService {
         : startRaw
           ? '❌ ထွက်မယ့်အချိန်: (မမှန်ပါ)'
           : '3️⃣ ထွက်မယ့်ရက် / အချိန် — အောက်က ခလုတ်နှိပ်ပါ',
+      ...(startWarn ? [startWarn] : []),
       `✅ လိုက်ပါသူ: ${draft.passengers ?? 1}`,
       ...(draft.purpose ? [`✅ ရည်ရွယ်ချက်: ${escapeHtml(String(draft.purpose))}`] : []),
       ...(draft.notes ? [`✅ မှတ်ချက်: ${escapeHtml(String(draft.notes))}`] : []),
@@ -1674,12 +1681,14 @@ export class TelegramCarActionsService {
   private renderReturnCard(draft: Record<string, string | number | undefined>): string {
     const startRaw = typeof draft.start === 'string' ? draft.start : '';
     const startIso = startRaw ? TelegramCarActionsService.parseCarDateStatic(startRaw) : null;
+    const startWarn = TelegramCarActionsService.startTimeWarningStatic(startIso, Date.now());
     const lines = [
       '🚗 <b>ရုံးချုပ် ပြန်တောင်းခံမှု</b> — Return to Head Office',
       '────────────────',
       draft.start
         ? (startIso ? `✅ ကားလာခေါ်မယ့်အချိန်: ${escapeHtml(startRaw)}${TelegramCarActionsService.dayLabelStatic(startIso)}` : '❌ ကားလာခေါ်မယ့်အချိန်: (မမှန်ပါ)')
         : '1️⃣ ကားလာခေါ်မယ့်အချိန် — အောက်က ခလုတ်နှိပ် / ရေးပါ',
+      ...(startWarn ? [startWarn] : []),
       draft.pickup ? `✅ ကားလာခေါ်ရမဲ့နေရာ: ${escapeHtml(String(draft.pickup))}` : '2️⃣ ကားလာခေါ်ရမဲ့နေရာ — ရေးပါ (ဥပမာ Fortune Office)',
       `✅ လိုက်ပါသူ: ${draft.passengers ?? 1}`,
     ];
@@ -1695,9 +1704,9 @@ export class TelegramCarActionsService {
    *  at 2:00 PM the buttons read ယနေ့ 3:00 PM / ယနေ့ 4:00 PM), NEVER past the
    *  17:30 office close — a candidate past close falls to မနက်ဖြန် 09:00.
    *  Replaces the old fixed 09:00/13:00 rows and the removed [⚡ အခု]. */
-  private static quickTimeButtonsStatic(nowMs: number): { text: string; data: string; timeText: string }[] {
+  private static quickTimeButtonsStatic(nowMs: number): { text: string; data: string; timeText: string; dayLabel: string; hhmm: string }[] {
     const p2 = (n: number) => String(n).padStart(2, '0');
-    const out: { text: string; data: string; timeText: string }[] = [];
+    const out: { text: string; data: string; timeText: string; dayLabel: string; hhmm: string }[] = [];
     const seen = new Set<string>();
     for (const addH of [1, 2]) {
       // pre-shifted space: UTC getters READ Yangon wall time, so 17:30 wall =
@@ -1721,7 +1730,13 @@ export class TelegramCarActionsService {
       const h24 = d.getUTCHours();
       const ampm = h24 >= 12 ? 'PM' : 'AM';
       const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-      out.push({ text: `${dayLabel} ${h12}:${p2(d.getUTCMinutes())} ${ampm}`, data, timeText: `${h12}:${p2(d.getUTCMinutes())} ${ampm}` });
+      out.push({
+        text: `${dayLabel} ${h12}:${p2(d.getUTCMinutes())} ${ampm}`,
+        data,
+        timeText: `${h12}:${p2(d.getUTCMinutes())} ${ampm}`,
+        dayLabel,
+        hhmm: `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`,
+      });
     }
     return out;
   }
@@ -1760,7 +1775,21 @@ export class TelegramCarActionsService {
     const dayBtn = (d: { ymd: string; short: string; text: string }) =>
       b(`${d.text}${d.short === selectedDay ? ' ✓' : ''}`, `wfa:carday:${d.ymd}`);
     const dayRows = [days.slice(0, 4).map(dayBtn), days.slice(4).map(dayBtn)];
-    const quickRow = quick.map((q) => b(`🕒 ${q.timeText}`, `wfa:carquick:${q.data}`));
+    // each time button shows the day its tap will set (the chosen Day, else the
+    // quick button's own today/tomorrow) and a ✓ when it matches the draft Start
+    const todayShort = days[0]?.short ?? '';
+    const tomorrowShort = days[1]?.short ?? todayShort;
+    const startIso = typeof draft.start === 'string' ? TelegramCarActionsService.parseCarDateStatic(draft.start) : null;
+    const startTime = startIso ? TelegramCarActionsService.yangonTimeLabelStatic(startIso) : '';
+    const startDayShort = startIso ? TelegramCarActionsService.startDayShortStatic(draft) : '';
+    const quickRow = quick.map((q) => {
+      const qShort = q.data.startsWith('tomorrow') ? tomorrowShort : todayShort;
+      const effShort = selectedDay && selectedDay !== todayShort ? selectedDay : qShort;
+      const effEntry = days.find((d) => d.short === effShort);
+      const effLabel = effEntry ? effEntry.text : q.dayLabel;
+      const isSel = !!startIso && startDayShort === effShort && startTime === q.hhmm;
+      return b(`🕒 ${effLabel} ${q.timeText}${isSel ? ' ✓' : ''}`, `wfa:carquick:${q.data}`);
+    });
     const pax = typeof draft.passengers === 'number' ? draft.passengers : 1;
     const paxRow = [1, 2, 3, 4].map((n) => b(`👥 ${n}${pax === n ? ' ✓' : ''}`, `wfa:carpax:${n}`));
     return {
@@ -1812,6 +1841,20 @@ export class TelegramCarActionsService {
     const last = (this.telegram as unknown as { lastSentMessageId?: number }).lastSentMessageId;
     if (last) this.carCardMessages.set(chatId, last);
     if (this.carCardMessages.size > 500) this.carCardMessages.clear(); // bounded, like other state
+  }
+
+  /** Warning for the chosen Start: a past time, or a time after the 17:30
+   *  office close. Shown at once on the card and as the tap toast. */
+  private static startTimeWarningStatic(iso: string | null, nowMs: number): string | null {
+    if (!iso) return null;
+    const t = new Date(iso).getTime();
+    if (!Number.isFinite(t)) return null;
+    if (t < nowMs) return '⚠️ ကုန်သွားတဲ့အချိန်ဖြစ်နေပါသည် — လက်ရှိအချိန်နောက်ပိုင်း ရွေးပါ';
+    const d = new Date(t + 6.5 * 3600 * 1000);
+    if (d.getUTCHours() * 60 + d.getUTCMinutes() > 17 * 60 + 30) {
+      return '⚠️ ၁၇:၃၀ ကျော်အချိန်ဖြစ်နေပါသည် — ရုံးချိန် ကုန်ပါပြီ';
+    }
+    return null;
   }
 
   /** Defaults for the simple form: passenger 1 and Start = next half hour in
