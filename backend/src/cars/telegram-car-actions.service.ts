@@ -1429,9 +1429,9 @@ export class TelegramCarActionsService {
     const hh = Math.min(23, Math.max(0, Number(hhmm?.slice(0, 2)) || 0));
     const mm = Math.min(59, Math.max(0, Number(hhmm?.slice(3, 5)) || 0));
     const p2 = (n: number) => String(n).padStart(2, '0');
-    // the simple form picks the day with Day buttons — a time tap keeps a day
+    // the form picks the day with Day buttons — a time tap keeps a day
     // the user already chose (only today / no date follows the today|tomorrow data)
-    const curIso = entry.draft.returnTrip === 1 ? null : TelegramCarActionsService.parseCarDateStatic(String(entry.draft.start ?? ''));
+    const curIso = TelegramCarActionsService.parseCarDateStatic(String(entry.draft.start ?? ''));
     const curDay = curIso ? TelegramCarActionsService.startDayShortStatic(entry.draft) : '';
     let label: string;
     if (curIso && curDay && curDay !== TelegramCarActionsService.todayYangonStatic()) {
@@ -1757,19 +1757,8 @@ export class TelegramCarActionsService {
         ],
       };
     }
-    // return mode: times + submit/cancel only — slot buttons and the extra-fields
-    // toggle are noise when the ETA already covers the End
-    if (draft.returnTrip === 1) {
-      return {
-        inline_keyboard: [
-          quick.map((q) => b(q.text, `wfa:carquick:${q.data}`)),
-          [b('🆕 အသစ်တောင်းခံမယ်', 'wfa:carnew')],
-          [b('✅ Submit', 'wfa:carsubmit'), b('❌ Cancel', 'wfa:carcancel')],
-        ],
-      };
-    }
-    // simple form: Day buttons (today + next 6 days, with dates), time buttons,
-    // passenger 1–4 and Submit/Cancel — vehicle type, slot and extra fields hidden
+    // simple form and return form share the Day + time buttons; the return form
+    // hides the passenger row and adds the [🆕] switch button
     const days = TelegramCarActionsService.weekDaysStatic(Date.now());
     const selectedDay = TelegramCarActionsService.startDayShortStatic(draft);
     const dayBtn = (d: { ymd: string; short: string; text: string }) =>
@@ -1790,6 +1779,17 @@ export class TelegramCarActionsService {
       const isSel = !!startIso && startDayShort === effShort && startTime === q.hhmm;
       return b(`🕒 ${effLabel} ${q.timeText}${isSel ? ' ✓' : ''}`, `wfa:carquick:${q.data}`);
     });
+    // return mode: Day buttons, times, then Submit/Cancel (no passenger row)
+    if (draft.returnTrip === 1) {
+      return {
+        inline_keyboard: [
+          ...dayRows,
+          quickRow,
+          [b('🆕 အသစ်တောင်းခံမယ်', 'wfa:carnew')],
+          [b('✅ Submit', 'wfa:carsubmit'), b('❌ Cancel', 'wfa:carcancel')],
+        ],
+      };
+    }
     const pax = typeof draft.passengers === 'number' ? draft.passengers : 1;
     const paxRow = [1, 2, 3, 4].map((n) => b(`👥 ${n}${pax === n ? ' ✓' : ''}`, `wfa:carpax:${n}`));
     return {
@@ -1925,7 +1925,9 @@ export class TelegramCarActionsService {
     const day = TelegramCarActionsService.shortYangonStatic(new Date(new Date(iso).getTime() + 6.5 * 3600 * 1000)).split(' ')[0];
     if (day === TelegramCarActionsService.todayYangonStatic()) return ' (ဒီနေ့)';
     const tomorrow = TelegramCarActionsService.shortYangonStatic(new Date(yangonNow().getTime() + 24 * 3600 * 1000)).split(' ')[0];
-    return day === tomorrow ? ' (မနက်ဖြန်)' : '';
+    if (day === tomorrow) return ' (မနက်ဖြန်)';
+    const entry = TelegramCarActionsService.weekDaysStatic(Date.now()).find((d) => d.short === day);
+    return entry ? ` (${entry.text})` : '';
   }
 
   /** ⌛ warning for a card whose window has already closed — ONE wording for the

@@ -1325,12 +1325,64 @@ async function shorthandTests() {
 
   // 22k. the return card names the REAL day — it used to hardcode "(ဒီနေ့)", so a
   // rider who picked tomorrow's quick time was told the car comes today
+  await svc.handleCarText('/cancel', CHAT);
+  await openFullForm();
+  await tap('wfa:carback', 'cb-ret-2a');
   await tap('wfa:carquick:tomorrow|09:00', 'cb-ret-2');
   apiLog.length = 0;
   await svc.handleCarText('  ', CHAT);
   const retCard = lastText();
   check(retCard.includes('မနက်ဖြန်'), 'return card labels a tomorrow fetch as (မနက်ဖြန်)');
   check(!retCard.includes('(ဒီနေ့)'), 'return card no longer claims (ဒီနေ့) for a tomorrow start');
+  await svc.handleCarText('/cancel', CHAT);
+
+  // 22l. RETURN form Day buttons — pick tomorrow or a later day; a time tap
+  // keeps the chosen day; the time button shows the day and a ✓
+  await openFullForm();
+  await tap('wfa:carback', 'cb-rd-0');
+  const rdays = Svc3.weekDaysStatic(Date.now());
+  const retKbFlat = () => {
+    const m = apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText');
+    return (m[m.length - 1]?.payload?.reply_markup?.inline_keyboard ?? []).flat();
+  };
+  apiLog.length = 0;
+  await svc.handleCarText('  ', CHAT);
+  const rdDayBtns = retKbFlat().filter((b: any) => String(b.callback_data ?? '').startsWith('wfa:carday:'));
+  check(rdDayBtns.length === 7 && rdDayBtns.every((b: any) => /\d{1,2}\/\d{1,2}/.test(b.text)), 'return form has seven Day buttons with dates');
+  check(rdDayBtns.some((b: any) => String(b.callback_data) === `wfa:carday:${rdays[0].ymd}` && b.text.includes('✓')), 'return form ticks today by default');
+  const rdStart0 = String((svc.pendingCarRequests.get(CHAT) as any).draft.start);
+  const rdTime0 = rdStart0.slice(rdStart0.indexOf(' ') + 1);
+  apiLog.length = 0;
+  await tap(`wfa:carday:${rdays[1].ymd}`, 'cb-rd-1');
+  const rdD1 = (svc.pendingCarRequests.get(CHAT) as any).draft;
+  const rdIso1 = Svc3.parseCarDateStatic(String(rdD1.start));
+  const rdY1 = rdIso1 ? new Date(new Date(rdIso1).getTime() + 6.5 * 3600e3) : null;
+  check(!!rdY1 && `${rdY1.getUTCDate()}/${rdY1.getUTCMonth() + 1}` === rdays[1].short, 'return Day button moves the fetch day to tomorrow');
+  check(String(rdD1.start).endsWith(rdTime0), 'return Day button keeps the chosen time');
+  const rdE1 = Svc3.parseCarDateStatic(String(rdD1.end));
+  check(!!rdE1 && new Date(rdE1).getTime() > new Date(rdIso1!).getTime(), 'return ETA stays after the new fetch day');
+  apiLog.length = 0;
+  await tap('wfa:carquick:today|12:00', 'cb-rd-2');
+  const rdD2 = (svc.pendingCarRequests.get(CHAT) as any).draft;
+  const rdIso2 = Svc3.parseCarDateStatic(String(rdD2.start));
+  const rdY2 = rdIso2 ? new Date(new Date(rdIso2).getTime() + 6.5 * 3600e3) : null;
+  check(!!rdY2 && `${rdY2.getUTCDate()}/${rdY2.getUTCMonth() + 1}` === rdays[1].short && String(rdD2.start).endsWith('12:00'), 'time tap on the return form keeps the chosen day and sets the time');
+  apiLog.length = 0;
+  await svc.handleCarText('  ', CHAT);
+  const rdQuick = retKbFlat().filter((b: any) => String(b.callback_data ?? '').startsWith('wfa:carquick:'));
+  const rdPick = rdQuick.find((b: any) => b.callback_data === 'wfa:carquick:today|12:00');
+  check(!!rdPick && rdPick.text.includes(rdays[1].text) && rdPick.text.includes('12:00 PM') && rdPick.text.includes('✓'), 'return time button shows the chosen day and ✓');
+  apiLog.length = 0;
+  await tap(`wfa:carday:${rdays[3].ymd}`, 'cb-rd-3');
+  const rdD3 = (svc.pendingCarRequests.get(CHAT) as any).draft;
+  const rdIso3 = Svc3.parseCarDateStatic(String(rdD3.start));
+  const rdY3 = rdIso3 ? new Date(new Date(rdIso3).getTime() + 6.5 * 3600e3) : null;
+  check(!!rdY3 && `${rdY3.getUTCDate()}/${rdY3.getUTCMonth() + 1}` === rdays[3].short && String(rdD3.start).endsWith('12:00'), 'return form can pick a later day (keeps time)');
+  check(lastText().includes(rdays[3].text), 'return card shows the later day label');
+  createdRequests.length = 0; submittedIds.length = 0;
+  apiLog.length = 0;
+  await tap('wfa:carsubmit', 'cb-rd-4');
+  check(createdRequests.length === 1, 'return request on a later day submits');
   await svc.handleCarText('/cancel', CHAT);
 
   console.log(`\n${checks} checks, ${failures.length} failed`);
