@@ -73,6 +73,7 @@ function makeEnv(opts: {
         ],
       }],
       ['cat-2', { id: 'cat-2', name: 'Office Furniture' }],
+      ['cat-desktop', { id: 'cat-desktop', name: 'Desktop', specFields: [] }],
       ['cat-mm', { id: 'cat-mm', name: 'စက်ပစ္စည်း' }], // no A-Z0-9 → plain AST-
     ]),
     location: new Map<string, any>([['loc-1', { id: 'loc-1', name: 'Head Office' }]]),
@@ -151,7 +152,11 @@ function makeEnv(opts: {
       },
       findMany: async ({ where, include }: any) =>
         [...assets.values()]
-          .filter((a) => !where?.status || a.status === where.status)
+          .filter((a) => {
+            if (where?.status && a.status !== where.status) return false;
+            if (where?.id?.in && !where.id.in.includes(a.id)) return false;
+            return true;
+          })
           .map((a) => withRefs({ ...a }, include)),
       findFirst: async ({ where }: any) => {
         const serial = where?.serialNumber?.equals;
@@ -939,6 +944,220 @@ async function main() {
     const upd = await svc.update(first.id, { serialNumber: ' race-ser-2 ' }, ACTOR);
     assert.strictEqual(upd.serialNumberNormalized, 'RACE-SER-2');
     assert.strictEqual(upd.serialNumber, 'race-ser-2');
+  });
+
+  console.log('\n== Phase 4: status transitions + LOST ==');
+
+  await test('every status change writes its movement; LOST and DISPOSED have one legal exit', async () => {
+    const { svc, env } = makeSvc();
+    const a = await svc.create({ name: 'Status walk' }, ACTOR);
+    await svc.update(a.id, { status: 'IN_STORAGE' }, ACTOR);
+    await svc.update(a.id, { status: 'ACTIVE' }, ACTOR);
+    await svc.update(a.id, { status: 'MAINTENANCE' }, ACTOR);
+    await svc.update(a.id, { status: 'ACTIVE' }, ACTOR);
+    await svc.update(a.id, { status: 'LOST' }, ACTOR);
+    // same status is a no-op (no extra movement)
+    await svc.update(a.id, { status: 'LOST', name: 'Status walk 2' }, ACTOR);
+    await svc.update(a.id, { status: 'ACTIVE' }, ACTOR);
+    assert.deepStrictEqual(
+      env.movements.map((m) => m.type),
+      ['REGISTER', 'STORE', 'UNSTORE', 'MAINTENANCE', 'RESTORE', 'LOST', 'FOUND'],
+    );
+    // LOST can only be FOUND (ACTIVE) and cannot move
+    await svc.update(a.id, { status: 'LOST' }, ACTOR);
+    await assert.rejects(
+      () => svc.update(a.id, { status: 'DISPOSED', disposalNote: 'x' }, ACTOR),
+      /LOST asset can only be marked FOUND/,
+    );
+    await assert.rejects(() => svc.transfer(a.id, { toLocationId: 'loc-1' }, ACTOR), /lost asset cannot be transferred/);
+    await svc.update(a.id, { status: 'ACTIVE' }, ACTOR);
+    // DISPOSED can only be RESTORED (ACTIVE)
+    await svc.update(a.id, { status: 'DISPOSED', disposalNote: 'Retired' }, ACTOR);
+    await assert.rejects(
+      () => svc.update(a.id, { status: 'MAINTENANCE' }, ACTOR),
+      /DISPOSED asset can only be RESTORED to ACTIVE/,
+    );
+    await assert.rejects(
+      () => svc.update(a.id, { status: 'LOST' }, ACTOR),
+      /DISPOSED asset can only be RESTORED to ACTIVE/,
+    );
+    await svc.update(a.id, { status: 'ACTIVE' }, ACTOR);
+    // in-place edits on an IN_USE component row keep working (status unchanged is allowed)
+    const part = await svc.create({ name: 'Cartridge' }, ACTOR);
+    env.assets.get(part.id).status = 'IN_USE';
+    const renamed = await svc.update(part.id, { name: 'Cartridge v2', status: 'IN_USE' }, ACTOR);
+    assert.strictEqual(renamed.name, 'Cartridge v2');
+  });
+
+  console.log('\n== Phase 4: disposal evidence (P4/P5) ==');
+
+  await test('dispose needs a note; Desktop/Laptop/Server also need a wipe date', async () => {
+    const { svc, env } = makeSvc();
+    const pc = await svc.create({ name: 'Desktop PC', categoryId: 'cat-desktop' }, ACTOR);
+    await assert.rejects(() => svc.update(pc.id, { status: 'DISPOSED' }, ACTOR), /Disposal note is required/);
+    await assert.rejects(
+      () => svc.update(pc.id, { status: 'DISPOSED', disposalNote: 'Dead board' }, ACTOR),
+      /wipedAt.*Desktop/,
+    );
+    assert.strictEqual(env.assets.get(pc.id).status, 'ACTIVE', 'refused disposal changes nothing');
+    const done = await svc.update(pc.id, { status: 'DISPOSED', disposalNote: 'Dead board', wipedAt: '2026-12-17' }, ACTOR);
+    assert.strictEqual(done.status, 'DISPOSED');
+    assert.strictEqual(done.disposalNote, 'Dead board');
+    assert.strictEqual(new Date(done.wipedAt).toISOString().slice(0, 10), '2026-12-17');
+    const disp = env.movements.find((m) => m.type === 'DISPOSE');
+    assert.ok(disp && disp.note.includes('Dead board'), 'DISPOSE movement carries the disposal note');
+  });
+
+  await test('clearing the category in the same edit cannot skip the Desktop wipe rule', async () => {
+    const { svc } = makeSvc();
+    const pc = await svc.create({ name: 'Desktop PC 2', categoryId: 'cat-desktop' }, ACTOR);
+    await assert.rejects(
+      () => svc.update(pc.id, { status: 'DISPOSED', disposalNote: 'x', categoryId: null }, ACTOR),
+      /wipedAt.*Desktop/,
+    );
+    await assert.rejects(
+      () => svc.update(pc.id, { status: 'DISPOSED', wipedAt: '2026-12-17', categoryId: null }, ACTOR),
+      /Disposal note is required/,
+    );
+  });
+
+  await test('non-IT categories dispose with a note and no wipe date; invalid wipe date refused', async () => {
+    const { svc } = makeSvc();
+    const chair = await svc.create({ name: 'Chair', categoryId: 'cat-2' }, ACTOR);
+    const done = await svc.update(chair.id, { status: 'DISPOSED', disposalNote: 'Broken leg' }, ACTOR);
+    assert.strictEqual(done.status, 'DISPOSED');
+    const pc = await svc.create({ name: 'PC', categoryId: 'cat-desktop' }, ACTOR);
+    await assert.rejects(
+      () => svc.update(pc.id, { status: 'DISPOSED', disposalNote: 'x', wipedAt: 'not-a-date' }, ACTOR),
+      /Invalid data wipe date/,
+    );
+  });
+
+  console.log('\n== Phase 4: stock-take verification (P7) ==');
+
+  await test('verify sets lastVerifiedAt, writes AUDIT movement + ASSET_VERIFIED audit', async () => {
+    const { svc, env } = makeSvc();
+    const a = await svc.create({ name: 'Laptop' }, ACTOR);
+    const v = await svc.verify(a.id, { note: 'Q4 stock-take' }, ACTOR);
+    assert.ok(v.lastVerifiedAt, 'lastVerifiedAt set');
+    const auditMove = env.movements.at(-1);
+    assert.strictEqual(auditMove.type, 'AUDIT');
+    assert.strictEqual(auditMove.note, 'Q4 stock-take');
+    assert.strictEqual(env.audits.at(-1).action, 'ASSET_VERIFIED');
+    assert.strictEqual(env.audits.at(-1).recordId, a.id);
+  });
+
+  await test('verify refuses DISPOSED and LOST assets; unknown id is 404', async () => {
+    const { svc } = makeSvc();
+    const lost = await svc.create({ name: 'Lost one' }, ACTOR);
+    await svc.update(lost.id, { status: 'LOST' }, ACTOR);
+    await assert.rejects(() => svc.verify(lost.id, {}, ACTOR), /LOST asset cannot be verified/);
+    const disposed = await svc.create({ name: 'Gone' }, ACTOR);
+    await svc.update(disposed.id, { status: 'DISPOSED', disposalNote: 'Scrap' }, ACTOR);
+    await assert.rejects(() => svc.verify(disposed.id, {}, ACTOR), /DISPOSED asset cannot be verified/);
+    await assert.rejects(() => svc.verify('missing-id', {}, ACTOR), /Asset not found/);
+  });
+
+  console.log('\n== Phase 4: custodian validation (P12) ==');
+
+  await test('create/update/transfer accept master-list custodians (case-insensitive) and refuse unknown ones', async () => {
+    const { svc } = makeSvc();
+    await assert.rejects(() => svc.create({ name: 'X', custodian: 'Nobody' }, ACTOR), /Unknown custodian "Nobody"/);
+    const a = await svc.create({ name: 'PC', custodian: '  u aung  ' }, ACTOR);
+    assert.strictEqual(a.custodian, 'U Aung', 'master spelling is stored');
+    const blank = await svc.create({ name: 'Blank custodian' }, ACTOR);
+    assert.ok(blank.custodian == null, 'blank custodian is allowed');
+    await assert.rejects(() => svc.update(a.id, { custodian: 'Nobody' }, ACTOR), /Unknown custodian "Nobody"/);
+    const moved = await svc.transfer(a.id, { toLocationId: 'loc-1', custodian: 'u kyaw' }, ACTOR);
+    assert.strictEqual(moved.custodian, 'U Kyaw');
+    await assert.rejects(
+      () => svc.transfer(a.id, { toLocationId: 'loc-1', custodian: 'Nobody' }, ACTOR),
+      /Unknown custodian "Nobody"/,
+    );
+    const cleared = await svc.update(a.id, { custodian: null }, ACTOR);
+    assert.strictEqual(cleared.custodian, null, 'custodian can be cleared');
+  });
+
+  await test('legacy custodian not in the master list stays saveable when unchanged', async () => {
+    const { svc, env } = makeSvc();
+    const a = await svc.create({ name: 'Legacy PC' }, ACTOR);
+    env.assets.get(a.id).custodian = 'Old Department';
+    const saved = await svc.update(a.id, { custodian: 'Old Department', name: 'Legacy PC 2' }, ACTOR);
+    assert.strictEqual(saved.custodian, 'Old Department');
+    await assert.rejects(() => svc.update(a.id, { custodian: 'New Unknown' }, ACTOR), /Unknown custodian/);
+  });
+
+  await test('CSV import dry-run flags an unknown custodian and accepts a valid one', async () => {
+    const { svc } = makeSvc();
+    const csv = [
+      'name,category,location,custodian',
+      'CSV Bad,IT Equipment,Head Office,Nobody',
+      'CSV Good,IT Equipment,Head Office,u aung',
+    ].join('\n');
+    const res = await svc.importCsv({ buffer: Buffer.from(csv), originalname: 'test.csv' }, { dryRun: true }, ACTOR);
+    assert.strictEqual(res.total, 2);
+    assert.strictEqual(res.valid, 1);
+    assert.strictEqual(res.failed, 1);
+    assert.ok(res.errors.some((e) => e.row === 2 && e.column === 'custodian' && /Unknown custodian/.test(e.message)));
+    assert.strictEqual(res.imported, 0, 'dry-run writes nothing');
+  });
+
+  console.log('\n== Phase 4: bulk assign (§11.1) ==');
+
+  await test('bulk assign moves custodian/location per asset with TRANSFER movement + audit', async () => {
+    const { svc, env } = makeSvc();
+    const a = await svc.create({ name: 'PC A', locationId: 'loc-1' }, ACTOR);
+    const b = await svc.create({ name: 'PC B' }, ACTOR);
+    const res = await svc.bulkAssign(
+      { assetIds: [a.id, b.id], custodian: 'u aung', locationId: 'loc-1', note: 'Handover' },
+      ACTOR,
+    );
+    assert.strictEqual(res.updated, 2);
+    assert.deepStrictEqual(res.assetIds, [a.id, b.id]);
+    for (const id of [a.id, b.id]) {
+      const row = env.assets.get(id);
+      assert.strictEqual(row.custodian, 'U Aung');
+      assert.strictEqual(row.locationId, 'loc-1');
+    }
+    const transfers = env.movements.filter((m) => m.type === 'TRANSFER' && m.note === 'Handover');
+    assert.strictEqual(transfers.length, 2, 'one TRANSFER per asset');
+    assert.strictEqual(env.audits.at(-1).action, 'ASSET_BULK_ASSIGNED');
+    assert.strictEqual(env.audits.at(-1).newValue.count, 2);
+  });
+
+  await test('bulk assign refuses unknown custodian, missing asset, DISPOSED/LOST and empty targets', async () => {
+    const { svc, env } = makeSvc();
+    const a = await svc.create({ name: 'PC A' }, ACTOR);
+    const b = await svc.create({ name: 'PC B' }, ACTOR);
+    const c = await svc.create({ name: 'PC C' }, ACTOR);
+    await assert.rejects(() => svc.bulkAssign({ assetIds: [], custodian: 'U Aung' }, ACTOR), /Pick at least one asset/);
+    await assert.rejects(() => svc.bulkAssign({ assetIds: [a.id] }, ACTOR), /Pick a custodian or a location/);
+    await assert.rejects(() => svc.bulkAssign({ assetIds: [a.id], custodian: 'Nobody' }, ACTOR), /Unknown custodian "Nobody"/);
+    await assert.rejects(() => svc.bulkAssign({ assetIds: [a.id, 'missing'], custodian: 'U Aung' }, ACTOR), /not found/);
+    await svc.update(b.id, { status: 'LOST' }, ACTOR);
+    await svc.update(c.id, { status: 'DISPOSED', disposalNote: 'Scrap' }, ACTOR);
+    await assert.rejects(
+      () => svc.bulkAssign({ assetIds: [a.id, b.id], custodian: 'U Aung' }, ACTOR),
+      /Cannot assign .*LOST/,
+    );
+    await assert.rejects(
+      () => svc.bulkAssign({ assetIds: [a.id, c.id], custodian: 'U Aung' }, ACTOR),
+      /Cannot assign .*DISPOSED/,
+    );
+    // all-or-nothing: refused batches wrote nothing
+    assert.strictEqual(env.assets.get(a.id).custodian ?? null, null, 'first asset untouched after refused batch');
+    assert.strictEqual(env.movements.filter((m) => m.type === 'TRANSFER').length, 0);
+  });
+
+  await test('bulk assign dedupes repeated ids and requires a valid location', async () => {
+    const { svc } = makeSvc();
+    const a = await svc.create({ name: 'PC A' }, ACTOR);
+    const res = await svc.bulkAssign({ assetIds: [a.id, a.id], locationId: 'loc-1' }, ACTOR);
+    assert.strictEqual(res.updated, 1);
+    await assert.rejects(
+      () => svc.bulkAssign({ assetIds: [a.id], locationId: 'loc-missing' }, ACTOR),
+      /Unknown location/,
+    );
   });
 
   const summary = failures.length ? `\nFAILED (${failures.length}): ${failures.join(' | ')}` : `\n${passed} passed, 0 failed`;
