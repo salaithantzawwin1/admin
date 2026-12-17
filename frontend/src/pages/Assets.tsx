@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, hasPermission, getToken } from '../api';
 import { PageHeader, Card, Button, Input, Select, Table, Empty, Badge } from '../components/ui';
@@ -154,6 +155,16 @@ interface AssetDetail extends AssetRow {
   }[];
 }
 
+interface ImportResult {
+  dryRun: boolean;
+  total: number;
+  valid: number;
+  imported: number;
+  failed: number;
+  errors: { row: number; column?: string; message: string }[];
+  warnings: string[];
+}
+
 interface Category { id: string; name: string; specFields?: SpecField[] | null }
 interface Location { id: string; name: string }
 interface Custodian { id: string; name: string }
@@ -192,6 +203,68 @@ function QrLabel({ assetId, assetCode, name }: { assetId: string; assetCode: str
       </div>
       <p className="text-[11px] text-gray-400 mt-2 text-center">
         Scanning opens this asset for anyone already signed in — the label carries no token.
+      </p>
+    </div>
+  );
+}
+
+/** Bulk QR sticker sheet — A4 portrait, 3 × 8 stickers per page (24 labels). */
+const QR_SHEET_PAGE_SIZE = 24;
+
+function QrLabelBulk({ assets }: { assets: { id: string; assetCode: string; name: string }[] }) {
+  const [svgs, setSvgs] = useState<Record<string, string>>({});
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    const token = localStorage.getItem('ams_token');
+    setErr('');
+    setSvgs({});
+    (async () => {
+      try {
+        const out: Record<string, string> = {};
+        for (const a of assets) {
+          const r = await fetch(`/api/assets/${a.id}/qr.svg`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+          if (!r.ok) throw new Error(`QR request failed (${r.status})`);
+          out[a.id] = await r.text();
+        }
+        if (!cancelled) setSvgs(out);
+      } catch (e) {
+        if (!cancelled) setErr(e instanceof Error ? e.message : 'Failed');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [assets]);
+  if (err) return <div className="text-sm text-red-600">{err}</div>;
+  if (Object.keys(svgs).length !== assets.length) return <Empty label="Preparing labels…" />;
+  const pages: typeof assets[] = [];
+  for (let i = 0; i < assets.length; i += QR_SHEET_PAGE_SIZE) pages.push(assets.slice(i, i + QR_SHEET_PAGE_SIZE));
+  const sheet = (
+    <div className="qr-sheet">
+      {pages.map((page, pi) => (
+        <div key={pi} className="qr-page">
+          {page.map((a) => (
+            <div key={a.id} className="qr-sticker">
+              <div className="qr-box" dangerouslySetInnerHTML={{ __html: svgs[a.id] }} />
+              <div className="qr-meta">
+                <div className="qr-code">{a.assetCode}</div>
+                <div className="qr-name">{a.name}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+  return (
+    <div>
+      {sheet}
+      {createPortal(<div className="qr-sheet-print">{sheet}</div>, document.body)}
+      <div className="flex justify-center mt-3">
+        <Button onClick={() => window.print()}>Print {assets.length} labels</Button>
+      </div>
+      <p className="text-[11px] text-gray-400 mt-2 text-center">
+        A4 portrait, 3 × 8 stickers per page ({QR_SHEET_PAGE_SIZE} labels per page) — {pages.length} {pages.length === 1 ? 'page' : 'pages'}.
+        Prints the assets currently shown in the register.
       </p>
     </div>
   );
@@ -376,6 +449,12 @@ export default function Assets() {
   // held as the asset it belongs to, so a row can print a label without the
   // detail panel being open
   const [qrAsset, setQrAsset] = useState<{ id: string; assetCode: string; name: string } | null>(null);
+  const [qrBulkOpen, setQrBulkOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importResult, setImportResult] = useState<ImportResult | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
   const [installPick, setInstallPick] = useState('');
   const [accessoryPick, setAccessoryPick] = useState('');
   // asset photo: an authenticated blob URL (a plain <img src> cannot send the JWT)
@@ -743,6 +822,32 @@ export default function Assets() {
     }
   };
 
+  const runImport = async (dryRun: boolean) => {
+    if (!importFile) return;
+    setImportError(null);
+    setImportBusy(true);
+    try {
+      const body = new FormData();
+      body.append('file', importFile);
+      const res = await fetch(`/api/assets/import${dryRun ? '?dryRun=1' : ''}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getToken()}` },
+        body,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = Array.isArray(data?.message) ? data.message.join(', ') : data?.message;
+        throw new Error(typeof msg === 'string' ? msg : `Import failed (${res.status})`);
+      }
+      setImportResult(data as ImportResult);
+      if (!dryRun && data.imported > 0) await load();
+    } catch (e) {
+      setImportError(e instanceof Error ? e.message : 'Import failed');
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
   const downloadCsv = async () => {
     try {
       const res = await fetch('/api/assets/csv', { headers: { Authorization: `Bearer ${getToken()}` } });
@@ -816,6 +921,14 @@ export default function Assets() {
           tab === 'register' ? (
             <>
               <Button variant="ghost" onClick={() => void downloadCsv()}><NavGlyph name="download" className="mr-1 inline-block h-4 w-4 align-[-2px]" />CSV</Button>
+              {rows.length > 0 && (
+                <Button variant="ghost" onClick={() => setQrBulkOpen(true)}>Print labels ({rows.length})</Button>
+              )}
+              {canManage && (
+                <Button variant="ghost" onClick={() => { setImportError(null); setImportResult(null); setImportFile(null); setImportOpen(true); }}>
+                  Import CSV
+                </Button>
+              )}
               {canManage && <Button onClick={() => setForm({ ...emptyForm })}>+ New asset</Button>}
             </>
           ) : null
@@ -1589,6 +1702,62 @@ export default function Assets() {
             to={Math.min(detailMovements.length, (safeMovePage + 1) * DETAIL_PAGE_SIZE)}
             onChange={setMovePage}
           />
+          </div>
+        </Modal>
+      )}
+
+      {qrBulkOpen && (
+        <Modal title={`Print QR labels (${rows.length})`} onClose={() => setQrBulkOpen(false)} xl>
+          {rows.length === 0 ? (
+            <Empty label="No assets match the filters" />
+          ) : (
+            <QrLabelBulk assets={rows.map((a) => ({ id: a.id, assetCode: a.assetCode, name: a.name }))} />
+          )}
+        </Modal>
+      )}
+
+      {importOpen && (
+        <Modal title="Import assets from CSV" onClose={() => setImportOpen(false)} error={importError ?? undefined} wide>
+          <p className="text-xs text-gray-500 mb-3">
+            One row per asset. Columns: <span className="font-mono">name, category, brand, model, serialNumber, custodian, location,
+            purchaseDate, purchaseCost, usefulLifeYears, depreciationMethod, warrantyUntil</span> plus the category’s spec fields
+            (e.g. cpu, ram, storage, gpu). Leave assetCode blank to auto-generate. Valid rows are imported; invalid rows are skipped and listed.
+          </p>
+          <div className="flex flex-wrap items-center gap-2 mb-3">
+            <input
+              type="file"
+              accept=".csv,text/csv"
+              onChange={(e) => { setImportFile(e.target.files?.[0] ?? null); setImportResult(null); }}
+            />
+            <Button variant="ghost" disabled={!importFile || importBusy} onClick={() => void runImport(true)}>
+              {importBusy ? 'Checking…' : 'Check (dry run)'}
+            </Button>
+            <Button disabled={!importFile || importBusy} onClick={() => void runImport(false)}>
+              {importBusy ? 'Importing…' : 'Import valid rows'}
+            </Button>
+          </div>
+          {importResult && (
+            <div className="text-sm space-y-2">
+              <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2">
+                {importResult.dryRun ? 'Dry run — nothing written. ' : ''}
+                Total rows: {importResult.total} · valid: {importResult.valid} · imported: {importResult.imported} · failed: {importResult.failed}
+              </div>
+              {importResult.warnings.length > 0 && (
+                <ul className="text-xs text-amber-700 list-disc pl-5">
+                  {importResult.warnings.map((w, i) => <li key={i}>{w}</li>)}
+                </ul>
+              )}
+              {importResult.errors.length > 0 && (
+                <ul className="max-h-60 overflow-auto rounded-lg border border-red-200 bg-red-50/50 p-2 text-xs text-red-700 space-y-1">
+                  {importResult.errors.map((e, i) => (
+                    <li key={i}>Row {e.row}{e.column ? ` · ${e.column}` : ''}: {e.message}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+          <div className="flex justify-end gap-2 mt-4">
+            <Button variant="ghost" onClick={() => setImportOpen(false)}>Close</Button>
           </div>
         </Modal>
       )}

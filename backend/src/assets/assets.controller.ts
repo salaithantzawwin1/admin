@@ -145,6 +145,15 @@ export class AssetsController {
     res.send(body);
   }
 
+  /** §41 bulk import — CSV upload; `?dryRun=1` validates without writing. */
+  @Post('import')
+  @RequirePermissions(PERMISSIONS.ASSETS_MANAGE)
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 2 * 1024 * 1024, files: 1 } }))
+  importCsv(@Req() req, @UploadedFile() file: Express.Multer.File | undefined, @Query('dryRun') dryRun?: string) {
+    return this.assets.importCsv(file, { dryRun: dryRun === '1' || dryRun === 'true' }, this.actor(req));
+  }
+
   // ---------- Asset Setup (New) master CRUD — categories / locations / custodians ----------
   // Declared before @Get(':id') so the static segments are not swallowed by it.
 

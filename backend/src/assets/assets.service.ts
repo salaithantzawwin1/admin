@@ -10,6 +10,7 @@ import { NumberingService } from '../numbering/numbering.service';
 import { Actor } from '../org/org.service';
 import { stripPhotoMetadata } from './photo-metadata';
 import { csvCell } from '../util/csv';
+import { parseCsv } from '../util/csv-parse';
 import { sniffImageType as sniffImageTypeImpl } from '../util/image-sniff';
 import { maskSupplierName } from '../procurement/ap-visibility';
 import { PurchaseOrdersService } from '../procurement/purchase-orders.service';
@@ -1198,6 +1199,217 @@ export class AssetsService {
       ].map(esc).join(','));
     }
     return lines.join('\n');
+  }
+
+  /**
+   * §41 bulk import — CSV upload. One row per asset; the same rules as the New
+   * asset form apply (category must exist, specs validated incl. required
+   * fields, serial unique, asset codes auto-generated unless a unique manual
+   * one is given, uppercase codes). `dryRun` validates only and writes nothing.
+   * Invalid rows are reported (line + column + message) and skipped; valid
+   * rows are created. Unknown spec columns are reported as warnings.
+   */
+  async importCsv(file: { buffer?: Buffer; originalname?: string } | undefined, opts: { dryRun?: boolean } = {}, actor: Actor) {
+    if (!file?.buffer?.length) throw new BadRequestException('Upload a CSV file');
+    let table: string[][];
+    try {
+      table = parseCsv(file.buffer.toString('utf8'));
+    } catch (e) {
+      throw new BadRequestException(`Could not read the CSV: ${e instanceof Error ? e.message : 'bad file'}`);
+    }
+    if (table.length < 2) throw new BadRequestException('The CSV needs a header row and at least one data row');
+    const norm = (s: string) => s.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    const headers = table[0].map((h) => norm(h));
+    const col = (name: string) => headers.indexOf(name);
+    const CORE = [
+      'name', 'assetcode', 'category', 'brand', 'model', 'serialnumber', 'custodian', 'location',
+      'purchasedate', 'purchasecost', 'usefullifeyears', 'depreciationmethod', 'warrantyuntil',
+      'status', 'description',
+    ];
+    const [categories, locations] = await Promise.all([
+      this.prisma.assetCategory.findMany(),
+      this.prisma.location.findMany(),
+    ]);
+    // spec headers any category knows (by key or label) — the rest is a warning
+    const specHeaderIds = new Set<string>();
+    for (const c of categories) {
+      const defs = Array.isArray(c.specFields) ? (c.specFields as unknown as SpecField[]) : [];
+      for (const f of defs) {
+        if (f?.key) specHeaderIds.add(norm(f.key));
+        if (f?.label) specHeaderIds.add(norm(f.label));
+      }
+    }
+    const warnings: string[] = [];
+    headers.forEach((h, i) => {
+      if (!h) return;
+      if (CORE.includes(h) || specHeaderIds.has(h)) return;
+      warnings.push(`Column "${table[0][i].trim()}" is not a known asset field or spec — ignored`);
+    });
+
+    const errors: Array<{ row: number; column?: string; message: string }> = [];
+    const seenCodes = new Set<string>();
+    const seenSerials = new Set<string>();
+    let valid = 0;
+    let imported = 0;
+    let failedRows = 0;
+    const dryRun = opts.dryRun === true;
+
+    for (let r = 1; r < table.length; r++) {
+      const row = table[r];
+      const line = r + 1; // spreadsheet line number (header = 1)
+      const cell = (name: string) => {
+        const i = col(name);
+        return i >= 0 ? (row[i] ?? '').trim() : '';
+      };
+      const rowErrors: Array<{ column?: string; message: string }> = [];
+      const name = cell('name');
+      if (!name) rowErrors.push({ column: 'name', message: 'Name is required' });
+
+      let category: { id: string; name: string; specFields?: unknown } | null = null;
+      const catName = cell('category');
+      if (catName) {
+        category = categories.find((c) => c.name.trim().toLowerCase() === catName.toLowerCase()) ?? null;
+        if (!category) rowErrors.push({ column: 'category', message: `Unknown category "${catName}"` });
+      }
+      let locationId: string | undefined;
+      const locName = cell('location');
+      if (locName) {
+        const loc = locations.find((l) => l.name.trim().toLowerCase() === locName.toLowerCase());
+        if (!loc) rowErrors.push({ column: 'location', message: `Unknown location "${locName}"` });
+        else locationId = loc.id;
+      }
+
+      const codeRaw = cell('assetcode');
+      const assetCode = codeRaw ? codeRaw.toUpperCase() : '';
+      if (assetCode && seenCodes.has(assetCode)) {
+        rowErrors.push({ column: 'assetCode', message: `Duplicate asset code "${assetCode}" in this file` });
+      }
+
+      const serialNumber = cell('serialnumber');
+      const serialKey = serialNumber.toUpperCase();
+      if (serialKey && seenSerials.has(serialKey)) {
+        rowErrors.push({ column: 'serialNumber', message: `Duplicate serial "${serialNumber}" in this file` });
+      }
+
+      // specs: columns that match this category's field key or label
+      const defs = category && Array.isArray(category.specFields) ? (category.specFields as unknown as SpecField[]) : [];
+      const specs: Record<string, string> = {};
+      for (const f of defs) {
+        if (!f?.key) continue;
+        const i = headers.findIndex((h) => h && (h === norm(f.key) || (f.label && h === norm(f.label))));
+        if (i < 0) continue;
+        const v = (row[i] ?? '').trim();
+        if (v) specs[f.key] = v;
+      }
+
+      const statusRaw = cell('status').toUpperCase();
+      if (statusRaw && statusRaw !== 'ACTIVE') {
+        rowErrors.push({ column: 'status', message: 'CSV import creates ACTIVE assets only' });
+      }
+
+      const purchaseCostRaw = cell('purchasecost');
+      let purchaseCost: number | undefined;
+      if (purchaseCostRaw) {
+        purchaseCost = Number(purchaseCostRaw.replace(/,/g, ''));
+        if (!Number.isFinite(purchaseCost) || purchaseCost < 0) {
+          rowErrors.push({ column: 'purchaseCost', message: 'Purchase cost must be a non-negative number' });
+        }
+      }
+      const lifeRaw = cell('usefullifeyears');
+      let usefulLifeYears: number | undefined;
+      if (lifeRaw) {
+        usefulLifeYears = Number(lifeRaw);
+        if (!Number.isInteger(usefulLifeYears) || usefulLifeYears < 1 || usefulLifeYears > 100) {
+          rowErrors.push({ column: 'usefulLifeYears', message: 'Useful life must be a whole number of years between 1 and 100' });
+        }
+      }
+      const purchaseDate = cell('purchasedate');
+      if (purchaseDate && Number.isNaN(new Date(purchaseDate).getTime())) {
+        rowErrors.push({ column: 'purchaseDate', message: 'Purchase date must be a valid date (YYYY-MM-DD)' });
+      }
+      const warrantyUntil = cell('warrantyuntil');
+      if (warrantyUntil && Number.isNaN(new Date(warrantyUntil).getTime())) {
+        rowErrors.push({ column: 'warrantyUntil', message: 'Warranty date must be a valid date (YYYY-MM-DD)' });
+      }
+
+      // specs validation (select options, numbers, required fields)
+      if (!rowErrors.length && category) {
+        try {
+          this.normalizeSpecs(category.specFields, specs, true);
+        } catch (e) {
+          rowErrors.push({ message: e instanceof Error ? e.message : 'Invalid specifications' });
+        }
+      }
+
+      if (rowErrors.length) {
+        failedRows++;
+        for (const e of rowErrors) errors.push({ row: line, ...e });
+        continue;
+      }
+
+      const depreciationMethod = cell('depreciationmethod') || undefined;
+      const dto = {
+        name, assetCode: assetCode || undefined, categoryId: category?.id,
+        brand: cell('brand') || undefined, model: cell('model') || undefined,
+        serialNumber: serialNumber || undefined, custodian: cell('custodian') || undefined,
+        locationId,
+        purchaseDate: purchaseDate || undefined,
+        warrantyUntil: warrantyUntil || undefined,
+        purchaseCost,
+        usefulLifeYears,
+        depreciationMethod,
+        description: cell('description') || undefined,
+        specs: Object.keys(specs).length ? specs : undefined,
+      };
+
+      if (dryRun) {
+        // same uniqueness checks the write path makes, against the DB and this file
+        try {
+          if (assetCode) {
+            const taken = await this.prisma.asset.findUnique({ where: { assetCode } });
+            if (taken) throw new ConflictException(`Asset code "${assetCode}" already exists`);
+          }
+          await this.assertSerialFree(serialNumber, null);
+          this.assertAccounting(usefulLifeYears, depreciationMethod);
+        } catch (e) {
+          failedRows++;
+          errors.push({ row: line, message: e instanceof Error ? e.message : String(e) });
+          continue;
+        }
+        valid++;
+        if (assetCode) seenCodes.add(assetCode);
+        if (serialKey) seenSerials.add(serialKey);
+        continue;
+      }
+
+      try {
+        await this.create(dto, actor);
+        imported++;
+        valid++;
+        if (assetCode) seenCodes.add(assetCode);
+        if (serialKey) seenSerials.add(serialKey);
+      } catch (e) {
+        failedRows++;
+        errors.push({ row: line, message: e instanceof Error ? e.message : String(e) });
+      }
+    }
+
+    if (!dryRun && imported > 0) {
+      await this.audit.log({
+        userId: actor.userId, username: actor.username,
+        action: 'ASSET_IMPORTED', module: 'ASSETS',
+        newValue: { imported, total: table.length - 1, failed: failedRows, filename: file.originalname ?? null },
+      });
+    }
+    return {
+      dryRun,
+      total: table.length - 1,
+      valid,
+      imported,
+      failed: failedRows,
+      errors: errors.slice(0, 200),
+      warnings,
+    };
   }
 
   /** "Connection: Network (LAN); Color: Mono" — labels from the category so the

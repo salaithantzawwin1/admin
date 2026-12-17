@@ -1,0 +1,498 @@
+# IT Asset Management Plan — Asset Register (Specs, Categories, Codes, Desktop Set, Process)
+
+- မူရင်းရေးသားသည့်နေ့: 2026-12-17
+- Review 1 (Expert review): 2026-12-17
+- Review 2 (Plan + လက်ရှိ System + Prod data — code နှင့် တိုက်စစ်): 2026-12-17
+- စာမျက်နှာ: `/asset-register` (`frontend/src/pages/Assets.tsx`, `frontend/src/components/AssetSetupTab.tsx`)
+- Backend: `backend/src/assets/assets.service.ts`, `backend/src/assets/assets.controller.ts`, `backend/prisma/schema.prisma`
+- Server HEAD (check စဉ်): `842a432` (docs/spend) — IT asset code မပြင်ရသေးပါ
+- ဤဖိုင်မှာ `docs/IT_ASSET_MANAGEMENT_PLAN.md`
+- အခြေအနေ: Plan only — code မပြင်ရသေးပါ။ Prod data ကို မပြောင်းပါ။
+- Progress record စည်းမျဉ်း: အလုပ်တစ်ခု ပြီးတိုင်း §၁၆ Progress record ဇယားတွင် မှတ်တမ်းတင်ရန်
+
+---
+
+## ၀။ ရည်ရွယ်ချက်
+
+GLG ရဲ့ IT Assets ကို `/asset-register` မှာ စနစ်တကျ မှတ်တမ်းတင်ရန်။
+
+လိုချင်သည့်အချက်များ —
+
+1. IT Asset တစ်ခုချင်းစီအတွက် **Specification** ထည့်နိုင်ရမည် — CPU, RAM, HDD/SSD, GPU စသည်။
+2. **Category** ခွဲနိုင်ရမည် — Desktop, Laptop, Server, Switch, NAS စသည်။
+3. **Asset Code** ကို အမျိုးအစားအလိုက် ခွဲနိုင်ရမည် — Desktop, Laptop, Server, Switch, NAS စသည်။
+4. **Desktop Set** = System box + Monitor + Keyboard + Mouse ကို စုံလင်စွာ မှတ်တမ်းတင်နိုင်ရမည်။
+5. **Monitor / Keyboard / Mouse ကို တစ်ခုချင်း သီးခြား track** လုပ်နိုင်ရမည် (serial, ဝယ်ဈေး, လက်ခံသူ, လဲလှယ်မှတ်တမ်း)။
+6. **Process track** — ဝယ်ယူ/လက်ခံ/မှတ်ပုံတင်/ပေးအပ်/လွှဲပြောင်း/ပြင်ဆင်/သိုလှောင်း/ဖျက်သိမ်း စသည့် လုပ်ငန်းစဉ်ကို ခြေရာခံနိုင်ရမည်။
+
+---
+
+## ၁။ လက်ရှိ System — ရှိပြီးသား အစိတ်အပိုင်းများ (ပြန်မလုပ်ရ၊ သုံးရမည်)
+
+| အစိတ်အပိုင်း | နေရာ | လက်ရှိ လုပ်ဆောင်ချက် |
+|---|---|---|
+| Category + Spec fields | `AssetCategory.specFields` (Json) | Category တစ်ခုစီအတွက် fields သတ်မှတ်နိုင်သည် — `[{ key, label, type: text\|number\|select, options? }]` |
+| Spec values | `Asset.specs` (Json) | `{ [fieldKey]: string }` — Category က သတ်မှတ်ထားသော key များသာ သိမ်းသည် |
+| Spec filter | `GET /assets?sf_<key>=<value>` | Register filter bar မှ field တစ်ခုချင်း filter လုပ်နိုင်သည် |
+| Spec CSV export | `GET /assets/csv` | specs များကို CSV ထဲ ထည့်ပေးသည် |
+| Auto Asset Code | `NumberingService.nextAssetCode()` | `AST-<Category ၃ လုံး>-YYMM-####` — ကမ္ဘာ့ counter တစ်ခုတည်း၊ နံပါတ် ဘယ်တော့မှ ပြန်မစ |
+| Prefix map | backend `CATEGORY_CODES` (~line 53) / frontend `FIXED_CATEGORY_CODES` (`util/assetCode.ts`) | လက်ရှိ Printer/Copier → `PRI` သာ ပုံသေ။ ကျန်တာ နာမည် ပထမ ၃ လုံး |
+| Component link | `AssetInstallation` — `POST /assets/:id/components`, `DELETE /assets/:id/components/:linkId` | ပစ္စည်းတစ်ခုကို မိခင်စက်ထဲ တပ်ဆင်ခြင်း (Parent → Component, `installedAt`, `removedAt`, `note`, `costTransferred`) |
+| Movement log | `AssetMovement` | `REGISTER / TRANSFER / DISPOSE / RESTORE / MAINTENANCE / INSTALL / UNINSTALL`, `fromLocation/toLocation`, `fromCustodian/toCustodian`, `note`, `createdBy` |
+| Status | `Asset.status` — `ASSET_STATUSES` (line 17) | `ACTIVE / IN_STORAGE / MAINTENANCE / DISPOSED` |
+| Tabs | `/asset-register?tab=setup`, `?tab=review` | Asset Register / Asset Setup (New) / Needs details (admin) |
+| Permissions | `assets.read`, `assets.manage` | ဖတ်ခြင်း / ပြင်ခြင်း |
+| Procurement link | `Asset.purchaseOrderItemId`, `POST /assets/register-from-po/:poItemId` | GRN မှ Asset အလိုလျောက် မှတ်ပုံတင်ခြင်း |
+| QR / Photo | `GET /assets/:id/qr.svg`, `POST /assets/:id/photo` | Label QR (asset page link) နှင့် ဓာတ်ပုံ (1 ပုံ) |
+| Maintenance / Cost | `MaintenanceRecord`, `MaintenanceSchedule`, `AssetCost` | ပြုပြင်မှု မှတ်တမ်းနှင့် ကုန်ကျစရိတ် |
+| Audit log | `audit.log()` — `ASSET_CREATED/UPDATED/TRANSFERRED/...` | Specs/category/status/custodian အပြောင်းအလဲ မှတ်တမ်း (ရှိပြီးသား) |
+
+**မှတ်ချက်** — Category က flat ဖြစ်သည် (parent/child မရှိ)။ Component link သည် "Installed components" ဟု အမည်တပ်ထားပြီး printer/cartridge အတွက် ရည်ရွယ်ထားသည်။ CSV **export** သာ ရှိပြီး **import** မရှိပါ။
+
+### ၁.၁ Prod Data အနေအထား (Review 2 — read-only စစ်ဆေးချက်၊ 2026-12-17)
+
+| အချက် | တန်ဖိုး |
+|---|---|
+| Asset စုစုပေါင်း | ၃ ခု (အားလုံး `ACTIVE`) |
+| Category စုစုပေါင်း | ၉ ခု |
+| Asset ရှိသော Category | `Display / Projector` (၁), `Printer / Copier` (၂) |
+| `IT Equipment` Category | **ရှိပြီးသား — asset ၀**; specFields ၅ ခု ရှိပြီး — Connection (select: Wired / Wi-Fi / Wired + Wi-Fi), Operating system (text), CPU (text), RAM (text), Storage (text) |
+| Active component link | ၀ |
+
+**ဆိုလိုသည်မှာ** — CSV import သည် ယခုအချိန်တွင် အရေးကြီးဆုံး မဟုတ်တော့ပါ (asset ၃ ခုသာ)၊ သို့သော် နောင်အတွက် ထားသင့်သည်။ `IT Equipment` category ကို ဘာလုပ်မည်ဆိုသည်ကို §၃.၃ တွင် ဆုံးဖြတ်ရမည်။
+
+---
+
+## ၂။ ဒီဇိုင်း ဆုံးဖြတ်ချက် အကျဉ်း
+
+1. **Desktop Set တစ်စုံ = Asset တစ်ခုတည်း မဟုတ်ပါ။** System box, Monitor, Keyboard, Mouse ကို Asset တစ်ခုချင်းစီ သီးခြား မှတ်မည်။
+2. **RAM / CPU / GPU / SSD/HDD** သည် System box ထဲက အစိတ်အပိုင်းများ ဖြစ်၍ Desktop Category ရဲ့ **Spec fields** ထဲ ထည့်မည်။ သီးခြား Asset မလုပ်ပါ။ (spare အဖြစ် တစ်ချောင်းချင်း မှတ်ချင်မှသာ သီးခြား Asset + component link သုံးမည်။)
+3. **Peripheral (Monitor/Keyboard/Mouse)** တစ်ခုချင်းစီကို သီးခြား Category + သီးခြား Asset + ကိုယ်ပိုင် Asset Code ပေးမည်။
+4. **Desktop ↔ Peripheral ဆက်စပ်မှု** ကို **Peripheral link အသစ်** နဲ့ မှတ်မည်။ (လက်ရှိ `AssetInstallation` ကို တိုက်ရိုက် မသုံးရ — §၆ ကြည့်ပါ။)
+5. **Asset Code prefix** ကို Category နာမည်မှ အလိုလျောက် ယူမည်။ ပိုကောင်းသည့် ပုံသေ prefix လိုပါက backend နှင့် frontend map နှစ်ခုလုံး တပြိုင်နက် ပြင်မည်။
+6. **Asset Code ကို upper-case အမြဲ သိမ်းမည်** (Review 2 — §၃.၄).
+7. **Custodian ကို master list မှသာ ရွေးခိုင်းမည်** (Review 2 — §၁၁).
+
+---
+
+## ၃။ Category နှင့် Asset Code Prefix
+
+### ၃.၁ Category စာရင်း (အကြံပြုချက်)
+
+| # | Category နာမည် | အသုံးပြုမည့်နေရာ | Auto prefix (လက်ရှိ) | အကြံပြု ပုံသေ prefix | နမူနာ Code |
+|---|---|---|---|---|---|
+| 1 | Desktop | System box (CPU/RAM/SSD/GPU) | `DES` | `DTP` | `AST-DTP-2612-0001` |
+| 2 | Laptop | Laptop | `LAP` | `LTP` | `AST-LTP-2612-0002` |
+| 3 | Server | Server | `SER` | `SRV` | `AST-SRV-2612-0003` |
+| 4 | Switch | Network switch | `SWI` | `SWT` | `AST-SWT-2612-0004` |
+| 5 | NAS | Network storage | `NAS` | `NAS` | `AST-NAS-2612-0005` |
+| 6 | Monitor | မော်နီတာ (တစ်လုံးချင်း) | `MON` | `MON` | `AST-MON-2612-0006` |
+| 7 | Keyboard | ကီးဘုတ် (တစ်ခုချင်း) | `KEY` | `KEY` | `AST-KEY-2612-0007` |
+| 8 | Mouse | မောက်စ် (တစ်ခုချင်း) | `MOU` | `MOU` | `AST-MOU-2612-0008` |
+
+- Category နာမည်ကို အင်္ဂလိပ်ဖြင့်သာ ထားပါ။ မြန်မာစာပါလျှင် prefix မထွက်ဘဲ `AST-` သာဖြစ်သွားမည်။
+- လက်ရှိ `Printer` / `Copier` → `PRI` ကို မပြောင်းပါ။
+- Category နာမည်နှင့် prefix သည် **အမြဲ တွဲနေရမည်** — နာမည်ကို နောက်မှ ပြောင်းလျှင် fixed map key ကိုပါ ပြင်ရမည်။
+- Fixed prefix မလုပ်လိုလျှင် လက်ရှိအတိုင်း ပထမ ၃ လုံး (`DES`, `LAP`, `SER`, `SWI`, `NAS`, `MON`, `KEY`, `MOU`) ဖြင့် အလိုလျောက် ရသည် — code မပြင်ရ။
+
+### ၃.၂ Prefix ပြင်ရမည့် နေရာများ (fixed prefix ရွေးလျှင်)
+
+| ဖိုင် | ကိန်းတန် | လုပ်ဆောင်ချက် |
+|---|---|---|
+| `backend/src/assets/assets.service.ts` (~line 53) | `CATEGORY_CODES` | `desktop: 'DTP'`, `laptop: 'LTP'`, `server: 'SRV'`, `switch: 'SWT'`, `nas: 'NAS'`, `monitor: 'MON'`, `keyboard: 'KEY'`, `mouse: 'MOU'` |
+| `frontend/src/util/assetCode.ts` | `FIXED_CATEGORY_CODES` | အထက်ပါအတိုင်း အတိအကျ တူစေရမည် (Asset Setup preview နှင့် register dialog preview အတွက်) |
+
+**သတိထားရန်** — Prefix ပြောင်းမှုသည် နောက်မှ ထုတ်မည့် code များအတွက်သာ ဖြစ်သည်။ ရှိပြီးသား Asset code များ မပြောင်းပါ။ နေရာ နှစ်ခုလုံး တူညီရမည်။
+
+### ၃.၃ `IT Equipment` Category ရှိပြီးသား (Review 2 — အသစ်)
+
+Prod တွင် `IT Equipment` category ရှိပြီး (asset ၀)၊ spec fields ၅ ခု ရှိသည်။ ရွေးချယ်စရာ ၃ ခု —
+
+| ရွေးချယ်စရာ | လုပ်ဆောင်ချက် | ဆိုးကျိုး |
+|---|---|---|
+| A (အကြံပြု) | `IT Equipment` ကို **ဖျက်** ပြီး Desktop/Laptop/Server/Switch/NAS/Monitor/Keyboard/Mouse ကို အသစ်ဖန်တီး | asset ၀ ဖြစ်လို့ ဖျက်ရ လွယ်သည်။ Category နာမည် ရှင်းမည် |
+| B | `IT Equipment` ကို **rename** လုပ်ပြီး Desktop အဖြစ်သုံး၊ spec fields ကို ပြင်သည် | Connection field မလိုအပ်တော့ — ဖျက်ရမည် |
+| C | `IT Equipment` ကို **ဆက်ထား**၊ သူ့အောက်မှာ subtype မရှိ (flat) ဖြစ်လို့ Desktop/Laptop များကို IT Equipment ထဲ ထည့်မည် | Category တစ်ခုတည်း ဖြစ်သွားမည် — Asset Code prefix ခွဲလို့မရ (all `ITE`) |
+
+- လက်ရှိ `IT Equipment` ရဲ့ spec fields (Connection, OS, CPU, RAM, Storage) သည် Desktop အတွက် အသုံးဝင်သော်လည်း Connection က Desktop အတွက် မလိုအပ်ပါ။
+- **ဆုံးဖြတ်ရန်** — D10 (§၁၄).
+- မည်သည့်ရွေးချယ်မှုမဆို Testing တွင် အရင်စမ်းပြီး Prod တွင် လုပ်ရမည်။
+
+### ၃.၄ Asset Code Upper-case Normalize (Review 2 — အသစ်)
+
+**တွေ့ရှိချက်** — `create()` (~line 264) နှင့် `update()` (~line 330) တွင် code ကို `trim()` သာ လုပ်ပြီး uniqueness ကို exact match (`findUnique`) ဖြင့် စစ်သည်။ Postgres unique index လည်း case-sensitive ဖြစ်သည်။ ထို့ကြောင့် `ast-dtp-2612-0001` နှင့် `AST-DTP-2612-0001` နှစ်ခုလုံး ရနိုင်သည်။
+
+**ပြင်ဆင်ချက်**
+- Create / update / CSV import အားလုံးတွင် `assetCode` ကို **upper-case** ပြောင်းပြီးမှ သိမ်းရမည် (`data.assetCode.trim().toUpperCase()`).
+- Uniqueness စစ်ချိန်တွင်လည်း upper-case ဖြင့် စစ်ရမည်။
+- UI တွင် uppercase preview ပြရမည် (သို့) lowercase ရိုက်လျှင် အလိုလျောက် uppercase ပြောင်းပေးရမည်။
+- လက်ရှိ DB တွင် lowercase code ရှိ/မရှိ တစ်ကြိမ် စစ်ရန် — `SELECT "assetCode" FROM assets WHERE "assetCode" <> UPPER("assetCode");` (ယခု ၃ ခုသာ ရှိသဖြင့် စစ်ရ လွယ်သည်).
+
+---
+
+## ၄။ Specification Fields (Category အလိုက်)
+
+Field အမျိုးအစား — `text`, `number`, `select` (options စာရင်း ပါရမည်)။ Label တစ် Category အတွင်း မထပ်ရ။ Key သည် label မှ အလိုလျောက် ထွက်သည်။
+
+### ၄.၁ Desktop (System box)
+
+| Field label | Type | Options / မှတ်ချက် |
+|---|---|---|
+| CPU | text | ဥပမာ Intel Core i5-12400 |
+| RAM | select | 8GB / 16GB / 32GB / 64GB |
+| Storage | text | ဥပမာ 512GB SSD / 1TB HDD |
+| GPU | text | ဥပမာ Onboard / NVIDIA GTX 1650 |
+| OS | select | Windows 11 / Windows 10 / Linux / မရှိ |
+| Motherboard | text | (optional) |
+
+### ၄.၂ Laptop
+
+CPU (text), RAM (select), Storage (text), GPU (text), Screen (select: 13" / 14" / 15.6" / 17"), OS (select).
+
+### ၄.၃ Server
+
+CPU (text), RAM (select), Storage (text), RAID (select: Yes / No), OS (text), IP Address (text).
+
+### ၄.၄ Switch
+
+Ports (select: 8 / 16 / 24 / 48), Speed (select: 1G / 10G), Managed (select: Yes / No), IP Address (text).
+
+### ၄.၅ NAS
+
+Bays (number), Disks (text), Capacity (text), RAID (select), IP Address (text).
+
+### ၄.၆ Monitor / Keyboard / Mouse
+
+- Monitor — Size (select: 19" / 22" / 24" / 27"), Resolution (text), Panel (select: IPS / VA / TN), Ports (select: HDMI / VGA / DP).
+- Keyboard — Connection (select: USB / Wireless), Type (select: Full / Compact).
+- Mouse — Connection (select: USB / Wireless), Type (select: Optical / Laser).
+
+**မှတ်ချက်** — Spec fields တစ်ခုချင်းစီကို Register filter bar မှ `sf_<key>` ဖြင့် စစ်နိုင်သည်။ Field key သည် label ပြောင်းလည်း မပြောင်းပါ။
+
+### ၄.၇ Required spec flag (အသစ် — code လိုသည်)
+
+လက်ရှိတွင် spec field တိုင်း optional ဖြစ်သည်။ IT asset အတွက် CPU/RAM/Storage ကို မဖြစ်မနေ ဖြည့်စေချင်လျှင် —
+
+- `SpecField` မှာ `required?: boolean` ထည့်ရမည် (`assets.service.ts` `SpecField` interface, `normalizeSpecFields`).
+- `normalizeSpecs()` တွင် required field မပါလျှင် 400 error ပြန်ရမည်။
+- Asset form (`Assets.tsx`) တွင် required label `*` ပြရမည်။
+- Category တစ်ခုကို required flag ပြောင်းလျှင် ရှိပြီးသား asset များကို ချက်ချင်း error မပေးရ — ဖြည့်စွက်မှီတဲ့ "Needs details" review tab တွင် ပြရမည်။
+
+### ၄.၈ `incomplete()` ထဲ Required Specs ထည့်ရန် (Review 2 — အသစ်)
+
+**တွေ့ရှိချက်** — `incomplete()` (~line 120) သည် `categoryId`, `custodian`, `supplierId`, `usefulLifeYears`, `depreciationMethod` သာ စစ်သည်။ Specs ကို မစစ်ပါ။
+
+**ပြင်ဆင်ချက်**
+- `incomplete()` တွင် Category ရဲ့ `specFields` ထဲက `required: true` field များကို asset ရဲ့ `specs` နှင့် နှိုင်းစစ်ရမည်။
+- မပြည့်သော field များကို `missing` array တွင် `spec:<key>` သို့မဟုတ် `spec:<label>` အဖြစ် ထည့်ရမည်။
+- Needs details tab တွင် "missing: CPU, RAM" စသည် ပြရမည်။
+- Category မရှိသော asset အတွက် spec မစစ်ရ — category လိုနေကြောင်း ပြီးသား ပြထားသည်။
+
+---
+
+## ၅။ Desktop Set ဖွဲ့စည်းပုံ (တစ်ခုချင်း Track)
+
+### ၅.၁ Asset ခွဲပုံ
+
+```
+Desktop Set (လူတစ်ယောက်ထံ ပေးအပ်သည်)
+├── System box   → Asset 1  (Category: Desktop,  AST-DTP-2612-0001)  specs: CPU/RAM/Storage/GPU...
+├── Monitor      → Asset 2  (Category: Monitor,  AST-MON-2612-0006)  serial, cost, custodian
+├── Keyboard     → Asset 3  (Category: Keyboard, AST-KEY-2612-0007)  serial, cost, custodian
+└── Mouse        → Asset 4  (Category: Mouse,    AST-MOU-2612-0008)  serial, cost, custodian
+```
+
+- Asset တစ်ခုချင်းစီတွင် — ကိုယ်ပိုင် `assetCode`, `name`, `serialNumber`, `brand`, `model`, `purchaseDate`, `purchaseCost`, `supplierId`, `usefulLifeYears`, `custodian`, `locationId`, `status`, `photo`, `specs` ရှိမည်။
+- Serial number သည် unique (non-null) ဖြစ်ရမည် — တူနေလျှင် API က 409 ပြန်မည်။
+- Serial မရှိတဲ့ ပစ္စည်း (Mouse/Keyboard) အတွက် Asset Code ကို အစားထိုး အမှတ်အသားအဖြစ် သုံးမည်။
+
+### ၅.၂ ဆက်စပ်မှု — Peripheral link အသစ် (အရေးကြီး)
+
+**လက်ရှိ Component link (`AssetInstallation`) ကို peripheral အတွက် တိုက်ရိုက် မသုံးသင့်ပါ။** Code စစ်တွေ့ရှိချက် ၃ ချက် —
+
+1. `installComponent()` (`assets.service.ts` ~line 568) က component ရဲ့ status ကို `IN_USE` သတ်မှတ်သည်။ ဒါပေမယ့် `ASSET_STATUSES` (line 17) = `ACTIVE / IN_STORAGE / MAINTENANCE / DISPOSED` သာ ဖြစ်သည်။ Frontend status dropdown (`Assets.tsx` line 820/1075) မှာ `IN_USE` မရှိ။ → Edit dialog ပြန်တည်းရင် status မှားနိုင်သည်၊ filter မရ။
+2. ထို function က component ရဲ့ ဝယ်ဈေးကို parent ရဲ့ cost ledger ထဲ ရွှေ့သည် (`AssetCost` sourceType `ASSET_INSTALL`, `costTransferred`). Monitor/Keyboard/Mouse က ကိုယ်ပိုင် တန်ဖိုးနှင့် depreciation ရှိသဖြင့် တန်ဖိုး နှစ်ခါ ရေတွက်မိမည်။
+3. ဖြုတ်ရင် `retire=true` → `DISPOSED` + note "Used up — removed from ..." (consumable အတွက်)။ Peripheral အတွက် မကိုက်။
+
+**ဖြေရှင်းချက် — `AssetAccessory` link အသစ် (သို့မဟုတ် `AssetInstallation` မှာ `kind` ထည့်ပြီး logic ခွဲ):**
+
+| အချက် | Component link (လက်ရှိ) | Peripheral link (အသစ်) |
+|---|---|---|
+| သုံးသည့်နေရာ | Cartridge → Printer (consumable) | Monitor/Keyboard/Mouse → Desktop (durable) |
+| Cost ရွှေ့ခြင်း | ဟုတ် (`costTransferred` + `AssetCost`) | **မရွှေ့** — ပစ္စည်းတစ်ခုချင်း တန်ဖိုး ဆက်ထား |
+| Component status | `IN_USE` သတ်မှတ် | **မပြောင်း** — `ACTIVE` / ကိုယ်ပိုင် status ဆက်ထား |
+| ဖြုတ်ရင် | `IN_STORAGE` သို့မဟုတ် `DISPOSED` (retire) | `IN_STORAGE` (သို့) ပြောင်းသည့် status ကို user ရွေး |
+| Record | `parentAssetId`, `componentAssetId`, `installedAt`, `removedAt`, `note` | `parentAssetId`, `accessoryAssetId`, `attachedAt`, `detachedAt`, `note` |
+| Rules | တစ်ခု = မိခင်တစ်ခုတည်း (active duplicate guard ရှိပြီး) | ထိုအတိုင်း — တစ်ခု = Desktop တစ်ခုတည်း |
+| Audit | movement `INSTALL` / `UNINSTALL` + audit.log | movement `ATTACH` / `DETACH` + audit.log |
+
+- Endpoint အသစ် — `POST /assets/:id/accessories` `{ accessoryAssetId, note }`, `DELETE /assets/:id/accessories/:linkId`.
+- UI — Asset detail တွင် "Attached peripherals / ဆက်စပ်ပစ္စည်းများ" tab; Desktop မှာ ချိတ်ထားသည့် စာရင်း; Peripheral မှာ "Attached to: AST-DTP-..." ပြရမည်။
+- **Alternate (ပိုလွယ်၊ schema မလို)** — `Asset.description`/note တွင် ရေးထားရုံသာ။ ဒါပေမယ့် track/transfer/filter မရ — မအကြံပြု။
+
+### ၅.၃ Asset Delete Guard (Review 2 — အသစ်)
+
+**တွေ့ရှိချက်** — `remove()` (~line 703) သည် procurement refs (PR item, invoice item, PO item) သာ စစ်သည်။ Component link သို့မဟုတ် peripheral link ရှိသည်ကို မစစ်ပါ။ ထို့ကြောင့် ပစ္စည်းချိတ်ထားသော Desktop ကို ဖျက်လို့ရနိုင်သည် (link row များ orphan/ပျောက်နိုင်သည်)။
+
+**ပြင်ဆင်ချက်**
+- `AssetAccessory` ထည့်သည့်အခါ `remove()` တွင် —
+  - active (detachedAt = null) peripheral link ရှိသည့် parent ကို **ဖျက်မရ** — 409 "Remove attached peripherals first".
+  - တစ်ခုခုနှင့် ချိတ်ထားသော (active) accessory ကိုလည်း **ဖျက်မရ** — 409.
+- `AssetAccessory` FK ကို `onDelete: Restrict` (သို့) Cascade ရွေးရမည် — Restrict အကြံပြု (audit မပျောက်ရ).
+- ဖျက်မီ link ကို အရင် detach လုပ်ရမည် (soft detach — link row ကျန်သည်).
+
+### ၅.၄ လက်ခံသူ (Custodian)
+
+- Set တစ်ခုလုံးကို လူတစ်ယောက်ထံ ပေးအပ်လျှင် Asset ၄ ခုလုံးမှာ တူညီသော `custodian` နှင့် `locationId` ထည့်မည်။
+- တစ်ခုချင်း လွှဲပြောင်းလျှင် (ဥပမာ မောက်စ်သာ လဲ) — `POST /assets/:id/transfer` ဖြင့် သက်ဆိုင်ရာ Asset တစ်ခုတည်း လွှဲမည်။ Movement log တွင် မှတ်တမ်းတင်မည်။
+- (optional) Set တစ်ခုလုံး လွှဲရန် — Desktop ကို transfer လုပ်ရင် ချိတ်ထားသော peripheral များပါ လွှဲပေးမည့် checkbox (§၁၁ Bulk assign).
+
+---
+
+## ၆။ Process / Lifecycle Tracking
+
+### ၆.၁ လက်ရှိ ရှိပြီးသား အဆင့်များ
+
+| အဆင့် | လက်ရှိ လုပ်ဆောင်ချက် | မှတ်တမ်း |
+|---|---|---|
+| ဝယ်ယူတောင်းခံ | PR → PO | Procurement module |
+| လက်ခံ / မှတ်ပုံတင် | GRN မှ auto-register, သို့မဟုတ် Register မှာ ကိုယ်တိုင်ထည့် | Movement `REGISTER`, `Asset.createdAt` |
+| အသေးစိတ် ဖြည့်စွက် | Category, specs, serial, photo, supplier, useful life | "Needs details" review tab |
+| ပေးအပ် / လွှဲပြောင်း | `POST /assets/:id/transfer` | Movement `TRANSFER` (from/to custodian, from/to location) |
+| ပြုပြင် / ထိန်းသိမ်း | Maintenance record/schedule, status `MAINTENANCE` | `MaintenanceRecord`, Movement `MAINTENANCE` |
+| အစိတ်အပိုင်း တပ် / ဖြုတ် | Component link | `AssetInstallation` (installedAt, removedAt) |
+| သိုလှောင်း | status `IN_STORAGE` | status |
+| ဖျက်သိမ်း / ပြန်သုံး | status `DISPOSED` / `RESTORE` | Movement `DISPOSE` / `RESTORE` |
+
+### ၆.၂ IT Asset အတွက် အကြံပြု Process အပြည့်အစုံ
+
+```
+၁။ တောင်းခံ/ဝယ်ယူ (PR → PO)
+        ↓
+၂။ လက်ခံ (GRN) → Asset auto-register (status: ACTIVE)
+        ↓
+၃။ မှတ်ပုံတင် ဖြည့်စွက် — Category, Specs, Serial, Photo, Supplier, Cost, Warranty, Useful life
+        ↓
+၄။ QR label ထုတ်ပြီး ပစ္စည်းပေါ် ကပ်
+        ↓
+၅။ ပေးအပ် / Handover — Custodian + Location သတ်မှတ် (TRANSFER movement)
+        ↓
+၆။ အသုံးပြုနေစဉ် (ACTIVE)
+        ├── လွှဲပြောင်း → TRANSFER (custodian/location)
+        ├── ပြုပြင်/ပြင်ဆင် → MAINTENANCE + MaintenanceRecord
+        ├── Upgrade (RAM/SSD/Peripheral) → Peripheral link add/remove
+        └── ပြန်အပ်သိုလှောင်း → IN_STORAGE
+        ↓
+၇။ ပျောက်ဆုံး → LOST (အသစ်)
+        ↓
+၈။ ဖျက်သိမ်း — Data wipe မှတ်တမ်း + အတည်ပြုချက် → DISPOSED (သို့) ပြန်သုံး RESTORE
+```
+
+### ၆.၃ Process Track အတွက် လိုအပ်သော ပြင်ဆင်ချက်များ
+
+| # | အချက် | လက်ရှိ အခြေအနေ | လုပ်ရန် |
+|---|---|---|---|
+| P1 | Status transition guard | `MOVEMENT_FOR_TRANSITION` (line 32) တွင် `ACTIVE>DISPOSED`, `DISPOSED>ACTIVE`, `>MAINTENANCE`, `MAINTENANCE>` သာ ရှိသည်။ `ASSET_STATUSES` (line 17) = ၄ ခု | Transition map ကို အပြည့်စုံလုပ်ရန် — `DISPOSED` မှ တိုက်ရိုက် `ACTIVE` မရ (RESTORE ဖြင့်သာ)၊ illegal transition ကို 400 ပြန်ရန် |
+| P2 | **Status change movement gap** | Transitions ၄ ခုသာ movement မှတ်သည်။ `ACTIVE → IN_STORAGE`၊ `IN_STORAGE → ACTIVE` စသည့် status ပြောင်းလျှင် movement row **မရှိ** | Status အားလုံးပြောင်းလျှင် movement မှတ်ရမည် — ဥပမာ `STORE` (→IN_STORAGE), `UNSTORE` (IN_STORAGE→ACTIVE) ထည့်ရန် |
+| P3 | LOST / Stolen status | မရှိ | `LOST` status ထည့်ရန် (ASSET_STATUSES + frontend dropdown + badge map + movement `LOST`/`FOUND`) |
+| P4 | Data wipe မှတ်တမ်း | မရှိ | Laptop/Desktop/Server ကို `DISPOSED` မလုပ်မီ wipe method/certificate မှတ်ရန် — `Asset.description` သို့မဟုတ် field အသစ် `disposalNote` / `wipedAt` |
+| P5 | Disposal approval | `assets.manage` တစ်ယောက်တည်း လုပ်နိုင်သည် | ဖျက်သိမ်းရန် approver + evidence (note/photo) လိုရန် — သို့မဟုတ် အနည်းဆုံး audit log + confirmation dialog |
+| P6 | Handover မှတ်တမ်း | Transfer ရှိပြီး၊ လက်ခံသူ အတည်ပြုချက် မရှိ | (optional) Handover note / acknowledged by / print |
+| P7 | Physical verification (Stock-take) | မရှိ | **မဖြစ်မနေ** — လစဉ်/နှစ်စဉ် QR scan စစ်ဆေးမှု; Movement type `AUDIT` သို့မဟုတ် `lastVerifiedAt` field |
+| P8 | Peripheral link | "Installed components" (printer) အတွက်သာ | §၅.၂ အတိုင်း `AssetAccessory` link အသစ် |
+| P9 | Set တစ်ခုလုံး လွှဲပြောင်းခြင်း | တစ်ခုချင်း transfer သာ | (optional) Desktop transfer တွင် ချိတ်ထားသော peripheral များပါ လွှဲပေးသည့် checkbox — §၁၁ |
+| P10 | IT Assets group | Category flat | (optional) `IT` group field (filter/report အတွက်) |
+| P11 | **Maintenance ↔ Asset Status Link** | Maintenance record ဖွင့်လျှင် asset status အလိုလျောက် `MAINTENANCE` မပြောင်းပါ (maintenance.service တွင် status sync မရှိ)။ လက်ရှိတွင် user ကိုယ်တိုင် status ပြောင်းရသည် | ရွေးချယ်စရာ — (က) maintenance record create/complete လျှင် asset status ကို auto `MAINTENANCE` ↔ `ACTIVE` ပြောင်း (movement မှတ်ရမည်)၊ (သို့) (ခ) UI တွင် "asset ကို MAINTENANCE သတ်မှတ်ရန်" checkbox/သတိပေးချက် ထည့် |
+| P12 | **Custodian validation** | Create/update/transfer မှာ `custodian` ကို free text လက်ခံသည် — master list နှင့် မစစ်ပါ | `Custodian` master list ထဲက နာမည်သာ လက်ခံရန် validate လုပ်ရမည် (blank/null ခွင့်ပြု) — §၁၁ |
+
+---
+
+## ၇။ CSV Import (အသစ် — အရေးကြီးတာ လျော့နည်း၊ နောင်အတွက်)
+
+လက်ရှိ `GET /assets/csv` export သာ ရှိသည်။ IT asset အဟောင်း စာရင်း (Excel) ကို ရွှေ့ရန် import feature လိုသည်။ (Prod တွင် ယခု asset ၃ ခုသာ ရှိသဖြင့် ချက်ချင်း မလိုအပ်သော်လည်း နောင်အတွက် ထားသင့်သည်။)
+
+- Endpoint အသစ် — `POST /assets/import` (multipart CSV).
+- Template column — `name, category, brand, model, serialNumber, custodian, location, purchaseDate, purchaseCost, usefulLifeYears, depreciationMethod, warrantyUntil, <spec keys...>`, `status`.
+- Dry-run mode — `?dryRun=1` ဖြင့် validation result သာ ပြန်၊ DB မထိ။
+- Rules —
+  - Category မရှိလျှင် row error (auto-create မလုပ်ရ)။
+  - Spec key မသိလျှင် ဖယ် သို့မဟုတ် error (dry-run တွင် ပြရန်)။
+  - Serial duplicate → error; assetCode မပါလျှင် auto-generate; manual code duplicate → error; code upper-case normalize (§၃.၄).
+  - Row error အားလုံးကို report (row number + column + message) ပြန်၍ **တစ်ခုမှ မထည့်ရ** (all-or-nothing) — သို့မဟုတ် user ရွေး "valid rows only".
+  - Audit log `ASSET_IMPORTED` (count, filename).
+- Permission — `assets.manage`.
+- Test — Testing တွင် sample 10 rows, error rows, dry-run; cleanup ပြီးမှ handle။
+
+---
+
+## ၈။ QR Label (အသစ်)
+
+- လက်ရှိ `GET /assets/:id/qr.svg` ရှိပြီး — asset page link ကို ဖုတ်ထားသည် (`/asset-register?asset=<code>`).
+- Register လုပ်ပြီးတာနဲ့ **QR sticker print** လုပ်နိုင်ရမည် —
+  - တစ်ခုချင်း print / bulk print (Category/Location filter အလိုက်) — A4 sticker sheet layout (ဥပမာ 3×8).
+  - Sticker ပေါ်တွင် — QR + Asset Code + အတိုချုပ် name + Category.
+  - Print log/printed flag? (optional — `labelPrintedAt`)။
+- Scan လုပ်ရင် — login ရှိပြီးသူက asset detail ကို ဖွင့်မည် (လက်ရှိအတိုင်း).
+- Stock-take တွင် scan ဖြင့် စစ်ဆေးလို့ရမည်။
+
+---
+
+## ၉။ Warranty (warrantyUntil)
+
+- `Asset` model တွင် `warrantyUntil DateTime?` (သို့မဟုတ် `warrantyExpiry`) ထည့်ရန် — migration လိုသည်။
+- Asset form တွင် "Warranty until" date field (optional).
+- Reports — ကုန်ဆုံးမည့် ၃ လအတွင်း warranty များ စာရင်း။
+- မလိုချင်လျှင် spec field အဖြစ် ထည့်လည်းရသည် (code မလို) — ဒါပေမယ့် filter/alert report မလုပ်နိုင်ပါ။
+
+---
+
+## ၁၀။ Reports (အသစ်)
+
+လက်ရှိ Reports မှာ asset spend report (`purchaseByAsset`) သာ ရှိသည်။ ထည့်သင့်သည့် IT asset report များ —
+
+| Report | ပြရမည့်အချက် |
+|---|---|
+| Asset list by category/status/location/custodian | count, total purchase cost, filter + CSV export |
+| Assets per person (custodian) | တစ်ယောက်ချင်း ကိုင်ထားသော asset စာရင်း (Desktop Set အလိုက်) |
+| Warranty expiring | ကုန်ဆုံးမည့်ရက် ၃ လအတွင်း |
+| Age / useful-life / depreciation | ဝယ်သည့်နေ့, useful life, ဖျက်သိမ်းရမည့်အချိန် |
+| Stock-take discrepancy | စစ်ဆေးမှုတွင် မတွေ့ / တွေ့ (P7 နှင့်တွဲ) |
+| Disposed register | ဖျက်သိမ်းပြီး asset, ရက်စွဲ, အကြောင်းရင်း, data wipe |
+
+---
+
+## ၁၁။ Bulk Assign နှင့် Custodian Validation (Review 2 — အသစ်)
+
+### ၁၁.၁ Bulk Assign
+
+**လက်ရှိ** — asset တစ်ခုချင်းစီ transfer လုပ်ရသည်။ Desktop Set ၄ ခု ပေးရင် ၄ ကြိမ်။
+
+**ထည့်ရန်**
+- Endpoint အသစ် — `POST /assets/bulk-assign` `{ assetIds: string[], custodian?: string, locationId?: string, note?: string }` (assets.manage).
+- Asset တစ်ခုချင်းစီအတွက် `TRANSFER` movement + audit log မှတ်ရမည် (တစ်ခုချင်း transfer နှင့် တူညီသော logic ကို သုံးရမည်).
+- `DISPOSED` asset မပါရ — 400 error.
+- UI — Register table တွင် checkbox ထည့်၊ "Assign selected" button → custodian/location/note dialog.
+- Desktop Set ကို parent + attached peripherals အတူ ရွေးလို့ရမည့် "Select set" shortcut (optional).
+- Permission — `assets.manage`.
+
+### ၁၁.၂ Custodian Validation
+
+**လက်ရှိ** — `AssetDto`, `AssetUpdateDto`, `transfer()` က `custodian` ကို မည်သည့် string မဆို လက်ခံသည်။ Master list (`custodians` table) နှင့် မစစ်ပါ။ → typo/မတူသော နာမည်များ ဖြစ်နိုင်သည်။
+
+**ထည့်ရန်**
+- Create / update / transfer / bulk-assign အားလုံးတွင် `custodian` (non-blank) ကို `custodians` master list ထဲ ရှိ/မရှိ စစ်ရမည် — မရှိလျှင် 400 `Unknown custodian "..."`.
+- Blank/null ကို ခွင့်ပြုရမည် (ဖယ်ရှားခြင်း).
+- Master list ကို Asset Setup (New) → Custodians တွင် ကြိုတင် ထည့်ထားရမည်။
+- (optional) နာမည်ကို case-insensitive စစ်ပြီး master list ရဲ့ spelling ကို ပြန်သုံးရမည်.
+
+---
+
+## ၁၂။ လုပ်ဆောင်ရမည့် အစီအစဉ် (Phases — ပြန်စီထားသည်)
+
+### Phase 1 — Master Data Setup (code မပြင်ရ — ၁ နာရီခန့်)
+
+1. `/asset-register` → **Asset Setup (New)** → Categories.
+2. `IT Equipment` category ကို ဆုံးဖြတ်ချက်အရ ဖျက်/rename/ထား (§၃.၃).
+3. Category များ ဖန်တီး — Desktop, Laptop, Server, Switch, NAS, Monitor, Keyboard, Mouse.
+4. Category တစ်ခုချင်းစီ → Spec fields ထည့် (§၄ အတိုင်း) → Save.
+5. Register မှာ Asset ထည့်ကြည့်ပြီး spec fields ပေါ်ကြောင်း စစ်ရန်။
+6. စမ်းသပ်မှုကို **Testing (:8030)** တွင် အရင်လုပ်ရန်။
+
+### Phase 2 — Asset Code Prefix + Upper-case (code ပြင်ရ — ၁ နာရီခန့်)
+
+1. §၃.၂ အတိုင်း backend `CATEGORY_CODES` နှင့် frontend `FIXED_CATEGORY_CODES` ပြင်ရန်။
+2. §၃.၄ assetCode upper-case normalize — create/update/import.
+3. `tsc` စစ်ရန်။ Testing (:8030) deploy → Asset အသစ်ဖန်တီး၍ code မှန်/မမန် စစ်ရန်။
+4. Night gate + SSE gate PASS ပြီးမှသာ Prod deploy (user ခွင့်ပြုချက်ဖြင့်)။
+
+### Phase 2.5 — Foundation Fixes (code + migration — ၁–၂ ရက်) — အရင်လုပ်သင့်
+
+1. `AssetAccessory` link အသစ် — schema + service + controller + UI (§၅.၂) + delete guard (§၅.၃).
+2. `warrantyUntil` field — schema + DTO + form + detail (§၉).
+3. `required` spec flag — `SpecField.required`, `normalizeSpecFields`, `normalizeSpecs`, UI; `incomplete()` ထဲ required specs (§၄.၇, §၄.၈).
+4. `tsc` + Testing စမ်းသပ်။
+
+### Phase 3 — CSV Import + QR Label (၁–၂ ရက်)
+
+1. CSV import endpoint (dry-run, validation, all-or-nothing/valid-only) (§၇).
+2. QR sticker print — single + bulk, sticker layout (§၈).
+3. Testing တွင် sample data စမ်း၊ cleanup.
+
+### Phase 4 — Process Track + Bulk Assign (၂–၃ ရက်)
+
+1. Status transition guard (P1) + status change movement gap (P2).
+2. `LOST` status (P3) + movement.
+3. Data wipe + disposal confirmation (P4, P5).
+4. Stock-take / audit (P7) — QR scan, discrepancy report.
+5. Maintenance ↔ status link (P11).
+6. Custodian validation (P12).
+7. Bulk assign (§၁၁.၁).
+8. (optional) Handover (P6), Set transfer (P9), IT group (P10).
+
+### Phase 5 — Reports (၁–၂ ရက်)
+
+1. §၁၀ report များ — list, per-person, warranty, age/depreciation, stock-take, disposed.
+2. CSV export ပါ။
+
+---
+
+## ၁၃။ စမ်းသပ်မှုနှင့် Deploy
+
+- စမ်းသပ်မှုအားလုံးကို Testing `http://192.168.100.117:8030` တွင် အရင်လုပ်ရမည်။
+- Deploy တိုင်း — night gate PASS, provenance (`BUILD_COMMIT`), SSE gate PASS စစ်ရမည်။
+- Prod deploy မလုပ်မှီ — `scripts/server/backup-db.sh` ဖြင့် DB backup ယူရမည်။
+- Prod deploy ကို user ခွင့်ပြုချက်ရှိမှသာ လုပ်ရမည်။
+- စမ်းသပ်ပြီးနောက် စမ်းသပ်ရန် ဖန်တီးထားသော Asset များကို ရှင်းလင်းရမည်။
+- Test case များ — Desktop Set ၁ + Peripheral ၃ (code, spec filter, attach/detach, delete guard), transfer, bulk assign, disposal, CSV import dry-run, QR print, report, custodian validation.
+
+---
+
+## ၁၄။ ဆုံးဖြတ်ရန် ကျန်သောအချက်များ (Open Decisions)
+
+| # | မေးခွန်း | အကြံပြုချက် |
+|---|---|---|
+| D1 | Fixed prefix သုံးမလား၊ ပထမ ၃ လုံးအတိုင်း ထားမလား? | `DTP / LTP / SRV / SWT / MON / KEY / MOU / NAS` သုံးရန် |
+| D2 | Peripheral link ကို `AssetAccessory` အသစ်လုပ်မလား? | ဟုတ် — §၅.၂ (လက်ရှိ link ကို မသုံးရ) |
+| D3 | "IT Assets" မိဘ group လိုသလား? | လိုလျှင် Phase 4 တွင် group field ထည့်ရန် |
+| D4 | Process track ထဲမှာ ဘယ်အဆင့်တွေ လိုသလဲ? | P1, P2, P3, P4, P5, P7, P11, P12 မဖြစ်မနေ; P6, P9, P10 optional |
+| D5 | Stock-take ကို ဘယ်နှစ်လတစ်ခါ လုပ်မလဲ? | IT asset အတွက် ၆ လ/၁ နှစ် |
+| D6 | Desktop Set တစ်ခုလုံးကို တစ်ပြိုင်နက် လွှဲပြောင်းနိုင်ရမလား? | (optional) Phase 4 — Bulk assign နှင့်တွဲ |
+| D7 | Warranty ကို field အသစ်လုပ်မလား၊ spec field အဖြစ်ထားမလား? | field အသစ် (`warrantyUntil`) — report လုပ်ရလွယ် |
+| D8 | CSV import ကို all-or-nothing လုပ်မလား၊ valid-only လုပ်မလား? | dry-run + valid-only (error report နှင့်) |
+| D9 | Disposal ကို approver လိုမလား? | လိုရန် — အနည်းဆုံး confirmation + data wipe note |
+| D10 | `IT Equipment` category ရှိပြီးသားကို ဘာလုပ်မလဲ? | Option A — asset ၀ ဖြစ်လို့ ဖျက်ပြီး အသစ်ဖန်တီး |
+| D11 | Maintenance record နှင့် asset status ကို auto ချိတ်မလား? | (က) auto MAINTENANCE ↔ ACTIVE (movement မှတ်) |
+| D12 | Custodian ကို master list မှသာ ရွေးခိုင်းမလား? | ဟုတ် — validation ထည့်ရန် |
+| D13 | Bulk assign ကို ဘယ်အချိန်လုပ်မလဲ? | Phase 4 — process နှင့်တွဲ |
+
+---
+
+## ၁၅။ လိုအပ်သော File များ (အနှစ်ချုပ်)
+
+| ဖိုင် | ဘာအတွက် | Phase |
+|---|---|---|
+| `backend/src/assets/assets.service.ts` | `CATEGORY_CODES`, `AssetAccessory`, `warrantyUntil`, `required` flag, `incomplete()` specs, status guard + movement map, `remove()` guard, custodian validation, bulk assign, CSV import, reports query, assetCode upper-case | 2, 2.5, 4, 5 |
+| `backend/src/assets/assets.controller.ts` | accessory endpoints, bulk-assign, import endpoint, DTOs, custodian validation | 2.5, 3, 4 |
+| `backend/src/assets/asset-accessory` (သို့မဟုတ် service ထဲ) | peripheral link logic | 2.5 |
+| `backend/src/maintenance/maintenance.service.ts` | maintenance ↔ asset status link (P11) | 4 |
+| `frontend/src/util/assetCode.ts` | `FIXED_CATEGORY_CODES` (backend နှင့် တူညီရမည်) | 2 |
+| `frontend/src/pages/Assets.tsx` | accessory tab, warranty field, required `*`, import dialog, QR print, status option (`LOST`), bulk select/assign | 2.5, 3, 4 |
+| `frontend/src/components/AssetSetupTab.tsx` | category/spec setup UI (ရှိပြီးသား) + required toggle | 1, 2.5 |
+| `backend/prisma/schema.prisma` | `warrantyUntil`, `AssetAccessory` (သို့) link `kind`, `lastVerifiedAt`, FK `Restrict` | 2.5, 4 |
+| `backend/src/reports/reports.service.ts` | IT asset reports | 5 |
+
+---
+
+## ၁၆။ Progress Record
+
+| Row | နေ့စွဲ | အလုပ် | Commit / ရလဒ် | Prod deploy |
+|---|---|---|---|---|
+| 1 | 2026-12-17 | Plan ရေးသားပြီး (မူရင်း) | — | မလုပ်ရသေး |
+| 2 | 2026-12-17 | Review 1 — Expert review (peripheral link, warrantyUntil, required flag, CSV import, QR, process, reports) | — | မလုပ်ရသေး |
+| 3 | 2026-12-17 | Review 2 — Plan + System + Prod data စစ်ဆေး (IT Equipment, upper-case code, delete guard, incomplete specs, movement gap, maintenance link, bulk assign, custodian validation) | — | မလုပ်ရသေး |
+| 4 | 2026-12-17 | Phase 1 — Categories + Spec fields (Testing) | Testing: IT Equipment ဖျက်ပြီး (asset ၁ Mouse → Mouse category)၊ Category ၈ + spec fields၊ Desktop Set ref ၄ (AST-DES-2612-0037..0040) — specs roundtrip/filter/select reject PASS; refs ထားသည် | မလုပ်ရသေး |
+| 5 | 2026-12-17 | Phase 2 — Asset Code Prefix + Upper-case (Testing) | commit `5b88856`; :8030 deploy PASS (gate, provenance 688c0e8, SSE); AST-DTP/LTP/SRV/SWT/NAS စစ်ပြီး၊ lowercase→UPPERCASE + duplicate 409 PASS; ref AST-DTP-2612-0041; frontend bundle DTP စစ်ပြီး | မလုပ်ရသေး |
+| 6 | 2026-12-17 | Phase 2.5 — Foundation Fixes (Testing) | commit `1857d02` (server၊ deploy မလုပ်ရသေး — Testing image ကို ထို code နှင့်ပင် build); migration `20261217090000_asset_accessories` (`asset_accessories` + `assets.warrantyUntil`); AssetAccessory link / warrantyUntil / required spec flag / `incomplete()` specs / delete guard; :8030 deploy PASS (gate 101/101, provenance 5b88856, SSE); tests — required 400, incomplete spec:gpu, warranty save+invalid 400, attach 3, duplicate 409, delete guards 409, detach IN_STORAGE + DETACH movement, reattach ACTIVE; ref set AST-DTP-2612-0041 + MON/KEY/MOU; Desktop required = cpu,ram,storage | မလုပ်ရသေး |
+| 7 | 2026-12-17 | Phase 3 — CSV Import + QR Label (Testing) | Working tree (commit မလုပ်ရသေး); backend `POST /api/assets/import` (multipart CSV, `?dryRun=1`; RFC-4180 parser `util/csv-parse.ts`) — category/location ရှိရမည်၊ specs (required အပါ) validate၊ serial/code unique၊ assetCode မပေးလျှင် auto (DTP)၊ manual code uppercase၊ row+column error list၊ unknown column warning၊ valid rows ကို `create()` ဖြင့် import၊ audit `ASSET_IMPORTED`; frontend Import CSV dialog (dry run + import) နှင့် `QrLabelBulk` A4 portrait sticker sheet — 3×8 (24 labels/page)၊ sticker 61×32mm၊ QR 26×26mm (SVG 320px ကို CSS ဖြင့်ချုံ့)၊ `.qr-page` 187×270mm (A4 10mm margin အတွင်း)၊ print copy ကို `<body>` portal ဖြင့်ထုတ်၍ app ကို `display:none`; 3×8 စစ်ပြီး — Chrome headless screen + print emulation + printToPDF: 25 labels → A4 2 pages (24+1)၊ PDF MediaBox 594.96×841.92 pt (A4)၊ app text မပါ၊ modal scrollW = clientW (ကျော်မထွက်); :8030 deploy PASS (gate, provenance 1857d02, SSE); API test PASS — dry-run total 5 valid 2 failed 3 (DB မပြောင်း)၊ real import 2 (AST-DTP-2612-0046 auto, AST-DTP-2612-0098 manual uppercase, specs/cost/warranty/custodian/location သိမ်း)၊ error — required RAM မပါ / unknown category+location / cost+life+date မမှန် / serial ထပ် / status IN_STORAGE / dup code၊ unknownCol warning၊ ပြန် import လျှင် serial+code dup ဖြင့် ပိတ်; QR svg HTTP 200; refs ထားသည် | မလုပ်ရသေး |
+| 8 | — | Phase 4 — Process Track + Bulk Assign | — | — |
+| 9 | — | Phase 5 — Reports | — | — |

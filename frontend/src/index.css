@@ -330,11 +330,82 @@ html::-webkit-scrollbar-thumb:hover {
   cursor: zoom-in;
 }
 
+/* Bulk QR sticker sheet — A4 portrait, 3 × 8 stickers per page (24 labels).
+   The screen preview and the printed page use the same mm geometry, so the
+   dialog shows exactly what fits on paper. The print copy is portalled to
+   <body> so no modal or scroll container can clip the pages. */
+.qr-sheet {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4mm;
+}
+.qr-page {
+  display: grid;
+  grid-template-columns: repeat(3, 61mm);
+  grid-template-rows: repeat(8, 32mm);
+  gap: 2mm;
+  width: 187mm;
+  background: #fff;
+}
+.qr-sticker {
+  display: flex;
+  align-items: center;
+  gap: 2mm;
+  box-sizing: border-box;
+  width: 61mm;
+  height: 32mm;
+  padding: 2mm;
+  border: 0.2mm solid #d1d5db;
+  border-radius: 1.5mm;
+  overflow: hidden;
+  break-inside: avoid;
+}
+.qr-sticker .qr-box {
+  flex: none;
+  width: 26mm;
+  height: 26mm;
+}
+.qr-sticker .qr-box svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.qr-sticker .qr-meta {
+  min-width: 0;
+  text-align: left;
+}
+.qr-sticker .qr-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 2.7mm;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #111827;
+  overflow-wrap: anywhere;
+}
+.qr-sticker .qr-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 2.3mm;
+  line-height: 1.2;
+  color: #4b5563;
+  overflow-wrap: anywhere;
+}
+.qr-sheet-print {
+  display: none;
+}
+
 /* Asset QR sticker: printing shows only the label, nothing else on the page */
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
   /* only when a sticker is on screen — otherwise every page would print blank */
   body:has(.qr-print) * { visibility: hidden; }
-  .qr-print, .qr-print * { visibility: visible; }
+  body:has(.qr-print) .qr-print, body:has(.qr-print) .qr-print * { visibility: visible; }
   .qr-print {
     position: fixed;
     inset: 0;
@@ -342,6 +413,29 @@ html::-webkit-scrollbar-thumb:hover {
     border: none !important;
     box-shadow: none !important;
   }
+  /* bulk sticker sheet: hide the whole app with display (visibility-hidden
+     content still adds blank pages), keep only the portalled sheet which is
+     a direct child of <body>, and let the 24-label pages flow one per A4 */
+  html:has(.qr-sheet-print), html:has(.qr-sheet-print) body {
+    height: auto !important;
+    overflow: visible !important;
+  }
+  body:has(.qr-sheet-print) > *:not(.qr-sheet-print) { display: none !important; }
+  .qr-sheet-print {
+    display: block !important;
+    width: 187mm;
+    margin: 0;
+  }
+  .qr-sheet-print .qr-sheet { display: block; }
+  .qr-sheet-print .qr-page {
+    break-after: page;
+    page-break-after: always;
+  }
+  .qr-sheet-print .qr-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+  .qr-sheet-print .qr-sticker { border-color: #9ca3af; }
 }
 
 /* ---- Keyboard focus ----
