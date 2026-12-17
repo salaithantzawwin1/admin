@@ -99,7 +99,7 @@ function build(row: Row = baseRow()) {
   };
   svc.freeVehicle = async (id: string) => freed.push(id);
   svc.completeAfterReturn = async (id: string) => completed.push(id);
-      svc.askOdometer = async (id: string, stage: string) => {
+      svc.askVehicleConfirm = async (id: string, stage: string) => {
     armed.push({ id, stage });
   };
   // the update-level tests drive the REAL photo/text handlers (download + file on disk)
