@@ -77,8 +77,8 @@ function Tile({ label, value, tone = 'gray' }: { label: string; value: number | 
     : tone === 'orange' ? 'text-orange-700' : tone === 'blue' ? 'text-blue-700' : 'text-gray-800';
   return (
     <div className="bg-white rounded-xl border border-gray-200/80 shadow-card px-4 py-3 min-w-0">
-      <div className="text-[11px] sm:text-xs text-gray-400 uppercase tracking-wide truncate">{label}</div>
-      <div className={`text-lg sm:text-2xl font-semibold tabular-nums truncate ${color}`}>{value ?? '—'}</div>
+      <div className="text-[11px] sm:text-xs text-gray-400 uppercase tracking-wide leading-tight">{label}</div>
+      <div className={`mt-0.5 text-lg sm:text-2xl font-semibold tabular-nums break-words ${color}`}>{value ?? '—'}</div>
     </div>
   );
 }
