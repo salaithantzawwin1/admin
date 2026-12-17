@@ -338,7 +338,7 @@ export class InventoryController {
   /** Manual trigger for the reorder alert pass (also runs daily at 08:00). */
   @RequirePermissions(PERMISSIONS.INVENTORY_MANAGE)
   @Post('reorder/alert')
-  reorderAlertNow(@Req() req) {
+  reorderAlertNow() {
     return this.inventory.alertReorder();
   }
 

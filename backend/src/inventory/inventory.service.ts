@@ -1318,15 +1318,6 @@ export class InventoryService {
    * message per Yangon calendar day; also runs on the daily 08:00 stock pass.
    */
   async alertReorder() {
-    const suggestions = await this.reorderSuggestions();
-    if (suggestions.length === 0) return 0;
-    // managers decide, Purchasing buys — both get the reorder queue
-    const [managers, buyers] = await Promise.all([
-      this.permissions.usersWithPermissions(['inventory.manage']),
-      this.permissions.usersWithPermissions(['org.manage']),
-    ]);
-    const recipients = [...new Set([...managers, ...buyers])];
-    if (recipients.length === 0) return 0;
     // One combined message per Yangon calendar day. Dedupe on the day boundary,
     // not on a rolling 24 h window, so every item is listed once a day and a
     // second run on the same day never duplicates it.
@@ -1340,18 +1331,27 @@ export class InventoryService {
       select: { id: true },
     });
     if (recent) return 0;
+
+    const suggestions = await this.reorderSuggestions();
+    if (suggestions.length === 0) return 0;
+
+    // managers decide, Purchasing buys — both get the reorder queue
+    const recipients = await this.permissions.usersWithPermissions(['inventory.manage', 'org.manage']);
+    if (recipients.length === 0) return 0;
     const lines = suggestions.map((s) =>
       `${s.code} ${s.name}: ${s.available} ${s.unit} free${s.reserved > 0 ? ` (${s.balance} on shelf, ${s.reserved} reserved)` : ''} (reorder level ${s.reorderLevel ?? `≈3× threshold ${s.threshold}`}); suggested order ${s.suggestedQty} ${s.unit}${s.estimatedCost !== null ? ` (≈ ${s.estimatedCost.toLocaleString()})` : ''}.`,
     );
-    const title = `Reorder — ${suggestions.length} item${suggestions.length === 1 ? '' : 's'}`;
-    const body = `${suggestions.length} item${suggestions.length === 1 ? '' : 's'} below reorder level:\n${lines.join('\n')}\nOpen Inventory to act.`;
+    const n = suggestions.length;
+    const word = n === 1 ? 'item' : 'items';
+    const title = `Reorder — ${n} ${word}`;
+    const body = `${n} ${word} below reorder level:\n${lines.join('\n')}\nOpen Inventory to act.`;
     await this.notifications.notifyMany(recipients, {
       type: 'LOW_STOCK',
       title,
       body,
       link: '/inventory',
     });
-    console.log(`[inventory] reorder alert sent: ${suggestions.length} item(s) to ${recipients.length} recipient(s)`);
+    console.log(`[inventory] reorder alert sent: ${n} item(s) to ${recipients.length} recipient(s)`);
     return 1;
   }
 
