@@ -24,6 +24,7 @@ export class AssetDto {
   @IsOptional() @IsString() @MaxLength(160) custodian?: string;
   @IsOptional() @IsString() locationId?: string;
   @IsOptional() @IsDateString() purchaseDate?: string;
+  @IsOptional() @IsDateString() warrantyUntil?: string;
   @IsOptional() @IsNumber() @Min(0) purchaseCost?: number;
   @IsOptional() @IsString() @IsUUID() supplierId?: string | null;
   @IsOptional() @IsNumber() @Min(1) usefulLifeYears?: number | null;
@@ -52,6 +53,7 @@ export class AssetUpdateDto {
   @IsOptional() @IsString() @MaxLength(160) custodian?: string | null;
   @IsOptional() @IsString() locationId?: string | null;
   @IsOptional() @IsDateString() purchaseDate?: string | null;
+  @IsOptional() @IsDateString() warrantyUntil?: string | null;
   /** null clears the cost; undefined leaves it unchanged. */
   @IsOptional() @IsNumber() @Min(0) purchaseCost?: number | null;
   @IsOptional() @IsString() @IsUUID() supplierId?: string | null;
@@ -284,6 +286,20 @@ export class AssetsController {
   @RequirePermissions(PERMISSIONS.ASSETS_MANAGE)
   removeComponent(@Req() req, @Param('id') id: string, @Param('linkId') linkId: string, @Query('retire') retire?: string) {
     return this.assets.removeComponent(id, linkId, { retire: retire === 'true' }, this.actor(req));
+  }
+
+  /** Attach a peripheral asset (monitor / keyboard / mouse) to this asset. */
+  @Post(':id/accessories')
+  @RequirePermissions(PERMISSIONS.ASSETS_MANAGE)
+  attachAccessory(@Req() req, @Param('id') id: string, @Body() body: { accessoryAssetId?: string; note?: string }) {
+    return this.assets.attachAccessory(id, { accessoryAssetId: body?.accessoryAssetId, note: body?.note }, this.actor(req));
+  }
+
+  /** Detach a peripheral — `?status=ACTIVE` keeps it in use, default back to store. */
+  @Delete(':id/accessories/:linkId')
+  @RequirePermissions(PERMISSIONS.ASSETS_MANAGE)
+  detachAccessory(@Req() req, @Param('id') id: string, @Param('linkId') linkId: string, @Query('status') status?: string) {
+    return this.assets.detachAccessory(id, linkId, { status }, this.actor(req));
   }
 
   /** QR label (SVG) for the printed asset sticker. */

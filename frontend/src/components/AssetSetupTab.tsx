@@ -50,6 +50,7 @@ interface SpecField {
   label: string;
   type: 'text' | 'number' | 'select';
   options?: string[];
+  required?: boolean;
 }
 
 interface Section {
@@ -311,6 +312,7 @@ export function AssetSetupTab({ onChanged }: { onChanged?: () => void }) {
             ...(f.key ? { key: f.key } : {}),
             label: f.label,
             type: f.type,
+            ...(f.required ? { required: true } : {}),
             ...(f.type === 'select' ? { options: f.options ?? [] } : {}),
           })),
         },
@@ -775,6 +777,14 @@ export function AssetSetupTab({ onChanged }: { onChanged?: () => void }) {
                       <option value="select">Select</option>
                     </Select>
                   </div>
+                  <label className="flex items-center gap-1.5 pb-2 text-xs text-gray-600">
+                    <input
+                      type="checkbox"
+                      checked={!!f.required}
+                      onChange={(e) => setSpecField(i, { required: e.target.checked })}
+                    />
+                    Required
+                  </label>
                   <button
                     type="button"
                     className={ACTION_BTN}

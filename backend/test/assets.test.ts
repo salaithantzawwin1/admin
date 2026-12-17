@@ -55,6 +55,8 @@ function makeEnv(opts: {
   let nseq = 0; // numbering counter (bumped per next() call, like the real service)
   const assetCosts: any[] = []; // §14.5 asset cost ledger rows
   let costSeq = 0;
+  const accessoryLinks: any[] = []; // peripheral links (asset_accessories)
+  let accSeq = 0;
 
   // Asset Setup master lists — in-memory mirrors of the three Prisma delegates
   // the service touches (findUnique by id or unique name, findMany, create,
@@ -209,6 +211,42 @@ function makeEnv(opts: {
     supplier: {
       findUnique: async ({ where }: any) =>
         (where.id === 'sup-1' ? { id: 'sup-1', name: 'ACME Trading' } : null),
+    },
+    assetAccessory: {
+      count: async ({ where }: any) =>
+        accessoryLinks.filter((l) => Object.entries(where ?? {}).every(([k, v]) => l[k] === v)).length,
+      findFirst: async ({ where, include }: any) => {
+        const link = accessoryLinks.find((l) => Object.entries(where ?? {}).every(([k, v]) => l[k] === v)) ?? null;
+        if (!link) return null;
+        const parent = assets.get(link.parentAssetId);
+        return { ...link, ...(include?.parent ? { parent: parent ? { assetCode: parent.assetCode } : null } : {}) };
+      },
+      findUnique: async ({ where, include }: any) => {
+        const link = accessoryLinks.find((l) => l.id === where.id) ?? null;
+        if (!link) return null;
+        const accessory = assets.get(link.accessoryAssetId);
+        const parent = assets.get(link.parentAssetId);
+        return {
+          ...link,
+          ...(include?.accessory ? { accessory: accessory ? { id: accessory.id, assetCode: accessory.assetCode, name: accessory.name } : null } : {}),
+          ...(include?.parent ? { parent: parent ? { assetCode: parent.assetCode } : null } : {}),
+        };
+      },
+      create: async ({ data }: any) => {
+        const row = { id: `accl-${++accSeq}`, attachedAt: new Date('2026-12-17T00:00:00Z'), detachedAt: null, createdAt: new Date('2026-12-17T00:00:00Z'), ...data };
+        accessoryLinks.push(row);
+        return { ...row };
+      },
+      update: async ({ where, data }: any) => {
+        const row = accessoryLinks.find((l) => l.id === where.id);
+        if (!row) throw new Error('Record not found');
+        Object.assign(row, data);
+        return { ...row };
+      },
+    },
+    $transaction: async (arg: any) => {
+      if (typeof arg === 'function') return arg(prisma);
+      return Promise.all(arg);
     },
     goodsReceipt: { count: async () => 0 },
     assetCategory: setupModel(setupStores.assetCategory),

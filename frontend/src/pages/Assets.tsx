@@ -24,6 +24,7 @@ interface AssetRow {
   usefulLifeYears?: number | null;
   depreciationMethod?: string | null;
   purchaseDate?: string | null;
+  warrantyUntil?: string | null;
   purchaseCost?: string | null;
   status: 'ACTIVE' | 'IN_STORAGE' | 'MAINTENANCE' | 'DISPOSED';
   description?: string | null;
@@ -41,7 +42,8 @@ interface AssetRow {
  * the custodian (who is answerable). Shown on the "Needs details" review tab.
  */
 interface IncompleteAssetRow extends AssetRow {
-  missing: ('category' | 'custodian' | 'supplier' | 'usefulLife' | 'depreciationMethod')[];
+  /** generic keys plus `spec:<fieldKey>` for a required specification field */
+  missing: string[];
   /** PO the asset was registered from, when it came in on a goods receipt */
   receivedOn?: string | null;
 }
@@ -75,6 +77,7 @@ interface SpecField {
   label: string;
   type: 'text' | 'number' | 'select';
   options?: string[];
+  required?: boolean;
 }
 
 interface MovementRow {
@@ -132,6 +135,21 @@ interface AssetDetail extends AssetRow {
     id: string;
     installedAt: string;
     removedAt?: string | null;
+    parent: { id: string; assetCode: string; name: string; status: string };
+  }[];
+  /** peripherals attached TO this asset (monitor/keyboard/mouse on a desktop) */
+  attachedAccessories: {
+    id: string;
+    attachedAt: string;
+    detachedAt?: string | null;
+    note?: string | null;
+    accessory: { id: string; assetCode: string; name: string; status: string; purchaseCost?: string | null; category?: { name: string } | null };
+  }[];
+  /** where THIS asset is attached (the peripheral's side of the link) */
+  accessoryOf: {
+    id: string;
+    attachedAt: string;
+    detachedAt?: string | null;
     parent: { id: string; assetCode: string; name: string; status: string };
   }[];
 }
@@ -318,7 +336,7 @@ const DETAIL_PAGE_SIZE = 5;
 const emptyForm = {
   name: '', assetCode: '', categoryId: '', brand: '', model: '', serialNumber: '',
   custodian: '', locationId: '', purchaseDate: '', purchaseCost: '', description: '',
-  supplierId: '', usefulLifeYears: '', depreciationMethod: '',
+  supplierId: '', usefulLifeYears: '', depreciationMethod: '', warrantyUntil: '',
   status: 'ACTIVE', specs: {} as Record<string, string>,
 };
 
@@ -359,6 +377,7 @@ export default function Assets() {
   // detail panel being open
   const [qrAsset, setQrAsset] = useState<{ id: string; assetCode: string; name: string } | null>(null);
   const [installPick, setInstallPick] = useState('');
+  const [accessoryPick, setAccessoryPick] = useState('');
   // asset photo: an authenticated blob URL (a plain <img src> cannot send the JWT)
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -366,7 +385,7 @@ export default function Assets() {
   const [page, setPage] = useState(0);
   const [photoModal, setPhotoModal] = useState<{ assetId: string; code: string; name: string; version?: string | null } | null>(null);
   // the detail dialog shows one section at a time, each with its own page
-  const [detailTab, setDetailTab] = useState<'details' | 'components' | 'cost' | 'movement'>('details');
+  const [detailTab, setDetailTab] = useState<'details' | 'components' | 'peripherals' | 'cost' | 'movement'>('details');
   const [partsPage, setPartsPage] = useState(0);
   const [costPage, setCostPage] = useState(0);
   const [movePage, setMovePage] = useState(0);
@@ -513,6 +532,32 @@ export default function Assets() {
     }
   };
 
+  const attachAccessory = async () => {
+    if (!detail || !accessoryPick) return;
+    setError(null);
+    try {
+      setDetail(await api<AssetDetail>(`/assets/${detail.id}/accessories`, {
+        method: 'POST',
+        body: { accessoryAssetId: accessoryPick },
+      }));
+      setAccessoryPick('');
+      void load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to attach the peripheral');
+    }
+  };
+
+  const detachAccessory = async (linkId: string) => {
+    if (!detail) return;
+    setError(null);
+    try {
+      setDetail(await api<AssetDetail>(`/assets/${detail.id}/accessories/${linkId}`, { method: 'DELETE' }));
+      void load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to detach the peripheral');
+    }
+  };
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -641,6 +686,7 @@ export default function Assets() {
       custodian: form.custodian || blank,
       locationId: form.locationId || blank,
       purchaseDate: form.purchaseDate || blank,
+      warrantyUntil: form.warrantyUntil || blank,
       purchaseCost: form.purchaseCost === '' ? blank : Number(form.purchaseCost),
       supplierId: form.supplierId || blank,
       usefulLifeYears: form.usefulLifeYears === '' ? blank : Number(form.usefulLifeYears),
@@ -726,6 +772,7 @@ export default function Assets() {
   // each detail section is paged on its own, so a long cost ledger never hides
   // the movement history
   const detailParts = detail?.installedParts ?? [];
+  const detailAccessories = detail?.attachedAccessories ?? [];
   const partsPageCount = Math.max(1, Math.ceil(detailParts.length / DETAIL_PAGE_SIZE));
   const safePartsPage = Math.min(partsPage, partsPageCount - 1);
   const detailCosts = detail?.costs ?? [];
@@ -734,10 +781,11 @@ export default function Assets() {
   const detailMovements = detail?.movements ?? [];
   const movePageCount = Math.max(1, Math.ceil(detailMovements.length / DETAIL_PAGE_SIZE));
   const safeMovePage = Math.min(movePage, movePageCount - 1);
-  const detailTabDefs: { key: 'details' | 'components' | 'cost' | 'movement'; label: string; count: number }[] = detail
+  const detailTabDefs: { key: 'details' | 'components' | 'peripherals' | 'cost' | 'movement'; label: string; count: number }[] = detail
     ? [
         { key: 'details', label: 'Details', count: 0 },
         { key: 'components', label: 'Installed components', count: detailParts.filter((p) => !p.removedAt).length },
+        { key: 'peripherals', label: 'Attached peripherals', count: detailAccessories.filter((p) => !p.detachedAt).length },
         { key: 'cost', label: 'Cost & spending', count: detailCosts.length },
         { key: 'movement', label: 'Movement history', count: detailMovements.length },
       ]
@@ -903,6 +951,7 @@ export default function Assets() {
                       serialNumber: a.serialNumber ?? '', custodian: a.custodian ?? '',
                       locationId: a.location?.id ?? '', status: a.status,
                       purchaseDate: a.purchaseDate ? a.purchaseDate.slice(0, 10) : '',
+                      warrantyUntil: a.warrantyUntil ? a.warrantyUntil.slice(0, 10) : '',
                       purchaseCost: a.purchaseCost ?? '', description: a.description ?? '',
                       supplierId: a.supplierId ?? '', usefulLifeYears: a.usefulLifeYears != null ? String(a.usefulLifeYears) : '',
                       depreciationMethod: a.depreciationMethod ?? '',
@@ -974,7 +1023,19 @@ export default function Assets() {
                         {r.assetCode}
                       </button>
                       <div className="text-xs text-gray-400 mt-1">
-                        {r.missing.map((m) => (m === 'category' ? 'no category' : 'no custodian')).join(' · ')}
+                        {r.missing.map((m) => {
+                          if (m === 'category') return 'no category';
+                          if (m === 'custodian') return 'no custodian';
+                          if (m === 'supplier') return 'no supplier';
+                          if (m === 'usefulLife') return 'no useful life';
+                          if (m === 'depreciationMethod') return 'no depreciation method';
+                          if (m.startsWith('spec:')) {
+                            const key = m.slice(5);
+                            const label = r.category?.specFields?.find((f) => f.key === key)?.label ?? key;
+                            return `missing spec: ${label}`;
+                          }
+                          return m;
+                        }).join(' · ')}
                       </div>
                     </td>
                     <td className="px-4 py-3">
@@ -1105,7 +1166,7 @@ export default function Assets() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {formSpecFields.map((f) => (
                     <div key={f.key}>
-                      <label className="block text-xs font-medium text-gray-500 mb-1">{f.label}</label>
+                      <label className="block text-xs font-medium text-gray-500 mb-1">{f.label}{f.required ? ' *' : ''}</label>
                       {f.type === 'select' ? (
                         <Select value={form.specs[f.key] ?? ''} onChange={(e) => setSpec(f.key, e.target.value)}>
                           <option value="">— not set —</option>
@@ -1139,6 +1200,10 @@ export default function Assets() {
             <div>
               <label className="block text-xs font-medium text-gray-500 mb-1">Purchase date</label>
               <Input type="date" value={form.purchaseDate} onChange={(e) => setForm({ ...form, purchaseDate: e.target.value })} />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Warranty until</label>
+              <Input type="date" value={form.warrantyUntil} onChange={(e) => setForm({ ...form, warrantyUntil: e.target.value })} />
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-500 mb-1">Purchase cost ({currency})</label>
@@ -1271,6 +1336,7 @@ export default function Assets() {
             <div><span className="text-gray-400 text-xs block">Depreciation</span>{detail.depreciationMethod ?? '—'}</div>
             <div><span className="text-gray-400 text-xs block">Brand / Model</span>{[detail.brand, detail.model].filter(Boolean).join(' / ') || '—'}</div>
             <div><span className="text-gray-400 text-xs block">Purchase date</span>{detail.purchaseDate ? detail.purchaseDate.slice(0, 10) : '—'}</div>
+            <div><span className="text-gray-400 text-xs block">Warranty until</span>{detail.warrantyUntil ? detail.warrantyUntil.slice(0, 10) : '—'}</div>
             <div><span className="text-gray-400 text-xs block">Acquired via</span>{detail.poItems.map((p) => p.purchaseOrder.poNumber).join(', ') || '—'}</div>
           </div>
           {detail.category?.specFields?.length ? (
@@ -1359,6 +1425,64 @@ export default function Assets() {
               A part bought as its own asset (a toner cartridge) is fitted here: its price moves onto this asset's cost
               ledger and the part shows IN_USE. Parts that are never reused again are better kept as Inventory stock and
               issued to the asset.
+            </p>
+          </div>
+
+          {/* Peripherals attached to this asset (monitor/keyboard/mouse on a
+              desktop). Unlike installed parts, the link moves no cost and
+              leaves the peripheral's own status/value untouched. */}
+          <div className={`mb-4 ${detailTab === 'peripherals' ? '' : 'hidden'}`}>
+            {detail.accessoryOf.filter((l) => !l.detachedAt).map((l) => (
+              <div key={l.id} className="mb-2 text-sm">
+                <span className="text-gray-400 text-xs block">Attached to</span>
+                <button type="button" className="text-blue-600 hover:underline" onClick={() => void openAsset(l.parent.id)}>
+                  <NavGlyph name="fileText" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {l.parent.assetCode} — {l.parent.name}
+                </button>
+              </div>
+            ))}
+            {detailAccessories.length === 0 ? (
+              <Empty label="No peripherals attached" />
+            ) : (
+              <ul className="divide-y divide-gray-100 text-sm">
+                {detailAccessories.map((p) => (
+                  <li key={p.id} className="py-2 flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <span className="font-medium text-gray-800">{p.accessory.assetCode}</span>
+                      <span className="text-gray-500"> — {p.accessory.name}</span>
+                      <div className="text-xs text-gray-400">
+                        {p.detachedAt ? `detached ${p.detachedAt.slice(0, 10)}` : `attached ${p.attachedAt.slice(0, 10)}`}
+                        {p.accessory.category?.name ? ` · ${p.accessory.category.name}` : ''}
+                        {p.accessory.status ? ` · ${p.accessory.status}` : ''}
+                        {p.note ? ` · ${p.note}` : ''}
+                      </div>
+                    </div>
+                    {canManage && !p.detachedAt && (
+                      <button type="button" className="text-xs text-gray-600 hover:underline shrink-0" onClick={() => void detachAccessory(p.id)}>
+                        Detach
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {canManage && (
+              <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center mt-2">
+                <Select value={accessoryPick} onChange={(e) => setAccessoryPick(e.target.value)} className="!w-full sm:!w-72">
+                  <option value="">— pick a peripheral to attach —</option>
+                  {rows
+                    .filter((r) => r.id !== detail.id && r.status !== 'DISPOSED')
+                    .map((r) => (
+                      <option key={r.id} value={r.id}>{r.assetCode} — {r.name}</option>
+                    ))}
+                </Select>
+                <Button variant="ghost" disabled={!accessoryPick} onClick={() => void attachAccessory()}>
+                  + Attach peripheral
+                </Button>
+              </div>
+            )}
+            <p className="text-[11px] text-gray-400 mt-1">
+              A monitor, keyboard or mouse attached here keeps its own asset code, cost, warranty and status — only the link is recorded.
+              Detaching returns it to the store (IN_STORAGE).
             </p>
           </div>
 

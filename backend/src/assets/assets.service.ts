@@ -43,6 +43,9 @@ export interface SpecField {
   label: string;
   type: 'text' | 'number' | 'select';
   options?: string[];
+  /** When true, saving the asset without a value for this field is refused
+   *  and the "Needs details" review list keeps showing the asset. */
+  required?: boolean;
 }
 
 /**
@@ -156,6 +159,13 @@ export class AssetsService {
    * answerable for the item (custodian) without opening each asset.
    */
   async incomplete() {
+    // A category can mark specification fields as required; assets of such a
+    // category are listed here too, so a missing CPU/RAM is filled in from the
+    // same review worklist as a missing custodian.
+    const allCategories = await this.prisma.assetCategory.findMany({ select: { id: true, specFields: true } });
+    const requiredCategoryIds = allCategories
+      .filter((c) => (Array.isArray(c.specFields) ? (c.specFields as unknown as SpecField[]) : []).some((f) => f?.required))
+      .map((c) => c.id);
     const rows = await this.prisma.asset.findMany({
       where: {
         OR: [
@@ -165,6 +175,7 @@ export class AssetsService {
           { supplierId: null },
           { usefulLifeYears: null },
           { depreciationMethod: null },
+          ...(requiredCategoryIds.length ? [{ categoryId: { in: requiredCategoryIds } }] : []),
         ],
       },
       orderBy: { assetCode: 'asc' },
@@ -180,17 +191,31 @@ export class AssetsService {
         },
       },
     });
-    return rows.map((r) => ({
-      ...r,
-      missing: [
-        ...(r.categoryId ? [] : ['category']),
-        ...(r.custodian && r.custodian.trim() ? [] : ['custodian']),
-        ...(r.supplierId ? [] : ['supplier']),
-        ...(r.usefulLifeYears != null ? [] : ['usefulLife']),
-        ...(r.depreciationMethod && r.depreciationMethod.trim() ? [] : ['depreciationMethod']),
-      ],
-      receivedOn: r.poItems[0]?.purchaseOrder?.poNumber ?? null,
-    }));
+    return rows
+      .map((r) => {
+        const specFields = (Array.isArray(r.category?.specFields) ? r.category.specFields : []) as unknown as SpecField[];
+        const answers = (r.specs && typeof r.specs === 'object' && !Array.isArray(r.specs) ? r.specs : {}) as Record<string, unknown>;
+        const missingRequiredSpecs = specFields
+          .filter((f) => f?.required && f?.key)
+          .filter((f) => {
+            const v = answers[f.key];
+            return v === undefined || v === null || String(v).trim() === '';
+          })
+          .map((f) => `spec:${f.key}`);
+        return {
+          ...r,
+          missing: [
+            ...(r.categoryId ? [] : ['category']),
+            ...(r.custodian && r.custodian.trim() ? [] : ['custodian']),
+            ...(r.supplierId ? [] : ['supplier']),
+            ...(r.usefulLifeYears != null ? [] : ['usefulLife']),
+            ...(r.depreciationMethod && r.depreciationMethod.trim() ? [] : ['depreciationMethod']),
+            ...missingRequiredSpecs,
+          ],
+          receivedOn: r.poItems[0]?.purchaseOrder?.poNumber ?? null,
+        };
+      })
+      .filter((r) => r.missing.length > 0);
   }
 
   /**
@@ -225,6 +250,23 @@ export class AssetsService {
         },
         installedIn: {
           orderBy: [{ removedAt: 'asc' }, { installedAt: 'desc' }],
+          include: { parent: { select: { id: true, assetCode: true, name: true, status: true } } },
+        },
+        // peripherals attached to this asset (a monitor on a desktop) and, for
+        // a peripheral, the machine it is attached to — both sides of the link
+        attachedAccessories: {
+          orderBy: [{ detachedAt: 'asc' }, { attachedAt: 'desc' }],
+          include: {
+            accessory: {
+              select: {
+                id: true, assetCode: true, name: true, status: true, purchaseCost: true,
+                category: { select: { name: true } },
+              },
+            },
+          },
+        },
+        accessoryOf: {
+          orderBy: [{ detachedAt: 'asc' }, { attachedAt: 'desc' }],
           include: { parent: { select: { id: true, assetCode: true, name: true, status: true } } },
         },
         // the cost ledger, newest first — "how much has this asset cost us"
@@ -267,6 +309,7 @@ export class AssetsService {
     name: string; assetCode?: string; categoryId?: string; brand?: string; model?: string;
     serialNumber?: string; custodian?: string; locationId?: string; purchaseDate?: string;
     purchaseCost?: number; description?: string; specs?: Record<string, string> | null;
+    warrantyUntil?: string | null;
     supplierId?: string | null; usefulLifeYears?: number | null; depreciationMethod?: string | null;
   }, actor: Actor) {
     const assetCode = data.assetCode?.trim().toUpperCase();
@@ -295,12 +338,13 @@ export class AssetsService {
         locationId: data.locationId || undefined,
         purchaseDate: data.purchaseDate ? new Date(data.purchaseDate) : undefined,
         purchaseCost: data.purchaseCost ?? undefined,
+        warrantyUntil: data.warrantyUntil ? new Date(data.warrantyUntil) : undefined,
         supplierId: data.supplierId || undefined,
         usefulLifeYears: data.usefulLifeYears ?? undefined,
         depreciationMethod: data.depreciationMethod?.trim() || undefined,
         description: data.description?.trim() || undefined,
         // only the fields this category defines survive; blanks are dropped
-        specs: this.normalizeSpecs(category?.specFields, data.specs) ?? undefined,
+        specs: this.normalizeSpecs(category?.specFields, data.specs, true) ?? undefined,
       },
       include: { category: true, location: true },
     }).catch((e) => this.serialConflict(e, data.serialNumber));
@@ -326,6 +370,7 @@ export class AssetsService {
     serialNumber?: string | null; custodian?: string | null; locationId?: string | null;
     purchaseDate?: string | null; purchaseCost?: number | null; description?: string | null; status?: string;
     specs?: Record<string, string> | null;
+    warrantyUntil?: string | null;
     supplierId?: string | null; usefulLifeYears?: number | null; depreciationMethod?: string | null;
   }, actor: Actor) {
     const asset = await this.prisma.asset.findUnique({ where: { id } });
@@ -360,7 +405,7 @@ export class AssetsService {
       const fields = nextCategoryId
         ? (await this.prisma.assetCategory.findUnique({ where: { id: nextCategoryId }, select: { specFields: true } }))?.specFields
         : null;
-      nextSpecs = this.normalizeSpecs(fields, data.specs !== undefined ? data.specs : asset.specs);
+      nextSpecs = this.normalizeSpecs(fields, data.specs !== undefined ? data.specs : asset.specs, data.specs !== undefined);
     }
 
     const updated = await this.prisma.asset.update({
@@ -379,6 +424,7 @@ export class AssetsService {
         locationId: data.locationId !== undefined ? (data.locationId || null) : asset.locationId,
         purchaseDate: data.purchaseDate !== undefined ? (data.purchaseDate ? new Date(data.purchaseDate) : null) : undefined,
         purchaseCost: data.purchaseCost !== undefined ? data.purchaseCost : undefined,
+        warrantyUntil: data.warrantyUntil !== undefined ? (data.warrantyUntil ? new Date(data.warrantyUntil) : null) : undefined,
         supplierId: data.supplierId !== undefined ? (data.supplierId || null) : undefined,
         usefulLifeYears: data.usefulLifeYears !== undefined ? data.usefulLifeYears : undefined,
         depreciationMethod: data.depreciationMethod !== undefined ? (data.depreciationMethod?.trim() || null) : undefined,
@@ -690,6 +736,103 @@ export class AssetsService {
   }
 
   /**
+   * Attach a peripheral asset (monitor / keyboard / mouse) to this asset (the
+   * desktop system box). Unlike installComponent this NEVER moves the
+   * peripheral's price into the parent ledger and never rewrites its status —
+   * each peripheral keeps its own value, warranty and lifecycle. One peripheral
+   * is attached to one asset at a time (detachedAt = null means attached).
+   */
+  async attachAccessory(parentId: string, data: { accessoryAssetId?: string; note?: string }, actor: Actor) {
+    const accessoryAssetId = (data.accessoryAssetId ?? '').trim();
+    if (!accessoryAssetId) throw new BadRequestException('Pick the peripheral to attach');
+    if (accessoryAssetId === parentId) throw new BadRequestException('An asset cannot be attached to itself');
+
+    const [parent, accessory] = await Promise.all([
+      this.prisma.asset.findUnique({ where: { id: parentId }, select: { id: true, assetCode: true, name: true, status: true } }),
+      this.prisma.asset.findUnique({ where: { id: accessoryAssetId }, select: { id: true, assetCode: true, name: true, status: true } }),
+    ]);
+    if (!parent) throw new NotFoundException('Asset not found');
+    if (!accessory) throw new NotFoundException('Peripheral asset not found');
+    if (parent.status === 'DISPOSED') throw new BadRequestException(`${parent.assetCode} is disposed — restore it first`);
+    if (accessory.status === 'DISPOSED') throw new BadRequestException(`${accessory.assetCode} is disposed — restore it first`);
+
+    // one physical peripheral hangs on one machine: its other holder must detach it first
+    const active = await this.prisma.assetAccessory.findFirst({
+      where: { accessoryAssetId, detachedAt: null },
+      include: { parent: { select: { assetCode: true } } },
+    });
+    if (active) {
+      throw new ConflictException(
+        `${accessory.assetCode} is already attached to ${active.parent.assetCode} — detach it there first`,
+      );
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.assetAccessory.create({
+        data: {
+          parentAssetId: parentId,
+          accessoryAssetId,
+          note: data.note?.trim() || null,
+          createdById: actor.userId,
+        },
+      });
+      await tx.assetMovement.create({
+        data: {
+          assetId: accessoryAssetId,
+          type: 'ATTACH',
+          createdById: actor.userId,
+          note: `Attached to ${parent.assetCode} — ${parent.name}${data.note?.trim() ? ` (${data.note.trim()})` : ''}`,
+        },
+      });
+    });
+
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'ASSET_ACCESSORY_ATTACHED', module: 'ASSETS', recordId: parentId,
+      newValue: { parent: parent.assetCode, accessory: accessory.assetCode },
+    });
+    return this.detail(parentId);
+  }
+
+  /** Detach a peripheral: back to the store by default, or the chosen status. */
+  async detachAccessory(parentId: string, linkId: string, data: { status?: string } = {}, actor: Actor) {
+    const link = await this.prisma.assetAccessory.findUnique({
+      where: { id: linkId },
+      include: {
+        accessory: { select: { id: true, assetCode: true, name: true } },
+        parent: { select: { assetCode: true } },
+      },
+    });
+    if (!link || link.parentAssetId !== parentId) throw new NotFoundException('That peripheral is not attached to this asset');
+    if (link.detachedAt) throw new BadRequestException('This peripheral was already detached');
+
+    const nextStatus = (data.status ?? 'IN_STORAGE').trim().toUpperCase();
+    if (nextStatus !== 'IN_STORAGE' && nextStatus !== 'ACTIVE') {
+      throw new BadRequestException('Detached peripheral status must be IN_STORAGE or ACTIVE');
+    }
+
+    await this.prisma.$transaction([
+      this.prisma.assetAccessory.update({ where: { id: linkId }, data: { detachedAt: new Date() } }),
+      this.prisma.asset.update({ where: { id: link.accessoryAssetId }, data: { status: nextStatus } }),
+      this.prisma.assetMovement.create({
+        data: {
+          assetId: link.accessoryAssetId,
+          type: 'DETACH',
+          createdById: actor.userId,
+          note: `Detached from ${link.parent.assetCode} — ${nextStatus === 'ACTIVE' ? 'kept active' : 'back to store'}`,
+        },
+      }),
+    ]);
+
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'ASSET_ACCESSORY_DETACHED', module: 'ASSETS', recordId: parentId,
+      newValue: { parent: link.parent.assetCode, accessory: link.accessory.assetCode, status: nextStatus },
+    });
+    return this.detail(parentId);
+  }
+
+  /**
    * Printable QR label for one asset: the SVG encodes this asset's own page on
    * whatever origin served the request (:80 or :8030), so scanning it opens the
    * asset for anyone already signed in — no token is baked into the label.
@@ -719,6 +862,19 @@ export class AssetsService {
     const used = prCount + invCount + poCount;
     if (used > 0) {
       throw new ConflictException(`Asset has ${used} procurement reference(s) — set status DISPOSED instead of deleting`);
+    }
+    // an asset with a live peripheral link is still part of a set: detach first.
+    // (detached links keep their history row and are removed with the asset by
+    // the FK cascade.)
+    const [childLinks, parentLinks] = await Promise.all([
+      this.prisma.assetAccessory.count({ where: { accessoryAssetId: id, detachedAt: null } }),
+      this.prisma.assetAccessory.count({ where: { parentAssetId: id, detachedAt: null } }),
+    ]);
+    if (childLinks > 0) {
+      throw new ConflictException('This asset is attached to another asset — detach it first');
+    }
+    if (parentLinks > 0) {
+      throw new ConflictException(`This asset has ${parentLinks} attached peripheral(s) — detach them first`);
     }
     await this.prisma.asset.delete({ where: { id } }); // movements cascade (FK CASCADE)
     this.unlinkPhoto(asset.photoStoredName); // the picture goes with the row
@@ -1200,6 +1356,7 @@ export class AssetsService {
       for (let n = 2; seen.has(key); n++) key = `${base}_${n}`;
       seen.add(key);
       const field: SpecField = { key, label, type };
+      if (src.required === true) field.required = true;
       if (type === 'select') {
         // De-dupe case-insensitively — typing "USB, usb" must not create two
         // identical <option>s — and keep the order the admin typed.
@@ -1228,14 +1385,17 @@ export class AssetsService {
   }
 
   /** Keep only the values whose key the category defines, trimmed; blanks and
-   *  an empty result are stored as NULL so "not filled in" stays visible. */
-  private normalizeSpecs(fields: unknown, input: unknown): Record<string, string> | null {
-    if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+   *  an empty result are stored as NULL so "not filled in" stays visible.
+   *  With enforceRequired, a field the category marks required must have a
+   *  value (the review list keeps showing assets saved before that flag). */
+  private normalizeSpecs(fields: unknown, input: unknown, enforceRequired = false): Record<string, string> | null {
     const defs = Array.isArray(fields) ? (fields as SpecField[]) : [];
+    const isObj = !!input && typeof input === 'object' && !Array.isArray(input);
+    if (!isObj && !enforceRequired) return null;
     const out: Record<string, string> = {};
     for (const f of defs) {
       if (!f?.key) continue;
-      const raw = (input as Record<string, unknown>)[f.key];
+      const raw = isObj ? (input as Record<string, unknown>)[f.key] : undefined;
       if (raw === undefined || raw === null) continue;
       // A nested object/array is not a specification answer — String() would
       // have stored "[object Object]" in the register.
@@ -1264,6 +1424,12 @@ export class AssetsService {
         continue;
       }
       out[f.key] = value;
+    }
+    if (enforceRequired) {
+      const missing = defs.filter((f) => f?.required && f?.key && !out[f.key]).map((f) => f.label || f.key);
+      if (missing.length) {
+        throw new BadRequestException(`Required specification field(s) missing: ${missing.join(', ')}`);
+      }
     }
     return Object.keys(out).length ? out : null;
   }
