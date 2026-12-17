@@ -8,8 +8,8 @@ export interface AuthUser {
   fullName: string;
   roles: string[];
   permissions?: string[];
-  /** the user's department (if linked to an Employee row) */
-  department?: string | null;
+  /** whether this user may record an odometer reading manually */
+  canManageOdometer?: boolean;
   /** an administrator issued this password — the owner must replace it */
   mustChangePassword?: boolean;
 }

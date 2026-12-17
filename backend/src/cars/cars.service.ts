@@ -1566,15 +1566,17 @@ export class CarsService {
     // cars.assign, may write a reading.
     if (actor?.userId && typeof this.permissions?.forUser === 'function' && typeof this.prisma?.user?.findUnique === 'function') {
       const granted = await this.permissions.forUser(actor.userId);
-      const u = await this.prisma.user.findUnique({
-        where: { id: actor.userId },
-        include: { employee: { include: { department: true } } },
-      });
-      const isAdminDept =
-        !!u?.employee?.department?.name &&
-        /administration/i.test(u.employee.department.name);
-      if (!granted.includes('cars.assign') && !isAdminDept) {
-        throw new ForbiddenException('You do not have permission to perform this action');
+      if (!granted.includes('cars.assign')) {
+        const u = await this.prisma.user.findUnique({
+          where: { id: actor.userId },
+          include: { employee: { include: { department: true } } },
+        });
+        const isAdminDept =
+          !!u?.employee?.department?.name &&
+          /administration/i.test(u.employee.department.name);
+        if (!isAdminDept) {
+          throw new ForbiddenException('You do not have permission to perform this action');
+        }
       }
     }
     // the number this stage already held — a correction must leave a trail, or

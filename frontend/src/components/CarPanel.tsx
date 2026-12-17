@@ -569,8 +569,7 @@ export function CarPanel({
   const [adminForm, setAdminForm] = useState<{ destination: string; purpose: string; passengers: string; tripInstruction: string } | null>(null);
   const sysAdmin = hasRole(getUser(), 'SYSTEM_ADMIN');
   const canAssign = hasPermission('cars.assign');
-  const isAdminDept = /administration/i.test(getUser()?.department ?? '');
-  const canManageOdometer = canAssign || isAdminDept;
+  const canManageOdometer = getUser()?.canManageOdometer ?? canAssign;
   // SYSTEM_ADMIN may record the department manager's acknowledgement on their
   // behalf (managerAck() allows a superuser); other Administrators may not, so the
   // button only widens for them.

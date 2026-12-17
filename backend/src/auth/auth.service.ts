@@ -81,7 +81,9 @@ export class AuthService {
         username: u.username,
         fullName: u.fullName,
         roles: roles.map((r) => r.name),
-        department: u.employee?.department?.name ?? null,
+        canManageOdometer:
+          roles.some((r) => r.name === 'SYSTEM_ADMIN' || r.name === 'ADMINISTRATION') ||
+          !!(u.employee?.department?.name && /administration/i.test(u.employee.department.name)),
         // the client sends them to the change-password screen before anything else
         mustChangePassword: u.mustChangePassword,
       },
@@ -141,10 +143,14 @@ export class AuthService {
         employee: { select: { department: { select: { name: true } } } },
       },
     });
+    const __roles = user?.userRoles?.map((ur) => ur.role.name) ?? [];
     return {
       ...user,
-      roles: user?.userRoles?.map((ur) => ur.role.name) ?? [],
-      department: user?.employee?.department?.name ?? null,
+      roles: __roles,
+      canManageOdometer:
+        __roles.includes('SYSTEM_ADMIN') ||
+        __roles.includes('ADMINISTRATION') ||
+        !!(user?.employee?.department?.name && /administration/i.test(user.employee.department.name)),
       employee: undefined,
       userRoles: undefined,
     };
