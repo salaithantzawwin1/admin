@@ -999,7 +999,7 @@ export class TelegramCarActionsService {
     // lines after the first are field answers (e.g. "Pickup: KBZ 7 Mile") and
     // go through the normal text handler, so each one lands in its own field
     const rawLines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    let rest = (rawLines[0] ?? '').replace(/^\/car\b/i, '').trim();
+    let rest = (rawLines[0] ?? '').replace(/^\/car(@\S+)?/i, '').trim(); // also strip @BotName in groups
     let extraLines = rawLines.slice(1).join('\n').trim();
     if (!rest && extraLines) {
       const ex = extraLines.split('\n');
@@ -1056,7 +1056,7 @@ export class TelegramCarActionsService {
     // re-issuing /car while the form is open re-opens a FRESH form (same as the
     // first /car) — handleUpdate routes bare '/car' here instead of the command
     // handler, so without this the command text became the destination.
-    if (text === '/car' || text.startsWith('/car ')) {
+    if (/^\/car(@\w+)?(\s|$)/i.test(text)) {
       await this.handleCarCommand(text, chatId);
       return;
     }

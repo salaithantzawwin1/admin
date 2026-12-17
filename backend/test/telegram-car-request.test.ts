@@ -644,6 +644,12 @@ async function main() {
   check(!sent('မသိပါသော အကွက်များ').length, '/car multi-line: no unknown-field error');
   await svc.handleCarText('/cancel', CHAT);
 
+  // 17f. /car with a @bot mention (group chats) still reads the destination cleanly
+  await svc.handleCarCommand('/car@ams_bot ရန်ကင်း', CHAT);
+  const dMention = (svc.pendingCarRequests.get(CHAT) as any).draft;
+  check(dMention.destination === 'ရန်ကင်း', '/car@bot <destination>: mention is not part of the destination');
+  await svc.handleCarText('/cancel', CHAT);
+
   // 18. HYBRID UX — one living card, quick-time buttons, optional-fields toggle
   // 18a. the first /car SENDS one card; every later answer EDITS that same message
   await openFullForm();
