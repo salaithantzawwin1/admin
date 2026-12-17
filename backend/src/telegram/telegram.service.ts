@@ -1715,7 +1715,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         this.armOdo(chatId, assignmentId, stage, recentPhoto, recentKm);
         await this.call('sendMessage', {
           chat_id: chatId,
-          text: `${fillTemplate((await this.driverTemplates()).askConfirmPhotoNumber, { docNumber: a.request.docNumber, km: recentKm.toLocaleString(), stageAction: stage === 'READY' ? '"Ready"' : '"Back at Office"' })}\n🚗 Assigned vehicle: ${a.vehicle.vehicleNo}${a.vehicle.brandModel ? ' (' + a.vehicle.brandModel + ')' : ''}`, 
+          text: fillTemplate((await this.driverTemplates()).askConfirmPhotoNumber, { docNumber: a.request.docNumber, km: recentKm.toLocaleString(), stageAction: stage === 'READY' ? '"Ready"' : '"Back at Office"' }),
           reply_markup: {
             inline_keyboard: [
               [
@@ -1731,13 +1731,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     this.armOdo(chatId, assignmentId, stage, undefined, recentKm ?? undefined);
     const tplHead = fillTemplate((await this.driverTemplates()).askReadyHead, { docNumber: a.request.docNumber });
     const head = stage === 'READY' ? tplHead : fillTemplate((await this.driverTemplates()).askBackHead, { docNumber: a.request.docNumber });
-    const vehicleLine = `🚗 Assigned vehicle: ${a.vehicle.vehicleNo}${a.vehicle.brandModel ? ' (' + a.vehicle.brandModel + ')' : ''}`;
     await this.call('sendMessage', {
       chat_id: chatId,
       text:
         recentKm != null
-          ? `${head}\n${vehicleLine}\n${fillTemplate((await this.driverTemplates()).askNumberKnown, { km: recentKm.toLocaleString() })}`
-          : `${head}\n${vehicleLine}\n${(await this.driverTemplates()).askNumberFirst}`,
+          ? `${head}\n${fillTemplate((await this.driverTemplates()).askNumberKnown, { km: recentKm.toLocaleString() })}`
+          : `${head}\n${(await this.driverTemplates()).askNumberFirst}`,
     });
   }
 
