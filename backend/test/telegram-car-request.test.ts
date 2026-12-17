@@ -650,6 +650,11 @@ async function main() {
   check(dMention.destination === 'ရန်ကင်း', '/car@bot <destination>: mention is not part of the destination');
   await svc.handleCarText('/cancel', CHAT);
 
+  // 17g. hourly slot buttons sit on :00 — base 11:45 → 12:00, 12:15, 12:30, 13:00, 14:00, 15:00, 15:30
+  const at1150 = Date.parse('2026-09-27T05:20:00Z'); // 11:50 Yangon → base 11:45
+  const slotsG = (TelegramCarActionsMod.TelegramCarActionsService as any).dayTimeSlotsStatic('2026-09-27', at1150).map((s: any) => s.hhmm);
+  check(slotsG.join(',') === '12:00,12:15,12:30,13:00,14:00,15:00,15:30', 'hourly buttons land on :00 after 11:45 base — got ' + slotsG.join(','));
+
   // 18. HYBRID UX — one living card, quick-time buttons, optional-fields toggle
   // 18a. the first /car SENDS one card; every later answer EDITS that same message
   await openFullForm();

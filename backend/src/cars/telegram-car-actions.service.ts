@@ -1724,8 +1724,8 @@ export class TelegramCarActionsService {
   }
 
   /** Time buttons for the selected Day: +15, +30, +45 minutes from the day's
-   *  base (today = now, later days = 08:00), then hourly up to 15:30.
-   *  Past times and anything after 17:30 are never shown. */
+   *  base (today = now, later days = 08:00), then on the full hour (:00)
+   *  up to 15:30. Past times and anything after 17:30 are never shown. */
   private static dayTimeSlotsStatic(ymd: string, nowMs: number): { hhmm: string; timeText: string; data: string }[] {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
     if (!m) return [];
@@ -1737,7 +1737,10 @@ export class TelegramCarActionsService {
     const baseMin = ymd === todayYmd ? Math.floor((nowY.getUTCHours() * 60 + nowY.getUTCMinutes()) / 15) * 15 : 8 * 60;
     const capMin = 15 * 60 + 30; // last button 15:30
     const mins: number[] = [baseMin + 15, baseMin + 30, baseMin + 45];
-    for (let k = 1; baseMin + k * 60 <= capMin; k++) mins.push(baseMin + k * 60);
+    // hourly buttons sit on clock hours (:00), the first one after the +45 slot —
+    // base 11:45 → 12:00, 12:15, 12:30 then 13:00, 14:00 … (never 12:45)
+    const firstHour = Math.floor((baseMin + 45) / 60) + 1;
+    for (let h = firstHour; h * 60 <= capMin; h++) mins.push(h * 60);
     mins.push(capMin); // always end at 15:30
     const out: { hhmm: string; timeText: string; data: string }[] = [];
     const seen = new Set<number>();
