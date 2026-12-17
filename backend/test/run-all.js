@@ -47,6 +47,7 @@ const SUITES = [
   'fleet-expiry',
   'fleet-documents',
   'assets',
+  'asset-reports',
   'security',
   'petty-cash',
   'suppliers-guard',
