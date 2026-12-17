@@ -466,6 +466,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         );
         return;
       }
+      // 🚗 vehicle confirmation before odometer capture
+      if (u.callback_query.data.startsWith('vehconfirm:')) {
+        await this.handleVehicleConfirm(u.callback_query.data, chatId, u.callback_query.id).catch((err) =>
+          this.logger.warn(`vehicle confirm failed: ${(err as Error).message}`),
+        );
+        return;
+      }
       // 🚐 ferry car picker (ferry:pick:<vehicleId>)
       if (u.callback_query.data.startsWith('ferry:')) {
         await this.ferryRef
@@ -1509,7 +1516,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // 🛣️ Kilo gate — closing BOTH rides still needs the return photo + number
       // first (one reading covers the shared car). No stamp, no vehicle release.
       if (assignment.endOdoKm == null) {
-        await this.askOdometer(assignmentId, 'BACK').catch(() => undefined);
+        await this.askVehicleConfirm(assignmentId, 'BACK').catch(() => undefined);
         await this.call('answerCallbackQuery', {
           callback_query_id: callbackId,
           text: (await this.driverTemplates()).bothNeedOdoToast,
@@ -1565,7 +1572,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       if (!stampDone && !captured) {
-        await this.askOdometer(assignment.id, stage).catch(() => undefined);
+        await this.askVehicleConfirm(assignment.id, stage).catch(() => undefined);
         await this.call('answerCallbackQuery', {
           callback_query_id: callbackId,
           text:
@@ -1627,6 +1634,45 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * AND the number are recorded (finishKiloGate). The persisted `pendingOdo*`
    * columns mean a deploy in between still knows which trip is waiting.
    */
+  private async askVehicleConfirm(assignmentId: string, stage: 'READY' | 'BACK') {
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { id: assignmentId },
+      select: {
+        vehicle: { select: { vehicleNo: true, brandModel: true } },
+        driver: { select: { telegramChatId: true } },
+        request: { select: { docNumber: true } },
+      },
+    });
+    const chatId = a?.driver?.telegramChatId;
+    if (!a || !chatId) return;
+    await this.call('sendMessage', {
+      chat_id: chatId,
+      text: `🚗 Assigned vehicle: ${a.vehicle.vehicleNo}${a.vehicle.brandModel ? ' (' + a.vehicle.brandModel + ')' : ''}\nIs this the car you are using?`,
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '✅ Yes', callback_data: `vehconfirm:yes:${assignmentId}:${stage}` },
+            { text: '❌ No', callback_data: `vehconfirm:no:${assignmentId}:${stage}` },
+          ],
+        ],
+      },
+    });
+  }
+
+  private async handleVehicleConfirm(data: string, chatId: string, callbackId: string) {
+    const [, action, assignmentId, stage] = data.split(':');
+    await this.call('answerCallbackQuery', { callback_query_id: callbackId });
+    if (action === 'yes') {
+      await this.askOdometer(assignmentId, stage as 'READY' | 'BACK');
+    } else {
+      this.logger.warn(`Driver reported wrong vehicle for assignment ${assignmentId}`);
+      await this.call('sendMessage', {
+        chat_id: chatId,
+        text: '⚠️ Please contact Administration to reassign the correct vehicle before recording odometer.',
+      });
+    }
+  }
+
   private async askOdometer(assignmentId: string, stage: 'READY' | 'BACK') {
     const a = await this.prisma.carAssignment.findUnique({
       where: { id: assignmentId },
@@ -3286,7 +3332,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     await this.repaintDriverCards(assignmentId);
     // 🛣️ the car came back: ask for the return odometer (photo → kilo)
-    await this.askOdometer(assignmentId, 'BACK').catch(() => undefined);
+    await this.askVehicleConfirm(assignmentId, 'BACK').catch(() => undefined);
     return results;
   }
 
