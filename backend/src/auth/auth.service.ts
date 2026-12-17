@@ -23,7 +23,7 @@ export class AuthService {
   async login(username: string, password: string, ip?: string, userAgent?: string) {
     let user = await this.prisma.user.findUnique({
       where: { username },
-      include: { userRoles: { include: { role: true } } },
+      include: { userRoles: { include: { role: true } }, employee: { include: { department: true } } },
     });
 
     if (!user) await bcrypt.compare(password, DUMMY_HASH);
@@ -81,6 +81,7 @@ export class AuthService {
         username: u.username,
         fullName: u.fullName,
         roles: roles.map((r) => r.name),
+        department: u.employee?.department?.name ?? null,
         // the client sends them to the change-password screen before anything else
         mustChangePassword: u.mustChangePassword,
       },
@@ -115,7 +116,7 @@ export class AuthService {
     // would be logged out on their very next request without this one
     const fresh = await this.prisma.user.findUnique({
       where: { id: userId },
-      include: { userRoles: { include: { role: true } } },
+      include: { userRoles: { include: { role: true } }, employee: { include: { department: true } } },
     });
     const roles = fresh?.userRoles.map((ur) => ur.role) ?? [];
     const accessToken = await this.jwt.signAsync({
@@ -137,11 +138,14 @@ export class AuthService {
         lastLoginAt: true,
         mustChangePassword: true,
         userRoles: { select: { role: { select: { name: true } } } },
+        employee: { select: { department: { select: { name: true } } } },
       },
     });
     return {
       ...user,
       roles: user?.userRoles?.map((ur) => ur.role.name) ?? [],
+      department: user?.employee?.department?.name ?? null,
+      employee: undefined,
       userRoles: undefined,
     };
   }

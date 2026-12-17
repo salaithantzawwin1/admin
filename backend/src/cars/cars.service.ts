@@ -1560,6 +1560,23 @@ export class CarsService {
       },
     });
     if (!a) throw new NotFoundException('Assignment not found');
+    // Administration Department staff may record an odometer manually even when
+    // they do not hold cars.assign (the endpoint is otherwise gated by that
+    // permission). Keep the door narrow: only that department, or holders of
+    // cars.assign, may write a reading.
+    if (actor?.userId) {
+      const granted = await this.permissions.forUser(actor.userId);
+      const u = await this.prisma.user.findUnique({
+        where: { id: actor.userId },
+        include: { employee: { include: { department: true } } },
+      });
+      const isAdminDept =
+        !!u?.employee?.department?.name &&
+        /administration/i.test(u.employee.department.name);
+      if (!granted.includes('cars.assign') && !isAdminDept) {
+        throw new ForbiddenException('You do not have permission to perform this action');
+      }
+    }
     // the number this stage already held — a correction must leave a trail, or
     // "2,351,107 -> 235,107" looks like the desk only ever typed 235,107
     const previousKm = stage === 'READY' ? a.startOdoKm : a.endOdoKm;

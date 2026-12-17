@@ -569,6 +569,8 @@ export function CarPanel({
   const [adminForm, setAdminForm] = useState<{ destination: string; purpose: string; passengers: string; tripInstruction: string } | null>(null);
   const sysAdmin = hasRole(getUser(), 'SYSTEM_ADMIN');
   const canAssign = hasPermission('cars.assign');
+  const isAdminDept = /administration/i.test(getUser()?.department ?? '');
+  const canManageOdometer = canAssign || isAdminDept;
   // SYSTEM_ADMIN may record the department manager's acknowledgement on their
   // behalf (managerAck() allows a superuser); other Administrators may not, so the
   // button only widens for them.
@@ -1007,7 +1009,7 @@ export function CarPanel({
           {/* 🛣️ car kilo at Ready / Back at office — the trip's distance and the
               evidence photo; Administration records it here when the driver phoned */}
           {odoAssignment && (
-            <OdometerBox assignment={odoAssignment} canManage={canAssign} onSaved={() => load()} />
+            <OdometerBox assignment={odoAssignment} canManage={canManageOdometer} onSaved={() => load()} />
           )}
           {/* a corrected kilo names the old number, the new one, who and when right
               here: "2,351,107 → 235,107" is the whole story */}

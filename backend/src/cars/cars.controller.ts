@@ -207,7 +207,6 @@ export class CarsController {
    * Odometer (car kilo) at READY (departure) or BACK (return) — multipart:
    * `km` = the reading, `file` = the dashboard photo.
    */
-  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
   @Post('assignments/:assignmentId/odometer')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
   captureOdometer(
