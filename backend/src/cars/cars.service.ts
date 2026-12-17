@@ -1990,6 +1990,7 @@ export class CarsService {
     const countedShared = new Set<string>();
     for (const r of rows) {
       if (!r.vehicleId) continue;
+      if (r.startOdoKm == null && r.endOdoKm == null) continue;
       const complete = r.startOdoKm != null && r.endOdoKm != null;
       const sharedTripId = r.carRequest?.sharedTripId ?? null;
       // two bookings, one car, one physical drive: counting both would double the
