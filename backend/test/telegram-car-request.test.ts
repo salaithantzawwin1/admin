@@ -655,6 +655,28 @@ async function main() {
   const slotsG = (TelegramCarActionsMod.TelegramCarActionsService as any).dayTimeSlotsStatic('2026-09-27', at1150).map((s: any) => s.hhmm);
   check(slotsG.join(',') === '12:00,12:15,12:30,13:00,14:00,15:00,15:30', 'hourly buttons land on :00 after 11:45 base — got ' + slotsG.join(','));
 
+  // 17h. bare /car on its own line: a "Pickup: ..." or place line is read correctly
+  await svc.handleCarCommand('/car\nPickup: KBZ 7 Mile', CHAT);
+  const dBare = (svc.pendingCarRequests.get(CHAT) as any).draft;
+  check(!dBare.choose && dBare.pickup === 'KBZ 7 Mile' && !dBare.destination, 'bare /car + Pickup line → Pickup filled, destination still empty');
+  await svc.handleCarText('/cancel', CHAT);
+  await svc.handleCarCommand('/car\nရန်ကင်း\nPickup: KBZ 7 Mile', CHAT);
+  const dBare2 = (svc.pendingCarRequests.get(CHAT) as any).draft;
+  check(dBare2.destination === 'ရန်ကင်း' && dBare2.pickup === 'KBZ 7 Mile', 'bare /car + place + Pickup line → place is Destination, Pickup filled');
+  await svc.handleCarText('/cancel', CHAT);
+
+  // 17i. dayTimeSlotsStatic edge cases
+  const slotAt = (hm: string) => {
+    const [h, m] = hm.split(':').map(Number);
+    return (TelegramCarActionsMod.TelegramCarActionsService as any)
+      .dayTimeSlotsStatic('2026-09-27', Date.UTC(2026, 8, 27, h, m) - 6.5 * 3600 * 1000)
+      .map((s: any) => s.hhmm).join(',');
+  };
+  check(slotAt('11:45') === '12:00,12:15,12:30,13:00,14:00,15:00,15:30', '11:45 base → 12:00 start then :00 hours (got ' + slotAt('11:45') + ')');
+  check(slotAt('11:59') === '12:00,12:15,12:30,13:00,14:00,15:00,15:30', '11:59 base → no :45 hourly buttons (got ' + slotAt('11:59') + ')');
+  check(slotAt('14:45') === '15:00,15:15,15:30', '14:45 base → capped at 15:30 (got ' + slotAt('14:45') + ')');
+  check(slotAt('16:00') === '', 'after 15:30 base → no time buttons today (got ' + slotAt('16:00') + ')');
+
   // 18. HYBRID UX — one living card, quick-time buttons, optional-fields toggle
   // 18a. the first /car SENDS one card; every later answer EDITS that same message
   await openFullForm();

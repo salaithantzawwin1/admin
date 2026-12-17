@@ -985,6 +985,17 @@ export class TelegramCarActionsService {
     { key: 'notes', aliases: ['notes', 'description', 'မှတ်ချက်'] },
   ];
 
+  /** True for a line that is an answer, not a place name: "Pickup: KBZ 7 Mile"
+   *  (any field alias + colon) or a return intent like "ပြန်မယ်" / "back". */
+  private static isFieldAnswerLineStatic(line: string): boolean {
+    const s = TelegramCarActionsService.toAsciiDigits(line.replace(/：/g, ':').replace(/\u00A0/g, ' ')).trim();
+    if (TelegramCarActionsService.RETURN_INTENTS.has(s.toLowerCase().replace(/\s+/g, ''))) return true;
+    const ci = s.indexOf(':');
+    if (ci < 1) return false;
+    const key = s.slice(0, ci).trim().toLowerCase();
+    return TelegramCarActionsService.CAR_FIELDS.some((f) => f.aliases.includes(key));
+  }
+
   /** /car — open (or re-show) the request form card. `/car <destination>` prefills the destination;
    *  following lines (e.g. `Pickup: KBZ 7 Mile`) are applied as field answers. */
   async handleCarCommand(text: string, chatId: string): Promise<void> {
@@ -1001,14 +1012,18 @@ export class TelegramCarActionsService {
     const rawLines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     let rest = (rawLines[0] ?? '').replace(/^\/car(@\S+)?/i, '').trim(); // also strip @BotName in groups
     let extraLines = rawLines.slice(1).join('\n').trim();
+    // bare /car on its own line: the next line is the destination only when it
+    // is a plain place — a "Field: value" or "back" answer stays an answer
     if (!rest && extraLines) {
       const ex = extraLines.split('\n');
-      rest = ex[0].trim();
-      extraLines = ex.slice(1).join('\n').trim();
+      if (!TelegramCarActionsService.isFieldAnswerLineStatic(ex[0])) {
+        rest = ex[0].trim();
+        extraLines = ex.slice(1).join('\n').trim();
+      }
     }
     const draft: Record<string, string | number | undefined> = {};
-    if (rest) {
-      draft.destination = rest;
+    if (rest || extraLines) {
+      if (rest) draft.destination = rest;
       Object.assign(draft, TelegramCarActionsService.newDraftDefaultsStatic(Date.now()));
     } else draft.choose = 1; // chooser stage — see renderChooserCard/carKeyboard
     const hadConversation = this.pendingCarRequests.has(chatId);
@@ -1019,7 +1034,7 @@ export class TelegramCarActionsService {
     // would repaint a message far up the chat (often "message is not modified",
     // i.e. NO visible change anywhere) and look like the bot ignoring the request
     if (!hadConversation) this.carCardMessages.delete(chatId);
-    if (rest && extraLines) {
+    if (extraLines && !draft.choose) {
       // the extra lines apply their fields and render the card once
       await this.handleCarText(extraLines, chatId);
       return;
