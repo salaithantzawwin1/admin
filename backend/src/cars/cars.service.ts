@@ -1583,10 +1583,17 @@ export class CarsService {
     // "2,351,107 -> 235,107" looks like the desk only ever typed 235,107
     const previousKm = stage === 'READY' ? a.startOdoKm : a.endOdoKm;
 
-    if (stage === 'BACK' && a.startOdoKm != null && km < a.startOdoKm) {
-      const reason = `Return reading (${km.toLocaleString()} km) cannot be less than the departure reading (${a.startOdoKm.toLocaleString()} km)`;
-      await this.recordRejectedCar(a, stage, km, reason, actor, photo);
-      throw new BadRequestException(reason);
+    if (stage === 'BACK' && a.startOdoKm != null) {
+      if (km < a.startOdoKm) {
+        const reason = `Return reading (${km.toLocaleString()} km) cannot be less than the departure reading (${a.startOdoKm.toLocaleString()} km)`;
+        await this.recordRejectedCar(a, stage, km, reason, actor, photo);
+        throw new BadRequestException(reason);
+      }
+      if (km > a.startOdoKm + 1000) {
+        const reason = `Return reading (${km.toLocaleString()} km) is more than 1,000 km above the departure reading (${a.startOdoKm.toLocaleString()} km) — check the number or the vehicle`;
+        await this.recordRejectedCar(a, stage, km, reason, actor, photo);
+        throw new BadRequestException(reason);
+      }
     }
     if (stage === 'READY') {
       const lastReturn = await this.prisma.carAssignment.findFirst({
@@ -1597,6 +1604,12 @@ export class CarsService {
       if (lastReturn?.endOdoKm != null && km < lastReturn.endOdoKm) {
         const on = lastReturn.endOdoAt ? lastReturn.endOdoAt.toISOString().slice(0, 10) : 'an earlier trip';
         const reason = `Departure reading (${km.toLocaleString()} km) is below the last recorded return of ${a.vehicle.vehicleNo} (${lastReturn.endOdoKm.toLocaleString()} km on ${on}) — check the number, or correct that earlier entry first`;
+        await this.recordRejectedCar(a, stage, km, reason, actor, photo);
+        throw new BadRequestException(reason);
+      }
+      if (lastReturn?.endOdoKm != null && km > lastReturn.endOdoKm + 1000) {
+        const on = lastReturn.endOdoAt ? lastReturn.endOdoAt.toISOString().slice(0, 10) : 'an earlier trip';
+        const reason = `Departure reading (${km.toLocaleString()} km) is more than 1,000 km above the last recorded return of ${a.vehicle.vehicleNo} (${lastReturn.endOdoKm.toLocaleString()} km on ${on}) — check the number or the vehicle`;
         await this.recordRejectedCar(a, stage, km, reason, actor, photo);
         throw new BadRequestException(reason);
       }
