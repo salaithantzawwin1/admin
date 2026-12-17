@@ -76,7 +76,12 @@ function makeEnv(opts: {
       ['cat-mm', { id: 'cat-mm', name: 'စက်ပစ္စည်း' }], // no A-Z0-9 → plain AST-
     ]),
     location: new Map<string, any>([['loc-1', { id: 'loc-1', name: 'Head Office' }]]),
-    custodian: new Map<string, any>(),
+    // P12: custodians are validated against the master list, so seed the two
+    // names the existing tests use
+    custodian: new Map<string, any>([
+      ['cust-1', { id: 'cust-1', name: 'U Aung' }],
+      ['cust-2', { id: 'cust-2', name: 'U Kyaw' }],
+    ]),
   };
   let setupSeq = 0;
   const setupModel = (store: Map<string, any>): any => ({
@@ -84,6 +89,16 @@ function makeEnv(opts: {
       const row = where.id
         ? store.get(where.id)
         : [...store.values()].find((r) => r.name === where.name) ?? null;
+      return row ? { ...row } : null;
+    },
+    findFirst: async ({ where }: any) => {
+      const want = where?.name?.equals;
+      if (want == null) return null;
+      const row = [...store.values()].find((r) =>
+        where.name.mode === 'insensitive'
+          ? r.name.toLowerCase() === String(want).toLowerCase()
+          : r.name === want,
+      ) ?? null;
       return row ? { ...row } : null;
     },
     findMany: async ({ orderBy }: any = {}) => {
@@ -336,7 +351,7 @@ async function main() {
   await test('status ACTIVE→DISPOSED writes a DISPOSE movement; restore writes RESTORE', async () => {
     const { svc, env } = makeSvc();
     const asset = await svc.create({ name: 'Printer' }, ACTOR);
-    await svc.update(asset.id, { status: 'DISPOSED' }, ACTOR);
+    await svc.update(asset.id, { status: 'DISPOSED', disposalNote: 'Beyond repair' }, ACTOR);
     await svc.update(asset.id, { status: 'ACTIVE' }, ACTOR);
     const types = env.movements.map((m) => m.type);
     assert.deepStrictEqual(types, ['REGISTER', 'DISPOSE', 'RESTORE']);
@@ -373,7 +388,7 @@ async function main() {
     assert.strictEqual(transfer[0].note, 'Floor 2');
 
     const disposed = await svc.create({ name: 'Old PC' }, ACTOR);
-    await svc.update(disposed.id, { status: 'DISPOSED' }, ACTOR);
+    await svc.update(disposed.id, { status: 'DISPOSED', disposalNote: 'Scrapped' }, ACTOR);
     await assert.rejects(() => svc.transfer(disposed.id, { toLocationId: 'loc-1' }, ACTOR), /disposed asset cannot be transferred/);
   });
 
@@ -625,7 +640,9 @@ async function main() {
     assert.strictEqual(cats.find((c: any) => c.name === 'Office Furniture').usage, 0);
     // the asset (locationId) + its REGISTER movement (toLocationId) both point at it
     assert.strictEqual((await svc.listSetup('locations')).find((l: any) => l.name === 'Head Office').usage, 2);
-    assert.deepStrictEqual(await svc.listSetup('custodians'), [], 'custodians start empty (backfill covers legacy rows)');
+    const custRows = await svc.listSetup('custodians');
+    assert.strictEqual(custRows.find((c: any) => c.name === 'U Aung').usage, 1);
+    assert.strictEqual(custRows.find((c: any) => c.name === 'U Kyaw').usage, 0);
   });
 
   await test('create trims the name, rejects a duplicate / blank one, audits', async () => {
@@ -655,7 +672,7 @@ async function main() {
   await test('delete: referenced rows are refused with the reason, unused rows go', async () => {
     const { svc, env } = makeSvc();
     const asset = await svc.create({ name: 'PC', categoryId: 'cat-1', locationId: 'loc-1', custodian: 'U Aung' }, ACTOR);
-    const cust = await svc.createSetup('custodians', { name: 'U Aung' }, ACTOR);
+    const cust = (await svc.listSetup('custodians')).find((c: any) => c.name === 'U Aung');
     await assert.rejects(() => svc.removeSetup('categories', 'cat-1', ACTOR), /still used by 1 asset/);
     await assert.rejects(() => svc.removeSetup('locations', 'loc-1', ACTOR), /still used by 1 asset/);
     await assert.rejects(() => svc.removeSetup('custodians', cust.id, ACTOR), /still used by 1 asset/);

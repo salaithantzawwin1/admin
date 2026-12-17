@@ -15,7 +15,36 @@ import { sniffImageType as sniffImageTypeImpl } from '../util/image-sniff';
 import { maskSupplierName } from '../procurement/ap-visibility';
 import { PurchaseOrdersService } from '../procurement/purchase-orders.service';
 
-const ASSET_STATUSES = ['ACTIVE', 'IN_STORAGE', 'MAINTENANCE', 'DISPOSED'] as const;
+const ASSET_STATUSES = ['ACTIVE', 'IN_STORAGE', 'MAINTENANCE', 'DISPOSED', 'LOST'] as const;
+
+/** Allowed status moves (P1). Same status is a no-op; anything else is 400.
+ *  DISPOSED can only go back to ACTIVE (RESTORE); LOST can only be FOUND. */
+const STATUS_TRANSITIONS: Record<string, readonly string[]> = {
+  ACTIVE: ['IN_STORAGE', 'MAINTENANCE', 'DISPOSED', 'LOST'],
+  IN_STORAGE: ['ACTIVE', 'MAINTENANCE', 'DISPOSED', 'LOST'],
+  MAINTENANCE: ['ACTIVE', 'IN_STORAGE', 'DISPOSED', 'LOST'],
+  LOST: ['ACTIVE'],
+  DISPOSED: ['ACTIVE'],
+  // set internally by "fit component" — an edit can still move it on
+  IN_USE: ['ACTIVE', 'IN_STORAGE', 'MAINTENANCE', 'DISPOSED', 'LOST'],
+};
+
+/** Movement row written for every status change (P2/P3) — no silent gaps. */
+function statusMovementType(from: string, to: string): string {
+  if (to === 'MAINTENANCE') return 'MAINTENANCE';
+  if (to === 'DISPOSED') return 'DISPOSE';
+  if (to === 'LOST') return 'LOST';
+  if (to === 'IN_STORAGE') return 'STORE';
+  if (to === 'ACTIVE') {
+    if (from === 'DISPOSED' || from === 'MAINTENANCE') return 'RESTORE';
+    if (from === 'LOST') return 'FOUND';
+    if (from === 'IN_STORAGE' || from === 'IN_USE') return 'UNSTORE';
+  }
+  return 'STATUS_CHANGE';
+}
+
+/** Categories whose data must be wiped before disposal (P4). */
+const WIPE_REQUIRED_CODES = ['DTP', 'LTP', 'SRV'];
 
 /** Asset Setup (New) master lists — each is a flat {id,name} table. */
 export type SetupKind = 'categories' | 'locations' | 'custodians';
@@ -26,15 +55,6 @@ const SETUP_LABEL: Record<SetupKind, string> = {
 
 const SETUP_AUDIT: Record<SetupKind, string> = {
   categories: 'ASSET_CATEGORY', locations: 'ASSET_LOCATION', custodians: 'ASSET_CUSTODIAN',
-};
-
-/** Movement rows audit the lifecycle (§16/§40): every register/transfer/
- *  status change leaves one append-only row. */
-const MOVEMENT_FOR_TRANSITION: Record<string, string> = {
-  'ACTIVE>DISPOSED': 'DISPOSE',
-  'DISPOSED>ACTIVE': 'RESTORE',
-  '>MAINTENANCE': 'MAINTENANCE',
-  'MAINTENANCE>': 'RESTORE',
 };
 
 /** One field a category asks for on its assets (e.g. a printer's Connection:
@@ -325,6 +345,8 @@ export class AssetsService {
     if (data.purchaseCost !== undefined && data.purchaseCost !== null && data.purchaseCost < 0) {
       throw new BadRequestException('Purchase cost must be non-negative');
     }
+    // P12 — a non-blank custodian must come from the Custodian master list
+    const custodian = data.custodian?.trim() ? await this.assertCustodianName(data.custodian) : undefined;
 
     const asset = await this.prisma.asset.create({
       data: {
@@ -335,7 +357,7 @@ export class AssetsService {
         model: data.model?.trim() || undefined,
         serialNumber: data.serialNumber?.trim() || undefined,
         serialNumberNormalized: this.serialKey(data.serialNumber) ?? undefined,
-        custodian: data.custodian?.trim() || undefined,
+        custodian,
         locationId: data.locationId || undefined,
         purchaseDate: data.purchaseDate ? new Date(data.purchaseDate) : undefined,
         purchaseCost: data.purchaseCost ?? undefined,
@@ -372,11 +394,12 @@ export class AssetsService {
     purchaseDate?: string | null; purchaseCost?: number | null; description?: string | null; status?: string;
     specs?: Record<string, string> | null;
     warrantyUntil?: string | null;
+    disposalNote?: string | null; wipedAt?: string | null;
     supplierId?: string | null; usefulLifeYears?: number | null; depreciationMethod?: string | null;
   }, actor: Actor) {
     const asset = await this.prisma.asset.findUnique({ where: { id } });
     if (!asset) throw new NotFoundException('Asset not found');
-    if (data.status && !ASSET_STATUSES.includes(data.status as never)) {
+    if (data.status && data.status !== asset.status && !ASSET_STATUSES.includes(data.status as never)) {
       throw new BadRequestException('Unknown asset status');
     }
     // editable asset code — the Edit dialog posts the row's own code, so only a
@@ -395,6 +418,16 @@ export class AssetsService {
     if (data.purchaseCost != null && data.purchaseCost < 0) {
       throw new BadRequestException('Purchase cost must be non-negative');
     }
+    if (data.wipedAt && Number.isNaN(new Date(data.wipedAt).getTime())) {
+      throw new BadRequestException('Invalid data wipe date');
+    }
+    // P12 — validate a changed custodian against the master list (an unchanged
+    // legacy value stays saveable so old rows can still be edited)
+    let nextCustodian: string | null | undefined = undefined;
+    if (data.custodian !== undefined) {
+      const raw = data.custodian?.trim() || '';
+      nextCustodian = !raw ? null : raw === (asset.custodian ?? '').trim() ? raw : await this.assertCustodianName(raw);
+    }
 
     // Specifications follow the category: a changed category re-validates the
     // stored answers (stale keys from the old category are dropped), and a
@@ -409,6 +442,36 @@ export class AssetsService {
       nextSpecs = this.normalizeSpecs(fields, data.specs !== undefined ? data.specs : asset.specs, data.specs !== undefined);
     }
 
+    // P1/P3/P4/P5 — status transition guard + disposal evidence
+    const nextStatus = data.status ?? asset.status;
+    if (nextStatus !== asset.status) {
+      const allowed = STATUS_TRANSITIONS[asset.status] ?? [];
+      if (!allowed.includes(nextStatus)) {
+        throw new BadRequestException(
+          asset.status === 'DISPOSED'
+            ? 'A DISPOSED asset can only be RESTORED to ACTIVE'
+            : asset.status === 'LOST'
+              ? 'A LOST asset can only be marked FOUND (ACTIVE)'
+              : `Cannot change status from ${asset.status} to ${nextStatus}`,
+        );
+      }
+      if (nextStatus === 'DISPOSED') {
+        const note = (data.disposalNote !== undefined ? data.disposalNote : asset.disposalNote)?.trim();
+        if (!note) throw new BadRequestException('Disposal note is required (reason / approval reference)');
+        // if this edit also clears the category, the row's old category still
+        // decides whether the data-wipe rule applies
+        const wipeCategoryId = nextCategoryId || asset.categoryId;
+        const catName = wipeCategoryId
+          ? (await this.prisma.assetCategory.findUnique({ where: { id: wipeCategoryId }, select: { name: true } }))?.name
+          : null;
+        const code = catName ? CATEGORY_CODES[catName.toLowerCase().replace(/[^a-z0-9]/g, '')] : undefined;
+        const wiped = data.wipedAt !== undefined ? data.wipedAt : asset.wipedAt;
+        if (code && WIPE_REQUIRED_CODES.includes(code) && !wiped) {
+          throw new BadRequestException(`Data wipe date (wipedAt) is required before disposing a ${catName}`);
+        }
+      }
+    }
+
     const updated = await this.prisma.asset.update({
       where: { id },
       data: {
@@ -421,7 +484,7 @@ export class AssetsService {
         brand: data.brand !== undefined ? (data.brand?.trim() || null) : undefined,
         model: data.model !== undefined ? (data.model?.trim() || null) : undefined,
         serialNumber: data.serialNumber !== undefined ? (data.serialNumber?.trim() || null) : undefined,
-        custodian: data.custodian !== undefined ? (data.custodian?.trim() || null) : undefined,
+        custodian: nextCustodian,
         locationId: data.locationId !== undefined ? (data.locationId || null) : asset.locationId,
         purchaseDate: data.purchaseDate !== undefined ? (data.purchaseDate ? new Date(data.purchaseDate) : null) : undefined,
         purchaseCost: data.purchaseCost !== undefined ? data.purchaseCost : undefined,
@@ -430,8 +493,10 @@ export class AssetsService {
         usefulLifeYears: data.usefulLifeYears !== undefined ? data.usefulLifeYears : undefined,
         depreciationMethod: data.depreciationMethod !== undefined ? (data.depreciationMethod?.trim() || null) : undefined,
         description: data.description !== undefined ? (data.description?.trim() || null) : undefined,
+        disposalNote: data.disposalNote !== undefined ? (data.disposalNote?.trim() || null) : undefined,
+        wipedAt: data.wipedAt !== undefined ? (data.wipedAt ? new Date(data.wipedAt) : null) : undefined,
         specs: specsTouched ? (nextSpecs ?? Prisma.DbNull) : undefined,
-        status: data.status ?? asset.status,
+        status: nextStatus,
       },
       include: { category: true, location: true },
     }).catch((e) => this.serialConflict(e, data.serialNumber));
@@ -439,10 +504,10 @@ export class AssetsService {
     if (asset.locationId !== updated.locationId) {
       await this.move(id, 'TRANSFER', asset.locationId, updated.locationId, 'Location changed via edit', actor);
     }
-    const statusKey = `${asset.status}>${updated.status}`;
-    const movementType = MOVEMENT_FOR_TRANSITION[statusKey];
-    if (movementType) {
-      await this.move(id, movementType, updated.locationId, updated.locationId, `Status ${asset.status} → ${updated.status}`, actor);
+    if (asset.status !== updated.status) {
+      const note = `Status ${asset.status} → ${updated.status}` +
+        (updated.status === 'DISPOSED' && updated.disposalNote ? `: ${updated.disposalNote}` : '');
+      await this.move(id, statusMovementType(asset.status, updated.status), updated.locationId, updated.locationId, note, actor);
     }
     // P1-5: a custodian handover without a location change is still a move of
     // custody, so it gets its own timeline row carrying who held it before/after.
@@ -454,8 +519,8 @@ export class AssetsService {
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'ASSET_UPDATED', module: 'ASSETS', recordId: id,
-      oldValue: { status: asset.status, locationId: asset.locationId, name: asset.name, assetCode: asset.assetCode, custodian: asset.custodian, specs: asset.specs },
-      newValue: { status: updated.status, locationId: updated.locationId, name: updated.name, assetCode: updated.assetCode, custodian: updated.custodian, specs: updated.specs },
+      oldValue: { status: asset.status, locationId: asset.locationId, name: asset.name, assetCode: asset.assetCode, custodian: asset.custodian, specs: asset.specs, disposalNote: asset.disposalNote, wipedAt: asset.wipedAt },
+      newValue: { status: updated.status, locationId: updated.locationId, name: updated.name, assetCode: updated.assetCode, custodian: updated.custodian, specs: updated.specs, disposalNote: updated.disposalNote, wipedAt: updated.wipedAt },
     });
     // P3-6 review: an edit can be the last thing a PR was waiting for (the
     // accounting fields ND-6 needs before completion). Re-check now so a
@@ -479,13 +544,19 @@ export class AssetsService {
     const asset = await this.prisma.asset.findUnique({ where: { id } });
     if (!asset) throw new NotFoundException('Asset not found');
     if (asset.status === 'DISPOSED') throw new BadRequestException('A disposed asset cannot be transferred');
+    if (asset.status === 'LOST') throw new BadRequestException('A lost asset cannot be transferred — mark it FOUND first');
     if (data.toLocationId && data.toLocationId !== asset.locationId) await this.assertRefs(undefined, data.toLocationId);
+    let nextCustodian: string | null | undefined = undefined;
+    if (data.custodian !== undefined) {
+      const raw = data.custodian?.trim() || '';
+      nextCustodian = !raw ? null : raw === (asset.custodian ?? '').trim() ? raw : await this.assertCustodianName(raw);
+    }
 
     const updated = await this.prisma.asset.update({
       where: { id },
       data: {
         locationId: data.toLocationId || asset.locationId,
-        custodian: data.custodian !== undefined ? (data.custodian?.trim() || null) : asset.custodian,
+        custodian: nextCustodian !== undefined ? nextCustodian : asset.custodian,
       },
       include: { location: true },
     });
@@ -498,6 +569,66 @@ export class AssetsService {
       newValue: { locationId: updated.locationId, custodian: updated.custodian },
     });
     return updated;
+  }
+
+  /** §11.1 bulk assign — one transfer per asset, all checked before any write. */
+  async bulkAssign(data: { assetIds?: string[]; custodian?: string; locationId?: string; note?: string }, actor: Actor) {
+    const ids = [...new Set((data.assetIds ?? []).map((x) => String(x ?? '').trim()).filter(Boolean))];
+    if (!ids.length) throw new BadRequestException('Pick at least one asset');
+    if (ids.length > 500) throw new BadRequestException('Too many assets in one assign (max 500)');
+    const custodian = data.custodian?.trim() ? await this.assertCustodianName(data.custodian) : null;
+    if (data.locationId) await this.assertRefs(undefined, data.locationId);
+    if (!custodian && !data.locationId) throw new BadRequestException('Pick a custodian or a location');
+    const assets = await this.prisma.asset.findMany({ where: { id: { in: ids } } });
+    if (assets.length !== ids.length) throw new BadRequestException('One or more assets were not found');
+    const blocked = assets.filter((a) => a.status === 'DISPOSED' || a.status === 'LOST');
+    if (blocked.length) {
+      throw new BadRequestException(`Cannot assign ${blocked.map((a) => `${a.assetCode} (${a.status})`).join(', ')}`);
+    }
+    const updatedIds: string[] = [];
+    for (const a of assets) {
+      await this.transfer(a.id, {
+        toLocationId: data.locationId || undefined,
+        custodian: custodian ?? undefined,
+        note: data.note?.trim() || undefined,
+      }, actor);
+      updatedIds.push(a.id);
+    }
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'ASSET_BULK_ASSIGNED', module: 'ASSETS',
+      newValue: { count: updatedIds.length, assetIds: updatedIds, custodian, locationId: data.locationId || null, note: data.note?.trim() || null },
+    });
+    return { updated: updatedIds.length, assetIds: updatedIds };
+  }
+
+  /** P7 stock-take — mark the asset physically seen (QR scan). */
+  async verify(id: string, data: { note?: string }, actor: Actor) {
+    const asset = await this.prisma.asset.findUnique({ where: { id } });
+    if (!asset) throw new NotFoundException('Asset not found');
+    if (asset.status === 'DISPOSED' || asset.status === 'LOST') {
+      throw new BadRequestException(`A ${asset.status} asset cannot be verified`);
+    }
+    const now = new Date();
+    const updated = await this.prisma.asset.update({ where: { id }, data: { lastVerifiedAt: now }, include: { location: true } });
+    await this.move(id, 'AUDIT', asset.locationId, asset.locationId, data.note?.trim() || 'Physical verification (stock-take)', actor);
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'ASSET_VERIFIED', module: 'ASSETS', recordId: id,
+      newValue: { assetCode: asset.assetCode, lastVerifiedAt: now.toISOString(), note: data.note?.trim() || null },
+    });
+    return updated;
+  }
+
+  /** §11.2 — a non-blank custodian must exist in the Custodian master list. */
+  private async assertCustodianName(name: string): Promise<string> {
+    const trimmed = name.trim();
+    const row = await this.prisma.custodian.findFirst({
+      where: { name: { equals: trimmed, mode: 'insensitive' } },
+      select: { name: true },
+    });
+    if (!row) throw new BadRequestException(`Unknown custodian "${trimmed}"`);
+    return row.name;
   }
 
   /**
@@ -1226,9 +1357,10 @@ export class AssetsService {
       'purchasedate', 'purchasecost', 'usefullifeyears', 'depreciationmethod', 'warrantyuntil',
       'status', 'description',
     ];
-    const [categories, locations] = await Promise.all([
+    const [categories, locations, custodians] = await Promise.all([
       this.prisma.assetCategory.findMany(),
       this.prisma.location.findMany(),
+      this.prisma.custodian.findMany(),
     ]);
     // spec headers any category knows (by key or label) — the rest is a warning
     const specHeaderIds = new Set<string>();
@@ -1277,6 +1409,14 @@ export class AssetsService {
         const loc = locations.find((l) => l.name.trim().toLowerCase() === locName.toLowerCase());
         if (!loc) rowErrors.push({ column: 'location', message: `Unknown location "${locName}"` });
         else locationId = loc.id;
+      }
+      // P12 — custodian must be in the master list (master spelling is kept)
+      let custodianName: string | undefined;
+      const custName = cell('custodian');
+      if (custName) {
+        const cust = custodians.find((c) => c.name.trim().toLowerCase() === custName.toLowerCase());
+        if (!cust) rowErrors.push({ column: 'custodian', message: `Unknown custodian "${custName}"` });
+        else custodianName = cust.name;
       }
 
       const codeRaw = cell('assetcode');
@@ -1351,7 +1491,7 @@ export class AssetsService {
       const dto = {
         name, assetCode: assetCode || undefined, categoryId: category?.id,
         brand: cell('brand') || undefined, model: cell('model') || undefined,
-        serialNumber: serialNumber || undefined, custodian: cell('custodian') || undefined,
+        serialNumber: serialNumber || undefined, custodian: custodianName,
         locationId,
         purchaseDate: purchaseDate || undefined,
         warrantyUntil: warrantyUntil || undefined,

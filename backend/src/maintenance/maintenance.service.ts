@@ -175,6 +175,7 @@ export class MaintenanceService {
       },
     });
     await this.syncCost(row);
+    await this.syncAssetStatus(row.assetId, row.code, actor);
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'MAINTENANCE_RECORD_CREATED', module: 'MAINTENANCE', recordId: row.id,
@@ -271,6 +272,7 @@ export class MaintenanceService {
       },
     });
     await this.syncCost(row);
+    await this.syncAssetStatus(row.assetId, row.code, actor);
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'MAINTENANCE_RECORD_UPDATED', module: 'MAINTENANCE', recordId: id,
@@ -287,6 +289,7 @@ export class MaintenanceService {
     if (!prev) throw new NotFoundException('Maintenance record not found');
     await this.prisma.assetCost.deleteMany({ where: { sourceType: 'MAINTENANCE', sourceId: id } });
     await this.prisma.maintenanceRecord.delete({ where: { id } });
+    await this.syncAssetStatus(prev.assetId, prev.code, actor);
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'MAINTENANCE_RECORD_DELETED', module: 'MAINTENANCE', recordId: id,
@@ -294,6 +297,47 @@ export class MaintenanceService {
       severity: 'WARNING',
     });
     return { success: true };
+  }
+
+  /**
+   * P11 — maintenance ↔ asset status link: an OPEN / IN_PROGRESS job puts an
+   * ACTIVE or IN_STORAGE asset into MAINTENANCE; once no open job remains, a
+   * MAINTENANCE asset returns to ACTIVE. Every change leaves a movement row.
+   * Assets in another state (DISPOSED, LOST…) are left alone.
+   */
+  private async syncAssetStatus(assetId: string, recordCode: string, actor: Actor) {
+    const asset = await this.prisma.asset.findUnique({
+      where: { id: assetId },
+      select: { id: true, status: true, locationId: true },
+    });
+    if (!asset?.status) return;
+    const open = await this.prisma.maintenanceRecord.findMany({
+      where: { assetId, status: { in: ['OPEN', 'IN_PROGRESS'] } },
+      select: { id: true },
+    });
+    if (open.length > 0) {
+      if (asset.status === 'ACTIVE' || asset.status === 'IN_STORAGE') {
+        await this.prisma.asset.update({ where: { id: assetId }, data: { status: 'MAINTENANCE' } });
+        await this.prisma.assetMovement.create({
+          data: {
+            assetId, type: 'MAINTENANCE',
+            fromLocationId: asset.locationId ?? undefined, toLocationId: asset.locationId ?? undefined,
+            note: `Maintenance ${recordCode} opened`, createdById: actor.userId,
+          },
+        });
+      }
+      return;
+    }
+    if (asset.status === 'MAINTENANCE') {
+      await this.prisma.asset.update({ where: { id: assetId }, data: { status: 'ACTIVE' } });
+      await this.prisma.assetMovement.create({
+        data: {
+          assetId, type: 'RESTORE',
+          fromLocationId: asset.locationId ?? undefined, toLocationId: asset.locationId ?? undefined,
+          note: `Maintenance ${recordCode} completed`, createdById: actor.userId,
+        },
+      });
+    }
   }
 
   // ---------- preventive schedules (§15) ----------

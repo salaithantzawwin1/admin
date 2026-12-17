@@ -1971,7 +1971,12 @@ model Asset {
   purchaseOrderItemId String? @db.Uuid
   usefulLifeYears Int?   // accounting decision (ND-6), not a receiving input
   depreciationMethod String? // e.g. STRAIGHT_LINE (ND-6)
-  status       String    @default("ACTIVE") // ACTIVE / DISPOSED / IN_STORAGE / MAINTENANCE
+  status       String    @default("ACTIVE") // ACTIVE / IN_STORAGE / MAINTENANCE / DISPOSED / LOST
+  /// P7 stock-take: when the asset was last physically verified (QR scan).
+  lastVerifiedAt DateTime?
+  /// P4/P5 disposal evidence: reason / approval reference + data wipe date.
+  disposalNote String?
+  wipedAt      DateTime?
   description  String?
   /// Category-specific specification values: { [fieldKey]: string }. Only the
   /// keys the category defines are kept, so a category change prunes stale ones.

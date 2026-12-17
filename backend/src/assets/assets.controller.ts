@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsDateString, IsIn, IsNotEmpty, IsNumber, IsObject, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
+import { ArrayNotEmpty, IsArray, IsBoolean, IsDateString, IsIn, IsNotEmpty, IsNumber, IsObject, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -60,7 +60,10 @@ export class AssetUpdateDto {
   @IsOptional() @IsNumber() @Min(1) usefulLifeYears?: number | null;
   @IsOptional() @IsString() @MaxLength(60) depreciationMethod?: string | null;
   @IsOptional() @IsString() @MaxLength(500) description?: string | null;
-  @IsOptional() @IsIn(['ACTIVE', 'IN_STORAGE', 'MAINTENANCE', 'DISPOSED']) status?: string;
+  @IsOptional() @IsIn(['ACTIVE', 'IN_STORAGE', 'MAINTENANCE', 'DISPOSED', 'LOST']) status?: string;
+  /** Disposal evidence (P4/P5): reason / approval reference + data wipe date. */
+  @IsOptional() @IsString() @MaxLength(500) disposalNote?: string | null;
+  @IsOptional() @IsDateString() wipedAt?: string | null;
   /** null clears every specification answer; undefined leaves them alone. */
   @IsOptional() @IsObject() specs?: Record<string, string> | null;
 }
@@ -75,6 +78,19 @@ export class CategorySpecFieldsDto {
 export class AssetTransferDto {
   @IsOptional() @IsString() toLocationId?: string;
   @IsOptional() @IsString() @MaxLength(160) custodian?: string | null;
+  @IsOptional() @IsString() @MaxLength(300) note?: string;
+}
+
+/** §11.1 bulk assign — custodian and/or location applied to many assets. */
+export class AssetBulkAssignDto {
+  @IsArray() @ArrayNotEmpty() @IsUUID('4', { each: true }) assetIds!: string[];
+  @IsOptional() @IsString() @MaxLength(160) custodian?: string;
+  @IsOptional() @IsUUID() locationId?: string;
+  @IsOptional() @IsString() @MaxLength(300) note?: string;
+}
+
+/** P7 stock-take verification (QR scan). */
+export class AssetVerifyDto {
   @IsOptional() @IsString() @MaxLength(300) note?: string;
 }
 
@@ -152,6 +168,20 @@ export class AssetsController {
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 2 * 1024 * 1024, files: 1 } }))
   importCsv(@Req() req, @UploadedFile() file: Express.Multer.File | undefined, @Query('dryRun') dryRun?: string) {
     return this.assets.importCsv(file, { dryRun: dryRun === '1' || dryRun === 'true' }, this.actor(req));
+  }
+
+  /** §11.1 bulk assign — same transfer rules for each selected asset. */
+  @Post('bulk-assign')
+  @RequirePermissions(PERMISSIONS.ASSETS_MANAGE)
+  bulkAssign(@Req() req, @Body() dto: AssetBulkAssignDto) {
+    return this.assets.bulkAssign(dto, this.actor(req));
+  }
+
+  /** P7 stock-take — mark the asset physically verified. */
+  @Post(':id/verify')
+  @RequirePermissions(PERMISSIONS.ASSETS_MANAGE)
+  verify(@Req() req, @Param('id') id: string, @Body() dto: AssetVerifyDto) {
+    return this.assets.verify(id, dto, this.actor(req));
   }
 
   // ---------- Asset Setup (New) master CRUD — categories / locations / custodians ----------

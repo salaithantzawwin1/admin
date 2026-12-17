@@ -27,7 +27,10 @@ interface AssetRow {
   purchaseDate?: string | null;
   warrantyUntil?: string | null;
   purchaseCost?: string | null;
-  status: 'ACTIVE' | 'IN_STORAGE' | 'MAINTENANCE' | 'DISPOSED';
+  status: 'ACTIVE' | 'IN_STORAGE' | 'MAINTENANCE' | 'DISPOSED' | 'LOST';
+  lastVerifiedAt?: string | null;
+  disposalNote?: string | null;
+  wipedAt?: string | null;
   description?: string | null;
   /** category-specific answers, keyed by the category's spec field keys */
   specs?: Record<string, string> | null;
@@ -170,7 +173,7 @@ interface Location { id: string; name: string }
 interface Custodian { id: string; name: string }
 
 const STATUS_COLORS: Record<string, 'green' | 'gray' | 'yellow' | 'red' | 'blue'> = {
-  ACTIVE: 'green', IN_STORAGE: 'gray', MAINTENANCE: 'yellow', DISPOSED: 'red',
+  ACTIVE: 'green', IN_STORAGE: 'gray', MAINTENANCE: 'yellow', DISPOSED: 'red', LOST: 'red',
   // set by "fit component": the part is physically inside a machine right now
   IN_USE: 'blue',
 };
@@ -410,7 +413,7 @@ const emptyForm = {
   name: '', assetCode: '', categoryId: '', brand: '', model: '', serialNumber: '',
   custodian: '', locationId: '', purchaseDate: '', purchaseCost: '', description: '',
   supplierId: '', usefulLifeYears: '', depreciationMethod: '', warrantyUntil: '',
-  status: 'ACTIVE', specs: {} as Record<string, string>,
+  status: 'ACTIVE', disposalNote: '', wipedAt: '', specs: {} as Record<string, string>,
 };
 
 export default function Assets() {
@@ -441,6 +444,11 @@ export default function Assets() {
   const [form, setForm] = useState<(typeof emptyForm & { id?: string }) | null>(null);
   const [detail, setDetail] = useState<AssetDetail | null>(null);
   const [transfer, setTransfer] = useState<{ id: string; name: string; toLocationId: string; custodian: string; note: string } | null>(null);
+  // §11.1 bulk assign: checkbox selection on the register + its dialog
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [bulkAssign, setBulkAssign] = useState<{ custodian: string; locationId: string; note: string } | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [verifyBusy, setVerifyBusy] = useState(false);
   const [toDelete, setToDelete] = useState<AssetRow | null>(null);
   // §14.5 cost ledger: the row queued for removal (new costs are recorded on
   // Spend Entry — see the link in the cost panel)
@@ -498,7 +506,16 @@ export default function Assets() {
   };
 
   // a new filter means a new result set — start again on page 1
-  useEffect(() => { setPage(0); }, [q, categoryId, locationId, status]);
+  useEffect(() => { setPage(0); setSelected(new Set()); }, [q, categoryId, locationId, status]);
+  // a reload can remove rows (delete, bulk move) — drop selected ids that are gone
+  useEffect(() => {
+    setSelected((prev) => {
+      if (prev.size === 0) return prev;
+      const ids = new Set(rows.map((r) => r.id));
+      const next = new Set([...prev].filter((id) => ids.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [rows]);
 
   // Fetch the photo as a blob so the request carries the bearer token; revoke
   // the URL when the dialog closes or the picture is replaced.
@@ -777,7 +794,7 @@ export default function Assets() {
         return filled.length ? Object.fromEntries(filled) : blank;
       })(),
       // status is editable only on an existing row (create always starts ACTIVE)
-      ...(form.id ? { status: form.status } : {}),
+      ...(form.id ? { status: form.status, disposalNote: form.disposalNote || blank, wipedAt: form.wipedAt || blank } : {}),
     };
     try {
       if (form.id) await api(`/assets/${form.id}`, { method: 'PATCH', body });
@@ -788,6 +805,45 @@ export default function Assets() {
       // keep the dialog open and show WHY — a 409 (duplicate code) or 400 must
       // never look like a silent no-op save
       setError(e instanceof Error ? e.message : 'Failed to save asset');
+    }
+  };
+
+  const submitBulkAssign = async () => {
+    if (!bulkAssign || selected.size === 0) return;
+    setError(null);
+    setBulkBusy(true);
+    try {
+      await api('/assets/bulk-assign', {
+        method: 'POST',
+        body: {
+          assetIds: [...selected],
+          custodian: bulkAssign.custodian || undefined,
+          locationId: bulkAssign.locationId || undefined,
+          note: bulkAssign.note || undefined,
+        },
+      });
+      setBulkAssign(null);
+      setSelected(new Set());
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Bulk assign failed');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const verifyAsset = async (id: string) => {
+    if (verifyBusy) return;
+    setError(null);
+    setVerifyBusy(true);
+    try {
+      await api(`/assets/${id}/verify`, { method: 'POST', body: {} });
+      await openAsset(id);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Verification failed');
+    } finally {
+      setVerifyBusy(false);
     }
   };
 
@@ -874,6 +930,7 @@ export default function Assets() {
   const pageCount = Math.max(1, Math.ceil(rows.length / REGISTER_PAGE_SIZE));
   const safePage = Math.min(page, pageCount - 1);
   const pageRows = rows.slice(safePage * REGISTER_PAGE_SIZE, safePage * REGISTER_PAGE_SIZE + REGISTER_PAGE_SIZE);
+  const pageEligible = pageRows.filter((a) => a.status !== 'DISPOSED' && a.status !== 'LOST');
   // each detail section is paged on its own, so a long cost ledger never hides
   // the movement history
   const detailParts = detail?.installedParts ?? [];
@@ -982,6 +1039,7 @@ export default function Assets() {
             <option value="IN_STORAGE">IN STORAGE</option>
             <option value="MAINTENANCE">MAINTENANCE</option>
             <option value="DISPOSED">DISPOSED</option>
+            <option value="LOST">LOST</option>
           </Select>
           {registerSpecFields.map((f) =>
             f.type === 'select' ? (
@@ -1011,17 +1069,64 @@ export default function Assets() {
         )}
       </Card>
 
-      {error && !form && !detail && !transfer && (
+      {error && !form && !detail && !transfer && !bulkAssign && (
         <div className="mb-4 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>
       )}
 
-      <Table head={['PHOTO', 'CODE', 'NAME', 'CATEGORY', ...registerSpecFields.map((f) => f.label.toUpperCase()), 'SERIAL', 'CUSTODIAN', 'LOCATION', 'STATUS', `COST (${currency})`, 'ACTIONS']}>
+      {canManage && rows.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <label className="inline-flex items-center gap-2 text-sm text-gray-600">
+            <input
+              type="checkbox"
+              className="h-4 w-4"
+              checked={pageEligible.length > 0 && pageEligible.every((a) => selected.has(a.id))}
+              onChange={(e) => setSelected((prev) => {
+                const next = new Set(prev);
+                for (const a of pageEligible) {
+                  if (e.target.checked) next.add(a.id);
+                  else next.delete(a.id);
+                }
+                return next;
+              })}
+            />
+            Select page ({pageEligible.length})
+          </label>
+          {selected.size > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-gray-500">{selected.size} selected</span>
+              <Button onClick={() => { setError(null); setBulkAssign({ custodian: '', locationId: '', note: '' }); }}>
+                Assign selected ({selected.size})
+              </Button>
+              <Button variant="ghost" onClick={() => setSelected(new Set())}>Clear</Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      <Table head={[...(canManage ? ['SELECT'] : []), 'PHOTO', 'CODE', 'NAME', 'CATEGORY', ...registerSpecFields.map((f) => f.label.toUpperCase()), 'SERIAL', 'CUSTODIAN', 'LOCATION', 'STATUS', `COST (${currency})`, 'ACTIONS']}>
         {loading ? (
-          <tr><td colSpan={10 + registerSpecFields.length}><Empty label="Loading…" /></td></tr>
+          <tr><td colSpan={(canManage ? 11 : 10) + registerSpecFields.length}><Empty label="Loading…" /></td></tr>
         ) : rows.length === 0 ? (
-          <tr><td colSpan={10 + registerSpecFields.length}><Empty label="No assets match the filters" /></td></tr>
+          <tr><td colSpan={(canManage ? 11 : 10) + registerSpecFields.length}><Empty label="No assets match the filters" /></td></tr>
         ) : pageRows.map((a) => (
           <tr key={a.id} className="hover:bg-gray-50/60">
+            {canManage && (
+              <td className="px-4 py-2.5 text-center">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4"
+                  aria-label={`Select ${a.assetCode}`}
+                  disabled={a.status === 'DISPOSED' || a.status === 'LOST'}
+                  checked={selected.has(a.id)}
+                  onChange={(e) => setSelected((prev) => {
+                    const next = new Set(prev);
+                    if (e.target.checked) next.add(a.id);
+                    else next.delete(a.id);
+                    return next;
+                  })}
+                />
+              </td>
+            )}
             <td className="px-4 py-2.5">
               <AssetThumb
                 row={a}
@@ -1068,6 +1173,7 @@ export default function Assets() {
                       purchaseCost: a.purchaseCost ?? '', description: a.description ?? '',
                       supplierId: a.supplierId ?? '', usefulLifeYears: a.usefulLifeYears != null ? String(a.usefulLifeYears) : '',
                       depreciationMethod: a.depreciationMethod ?? '',
+                      disposalNote: a.disposalNote ?? '', wipedAt: a.wipedAt ? a.wipedAt.slice(0, 10) : '',
                       specs: pruneSpecs(a.category?.specFields, a.specs),
                     })}><IconEdit /></IconButton>
                     <IconButton label="Delete asset" danger onClick={() => setToDelete(a)}><IconTrash /></IconButton>
@@ -1250,11 +1356,29 @@ export default function Assets() {
                   <option value="IN_STORAGE">IN STORAGE</option>
                   <option value="MAINTENANCE">MAINTENANCE</option>
                   <option value="DISPOSED">DISPOSED</option>
+                  <option value="LOST">LOST</option>
                 </Select>
                 <p className="text-[11px] text-gray-400 mt-1">
-                  Status changes are logged in the movement history. A DISPOSED asset cannot be transferred.
+                  Status changes are logged in the movement history. A DISPOSED asset can only be restored to ACTIVE; LOST can only be marked FOUND (ACTIVE).
                 </p>
               </div>
+            )}
+            {form.id && form.status === 'DISPOSED' && (
+              <>
+                <div>
+                  <label className="block text-xs font-medium text-gray-500 mb-1">Disposal note *</label>
+                  <Input
+                    value={form.disposalNote}
+                    onChange={(e) => setForm({ ...form, disposalNote: e.target.value })}
+                    placeholder="Reason / approval reference"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-500 mb-1">Data wiped on</label>
+                  <Input type="date" value={form.wipedAt} onChange={(e) => setForm({ ...form, wipedAt: e.target.value })} />
+                  <p className="text-[11px] text-gray-400 mt-1">Required for Desktop, Laptop and Server.</p>
+                </div>
+              </>
             )}
             <div>
               <label className="block text-xs font-medium text-gray-500 mb-1">Brand</label>
@@ -1377,9 +1501,16 @@ export default function Assets() {
           <div className={detailTab === 'details' ? '' : 'hidden'}>
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <span className="text-xs text-gray-400">Scan the printed label to open this asset on a signed-in device</span>
-            <Button variant="ghost" onClick={() => setQrAsset({ id: detail.id, assetCode: detail.assetCode, name: detail.name })}>
-              <NavGlyph name="tag" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> QR label
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              {canManage && detail.status !== 'DISPOSED' && detail.status !== 'LOST' && (
+                <Button variant="ghost" disabled={verifyBusy} onClick={() => void verifyAsset(detail.id)}>
+                  {verifyBusy ? 'Saving…' : 'Mark verified (stock-take)'}
+                </Button>
+              )}
+              <Button variant="ghost" onClick={() => setQrAsset({ id: detail.id, assetCode: detail.assetCode, name: detail.name })}>
+                <NavGlyph name="tag" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> QR label
+              </Button>
+            </div>
           </div>
           {/* Asset photo — one picture, replaceable. Stored privately and shown
               only through the token-guarded endpoint. */}
@@ -1450,7 +1581,15 @@ export default function Assets() {
             <div><span className="text-gray-400 text-xs block">Brand / Model</span>{[detail.brand, detail.model].filter(Boolean).join(' / ') || '—'}</div>
             <div><span className="text-gray-400 text-xs block">Purchase date</span>{detail.purchaseDate ? detail.purchaseDate.slice(0, 10) : '—'}</div>
             <div><span className="text-gray-400 text-xs block">Warranty until</span>{detail.warrantyUntil ? detail.warrantyUntil.slice(0, 10) : '—'}</div>
+            <div><span className="text-gray-400 text-xs block">Last verified</span>{detail.lastVerifiedAt ? detail.lastVerifiedAt.slice(0, 10) : '—'}</div>
             <div><span className="text-gray-400 text-xs block">Acquired via</span>{detail.poItems.map((p) => p.purchaseOrder.poNumber).join(', ') || '—'}</div>
+            {detail.wipedAt && <div><span className="text-gray-400 text-xs block">Data wiped</span>{detail.wipedAt.slice(0, 10)}</div>}
+            {detail.disposalNote && (
+              <div className="col-span-2 sm:col-span-3">
+                <span className="text-gray-400 text-xs block">Disposal note</span>
+                {detail.disposalNote}
+              </div>
+            )}
           </div>
           {detail.category?.specFields?.length ? (
             <div className="mb-4">
@@ -1776,6 +1915,41 @@ export default function Assets() {
           <p className="text-[11px] text-gray-400 mt-3">
             Served through the signed-in photo route — the picture is never a public file.
           </p>
+        </Modal>
+      )}
+
+      {/* §11.1 bulk assign */}
+      {bulkAssign && (
+        <Modal title={`Assign ${selected.size} selected asset(s)`} onClose={() => { setBulkAssign(null); setError(null); }} error={error}>
+          <div className="space-y-3">
+            <p className="text-xs text-gray-500">
+              Each selected asset gets its own TRANSFER movement. DISPOSED and LOST assets cannot be assigned.
+            </p>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Custodian</label>
+              <Select value={bulkAssign.custodian} onChange={(e) => setBulkAssign({ ...bulkAssign, custodian: e.target.value })}>
+                <option value="">— keep current —</option>
+                {custodians.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+              </Select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">New location</label>
+              <Select value={bulkAssign.locationId} onChange={(e) => setBulkAssign({ ...bulkAssign, locationId: e.target.value })}>
+                <option value="">— keep current —</option>
+                {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+              </Select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-500 mb-1">Note</label>
+              <Input value={bulkAssign.note} onChange={(e) => setBulkAssign({ ...bulkAssign, note: e.target.value })} placeholder="e.g. Handover to new user" />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 mt-4">
+            <Button variant="ghost" onClick={() => { setBulkAssign(null); setError(null); }}>Cancel</Button>
+            <Button disabled={bulkBusy || (!bulkAssign.custodian && !bulkAssign.locationId)} onClick={() => void submitBulkAssign()}>
+              {bulkBusy ? 'Assigning…' : 'Assign'}
+            </Button>
+          </div>
         </Modal>
       )}
 
