@@ -1697,6 +1697,7 @@ export class TelegramCarActionsService {
       '────────────────',
       `⏰ ${draft.slot === 'CUSTOM_HOURS' ? (endOk ? `ပြန်ရောက်ချိန်: ${escapeHtml(endRaw)}` : 'ပြန်ရောက်ချိန် လိုအပ် (Custom)') : endHint}`,
       'ရိုးရိုးရေးလည်းရ — "မန္တလေး" (နေရာ) · "5/10 09:00" (အချိန်) · "Pickup: KBZ 7 Mile"',
+      '⏰ ခလုတ်မှာ မပါတဲ့ 15:30 ကျော်အချိန် — "16:00" သို့ "4:15 PM" ဟု ရေးပါ (17:30 အထိ)',
       '<i>အမြန်စတင် — /car မန္တလေး</i>',
     ];
     return lines.join('\n');
@@ -1735,6 +1736,7 @@ export class TelegramCarActionsService {
       lines.push(`• ကား ပြန်ရနိုင်မည့်အချိန် (ETA): ${escapeHtml(endRaw)}`);
     }
     lines.push('────────────────', 'ရေးရန် — <b>"4:00 PM / 2 / Fortune Office"</b> (အချိန် / လိုက်ပါသူ / နေရာ)');
+    lines.push('⏰ ခလုတ်မှာ မပါတဲ့ 15:30 ကျော်အချိန် — "16:00" သို့ "4:15 PM" ဟု ရေးပါ (17:30 အထိ)');
     return lines.join('\n');
   }
 

@@ -677,6 +677,15 @@ async function main() {
   check(slotAt('14:45') === '15:00,15:15,15:30', '14:45 base → capped at 15:30 (got ' + slotAt('14:45') + ')');
   check(slotAt('16:00') === '', 'after 15:30 base → no time buttons today (got ' + slotAt('16:00') + ')');
 
+  // 17j. card hint tells riders how to type times not on the buttons (after 15:30)
+  await openFullForm();
+  const hintNew = String((svc as any).renderCarCard(CHAT));
+  check(hintNew.includes('15:30 ကျော်') && hintNew.includes('16:00') && hintNew.includes('17:30'), 'new form card explains typing times after 15:30');
+  await svc.handleCarText('back', CHAT);
+  const hintRet = String((svc as any).renderCarCard(CHAT));
+  check(hintRet.includes('15:30 ကျော်') && hintRet.includes('16:00') && hintRet.includes('17:30'), 'return card explains typing times after 15:30');
+  await svc.handleCarText('/cancel', CHAT);
+
   // 18. HYBRID UX — one living card, quick-time buttons, optional-fields toggle
   // 18a. the first /car SENDS one card; every later answer EDITS that same message
   await openFullForm();
