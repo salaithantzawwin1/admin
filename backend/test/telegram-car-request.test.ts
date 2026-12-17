@@ -298,20 +298,23 @@ async function main() {
   };
   const quickBtns = kbOf().filter((b: any) => String(b.callback_data ?? '').startsWith('wfa:carquick:'));
   check(quickBtns.length >= 1, 'simple form has time buttons');
-  check(quickBtns.every((b: any) => /(ယနေ့|မနက်ဖြန်|\d{1,2}\/\d{1,2})/.test(b.text)), 'every time button shows its day');
+  check(quickBtns.every((b: any) => /\d{1,2}:\d{2} (AM|PM)/.test(b.text)), 'every time button shows a time');
+  check(quickBtns.every((b: any) => String(b.callback_data).startsWith(`wfa:carquick:${days[0].ymd}|`)), 'time buttons belong to the selected Day');
+  check(quickBtns.length === 14 && quickBtns[0].text.includes('11:00 AM') && quickBtns[13].text.includes('5:30 PM'), 'today shows only the remaining slots 11:00–17:30');
+  check(!quickBtns.some((b: any) => /\|(08|09|10):(00|30)$/.test(String(b.callback_data))), 'past times are hidden');
   apiLog.length = 0;
-  await tap('wfa:carquick:today|12:00', 'cb-q-1');
+  await tap(`wfa:carquick:${days[0].ymd}|12:00`, 'cb-q-1');
   check(apiLog.some((l) => l.method === 'answerCallbackQuery' && /Start:/.test(String(l.payload?.text ?? ''))), 'valid quick time answers with the new Start');
   apiLog.length = 0;
   await svc.handleCarText('  ', CHAT);
   const qbtns2 = kbOf().filter((b: any) => String(b.callback_data ?? '').startsWith('wfa:carquick:'));
-  const picked = qbtns2.find((b: any) => b.callback_data === 'wfa:carquick:today|12:00');
-  check(!!picked && picked.text.includes('12:00 PM') && picked.text.includes('ယနေ့') && picked.text.includes('✓'), 'chosen time button shows day + ✓');
-  const otherPick = qbtns2.find((b: any) => b.callback_data === 'wfa:carquick:today|13:00');
+  const picked = qbtns2.find((b: any) => b.callback_data === `wfa:carquick:${days[0].ymd}|12:00`);
+  check(!!picked && picked.text.includes('12:00 PM') && picked.text.includes('✓'), 'chosen time button shows ✓');
+  const otherPick = qbtns2.find((b: any) => b.callback_data === `wfa:carquick:${days[0].ymd}|13:00`);
   check(!!otherPick && !otherPick.text.includes('✓'), 'other time buttons are not ticked');
   // past time → immediate warning (toast + card line), Submit blocked
   apiLog.length = 0;
-  await tap('wfa:carquick:today|09:00', 'cb-q-past');
+  await tap(`wfa:carquick:${days[0].ymd}|09:00`, 'cb-q-past');
   check(apiLog.some((l) => l.method === 'answerCallbackQuery' && /ကုန်သွားတဲ့အချိန်/.test(String(l.payload?.text ?? ''))), 'past time warns at once (toast)');
   check(lastText().includes('ကုန်သွားတဲ့အချိန်'), 'past time warning shows on the card');
   await svc.handleCarText('Destination: Past start test', CHAT);
@@ -322,16 +325,16 @@ async function main() {
   check(allText().includes('ပြီးသွားပြီဖြစ်တဲ့ အချိန်ဖြစ်နေပါသည်'), 'past Start refusal is named in Burmese');
   // after 17:30 → immediate warning; 17:30 exact is still allowed
   apiLog.length = 0;
-  await tap('wfa:carquick:tomorrow|18:00', 'cb-q-late');
+  await tap(`wfa:carquick:${days[1].ymd}|18:00`, 'cb-q-late');
   check(apiLog.some((l) => l.method === 'answerCallbackQuery' && /၁၇:၃၀/.test(String(l.payload?.text ?? ''))), 'time after 17:30 warns at once (toast)');
   check(lastText().includes('၁၇:၃၀ ကျော်'), 'time after 17:30 warning shows on the card');
   apiLog.length = 0;
-  await tap('wfa:carquick:tomorrow|17:30', 'cb-q-close');
+  await tap(`wfa:carquick:${days[1].ymd}|17:30`, 'cb-q-close');
   const closeToast = String(apiLog.find((l) => l.method === 'answerCallbackQuery')?.payload?.text ?? '');
   check(closeToast.includes('Start:') && !closeToast.includes('၁၇:၃၀'), '17:30 exact is allowed (no warning)');
   // Day tap that keeps a past time warns at once too
   await tap(`wfa:carday:${days[0].ymd}`, 'cb-day-today');
-  await tap('wfa:carquick:today|09:00', 'cb-q-past-2');
+  await tap(`wfa:carquick:${days[0].ymd}|09:00`, 'cb-q-past-2');
   apiLog.length = 0;
   await tap(`wfa:carday:${days[0].ymd}`, 'cb-day-warn');
   check(apiLog.some((l) => l.method === 'answerCallbackQuery' && /ကုန်သွားတဲ့အချိန်/.test(String(l.payload?.text ?? ''))), 'Day tap that keeps a past time warns at once');
@@ -846,45 +849,34 @@ async function returnTripTests() {
   check((lastText()).includes('ကားလာခေါ်မယ့်အချိန်'), 'return draft labels Start as "ကားလာခေါ်မယ့်အချိန်" (car comes to fetch me)');
   await svc.handleCarText('/cancel', CHAT);
 
-  // 20f. DYNAMIC quick-time buttons — now+1h / now+2h, clamped to 17:30 close.
-  // (The old [⚡ အခု] button and the fixed 09:00/13:00 rows were removed per UX.)
+  // 20f. TIME SLOTS — the selected Day shows 08:00–17:30 every 30 minutes;
+  // past times and times after 17:30 are hidden
   await openFullForm();
-  apiLog.length = 0;
-  await svc.handleCarText('  ', CHAT); // re-render card to read the keyboard
-  const qKb = JSON.stringify(apiLog.filter((l) => l.method === 'editMessageText' || l.method === 'sendMessage').map((l) => l.payload?.reply_markup ?? []));
-  check(!qKb.includes('carquick:now'), 'removed [⚡ အခု] button is gone');
-  // The rows are now now+1h / now+2h, not the old fixed 09:00/13:00 pair. Assert
-  // the LABELS themselves: "13:00 must be absent" broke whenever now+2h happened
-  // to BE 13:00 (any run between 11:00 and 11:59).
-  const quickLabel = (h: number) => {
-    const d = new Date(Date.now() + 6.5 * 3600e3 + h * 3600e3);
-    return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+  const SvcQ = TelegramCarActionsMod.TelegramCarActionsService;
+  const qDays = SvcQ.weekDaysStatic(Date.now());
+  const qFlat = () => {
+    const m = apiLog.filter((l) => l.method === 'editMessageText' || l.method === 'sendMessage');
+    return (m[m.length - 1]?.payload?.reply_markup?.inline_keyboard ?? []).flat();
   };
-  check(
-    (qKb.includes(`carquick:today|${quickLabel(1)}`) && qKb.includes(`carquick:today|${quickLabel(2)}`)) ||
-      qKb.includes('carquick:tomorrow|09:00'),
-    `quick rows are now+1h / now+2h (${quickLabel(1)}, ${quickLabel(2)}), not a fixed pair`,
-  );
-  check(qKb.includes('carquick:today|') || qKb.includes('carquick:tomorrow|'), 'dynamic quick buttons present (today or tomorrow fallback)');
-  // tapping the FIRST quick button must fill Start = now+1h (±1 min), or tomorrow-09:00 when past close
-  const firstQuick = /carquick:(today\|\d{2}:\d{2}|tomorrow\|09:00)/.exec(qKb);
-  check(!!firstQuick, 'a quick button is tappable');
-  if (firstQuick?.[1].startsWith('today')) {
-    await tap(`wfa:carquick:${firstQuick[1]}`, 'cb-qd-1');
-    const dQd = (svc.pendingCarRequests.get(CHAT) as any)?.draft ?? {};
-    const parsedQd = TelegramCarActionsMod.TelegramCarActionsService.parseCarDateStatic(String(dQd.start));
-    const driftQd = parsedQd ? Math.abs(new Date(parsedQd).getTime() - (Date.now() + 3600e3)) / 60000 : 9999;
-    check(driftQd <= 1, `quick tap = now+1h (got ${Math.round(driftQd)} min drift)`);
-    // never past 17:30 Yangon wall (17:30 in pre-shifted space)
-    const yangonNowPre = new Date(Date.now() + 6.5 * 3600e3);
-    const closePre = Date.UTC(yangonNowPre.getUTCFullYear(), yangonNowPre.getUTCMonth(), yangonNowPre.getUTCDate(), 17, 30);
-    check(new Date(parsedQd ?? 0).getTime() <= closePre, 'quick time never passes 17:30 Yangon close');
-  } else {
-    // some button(s) fell to tomorrow — only legitimate when now+1h passes 17:30
-    const cand1 = new Date(Date.now() + 6.5 * 3600e3 + 3600e3);
-    const closeMs = Date.UTC(cand1.getUTCFullYear(), cand1.getUTCMonth(), cand1.getUTCDate(), 17, 30);
-    check(cand1.getTime() > closeMs, 'tomorrow fallback only when now+1h is past the 17:30 close');
-  }
+  apiLog.length = 0;
+  await svc.handleCarText('  ', CHAT);
+  check(!JSON.stringify(qFlat()).includes('carquick:now'), 'removed [⚡ အခု] button is gone');
+  const tSlots = qFlat().filter((x: any) => String(x.callback_data ?? '').startsWith(`wfa:carquick:${qDays[0].ymd}|`));
+  check(tSlots.length === 14 && tSlots[0].text.includes('11:00 AM') && tSlots[13].text.includes('5:30 PM'), 'today lists 11:00–17:30 in 30-min slots (past times hidden)');
+  check(!tSlots.some((x: any) => /\|(08|09|10):(00|30)$/.test(String(x.callback_data))), 'today hides past slots');
+  await tap(`wfa:carday:${qDays[1].ymd}`, 'cb-qd-0');
+  apiLog.length = 0;
+  await svc.handleCarText('  ', CHAT);
+  const tmrSlots = qFlat().filter((x: any) => String(x.callback_data ?? '').startsWith(`wfa:carquick:${qDays[1].ymd}|`));
+  check(tmrSlots.length === 20 && tmrSlots[0].text.includes('8:00 AM') && tmrSlots[19].text.includes('5:30 PM'), 'tomorrow lists all 20 slots 08:00–17:30');
+  check(!tmrSlots.some((x: any) => /\|18:00$/.test(String(x.callback_data))), 'no slot after 17:30');
+  apiLog.length = 0;
+  await tap(`wfa:carquick:${qDays[1].ymd}|08:00`, 'cb-qd-1');
+  const dSlot = (svc.pendingCarRequests.get(CHAT) as any)?.draft ?? {};
+  const parsedSlot = SvcQ.parseCarDateStatic(String(dSlot.start));
+  const slotY = parsedSlot ? new Date(new Date(parsedSlot).getTime() + 6.5 * 3600e3) : null;
+  check(!!slotY && `${slotY.getUTCDate()}/${slotY.getUTCMonth() + 1}` === qDays[1].short && String(dSlot.start).endsWith('08:00'), 'slot tap sets the chosen day at 08:00');
+  await svc.handleCarText('/cancel', CHAT);
   await svc.handleCarText('/cancel', CHAT);
 
   // 20g. month-first dates (9/29 = Sep 29) — the exact typo from the user screenshot
@@ -1362,16 +1354,17 @@ async function shorthandTests() {
   const rdE1 = Svc3.parseCarDateStatic(String(rdD1.end));
   check(!!rdE1 && new Date(rdE1).getTime() > new Date(rdIso1!).getTime(), 'return ETA stays after the new fetch day');
   apiLog.length = 0;
-  await tap('wfa:carquick:today|12:00', 'cb-rd-2');
+  await tap(`wfa:carquick:${rdays[1].ymd}|12:00`, 'cb-rd-2');
   const rdD2 = (svc.pendingCarRequests.get(CHAT) as any).draft;
   const rdIso2 = Svc3.parseCarDateStatic(String(rdD2.start));
   const rdY2 = rdIso2 ? new Date(new Date(rdIso2).getTime() + 6.5 * 3600e3) : null;
-  check(!!rdY2 && `${rdY2.getUTCDate()}/${rdY2.getUTCMonth() + 1}` === rdays[1].short && String(rdD2.start).endsWith('12:00'), 'time tap on the return form keeps the chosen day and sets the time');
+  check(!!rdY2 && `${rdY2.getUTCDate()}/${rdY2.getUTCMonth() + 1}` === rdays[1].short && String(rdD2.start).endsWith('12:00'), 'time slot on the return form sets the chosen day and time');
   apiLog.length = 0;
   await svc.handleCarText('  ', CHAT);
   const rdQuick = retKbFlat().filter((b: any) => String(b.callback_data ?? '').startsWith('wfa:carquick:'));
-  const rdPick = rdQuick.find((b: any) => b.callback_data === 'wfa:carquick:today|12:00');
-  check(!!rdPick && rdPick.text.includes(rdays[1].text) && rdPick.text.includes('12:00 PM') && rdPick.text.includes('✓'), 'return time button shows the chosen day and ✓');
+  check(rdQuick.length === 20 && rdQuick.every((b: any) => String(b.callback_data).startsWith(`wfa:carquick:${rdays[1].ymd}|`)), 'return form time buttons follow the chosen Day (20 slots)');
+  const rdPick = rdQuick.find((b: any) => b.callback_data === `wfa:carquick:${rdays[1].ymd}|12:00`);
+  check(!!rdPick && rdPick.text.includes('12:00 PM') && rdPick.text.includes('✓'), 'return time button shows ✓ on the chosen time');
   apiLog.length = 0;
   await tap(`wfa:carday:${rdays[3].ymd}`, 'cb-rd-3');
   const rdD3 = (svc.pendingCarRequests.get(CHAT) as any).draft;

@@ -1434,7 +1434,10 @@ export class TelegramCarActionsService {
     const curIso = TelegramCarActionsService.parseCarDateStatic(String(entry.draft.start ?? ''));
     const curDay = curIso ? TelegramCarActionsService.startDayShortStatic(entry.draft) : '';
     let label: string;
-    if (curIso && curDay && curDay !== TelegramCarActionsService.todayYangonStatic()) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(when ?? '')) {
+      // slot button for the chosen Day: the payload carries the date itself
+      label = `${when} ${p2(hh)}:${p2(mm)}`;
+    } else if (curIso && curDay && curDay !== TelegramCarActionsService.todayYangonStatic()) {
       const y = new Date(new Date(curIso).getTime() + 6.5 * 3600 * 1000);
       label = `${y.getUTCFullYear()}-${p2(y.getUTCMonth() + 1)}-${p2(y.getUTCDate())} ${p2(hh)}:${p2(mm)}`;
     } else {
@@ -1700,43 +1703,22 @@ export class TelegramCarActionsService {
     return lines.join('\n');
   }
 
-  /** Dynamic quick-time row — Current Yangon time +1h and +2h (user-requested:
-   *  at 2:00 PM the buttons read ယနေ့ 3:00 PM / ယနေ့ 4:00 PM), NEVER past the
-   *  17:30 office close — a candidate past close falls to မနက်ဖြန် 09:00.
-   *  Replaces the old fixed 09:00/13:00 rows and the removed [⚡ အခု]. */
-  private static quickTimeButtonsStatic(nowMs: number): { text: string; data: string; timeText: string; dayLabel: string; hhmm: string }[] {
+  /** Time buttons for the selected Day: 08:00–17:30 every 30 minutes.
+   *  Past times (before now) are hidden — 17:30 is the last slot. */
+  private static dayTimeSlotsStatic(ymd: string, nowMs: number): { hhmm: string; timeText: string; data: string }[] {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+    if (!m) return [];
+    const y = Number(m[1]); const mo = Number(m[2]); const da = Number(m[3]);
     const p2 = (n: number) => String(n).padStart(2, '0');
-    const out: { text: string; data: string; timeText: string; dayLabel: string; hhmm: string }[] = [];
-    const seen = new Set<string>();
-    for (const addH of [1, 2]) {
-      // pre-shifted space: UTC getters READ Yangon wall time, so 17:30 wall =
-      // Date.UTC(y,m,d,17,30) — no extra offset on either side
-      const cand = new Date(nowMs + 6.5 * 3600 * 1000 + addH * 3600 * 1000);
-      const closeMs = Date.UTC(cand.getUTCFullYear(), cand.getUTCMonth(), cand.getUTCDate(), 17, 30);
-      let d: Date; let data: string; let dayLabel: string;
-      if (cand.getTime() > closeMs) {
-        // past office close → the next working start
-        d = new Date(nowMs + 6.5 * 3600 * 1000 + 24 * 3600 * 1000);
-        d.setUTCHours(9, 0, 0, 0);
-        data = 'tomorrow|09:00';
-        dayLabel = 'မနက်ဖြန်';
-      } else {
-        d = cand;
-        data = `today|${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
-        dayLabel = 'ယနေ့';
-      }
-      if (seen.has(data)) continue;
-      seen.add(data);
-      const h24 = d.getUTCHours();
-      const ampm = h24 >= 12 ? 'PM' : 'AM';
-      const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-      out.push({
-        text: `${dayLabel} ${h12}:${p2(d.getUTCMinutes())} ${ampm}`,
-        data,
-        timeText: `${h12}:${p2(d.getUTCMinutes())} ${ampm}`,
-        dayLabel,
-        hhmm: `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`,
-      });
+    const out: { hhmm: string; timeText: string; data: string }[] = [];
+    for (let mins = 8 * 60; mins <= 17 * 60 + 30; mins += 30) {
+      const hh = Math.floor(mins / 60); const mm = mins % 60;
+      const isoMs = Date.UTC(y, mo - 1, da, hh, mm) - 6.5 * 3600 * 1000;
+      if (isoMs < nowMs) continue; // past time hidden
+      const ampm = hh >= 12 ? 'PM' : 'AM';
+      const h12 = hh % 12 === 0 ? 12 : hh % 12;
+      const hhmm = `${p2(hh)}:${p2(mm)}`;
+      out.push({ hhmm, timeText: `${h12}:${p2(mm)} ${ampm}`, data: `${ymd}|${hhmm}` });
     }
     return out;
   }
@@ -1745,8 +1727,6 @@ export class TelegramCarActionsService {
    *  [➕ ထပ်ဖြည့်မယ်] toggle and Submit/Cancel. */
   private carKeyboard(draft: Record<string, unknown>): { inline_keyboard: { text: string; callback_data: string }[][] } {
     const b = (text: string, data: string) => ({ text, callback_data: data });
-    // dynamic quick times: now+1h / now+2h, clamped to the 17:30 office close
-    const quick = TelegramCarActionsService.quickTimeButtonsStatic(Date.now());
     // chooser stage: the two flows + cancel — nothing else on screen
     if (draft.choose === 1) {
       return {
@@ -1760,31 +1740,26 @@ export class TelegramCarActionsService {
     // simple form and return form share the Day + time buttons; the return form
     // hides the passenger row and adds the [🆕] switch button
     const days = TelegramCarActionsService.weekDaysStatic(Date.now());
-    const selectedDay = TelegramCarActionsService.startDayShortStatic(draft);
-    const dayBtn = (d: { ymd: string; short: string; text: string }) =>
-      b(`${d.text}${d.short === selectedDay ? ' ✓' : ''}`, `wfa:carday:${d.ymd}`);
-    const dayRows = [days.slice(0, 4).map(dayBtn), days.slice(4).map(dayBtn)];
-    // each time button shows the day its tap will set (the chosen Day, else the
-    // quick button's own today/tomorrow) and a ✓ when it matches the draft Start
-    const todayShort = days[0]?.short ?? '';
-    const tomorrowShort = days[1]?.short ?? todayShort;
     const startIso = typeof draft.start === 'string' ? TelegramCarActionsService.parseCarDateStatic(draft.start) : null;
     const startTime = startIso ? TelegramCarActionsService.yangonTimeLabelStatic(startIso) : '';
-    const startDayShort = startIso ? TelegramCarActionsService.startDayShortStatic(draft) : '';
-    const quickRow = quick.map((q) => {
-      const qShort = q.data.startsWith('tomorrow') ? tomorrowShort : todayShort;
-      const effShort = selectedDay && selectedDay !== todayShort ? selectedDay : qShort;
-      const effEntry = days.find((d) => d.short === effShort);
-      const effLabel = effEntry ? effEntry.text : q.dayLabel;
-      const isSel = !!startIso && startDayShort === effShort && startTime === q.hhmm;
-      return b(`🕒 ${effLabel} ${q.timeText}${isSel ? ' ✓' : ''}`, `wfa:carquick:${q.data}`);
+    const selectedYmd = startIso ? TelegramCarActionsService.yangonYmdStatic(startIso) : days[0].ymd;
+    const dayBtn = (d: { ymd: string; short: string; text: string }) =>
+      b(`${d.text}${d.ymd === selectedYmd ? ' ✓' : ''}`, `wfa:carday:${d.ymd}`);
+    const dayRows = [days.slice(0, 4).map(dayBtn), days.slice(4).map(dayBtn)];
+    // time buttons belong to the selected Day: 08:00–17:30 every 30 minutes,
+    // past times hidden, ✓ on the chosen Start time
+    const slotBtns = TelegramCarActionsService.dayTimeSlotsStatic(selectedYmd, Date.now()).map((s) => {
+      const isSel = !!startIso && startTime === s.hhmm;
+      return b(`🕒 ${s.timeText}${isSel ? ' ✓' : ''}`, `wfa:carquick:${s.data}`);
     });
+    const slotRows: Array<Array<{ text: string; callback_data: string }>> = [];
+    for (let i = 0; i < slotBtns.length; i += 4) slotRows.push(slotBtns.slice(i, i + 4));
     // return mode: Day buttons, times, then Submit/Cancel (no passenger row)
     if (draft.returnTrip === 1) {
       return {
         inline_keyboard: [
           ...dayRows,
-          quickRow,
+          ...slotRows,
           [b('🆕 အသစ်တောင်းခံမယ်', 'wfa:carnew')],
           [b('✅ Submit', 'wfa:carsubmit'), b('❌ Cancel', 'wfa:carcancel')],
         ],
@@ -1795,7 +1770,7 @@ export class TelegramCarActionsService {
     return {
       inline_keyboard: [
         ...dayRows,
-        quickRow,
+        ...slotRows,
         paxRow,
         [b('✅ Submit', 'wfa:carsubmit'), b('❌ Cancel', 'wfa:carcancel')],
       ],
@@ -1894,6 +1869,13 @@ export class TelegramCarActionsService {
     if (!iso) return '';
     const d = new Date(new Date(iso).getTime() + 6.5 * 3600 * 1000);
     return `${d.getUTCDate()}/${d.getUTCMonth() + 1}`;
+  }
+
+  /** YYYY-MM-DD of a parsed instant in Yangon. */
+  private static yangonYmdStatic(iso: string): string {
+    const p2 = (n: number) => String(n).padStart(2, '0');
+    const d = new Date(new Date(iso).getTime() + 6.5 * 3600 * 1000);
+    return `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
   }
 
   /** HH:MM of a parsed instant in Yangon. */
