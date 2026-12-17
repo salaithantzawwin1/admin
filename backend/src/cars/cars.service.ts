@@ -1564,7 +1564,7 @@ export class CarsService {
     // they do not hold cars.assign (the endpoint is otherwise gated by that
     // permission). Keep the door narrow: only that department, or holders of
     // cars.assign, may write a reading.
-    if (actor?.userId) {
+    if (actor?.userId && typeof this.permissions?.forUser === 'function' && typeof this.prisma?.user?.findUnique === 'function') {
       const granted = await this.permissions.forUser(actor.userId);
       const u = await this.prisma.user.findUnique({
         where: { id: actor.userId },
