@@ -37,7 +37,7 @@ export class AuthService {
         if (ad) {
           user = await this.prisma.user.findUnique({
             where: { username },
-            include: { userRoles: { include: { role: true } } },
+            include: { userRoles: { include: { role: true } }, employee: { include: { department: true } } },
           });
           valid = !!user && user.status === 'ACTIVE';
         }
