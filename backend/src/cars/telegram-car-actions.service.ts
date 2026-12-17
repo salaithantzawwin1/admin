@@ -985,7 +985,8 @@ export class TelegramCarActionsService {
     { key: 'notes', aliases: ['notes', 'description', 'မှတ်ချက်'] },
   ];
 
-  /** /car — open (or re-show) the request form card. `/car <destination>` prefills the destination. */
+  /** /car — open (or re-show) the request form card. `/car <destination>` prefills the destination;
+   *  following lines (e.g. `Pickup: KBZ 7 Mile`) are applied as field answers. */
   async handleCarCommand(text: string, chatId: string): Promise<void> {
     const user = await this.boundUser(chatId);
     if (!user) {
@@ -995,7 +996,16 @@ export class TelegramCarActionsService {
     // fresh draft (re-issuing /car resets the form — deliberate and predictable).
     // `/car မန္တလေး` states the destination already → straight to the FULL form;
     // bare /car → the two-button CHOOSER first (return vs new), then the form.
-    const rest = text.split(/\s+/).slice(1).join(' ').trim();
+    // lines after the first are field answers (e.g. "Pickup: KBZ 7 Mile") and
+    // go through the normal text handler, so each one lands in its own field
+    const rawLines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    let rest = (rawLines[0] ?? '').replace(/^\/car\b/i, '').trim();
+    let extraLines = rawLines.slice(1).join('\n').trim();
+    if (!rest && extraLines) {
+      const ex = extraLines.split('\n');
+      rest = ex[0].trim();
+      extraLines = ex.slice(1).join('\n').trim();
+    }
     const draft: Record<string, string | number | undefined> = {};
     if (rest) {
       draft.destination = rest;
@@ -1009,6 +1019,11 @@ export class TelegramCarActionsService {
     // would repaint a message far up the chat (often "message is not modified",
     // i.e. NO visible change anywhere) and look like the bot ignoring the request
     if (!hadConversation) this.carCardMessages.delete(chatId);
+    if (rest && extraLines) {
+      // the extra lines apply their fields and render the card once
+      await this.handleCarText(extraLines, chatId);
+      return;
+    }
     await this.sendRawCard(chatId, this.renderCarCard(chatId));
   }
 

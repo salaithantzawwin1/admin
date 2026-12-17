@@ -635,6 +635,15 @@ async function main() {
   check(sent('မသိပါသော အကွက်များ').length === 1, 'third bare line still flagged so nothing is silently lost');
   await svc.handleCarText('/cancel', CHAT);
 
+  // 17e. /car <destination> + next line "Pickup: ..." reads Pickup separately
+  apiLog.length = 0;
+  await svc.handleCarCommand('/car ရန်ကင်း\nPickup: KBZ 7 Mile', CHAT);
+  const dMulti = (svc.pendingCarRequests.get(CHAT) as any).draft;
+  check(dMulti.destination === 'ရန်ကင်း', '/car multi-line: first line is Destination');
+  check(dMulti.pickup === 'KBZ 7 Mile', '/car multi-line: Pickup line fills Pickup');
+  check(!sent('မသိပါသော အကွက်များ').length, '/car multi-line: no unknown-field error');
+  await svc.handleCarText('/cancel', CHAT);
+
   // 18. HYBRID UX — one living card, quick-time buttons, optional-fields toggle
   // 18a. the first /car SENDS one card; every later answer EDITS that same message
   await openFullForm();
