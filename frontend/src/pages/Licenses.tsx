@@ -289,7 +289,7 @@ export default function Licenses() {
     <div>
       <PageHeader
         title="Import / Export Licenses"
-        subtitle="Company licenses, registration dates and the scanned certificate pictures"
+        subtitle="Company licenses, registration dates and the scanned certificate pictures and PDFs"
         actions={
           <div className="flex flex-wrap gap-2">
             <Button variant="ghost" onClick={() => void downloadCsv()}>Download CSV</Button>
@@ -398,7 +398,7 @@ export default function Licenses() {
                         <button
                           type="button"
                           onClick={() => void openDetail(row)}
-                          title="Open the license card to add or view its pictures"
+                          title="Open the license card to add or view its pictures or PDFs"
                           className="text-gray-700 hover:underline"
                         >
                           <NavGlyph name="folder" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {row._count?.images ?? 0}/5
@@ -485,8 +485,8 @@ export default function Licenses() {
             <Textarea rows={2} value={form.note} onChange={(e) => setForm((f) => (f ? { ...f, note: e.target.value } : f))} />
           </label>
           <p className="mt-3 text-[11px] leading-snug text-gray-500">
-            <NavGlyph name="lock" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> The e-mail and TradeNet logins are only returned to users who may edit this register. Pictures are added from
-            the license card (up to 5).
+            <NavGlyph name="lock" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> The e-mail and TradeNet logins are only returned to users who may edit this register. Pictures and PDFs are added from
+            the license card (up to 5 files).
           </p>
           <div className="mt-4 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setForm(null)}>Cancel</Button>
@@ -559,7 +559,7 @@ export default function Licenses() {
       {deleting && (
         <ConfirmDialog
           title={`Delete ${deleting.name}?`}
-          description="The license record and its stored pictures are removed. This cannot be undone."
+          description="The license record and its stored files are removed. This cannot be undone."
           confirmLabel="Delete license"
           variant="danger"
           onConfirm={() => remove(deleting)}

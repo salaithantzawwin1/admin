@@ -7,7 +7,8 @@ import { useLatestRequest } from '../util/latestRequest';
 /** Scans kept per license — mirrors the server cap. */
 export const LICENSE_IMAGE_MAX = 5;
 const MAX_BYTES = 5 * 1024 * 1024;
-const ACCEPT = 'image/jpeg,image/png,image/webp';
+const ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf,.pdf';
+const PDF_MIME = 'application/pdf';
 
 export interface LicenseImageMeta {
   id: string;
@@ -24,6 +25,7 @@ export interface LicenseImageMeta {
 function useImageBlob(licenseId: string, imageId: string) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
+    if (!imageId) return;
     let created: string | null = null;
     let cancelled = false;
     void (async () => {
@@ -53,14 +55,15 @@ function Tile({ licenseId, image, canManage, onOpen, onRemoved }: {
   onOpen: () => void;
   onRemoved: () => void;
 }) {
-  const url = useImageBlob(licenseId, image.id);
+  const isPdf = image.mimeType === PDF_MIME;
+  const url = useImageBlob(licenseId, isPdf ? '' : image.id);
   const [removing, setRemoving] = useState(false);
 
   const remove = async () => {
     setRemoving(true);
     try {
       await api(`/licenses/${licenseId}/images/${image.id}`, { method: 'DELETE' });
-      toast('Picture removed');
+      toast('File removed');
       onRemoved();
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Remove failed', 'error');
@@ -73,11 +76,16 @@ function Tile({ licenseId, image, canManage, onOpen, onRemoved }: {
       <button
         type="button"
         onClick={onOpen}
-        aria-label="View picture"
+        aria-label={isPdf ? 'View PDF' : 'View picture'}
         title={`${Math.max(1, Math.round(image.size / 1024))} KB`}
         className="block aspect-[4/3] w-full overflow-hidden rounded-lg border border-gray-200 bg-gray-50 hover:border-gold"
       >
-        {url ? (
+        {isPdf ? (
+          <span className="flex h-full w-full flex-col items-center justify-center gap-1 bg-red-50 text-red-700">
+            <span className="text-3xl" aria-hidden>📄</span>
+            <span className="text-[11px] font-semibold">PDF</span>
+          </span>
+        ) : url ? (
           <img src={url} alt="" className="h-full w-full object-cover" />
         ) : (
           <span className="flex h-full w-full items-center justify-center text-lg text-gray-300">📷</span>
@@ -88,8 +96,8 @@ function Tile({ licenseId, image, canManage, onOpen, onRemoved }: {
           type="button"
           onClick={() => void remove()}
           disabled={removing}
-          title="Remove this picture"
-          aria-label="Remove this picture"
+          title="Remove this file"
+          aria-label="Remove this file"
           className="absolute right-1 top-1 h-6 w-6 rounded-full border border-gray-200 bg-white/90 text-xs leading-none text-red-600 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 disabled:text-gray-300"
         >
           ×
@@ -125,7 +133,7 @@ export function LicenseImages({ licenseId, canManage, onChanged }: {
       if (still()) setImages(rows);
     } catch (e) {
       if (!still()) return;
-      setError(e instanceof Error ? e.message : 'Failed to load pictures');
+      setError(e instanceof Error ? e.message : 'Failed to load files');
       setImages([]);
     }
   }, [licenseId, reloadLatest]);
@@ -151,12 +159,12 @@ export function LicenseImages({ licenseId, canManage, onChanged }: {
     let failure = '';
     for (const file of files) {
       // mirror the server rules so an obviously wrong file never leaves the browser
-      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-        failure = 'Only JPEG, PNG or WebP images are allowed';
+      if (!['image/jpeg', 'image/png', 'image/webp', PDF_MIME].includes(file.type) && !/\.pdf$/i.test(file.name)) {
+        failure = 'Only JPEG, PNG, WebP images or PDF files are allowed';
         continue;
       }
       if (file.size > MAX_BYTES) {
-        failure = 'Picture too large (max 5 MB)';
+        failure = 'File too large (max 5 MB)';
         continue;
       }
       try {
@@ -176,9 +184,9 @@ export function LicenseImages({ licenseId, canManage, onChanged }: {
       }
     }
     setBusy(false);
-    if (picked.length > files.length) failure = `Only ${room} more picture${room === 1 ? '' : 's'} fit — the rest were skipped`;
+    if (picked.length > files.length) failure = `Only ${room} more file${room === 1 ? '' : 's'} fit — the rest were skipped`;
     if (failure) setError(failure);
-    if (added) toast(added === 1 ? 'Picture added' : `${added} pictures added`);
+    if (added) toast(added === 1 ? 'File added' : `${added} files added`);
     changed();
     if (inputRef.current) inputRef.current.value = '';
   };
@@ -190,7 +198,7 @@ export function LicenseImages({ licenseId, canManage, onChanged }: {
     <section aria-label="License pictures">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-gray-800">
-          🗂️ License pictures{' '}
+          🗂️ License pictures & PDFs{' '}
           <span className={`text-xs font-normal ${full ? 'text-amber-700' : 'text-gray-400'}`}>
             {list.length}/{LICENSE_IMAGE_MAX}
           </span>
@@ -200,9 +208,9 @@ export function LicenseImages({ licenseId, canManage, onChanged }: {
             variant="ghost"
             onClick={() => inputRef.current?.click()}
             disabled={full || busy}
-            title={full ? `Up to ${LICENSE_IMAGE_MAX} pictures — remove one first` : `Choose up to ${LICENSE_IMAGE_MAX - list.length} picture(s)`}
+            title={full ? `Up to ${LICENSE_IMAGE_MAX} files — remove one first` : `Choose up to ${LICENSE_IMAGE_MAX - list.length} file(s)`}
           >
-            {busy ? 'Uploading…' : '+ Add pictures'}
+            {busy ? 'Uploading…' : '+ Add pictures / PDFs'}
           </Button>
         )}
       </div>
@@ -211,7 +219,7 @@ export function LicenseImages({ licenseId, canManage, onChanged }: {
 
       {list.length === 0 ? (
         <div className="rounded-lg border border-dashed border-gray-200 px-3 py-4 text-center text-xs text-gray-400">
-          {images === null ? 'Loading…' : canManage ? 'No picture yet — use “+ Add pictures”.' : 'No picture uploaded.'}
+          {images === null ? 'Loading…' : canManage ? 'No file yet — use “+ Add pictures / PDFs”.' : 'No file uploaded.'}
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
@@ -244,11 +252,11 @@ export function LicenseImages({ licenseId, canManage, onChanged }: {
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" onMouseDown={() => setPreview(null)}>
           <div className="w-full max-w-4xl" onMouseDown={(e) => e.stopPropagation()}>
             <div className="flex justify-end pb-2">
-              <button className="text-lg leading-none text-white/80 hover:text-white" onClick={() => setPreview(null)} aria-label="Close picture">
+              <button className="text-lg leading-none text-white/80 hover:text-white" onClick={() => setPreview(null)} aria-label="Close preview">
                 ×
               </button>
             </div>
-            <Preview licenseId={licenseId} imageId={preview} />
+            <Preview licenseId={licenseId} imageId={preview} mimeType={list.find((x) => x.id === preview)?.mimeType ?? ''} />
           </div>
         </div>
       )}
@@ -256,8 +264,19 @@ export function LicenseImages({ licenseId, canManage, onChanged }: {
   );
 }
 
-function Preview({ licenseId, imageId }: { licenseId: string; imageId: string }) {
+function Preview({ licenseId, imageId, mimeType }: { licenseId: string; imageId: string; mimeType: string }) {
   const url = useImageBlob(licenseId, imageId);
+  if (mimeType === PDF_MIME) {
+    return (
+      <div className="rounded-lg bg-white p-2">
+        {url ? (
+          <iframe title="License PDF" src={url} className="h-[75vh] w-full rounded" />
+        ) : (
+          <div className="py-20 text-center text-sm text-gray-400">Loading PDF…</div>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="rounded-lg bg-white p-2">
       {url ? (

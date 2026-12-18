@@ -147,7 +147,8 @@ export class LicensesController {
   async image(@Param('id') id: string, @Param('imageId') imageId: string, @Res() res: Response) {
     const { row, filePath } = await this.licenses.imageFile(id, imageId);
     res.setHeader('Content-Type', row.mimeType);
-    res.setHeader('Content-Disposition', 'inline; filename="license-' + row.license.name.replace(/[^A-Za-z0-9._-]/g, '_') + '"');
+    const ext = row.storedName.slice(row.storedName.lastIndexOf('.'));
+    res.setHeader('Content-Disposition', 'inline; filename="license-' + row.license.name.replace(/[^A-Za-z0-9._-]/g, '_') + ext + '"');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Cache-Control', 'private, max-age=60');

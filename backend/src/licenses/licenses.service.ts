@@ -21,7 +21,7 @@ export const RENEWING_DAYS = 60;
 const MAX_BYTES = 5 * 1024 * 1024;
 const IMAGE_DIR = 'license-images';
 /** Only the uuid + extension this service writes may ever be opened. */
-const STORED_NAME = /^[0-9a-f-]{36}\.(jpg|png|webp)$/;
+const STORED_NAME = /^[0-9a-f-]{36}\.(jpg|png|webp|pdf)$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface LicenseInput {
@@ -339,13 +339,14 @@ export class LicensesService {
       throw new BadRequestException(`Up to ${LICENSE_IMAGE_MAX} pictures per license — remove one before adding another`);
     }
     if (!file?.buffer?.length) throw new BadRequestException('No file provided');
-    if (file.size > MAX_BYTES) throw new BadRequestException('Picture too large (max 5 MB)');
+    if (file.size > MAX_BYTES) throw new BadRequestException('File too large (max 5 MB)');
     if (file.size !== file.buffer.length) throw new BadRequestException('Upload was truncated — please try again');
-    const type = sniffImageType(file.buffer);
-    if (!type) throw new BadRequestException('Only JPEG, PNG or WebP images are allowed');
+    const isPdf = file.buffer.length >= 5 && file.buffer.subarray(0, 5).toString('ascii') === '%PDF-';
+    const type = isPdf ? { mime: 'application/pdf', ext: 'pdf' as const } : sniffImageType(file.buffer);
+    if (!type) throw new BadRequestException('Only JPEG, PNG, WebP images or PDF files are allowed');
 
     const storedName = `${crypto.randomUUID()}.${type.ext}`;
-    const stored = stripPhotoMetadata(file.buffer, type.mime);
+    const stored = isPdf ? file.buffer : stripPhotoMetadata(file.buffer, type.mime);
     fs.writeFileSync(path.join(this.dir(), storedName), stored, { mode: 0o600 });
 
     let saved: { id: string; mimeType: string; size: number; createdAt: Date };
