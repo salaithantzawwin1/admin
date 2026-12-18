@@ -12,27 +12,33 @@ interface MasterCustodian {
   name: string;
 }
 
+export interface DirectoryDepartment {
+  id: string;
+  name: string;
+}
+
 interface Option {
   name: string;
   username?: string;
   userId?: string;
-  source: 'user' | 'master';
+  source: 'user' | 'master' | 'department';
 }
 
 /**
  * Searchable custodian field: pick an active AMS employee account (type a
- * name or username) or a Custodian master-list entry. The stored value stays
- * the plain name string, so existing assets, reports and CSV export do not
- * change.
+ * name or username), an active department, or a Custodian master-list entry.
+ * The stored value stays the plain name string, so existing assets, reports
+ * and CSV export do not change.
  */
 export function CustodianPicker({
   id,
   users,
   custodians,
+  departments = [],
   value,
   valueUserId,
   onChange,
-  placeholder = 'Search employee by name or username…',
+  placeholder = 'Search employee, department or custodian…',
   allowNone = true,
   noneLabel = '— none —',
   error,
@@ -41,6 +47,7 @@ export function CustodianPicker({
   id?: string;
   users: DirectoryUser[];
   custodians: MasterCustodian[];
+  departments?: DirectoryDepartment[];
   value: string;
   valueUserId?: string | null;
   onChange: (name: string, userId: string | null) => void;
@@ -74,7 +81,17 @@ export function CustodianPicker({
       if (!k || userNames.has(k)) continue;
       byKey.set(`master:${k}`, { name, source: 'master' });
     }
-    // a stored value that is no longer in either list stays selectable
+    // official departments are selectable too — e.g. a meeting-room TV can be
+    // owned by a department instead of one employee
+    const taken = new Set([...byKey.values()].map((o) => o.name.toLowerCase()));
+    for (const d of departments) {
+      const name = d.name.trim();
+      const k = name.toLowerCase();
+      if (!k || taken.has(k)) continue;
+      taken.add(k);
+      byKey.set(`department:${d.id}`, { name, source: 'department' });
+    }
+    // a stored value that is no longer in any list stays selectable
     const cur = value.trim();
     if (cur && ![...byKey.values()].some((o) => o.name.toLowerCase() === cur.toLowerCase())) {
       byKey.set(`legacy:${cur.toLowerCase()}`, { name: cur, source: 'master' });
@@ -82,7 +99,7 @@ export function CustodianPicker({
     return [...byKey.values()].sort(
       (a, b) => a.name.localeCompare(b.name) || (a.username ?? '').localeCompare(b.username ?? ''),
     );
-  }, [users, custodians, value]);
+  }, [users, custodians, departments, value]);
 
   const needle = q.trim().toLowerCase();
   const shown = needle
@@ -167,7 +184,7 @@ export function CustodianPicker({
             </button>
           )}
           {shown.length === 0 && (
-            <div className="px-3 py-3 text-xs text-gray-400">No employee or custodian matches “{q}”.</div>
+            <div className="px-3 py-3 text-xs text-gray-400">No employee, department or custodian matches “{q}”.</div>
           )}
           {shown.map((o) => (
             <button
@@ -183,7 +200,7 @@ export function CustodianPicker({
               {o.username ? (
                 <span className="ml-auto shrink-0 font-mono text-[11px] text-gray-400">{o.username}</span>
               ) : (
-                <span className="ml-auto shrink-0 text-[10px] text-gray-400">master list</span>
+                <span className="ml-auto shrink-0 text-[10px] text-gray-400">{o.source === 'department' ? 'department' : 'master list'}</span>
               )}
             </button>
           ))}

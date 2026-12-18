@@ -354,8 +354,8 @@ export class AssetsService {
     if (residualValue != null && data.purchaseCost != null && residualValue > data.purchaseCost) {
       throw new BadRequestException('Residual value cannot exceed purchase cost');
     }
-    // P12 — a non-blank custodian must be a master-list entry or an active
-    // AMS employee account
+    // P12 — a non-blank custodian must be a master-list entry, an active
+    // department, or an active AMS employee account
     const custodian = data.custodian?.trim() || data.custodianUserId
       ? await this.resolveCustodian(data.custodian, data.custodianUserId)
       : undefined;
@@ -445,7 +445,8 @@ export class AssetsService {
     if (effectiveResidual != null && effectiveCost != null && effectiveResidual > effectiveCost) {
       throw new BadRequestException('Residual value cannot exceed purchase cost');
     }
-    // P12 — validate a changed custodian against the master list / active users
+    // P12 — validate a changed custodian against the master list / active
+    // departments / active users
     // (an unchanged legacy value stays saveable so old rows can still be edited)
     let nextCustodian: string | null | undefined = undefined;
     let nextCustodianUserId: string | null | undefined = undefined;
@@ -699,11 +700,12 @@ export class AssetsService {
   }
 
   /**
-   * §11.2 — a non-blank custodian must be a Custodian master-list entry or an
-   * active AMS employee account. When the picker sends the employee's user id,
-   * that account wins (two people can share a name); otherwise the name is
-   * matched against the master list first, then active employee fullNames.
-   * Returns the canonical name + the linked AMS user id (null for master list).
+   * §11.2 — a non-blank custodian must be a Custodian master-list entry, an
+   * active department, or an active AMS employee account. When the picker sends
+   * the employee's user id, that account wins (two people can share a name);
+   * otherwise the name is matched against the master list first, then active
+   * departments, then active employee fullNames. Returns the canonical name +
+   * the linked AMS user id (null for master list / department).
    */
   private async resolveCustodian(name?: string | null, userId?: string | null): Promise<{ name: string; userId: string | null }> {
     const trimmed = (name ?? '').trim();
@@ -721,6 +723,11 @@ export class AssetsService {
       select: { name: true },
     });
     if (row) return { name: row.name, userId: null };
+    const department = await this.prisma.department.findFirst({
+      where: { name: { equals: trimmed, mode: 'insensitive' }, isActive: true },
+      select: { name: true },
+    });
+    if (department) return { name: department.name, userId: null };
     const user = await this.prisma.user.findFirst({
       where: { status: UserStatus.ACTIVE, fullName: { equals: trimmed, mode: 'insensitive' } },
       select: { id: true, fullName: true },
@@ -1458,10 +1465,11 @@ export class AssetsService {
       'purchasedate', 'purchasecost', 'residualvalue', 'usefullifeyears', 'depreciationmethod', 'warrantyuntil',
       'status', 'description', 'condition', 'invoiceref',
     ];
-    const [categories, locations, custodians, users] = await Promise.all([
+    const [categories, locations, custodians, departments, users] = await Promise.all([
       this.prisma.assetCategory.findMany(),
       this.prisma.location.findMany(),
       this.prisma.custodian.findMany(),
+      this.prisma.department.findMany({ where: { isActive: true }, select: { name: true } }),
       this.prisma.user.findMany({ where: { status: UserStatus.ACTIVE }, select: { fullName: true } }),
     ]);
     // spec headers any category knows (by key or label) — the rest is a warning
@@ -1512,14 +1520,16 @@ export class AssetsService {
         if (!loc) rowErrors.push({ column: 'location', message: `Unknown location "${locName}"` });
         else locationId = loc.id;
       }
-      // P12 — custodian must be in the master list or an active AMS employee
-      // account (the matched spelling is kept)
+      // P12 — custodian must be in the master list, an active department, or an
+      // active AMS employee account (the matched spelling is kept)
       let custodianName: string | undefined;
       const custName = cell('custodian');
       if (custName) {
         const cust = custodians.find((c) => c.name.trim().toLowerCase() === custName.toLowerCase());
+        const dept = departments.find((d) => d.name.trim().toLowerCase() === custName.toLowerCase());
         const user = users.find((u) => u.fullName.trim().toLowerCase() === custName.toLowerCase());
         if (cust) custodianName = cust.name;
+        else if (dept) custodianName = dept.name;
         else if (user) custodianName = user.fullName;
         else rowErrors.push({ column: 'custodian', message: `Unknown custodian "${custName}"` });
       }
@@ -1943,6 +1953,15 @@ export class AssetsService {
   }
 
   // ---------- Asset Setup master data: categories / locations / custodians ----------
+
+  /** Active org departments offered as custodians (e.g. a department-owned TV). */
+  listCustodianDepartments() {
+    return this.prisma.department.findMany({
+      where: { isActive: true },
+      select: { id: true, name: true },
+      orderBy: { name: 'asc' },
+    });
+  }
 
   /** Rows used by the Asset Setup (New) tab. The usage count is what blocks a
    *  delete, so it is computed the same way in list and remove. */

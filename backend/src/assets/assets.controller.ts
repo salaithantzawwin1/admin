@@ -239,6 +239,13 @@ export class AssetsController {
     return this.assets.listSetup('custodians');
   }
 
+  /** Active org departments that can be picked as an asset custodian. */
+  @Get('departments')
+  @RequirePermissions(PERMISSIONS.ASSETS_READ)
+  listCustodianDepartments() {
+    return this.assets.listCustodianDepartments();
+  }
+
   @Post('custodians')
   @RequirePermissions(PERMISSIONS.ASSETS_MANAGE)
   createCustodian(@Req() req, @Body() dto: SetupNameDto) {

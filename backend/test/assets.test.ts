@@ -91,6 +91,12 @@ function makeEnv(opts: {
     { id: 'user-3', fullName: 'Disabled User', username: 'disabled', status: 'DISABLED' },
     { id: 'user-4', fullName: 'Aung Aung', username: 'aungaung2', status: 'ACTIVE' },
   ];
+  // active org departments that can be picked as custodian
+  const departments = [
+    { id: 'dept-1', name: 'Administration Department', isActive: true },
+    { id: 'dept-2', name: 'Finance', isActive: true },
+    { id: 'dept-old', name: 'Old Department', isActive: false },
+  ];
   let setupSeq = 0;
   const setupModel = (store: Map<string, any>): any => ({
     findUnique: async ({ where }: any) => {
@@ -279,6 +285,24 @@ function makeEnv(opts: {
     assetCategory: setupModel(setupStores.assetCategory),
     location: setupModel(setupStores.location),
     custodian: setupModel(setupStores.custodian),
+    department: {
+      findFirst: async ({ where }: any) => {
+        const want = where?.name?.equals;
+        const row = departments.find((d) =>
+          (where?.isActive === undefined || d.isActive === where.isActive) &&
+          (want == null ||
+            (where?.name?.mode === 'insensitive'
+              ? d.name.toLowerCase() === String(want).toLowerCase()
+              : d.name === want)),
+        );
+        return row ? { name: row.name } : null;
+      },
+      findMany: async ({ where, orderBy }: any = {}) => {
+        let rows = departments.filter((d) => (where?.isActive === undefined || d.isActive === where.isActive));
+        if (orderBy?.name) rows = [...rows].sort((a, b) => a.name.localeCompare(b.name));
+        return rows.map((d) => ({ id: d.id, name: d.name }));
+      },
+    },
     user: {
       findMany: async ({ where }: any = {}) =>
         directoryUsers
@@ -1131,6 +1155,29 @@ async function main() {
     );
   });
 
+  await test('active departments are accepted as custodians; inactive/unknown ones are refused', async () => {
+    const { svc, env } = makeSvc();
+    const deps = await svc.listCustodianDepartments();
+    assert.deepStrictEqual(deps.map((d: any) => d.name), ['Administration Department', 'Finance'], 'only active departments are listed');
+    const a = await svc.create({ name: 'Meeting Room TV', custodian: '  administration department  ' }, ACTOR);
+    assert.strictEqual(a.custodian, 'Administration Department', 'department spelling is stored');
+    assert.ok(a.custodianUserId == null, 'department has no employee account link');
+    const moved = await svc.transfer(a.id, { toLocationId: 'loc-1', custodian: 'finance' }, ACTOR);
+    assert.strictEqual(moved.custodian, 'Finance');
+    assert.ok(moved.custodianUserId == null, 'transfer stores no account link for a department');
+    const updated = await svc.update(a.id, { custodian: 'Administration Department' }, ACTOR);
+    assert.strictEqual(updated.custodian, 'Administration Department');
+    assert.strictEqual(env.assets.get(a.id).custodianUserId ?? null, null);
+    const bulk = await svc.bulkAssign({ assetIds: [a.id], custodian: 'finance' }, ACTOR);
+    assert.strictEqual(bulk.updated, 1);
+    assert.strictEqual(env.assets.get(a.id).custodian, 'Finance');
+    await assert.rejects(
+      () => svc.create({ name: 'Old Dept TV', custodian: 'Old Department' }, ACTOR),
+      /Unknown custodian "Old Department"/,
+      'inactive department is refused',
+    );
+  });
+
   await test('two active users with the same full name keep the picked account id', async () => {
     const { svc, env } = makeSvc();
     const a = await svc.create({ name: 'Dup PC 1', custodian: 'Aung Aung', custodianUserId: 'user-4' }, ACTOR);
@@ -1187,10 +1234,11 @@ async function main() {
       'CSV Bad,IT Equipment,Head Office,Nobody',
       'CSV Good,IT Equipment,Head Office,u aung',
       'CSV Employee,IT Equipment,Head Office,kyaw kyaw',
+      'CSV Department,IT Equipment,Head Office,administration department',
     ].join('\n');
     const res = await svc.importCsv({ buffer: Buffer.from(csv), originalname: 'test.csv' }, { dryRun: true }, ACTOR);
-    assert.strictEqual(res.total, 3);
-    assert.strictEqual(res.valid, 2);
+    assert.strictEqual(res.total, 4);
+    assert.strictEqual(res.valid, 3);
     assert.strictEqual(res.failed, 1);
     assert.ok(res.errors.some((e) => e.row === 2 && e.column === 'custodian' && /Unknown custodian/.test(e.message)));
     assert.strictEqual(res.imported, 0, 'dry-run writes nothing');

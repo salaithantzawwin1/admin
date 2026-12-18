@@ -11,7 +11,7 @@ import { usePrCurrency } from '../util/pricing';
 import { toast } from '../components/Toast';
 import { NavGlyph } from '../components/NavIcons';
 import { ZoomableImage } from '../components/ZoomableImage';
-import { CustodianPicker, type DirectoryUser } from '../components/CustodianPicker';
+import { CustodianPicker, type DirectoryUser, type DirectoryDepartment } from '../components/CustodianPicker';
 import { useLatestRequest } from '../util/latestRequest';
 
 interface AssetRow {
@@ -440,6 +440,7 @@ export default function Assets() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
   const [custodians, setCustodians] = useState<Custodian[]>([]);
+  const [departments, setDepartments] = useState<DirectoryDepartment[]>([]);
   const [suppliers, setSuppliers] = useState<{ id: string; name: string }[]>([]);
   const [employees, setEmployees] = useState<DirectoryUser[]>([]);
   // tabs (URL-driven, same pattern as Inventory / Meeting Rooms); the setup tab
@@ -703,12 +704,13 @@ export default function Assets() {
   const loadPickers = useCallback(async () => {
     const still = pickersLatest.begin();
     try {
-      const [cats, locs, custs, sups, users] = await Promise.all([
+      const [cats, locs, custs, depts, sups, users] = await Promise.all([
         // /assets/categories carries each category's specification fields, so
         // the form can ask the right questions as soon as one is picked
         api<Category[]>('/assets/categories'),
         api<Location[]>('/procurement/asset-locations'),
         api<Custodian[]>('/assets/custodians'),
+        api<DirectoryDepartment[]>('/assets/departments').catch(() => [] as DirectoryDepartment[]),
         api<{ items?: { id: string; name: string }[] } | { id: string; name: string }[]>('/suppliers?pageSize=200').catch(() => [] as { id: string; name: string }[]),
         api<DirectoryUser[]>('/users/directory').catch(() => [] as DirectoryUser[]),
       ]);
@@ -716,6 +718,7 @@ export default function Assets() {
       setCategories(cats);
       setLocations(locs);
       setCustodians(custs);
+      setDepartments(depts);
       setSuppliers(Array.isArray(sups) ? sups : (sups.items ?? []));
       setEmployees(users);
     } catch {
@@ -1355,12 +1358,12 @@ export default function Assets() {
                     <td className="px-4 py-3 min-w-[200px]">
                       <Input
                         list={`custodians-${r.id}`}
-                        placeholder="Search employee name or username"
+                        placeholder="Search employee or department"
                         value={d.custodian}
                         onChange={(e) => setReviewDrafts((s) => ({ ...s, [r.id]: { ...d, custodian: e.target.value } }))}
                       />
                       <datalist id={`custodians-${r.id}`}>
-                        {[...custodians.map((c) => c.name), ...employees.map((u) => u.fullName)]
+                        {[...custodians.map((c) => c.name), ...departments.map((d) => d.name), ...employees.map((u) => u.fullName)]
                           .filter((v, i, a) => a.findIndex((x) => x.toLowerCase() === v.toLowerCase()) === i)
                           .sort((a, b) => a.localeCompare(b))
                           .map((name) => <option key={name} value={name} />)}
@@ -1460,11 +1463,12 @@ export default function Assets() {
                     id="asset-field-custodian"
                     users={employees}
                     custodians={custodians}
+                    departments={departments}
                     value={form.custodian}
                     valueUserId={form.custodianUserId}
                     onChange={(name, userId) => setForm({ ...form, custodian: name, custodianUserId: userId ?? '' })}
                   />
-                  <p className="text-[11px] text-gray-400 mt-1">Type to search an AMS employee (name or username) or pick from the custodian list.</p>
+                  <p className="text-[11px] text-gray-400 mt-1">Type to search an AMS employee (name or username), a department, or pick from the custodian list.</p>
                 </div>
               </div>
               {!form.categoryId && (
@@ -2100,11 +2104,12 @@ export default function Assets() {
                 id="bulk-custodian"
                 users={employees}
                 custodians={custodians}
+                departments={departments}
                 value={bulkAssign.custodian}
                 valueUserId={bulkAssign.custodianUserId}
                 onChange={(name, userId) => setBulkAssign({ ...bulkAssign, custodian: name, custodianUserId: userId ?? '' })}
                 noneLabel="— keep current —"
-                placeholder="Search employee (leave empty to keep current)…"
+                placeholder="Search employee or department (leave empty to keep current)…"
               />
             </div>
             <div>
@@ -2145,11 +2150,12 @@ export default function Assets() {
                 id="transfer-custodian"
                 users={employees}
                 custodians={custodians}
+                departments={departments}
                 value={transfer.custodian}
                 valueUserId={transfer.custodianUserId}
                 onChange={(name, userId) => setTransfer({ ...transfer, custodian: name, custodianUserId: userId ?? '' })}
                 noneLabel="— keep current —"
-                placeholder="Search employee (leave empty to keep current)…"
+                placeholder="Search employee or department (leave empty to keep current)…"
               />
             </div>
             <div>
