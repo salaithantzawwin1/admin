@@ -1486,7 +1486,7 @@ export default function Assets() {
                     {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                   </Select>
                 </div>
-                <div className="sm:col-span-2">
+                <div>
                   <label htmlFor="asset-field-custodian" className="block text-xs font-medium text-gray-500 mb-1">Custodian</label>
                   <CustodianPicker
                     id="asset-field-custodian"
