@@ -765,11 +765,13 @@ async function main() {
 
   await test('CSV carries the specifications with their labels', async () => {
     const { svc } = makeSvc();
-    await svc.create({ name: 'Printer X', categoryId: 'cat-1', specs: { connection: 'Wi-Fi', ram: '16GB' } }, ACTOR);
+    await svc.create({ name: 'Printer X', categoryId: 'cat-1', specs: { connection: 'Wi-Fi', ram: '16GB' }, purchaseCost: 1000, residualValue: 200, condition: 'USED', invoiceRef: 'INV-9' }, ACTOR);
     const csv = await svc.csv();
     const [head, row] = csv.split('\n');
     assert.ok(head.includes('Specifications'), 'the sheet has a specifications column');
     assert.ok(row.includes('Connection: Wi-Fi') && row.includes('RAM: 16GB'), `labels must be readable, got ${row}`);
+    assert.ok(head.includes('Condition') && head.includes('Invoice / PO ref') && head.includes('Residual value'), 'new asset fields are exported');
+    assert.ok(row.includes('USED') && row.includes('INV-9') && row.includes('200.00'), `new fields must be in the row, got ${row}`);
   });
 
   await test('DTO: SetupNameDto accepts {name} and rejects empty / extra props', async () => {
@@ -1156,6 +1158,8 @@ async function main() {
     env.assets.get(a.id).custodian = 'Old Department';
     const saved = await svc.update(a.id, { custodian: 'Old Department', name: 'Legacy PC 2' }, ACTOR);
     assert.strictEqual(saved.custodian, 'Old Department');
+    const savedWithNullId = await svc.update(a.id, { custodian: 'Old Department', custodianUserId: null, name: 'Legacy PC 3' }, ACTOR);
+    assert.strictEqual(savedWithNullId.custodian, 'Old Department', 'frontend edit sends custodianUserId null');
     await assert.rejects(() => svc.update(a.id, { custodian: 'New Unknown' }, ACTOR), /Unknown custodian/);
   });
 

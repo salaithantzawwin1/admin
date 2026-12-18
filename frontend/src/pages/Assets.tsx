@@ -1461,6 +1461,7 @@ export default function Assets() {
                     users={employees}
                     custodians={custodians}
                     value={form.custodian}
+                    valueUserId={form.custodianUserId}
                     onChange={(name, userId) => setForm({ ...form, custodian: name, custodianUserId: userId ?? '' })}
                   />
                   <p className="text-[11px] text-gray-400 mt-1">Type to search an AMS employee (name or username) or pick from the custodian list.</p>
@@ -2100,6 +2101,7 @@ export default function Assets() {
                 users={employees}
                 custodians={custodians}
                 value={bulkAssign.custodian}
+                valueUserId={bulkAssign.custodianUserId}
                 onChange={(name, userId) => setBulkAssign({ ...bulkAssign, custodian: name, custodianUserId: userId ?? '' })}
                 noneLabel="— keep current —"
                 placeholder="Search employee (leave empty to keep current)…"
@@ -2144,6 +2146,7 @@ export default function Assets() {
                 users={employees}
                 custodians={custodians}
                 value={transfer.custodian}
+                valueUserId={transfer.custodianUserId}
                 onChange={(name, userId) => setTransfer({ ...transfer, custodian: name, custodianUserId: userId ?? '' })}
                 noneLabel="— keep current —"
                 placeholder="Search employee (leave empty to keep current)…"

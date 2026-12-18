@@ -30,6 +30,7 @@ export function CustodianPicker({
   users,
   custodians,
   value,
+  valueUserId,
   onChange,
   placeholder = 'Search employee by name or username…',
   allowNone = true,
@@ -41,6 +42,7 @@ export function CustodianPicker({
   users: DirectoryUser[];
   custodians: MasterCustodian[];
   value: string;
+  valueUserId?: string | null;
   onChange: (name: string, userId: string | null) => void;
   placeholder?: string;
   allowNone?: boolean;
@@ -56,25 +58,38 @@ export function CustodianPicker({
 
   const options = useMemo(() => {
     const byKey = new Map<string, Option>();
-    for (const c of custodians) {
-      const k = c.name.trim().toLowerCase();
-      if (k) byKey.set(k, { name: c.name.trim(), source: 'master' });
+    const userNames = new Set<string>();
+    // keep every employee account, even when two people share a fullName
+    for (const u of users) {
+      const name = u.fullName.trim();
+      const k = name.toLowerCase();
+      if (!k) continue;
+      userNames.add(k);
+      byKey.set(`user:${u.id}`, { name, username: u.username, userId: u.id, source: 'user' });
     }
     // employee accounts win on a name clash — they carry the username hint
-    for (const u of users) {
-      const k = u.fullName.trim().toLowerCase();
-      if (k) byKey.set(k, { name: u.fullName.trim(), username: u.username, userId: u.id, source: 'user' });
+    for (const c of custodians) {
+      const name = c.name.trim();
+      const k = name.toLowerCase();
+      if (!k || userNames.has(k)) continue;
+      byKey.set(`master:${k}`, { name, source: 'master' });
     }
     // a stored value that is no longer in either list stays selectable
     const cur = value.trim();
-    if (cur && !byKey.has(cur.toLowerCase())) byKey.set(cur.toLowerCase(), { name: cur, source: 'master' });
-    return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name));
+    if (cur && ![...byKey.values()].some((o) => o.name.toLowerCase() === cur.toLowerCase())) {
+      byKey.set(`legacy:${cur.toLowerCase()}`, { name: cur, source: 'master' });
+    }
+    return [...byKey.values()].sort(
+      (a, b) => a.name.localeCompare(b.name) || (a.username ?? '').localeCompare(b.username ?? ''),
+    );
   }, [users, custodians, value]);
 
   const needle = q.trim().toLowerCase();
   const shown = needle
     ? options.filter((o) => o.name.toLowerCase().includes(needle) || (o.username ?? '').toLowerCase().includes(needle))
     : options;
+  const isSelected = (o: Option) =>
+    o.userId ? o.userId === (valueUserId ?? '') : !valueUserId && o.name === value;
 
   useEffect(() => {
     if (!open) return;
@@ -156,11 +171,11 @@ export function CustodianPicker({
           )}
           {shown.map((o) => (
             <button
-              key={`${o.source}:${o.name}`}
+              key={`${o.source}:${o.userId ?? o.name}`}
               type="button"
               role="option"
-              aria-selected={o.name === value}
-              className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-gray-50 ${o.name === value ? 'bg-amber-50' : ''}`}
+              aria-selected={isSelected(o)}
+              className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-gray-50 ${isSelected(o) ? 'bg-amber-50' : ''}`}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => pick(o.name, o.userId ?? null)}
             >

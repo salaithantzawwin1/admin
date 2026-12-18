@@ -449,7 +449,7 @@ export class AssetsService {
     // (an unchanged legacy value stays saveable so old rows can still be edited)
     let nextCustodian: string | null | undefined = undefined;
     let nextCustodianUserId: string | null | undefined = undefined;
-    if (data.custodianUserId && data.custodianUserId !== null) {
+    if (data.custodianUserId) {
       const resolved = await this.resolveCustodian(data.custodian, data.custodianUserId);
       nextCustodian = resolved.name;
       nextCustodianUserId = resolved.userId;
@@ -458,7 +458,7 @@ export class AssetsService {
       if (!raw) {
         nextCustodian = null;
         nextCustodianUserId = null;
-      } else if (raw === (asset.custodian ?? '').trim() && data.custodianUserId === undefined) {
+      } else if (raw === (asset.custodian ?? '').trim() && data.custodianUserId == null) {
         nextCustodian = raw;
         nextCustodianUserId = undefined;
       } else {
@@ -1416,7 +1416,7 @@ export class AssetsService {
     const esc = (v: unknown) => {
       return csvCell(v);
     };
-    const lines = ['Asset Code,Name,Category,Specifications,Brand,Model,Serial,Custodian,Location,Status,Purchase Date,Cost MMK,Acquired via'];
+    const lines = ['Asset Code,Name,Category,Specifications,Brand,Model,Serial,Custodian,Location,Status,Purchase Date,Cost MMK,Acquired via,Condition,Invoice / PO ref,Residual value'];
     for (const a of rows) {
       lines.push([
         a.assetCode, a.name, a.category?.name ?? '', this.specsText(a.category?.specFields, a.specs),
@@ -1425,6 +1425,9 @@ export class AssetsService {
         a.purchaseDate ? a.purchaseDate.toISOString().slice(0, 10) : '',
         a.purchaseCost != null ? a.purchaseCost.toFixed(2) : '',
         a.poItems.map((p) => p.purchaseOrder.poNumber).join('; '),
+        a.condition ?? '',
+        a.invoiceRef ?? '',
+        a.residualValue != null ? a.residualValue.toFixed(2) : '',
       ].map(esc).join(','));
     }
     return lines.join('\n');

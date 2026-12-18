@@ -467,7 +467,6 @@ export class ReportsService {
     const rows = assets.map((a) => {
       const cost = a.purchaseCost == null ? null : Number(a.purchaseCost);
       const residualValue = a.residualValue == null ? 0 : Number(a.residualValue);
-      const depreciable = cost === null ? null : Math.max(0, cost - residualValue);
       const life = a.usefulLifeYears && a.usefulLifeYears > 0 ? a.usefulLifeYears : null;
       let ageYears: number | null = null;
       let dueDate: Date | null = null;
@@ -483,7 +482,7 @@ export class ReportsService {
         daysToDue = Math.ceil((dueDate.getTime() - now.getTime()) / 86400000);
       }
       if (cost !== null && life) {
-        const base = depreciable ?? cost;
+        const base = Math.max(0, cost - residualValue);
         annualDepreciation = round2(base / life);
         const elapsed = rawAge === null ? 0 : Math.max(0, Math.min(life, rawAge));
         accumulatedDepreciation = round2(Math.min(base, base * (elapsed / life)));
