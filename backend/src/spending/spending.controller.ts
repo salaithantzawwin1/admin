@@ -31,6 +31,8 @@ export class SpendEntryDto {
   };
   /** Standalone vehicle fuel fill: { vehicleId, litres?, odometerKm? }. Amount + paidFrom stay at top level. */
   @IsOptional() @IsObject() fuel?: { vehicleId?: string; litres?: number; odometerKm?: number };
+  /** Standalone vehicle repair: { vehicleId, odometerKm? }. Amount + paidFrom stay at top level. */
+  @IsOptional() @IsObject() repair?: { vehicleId?: string; odometerKm?: number };
   /** Stock taken from the store: [{ itemId, quantity }]. */
   @IsOptional() @IsArray() stockLines?: { itemId: string; quantity: number }[];
   /** Bought into the store: [{ itemId, quantity, unitPrice }]. */

@@ -47,11 +47,12 @@ interface EntryRow {
   payment?: { id: string; paymentNumber: string; invoiceId: string } | null;
 }
 
-type PresetId = 'general' | 'fuel' | 'service' | 'purchase' | 'issue';
+type PresetId = 'general' | 'fuel' | 'repair' | 'service' | 'purchase' | 'issue';
 
 const PRESETS: { id: PresetId; label: string; hint: string }[] = [
   { id: 'general', label: 'General spend', hint: 'Money out, with an optional asset charge.' },
   { id: 'fuel', label: 'Vehicle fuel fill', hint: "Writes the money and the car's fuel record together." },
+  { id: 'repair', label: 'Vehicle repair', hint: "Writes the money and the car's repair record together." },
   { id: 'service', label: 'Machine service', hint: 'Money out plus a service log on the asset — counted once.' },
   { id: 'purchase', label: 'Stock purchase', hint: 'Direct buy into the store (no PO / goods receipt). The stock rises.' },
   { id: 'issue', label: 'Stock issue', hint: 'Stock already paid for goes onto an asset — no money now.' },
@@ -63,7 +64,7 @@ interface SpendResult {
   maintenance: { id: string; code: string } | null;
   stock: { itemCode: string; quantity: number; balanceAfter: number }[];
   purchases: { itemCode: string; quantity: number; balanceAfter: number }[];
-  fuelFill: { id: string; vehicleId: string; amount: string; litres: string | null } | null;
+  fuelFill: { id: string; vehicleId: string; amount: string; litres: string | null; type?: string } | null;
   total: number;
 }
 
@@ -266,6 +267,8 @@ export default function Spending() {
   const pickedBill = invoiceId ? bills.find((b) => b.id === invoiceId) : undefined;
   const invoiceOver = Boolean(pickedBill) && !usingStock && !usingPurchase && amount > (pickedBill?.balance ?? 0);
   const logFuel = preset === 'fuel';
+  const logRepair = preset === 'repair';
+  const logVehicleExpense = logFuel || logRepair;
   const logService = preset === 'service';
 
   const addLine = () => {
@@ -298,7 +301,7 @@ export default function Spending() {
     setError('');
     if (p !== 'issue') setStockLines([]);
     if (p !== 'purchase') setPurchaseLines([]);
-    if (p === 'fuel') setForm((f) => ({ ...f, assetId: '' }));
+    if (p === 'fuel' || p === 'repair') setForm((f) => ({ ...f, assetId: '' }));
   };
 
   const resetForm = () => {
@@ -376,7 +379,7 @@ export default function Spending() {
       payee: form.payee.trim() || undefined,
       paidFrom: form.paidFrom,
       // a fuel fill is charged to the car, not to an asset - never send both
-      assetId: logFuel ? undefined : form.assetId || undefined,
+      assetId: logVehicleExpense ? undefined : form.assetId || undefined,
       accountId: form.accountId || undefined,
       supplierId: supplierId || undefined,
     };
@@ -387,6 +390,12 @@ export default function Spending() {
         odometerKm: form.odometerKm === '' ? undefined : Number(form.odometerKm),
       };
     }
+    if (logRepair && form.vehicleId) {
+      body.repair = {
+        vehicleId: form.vehicleId,
+        odometerKm: form.odometerKm === '' ? undefined : Number(form.odometerKm),
+      };
+    }
     if (usingStock) {
       body.stockLines = stockLines;
     } else if (usingPurchase) {
@@ -394,9 +403,9 @@ export default function Spending() {
       if (amount > 0) body.amount = amount;
     } else {
       body.amount = amount;
-      if (!logFuel) body.costKind = form.costKind;
+      if (!logVehicleExpense) body.costKind = form.costKind;
     }
-    if (logService && form.assetId && !logFuel) {
+    if (logService && form.assetId && !logVehicleExpense) {
       body.maintenance = {
         type: form.serviceType,
         problem: form.problem.trim() || undefined,
@@ -415,7 +424,7 @@ export default function Spending() {
     if (err && !isDuplicateError(err)) throw err;
   };
 
-  const ready = (logFuel
+  const ready = (logVehicleExpense
     ? !!form.vehicleId && amount > 0
     : form.assetId
       ? usingStock || amount > 0
@@ -423,8 +432,8 @@ export default function Spending() {
 
   /** Why Record spend is still disabled — one plain sentence, shown next to the button. */
   const missing = !ready
-    ? logFuel
-      ? !form.vehicleId ? 'Pick the vehicle to continue.' : 'Enter the amount spent on the fuel.'
+    ? logVehicleExpense
+      ? !form.vehicleId ? 'Pick the vehicle to continue.' : 'Enter the amount spent.'
       : usingStock && !form.assetId
         ? 'Pick an asset — stock can only be issued to one.'
         : 'Enter an amount, or add stock from the store below.'
@@ -442,6 +451,8 @@ export default function Spending() {
   }
   if (logFuel && form.vehicleId) {
     summary.push(`Fuel fill${litres > 0 ? ` — ${litres.toLocaleString()} L` : ''} for ${vehicle?.vehicleNo ?? 'the car'}${form.odometerKm ? ` @ ${Number(form.odometerKm).toLocaleString()} km` : ''}`);
+  } else if (logRepair && form.vehicleId) {
+    summary.push(`Vehicle repair for ${vehicle?.vehicleNo ?? 'the car'}${form.odometerKm ? ` @ ${Number(form.odometerKm).toLocaleString()} km` : ''}`);
   } else if (form.assetId && amount > 0 && !usingStock && !usingPurchase) {
     summary.push(`Asset cost (${form.costKind}) on ${asset?.assetCode ?? 'the asset'}`);
   }
@@ -473,7 +484,9 @@ export default function Spending() {
             Recorded
           </h3>
           <ul className="text-sm text-emerald-900/90 space-y-1 pl-7">
-            {result.fuelFill && <li>Fuel fill — {result.fuelFill.litres != null ? `${Number(result.fuelFill.litres).toLocaleString()} L · ` : ''}{Number(result.fuelFill.amount).toLocaleString()} {currency}</li>}
+            {result.fuelFill && (result.fuelFill.type === 'REPAIR'
+              ? <li>Vehicle repair — {Number(result.fuelFill.amount).toLocaleString()} {currency}</li>
+              : <li>Fuel fill — {result.fuelFill.litres != null ? `${Number(result.fuelFill.litres).toLocaleString()} L · ` : ''}{Number(result.fuelFill.amount).toLocaleString()} {currency}</li>)}
             {result.pettyCash && <li>Petty cash EXPENSE <span className="font-mono font-medium">{result.pettyCash.code}</span> — {Number(result.pettyCash.amount).toLocaleString()} {currency}</li>}
             {result.assetCost && <li>Asset cost row — {result.assetCost.kind}, {Number(result.assetCost.amount).toLocaleString()} {currency}</li>}
             {result.maintenance && <li>Service log <span className="font-mono font-medium">{result.maintenance.code}</span></li>}
@@ -778,7 +791,7 @@ export default function Spending() {
               <FieldLabel>Kind of spend</FieldLabel>
               <Select
                 value={form.costKind}
-                disabled={usingStock || usingPurchase || logFuel || !form.assetId}
+                disabled={usingStock || usingPurchase || logVehicleExpense || !form.assetId}
                 onChange={(e) => setForm({ ...form, costKind: e.target.value })}
               >
                 {COST_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
@@ -786,7 +799,7 @@ export default function Spending() {
             </div>
           </div>
 
-          {!form.assetId && amount > 0 && !logFuel && !usingStock && !usingPurchase && (
+          {!form.assetId && amount > 0 && !logVehicleExpense && !usingStock && !usingPurchase && (
             <p className="text-xs text-gray-500 mt-2">
               No asset chosen — the money goes to petty cash only. Pick a machine to put it on its cost history.
             </p>
@@ -794,12 +807,12 @@ export default function Spending() {
 
           {/* vehicle fuel fill — one entry writes the money AND the fill */}
           {vehicles.length > 0 && (
-            <div className={`mt-4 rounded-lg border p-3 transition-colors ${logFuel ? 'border-gold/70 bg-gold/5' : 'border-gray-200'}`}>
+            <div className={`mt-4 rounded-lg border p-3 transition-colors ${logVehicleExpense ? 'border-gold/70 bg-gold/5' : 'border-gray-200'}`}>
               <p className="text-sm font-medium text-gray-700">
-                Fuel fill for a vehicle{' '}
-                <span className="text-xs font-normal text-gray-400">no trip needed — writes the petty cash expense and the car's fuel record together</span>
+                {logRepair ? 'Repair for a vehicle' : 'Fuel fill for a vehicle'}{' '}
+                <span className="text-xs font-normal text-gray-400">no trip needed — writes the petty cash expense and the car's {logRepair ? 'repair' : 'fuel'} record together</span>
               </p>
-              {logFuel && (
+              {logVehicleExpense && (
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-3">
                   <div>
                     <FieldLabel required>Vehicle</FieldLabel>
@@ -811,15 +824,17 @@ export default function Spending() {
                       <p className="text-[11px] leading-tight text-gray-400 mt-1">On the clock now: {vehicle.currentMileage.toLocaleString()} km.</p>
                     )}
                   </div>
-                  <div>
-                    <FieldLabel>Litres</FieldLabel>
-                    <Input type="number" inputMode="decimal" min={0} step="0.01" placeholder="e.g. 20" value={form.litres} onChange={(e) => setForm({ ...form, litres: e.target.value })} describe="Optional — needed for price per litre and km/L." />
-                  </div>
-                  <div className="md:col-span-2">
+                  {logFuel && (
+                    <div>
+                      <FieldLabel>Litres</FieldLabel>
+                      <Input type="number" inputMode="decimal" min={0} step="0.01" placeholder="e.g. 20" value={form.litres} onChange={(e) => setForm({ ...form, litres: e.target.value })} describe="Optional — needed for price per litre and km/L." />
+                    </div>
+                  )}
+                  <div className={logFuel ? 'md:col-span-2' : 'md:col-span-3'}>
                     <FieldLabel>Odometer (km)</FieldLabel>
                     <Input type="number" inputMode="numeric" min={0} step="1" placeholder="e.g. 342030" value={form.odometerKm} onChange={(e) => setForm({ ...form, odometerKm: e.target.value })} describe="Optional — the reading on the dash now. The distance since the last fill and its km/L come from this; leave blank if you do not know it." />
                   </div>
-                  {litres > 0 && amount > 0 && (
+                  {logFuel && litres > 0 && amount > 0 && (
                     <p className="md:col-span-4 text-xs text-gray-600">
                       Price per litre: <span className="font-semibold text-gray-800">{Math.round(amount / litres).toLocaleString()} {currency}/L</span>
                     </p>

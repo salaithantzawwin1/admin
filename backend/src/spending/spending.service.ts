@@ -73,7 +73,7 @@ export class SpendingService {
       throw new ForbiddenException('Inventory rights (inventory.manage) are needed to move stock in a spend entry');
     }
     if (parts.fuel && !(mine.includes(PERMISSIONS.FLEET_MANAGE) || mine.includes(PERMISSIONS.PETTYCASH_MANAGE))) {
-      throw new ForbiddenException('Fleet rights (fleet.manage) are needed to record a vehicle fuel fill');
+      throw new ForbiddenException('Fleet rights (fleet.manage) are needed to record a vehicle expense');
     }
   }
 
@@ -91,7 +91,7 @@ export class SpendingService {
     data: {
       date: Date; paidFrom: string; amount: number; payee?: string;
       description?: string; accountId?: string; purchaseLines?: { itemId: string; quantity: number; unitPrice?: number }[];
-      fuel?: { vehicleId?: string; litres?: number; odometerKm?: number } | null;
+      fuel?: { vehicleId?: string; litres?: number; odometerKm?: number; kind?: 'FUEL' | 'REPAIR' } | null;
       stockLines?: { itemId: string; quantity: number }[];
       assetId?: string;
       /** a service log rides on this entry: a repeat is reported as a service record */
@@ -106,9 +106,10 @@ export class SpendingService {
     const sameDay = { date: { gte: dayStart, lt: dayEnd } };
 
     if (data.fuel?.vehicleId) {
+      const kind = data.fuel.kind === 'REPAIR' ? 'REPAIR' : 'FUEL';
       const litres = data.fuel.litres != null ? Number(data.fuel.litres) : null;
       const fills = await this.prisma.carExpense.findMany({
-        where: { vehicleId: data.fuel.vehicleId, type: 'FUEL', tripId: null, expenseDate: sameDay.date },
+        where: { vehicleId: data.fuel.vehicleId, type: kind, tripId: null, expenseDate: sameDay.date },
         select: { id: true, amount: true, litres: true, odometerKm: true, expenseDate: true },
       });
       const hit = fills.find((f) =>
@@ -116,9 +117,10 @@ export class SpendingService {
         (litres == null ? f.litres == null : f.litres != null && Number(f.litres) === litres) &&
         (data.fuel?.odometerKm == null || f.odometerKm == null || f.odometerKm === data.fuel.odometerKm));
       if (hit) {
+        const label = kind === 'REPAIR' ? 'repair' : 'fuel fill';
         throw new ConflictException(
-          `This fuel fill looks already recorded: ${data.amount.toLocaleString()} on ${data.date.toISOString().slice(0, 10)}` +
-          `${litres != null ? `, ${litres} L` : ''} for this vehicle. If it is a genuinely separate fill, submit again with "allowDuplicate": true.`,
+          `This ${label} looks already recorded: ${data.amount.toLocaleString()} on ${data.date.toISOString().slice(0, 10)}` +
+          `${litres != null ? `, ${litres} L` : ''} for this vehicle. If it is a genuinely separate entry, submit again with "allowDuplicate": true.`,
         );
       }
       return;
@@ -191,6 +193,8 @@ export class SpendingService {
     maintenance?: { type?: string; problem?: string; workDone?: string; nextDueDate?: string };
     /** Standalone vehicle fuel fill in the same entry: vehicleId required, litres + odometerKm optional. */
     fuel?: { vehicleId?: string; litres?: number; odometerKm?: number };
+    /** Standalone vehicle repair in the same entry: vehicleId required, odometerKm optional. */
+    repair?: { vehicleId?: string; odometerKm?: number };
     stockLines?: { itemId: string; quantity: number }[];
     /** Bought into the store this time: [{ itemId, quantity, unitPrice }]. */
     purchaseLines?: { itemId: string; quantity: number; unitPrice?: number }[];
@@ -200,25 +204,35 @@ export class SpendingService {
   }, actor: Actor) {
     const stockLines = Array.isArray(data.stockLines) ? data.stockLines : [];
     const fuel = data.fuel && typeof data.fuel === 'object' ? data.fuel : null;
+    const repair = data.repair && typeof data.repair === 'object' ? data.repair : null;
+    // One vehicle expense per entry: either a fuel fill or a repair, never both.
+    const vehicleExpense = fuel
+      ? { ...fuel, kind: 'FUEL' as const }
+      : repair
+        ? { ...repair, kind: 'REPAIR' as const, litres: undefined }
+        : null;
     const purchaseLines = Array.isArray(data.purchaseLines) ? data.purchaseLines : [];
     const amount = Number(data.amount ?? 0);
     const paidFrom = String(data.paidFrom ?? 'PETTY_CASH').toUpperCase();
     if (!['PETTY_CASH', 'OTHER'].includes(paidFrom)) {
       throw new BadRequestException('paidFrom must be PETTY_CASH or OTHER');
     }
-    if (fuel && stockLines.length) {
-      throw new BadRequestException('A fuel fill cannot be combined with stock from the store — record the fuel on its own entry');
+    if (vehicleExpense && stockLines.length) {
+      throw new BadRequestException('A vehicle expense cannot be combined with stock from the store — record it on its own entry');
     }
-    if (fuel && purchaseLines.length) {
-      throw new BadRequestException('Buying stock and filling fuel are separate entries — record the purchase, then the fuel fill');
+    if (vehicleExpense && purchaseLines.length) {
+      throw new BadRequestException('Buying stock and recording a vehicle expense are separate entries — record the purchase, then the vehicle expense');
     }
-    if (fuel) {
-      if (!fuel.vehicleId) throw new BadRequestException('Pick the vehicle the fuel went into');
-      if (!amount || !(amount > 0)) throw new BadRequestException('Enter the amount spent on the fuel');
-      if (fuel.litres != null && (!Number.isFinite(Number(fuel.litres)) || Number(fuel.litres) <= 0)) {
+    if (fuel && repair) {
+      throw new BadRequestException('Record either a fuel fill or a repair, not both');
+    }
+    if (vehicleExpense) {
+      if (!vehicleExpense.vehicleId) throw new BadRequestException('Pick the vehicle');
+      if (!amount || !(amount > 0)) throw new BadRequestException('Enter the amount spent');
+      if (vehicleExpense.kind === 'FUEL' && vehicleExpense.litres != null && (!Number.isFinite(Number(vehicleExpense.litres)) || Number(vehicleExpense.litres) <= 0)) {
         throw new BadRequestException('Litres must be a positive number');
       }
-      if (fuel.odometerKm != null && (!Number.isInteger(fuel.odometerKm) || fuel.odometerKm < 0)) {
+      if (vehicleExpense.odometerKm != null && (!Number.isInteger(vehicleExpense.odometerKm) || vehicleExpense.odometerKm < 0)) {
         throw new BadRequestException('Odometer must be a whole number of kilometres');
       }
     }
@@ -249,7 +263,7 @@ export class SpendingService {
     await this.assertPartPermissions(actor, {
       pettyCash: paidFrom === 'PETTY_CASH' && money > 0,
       stock: stockLines.length > 0 || purchaseLines.length > 0,
-      fuel: !!fuel,
+      fuel: !!vehicleExpense,
     });
 
     // references are resolved up front so a bad id fails before anything is written
@@ -271,21 +285,22 @@ export class SpendingService {
       supplierName = supplier.name;
     }
     let fuelVehicle: { id: string; vehicleNo: string; currentMileage: number } | null = null;
-    if (fuel) {
+    if (vehicleExpense) {
       fuelVehicle = await this.prisma.vehicle.findUnique({
-        where: { id: fuel.vehicleId },
+        where: { id: vehicleExpense.vehicleId },
         select: { id: true, vehicleNo: true, currentMileage: true },
       });
-      if (!fuelVehicle) throw new BadRequestException('Unknown vehicle for the fuel fill');
-      if (fuel.odometerKm != null) {
+      if (!fuelVehicle) throw new BadRequestException('Unknown vehicle');
+      // odometer guard only for fuel fills (mileage must not go backwards)
+      if (vehicleExpense.kind === 'FUEL' && vehicleExpense.odometerKm != null) {
         const lastFill = await this.prisma.carExpense.findFirst({
           where: { vehicleId: fuelVehicle.id, type: 'FUEL', tripId: null, odometerKm: { not: null } },
           orderBy: [{ expenseDate: 'desc' }, { createdAt: 'desc' }],
           select: { odometerKm: true, expenseDate: true },
         });
-        if (lastFill?.odometerKm != null && date >= lastFill.expenseDate && fuel.odometerKm < lastFill.odometerKm) {
+        if (lastFill?.odometerKm != null && date >= lastFill.expenseDate && vehicleExpense.odometerKm < lastFill.odometerKm) {
           throw new BadRequestException(
-            `Odometer (${fuel.odometerKm.toLocaleString()} km) is less than the last fuel fill (${lastFill.odometerKm.toLocaleString()} km)`,
+            `Odometer (${vehicleExpense.odometerKm.toLocaleString()} km) is less than the last fuel fill (${lastFill.odometerKm.toLocaleString()} km)`,
           );
         }
       }
@@ -328,7 +343,7 @@ export class SpendingService {
     await this.assertNotDuplicate(
       {
         date, paidFrom, amount, payee: data.payee, description: data.description,
-        accountId: data.accountId, fuel, stockLines, assetId: data.assetId,
+        accountId: data.accountId, fuel: vehicleExpense, stockLines, assetId: data.assetId,
         service: !!data.maintenance, allowDuplicate: data.allowDuplicate,
       },
       { money, purchaseValue, supplierName },
@@ -368,7 +383,7 @@ export class SpendingService {
       }
 
       // 2. attribute the money to the machine (never alongside a stock issue)
-      if (asset && money > 0 && !stockLines.length && !purchaseLines.length && !fuel) {
+      if (asset && money > 0 && !stockLines.length && !purchaseLines.length && !vehicleExpense) {
         out.assetCost = await tx.assetCost.create({
           data: {
             assetId: asset.id,
@@ -385,28 +400,31 @@ export class SpendingService {
         });
       }
 
-      // 2b. the fuel fill itself — a FUEL expense with no trip, so it counts in
-      // fleet expense totals and km/L exactly like a Fleet fuel fill. The
-      // description carries the petty-cash code so the two rows can be traced.
-      if (fuel && fuelVehicle) {
+      // 2b. the vehicle expense itself — a FUEL or REPAIR CarExpense with no
+      // trip, so it counts in fleet expense totals. The description carries
+      // the petty-cash code so the two rows can be traced.
+      if (vehicleExpense && fuelVehicle) {
         const baseDesc = data.description?.trim();
+        const kind = vehicleExpense.kind;
         out.fuelFill = await tx.carExpense.create({
           data: {
             vehicleId: fuelVehicle.id,
             tripId: null,
-            type: 'FUEL',
+            type: kind,
             amount: new Prisma.Decimal(money),
-            litres: fuel.litres != null ? new Prisma.Decimal(Number(fuel.litres)) : null,
-            odometerKm: fuel.odometerKm ?? null,
+            litres: kind === 'FUEL' && vehicleExpense.litres != null ? new Prisma.Decimal(Number(vehicleExpense.litres)) : null,
+            odometerKm: vehicleExpense.odometerKm ?? null,
             description: baseDesc
               ? baseDesc
-              : `Fuel — ${fuelVehicle.vehicleNo}${pcCode ? ` · ${pcCode}` : ''}`,
+              : kind === 'FUEL'
+                ? `Fuel — ${fuelVehicle.vehicleNo}${pcCode ? ` · ${pcCode}` : ''}`
+                : `Repair — ${fuelVehicle.vehicleNo}${pcCode ? ` · ${pcCode}` : ''}`,
             expenseDate: date,
             createdById: actor.userId,
           },
         });
-        if (fuel.odometerKm != null && fuel.odometerKm > (fuelVehicle.currentMileage ?? 0)) {
-          await tx.vehicle.update({ where: { id: fuelVehicle.id }, data: { currentMileage: fuel.odometerKm } });
+        if (vehicleExpense.odometerKm != null && vehicleExpense.odometerKm > (fuelVehicle.currentMileage ?? 0)) {
+          await tx.vehicle.update({ where: { id: fuelVehicle.id }, data: { currentMileage: vehicleExpense.odometerKm } });
         }
       }
 
@@ -514,7 +532,7 @@ export class SpendingService {
         amount: money, paidFrom, pettyCashCode: pcCode, assetCode: asset?.assetCode ?? null,
         costKind: amount > 0 && !stockLines.length ? costKind : null,
         maintenanceCode: mrcCode, stock: result.stock, purchases: result.purchases,
-        fuelVehicleNo: fuelVehicle?.vehicleNo ?? null, fuelLitres: fuel?.litres ?? null,
+        fuelVehicleNo: fuelVehicle?.vehicleNo ?? null, fuelLitres: vehicleExpense?.litres ?? null,
         description: data.description ?? null,
       },
     });
