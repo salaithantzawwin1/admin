@@ -89,6 +89,7 @@ function makeEnv(opts: {
     { id: 'user-1', fullName: 'Aung Aung', username: 'aungaung', status: 'ACTIVE' },
     { id: 'user-2', fullName: 'Kyaw Kyaw', username: 'kyawkyaw', status: 'ACTIVE' },
     { id: 'user-3', fullName: 'Disabled User', username: 'disabled', status: 'DISABLED' },
+    { id: 'user-4', fullName: 'Aung Aung', username: 'aungaung2', status: 'ACTIVE' },
   ];
   let setupSeq = 0;
   const setupModel = (store: Map<string, any>): any => ({
@@ -1128,6 +1129,22 @@ async function main() {
       /Unknown custodian "Disabled User"/,
       'disabled account is not accepted',
     );
+  });
+
+  await test('two active users with the same full name keep the picked account id', async () => {
+    const { svc, env } = makeSvc();
+    const a = await svc.create({ name: 'Dup PC 1', custodian: 'Aung Aung', custodianUserId: 'user-4' }, ACTOR);
+    assert.strictEqual(a.custodian, 'Aung Aung');
+    assert.strictEqual(a.custodianUserId, 'user-4', 'second same-name account id is stored');
+    const b = await svc.create({ name: 'Dup PC 2', custodian: 'Aung Aung', custodianUserId: 'user-1' }, ACTOR);
+    assert.strictEqual(b.custodianUserId, 'user-1', 'first same-name account id is stored');
+    const moved = await svc.transfer(a.id, { toLocationId: 'loc-1', custodian: 'Aung Aung', custodianUserId: 'user-1' }, ACTOR);
+    assert.strictEqual(moved.custodianUserId, 'user-1', 'transfer stores the picked account id');
+    const updated = await svc.update(b.id, { custodian: 'Aung Aung', custodianUserId: 'user-4' }, ACTOR);
+    assert.strictEqual(updated.custodianUserId, 'user-4', 'update stores the picked account id');
+    const bulk = await svc.bulkAssign({ assetIds: [a.id], custodian: 'Aung Aung', custodianUserId: 'user-4' }, ACTOR);
+    assert.strictEqual(bulk.updated, 1);
+    assert.strictEqual(env.assets.get(a.id).custodianUserId, 'user-4', 'bulk assign stores the picked account id');
   });
 
   await test('condition, invoice ref, residual value and disposal approver are saved and validated', async () => {
