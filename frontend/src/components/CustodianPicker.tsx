@@ -1,0 +1,178 @@
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Input } from './ui';
+
+export interface DirectoryUser {
+  id: string;
+  fullName: string;
+  username: string;
+}
+
+interface MasterCustodian {
+  id: string;
+  name: string;
+}
+
+interface Option {
+  name: string;
+  username?: string;
+  source: 'user' | 'master';
+}
+
+/**
+ * Searchable custodian field: pick an active AMS employee account (type a
+ * name or username) or a Custodian master-list entry. The stored value stays
+ * the plain name string, so existing assets, reports and CSV export do not
+ * change.
+ */
+export function CustodianPicker({
+  id,
+  users,
+  custodians,
+  value,
+  onChange,
+  placeholder = 'Search employee by name or username…',
+  allowNone = true,
+  noneLabel = '— none —',
+  error,
+  describe,
+}: {
+  id?: string;
+  users: DirectoryUser[];
+  custodians: MasterCustodian[];
+  value: string;
+  onChange: (name: string) => void;
+  placeholder?: string;
+  allowNone?: boolean;
+  noneLabel?: string;
+  error?: string;
+  describe?: string;
+}) {
+  const listId = useId();
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const [dropUp, setDropUp] = useState(false);
+
+  const options = useMemo(() => {
+    const byKey = new Map<string, Option>();
+    for (const c of custodians) {
+      const k = c.name.trim().toLowerCase();
+      if (k) byKey.set(k, { name: c.name.trim(), source: 'master' });
+    }
+    // employee accounts win on a name clash — they carry the username hint
+    for (const u of users) {
+      const k = u.fullName.trim().toLowerCase();
+      if (k) byKey.set(k, { name: u.fullName.trim(), username: u.username, source: 'user' });
+    }
+    // a stored value that is no longer in either list stays selectable
+    const cur = value.trim();
+    if (cur && !byKey.has(cur.toLowerCase())) byKey.set(cur.toLowerCase(), { name: cur, source: 'master' });
+    return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [users, custodians, value]);
+
+  const needle = q.trim().toLowerCase();
+  const shown = needle
+    ? options.filter((o) => o.name.toLowerCase().includes(needle) || (o.username ?? '').toLowerCase().includes(needle))
+    : options;
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) {
+        setOpen(false);
+        setQ('');
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [open]);
+
+  const pick = (name: string) => {
+    onChange(name);
+    setQ('');
+    setOpen(false);
+  };
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <Input
+        id={id}
+        value={open ? q : value}
+        placeholder={placeholder}
+        autoComplete="off"
+        role="combobox"
+        aria-expanded={open}
+        aria-autocomplete="list"
+        aria-controls={listId}
+        onFocus={() => {
+          const rect = wrapRef.current?.getBoundingClientRect();
+          setDropUp(!!rect && window.innerHeight - rect.bottom < 260 && rect.top > 260);
+          setQ('');
+          setOpen(true);
+        }}
+        onBlur={(e) => {
+          if (!wrapRef.current?.contains(e.relatedTarget as Node)) {
+            setOpen(false);
+            setQ('');
+          }
+        }}
+        onChange={(e) => {
+          setOpen(true);
+          setQ(e.target.value);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            setOpen(false);
+            setQ('');
+          } else if (e.key === 'Enter' && open && needle) {
+            e.preventDefault();
+            if (shown[0]) pick(shown[0].name);
+          }
+        }}
+        error={error}
+        describe={describe}
+      />
+      {open && (
+        <div
+          id={listId}
+          role="listbox"
+          className={`absolute left-0 right-0 z-40 max-h-56 overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg ${dropUp ? 'bottom-full mb-1' : 'mt-1'}`}
+        >
+          {allowNone && (
+            <button
+              type="button"
+              role="option"
+              aria-selected={!value}
+              className="flex w-full items-center px-3 py-2 text-left text-sm text-gray-500 hover:bg-gray-50"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => pick('')}
+            >
+              {noneLabel}
+            </button>
+          )}
+          {shown.length === 0 && (
+            <div className="px-3 py-3 text-xs text-gray-400">No employee or custodian matches “{q}”.</div>
+          )}
+          {shown.map((o) => (
+            <button
+              key={`${o.source}:${o.name}`}
+              type="button"
+              role="option"
+              aria-selected={o.name === value}
+              className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-gray-50 ${o.name === value ? 'bg-amber-50' : ''}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => pick(o.name)}
+            >
+              <span className="min-w-0 truncate text-gray-800">{o.name}</span>
+              {o.username ? (
+                <span className="ml-auto shrink-0 font-mono text-[11px] text-gray-400">{o.username}</span>
+              ) : (
+                <span className="ml-auto shrink-0 text-[10px] text-gray-400">master list</span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -11,6 +11,7 @@ import { usePrCurrency } from '../util/pricing';
 import { toast } from '../components/Toast';
 import { NavGlyph } from '../components/NavIcons';
 import { ZoomableImage } from '../components/ZoomableImage';
+import { CustodianPicker, type DirectoryUser } from '../components/CustodianPicker';
 import { useLatestRequest } from '../util/latestRequest';
 
 interface AssetRow {
@@ -433,6 +434,7 @@ export default function Assets() {
   const [locations, setLocations] = useState<Location[]>([]);
   const [custodians, setCustodians] = useState<Custodian[]>([]);
   const [suppliers, setSuppliers] = useState<{ id: string; name: string }[]>([]);
+  const [employees, setEmployees] = useState<DirectoryUser[]>([]);
   // tabs (URL-driven, same pattern as Inventory / Meeting Rooms); the setup tab
   // is admin-only, so a stale ?tab=setup URL falls back to the register
   const [searchParams, setSearchParams] = useSearchParams();
@@ -694,19 +696,21 @@ export default function Assets() {
   const loadPickers = useCallback(async () => {
     const still = pickersLatest.begin();
     try {
-      const [cats, locs, custs, sups] = await Promise.all([
+      const [cats, locs, custs, sups, users] = await Promise.all([
         // /assets/categories carries each category's specification fields, so
         // the form can ask the right questions as soon as one is picked
         api<Category[]>('/assets/categories'),
         api<Location[]>('/procurement/asset-locations'),
         api<Custodian[]>('/assets/custodians'),
         api<{ items?: { id: string; name: string }[] } | { id: string; name: string }[]>('/suppliers?pageSize=200').catch(() => [] as { id: string; name: string }[]),
+        api<DirectoryUser[]>('/users/directory').catch(() => [] as DirectoryUser[]),
       ]);
       if (!still()) return;
       setCategories(cats);
       setLocations(locs);
       setCustodians(custs);
       setSuppliers(Array.isArray(sups) ? sups : (sups.items ?? []));
+      setEmployees(users);
     } catch {
       // pickers degrade to empty — the form still works without them
     }
@@ -1333,12 +1337,15 @@ export default function Assets() {
                     <td className="px-4 py-3 min-w-[200px]">
                       <Input
                         list={`custodians-${r.id}`}
-                        placeholder="Person / department"
+                        placeholder="Search employee name or username"
                         value={d.custodian}
                         onChange={(e) => setReviewDrafts((s) => ({ ...s, [r.id]: { ...d, custodian: e.target.value } }))}
                       />
                       <datalist id={`custodians-${r.id}`}>
-                        {custodians.map((c) => <option key={c.id} value={c.name} />)}
+                        {[...custodians.map((c) => c.name), ...employees.map((u) => u.fullName)]
+                          .filter((v, i, a) => a.findIndex((x) => x.toLowerCase() === v.toLowerCase()) === i)
+                          .sort((a, b) => a.localeCompare(b))
+                          .map((name) => <option key={name} value={name} />)}
                       </datalist>
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
@@ -1381,16 +1388,6 @@ export default function Assets() {
               <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-2">Basic details</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="asset-field-name" className="block text-xs font-medium text-gray-500 mb-1">Name *</label>
-                  <Input
-                    id="asset-field-name"
-                    value={form.name}
-                    error={formErrors.name}
-                    onChange={(e) => { setForm({ ...form, name: e.target.value }); clearFormError('name'); }}
-                    placeholder="e.g. Dell OptiPlex 7090"
-                  />
-                </div>
-                <div>
                   <label htmlFor="asset-field-category" className="block text-xs font-medium text-gray-500 mb-1">Category</label>
                   <Select
                     id="asset-field-category"
@@ -1409,6 +1406,16 @@ export default function Assets() {
                     <option value="">— none —</option>
                     {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </Select>
+                </div>
+                <div>
+                  <label htmlFor="asset-field-name" className="block text-xs font-medium text-gray-500 mb-1">Name *</label>
+                  <Input
+                    id="asset-field-name"
+                    value={form.name}
+                    error={formErrors.name}
+                    onChange={(e) => { setForm({ ...form, name: e.target.value }); clearFormError('name'); }}
+                    placeholder="e.g. Dell OptiPlex 7090"
+                  />
                 </div>
                 <div>
                   <label htmlFor="asset-field-code" className="block text-xs font-medium text-gray-500 mb-1">Asset code</label>
@@ -1431,16 +1438,14 @@ export default function Assets() {
                 </div>
                 <div className="sm:col-span-2">
                   <label htmlFor="asset-field-custodian" className="block text-xs font-medium text-gray-500 mb-1">Custodian</label>
-                  <Select id="asset-field-custodian" value={form.custodian} onChange={(e) => setForm({ ...form, custodian: e.target.value })}>
-                    <option value="">— none —</option>
-                    {/* a value that left the master list stays selectable, so saving
-                        never silently rewrites the row it came from */}
-                    {form.custodian && !custodians.some((c) => c.name === form.custodian) && (
-                      <option value={form.custodian}>{form.custodian}</option>
-                    )}
-                    {custodians.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
-                  </Select>
-                  <p className="text-[11px] text-gray-400 mt-1">Add people to this list in the Asset Setup (New) tab.</p>
+                  <CustodianPicker
+                    id="asset-field-custodian"
+                    users={employees}
+                    custodians={custodians}
+                    value={form.custodian}
+                    onChange={(name) => setForm({ ...form, custodian: name })}
+                  />
+                  <p className="text-[11px] text-gray-400 mt-1">Type to search an AMS employee (name or username) or pick from the custodian list.</p>
                 </div>
               </div>
               {!form.categoryId && (
@@ -2039,11 +2044,16 @@ export default function Assets() {
               Each selected asset gets its own TRANSFER movement. DISPOSED and LOST assets cannot be assigned.
             </p>
             <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Custodian</label>
-              <Select value={bulkAssign.custodian} onChange={(e) => setBulkAssign({ ...bulkAssign, custodian: e.target.value })}>
-                <option value="">— keep current —</option>
-                {custodians.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
-              </Select>
+              <label htmlFor="bulk-custodian" className="block text-xs font-medium text-gray-500 mb-1">Custodian</label>
+              <CustodianPicker
+                id="bulk-custodian"
+                users={employees}
+                custodians={custodians}
+                value={bulkAssign.custodian}
+                onChange={(name) => setBulkAssign({ ...bulkAssign, custodian: name })}
+                noneLabel="— keep current —"
+                placeholder="Search employee (leave empty to keep current)…"
+              />
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-500 mb-1">New location</label>
@@ -2078,14 +2088,16 @@ export default function Assets() {
               </Select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Custodian</label>
-              <Select value={transfer.custodian} onChange={(e) => setTransfer({ ...transfer, custodian: e.target.value })}>
-                <option value="">— keep current —</option>
-                {transfer.custodian && !custodians.some((c) => c.name === transfer.custodian) && (
-                  <option value={transfer.custodian}>{transfer.custodian}</option>
-                )}
-                {custodians.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
-              </Select>
+              <label htmlFor="transfer-custodian" className="block text-xs font-medium text-gray-500 mb-1">Custodian</label>
+              <CustodianPicker
+                id="transfer-custodian"
+                users={employees}
+                custodians={custodians}
+                value={transfer.custodian}
+                onChange={(name) => setTransfer({ ...transfer, custodian: name })}
+                noneLabel="— keep current —"
+                placeholder="Search employee (leave empty to keep current)…"
+              />
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-500 mb-1">Note</label>

@@ -84,6 +84,12 @@ function makeEnv(opts: {
       ['cust-2', { id: 'cust-2', name: 'U Kyaw' }],
     ]),
   };
+  // AMS employee accounts available to the custodian picker / validation
+  const directoryUsers = [
+    { id: 'user-1', fullName: 'Aung Aung', username: 'aungaung', status: 'ACTIVE' },
+    { id: 'user-2', fullName: 'Kyaw Kyaw', username: 'kyawkyaw', status: 'ACTIVE' },
+    { id: 'user-3', fullName: 'Disabled User', username: 'disabled', status: 'DISABLED' },
+  ];
   let setupSeq = 0;
   const setupModel = (store: Map<string, any>): any => ({
     findUnique: async ({ where }: any) => {
@@ -272,6 +278,23 @@ function makeEnv(opts: {
     assetCategory: setupModel(setupStores.assetCategory),
     location: setupModel(setupStores.location),
     custodian: setupModel(setupStores.custodian),
+    user: {
+      findMany: async ({ where }: any = {}) =>
+        directoryUsers
+          .filter((u) => (where?.status ? u.status === where.status : true))
+          .map((u) => ({ fullName: u.fullName })),
+      findFirst: async ({ where }: any) => {
+        const want = where?.fullName?.equals;
+        const row = directoryUsers.find((u) =>
+          (where?.status ? u.status === where.status : true) &&
+          (want == null ||
+            (where?.fullName?.mode === 'insensitive'
+              ? u.fullName.toLowerCase() === String(want).toLowerCase()
+              : u.fullName === want)),
+        );
+        return row ? { fullName: row.fullName } : null;
+      },
+    },
     purchaseRequestItem: { count: async () => opts.prRefs ?? 0 },
     invoiceItem: { count: async () => opts.invRefs ?? 0 },
     purchaseOrderItem: {
@@ -1078,6 +1101,23 @@ async function main() {
     assert.strictEqual(cleared.custodian, null, 'custodian can be cleared');
   });
 
+  await test('active AMS employee fullName is accepted as custodian; disabled accounts are refused', async () => {
+    const { svc } = makeSvc();
+    const a = await svc.create({ name: 'PC Emp', custodian: '  aung aung  ' }, ACTOR);
+    assert.strictEqual(a.custodian, 'Aung Aung', 'employee fullName spelling is stored');
+    const moved = await svc.transfer(a.id, { toLocationId: 'loc-1', custodian: 'KYAW KYAW' }, ACTOR);
+    assert.strictEqual(moved.custodian, 'Kyaw Kyaw', 'transfer accepts an employee account');
+    const updated = await svc.update(a.id, { custodian: 'kyaw kyaw' }, ACTOR);
+    assert.strictEqual(updated.custodian, 'Kyaw Kyaw', 'update accepts an employee account');
+    const bulk = await svc.bulkAssign({ assetIds: [a.id], custodian: 'aung aung' }, ACTOR);
+    assert.strictEqual(bulk.updated, 1);
+    await assert.rejects(
+      () => svc.create({ name: 'Y', custodian: 'Disabled User' }, ACTOR),
+      /Unknown custodian "Disabled User"/,
+      'disabled account is not accepted',
+    );
+  });
+
   await test('legacy custodian not in the master list stays saveable when unchanged', async () => {
     const { svc, env } = makeSvc();
     const a = await svc.create({ name: 'Legacy PC' }, ACTOR);
@@ -1087,16 +1127,17 @@ async function main() {
     await assert.rejects(() => svc.update(a.id, { custodian: 'New Unknown' }, ACTOR), /Unknown custodian/);
   });
 
-  await test('CSV import dry-run flags an unknown custodian and accepts a valid one', async () => {
+  await test('CSV import dry-run flags an unknown custodian and accepts master list + active employees', async () => {
     const { svc } = makeSvc();
     const csv = [
       'name,category,location,custodian',
       'CSV Bad,IT Equipment,Head Office,Nobody',
       'CSV Good,IT Equipment,Head Office,u aung',
+      'CSV Employee,IT Equipment,Head Office,kyaw kyaw',
     ].join('\n');
     const res = await svc.importCsv({ buffer: Buffer.from(csv), originalname: 'test.csv' }, { dryRun: true }, ACTOR);
-    assert.strictEqual(res.total, 2);
-    assert.strictEqual(res.valid, 1);
+    assert.strictEqual(res.total, 3);
+    assert.strictEqual(res.valid, 2);
     assert.strictEqual(res.failed, 1);
     assert.ok(res.errors.some((e) => e.row === 2 && e.column === 'custodian' && /Unknown custodian/.test(e.message)));
     assert.strictEqual(res.imported, 0, 'dry-run writes nothing');

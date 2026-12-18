@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, forwardRef } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, UserStatus } from '@prisma/client';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
@@ -345,7 +345,8 @@ export class AssetsService {
     if (data.purchaseCost !== undefined && data.purchaseCost !== null && data.purchaseCost < 0) {
       throw new BadRequestException('Purchase cost must be non-negative');
     }
-    // P12 — a non-blank custodian must come from the Custodian master list
+    // P12 — a non-blank custodian must be a master-list entry or an active
+    // AMS employee account
     const custodian = data.custodian?.trim() ? await this.assertCustodianName(data.custodian) : undefined;
 
     const asset = await this.prisma.asset.create({
@@ -620,15 +621,24 @@ export class AssetsService {
     return updated;
   }
 
-  /** §11.2 — a non-blank custodian must exist in the Custodian master list. */
+  /**
+   * §11.2 — a non-blank custodian must be a Custodian master-list entry or an
+   * active AMS employee account (matched by fullName, case-insensitive). The
+   * matched spelling (master row name / user fullName) is what gets stored.
+   */
   private async assertCustodianName(name: string): Promise<string> {
     const trimmed = name.trim();
     const row = await this.prisma.custodian.findFirst({
       where: { name: { equals: trimmed, mode: 'insensitive' } },
       select: { name: true },
     });
-    if (!row) throw new BadRequestException(`Unknown custodian "${trimmed}"`);
-    return row.name;
+    if (row) return row.name;
+    const user = await this.prisma.user.findFirst({
+      where: { status: UserStatus.ACTIVE, fullName: { equals: trimmed, mode: 'insensitive' } },
+      select: { fullName: true },
+    });
+    if (user) return user.fullName;
+    throw new BadRequestException(`Unknown custodian "${trimmed}"`);
   }
 
   /**
@@ -1357,10 +1367,11 @@ export class AssetsService {
       'purchasedate', 'purchasecost', 'usefullifeyears', 'depreciationmethod', 'warrantyuntil',
       'status', 'description',
     ];
-    const [categories, locations, custodians] = await Promise.all([
+    const [categories, locations, custodians, users] = await Promise.all([
       this.prisma.assetCategory.findMany(),
       this.prisma.location.findMany(),
       this.prisma.custodian.findMany(),
+      this.prisma.user.findMany({ where: { status: UserStatus.ACTIVE }, select: { fullName: true } }),
     ]);
     // spec headers any category knows (by key or label) — the rest is a warning
     const specHeaderIds = new Set<string>();
@@ -1410,13 +1421,16 @@ export class AssetsService {
         if (!loc) rowErrors.push({ column: 'location', message: `Unknown location "${locName}"` });
         else locationId = loc.id;
       }
-      // P12 — custodian must be in the master list (master spelling is kept)
+      // P12 — custodian must be in the master list or an active AMS employee
+      // account (the matched spelling is kept)
       let custodianName: string | undefined;
       const custName = cell('custodian');
       if (custName) {
         const cust = custodians.find((c) => c.name.trim().toLowerCase() === custName.toLowerCase());
-        if (!cust) rowErrors.push({ column: 'custodian', message: `Unknown custodian "${custName}"` });
-        else custodianName = cust.name;
+        const user = users.find((u) => u.fullName.trim().toLowerCase() === custName.toLowerCase());
+        if (cust) custodianName = cust.name;
+        else if (user) custodianName = user.fullName;
+        else rowErrors.push({ column: 'custodian', message: `Unknown custodian "${custName}"` });
       }
 
       const codeRaw = cell('assetcode');
