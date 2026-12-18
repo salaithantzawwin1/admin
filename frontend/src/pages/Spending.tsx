@@ -614,10 +614,50 @@ export default function Spending() {
               {stockError && <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{stockError}</div>}
               {stockLoading ? (
                 <Empty label="Loading..." />
-              ) : stockSpending ? (
-                <pre className="text-xs overflow-auto max-h-96 bg-gray-50 p-3 rounded">{JSON.stringify(stockSpending, null, 2)}</pre>
-              ) : (
+              ) : !stockSpending ? (
                 <Empty label="No stock spending data" />
+              ) : (
+                <>
+                  <Table head={['CODE', 'ITEM', 'UNIT', 'QTY', 'COST', 'AVG / UNIT']}>
+                    {(stockSpending.items ?? []).length === 0 ? (
+                      <tr><td colSpan={6}><Empty label="No purchases in this period" /></td></tr>
+                    ) : (
+                      <>
+                        {(stockSpending.items ?? []).map((it: any) => (
+                          <tr key={it.itemId ?? it.code} className="hover:bg-gray-50/60">
+                            <td className="px-4 py-2.5 font-medium text-gray-900">{it.code}</td>
+                            <td className="px-4 py-2.5">{it.name}</td>
+                            <td className="px-4 py-2.5">{it.unit}</td>
+                            <td className="px-4 py-2.5 text-right tabular-nums">{Number(it.qty).toLocaleString()}</td>
+                            <td className="px-4 py-2.5 text-right tabular-nums">{Number(it.cost).toLocaleString()} {currency}</td>
+                            <td className="px-4 py-2.5 text-right tabular-nums">{it.avgUnitPrice != null ? Number(it.avgUnitPrice).toLocaleString() : '—'}</td>
+                          </tr>
+                        ))}
+                        <tr className="font-semibold bg-gray-50">
+                          <td className="px-4 py-2.5" colSpan={3}>Total</td>
+                          <td className="px-4 py-2.5 text-right tabular-nums">{Number((stockSpending.items ?? []).reduce((s: any, i: any) => s + Number(i.qty || 0), 0)).toLocaleString()}</td>
+                          <td className="px-4 py-2.5 text-right tabular-nums">{Number(stockSpending.total ?? 0).toLocaleString()} {currency}</td>
+                          <td className="px-4 py-2.5" />
+                        </tr>
+                      </>
+                    )}
+                  </Table>
+                  {(stockSpending.suppliers ?? []).length > 0 && (
+                    <>
+                      <h3 className="text-sm font-semibold text-gray-700 mt-4 mb-2">By supplier</h3>
+                      <Table head={['SUPPLIER', 'QTY', 'COST', 'AVG / UNIT']}>
+                        {(stockSpending.suppliers ?? []).map((s: any, idx: number) => (
+                          <tr key={idx} className="hover:bg-gray-50/60">
+                            <td className="px-4 py-2.5">{s.supplier ?? '—'}</td>
+                            <td className="px-4 py-2.5 text-right tabular-nums">{Number(s.qty).toLocaleString()}</td>
+                            <td className="px-4 py-2.5 text-right tabular-nums">{Number(s.cost).toLocaleString()} {currency}</td>
+                            <td className="px-4 py-2.5 text-right tabular-nums">{s.avgUnitPrice != null ? Number(s.avgUnitPrice).toLocaleString() : '—'}</td>
+                          </tr>
+                        ))}
+                      </Table>
+                    </>
+                  )}
+                </>
               )}
             </>
           )}
