@@ -782,6 +782,7 @@ model Attachment {
   manualSectionId String? @db.Uuid // User Manual screenshot (embedded in the page body)
   rfqId          String?  @db.Uuid // RFQ record paper (P3-2, Req 9)
   quotationId    String?  @db.Uuid // one vendor quotation's paper (P3-2, Req 9)
+  assetId        String?  @db.Uuid // asset invoice/bill paper
 
   filename       String
   storedName     String   @unique
@@ -796,6 +797,7 @@ model Attachment {
   manualSection ManualSection?  @relation(fields: [manualSectionId], references: [id], onDelete: Cascade)
   rfq          QuotationRequest? @relation("RfqAttachments", fields: [rfqId], references: [id], onDelete: Cascade)
   quotation    Quotation?        @relation("QuotationAttachments", fields: [quotationId], references: [id], onDelete: Cascade)
+  asset        Asset?            @relation("AssetAttachments", fields: [assetId], references: [id], onDelete: Cascade)
   uploadedBy   User             @relation("Attachments", fields: [uploadedById], references: [id])
   /// VMS §6.2 — a document record points at its file; the FK lives on
   /// vehicle_documents, so request/announcement attachments are unaffected.
@@ -808,6 +810,7 @@ model Attachment {
   @@index([manualSectionId])
   @@index([rfqId])
   @@index([quotationId])
+  @@index([assetId])
   @@map("attachments")
 }
 
@@ -2054,6 +2057,7 @@ model Asset {
   attachedAccessories AssetAccessory[] @relation("AssetAttachedAccessories")
   /// Where this asset itself is attached (the peripheral's side of the link)
   accessoryOf         AssetAccessory[] @relation("AssetAccessoryOf")
+  attachments         Attachment[]    @relation("AssetAttachments")
 
   @@index([categoryId])
   @@index([locationId])

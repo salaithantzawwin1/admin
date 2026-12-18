@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, getToken, hasPermission } from '../api';
 import { Badge, Button, Card, Empty, Input, PageHeader, Select, Textarea } from '../components/ui';
 import { Modal } from '../components/Modal';
+import { AttachmentPanel } from '../components/AttachmentPanel';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { fmtDate } from '../util/yangonTime';
 import { moneyLabel, usePrCurrency } from '../util/pricing';
@@ -516,10 +517,13 @@ export default function Invoices() {
             </div>
 
             <div className={detailTab === 'attachments' ? 'space-y-3' : 'hidden'}>
-              <InvoiceAttachments
-                invoiceId={detail.id}
-                status={detail.status}
+              <AttachmentPanel
+                listUrl={`/attachments/invoice/${detail.id}`}
+                uploadUrl={`/api/attachments/upload?invoiceId=${detail.id}`}
                 canAttach={canUseAttachments}
+                canRemove={canUseAttachments && detail.status !== 'POSTED'}
+                title="Bill attachments"
+                emptyText="No bill attached yet — add the vendor's bill photo or PDF."
                 onChanged={async () => {
                   const still = detailLatest.begin();
                   const r = await api<Invoice>(`/invoices/${detail.id}`);

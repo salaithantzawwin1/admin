@@ -5,6 +5,7 @@ import { api, hasPermission, getToken } from '../api';
 import { PageHeader, Card, Button, Input, Select, Table, Empty, Badge } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { AttachmentPanel } from '../components/AttachmentPanel';
 import { AssetSetupTab } from '../components/AssetSetupTab';
 import { categorySegment } from '../util/assetCode';
 import { usePrCurrency } from '../util/pricing';
@@ -449,6 +450,7 @@ export default function Assets() {
   const [custodians, setCustodians] = useState<Custodian[]>([]);
   const [departments, setDepartments] = useState<DirectoryDepartment[]>([]);
   const [suppliers, setSuppliers] = useState<{ id: string; name: string }[]>([]);
+  const [supplierSearch, setSupplierSearch] = useState('');
   const [employees, setEmployees] = useState<DirectoryUser[]>([]);
   // tabs (URL-driven, same pattern as Inventory / Meeting Rooms); the setup tab
   // is admin-only, so a stale ?tab=setup URL falls back to the register
@@ -812,6 +814,7 @@ export default function Assets() {
 
   const closeForm = () => {
     setForm(null);
+    setSupplierSearch('');
     setFormErrors({});
     setError(null);
     setSavingForm(false);
@@ -1668,12 +1671,21 @@ export default function Assets() {
                 </div>
                 <div>
                   <label htmlFor="asset-field-supplier" className="block text-xs font-medium text-gray-500 mb-1">Supplier</label>
+                  <Input
+                    id="asset-field-supplier-search"
+                    value={supplierSearch}
+                    onChange={(e) => setSupplierSearch(e.target.value)}
+                    placeholder="Type to search supplier name…"
+                    className="mb-1"
+                  />
                   <Select id="asset-field-supplier" value={form.supplierId} onChange={(e) => setForm({ ...form, supplierId: e.target.value })}>
                     <option value="">— none —</option>
                     {form.supplierId && !suppliers.some((s) => s.id === form.supplierId) && (
                       <option value={form.supplierId}>{form.supplierId}</option>
                     )}
-                    {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    {suppliers
+                      .filter((s) => !supplierSearch.trim() || s.name.toLowerCase().includes(supplierSearch.trim().toLowerCase()))
+                      .map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                   </Select>
                 </div>
                 <div>
@@ -1837,6 +1849,13 @@ export default function Assets() {
             </div>
           ) : null}
           {detail.description && <p className="text-sm text-gray-600 mb-4">{detail.description}</p>}
+          <AttachmentPanel
+            listUrl={`/attachments/asset/${detail.id}`}
+            uploadUrl={`/api/attachments/upload?assetId=${detail.id}`}
+            canAttach={hasPermission('attachments.use')}
+            title="Invoice / bill attachments"
+            emptyText="No bill attached yet — add the vendor's bill photo or PDF."
+          />
 
           </div>
 

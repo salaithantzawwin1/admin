@@ -63,6 +63,7 @@ export class AttachmentsService {
     manualSectionId?: string,
     rfqId?: string,
     quotationId?: string,
+    assetId?: string,
   ) {
     if (!file) throw new BadRequestException('No file provided');
     if (!ALLOWED_MIME.includes(file.mimetype)) throw new BadRequestException(`File type not allowed: ${file.mimetype}`);
@@ -85,7 +86,7 @@ export class AttachmentsService {
         throw new BadRequestException('The image header could not be read');
       }
     }
-    const owners = [requestId, announcementId, invoiceId, manualSectionId, rfqId, quotationId].filter(Boolean);
+    const owners = [requestId, announcementId, invoiceId, manualSectionId, rfqId, quotationId, assetId].filter(Boolean);
     if (owners.length > 1) {
       throw new BadRequestException('An attachment belongs to one owner only — a request, an announcement, an invoice or an RFQ/quotation');
     }
@@ -156,6 +157,11 @@ export class AttachmentsService {
       await this.assertQuotationPapersMutable(quotationId);
     }
 
+    if (assetId) {
+      const asset = await this.prisma.asset.findUnique({ where: { id: assetId }, select: { id: true } });
+      if (!asset) throw new NotFoundException('Asset not found');
+    }
+
     this.ensureDir();
     const ext = EXT_BY_MIME[file.mimetype] ?? '.bin';
     const storedName = `${crypto.randomUUID()}${ext}`;
@@ -169,6 +175,7 @@ export class AttachmentsService {
         manualSectionId,
         rfqId,
         quotationId,
+        assetId,
         filename: file.originalname || storedName,
         storedName,
         mimeType: file.mimetype,
@@ -182,7 +189,7 @@ export class AttachmentsService {
       action: 'ATTACHMENT_UPLOADED',
       module: 'ATTACHMENTS',
       recordId: attachment.id,
-      newValue: { filename: attachment.filename, requestId, announcementId, invoiceId, manualSectionId, rfqId, quotationId },
+      newValue: { filename: attachment.filename, requestId, announcementId, invoiceId, manualSectionId, rfqId, quotationId, assetId },
     });
 
     return attachment;
@@ -222,6 +229,9 @@ export class AttachmentsService {
       const canRead =
         (await this.permissions.userHas(userId, 'procurement.read')) ||
         (await this.permissions.userHas(userId, 'procurement.manage'));
+      if (!canRead) throw new ForbiddenException('No access to this attachment');
+    } else if (attachment.assetId) {
+      const canRead = await this.permissions.userHas(userId, 'assets.read');
       if (!canRead) throw new ForbiddenException('No access to this attachment');
     } else if (attachment.manualSectionId) {
       // User Manual screenshots: reading the manual needs no permission
@@ -328,6 +338,11 @@ export class AttachmentsService {
       if (!invoiceEditor) throw new ForbiddenException('Not allowed to remove this invoice attachment');
     }
 
+    if (attachment.assetId) {
+      sharedEditor = await this.permissions.userHas(userId, 'attachments.use');
+      if (!sharedEditor) throw new ForbiddenException('Not allowed to remove this asset attachment');
+    }
+
     if (attachment.rfqId || attachment.quotationId) {
       // RFQ papers are a shared procurement record, like bill papers: any
       // attachments.use holder may correct this file (audited below).
@@ -394,6 +409,14 @@ export class AttachmentsService {
       (await this.permissions.userHas(userId, 'invoices.read'));
     if (!canRead) throw new ForbiddenException('No access to this invoice');
     return this.prisma.attachment.findMany({ where: { invoiceId }, orderBy: { createdAt: 'desc' } });
+  }
+
+  async listByAsset(assetId: string, userId: string) {
+    const asset = await this.prisma.asset.findUnique({ where: { id: assetId }, select: { id: true } });
+    if (!asset) throw new NotFoundException('Asset not found');
+    const canRead = await this.permissions.userHas(userId, 'assets.read');
+    if (!canRead) throw new ForbiddenException('No access to this asset');
+    return this.prisma.attachment.findMany({ where: { assetId }, orderBy: { createdAt: 'desc' } });
   }
 
   /** Metadata list for an RFQ's papers (P3-2, Req 9). */

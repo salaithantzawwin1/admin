@@ -28,12 +28,13 @@ export class AttachmentsController {
     @Query('manualSectionId') manualSectionId?: string,
     @Query('rfqId') rfqId?: string,
     @Query('quotationId') quotationId?: string,
+    @Query('assetId') assetId?: string,
   ) {
     if (!file) throw new BadRequestException('No file provided');
     return this.attachments.upload(
       file, requestId || undefined, req.user.id, req.user.username,
       announcementId || undefined, invoiceId || undefined, manualSectionId || undefined,
-      rfqId || undefined, quotationId || undefined,
+      rfqId || undefined, quotationId || undefined, assetId || undefined,
     );
   }
 
@@ -64,6 +65,12 @@ export class AttachmentsController {
   @Get('quotation/:quotationId')
   async listByQuotation(@Param('quotationId') quotationId: string, @Req() req) {
     return this.attachments.listByQuotation(quotationId, req.user.id);
+  }
+
+  /** Metadata list for an asset's bill/supporting papers. */
+  @Get('asset/:assetId')
+  async listByAsset(@Param('assetId') assetId: string, @Req() req) {
+    return this.attachments.listByAsset(assetId, req.user.id);
   }
 
   @Get(':id/download')
