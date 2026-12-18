@@ -89,6 +89,7 @@ GLG ရဲ့ IT Assets ကို `/asset-register` မှာ စနစ်တက
 | 6 | Monitor | မော်နီတာ (တစ်လုံးချင်း) | `MON` | `MON` | `AST-MON-2612-0006` |
 | 7 | Keyboard | ကီးဘုတ် (တစ်ခုချင်း) | `KEY` | `KEY` | `AST-KEY-2612-0007` |
 | 8 | Mouse | မောက်စ် (တစ်ခုချင်း) | `MOU` | `MOU` | `AST-MOU-2612-0008` |
+| 9 | UPS | UPS (Capacity/VA, Battery type) | `UPS` | `UPS` | `AST-UPS-2612-0009` |
 
 - Category နာမည်ကို အင်္ဂလိပ်ဖြင့်သာ ထားပါ။ မြန်မာစာပါလျှင် prefix မထွက်ဘဲ `AST-` သာဖြစ်သွားမည်။
 - လက်ရှိ `Printer` / `Copier` → `PRI` ကို မပြောင်းပါ။
@@ -144,10 +145,20 @@ Field အမျိုးအစား — `text`, `number`, `select` (options စ
 | GPU | text | ဥပမာ Onboard / NVIDIA GTX 1650 |
 | OS | select | Windows 11 / Windows 10 / Linux / မရှိ |
 | Motherboard | text | (optional) |
+| Hostname | text | Computer name (optional) |
+| IP address | text | ကွန်ရက်ချိတ်ထားလျှင် (optional) |
+| MAC address | text | ကွန်ရက်ချိတ်ထားလျှင် (optional) |
 
 ### ၄.၂ Laptop
 
-CPU (text), RAM (select), Storage (text), GPU (text), Screen (select: 13" / 14" / 15.6" / 17"), OS (select).
+CPU (text), RAM (select), Storage (text), GPU (text), Screen (select: 13" / 14" / 15.6" / 17"), OS (select), Hostname (text), IP address (text), MAC address (text) — နောက်ဆုံး ၃ ခု optional။
+
+### ၄.၉ UPS
+
+| Field label | Type | မှတ်ချက် |
+|---|---|---|
+| Capacity / VA | text | ဥပမာ 1000VA / 1500VA |
+| Battery type | text | ဥပမာ Lead-acid / Li-ion |
 
 ### ၄.၃ Server
 
@@ -443,6 +454,18 @@ Desktop Set (လူတစ်ယောက်ထံ ပေးအပ်သည်)
    - Backend `assertCustodianName()` က master list ကိုသာ စစ်နေသဖြင့် active user account ကိုပါ လက်ခံမလား၊ master list ကို user directory မှ sync လုပ်မလား ဆုံးဖြတ်ရန် (D14)။
    - Transfer, Bulk assign, CSV import တို့တွင်လည်း Custodian ကို အလားတူ picker/search ဖြင့် သုံးရန် စဉ်းစားရမည်။
 
+### Phase 5 Follow-up — Asset Fields အသစ် (2026-12-18) — ပြီးပါပြီ (commit `fda88e8`)
+
+1. **Condition — ပြီးပါပြီ**: Asset တွင် `condition` (NEW / USED / REFURBISHED / DAMAGED) သိမ်းသည်။ Edit/New modal Hardware တွင် ရွေးနိုင်သည်။
+2. **Invoice / PO reference — ပြီးပါပြီ**: `invoiceRef` (text) — PO မှ auto-register မဟုတ်ဘဲ ကိုယ်တိုင်ထည့်သော asset အတွက် ဝယ်ယူမှု အထောက်အထား။
+3. **Custodian account ID — ပြီးပါပြီ**: `custodianUserId` (FK `users.id`, SetNull) — CustodianPicker မှ active AMS user ရွေးလျှင် name နှင့်အတူ user id သိမ်းသည်။ Master list name ဆိုလျှင် null။ Backend `resolveCustodian()` က `custodianUserId` → master list → active user fullName အစီအစဉ်ဖြင့် စစ်သည်။ Detail တွင် `@username` ပြသည်။ Create/Update/Transfer/Bulk assign/CSV import အားလုံး ပံ့ပိုးသည်။
+4. **Residual / salvage value — ပြီးပါပြီ**: `residualValue` (Decimal 12,2) — `purchaseCost` ထက် မပိုရ။ Age & depreciation report တွင် (cost − residual) ÷ life × age, စုစုပေါင်း residual အထိသာ; book value က residual အောက် မကျ။ Report table/CSV တွင် Residual column ပါသည်။
+5. **Desktop/Laptop spec fields — ပြီးပါပြီ (Testing data)**: Hostname, IP address, MAC address (text, optional) ကို Testing Desktop/Laptop category specs တွင် ထည့်ထားသည်။
+6. **UPS category — ပြီးပါပြီ (Testing data)**: Testing တွင် UPS category အသစ် (auto code `AST-UPS-…`) နှင့် spec fields Capacity / VA, Battery type (text) ထည့်ထားသည်။
+7. **Disposal Approved by — ပြီးပါပြီ**: `disposalApprovedBy` (text) — Edit modal Status = DISPOSED တွင် သီးခြား Approved by အကွက်; Disposed register table/CSV တွင် “Approved by” column ပါသည်။
+8. **စစ်ဆေးမှု**: Migration `20261218100000_asset_fields`; assets.test.ts 52 passed, asset-reports.test.ts 12 passed; backend/frontend compile PASS; :8030 deploy PASS (gate 104/104, provenance `fda88e8`, SSE). Live API — temp asset ဖန်တီး/စစ်/ဖျက်ပြီး (Condition, Invoice, Residual, Custodian user link, Age report residual math, Disposal Approved by, CSV header, invalid condition/residual validation)။ UI စစ် — New/Edit modal fields (Desktop specs, UPS specs, Approved by), Age & depreciation + Disposed register columns, desktop 1280 + phone 390။
+9. **Prod**: migration + code + Testing category/spec data ကို Prod တွင် မလုပ်ရသေးပါ — user ခွင့်ပြုချက် လိုသည်။
+
 ---
 
 ## ၁၃။ စမ်းသပ်မှုနှင့် Deploy
@@ -513,3 +536,4 @@ Desktop Set (လူတစ်ယောက်ထံ ပေးအပ်သည်)
 | 13 | 2026-12-18 | Phase 5 — New asset modal UI/UX fine tune (Testing) | commit `86e63d5` (server); `Assets.tsx` New/Edit asset modal — form ကို section ခွဲ (Basic details, Specifications, Hardware, Purchase & depreciation; edit တွင် Status), Category မရွေးရင် spec hint ပြ, Category ရွေးလျှင် spec fields (CPU/RAM/Storage/GPU…) ကို Basic details အောက်တွင် ချက်ချင်းပြ, Cancel/Create ကို Modal sticky footer ထဲရွှေ့၍ phone တွင် scroll မလုပ်ဘဲ အမြဲမြင်, required (*) များကို client တွင် စစ်၍ inline error + ပထမ missing field focus/scroll, submit နေစဉ် button disable + Creating…/Saving…, success toast, label htmlFor/id ချိတ်; compile PASS; :8030 deploy PASS (gate 104/104, provenance 86e63d5, SSE); UI စစ် desktop 1280 + phone 390 — sections/spec/required stars မှန်, name မပြည့်မချင်း Create disable, Desktop + name ဖြင့် Create နှိပ်လျှင် CPU/RAM/Storage inline error + CPU focus, POST မသွား, dialog မပိတ်; mobile footer y=731 in view (dialog 63–781), inputs no overflow, page scrollWidth 390 | မလုပ်ရသေး |
 | 14 | 2026-12-18 | Plan update — New Asset modal feedback (Category first, Custodian employee search) | Plan doc only — code မပြင်ရသေး; F1 — Category ကို Name* အရှေ့ရွှေ့ရန် (Asset code/spec fields က Category ပေါ်မူတည်); F2 — Custodian ကို AMS Employee (account) မှ type-and-search (`/users/directory`, EmployeePicker ပုံစံ) ရွေးနိုင်ရန်; D14/D15 Open Decisions ထည့်; implementation ကို Testing တွင် စမ်းပြီးမှ Prod အတွက် စဉ်းစားရန် | မလုပ်ရသေး |
 | 15 | 2026-12-18 | Phase 5 follow-up — Category first + Custodian employee search (Testing) — **ပြီးပါပြီ** | commit `4b8b816` (server); frontend — modal Basic details အစီအစဉ် Category → Name* → Asset code → Location → Custodian; `CustodianPicker.tsx` အသစ် (active AMS employee fullName/username type-and-search + custodian master list + legacy value; dropdown in-view/scrollable; Enter/Esc; clear option) ကို New/Edit asset, Transfer, Bulk assign တွင် သုံး; Needs details datalist တွင် employees ထည့်; `/users/directory` load; backend — `assertCustodianName()` က master list အပြင် active user fullName (case-insensitive) လက်ခံ, CSV import validation တွင်လည်း active users ထည့်; test အသစ် (employee create/update/transfer/bulk-assign, disabled user ငြင်း, CSV employee row) — assets.test.ts 51 passed, 0 failed; backend/frontend compile PASS; :8030 deploy PASS (gate 104/104, provenance 4b8b816, SSE); live API CSV dry-run — Employee (Demo) valid 1, Nobody failed 1, imported 0; UI စစ် desktop 1280 + phone 390 — Category ပထမ, Name* ဒုတိယ, Desktop ရွေးလျှင် AST-DTP preview + Specifications ပေါ်, custodian “employee” → Employee (Demo) employee1, “admin1” → Administration Officer admin1, unfiltered 11 options (employees + Testing — IT master list), mobile dropdown x=28 w=319 bottom=757 above footer, page scrollWidth 390, POST မလုပ်ဘဲ Cancel | မလုပ်ရသေး |
+| 16 | 2026-12-18 | Asset fields အသစ် — Condition, Invoice/PO ref, Custodian account ID, Residual value, Desktop/Laptop network specs, UPS category, Disposal Approved by (Testing) — **ပြီးပါပြီ** | commit `fda88e8` (server); backend — migration `20261218100000_asset_fields` (`condition`, `invoiceRef`, `custodianUserId` FK SetNull, `residualValue`, `disposalApprovedBy`); DTO/validation; `resolveCustodian()` (userId → master list → active user fullName); create/update/transfer/bulk-assign/import CSV + detail `custodianUser`; reports — Age depreciation uses residual (depreciable = cost − residual, book ≥ residual), Residual value column/CSV; Disposed register Approved by column/CSV; tests — assets.test.ts 52 passed, asset-reports.test.ts 12 passed (CSV header/row + residual math); frontend — `CustodianPicker` passes userId, Assets.tsx Condition select, Residual, Invoice/PO ref, Approved by, Custodian account in detail, transfer/bulk userId, AssetReports.tsx Residual + Approved by columns + formula note; backend/frontend compile PASS; :8030 deploy PASS (gate 104/104, provenance `fda88e8`, SSE); Testing data — Desktop/Laptop specs + Hostname/IP address/MAC address, UPS category + Capacity / VA + Battery type; live API — temp asset create/detail/age math (cost 1000, residual 200, life 4, age 2 → annual 200, accum 400, book 600) /dispose/disposed CSV/delete + 400 validation; UI စစ် desktop 1280 — New/Edit modal fields, Desktop specs, UPS specs, Approved by, Age & depreciation + Disposed register tables; phone 390 modal ပုံစံ OK | မလုပ်ရသေး |
