@@ -70,7 +70,8 @@ export class AssetReportsController {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${name}-${new Date().toISOString().slice(0, 10)}.csv"`);
     res.setHeader('Cache-Control', 'no-store');
-    res.send(body);
+    // UTF-8 BOM so Excel opens Myanmar text and numbers correctly.
+    res.send('\uFEFF' + body);
   }
 
   private listFilters(q: Record<string, string | undefined>) {

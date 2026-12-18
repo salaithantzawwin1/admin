@@ -408,7 +408,7 @@ async function main() {
 
   console.log('\n== Phase 5: controller endpoints ==');
 
-  await test('CSV routes set text/csv + dated attachment filename and send the CSV body', async () => {
+  await test('CSV routes set text/csv + dated attachment filename and send BOM + CSV body', async () => {
     const calls: string[] = [];
     const stub: any = {};
     for (const [method, csv] of [
@@ -436,7 +436,7 @@ async function main() {
       assert.strictEqual(res.headers['content-type'], 'text/csv; charset=utf-8');
       assert.strictEqual(res.headers['cache-control'], 'no-store');
       assert.strictEqual(res.headers['content-disposition'], `attachment; filename="${name}-${TODAY}.csv"`);
-      assert.strictEqual(res.body, 'A,B\r\n');
+      assert.strictEqual(res.body, '\uFEFF' + 'A,B\r\n', 'BOM for Excel');
     }
     assert.strictEqual(calls.length, 6, 'every CSV route reached the service');
   });
