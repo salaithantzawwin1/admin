@@ -1319,20 +1319,19 @@ export class FleetService {
 
   /** Global list of standalone vehicle repairs (no trip) across all vehicles. */
   async listAllVehicleRepairs() {
-    const fills = await this.prisma.carExpense.findMany({
+    const rows = await this.prisma.carExpense.findMany({
       where: { type: "REPAIR", tripId: null },
       orderBy: [{ expenseDate: "desc" }, { createdAt: "desc" }],
-      include: { vehicle: { select: { id: true, vehicleNo: true, brandModel: true, currentMileage: true } } },
+      include: { vehicle: { select: { vehicleNo: true } } },
     });
-    return fills.map((f: any) => ({
-      id: f.id,
-      vehicleId: f.vehicleId,
-      vehicleNo: f.vehicle ? f.vehicle.vehicleNo : null,
-      brandModel: f.vehicle ? f.vehicle.brandModel : null,
-      expenseDate: f.expenseDate,
-      amount: Number(f.amount),
-      odometerKm: f.odometerKm != null ? Number(f.odometerKm) : null,
-      description: f.description ?? null,
+    return rows.map((r: any) => ({
+      id: r.id,
+      vehicleId: r.vehicleId,
+      vehicleNo: r.vehicle?.vehicleNo ?? null,
+      expenseDate: r.expenseDate,
+      amount: Number(r.amount),
+      odometerKm: r.odometerKm != null ? Number(r.odometerKm) : null,
+      description: r.description ?? null,
     }));
   }
 
