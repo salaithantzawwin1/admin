@@ -11,6 +11,7 @@ interface View {
   y: number;
 }
 
+
 const clampAbs = (value: number, max: number) => Math.min(max, Math.max(-max, value));
 
 /** Keep the zoomed picture from being dragged completely out of the stage. */
@@ -84,13 +85,30 @@ export function ZoomableImage({
 }: ZoomableImageProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ px: number; py: number; x: number; y: number } | null>(null);
+  const touchesRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{
+    distance: number;
+    midX: number;
+    midY: number;
+    scale: number;
+    x: number;
+    y: number;
+  } | null>(null);
+  const viewRef = useRef<View>({ scale: 1, x: 0, y: 0 });
   const [view, setView] = useState<View>({ scale: 1, x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
 
+  const applyView = (next: View) => {
+    viewRef.current = next;
+    setView(next);
+  };
+
   const reset = () => {
     dragRef.current = null;
+    touchesRef.current.clear();
+    pinchRef.current = null;
     setDragging(false);
-    setView({ scale: 1, x: 0, y: 0 });
+    applyView({ scale: 1, x: 0, y: 0 });
   };
 
   useEffect(() => {
@@ -105,7 +123,9 @@ export function ZoomableImage({
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const factor = Math.exp(-e.deltaY * WHEEL_SENSITIVITY);
-      setView((prev) => zoomedView(prev, prev.scale * factor, stage, e.clientX, e.clientY));
+      const next = zoomedView(viewRef.current, viewRef.current.scale * factor, stage, e.clientX, e.clientY);
+      viewRef.current = next;
+      setView(next);
     };
     stage.addEventListener('wheel', onWheel, { passive: false });
     return () => stage.removeEventListener('wheel', onWheel);
@@ -113,13 +133,47 @@ export function ZoomableImage({
 
   const zoomBy = (factor: number) => {
     const stage = stageRef.current;
-    setView((prev) => zoomedView(prev, prev.scale * factor, stage));
+    applyView(zoomedView(viewRef.current, viewRef.current.scale * factor, stage));
+  };
+
+  const beginPinch = () => {
+    const points = [...touchesRef.current.values()];
+    if (points.length < 2) return;
+    const [a, b] = points;
+    const distance = Math.hypot(b.x - a.x, b.y - a.y);
+    if (distance < 1) return;
+    dragRef.current = null;
+    pinchRef.current = {
+      distance,
+      midX: (a.x + b.x) / 2,
+      midY: (a.y + b.y) / 2,
+      scale: viewRef.current.scale,
+      x: viewRef.current.x,
+      y: viewRef.current.y,
+    };
+    setDragging(true);
   };
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (view.scale <= MIN_SCALE || e.button !== 0) return;
+    if (e.pointerType === 'touch') {
+      e.preventDefault();
+      touchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        /* pointer capture can be refused on some browsers — pinch still works */
+      }
+      if (touchesRef.current.size >= 2) {
+        beginPinch();
+      } else if (viewRef.current.scale > MIN_SCALE) {
+        dragRef.current = { px: e.clientX, py: e.clientY, x: viewRef.current.x, y: viewRef.current.y };
+        setDragging(true);
+      }
+      return;
+    }
+    if (viewRef.current.scale <= MIN_SCALE || e.button !== 0) return;
     e.preventDefault();
-    dragRef.current = { px: e.clientX, py: e.clientY, x: view.x, y: view.y };
+    dragRef.current = { px: e.clientX, py: e.clientY, x: viewRef.current.x, y: viewRef.current.y };
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -129,13 +183,73 @@ export function ZoomableImage({
   };
 
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch' && touchesRef.current.has(e.pointerId)) {
+      e.preventDefault();
+      touchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const pinch = pinchRef.current;
+      const points = [...touchesRef.current.values()];
+      if (pinch && points.length >= 2) {
+        const [a, b] = points;
+        const distance = Math.hypot(b.x - a.x, b.y - a.y);
+        if (distance < 1 || pinch.distance < 1) return;
+        const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, pinch.scale * (distance / pinch.distance)));
+        const stage = stageRef.current;
+        const rect = stage?.getBoundingClientRect();
+        let x = pinch.x;
+        let y = pinch.y;
+        if (rect) {
+          const ratio = scale / pinch.scale;
+          const startX = pinch.midX - (rect.left + rect.width / 2);
+          const startY = pinch.midY - (rect.top + rect.height / 2);
+          const midX = (a.x + b.x) / 2 - (rect.left + rect.width / 2);
+          const midY = (a.y + b.y) / 2 - (rect.top + rect.height / 2);
+          x = midX - (startX - pinch.x) * ratio;
+          y = midY - (startY - pinch.y) * ratio;
+        }
+        const clamped = clampPosition(x, y, scale, stage);
+        applyView({ scale, x: clamped.x, y: clamped.y });
+        return;
+      }
+    }
     const drag = dragRef.current;
     if (!drag) return;
-    const pos = clampPosition(drag.x + (e.clientX - drag.px), drag.y + (e.clientY - drag.py), view.scale, stageRef.current);
-    setView((prev) => ({ ...prev, ...pos }));
+    const pos = clampPosition(
+      drag.x + (e.clientX - drag.px),
+      drag.y + (e.clientY - drag.py),
+      viewRef.current.scale,
+      stageRef.current,
+    );
+    applyView({ ...viewRef.current, ...pos });
   };
 
   const endDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') {
+      touchesRef.current.delete(e.pointerId);
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        /* ignore */
+      }
+      const remaining = touchesRef.current.size;
+      if (remaining >= 2) {
+        beginPinch();
+      } else if (remaining === 1) {
+        pinchRef.current = null;
+        const point = [...touchesRef.current.values()][0];
+        if (viewRef.current.scale > MIN_SCALE) {
+          dragRef.current = { px: point.x, py: point.y, x: viewRef.current.x, y: viewRef.current.y };
+          setDragging(true);
+        } else {
+          dragRef.current = null;
+          setDragging(false);
+        }
+      } else {
+        pinchRef.current = null;
+        dragRef.current = null;
+        setDragging(false);
+      }
+      return;
+    }
     if (!dragRef.current) return;
     dragRef.current = null;
     setDragging(false);
@@ -148,10 +262,11 @@ export function ZoomableImage({
 
   const onDoubleClick = (e: ReactMouseEvent<HTMLDivElement>) => {
     e.stopPropagation();
-    const stage = stageRef.current;
-    setView((prev) =>
-      prev.scale > MIN_SCALE ? { scale: MIN_SCALE, x: 0, y: 0 } : zoomedView(prev, 2, stage, e.clientX, e.clientY),
-    );
+    if (viewRef.current.scale > MIN_SCALE) {
+      applyView({ scale: MIN_SCALE, x: 0, y: 0 });
+      return;
+    }
+    applyView(zoomedView(viewRef.current, 2, stageRef.current, e.clientX, e.clientY));
   };
 
   const imageClass = `max-h-full max-w-full select-none object-contain ${imgClassName}`;
