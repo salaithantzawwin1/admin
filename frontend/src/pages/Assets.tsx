@@ -451,6 +451,8 @@ export default function Assets() {
 
   // modals
   const [form, setForm] = useState<(typeof emptyForm & { id?: string }) | null>(null);
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+  const [savingForm, setSavingForm] = useState(false);
   const [detail, setDetail] = useState<AssetDetail | null>(null);
   const [transfer, setTransfer] = useState<{ id: string; name: string; toLocationId: string; custodian: string; note: string } | null>(null);
   // §11.1 bulk assign: checkbox selection on the register + its dialog
@@ -773,9 +775,48 @@ export default function Assets() {
     }
   };
 
-  const submitForm = async () => {
-    if (!form) return;
+  const clearFormError = (key: string) =>
+    setFormErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+
+  const openNewAsset = () => {
     setError(null);
+    setFormErrors({});
+    setForm({ ...emptyForm });
+  };
+
+  const closeForm = () => {
+    setForm(null);
+    setFormErrors({});
+    setError(null);
+    setSavingForm(false);
+  };
+
+  const submitForm = async () => {
+    if (!form || savingForm) return;
+    setError(null);
+    // Check the required fields here so the missing answer is shown next to
+    // the field, without a round trip to the API.
+    const nextErrors: Record<string, string> = {};
+    if (!form.name.trim()) nextErrors.name = 'Name is required.';
+    for (const f of formSpecFields) {
+      if (f.required && !String(form.specs[f.key] ?? '').trim()) {
+        nextErrors[`spec_${f.key}`] = `${f.label} is required.`;
+      }
+    }
+    setFormErrors(nextErrors);
+    const firstError = Object.keys(nextErrors)[0];
+    if (firstError) {
+      const el = document.getElementById(`asset-field-${firstError}`);
+      el?.scrollIntoView({ block: 'center' });
+      el?.focus({ preventScroll: true });
+      return;
+    }
+    setSavingForm(true);
     // create: a blank field means "not set" (undefined → backend default).
     // edit:  a blank field means "clear it" (null) — mapping '' to undefined
     // made wiping a custodian/brand/category in the Edit dialog silently keep
@@ -806,14 +847,21 @@ export default function Assets() {
       ...(form.id ? { status: form.status, disposalNote: form.disposalNote || blank, wipedAt: form.wipedAt || blank } : {}),
     };
     try {
-      if (form.id) await api(`/assets/${form.id}`, { method: 'PATCH', body });
-      else await api('/assets', { method: 'POST', body });
-      setForm(null);
+      if (form.id) {
+        await api(`/assets/${form.id}`, { method: 'PATCH', body });
+        toast('Asset updated');
+      } else {
+        const created = await api<{ assetCode?: string }>('/assets', { method: 'POST', body });
+        toast(created?.assetCode ? `${created.assetCode} created` : 'Asset created');
+      }
+      closeForm();
       await load();
     } catch (e) {
       // keep the dialog open and show WHY — a 409 (duplicate code) or 400 must
       // never look like a silent no-op save
       setError(e instanceof Error ? e.message : 'Failed to save asset');
+    } finally {
+      setSavingForm(false);
     }
   };
 
@@ -995,7 +1043,7 @@ export default function Assets() {
                   Import CSV
                 </Button>
               )}
-              {canManage && <Button onClick={() => setForm({ ...emptyForm })}>+ New asset</Button>}
+              {canManage && <Button onClick={openNewAsset}>+ New asset</Button>}
             </>
           ) : null
         }
@@ -1172,7 +1220,7 @@ export default function Assets() {
                 )}
                 {canManage && (
                   <>
-                    <IconButton label="Edit asset" onClick={() => setForm({
+                    <IconButton label="Edit asset" onClick={() => { setError(null); setFormErrors({}); setForm({
                       ...emptyForm, id: a.id, name: a.name, assetCode: a.assetCode,
                       categoryId: a.category?.id ?? '', brand: a.brand ?? '', model: a.model ?? '',
                       serialNumber: a.serialNumber ?? '', custodian: a.custodian ?? '',
@@ -1184,7 +1232,7 @@ export default function Assets() {
                       depreciationMethod: a.depreciationMethod ?? '',
                       disposalNote: a.disposalNote ?? '', wipedAt: a.wipedAt ? a.wipedAt.slice(0, 10) : '',
                       specs: pruneSpecs(a.category?.specFields, a.specs),
-                    })}><IconEdit /></IconButton>
+                    }); }}><IconEdit /></IconButton>
                     <IconButton label="Delete asset" danger onClick={() => setToDelete(a)}><IconTrash /></IconButton>
                   </>
                 )}
@@ -1311,176 +1359,232 @@ export default function Assets() {
 
       {/* create / edit */}
       {form && (
-        <Modal title={form.id ? 'Edit asset' : 'New asset'} onClose={() => setForm(null)} error={error} wide>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Name *</label>
-              <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Dell OptiPlex 7090" />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Asset code</label>
-              <Input
-                value={form.assetCode}
-                onChange={(e) => setForm({ ...form, assetCode: e.target.value.toUpperCase() })}
-                placeholder="Leave blank → auto from category"
-                describe={form.assetCode
-                  ? 'Custom code must be unique'
-                  : `Auto code: ${autoSeg ? `AST-${autoSeg}-YYMM-0001` : 'AST-YYMM-0001'}`}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Category</label>
-              <Select
-                value={form.categoryId}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  // carry over only the answers the newly picked category asks for
-                  setForm({
-                    ...form,
-                    categoryId: nextId,
-                    specs: pruneSpecs(categories.find((c) => c.id === nextId)?.specFields, form.specs),
-                  });
-                }}
-              >
-                <option value="">— none —</option>
-                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </Select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Location</label>
-              <Select value={form.locationId} onChange={(e) => setForm({ ...form, locationId: e.target.value })}>
-                <option value="">— none —</option>
-                {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-              </Select>
-            </div>
-            {/* Status only exists on an existing row (create always starts ACTIVE).
-                Previously unreachable from the UI even though the API supports it —
-                so the delete dialog's "set DISPOSED instead" advice had no way to be
-                followed. Every change is recorded in the movement history. */}
-            {form.id && (
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Status</label>
-                <Select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                  <option value="ACTIVE">ACTIVE</option>
-                  <option value="IN_STORAGE">IN STORAGE</option>
-                  <option value="MAINTENANCE">MAINTENANCE</option>
-                  <option value="DISPOSED">DISPOSED</option>
-                  <option value="LOST">LOST</option>
-                </Select>
-                <p className="text-[11px] text-gray-400 mt-1">
-                  Status changes are logged in the movement history. A DISPOSED asset can only be restored to ACTIVE; LOST can only be marked FOUND (ACTIVE).
-                </p>
+        <Modal
+          title={form.id ? 'Edit asset' : 'New asset'}
+          onClose={closeForm}
+          error={error}
+          wide
+          footer={
+            <div className="flex items-center justify-between gap-3">
+              <span className="hidden sm:block text-[11px] text-gray-400">Fields marked * are required</span>
+              <div className="flex justify-end gap-2 ml-auto">
+                <Button variant="ghost" disabled={savingForm} onClick={closeForm}>Cancel</Button>
+                <Button disabled={!form.name.trim() || savingForm} onClick={() => void submitForm()}>
+                  {savingForm ? (form.id ? 'Saving…' : 'Creating…') : form.id ? 'Save' : 'Create'}
+                </Button>
               </div>
-            )}
-            {form.id && form.status === 'DISPOSED' && (
-              <>
+            </div>
+          }
+        >
+          <div className="space-y-4">
+            <section>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-2">Basic details</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-gray-500 mb-1">Disposal note *</label>
+                  <label htmlFor="asset-field-name" className="block text-xs font-medium text-gray-500 mb-1">Name *</label>
                   <Input
-                    value={form.disposalNote}
-                    onChange={(e) => setForm({ ...form, disposalNote: e.target.value })}
-                    placeholder="Reason / approval reference"
+                    id="asset-field-name"
+                    value={form.name}
+                    error={formErrors.name}
+                    onChange={(e) => { setForm({ ...form, name: e.target.value }); clearFormError('name'); }}
+                    placeholder="e.g. Dell OptiPlex 7090"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-gray-500 mb-1">Data wiped on</label>
-                  <Input type="date" value={form.wipedAt} onChange={(e) => setForm({ ...form, wipedAt: e.target.value })} />
-                  <p className="text-[11px] text-gray-400 mt-1">Required for Desktop, Laptop and Server.</p>
+                  <label htmlFor="asset-field-category" className="block text-xs font-medium text-gray-500 mb-1">Category</label>
+                  <Select
+                    id="asset-field-category"
+                    value={form.categoryId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      // carry over only the answers the newly picked category asks for
+                      setFormErrors({});
+                      setForm({
+                        ...form,
+                        categoryId: nextId,
+                        specs: pruneSpecs(categories.find((c) => c.id === nextId)?.specFields, form.specs),
+                      });
+                    }}
+                  >
+                    <option value="">— none —</option>
+                    {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </Select>
                 </div>
-              </>
-            )}
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Brand</label>
-              <Input value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Model</label>
-              <Input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Serial number</label>
-              <Input value={form.serialNumber} onChange={(e) => setForm({ ...form, serialNumber: e.target.value })} />
-            </div>
+                <div>
+                  <label htmlFor="asset-field-code" className="block text-xs font-medium text-gray-500 mb-1">Asset code</label>
+                  <Input
+                    id="asset-field-code"
+                    value={form.assetCode}
+                    onChange={(e) => setForm({ ...form, assetCode: e.target.value.toUpperCase() })}
+                    placeholder="Leave blank → auto from category"
+                    describe={form.assetCode
+                      ? 'Custom code must be unique'
+                      : `Auto code: ${autoSeg ? `AST-${autoSeg}-YYMM-0001` : 'AST-YYMM-0001'}`}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="asset-field-location" className="block text-xs font-medium text-gray-500 mb-1">Location</label>
+                  <Select id="asset-field-location" value={form.locationId} onChange={(e) => setForm({ ...form, locationId: e.target.value })}>
+                    <option value="">— none —</option>
+                    {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                  </Select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="asset-field-custodian" className="block text-xs font-medium text-gray-500 mb-1">Custodian</label>
+                  <Select id="asset-field-custodian" value={form.custodian} onChange={(e) => setForm({ ...form, custodian: e.target.value })}>
+                    <option value="">— none —</option>
+                    {/* a value that left the master list stays selectable, so saving
+                        never silently rewrites the row it came from */}
+                    {form.custodian && !custodians.some((c) => c.name === form.custodian) && (
+                      <option value={form.custodian}>{form.custodian}</option>
+                    )}
+                    {custodians.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
+                  </Select>
+                  <p className="text-[11px] text-gray-400 mt-1">Add people to this list in the Asset Setup (New) tab.</p>
+                </div>
+              </div>
+              {!form.categoryId && (
+                <p className="text-[11px] text-gray-400 mt-2">Pick a category to show its specification fields (CPU, RAM, size…).</p>
+              )}
+            </section>
+
             {/* Category-specific questions (a printer's USB vs Network, a
-                projector's connection…). Defined per category in Asset Setup,
-                so the form only asks what this kind of asset actually has. */}
+                desktop's CPU/RAM…). Defined per category in Asset Setup, so the
+                form only asks what this kind of asset actually has. */}
             {formSpecFields.length > 0 && (
-              <div className="sm:col-span-2 rounded-lg border border-gray-100 bg-gray-50/60 p-3">
-                <p className="text-xs font-medium text-gray-500 mb-2">
+              <section className="rounded-lg border border-gray-100 bg-gray-50/60 p-3">
+                <p className="text-xs font-medium text-gray-600 mb-2">
                   Specifications — {categories.find((c) => c.id === form.categoryId)?.name}
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {formSpecFields.map((f) => (
                     <div key={f.key}>
-                      <label className="block text-xs font-medium text-gray-500 mb-1">{f.label}{f.required ? ' *' : ''}</label>
+                      <label htmlFor={`asset-field-spec_${f.key}`} className="block text-xs font-medium text-gray-500 mb-1">{f.label}{f.required ? ' *' : ''}</label>
                       {f.type === 'select' ? (
-                        <Select value={form.specs[f.key] ?? ''} onChange={(e) => setSpec(f.key, e.target.value)}>
+                        <Select
+                          id={`asset-field-spec_${f.key}`}
+                          value={form.specs[f.key] ?? ''}
+                          error={formErrors[`spec_${f.key}`]}
+                          onChange={(e) => { setSpec(f.key, e.target.value); clearFormError(`spec_${f.key}`); }}
+                        >
                           <option value="">— not set —</option>
                           {(f.options ?? []).map((o) => <option key={o} value={o}>{o}</option>)}
                         </Select>
                       ) : (
                         <Input
+                          id={`asset-field-spec_${f.key}`}
                           type={f.type === 'number' ? 'number' : 'text'}
                           value={form.specs[f.key] ?? ''}
-                          onChange={(e) => setSpec(f.key, e.target.value)}
+                          error={formErrors[`spec_${f.key}`]}
+                          onChange={(e) => { setSpec(f.key, e.target.value); clearFormError(`spec_${f.key}`); }}
                         />
                       )}
                     </div>
                   ))}
                 </div>
-              </div>
+              </section>
             )}
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Custodian</label>
-              <Select value={form.custodian} onChange={(e) => setForm({ ...form, custodian: e.target.value })}>
-                <option value="">— none —</option>
-                {/* a value that left the master list stays selectable, so saving
-                    never silently rewrites the row it came from */}
-                {form.custodian && !custodians.some((c) => c.name === form.custodian) && (
-                  <option value={form.custodian}>{form.custodian}</option>
-                )}
-                {custodians.map((c) => <option key={c.id} value={c.name}>{c.name}</option>)}
-              </Select>
-              <p className="text-[11px] text-gray-400 mt-1">Maintained in the Asset Setup (New) tab.</p>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Purchase date</label>
-              <Input type="date" value={form.purchaseDate} onChange={(e) => setForm({ ...form, purchaseDate: e.target.value })} />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Warranty until</label>
-              <Input type="date" value={form.warrantyUntil} onChange={(e) => setForm({ ...form, warrantyUntil: e.target.value })} />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Purchase cost ({currency})</label>
-              <Input type="number" min={0} value={form.purchaseCost} onChange={(e) => setForm({ ...form, purchaseCost: e.target.value })} />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Supplier</label>
-              <Select value={form.supplierId} onChange={(e) => setForm({ ...form, supplierId: e.target.value })}>
-                <option value="">— none —</option>
-                {form.supplierId && !suppliers.some((s) => s.id === form.supplierId) && (
-                  <option value={form.supplierId}>{form.supplierId}</option>
-                )}
-                {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </Select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Useful life (years)</label>
-              <Input type="number" min={1} value={form.usefulLifeYears} onChange={(e) => setForm({ ...form, usefulLifeYears: e.target.value })} />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-500 mb-1">Depreciation method</label>
-              <Input value={form.depreciationMethod} onChange={(e) => setForm({ ...form, depreciationMethod: e.target.value })} placeholder="e.g. STRAIGHT_LINE" />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-gray-500 mb-1">Description</label>
-              <Input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-            </div>
-          </div>
-          <div className="flex justify-end gap-2 mt-4">
-            <Button variant="ghost" onClick={() => setForm(null)}>Cancel</Button>
-            <Button disabled={!form.name.trim()} onClick={() => void submitForm()}>{form.id ? 'Save' : 'Create'}</Button>
+
+            {/* Status only exists on an existing row (create always starts ACTIVE).
+                Previously unreachable from the UI even though the API supports it —
+                so the delete dialog's "set DISPOSED instead" advice had no way to be
+                followed. Every change is recorded in the movement history. */}
+            {form.id && (
+              <section>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-2">Status</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="asset-field-status" className="block text-xs font-medium text-gray-500 mb-1">Status</label>
+                    <Select id="asset-field-status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                      <option value="ACTIVE">ACTIVE</option>
+                      <option value="IN_STORAGE">IN STORAGE</option>
+                      <option value="MAINTENANCE">MAINTENANCE</option>
+                      <option value="DISPOSED">DISPOSED</option>
+                      <option value="LOST">LOST</option>
+                    </Select>
+                  </div>
+                  <p className="text-[11px] text-gray-400 self-end pb-2 sm:col-span-1">
+                    Status changes are logged in the movement history. A DISPOSED asset can only be restored to ACTIVE; LOST can only be marked FOUND (ACTIVE).
+                  </p>
+                  {form.status === 'DISPOSED' && (
+                    <>
+                      <div>
+                        <label htmlFor="asset-field-disposalNote" className="block text-xs font-medium text-gray-500 mb-1">Disposal note *</label>
+                        <Input
+                          id="asset-field-disposalNote"
+                          value={form.disposalNote}
+                          onChange={(e) => setForm({ ...form, disposalNote: e.target.value })}
+                          placeholder="Reason / approval reference"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="asset-field-wipedAt" className="block text-xs font-medium text-gray-500 mb-1">Data wiped on</label>
+                        <Input id="asset-field-wipedAt" type="date" value={form.wipedAt} onChange={(e) => setForm({ ...form, wipedAt: e.target.value })} />
+                        <p className="text-[11px] text-gray-400 mt-1">Required for Desktop, Laptop and Server.</p>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </section>
+            )}
+
+            <section>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-2">Hardware</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="asset-field-brand" className="block text-xs font-medium text-gray-500 mb-1">Brand</label>
+                  <Input id="asset-field-brand" value={form.brand} onChange={(e) => setForm({ ...form, brand: e.target.value })} />
+                </div>
+                <div>
+                  <label htmlFor="asset-field-model" className="block text-xs font-medium text-gray-500 mb-1">Model</label>
+                  <Input id="asset-field-model" value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} />
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="asset-field-serial" className="block text-xs font-medium text-gray-500 mb-1">Serial number</label>
+                  <Input id="asset-field-serial" value={form.serialNumber} onChange={(e) => setForm({ ...form, serialNumber: e.target.value })} />
+                </div>
+              </div>
+            </section>
+
+            <section>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mb-2">Purchase &amp; depreciation</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="asset-field-purchaseDate" className="block text-xs font-medium text-gray-500 mb-1">Purchase date</label>
+                  <Input id="asset-field-purchaseDate" type="date" value={form.purchaseDate} onChange={(e) => setForm({ ...form, purchaseDate: e.target.value })} />
+                </div>
+                <div>
+                  <label htmlFor="asset-field-warrantyUntil" className="block text-xs font-medium text-gray-500 mb-1">Warranty until</label>
+                  <Input id="asset-field-warrantyUntil" type="date" value={form.warrantyUntil} onChange={(e) => setForm({ ...form, warrantyUntil: e.target.value })} />
+                </div>
+                <div>
+                  <label htmlFor="asset-field-purchaseCost" className="block text-xs font-medium text-gray-500 mb-1">Purchase cost ({currency})</label>
+                  <Input id="asset-field-purchaseCost" type="number" min={0} value={form.purchaseCost} onChange={(e) => setForm({ ...form, purchaseCost: e.target.value })} />
+                </div>
+                <div>
+                  <label htmlFor="asset-field-supplier" className="block text-xs font-medium text-gray-500 mb-1">Supplier</label>
+                  <Select id="asset-field-supplier" value={form.supplierId} onChange={(e) => setForm({ ...form, supplierId: e.target.value })}>
+                    <option value="">— none —</option>
+                    {form.supplierId && !suppliers.some((s) => s.id === form.supplierId) && (
+                      <option value={form.supplierId}>{form.supplierId}</option>
+                    )}
+                    {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </Select>
+                </div>
+                <div>
+                  <label htmlFor="asset-field-usefulLife" className="block text-xs font-medium text-gray-500 mb-1">Useful life (years)</label>
+                  <Input id="asset-field-usefulLife" type="number" min={1} value={form.usefulLifeYears} onChange={(e) => setForm({ ...form, usefulLifeYears: e.target.value })} />
+                </div>
+                <div>
+                  <label htmlFor="asset-field-depreciation" className="block text-xs font-medium text-gray-500 mb-1">Depreciation method</label>
+                  <Input id="asset-field-depreciation" value={form.depreciationMethod} onChange={(e) => setForm({ ...form, depreciationMethod: e.target.value })} placeholder="e.g. STRAIGHT_LINE" />
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="asset-field-description" className="block text-xs font-medium text-gray-500 mb-1">Description</label>
+                  <Input id="asset-field-description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                </div>
+              </div>
+            </section>
           </div>
         </Modal>
       )}
@@ -1918,7 +2022,7 @@ export default function Assets() {
 
       {/* full-size photo — opened from a register thumbnail or the detail picture */}
       {photoModal && (
-        <Modal title={`${photoModal.code} — photo`} onClose={() => setPhotoModal(null)} wide>
+        <Modal title={`${photoModal.code} — photo`} onClose={() => setPhotoModal(null)} wide backdropClassName="bg-slate-900/90">
           <p className="text-sm text-gray-600 mb-3">{photoModal.name}</p>
           <PhotoModalBody assetId={photoModal.assetId} version={photoModal.version} />
           <p className="text-[11px] text-gray-400 mt-3">
