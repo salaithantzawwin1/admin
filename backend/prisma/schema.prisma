@@ -99,6 +99,7 @@ model User {
   assetCostsCreated      AssetCost[]             @relation("AssetCostCreator")
   assetInstallations     AssetInstallation[]     @relation("AssetInstallations")
   assetAccessoriesCreated AssetAccessory[]        @relation("AssetAccessories")
+  assetsCustodied        Asset[]                  @relation("AssetCustodianUser")
   maintenanceCreated     MaintenanceRecord[]     @relation("MaintenanceCreatedBy")
   maintenanceSchedulesCreated MaintenanceSchedule[] @relation("MaintenanceScheduleCreatedBy")
   pettyCashCreated       PettyCashTransaction[]  @relation("PettyCashTransactions")
@@ -1994,6 +1995,17 @@ model Asset {
   disposalNote String?
   wipedAt      DateTime?
   description  String?
+  /// NEW / USED / REFURBISHED / DAMAGED — condition when received or bought.
+  condition          String?
+  /// Invoice / PO reference for assets entered outside procurement (free text).
+  invoiceRef         String?
+  /// AMS user account behind the custodian name — set when the custodian was
+  /// picked from the employee directory; null for custodian master-list names.
+  custodianUserId    String?  @db.Uuid
+  /// Salvage value kept at the end of the useful life (straight-line floor).
+  residualValue      Decimal? @db.Decimal(12, 2)
+  /// Who approved the disposal (separate from the reason / reference note).
+  disposalApprovedBy String?
   /// Category-specific specification values: { [fieldKey]: string }. Only the
   /// keys the category defines are kept, so a category change prunes stale ones.
   specs        Json?
@@ -2008,6 +2020,7 @@ model Asset {
   updatedAt    DateTime  @updatedAt
 
   category     AssetCategory?        @relation(fields: [categoryId], references: [id])
+  custodianUser User?               @relation("AssetCustodianUser", fields: [custodianUserId], references: [id], onDelete: SetNull)
   location     Location?             @relation(fields: [locationId], references: [id])
   supplier     Supplier?             @relation("AssetSupplier", fields: [supplierId], references: [id], onDelete: SetNull)
   purchaseOrderItem PurchaseOrderItem? @relation("AssetPoItem", fields: [purchaseOrderItemId], references: [id], onDelete: SetNull)
@@ -2034,6 +2047,7 @@ model Asset {
   @@index([categoryId])
   @@index([locationId])
   @@index([status])
+  @@index([custodianUserId])
   @@map("assets")
 }
 

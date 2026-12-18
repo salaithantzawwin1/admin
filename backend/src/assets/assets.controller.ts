@@ -22,10 +22,16 @@ export class AssetDto {
   @IsOptional() @IsString() @MaxLength(120) model?: string;
   @IsOptional() @IsString() @MaxLength(120) serialNumber?: string;
   @IsOptional() @IsString() @MaxLength(160) custodian?: string;
+  /** AMS user account id when the custodian came from the employee directory. */
+  @IsOptional() @IsString() @IsUUID() custodianUserId?: string | null;
   @IsOptional() @IsString() locationId?: string;
   @IsOptional() @IsDateString() purchaseDate?: string;
   @IsOptional() @IsDateString() warrantyUntil?: string;
   @IsOptional() @IsNumber() @Min(0) purchaseCost?: number;
+  /** Salvage value kept at the end of the useful life. */
+  @IsOptional() @IsNumber() @Min(0) residualValue?: number | null;
+  @IsOptional() @IsString() @MaxLength(120) invoiceRef?: string | null;
+  @IsOptional() @IsIn(['NEW', 'USED', 'REFURBISHED', 'DAMAGED']) condition?: string | null;
   @IsOptional() @IsString() @IsUUID() supplierId?: string | null;
   @IsOptional() @IsNumber() @Min(1) usefulLifeYears?: number | null;
   @IsOptional() @IsString() @MaxLength(60) depreciationMethod?: string | null;
@@ -51,11 +57,15 @@ export class AssetUpdateDto {
   @IsOptional() @IsString() @MaxLength(120) model?: string | null;
   @IsOptional() @IsString() @MaxLength(120) serialNumber?: string | null;
   @IsOptional() @IsString() @MaxLength(160) custodian?: string | null;
+  @IsOptional() @IsString() @IsUUID() custodianUserId?: string | null;
   @IsOptional() @IsString() locationId?: string | null;
   @IsOptional() @IsDateString() purchaseDate?: string | null;
   @IsOptional() @IsDateString() warrantyUntil?: string | null;
   /** null clears the cost; undefined leaves it unchanged. */
   @IsOptional() @IsNumber() @Min(0) purchaseCost?: number | null;
+  @IsOptional() @IsNumber() @Min(0) residualValue?: number | null;
+  @IsOptional() @IsString() @MaxLength(120) invoiceRef?: string | null;
+  @IsOptional() @IsIn(['NEW', 'USED', 'REFURBISHED', 'DAMAGED']) condition?: string | null;
   @IsOptional() @IsString() @IsUUID() supplierId?: string | null;
   @IsOptional() @IsNumber() @Min(1) usefulLifeYears?: number | null;
   @IsOptional() @IsString() @MaxLength(60) depreciationMethod?: string | null;
@@ -64,6 +74,8 @@ export class AssetUpdateDto {
   /** Disposal evidence (P4/P5): reason / approval reference + data wipe date. */
   @IsOptional() @IsString() @MaxLength(500) disposalNote?: string | null;
   @IsOptional() @IsDateString() wipedAt?: string | null;
+  /** Who approved the disposal — separate from the reason/reference note. */
+  @IsOptional() @IsString() @MaxLength(160) disposalApprovedBy?: string | null;
   /** null clears every specification answer; undefined leaves them alone. */
   @IsOptional() @IsObject() specs?: Record<string, string> | null;
 }
@@ -78,6 +90,7 @@ export class CategorySpecFieldsDto {
 export class AssetTransferDto {
   @IsOptional() @IsString() toLocationId?: string;
   @IsOptional() @IsString() @MaxLength(160) custodian?: string | null;
+  @IsOptional() @IsString() @IsUUID() custodianUserId?: string | null;
   @IsOptional() @IsString() @MaxLength(300) note?: string;
 }
 
@@ -85,6 +98,7 @@ export class AssetTransferDto {
 export class AssetBulkAssignDto {
   @IsArray() @ArrayNotEmpty() @IsUUID('4', { each: true }) assetIds!: string[];
   @IsOptional() @IsString() @MaxLength(160) custodian?: string;
+  @IsOptional() @IsString() @IsUUID() custodianUserId?: string | null;
   @IsOptional() @IsUUID() locationId?: string;
   @IsOptional() @IsString() @MaxLength(300) note?: string;
 }

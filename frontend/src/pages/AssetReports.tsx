@@ -43,7 +43,7 @@ interface WarrantyRow {
 interface WarrantyData { rows: WarrantyRow[]; summary: { windowMonths: number; count: number; expired: number; dueSoon: number; upcoming: number } }
 interface AgeRow {
   id: string; assetCode: string; name: string; category: string | null; location: string | null; custodian: string | null;
-  status: string; purchaseDate: string | null; purchaseCost: number | null; ageYears: number | null;
+  status: string; purchaseDate: string | null; purchaseCost: number | null; residualValue: number | null; ageYears: number | null;
   usefulLifeYears: number | null; depreciationMethod: string | null; dueDate: string | null; daysToDue: number | null;
   annualDepreciation: number | null; accumulatedDepreciation: number | null; bookValue: number | null; state: string;
 }
@@ -60,7 +60,7 @@ interface StockData { rows: StockRow[]; summary: { periodDays: number; since: st
 interface DisposedRow {
   id: string; assetCode: string; name: string; category: string | null; location: string | null; custodian: string | null;
   serialNumber: string | null; purchaseDate: string | null; purchaseCost: number | null; disposedAt: string;
-  disposalNote: string | null; wipedAt: string | null;
+  disposalNote: string | null; disposalApprovedBy: string | null; wipedAt: string | null;
 }
 interface DisposedData { rows: DisposedRow[]; summary: { count: number; totalPurchaseCost: number; wiped: number } }
 
@@ -428,10 +428,10 @@ export default function AssetReports() {
               <Tile label="Fully depreciated" value={d.summary.fullyDepreciated} tone="gray" />
             </div>
             <p className="text-xs text-gray-400">
-              Straight-line depreciation: (purchase cost ÷ useful life) × age, capped at cost. Assets without a purchase date or useful life show “—”.
+              Straight-line depreciation: (purchase cost − residual value) ÷ useful life × age, capped at residual value. Assets without a purchase date or useful life show “—”.
             </p>
-            <ReportTable head={['Code', 'Name', 'Category', 'Purchased', 'Age (yrs)', `Cost (${currency})`, 'Life (yrs)', 'Disposal due', `Annual (${currency})`, `Accum. (${currency})`, `Book value (${currency})`, 'State']} right={['Age (yrs)', `Cost (${currency})`, 'Life (yrs)', `Annual (${currency})`, `Accum. (${currency})`, `Book value (${currency})`]} minWidth={1240}>
-              {d.rows.length === 0 && <tr><td colSpan={12}><Empty label="No assets yet" /></td></tr>}
+            <ReportTable head={['Code', 'Name', 'Category', 'Purchased', 'Age (yrs)', `Cost (${currency})`, `Residual (${currency})`, 'Life (yrs)', 'Disposal due', `Annual (${currency})`, `Accum. (${currency})`, `Book value (${currency})`, 'State']} right={['Age (yrs)', `Cost (${currency})`, `Residual (${currency})`, 'Life (yrs)', `Annual (${currency})`, `Accum. (${currency})`, `Book value (${currency})`]} minWidth={1340}>
+              {d.rows.length === 0 && <tr><td colSpan={13}><Empty label="No assets yet" /></td></tr>}
               {d.rows.map((r) => (
                 <tr key={r.id} className="hover:bg-gray-50/60">
                   <td className={`${td} font-medium text-gray-900 whitespace-nowrap`}>{r.assetCode}</td>
@@ -440,6 +440,7 @@ export default function AssetReports() {
                   <td className={`${td} whitespace-nowrap`}>{fmtDay(r.purchaseDate)}</td>
                   <td className={tdRight}>{r.ageYears ?? '—'}</td>
                   <td className={tdRight}>{fmtMoney(r.purchaseCost)}</td>
+                  <td className={tdRight}>{fmtMoney(r.residualValue)}</td>
                   <td className={tdRight}>{r.usefulLifeYears ?? '—'}</td>
                   <td className={`${td} whitespace-nowrap`}>{fmtDay(r.dueDate)}</td>
                   <td className={tdRight}>{fmtMoney(r.annualDepreciation)}</td>
@@ -503,8 +504,8 @@ export default function AssetReports() {
               <Tile label={`Original cost (${currency})`} value={fmtMoney(d.summary.totalPurchaseCost)} tone="blue" />
               <Tile label="Data wiped (recorded)" value={d.summary.wiped} tone="green" />
             </div>
-            <ReportTable head={['Code', 'Name', 'Category', 'Disposed on', 'Reason / note', 'Wiped on', 'Custodian', 'Location', `Original cost (${currency})`]} right={[`Original cost (${currency})`]} minWidth={1080}>
-              {d.rows.length === 0 && <tr><td colSpan={9}><Empty label="No disposed assets yet" /></td></tr>}
+            <ReportTable head={['Code', 'Name', 'Category', 'Disposed on', 'Reason / note', 'Approved by', 'Wiped on', 'Custodian', 'Location', `Original cost (${currency})`]} right={[`Original cost (${currency})`]} minWidth={1180}>
+              {d.rows.length === 0 && <tr><td colSpan={10}><Empty label="No disposed assets yet" /></td></tr>}
               {d.rows.map((r) => (
                 <tr key={r.id} className="hover:bg-gray-50/60">
                   <td className={`${td} font-medium text-gray-900 whitespace-nowrap`}>{r.assetCode}</td>
@@ -512,6 +513,7 @@ export default function AssetReports() {
                   <td className={td}>{r.category ?? '—'}</td>
                   <td className={`${td} whitespace-nowrap`}>{fmtDay(r.disposedAt)}</td>
                   <td className={`${td} max-w-[260px]`}>{r.disposalNote ?? '—'}</td>
+                  <td className={`${td} whitespace-nowrap`}>{r.disposalApprovedBy ?? '—'}</td>
                   <td className={`${td} whitespace-nowrap`}>{r.wipedAt ? fmtDay(r.wipedAt) : <span className="text-gray-400">—</span>}</td>
                   <td className={td}>{r.custodian ?? '—'}</td>
                   <td className={td}>{r.location ?? '—'}</td>

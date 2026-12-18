@@ -466,6 +466,8 @@ export class ReportsService {
     const now = new Date();
     const rows = assets.map((a) => {
       const cost = a.purchaseCost == null ? null : Number(a.purchaseCost);
+      const residualValue = a.residualValue == null ? 0 : Number(a.residualValue);
+      const depreciable = cost === null ? null : Math.max(0, cost - residualValue);
       const life = a.usefulLifeYears && a.usefulLifeYears > 0 ? a.usefulLifeYears : null;
       let ageYears: number | null = null;
       let dueDate: Date | null = null;
@@ -481,10 +483,11 @@ export class ReportsService {
         daysToDue = Math.ceil((dueDate.getTime() - now.getTime()) / 86400000);
       }
       if (cost !== null && life) {
-        annualDepreciation = round2(cost / life);
+        const base = depreciable ?? cost;
+        annualDepreciation = round2(base / life);
         const elapsed = rawAge === null ? 0 : Math.max(0, Math.min(life, rawAge));
-        accumulatedDepreciation = round2(Math.min(cost, cost * (elapsed / life)));
-        bookValue = round2(Math.max(0, cost - accumulatedDepreciation));
+        accumulatedDepreciation = round2(Math.min(base, base * (elapsed / life)));
+        bookValue = round2(Math.max(residualValue, cost - accumulatedDepreciation));
       }
       return {
         id: a.id,
@@ -496,6 +499,7 @@ export class ReportsService {
         status: a.status,
         purchaseDate: a.purchaseDate,
         purchaseCost: cost,
+        residualValue,
         ageYears,
         usefulLifeYears: life,
         depreciationMethod: a.depreciationMethod ?? (life ? 'STRAIGHT_LINE' : null),
@@ -514,7 +518,7 @@ export class ReportsService {
         totalPurchaseCost: round2(rows.reduce((s, r) => s + (r.purchaseCost ?? 0), 0)),
         totalBookValue: round2(rows.reduce((s, r) => s + (r.bookValue ?? 0), 0)),
         dueSoon: rows.filter((r) => r.state === 'DUE_SOON' || r.state === 'DUE').length,
-        fullyDepreciated: rows.filter((r) => r.bookValue !== null && r.bookValue === 0).length,
+        fullyDepreciated: rows.filter((r) => r.bookValue !== null && r.bookValue === r.residualValue).length,
         noLife: rows.filter((r) => r.state === 'NO_LIFE').length,
       },
     };
@@ -522,10 +526,10 @@ export class ReportsService {
 
   async assetAgeDepreciationCsv() {
     const { rows } = await this.assetAgeDepreciation();
-    const lines = [csvRow(['Code', 'Name', 'Category', 'Status', 'Purchase date', 'Purchase cost', 'Age (years)', 'Useful life (years)', 'Method', 'Disposal due', 'Days to due', 'Annual depreciation', 'Accumulated depreciation', 'Book value', 'State'])];
+    const lines = [csvRow(['Code', 'Name', 'Category', 'Status', 'Purchase date', 'Purchase cost', 'Residual value', 'Age (years)', 'Useful life (years)', 'Method', 'Disposal due', 'Days to due', 'Annual depreciation', 'Accumulated depreciation', 'Book value', 'State'])];
     for (const r of rows) {
       lines.push(csvRow([
-        r.assetCode, r.name, r.category ?? '', r.status, isoDay(r.purchaseDate), r.purchaseCost ?? '',
+        r.assetCode, r.name, r.category ?? '', r.status, isoDay(r.purchaseDate), r.purchaseCost ?? '', r.residualValue ?? '',
         r.ageYears ?? '', r.usefulLifeYears ?? '', r.depreciationMethod ?? '', isoDay(r.dueDate), r.daysToDue ?? '',
         r.annualDepreciation ?? '', r.accumulatedDepreciation ?? '', r.bookValue ?? '', r.state,
       ]));
@@ -623,6 +627,7 @@ export class ReportsService {
       purchaseCost: a.purchaseCost == null ? null : Number(a.purchaseCost),
       disposedAt: a.movements[0]?.createdAt ?? a.updatedAt,
       disposalNote: a.disposalNote ?? a.movements[0]?.note ?? null,
+      disposalApprovedBy: a.disposalApprovedBy ?? null,
       wipedAt: a.wipedAt,
     }));
     return {
@@ -637,11 +642,11 @@ export class ReportsService {
 
   async disposedRegisterCsv() {
     const { rows } = await this.disposedRegister();
-    const lines = [csvRow(['Code', 'Name', 'Category', 'Serial', 'Custodian', 'Location', 'Purchase date', 'Purchase cost', 'Disposed on', 'Disposal note', 'Wiped on'])];
+    const lines = [csvRow(['Code', 'Name', 'Category', 'Serial', 'Custodian', 'Location', 'Purchase date', 'Purchase cost', 'Disposed on', 'Disposal note', 'Approved by', 'Wiped on'])];
     for (const r of rows) {
       lines.push(csvRow([
         r.assetCode, r.name, r.category ?? '', r.serialNumber ?? '', r.custodian ?? '', r.location ?? '',
-        isoDay(r.purchaseDate), r.purchaseCost ?? '', isoDay(r.disposedAt), r.disposalNote ?? '', isoDay(r.wipedAt),
+        isoDay(r.purchaseDate), r.purchaseCost ?? '', isoDay(r.disposedAt), r.disposalNote ?? '', r.disposalApprovedBy ?? '', isoDay(r.wipedAt),
       ]));
     }
     return lines.join('\r\n') + '\r\n';

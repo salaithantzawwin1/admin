@@ -15,6 +15,7 @@ interface MasterCustodian {
 interface Option {
   name: string;
   username?: string;
+  userId?: string;
   source: 'user' | 'master';
 }
 
@@ -40,7 +41,7 @@ export function CustodianPicker({
   users: DirectoryUser[];
   custodians: MasterCustodian[];
   value: string;
-  onChange: (name: string) => void;
+  onChange: (name: string, userId: string | null) => void;
   placeholder?: string;
   allowNone?: boolean;
   noneLabel?: string;
@@ -62,7 +63,7 @@ export function CustodianPicker({
     // employee accounts win on a name clash — they carry the username hint
     for (const u of users) {
       const k = u.fullName.trim().toLowerCase();
-      if (k) byKey.set(k, { name: u.fullName.trim(), username: u.username, source: 'user' });
+      if (k) byKey.set(k, { name: u.fullName.trim(), username: u.username, userId: u.id, source: 'user' });
     }
     // a stored value that is no longer in either list stays selectable
     const cur = value.trim();
@@ -87,8 +88,8 @@ export function CustodianPicker({
     return () => document.removeEventListener('mousedown', onDown);
   }, [open]);
 
-  const pick = (name: string) => {
-    onChange(name);
+  const pick = (name: string, userId: string | null = null) => {
+    onChange(name, userId);
     setQ('');
     setOpen(false);
   };
@@ -126,7 +127,7 @@ export function CustodianPicker({
             setQ('');
           } else if (e.key === 'Enter' && open && needle) {
             e.preventDefault();
-            if (shown[0]) pick(shown[0].name);
+            if (shown[0]) pick(shown[0].name, shown[0].userId ?? null);
           }
         }}
         error={error}
@@ -145,7 +146,7 @@ export function CustodianPicker({
               aria-selected={!value}
               className="flex w-full items-center px-3 py-2 text-left text-sm text-gray-500 hover:bg-gray-50"
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => pick('')}
+              onClick={() => pick('', null)}
             >
               {noneLabel}
             </button>
@@ -161,7 +162,7 @@ export function CustodianPicker({
               aria-selected={o.name === value}
               className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-gray-50 ${o.name === value ? 'bg-amber-50' : ''}`}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => pick(o.name)}
+              onClick={() => pick(o.name, o.userId ?? null)}
             >
               <span className="min-w-0 truncate text-gray-800">{o.name}</span>
               {o.username ? (

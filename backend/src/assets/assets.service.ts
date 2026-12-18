@@ -16,6 +16,7 @@ import { maskSupplierName } from '../procurement/ap-visibility';
 import { PurchaseOrdersService } from '../procurement/purchase-orders.service';
 
 const ASSET_STATUSES = ['ACTIVE', 'IN_STORAGE', 'MAINTENANCE', 'DISPOSED', 'LOST'] as const;
+const ASSET_CONDITIONS = ['NEW', 'USED', 'REFURBISHED', 'DAMAGED'] as const;
 
 /** Allowed status moves (P1). Same status is a no-op; anything else is 400.
  *  DISPOSED can only go back to ACTIVE (RESTORE); LOST can only be FOUND. */
@@ -251,6 +252,7 @@ export class AssetsService {
       include: {
         category: true,
         location: true,
+        custodianUser: { select: { id: true, username: true, fullName: true } },
         movements: {
           orderBy: { createdAt: 'desc' },
           include: { fromLocation: true, toLocation: true, createdBy: { select: { username: true, fullName: true } } },
@@ -332,6 +334,7 @@ export class AssetsService {
     purchaseCost?: number; description?: string; specs?: Record<string, string> | null;
     warrantyUntil?: string | null;
     supplierId?: string | null; usefulLifeYears?: number | null; depreciationMethod?: string | null;
+    condition?: string | null; invoiceRef?: string | null; custodianUserId?: string | null; residualValue?: number | null;
   }, actor: Actor) {
     const assetCode = data.assetCode?.trim().toUpperCase();
     if (assetCode) {
@@ -345,9 +348,17 @@ export class AssetsService {
     if (data.purchaseCost !== undefined && data.purchaseCost !== null && data.purchaseCost < 0) {
       throw new BadRequestException('Purchase cost must be non-negative');
     }
+    const condition = this.normalizeCondition(data.condition) ?? undefined;
+    const residualValue = data.residualValue ?? undefined;
+    if (residualValue != null && residualValue < 0) throw new BadRequestException('Residual value must be non-negative');
+    if (residualValue != null && data.purchaseCost != null && residualValue > data.purchaseCost) {
+      throw new BadRequestException('Residual value cannot exceed purchase cost');
+    }
     // P12 — a non-blank custodian must be a master-list entry or an active
     // AMS employee account
-    const custodian = data.custodian?.trim() ? await this.assertCustodianName(data.custodian) : undefined;
+    const custodian = data.custodian?.trim() || data.custodianUserId
+      ? await this.resolveCustodian(data.custodian, data.custodianUserId)
+      : undefined;
 
     const asset = await this.prisma.asset.create({
       data: {
@@ -358,10 +369,14 @@ export class AssetsService {
         model: data.model?.trim() || undefined,
         serialNumber: data.serialNumber?.trim() || undefined,
         serialNumberNormalized: this.serialKey(data.serialNumber) ?? undefined,
-        custodian,
+        custodian: custodian?.name,
+        custodianUserId: custodian?.userId ?? undefined,
         locationId: data.locationId || undefined,
         purchaseDate: data.purchaseDate ? new Date(data.purchaseDate) : undefined,
         purchaseCost: data.purchaseCost ?? undefined,
+        residualValue,
+        condition,
+        invoiceRef: data.invoiceRef?.trim() || undefined,
         warrantyUntil: data.warrantyUntil ? new Date(data.warrantyUntil) : undefined,
         supplierId: data.supplierId || undefined,
         usefulLifeYears: data.usefulLifeYears ?? undefined,
@@ -395,8 +410,9 @@ export class AssetsService {
     purchaseDate?: string | null; purchaseCost?: number | null; description?: string | null; status?: string;
     specs?: Record<string, string> | null;
     warrantyUntil?: string | null;
-    disposalNote?: string | null; wipedAt?: string | null;
+    disposalNote?: string | null; wipedAt?: string | null; disposalApprovedBy?: string | null;
     supplierId?: string | null; usefulLifeYears?: number | null; depreciationMethod?: string | null;
+    condition?: string | null; invoiceRef?: string | null; custodianUserId?: string | null; residualValue?: number | null;
   }, actor: Actor) {
     const asset = await this.prisma.asset.findUnique({ where: { id } });
     if (!asset) throw new NotFoundException('Asset not found');
@@ -422,12 +438,36 @@ export class AssetsService {
     if (data.wipedAt && Number.isNaN(new Date(data.wipedAt).getTime())) {
       throw new BadRequestException('Invalid data wipe date');
     }
-    // P12 — validate a changed custodian against the master list (an unchanged
-    // legacy value stays saveable so old rows can still be edited)
+    const nextCondition = this.normalizeCondition(data.condition);
+    const effectiveCost = data.purchaseCost !== undefined ? data.purchaseCost : (asset.purchaseCost != null ? Number(asset.purchaseCost) : null);
+    const effectiveResidual = data.residualValue !== undefined ? data.residualValue : (asset.residualValue != null ? Number(asset.residualValue) : null);
+    if (effectiveResidual != null && effectiveResidual < 0) throw new BadRequestException('Residual value must be non-negative');
+    if (effectiveResidual != null && effectiveCost != null && effectiveResidual > effectiveCost) {
+      throw new BadRequestException('Residual value cannot exceed purchase cost');
+    }
+    // P12 — validate a changed custodian against the master list / active users
+    // (an unchanged legacy value stays saveable so old rows can still be edited)
     let nextCustodian: string | null | undefined = undefined;
-    if (data.custodian !== undefined) {
+    let nextCustodianUserId: string | null | undefined = undefined;
+    if (data.custodianUserId && data.custodianUserId !== null) {
+      const resolved = await this.resolveCustodian(data.custodian, data.custodianUserId);
+      nextCustodian = resolved.name;
+      nextCustodianUserId = resolved.userId;
+    } else if (data.custodian !== undefined) {
       const raw = data.custodian?.trim() || '';
-      nextCustodian = !raw ? null : raw === (asset.custodian ?? '').trim() ? raw : await this.assertCustodianName(raw);
+      if (!raw) {
+        nextCustodian = null;
+        nextCustodianUserId = null;
+      } else if (raw === (asset.custodian ?? '').trim() && data.custodianUserId === undefined) {
+        nextCustodian = raw;
+        nextCustodianUserId = undefined;
+      } else {
+        const resolved = await this.resolveCustodian(raw, data.custodianUserId);
+        nextCustodian = resolved.name;
+        nextCustodianUserId = resolved.userId;
+      }
+    } else if (data.custodianUserId === null) {
+      nextCustodianUserId = null;
     }
 
     // Specifications follow the category: a changed category re-validates the
@@ -486,9 +526,14 @@ export class AssetsService {
         model: data.model !== undefined ? (data.model?.trim() || null) : undefined,
         serialNumber: data.serialNumber !== undefined ? (data.serialNumber?.trim() || null) : undefined,
         custodian: nextCustodian,
+        custodianUserId: nextCustodianUserId,
         locationId: data.locationId !== undefined ? (data.locationId || null) : asset.locationId,
         purchaseDate: data.purchaseDate !== undefined ? (data.purchaseDate ? new Date(data.purchaseDate) : null) : undefined,
         purchaseCost: data.purchaseCost !== undefined ? data.purchaseCost : undefined,
+        residualValue: data.residualValue !== undefined ? data.residualValue : undefined,
+        condition: nextCondition,
+        invoiceRef: data.invoiceRef !== undefined ? (data.invoiceRef?.trim() || null) : undefined,
+        disposalApprovedBy: data.disposalApprovedBy !== undefined ? (data.disposalApprovedBy?.trim() || null) : undefined,
         warrantyUntil: data.warrantyUntil !== undefined ? (data.warrantyUntil ? new Date(data.warrantyUntil) : null) : undefined,
         supplierId: data.supplierId !== undefined ? (data.supplierId || null) : undefined,
         usefulLifeYears: data.usefulLifeYears !== undefined ? data.usefulLifeYears : undefined,
@@ -541,16 +586,31 @@ export class AssetsService {
   }
 
   /** §40 transfer — location + custody in one auditable move. */
-  async transfer(id: string, data: { toLocationId?: string; custodian?: string | null; note?: string }, actor: Actor) {
+  async transfer(id: string, data: { toLocationId?: string; custodian?: string | null; custodianUserId?: string | null; note?: string }, actor: Actor) {
     const asset = await this.prisma.asset.findUnique({ where: { id } });
     if (!asset) throw new NotFoundException('Asset not found');
     if (asset.status === 'DISPOSED') throw new BadRequestException('A disposed asset cannot be transferred');
     if (asset.status === 'LOST') throw new BadRequestException('A lost asset cannot be transferred — mark it FOUND first');
     if (data.toLocationId && data.toLocationId !== asset.locationId) await this.assertRefs(undefined, data.toLocationId);
     let nextCustodian: string | null | undefined = undefined;
-    if (data.custodian !== undefined) {
+    let nextCustodianUserId: string | null | undefined = undefined;
+    if (data.custodianUserId) {
+      const resolved = await this.resolveCustodian(data.custodian, data.custodianUserId);
+      nextCustodian = resolved.name;
+      nextCustodianUserId = resolved.userId;
+    } else if (data.custodian !== undefined) {
       const raw = data.custodian?.trim() || '';
-      nextCustodian = !raw ? null : raw === (asset.custodian ?? '').trim() ? raw : await this.assertCustodianName(raw);
+      if (!raw) {
+        nextCustodian = null;
+        nextCustodianUserId = null;
+      } else if (raw === (asset.custodian ?? '').trim()) {
+        nextCustodian = raw;
+        nextCustodianUserId = undefined;
+      } else {
+        const resolved = await this.resolveCustodian(raw, null);
+        nextCustodian = resolved.name;
+        nextCustodianUserId = resolved.userId;
+      }
     }
 
     const updated = await this.prisma.asset.update({
@@ -558,6 +618,7 @@ export class AssetsService {
       data: {
         locationId: data.toLocationId || asset.locationId,
         custodian: nextCustodian !== undefined ? nextCustodian : asset.custodian,
+        custodianUserId: nextCustodianUserId !== undefined ? nextCustodianUserId : undefined,
       },
       include: { location: true },
     });
@@ -573,11 +634,14 @@ export class AssetsService {
   }
 
   /** §11.1 bulk assign — one transfer per asset, all checked before any write. */
-  async bulkAssign(data: { assetIds?: string[]; custodian?: string; locationId?: string; note?: string }, actor: Actor) {
+  async bulkAssign(data: { assetIds?: string[]; custodian?: string; custodianUserId?: string | null; locationId?: string; note?: string }, actor: Actor) {
     const ids = [...new Set((data.assetIds ?? []).map((x) => String(x ?? '').trim()).filter(Boolean))];
     if (!ids.length) throw new BadRequestException('Pick at least one asset');
     if (ids.length > 500) throw new BadRequestException('Too many assets in one assign (max 500)');
-    const custodian = data.custodian?.trim() ? await this.assertCustodianName(data.custodian) : null;
+    const assigned = data.custodian?.trim() || data.custodianUserId
+      ? await this.resolveCustodian(data.custodian, data.custodianUserId)
+      : null;
+    const custodian = assigned?.name ?? null;
     if (data.locationId) await this.assertRefs(undefined, data.locationId);
     if (!custodian && !data.locationId) throw new BadRequestException('Pick a custodian or a location');
     const assets = await this.prisma.asset.findMany({ where: { id: { in: ids } } });
@@ -591,6 +655,7 @@ export class AssetsService {
       await this.transfer(a.id, {
         toLocationId: data.locationId || undefined,
         custodian: custodian ?? undefined,
+        custodianUserId: assigned?.userId ?? undefined,
         note: data.note?.trim() || undefined,
       }, actor);
       updatedIds.push(a.id);
@@ -621,23 +686,46 @@ export class AssetsService {
     return updated;
   }
 
+  /** NEW / USED / REFURBISHED / DAMAGED — blank clears, unknown is refused. */
+  private normalizeCondition(value?: string | null): string | null | undefined {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    const v = value.trim().toUpperCase();
+    if (!v) return null;
+    if (!ASSET_CONDITIONS.includes(v as never)) {
+      throw new BadRequestException(`Condition must be one of ${ASSET_CONDITIONS.join(', ')}`);
+    }
+    return v;
+  }
+
   /**
    * §11.2 — a non-blank custodian must be a Custodian master-list entry or an
-   * active AMS employee account (matched by fullName, case-insensitive). The
-   * matched spelling (master row name / user fullName) is what gets stored.
+   * active AMS employee account. When the picker sends the employee's user id,
+   * that account wins (two people can share a name); otherwise the name is
+   * matched against the master list first, then active employee fullNames.
+   * Returns the canonical name + the linked AMS user id (null for master list).
    */
-  private async assertCustodianName(name: string): Promise<string> {
-    const trimmed = name.trim();
+  private async resolveCustodian(name?: string | null, userId?: string | null): Promise<{ name: string; userId: string | null }> {
+    const trimmed = (name ?? '').trim();
+    if (userId) {
+      const u = await this.prisma.user.findFirst({
+        where: { id: userId, status: UserStatus.ACTIVE },
+        select: { id: true, fullName: true },
+      });
+      if (!u) throw new BadRequestException('Unknown custodian account');
+      return { name: u.fullName, userId: u.id };
+    }
+    if (!trimmed) throw new BadRequestException('Pick a custodian');
     const row = await this.prisma.custodian.findFirst({
       where: { name: { equals: trimmed, mode: 'insensitive' } },
       select: { name: true },
     });
-    if (row) return row.name;
+    if (row) return { name: row.name, userId: null };
     const user = await this.prisma.user.findFirst({
       where: { status: UserStatus.ACTIVE, fullName: { equals: trimmed, mode: 'insensitive' } },
-      select: { fullName: true },
+      select: { id: true, fullName: true },
     });
-    if (user) return user.fullName;
+    if (user) return { name: user.fullName, userId: user.id };
     throw new BadRequestException(`Unknown custodian "${trimmed}"`);
   }
 
@@ -1364,8 +1452,8 @@ export class AssetsService {
     const col = (name: string) => headers.indexOf(name);
     const CORE = [
       'name', 'assetcode', 'category', 'brand', 'model', 'serialnumber', 'custodian', 'location',
-      'purchasedate', 'purchasecost', 'usefullifeyears', 'depreciationmethod', 'warrantyuntil',
-      'status', 'description',
+      'purchasedate', 'purchasecost', 'residualvalue', 'usefullifeyears', 'depreciationmethod', 'warrantyuntil',
+      'status', 'description', 'condition', 'invoiceref',
     ];
     const [categories, locations, custodians, users] = await Promise.all([
       this.prisma.assetCategory.findMany(),
@@ -1485,6 +1573,20 @@ export class AssetsService {
       if (warrantyUntil && Number.isNaN(new Date(warrantyUntil).getTime())) {
         rowErrors.push({ column: 'warrantyUntil', message: 'Warranty date must be a valid date (YYYY-MM-DD)' });
       }
+      const residualRaw = cell('residualvalue');
+      let residualValue: number | undefined;
+      if (residualRaw !== '') {
+        residualValue = Number(residualRaw.replace(/,/g, ''));
+        if (!Number.isFinite(residualValue) || residualValue < 0) {
+          rowErrors.push({ column: 'residualValue', message: 'Residual value must be a non-negative number' });
+        } else if (purchaseCost != null && residualValue > purchaseCost) {
+          rowErrors.push({ column: 'residualValue', message: 'Residual value cannot exceed purchase cost' });
+        }
+      }
+      const conditionRaw = cell('condition').toUpperCase();
+      if (conditionRaw && !ASSET_CONDITIONS.includes(conditionRaw as never)) {
+        rowErrors.push({ column: 'condition', message: `Condition must be one of ${ASSET_CONDITIONS.join(', ')}` });
+      }
 
       // specs validation (select options, numbers, required fields)
       if (!rowErrors.length && category) {
@@ -1510,6 +1612,9 @@ export class AssetsService {
         purchaseDate: purchaseDate || undefined,
         warrantyUntil: warrantyUntil || undefined,
         purchaseCost,
+        residualValue,
+        condition: conditionRaw || undefined,
+        invoiceRef: cell('invoiceref') || undefined,
         usefulLifeYears,
         depreciationMethod,
         description: cell('description') || undefined,

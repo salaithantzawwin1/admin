@@ -240,13 +240,14 @@ async function main() {
     const midLife = new Date(NOW.getTime()); midLife.setUTCFullYear(midLife.getUTCFullYear() - 4); midLife.setUTCDate(midLife.getUTCDate() + 100);
     const fiveYearsAgo = new Date(NOW.getTime() - 5 * 365.25 * DAY);
     env.seedAsset({ assetCode: 'D-2Y', purchaseCost: 100000, purchaseDate: twoYearsAgo, usefulLifeYears: 4 });
+    env.seedAsset({ assetCode: 'D-RES', purchaseCost: 100000, purchaseDate: twoYearsAgo, usefulLifeYears: 4, residualValue: 20000 });
     env.seedAsset({ assetCode: 'D-DUE', purchaseCost: 4000, purchaseDate: midLife, usefulLifeYears: 4 });
     env.seedAsset({ assetCode: 'D-OLD', purchaseCost: 4000, purchaseDate: fiveYearsAgo, usefulLifeYears: 4 });
     env.seedAsset({ assetCode: 'D-NOLIFE', purchaseCost: 5000, purchaseDate: twoYearsAgo });
     env.seedAsset({ assetCode: 'D-DIS', purchaseCost: 9999, purchaseDate: twoYearsAgo, usefulLifeYears: 4, status: 'DISPOSED' });
 
     const res = await svc.assetAgeDepreciation();
-    assert.strictEqual(res.rows.length, 4, 'DISPOSED excluded');
+    assert.strictEqual(res.rows.length, 5, 'DISPOSED excluded');
     const two = res.rows.find((r: any) => r.assetCode === 'D-2Y');
     assert.strictEqual(two.ageYears, 2);
     assert.strictEqual(two.annualDepreciation, 25000);
@@ -264,14 +265,20 @@ async function main() {
     assert.strictEqual(old.accumulatedDepreciation, 4000, 'capped at purchase cost');
     assert.strictEqual(old.bookValue, 0, 'fully depreciated never goes negative');
 
+    const withRes = res.rows.find((r: any) => r.assetCode === 'D-RES');
+    assert.strictEqual(withRes.residualValue, 20000);
+    assert.strictEqual(withRes.annualDepreciation, 20000, '(cost - residual) / life');
+    assert.strictEqual(withRes.accumulatedDepreciation, 40000);
+    assert.strictEqual(withRes.bookValue, 60000, 'book value stops at residual value');
+
     const noLife = res.rows.find((r: any) => r.assetCode === 'D-NOLIFE');
     assert.strictEqual(noLife.state, 'NO_LIFE');
     assert.strictEqual(noLife.bookValue, null);
     assert.strictEqual(noLife.annualDepreciation, null);
 
-    assert.strictEqual(res.summary.count, 4);
-    assert.strictEqual(res.summary.totalPurchaseCost, 113000);
-    assert.strictEqual(res.summary.totalBookValue, Math.round((two.bookValue + due.bookValue) * 100) / 100, '50000 + remaining book of due asset');
+    assert.strictEqual(res.summary.count, 5);
+    assert.strictEqual(res.summary.totalPurchaseCost, 213000);
+    assert.strictEqual(res.summary.totalBookValue, Math.round((two.bookValue + due.bookValue + withRes.bookValue) * 100) / 100, '50000 + remaining book of due asset + residual book');
     assert.strictEqual(res.summary.dueSoon, 2, 'DUE_SOON + DUE both count as due');
     assert.strictEqual(res.summary.fullyDepreciated, 1);
     assert.strictEqual(res.summary.noLife, 1);
@@ -321,7 +328,7 @@ async function main() {
     env.seedAsset({
       assetCode: 'X-1', name: 'Old PC', status: 'DISPOSED', category: { id: 'c', name: 'Desktop' },
       location: { id: 'l', name: 'Head Office' }, purchaseCost: 1000,
-      disposalNote: 'Board dead', wipedAt: newer,
+      disposalNote: 'Board dead', disposalApprovedBy: 'IT Manager', wipedAt: newer,
       movements: [
         { type: 'DISPOSE', createdAt: older, note: 'first' },
         { type: 'DISPOSE', createdAt: newer, note: 'latest' },
@@ -342,6 +349,7 @@ async function main() {
     const x1 = res.rows.find((r: any) => r.assetCode === 'X-1');
     assert.ok(+new Date(x1.disposedAt) === newer.getTime(), 'latest DISPOSE movement date');
     assert.strictEqual(x1.disposalNote, 'Board dead');
+    assert.strictEqual(x1.disposalApprovedBy, 'IT Manager');
     assert.ok(x1.wipedAt && +new Date(x1.wipedAt) === newer.getTime());
     assert.strictEqual(x1.category, 'Desktop');
     assert.strictEqual(x1.location, 'Head Office');
@@ -390,7 +398,7 @@ async function main() {
     assert.ok(warranty.includes(',DUE_SOON\r\n'));
 
     const age = await svc.assetAgeDepreciationCsv();
-    assert.ok(age.startsWith('Code,Name,Category,Status,Purchase date,Purchase cost,Age (years),Useful life (years),Method,Disposal due,Days to due,Annual depreciation,Accumulated depreciation,Book value,State\r\n'));
+    assert.ok(age.startsWith('Code,Name,Category,Status,Purchase date,Purchase cost,Residual value,Age (years),Useful life (years),Method,Disposal due,Days to due,Annual depreciation,Accumulated depreciation,Book value,State\r\n'));
     assert.ok(age.includes('R-1,PC,,ACTIVE,'));
     assert.ok(age.includes(',STRAIGHT_LINE,'));
     assert.ok(age.endsWith('\r\n'));
@@ -401,8 +409,8 @@ async function main() {
     assert.ok(!stock.includes('R-2'), 'disposed excluded');
 
     const disposed = await svc.disposedRegisterCsv();
-    assert.ok(disposed.startsWith('Code,Name,Category,Serial,Custodian,Location,Purchase date,Purchase cost,Disposed on,Disposal note,Wiped on\r\n'));
-    assert.ok(/^R-2,Old PC,,,U Aung,,,200,\d{4}-\d{2}-\d{2},Dead,\d{4}-\d{2}-\d{2}$/m.test(disposed), `disposed row: ${disposed}`);
+    assert.ok(disposed.startsWith('Code,Name,Category,Serial,Custodian,Location,Purchase date,Purchase cost,Disposed on,Disposal note,Approved by,Wiped on\r\n'));
+    assert.ok(/^R-2,Old PC,,,U Aung,,,200,\d{4}-\d{2}-\d{2},Dead,,\d{4}-\d{2}-\d{2}$/m.test(disposed), `disposed row: ${disposed}`);
     assert.ok(disposed.endsWith('\r\n'));
   });
 

@@ -282,17 +282,18 @@ function makeEnv(opts: {
       findMany: async ({ where }: any = {}) =>
         directoryUsers
           .filter((u) => (where?.status ? u.status === where.status : true))
-          .map((u) => ({ fullName: u.fullName })),
+          .map((u) => ({ id: u.id, fullName: u.fullName })),
       findFirst: async ({ where }: any) => {
         const want = where?.fullName?.equals;
         const row = directoryUsers.find((u) =>
           (where?.status ? u.status === where.status : true) &&
+          (where?.id ? u.id === where.id : true) &&
           (want == null ||
             (where?.fullName?.mode === 'insensitive'
               ? u.fullName.toLowerCase() === String(want).toLowerCase()
               : u.fullName === want)),
         );
-        return row ? { fullName: row.fullName } : null;
+        return row ? { id: row.id, fullName: row.fullName } : null;
       },
     },
     purchaseRequestItem: { count: async () => opts.prRefs ?? 0 },
@@ -1105,6 +1106,15 @@ async function main() {
     const { svc } = makeSvc();
     const a = await svc.create({ name: 'PC Emp', custodian: '  aung aung  ' }, ACTOR);
     assert.strictEqual(a.custodian, 'Aung Aung', 'employee fullName spelling is stored');
+    assert.strictEqual(a.custodianUserId, 'user-1', 'employee account id is linked');
+    const explicit = await svc.create({ name: 'PC Emp 2', custodian: 'kyaw kyaw', custodianUserId: 'user-2' }, ACTOR);
+    assert.strictEqual(explicit.custodian, 'Kyaw Kyaw');
+    assert.strictEqual(explicit.custodianUserId, 'user-2', 'picker user id is kept');
+    await assert.rejects(
+      () => svc.create({ name: 'Bad Emp', custodian: 'Aung Aung', custodianUserId: 'user-3' }, ACTOR),
+      /Unknown custodian account/,
+      'disabled account id is refused',
+    );
     const moved = await svc.transfer(a.id, { toLocationId: 'loc-1', custodian: 'KYAW KYAW' }, ACTOR);
     assert.strictEqual(moved.custodian, 'Kyaw Kyaw', 'transfer accepts an employee account');
     const updated = await svc.update(a.id, { custodian: 'kyaw kyaw' }, ACTOR);
@@ -1116,6 +1126,28 @@ async function main() {
       /Unknown custodian "Disabled User"/,
       'disabled account is not accepted',
     );
+  });
+
+  await test('condition, invoice ref, residual value and disposal approver are saved and validated', async () => {
+    const { svc, env } = makeSvc();
+    const a = await svc.create({
+      name: 'Field PC', purchaseCost: 1000, condition: 'used', invoiceRef: ' INV-77 ', residualValue: 200,
+    }, ACTOR);
+    assert.strictEqual(a.condition, 'USED');
+    assert.strictEqual(a.invoiceRef, 'INV-77');
+    assert.strictEqual(a.residualValue, 200);
+    await assert.rejects(() => svc.create({ name: 'Bad cond', condition: 'BROKEN' }, ACTOR), /Condition must be one of/);
+    await assert.rejects(
+      () => svc.create({ name: 'High residual', purchaseCost: 100, residualValue: 150 }, ACTOR),
+      /Residual value cannot exceed purchase cost/,
+    );
+    const updated = await svc.update(a.id, { condition: 'REFURBISHED', invoiceRef: null, residualValue: 150 }, ACTOR);
+    assert.strictEqual(updated.condition, 'REFURBISHED');
+    assert.strictEqual(updated.invoiceRef, null);
+    assert.strictEqual(updated.residualValue, 150);
+    await assert.rejects(() => svc.update(a.id, { residualValue: 2000 }, ACTOR), /Residual value cannot exceed purchase cost/);
+    await svc.update(a.id, { status: 'DISPOSED', disposalNote: 'Dead', disposalApprovedBy: ' IT Manager ' }, ACTOR);
+    assert.strictEqual(env.assets.get(a.id).disposalApprovedBy, 'IT Manager');
   });
 
   await test('legacy custodian not in the master list stays saveable when unchanged', async () => {
