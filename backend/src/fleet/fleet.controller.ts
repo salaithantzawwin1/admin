@@ -388,6 +388,12 @@ export class FleetController {
     return this.fleet.listAllFuelFills();
   }
 
+  @AnyPermission([PERMISSIONS.FLEET_READ], [PERMISSIONS.PETTYCASH_READ])
+  @Get("vehicle-repairs")
+  allVehicleRepairs() {
+    return this.fleet.listAllVehicleRepairs();
+  }
+
   @RequirePermissions(PERMISSIONS.FLEET_READ)
   @Get('vehicles/:id/fuel-fills')
   vehicleFuelFills(@Param('id') id: string) {

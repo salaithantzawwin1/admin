@@ -157,10 +157,13 @@ export default function Spending() {
   const [entries, setEntries] = useState<EntryRow[]>([]);
   const [entriesLoading, setEntriesLoading] = useState(true);
   const [entriesError, setEntriesError] = useState('');
-  const [listTab, setListTab] = useState<'pettycash' | 'fuel' | 'service' | 'stock'>('pettycash');
+  const [listTab, setListTab] = useState<'pettycash' | 'fuel' | 'repair' | 'service' | 'stock'>('pettycash');
   const [fuelFills, setFuelFills] = useState<any[]>([]);
   const [fuelLoading, setFuelLoading] = useState(false);
   const [fuelError, setFuelError] = useState('');
+  const [repairRows, setRepairRows] = useState<any[]>([]);
+  const [repairLoading, setRepairLoading] = useState(false);
+  const [repairError, setRepairError] = useState('');
   const [maintRecords, setMaintRecords] = useState<any[]>([]);
   const [maintLoading, setMaintLoading] = useState(false);
   const [maintError, setMaintError] = useState('');
@@ -219,6 +222,16 @@ export default function Spending() {
     } finally { setFuelLoading(false); }
   }, []);
 
+  const loadRepairs = useCallback(async () => {
+    setRepairLoading(true); setRepairError('');
+    try {
+      const data = await api<any[]>('/fleet/vehicle-repairs');
+      setRepairRows(data ?? []);
+    } catch (e) {
+      setRepairError(e instanceof Error ? e.message : 'Failed to load vehicle repairs');
+    } finally { setRepairLoading(false); }
+  }, []);
+
   const loadMaint = useCallback(async () => {
     setMaintLoading(true); setMaintError('');
     try {
@@ -244,9 +257,10 @@ export default function Spending() {
 
   useEffect(() => {
     if (listTab === 'fuel') void loadFuelFills();
+    else if (listTab === 'repair') void loadRepairs();
     else if (listTab === 'service') void loadMaint();
     else if (listTab === 'stock') void loadStock();
-  }, [listTab, loadFuelFills, loadMaint, loadStock]);
+  }, [listTab, loadFuelFills, loadRepairs, loadMaint, loadStock]);
 
   const loadBills = useCallback(async () => {
     if (!canSeeBills) return;
@@ -526,9 +540,9 @@ export default function Spending() {
       {canReadEntries && (
         <Card className="mt-4 p-4">
           <div className="flex flex-wrap gap-1 border-b border-gray-200 mb-4">
-            {(['pettycash','fuel','service','stock'] as const).map((k) => (
+            {(['pettycash','fuel','repair','service','stock'] as const).map((k) => (
               <button key={k} className={`px-4 py-2 text-sm font-medium rounded-t-lg -mb-px border-b-2 transition-colors ${listTab === k ? 'border-yellow-600 text-yellow-800 bg-yellow-50/60' : 'border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-50'}`} onClick={() => setListTab(k)}>
-                {k === 'pettycash' ? 'Petty Cash' : k === 'fuel' ? 'Fuel fills' : k === 'service' ? 'Service logs' : 'Stock spending'}
+                {k === 'pettycash' ? 'Petty Cash' : k === 'fuel' ? 'Fuel fills' : k === 'repair' ? 'Vehicle repairs' : k === 'service' ? 'Service logs' : 'Stock spending'}
               </button>
             ))}
           </div>
@@ -595,6 +609,27 @@ export default function Spending() {
                     <td className="px-4 py-2.5 text-right tabular-nums">{Number(f.amount).toLocaleString()} {currency}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{f.odometerKm != null ? Number(f.odometerKm).toLocaleString() : '—'}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{f.prevKmPerLitre != null ? Number(f.prevKmPerLitre).toFixed(2) : '—'}</td>
+                  </tr>
+                ))}
+              </Table>
+            </>
+          )}
+
+          {listTab === 'repair' && (
+            <>
+              {repairError && <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{repairError}</div>}
+              <Table head={['VEHICLE', 'DATE', 'AMOUNT', 'ODOMETER', 'DESCRIPTION']}>
+                {repairLoading ? (
+                  <tr><td colSpan={5}><Empty label="Loading..." /></td></tr>
+                ) : repairRows.length === 0 ? (
+                  <tr><td colSpan={5}><Empty label="No vehicle repairs" /></td></tr>
+                ) : repairRows.map((r: any) => (
+                  <tr key={r.id} className="hover:bg-gray-50/60">
+                    <td className="px-4 py-2.5">{r.vehicleNo ?? r.vehicleId}</td>
+                    <td className="px-4 py-2.5">{new Date(r.expenseDate).toISOString().slice(0, 10)}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{Number(r.amount).toLocaleString()} {currency}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{r.odometerKm != null ? Number(r.odometerKm).toLocaleString() : '—'}</td>
+                    <td className="px-4 py-2.5 max-w-[280px] truncate" title={r.description ?? ''}>{r.description ?? '—'}</td>
                   </tr>
                 ))}
               </Table>
