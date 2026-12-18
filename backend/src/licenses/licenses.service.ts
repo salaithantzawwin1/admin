@@ -11,8 +11,8 @@ import { sniffImageType } from '../util/image-sniff';
 import { stripPhotoMetadata } from '../assets/photo-metadata';
 import { daysUntilExpiry, ymd } from '../fleet/expiry';
 
-/** Scans kept per license — mirrors the "up to 5" promise in the UI. */
-export const LICENSE_IMAGE_MAX = 5;
+/** Files (pictures or PDFs) kept per license — mirrors the "up to 10" promise in the UI. */
+export const LICENSE_IMAGE_MAX = 10;
 
 /** A licence inside this window is "Renewing" — the same 60 days the
  *  dashboard tile and the reminder sweep use. */

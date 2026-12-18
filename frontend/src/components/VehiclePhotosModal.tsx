@@ -4,6 +4,7 @@ import { Modal } from './Modal';
 import { toast } from './Toast';
 import { Button, Empty } from './ui';
 import { useLatestRequest } from '../util/latestRequest';
+import { ZoomableImage } from './ZoomableImage';
 
 /** The three picture sections a vehicle carries (server: vehicle_photos.kind). */
 export const VEHICLE_PHOTO_KINDS = ['PHOTO', 'REGISTRATION', 'DOCUMENT'] as const;
@@ -330,11 +331,18 @@ export function VehiclePhotosModal({
                   ‹
                 </button>
               )}
-              <div className="flex-1 rounded-lg bg-white p-2">
+              <div className="min-h-0 flex-1 overflow-hidden rounded-lg bg-slate-950">
                 {previewUrl ? (
-                  <img src={previewUrl} alt={SECTIONS.find((s) => s.kind === preview.kind)?.label} className="mx-auto max-h-[75vh] w-auto rounded" />
+                  <ZoomableImage
+                    src={previewUrl}
+                    alt={SECTIONS.find((s) => s.kind === preview.kind)?.label ?? 'Vehicle photo'}
+                    resetKey={`${preview.kind}-${previewItems[preview.index]?.id ?? preview.index}`}
+                    className="h-[75vh] w-full"
+                  />
                 ) : (
-                  <Empty label="Loading photo…" />
+                  <div className="flex h-[75vh] items-center justify-center">
+                    <Empty label="Loading photo…" />
+                  </div>
                 )}
               </div>
               {previewItems.length > 1 && (

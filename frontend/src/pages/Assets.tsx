@@ -10,6 +10,7 @@ import { categorySegment } from '../util/assetCode';
 import { usePrCurrency } from '../util/pricing';
 import { toast } from '../components/Toast';
 import { NavGlyph } from '../components/NavIcons';
+import { ZoomableImage } from '../components/ZoomableImage';
 import { useLatestRequest } from '../util/latestRequest';
 
 interface AssetRow {
@@ -403,7 +404,15 @@ function Pager({ page, pageCount, total, from, to, onChange }: {
 function PhotoModalBody({ assetId, version }: { assetId: string; version?: string | null }) {
   const url = usePhotoBlob(assetId, version);
   if (!url) return <Empty label="Loading photo…" />;
-  return <img src={url} alt="Asset photo" className="mx-auto max-h-[70vh] w-auto rounded-lg border border-gray-200" />;
+  return (
+    <ZoomableImage
+      src={url}
+      alt="Asset photo"
+      resetKey={`${assetId}-${version ?? ''}`}
+      className="h-[70vh] w-full overflow-hidden rounded-xl bg-slate-950"
+      imgClassName="rounded-lg"
+    />
+  );
 }
 
 const REGISTER_PAGE_SIZE = 10;

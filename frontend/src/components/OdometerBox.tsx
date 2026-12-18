@@ -3,6 +3,7 @@ import { getToken } from '../api';
 import { Modal } from './Modal';
 import { toast } from './Toast';
 import { Button, Input } from './ui';
+import { ZoomableImage } from './ZoomableImage';
 
 /** The odometer fields an assignment carries (server: car_assignments). */
 export interface OdometerAssignment {
@@ -88,10 +89,12 @@ function OdoThumb({ assignmentId, stage, version, label }: { assignmentId: strin
       {open && url && (
         <Modal title={caption} onClose={() => setOpen(false)} wide>
           <div className="flex flex-col items-center gap-2">
-            <img
+            <ZoomableImage
               src={url}
               alt={`${label} odometer`}
-              className="max-h-[70vh] w-auto max-w-full rounded-lg ring-1 ring-gray-200"
+              resetKey={`${assignmentId}-${stage}-${version ?? ''}`}
+              className="h-[70vh] w-full max-w-4xl overflow-hidden rounded-xl bg-slate-950"
+              imgClassName="rounded-lg"
             />
             <div className="text-xs text-gray-400">
               {label} — the dashboard photo submitted with this trip

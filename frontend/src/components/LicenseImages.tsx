@@ -3,9 +3,11 @@ import { api, getToken } from '../api';
 import { toast } from './Toast';
 import { Button } from './ui';
 import { useLatestRequest } from '../util/latestRequest';
+import { PdfPreview } from './PdfPreview';
+import { ZoomableImage } from './ZoomableImage';
 
-/** Scans kept per license — mirrors the server cap. */
-export const LICENSE_IMAGE_MAX = 5;
+/** Files kept per license — mirrors the server cap. */
+export const LICENSE_IMAGE_MAX = 10;
 const MAX_BYTES = 5 * 1024 * 1024;
 const ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf,.pdf';
 const PDF_MIME = 'application/pdf';
@@ -17,6 +19,17 @@ export interface LicenseImageMeta {
   createdAt: string;
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function safeName(name: string): string {
+  const trimmed = name.trim().replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '');
+  return trimmed || 'license';
+}
+
 /**
  * Scans sit behind an authenticated route, so they are fetched as a blob (a
  * plain <img src> cannot send the bearer token) and the object URL is revoked
@@ -25,9 +38,13 @@ export interface LicenseImageMeta {
 function useImageBlob(licenseId: string, imageId: string) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
-    if (!imageId) return;
+    if (!imageId) {
+      setUrl(null);
+      return;
+    }
     let created: string | null = null;
     let cancelled = false;
+    setUrl(null);
     void (async () => {
       try {
         const res = await fetch(`/api/licenses/${licenseId}/images/${imageId}`, {
@@ -46,6 +63,41 @@ function useImageBlob(licenseId: string, imageId: string) {
     };
   }, [licenseId, imageId]);
   return url;
+}
+
+/** One fetch for the lightbox: blob URL for download and a File for the PDF renderer. */
+function useLicensePreview(licenseId: string, image: LicenseImageMeta | null, fileName: string) {
+  const [state, setState] = useState<{ url: string | null; file: File | null; failed: boolean; loading: boolean }>({
+    url: null,
+    file: null,
+    failed: false,
+    loading: true,
+  });
+  useEffect(() => {
+    if (!image) return;
+    let created: string | null = null;
+    let cancelled = false;
+    setState({ url: null, file: null, failed: false, loading: true });
+    void (async () => {
+      try {
+        const res = await fetch(`/api/licenses/${licenseId}/images/${image.id}`, {
+          headers: { Authorization: `Bearer ${getToken() ?? ''}` },
+        });
+        if (!res.ok) throw new Error(`server answered ${res.status}`);
+        const blob = await res.blob();
+        created = URL.createObjectURL(blob);
+        const file = image.mimeType === PDF_MIME ? new File([blob], fileName, { type: PDF_MIME }) : null;
+        if (!cancelled) setState({ url: created, file, failed: false, loading: false });
+      } catch {
+        if (!cancelled) setState({ url: null, file: null, failed: true, loading: false });
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [licenseId, image, fileName]);
+  return state;
 }
 
 function Tile({ licenseId, image, canManage, onOpen, onRemoved }: {
@@ -77,8 +129,8 @@ function Tile({ licenseId, image, canManage, onOpen, onRemoved }: {
         type="button"
         onClick={onOpen}
         aria-label={isPdf ? 'View PDF' : 'View picture'}
-        title={`${Math.max(1, Math.round(image.size / 1024))} KB`}
-        className="block aspect-[4/3] w-full overflow-hidden rounded-lg border border-gray-200 bg-gray-50 hover:border-gold"
+        title={`${isPdf ? 'PDF' : 'Picture'} · ${formatBytes(image.size)}`}
+        className="block aspect-[4/3] w-full overflow-hidden rounded-lg border border-gray-200 bg-gray-50 transition-all hover:border-gold hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/60"
       >
         {isPdf ? (
           <span className="flex h-full w-full flex-col items-center justify-center gap-1 bg-red-50 text-red-700">
@@ -98,7 +150,7 @@ function Tile({ licenseId, image, canManage, onOpen, onRemoved }: {
           disabled={removing}
           title="Remove this file"
           aria-label="Remove this file"
-          className="absolute right-1 top-1 h-6 w-6 rounded-full border border-gray-200 bg-white/90 text-xs leading-none text-red-600 opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 disabled:text-gray-300"
+          className="absolute right-1 top-1 grid h-6 w-6 place-items-center rounded-full border border-gray-200 bg-white/95 text-xs leading-none text-red-600 shadow-sm transition-opacity hover:bg-red-50 focus:opacity-100 disabled:text-gray-300 sm:opacity-0 sm:group-hover:opacity-100"
         >
           ×
         </button>
@@ -108,19 +160,20 @@ function Tile({ licenseId, image, canManage, onOpen, onRemoved }: {
 }
 
 /**
- * License scans — the certificate pages of one company licence, up to five
- * pictures. Stored privately on the server (EXIF stripped) and only served to
- * staff with import/export license access.
+ * License files — the certificate pages and PDFs of one company licence. Stored
+ * privately on the server (image EXIF stripped) and only served to staff with
+ * import/export license access.
  */
-export function LicenseImages({ licenseId, canManage, onChanged }: {
+export function LicenseImages({ licenseId, licenseName, canManage, onChanged }: {
   licenseId: string;
+  licenseName?: string;
   canManage: boolean;
   onChanged?: () => void;
 }) {
   const [images, setImages] = useState<LicenseImageMeta[] | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [preview, setPreview] = useState<string | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   // Never clears `error` here: an upload finishes with a message of its own
@@ -147,11 +200,44 @@ export function LicenseImages({ licenseId, canManage, onChanged }: {
     onChanged?.();
   };
 
-  /** One pick may hold several pictures: they are sent one by one, and the
-   *  ones that no longer fit are refused here before the round trip. */
+  const list = images ?? [];
+  const previewIndex = previewId ? list.findIndex((x) => x.id === previewId) : -1;
+  const previewItem = previewIndex >= 0 ? list[previewIndex] : null;
+
+  const step = useCallback((delta: number) => {
+    setPreviewId((current) => {
+      const rows = images ?? [];
+      const at = rows.findIndex((x) => x.id === current);
+      if (at < 0) return current;
+      const next = rows[Math.min(rows.length - 1, Math.max(0, at + delta))];
+      return next ? next.id : current;
+    });
+  }, [images]);
+
+  useEffect(() => {
+    if (!previewId) return;
+    if (images && !images.some((x) => x.id === previewId)) {
+      setPreviewId(null);
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreviewId(null);
+      else if (e.key === 'ArrowLeft') step(-1);
+      else if (e.key === 'ArrowRight') step(1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [previewId, images, step]);
+
+  /** One pick may hold several files: they are sent one by one, and the ones
+   *  that no longer fit are refused here before the round trip. */
   const upload = async (picked: File[]) => {
     setError('');
     const room = LICENSE_IMAGE_MAX - (images?.length ?? 0);
+    if (room <= 0) {
+      setError(`All ${LICENSE_IMAGE_MAX} files are used — remove one before adding another.`);
+      return;
+    }
     const files = picked.slice(0, room);
     if (files.length === 0) return;
     setBusy(true);
@@ -191,7 +277,6 @@ export function LicenseImages({ licenseId, canManage, onChanged }: {
     if (inputRef.current) inputRef.current.value = '';
   };
 
-  const list = images ?? [];
   const full = list.length >= LICENSE_IMAGE_MAX;
 
   return (
@@ -210,7 +295,7 @@ export function LicenseImages({ licenseId, canManage, onChanged }: {
             disabled={full || busy}
             title={full ? `All ${LICENSE_IMAGE_MAX} files are used — remove one first` : `Choose up to ${LICENSE_IMAGE_MAX - list.length} file(s)`}
           >
-            {busy ? 'Uploading…' : '+ Add pictures / PDFs'}
+            {busy ? 'Uploading…' : '+ Upload pictures / PDFs'}
           </Button>
         )}
       </div>
@@ -222,7 +307,7 @@ export function LicenseImages({ licenseId, canManage, onChanged }: {
 
       {list.length === 0 ? (
         <div className="rounded-lg border border-dashed border-gray-200 px-3 py-4 text-center text-xs text-gray-400">
-          {images === null ? 'Loading…' : canManage ? 'No file yet — use “+ Add pictures / PDFs”.' : 'No file uploaded.'}
+          {images === null ? 'Loading…' : canManage ? 'No file yet — use “+ Upload pictures / PDFs”.' : 'No file uploaded.'}
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
@@ -232,7 +317,7 @@ export function LicenseImages({ licenseId, canManage, onChanged }: {
               licenseId={licenseId}
               image={image}
               canManage={canManage}
-              onOpen={() => setPreview(image.id)}
+              onOpen={() => setPreviewId(image.id)}
               onRemoved={changed}
             />
           ))}
@@ -251,42 +336,130 @@ export function LicenseImages({ licenseId, canManage, onChanged }: {
         }}
       />
 
-      {preview && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" onMouseDown={() => setPreview(null)}>
-          <div className="w-full max-w-4xl" onMouseDown={(e) => e.stopPropagation()}>
-            <div className="flex justify-end pb-2">
-              <button className="text-lg leading-none text-white/80 hover:text-white" onClick={() => setPreview(null)} aria-label="Close preview">
-                ×
-              </button>
-            </div>
-            <Preview licenseId={licenseId} imageId={preview} mimeType={list.find((x) => x.id === preview)?.mimeType ?? ''} />
-          </div>
-        </div>
+      {previewItem && (
+        <PreviewLightbox
+          licenseId={licenseId}
+          licenseName={licenseName}
+          image={previewItem}
+          index={previewIndex}
+          total={list.length}
+          onPrev={() => step(-1)}
+          onNext={() => step(1)}
+          onClose={() => setPreviewId(null)}
+        />
       )}
     </section>
   );
 }
 
-function Preview({ licenseId, imageId, mimeType }: { licenseId: string; imageId: string; mimeType: string }) {
-  const url = useImageBlob(licenseId, imageId);
-  if (mimeType === PDF_MIME) {
-    return (
-      <div className="rounded-lg bg-white p-2">
-        {url ? (
-          <iframe title="License PDF" src={url} className="h-[75vh] w-full rounded" />
-        ) : (
-          <div className="py-20 text-center text-sm text-gray-400">Loading PDF…</div>
-        )}
-      </div>
-    );
-  }
+function PreviewLightbox({ licenseId, licenseName, image, index, total, onPrev, onNext, onClose }: {
+  licenseId: string;
+  licenseName?: string;
+  image: LicenseImageMeta;
+  index: number;
+  total: number;
+  onPrev: () => void;
+  onNext: () => void;
+  onClose: () => void;
+}) {
+  const isPdf = image.mimeType === PDF_MIME;
+  const fileName = `${safeName(licenseName || 'license')}-${index + 1}.${isPdf ? 'pdf' : image.mimeType === 'image/png' ? 'png' : image.mimeType === 'image/webp' ? 'webp' : 'jpg'}`;
+  const { url, file, failed, loading } = useLicensePreview(licenseId, image, fileName);
+
   return (
-    <div className="rounded-lg bg-white p-2">
-      {url ? (
-        <img src={url} alt="License picture" className="mx-auto max-h-[75vh] w-auto rounded" />
-      ) : (
-        <div className="py-20 text-center text-sm text-gray-400">Loading picture…</div>
-      )}
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/85 p-3 backdrop-blur-sm sm:p-6"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-slate-900 shadow-2xl ring-1 ring-white/10"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Preview ${isPdf ? 'PDF' : 'picture'}: ${licenseName || 'license'}`}
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center gap-3 border-b border-white/10 px-4 py-3 text-white">
+          <div className="min-w-0">
+            <div className="truncate text-sm font-semibold">{licenseName || 'License'}</div>
+            <div className="text-[11px] text-white/50">
+              {isPdf ? 'PDF' : 'Picture'} · {index + 1} of {total} · {formatBytes(image.size)}
+            </div>
+          </div>
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            {url && (
+              <a
+                href={url}
+                download={fileName}
+                className="rounded-lg border border-white/20 px-2.5 py-1.5 text-xs font-medium text-white/90 hover:bg-white/10"
+              >
+                Download
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close preview"
+              title="Close (Esc)"
+              className="grid h-8 w-8 place-items-center rounded-full text-lg leading-none text-white/80 hover:bg-white/10 hover:text-white"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+
+        <div className="relative min-h-0 flex-1 bg-slate-950">
+          {isPdf ? (
+            file ? (
+              <PdfPreview file={file} name={fileName} className="max-h-[76vh] overflow-y-auto bg-slate-950 p-3 sm:p-4" />
+            ) : failed ? (
+              <div className="grid h-[60vh] place-items-center px-4 text-center text-sm text-red-300">
+                Could not open this PDF — use Download to save the file.
+              </div>
+            ) : (
+              <div className="grid h-[60vh] place-items-center text-sm text-white/60">Loading PDF…</div>
+            )
+          ) : url ? (
+            <ZoomableImage
+              src={url}
+              alt={`${licenseName || 'License'} · ${isPdf ? 'PDF' : 'picture'} ${index + 1}`}
+              resetKey={image.id}
+              className="h-[72vh] w-full"
+            />
+          ) : failed ? (
+            <div className="grid h-[60vh] place-items-center px-4 text-center text-sm text-red-300">
+              Could not open this file — try again.
+            </div>
+          ) : (
+            <div className="grid h-[60vh] place-items-center text-sm text-white/60">Loading picture…</div>
+          )}
+          {total > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={onPrev}
+                disabled={index === 0}
+                aria-label="Previous file"
+                title="Previous (←)"
+                className="absolute left-3 top-1/2 z-20 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full bg-slate-900/70 text-2xl leading-none text-white ring-1 ring-white/15 hover:bg-slate-800 disabled:opacity-25 disabled:hover:bg-slate-900/70"
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                onClick={onNext}
+                disabled={index >= total - 1}
+                aria-label="Next file"
+                title="Next (→)"
+                className="absolute right-3 top-1/2 z-20 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full bg-slate-900/70 text-2xl leading-none text-white ring-1 ring-white/15 hover:bg-slate-800 disabled:opacity-25 disabled:hover:bg-slate-900/70"
+              >
+                ›
+              </button>
+            </>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { fmtDateTime } from '../util/yangonTime';
+import { NavGlyph } from './NavIcons';
 
 interface Change {
   label: string;
@@ -21,7 +22,7 @@ interface Entry {
  * entry that moved the registration number or the due date, with the person
  * who moved it. Read-only — nothing is stored a second time.
  */
-export function LicenseHistory({ licenseId }: { licenseId: string }) {
+export function LicenseHistory({ licenseId, heading = true }: { licenseId: string; heading?: boolean }) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [error, setError] = useState('');
 
@@ -43,20 +44,25 @@ export function LicenseHistory({ licenseId }: { licenseId: string }) {
 
   return (
     <section aria-label="Renewal history">
-      <h3 className="mb-2 text-sm font-semibold text-gray-800">🕘 Renewal history</h3>
+      {heading && (
+        <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-gray-800">
+          <NavGlyph name="history" className="h-4 w-4" /> Renewal history
+        </h3>
+      )}
       {error && <p className="mb-2 text-xs text-red-600">{error}</p>}
       {entries === null ? (
         <p className="text-xs text-gray-400">Loading…</p>
       ) : entries.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-gray-200 px-3 py-3 text-center text-xs text-gray-400">
+        <p className="rounded-lg border border-dashed border-gray-200 px-3 py-6 text-center text-xs text-gray-400">
           No renewal recorded yet — a change to the registration number or the due date is listed here.
         </p>
       ) : (
         <ol className="space-y-2">
           {entries.map((entry) => (
-            <li key={entry.id} className="rounded-lg border border-gray-200 bg-gray-50/60 px-3 py-2">
+            <li key={entry.id} className="rounded-lg border border-gray-200 bg-gray-50/60 px-3 py-2.5">
               <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-xs">
-                <span className="font-medium text-gray-700">
+                <span className="inline-flex items-center gap-1.5 font-medium text-gray-700">
+                  <NavGlyph name="clock" className="h-3.5 w-3.5 text-gray-400" />
                   {entry.action === 'LICENSE_CREATED' ? 'License added' : 'Renewed'}
                 </span>
                 <span className="text-gray-500">

@@ -13,6 +13,8 @@ import { useLiveReload } from '../hooks/useLiveReload';
 import type { ThreadsResponse } from './Messages';
 import { NavGlyph } from '../components/NavIcons';
 import { TicketImg, TicketLink } from '../components/TicketMedia';
+import { PdfPreview } from '../components/PdfPreview';
+import { ZoomableImage } from '../components/ZoomableImage';
 import { useLatestRequest } from '../util/latestRequest';
 import { TicketedBody } from '../components/TicketedBody';
 
@@ -46,68 +48,6 @@ function fileMime(f: File): string {
   if (ext === 'webp') return 'image/webp';
   if (ext === 'gif') return 'image/gif';
   return 'application/octet-stream';
-}
-
-/** A PDF drawn onto canvases. The browser's built-in viewer is refused by our
- * CSP on some machines and renders blank on others, so we do it ourselves. */
-function PdfPreview({ file, name, className = '' }: { file: File; name: string; className?: string }) {
-  const host = useRef<HTMLDivElement | null>(null);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let cancelled = false;
-    let pdf: { destroy: () => Promise<void> } | null = null;
-    const drawn: HTMLCanvasElement[] = [];
-
-    void (async () => {
-      try {
-        const pdfjs = await import('pdfjs-dist');
-        const worker = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
-        pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-        // read the bytes here: pdf.js fetching the blob URL is refused by connect-src
-        const data = await file.arrayBuffer();
-        const doc = await pdfjs.getDocument({ data: new Uint8Array(data) }).promise;
-        pdf = doc;
-        const width = Math.max(280, host.current?.clientWidth || 640);
-        for (let n = 1; n <= doc.numPages && !cancelled; n += 1) {
-          const page = await doc.getPage(n);
-          const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.floor(viewport.width);
-          canvas.height = Math.floor(viewport.height);
-          canvas.className = 'mb-2 h-auto w-full rounded-lg bg-white ring-1 ring-gray-200';
-          const context = canvas.getContext('2d');
-          if (!context) throw new Error('this browser cannot draw the page');
-          host.current?.appendChild(canvas);
-          drawn.push(canvas);
-          await page.render({ canvasContext: context, viewport }).promise;
-        }
-        if (!cancelled) setLoading(false);
-      } catch (e) {
-        if (!cancelled) {
-          setError(e instanceof Error ? e.message : 'could not read the file');
-          setLoading(false);
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      drawn.forEach((canvas) => canvas.remove());
-      void pdf?.destroy();
-    };
-  }, [file]);
-
-  return (
-    <div className={`max-h-[70vh] overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-2 ${className}`}>
-      {loading && !error && <p className="py-8 text-center text-sm text-gray-400">Opening {name}…</p>}
-      {error && (
-        <p className="py-8 text-center text-sm text-red-500">Could not open this PDF — {error}</p>
-      )}
-      <div ref={host} />
-    </div>
-  );
 }
 
 /** The one thing still missing before this notice can be created (empty = ready). */
@@ -254,20 +194,21 @@ function Lightbox({ photos, index, onClose, onIndex }: { photos: Attachment[]; i
       <div className="flex-1 flex items-center justify-center min-h-0 relative px-14">
         {index > 0 && (
           <button
-            className="absolute left-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 hover:bg-white/25 text-white text-xl transition-colors"
+            className="absolute left-2 top-1/2 z-20 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 hover:bg-white/25 text-white text-xl transition-colors"
             onClick={(e) => { e.stopPropagation(); onIndex(index - 1); }}
             title="Previous (←)"
           >‹</button>
         )}
-        <TicketImg
-          path={imagePath}
+        <ZoomableImage
+          ticketPath={imagePath}
           alt={f.filename}
-          className="max-w-full max-h-full object-contain rounded shadow-2xl"
-          onClick={(e) => e.stopPropagation()}
+          resetKey={f.id}
+          className="h-full w-full"
+          imgClassName="rounded shadow-2xl"
         />
         {index < photos.length - 1 && (
           <button
-            className="absolute right-2 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 hover:bg-white/25 text-white text-xl transition-colors"
+            className="absolute right-2 top-1/2 z-20 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 hover:bg-white/25 text-white text-xl transition-colors"
             onClick={(e) => { e.stopPropagation(); onIndex(index + 1); }}
             title="Next (→)"
           >›</button>
@@ -1779,10 +1720,12 @@ function AdminAnnouncements({ items, reload, replyCounts, onOpenMessages, pagina
           wide
         >
           {pendingPreview.type.startsWith('image/') ? (
-            <img
+            <ZoomableImage
               src={pendingPreview.url}
               alt={pendingPreview.name}
-              className="mx-auto max-h-[70vh] w-auto max-w-full rounded-lg ring-1 ring-gray-200"
+              resetKey={pendingPreview.url}
+              className="h-[70vh] w-full overflow-hidden rounded-xl bg-slate-950"
+              imgClassName="rounded-lg"
             />
           ) : (
             <PdfPreview file={pendingPreview.file} name={pendingPreview.name} />

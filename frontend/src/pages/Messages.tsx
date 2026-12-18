@@ -8,6 +8,7 @@ import { useLatestRequest } from '../util/latestRequest';
 import { fmtDate, fmtTime } from '../util/yangonTime';
 import { NavGlyph } from '../components/NavIcons';
 import { TicketImg, TicketLink } from '../components/TicketMedia';
+import { ZoomableImage } from '../components/ZoomableImage';
 
 /**
  * The Messages inbox (plan §7–§8 / P5) — the only inbox in the app.
@@ -316,7 +317,6 @@ function Bubble({
   // opening a new tab for it lost the transcript. Escape (capture phase, so the
   // page's own shortcuts stay quiet) or a click on the backdrop closes it.
   const [lightbox, setLightbox] = useState(false);
-  const [actualSize, setActualSize] = useState(false);
   useEffect(() => {
     if (!lightbox) return;
     const onKey = (e: KeyboardEvent) => {
@@ -432,7 +432,6 @@ function Bubble({
           <button
             type="button"
             onClick={() => {
-              setActualSize(false);
               setLightbox(true);
             }}
             className={`group/photo relative block w-full max-w-[300px] cursor-zoom-in overflow-hidden rounded-[10px] border border-slate-200 leading-none ${
@@ -471,17 +470,6 @@ function Bubble({
                   Photo from {m.sender.name ?? 'subscriber'} · {fmtTime(m.receivedAt)}
                 </span>
                 <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setActualSize((v) => !v);
-                    }}
-                    aria-pressed={actualSize}
-                    className="rounded-full border border-white/30 px-2.5 py-1 text-[11px] font-semibold text-white/90 hover:bg-white/10"
-                  >
-                    {actualSize ? 'Fit to screen' : 'Actual size'}
-                  </button>
                   <TicketLink
                     path={photoPath}
                     target="_blank"
@@ -504,18 +492,12 @@ function Bubble({
                   </button>
                 </div>
               </div>
-              <div className="min-h-0 flex-1 overflow-auto">
-                <TicketImg
-                  path={photoPath}
-                  alt={`Photo from ${m.sender.name ?? 'subscriber'}`}
-                  onClick={(e) => e.stopPropagation()}
-                  className={
-                    actualSize
-                      ? 'block max-w-none cursor-zoom-out'
-                      : 'm-auto block max-h-full max-w-full cursor-zoom-in object-contain'
-                  }
-                />
-              </div>
+              <ZoomableImage
+                ticketPath={photoPath}
+                alt={`Photo from ${m.sender.name ?? 'subscriber'}`}
+                resetKey={m.id}
+                className="min-h-0 w-full flex-1 rounded-lg bg-slate-950/40"
+              />
               <p className="mt-2 text-center text-[11px] text-white/60">Esc or click outside to close</p>
             </div>
           )}

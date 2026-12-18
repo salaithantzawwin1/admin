@@ -7,6 +7,7 @@ import { NavGlyph } from './NavIcons';
 import { toast } from './Toast';
 import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
 import { useLatestRequest } from '../util/latestRequest';
+import { ZoomableImage } from './ZoomableImage';
 
 /**
  * Ferry trips (docs/FERRY_TRIP_PLAN.md §12 P6) — the full record of what the bot
@@ -137,8 +138,14 @@ function RejectedHistoryPhoto({ tripId, auditId, name }: { tripId: string | null
         </div>
       )}
       {zoom && url && (
-        <div className="fixed inset-0 z-[60] bg-black/75 flex items-center justify-center p-4" onClick={() => setZoom(false)}>
-          <img src={url} alt="Rejected driver photo, enlarged" className="max-h-full max-w-full rounded-lg" />
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/85 p-3 backdrop-blur-sm sm:p-6" onClick={() => setZoom(false)}>
+          <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-slate-900 shadow-2xl ring-1 ring-white/10" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-2.5 text-xs font-medium text-white/90">
+              <span>Rejected driver photo</span>
+              <button type="button" onClick={() => setZoom(false)} aria-label="Close preview" className="grid h-8 w-8 place-items-center rounded-full text-lg leading-none text-white/80 hover:bg-white/10 hover:text-white">×</button>
+            </div>
+            <ZoomableImage src={url} alt="Rejected driver photo" resetKey={url} className="h-[76vh] w-full" />
+          </div>
         </div>
       )}
     </div>
@@ -207,8 +214,14 @@ function LegPhoto({ trip, stage }: { trip: FerryTrip; stage: 'START' | 'END' | '
         </div>
       )}
       {zoom && url && (
-        <div className="fixed inset-0 z-[60] bg-black/75 flex items-center justify-center p-4" onClick={() => setZoom(false)}>
-          <img src={url} alt={`${label} odometer photo, enlarged`} className="max-h-full max-w-full rounded-lg" />
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/85 p-3 backdrop-blur-sm sm:p-6" onClick={() => setZoom(false)}>
+          <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-slate-900 shadow-2xl ring-1 ring-white/10" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-2.5 text-xs font-medium text-white/90">
+              <span>{label} · {stamp ? fmtDateTime(stamp) : '—'}</span>
+              <button type="button" onClick={() => setZoom(false)} aria-label="Close preview" className="grid h-8 w-8 place-items-center rounded-full text-lg leading-none text-white/80 hover:bg-white/10 hover:text-white">×</button>
+            </div>
+            <ZoomableImage src={url} alt={`${label} odometer photo`} resetKey={url} className="h-[76vh] w-full" />
+          </div>
         </div>
       )}
     </div>

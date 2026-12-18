@@ -2,12 +2,12 @@ import { ComponentProps, useCallback, useEffect, useState } from 'react';
 import { api, getToken, hasPermission } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { LicenseHistory } from '../components/LicenseHistory';
-import { LicenseImages } from '../components/LicenseImages';
+import { LICENSE_IMAGE_MAX, LicenseImages } from '../components/LicenseImages';
 import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
 import { Badge, Button, Card, Empty, Input, PageHeader, Select, Textarea } from '../components/ui';
 import { fmtDate } from '../util/yangonTime';
-import { NavGlyph } from '../components/NavIcons';
+import { NavGlyph, type NavIconName } from '../components/NavIcons';
 import { useLatestRequest } from '../util/latestRequest';
 
 interface License {
@@ -98,6 +98,67 @@ function dueLabel(days: number | null): string {
   return days === 0 ? 'Expires today' : `${days} d left`;
 }
 
+const DETAIL_TABS: { id: 'details' | 'files' | 'history'; label: string; icon: NavIconName }[] = [
+  { id: 'details', label: 'Details', icon: 'idCard' },
+  { id: 'files', label: 'Pictures & PDFs', icon: 'folder' },
+  { id: 'history', label: 'Renewal history', icon: 'history' },
+];
+
+/** Clipboard API needs a secure context; the LAN testing site is plain http. */
+async function writeClipboard(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      /* fall through to the legacy path */
+    }
+  }
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function CopyButton({ value, label }: { value: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    const ok = await writeClipboard(value);
+    if (!ok) {
+      toast('Could not copy', 'error');
+      return;
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  };
+  return (
+    <button
+      type="button"
+      onClick={() => void copy()}
+      aria-label={copied ? `${label} copied` : `Copy ${label}`}
+      title={copied ? 'Copied' : `Copy ${label}`}
+      className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+        copied
+          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+          : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:bg-gray-50'
+      }`}
+    >
+      <NavGlyph name={copied ? 'check' : 'clipboard'} className="h-3.5 w-3.5" />
+      {copied ? 'Copied' : 'Copy'}
+    </button>
+  );
+}
+
 function DueBadge({ due, today }: { due: string | null; today: string }) {
   const days = daysLeft(due, today);
   if (!due || days === null) return <span className="text-xs text-gray-400">No due date</span>;
@@ -122,6 +183,7 @@ export default function Licenses() {
   const [deleting, setDeleting] = useState<License | null>(null);
   const [modalError, setModalError] = useState('');
   const [showSecrets, setShowSecrets] = useState(false);
+  const [detailTab, setDetailTab] = useState<'details' | 'files' | 'history'>('details');
   // Yangon calendar day — expiry badges must not flip at the browser's midnight.
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Yangon' });
   const loadLatest = useLatestRequest();
@@ -264,6 +326,7 @@ export default function Licenses() {
 
   const openDetail = async (row: License) => {
     setShowSecrets(false);
+    setDetailTab('details');
     setDetail(row);
     const still = detailLatest.begin();
     try {
@@ -341,7 +404,7 @@ export default function Licenses() {
                   <div className="mt-2 flex items-center justify-between text-xs text-gray-500">
                     <span>Due {fmtDate(row.dueDate)}</span>
                     <button type="button" onClick={() => void openDetail(row)} className="hover:underline">
-                      <NavGlyph name="folder" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {row._count?.images ?? 0}/5
+                      <NavGlyph name="folder" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {row._count?.images ?? 0}/{LICENSE_IMAGE_MAX}
                     </button>
                   </div>
                   {canManage && (
@@ -401,7 +464,7 @@ export default function Licenses() {
                           title="Open the license card to add or view its pictures or PDFs"
                           className="text-gray-700 hover:underline"
                         >
-                          <NavGlyph name="folder" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {row._count?.images ?? 0}/5
+                          <NavGlyph name="folder" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> {row._count?.images ?? 0}/{LICENSE_IMAGE_MAX}
                         </button>
                       </td>
                       <td className="px-3 py-2.5 pr-4">
@@ -486,7 +549,7 @@ export default function Licenses() {
           </label>
           <p className="mt-3 text-[11px] leading-snug text-gray-500">
             <NavGlyph name="lock" className="mr-1 inline-block h-4 w-4 align-[-2px]" /> The e-mail and TradeNet logins are only returned to users who may edit this register. Pictures and PDFs are added from
-            the license card (up to 5 files).
+            the license card (up to {LICENSE_IMAGE_MAX} files).
           </p>
           <div className="mt-4 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setForm(null)}>Cancel</Button>
@@ -499,56 +562,108 @@ export default function Licenses() {
       {detail && (
         <Modal title={detail.name} onClose={() => setDetail(null)} wide>
           <div className="space-y-4">
-            <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
-              {[
-                ['Registration No.', detail.registrationNo || '—'],
-                ['Company Limited', detail.companyLimited || '—'],
-                ['Myanmar name', detail.myanmarName || '—'],
-                ['Status', detail.status || '—'],
-                ['Start date', fmtDate(detail.startDate)],
-                ['Due date', fmtDate(detail.dueDate)],
-                ['Email address', detail.email || '—'],
-                ['Updated', fmtDate(detail.updatedAt)],
-              ].map(([label, value]) => (
-                <div key={label}>
-                  <dt className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">{label}</dt>
-                  <dd className="text-gray-800">{value}</dd>
-                </div>
-              ))}
-            </dl>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge color={dueColor(daysLeft(detail.dueDate, today))}>{dueLabel(daysLeft(detail.dueDate, today))}</Badge>
+              <span className="text-xs text-gray-500">Updated {fmtDate(detail.updatedAt)}</span>
+            </div>
 
-            {canManage && (
-              <div className="mt-4 rounded-lg border border-gray-200 bg-gray-50 p-3">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-gray-800"><NavGlyph name="lock" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Portal logins</h3>
-                  <Button variant="ghost" onClick={() => setShowSecrets((v) => !v)}>
-                    {showSecrets ? 'Hide' : 'Show'}
-                  </Button>
-                </div>
-                <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+            <div role="tablist" aria-label="License sections" className="flex flex-wrap gap-1 border-b border-gray-200">
+              {DETAIL_TABS.map((tab) => {
+                const active = detailTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setDetailTab(tab.id)}
+                    className={`-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
+                      active ? 'border-gold text-gray-900' : 'border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700'
+                    }`}
+                  >
+                    <NavGlyph name={tab.icon} className="h-4 w-4" />
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {detailTab === 'details' && (
+              <div className="space-y-4">
+                <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
                   <div>
-                    <dt className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">E-mail password</dt>
-                    <dd className="font-mono text-gray-800">{showSecrets ? detail.emailPassword || '—' : '••••••••'}</dd>
+                    <dt className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">Registration No.</dt>
+                    <dd className="mt-0.5 flex flex-wrap items-center gap-2">
+                      {detail.registrationNo ? (
+                        <>
+                          <span className="font-mono text-gray-800">{detail.registrationNo}</span>
+                          <CopyButton value={detail.registrationNo} label="Registration No." />
+                        </>
+                      ) : (
+                        <span className="text-gray-400">—</span>
+                      )}
+                    </dd>
                   </div>
                   <div>
-                    <dt className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">TradeNet password</dt>
-                    <dd className="font-mono text-gray-800">{showSecrets ? detail.tradenetPassword || '—' : '••••••••'}</dd>
+                    <dt className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">Email address</dt>
+                    <dd className="mt-0.5 flex flex-wrap items-center gap-2">
+                      {detail.email ? (
+                        <>
+                          <span className="min-w-0 break-all text-gray-800">{detail.email}</span>
+                          <CopyButton value={detail.email} label="Email address" />
+                        </>
+                      ) : (
+                        <span className="text-gray-400">—</span>
+                      )}
+                    </dd>
                   </div>
+                  {[
+                    ['Company Limited', detail.companyLimited || '—'],
+                    ['Myanmar name', detail.myanmarName || '—'],
+                    ['Status', detail.status || '—'],
+                    ['Start date', fmtDate(detail.startDate)],
+                    ['Due date', fmtDate(detail.dueDate)],
+                    ['Updated', fmtDate(detail.updatedAt)],
+                  ].map(([label, value]) => (
+                    <div key={label}>
+                      <dt className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">{label}</dt>
+                      <dd className="text-gray-800">{value}</dd>
+                    </div>
+                  ))}
                 </dl>
+
+                {canManage && (
+                  <div className="rounded-lg border border-gray-200 bg-gray-50 p-3">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold text-gray-800"><NavGlyph name="lock" className="mr-1 inline-block h-4 w-4 align-[-2px]" />Portal logins</h3>
+                      <Button variant="ghost" onClick={() => setShowSecrets((v) => !v)}>
+                        {showSecrets ? 'Hide' : 'Show'}
+                      </Button>
+                    </div>
+                    <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+                      <div>
+                        <dt className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">E-mail password</dt>
+                        <dd className="font-mono text-gray-800">{showSecrets ? detail.emailPassword || '—' : '••••••••'}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">TradeNet password</dt>
+                        <dd className="font-mono text-gray-800">{showSecrets ? detail.tradenetPassword || '—' : '••••••••'}</dd>
+                      </div>
+                    </dl>
+                  </div>
+                )}
+
+                {detail.note && <p className="whitespace-pre-line text-sm text-gray-700">{detail.note}</p>}
               </div>
             )}
 
-            {detail.note && <p className="mt-4 whitespace-pre-line text-sm text-gray-700">{detail.note}</p>}
+            {detailTab === 'files' && (
+              <LicenseImages licenseId={detail.id} licenseName={detail.name} canManage={canManage} onChanged={load} />
+            )}
 
-            <div className="mt-5">
-              <LicenseImages licenseId={detail.id} canManage={canManage} onChanged={load} />
-            </div>
+            {detailTab === 'history' && <LicenseHistory licenseId={detail.id} heading={false} />}
 
-            <div className="mt-5">
-              <LicenseHistory licenseId={detail.id} />
-            </div>
-
-            <div className="mt-5 flex justify-end gap-2">
+            <div className="flex justify-end gap-2 border-t border-gray-100 pt-4">
               {canManage && <Button variant="ghost" onClick={() => { const row = detail; setDetail(null); void openEdit(row); }}>Edit</Button>}
               <Button variant="ghost" onClick={() => setDetail(null)}>Close</Button>
             </div>

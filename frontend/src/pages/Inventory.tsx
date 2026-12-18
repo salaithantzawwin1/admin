@@ -10,6 +10,7 @@ import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
 import { usePrCurrency } from '../util/pricing';
 import { useLatestRequest } from '../util/latestRequest';
 import { TicketImg } from '../components/TicketMedia';
+import { ZoomableImage } from '../components/ZoomableImage';
 
 interface Item {
   id: string;
@@ -2170,29 +2171,44 @@ export default function Inventory() {
 
       {/* item photo preview (lightbox) */}
       {previewFor && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => setPreviewFor(null)}>
-          <div className="bg-white rounded-xl shadow-xl max-w-lg w-full p-4" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-3">
-              <div>
-                <h3 className="font-semibold text-gray-800">{previewFor.name}</h3>
-                <p className="text-xs text-gray-400">{previewFor.code} · {previewFor.balance} {previewFor.unit} in stock</p>
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/85 p-3 backdrop-blur-sm sm:p-6" onClick={() => setPreviewFor(null)}>
+          <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-slate-900 shadow-2xl ring-1 ring-white/10" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
+              <div className="min-w-0">
+                <h3 className="truncate text-sm font-semibold text-white">{previewFor.name}</h3>
+                <p className="text-[11px] text-white/50">{previewFor.code} · {previewFor.balance} {previewFor.unit} in stock</p>
               </div>
-              <button className="text-gray-400 hover:text-gray-600 text-2xl leading-none" onClick={() => setPreviewFor(null)}>×</button>
-            </div>
-            <TicketImg path={itemImagePath(previewFor)} alt={previewFor.name} className="w-full max-h-[60vh] object-contain rounded-lg bg-gray-50" />
-            {canManage && (
-              <div className="mt-3 flex justify-end">
-                <Button
-                  onClick={() => {
-                    const it = previewFor;
-                    setPreviewFor(null);
-                    openImageModal(it);
-                  }}
+              <div className="flex shrink-0 items-center gap-2">
+                {canManage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const it = previewFor;
+                      setPreviewFor(null);
+                      openImageModal(it);
+                    }}
+                    className="rounded-lg border border-white/20 px-2.5 py-1.5 text-xs font-medium text-white/90 hover:bg-white/10"
+                  >
+                    Change photo
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="grid h-8 w-8 place-items-center rounded-full text-lg leading-none text-white/80 hover:bg-white/10 hover:text-white"
+                  onClick={() => setPreviewFor(null)}
+                  aria-label="Close preview"
                 >
-                  Change photo
-                </Button>
+                  ×
+                </button>
               </div>
-            )}
+            </div>
+            <ZoomableImage
+              ticketPath={itemImagePath(previewFor)}
+              alt={previewFor.name}
+              resetKey={previewFor.id}
+              className="h-[70vh] w-full"
+              fallback={<div className="py-20 text-sm text-white/60">No photo</div>}
+            />
           </div>
         </div>
       )}

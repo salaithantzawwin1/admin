@@ -8,6 +8,7 @@ import { fmtDateTime } from '../util/yangonTime';
 import { useLatestRequest } from '../util/latestRequest';
 import { mintReaderUrl } from '../components/TicketedBody';
 import { toast } from '../components/Toast';
+import { ZoomableImage } from '../components/ZoomableImage';
 
 /**
  * User Manual — read view for every signed-in user.
@@ -722,8 +723,14 @@ export default function Manual() {
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 print:hidden"
           onClick={() => setLightbox(null)}
         >
-          <img src={lightbox.src} alt={lightbox.alt} className="max-h-[90vh] max-w-full rounded-lg object-contain" />
-          <button type="button" aria-label="Close" onClick={() => setLightbox(null)} className="absolute right-4 top-4 rounded-full bg-white/90 px-3 py-1 text-sm font-medium text-gray-800">× Close (Esc)</button>
+          <ZoomableImage
+            src={lightbox.src}
+            alt={lightbox.alt || 'Screenshot'}
+            resetKey={lightbox.src}
+            className="h-[85vh] w-full max-w-6xl overflow-hidden rounded-xl bg-slate-950"
+            imgClassName="rounded-lg"
+          />
+          <button type="button" aria-label="Close" onClick={() => setLightbox(null)} className="absolute right-4 top-4 z-20 rounded-full bg-white/90 px-3 py-1 text-sm font-medium text-gray-800">× Close (Esc)</button>
         </div>
       )}
 
