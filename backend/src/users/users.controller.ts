@@ -74,6 +74,12 @@ export class UsersController {
     );
   }
 
+  /** Lightweight employee directory for pickers — any signed-in user. */
+  @Get('directory')
+  directory() {
+    return this.users.directory();
+  }
+
   @Post()
   @RequirePermissions(PERMISSIONS.USERS_MANAGE)
   create(@Req() req, @Body() dto: CreateUserDto) {

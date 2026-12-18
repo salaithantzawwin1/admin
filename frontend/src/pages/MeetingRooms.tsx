@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api, fetchAll, hasPermission } from '../api';
+import { api, hasPermission } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
@@ -191,7 +191,7 @@ export default function MeetingRooms() {
 
   useEffect(load, [load]);
   useEffect(loadSetup, [loadSetup]);
-  useEffect(() => { fetchAll<{ id: string; fullName: string; username: string }>('/users').then(setUsers).catch(() => {}); }, []);
+  useEffect(() => { api<{ id: string; fullName: string; username: string }[]>('/users/directory').then(setUsers).catch(() => {}); }, []);
 
   // auto-refresh so new requests / approvals / assignments appear without manual reload
   useEffect(() => {

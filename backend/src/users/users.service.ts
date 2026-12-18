@@ -61,6 +61,15 @@ export class UsersService {
     };
   }
 
+  /** Active users for pickers — id, fullName, username only (no admin fields). */
+  async directory() {
+    return this.prisma.user.findMany({
+      where: { status: UserStatus.ACTIVE },
+      orderBy: { fullName: 'asc' },
+      select: { id: true, fullName: true, username: true },
+    });
+  }
+
   /**
    * Administration unlock — lifts a login lockout (Too Many Attempts) before
    * its 15-minute timer expires. Also resets the failure counters so the very
