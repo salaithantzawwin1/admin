@@ -11,4 +11,4 @@ CREATE TABLE IF NOT EXISTS manual_versions (
   "savedByName" TEXT,
   "createdAt" TIMESTAMPTZ(6) NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS manual_versions_sectionId_createdAt_idx ON manual_versions("sectionId", "createdAt");
+CREATE INDEX IF NOT EXISTS manual_versions_sectionid_createdat_idx ON manual_versions("sectionId", "createdAt");

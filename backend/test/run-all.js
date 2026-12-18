@@ -39,6 +39,7 @@ const SUITES = [
   'workflow-urgent-sla',
   'workflow-branch-head',
   'workflow-it-review',
+  'migration-identifier-case',
   'department-heads',
   'purchase-orders',
   'invoices',
