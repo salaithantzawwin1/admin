@@ -83,6 +83,7 @@ model User {
   carManagerAcks         CarRequest[]            @relation("CarManagerAcks")
   announcements          Announcement[]          @relation("Announcements")
   announcementReads      AnnouncementRead[]      @relation("AnnouncementReads")
+  meetingParticipations  MeetingParticipant[]
   carExpenses            CarExpense[]            @relation("CarExpenseCreator")
   stockTxns              StockTransaction[]      @relation("StockTransactions")
   purchaseOrdersCreated  PurchaseOrder[]         @relation("PoCreatedBy")
@@ -1251,9 +1252,24 @@ model MeetingRoomRequest {
 
   request RequestDocument @relation(fields: [requestId], references: [id], onDelete: Cascade)
   room    MeetingRoom?    @relation(fields: [roomId], references: [id])
+  participants MeetingParticipant[]
 
   @@index([startTime, endTime])
   @@map("meeting_room_requests")
+}
+
+model MeetingParticipant {
+  id                  String              @id @default(uuid()) @db.Uuid
+  meetingRoomRequestId String             @db.Uuid
+  userId              String              @db.Uuid
+  createdAt           DateTime            @default(now())
+
+  meetingRoomRequest  MeetingRoomRequest  @relation(fields: [meetingRoomRequestId], references: [id], onDelete: Cascade)
+  user                User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([meetingRoomRequestId, userId])
+  @@index([userId])
+  @@map("meeting_participants")
 }
 
 // =============================================================

@@ -84,8 +84,12 @@ export class WorkflowService {
   registerCancelHook(docType: RequestDocType, hook: (requestId: string, actor: Actor) => Promise<unknown>) {
     this.cancelHooks.set(docType, hook);
   }
+  registerSubmitHook(docType: RequestDocType, hook: (requestId: string, actor: Actor) => Promise<unknown>) {
+    this.submitHooks.set(docType, hook);
+  }
 
   private cancelHooks = new Map<RequestDocType, (requestId: string, actor: Actor) => Promise<unknown>>();
+  private submitHooks = new Map<RequestDocType, (requestId: string, actor: Actor) => Promise<unknown>>();
 
   /**
    * Module status-mirror hooks: modules with a status column of their own (e.g.
@@ -945,6 +949,15 @@ export class WorkflowService {
         newValue: { docNumber: request.docNumber, code: routing.fallback.code, reason: routing.fallback.reason },
       });
       await this.notifyRoutingFallback(request, routing.fallback);
+    }
+
+    const submitHook = this.submitHooks.get(request.docType as RequestDocType);
+    if (submitHook) {
+      try {
+        await submitHook(id, actor);
+      } catch (e) {
+        this.logger.warn(`post-submit hook failed for ${request.docNumber}: ${e instanceof Error ? e.message : e}`);
+      }
     }
 
     this.pushRequestUpdated(id);

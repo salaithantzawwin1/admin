@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api, hasPermission } from '../api';
+import { api, fetchAll, hasPermission } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
 import { MeetingMonthCalendar, Holiday, PrefillSlot } from '../components/MeetingMonthCalendar';
 import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, Select, Textarea } from '../components/ui';
 import { fmtDate, fmtDateTime, fmtShort } from '../util/yangonTime';
+import { EmployeePicker } from '../components/EmployeePicker';
 import { NavGlyph } from '../components/NavIcons';
 import { useLatestRequest } from '../util/latestRequest';
 
@@ -122,6 +123,8 @@ export default function MeetingRooms() {
     itAssist: false, reservedDriver: false, services: '',
   });
   const [clashes, setClashes] = useState<Clash[] | null>(null);
+  const [users, setUsers] = useState<{ id: string; fullName: string; username: string }[]>([]);
+  const [participantIds, setParticipantIds] = useState<string[]>([]);
   const [roomHints, setRoomHints] = useState<ConflictsResponse | null>(null);
 
   // room setup CRUD state (Administration)
@@ -186,6 +189,7 @@ export default function MeetingRooms() {
 
   useEffect(load, [load]);
   useEffect(loadSetup, [loadSetup]);
+  useEffect(() => { fetchAll<{ id: string; fullName: string; username: string }>('/users').then(setUsers).catch(() => {}); }, []);
 
   // auto-refresh so new requests / approvals / assignments appear without manual reload
   useEffect(() => {
@@ -255,6 +259,7 @@ export default function MeetingRooms() {
           itAssist: form.itAssist,
           reservedDriver: form.reservedDriver,
           services: form.services.trim() || undefined,
+          participantIds: participantIds.length > 0 ? participantIds : undefined,
         },
       });
       const id = created.id ?? created.request?.id;
@@ -264,6 +269,7 @@ export default function MeetingRooms() {
         meetingType: 'INTERNAL', externalCompanies: '', attendeeNames: '',
         itAssist: false, reservedDriver: false, services: '',
       });
+      setParticipantIds([]);
       setClashes(null);
       setRoomHints(null);
       setShowForm(false);
@@ -507,6 +513,11 @@ export default function MeetingRooms() {
                 <div className="sm:col-span-2">
                   <Textarea rows={2} placeholder="Agenda / notes (optional)" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
                 </div>
+              </div>
+
+              <div className="sm:col-span-2">
+                <div className="text-xs text-gray-500 block mb-1">Participate members (AMS employees)</div>
+                <EmployeePicker users={users} value={participantIds} onChange={setParticipantIds} />
               </div>
 
               {slotHint && (

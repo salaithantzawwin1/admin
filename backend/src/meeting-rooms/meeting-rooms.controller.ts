@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RequirePermissions } from '../auth/permissions.guard';
 import { PERMISSIONS } from '../auth/permissions';
@@ -25,6 +25,7 @@ class CreateMeetingRequestDto {
   @IsOptional() @IsBoolean() itAssist?: boolean;
   @IsOptional() @IsBoolean() reservedDriver?: boolean;
   @IsOptional() @IsString() @MaxLength(1000) services?: string;
+  @IsOptional() @IsArray() @IsUUID(undefined, { each: true }) participantIds?: string[];
 }
 
 /** Omit `roomId` to free an assigned room and re-queue the request. */

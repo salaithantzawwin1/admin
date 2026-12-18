@@ -16,6 +16,7 @@ interface MeetingRequest {
   meetingType?: string;
   externalCompanies?: string;
   attendeeNames?: string;
+  participants?: { user: { id: string; fullName: string; username: string } }[];
   itAssist?: boolean;
   reservedDriver?: boolean;
   services?: string;
@@ -132,6 +133,12 @@ export function MeetingRoomPanel({
           <div className="sm:col-span-2 rounded-lg border border-gray-100 bg-gray-50/50 px-3 py-2">
             <div className="text-gray-400 text-xs uppercase tracking-wide">Attendee names</div>
             <div className="mt-1 text-gray-800">{mr.attendeeNames}</div>
+          </div>
+        )}
+        {mr.participants && mr.participants.length > 0 && (
+          <div className="sm:col-span-2 rounded-lg border border-gray-100 bg-gray-50/50 px-3 py-2">
+            <div className="text-gray-400 text-xs uppercase tracking-wide">Participate members</div>
+            <div className="mt-1 text-gray-800">{mr.participants.map((p) => p.user.fullName).join(', ')}</div>
           </div>
         )}
         <div className="rounded-lg border border-gray-100 bg-gray-50/50 px-3 py-2">

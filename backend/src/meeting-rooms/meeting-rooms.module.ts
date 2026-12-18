@@ -25,6 +25,14 @@ export class MeetingRoomsModule implements OnModuleInit {
     this.workflow.registerCancelHook('MEETING_ROOM_REQUEST', (requestId, actor) =>
       this.rooms.adminCancel(requestId, 'Cancelled by requester', actor),
     );
+    // participants are invited when the request is submitted
+    this.workflow.registerSubmitHook('MEETING_ROOM_REQUEST', (requestId, actor) =>
+      this.rooms.notifyParticipantsOnSubmit(requestId, actor),
+    );
+    // participants can view the request page
+    this.workflow.registerViewerHook('MEETING_ROOM_REQUEST', (requestId) =>
+      this.rooms.participantUserIds(requestId),
+    );
     // final approval → tell IT (itAssist) and drivers (reservedDriver) they are needed
     this.workflow.registerFinalApproveHook('MEETING_ROOM_REQUEST', (requestId) =>
       this.rooms.notifySupportTeams(requestId),

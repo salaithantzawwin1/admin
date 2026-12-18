@@ -38,6 +38,7 @@ export class MeetingRoomsService {
     itAssist?: boolean;
     reservedDriver?: boolean;
     services?: string;
+    participantIds?: string[];
   }, actor: Actor) {
     const title = (data.title ?? '').trim();
     if (title.length < 3) throw new BadRequestException('Title must be at least 3 characters');
@@ -76,6 +77,16 @@ export class MeetingRoomsService {
       },
     });
 
+    // Participants: AMS employees invited to the meeting. De-duplicate the
+    // requester (they are already the owner) and any duplicate ids.
+    const participantIds = [...new Set((data.participantIds ?? []).filter((id) => id && id !== actor.userId))];
+    if (participantIds.length > 0) {
+      await this.prisma.meetingParticipant.createMany({
+        data: participantIds.map((userId) => ({ meetingRoomRequestId: mr.id, userId })),
+        skipDuplicates: true,
+      });
+    }
+
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'MEETING_REQUEST_CREATED', module: 'MEETING_ROOMS', recordId: request.id,
@@ -95,7 +106,7 @@ export class MeetingRoomsService {
   async findByRequest(requestId: string, actor?: Actor) {
     const mr = await this.prisma.meetingRoomRequest.findUnique({
       where: { requestId },
-      include: { room: true, request: { select: { requesterId: true } } },
+      include: { room: true, request: { select: { requesterId: true } }, participants: { include: { user: { select: { id: true, fullName: true, username: true } } } } },
     });
     if (!mr || !actor) return mr;
 
@@ -652,6 +663,16 @@ export class MeetingRoomsService {
       body: comment || 'Your meeting request was cancelled by the Administration Department.',
       link: `/requests/${requestId}`, requestId,
     });
+    // participants are also told so they do not show up to a cancelled meeting
+    const cancelParticipantIds = await this.participantUserIds(requestId);
+    if (cancelParticipantIds.length > 0) {
+      await this.notifications.notifyMany(cancelParticipantIds, {
+        type: 'CANCELLED',
+        title: `Meeting cancelled — ${request.docNumber}`,
+        body: comment || 'The meeting request was cancelled by the Administration Department.',
+        link: `/requests/${requestId}`, requestId,
+      });
+    }
     return { success: true };
   }
 
@@ -729,6 +750,17 @@ export class MeetingRoomsService {
         });
       }
     }
+
+    // participants are notified that the meeting is approved and a room is being arranged
+    const participantIds = await this.participantUserIds(requestId);
+    if (participantIds.length > 0) {
+      await this.notifications.notifyMany(participantIds, {
+        type: 'MEETING_ROOM_ASSIGNED' as never,
+        title: `Meeting approved — ${request.docNumber}`,
+        body: `"${mr.title}" on ${when} has been approved. Administration is arranging the room.`,
+        link: `/requests/${requestId}`, requestId,
+      });
+    }
   }
 
   /** Telegram HTML card telling a driver a meeting needs a reserved driver. */
@@ -749,6 +781,34 @@ export class MeetingRoomsService {
       ``,
       `Hi ${esc(driverName)} — Administration will assign the trip shortly. You may receive the assignment here — tap ✓ Noted when it arrives.`,
     ].join('\n');
+  }
+
+  /** User ids of the participants invited to a meeting. */
+  async participantUserIds(requestId: string): Promise<string[]> {
+    const mr = await this.prisma.meetingRoomRequest.findUnique({
+      where: { requestId },
+      select: { participants: { select: { userId: true } } },
+    });
+    return (mr?.participants ?? []).map((p) => p.userId);
+  }
+
+  /** Called when a meeting request is submitted: invite the participants. */
+  async notifyParticipantsOnSubmit(requestId: string, actor: Actor) {
+    const request = await this.prisma.requestDocument.findUnique({
+      where: { id: requestId },
+      include: { meetingRequest: true },
+    });
+    if (!request || !request.meetingRequest) return;
+    const ids = await this.participantUserIds(requestId);
+    if (ids.length === 0) return;
+    const mr = request.meetingRequest;
+    const when = `${yangonShort(mr.startTime)} → ${yangonShort(mr.endTime)}`;
+    await this.notifications.notifyMany(ids, {
+      type: 'REMINDER' as never,
+      title: `Meeting invitation — ${request.docNumber}`,
+      body: `You are invited to "${mr.title}" on ${when} (${mr.attendees} pax).`,
+      link: `/requests/${requestId}`, requestId,
+    });
   }
 
   // ---------- room setup CRUD (Administration) ----------
