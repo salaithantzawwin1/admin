@@ -4,8 +4,8 @@
 ALTER TABLE "rfqs" ADD COLUMN "purchaseRequestId" UUID;
 
 ALTER TABLE "rfqs"
-  ADD CONSTRAINT "rfqs_purchaseRequestId_fkey"
+  ADD CONSTRAINT "quotation_requests_purchaseRequestId_fkey"
   FOREIGN KEY ("purchaseRequestId") REFERENCES "purchase_requests"("id")
   ON DELETE SET NULL ON UPDATE CASCADE;
 
-CREATE INDEX "rfqs_purchaseRequestId_idx" ON "rfqs"("purchaseRequestId");
+CREATE INDEX "quotation_requests_purchaseRequestId_idx" ON "rfqs"("purchaseRequestId");

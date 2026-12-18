@@ -25,7 +25,7 @@ CREATE TABLE "rfqs" (
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
-    CONSTRAINT "rfqs_pkey" PRIMARY KEY ("id"),
+    CONSTRAINT "quotation_requests_pkey" PRIMARY KEY ("id"),
     CONSTRAINT "rfqs_requestId_fkey" FOREIGN KEY ("requestId")
         REFERENCES "request_documents" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "rfqs_createdById_fkey" FOREIGN KEY ("createdById")
