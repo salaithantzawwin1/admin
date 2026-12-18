@@ -62,9 +62,9 @@ export class SpendingService {
    */
   private async assertPartPermissions(
     actor: Actor,
-    parts: { pettyCash: boolean; stock: boolean; fuel: boolean },
+    parts: { pettyCash: boolean; stock: boolean; vehicle: boolean },
   ) {
-    if (!parts.pettyCash && !parts.stock && !parts.fuel) return;
+    if (!parts.pettyCash && !parts.stock && !parts.vehicle) return;
     const mine = await this.permissions.forUser(actor.userId);
     if (parts.pettyCash && !mine.includes(PERMISSIONS.PETTYCASH_MANAGE)) {
       throw new ForbiddenException('Petty cash rights (pettycash.manage) are needed to pay a spend from petty cash');
@@ -72,7 +72,7 @@ export class SpendingService {
     if (parts.stock && !mine.includes(PERMISSIONS.INVENTORY_MANAGE)) {
       throw new ForbiddenException('Inventory rights (inventory.manage) are needed to move stock in a spend entry');
     }
-    if (parts.fuel && !(mine.includes(PERMISSIONS.FLEET_MANAGE) || mine.includes(PERMISSIONS.PETTYCASH_MANAGE))) {
+    if (parts.vehicle && !(mine.includes(PERMISSIONS.FLEET_MANAGE) || mine.includes(PERMISSIONS.PETTYCASH_MANAGE))) {
       throw new ForbiddenException('Fleet rights (fleet.manage) are needed to record a vehicle expense');
     }
   }
@@ -264,7 +264,7 @@ export class SpendingService {
     await this.assertPartPermissions(actor, {
       pettyCash: paidFrom === 'PETTY_CASH' && money > 0,
       stock: stockLines.length > 0 || purchaseLines.length > 0,
-      fuel: !!vehicleExpense,
+      vehicle: !!vehicleExpense,
     });
 
     // references are resolved up front so a bad id fails before anything is written
@@ -285,17 +285,17 @@ export class SpendingService {
       if (!supplier) throw new BadRequestException('Unknown supplier');
       supplierName = supplier.name;
     }
-    let fuelVehicle: { id: string; vehicleNo: string; currentMileage: number } | null = null;
+    let vehicle: { id: string; vehicleNo: string; currentMileage: number } | null = null;
     if (vehicleExpense) {
-      fuelVehicle = await this.prisma.vehicle.findUnique({
+      vehicle = await this.prisma.vehicle.findUnique({
         where: { id: vehicleExpense.vehicleId },
         select: { id: true, vehicleNo: true, currentMileage: true },
       });
-      if (!fuelVehicle) throw new BadRequestException('Unknown vehicle');
+      if (!vehicle) throw new BadRequestException('Unknown vehicle');
       // odometer guard only for fuel fills (mileage must not go backwards)
       if (vehicleExpense.kind === 'FUEL' && vehicleExpense.odometerKm != null) {
         const lastFill = await this.prisma.carExpense.findFirst({
-          where: { vehicleId: fuelVehicle.id, type: 'FUEL', tripId: null, odometerKm: { not: null } },
+          where: { vehicleId: vehicle.id, type: 'FUEL', tripId: null, odometerKm: { not: null } },
           orderBy: [{ expenseDate: 'desc' }, { createdAt: 'desc' }],
           select: { odometerKm: true, expenseDate: true },
         });
@@ -362,9 +362,9 @@ export class SpendingService {
       const out: {
         pettyCash: any; assetCost: any; maintenance: any;
         stock: { itemId: string; itemCode: string; quantity: number; balanceAfter: number }[];
-        fuelFill: any;
+        vehicleExpense: any;
         purchases: { itemId: string; itemCode: string; quantity: number; balanceAfter: number }[];
-      } = { pettyCash: null, assetCost: null, maintenance: null, stock: [], purchases: [], fuelFill: null };
+      } = { pettyCash: null, assetCost: null, maintenance: null, stock: [], purchases: [], vehicleExpense: null };
 
       // 1. the money itself
       if (pcCode) {
@@ -404,12 +404,12 @@ export class SpendingService {
       // 2b. the vehicle expense itself — a FUEL or REPAIR CarExpense with no
       // trip, so it counts in fleet expense totals. The description carries
       // the petty-cash code so the two rows can be traced.
-      if (vehicleExpense && fuelVehicle) {
+      if (vehicleExpense && vehicle) {
         const baseDesc = data.description?.trim();
         const kind = vehicleExpense.kind;
-        out.fuelFill = await tx.carExpense.create({
+        out.vehicleExpense = await tx.carExpense.create({
           data: {
-            vehicleId: fuelVehicle.id,
+            vehicleId: vehicle.id,
             tripId: null,
             type: kind,
             amount: new Prisma.Decimal(money),
@@ -418,14 +418,14 @@ export class SpendingService {
             description: baseDesc
               ? baseDesc
               : kind === 'FUEL'
-                ? `Fuel — ${fuelVehicle.vehicleNo}${pcCode ? ` · ${pcCode}` : ''}`
-                : `Repair — ${fuelVehicle.vehicleNo}${pcCode ? ` · ${pcCode}` : ''}`,
+                ? `Fuel — ${vehicle.vehicleNo}${pcCode ? ` · ${pcCode}` : ''}`
+                : `Repair — ${vehicle.vehicleNo}${pcCode ? ` · ${pcCode}` : ''}`,
             expenseDate: date,
             createdById: actor.userId,
           },
         });
-        if (vehicleExpense.odometerKm != null && vehicleExpense.odometerKm > (fuelVehicle.currentMileage ?? 0)) {
-          await tx.vehicle.update({ where: { id: fuelVehicle.id }, data: { currentMileage: vehicleExpense.odometerKm } });
+        if (vehicleExpense.odometerKm != null && vehicleExpense.odometerKm > (vehicle.currentMileage ?? 0)) {
+          await tx.vehicle.update({ where: { id: vehicle.id }, data: { currentMileage: vehicleExpense.odometerKm } });
         }
       }
 
@@ -533,7 +533,7 @@ export class SpendingService {
         amount: money, paidFrom, pettyCashCode: pcCode, assetCode: asset?.assetCode ?? null,
         costKind: amount > 0 && !stockLines.length ? costKind : null,
         maintenanceCode: mrcCode, stock: result.stock, purchases: result.purchases,
-        fuelVehicleNo: fuelVehicle?.vehicleNo ?? null, fuelLitres: vehicleExpense?.litres ?? null,
+        fuelVehicleNo: vehicle?.vehicleNo ?? null, fuelLitres: vehicleExpense?.litres ?? null,
         description: data.description ?? null,
       },
     });
@@ -544,7 +544,7 @@ export class SpendingService {
       maintenance: result.maintenance,
       stock: result.stock,
       purchases: result.purchases,
-      fuelFill: result.fuelFill,
+      vehicleExpense: result.vehicleExpense,
       total: money,
     };
   }

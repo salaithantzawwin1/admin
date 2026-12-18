@@ -117,7 +117,8 @@ export default function Spending() {
   const currency = usePrCurrency();
   const canSpend = hasPermission('pettycash.manage');
   const canAssetsManage = hasPermission('assets.manage');
-  const canWrite = canSpend || canAssetsManage;
+  const canFleetManage = hasPermission('fleet.manage');
+  const canWrite = canSpend || canAssetsManage || canFleetManage;
   // Loader gates (Plan section 4d): pickers only need READ rights — the write
   // right is enforced by the POST route itself.
   const canReadAssets = hasPermission('assets.read');
@@ -511,8 +512,8 @@ export default function Spending() {
         </div>
         {!canWrite && (
           <p className="text-sm text-gray-500">
-            You can view the entries below. To record a spend you need petty cash
-            or asset rights (pettycash.manage or assets.manage).
+            You can view the entries below. To record a spend you need petty cash,
+            asset or fleet rights (pettycash.manage, assets.manage or fleet.manage).
           </p>
         )}
         {!canReadEntries && (

@@ -179,7 +179,7 @@ function makeEnv(opts: { perms?: string[] } = {}) {
     );
     await env.spending.create({ fuel: { vehicleId: 'v-1', litres: 5 } }, ACTOR).then(
       () => { throw new Error('fuel without amount allowed'); },
-      (e: any) => assert.ok(/amount spent on the fuel/.test(e.message), e.message),
+      (e: any) => assert.ok(/amount spent/.test(e.message), e.message),
     );
     await env.spending.create({ amount: 1000, fuel: { vehicleId: 'v-1' }, stockLines: [{ itemId: 'i-1', quantity: 1 }] }, ACTOR).then(
       () => { throw new Error('fuel + stock allowed'); },

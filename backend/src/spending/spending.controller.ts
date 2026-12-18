@@ -53,7 +53,7 @@ export class SpendingController {
   }
 
   @Post('entries')
-  @AnyPermission([PERMISSIONS.PETTYCASH_MANAGE], [PERMISSIONS.ASSETS_MANAGE])
+  @AnyPermission([PERMISSIONS.PETTYCASH_MANAGE], [PERMISSIONS.ASSETS_MANAGE], [PERMISSIONS.FLEET_MANAGE])
   create(@Req() req, @Body() dto: SpendEntryDto) {
     return this.spending.create(dto, this.actor(req));
   }

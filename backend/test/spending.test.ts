@@ -529,6 +529,28 @@ const SpendingService = require('../src/spending/spending.service').SpendingServ
     assert.strictEqual(env.fills.length, 2, 'fill written with petty-cash rights');
   });
 
+  await test('a vehicle repair needs fleet rights (or petty cash rights) — assets.manage alone is refused', async () => {
+    const env = makeEnv();
+    (env.prisma as any).vehicle = {
+      findUnique: async ({ where }: any) => ({ id: where.id, vehicleNo: 'YGN-7777', currentMileage: 100000 }),
+    };
+    (env.prisma as any).vehicle.update = async () => ({});
+    const repair = { date: '2026-12-15', amount: 15000, paidFrom: 'OTHER', repair: { vehicleId: 'v-1', odometerKm: 100010 } };
+    let err: any = null;
+    await svc(env, ['assets.manage']).create(repair, ACTOR).catch((e: any) => { err = e; });
+    assert.ok(err && /fleet\.manage/.test(err.message), `refused: ${err && err.message}`);
+    assert.strictEqual(err.getStatus ? err.getStatus() : 403, 403, '403 Forbidden');
+    assert.strictEqual(env.fills.length, 0, 'no repair written');
+    // fleet.manage alone records the repair (paid OTHER → no petty-cash row)
+    await svc(env, ['fleet.manage']).create(repair, ACTOR);
+    assert.strictEqual(env.fills.length, 1, 'repair written with fleet rights');
+    // pettycash.manage also covers a repair paid from petty cash
+    await svc(env, ['pettycash.manage']).create({
+      date: '2026-12-15', amount: 15000, paidFrom: 'PETTY_CASH', repair: { vehicleId: 'v-1', odometerKm: 100020 },
+    }, ACTOR);
+    assert.strictEqual(env.fills.length, 2, 'repair written with petty-cash rights');
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     failures.forEach((f) => console.error(f));
