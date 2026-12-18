@@ -28,7 +28,7 @@ interface AssetRow {
   ownershipType?: string | null;
   disposalDate?: string | null;
   disposalMethod?: string | null;
-  disposalProceeds?: string | null;
+  disposalProceeds?: number | string | null;
   condition?: string | null;
   invoiceRef?: string | null;
   residualValue?: string | null;
@@ -1274,7 +1274,7 @@ export default function Assets() {
                       custodianUserId: a.custodianUserId ?? '', residualValue: a.residualValue ?? '',
                       departmentId: a.departmentId ?? '', ownershipType: a.ownershipType ?? '',
                       disposalDate: a.disposalDate ? a.disposalDate.slice(0, 10) : '',
-                      disposalMethod: a.disposalMethod ?? '', disposalProceeds: a.disposalProceeds ?? '',
+                      disposalMethod: a.disposalMethod ?? '', disposalProceeds: a.disposalProceeds != null ? String(a.disposalProceeds) : '',
                       specs: pruneSpecs(a.category?.specFields, a.specs),
                     }); }}><IconEdit /></IconButton>
                     <IconButton label="Delete asset" danger onClick={() => setToDelete(a)}><IconTrash /></IconButton>
