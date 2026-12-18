@@ -24,6 +24,14 @@ export class AssetDto {
   @IsOptional() @IsString() @MaxLength(160) custodian?: string;
   /** AMS user account id when the custodian came from the employee directory. */
   @IsOptional() @IsString() @IsUUID() custodianUserId?: string | null;
+  /** Owning department (active org department id). */
+  @IsOptional() @IsString() @IsUUID() departmentId?: string | null;
+  /** OWNED / LEASED / RENTED / DONATED. */
+  @IsOptional() @IsIn(['OWNED', 'LEASED', 'RENTED', 'DONATED']) ownershipType?: string | null;
+  /** Disposal details (recorded when the asset is disposed). */
+  @IsOptional() @IsDateString() disposalDate?: string | null;
+  @IsOptional() @IsIn(['SOLD', 'SCRAPPED', 'DONATED', 'RETURNED']) disposalMethod?: string | null;
+  @IsOptional() @IsNumber() @Min(0) disposalProceeds?: number | null;
   @IsOptional() @IsString() locationId?: string;
   @IsOptional() @IsDateString() purchaseDate?: string;
   @IsOptional() @IsDateString() warrantyUntil?: string;
@@ -58,6 +66,11 @@ export class AssetUpdateDto {
   @IsOptional() @IsString() @MaxLength(120) serialNumber?: string | null;
   @IsOptional() @IsString() @MaxLength(160) custodian?: string | null;
   @IsOptional() @IsString() @IsUUID() custodianUserId?: string | null;
+  @IsOptional() @IsString() @IsUUID() departmentId?: string | null;
+  @IsOptional() @IsIn(['OWNED', 'LEASED', 'RENTED', 'DONATED']) ownershipType?: string | null;
+  @IsOptional() @IsDateString() disposalDate?: string | null;
+  @IsOptional() @IsIn(['SOLD', 'SCRAPPED', 'DONATED', 'RETURNED']) disposalMethod?: string | null;
+  @IsOptional() @IsNumber() @Min(0) disposalProceeds?: number | null;
   @IsOptional() @IsString() locationId?: string | null;
   @IsOptional() @IsDateString() purchaseDate?: string | null;
   @IsOptional() @IsDateString() warrantyUntil?: string | null;

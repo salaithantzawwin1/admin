@@ -23,6 +23,12 @@ interface AssetRow {
   serialNumber?: string | null;
   custodian?: string | null;
   custodianUserId?: string | null;
+  departmentId?: string | null;
+  department?: { id: string; name: string } | null;
+  ownershipType?: string | null;
+  disposalDate?: string | null;
+  disposalMethod?: string | null;
+  disposalProceeds?: string | null;
   condition?: string | null;
   invoiceRef?: string | null;
   residualValue?: string | null;
@@ -430,6 +436,7 @@ const emptyForm = {
   custodian: '', locationId: '', purchaseDate: '', purchaseCost: '', description: '',
   supplierId: '', usefulLifeYears: '', depreciationMethod: '', warrantyUntil: '',
   condition: '', invoiceRef: '', custodianUserId: '', residualValue: '', disposalApprovedBy: '',
+  departmentId: '', ownershipType: '', disposalDate: '', disposalMethod: '', disposalProceeds: '',
   status: 'ACTIVE', disposalNote: '', wipedAt: '', specs: {} as Record<string, string>,
 };
 
@@ -844,6 +851,11 @@ export default function Assets() {
       model: form.model || blank,
       serialNumber: form.serialNumber || blank,
       custodian: form.custodian || blank,
+      departmentId: form.departmentId || blank,
+      ownershipType: form.ownershipType || blank,
+      disposalDate: form.disposalDate || blank,
+      disposalMethod: form.disposalMethod || blank,
+      disposalProceeds: form.disposalProceeds === '' ? blank : Number(form.disposalProceeds),
       locationId: form.locationId || blank,
       purchaseDate: form.purchaseDate || blank,
       warrantyUntil: form.warrantyUntil || blank,
@@ -1040,6 +1052,10 @@ export default function Assets() {
   // ("IT Equipment" → AST-ITE-…), mirrored here so the dialog can preview it
   const conditionLabel = (c?: string | null) =>
     c ? ({ NEW: 'New', USED: 'Used', REFURBISHED: 'Refurbished', DAMAGED: 'Damaged' }[c] ?? c) : '—';
+  const ownershipTypeLabel = (t?: string | null) =>
+    t ? ({ OWNED: 'Owned', LEASED: 'Leased', RENTED: 'Rented', DONATED: 'Donated' }[t] ?? t) : '—';
+  const disposalMethodLabel = (m?: string | null) =>
+    m ? ({ SOLD: 'Sold', SCRAPPED: 'Scrapped', DONATED: 'Donated', RETURNED: 'Returned' }[m] ?? m) : '—';
   const autoSeg = categorySegment(categories.find((c) => c.id === form?.categoryId)?.name);
   // fields the chosen category defines — the questions this asset must answer
   const formSpecFields: SpecField[] = categories.find((c) => c.id === form?.categoryId)?.specFields ?? [];
@@ -1256,6 +1272,9 @@ export default function Assets() {
                       disposalApprovedBy: a.disposalApprovedBy ?? '',
                       condition: a.condition ?? '', invoiceRef: a.invoiceRef ?? '',
                       custodianUserId: a.custodianUserId ?? '', residualValue: a.residualValue ?? '',
+                      departmentId: a.departmentId ?? '', ownershipType: a.ownershipType ?? '',
+                      disposalDate: a.disposalDate ? a.disposalDate.slice(0, 10) : '',
+                      disposalMethod: a.disposalMethod ?? '', disposalProceeds: a.disposalProceeds ?? '',
                       specs: pruneSpecs(a.category?.specFields, a.specs),
                     }); }}><IconEdit /></IconButton>
                     <IconButton label="Delete asset" danger onClick={() => setToDelete(a)}><IconTrash /></IconButton>
@@ -1457,6 +1476,13 @@ export default function Assets() {
                     {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
                   </Select>
                 </div>
+                <div>
+                  <label htmlFor="asset-field-department" className="block text-xs font-medium text-gray-500 mb-1">Owning department</label>
+                  <Select id="asset-field-department" value={form.departmentId} onChange={(e) => setForm({ ...form, departmentId: e.target.value })}>
+                    <option value="">— none —</option>
+                    {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </Select>
+                </div>
                 <div className="sm:col-span-2">
                   <label htmlFor="asset-field-custodian" className="block text-xs font-medium text-gray-500 mb-1">Custodian</label>
                   <CustodianPicker
@@ -1537,6 +1563,24 @@ export default function Assets() {
                   {form.status === 'DISPOSED' && (
                     <>
                       <div>
+                        <label htmlFor="asset-field-disposalDate" className="block text-xs font-medium text-gray-500 mb-1">Disposal date</label>
+                        <Input id="asset-field-disposalDate" type="date" value={form.disposalDate} onChange={(e) => setForm({ ...form, disposalDate: e.target.value })} />
+                      </div>
+                      <div>
+                        <label htmlFor="asset-field-disposalMethod" className="block text-xs font-medium text-gray-500 mb-1">Disposal method</label>
+                        <Select id="asset-field-disposalMethod" value={form.disposalMethod} onChange={(e) => setForm({ ...form, disposalMethod: e.target.value })}>
+                          <option value="">— not set —</option>
+                          <option value="SOLD">Sold</option>
+                          <option value="SCRAPPED">Scrapped</option>
+                          <option value="DONATED">Donated</option>
+                          <option value="RETURNED">Returned</option>
+                        </Select>
+                      </div>
+                      <div>
+                        <label htmlFor="asset-field-disposalProceeds" className="block text-xs font-medium text-gray-500 mb-1">Disposal proceeds ({currency})</label>
+                        <Input id="asset-field-disposalProceeds" type="number" min={0} value={form.disposalProceeds} onChange={(e) => setForm({ ...form, disposalProceeds: e.target.value })} />
+                      </div>
+                      <div>
                         <label htmlFor="asset-field-disposalNote" className="block text-xs font-medium text-gray-500 mb-1">Disposal note *</label>
                         <Input
                           id="asset-field-disposalNote"
@@ -1584,6 +1628,16 @@ export default function Assets() {
                     <option value="USED">Used</option>
                     <option value="REFURBISHED">Refurbished</option>
                     <option value="DAMAGED">Damaged</option>
+                  </Select>
+                </div>
+                <div>
+                  <label htmlFor="asset-field-ownershipType" className="block text-xs font-medium text-gray-500 mb-1">Ownership type</label>
+                  <Select id="asset-field-ownershipType" value={form.ownershipType} onChange={(e) => setForm({ ...form, ownershipType: e.target.value })}>
+                    <option value="">— not set —</option>
+                    <option value="OWNED">Owned</option>
+                    <option value="LEASED">Leased</option>
+                    <option value="RENTED">Rented</option>
+                    <option value="DONATED">Donated</option>
                   </Select>
                 </div>
                 <div>
@@ -1740,9 +1794,11 @@ export default function Assets() {
             <div><span className="text-gray-400 text-xs block">Status</span>{statusBadge(detail.status)}</div>
             <div><span className="text-gray-400 text-xs block">Category</span>{detail.category?.name ?? '—'}</div>
             <div><span className="text-gray-400 text-xs block">Location</span>{detail.location?.name ?? '—'}</div>
+            <div><span className="text-gray-400 text-xs block">Owning department</span>{detail.department?.name ?? '—'}</div>
             <div><span className="text-gray-400 text-xs block">Custodian</span>{detail.custodian ?? '—'}</div>
             <div><span className="text-gray-400 text-xs block">Custodian account</span>{detail.custodianUser?.username ? `@${detail.custodianUser.username}` : '—'}</div>
             <div><span className="text-gray-400 text-xs block">Condition</span>{conditionLabel(detail.condition)}</div>
+            <div><span className="text-gray-400 text-xs block">Ownership type</span>{ownershipTypeLabel(detail.ownershipType)}</div>
             <div><span className="text-gray-400 text-xs block">Serial</span><span className="font-mono text-xs">{detail.serialNumber ?? '—'}</span></div>
             <div><span className="text-gray-400 text-xs block">Cost</span>{detail.purchaseCost ? Number(detail.purchaseCost).toLocaleString() : '—'}</div>
             <div><span className="text-gray-400 text-xs block">Residual value</span>{detail.residualValue ? Number(detail.residualValue).toLocaleString() : '—'}</div>
@@ -1756,6 +1812,9 @@ export default function Assets() {
             <div><span className="text-gray-400 text-xs block">Last verified</span>{detail.lastVerifiedAt ? detail.lastVerifiedAt.slice(0, 10) : '—'}</div>
             <div><span className="text-gray-400 text-xs block">Acquired via</span>{detail.poItems.map((p) => p.purchaseOrder.poNumber).join(', ') || '—'}</div>
             {detail.wipedAt && <div><span className="text-gray-400 text-xs block">Data wiped</span>{detail.wipedAt.slice(0, 10)}</div>}
+            {detail.disposalDate && <div><span className="text-gray-400 text-xs block">Disposal date</span>{detail.disposalDate.slice(0, 10)}</div>}
+            {detail.disposalMethod && <div><span className="text-gray-400 text-xs block">Disposal method</span>{disposalMethodLabel(detail.disposalMethod)}</div>}
+            {detail.disposalProceeds != null && <div><span className="text-gray-400 text-xs block">Disposal proceeds</span>{Number(detail.disposalProceeds).toLocaleString()}</div>}
             {detail.disposalApprovedBy && <div><span className="text-gray-400 text-xs block">Disposal approved by</span>{detail.disposalApprovedBy}</div>}
             {detail.disposalNote && (
               <div className="col-span-2 sm:col-span-3">

@@ -60,7 +60,7 @@ interface StockData { rows: StockRow[]; summary: { periodDays: number; since: st
 interface DisposedRow {
   id: string; assetCode: string; name: string; category: string | null; location: string | null; custodian: string | null;
   serialNumber: string | null; purchaseDate: string | null; purchaseCost: number | null; disposedAt: string;
-  disposalNote: string | null; disposalApprovedBy: string | null; wipedAt: string | null;
+  disposalNote: string | null; disposalApprovedBy: string | null; disposalMethod: string | null; disposalProceeds: number | null; wipedAt: string | null;
 }
 interface DisposedData { rows: DisposedRow[]; summary: { count: number; totalPurchaseCost: number; wiped: number } }
 
@@ -504,14 +504,16 @@ export default function AssetReports() {
               <Tile label={`Original cost (${currency})`} value={fmtMoney(d.summary.totalPurchaseCost)} tone="blue" />
               <Tile label="Data wiped (recorded)" value={d.summary.wiped} tone="green" />
             </div>
-            <ReportTable head={['Code', 'Name', 'Category', 'Disposed on', 'Reason / note', 'Approved by', 'Wiped on', 'Custodian', 'Location', `Original cost (${currency})`]} right={[`Original cost (${currency})`]} minWidth={1180}>
-              {d.rows.length === 0 && <tr><td colSpan={10}><Empty label="No disposed assets yet" /></td></tr>}
+            <ReportTable head={['Code', 'Name', 'Category', 'Disposed on', 'Method', `Proceeds (${currency})`, 'Reason / note', 'Approved by', 'Wiped on', 'Custodian', 'Location', `Original cost (${currency})`]} right={[`Proceeds (${currency})`, `Original cost (${currency})`]} minWidth={1360}>
+              {d.rows.length === 0 && <tr><td colSpan={12}><Empty label="No disposed assets yet" /></td></tr>}
               {d.rows.map((r) => (
                 <tr key={r.id} className="hover:bg-gray-50/60">
                   <td className={`${td} font-medium text-gray-900 whitespace-nowrap`}>{r.assetCode}</td>
                   <td className={td}>{r.name}</td>
                   <td className={td}>{r.category ?? '—'}</td>
                   <td className={`${td} whitespace-nowrap`}>{fmtDay(r.disposedAt)}</td>
+                  <td className={td}>{r.disposalMethod ?? '—'}</td>
+                  <td className={tdRight}>{fmtMoney(r.disposalProceeds)}</td>
                   <td className={`${td} max-w-[260px]`}>{r.disposalNote ?? '—'}</td>
                   <td className={`${td} whitespace-nowrap`}>{r.disposalApprovedBy ?? '—'}</td>
                   <td className={`${td} whitespace-nowrap`}>{r.wipedAt ? fmtDay(r.wipedAt) : <span className="text-gray-400">—</span>}</td>

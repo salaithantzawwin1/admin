@@ -17,6 +17,8 @@ import { PurchaseOrdersService } from '../procurement/purchase-orders.service';
 
 const ASSET_STATUSES = ['ACTIVE', 'IN_STORAGE', 'MAINTENANCE', 'DISPOSED', 'LOST'] as const;
 const ASSET_CONDITIONS = ['NEW', 'USED', 'REFURBISHED', 'DAMAGED'] as const;
+const OWNERSHIP_TYPES = ['OWNED', 'LEASED', 'RENTED', 'DONATED'] as const;
+const DISPOSAL_METHODS = ['SOLD', 'SCRAPPED', 'DONATED', 'RETURNED'] as const;
 
 /** Allowed status moves (P1). Same status is a no-op; anything else is 400.
  *  DISPOSED can only go back to ACTIVE (RESTORE); LOST can only be FOUND. */
@@ -169,7 +171,7 @@ export class AssetsService {
     const rows = await this.prisma.asset.findMany({
       where,
       orderBy: { assetCode: 'asc' },
-      include: { category: true, location: true },
+      include: { category: true, location: true, department: { select: { id: true, name: true } } },
     });
     return rows.map((r) => this.withPhoto(r));
   }
@@ -253,6 +255,7 @@ export class AssetsService {
         category: true,
         location: true,
         custodianUser: { select: { id: true, username: true, fullName: true } },
+        department: { select: { id: true, name: true } },
         movements: {
           orderBy: { createdAt: 'desc' },
           include: { fromLocation: true, toLocation: true, createdBy: { select: { username: true, fullName: true } } },
@@ -335,13 +338,15 @@ export class AssetsService {
     warrantyUntil?: string | null;
     supplierId?: string | null; usefulLifeYears?: number | null; depreciationMethod?: string | null;
     condition?: string | null; invoiceRef?: string | null; custodianUserId?: string | null; residualValue?: number | null;
+    departmentId?: string | null; ownershipType?: string | null;
+    disposalDate?: string | null; disposalMethod?: string | null; disposalProceeds?: number | null;
   }, actor: Actor) {
     const assetCode = data.assetCode?.trim().toUpperCase();
     if (assetCode) {
       const taken = await this.prisma.asset.findUnique({ where: { assetCode } });
       if (taken) throw new ConflictException(`Asset code "${assetCode}" already exists`);
     }
-    const category = await this.assertRefs(data.categoryId, data.locationId);
+    const category = await this.assertRefs(data.categoryId, data.locationId, data.departmentId ?? undefined);
     await this.assertSupplier(data.supplierId ?? undefined);
     this.assertAccounting(data.usefulLifeYears, data.depreciationMethod);
     await this.assertSerialFree(data.serialNumber, null);
@@ -354,6 +359,12 @@ export class AssetsService {
     if (residualValue != null && data.purchaseCost != null && residualValue > data.purchaseCost) {
       throw new BadRequestException('Residual value cannot exceed purchase cost');
     }
+    const ownershipType = this.normalizeOwnershipType(data.ownershipType) ?? undefined;
+    const disposalMethod = this.normalizeDisposalMethod(data.disposalMethod) ?? undefined;
+    const disposalDate = data.disposalDate ? new Date(data.disposalDate) : undefined;
+    if (disposalDate && Number.isNaN(disposalDate.getTime())) throw new BadRequestException('Invalid disposal date');
+    const disposalProceeds = data.disposalProceeds ?? undefined;
+    if (disposalProceeds != null && disposalProceeds < 0) throw new BadRequestException('Disposal proceeds must be non-negative');
     // P12 — a non-blank custodian must be a master-list entry, an active
     // department, or an active AMS employee account
     const custodian = data.custodian?.trim() || data.custodianUserId
@@ -371,6 +382,11 @@ export class AssetsService {
         serialNumberNormalized: this.serialKey(data.serialNumber) ?? undefined,
         custodian: custodian?.name,
         custodianUserId: custodian?.userId ?? undefined,
+        departmentId: data.departmentId || undefined,
+        ownershipType,
+        disposalDate,
+        disposalMethod,
+        disposalProceeds,
         locationId: data.locationId || undefined,
         purchaseDate: data.purchaseDate ? new Date(data.purchaseDate) : undefined,
         purchaseCost: data.purchaseCost ?? undefined,
@@ -385,7 +401,7 @@ export class AssetsService {
         // only the fields this category defines survive; blanks are dropped
         specs: this.normalizeSpecs(category?.specFields, data.specs, true) ?? undefined,
       },
-      include: { category: true, location: true },
+      include: { category: true, location: true, department: { select: { id: true, name: true } } },
     }).catch((e) => this.serialConflict(e, data.serialNumber));
     await this.prisma.assetMovement.create({
       data: {
@@ -413,6 +429,8 @@ export class AssetsService {
     disposalNote?: string | null; wipedAt?: string | null; disposalApprovedBy?: string | null;
     supplierId?: string | null; usefulLifeYears?: number | null; depreciationMethod?: string | null;
     condition?: string | null; invoiceRef?: string | null; custodianUserId?: string | null; residualValue?: number | null;
+    departmentId?: string | null; ownershipType?: string | null;
+    disposalDate?: string | null; disposalMethod?: string | null; disposalProceeds?: number | null;
   }, actor: Actor) {
     const asset = await this.prisma.asset.findUnique({ where: { id } });
     if (!asset) throw new NotFoundException('Asset not found');
@@ -426,7 +444,7 @@ export class AssetsService {
       const taken = await this.prisma.asset.findUnique({ where: { assetCode } });
       if (taken && taken.id !== id) throw new ConflictException(`Asset code "${assetCode}" already exists`);
     }
-    await this.assertRefs(data.categoryId ?? undefined, data.locationId ?? undefined);
+    await this.assertRefs(data.categoryId ?? undefined, data.locationId ?? undefined, data.departmentId ?? undefined);
     if (data.supplierId !== undefined) await this.assertSupplier(data.supplierId ?? undefined);
     if (data.usefulLifeYears !== undefined || data.depreciationMethod !== undefined) {
       this.assertAccounting(data.usefulLifeYears, data.depreciationMethod);
@@ -444,6 +462,14 @@ export class AssetsService {
     if (effectiveResidual != null && effectiveResidual < 0) throw new BadRequestException('Residual value must be non-negative');
     if (effectiveResidual != null && effectiveCost != null && effectiveResidual > effectiveCost) {
       throw new BadRequestException('Residual value cannot exceed purchase cost');
+    }
+    const nextOwnershipType = this.normalizeOwnershipType(data.ownershipType);
+    const nextDisposalMethod = this.normalizeDisposalMethod(data.disposalMethod);
+    if (data.disposalDate && Number.isNaN(new Date(data.disposalDate).getTime())) {
+      throw new BadRequestException('Invalid disposal date');
+    }
+    if (data.disposalProceeds != null && data.disposalProceeds < 0) {
+      throw new BadRequestException('Disposal proceeds must be non-negative');
     }
     // P12 — validate a changed custodian against the master list / active
     // departments / active users
@@ -535,6 +561,11 @@ export class AssetsService {
         condition: nextCondition,
         invoiceRef: data.invoiceRef !== undefined ? (data.invoiceRef?.trim() || null) : undefined,
         disposalApprovedBy: data.disposalApprovedBy !== undefined ? (data.disposalApprovedBy?.trim() || null) : undefined,
+        departmentId: data.departmentId !== undefined ? (data.departmentId || null) : undefined,
+        ownershipType: nextOwnershipType,
+        disposalDate: data.disposalDate !== undefined ? (data.disposalDate ? new Date(data.disposalDate) : null) : undefined,
+        disposalMethod: nextDisposalMethod,
+        disposalProceeds: data.disposalProceeds !== undefined ? data.disposalProceeds : undefined,
         warrantyUntil: data.warrantyUntil !== undefined ? (data.warrantyUntil ? new Date(data.warrantyUntil) : null) : undefined,
         supplierId: data.supplierId !== undefined ? (data.supplierId || null) : undefined,
         usefulLifeYears: data.usefulLifeYears !== undefined ? data.usefulLifeYears : undefined,
@@ -545,7 +576,7 @@ export class AssetsService {
         specs: specsTouched ? (nextSpecs ?? Prisma.DbNull) : undefined,
         status: nextStatus,
       },
-      include: { category: true, location: true },
+      include: { category: true, location: true, department: { select: { id: true, name: true } } },
     }).catch((e) => this.serialConflict(e, data.serialNumber));
 
     if (asset.locationId !== updated.locationId) {
@@ -685,6 +716,30 @@ export class AssetsService {
       newValue: { assetCode: asset.assetCode, lastVerifiedAt: now.toISOString(), note: data.note?.trim() || null },
     });
     return updated;
+  }
+
+  /** OWNED / LEASED / RENTED / DONATED — blank clears, unknown is refused. */
+  private normalizeOwnershipType(value?: string | null): string | null | undefined {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    const v = value.trim().toUpperCase();
+    if (!v) return null;
+    if (!OWNERSHIP_TYPES.includes(v as never)) {
+      throw new BadRequestException(`Ownership type must be one of ${OWNERSHIP_TYPES.join(', ')}`);
+    }
+    return v;
+  }
+
+  /** SOLD / SCRAPPED / DONATED / RETURNED — blank clears, unknown is refused. */
+  private normalizeDisposalMethod(value?: string | null): string | null | undefined {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    const v = value.trim().toUpperCase();
+    if (!v) return null;
+    if (!DISPOSAL_METHODS.includes(v as never)) {
+      throw new BadRequestException(`Disposal method must be one of ${DISPOSAL_METHODS.join(', ')}`);
+    }
+    return v;
   }
 
   /** NEW / USED / REFURBISHED / DAMAGED — blank clears, unknown is refused. */
@@ -1416,14 +1471,14 @@ export class AssetsService {
     const rows = await this.prisma.asset.findMany({
       orderBy: { assetCode: 'asc' },
       include: {
-        category: true, location: true,
+        category: true, location: true, department: { select: { id: true, name: true } },
         poItems: { include: { purchaseOrder: { select: { poNumber: true } } } },
       },
     });
     const esc = (v: unknown) => {
       return csvCell(v);
     };
-    const lines = ['Asset Code,Name,Category,Specifications,Brand,Model,Serial,Custodian,Location,Status,Purchase Date,Cost MMK,Acquired via,Condition,Invoice / PO ref,Residual value'];
+    const lines = ['Asset Code,Name,Category,Specifications,Brand,Model,Serial,Custodian,Location,Status,Purchase Date,Cost MMK,Acquired via,Condition,Invoice / PO ref,Residual value,Department,Ownership type,Disposal date,Disposal method,Disposal proceeds'];
     for (const a of rows) {
       lines.push([
         a.assetCode, a.name, a.category?.name ?? '', this.specsText(a.category?.specFields, a.specs),
@@ -1435,6 +1490,11 @@ export class AssetsService {
         a.condition ?? '',
         a.invoiceRef ?? '',
         a.residualValue != null ? a.residualValue.toFixed(2) : '',
+        a.department?.name ?? '',
+        a.ownershipType ?? '',
+        a.disposalDate ? a.disposalDate.toISOString().slice(0, 10) : '',
+        a.disposalMethod ?? '',
+        a.disposalProceeds != null ? a.disposalProceeds.toFixed(2) : '',
       ].map(esc).join(','));
     }
     return lines.join('\n');
@@ -1462,14 +1522,14 @@ export class AssetsService {
     const col = (name: string) => headers.indexOf(name);
     const CORE = [
       'name', 'assetcode', 'category', 'brand', 'model', 'serialnumber', 'custodian', 'location',
-      'purchasedate', 'purchasecost', 'residualvalue', 'usefullifeyears', 'depreciationmethod', 'warrantyuntil',
-      'status', 'description', 'condition', 'invoiceref',
+      'department', 'ownershiptype', 'purchasedate', 'purchasecost', 'residualvalue', 'usefullifeyears', 'depreciationmethod', 'warrantyuntil',
+      'status', 'description', 'condition', 'invoiceref', 'disposaldate', 'disposalmethod', 'disposalproceeds',
     ];
     const [categories, locations, custodians, departments, users] = await Promise.all([
       this.prisma.assetCategory.findMany(),
       this.prisma.location.findMany(),
       this.prisma.custodian.findMany(),
-      this.prisma.department.findMany({ where: { isActive: true }, select: { name: true } }),
+      this.prisma.department.findMany({ where: { isActive: true }, select: { id: true, name: true } }),
       this.prisma.user.findMany({ where: { status: UserStatus.ACTIVE }, select: { fullName: true } }),
     ]);
     // spec headers any category knows (by key or label) — the rest is a warning
@@ -1519,6 +1579,13 @@ export class AssetsService {
         const loc = locations.find((l) => l.name.trim().toLowerCase() === locName.toLowerCase());
         if (!loc) rowErrors.push({ column: 'location', message: `Unknown location "${locName}"` });
         else locationId = loc.id;
+      }
+      let departmentId: string | undefined;
+      const deptName = cell('department');
+      if (deptName) {
+        const dept = departments.find((d) => d.name.trim().toLowerCase() === deptName.toLowerCase());
+        if (!dept) rowErrors.push({ column: 'department', message: `Unknown department "${deptName}"` });
+        else departmentId = dept.id;
       }
       // P12 — custodian must be in the master list, an active department, or an
       // active AMS employee account (the matched spelling is kept)
@@ -1600,6 +1667,26 @@ export class AssetsService {
       if (conditionRaw && !ASSET_CONDITIONS.includes(conditionRaw as never)) {
         rowErrors.push({ column: 'condition', message: `Condition must be one of ${ASSET_CONDITIONS.join(', ')}` });
       }
+      const ownershipRaw = cell('ownershiptype').toUpperCase();
+      if (ownershipRaw && !OWNERSHIP_TYPES.includes(ownershipRaw as never)) {
+        rowErrors.push({ column: 'ownershipType', message: `Ownership type must be one of ${OWNERSHIP_TYPES.join(', ')}` });
+      }
+      const disposalDate = cell('disposaldate');
+      if (disposalDate && Number.isNaN(new Date(disposalDate).getTime())) {
+        rowErrors.push({ column: 'disposalDate', message: 'Disposal date must be a valid date (YYYY-MM-DD)' });
+      }
+      const disposalMethodRaw = cell('disposalmethod').toUpperCase();
+      if (disposalMethodRaw && !DISPOSAL_METHODS.includes(disposalMethodRaw as never)) {
+        rowErrors.push({ column: 'disposalMethod', message: `Disposal method must be one of ${DISPOSAL_METHODS.join(', ')}` });
+      }
+      const disposalProceedsRaw = cell('disposalproceeds');
+      let disposalProceeds: number | undefined;
+      if (disposalProceedsRaw !== '') {
+        disposalProceeds = Number(disposalProceedsRaw.replace(/,/g, ''));
+        if (!Number.isFinite(disposalProceeds) || disposalProceeds < 0) {
+          rowErrors.push({ column: 'disposalProceeds', message: 'Disposal proceeds must be a non-negative number' });
+        }
+      }
 
       // specs validation (select options, numbers, required fields)
       if (!rowErrors.length && category) {
@@ -1622,12 +1709,17 @@ export class AssetsService {
         brand: cell('brand') || undefined, model: cell('model') || undefined,
         serialNumber: serialNumber || undefined, custodian: custodianName,
         locationId,
+        departmentId,
+        ownershipType: ownershipRaw || undefined,
         purchaseDate: purchaseDate || undefined,
         warrantyUntil: warrantyUntil || undefined,
         purchaseCost,
         residualValue,
         condition: conditionRaw || undefined,
         invoiceRef: cell('invoiceref') || undefined,
+        disposalDate: disposalDate || undefined,
+        disposalMethod: disposalMethodRaw || undefined,
+        disposalProceeds,
         usefulLifeYears,
         depreciationMethod,
         description: cell('description') || undefined,
@@ -1767,9 +1859,9 @@ export class AssetsService {
     }
   }
 
-  /** Validates the optional category/location links and returns the category row
-   *  (callers need its name to build a category-scoped asset code). */
-  private async assertRefs(categoryId?: string, locationId?: string): Promise<{ name: string; specFields?: unknown } | null> {
+  /** Validates the optional category/location/department links and returns the
+   *  category row (callers need its name to build a category-scoped asset code). */
+  private async assertRefs(categoryId?: string, locationId?: string, departmentId?: string): Promise<{ name: string; specFields?: unknown } | null> {
     let category: { name: string; specFields?: unknown } | null = null;
     if (categoryId) {
       category = await this.prisma.assetCategory.findUnique({ where: { id: categoryId } });
@@ -1778,6 +1870,10 @@ export class AssetsService {
     if (locationId) {
       const loc = await this.prisma.location.findUnique({ where: { id: locationId } });
       if (!loc) throw new BadRequestException('Unknown location');
+    }
+    if (departmentId) {
+      const dept = await this.prisma.department.findUnique({ where: { id: departmentId } });
+      if (!dept) throw new BadRequestException('Unknown department');
     }
     return category;
   }

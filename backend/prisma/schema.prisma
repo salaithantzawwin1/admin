@@ -240,6 +240,8 @@ model Department {
   quotationRequests QuotationRequest[]
   /// drivers assigned to this department (VMS §6 — fleet master data)
   drivers      Driver[]          @relation("DriverDepartment")
+  /// assets owned by this department (owning department field)
+  assets       Asset[]           @relation("AssetOwningDepartment")
 
   @@map("departments")
 }
@@ -2006,6 +2008,14 @@ model Asset {
   residualValue      Decimal? @db.Decimal(12, 2)
   /// Who approved the disposal (separate from the reason / reference note).
   disposalApprovedBy String?
+  /// Owning department (separate from the custodian person/department name).
+  departmentId       String?  @db.Uuid
+  /// OWNED / LEASED / RENTED / DONATED — how the organisation holds the asset.
+  ownershipType      String?
+  /// Disposal details recorded when the asset is disposed.
+  disposalDate       DateTime?
+  disposalMethod     String? // SOLD / SCRAPPED / DONATED / RETURNED
+  disposalProceeds   Decimal? @db.Decimal(12, 2)
   /// Category-specific specification values: { [fieldKey]: string }. Only the
   /// keys the category defines are kept, so a category change prunes stale ones.
   specs        Json?
@@ -2021,6 +2031,7 @@ model Asset {
 
   category     AssetCategory?        @relation(fields: [categoryId], references: [id])
   custodianUser User?               @relation("AssetCustodianUser", fields: [custodianUserId], references: [id], onDelete: SetNull)
+  department   Department?           @relation("AssetOwningDepartment", fields: [departmentId], references: [id], onDelete: SetNull)
   location     Location?             @relation(fields: [locationId], references: [id])
   supplier     Supplier?             @relation("AssetSupplier", fields: [supplierId], references: [id], onDelete: SetNull)
   purchaseOrderItem PurchaseOrderItem? @relation("AssetPoItem", fields: [purchaseOrderItemId], references: [id], onDelete: SetNull)
@@ -2048,6 +2059,7 @@ model Asset {
   @@index([locationId])
   @@index([status])
   @@index([custodianUserId])
+  @@index([departmentId])
   @@map("assets")
 }
 

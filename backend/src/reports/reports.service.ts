@@ -624,9 +624,11 @@ export class ReportsService {
       serialNumber: a.serialNumber,
       purchaseDate: a.purchaseDate,
       purchaseCost: a.purchaseCost == null ? null : Number(a.purchaseCost),
-      disposedAt: a.movements[0]?.createdAt ?? a.updatedAt,
+      disposedAt: a.disposalDate ?? a.movements[0]?.createdAt ?? a.updatedAt,
       disposalNote: a.disposalNote ?? a.movements[0]?.note ?? null,
       disposalApprovedBy: a.disposalApprovedBy ?? null,
+      disposalMethod: a.disposalMethod ?? null,
+      disposalProceeds: a.disposalProceeds == null ? null : Number(a.disposalProceeds),
       wipedAt: a.wipedAt,
     }));
     return {
@@ -641,11 +643,11 @@ export class ReportsService {
 
   async disposedRegisterCsv() {
     const { rows } = await this.disposedRegister();
-    const lines = [csvRow(['Code', 'Name', 'Category', 'Serial', 'Custodian', 'Location', 'Purchase date', 'Purchase cost', 'Disposed on', 'Disposal note', 'Approved by', 'Wiped on'])];
+    const lines = [csvRow(['Code', 'Name', 'Category', 'Serial', 'Custodian', 'Location', 'Purchase date', 'Purchase cost', 'Disposed on', 'Disposal method', 'Disposal proceeds', 'Disposal note', 'Approved by', 'Wiped on'])];
     for (const r of rows) {
       lines.push(csvRow([
         r.assetCode, r.name, r.category ?? '', r.serialNumber ?? '', r.custodian ?? '', r.location ?? '',
-        isoDay(r.purchaseDate), r.purchaseCost ?? '', isoDay(r.disposedAt), r.disposalNote ?? '', r.disposalApprovedBy ?? '', isoDay(r.wipedAt),
+        isoDay(r.purchaseDate), r.purchaseCost ?? '', isoDay(r.disposedAt), r.disposalMethod ?? '', r.disposalProceeds ?? '', r.disposalNote ?? '', r.disposalApprovedBy ?? '', isoDay(r.wipedAt),
       ]));
     }
     return lines.join('\r\n') + '\r\n';

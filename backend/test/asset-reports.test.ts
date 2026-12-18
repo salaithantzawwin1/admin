@@ -96,6 +96,9 @@ function makeEnv() {
       depreciationMethod: null,
       lastVerifiedAt: null,
       disposalNote: null,
+      disposalDate: null,
+      disposalMethod: null,
+      disposalProceeds: null,
       wipedAt: null,
       updatedAt: NOW,
       movements: [],
@@ -325,10 +328,12 @@ async function main() {
     const { svc, env } = makeSvc();
     const older = new Date(NOW.getTime() - 20 * DAY);
     const newer = new Date(NOW.getTime() - 3 * DAY);
+    const disposalDay = new Date(NOW.getTime() - 2 * DAY);
     env.seedAsset({
       assetCode: 'X-1', name: 'Old PC', status: 'DISPOSED', category: { id: 'c', name: 'Desktop' },
       location: { id: 'l', name: 'Head Office' }, purchaseCost: 1000,
-      disposalNote: 'Board dead', disposalApprovedBy: 'IT Manager', wipedAt: newer,
+      disposalNote: 'Board dead', disposalApprovedBy: 'IT Manager',
+      disposalDate: disposalDay, disposalMethod: 'SOLD', disposalProceeds: 150, wipedAt: newer,
       movements: [
         { type: 'DISPOSE', createdAt: older, note: 'first' },
         { type: 'DISPOSE', createdAt: newer, note: 'latest' },
@@ -347,9 +352,11 @@ async function main() {
     const res = await svc.disposedRegister();
     assert.deepStrictEqual(res.rows.map((r: any) => r.assetCode).sort(), ['X-1', 'X-2', 'X-3']);
     const x1 = res.rows.find((r: any) => r.assetCode === 'X-1');
-    assert.ok(+new Date(x1.disposedAt) === newer.getTime(), 'latest DISPOSE movement date');
+    assert.ok(+new Date(x1.disposedAt) === disposalDay.getTime(), 'disposal date wins over movement date');
     assert.strictEqual(x1.disposalNote, 'Board dead');
     assert.strictEqual(x1.disposalApprovedBy, 'IT Manager');
+    assert.strictEqual(x1.disposalMethod, 'SOLD');
+    assert.strictEqual(x1.disposalProceeds, 150);
     assert.ok(x1.wipedAt && +new Date(x1.wipedAt) === newer.getTime());
     assert.strictEqual(x1.category, 'Desktop');
     assert.strictEqual(x1.location, 'Head Office');
@@ -409,8 +416,8 @@ async function main() {
     assert.ok(!stock.includes('R-2'), 'disposed excluded');
 
     const disposed = await svc.disposedRegisterCsv();
-    assert.ok(disposed.startsWith('Code,Name,Category,Serial,Custodian,Location,Purchase date,Purchase cost,Disposed on,Disposal note,Approved by,Wiped on\r\n'));
-    assert.ok(/^R-2,Old PC,,,U Aung,,,200,\d{4}-\d{2}-\d{2},Dead,,\d{4}-\d{2}-\d{2}$/m.test(disposed), `disposed row: ${disposed}`);
+    assert.ok(disposed.startsWith('Code,Name,Category,Serial,Custodian,Location,Purchase date,Purchase cost,Disposed on,Disposal method,Disposal proceeds,Disposal note,Approved by,Wiped on\r\n'));
+    assert.ok(/^R-2,Old PC,,,U Aung,,,200,\d{4}-\d{2}-\d{2},,,Dead,,\d{4}-\d{2}-\d{2}$/m.test(disposed), `disposed row: ${disposed}`);
     assert.ok(disposed.endsWith('\r\n'));
   });
 

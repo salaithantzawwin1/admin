@@ -147,6 +147,9 @@ function makeEnv(opts: {
     ...(include?.location
       ? { location: row.locationId ? setupStores.location.get(row.locationId) ?? null : null }
       : {}),
+    ...(include?.department
+      ? { department: row.departmentId ? (() => { const d = departments.find((x) => x.id === row.departmentId); return d ? { id: d.id, name: d.name } : null; })() : null }
+      : {}),
     ...(include?.poItems ? { poItems: [] } : {}),
     ...(include?.costs
       ? { costs: assetCosts.filter((c) => c.assetId === row.id).sort((a, b) => +new Date(b.date) - +new Date(a.date)) }
@@ -286,6 +289,10 @@ function makeEnv(opts: {
     location: setupModel(setupStores.location),
     custodian: setupModel(setupStores.custodian),
     department: {
+      findUnique: async ({ where }: any) => {
+        const row = departments.find((d) => d.id === where.id);
+        return row ? { id: row.id, name: row.name } : null;
+      },
       findFirst: async ({ where }: any) => {
         const want = where?.name?.equals;
         const row = departments.find((d) =>
@@ -790,13 +797,15 @@ async function main() {
 
   await test('CSV carries the specifications with their labels', async () => {
     const { svc } = makeSvc();
-    await svc.create({ name: 'Printer X', categoryId: 'cat-1', specs: { connection: 'Wi-Fi', ram: '16GB' }, purchaseCost: 1000, residualValue: 200, condition: 'USED', invoiceRef: 'INV-9' }, ACTOR);
+    await svc.create({ name: 'Printer X', categoryId: 'cat-1', specs: { connection: 'Wi-Fi', ram: '16GB' }, purchaseCost: 1000, residualValue: 200, condition: 'USED', invoiceRef: 'INV-9', departmentId: 'dept-1', ownershipType: 'LEASED', disposalDate: '2026-12-01', disposalMethod: 'SOLD', disposalProceeds: 500 }, ACTOR);
     const csv = await svc.csv();
     const [head, row] = csv.split('\n');
     assert.ok(head.includes('Specifications'), 'the sheet has a specifications column');
     assert.ok(row.includes('Connection: Wi-Fi') && row.includes('RAM: 16GB'), `labels must be readable, got ${row}`);
     assert.ok(head.includes('Condition') && head.includes('Invoice / PO ref') && head.includes('Residual value'), 'new asset fields are exported');
+    assert.ok(head.includes('Department') && head.includes('Ownership type') && head.includes('Disposal date') && head.includes('Disposal method') && head.includes('Disposal proceeds'), 'department/ownership/disposal fields are exported');
     assert.ok(row.includes('USED') && row.includes('INV-9') && row.includes('200.00'), `new fields must be in the row, got ${row}`);
+    assert.ok(row.includes('Administration Department') && row.includes('LEASED') && row.includes('2026-12-01') && row.includes('SOLD') && row.includes('500.00'), `department/ownership/disposal values must be in the row, got ${row}`);
   });
 
   await test('DTO: SetupNameDto accepts {name} and rejects empty / extra props', async () => {
@@ -1216,6 +1225,29 @@ async function main() {
     assert.strictEqual(env.assets.get(a.id).disposalApprovedBy, 'IT Manager');
   });
 
+  await test('department, ownership type and disposal fields are saved and validated', async () => {
+    const { svc, env } = makeSvc();
+    const a = await svc.create({
+      name: 'Owned PC', departmentId: 'dept-1', ownershipType: 'leased', disposalDate: '2026-12-01', disposalMethod: 'sold', disposalProceeds: 500,
+    }, ACTOR);
+    assert.strictEqual(a.departmentId, 'dept-1');
+    assert.strictEqual(a.ownershipType, 'LEASED');
+    assert.strictEqual(a.disposalMethod, 'SOLD');
+    assert.strictEqual(a.disposalProceeds, 500);
+    assert.ok(a.disposalDate && new Date(a.disposalDate).toISOString().startsWith('2026-12-01'));
+    const updated = await svc.update(a.id, { departmentId: 'dept-2', ownershipType: 'OWNED', disposalMethod: null, disposalProceeds: null, disposalDate: null }, ACTOR);
+    assert.strictEqual(updated.departmentId, 'dept-2');
+    assert.strictEqual(updated.ownershipType, 'OWNED');
+    assert.strictEqual(updated.disposalMethod, null);
+    assert.strictEqual(updated.disposalProceeds, null);
+    assert.strictEqual(updated.disposalDate, null);
+    assert.strictEqual(env.assets.get(a.id).departmentId, 'dept-2');
+    await assert.rejects(() => svc.create({ name: 'Bad dept', departmentId: 'nope' }, ACTOR), /Unknown department/);
+    await assert.rejects(() => svc.create({ name: 'Bad own', ownershipType: 'STOLEN' }, ACTOR), /Ownership type must be one of/);
+    await assert.rejects(() => svc.create({ name: 'Bad method', disposalMethod: 'BURNED' }, ACTOR), /Disposal method must be one of/);
+    await assert.rejects(() => svc.create({ name: 'Bad proceeds', disposalProceeds: -1 }, ACTOR), /Disposal proceeds must be non-negative/);
+  });
+
   await test('legacy custodian not in the master list stays saveable when unchanged', async () => {
     const { svc, env } = makeSvc();
     const a = await svc.create({ name: 'Legacy PC' }, ACTOR);
@@ -1242,6 +1274,20 @@ async function main() {
     assert.strictEqual(res.failed, 1);
     assert.ok(res.errors.some((e) => e.row === 2 && e.column === 'custodian' && /Unknown custodian/.test(e.message)));
     assert.strictEqual(res.imported, 0, 'dry-run writes nothing');
+  });
+
+  await test('CSV import accepts department and ownership type', async () => {
+    const { svc } = makeSvc();
+    const csv = [
+      'name,department,ownershiptype',
+      'CSV Dept PC,administration department,leased',
+      'CSV Bad Dept,Nope,owned',
+    ].join('\n');
+    const res = await svc.importCsv({ buffer: Buffer.from(csv), originalname: 'test.csv' }, { dryRun: true }, ACTOR);
+    assert.strictEqual(res.total, 2);
+    assert.strictEqual(res.valid, 1);
+    assert.strictEqual(res.failed, 1);
+    assert.ok(res.errors.some((e) => e.row === 3 && e.column === 'department' && /Unknown department/.test(e.message)));
   });
 
   console.log('\n== Phase 4: bulk assign (§11.1) ==');
