@@ -100,15 +100,17 @@ function toLocalInput(d: Date): string {
 }
 
 export default function MeetingRooms() {
-  // active tab lives in the URL (?tab=calendar) so refresh / back / shared links keep it
+  // active tab lives in the URL (?tab=requests) so refresh / back / shared links keep it;
+  // Calendar is the first page — no ?tab= means the calendar.
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab') as Tab | null;
-  const tab: Tab = tabParam === 'calendar' || tabParam === 'setup' || tabParam === 'facilities' ? tabParam : 'requests';
-  const setTab = (t: Tab) => setSearchParams(t === 'requests' ? {} : { tab: t }, { replace: false });
+  const tab: Tab = tabParam === 'requests' || tabParam === 'setup' || tabParam === 'facilities' ? tabParam : 'calendar';
+  const setTab = (t: Tab) => setSearchParams(t === 'calendar' ? {} : { tab: t }, { replace: false });
   const [rows, setRows] = useState<RequestRow[]>([]);
   const [queue, setQueue] = useState<QueueRow[]>([]);
   const [rooms, setRooms] = useState<RoomInfo[]>([]);
   const [showForm, setShowForm] = useState(false); // "New meeting request" dialog
+  const [formTab, setFormTab] = useState<'details' | 'participants'>('details'); // dialog tabs
   const [formError, setFormError] = useState(''); // request-dialog error (modalError = room/facility dialogs)
   const [error, setError] = useState('');
   const [modalError, setModalError] = useState(''); // submit errors show inside the dialog, not on the page
@@ -272,6 +274,7 @@ export default function MeetingRooms() {
       setParticipantIds([]);
       setClashes(null);
       setRoomHints(null);
+      setFormTab('details');
       setShowForm(false);
       setSlotHint('');
       toast('Meeting request submitted');
@@ -402,8 +405,8 @@ export default function MeetingRooms() {
   };
 
   const TABS: { key: Tab; label: string }[] = [
-    { key: 'requests', label: 'Requests' },
     { key: 'calendar', label: 'Calendar' },
+    { key: 'requests', label: 'Requests' },
     ...(canAssign ? [{ key: 'setup' as Tab, label: 'Room setup' }, { key: 'facilities' as Tab, label: 'Facilities' }] : []),
   ];
 
@@ -419,6 +422,7 @@ export default function MeetingRooms() {
                 setShowForm(false);
               } else {
                 setFormError('');
+                setFormTab('details');
                 setShowForm(true);
                 setTab('requests');
               }
@@ -456,8 +460,30 @@ export default function MeetingRooms() {
               title="New meeting request"
               error={formError}
               wide
-              onClose={() => { setShowForm(false); setFormError(''); }}
+              onClose={() => { setShowForm(false); setFormError(''); setFormTab('details'); }}
             >
+              {/* Dialog tabs: Request details vs Participate members (AMS employees) */}
+              <div className="flex gap-1 border-b border-gray-200 mb-4 -mt-1">
+                {([
+                  { key: 'details' as const, label: 'Request details' },
+                  { key: 'participants' as const, label: `Participate members (AMS employees)${participantIds.length > 0 ? ` · ${participantIds.length}` : ''}` },
+                ]).map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => setFormTab(t.key)}
+                    className={`px-3 py-2 text-sm font-medium rounded-t-lg -mb-px border-b-2 transition-colors ${
+                      formTab === t.key
+                        ? 'border-yellow-600 text-yellow-800 bg-yellow-50/60'
+                        : 'border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-50'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              {formTab === 'details' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {/* (v) Meeting subject */}
                 <div className="sm:col-span-2">
@@ -514,11 +540,16 @@ export default function MeetingRooms() {
                   <Textarea rows={2} placeholder="Agenda / notes (optional)" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
                 </div>
               </div>
+              )}
 
-              <div className="sm:col-span-2">
-                <div className="text-xs text-gray-500 block mb-1">Participate members (AMS employees)</div>
-                <EmployeePicker users={users} value={participantIds} onChange={setParticipantIds} />
-              </div>
+              {formTab === 'participants' && (
+                <div>
+                  <p className="text-xs text-gray-500 mb-2">
+                    Choose the AMS employees to invite. They get an in-app notification when the request is submitted.
+                  </p>
+                  <EmployeePicker users={users} value={participantIds} onChange={setParticipantIds} />
+                </div>
+              )}
 
               {slotHint && (
                 <div className="mt-3 text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
@@ -568,7 +599,14 @@ export default function MeetingRooms() {
                 </div>
               )}
 
-              <div className="mt-3">
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-3">
+                {formTab === 'details' ? (
+                  <Button variant="ghost" onClick={() => setFormTab('participants')}>
+                    Next: Participate members{participantIds.length > 0 ? ` (${participantIds.length})` : ''} →
+                  </Button>
+                ) : (
+                  <Button variant="ghost" onClick={() => setFormTab('details')}>← Back to details</Button>
+                )}
                 <Button onClick={submit} disabled={!valid || busy}>{busy ? 'Submitting…' : 'Submit Request'}</Button>
               </div>
             </Modal>
