@@ -382,6 +382,12 @@ export class FleetController {
   }
 
   // ---------- standalone fuel fills (no trip) ----------
+  @AnyPermission([PERMISSIONS.FLEET_READ], [PERMISSIONS.PETTYCASH_READ])
+  @Get('fuel-fills')
+  allFuelFills() {
+    return this.fleet.listAllFuelFills();
+  }
+
   @RequirePermissions(PERMISSIONS.FLEET_READ)
   @Get('vehicles/:id/fuel-fills')
   vehicleFuelFills(@Param('id') id: string) {

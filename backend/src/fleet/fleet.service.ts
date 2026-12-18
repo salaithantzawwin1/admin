@@ -1272,6 +1272,51 @@ export class FleetService {
    * rows of type FUEL with no trip, so they count as fleet expenses
    * everywhere FUEL already counts (weekly digest, vehicle 360).
    */
+  /** Global list of standalone fuel fills (no trip) across all vehicles. */
+  async listAllFuelFills() {
+    const fills = await this.prisma.carExpense.findMany({
+      where: { type: 'FUEL', tripId: null },
+      orderBy: [{ vehicleId: 'asc' }, { expenseDate: 'asc' }, { createdAt: 'asc' }],
+      include: { vehicle: { select: { id: true, vehicleNo: true, brandModel: true, currentMileage: true } } },
+    });
+    const byVehicle = new Map();
+    for (const f of fills) {
+      const vid = f.vehicleId;
+      if (!byVehicle.has(vid)) byVehicle.set(vid, []);
+      byVehicle.get(vid).push(f);
+    }
+    const rows: any[] = [];
+    for (const [vid, group] of byVehicle) {
+      let prevKm = null;
+      let prevLitres = 0;
+      const vehicle = group[0] && group[0].vehicle;
+      for (const f of group) {
+        const km = f.odometerKm ?? null;
+        const distanceKm = km != null && prevKm != null ? km - prevKm : null;
+        const entry: any = {
+          id: f.id,
+          vehicleId: vid,
+          vehicleNo: vehicle ? vehicle.vehicleNo : null,
+          brandModel: vehicle ? vehicle.brandModel : null,
+          expenseDate: f.expenseDate,
+          litres: f.litres != null ? Number(f.litres) : null,
+          amount: Number(f.amount),
+          pricePerLitre: f.litres != null && Number(f.litres) > 0 ? Number(f.amount) / Number(f.litres) : null,
+          description: f.description ?? null,
+          odometerKm: km,
+          distanceSincePrevKm: distanceKm,
+          prevKmPerLitre: null,
+        };
+        if (distanceKm != null && prevLitres > 0) entry.prevKmPerLitre = distanceKm / prevLitres;
+        prevKm = km;
+        prevLitres = f.litres != null ? Number(f.litres) : 0;
+        rows.push(entry);
+      }
+    }
+    rows.sort((a, b) => new Date(b.expenseDate).getTime() - new Date(a.expenseDate).getTime());
+    return rows;
+  }
+
   async listVehicleFuelFills(vehicleId: string) {
     const vehicle = await this.prisma.vehicle.findUnique({
       where: { id: vehicleId },

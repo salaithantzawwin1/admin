@@ -155,6 +155,16 @@ export default function Spending() {
   const [entries, setEntries] = useState<EntryRow[]>([]);
   const [entriesLoading, setEntriesLoading] = useState(true);
   const [entriesError, setEntriesError] = useState('');
+  const [listTab, setListTab] = useState<'pettycash' | 'fuel' | 'service' | 'stock'>('pettycash');
+  const [fuelFills, setFuelFills] = useState<any[]>([]);
+  const [fuelLoading, setFuelLoading] = useState(false);
+  const [fuelError, setFuelError] = useState('');
+  const [maintRecords, setMaintRecords] = useState<any[]>([]);
+  const [maintLoading, setMaintLoading] = useState(false);
+  const [maintError, setMaintError] = useState('');
+  const [stockSpending, setStockSpending] = useState<any>(null);
+  const [stockLoading, setStockLoading] = useState(false);
+  const [stockError, setStockError] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
 
@@ -196,6 +206,45 @@ export default function Spending() {
   }, [canReadEntries, from, to]);
 
   useEffect(() => { void loadEntries(); }, [loadEntries]);
+
+  const loadFuelFills = useCallback(async () => {
+    setFuelLoading(true); setFuelError('');
+    try {
+      const data = await api<any[]>('/fleet/fuel-fills');
+      setFuelFills(data ?? []);
+    } catch (e) {
+      setFuelError(e instanceof Error ? e.message : 'Failed to load fuel fills');
+    } finally { setFuelLoading(false); }
+  }, []);
+
+  const loadMaint = useCallback(async () => {
+    setMaintLoading(true); setMaintError('');
+    try {
+      const data = await api<any[]>('/maintenance/records');
+      setMaintRecords(data ?? []);
+    } catch (e) {
+      setMaintError(e instanceof Error ? e.message : 'Failed to load service records');
+    } finally { setMaintLoading(false); }
+  }, []);
+
+  const loadStock = useCallback(async () => {
+    setStockLoading(true); setStockError('');
+    try {
+      const params = new URLSearchParams();
+      if (from) params.set('start', from);
+      if (to) params.set('end', to);
+      const data = await api<any>(`/inventory/spending?${params.toString()}`);
+      setStockSpending(data);
+    } catch (e) {
+      setStockError(e instanceof Error ? e.message : 'Failed to load stock spending');
+    } finally { setStockLoading(false); }
+  }, [from, to]);
+
+  useEffect(() => {
+    if (listTab === 'fuel') void loadFuelFills();
+    else if (listTab === 'service') void loadMaint();
+    else if (listTab === 'stock') void loadStock();
+  }, [listTab, loadFuelFills, loadMaint, loadStock]);
 
   const loadBills = useCallback(async () => {
     if (!canSeeBills) return;
@@ -462,6 +511,13 @@ export default function Spending() {
 
       {canReadEntries && (
         <Card className="mt-4 p-4">
+          <div className="flex flex-wrap gap-1 border-b border-gray-200 mb-4">
+            {(['pettycash','fuel','service','stock'] as const).map((k) => (
+              <button key={k} className={`px-4 py-2 text-sm font-medium rounded-t-lg -mb-px border-b-2 transition-colors ${listTab === k ? 'border-yellow-600 text-yellow-800 bg-yellow-50/60' : 'border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-50'}`} onClick={() => setListTab(k)}>
+                {k === 'pettycash' ? 'Petty Cash' : k === 'fuel' ? 'Fuel fills' : k === 'service' ? 'Service logs' : 'Stock spending'}
+              </button>
+            ))}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
             <div>
               <label className="block text-xs font-medium text-gray-500 mb-1">From</label>
@@ -475,10 +531,10 @@ export default function Spending() {
               <Button variant="ghost" disabled={!from && !to} onClick={() => { setFrom(''); setTo(''); }}>Clear dates</Button>
             </div>
           </div>
-          {entriesError && (
+          {listTab === 'pettycash' && entriesError && (
             <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{entriesError}</div>
           )}
-          <Table head={['CODE', 'DATE', 'AMOUNT', 'PAYEE', 'DESCRIPTION', 'ACCOUNT', 'RECORDED BY']}>
+          {listTab === 'pettycash' && (<Table head={['CODE', 'DATE', 'AMOUNT', 'PAYEE', 'DESCRIPTION', 'ACCOUNT', 'RECORDED BY']}>
             {entriesLoading ? (
               <tr><td colSpan={7}><Empty label="Loading..." /></td></tr>
             ) : entries.length === 0 ? (
@@ -502,9 +558,69 @@ export default function Spending() {
               </tr>
             ))}
           </Table>
+          )}
+          {listTab === 'pettycash' && (
           <p className="text-[11px] text-gray-400 mt-2 leading-tight">
             To correct a row, delete it on the Petty Cash page (audited, with a reason) and re-enter it here — there is no delete button on this list.
           </p>
+          )}
+
+          {listTab === 'fuel' && (
+            <>
+              {fuelError && <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{fuelError}</div>}
+              <Table head={['VEHICLE', 'DATE', 'LITRES', 'AMOUNT', 'ODOMETER', 'KM/L (PREV FILL)']}>
+                {fuelLoading ? (
+                  <tr><td colSpan={6}><Empty label="Loading..." /></td></tr>
+                ) : fuelFills.length === 0 ? (
+                  <tr><td colSpan={6}><Empty label="No fuel fills" /></td></tr>
+                ) : fuelFills.map((f: any) => (
+                  <tr key={f.id} className="hover:bg-gray-50/60">
+                    <td className="px-4 py-2.5">{f.vehicleNo ?? f.vehicleId}</td>
+                    <td className="px-4 py-2.5">{new Date(f.expenseDate).toISOString().slice(0, 10)}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{f.litres != null ? Number(f.litres).toLocaleString() : '—'}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{Number(f.amount).toLocaleString()} {currency}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{f.odometerKm != null ? Number(f.odometerKm).toLocaleString() : '—'}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{f.prevKmPerLitre != null ? Number(f.prevKmPerLitre).toFixed(2) : '—'}</td>
+                  </tr>
+                ))}
+              </Table>
+            </>
+          )}
+
+          {listTab === 'service' && (
+            <>
+              {maintError && <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{maintError}</div>}
+              <Table head={['CODE', 'DATE', 'ASSET', 'TYPE', 'COST', 'RECORDED BY']}>
+                {maintLoading ? (
+                  <tr><td colSpan={6}><Empty label="Loading..." /></td></tr>
+                ) : maintRecords.length === 0 ? (
+                  <tr><td colSpan={6}><Empty label="No service records" /></td></tr>
+                ) : maintRecords.map((m: any) => (
+                  <tr key={m.id} className="hover:bg-gray-50/60">
+                    <td className="px-4 py-2.5 font-medium text-gray-900">{m.code ?? m.id}</td>
+                    <td className="px-4 py-2.5">{new Date(m.date).toISOString().slice(0, 10)}</td>
+                    <td className="px-4 py-2.5">{m.asset?.assetCode ?? '—'}</td>
+                    <td className="px-4 py-2.5">{m.type ?? '—'}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{m.costTotal != null ? Number(m.costTotal).toLocaleString() : (Number(m.costParts || 0) + Number(m.costLabor || 0) + Number(m.costOther || 0)).toLocaleString()} {currency}</td>
+                    <td className="px-4 py-2.5 text-gray-500">{m.createdBy?.username || '—'}</td>
+                  </tr>
+                ))}
+              </Table>
+            </>
+          )}
+
+          {listTab === 'stock' && (
+            <>
+              {stockError && <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{stockError}</div>}
+              {stockLoading ? (
+                <Empty label="Loading..." />
+              ) : stockSpending ? (
+                <pre className="text-xs overflow-auto max-h-96 bg-gray-50 p-3 rounded">{JSON.stringify(stockSpending, null, 2)}</pre>
+              ) : (
+                <Empty label="No stock spending data" />
+              )}
+            </>
+          )}
         </Card>
       )}
 
