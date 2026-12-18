@@ -434,6 +434,15 @@ Desktop Set (လူတစ်ယောက်ထံ ပေးအပ်သည်)
 1. §၁၀ report များ — list, per-person, warranty, age/depreciation, stock-take, disposed.
 2. CSV export ပါ။
 
+### Phase 5 Follow-up — New Asset Modal Feedback (2026-12-18) — မလုပ်ရသေး
+
+1. **F1 — Category ကို Name* အရှေ့ ရွှေ့ရန်**: New/Edit asset modal တွင် အကွက်အစီအစဉ်ကို Category → Name* → Asset code → Location → Custodian → Specifications → Hardware → Purchase & depreciation ဖြစ်စေရန်။ Asset code auto preview နှင့် specification fields များက Category ရွေးပြီးမှ ပေါ်လာသဖြင့် Category ကို အရင်ရွေးစေခြင်း။ Category မရွေးဘဲ "— none —" ခွင့်ပြုထားဆဲ (code ကို AST-YYMM-… fallback)။
+2. **F2 — Custodian ကို AMS Employee (account) မှ type-and-search လုပ်နိုင်ရန်**: လက်ရှိ Custodian dropdown (Custodian master list) အစား အလုပ်လုပ်နေသော AMS user များကို နာမည် (fullName) / username ဖြင့် ရိုက်ရှာ၍ ရွေးနိုင်သော searchable picker ထည့်ရန်။ လက်ရှိ `/api/users/directory` (id, fullName, username) ကို Meeting Rooms / Announcements ရဲ့ `EmployeePicker` ကဲ့သို့ သုံးနိုင်သည်။
+   - Custodian အဖြစ် သိမ်းသည့် value ကို fullName (လက်ရှိ field အမျိုးအစား string) အတိုင်း ထိန်း၍ DB migration မလိုအပ်စေရန်။
+   - လက်ရှိ custodian master list ("Testing — IT" စသည်) နှင့် compatibility ထိန်းရန် — old value များ မပျောက်စေရ။
+   - Backend `assertCustodianName()` က master list ကိုသာ စစ်နေသဖြင့် active user account ကိုပါ လက်ခံမလား၊ master list ကို user directory မှ sync လုပ်မလား ဆုံးဖြတ်ရန် (D14)။
+   - Transfer, Bulk assign, CSV import တို့တွင်လည်း Custodian ကို အလားတူ picker/search ဖြင့် သုံးရန် စဉ်းစားရမည်။
+
 ---
 
 ## ၁၃။ စမ်းသပ်မှုနှင့် Deploy
@@ -464,6 +473,8 @@ Desktop Set (လူတစ်ယောက်ထံ ပေးအပ်သည်)
 | D11 | Maintenance record နှင့် asset status ကို auto ချိတ်မလား? | (က) auto MAINTENANCE ↔ ACTIVE (movement မှတ်) |
 | D12 | Custodian ကို master list မှသာ ရွေးခိုင်းမလား? | ဟုတ် — validation ထည့်ရန် |
 | D13 | Bulk assign ကို ဘယ်အချိန်လုပ်မလဲ? | Phase 4 — process နှင့်တွဲ |
+| D14 | Custodian ကို AMS Employee account (active users) မှ type-and-search ဖြင့် ရွေးမလား? | ဟုတ် — `/users/directory` မှ fullName/username ရှာ၍ ရွေး၊ သိမ်းသည့် value ကို fullName string အတိုင်းထား; master list validation ကို active user fullName ပါ လက်ခံရန် (သို့) master list ကို directory မှ sync ရန် |
+| D15 | New Asset modal တွင် Category ကို Name* အရှေ့ ရွှေ့မလား? | ဟုတ် — Category → Name* → Asset code → Location → Custodian; code preview/specs က Category ပေါ်မူတည်သည် |
 
 ---
 
@@ -500,3 +511,4 @@ Desktop Set (လူတစ်ယောက်ထံ ပေးအပ်သည်)
 | 11 | 2026-12-17 | Phase 5 — Fresh-eyes review + fixes (Testing) | commit `805a667` (server); ပြင်ခဲ့သည် — stock-take summary `verified` ထဲ LOST (recent verified) ပါနေတဲ့ double-count ဖြုတ်၍ verified = !LOST && recent, notVerified = total − lost − verified (verified + notVerified + lost = total, discrepancy = notVerified + lost); per-person grouping က custodian စာလုံးအကြီးအသေး ကွဲလျှင် person ၂ ခုဖြစ်နေတာ case-insensitive ပေါင်းပြီး ပထမ spelling ပြ; accumulated depreciation formula ရှင်းလင်း (double round ဖြုတ်); per-person Card က `overflow-hidden` ဖြုတ်၍ card `overflow-x-auto` တစ်ခုတည်း; stock-take subtitle verified+notVerified+lost = total ရှင်းလင်း; test 12 ခု (custodian merge test အသစ် + stock buckets invariant) 12 passed, 0 failed; :8030 deploy PASS (gate 102/102, provenance 805a667, SSE); live API stock-take total 16 verified 3 notVerified 13 lost 0 discrepancy 13 invariant True; per-person names unique case; stock CSV 200; UI 390px — stock-take subtitle/tiles no clip, per-person card scroll auto, Export CSV 105×38 in view, no page overflow | မလုပ်ရသေး |
 | 12 | 2026-12-18 | Phase 5 — Asset Reports CSV UTF-8 BOM (Testing) | commit `64184b0` (server); `AssetReportsController.sendCsv` မှာ `'﻿'` BOM ထည့်၍ Excel က မြန်မာစာနှင့် ဂဏန်းများကို UTF-8 အဖြစ် ဖတ်နိုင်စေရန် (CSV ၆ ခုလုံး) + controller test မှာ BOM assert; unit test 12 passed, 0 failed; compile PASS; :8030 deploy PASS (gate 104/104, provenance 64184b0, SSE); live :8030 CSV ၆ ခုလုံး HTTP 200, BOM `EF BB BF`, CRLF အဆုံး, header column အရေအတွက် မှန်, ဂဏန်းများ plain numeric (formula guard မထိ) | မလုပ်ရသေး |
 | 13 | 2026-12-18 | Phase 5 — New asset modal UI/UX fine tune (Testing) | commit `86e63d5` (server); `Assets.tsx` New/Edit asset modal — form ကို section ခွဲ (Basic details, Specifications, Hardware, Purchase & depreciation; edit တွင် Status), Category မရွေးရင် spec hint ပြ, Category ရွေးလျှင် spec fields (CPU/RAM/Storage/GPU…) ကို Basic details အောက်တွင် ချက်ချင်းပြ, Cancel/Create ကို Modal sticky footer ထဲရွှေ့၍ phone တွင် scroll မလုပ်ဘဲ အမြဲမြင်, required (*) များကို client တွင် စစ်၍ inline error + ပထမ missing field focus/scroll, submit နေစဉ် button disable + Creating…/Saving…, success toast, label htmlFor/id ချိတ်; compile PASS; :8030 deploy PASS (gate 104/104, provenance 86e63d5, SSE); UI စစ် desktop 1280 + phone 390 — sections/spec/required stars မှန်, name မပြည့်မချင်း Create disable, Desktop + name ဖြင့် Create နှိပ်လျှင် CPU/RAM/Storage inline error + CPU focus, POST မသွား, dialog မပိတ်; mobile footer y=731 in view (dialog 63–781), inputs no overflow, page scrollWidth 390 | မလုပ်ရသေး |
+| 14 | 2026-12-18 | Plan update — New Asset modal feedback (Category first, Custodian employee search) | Plan doc only — code မပြင်ရသေး; F1 — Category ကို Name* အရှေ့ရွှေ့ရန် (Asset code/spec fields က Category ပေါ်မူတည်); F2 — Custodian ကို AMS Employee (account) မှ type-and-search (`/users/directory`, EmployeePicker ပုံစံ) ရွေးနိုင်ရန်; D14/D15 Open Decisions ထည့်; implementation ကို Testing တွင် စမ်းပြီးမှ Prod အတွက် စဉ်းစားရန် | မလုပ်ရသေး |
