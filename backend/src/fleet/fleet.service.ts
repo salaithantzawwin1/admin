@@ -1596,42 +1596,20 @@ export class FleetService {
     return { success: true };
   }
 
-  /** Audited delete of a standalone vehicle repair (by id). */
-  async removeVehicleRepair(...args: any[]) {
-    // supports removeVehicleRepair(id, reason, actor) and
-    // removeVehicleRepair(vehicleId, repairId, reason, actor)
-    let id: string, reason: string | undefined, actor: Actor;
-    if (args.length >= 4) {
-      const vehicleId = args[0];
-      id = args[1];
-      reason = args[2];
-      actor = args[3];
-      const row = await this.prisma.carExpense.findUnique({ where: { id } });
-      if (row && vehicleId && row.vehicleId !== vehicleId) {
-        throw new NotFoundException('Vehicle repair not found');
-      }
-    } else {
-      id = args[0];
-      reason = args[1];
-      actor = args[2];
+  /** Audited delete of a standalone vehicle repair (per-vehicle, mirrors fuel). */
+  async removeVehicleRepair(vehicleId: string, repairId: string, reason: string | undefined, actor: Actor) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(repairId)) {
+      throw new NotFoundException('Vehicle repair not found');
     }
-    return this.deleteStandaloneCarExpense(id, reason, actor, 'REPAIR');
+    const row = await this.prisma.carExpense.findUnique({ where: { id: repairId } });
+    if (!row || row.vehicleId !== vehicleId || row.type !== 'REPAIR' || row.tripId != null) {
+      throw new NotFoundException('Vehicle repair not found');
+    }
+    return this.deleteStandaloneCarExpense(repairId, reason, actor, 'REPAIR');
   }
 
   /** Audited delete of a standalone vehicle expense (fuel or repair) by id. */
   async removeVehicleExpense(id: string, reason: string | undefined, actor: Actor) {
-    return this.deleteStandaloneCarExpense(id, reason, actor);
-  }
-  async removeStandaloneVehicleExpense(id: string, reason: string | undefined, actor: Actor) {
-    return this.deleteStandaloneCarExpense(id, reason, actor);
-  }
-  async removeCarExpense(id: string, reason: string | undefined, actor: Actor) {
-    return this.deleteStandaloneCarExpense(id, reason, actor);
-  }
-  async deleteVehicleExpense(id: string, reason: string | undefined, actor: Actor) {
-    return this.deleteStandaloneCarExpense(id, reason, actor);
-  }
-  async deleteCarExpense(id: string, reason: string | undefined, actor: Actor) {
     return this.deleteStandaloneCarExpense(id, reason, actor);
   }
 
