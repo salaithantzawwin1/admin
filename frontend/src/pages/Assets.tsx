@@ -2078,7 +2078,7 @@ export default function Assets() {
 
       {/* full-size photo — opened from a register thumbnail or the detail picture */}
       {photoModal && (
-        <Modal title={`${photoModal.code} — photo`} onClose={() => setPhotoModal(null)} wide>
+        <Modal title={`${photoModal.code} — photo`} onClose={() => setPhotoModal(null)} wide backdropClassName="bg-slate-900/90">
           <p className="text-sm text-gray-600 mb-3">{photoModal.name}</p>
           <PhotoModalBody assetId={photoModal.assetId} version={photoModal.version} />
           <p className="text-[11px] text-gray-400 mt-3">

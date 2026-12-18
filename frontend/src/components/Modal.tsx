@@ -73,6 +73,7 @@ export function Modal({
   xl,
   resizable,
   footer,
+  backdropClassName = 'bg-black/40',
 }: {
   title: string;
   onClose: () => void;
@@ -87,6 +88,8 @@ export function Modal({
   resizable?: boolean;
   /** action row that stays fixed below the scrolling body */
   footer?: ReactNode;
+  /** backdrop (overlay) class */
+  backdropClassName?: string;
 }) {
   useScrollLock(true);
   const trapRef = useFocusTrap<HTMLDivElement>(true);
@@ -136,7 +139,7 @@ export function Modal({
   }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40" onMouseDown={onClose}>
+    <div className={`fixed inset-0 z-50 flex items-center justify-center ${backdropClassName}`} onMouseDown={onClose}>
       <div
         ref={(el) => {
           trapRef.current = el;
