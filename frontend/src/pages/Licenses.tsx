@@ -139,7 +139,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
       return;
     }
     setCopied(true);
-    window.setTimeout(() => setCopied(false), 1600);
+    window.setTimeout(() => setCopied(false), 2500);
   };
   return (
     <button
