@@ -205,7 +205,11 @@ export class SpendingService {
     const stockLines = Array.isArray(data.stockLines) ? data.stockLines : [];
     const fuel = data.fuel && typeof data.fuel === 'object' ? data.fuel : null;
     const repair = data.repair && typeof data.repair === 'object' ? data.repair : null;
-    // One vehicle expense per entry: either a fuel fill or a repair, never both.
+    // A single entry records one vehicle expense: either a fuel fill or a repair,
+    // never both — reject up front rather than silently dropping one of them.
+    if (fuel && repair) {
+      throw new BadRequestException('Record either a fuel fill or a repair, not both');
+    }
     const vehicleExpense = fuel
       ? { ...fuel, kind: 'FUEL' as const }
       : repair
@@ -222,9 +226,6 @@ export class SpendingService {
     }
     if (vehicleExpense && purchaseLines.length) {
       throw new BadRequestException('Buying stock and recording a vehicle expense are separate entries — record the purchase, then the vehicle expense');
-    }
-    if (fuel && repair) {
-      throw new BadRequestException('Record either a fuel fill or a repair, not both');
     }
     if (vehicleExpense) {
       if (!vehicleExpense.vehicleId) throw new BadRequestException('Pick the vehicle');

@@ -154,7 +154,7 @@ function makeEnv(opts: { perms?: string[] } = {}) {
     assert.strictEqual(env.fills[0].odometerKm, 342030);
     assert.ok(String(env.fills[0].description).includes(env.pettyCash[0].code), 'fill description carries the PC code');
     assert.strictEqual(env.vehicles.get('v-1').currentMileage, 342030, 'mileage raised to the reading');
-    assert.strictEqual(out.fuelFill.id, env.fills[0].id);
+    assert.strictEqual(out.vehicleExpense.id, env.fills[0].id);
     assert.strictEqual(env.audits[0].newValue.fuelVehicleNo, 'YGN-1234');
   });
 

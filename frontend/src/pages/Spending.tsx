@@ -64,7 +64,7 @@ interface SpendResult {
   maintenance: { id: string; code: string } | null;
   stock: { itemCode: string; quantity: number; balanceAfter: number }[];
   purchases: { itemCode: string; quantity: number; balanceAfter: number }[];
-  fuelFill: { id: string; vehicleId: string; amount: string; litres: string | null; type?: string } | null;
+  vehicleExpense: { id: string; vehicleId: string; amount: string; litres: string | null; type?: string } | null;
   total: number;
 }
 
@@ -484,9 +484,9 @@ export default function Spending() {
             Recorded
           </h3>
           <ul className="text-sm text-emerald-900/90 space-y-1 pl-7">
-            {result.fuelFill && (result.fuelFill.type === 'REPAIR'
-              ? <li>Vehicle repair — {Number(result.fuelFill.amount).toLocaleString()} {currency}</li>
-              : <li>Fuel fill — {result.fuelFill.litres != null ? `${Number(result.fuelFill.litres).toLocaleString()} L · ` : ''}{Number(result.fuelFill.amount).toLocaleString()} {currency}</li>)}
+            {result.vehicleExpense && (result.vehicleExpense.type === 'REPAIR'
+              ? <li>Vehicle repair — {Number(result.vehicleExpense.amount).toLocaleString()} {currency}</li>
+              : <li>Fuel fill — {result.vehicleExpense.litres != null ? `${Number(result.vehicleExpense.litres).toLocaleString()} L · ` : ''}{Number(result.vehicleExpense.amount).toLocaleString()} {currency}</li>)}
             {result.pettyCash && <li>Petty cash EXPENSE <span className="font-mono font-medium">{result.pettyCash.code}</span> — {Number(result.pettyCash.amount).toLocaleString()} {currency}</li>}
             {result.assetCost && <li>Asset cost row — {result.assetCost.kind}, {Number(result.assetCost.amount).toLocaleString()} {currency}</li>}
             {result.maintenance && <li>Service log <span className="font-mono font-medium">{result.maintenance.code}</span></li>}
@@ -496,7 +496,7 @@ export default function Spending() {
             {result.stock.map((s) => (
               <li key={s.itemCode}>{s.itemCode} — {s.quantity} issued, {s.balanceAfter} left in the store</li>
             ))}
-            {!result.pettyCash && !result.assetCost && !result.maintenance && !result.fuelFill && result.stock.length === 0 && (
+            {!result.pettyCash && !result.assetCost && !result.maintenance && !result.vehicleExpense && result.stock.length === 0 && (
               <li className="text-gray-500">Nothing was written — check the entry.</li>
             )}
           </ul>
