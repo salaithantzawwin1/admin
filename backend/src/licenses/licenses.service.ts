@@ -336,7 +336,7 @@ export class LicensesService {
     const license = await this.row(licenseId);
     const existing = await this.prisma.licenseImage.count({ where: { licenseId } });
     if (existing >= LICENSE_IMAGE_MAX) {
-      throw new BadRequestException(`Up to ${LICENSE_IMAGE_MAX} pictures per license — remove one before adding another`);
+      throw new BadRequestException(`Up to ${LICENSE_IMAGE_MAX} files (pictures or PDFs) per license — remove one before adding another`);
     }
     if (!file?.buffer?.length) throw new BadRequestException('No file provided');
     if (file.size > MAX_BYTES) throw new BadRequestException('File too large (max 5 MB)');

@@ -137,6 +137,25 @@ function makeSvc() {
     assert.ok(a, 'LICENSE_IMAGE_REMOVED audited');
   });
 
+  await test('refuses a sixth PDF when five are stored, and removing one frees a slot', async () => {
+    const { svc, calls } = makeSvc();
+    for (let i = 0; i < LICENSE_IMAGE_MAX; i++) {
+      await svc.uploadImage(LIC_ID, file(PDF, `scan-${i + 1}.pdf`, 'application/pdf'), ACTOR);
+    }
+    const beforeDisk = diskFiles().length;
+    assert.strictEqual(calls.rows.length, LICENSE_IMAGE_MAX);
+    await assert.rejects(
+      () => svc.uploadImage(LIC_ID, file(PDF, 'scan-6.pdf', 'application/pdf'), ACTOR),
+      /Up to 5 files \(pictures or PDFs\) per license — remove one before adding another/,
+    );
+    assert.strictEqual(calls.rows.length, LICENSE_IMAGE_MAX, 'no extra row when full');
+    assert.strictEqual(diskFiles().length, beforeDisk, 'no extra file written when full');
+    await svc.removeImage(LIC_ID, calls.rows[0].id, ACTOR);
+    const saved: any = await svc.uploadImage(LIC_ID, file(PDF, 'scan-6.pdf', 'application/pdf'), ACTOR);
+    assert.strictEqual(saved.mimeType, 'application/pdf');
+    assert.strictEqual(calls.rows.length, LICENSE_IMAGE_MAX);
+  });
+
   fs.rmSync(UPLOAD_ROOT, { recursive: true, force: true });
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) process.exit(1);

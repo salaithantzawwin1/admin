@@ -208,7 +208,7 @@ export function LicenseImages({ licenseId, canManage, onChanged }: {
             variant="ghost"
             onClick={() => inputRef.current?.click()}
             disabled={full || busy}
-            title={full ? `Up to ${LICENSE_IMAGE_MAX} files — remove one first` : `Choose up to ${LICENSE_IMAGE_MAX - list.length} file(s)`}
+            title={full ? `All ${LICENSE_IMAGE_MAX} files are used — remove one first` : `Choose up to ${LICENSE_IMAGE_MAX - list.length} file(s)`}
           >
             {busy ? 'Uploading…' : '+ Add pictures / PDFs'}
           </Button>
@@ -216,6 +216,9 @@ export function LicenseImages({ licenseId, canManage, onChanged }: {
       </div>
 
       {error && <p className="mb-2 text-xs text-red-600">{error}</p>}
+      {full && canManage && (
+        <p className="mb-2 text-xs text-amber-700">All {LICENSE_IMAGE_MAX} files are used — remove one before adding another.</p>
+      )}
 
       {list.length === 0 ? (
         <div className="rounded-lg border border-dashed border-gray-200 px-3 py-4 text-center text-xs text-gray-400">
