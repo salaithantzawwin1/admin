@@ -1559,6 +1559,82 @@ export class FleetService {
     return { success: true };
   }
 
+  /**
+   * Audited delete of a standalone CarExpense (fuel or repair, tripId null).
+   * Used by the global Spend tabs and for orphan rows. Reason required.
+   * `id` is the car_expense id. `typeFilter` (optional) restricts to FUEL/REPAIR.
+   */
+  private async deleteStandaloneCarExpense(id: string, reason: string | undefined, actor: Actor, typeFilter?: 'FUEL' | 'REPAIR') {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+      throw new NotFoundException('Car expense not found');
+    }
+    const row = await this.prisma.carExpense.findUnique({ where: { id } });
+    if (!row || row.tripId != null || (typeFilter && row.type !== typeFilter) || (row.type !== 'FUEL' && row.type !== 'REPAIR')) {
+      throw new NotFoundException('Car expense not found');
+    }
+    const why = (reason ?? '').trim();
+    if (!why) {
+      throw new BadRequestException('A reason is required to delete this entry - it is kept in the audit log');
+    }
+    await this.prisma.carExpense.delete({ where: { id } });
+    const action = row.type === 'REPAIR' ? 'VEHICLE_REPAIR_DELETED' : 'VEHICLE_FUEL_DELETED';
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action, module: 'FLEET', recordId: id,
+      oldValue: {
+        vehicleId: row.vehicleId,
+        expenseDate: row.expenseDate,
+        amount: Number(row.amount),
+        litres: row.litres != null ? Number(row.litres) : null,
+        odometerKm: row.odometerKm ?? null,
+        description: row.description ?? null,
+        type: row.type,
+      },
+      newValue: { reason: why },
+      severity: 'WARNING',
+    });
+    return { success: true };
+  }
+
+  /** Audited delete of a standalone vehicle repair (by id). */
+  async removeVehicleRepair(...args: any[]) {
+    // supports removeVehicleRepair(id, reason, actor) and
+    // removeVehicleRepair(vehicleId, repairId, reason, actor)
+    let id: string, reason: string | undefined, actor: Actor;
+    if (args.length >= 4) {
+      const vehicleId = args[0];
+      id = args[1];
+      reason = args[2];
+      actor = args[3];
+      const row = await this.prisma.carExpense.findUnique({ where: { id } });
+      if (row && vehicleId && row.vehicleId !== vehicleId) {
+        throw new NotFoundException('Vehicle repair not found');
+      }
+    } else {
+      id = args[0];
+      reason = args[1];
+      actor = args[2];
+    }
+    return this.deleteStandaloneCarExpense(id, reason, actor, 'REPAIR');
+  }
+
+  /** Audited delete of a standalone vehicle expense (fuel or repair) by id. */
+  async removeVehicleExpense(id: string, reason: string | undefined, actor: Actor) {
+    return this.deleteStandaloneCarExpense(id, reason, actor);
+  }
+  async removeStandaloneVehicleExpense(id: string, reason: string | undefined, actor: Actor) {
+    return this.deleteStandaloneCarExpense(id, reason, actor);
+  }
+  async removeCarExpense(id: string, reason: string | undefined, actor: Actor) {
+    return this.deleteStandaloneCarExpense(id, reason, actor);
+  }
+  async deleteVehicleExpense(id: string, reason: string | undefined, actor: Actor) {
+    return this.deleteStandaloneCarExpense(id, reason, actor);
+  }
+  async deleteCarExpense(id: string, reason: string | undefined, actor: Actor) {
+    return this.deleteStandaloneCarExpense(id, reason, actor);
+  }
+
   /** Vehicle 360: assignments + trips + expenses + upcoming bookings. */
   async vehicleDetail(id: string) {
     const vehicle = await this.prisma.vehicle.findUnique({

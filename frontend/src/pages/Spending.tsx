@@ -164,6 +164,7 @@ export default function Spending() {
   const [repairRows, setRepairRows] = useState<any[]>([]);
   const [repairLoading, setRepairLoading] = useState(false);
   const [repairError, setRepairError] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; label: string; kind: 'fuel' | 'repair' } | null>(null);
   const [maintRecords, setMaintRecords] = useState<any[]>([]);
   const [maintLoading, setMaintLoading] = useState(false);
   const [maintError, setMaintError] = useState('');
@@ -596,11 +597,11 @@ export default function Spending() {
           {listTab === 'fuel' && (
             <>
               {fuelError && <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{fuelError}</div>}
-              <Table head={['VEHICLE', 'DATE', 'LITRES', 'AMOUNT', 'ODOMETER', 'KM/L (PREV FILL)']}>
+              <Table head={['VEHICLE', 'DATE', 'LITRES', 'AMOUNT', 'ODOMETER', 'KM/L (PREV FILL)', '']}>
                 {fuelLoading ? (
-                  <tr><td colSpan={6}><Empty label="Loading..." /></td></tr>
+                  <tr><td colSpan={7}><Empty label="Loading..." /></td></tr>
                 ) : fuelFills.length === 0 ? (
-                  <tr><td colSpan={6}><Empty label="No fuel fills" /></td></tr>
+                  <tr><td colSpan={7}><Empty label="No fuel fills" /></td></tr>
                 ) : fuelFills.map((f: any) => (
                   <tr key={f.id} className="hover:bg-gray-50/60">
                     <td className="px-4 py-2.5">{f.vehicleNo ?? f.vehicleId}</td>
@@ -609,6 +610,11 @@ export default function Spending() {
                     <td className="px-4 py-2.5 text-right tabular-nums">{Number(f.amount).toLocaleString()} {currency}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{f.odometerKm != null ? Number(f.odometerKm).toLocaleString() : '—'}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{f.prevKmPerLitre != null ? Number(f.prevKmPerLitre).toFixed(2) : '—'}</td>
+                    <td className="px-4 py-2.5 text-right">
+                      {canWrite && (
+                        <button type="button" onClick={() => setDeleteTarget({ id: f.id, label: `${f.vehicleNo ?? f.vehicleId} fuel fill`, kind: 'fuel' })} className="text-xs text-red-600 hover:underline">Delete</button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </Table>
@@ -618,11 +624,11 @@ export default function Spending() {
           {listTab === 'repair' && (
             <>
               {repairError && <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{repairError}</div>}
-              <Table head={['VEHICLE', 'DATE', 'AMOUNT', 'ODOMETER', 'DESCRIPTION']}>
+              <Table head={['VEHICLE', 'DATE', 'AMOUNT', 'ODOMETER', 'DESCRIPTION', '']}>
                 {repairLoading ? (
-                  <tr><td colSpan={5}><Empty label="Loading..." /></td></tr>
+                  <tr><td colSpan={6}><Empty label="Loading..." /></td></tr>
                 ) : repairRows.length === 0 ? (
-                  <tr><td colSpan={5}><Empty label="No vehicle repairs" /></td></tr>
+                  <tr><td colSpan={6}><Empty label="No vehicle repairs" /></td></tr>
                 ) : repairRows.map((r: any) => (
                   <tr key={r.id} className="hover:bg-gray-50/60">
                     <td className="px-4 py-2.5">{r.vehicleNo ?? r.vehicleId}</td>
@@ -630,6 +636,11 @@ export default function Spending() {
                     <td className="px-4 py-2.5 text-right tabular-nums">{Number(r.amount).toLocaleString()} {currency}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{r.odometerKm != null ? Number(r.odometerKm).toLocaleString() : '—'}</td>
                     <td className="px-4 py-2.5 max-w-[280px] truncate" title={r.description ?? ''}>{r.description ?? '—'}</td>
+                    <td className="px-4 py-2.5 text-right">
+                      {canWrite && (
+                        <button type="button" onClick={() => setDeleteTarget({ id: r.id, label: `${r.vehicleNo ?? r.vehicleId} repair`, kind: 'repair' })} className="text-xs text-red-600 hover:underline">Delete</button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </Table>
@@ -1083,6 +1094,25 @@ export default function Spending() {
           </Button>
         </div>
         </Modal>
+      )}
+
+      {deleteTarget && (
+        <ConfirmDialog
+          title="Delete this entry?"
+          description={`Remove ${deleteTarget.label}. This is recorded in the audit log.`}
+          confirmLabel="Delete"
+          variant="danger"
+          withNote
+          noteRequired
+          notePlaceholder="Reason (required)"
+          onConfirm={async (note) => {
+            await api(`/fleet/vehicle-expenses/${deleteTarget.id}`, { method: 'DELETE', body: { reason: note } });
+            if (deleteTarget.kind === 'fuel') void loadFuelFills();
+            else void loadRepairs();
+            setDeleteTarget(null);
+          }}
+          onClose={() => setDeleteTarget(null)}
+        />
       )}
     </>
   );

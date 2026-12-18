@@ -394,6 +394,20 @@ export class FleetController {
     return this.fleet.listAllVehicleRepairs();
   }
 
+  /** Audited delete of a standalone vehicle expense (fuel or repair) by id. */
+  @AnyPermission([PERMISSIONS.FLEET_MANAGE], [PERMISSIONS.PETTYCASH_MANAGE])
+  @Delete('vehicle-expenses/:id')
+  removeVehicleExpense(@Req() req, @Param('id') id: string, @Body() dto: DeleteFuelFillDto) {
+    return this.fleet.removeVehicleExpense(id, dto?.reason, this.actor(req));
+  }
+
+  /** Audited delete of a standalone vehicle repair under a specific vehicle. */
+  @AnyPermission([PERMISSIONS.FLEET_MANAGE], [PERMISSIONS.PETTYCASH_MANAGE])
+  @Delete('vehicles/:id/vehicle-repairs/:repairId')
+  removeVehicleRepair(@Req() req, @Param('id') id: string, @Param('repairId') repairId: string, @Body() dto: DeleteFuelFillDto) {
+    return this.fleet.removeVehicleRepair(id, repairId, dto?.reason, this.actor(req));
+  }
+
   @RequirePermissions(PERMISSIONS.FLEET_READ)
   @Get('vehicles/:id/fuel-fills')
   vehicleFuelFills(@Param('id') id: string) {
