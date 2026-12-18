@@ -270,7 +270,6 @@ export function ZoomableImage({
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const panStep = 40;
     if (e.key === '+' || e.key === '=') {
       e.preventDefault();
       zoomBy(1.25);
@@ -280,22 +279,6 @@ export function ZoomableImage({
     } else if (e.key === '0') {
       e.preventDefault();
       reset();
-    } else if (e.key === 'ArrowLeft') {
-      e.preventDefault();
-      const pos = clampPosition(viewRef.current.x + panStep, viewRef.current.y, viewRef.current.scale, stageRef.current);
-      applyView({ ...viewRef.current, ...pos });
-    } else if (e.key === 'ArrowRight') {
-      e.preventDefault();
-      const pos = clampPosition(viewRef.current.x - panStep, viewRef.current.y, viewRef.current.scale, stageRef.current);
-      applyView({ ...viewRef.current, ...pos });
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      const pos = clampPosition(viewRef.current.x, viewRef.current.y + panStep, viewRef.current.scale, stageRef.current);
-      applyView({ ...viewRef.current, ...pos });
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      const pos = clampPosition(viewRef.current.x, viewRef.current.y - panStep, viewRef.current.scale, stageRef.current);
-      applyView({ ...viewRef.current, ...pos });
     }
   };
 
@@ -352,9 +335,8 @@ export function ZoomableImage({
         <button
           type="button"
           onClick={reset}
-          aria-label={`Reset zoom, currently ${Math.round(view.scale * 100)}%`}
+          aria-label="Reset zoom"
           title="Reset zoom (0)"
-          aria-live="polite"
           className="min-w-[4rem] rounded-full px-2 py-1.5 text-[11px] tabular-nums hover:bg-white/15"
         >
           {Math.round(view.scale * 100)}%
