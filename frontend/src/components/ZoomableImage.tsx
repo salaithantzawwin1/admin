@@ -269,10 +269,46 @@ export function ZoomableImage({
     applyView(zoomedView(viewRef.current, 2, stageRef.current, e.clientX, e.clientY));
   };
 
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const panStep = 40;
+    if (e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      zoomBy(1.25);
+    } else if (e.key === '-') {
+      e.preventDefault();
+      zoomBy(1 / 1.25);
+    } else if (e.key === '0') {
+      e.preventDefault();
+      reset();
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const pos = clampPosition(viewRef.current.x + panStep, viewRef.current.y, viewRef.current.scale, stageRef.current);
+      applyView({ ...viewRef.current, ...pos });
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      const pos = clampPosition(viewRef.current.x - panStep, viewRef.current.y, viewRef.current.scale, stageRef.current);
+      applyView({ ...viewRef.current, ...pos });
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const pos = clampPosition(viewRef.current.x, viewRef.current.y + panStep, viewRef.current.scale, stageRef.current);
+      applyView({ ...viewRef.current, ...pos });
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const pos = clampPosition(viewRef.current.x, viewRef.current.y - panStep, viewRef.current.scale, stageRef.current);
+      applyView({ ...viewRef.current, ...pos });
+    }
+  };
+
   const imageClass = `max-h-full max-w-full select-none object-contain ${imgClassName}`;
 
   return (
-    <div ref={stageRef} className={`relative select-none overflow-hidden ${className}`}>
+    <div
+      ref={stageRef}
+      tabIndex={0}
+      onKeyDown={onKeyDown}
+      aria-label={alt}
+      className={`relative select-none overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${className}`}
+    >
       <div
         className="absolute inset-0 flex items-center justify-center"
         style={{
@@ -298,7 +334,7 @@ export function ZoomableImage({
       </div>
 
       <div
-        className="absolute bottom-3 right-3 z-10 flex items-center gap-0.5 rounded-full bg-slate-950/80 p-1 text-xs font-medium text-white shadow-lg ring-1 ring-white/15 backdrop-blur"
+        className="absolute bottom-3 right-3 z-10 flex items-center gap-1 rounded-full bg-slate-950/80 p-1.5 text-xs font-medium text-white shadow-lg ring-1 ring-white/15 backdrop-blur"
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
@@ -309,16 +345,17 @@ export function ZoomableImage({
           disabled={view.scale <= MIN_SCALE}
           aria-label="Zoom out"
           title="Zoom out"
-          className="grid h-7 w-7 place-items-center rounded-full text-base leading-none hover:bg-white/15 disabled:opacity-35"
+          className="grid h-9 w-9 place-items-center rounded-full text-base leading-none hover:bg-white/15 disabled:opacity-35"
         >
           −
         </button>
         <button
           type="button"
           onClick={reset}
-          aria-label="Reset zoom"
-          title="Reset zoom"
-          className="min-w-[3.4rem] rounded-full px-1.5 py-1 text-[11px] tabular-nums hover:bg-white/15"
+          aria-label={`Reset zoom, currently ${Math.round(view.scale * 100)}%`}
+          title="Reset zoom (0)"
+          aria-live="polite"
+          className="min-w-[4rem] rounded-full px-2 py-1.5 text-[11px] tabular-nums hover:bg-white/15"
         >
           {Math.round(view.scale * 100)}%
         </button>
@@ -328,7 +365,7 @@ export function ZoomableImage({
           disabled={view.scale >= MAX_SCALE}
           aria-label="Zoom in"
           title="Zoom in"
-          className="grid h-7 w-7 place-items-center rounded-full text-base leading-none hover:bg-white/15 disabled:opacity-35"
+          className="grid h-9 w-9 place-items-center rounded-full text-base leading-none hover:bg-white/15 disabled:opacity-35"
         >
           +
         </button>
@@ -336,7 +373,7 @@ export function ZoomableImage({
 
       {!hideHint && (
         <div className="pointer-events-none absolute bottom-4 left-3 z-10 hidden rounded-full bg-slate-950/65 px-2.5 py-1 text-[11px] text-white/70 backdrop-blur sm:block">
-          {view.scale > MIN_SCALE ? 'Drag to pan · double-click to fit' : 'Scroll to zoom · double-click to zoom'}
+          {view.scale > MIN_SCALE ? 'Drag to pan · double-click to fit' : 'Pinch or scroll to zoom · double-click to zoom'}
         </div>
       )}
     </div>
