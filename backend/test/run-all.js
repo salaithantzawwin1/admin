@@ -93,6 +93,7 @@ const SUITES = [
   'telegram-driver-messages-templates',
   'telegram-joins-list',
   'invoice-attachments',
+  'license-images',
   'messages-api',
   'odo-pending-sweep',
   'odometer-7seg',
