@@ -5,7 +5,7 @@ import { ManualBody } from '../components/ManualBody';
 import { fmtDateTime } from '../util/yangonTime';
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import { RichTextEditor } from '../components/RichTextEditor';
+import { TiptapEditor } from '../components/TiptapEditor';
 import { toast } from '../components/Toast';
 import { useLatestRequest } from '../util/latestRequest';
 import { mintPreviewUrl, restoreStoredPaths } from '../util/previewTicket';
@@ -31,6 +31,8 @@ interface EditableSection {
   titleEn: string;
   titleMm: string | null;
   bodyHtml: string;
+  bodyJson?: any;
+  lockVersion?: number;
   keywords?: string | null;
   status: string;
   updatedAt?: string;
@@ -41,6 +43,8 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const [titleEn, setTitleEn] = useState('');
   const [titleMm, setTitleMm] = useState('');
   const [body, setBody] = useState('');
+  const [bodyJson, setBodyJson] = useState<any>(null);
+  const [lockVersion, setLockVersion] = useState(0);
   const [status, setStatus] = useState('DRAFT');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -68,6 +72,8 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
         setTitleEn(s.titleEn);
         setTitleMm(s.titleMm ?? '');
         setBody(s.bodyHtml ?? '');
+        setBodyJson(s.bodyJson ?? null);
+        setLockVersion(s.lockVersion ?? 0);
         setStatus(s.status);
         initialRef.current = { titleEn: s.titleEn, titleMm: s.titleMm ?? '', body: s.bodyHtml ?? '', status: s.status };
         // Auto-save draft (#3): a local draft for this page wins over the
@@ -76,11 +82,12 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
         try {
           const raw = localStorage.getItem(`ams_manual_draft_${slug}`);
           if (raw) {
-            const d = JSON.parse(raw) as { titleEn?: string; titleMm?: string; body?: string; status?: string; at?: number };
+            const d = JSON.parse(raw) as { titleEn?: string; titleMm?: string; body?: string; bodyJson?: any; status?: string; at?: number };
             if (d && typeof d.body === 'string' && (d.body !== (s.bodyHtml ?? '') || (d.titleEn ?? s.titleEn) !== s.titleEn || (d.titleMm ?? '') !== (s.titleMm ?? '') || (d.status ?? s.status) !== s.status)) {
               setTitleEn(d.titleEn ?? s.titleEn);
               setTitleMm(d.titleMm ?? '');
               setBody(d.body);
+              setBodyJson(d.bodyJson ?? s.bodyJson ?? null);
               setStatus(d.status ?? s.status);
               setDirty(true);
               setDraftRestored(true);
@@ -109,7 +116,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     }
     const timer = setTimeout(() => {
       try {
-        localStorage.setItem(draftKey, JSON.stringify({ titleEn, titleMm, body, status, at: Date.now() }));
+        localStorage.setItem(draftKey, JSON.stringify({ titleEn, titleMm, body, bodyJson, status, at: Date.now() }));
         setDraftSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
       } catch { /* quota / private mode: dirty warning still protects */ }
     }, 600);
@@ -173,57 +180,34 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     }
   };
 
-  const upload = async (file: File) => {
-    if (!section) return;
+  const uploadImage = async (file: File): Promise<string> => {
+    if (!section) throw new Error('No section');
     setError('');
-    try {
-      const fd = new FormData();
-      fd.append('file', file);
-      // the manual's own route: manual.manage is enough, attachments.use is not needed
-      const res = await fetch(`/api/manual/manage/sections/${encodeURIComponent(section.slug)}/screenshot`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${getToken()}` },
-        body: fd,
-      });
-      if (!res.ok) {
-        const detail = await res.json().catch(() => null);
-        throw new Error(detail?.message || `Upload failed (${res.status})`);
-      }
-      const saved = (await res.json()) as { id: string; filename: string };
-      const path = `/api/attachments/${saved.id}/download`;
-      const alt = saved.filename.replace(/["<>]/g, '');
-      // Insert immediately: the preview ticket is minted by the editor's DOM
-      // watcher (and by the call below), so the figure shows at once instead
-      // of a 401 broken placeholder. No width attribute: the picture keeps
-      // its natural size (capped by CSS), and the image-bar slider sets an
-      // explicit width only when the user asks. Writing width="100%" here
-      // made "float left" blow the picture up to the full column (the CSS
-      // floated-figure width rule reads the attribute as the figure width).
-      editorApi.current?.insertHtml(
-        `<figure><img data-src-path="${path}" alt="${alt}" /><figcaption>${alt}</figcaption></figure><p></p>`,
-      );
-      toast('ပုံ ထည့်ပြီးပါပြီ — ပုံကို နှိပ်ပြီး Caption ရေးပါ / စာဘေးတွင် ပတ်စေပါ');
-    } catch (e) {
-      setError((e as Error).message || 'Upload failed');
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetch(`/api/manual/manage/sections/${encodeURIComponent(section.slug)}/screenshot`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${getToken()}` },
+      body: fd,
+    });
+    if (!res.ok) {
+      const detail = await res.json().catch(() => null);
+      throw new Error(detail?.message || `Upload failed (${res.status})`);
     }
+    const saved = (await res.json()) as { id: string; filename: string };
+    const path = `/api/attachments/${saved.id}/download`;
+    toast('ပုံ ထည့်ပြီးပါပြီ');
+    return path;
   };
+  const upload = uploadImage;
 
   const save = async () => {
     setSaving(true);
     setError('');
     try {
-      const html = restoreStoredPaths(body);
-      // The server refuses bodies over 200,000 chars (UpdateSectionDto). A
-      // picture the browser embedded as a data: URL (paste before Step
-      // D-rest added upload-on-paste) blows straight past that and came
-      // back as an opaque 400 — say so here, before sending.
-      if (html.length > 200000) {
-        setError('This page body is too large to save. A picture may be embedded in the text instead of uploaded — remove it and add pictures with “Insert image”, or paste them into the editor (pasting uploads them now).');
-        return;
-      }
       await api(`/manual/manage/sections/${encodeURIComponent(slug)}`, {
         method: 'PATCH',
-        body: { titleEn, titleMm, bodyHtml: html, status },
+        body: { titleEn, titleMm, bodyJson, expectedLockVersion: lockVersion, status },
       });
       try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
       setDirty(false);
@@ -365,7 +349,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
             <div className="mb-1">
               <span className="text-xs font-medium text-gray-600">Content</span>
             </div>
-            <RichTextEditor value={body} onChange={setBody} minHeight={280} apiRef={editorApi} onImageSrc={onImageSrc} links emoji fonts colors fontSizes insertImage tables onImageFile={(f) => upload(f)} />
+            <TiptapEditor value={bodyJson} onChange={(j, h) => { setBodyJson(j); setBody(h); }} minHeight={280} onImageFile={(f) => uploadImage(f)} />
           </div>
           <aside className={`min-w-0 ${layoutMode === 'editor' ? 'hidden' : ''}`} aria-label="Live preview">
               <div className="rounded-lg border border-gray-200 bg-gray-50/60 p-3">
