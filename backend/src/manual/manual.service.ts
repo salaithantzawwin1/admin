@@ -1,9 +1,12 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { AttachmentsService } from '../attachments/attachments.service';
 import { sanitizeHtml } from '../announcements/sanitize-html';
+import { generateHTML } from '@tiptap/html/server';
+import { createExtensions } from './tiptap-extensions';
+import { validateBodyJson } from './tiptap-validation';
 
 /**
  * User Manual.
@@ -249,10 +252,10 @@ export class ManualService {
   /** Snapshot one version, then prune the oldest beyond the retention cap (#5). */
   private async createVersionAndPrune(data: {
     sectionId: string; titleEn: string; titleMm: string | null; bodyHtml: string;
-    status: string; savedById: string | null; savedByName: string | null;
+    bodyJson?: any; status: string; savedById: string | null; savedByName: string | null;
   }) {
     if (!this.prisma.manualVersion?.create) return;
-    await this.prisma.manualVersion.create({ data });
+    await this.prisma.manualVersion.create({ data: { ...data, bodyJson: data.bodyJson ?? null } });
     if (!this.prisma.manualVersion.findMany || !this.prisma.manualVersion.deleteMany) return;
     const beyond = await this.prisma.manualVersion.findMany({
       where: { sectionId: data.sectionId },
@@ -309,63 +312,110 @@ export class ManualService {
   /** Save one page. Body is sanitized; screenshots are the only allowed images. */
   async update(
     slug: string,
-    dto: { titleEn?: string; titleMm?: string; bodyHtml?: string; status?: string; keywords?: string; markChecked?: boolean },
+    dto: { titleEn?: string; titleMm?: string; bodyHtml?: string; bodyJson?: Record<string, unknown>; expectedLockVersion?: number; status?: string; keywords?: string; markChecked?: boolean },
     actor: Actor,
   ) {
     const before = await this.prisma.manualSection.findUnique({ where: { slug } });
     if (!before) throw new NotFoundException('Manual page not found');
     const data: Record<string, unknown> = { updatedById: actor.userId, updatedByName: actor.username };
+
     if (dto.titleEn !== undefined) {
       if (dto.titleEn.trim().length < 3) throw new BadRequestException('Title must be at least 3 characters');
       data.titleEn = dto.titleEn.trim();
     }
     if (dto.titleMm !== undefined) data.titleMm = dto.titleMm.trim() || null;
-    if (dto.bodyHtml !== undefined) {
-      // this page may show only its own screenshots: the ids go to the sanitizer
-      // so a pasted picture of another page (or another module) is dropped
-      // no picture in the body means no lookup at all
+
+    // New Tiptap path: client sends bodyJson. Backend validates, generates HTML,
+    // sanitizes, and stores both. Client bodyHtml is never trusted.
+    let newBodyJson: any = undefined;
+    let newBodyHtml: string | undefined = undefined;
+    if (dto.bodyJson !== undefined) {
+      newBodyJson = await validateBodyJson(dto.bodyJson, before.id, this.prisma);
+      const generated = generateHTML(newBodyJson, createExtensions());
+      const shots = /<img\b/i.test(generated)
+        ? await this.prisma.attachment.findMany({ where: { manualSectionId: before.id }, select: { id: true } })
+        : [];
+      newBodyHtml = sanitizeHtml(generated, {
+        images: true, fonts: true, fontSizes: true, colors: true, tables: true,
+        attachmentIds: shots.map((s) => s.id),
+      });
+      data.bodyJson = newBodyJson;
+      data.bodyHtml = newBodyHtml;
+    } else if (dto.bodyHtml !== undefined) {
+      // Legacy path: keep existing behaviour during transition.
       const shots = /<img\b/i.test(dto.bodyHtml)
         ? await this.prisma.attachment.findMany({ where: { manualSectionId: before.id }, select: { id: true } })
         : [];
       data.bodyHtml = sanitizeHtml(dto.bodyHtml, {
-        images: true,
-        fonts: true,
-        fontSizes: true,
-        colors: true,
-        tables: true,
+        images: true, fonts: true, fontSizes: true, colors: true, tables: true,
         attachmentIds: shots.map((s) => s.id),
       });
     }
+
     if (dto.keywords !== undefined) data.keywords = dto.keywords.trim() || null;
     if (dto.status !== undefined) data.status = dto.status === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT';
     if (dto.markChecked) data.lastCheckedAt = new Date();
-    // Version history (#5): snapshot the PREVIOUS state before overwriting,
-    // so any earlier version can be restored. Only when something visible
-    // changes, to avoid a row per keystroke-save.
+
+    const bodyChanged = newBodyHtml !== undefined
+      ? newBodyHtml !== before.bodyHtml
+      : (dto.bodyHtml !== undefined && data.bodyHtml !== before.bodyHtml);
     const changed =
       (dto.titleEn !== undefined && dto.titleEn.trim() !== before.titleEn) ||
       (dto.titleMm !== undefined && (dto.titleMm.trim() || null) !== (before.titleMm ?? null)) ||
-      (dto.bodyHtml !== undefined && data.bodyHtml !== before.bodyHtml) ||
+      bodyChanged ||
       (dto.status !== undefined && data.status !== before.status);
+
     if (changed) {
       await this.createVersionAndPrune({
         sectionId: before.id,
         titleEn: before.titleEn,
         titleMm: before.titleMm ?? null,
         bodyHtml: before.bodyHtml,
+        bodyJson: before.bodyJson ?? null,
         status: before.status,
         savedById: before.updatedById ?? null,
         savedByName: before.updatedByName ?? null,
       });
     }
-    const after = await this.prisma.manualSection.update({ where: { slug }, data });
+
+    const useLock = dto.expectedLockVersion !== undefined;
+    const expected = dto.expectedLockVersion ?? before.lockVersion;
+
+    let after: any;
+    if (useLock) {
+      const result = await this.prisma.manualSection.updateMany({
+        where: { slug, lockVersion: expected },
+        data: { ...data, lockVersion: { increment: 1 } },
+      });
+      if (result.count === 0) {
+        const current = await this.prisma.manualSection.findUnique({ where: { slug } });
+        throw new HttpException(
+          {
+            message: 'Conflict: the page was modified by someone else. Reload and retry.',
+            currentLockVersion: current?.lockVersion ?? null,
+            bodyJson: current?.bodyJson ?? null,
+            bodyHtml: current?.bodyHtml ?? null,
+            updatedAt: current?.updatedAt ?? null,
+            updatedByName: current?.updatedByName ?? null,
+          },
+          409,
+        );
+      }
+      after = await this.prisma.manualSection.findUnique({ where: { slug } });
+    } else {
+      after = await this.prisma.manualSection.update({
+        where: { slug },
+        data: { ...data, lockVersion: { increment: 1 } },
+      });
+    }
+
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'MANUAL_SECTION_UPDATED', module: 'USER_MANUAL', recordId: after.id,
       oldValue: { titleEn: before.titleEn, status: before.status },
       newValue: { titleEn: after.titleEn, status: after.status },
     });
-    return { ok: true, slug: after.slug, status: after.status, updatedAt: after.updatedAt };
+    return { ok: true, slug: after.slug, status: after.status, updatedAt: after.updatedAt, lockVersion: after.lockVersion, bodyJson: after.bodyJson ?? null, bodyHtml: after.bodyHtml };
   }
 
   /**
@@ -589,14 +639,41 @@ export class ManualService {
     if (!ver) throw new NotFoundException('Version not found');
     await this.createVersionAndPrune({
       sectionId: section.id, titleEn: section.titleEn, titleMm: section.titleMm ?? null,
-      bodyHtml: section.bodyHtml, status: section.status,
+      bodyHtml: section.bodyHtml, bodyJson: section.bodyJson ?? null, status: section.status,
       savedById: section.updatedById ?? null, savedByName: section.updatedByName ?? null,
     });
+    // Restore depends on version era: post-migration versions carry bodyJson ->
+    // regenerate sanitized HTML; pre-migration versions carry bodyHtml only ->
+    // sanitize it. Stored bodyHtml is never copied verbatim.
+    let restoreBodyJson: any = null;
+    let restoreBodyHtml: string;
+    if (ver.bodyJson) {
+      restoreBodyJson = ver.bodyJson;
+      const generated = generateHTML(restoreBodyJson, createExtensions());
+      const shots = /<img\b/i.test(generated)
+        ? await this.prisma.attachment.findMany({ where: { manualSectionId: section.id }, select: { id: true } })
+        : [];
+      restoreBodyHtml = sanitizeHtml(generated, {
+        images: true, fonts: true, fontSizes: true, colors: true, tables: true,
+        attachmentIds: shots.map((s) => s.id),
+      });
+    } else {
+      const shots = /<img\b/i.test(ver.bodyHtml || '')
+        ? await this.prisma.attachment.findMany({ where: { manualSectionId: section.id }, select: { id: true } })
+        : [];
+      restoreBodyHtml = sanitizeHtml(ver.bodyHtml || '', {
+        images: true, fonts: true, fontSizes: true, colors: true, tables: true,
+        attachmentIds: shots.map((s) => s.id),
+      });
+    }
     const after = await this.prisma.manualSection.update({
       where: { slug },
       data: {
-        titleEn: ver.titleEn, titleMm: ver.titleMm ?? null, bodyHtml: ver.bodyHtml, status: ver.status,
+        titleEn: ver.titleEn, titleMm: ver.titleMm ?? null,
+        bodyHtml: restoreBodyHtml, bodyJson: restoreBodyJson,
+        status: ver.status,
         updatedById: actor.userId, updatedByName: actor.username,
+        lockVersion: { increment: 1 },
       },
     });
     await this.audit.log({

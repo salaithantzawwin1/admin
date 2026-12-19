@@ -35,7 +35,12 @@
     "prisma": "^5.18.0",
     "qrcode": "^1.5.4",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.1"
+    "rxjs": "^7.8.1",
+    "@tiptap/core": "3.35.3",
+    "@tiptap/html": "3.35.3",
+    "@tiptap/starter-kit": "3.35.3",
+    "@tiptap/extension-image": "3.35.3",
+    "@tiptap/extension-table": "3.35.3"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
