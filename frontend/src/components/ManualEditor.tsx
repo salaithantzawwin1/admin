@@ -64,8 +64,6 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const initialRef = useRef<{ titleEn: string; titleMm: string; body: string; status: string } | null>(null);
   const draftKey = `ams_manual_draft_${slug}`;
   const [layoutMode, setLayoutMode] = useState<'editor' | 'preview'>('editor');
-  const editorApi = useRef<{ insertHtml: (html: string) => void } | null>(null);
-  const onImageSrc = useCallback(async (path: string) => mintPreviewUrl(path), []);
 
   const loadLatest = useLatestRequest();
   useEffect(() => {
