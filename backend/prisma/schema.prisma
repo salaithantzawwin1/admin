@@ -866,6 +866,8 @@ model ManualSection {
   titleEn       String
   titleMm       String?
   bodyHtml      String   @db.Text
+  bodyJson      Json?
+  lockVersion   Int      @default(0)
   order         Int      @default(0)
   status        String   @default("PUBLISHED") // DRAFT | PUBLISHED
   keywords      String?  @db.Text // extra search terms the page body does not contain
@@ -892,6 +894,7 @@ model ManualVersion {
   titleEn    String
   titleMm    String?
   bodyHtml   String        @db.Text
+  bodyJson   Json?
   status     String
   savedById  String?       @db.Uuid
   savedByName String?
