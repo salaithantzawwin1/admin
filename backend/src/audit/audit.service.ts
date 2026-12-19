@@ -22,12 +22,13 @@ export class AuditService {
   constructor(private prisma: PrismaService) {}
 
   /** Append-only: creates an audit record. Never updates or deletes. */
-  async log(entry: AuditEntry) {
+  async log(entry: AuditEntry, client?: any) {
     try {
       // Entries written from services have no request object; the context
       // middleware carries the caller's address so the trail is complete.
       const meta = auditContext.getStore();
-      await this.prisma.auditLog.create({
+      const db: any = client ?? this.prisma;
+      await db.auditLog.create({
         data: {
           userId: entry.userId,
           username: entry.username,

@@ -114,6 +114,75 @@ const prisma: any = {
   check(conflictThrown, 'lockVersion mismatch throws 409');
   check(updateManyCalls === 1, 'updateMany called once');
 
+  console.log('\nAutosave policy + restore strict validation');
+  const rows: any = {
+    intro: { id: 's1', slug: 'intro', titleEn: 'T', titleMm: null, bodyHtml: '<p>x</p>', bodyJson: null, lockVersion: 1, status: 'DRAFT', updatedById: null, updatedByName: null, updatedAt: new Date() },
+  };
+  let versionCreateCount = 0;
+  let lastSnapshotAt: Date | null = null;
+  let restoreVersionRow: any = null;
+  const auditEntries: any[] = [];
+  const autoPrisma: any = {
+    manualSection: {
+      findUnique: async ({ where }: any) => (where.slug ? (rows[where.slug] ?? null) : null),
+      updateMany: async ({ where, data }: any) => {
+        const r = rows[where.slug];
+        if (!r || r.lockVersion !== where.lockVersion) return { count: 0 };
+        if (data.status !== undefined) r.status = data.status;
+        if (data.titleEn !== undefined) r.titleEn = data.titleEn;
+        if (data.bodyJson !== undefined) { r.bodyJson = data.bodyJson; r.bodyHtml = '<p>y</p>'; }
+        r.lockVersion += 1;
+        return { count: 1 };
+      },
+      update: async ({ where, data }: any) => ({ ...rows[where.slug], ...data }),
+    },
+    manualVersion: {
+      create: async ({ data }: any) => { versionCreateCount++; return { ...data }; },
+      findMany: async () => [],
+      deleteMany: async () => ({ count: 0 }),
+      findFirst: async ({ where }: any) => {
+        if (where.id) return restoreVersionRow;
+        return lastSnapshotAt ? { createdAt: lastSnapshotAt } : null;
+      },
+    },
+    attachment: { findUnique: async () => null, findMany: async () => [] },
+    auditLog: { findFirst: async () => null },
+  };
+  const autoSvc = new ManualService(autoPrisma, { log: async (e: any) => { auditEntries.push(e); return {}; } }, {} as any);
+  const autoBody = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'auto' }] }] };
+
+  rows.intro.status = 'PUBLISHED';
+  let pubAutosaveStatus = 0;
+  try {
+    await autoSvc.update('intro', { bodyJson: autoBody, expectedLockVersion: 1, autosave: true }, { userId: 'u1', username: 'admin' });
+  } catch (e: any) {
+    pubAutosaveStatus = typeof e?.getStatus === 'function' ? e.getStatus() : (e?.status ?? 0);
+  }
+  check(pubAutosaveStatus === 400, 'autosave on a PUBLISHED page is rejected with 400');
+
+  rows.intro.status = 'DRAFT';
+  lastSnapshotAt = new Date();
+  const autoRes = await autoSvc.update('intro', { bodyJson: autoBody, expectedLockVersion: 1, status: 'PUBLISHED', autosave: true }, { userId: 'u1', username: 'admin' });
+  check(autoRes.lockVersion === 2, 'autosave increments lockVersion');
+  check(rows.intro.status === 'DRAFT', 'autosave never changes status / never publishes');
+  check(versionCreateCount === 0, 'recent snapshot: autosave skips version snapshot');
+  check(auditEntries.some((e) => e.action === 'MANUAL_SECTION_AUTOSAVED'), 'autosave writes the session audit action');
+
+  await autoSvc.update('intro', { bodyJson: autoBody, expectedLockVersion: 2 }, { userId: 'u1', username: 'admin' });
+  check(versionCreateCount === 1, 'explicit save always snapshots the previous version');
+
+  restoreVersionRow = {
+    id: 'v1', sectionId: 's1', titleEn: 'T', titleMm: null, status: 'DRAFT', bodyHtml: '<p>old</p>',
+    bodyJson: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x', marks: [{ type: 'textStyle', attrs: { color: '#f00' } }] }] }] },
+  };
+  let restoreBadStatus = 0;
+  try {
+    await autoSvc.restoreVersion('intro', 'v1', { userId: 'u1', username: 'admin' });
+  } catch (e: any) {
+    restoreBadStatus = typeof e?.getStatus === 'function' ? e.getStatus() : (e?.status ?? 0);
+  }
+  check(restoreBadStatus === 400, 'restore rejects a version with invalid bodyJson (textStyle) with 400');
+
   console.log(`\n${checks} passed, ${failures.length} failed`);
   if (failures.length) { console.error('FAILURES:'); failures.forEach((f) => console.error('  - ' + f)); process.exit(1); }
 })().catch((e) => { console.error(e); process.exit(1); });

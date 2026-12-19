@@ -250,22 +250,41 @@ export class ManualService {
   }
 
   /** Snapshot one version, then prune the oldest beyond the retention cap (#5). */
-  private async createVersionAndPrune(data: {
+  private async createVersionAndPrune(db: any, data: {
     sectionId: string; titleEn: string; titleMm: string | null; bodyHtml: string;
     bodyJson?: any; status: string; savedById: string | null; savedByName: string | null;
   }) {
-    if (!this.prisma.manualVersion?.create) return;
-    await this.prisma.manualVersion.create({ data: { ...data, bodyJson: data.bodyJson ?? null } });
-    if (!this.prisma.manualVersion.findMany || !this.prisma.manualVersion.deleteMany) return;
-    const beyond = await this.prisma.manualVersion.findMany({
+    if (!db.manualVersion?.create) return;
+    await db.manualVersion.create({ data: { ...data, bodyJson: data.bodyJson ?? null } });
+    if (!db.manualVersion.findMany || !db.manualVersion.deleteMany) return;
+    const beyond = await db.manualVersion.findMany({
       where: { sectionId: data.sectionId },
       select: { id: true },
       orderBy: { createdAt: 'desc' },
       skip: MANUAL_VERSION_CAP,
     });
     if (beyond.length > 0) {
-      await this.prisma.manualVersion.deleteMany({ where: { id: { in: beyond.map((v: { id: string }) => v.id) } } });
+      await db.manualVersion.deleteMany({ where: { id: { in: beyond.map((v: { id: string }) => v.id) } } });
     }
+  }
+
+  /** Run fn in a transaction when the client supports it (test mocks may not). */
+  private async runInTransaction<T>(fn: (db: any) => Promise<T>): Promise<T> {
+    const db: any = this.prisma;
+    if (typeof db.$transaction === 'function') return db.$transaction((tx: any) => fn(tx));
+    return fn(db);
+  }
+
+  /** Autosave takes a snapshot only when the last one is older than 10 minutes. */
+  private async autosaveSnapshotDue(db: any, sectionId: string): Promise<boolean> {
+    if (!db.manualVersion?.findFirst) return true;
+    const last = await db.manualVersion.findFirst({
+      where: { sectionId },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    });
+    if (!last?.createdAt) return true;
+    return Date.now() - new Date(last.createdAt).getTime() > 10 * 60 * 1000;
   }
 
   /** One page in any status — the editor loads drafts this way. */
@@ -312,11 +331,15 @@ export class ManualService {
   /** Save one page. Body is sanitized; screenshots are the only allowed images. */
   async update(
     slug: string,
-    dto: { titleEn?: string; titleMm?: string; bodyJson?: Record<string, unknown>; expectedLockVersion?: number; status?: string; keywords?: string; markChecked?: boolean },
+    dto: { titleEn?: string; titleMm?: string; bodyJson?: Record<string, unknown>; expectedLockVersion?: number; status?: string; keywords?: string; markChecked?: boolean; autosave?: boolean },
     actor: Actor,
   ) {
     const before = await this.prisma.manualSection.findUnique({ where: { slug } });
     if (!before) throw new NotFoundException('Manual page not found');
+    const isAutosave = dto.autosave === true;
+    if (isAutosave && before.status === 'PUBLISHED') {
+      throw new BadRequestException('Autosave is not allowed for published pages');
+    }
     const data: Record<string, unknown> = { updatedById: actor.userId, updatedByName: actor.username };
 
     if (dto.titleEn !== undefined) {
@@ -349,6 +372,7 @@ export class ManualService {
 
     if (dto.keywords !== undefined) data.keywords = dto.keywords.trim() || null;
     if (dto.status !== undefined) data.status = dto.status === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT';
+    if (isAutosave) delete data.status; // autosave never publishes or changes status
     if (dto.markChecked) data.lastCheckedAt = new Date();
 
     const bodyChanged = newBodyHtml !== undefined && newBodyHtml !== before.bodyHtml;
@@ -358,45 +382,69 @@ export class ManualService {
       bodyChanged ||
       (dto.status !== undefined && data.status !== before.status);
 
-    if (changed) {
-      await this.createVersionAndPrune({
-        sectionId: before.id,
-        titleEn: before.titleEn,
-        titleMm: before.titleMm ?? null,
-        bodyHtml: before.bodyHtml,
-        bodyJson: before.bodyJson ?? null,
-        status: before.status,
-        savedById: before.updatedById ?? null,
-        savedByName: before.updatedByName ?? null,
-      });
-    }
-
     const expected = dto.expectedLockVersion ?? before.lockVersion;
-    const result = await this.prisma.manualSection.updateMany({
-      where: { slug, lockVersion: expected },
-      data: { ...data, lockVersion: { increment: 1 } },
-    });
-    if (result.count === 0) {
-      const current = await this.prisma.manualSection.findUnique({ where: { slug } });
-      throw new HttpException(
-        {
-          message: 'Conflict: the page was modified by someone else. Reload and retry.',
-          currentLockVersion: current?.lockVersion ?? null,
-          bodyJson: current?.bodyJson ?? null,
-          bodyHtml: current?.bodyHtml ?? null,
-          updatedAt: current?.updatedAt ?? null,
-          updatedByName: current?.updatedByName ?? null,
-        },
-        409,
-      );
-    }
-    const after: any = await this.prisma.manualSection.findUnique({ where: { slug } });
-
-    await this.audit.log({
-      userId: actor.userId, username: actor.username,
-      action: 'MANUAL_SECTION_UPDATED', module: 'USER_MANUAL', recordId: after.id,
-      oldValue: { titleEn: before.titleEn, status: before.status },
-      newValue: { titleEn: after.titleEn, status: after.status },
+    const after: any = await this.runInTransaction(async (tx) => {
+      const result = await tx.manualSection.updateMany({
+        where: { slug, lockVersion: expected },
+        data: { ...data, lockVersion: { increment: 1 } },
+      });
+      if (result.count === 0) {
+        const current = await tx.manualSection.findUnique({ where: { slug } });
+        throw new HttpException(
+          {
+            message: 'Conflict: the page was modified by someone else. Reload and retry.',
+            currentLockVersion: current?.lockVersion ?? null,
+            bodyJson: current?.bodyJson ?? null,
+            bodyHtml: current?.bodyHtml ?? null,
+            updatedAt: current?.updatedAt ?? null,
+            updatedByName: current?.updatedByName ?? null,
+          },
+          409,
+        );
+      }
+      const snapshotDue = changed && (!isAutosave || await this.autosaveSnapshotDue(tx, before.id));
+      if (snapshotDue) {
+        await this.createVersionAndPrune(tx, {
+          sectionId: before.id,
+          titleEn: before.titleEn,
+          titleMm: before.titleMm ?? null,
+          bodyHtml: before.bodyHtml,
+          bodyJson: before.bodyJson ?? null,
+          status: before.status,
+          savedById: before.updatedById ?? null,
+          savedByName: before.updatedByName ?? null,
+        });
+      }
+      const after = await tx.manualSection.findUnique({ where: { slug } });
+      if (isAutosave) {
+        // Autosave entries are aggregated per session: one audit row per 30-minute window.
+        const recent = tx.auditLog?.findFirst
+          ? await tx.auditLog.findFirst({
+              where: {
+                action: 'MANUAL_SECTION_AUTOSAVED', module: 'USER_MANUAL',
+                recordId: after.id, userId: actor.userId,
+                createdAt: { gte: new Date(Date.now() - 30 * 60 * 1000) },
+              },
+              select: { id: true },
+            }).catch(() => null)
+          : null;
+        if (!recent) {
+          await this.audit.log({
+            userId: actor.userId, username: actor.username,
+            action: 'MANUAL_SECTION_AUTOSAVED', module: 'USER_MANUAL', recordId: after.id,
+            oldValue: { titleEn: before.titleEn, status: before.status },
+            newValue: { titleEn: after.titleEn, status: after.status },
+          }, tx);
+        }
+      } else {
+        await this.audit.log({
+          userId: actor.userId, username: actor.username,
+          action: 'MANUAL_SECTION_UPDATED', module: 'USER_MANUAL', recordId: after.id,
+          oldValue: { titleEn: before.titleEn, status: before.status },
+          newValue: { titleEn: after.titleEn, status: after.status },
+        }, tx);
+      }
+      return after;
     });
     return { ok: true, slug: after.slug, status: after.status, updatedAt: after.updatedAt, lockVersion: after.lockVersion, bodyJson: after.bodyJson ?? null, bodyHtml: after.bodyHtml };
   }
@@ -620,7 +668,7 @@ export class ManualService {
     if (!this.prisma.manualVersion) throw new NotFoundException('Version not found');
     const ver = await this.prisma.manualVersion.findFirst({ where: { id: versionId, sectionId: section.id } });
     if (!ver) throw new NotFoundException('Version not found');
-    await this.createVersionAndPrune({
+    await this.createVersionAndPrune(this.prisma, {
       sectionId: section.id, titleEn: section.titleEn, titleMm: section.titleMm ?? null,
       bodyHtml: section.bodyHtml, bodyJson: section.bodyJson ?? null, status: section.status,
       savedById: section.updatedById ?? null, savedByName: section.updatedByName ?? null,
@@ -631,7 +679,7 @@ export class ManualService {
     let restoreBodyJson: any = null;
     let sourceHtml = ver.bodyHtml || '';
     if (ver.bodyJson) {
-      restoreBodyJson = ver.bodyJson;
+      restoreBodyJson = await validateBodyJson(ver.bodyJson, section.id, this.prisma);
       sourceHtml = generateHTML(restoreBodyJson, createExtensions());
     }
     const shots = /<img\b/i.test(sourceHtml)

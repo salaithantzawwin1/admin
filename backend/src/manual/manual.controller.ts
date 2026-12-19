@@ -22,6 +22,7 @@ class UpdateSectionDto {
   @IsOptional() @IsString() @MaxLength(500) keywords?: string;
   @IsOptional() @IsIn(['DRAFT', 'PUBLISHED']) status?: string;
   @IsOptional() @IsBoolean() markChecked?: boolean;
+  @IsOptional() @IsBoolean() autosave?: boolean;
 }
 
 class FeedbackDto {
