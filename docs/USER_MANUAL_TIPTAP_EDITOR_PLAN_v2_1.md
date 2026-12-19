@@ -2,10 +2,21 @@
 
 ## 0. Status
 
+Updated 2026-12-19 after Testing (:8030) verification.
+
 - Phase 0 (ESM spike) completed on 2026-12-19. Result: PASS (see "Phase 0").
 - Phase 0 gaps closed on 2026-12-19 (version check, Docker build, shim drift check, duplicate-extension check). See "Phase 0 (gap closure)".
-- No feature implementation started. No DB migration run. No production touched.
-- Awaiting approval before Phase A.
+- Phases A-E implemented and deployed to Testing (:8030). Latest Testing build: `9415bca` (v2.1 gap commit `061961a`; save queue + table/image controls `628a164`; new-page Tiptap doc + help text `9415bca`).
+- Phase C migration script and dry-run report exist; the production batch migration has NOT been run.
+- Production has NOT been touched. Production deploy and Phase C migration still need approval.
+
+### Completed v2.1 gaps (2026-12-19)
+
+- **Backend update/autosave/restore:** optimistic lock `lockVersion` -> 409; transactional update + snapshot + audit; `autosave` flag rejects PUBLISHED with 400 and never changes status; 10-minute autosave snapshot throttle; 30-minute autosave audit aggregation; strict `validateBodyJson` before `generateHTML`; restore validates the selected version before writing any snapshot; newly created pages start with an empty Tiptap `bodyJson` doc (no false legacy banner).
+- **Save queue/conflict/retry:** one in-flight save, latest-wins queue with fresh `lockVersion`; 409 and "Reload latest" drop pending saves, invalidate in-flight responses, and clear autosave/retry timers; "Overwrite" fetches the latest lockVersion, confirms, snapshots the server version first, and audits; manual save/close/discard/unmount clear queued work; temporary retry backoff (1s/2s/4s) plus manual Retry button; legacy banner requires explicit confirm before autosave/Save; beforeunload keepalive flush.
+- **Editor controls:** Tiptap table borders visibly styled with a Table toolbar (add/delete row/column, merge/split, delete table, drag column resize); selecting a photo shows Size (10-100% step 5), left/center/right placement, and caption controls; image schema/validation allow `width`, `wrap`, `caption`; sanitized HTML round-trips `figure`/`img width`/`figcaption`; help text matches available controls.
+- **Checks run:** `manual.test.ts` 90 checks / 0 failed; `manual-tiptap.test.ts` 23 / 0 failed; Testing deploy night-gate 110/110 suites green at 03:00 Yangon; orphan cleanup dry-run (scanned 0, referencedInBodies 25, orphanCount 0); build provenance backend/frontend `9415bca`; SSE smoke passed.
+- **Browser checks on Testing (:8030, build `628a164`/`9415bca`):** legacy banner + Save disabled + no PATCH before confirm, then confirmed autosave PATCH 200 (bodyJson created); draft autosave PATCH 200; simulated network failure -> "Autosave failed" + Retry -> PATCH 200 and saved; 409 conflict banner -> Reload latest loads server copy with no stale retry PATCH; Overwrite dialog -> confirm -> server updated and previous server version present in History snapshots; PUBLISHED page edit stays unsaved with no autosave/PATCH; table insert shows visible borders/controls and +Col/+Row updates grid 3x3 -> 4x4; photo selection shows Size/placement/caption controls, 50% + right float + caption visibly applied and saved/round-tripped (invalid width 33 rejected 400); new page opens without legacy banner.
 
 ## Goal
 
@@ -335,36 +346,46 @@ Migration: `ALTER TABLE manual_sections ADD COLUMN body_json jsonb, ADD COLUMN l
 
 ## Security and testing checklist
 
-- [ ] Tiptap JSON validation rejects unknown node types.
-- [ ] `javascript:` URLs blocked (existing SAFE_HREF).
-- [ ] Image src persisted as bare attachment path only.
-- [ ] Generated HTML sanitized by existing `sanitizeHtml`.
-- [ ] Attachment ownership (`manualSectionId`) verified.
-- [ ] Draft content not readable by non-managers.
-- [ ] 409 conflict test (concurrent save).
-- [ ] XSS tests (script/iframe/img onerror).
-- [ ] Migration fidelity test (text extraction compare).
-- [ ] Autosave tests (debounce, flush, conflict).
-- [ ] Version restore increments lockVersion.
-- [ ] Autosave does not exhaust the 50-version cap.
-- [ ] No self-409 under save queue.
-- [ ] Opening a legacy page does not overwrite it.
-- [ ] Myanmar Unicode + IME composition survives debounce.
-- [ ] Orphan cleanup dry-run reports correctly.
-- [ ] Restore re-verifies attachment ownership.
+- [x] Tiptap JSON validation rejects unknown node types.
+- [x] `javascript:` URLs blocked (existing SAFE_HREF).
+- [x] Image src persisted as bare attachment path only.
+- [x] Generated HTML sanitized by existing `sanitizeHtml`.
+- [x] Attachment ownership (`manualSectionId`) verified.
+- [ ] Draft content not readable by non-managers (existing guards; not re-tested in this pass).
+- [x] 409 conflict test (concurrent save) — unit + browser verified.
+- [ ] XSS tests (script/iframe/img onerror) — not run as a dedicated suite.
+- [ ] Migration fidelity test (text extraction compare) — dry-run report supports compare; full automated check still open.
+- [x] Autosave tests (debounce, flush, conflict) — unit + browser verified.
+- [ ] Version restore increments lockVersion — code does increment; not re-verified in this pass.
+- [x] Autosave does not exhaust the 50-version cap (10-minute snapshot throttle + retention tests).
+- [x] No self-409 under save queue — browser repeated autosaves PATCH 200 with fresh lockVersion.
+- [x] Opening a legacy page does not overwrite it — browser verified no PATCH before confirm.
+- [ ] Myanmar Unicode + IME composition survives debounce — not browser-verified in this pass.
+- [x] Orphan cleanup dry-run reports correctly.
+- [ ] Restore re-verifies attachment ownership — restore uses strict validation; dedicated test still open.
 
 ## Implementation phases
 
 0. Phase 0 — ESM spike + shared extensions (DONE 2026-12-19, PASS; gaps closed 2026-12-19).
-1. Phase A — DB migration (bodyJson + lockVersion), additive only.
-2. Phase B — Backend validation, HTML generation, sanitize, transaction, 409.
-3. Phase C — HTML -> JSON migration script (dry-run first, then staging, backup). Must run before Phase D.
-4. Phase D — Frontend Tiptap v3 install + editor swap + Tailwind toolbar.
-5. Phase E — Autosave + status + conflict handling + image insert.
-6. Phase F — Reader TOC auto-generation (optional) + image ticket (existing).
-7. Phase G — Tests (security, migration, autosave, conflict, extra list above).
+1. Phase A — DB migration (bodyJson + lockVersion), additive only. **DONE on Testing.**
+2. Phase B — Backend validation, HTML generation, sanitize, transaction, 409. **DONE on Testing.**
+3. Phase C — HTML -> JSON migration script (dry-run first, then staging, backup). **Script + dry-run report DONE; production migration OPEN.**
+4. Phase D — Frontend Tiptap v3 install + editor swap + Tailwind toolbar. **DONE on Testing (including table/image controls).**
+5. Phase E — Autosave + status + conflict handling + image insert. **DONE on Testing (save queue/retry/conflict/legacy/image layout controls).**
+6. Phase F — Reader TOC auto-generation (optional) + image ticket (existing). **Image ticket existing; optional TOC OPEN.**
+7. Phase G — Tests (security, migration, autosave, conflict, extra list above). **Backend/manual tests + Testing browser checks DONE; remaining automated gaps listed below.**
 
 Each phase built and tested on Testing (:8030) before the next. Production only after approval.
+
+## Open items (still open after 2026-12-19)
+
+1. **Production deploy approval:** Testing is green; production (:80) has not been changed. Deploy + production verification are still pending.
+2. **Phase C production migration:** migration script and dry-run report exist, but the actual batch `bodyHtml -> bodyJson` migration on production data has not run. Back up first, review dry-run counts, then run idempotently.
+3. **Font/colour decision:** `textStyle` is rejected with 400 and old font/colour markup is stripped by design; production dry-run counts are still needed to decide whether v2_2 adds TextStyle/Color/font support.
+4. **Pre-migration version restore path:** restoring a version whose `bodyJson` is null (sanitize old `bodyHtml`, keep legacy flag) is implemented but was not exercised end-to-end in the browser.
+5. **Phase F reader TOC auto-generation** remains optional/unimplemented.
+6. **Automated frontend/XSS coverage:** no jsdom/vitest runner; dedicated XSS suite (script/iframe/img onerror), Myanmar IME composition browser check, and a dedicated restore-ownership test remain open.
+7. **Editor extras not implemented in v2_1:** image paste/drop upload (file picker button only), table row-height resize (column width drag exists), and advanced v2_2 NodeView refinements.
 
 ## Unresolved risks
 
@@ -385,7 +406,7 @@ nullable/defaulted columns. Existing sanitizer, audit, version history,
 permission and upload infrastructure are reused. Phase 0 spike passed (including
 Docker build and duplicate-extension verification).
 
-Awaiting approval before implementation begins.
+Implementation is complete and verified on Testing (:8030); production deployment and the Phase C production migration await approval.
 
 ## Decisions on the 5 open questions (v2.1)
 
