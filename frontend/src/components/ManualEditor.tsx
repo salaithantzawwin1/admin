@@ -8,7 +8,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { TiptapEditor } from '../components/TiptapEditor';
 import { toast } from '../components/Toast';
 import { useLatestRequest } from '../util/latestRequest';
-import { mintPreviewUrl, restoreStoredPaths } from '../util/previewTicket';
+import { mintPreviewUrl } from '../util/previewTicket';
 
 /**
  * Edit one manual page (manual.manage).
@@ -45,10 +45,15 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const [body, setBody] = useState('');
   const [bodyJson, setBodyJson] = useState<any>(null);
   const [lockVersion, setLockVersion] = useState(0);
+  const [previewHtml, setPreviewHtml] = useState('');
   const [status, setStatus] = useState('DRAFT');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error' | 'conflict'>('idle');
+  const [composing, setComposing] = useState(false);
+  const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unmountedRef = useRef(false);
   const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
   const [draftRestored, setDraftRestored] = useState(false);
   const [discardArmed, setDiscardArmed] = useState(false);
@@ -123,6 +128,24 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     return () => clearTimeout(timer);
   }, [section, titleEn, titleMm, body, status, draftKey]);
 
+  // Mint preview tickets for images in the live preview (an <img> cannot send
+  // the session header), so screenshots render while editing.
+  useEffect(() => {
+    if (!body) { setPreviewHtml(''); return; }
+    let cancelled = false;
+    (async () => {
+      const doc = new DOMParser().parseFromString(body, 'text/html');
+      await Promise.all(Array.from(doc.querySelectorAll('img')).map(async (img) => {
+        const src = img.getAttribute('src') || '';
+        if (/^\/api\/attachments\/.+\/download$/.test(src)) {
+          try { img.setAttribute('src', await mintPreviewUrl(src)); } catch { /* ignore */ }
+        }
+      }));
+      if (!cancelled) setPreviewHtml(doc.body.innerHTML);
+    })();
+    return () => { cancelled = true; };
+  }, [body]);
+
   // Warn before leaving with unsaved changes (#3).
   useEffect(() => {
     if (!dirty) return;
@@ -130,6 +153,51 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [dirty]);
+
+  const doAutosave = useCallback(async () => {
+    if (!section || !dirty) return;
+    setSaveStatus('saving');
+    try {
+      const res = await api<{ lockVersion?: number }>(`/manual/manage/sections/${encodeURIComponent(slug)}`, {
+        method: 'PATCH',
+        body: { titleEn, titleMm, bodyJson, expectedLockVersion: lockVersion, status },
+      });
+      if (typeof res?.lockVersion === 'number') setLockVersion(res.lockVersion);
+      initialRef.current = { titleEn, titleMm, body: body, status };
+      setDirty(false);
+      setSaveStatus('saved');
+    } catch (e) {
+      const msg = (e as Error).message || 'Autosave failed';
+      if (msg.toLowerCase().includes('conflict') || msg.includes('409')) {
+        setSaveStatus('conflict');
+        setError('Conflict: the page was changed by someone else. Reload to get the latest version.');
+      } else {
+        setSaveStatus('error');
+        setError(msg);
+      }
+    }
+  }, [section, dirty, slug, titleEn, titleMm, body, bodyJson, lockVersion, status]);
+
+  // Debounced autosave: 1.5s after last change, composition-aware.
+  useEffect(() => {
+    if (!section || !dirty) return;
+    if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
+    autosaveTimer.current = setTimeout(() => {
+      if (composing) return;
+      void doAutosave();
+    }, 1500);
+    return () => { if (autosaveTimer.current) clearTimeout(autosaveTimer.current); };
+  }, [section, dirty, titleEn, titleMm, body, bodyJson, status, composing, doAutosave]);
+
+  // Flush on unmount.
+  useEffect(() => {
+    return () => {
+      unmountedRef.current = true;
+      if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
+      if (dirty) void doAutosave();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const requestClose = () => {
     if (!dirty) { onClose(); return; }
@@ -257,6 +325,12 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
             <Button variant="ghost" onClick={requestClose}>
               {dirty && discardArmed ? 'Discard changes' : 'Cancel'}
             </Button>
+            <span className="text-xs text-gray-500">
+              {saveStatus === 'saving' && 'Autosaving…'}
+              {saveStatus === 'saved' && 'Autosaved'}
+              {saveStatus === 'error' && 'Autosave failed'}
+              {saveStatus === 'conflict' && 'Conflict'}
+            </span>
             <Button disabled={!section || saving} onClick={save}>
               {saving ? 'Saving…' : 'Save'}
             </Button>
@@ -349,7 +423,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
             <div className="mb-1">
               <span className="text-xs font-medium text-gray-600">Content</span>
             </div>
-            <TiptapEditor value={bodyJson} onChange={(j, h) => { setBodyJson(j); setBody(h); }} minHeight={280} onImageFile={(f) => uploadImage(f)} />
+            <TiptapEditor value={bodyJson} onChange={(j, h) => { setBodyJson(j); setBody(h); }} minHeight={280} onImageFile={(f) => uploadImage(f)} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} />
           </div>
           <aside className={`min-w-0 ${layoutMode === 'editor' ? 'hidden' : ''}`} aria-label="Live preview">
               <div className="rounded-lg border border-gray-200 bg-gray-50/60 p-3">
@@ -362,7 +436,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                   {titleEn && titleMm && titleMm !== titleEn ? <div className="mt-0.5 text-sm text-gray-500">{titleEn}</div> : null}
                   <div>
                     {body.trim() ? (
-                      <ManualBody html={body} />
+                      <ManualBody html={previewHtml || body} />
                     ) : (
                       <p className="text-sm text-gray-400">Preview တွင် ဘာမှ မရှိသေးပါ</p>
                     )}

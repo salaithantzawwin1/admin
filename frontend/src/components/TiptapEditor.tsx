@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useEditor, EditorContent } from '@tiptap/react';
 import { createExtensions } from '../manual/tiptap-extensions';
+import { mintPreviewUrl } from '../util/previewTicket';
 
 interface Props {
   value: any;
   onChange: (json: any, html: string) => void;
   minHeight?: number;
   onImageFile?: (file: File) => Promise<string>;
+  onCompositionStart?: () => void;
+  onCompositionEnd?: () => void;
 }
 
-export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile }: Props) {
+export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, onCompositionStart, onCompositionEnd }: Props) {
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
@@ -39,6 +42,28 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile }: 
       editor.chain().focus().setImage({ attachmentId: m[1], alt: file.name } as any).run();
     }
   }, [editor, onImageFile]);
+
+  // Swap stored attachment paths for ticketed preview URLs so images render
+  // during editing (an <img> cannot send the session header).
+  useEffect(() => {
+    if (!editor) return;
+    let cancelled = false;
+    const swap = async () => {
+      const imgs = Array.from(editor.view.dom.querySelectorAll('img'));
+      await Promise.all(imgs.map(async (img) => {
+        const src = img.getAttribute('src') || '';
+        if (/^\/api\/attachments\/.+\/download$/.test(src)) {
+          try {
+            const t = await mintPreviewUrl(src);
+            if (!cancelled) img.setAttribute('src', t);
+          } catch { /* ignore */ }
+        }
+      }));
+    };
+    void swap();
+    editor.on('update', () => { void swap(); });
+    return () => { cancelled = true; editor.off('update', swap); };
+  }, [editor]);
 
   if (!editor) return <div className="text-sm text-gray-400">Loading editor…</div>;
 
@@ -94,6 +119,8 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile }: 
         editor={editor}
         className="prose max-w-none px-3 py-2"
         style={{ minHeight }}
+        onCompositionStart={onCompositionStart}
+        onCompositionEnd={onCompositionEnd}
       />
     </div>
   );
