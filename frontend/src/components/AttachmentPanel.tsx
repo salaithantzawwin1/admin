@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, getToken } from '../api';
 import { Button } from './ui';
 import { ConfirmDialog } from './ConfirmDialog';
+import { PdfPreview } from './PdfPreview';
+import { useFocusTrap, useScrollLock } from './Modal';
 import { toast } from './Toast';
 
 interface AttachmentRow {
@@ -9,6 +11,7 @@ interface AttachmentRow {
   filename: string;
   size: number;
   createdAt: string;
+  mimeType: string;
 }
 
 export interface AttachmentPanelProps {
@@ -20,6 +23,103 @@ export interface AttachmentPanelProps {
   emptyText: string;
   onChanged?: () => Promise<void>;
   onCount?: (count: number) => void;
+}
+
+/** Photo or PDF files open in the built-in preview; other papers stay download-only. */
+function previewKind(a: AttachmentRow): 'image' | 'pdf' | null {
+  if (a.mimeType === 'application/pdf') return 'pdf';
+  return a.mimeType.startsWith('image/') ? 'image' : null;
+}
+
+interface PreviewState {
+  item: AttachmentRow;
+  kind: 'image' | 'pdf';
+  url?: string;
+  file?: File;
+  error?: string;
+}
+
+/** Full-screen photo/PDF preview. PDF pages are drawn by PdfPreview because
+ *  the browser's built-in PDF viewer can be blocked by the page CSP. */
+function PreviewOverlay({
+  preview,
+  onClose,
+  onDownload,
+}: {
+  preview: PreviewState;
+  onClose: () => void;
+  onDownload: (a: AttachmentRow) => void;
+}) {
+  const dialogRef = useFocusTrap<HTMLDivElement>(true);
+  useScrollLock(true);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <div
+      ref={dialogRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Preview: ${preview.item.filename}`}
+      tabIndex={-1}
+      className="fixed inset-0 z-[80] flex flex-col bg-black/90 outline-none"
+      onClick={onClose}
+    >
+      <div
+        className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm text-white/90 sm:px-4 sm:py-3"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <span className="min-w-0 truncate font-mono text-xs">{preview.item.filename}</span>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onDownload(preview.item)}
+            className="rounded-lg border border-white/20 px-3 py-1.5 text-xs font-medium text-white/90 hover:bg-white/10"
+          >
+            Download
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="grid h-8 w-8 place-items-center rounded-full text-lg leading-none text-white/80 hover:bg-white/10 hover:text-white"
+            aria-label="Close preview"
+            title="Close (Esc)"
+          >
+            ×
+          </button>
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto px-2 pb-3 sm:px-4 sm:pb-4" onClick={(e) => e.stopPropagation()}>
+        {preview.error ? (
+          <p className="py-10 text-center text-sm text-red-300">
+            Could not open this file — {preview.error}. Use Download to save it.
+          </p>
+        ) : preview.kind === 'pdf' && preview.file ? (
+          <div className="mx-auto w-full max-w-3xl">
+            <PdfPreview
+              file={preview.file}
+              name={preview.item.filename}
+              className="max-h-none overflow-visible border-0 bg-transparent p-0 sm:max-h-[75vh] sm:overflow-y-auto sm:rounded-lg sm:border sm:border-gray-200 sm:bg-gray-50 sm:p-2"
+            />
+          </div>
+        ) : preview.url ? (
+          <div className="flex min-h-full items-center justify-center">
+            <img
+              src={preview.url}
+              alt={preview.item.filename}
+              className="max-h-[80vh] max-w-full rounded-lg bg-white object-contain shadow-2xl"
+            />
+          </div>
+        ) : (
+          <p className="py-10 text-center text-sm text-white/70">Opening {preview.item.filename}…</p>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export function AttachmentPanel({
@@ -37,6 +137,9 @@ export function AttachmentPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [toDelete, setToDelete] = useState<AttachmentRow | null>(null);
+  const [preview, setPreview] = useState<PreviewState | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
+  const previewSeq = useRef(0);
   const removeAllowed = canRemove ?? canAttach;
 
   const refresh = useCallback(async () => {
@@ -53,6 +156,54 @@ export function AttachmentPanel({
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [refresh]);
+
+  const dropPreviewUrl = () => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+  };
+
+  const closePreview = useCallback(() => {
+    previewSeq.current += 1;
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setPreview(null);
+  }, []);
+
+  useEffect(() => () => {
+    previewSeq.current += 1;
+    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+  }, []);
+
+  const openPreview = async (a: AttachmentRow) => {
+    const kind = previewKind(a);
+    if (!kind) return;
+    const seq = ++previewSeq.current;
+    dropPreviewUrl();
+    setPreview({ item: a, kind });
+    try {
+      const res = await fetch(`/api/attachments/${a.id}/download`, {
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      if (!res.ok) throw new Error(`Preview failed (${res.status})`);
+      const blob = await res.blob();
+      if (seq !== previewSeq.current) return;
+      if (kind === 'image') {
+        const url = URL.createObjectURL(blob);
+        previewUrlRef.current = url;
+        setPreview({ item: a, kind, url });
+      } else {
+        setPreview({ item: a, kind, file: new File([blob], a.filename, { type: 'application/pdf' }) });
+      }
+    } catch (e) {
+      if (seq === previewSeq.current) {
+        setPreview({ item: a, kind, error: e instanceof Error ? e.message : 'Could not open the file' });
+      }
+    }
+  };
 
   const upload = async (file: File) => {
     setError('');
@@ -137,6 +288,9 @@ export function AttachmentPanel({
               <span className="text-gray-800 break-all">{a.filename}</span>
               <span className="text-xs text-gray-400">{a.size < 1024 ? '<1 KB' : `${(a.size / 1024).toFixed(0)} KB`} · {a.createdAt.slice(0, 10)}</span>
               <span className="ml-auto flex gap-2">
+                {previewKind(a) && (
+                  <Button variant="ghost" onClick={() => void openPreview(a)}>Preview</Button>
+                )}
                 <Button variant="ghost" onClick={() => void download(a)}>Download</Button>
                 {removeAllowed && (
                   <Button variant="danger" onClick={() => setToDelete(a)}>Remove</Button>
@@ -145,6 +299,14 @@ export function AttachmentPanel({
             </li>
           ))}
         </ul>
+      )}
+
+      {preview && (
+        <PreviewOverlay
+          preview={preview}
+          onClose={closePreview}
+          onDownload={(a) => void download(a)}
+        />
       )}
 
       {toDelete && (

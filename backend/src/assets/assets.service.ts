@@ -187,15 +187,15 @@ export class AssetsService {
   }
 
   /**
-   * The review worklist: assets whose category or custodian is still blank.
+   * The review worklist: assets whose category or custodian is still blank,
+   * or whose category marks a required specification as unanswered.
    * GRN auto-registration creates assets from the PO line alone, so this is
    * where the office assigns the code prefix/specs (category) and the person
    * answerable for the item (custodian) without opening each asset.
+   * Accounting details (supplier, useful life, depreciation method) are filled
+   * in on the asset form and do not put an asset on this list.
    */
   async incomplete() {
-    // A category can mark specification fields as required; assets of such a
-    // category are listed here too, so a missing CPU/RAM is filled in from the
-    // same review worklist as a missing custodian.
     const allCategories = await this.prisma.assetCategory.findMany({ select: { id: true, specFields: true } });
     const requiredCategoryIds = allCategories
       .filter((c) => (Array.isArray(c.specFields) ? (c.specFields as unknown as SpecField[]) : []).some((f) => f?.required))
@@ -206,9 +206,6 @@ export class AssetsService {
           { categoryId: null },
           { custodian: null },
           { custodian: '' },
-          { supplierId: null },
-          { usefulLifeYears: null },
-          { depreciationMethod: null },
           ...(requiredCategoryIds.length ? [{ categoryId: { in: requiredCategoryIds } }] : []),
         ],
       },
@@ -241,9 +238,6 @@ export class AssetsService {
           missing: [
             ...(r.categoryId ? [] : ['category']),
             ...(r.custodian && r.custodian.trim() ? [] : ['custodian']),
-            ...(r.supplierId ? [] : ['supplier']),
-            ...(r.usefulLifeYears != null ? [] : ['usefulLife']),
-            ...(r.depreciationMethod && r.depreciationMethod.trim() ? [] : ['depreciationMethod']),
             ...missingRequiredSpecs,
           ],
           receivedOn: r.poItems[0]?.purchaseOrder?.poNumber ?? null,

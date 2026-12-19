@@ -1349,7 +1349,9 @@ export default function Assets() {
                   A fixed asset is created automatically when a goods receipt accepts a non-stock PO line,
                   and it starts without a category or custodian. Fill them here: the category sets the code
                   prefix, the specification questions and the register filters; the custodian says who is
-                  answerable for the item.
+                  answerable for the item. This list shows assets missing a category, a custodian or a
+                  required specification — not assets that only lack accounting details (supplier, useful
+                  life or depreciation method).
                 </div>
               </div>
               <Button variant="ghost" disabled={reviewLoading} onClick={() => void loadReview()}>
@@ -1361,7 +1363,7 @@ export default function Assets() {
           {reviewLoading && reviewRows.length === 0 ? (
             <Card><Empty label="Loading…" /></Card>
           ) : reviewRows.length === 0 ? (
-            <Card><Empty label="Every asset has a category and a custodian" /></Card>
+            <Card><Empty label="Every asset has a category, a custodian and its required specifications" /></Card>
           ) : (
             <Table head={['Asset code', 'Name', 'Received on', 'Category', 'Custodian', '']}>
               {reviewRows.map((r) => {
@@ -1377,9 +1379,6 @@ export default function Assets() {
                         {r.missing.map((m) => {
                           if (m === 'category') return 'no category';
                           if (m === 'custodian') return 'no custodian';
-                          if (m === 'supplier') return 'no supplier';
-                          if (m === 'usefulLife') return 'no useful life';
-                          if (m === 'depreciationMethod') return 'no depreciation method';
                           if (m.startsWith('spec:')) {
                             const key = m.slice(5);
                             const label = r.category?.specFields?.find((f) => f.key === key)?.label ?? key;

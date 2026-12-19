@@ -442,6 +442,22 @@ async function main() {
     await assert.rejects(() => svc.create({ name: 'X', purchaseCost: -1 }, ACTOR), /non-negative/);
   });
 
+  await test('review worklist: category, custodian and required specs only — accounting fields do not count', async () => {
+    const { svc } = makeSvc();
+    const done = await svc.create({ name: 'Ready Desktop', categoryId: 'cat-1', custodian: 'U Aung', specs: { ram: '16GB' } }, ACTOR);
+    const noCustodian = await svc.create({ name: 'No Custodian', categoryId: 'cat-1', specs: { ram: '16GB' } }, ACTOR);
+    const noSpec = await svc.create({ name: 'No Required Spec', categoryId: 'cat-1', custodian: 'U Aung', specs: { connection: 'Wired' } }, ACTOR);
+    const noCategory = await svc.create({ name: 'No Category', custodian: 'U Aung' }, ACTOR);
+    // mark RAM required after the rows exist (old rows stay on the list until filled)
+    await svc.setCategorySpecFields('cat-1', [{ key: 'ram', label: 'RAM', type: 'text', required: true }], ACTOR);
+    const rows = await svc.incomplete();
+    const byId = new Map(rows.map((r: any) => [r.id, r]));
+    assert.ok(!byId.has(done.id), 'missing supplier/useful life/depreciation alone must not put a manual asset on the review list');
+    assert.deepStrictEqual(byId.get(noCustodian.id)?.missing, ['custodian']);
+    assert.deepStrictEqual(byId.get(noSpec.id)?.missing, ['spec:ram']);
+    assert.deepStrictEqual(byId.get(noCategory.id)?.missing, ['category']);
+  });
+
   console.log('\n== status & location transitions (§40) ==');
 
   await test('status ACTIVE→DISPOSED writes a DISPOSE movement; restore writes RESTORE', async () => {
