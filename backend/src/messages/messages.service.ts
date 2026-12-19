@@ -11,6 +11,7 @@ import { InboundMessageHandledBy, InboundMessageKind, InboundMessageState, Prism
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.module';
 import { TelegramService } from '../telegram/telegram.service';
+import { declaredTypeMatchesBytes, imageSize, sniffDocumentType, sniffImageType } from '../util/image-sniff';
 
 /** The Messages tab filters (plan §8). Unknown values are a 400, not an empty page. */
 export interface MessageQuery {
@@ -56,6 +57,66 @@ const PASSWORD_MASK = '••••••••';
 function maskLoginPassword(text: string): string {
   if (!text.startsWith(LOGIN_TEXT_START)) return text;
   return text.replace(/^(Password:\s*).*$/m, `$1${PASSWORD_MASK}`);
+}
+
+/** Messages uploads keep a small, sniffable allowlist — no archives or legacy Office files. */
+const MESSAGE_FILE_ALLOWED = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'text/plain',
+  'text/csv',
+]);
+const MESSAGE_FILE_MAX_SIZE = 5 * 1024 * 1024;
+
+/** Plain text must not hide HTML/XML markup that a browser could treat as a page. */
+function looksLikeMarkup(buf: Buffer): boolean {
+  const sample = buf.subarray(0, 4096).toString('utf8').replace(/^\uFEFF/, '').trimStart();
+  if (/^<(?:!doctype\s+html|html|head|body|script|iframe|object|embed|svg|style|link|meta|\?xml)\b/i.test(sample)) {
+    return true;
+  }
+  return /<\s*(?:script|iframe|object|embed|svg)\b/i.test(sample);
+}
+
+/**
+ * Check the actual bytes of a Messages upload against a tight allowlist and
+ * return the canonical MIME type. The browser's Content-Type is never trusted.
+ */
+export function validateMessageFile(file: { buffer: Buffer; filename: string; mimeType?: string }): {
+  buffer: Buffer;
+  filename: string;
+  mimeType: string;
+} {
+  if (!file?.buffer?.length) throw new BadRequestException('Attach a file first');
+  if (file.buffer.length > MESSAGE_FILE_MAX_SIZE) {
+    throw new BadRequestException('File too large (max 5 MB)');
+  }
+  const declared = (file.mimeType ?? '').split(';')[0].trim().toLowerCase();
+  if (!MESSAGE_FILE_ALLOWED.has(declared)) {
+    throw new BadRequestException(
+      'File type not allowed. Allowed: JPEG, PNG, WebP, PDF, DOCX, XLSX, TXT, CSV',
+    );
+  }
+  if (!declaredTypeMatchesBytes(declared, file.buffer)) {
+    throw new BadRequestException(`The file content does not match ${declared}`);
+  }
+  const sniffed = sniffDocumentType(file.buffer);
+  if (sniffed?.startsWith('image/')) {
+    if (!sniffImageType(file.buffer) || !imageSize(file.buffer)) {
+      throw new BadRequestException('The image header could not be read');
+    }
+  }
+  if (sniffed === 'text/plain' && looksLikeMarkup(file.buffer)) {
+    throw new BadRequestException('HTML/XML content is not allowed as a text file');
+  }
+  return {
+    buffer: file.buffer,
+    filename: file.filename,
+    mimeType: declared,
+  };
 }
 
 /**
@@ -788,6 +849,7 @@ export class MessagesService {
     const caption = (body.caption ?? '').trim();
     if (caption.length > 1024) throw new BadRequestException('A caption is limited to 1024 characters');
     if (!file?.buffer?.length) throw new BadRequestException('Attach a file first');
+    const safeFile = validateMessageFile(file);
 
     let chatId: string;
     let announcementId: string | null = null;
@@ -822,7 +884,7 @@ export class MessagesService {
       chatId = recipient.telegramChatId;
     }
 
-    const sent = await this.telegram.sendFile(chatId, file, { caption, replyToMessageId: quotedId });
+    const sent = await this.telegram.sendFile(chatId, safeFile, { caption, replyToMessageId: quotedId });
     if (!sent) throw new ServiceUnavailableException('Telegram did not accept the file');
 
     const row = await this.prisma.telegramInboundMessage.create({
@@ -835,7 +897,7 @@ export class MessagesService {
         kind: sent.kind,
         text: caption || null,
         photoFileId: sent.kind === 'PHOTO' ? sent.fileId : null,
-        documentName: sent.kind === 'DOCUMENT' ? file.filename : null,
+        documentName: sent.kind === 'DOCUMENT' ? safeFile.filename : null,
         announcementId,
         handledBy,
         direction: 'OUT',
@@ -851,7 +913,7 @@ export class MessagesService {
       action: 'MESSAGE_FILE_SENT',
       module: 'MESSAGES',
       recordId: row.id,
-      newValue: { chatId, kind: sent.kind, fileName: file.filename, inReplyTo: body.replyToId ?? null, hasCaption: !!caption },
+      newValue: { chatId, kind: sent.kind, fileName: safeFile.filename, inReplyTo: body.replyToId ?? null, hasCaption: !!caption },
     });
     return { id: row.id };
   }

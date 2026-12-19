@@ -132,7 +132,7 @@ export class InventoryController {
   @RequirePermissions(PERMISSIONS.INVENTORY_MANAGE)
   @Post('items/:id/image')
   @ApiConsumes('multipart/form-data')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
   setImage(@Req() req, @Param('id') id: string, @UploadedFile() file: Express.Multer.File | undefined) {
     return this.inventory.setImage(id, file, this.actor(req));
   }

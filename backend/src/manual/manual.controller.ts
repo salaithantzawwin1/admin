@@ -140,7 +140,7 @@ export class ManualController {
   @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
   @Post('manage/sections/:slug/screenshot')
   @ApiConsumes('multipart/form-data')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
   uploadScreenshot(@Req() req, @Param('slug') slug: string, @UploadedFile() file: Express.Multer.File | undefined) {
     if (!file) throw new BadRequestException('No file provided');
     return this.manual.uploadScreenshot(slug, file, this.actor(req));

@@ -8,7 +8,7 @@
  * Run:  cd backend && node -r ts-node/register/transpile-only test/messages-send.test.ts
  */
 const assert = require('assert');
-const { MessagesService } = require('../src/messages/messages.service');
+const { MessagesService, validateMessageFile } = require('../src/messages/messages.service');
 const { MessagesController } = require('../src/messages/messages.controller');
 const { PERMISSIONS_KEY } = require('../src/auth/permissions.guard');
 const { PERMISSIONS } = require('../src/auth/permissions');
@@ -193,6 +193,87 @@ async function main() {
       [PERMISSIONS.MESSAGES_REPLY],
       'the write route needs messages.reply',
     );
+  });
+
+  // ----- Messages file uploads: magic bytes + allowlist (Phase 1 regression) -----
+  const PNG = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(PNG, 0);
+  PNG.write('IHDR', 12, 'ascii');
+  PNG.writeUInt32BE(10, 16);
+  PNG.writeUInt32BE(10, 20);
+  const ZIP = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(16, 0)]);
+
+  function makeFileWorld() {
+    const calls: { sentFiles: any[]; created: any[]; audited: any[] } = { sentFiles: [], created: [], audited: [] };
+    const prisma: any = {
+      driver: { findUnique: async (a: any) => (a.where.id === DRIVER.id ? DRIVER : null) },
+      user: { findUnique: async (a: any) => (a.where.id === USER.id ? USER : null) },
+      telegramInboundMessage: {
+        create: async (a: any) => {
+          calls.created.push(a.data);
+          return { id: 'row-file' };
+        },
+      },
+    };
+    const telegram: any = {
+      sendFile: async (chatId: string, file: any, opts: any) => {
+        calls.sentFiles.push({ chatId, file, opts });
+        return { messageId: 77, fileId: 'tg-file', kind: file.mimeType.startsWith('image/') ? 'PHOTO' : 'DOCUMENT' };
+      },
+    };
+    const audit: any = { log: async (entry: any) => calls.audited.push(entry) };
+    return { svc: new MessagesService(prisma, telegram, audit), calls };
+  }
+
+  await test('Messages upload rejects disguised files, archives and HTML text before Telegram', async () => {
+    const cases: { name: string; file: { buffer: Buffer; filename: string; mimeType: string }; why: RegExp }[] = [
+      { name: 'EXE claimed as JPEG', file: { buffer: Buffer.from('MZ\x90\x00fake exe'), filename: 'a.jpg', mimeType: 'image/jpeg' }, why: /does not match/ },
+      { name: 'PNG claimed as JPEG', file: { buffer: PNG, filename: 'a.jpg', mimeType: 'image/jpeg' }, why: /does not match/ },
+      { name: 'HTML claimed as PNG', file: { buffer: Buffer.from('<html><script>alert(1)</script></html>'), filename: 'a.png', mimeType: 'image/png' }, why: /does not match/ },
+      { name: 'ZIP is not on the allowlist', file: { buffer: ZIP, filename: 'a.zip', mimeType: 'application/zip' }, why: /not allowed/ },
+      { name: 'GIF is not on the allowlist', file: { buffer: Buffer.from('GIF89a' + '\x00'.repeat(20)), filename: 'a.gif', mimeType: 'image/gif' }, why: /not allowed/ },
+      { name: 'HTML hidden as plain text', file: { buffer: Buffer.from('<!doctype html><html><script>alert(1)</script></html>'), filename: 'a.txt', mimeType: 'text/plain' }, why: /HTML\/XML/ },
+      { name: 'fake PDF', file: { buffer: Buffer.from('not a pdf at all'), filename: 'a.pdf', mimeType: 'application/pdf' }, why: /does not match/ },
+    ];
+    for (const c of cases) {
+      const { calls, svc } = makeFileWorld();
+      await assert.rejects(
+        () => svc.sendFile(c.file, { driverId: DRIVER.id, caption: 'test' }, REPLIER),
+        (e: any) => e instanceof BadRequestException && c.why.test(e.message),
+        c.name,
+      );
+      assert.deepStrictEqual(calls, { sentFiles: [], created: [], audited: [] }, `${c.name}: nothing sent, stored or audited`);
+    }
+  });
+
+  await test('Messages upload accepts only sniffed allowlisted types and passes the checked MIME on', async () => {
+    const cases: { name: string; buffer: Buffer; filename: string; mimeType: string }[] = [
+      { name: 'PNG photo', buffer: PNG, filename: 'photo.png', mimeType: 'image/png' },
+      { name: 'PDF', buffer: Buffer.from('%PDF-1.7\nhello'), filename: 'doc.pdf', mimeType: 'application/pdf' },
+      { name: 'DOCX', buffer: ZIP, filename: 'doc.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+      { name: 'plain text', buffer: Buffer.from('hello\nworld'), filename: 'note.txt', mimeType: 'text/plain' },
+      { name: 'CSV', buffer: Buffer.from('a,b\n1,2'), filename: 'list.csv', mimeType: 'text/csv' },
+    ];
+    for (const c of cases) {
+      const { calls, svc } = makeFileWorld();
+      const result = validateMessageFile({ buffer: c.buffer, filename: c.filename, mimeType: c.mimeType });
+      assert.strictEqual(result.mimeType, c.mimeType, `${c.name}: canonical MIME`);
+      await svc.sendFile({ buffer: c.buffer, filename: c.filename, mimeType: c.mimeType }, { driverId: DRIVER.id }, REPLIER);
+      assert.strictEqual(calls.sentFiles.length, 1, `${c.name}: reaches Telegram once`);
+      assert.strictEqual(calls.sentFiles[0].file.mimeType, c.mimeType, `${c.name}: checked MIME passed on`);
+      assert.strictEqual(calls.created.length, 1, `${c.name}: outbound row stored once`);
+      assert.strictEqual(calls.audited[0].action, 'MESSAGE_FILE_SENT');
+    }
+  });
+
+  await test('Messages upload rejects a file larger than 5 MB', async () => {
+    const { calls, svc } = makeFileWorld();
+    const big = Buffer.alloc(5 * 1024 * 1024 + 1, 0x61);
+    await assert.rejects(
+      () => svc.sendFile({ buffer: big, filename: 'big.txt', mimeType: 'text/plain' }, { driverId: DRIVER.id }, REPLIER),
+      (e: any) => e instanceof BadRequestException && /too large/i.test(e.message),
+    );
+    assert.strictEqual(calls.sentFiles.length, 0);
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

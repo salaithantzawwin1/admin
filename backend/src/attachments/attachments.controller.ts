@@ -18,7 +18,7 @@ export class AttachmentsController {
   @Post('upload')
   @RequirePermissions(PERMISSIONS.ATTACHMENTS_USE)
   @ApiConsumes('multipart/form-data')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
   async upload(
     @UploadedFile() file: Express.Multer.File | undefined,
     @Req() req,
