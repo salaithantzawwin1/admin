@@ -119,7 +119,8 @@ function PreviewOverlay({
             <PdfPreview
               file={preview.file}
               name={preview.item.filename}
-              className="max-h-none overflow-visible border-0 bg-transparent p-0 sm:max-h-[75vh] sm:overflow-y-auto sm:rounded-lg sm:border sm:border-gray-200 sm:bg-gray-50 sm:p-2"
+              zoomable
+              className="max-h-none overflow-auto border-0 bg-transparent p-0 sm:max-h-[75vh] sm:rounded-lg sm:border sm:border-gray-200 sm:bg-gray-50 sm:p-2"
             />
           </div>
         ) : preview.url ? (
