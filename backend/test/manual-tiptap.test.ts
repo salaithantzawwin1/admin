@@ -75,6 +75,21 @@ const prisma: any = {
   check(missingNodes.length === 0, 'every allowed node exists in schema' + (missingNodes.length ? ': ' + missingNodes.join(', ') : ''));
   check(missingMarks.length === 0, 'every allowed mark exists in schema' + (missingMarks.length ? ': ' + missingMarks.join(', ') : ''));
 
+  const attrAllow = require('../src/manual/tiptap-validation').NODE_ATTRS;
+  const extraSchemaAttrs: string[] = [];
+  const missingSchemaAttrs: string[] = [];
+  for (const kind of ['nodes', 'marks']) {
+    const entries: any[] = Object.entries((schema as any)[kind]);
+    for (const [name, t] of entries) {
+      const schemaAttrs: string[] = Object.keys((t as any).spec.attrs || {});
+      const allowed: string[] = attrAllow[name] ? Array.from(attrAllow[name] as Set<string>) : [];
+      for (const a of schemaAttrs) if (!allowed.includes(a)) extraSchemaAttrs.push(name + '.' + a);
+      for (const a of allowed) if (!schemaAttrs.includes(a)) missingSchemaAttrs.push(name + '.' + a);
+    }
+  }
+  check(extraSchemaAttrs.length === 0, 'every schema node/mark attr is in the allow-list' + (extraSchemaAttrs.length ? ': ' + extraSchemaAttrs.join(', ') : ''));
+  check(missingSchemaAttrs.length === 0, 'every allow-list attr exists in schema' + (missingSchemaAttrs.length ? ': ' + missingSchemaAttrs.join(', ') : ''));
+
   console.log('\nConflict (optimistic lock)');
   let updateManyCalls = 0;
   const conflictPrisma: any = {

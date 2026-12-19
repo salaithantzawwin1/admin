@@ -16,14 +16,14 @@ export const ALLOWED_MARKS = new Set([
   'bold', 'italic', 'underline', 'strike', 'code', 'link',
 ]);
 
-const NODE_ATTRS: Record<string, Set<string>> = {
+export const NODE_ATTRS: Record<string, Set<string>> = {
   heading: new Set(['level']),
-  orderedList: new Set(['start']),
+  orderedList: new Set(['start', 'type']),
   codeBlock: new Set(['language']),
-  link: new Set(['href', 'target', 'rel']),
+  link: new Set(['href', 'target', 'rel', 'class', 'title']),
   image: new Set(['attachmentId', 'alt']),
-  tableCell: new Set(['colspan', 'rowspan', 'colwidth']),
-  tableHeader: new Set(['colspan', 'rowspan', 'colwidth']),
+  tableCell: new Set(['colspan', 'rowspan', 'colwidth', 'align']),
+  tableHeader: new Set(['colspan', 'rowspan', 'colwidth', 'align']),
 };
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -52,8 +52,9 @@ function validateMarks(marks: unknown): any[] {
       if (typeof href !== 'string' || !SAFE_HREF.test(href)) {
         throw new BadRequestException('link href must be http(s)://');
       }
-      if (attrs.target !== undefined && typeof attrs.target !== 'string') delete attrs.target;
-      if (attrs.rel !== undefined && typeof attrs.rel !== 'string') delete attrs.rel;
+      for (const k of ['target', 'rel', 'class', 'title']) {
+        if (attrs[k] !== undefined && typeof attrs[k] !== 'string') delete attrs[k];
+      }
     }
     out.push(Object.keys(attrs).length ? { type, attrs } : { type });
   }
@@ -88,6 +89,7 @@ async function validateNode(node: unknown, depth: number, sectionId: string, pri
       if (attrs.start !== undefined && (typeof attrs.start !== 'number' || attrs.start < 1)) {
         delete attrs.start;
       }
+      if (attrs.type !== undefined && (typeof attrs.type !== 'string' || !['1', 'a', 'A', 'i', 'I'].includes(attrs.type))) delete attrs.type;
     }
     if (type === 'codeBlock') {
       if (attrs.language !== undefined && typeof attrs.language !== 'string') delete attrs.language;
@@ -100,6 +102,7 @@ async function validateNode(node: unknown, depth: number, sectionId: string, pri
         if (!Array.isArray(attrs.colwidth)) delete attrs.colwidth;
         else attrs.colwidth = (attrs.colwidth as unknown[]).filter((n) => typeof n === 'number');
       }
+      if (attrs.align !== undefined && attrs.align !== 'left' && attrs.align !== 'center' && attrs.align !== 'right') delete attrs.align;
     }
     if (type === 'image') {
       const id = attrs.attachmentId;
