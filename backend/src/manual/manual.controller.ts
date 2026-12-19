@@ -17,7 +17,6 @@ class CreateSectionDto {
 class UpdateSectionDto {
   @IsOptional() @IsString() @MinLength(3) @MaxLength(200) titleEn?: string;
   @IsOptional() @IsString() @MaxLength(200) titleMm?: string;
-  @IsOptional() @IsString() @MaxLength(200000) bodyHtml?: string;
   @IsOptional() @IsObject() bodyJson?: Record<string, unknown>;
   @IsOptional() @IsInt() @Min(0) expectedLockVersion?: number;
   @IsOptional() @IsString() @MaxLength(500) keywords?: string;

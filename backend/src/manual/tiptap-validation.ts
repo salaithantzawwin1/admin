@@ -24,7 +24,7 @@ const NODE_ATTRS: Record<string, Set<string>> = {
   image: new Set(['attachmentId', 'alt']),
   tableCell: new Set(['colspan', 'rowspan', 'colwidth']),
   tableHeader: new Set(['colspan', 'rowspan', 'colwidth']),
-  textStyle: new Set(['color', 'fontFamily', 'fontSize']),
+  textStyle: new Set(['color', 'backgroundColor', 'fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'textDecoration', 'textTransform']),
 };
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -57,9 +57,9 @@ function validateMarks(marks: unknown): any[] {
       if (attrs.rel !== undefined && typeof attrs.rel !== 'string') delete attrs.rel;
     }
     if (type === 'textStyle') {
-      if (attrs.color !== undefined && typeof attrs.color !== 'string') delete attrs.color;
-      if (attrs.fontFamily !== undefined && typeof attrs.fontFamily !== 'string') delete attrs.fontFamily;
-      if (attrs.fontSize !== undefined && typeof attrs.fontSize !== 'string') delete attrs.fontSize;
+      for (const k of Object.keys(attrs)) {
+        if (typeof attrs[k] !== 'string') delete attrs[k];
+      }
     }
     out.push(Object.keys(attrs).length ? { type, attrs } : { type });
   }

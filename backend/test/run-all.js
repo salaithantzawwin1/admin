@@ -123,6 +123,7 @@ const SUITES = [
   'telegram-meeting-request',
   'manual',
   'manual-tiptap',
+  'tiptap-extensions-drift',
   // Unlisted until now, both pure unit suites: sequential department heads
   // (the 24 h handoff clock) and the Ready/Back car_trips mirror. Added
   // 2026-12-10 with the rest of the directory sweep.

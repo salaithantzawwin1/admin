@@ -4,6 +4,10 @@ import { Image } from '@tiptap/extension-image';
 
 const UUID_RE = /\/api\/attachments\/([0-9a-fA-F-]{36})\/download/;
 
+/**
+ * Image node that stores only an attachment id. No URL, ticket or Base64 is
+ * ever persisted; the src is rebuilt from the id at render time.
+ */
 export const AttachmentImage = Image.extend({
   name: 'image',
   addAttributes() {
@@ -29,6 +33,10 @@ export const AttachmentImage = Image.extend({
   },
 });
 
+/**
+ * Single extension list shared (as a copy) with the frontend. Keep in sync:
+ * backend is canonical; CI hash-checks node/mark/attribute names.
+ */
 export function createExtensions() {
   return [
     StarterKit.configure({

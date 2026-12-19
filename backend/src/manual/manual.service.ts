@@ -312,7 +312,7 @@ export class ManualService {
   /** Save one page. Body is sanitized; screenshots are the only allowed images. */
   async update(
     slug: string,
-    dto: { titleEn?: string; titleMm?: string; bodyHtml?: string; bodyJson?: Record<string, unknown>; expectedLockVersion?: number; status?: string; keywords?: string; markChecked?: boolean },
+    dto: { titleEn?: string; titleMm?: string; bodyJson?: Record<string, unknown>; expectedLockVersion?: number; status?: string; keywords?: string; markChecked?: boolean },
     actor: Actor,
   ) {
     const before = await this.prisma.manualSection.findUnique({ where: { slug } });
@@ -325,40 +325,33 @@ export class ManualService {
     }
     if (dto.titleMm !== undefined) data.titleMm = dto.titleMm.trim() || null;
 
-    // New Tiptap path: client sends bodyJson. Backend validates, generates HTML,
+    // Tiptap path: client sends bodyJson. Backend validates, generates HTML,
     // sanitizes, and stores both. Client bodyHtml is never trusted.
-    let newBodyJson: any = undefined;
     let newBodyHtml: string | undefined = undefined;
     if (dto.bodyJson !== undefined) {
-      newBodyJson = await validateBodyJson(dto.bodyJson, before.id, this.prisma);
+      const newBodyJson = await validateBodyJson(dto.bodyJson, before.id, this.prisma);
       const generated = generateHTML(newBodyJson, createExtensions());
-      const shots = /<img\b/i.test(generated)
-        ? await this.prisma.attachment.findMany({ where: { manualSectionId: before.id }, select: { id: true } })
-        : [];
+      // Attachment ids are already validated for ownership in validateBodyJson,
+      // so collect them from the doc instead of re-querying the DB.
+      const attachmentIds: string[] = [];
+      const walk = (n: any) => {
+        if (n && n.type === 'image' && n.attrs && typeof n.attrs.attachmentId === 'string') attachmentIds.push(n.attrs.attachmentId);
+        if (Array.isArray(n?.content)) n.content.forEach(walk);
+      };
+      walk(newBodyJson);
       newBodyHtml = sanitizeHtml(generated, {
         images: true, fonts: true, fontSizes: true, colors: true, tables: true,
-        attachmentIds: shots.map((s) => s.id),
+        attachmentIds,
       });
       data.bodyJson = newBodyJson;
       data.bodyHtml = newBodyHtml;
-    } else if (dto.bodyHtml !== undefined) {
-      // Legacy path: keep existing behaviour during transition.
-      const shots = /<img\b/i.test(dto.bodyHtml)
-        ? await this.prisma.attachment.findMany({ where: { manualSectionId: before.id }, select: { id: true } })
-        : [];
-      data.bodyHtml = sanitizeHtml(dto.bodyHtml, {
-        images: true, fonts: true, fontSizes: true, colors: true, tables: true,
-        attachmentIds: shots.map((s) => s.id),
-      });
     }
 
     if (dto.keywords !== undefined) data.keywords = dto.keywords.trim() || null;
     if (dto.status !== undefined) data.status = dto.status === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT';
     if (dto.markChecked) data.lastCheckedAt = new Date();
 
-    const bodyChanged = newBodyHtml !== undefined
-      ? newBodyHtml !== before.bodyHtml
-      : (dto.bodyHtml !== undefined && data.bodyHtml !== before.bodyHtml);
+    const bodyChanged = newBodyHtml !== undefined && newBodyHtml !== before.bodyHtml;
     const changed =
       (dto.titleEn !== undefined && dto.titleEn.trim() !== before.titleEn) ||
       (dto.titleMm !== undefined && (dto.titleMm.trim() || null) !== (before.titleMm ?? null)) ||
@@ -378,36 +371,26 @@ export class ManualService {
       });
     }
 
-    const useLock = dto.expectedLockVersion !== undefined;
     const expected = dto.expectedLockVersion ?? before.lockVersion;
-
-    let after: any;
-    if (useLock) {
-      const result = await this.prisma.manualSection.updateMany({
-        where: { slug, lockVersion: expected },
-        data: { ...data, lockVersion: { increment: 1 } },
-      });
-      if (result.count === 0) {
-        const current = await this.prisma.manualSection.findUnique({ where: { slug } });
-        throw new HttpException(
-          {
-            message: 'Conflict: the page was modified by someone else. Reload and retry.',
-            currentLockVersion: current?.lockVersion ?? null,
-            bodyJson: current?.bodyJson ?? null,
-            bodyHtml: current?.bodyHtml ?? null,
-            updatedAt: current?.updatedAt ?? null,
-            updatedByName: current?.updatedByName ?? null,
-          },
-          409,
-        );
-      }
-      after = await this.prisma.manualSection.findUnique({ where: { slug } });
-    } else {
-      after = await this.prisma.manualSection.update({
-        where: { slug },
-        data: { ...data, lockVersion: { increment: 1 } },
-      });
+    const result = await this.prisma.manualSection.updateMany({
+      where: { slug, lockVersion: expected },
+      data: { ...data, lockVersion: { increment: 1 } },
+    });
+    if (result.count === 0) {
+      const current = await this.prisma.manualSection.findUnique({ where: { slug } });
+      throw new HttpException(
+        {
+          message: 'Conflict: the page was modified by someone else. Reload and retry.',
+          currentLockVersion: current?.lockVersion ?? null,
+          bodyJson: current?.bodyJson ?? null,
+          bodyHtml: current?.bodyHtml ?? null,
+          updatedAt: current?.updatedAt ?? null,
+          updatedByName: current?.updatedByName ?? null,
+        },
+        409,
+      );
     }
+    const after: any = await this.prisma.manualSection.findUnique({ where: { slug } });
 
     await this.audit.log({
       userId: actor.userId, username: actor.username,
