@@ -96,6 +96,7 @@ const EMAIL_TYPE_OPTIONS: { value: string; label: string }[] = [
   { value: 'ANNOUNCEMENT', label: 'Announcement' },
   { value: 'VEHICLE_DOC_EXPIRY', label: 'Vehicle document expiry' },
   { value: 'LICENSE_EXPIRY', label: 'Licence expiry' },
+  { value: 'CLAMAV_ALERT', label: 'ClamAV health alert' },
 ];
 
 const EMAIL_STATUS_TONE: Record<string, 'green' | 'red' | 'blue' | 'gray'> = {

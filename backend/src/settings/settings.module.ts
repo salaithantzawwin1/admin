@@ -5,11 +5,12 @@ import { HolidaysService } from './holidays.service';
 import { TimetableService } from './timetable.service';
 import { TelegramConfigService } from './telegram-config.service';
 import { ClamavHealthService } from './clamav-health.service';
+import { ClamavAlertsService } from './clamav-alerts.service';
 import { SettingsController } from './settings.controller';
 
 @Module({
   imports: [forwardRef(() => TelegramModule)],
-  providers: [LdapService, HolidaysService, TimetableService, TelegramConfigService, ClamavHealthService],
+  providers: [LdapService, HolidaysService, TimetableService, TelegramConfigService, ClamavHealthService, ClamavAlertsService],
   controllers: [SettingsController],
   exports: [LdapService, HolidaysService, TimetableService],
 })

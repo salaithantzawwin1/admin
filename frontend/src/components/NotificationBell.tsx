@@ -54,6 +54,7 @@ const TYPE_META: Record<string, { icon: NavIconName; cls: string }> = {
   // telegram / announcements
   TELEGRAM_JOIN_REQUESTED: { icon: 'users', cls: 'bg-purple-100 text-purple-600' },
   TELEGRAM_MIRROR_FAILURE: { icon: 'bell', cls: 'bg-red-100 text-red-600' },
+  CLAMAV_ALERT: { icon: 'bell', cls: 'bg-red-100 text-red-600' },
   ANNOUNCEMENT: { icon: 'megaphone', cls: 'bg-amber-100 text-amber-700' },
   REMINDER: { icon: 'clock', cls: 'bg-amber-100 text-amber-600' },
   // procurement completion (P3-6 / Spec §17): the requester's PR finished receiving

@@ -437,6 +437,9 @@ enum NotificationType {
   /// P3-6 (Spec §17): the requester's PR finished receiving — one summary
   /// notice carrying the asset tags and the GRN/PO links
   PR_COMPLETED
+  /// ClamAV definitions are stale (>48h) or the scanner is unavailable —
+  /// alert to active ADMINISTRATION / SYSTEM_ADMIN users
+  CLAMAV_ALERT
 }
 
 enum RequestDocType {
