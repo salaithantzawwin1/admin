@@ -6,13 +6,13 @@ const SAFE_HREF = /^https?:\/\/[^\\s"'<>`]+$/i;
 const MAX_DEPTH = 20;
 const MAX_CHARS = 500_000;
 
-const ALLOWED_NODES = new Set([
+export const ALLOWED_NODES = new Set([
   'doc', 'paragraph', 'heading', 'text', 'hardBreak',
   'bulletList', 'orderedList', 'listItem', 'blockquote', 'codeBlock', 'horizontalRule',
   'table', 'tableRow', 'tableHeader', 'tableCell', 'image',
 ]);
 
-const ALLOWED_MARKS = new Set([
+export const ALLOWED_MARKS = new Set([
   'bold', 'italic', 'underline', 'strike', 'code', 'link',
 ]);
 

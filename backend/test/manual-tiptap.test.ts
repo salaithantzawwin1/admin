@@ -66,6 +66,15 @@ const prisma: any = {
   const html = generateHTML(valid, createExtensions());
   check(typeof html === 'string' && html.includes('hi'), 'generateHTML produces html');
 
+  console.log('Validation allow-list vs schema');
+  const { ALLOWED_NODES, ALLOWED_MARKS } = require('../src/manual/tiptap-validation');
+  const { getSchema } = require('@tiptap/core');
+  const schema = getSchema(createExtensions());
+  const missingNodes = [...ALLOWED_NODES].filter((t: string) => !schema.nodes[t]);
+  const missingMarks = [...ALLOWED_MARKS].filter((t: string) => !schema.marks[t]);
+  check(missingNodes.length === 0, 'every allowed node exists in schema' + (missingNodes.length ? ': ' + missingNodes.join(', ') : ''));
+  check(missingMarks.length === 0, 'every allowed mark exists in schema' + (missingMarks.length ? ': ' + missingMarks.join(', ') : ''));
+
   console.log('\nConflict (optimistic lock)');
   let updateManyCalls = 0;
   const conflictPrisma: any = {
