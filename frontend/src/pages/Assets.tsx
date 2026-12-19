@@ -50,6 +50,8 @@ interface AssetRow {
   specs?: Record<string, string> | null;
   category?: { id: string; name: string; specFields?: SpecField[] | null } | null;
   location?: { id: string; name: string } | null;
+  /** P9 — live peripherals attached to this asset (count for transfer dialogs) */
+  attachedAccessoryCount?: number;
   /** the asset's own picture — the backend never exposes the stored file name */
   photo?: { mimeType?: string | null; size?: number | null; updatedAt?: string | null } | null;
 }
@@ -441,6 +443,26 @@ const emptyForm = {
   status: 'ACTIVE', disposalNote: '', wipedAt: '', specs: {} as Record<string, string>,
 };
 
+/** P9 — shared checkbox for moving a parent's attached peripherals along with it. */
+function IncludePeripheralsToggle({
+  checked, onChange, label, hint,
+}: { checked: boolean; onChange: (checked: boolean) => void; label: string; hint: string }) {
+  return (
+    <label className="flex items-start gap-2 rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700">
+      <input
+        type="checkbox"
+        className="mt-0.5 h-4 w-4"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span>
+        {label}
+        <span className="block text-xs text-gray-500">{hint}</span>
+      </span>
+    </label>
+  );
+}
+
 export default function Assets() {
   const currency = usePrCurrency();
   const canManage = hasPermission('assets.manage');
@@ -473,10 +495,10 @@ export default function Assets() {
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [savingForm, setSavingForm] = useState(false);
   const [detail, setDetail] = useState<AssetDetail | null>(null);
-  const [transfer, setTransfer] = useState<{ id: string; name: string; toLocationId: string; custodian: string; custodianUserId: string; note: string } | null>(null);
+  const [transfer, setTransfer] = useState<{ id: string; name: string; toLocationId: string; custodian: string; custodianUserId: string; note: string; includeAccessories: boolean; hasAccessories: boolean } | null>(null);
   // §11.1 bulk assign: checkbox selection on the register + its dialog
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [bulkAssign, setBulkAssign] = useState<{ custodian: string; custodianUserId: string; locationId: string; note: string } | null>(null);
+  const [bulkAssign, setBulkAssign] = useState<{ custodian: string; custodianUserId: string; locationId: string; note: string; includeAccessories: boolean; hasAccessories: boolean } | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [verifyBusy, setVerifyBusy] = useState(false);
   const [toDelete, setToDelete] = useState<AssetRow | null>(null);
@@ -911,6 +933,7 @@ export default function Assets() {
           custodianUserId: bulkAssign.custodian ? (bulkAssign.custodianUserId || undefined) : undefined,
           locationId: bulkAssign.locationId || undefined,
           note: bulkAssign.note || undefined,
+          includeAccessories: bulkAssign.includeAccessories || undefined,
         },
       });
       setBulkAssign(null);
@@ -949,6 +972,7 @@ export default function Assets() {
           custodian: transfer.custodian || undefined,
           custodianUserId: transfer.custodian ? (transfer.custodianUserId || undefined) : undefined,
           note: transfer.note || undefined,
+          includeAccessories: transfer.includeAccessories || undefined,
         },
       });
       setTransfer(null);
@@ -1192,7 +1216,11 @@ export default function Assets() {
           {selected.size > 0 && (
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-gray-500">{selected.size} selected</span>
-              <Button onClick={() => { setError(null); setBulkAssign({ custodian: '', custodianUserId: '', locationId: '', note: '' }); }}>
+              <Button onClick={() => {
+                setError(null);
+                const hasAccessories = rows.some((r) => selected.has(r.id) && (r.attachedAccessoryCount ?? 0) > 0);
+                setBulkAssign({ custodian: '', custodianUserId: '', locationId: '', note: '', includeAccessories: false, hasAccessories });
+              }}>
                 Assign selected ({selected.size})
               </Button>
               <Button variant="ghost" onClick={() => setSelected(new Set())}>Clear</Button>
@@ -1253,7 +1281,7 @@ export default function Assets() {
                 {canManage && a.status !== 'DISPOSED' && (
                   <IconButton
                     label="Transfer to another location / custodian"
-                    onClick={() => setTransfer({ id: a.id, name: a.name, toLocationId: a.location?.id ?? '', custodian: a.custodian ?? '', custodianUserId: a.custodianUserId ?? '', note: '' })}
+                    onClick={() => setTransfer({ id: a.id, name: a.name, toLocationId: a.location?.id ?? '', custodian: a.custodian ?? '', custodianUserId: a.custodianUserId ?? '', note: '', includeAccessories: false, hasAccessories: (a.attachedAccessoryCount ?? 0) > 0 })}
                   ><IconTransfer /></IconButton>
                 )}
                 {canManage && a.status === 'DISPOSED' && (
@@ -2201,6 +2229,14 @@ export default function Assets() {
               <label className="block text-xs font-medium text-gray-500 mb-1">Note</label>
               <Input value={bulkAssign.note} onChange={(e) => setBulkAssign({ ...bulkAssign, note: e.target.value })} placeholder="e.g. Handover to new user" />
             </div>
+            {bulkAssign.hasAccessories && (
+              <IncludePeripheralsToggle
+                checked={bulkAssign.includeAccessories}
+                onChange={(checked) => setBulkAssign({ ...bulkAssign, includeAccessories: checked })}
+                label="Also assign attached peripherals"
+                hint="Moves peripherals attached to the selected assets to the same location and custodian."
+              />
+            )}
           </div>
           <div className="flex justify-end gap-2 mt-4">
             <Button variant="ghost" onClick={() => { setBulkAssign(null); setError(null); }}>Cancel</Button>
@@ -2240,6 +2276,14 @@ export default function Assets() {
               <label className="block text-xs font-medium text-gray-500 mb-1">Note</label>
               <Input value={transfer.note} onChange={(e) => setTransfer({ ...transfer, note: e.target.value })} placeholder="Reason for the move" />
             </div>
+            {transfer.hasAccessories && (
+              <IncludePeripheralsToggle
+                checked={transfer.includeAccessories}
+                onChange={(checked) => setTransfer({ ...transfer, includeAccessories: checked })}
+                label="Also transfer attached peripherals"
+                hint="Moves the attached peripherals to the same location and custodian."
+              />
+            )}
           </div>
           <div className="flex justify-end gap-2 mt-4">
             <Button variant="ghost" onClick={() => setTransfer(null)}>Cancel</Button>

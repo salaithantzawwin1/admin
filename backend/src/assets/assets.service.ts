@@ -171,9 +171,19 @@ export class AssetsService {
     const rows = await this.prisma.asset.findMany({
       where,
       orderBy: { assetCode: 'asc' },
-      include: { category: true, location: true, department: { select: { id: true, name: true } } },
+      include: {
+        category: true,
+        location: true,
+        department: { select: { id: true, name: true } },
+        // P9 — lets the transfer/bulk dialog offer "also move attached peripherals"
+        // only when the asset actually has a live peripheral link.
+        _count: { select: { attachedAccessories: { where: { detachedAt: null } } } },
+      },
     });
-    return rows.map((r) => this.withPhoto(r));
+    return rows.map(({ _count, ...r }) => this.withPhoto({
+      ...r,
+      attachedAccessoryCount: _count?.attachedAccessories ?? 0,
+    }));
   }
 
   /**
@@ -617,13 +627,49 @@ export class AssetsService {
     return updated;
   }
 
+  /** P9 — active peripherals attached to the given parent asset(s). */
+  private async attachedPeripherals(parentIds: string[]) {
+    if (!parentIds.length) return [];
+    const links = await this.prisma.assetAccessory.findMany({
+      where: { parentAssetId: { in: parentIds }, detachedAt: null },
+      include: {
+        accessory: {
+          select: { id: true, assetCode: true, status: true, locationId: true, custodian: true },
+        },
+      },
+    });
+    const seen = new Set<string>();
+    const out: { id: string; assetCode: string; status: string; locationId: string | null; custodian: string | null }[] = [];
+    for (const link of links) {
+      const accessory = link.accessory;
+      if (!accessory || seen.has(accessory.id)) continue;
+      seen.add(accessory.id);
+      out.push(accessory);
+    }
+    return out;
+  }
+
+  /** P9 — refuse a set move before any write if an attached peripheral is disposed/lost. */
+  private assertTransferablePeripherals(peripherals: { assetCode: string; status: string }[]) {
+    const blocked = peripherals.filter((a) => a.status === 'DISPOSED' || a.status === 'LOST');
+    if (blocked.length) {
+      throw new BadRequestException(
+        `Cannot transfer attached peripheral(s): ${blocked.map((a) => `${a.assetCode} (${a.status})`).join(', ')}`,
+      );
+    }
+  }
+
   /** §40 transfer — location + custody in one auditable move. */
-  async transfer(id: string, data: { toLocationId?: string; custodian?: string | null; custodianUserId?: string | null; note?: string }, actor: Actor) {
+  async transfer(id: string, data: { toLocationId?: string; custodian?: string | null; custodianUserId?: string | null; note?: string; includeAccessories?: boolean }, actor: Actor) {
     const asset = await this.prisma.asset.findUnique({ where: { id } });
     if (!asset) throw new NotFoundException('Asset not found');
     if (asset.status === 'DISPOSED') throw new BadRequestException('A disposed asset cannot be transferred');
     if (asset.status === 'LOST') throw new BadRequestException('A lost asset cannot be transferred — mark it FOUND first');
     if (data.toLocationId && data.toLocationId !== asset.locationId) await this.assertRefs(undefined, data.toLocationId);
+    // P9 — a desktop set moves together: validate its live peripherals first so
+    // a refused set leaves the parent untouched.
+    const peripherals = data.includeAccessories ? await this.attachedPeripherals([id]) : [];
+    this.assertTransferablePeripherals(peripherals);
     let nextCustodian: string | null | undefined = undefined;
     let nextCustodianUserId: string | null | undefined = undefined;
     if (data.custodianUserId) {
@@ -662,11 +708,52 @@ export class AssetsService {
       oldValue: { locationId: asset.locationId, custodian: asset.custodian },
       newValue: { locationId: updated.locationId, custodian: updated.custodian },
     });
+    // P9 — each attached peripheral gets its own TRANSFER movement + audit log,
+    // with the same destination location/custodian as the parent.
+    for (const peripheral of peripherals) {
+      await this.transferAttached(
+        peripheral,
+        { locationId: updated.locationId, custodian: updated.custodian, custodianUserId: updated.custodianUserId },
+        asset.assetCode,
+        data.note?.trim(),
+        actor,
+      );
+    }
+    return updated;
+  }
+
+  /** P9 — move one already-validated peripheral with its parent, copying the
+   *  parent's final destination verbatim (including a legacy custodian name). */
+  private async transferAttached(
+    peripheral: { id: string; locationId: string | null; custodian: string | null },
+    target: { locationId: string | null; custodian: string | null; custodianUserId: string | null },
+    parentCode: string,
+    note: string | undefined,
+    actor: Actor,
+  ) {
+    const updated = await this.prisma.asset.update({
+      where: { id: peripheral.id },
+      data: {
+        locationId: target.locationId ?? peripheral.locationId,
+        custodian: target.custodian,
+        custodianUserId: target.custodianUserId,
+      },
+      include: { location: true },
+    });
+    await this.move(peripheral.id, 'TRANSFER', peripheral.locationId, updated.locationId,
+      note || `Transferred with ${parentCode}`, actor,
+      { fromCustodian: peripheral.custodian, toCustodian: updated.custodian });
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'ASSET_TRANSFERRED', module: 'ASSETS', recordId: peripheral.id,
+      oldValue: { locationId: peripheral.locationId, custodian: peripheral.custodian },
+      newValue: { locationId: updated.locationId, custodian: updated.custodian },
+    });
     return updated;
   }
 
   /** §11.1 bulk assign — one transfer per asset, all checked before any write. */
-  async bulkAssign(data: { assetIds?: string[]; custodian?: string; custodianUserId?: string | null; locationId?: string; note?: string }, actor: Actor) {
+  async bulkAssign(data: { assetIds?: string[]; custodian?: string; custodianUserId?: string | null; locationId?: string; note?: string; includeAccessories?: boolean }, actor: Actor) {
     const ids = [...new Set((data.assetIds ?? []).map((x) => String(x ?? '').trim()).filter(Boolean))];
     if (!ids.length) throw new BadRequestException('Pick at least one asset');
     if (ids.length > 500) throw new BadRequestException('Too many assets in one assign (max 500)');
@@ -682,22 +769,30 @@ export class AssetsService {
     if (blocked.length) {
       throw new BadRequestException(`Cannot assign ${blocked.map((a) => `${a.assetCode} (${a.status})`).join(', ')}`);
     }
-    const updatedIds: string[] = [];
+    // P9 — expand the set with live peripherals of selected parents (deduped
+    // when the peripheral was also selected), validating all before any write.
+    const peripherals = data.includeAccessories ? await this.attachedPeripherals(ids) : [];
+    this.assertTransferablePeripherals(peripherals);
+    const coveredByParent = new Set(peripherals.map((p) => p.id));
+    const updatedIds = new Set<string>(ids);
+    for (const p of peripherals) updatedIds.add(p.id);
     for (const a of assets) {
+      if (coveredByParent.has(a.id)) continue;
       await this.transfer(a.id, {
         toLocationId: data.locationId || undefined,
         custodian: custodian ?? undefined,
         custodianUserId: assigned?.userId ?? undefined,
         note: data.note?.trim() || undefined,
+        includeAccessories: data.includeAccessories === true,
       }, actor);
-      updatedIds.push(a.id);
     }
+    const resultIds = [...updatedIds];
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'ASSET_BULK_ASSIGNED', module: 'ASSETS',
-      newValue: { count: updatedIds.length, assetIds: updatedIds, custodian, locationId: data.locationId || null, note: data.note?.trim() || null },
+      newValue: { count: resultIds.length, assetIds: resultIds, custodian, locationId: data.locationId || null, note: data.note?.trim() || null, includeAccessories: data.includeAccessories === true },
     });
-    return { updated: updatedIds.length, assetIds: updatedIds };
+    return { updated: resultIds.length, assetIds: resultIds };
   }
 
   /** P7 stock-take — mark the asset physically seen (QR scan). */

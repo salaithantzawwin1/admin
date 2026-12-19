@@ -105,6 +105,8 @@ export class AssetTransferDto {
   @IsOptional() @IsString() @MaxLength(160) custodian?: string | null;
   @IsOptional() @IsString() @IsUUID() custodianUserId?: string | null;
   @IsOptional() @IsString() @MaxLength(300) note?: string;
+  /** P9 — also move live peripherals attached to this parent asset. */
+  @IsOptional() @IsBoolean() includeAccessories?: boolean;
 }
 
 /** §11.1 bulk assign — custodian and/or location applied to many assets. */
@@ -114,6 +116,8 @@ export class AssetBulkAssignDto {
   @IsOptional() @IsString() @IsUUID() custodianUserId?: string | null;
   @IsOptional() @IsUUID() locationId?: string;
   @IsOptional() @IsString() @MaxLength(300) note?: string;
+  /** P9 — also move live peripherals attached to selected parent assets. */
+  @IsOptional() @IsBoolean() includeAccessories?: boolean;
 }
 
 /** P7 stock-take verification (QR scan). */

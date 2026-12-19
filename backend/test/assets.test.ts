@@ -154,6 +154,9 @@ function makeEnv(opts: {
     ...(include?.costs
       ? { costs: assetCosts.filter((c) => c.assetId === row.id).sort((a, b) => +new Date(b.date) - +new Date(a.date)) }
       : {}),
+    ...(include?._count
+      ? { _count: { attachedAccessories: accessoryLinks.filter((l) => l.parentAssetId === row.id && l.detachedAt == null).length } }
+      : {}),
   });
 
   const prisma: any = {
@@ -256,6 +259,38 @@ function makeEnv(opts: {
         if (!link) return null;
         const parent = assets.get(link.parentAssetId);
         return { ...link, ...(include?.parent ? { parent: parent ? { assetCode: parent.assetCode } : null } : {}) };
+      },
+      findMany: async ({ where, include }: any) => {
+        const filter = (l: any) => {
+          if (where?.detachedAt !== undefined && l.detachedAt !== where.detachedAt) return false;
+          if (where?.parentAssetId !== undefined) {
+            const p = where.parentAssetId;
+            if (p && typeof p === 'object' && Array.isArray(p.in)) {
+              if (!p.in.includes(l.parentAssetId)) return false;
+            } else if (l.parentAssetId !== p) return false;
+          }
+          if (where?.accessoryAssetId !== undefined && l.accessoryAssetId !== where.accessoryAssetId) return false;
+          return true;
+        };
+        return accessoryLinks.filter(filter).map((l) => {
+          const accessory = assets.get(l.accessoryAssetId);
+          return {
+            ...l,
+            ...(include?.accessory
+              ? {
+                accessory: accessory
+                  ? {
+                    id: accessory.id,
+                    assetCode: accessory.assetCode,
+                    status: accessory.status,
+                    locationId: accessory.locationId ?? null,
+                    custodian: accessory.custodian ?? null,
+                  }
+                  : null,
+              }
+              : {}),
+          };
+        });
       },
       findUnique: async ({ where, include }: any) => {
         const link = accessoryLinks.find((l) => l.id === where.id) ?? null;
@@ -451,6 +486,45 @@ async function main() {
     const disposed = await svc.create({ name: 'Old PC' }, ACTOR);
     await svc.update(disposed.id, { status: 'DISPOSED', disposalNote: 'Scrapped' }, ACTOR);
     await assert.rejects(() => svc.transfer(disposed.id, { toLocationId: 'loc-1' }, ACTOR), /disposed asset cannot be transferred/);
+  });
+
+  await test('P9 transfer: includeAccessories moves live peripherals to the same location+custodian', async () => {
+    const { svc, env } = makeSvc();
+    const desktop = await svc.create({ name: 'DTP Set', locationId: 'loc-1', custodian: 'U Aung' }, ACTOR);
+    const monitor = await svc.create({ name: 'Monitor 24', locationId: 'loc-1', custodian: 'U Aung' }, ACTOR);
+    const keyboard = await svc.create({ name: 'Keyboard', locationId: 'loc-1', custodian: 'U Aung' }, ACTOR);
+    await svc.attachAccessory(desktop.id, { accessoryAssetId: monitor.id }, ACTOR);
+    await svc.attachAccessory(desktop.id, { accessoryAssetId: keyboard.id }, ACTOR);
+    // without the flag the peripherals stay put
+    await svc.transfer(desktop.id, { toLocationId: 'loc-1', custodian: 'U Kyaw' }, ACTOR);
+    assert.strictEqual(env.assets.get(monitor.id).custodian, 'U Aung');
+    // with the flag all three move together (one TRANSFER per asset)
+    await svc.transfer(desktop.id, { toLocationId: 'loc-1', custodian: 'U Aung', note: 'Set move', includeAccessories: true }, ACTOR);
+    for (const id of [desktop.id, monitor.id, keyboard.id]) {
+      const row = env.assets.get(id);
+      assert.strictEqual(row.locationId, 'loc-1');
+      assert.strictEqual(row.custodian, 'U Aung');
+    }
+    const moves = env.movements.filter((m) => m.type === 'TRANSFER' && m.note === 'Set move');
+    assert.strictEqual(moves.length, 3, 'parent + 2 peripherals get TRANSFER movements');
+    assert.ok(moves.some((m) => m.assetId === monitor.id), 'monitor movement recorded');
+    assert.ok(moves.some((m) => m.assetId === keyboard.id), 'keyboard movement recorded');
+    // a disposed peripheral blocks the whole set before any write
+    await svc.update(keyboard.id, { status: 'DISPOSED', disposalNote: 'Dead' }, ACTOR);
+    const before = env.movements.length;
+    await assert.rejects(
+      () => svc.transfer(desktop.id, { toLocationId: 'loc-1', custodian: 'U Kyaw', includeAccessories: true }, ACTOR),
+      /Cannot transfer attached peripheral/,
+    );
+    assert.strictEqual(env.assets.get(desktop.id).custodian, 'U Aung', 'parent untouched when a peripheral blocks the set');
+    assert.strictEqual(env.movements.length, before, 'no partial set transfer');
+    // a legacy parent custodian still moves the set (peripherals copy the parent)
+    const legacyDesktop = await svc.create({ name: 'Legacy DTP', locationId: 'loc-1' }, ACTOR);
+    const legacyMouse = await svc.create({ name: 'Legacy Mouse', locationId: 'loc-1' }, ACTOR);
+    await svc.attachAccessory(legacyDesktop.id, { accessoryAssetId: legacyMouse.id }, ACTOR);
+    env.assets.get(legacyDesktop.id).custodian = 'Old Department';
+    await svc.transfer(legacyDesktop.id, { toLocationId: 'loc-1', includeAccessories: true }, ACTOR);
+    assert.strictEqual(env.assets.get(legacyMouse.id).custodian, 'Old Department');
   });
 
   console.log('\n== delete policy (§66) ==');
@@ -1346,6 +1420,43 @@ async function main() {
       () => svc.bulkAssign({ assetIds: [a.id], locationId: 'loc-missing' }, ACTOR),
       /Unknown location/,
     );
+  });
+
+  await test('P9 bulk assign: includeAccessories moves attached peripherals once and dedupes selected peripherals', async () => {
+    const { svc, env } = makeSvc();
+    const desktop = await svc.create({ name: 'DTP Set', locationId: 'loc-1' }, ACTOR);
+    const monitor = await svc.create({ name: 'Monitor', locationId: 'loc-1' }, ACTOR);
+    const mouse = await svc.create({ name: 'Mouse', locationId: 'loc-1' }, ACTOR);
+    await svc.attachAccessory(desktop.id, { accessoryAssetId: monitor.id }, ACTOR);
+    await svc.attachAccessory(desktop.id, { accessoryAssetId: mouse.id }, ACTOR);
+    // selecting desktop + monitor must still move each once (mouse added automatically)
+    const res = await svc.bulkAssign(
+      { assetIds: [desktop.id, monitor.id], custodian: 'U Aung', locationId: 'loc-1', note: 'Set handover', includeAccessories: true },
+      ACTOR,
+    );
+    assert.strictEqual(res.updated, 3);
+    assert.deepStrictEqual(res.assetIds, [desktop.id, monitor.id, mouse.id]);
+    for (const id of [desktop.id, monitor.id, mouse.id]) {
+      assert.strictEqual(env.assets.get(id).custodian, 'U Aung');
+      assert.strictEqual(env.assets.get(id).locationId, 'loc-1');
+    }
+    const moves = env.movements.filter((m) => m.type === 'TRANSFER' && m.note === 'Set handover');
+    assert.strictEqual(moves.length, 3, 'one TRANSFER per asset including the attached mouse');
+    assert.strictEqual(env.audits.at(-1).action, 'ASSET_BULK_ASSIGNED');
+    assert.strictEqual(env.audits.at(-1).newValue.count, 3);
+    assert.strictEqual(env.audits.at(-1).newValue.includeAccessories, true);
+    // a disposed peripheral blocks the batch before any write
+    const desktop2 = await svc.create({ name: 'DTP Set 2', locationId: 'loc-1' }, ACTOR);
+    const badMonitor = await svc.create({ name: 'Bad Monitor', locationId: 'loc-1' }, ACTOR);
+    await svc.attachAccessory(desktop2.id, { accessoryAssetId: badMonitor.id }, ACTOR);
+    await svc.update(badMonitor.id, { status: 'DISPOSED', disposalNote: 'Dead' }, ACTOR);
+    const before = env.movements.length;
+    await assert.rejects(
+      () => svc.bulkAssign({ assetIds: [desktop2.id], custodian: 'U Kyaw', includeAccessories: true }, ACTOR),
+      /Cannot transfer attached peripheral/,
+    );
+    assert.strictEqual(env.assets.get(desktop2.id).custodian ?? null, null, 'parent untouched on refused set batch');
+    assert.strictEqual(env.movements.length, before);
   });
 
   const summary = failures.length ? `\nFAILED (${failures.length}): ${failures.join(' | ')}` : `\n${passed} passed, 0 failed`;
