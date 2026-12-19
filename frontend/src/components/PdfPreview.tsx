@@ -45,7 +45,6 @@ export function PdfPreview({
         const pdfjs = await import('pdfjs-dist');
         const worker = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
         pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-        // read the bytes here: pdf.js fetching the blob URL is refused by connect-src
         const data = await file.arrayBuffer();
         const doc = await pdfjs.getDocument({ data: new Uint8Array(data) }).promise;
         if (cancelled) {
@@ -79,6 +78,7 @@ export function PdfPreview({
     if (!doc) return;
     let cancelled = false;
     const drawn: HTMLCanvasElement[] = [];
+    setLoading(true);
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
@@ -89,7 +89,8 @@ export function PdfPreview({
           const width = baseWidth * zoom;
           for (let n = 1; n <= doc.numPages && !cancelled; n += 1) {
             const page = await doc.getPage(n);
-            const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
+            const baseVp = page.getViewport({ scale: 1 });
+            const viewport = page.getViewport({ scale: width / baseVp.width });
             const canvas = document.createElement('canvas');
             const w = Math.floor(viewport.width);
             const hgt = Math.floor(viewport.height);
@@ -107,7 +108,11 @@ export function PdfPreview({
           if (!cancelled) setLoading(false);
         } catch (e) {
           if (!cancelled) {
-            setError(e instanceof Error ? e.message : 'could not read the file');
+            // RenderingCancelledException is expected under StrictMode's
+            // double mount; it is not a real failure.
+            if (!(e instanceof Error) || e.name !== 'RenderingCancelledException') {
+              setError(e instanceof Error ? e.message : 'could not read the file');
+            }
             setLoading(false);
           }
         }
