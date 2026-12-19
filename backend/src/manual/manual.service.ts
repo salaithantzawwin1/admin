@@ -646,26 +646,18 @@ export class ManualService {
     // regenerate sanitized HTML; pre-migration versions carry bodyHtml only ->
     // sanitize it. Stored bodyHtml is never copied verbatim.
     let restoreBodyJson: any = null;
-    let restoreBodyHtml: string;
+    let sourceHtml = ver.bodyHtml || '';
     if (ver.bodyJson) {
       restoreBodyJson = ver.bodyJson;
-      const generated = generateHTML(restoreBodyJson, createExtensions());
-      const shots = /<img\b/i.test(generated)
-        ? await this.prisma.attachment.findMany({ where: { manualSectionId: section.id }, select: { id: true } })
-        : [];
-      restoreBodyHtml = sanitizeHtml(generated, {
-        images: true, fonts: true, fontSizes: true, colors: true, tables: true,
-        attachmentIds: shots.map((s) => s.id),
-      });
-    } else {
-      const shots = /<img\b/i.test(ver.bodyHtml || '')
-        ? await this.prisma.attachment.findMany({ where: { manualSectionId: section.id }, select: { id: true } })
-        : [];
-      restoreBodyHtml = sanitizeHtml(ver.bodyHtml || '', {
-        images: true, fonts: true, fontSizes: true, colors: true, tables: true,
-        attachmentIds: shots.map((s) => s.id),
-      });
+      sourceHtml = generateHTML(restoreBodyJson, createExtensions());
     }
+    const shots = /<img\b/i.test(sourceHtml)
+      ? await this.prisma.attachment.findMany({ where: { manualSectionId: section.id }, select: { id: true } })
+      : [];
+    const restoreBodyHtml = sanitizeHtml(sourceHtml, {
+      images: true, fonts: true, fontSizes: true, colors: true, tables: true,
+      attachmentIds: shots.map((s) => s.id),
+    });
     const after = await this.prisma.manualSection.update({
       where: { slug },
       data: {
