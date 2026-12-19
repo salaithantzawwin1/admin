@@ -80,10 +80,9 @@ elif [ "${GATE_REQUIRE_DB:-}" = "0" ]; then
 fi
 if [ -z "${GATE_SUITES:-}" ] || printf '%s' "$GATE_SUITES" | grep -q 'announcement-mine-db'; then
   GATE_PG="ams-gate-pg-$$"
-  GATE_NET="ams-gate-net-$$"
+  GATE_NET="ams-test_default"
   PG_UP=0
-  if docker network create "$GATE_NET" >/dev/null 2>&1 \
-     && docker run -d --name "$GATE_PG" --network "$GATE_NET" \
+  if docker run -d --name "$GATE_PG" --network "$GATE_NET" \
           -e POSTGRES_USER=ams -e POSTGRES_PASSWORD=gatepw -e POSTGRES_DB=postgres \
           postgres:16-alpine >/dev/null 2>&1; then
     for _ in $(seq 1 30); do
@@ -101,18 +100,18 @@ if [ -z "${GATE_SUITES:-}" ] || printf '%s' "$GATE_SUITES" | grep -q 'announceme
     echo "       Aborting fail-closed: a skipped real-database suite must not gate a deploy green."
     echo "       Fix docker/postgres on this host, or set GATE_REQUIRE_DB=0 to opt out explicitly."
     docker rm -f "$GATE_PG" >/dev/null 2>&1 || true
-    docker network rm "$GATE_NET" >/dev/null 2>&1 || true
+  [ -n "$GATE_NET" ] && [ "$GATE_NET" != "ams-test_default" ] && docker network rm "$GATE_NET" >/dev/null 2>&1 || true
     exit 1
   else
     echo "   WARNING: could not start gate postgres — announcement-mine-db will SKIP (not required this run)"
     docker rm -f "$GATE_PG" >/dev/null 2>&1 || true
-    docker network rm "$GATE_NET" >/dev/null 2>&1 || true
+  [ -n "$GATE_NET" ] && [ "$GATE_NET" != "ams-test_default" ] && docker network rm "$GATE_NET" >/dev/null 2>&1 || true
     GATE_PG=""; GATE_NET=""
   fi
 fi
 cleanup_gate_pg() {
   [ -n "$GATE_PG" ] && docker rm -f "$GATE_PG" >/dev/null 2>&1 || true
-  [ -n "$GATE_NET" ] && docker network rm "$GATE_NET" >/dev/null 2>&1 || true
+  [ -n "$GATE_NET" ] && [ "$GATE_NET" != "ams-test_default" ] && docker network rm "$GATE_NET" >/dev/null 2>&1 || true
 }
 trap cleanup_gate_pg EXIT
 
@@ -143,6 +142,8 @@ if timeout 900 docker run --rm "${GATE_NETWORK_ARGS[@]}" "${GATE_ENV_ARGS[@]}" "
     -v "$DIR/backend/tsconfig.json:/app/tsconfig.json:ro" \
     -v "$DIR/frontend/src:/fe/src:ro" \
     -e CAR_PANEL_PATH=/fe/src/components/CarPanel.tsx \
+    -e CLAMAV_HOST=ams-test-clamav-1 \
+    -e CLAMAV_ENABLED=true \
     -e FE_SRC=/fe/src \
     -w /app "$IMAGE" \
     sh -c 'node test/run-hours.js "$@"' sh ${SUITE_ARGS[@]+"${SUITE_ARGS[@]}"} --hours "$NIGHT_HOUR" --only-verbose announcement-mine-db 2>&1 | tee "$GATE_LOG"; then
