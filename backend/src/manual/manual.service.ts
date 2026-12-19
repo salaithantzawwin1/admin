@@ -314,6 +314,7 @@ export class ManualService {
         titleEn,
         titleMm: (dto.titleMm ?? '').trim() || null,
         bodyHtml: '',
+        bodyJson: { type: 'doc', content: [{ type: 'paragraph' }] },
         order,
         status: dto.status === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT',
         updatedById: actor.userId,

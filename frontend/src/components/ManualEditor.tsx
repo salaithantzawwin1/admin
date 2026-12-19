@@ -751,9 +751,9 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           </aside>
           <div>
             <div className="mt-1.5 grid gap-1.5 rounded-md bg-blue-50 px-2.5 py-2 text-xs leading-5 text-blue-900 sm:grid-cols-2">
-              <p><strong>🖼 ပုံ:</strong> ပုံကို နှိပ်ပါ → Caption · စာပတ် (ဘယ်/ညာ/အလယ်) · အကျယ်။ ပုံဘေးမှာ စာရိုက်ရန် <strong>✍ ပုံဘေးမှာ စာရိုက်ရန်</strong> ကို နှိပ်ပါ။ ပုံကို paste/drop လုပ်လျှင်လည်း upload ဖြစ်ပါသည်။</p>
-              <p><strong>▦ Table:</strong> Table ထည့်ပြီး cell ကို နှိပ်ပါ → row/column တိုးရန် ခလုတ်များ ပေါ်မည်။ ရွေးထားတဲ့ cell ရဲ့ ညာဘက် <strong>↔</strong> / အောက်ဘက် <strong>↕</strong> မျဉ်းကို mouse နဲ့ ဆွဲ၍ Column အကျယ် / Row အမြင့် ပြောင်းနိုင်သည်။</p>
-              <p><strong>🔗 Link:</strong> စာကို ရွေးပါ → 🔗 Link ခလုတ်နှိပ် → URL ထည့်ပါ။ <strong>😀 Emoji:</strong> နှိပ်ပြီး ရွေးပါ။ <strong>Color:</strong> စာရွေးပြီး အရောင်ရွေးပါ။</p>
+              <p><strong>🖼 ပုံ:</strong> ပုံကို နှိပ်ပါ → Size (အကျယ် %) · ဘယ်/အလယ်/ညာ · Caption ကို ပြင်နိုင်သည်။</p>
+              <p><strong>▦ Table:</strong> Table ထည့်ပြီး cell ကို နှိပ်ပါ → Row/Column တိုး/ဖျက်ရန်နှင့် Merge/Split ခလုတ်များ ပေါ်မည်။ Column ညာဘက်မျဉ်းကို ဆွဲ၍ အကျယ်ပြောင်းနိုင်သည်။</p>
+              <p><strong>🔗 Link:</strong> စာကို ရွေးပါ → 🔗 Link ခလုတ်နှိပ် → URL ထည့်ပါ။</p>
             </div>
           </div>
         </div>
