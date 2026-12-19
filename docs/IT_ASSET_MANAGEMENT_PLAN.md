@@ -7,7 +7,7 @@
 - Backend: `backend/src/assets/assets.service.ts`, `backend/src/assets/assets.controller.ts`, `backend/prisma/schema.prisma`
 - Production build (check စဉ်): `8eea4ca` — review filter + attachment preview deploy; Server HEAD: `8eea4ca`
 - ဤဖိုင်မှာ `docs/IT_ASSET_MANAGEMENT_PLAN.md`
-- အခြေအနေ: Assets Plan phases 1–5 + follow-ups + asset extras + P9 + review filter/attachment preview deployed on Production :80 at build `8eea4ca` (152 migrations, newest `20261218160000_asset_ram_fields`); `IT Equipment` category decision (D10) remains open; optional P6/P10 not implemented.
+- အခြေအနေ: Assets Plan phases 1–5 + follow-ups + asset extras + P9 + review filter/attachment preview deployed on Production :80 at build `8eea4ca` (152 migrations, newest `20261218160000_asset_ram_fields`); `IT Equipment` category decision (D10) — keep (Option C, 2026-12-19); optional P6/P10 not implemented.
 - Progress record စည်းမျဉ်း: အလုပ်တစ်ခု ပြီးတိုင်း §၁၆ Progress record ဇယားတွင် မှတ်တမ်းတင်ရန်
 
 ---
@@ -108,7 +108,7 @@ GLG ရဲ့ IT Assets ကို `/asset-register` မှာ စနစ်တက
 
 ### ၃.၃ `IT Equipment` Category ရှိပြီးသား (Review 2 — အသစ်)
 
-Prod တွင် `IT Equipment` category ရှိပြီး (asset ၀)၊ spec fields ၅ ခု ရှိသည်။ ရွေးချယ်စရာ ၃ ခု —
+Prod တွင် `IT Equipment` category ရှိပြီး (asset ၀)၊ လက်ရှိ spec fields ၇ ခု (Connection, Operating system, CPU, RAM, RAM Speed, RAM Type, Storage) ရှိသည်။ ရွေးချယ်စရာ ၃ ခု —
 
 | ရွေးချယ်စရာ | လုပ်ဆောင်ချက် | ဆိုးကျိုး |
 |---|---|---|
@@ -117,8 +117,16 @@ Prod တွင် `IT Equipment` category ရှိပြီး (asset ၀)၊ s
 | C | `IT Equipment` ကို **ဆက်ထား**၊ သူ့အောက်မှာ subtype မရှိ (flat) ဖြစ်လို့ Desktop/Laptop များကို IT Equipment ထဲ ထည့်မည် | Category တစ်ခုတည်း ဖြစ်သွားမည် — Asset Code prefix ခွဲလို့မရ (all `ITE`) |
 
 - လက်ရှိ `IT Equipment` ရဲ့ spec fields (Connection, OS, CPU, RAM, Storage) သည် Desktop အတွက် အသုံးဝင်သော်လည်း Connection က Desktop အတွက် မလိုအပ်ပါ။
-- **ဆုံးဖြတ်ရန်** — D10 (§၁၄).
-- မည်သည့်ရွေးချယ်မှုမဆို Testing တွင် အရင်စမ်းပြီး Prod တွင် လုပ်ရမည်။
+- **ဆုံးဖြတ်ချက် (2026-12-19) — Option C: `IT Equipment` ကို ဆက်ထားမည်။** D10 (§၁၄) တွင် မှတ်တမ်းတင်ပြီး။
+- အကြောင်းရင်း —
+  - Prod နှင့် Testing နှစ်ဖက်လုံးတွင် asset ၀ ဖြစ်ပြီး ဖျက်ရန် မလိုအပ်ပါ။
+  - Desktop/Laptop/Server စသော category သီးသန့်များနှင့် မလွှမ်းခြုံသော generic IT device များအတွက် ရွေးချယ်စရာ ထားရှိရန်။
+  - Spec fields ၇ ခု (Connection, OS, CPU, RAM, RAM Speed, RAM Type, Storage) ကို Testing နှင့် Prod တွင် တူညီအောင် ထားပြီးသား ဖြစ်သဖြင့် ပြင်ဆင်စရာ မလိုပါ။
+  - Asset code prefix `ITE` ကို asset မည်သည့်ခုမှ မသုံးရသေးသဖြင့် ရှိပြီးသား code ကို ထိခိုက်မှု မရှိပါ။
+  - Code logic သည် `IT Equipment` အပေါ် မှီခိုမှု မရှိပါ (comment/example/test fixture သာ)။
+  - Procurement PR line များ၏ category သည် free text ဖြစ်ပြီး category table နှင့် FK မချိတ်သဖြင့် သက်ရောက်မှု မရှိပါ။
+- ဆက်ထားသော်လည်း Desktop/Laptop/Server စသည့် category များကို သီးသန့်ဆက်သုံးမည်။ `IT Equipment` ကို generic IT device များအတွက်သာ သုံးမည်။
+- Category data ကို မပြောင်းပါ။ Code deploy မလိုပါ။
 
 ### ၃.၄ Asset Code Upper-case Normalize (Review 2 — အသစ်)
 
@@ -408,7 +416,7 @@ Desktop Set (လူတစ်ယောက်ထံ ပေးအပ်သည်)
 ### Phase 1 — Master Data Setup (code မပြင်ရ — ၁ နာရီခန့်)
 
 1. `/asset-register` → **Asset Setup (New)** → Categories.
-2. `IT Equipment` category ကို ဆုံးဖြတ်ချက်အရ ဖျက်/rename/ထား (§၃.၃).
+2. `IT Equipment` category — ဆုံးဖြတ်ပြီး (Option C: ဆက်ထား, §၃.၃); ဖျက်/rename မလုပ်ရ။
 3. Category များ ဖန်တီး — Desktop, Laptop, Server, Switch, NAS, Monitor, Keyboard, Mouse.
 4. Category တစ်ခုချင်းစီ → Spec fields ထည့် (§၄ အတိုင်း) → Save.
 5. Register မှာ Asset ထည့်ကြည့်ပြီး spec fields ပေါ်ကြောင်း စစ်ရန်။
@@ -497,7 +505,7 @@ Desktop Set (လူတစ်ယောက်ထံ ပေးအပ်သည်)
 | D7 | Warranty ကို field အသစ်လုပ်မလား၊ spec field အဖြစ်ထားမလား? | field အသစ် (`warrantyUntil`) — report လုပ်ရလွယ် |
 | D8 | CSV import ကို all-or-nothing လုပ်မလား၊ valid-only လုပ်မလား? | dry-run + valid-only (error report နှင့်) |
 | D9 | Disposal ကို approver လိုမလား? | လိုရန် — အနည်းဆုံး confirmation + data wipe note |
-| D10 | `IT Equipment` category ရှိပြီးသားကို ဘာလုပ်မလဲ? | Option A — asset ၀ ဖြစ်လို့ ဖျက်ပြီး အသစ်ဖန်တီး |
+| D10 | `IT Equipment` category ရှိပြီးသားကို ဘာလုပ်မလဲ? | **ဆုံးဖြတ်ပြီး (2026-12-19) — Option C: ဆက်ထားမည်** — asset ၀ (Prod/Testing), spec fields ၇ ခု Testing/Prod တူညီ, prefix `ITE` မသုံးရသေး, generic IT device များအတွက် ရွေးချယ်စရာ ထားရှိရန်; category data မပြောင်း, deploy မလို |
 | D11 | Maintenance record နှင့် asset status ကို auto ချိတ်မလား? | (က) auto MAINTENANCE ↔ ACTIVE (movement မှတ်) |
 | D12 | Custodian ကို master list မှသာ ရွေးခိုင်းမလား? | ဟုတ် — validation ထည့်ရန် |
 | D13 | Bulk assign ကို ဘယ်အချိန်လုပ်မလဲ? | Phase 4 — process နှင့်တွဲ |
@@ -558,3 +566,4 @@ Desktop Set (လူတစ်ယောက်ထံ ပေးအပ်သည်)
 | 30 | 2026-12-19 | Production `322e8ac` recheck against Plan — **ပြီးပါပြီ** | Rechecked code (`322e8ac`..HEAD assets files no diff), Prod DB (7 assets, 19 categories, 152 migrations, 0 active accessory links, `IT Equipment` 0 assets / 7 specs) and Prod UI (build `322e8ac`; RAM fields, Custodian beside Owning department, attachment panel); findings — row 28 Prod note superseded by row 29, D10 `IT Equipment` decision still open, optional P6/P9/P10 not implemented; no code or data changed | — |
 | 31 | 2026-12-19 | **PRODUCTION :80 — P9 deploy at commit `1fae4d9`** (transfer/bulk-assign checkbox — attached peripherals ပါ လွှဲ/assign) — **ပြီးပါပြီ** | commit `1fae4d9` (server; origin/main သို့ push ပြီး) — `feat(assets): include attached peripherals in transfer and bulk assign (P9)`; Testing :8030 deploy PASS (gate 104/104, provenance `1fae4d9`, SSE PASS); Prod pre-deploy — backup DB `backups/ams-prod_2026-12-19_045519.sql.gz` (106 tables, 888K) + uploads `backups/ams-uploads_2026-12-19_045520.tgz` (242 files, 37M); migration dry-run PASS (backup → scratch `ams_dryrun`, `prisma migrate deploy` — 152 migrations, no pending migrations; P9 has no new migration; scratch dropped); deploy — `NO_PULL=1 bash scripts/server/deploy-prod.sh` EXIT=0 (unrelated dirty files stashed/pop; night gate 104/104, SSE gate PASS, uploads mount OK, health `ok`, provenance backend+frontend `1fae4d9`, containers recreated 2026-12-19 04:57 UTC); Prod DB — 152 migrations (newest `20261218160000_asset_ram_fields`), assets 7, categories 19, active accessory links 0; Prod verification — `http://192.168.100.117/` 200, served frontend bundle has `Also transfer attached peripherals` + `Also assign attached peripherals`, backend dist has `attachedPeripherals`, backend logs no errors; rollback plan A unused (still valid: `git checkout 219f214`, rebuild backend+frontend with `BUILD_COMMIT=219f214`, `up -d --no-deps backend frontend`, back to main; P9 adds no migration) | ပြီးပါပြီ (2026-12-19) |
 | 32 | 2026-12-19 | **PRODUCTION :80 — Review filter + attachment preview deploy at commit `8eea4ca`** (Review worklist — category/custodian/required spec သာ; attachment photo/PDF preview) — **ပြီးပါပြီ** | commit `8eea4ca` (server; origin/main သို့ push ပြီး) — `fix(assets): scope review list to category/custodian/specs; preview bill attachments`; changes — `incomplete()` filter မှ supplier/usefulLife/depreciationMethod ဖယ်၍ category/custodian/required spec သာ စစ်, Review tab စာသား/empty label update, `AttachmentPanel` တွင် photo/PDF Preview ခလုတ် + full-screen overlay (image `<img>`, PDF `PdfPreview`); tests — `assets.test.ts` 59 passed, 0 failed; backend/frontend `tsc --noEmit` PASS; Testing :8030 deploy PASS (gate 104/104, provenance `8eea4ca`, SSE PASS; browser verified — Review tab 18 rows, PNG 240×160 preview + PDF canvas “Invoice test PDF”, temp attachments deleted); Prod pre-deploy — backup DB `backups/ams-prod_2026-12-19_053608.sql.gz` (106 tables, 888K) + uploads `backups/ams-uploads_2026-12-19_053608.tgz` (243 files, 37M); migration dry-run PASS (backup → scratch `ams_dryrun`, `prisma migrate deploy` — 152 migrations, no pending migrations; `8eea4ca` has no new migration; scratch dropped); deploy — `NO_PULL=1 bash scripts/server/deploy-prod.sh` EXIT=0 (unrelated dirty files stashed/pop; night gate 104/104, SSE gate PASS, uploads mount OK, health `ok`, provenance backend+frontend `8eea4ca`, containers recreated 2026-12-19 05:38 UTC); Prod DB — 152 migrations (newest `20261218160000_asset_ram_fields`), assets 7, categories 19, active accessory links 0, asset_attachments 1; Prod verification — `http://192.168.100.117/` 200, served frontend bundle has new review copy + preview code, `/api/assets/incomplete` returns 3 rows (`AST-DIS-2610-0001`, `AST-PRI-2610-0001`, `AST-PRI-2610-0002`; all `['custodian']`), backend logs no errors; rollback plan A unused (still valid: `git checkout 1fae4d9`, rebuild backend+frontend with `BUILD_COMMIT=1fae4d9`, `up -d --no-deps backend frontend`, back to main; `8eea4ca` adds no migration) | ပြီးပါပြီ (2026-12-19) |
+| 33 | 2026-12-19 | Plan D10 — `IT Equipment` category ဆုံးဖြတ်ချက် — **ပြီးပါပြီ** | **Option C — ဆက်ထား** (2026-12-19); facts — Prod/Testing asset 0, spec fields 7 (Connection, Operating system, CPU, RAM, RAM Speed, RAM Type, Storage) Testing/Prod တူညီ, asset code `AST-ITE-*` 0, code logic မှီခိုမှု မရှိ (comment/example/test fixture သာ), PR line category free text (Testing 7 lines, Prod 0); §၃.၃ + D10 + Phase 1 step 2 + header updated; category data မပြောင်း, deploy မလုပ် | — |
