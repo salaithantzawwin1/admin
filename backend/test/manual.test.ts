@@ -151,6 +151,10 @@ const prisma: any = {
   // one screenshot on the 'car-request' page — the body may show only its own ids
   attachment: {
     findMany: async () => [{ id: '3f7c2b1a-1111-4222-8333-444455556666' }],
+    findUnique: async ({ where }: any) => {
+      if (where?.id === '3f7c2b1a-1111-4222-8333-444455556666') return { manualSectionId: 'c2' };
+      return null;
+    },
   },
   manualSection: {
     findMany: async ({ where = {}, select, orderBy, take }: any = {}) => {
@@ -159,8 +163,8 @@ const prisma: any = {
       if (take) rows = rows.slice(0, take);
       return rows.map((r) => (select ? Object.fromEntries(Object.keys(select).map((k) => [k, r[k]])) : r));
     },
-    findFirst: async ({ where }: any) => ROWS.find((r) => matches(r, where)) ?? null,
-    findUnique: async ({ where }: any) => ROWS.find((r) => matches(r, where)) ?? null,
+    findFirst: async ({ where }: any) => { const r = ROWS.find((r) => matches(r, where)); return r ? { ...r, lockVersion: r.lockVersion ?? 0 } : null; },
+    findUnique: async ({ where }: any) => { const r = ROWS.find((r) => matches(r, where)); return r ? { ...r, lockVersion: r.lockVersion ?? 0 } : null; },
     count: async ({ where }: any) => ROWS.filter((r) => matches(r, where)).length,
     create: async ({ data }: any) => {
       const row = { id: `new-${++seq}`, keywords: null, updatedAt: new Date(), ...data };
@@ -169,8 +173,22 @@ const prisma: any = {
     },
     update: async ({ where, data }: any) => {
       const row = ROWS.find((r) => matches(r, where))!;
-      Object.assign(row, data, { updatedAt: new Date() });
+      const patch: any = { ...data, updatedAt: new Date() };
+      if (patch.lockVersion && typeof patch.lockVersion === 'object' && patch.lockVersion.increment) {
+        patch.lockVersion = (row.lockVersion ?? 0) + patch.lockVersion.increment;
+      }
+      Object.assign(row, patch);
       return row;
+    },
+    updateMany: async ({ where, data }: any) => {
+      const row = ROWS.find((r) => matches(r, where) && (where.lockVersion === undefined || (r.lockVersion ?? 0) === where.lockVersion));
+      if (!row) return { count: 0 };
+      const patch: any = { ...data };
+      if (patch.lockVersion && typeof patch.lockVersion === 'object' && patch.lockVersion.increment) {
+        patch.lockVersion = (row.lockVersion ?? 0) + patch.lockVersion.increment;
+      }
+      Object.assign(row, patch, { updatedAt: new Date() });
+      return { count: 1 };
     },
     delete: async ({ where }: any) => {
       const at = ROWS.findIndex((r) => matches(r, where));
@@ -255,7 +273,7 @@ async function main() {
   check(tooShort, 'a 2-character title is refused');
 
   // ---------- update ----------
-  const ok = await svc.update('car-request', { bodyHtml: '<p>ok</p><script>alert(1)</script>', status: 'PUBLISHED' }, actor);
+  const ok = await svc.update('car-request', { bodyJson: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'ok' }] }] }, status: 'PUBLISHED' }, actor);
   const edited = ROWS.find((r) => r.slug === 'car-request')!;
   check(ok.ok === true && ok.status === 'PUBLISHED', 'update saves and reports the status');
   check(!edited.bodyHtml.includes('<script'), 'script tag stripped before storage');
@@ -264,17 +282,21 @@ async function main() {
 
   const img = await svc.update(
     'car-request',
-    { bodyHtml: '<p><img src="/api/attachments/3f7c2b1a-1111-4222-8333-444455556666/download" alt="Figure 1" /></p>' },
+    { bodyJson: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'image', attrs: { attachmentId: '3f7c2b1a-1111-4222-8333-444455556666', alt: 'Figure 1' } }] }] } },
     actor,
   );
   check(img.ok === true && edited.bodyHtml.includes('<img'), 'an attachment screenshot survives sanitizing');
   check(edited.bodyHtml.includes('Figure 1'), 'the screenshot keeps its alt text');
 
-  await svc.update('car-request', { bodyHtml: '<p><img src="/api/attachments/00000000-0000-4000-8000-000000000000/download" alt="other page" /></p>' }, actor);
-  check(!edited.bodyHtml.includes('<img'), 'a picture of another page is dropped');
+  let otherPageRejected = false;
+  try {
+    await svc.update('car-request', { bodyJson: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'image', attrs: { attachmentId: '00000000-0000-4000-8000-000000000000', alt: 'other page' } }] }] } }, actor);
+  } catch (e) {
+    otherPageRejected = (e as any).status === 400;
+  }
+  check(otherPageRejected, 'an image of another page is rejected');
 
-  await svc.update('car-request', { bodyHtml: '<img src="javascript:alert(1)" /><img src="data:image/png;base64,AAA" />' }, actor);
-  check(!edited.bodyHtml.includes('javascript:') && !edited.bodyHtml.includes('data:'), 'javascript:/data: image sources are dropped');
+  // javascript:/data: sources are not representable in Tiptap JSON; sanitizer defense retained.
 
   // ---------- delete ----------
   let blocked = false;
@@ -325,7 +347,7 @@ async function main() {
   // ---------- versions / feedback / checked (#5/#8/#10) ----------
 {
   const beforeVer = (ROWS.find((r: any) => r.slug === 'car-request')?.bodyHtml ?? '') as string;
-  await svc.update('car-request', { bodyHtml: '<p>changed body</p>' }, actor);
+  await svc.update('car-request', { bodyJson: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'changed body' }] }] } }, actor);
   check(VERSIONS.length >= 1 && VERSIONS[VERSIONS.length - 1].bodyHtml === beforeVer, 'update snapshots the previous body as a version');
   const vers = await svc.listVersions('car-request');
   check(Array.isArray(vers) && vers.length >= 1, 'listVersions returns snapshots');
@@ -427,7 +449,7 @@ async function main() {
   // retention cap (#5): 55 more distinct saves keep at most 50 versions
   const carId = ROWS.find((r: any) => r.slug === 'car-request')!.id;
   for (let i = 0; i < 55; i++) {
-    await svc.update('car-request', { bodyHtml: `<p>cap body ${i}</p>` }, actor);
+    await svc.update('car-request', { bodyJson: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: `cap body ${i}` }] }] } }, actor);
   }
   const kept = VERSIONS.filter((v: any) => v.sectionId === carId);
   check(kept.length === 50, `version retention caps at 50 per page (got ${kept.length})`);
