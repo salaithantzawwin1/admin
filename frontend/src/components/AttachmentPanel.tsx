@@ -26,6 +26,18 @@ export interface AttachmentPanelProps {
   onCount?: (count: number) => void;
 }
 
+function formatSize(bytes: number) {
+  return bytes < 1024 ? '<1 KB' : `${(bytes / 1024).toFixed(0)} KB`;
+}
+
+function typeLabel(mime: string) {
+  if (mime === 'application/pdf') return 'PDF';
+  if (mime === 'image/jpeg') return 'JPEG';
+  if (mime === 'image/png') return 'PNG';
+  if (mime === 'image/webp') return 'WebP';
+  return mime.split('/').pop()?.toUpperCase() || 'File';
+}
+
 /** Photo or PDF files open in the built-in preview; other papers stay download-only. */
 function previewKind(a: AttachmentRow): 'image' | 'pdf' | null {
   if (a.mimeType === 'application/pdf') return 'pdf';
@@ -74,12 +86,15 @@ function PreviewOverlay({
         className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm text-white/90 sm:px-4 sm:py-3"
         onClick={(e) => e.stopPropagation()}
       >
-        <span className="min-w-0 truncate font-mono text-xs">{preview.item.filename}</span>
+        <div className="min-w-0 border-l-[3px] border-gold pl-2.5">
+          <div className="truncate font-mono text-xs text-white/95">{preview.item.filename}</div>
+          <div className="text-[11px] text-white/60">{formatSize(preview.item.size)} · {typeLabel(preview.item.mimeType)}</div>
+        </div>
         <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={() => onDownload(preview.item)}
-            className="rounded-lg border border-white/20 px-3 py-1.5 text-xs font-medium text-white/90 hover:bg-white/10"
+            className="rounded-lg bg-gold px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-gold-light"
           >
             Download
           </button>
@@ -289,7 +304,7 @@ export function AttachmentPanel({
           {items.map((a) => (
             <li key={a.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
               <span className="text-gray-800 break-all">{a.filename}</span>
-              <span className="text-xs text-gray-400">{a.size < 1024 ? '<1 KB' : `${(a.size / 1024).toFixed(0)} KB`} · {a.createdAt.slice(0, 10)}</span>
+              <span className="text-xs text-gray-400">{formatSize(a.size)} · {a.createdAt.slice(0, 10)}</span>
               <span className="ml-auto flex gap-2">
                 {previewKind(a) && (
                   <Button variant="ghost" onClick={() => void openPreview(a)}>Preview</Button>
