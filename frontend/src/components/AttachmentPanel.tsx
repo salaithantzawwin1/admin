@@ -3,6 +3,7 @@ import { api, getToken } from '../api';
 import { Button } from './ui';
 import { ConfirmDialog } from './ConfirmDialog';
 import { PdfPreview } from './PdfPreview';
+import { ZoomableImage } from './ZoomableImage';
 import { useFocusTrap, useScrollLock } from './Modal';
 import { toast } from './Toast';
 
@@ -108,10 +109,12 @@ function PreviewOverlay({
           </div>
         ) : preview.url ? (
           <div className="flex min-h-full items-center justify-center">
-            <img
+            <ZoomableImage
               src={preview.url}
               alt={preview.item.filename}
-              className="max-h-[80vh] max-w-full rounded-lg bg-white object-contain shadow-2xl"
+              resetKey={`${preview.item.id}-${preview.url}`}
+              className="h-[80vh] w-full max-w-5xl"
+              imgClassName="rounded-lg bg-white shadow-2xl"
             />
           </div>
         ) : (
