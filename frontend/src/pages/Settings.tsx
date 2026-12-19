@@ -1,6 +1,6 @@
 import { Suspense, Fragment, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { api, fetchAll, getToken, hasPermission } from '../api';
+import { api, fetchAll, getToken, getUser, hasPermission, hasRole } from '../api';
 import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
@@ -102,6 +102,103 @@ const EMAIL_STATUS_TONE: Record<string, 'green' | 'red' | 'blue' | 'gray'> = {
   SENT: 'green', FAILED: 'red', PENDING: 'blue',
 };
 
+interface ClamavHealth {
+  enabled: boolean;
+  status: 'ok' | 'warning' | 'stale' | 'disabled' | 'unavailable';
+  version: string | null;
+  definitionVersion: string | null;
+  definitionDate: string | null;
+  ageSeconds: number | null;
+  checkedAt: string;
+  message?: string;
+}
+
+const CLAMAV_STATUS: Record<ClamavHealth['status'], { label: string; color: 'green' | 'yellow' | 'red' | 'gray' }> = {
+  ok: { label: 'OK', color: 'green' },
+  warning: { label: 'Warning', color: 'yellow' },
+  stale: { label: 'Stale', color: 'red' },
+  disabled: { label: 'Disabled', color: 'gray' },
+  unavailable: { label: 'Scanner unavailable', color: 'red' },
+};
+
+function fmtClamavAge(seconds: number | null): string {
+  if (seconds == null) return '—';
+  if (seconds < 60) return 'just now';
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ${minutes % 60} min ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} d ${hours % 24} h ago`;
+}
+
+/** Read-only ClamAV definition age card. No update action by design. */
+function ClamavHealthCard() {
+  const [health, setHealth] = useState<ClamavHealth | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let live = true;
+    setError('');
+    api<ClamavHealth>('/settings/clamav-health')
+      .then((h) => { if (live) setHealth(h); })
+      .catch((e) => { if (live) setError(e instanceof Error ? e.message : 'Failed to load ClamAV health'); });
+    return () => { live = false; };
+  }, []);
+
+  const info = CLAMAV_STATUS[health?.status ?? 'unavailable'] ?? CLAMAV_STATUS.unavailable;
+  return (
+    <div className="bg-white rounded-xl border border-gray-200/80 shadow-card p-5 mb-5">
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="font-semibold text-gray-800">ClamAV Antivirus</h2>
+        {health && <Badge color={info.color}>{info.label}</Badge>}
+      </div>
+      <p className="text-sm text-gray-500 mb-4">
+        Virus definitions update automatically inside the ClamAV container. This card is read-only.
+        Definition age above 24 hours shows Warning; above 48 hours shows Stale.
+      </p>
+      {error && <div className="mb-3 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>}
+      {!health && !error && <div className="text-sm text-gray-500">Loading…</div>}
+      {health && (
+      <>
+        {health.message && (
+          <div className="mb-3 text-sm text-yellow-800 bg-yellow-50 rounded-lg px-3 py-2">{health.message}</div>
+        )}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="rounded-lg bg-gray-50 px-3 py-2">
+            <div className="text-xs text-gray-500">ClamAV version</div>
+            <div className="text-sm font-medium text-gray-800">{health.version ?? '—'}</div>
+          </div>
+          <div className="rounded-lg bg-gray-50 px-3 py-2">
+            <div className="text-xs text-gray-500">Definition version</div>
+            <div className="text-sm font-medium text-gray-800">{health.definitionVersion ? `#${health.definitionVersion}` : '—'}</div>
+          </div>
+          <div className="rounded-lg bg-gray-50 px-3 py-2">
+            <div className="text-xs text-gray-500">Definition date</div>
+            <div className="text-sm font-medium text-gray-800">{health.definitionDate ? fmtDateTime(health.definitionDate) : '—'}</div>
+          </div>
+          <div className="rounded-lg bg-gray-50 px-3 py-2">
+            <div className="text-xs text-gray-500">Definition age</div>
+            <div className="text-sm font-medium text-gray-800">{fmtClamavAge(health.ageSeconds)}</div>
+          </div>
+        </div>
+        <div className="mt-3 text-xs text-gray-400">Checked {fmtDateTime(health.checkedAt)} (Yangon time). No update action is available here.</div>
+      </>
+      )}
+    </div>
+  );
+}
+
+/** ADMINISTRATION users reach Settings only for the read-only System Health card. */
+function SystemHealthPage() {
+  return (
+    <div className="max-w-5xl">
+      <PageHeader title="Settings" subtitle="System health and integrations" />
+      <ClamavHealthCard />
+    </div>
+  );
+}
+
 type JoinStatusFilter = 'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL';
 interface JoinCounts { pending: number; approved: number; rejected: number; total: number }
 
@@ -188,7 +285,7 @@ function relTime(iso: string): string {
 
 const ROLES = ['EMPLOYEE', 'ADMINISTRATION', 'DEPARTMENT_HEAD', 'BRANCH_HEAD', 'MANAGEMENT', 'PURCHASING', 'FINANCE', 'MAINTENANCE_COORDINATOR', 'SYSTEM_ADMIN'];
 
-type SettingsTab = 'ad' | 'timetable' | 'holidays' | 'telegram' | 'joins' | 'fleet' | 'workflows' | 'budgets' | 'accounts' | 'procurement' | 'odometer' | 'driver-messages' | 'email';
+type SettingsTab = 'ad' | 'timetable' | 'holidays' | 'telegram' | 'joins' | 'fleet' | 'workflows' | 'budgets' | 'accounts' | 'procurement' | 'odometer' | 'driver-messages' | 'email' | 'health';
 
 /** Company Time Table — office hours the leave windows are derived from. */
 interface Timetable {
@@ -216,17 +313,19 @@ interface ProcurementSettings {
   grnCustodianDefault?: boolean;
 }
 
-export default function Settings() {
+function AdminSettingsPage() {
   // active tab lives in the URL (?tab=holidays) so refresh / back / shared links keep it
   const [searchParams, setSearchParams] = useSearchParams();
+  const canSeeSystemHealth = hasRole(getUser(), 'SYSTEM_ADMIN') || hasRole(getUser(), 'ADMINISTRATION');
   const tabParam = searchParams.get('tab') as SettingsTab | null;
-  const tab: SettingsTab = tabParam === 'holidays' || tabParam === 'telegram' || tabParam === 'joins' || tabParam === 'timetable' || tabParam === 'fleet' || tabParam === 'workflows' || tabParam === 'budgets' || tabParam === 'accounts' || tabParam === 'procurement' || tabParam === 'odometer' || tabParam === 'driver-messages' || tabParam === 'email' ? tabParam : 'ad';
+  const tab: SettingsTab = tabParam === 'holidays' || tabParam === 'telegram' || tabParam === 'joins' || tabParam === 'timetable' || tabParam === 'fleet' || tabParam === 'workflows' || tabParam === 'budgets' || tabParam === 'accounts' || tabParam === 'procurement' || tabParam === 'odometer' || tabParam === 'driver-messages' || tabParam === 'email' || (tabParam === 'health' && canSeeSystemHealth) ? tabParam : 'ad';
   const setTab = (t: SettingsTab) => setSearchParams(t === 'ad' ? {} : { tab: t }, { replace: false });
   const [cfg, setCfg] = useState<AdConfig | null>(null);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; error?: string } | null>(null);
+
 
   // ---------- Company Time Table state ----------
   const [tt, setTt] = useState<Timetable | null>(null);
@@ -1238,6 +1337,7 @@ export default function Settings() {
           { key: 'joins', label: 'Telegram Joins' },
           { key: 'driver-messages', label: 'Driver Messages' },
           { key: 'email', label: 'Email' },
+          { key: 'health', label: 'System Health', show: () => canSeeSystemHealth },
           // only the people who see the dashboard photos can train the reader
           { key: 'odometer', label: 'Odometer Training', show: () => hasPermission('cars.assign') },
         ] as { key: SettingsTab; label: string; show?: () => boolean }[])
@@ -3027,6 +3127,9 @@ export default function Settings() {
       </>
       )}
 
+      {/* ---------- Tab: System Health (admin/sysadmin only, read-only) ---------- */}
+      {tab === 'health' && canSeeSystemHealth && <ClamavHealthCard />}
+
       {unbindJoin && (
         <ConfirmDialog
           title={`Unbind ${unbindJoin.displayName ?? unbindJoin.chatId}?`}
@@ -3081,4 +3184,21 @@ export default function Settings() {
       )}
     </div>
   );
+}
+
+export default function Settings() {
+  const canManageSettings = hasPermission('users.manage');
+  const canSeeSystemHealth = hasRole(getUser(), 'SYSTEM_ADMIN') || hasRole(getUser(), 'ADMINISTRATION');
+  if (!canManageSettings) {
+    if (canSeeSystemHealth) return <SystemHealthPage />;
+    return (
+      <div className="max-w-5xl">
+        <PageHeader title="Settings" subtitle="Company defaults, integrations and access modules" />
+        <div className="rounded-xl border border-gray-200/80 bg-white p-6 shadow-card text-sm text-gray-500">
+          You do not have permission to open Settings.
+        </div>
+      </div>
+    );
+  }
+  return <AdminSettingsPage />;
 }

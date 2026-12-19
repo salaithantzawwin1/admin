@@ -112,7 +112,7 @@ export function assertSafeArchive(buffer: Buffer, mimeType: string): void {
   }
 }
 
-function clamavEnabled(): boolean {
+export function clamavEnabled(): boolean {
   const raw = process.env.CLAMAV_ENABLED?.toLowerCase();
   if (raw === 'true') return true;
   if (raw === 'false') return false;

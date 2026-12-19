@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, Outlet, useNavigate, useLocation } from 'react-router-dom';
-import { api, getUser, hasPermission, clearSession, AuthUser } from '../api';
+import { api, getUser, hasPermission, hasRole, clearSession, AuthUser } from '../api';
 import { NotificationBell } from './NotificationBell';
 import { PageLoader } from './ui';
 import { ChangePasswordModal } from './ChangePasswordModal';
@@ -89,7 +89,7 @@ const navGroups: Array<{ title: string; items: NavItemDef[] }> = [
       { to: '/departments', label: 'Departments', icon: 'building', show: () => hasPermission('departments.read') },
       { to: '/employees', label: 'Employees', icon: 'user', show: () => hasPermission('employees.read') },
       { to: '/rbac', label: 'Permissions', icon: 'lock', show: () => hasPermission('users.manage') },
-      { to: '/settings', label: 'Settings', icon: 'gear', show: () => hasPermission('users.manage') },
+      { to: '/settings', label: 'Settings', icon: 'gear', show: () => hasPermission('users.manage') || hasRole(getUser(), 'ADMINISTRATION') },
       // User Manual content editing (the read page has its own General entry)
       { to: '/manual/manage', label: 'Manual Pages', icon: 'fileText', show: () => hasPermission('manual.manage') },
       { to: '/audit-logs', label: 'Audit Logs', icon: 'history', show: () => hasPermission('audit.read') },
@@ -266,7 +266,7 @@ export function Layout() {
   const [approvalsQueue, setApprovalsQueue] = useState(0);
   // notices addressed to me that I have not opened yet → badge on Announcements
   const [annUnread, setAnnUnread] = useState(0);
-  const canSeeSettings = hasPermission('users.manage');
+  const canSeeSettings = hasPermission('users.manage') || hasRole(getUser(), 'ADMINISTRATION');
   const canPrice = hasPermission('procurement.manage');
   const canApprove = hasPermission('approvals.act');
   const canAnnounce = hasPermission('announcements.read');

@@ -52,6 +52,7 @@ const SUITES = [
   'security',
   'upload-throttle',
   'upload-security',
+  'clamav-health',
   'petty-cash',
   'suppliers-guard',
   'request-detail-delegate',

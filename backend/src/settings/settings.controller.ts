@@ -2,9 +2,12 @@ import { Body, Controller, ConflictException, Delete, Get, Param, Patch, Post, P
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsArray, IsBoolean, IsInt, IsOptional, IsString, Matches, MaxLength, Max, Min, ValidateNested } from 'class-validator';
+import { RoleName } from '@prisma/client';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RequirePermissions } from '../auth/permissions.guard';
+import { Roles } from '../auth/roles.decorator';
 import { PERMISSIONS } from '../auth/permissions';
+import { ClamavHealthService } from './clamav-health.service';
 import { LdapService, AdConfig } from './ldap.service';
 import { HolidaysService, Holiday } from './holidays.service';
 import { TimetableService, CompanyTimetable } from './timetable.service';
@@ -191,7 +194,14 @@ class FleetBufferDto {
 @UseGuards(JwtAuthGuard)
 @Controller('settings')
 export class SettingsController {
-  constructor(private ldap: LdapService, private holidays: HolidaysService, private timetable: TimetableService, private telegramConfig: TelegramConfigService, private emailConfig: EmailConfigService, private emailTransport: EmailTransportService, private deliveries: NotificationDeliveriesService) {}
+  constructor(private ldap: LdapService, private holidays: HolidaysService, private timetable: TimetableService, private telegramConfig: TelegramConfigService, private emailConfig: EmailConfigService, private emailTransport: EmailTransportService, private deliveries: NotificationDeliveriesService, private clamavHealth: ClamavHealthService) {}
+
+  /** Read-only ClamAV definition version/date/age — ADMINISTRATION and SYSTEM_ADMIN only. */
+  @Roles(RoleName.SYSTEM_ADMIN, RoleName.ADMINISTRATION)
+  @Get('clamav-health')
+  getClamavHealth() {
+    return this.clamavHealth.getHealth();
+  }
 
   /** Company Time Table — office hours used by leave/absence windows. */
   @Get('timetable')
