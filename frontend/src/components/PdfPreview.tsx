@@ -79,8 +79,7 @@ export function PdfPreview({
     let cancelled = false;
     const drawn: HTMLCanvasElement[] = [];
     setLoading(true);
-    const timer = window.setTimeout(() => {
-      void (async () => {
+    void (async () => {
         try {
           const h = host.current;
           if (!h || cancelled) return;
@@ -117,10 +116,8 @@ export function PdfPreview({
           }
         }
       })();
-    }, 120);
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
       drawn.forEach((canvas) => canvas.remove());
     };
   }, [ready, zoom]);
