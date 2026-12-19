@@ -43,6 +43,14 @@ const prisma: any = {
   await throwsAsync(() => validateBodyJson({ type: 'doc', content: [{ type: 'script' }] }, SECTION_ID, prisma), 'unknown node type rejected');
   await throwsAsync(() => validateBodyJson({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x', marks: [{ type: 'evil' }] }] }] }, SECTION_ID, prisma), 'unknown mark type rejected');
 
+  let textStyleStatus = 0;
+  try {
+    await validateBodyJson({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x', marks: [{ type: 'textStyle', attrs: { color: '#ff0000' } }] }] }] }, SECTION_ID, prisma);
+  } catch (e: any) {
+    textStyleStatus = typeof e?.getStatus === 'function' ? e.getStatus() : (e?.status ?? 0);
+  }
+  check(textStyleStatus === 400, 'textStyle mark rejected with 400');
+
   const stripped = await validateBodyJson({ type: 'doc', content: [{ type: 'heading', attrs: { level: 2, evil: 'x' }, content: [{ type: 'text', text: 'h' }] }] }, SECTION_ID, prisma);
   check(!stripped.content[0].attrs || stripped.content[0].attrs.evil === undefined, 'unknown attr stripped');
 

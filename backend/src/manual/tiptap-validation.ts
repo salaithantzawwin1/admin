@@ -13,7 +13,7 @@ const ALLOWED_NODES = new Set([
 ]);
 
 const ALLOWED_MARKS = new Set([
-  'bold', 'italic', 'underline', 'strike', 'code', 'link', 'textStyle',
+  'bold', 'italic', 'underline', 'strike', 'code', 'link',
 ]);
 
 const NODE_ATTRS: Record<string, Set<string>> = {
@@ -24,7 +24,6 @@ const NODE_ATTRS: Record<string, Set<string>> = {
   image: new Set(['attachmentId', 'alt']),
   tableCell: new Set(['colspan', 'rowspan', 'colwidth']),
   tableHeader: new Set(['colspan', 'rowspan', 'colwidth']),
-  textStyle: new Set(),
 };
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
