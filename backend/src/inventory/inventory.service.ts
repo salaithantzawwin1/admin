@@ -13,6 +13,7 @@ import { WorkflowService } from '../workflow/workflow.service';
 import { PermissionsService } from '../auth/permissions.service';
 import { Actor } from '../org/org.service';
 import { sniffAnyImage } from '../util/image-sniff';
+import { stripPhotoMetadata } from '../assets/photo-metadata';
 import { assertSafeUpload } from '../util/upload-security';
 import { csvCell } from '../util/csv';
 
@@ -197,10 +198,11 @@ export class InventoryService {
       filename: file.originalname,
     });
 
+    const storedBuffer = stripPhotoMetadata(file.buffer, sniffed);
     if (!fs.existsSync(this.uploadRoot)) fs.mkdirSync(this.uploadRoot, { recursive: true });
     const byMime = Object.entries(InventoryService.IMAGE_MIME).find(([, mime]) => mime === sniffed);
     const storedName = `item-${crypto.randomUUID()}${byMime?.[0] ?? '.png'}`;
-    fs.writeFileSync(path.join(this.uploadRoot, storedName), file.buffer, { mode: 0o600 });
+    fs.writeFileSync(path.join(this.uploadRoot, storedName), storedBuffer, { mode: 0o600 });
 
     const old = item.imageStoredName;
     const updated = await this.prisma.inventoryItem.update({ where: { id }, data: { imageStoredName: storedName } });

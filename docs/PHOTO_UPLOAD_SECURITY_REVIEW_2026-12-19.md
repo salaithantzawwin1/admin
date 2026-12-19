@@ -23,7 +23,7 @@ Legend: ✅ present · ⚠️ partial · ❌ missing
 | 12 | `Content-Disposition: attachment` for non-previewable types | ✅ Present | Attachments `download` always uses `content-disposition: attachment`. Inline routes serve only sniffed images/PDF and add `CSP default-src 'none'; sandbox` (licenses, fleet, assets, inventory; messages photo fixed `image/jpeg`). Odometer photo is inline sniffed image via `sendFile` and relies on global nosniff. | Low | Keep. Optionally add `Content-Disposition`/CSP to the odometer photo route for consistency. |
 | 13 | Server-determined `Content-Type` | ✅ Present | Licenses/fleet/assets/odometer/inventory store MIME from sniffed bytes. Attachments store validated declared MIME (`declaredTypeMatchesBytes`). Messages photo response is hard-coded `image/jpeg`; message upload uses client MIME only to choose Telegram `sendPhoto` vs `sendDocument`. | Low | Store the sniffed MIME for attachments too; still validate declared MIME as a second gate. |
 | 14 | Disallow SVG or serve it sandboxed | ✅ Present | SVG is absent from all upload allowlists (`ALLOWED_MIME`, `sniffImageType`, `sniffAnyImage`, inventory). Asset/fleet code explicitly comments that SVG is excluded. Generated QR SVG is app output, not upload. | Low | Keep. |
-| 15 | Re-encode images / strip metadata | ⚠️ Partial | `stripPhotoMetadata` is used for assets, fleet vehicle photos, licenses, odometer/ferry photos (EXIF/GPS/PNG metadata removed). Not used for attachment images (announcements/manual/supporting papers) or inventory item images. No full re-encode (pixel-preserving chunk removal only). | Medium | Strip metadata on every uploaded image at the shared validation layer; consider re-encoding thumbnails/previews with a safe encoder. |
+| 15 | Re-encode images / strip metadata | ✅ Present | `stripPhotoMetadata` now runs on every uploaded image: assets, fleet, licenses, odometer/ferry, attachments (announcements/manual/supporting papers) and inventory. It drops EXIF/XMP/PNG text/WebP EXIF and GIF comments + non-essential application extensions (XMP/Photoshop), while keeping animation loop and colour-profile extensions. Pixels are preserved; no full re-encode. | Low | Consider full re-encode only if a stronger guarantee than segment removal is required later. |
 | 16 | AV / YARA / ClamAV scan | ✅ Present | Phase 4 (`c4455c9`) adds a ClamAV service in `compose.yaml` (persistent DB volume, healthcheck) and `assertSafeUpload()` in `util/upload-security.ts` using clamd `INSTREAM` before disk/Telegram/document download. Virus findings are refused with 422 and audited as `UPLOAD_VIRUS_BLOCKED`; scanner outage fails closed with 503 (`UPLOAD_SCAN_UNAVAILABLE`). The check covers attachments, inventory, fleet photos, licenses, assets (including CSV import), odometer/ferry photos, Messages files and pending Telegram odometer photos. | Low | Keep ClamAV signatures updated; consider adding admin alerting for AV hits. |
 | 17 | Avoid ZIP or check Zip Slip / bomb | ✅ Present | Raw ZIP is rejected by the attachment allowlist and Messages allowlist; DOCX/XLSX archive paths are checked for `..`, absolute paths, entry/size/ratio bombs, encryption and ZIP64 before storage (Phase 4, `c4455c9`; see #9). | Low | Keep raw ZIP disallowed unless a business need is documented and archive checks remain mandatory. |
 | 18 | CDR for PDF/DOCX | ❌ Missing | PDFs and DOCX/XLSX are stored and downloaded as uploaded; no Content Disarm and Reconstruct. | Medium | For high-risk/internal files, use CDR (or re-render PDFs to images) before serving. |
@@ -44,7 +44,9 @@ Legend: ✅ present · ⚠️ partial · ❌ missing
 
 All four phases are deployed to testing (`:8030`) and production (`:80`) with health checks passing. Backups of changed files are in server `/tmp/phase1..phase4-backup/`; production was not tested with a real browser upload of an infected/oversized file, and quota counters are in memory.
 
-**Remaining after Phase 1–4:** WAF/web-shell rules (#20), separate media origin (#10), PDF/DOCX CDR (#18), metadata stripping on attachment/inventory images (#15), audit alerting/monitoring (#19), media ticket in URL (#1), persistent/shared quota storage for multi-instance or restart-safe quota, and the Messages photo preview caching/thumbnail plan (§6).
+**Follow-up completed:** attachment and inventory images now strip metadata through the shared `stripPhotoMetadata`, including GIF comments and non-essential application extensions (#15).
+
+**Remaining after Phase 1–4:** WAF/web-shell rules (#20), separate media origin (#10), PDF/DOCX CDR (#18), audit alerting/monitoring (#19), media ticket in URL (#1), persistent/shared quota storage for multi-instance or restart-safe quota, and the Messages photo preview caching/thumbnail plan (§6).
 
 ## 2. Remaining fully missing measures (priority order)
 
@@ -55,7 +57,7 @@ All four phases are deployed to testing (`:8030`) and production (`:80`) with he
 ## 3. Remaining partial measures and required fixes
 
 - **Token in URL (#1):** Upload uses headers, but media previews still use a short-lived single-use `?ticket=`. Fix: prefer `fetch` + Authorization + blob URL for previews/downloads; if `?ticket=` stays, keep short TTL, single-use, path binding and avoid logging query strings.
-- **Metadata stripping (#15):** Apply `stripPhotoMetadata` (or a full re-encode) to attachment images and inventory images too; assets, fleet, licenses, odometer/ferry already strip metadata.
+- **Metadata stripping (#15):** Completed — attachments and inventory images (including GIF comments and XMP/other non-essential application extensions) now run through `stripPhotoMetadata`; only an optional full re-encode remains as future hardening.
 - **Audit monitoring (#19):** Rejections are now audited (`UPLOAD_RATE_LIMITED`, `UPLOAD_ARCHIVE_REJECTED`, `UPLOAD_VIRUS_BLOCKED`, `UPLOAD_SCAN_UNAVAILABLE`) but there is still no alerting/dashboard/metrics.
 - **Rate/quota durability (#7):** Counters are in-memory and reset on restart; use shared persistent storage if multiple backend instances are added.
 - **Messages photo preview performance (§6):** Findings/plan recorded below; local cache, thumbnails, blob reuse and in-flight deduplication are not implemented yet.
@@ -74,7 +76,7 @@ The earlier re-check items (Messages validation gap, HTML-as-text gap, missing M
 
 ## 4. Overall security rating: **Low–Medium** (reduced from Medium after Phase 1–4)
 
-Reason: The high-priority gaps — Messages content validation, pre-buffer size limits, per-user rate/quota, ClamAV scanning and ZIP/DOCX archive checks — are closed and deployed to testing and production, with dedicated regression tests and full suite 106/106. Remaining risk is Medium/Low defense-in-depth: no WAF, same-origin media, no CDR, metadata stripping not applied to attachment/inventory images, audit alerting missing, the media ticket still appears in preview URLs, and throttling counters are in memory. No unauthenticated upload exploit was found.
+Reason: The high-priority gaps — Messages content validation, pre-buffer size limits, per-user rate/quota, ClamAV scanning and ZIP/DOCX archive checks — are closed and deployed to testing and production, with dedicated regression tests and full suite 106/106. Remaining risk is Medium/Low defense-in-depth: no WAF, same-origin media, no CDR, audit alerting missing, the media ticket still appears in preview URLs, and throttling counters are in memory. No unauthenticated upload exploit was found.
 
 ## 5. Top 3 immediate fixes — status and next priorities
 
@@ -88,7 +90,7 @@ Next priorities:
 
 1. **WAF/web-shell rules (#20)** in front of upload endpoints.
 2. **PDF/DOCX CDR (#18)** (or PDF re-render to images) and explicit sandboxed serving for PDFs.
-3. **Metadata stripping (#15) for attachment/inventory images + audit alerting (#19)**, then media origin (#10), persistent quota storage and the Messages photo preview plan (§6).
+3. **Audit alerting (#19)**, then media origin (#10), persistent quota storage and the Messages photo preview plan (§6). (#15 metadata stripping is completed.)
 
 ## 6. Photo preview loading investigation (Messages photo preview)
 

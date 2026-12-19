@@ -7,8 +7,8 @@
  * are dropped, so no encoder (and no extra dependency) is needed and the file
  * stays in its original format.
  *
- * Only JPEG, PNG and WebP reach this function — the caller has already checked
- * the file signature with `sniffImageType`.
+ * JPEG, PNG, WebP and GIF reach this function — the caller has already checked
+ * the file signature. Pixels are kept; only metadata segments/chunks are dropped.
  */
 
 /** Chunks that carry pixels or colour information. Everything else (tEXt,
@@ -102,13 +102,90 @@ function stripWebp(buf: Buffer): Buffer {
   return Buffer.concat([head, payload]);
 }
 
-/** Returns the picture with EXIF/XMP (hence GPS) removed; unchanged when the
- *  file has none, and left alone when it cannot be parsed safely. */
+/** Offset after a GIF data sub-block chain (including its zero terminator), or null if truncated. */
+function gifSubBlockEnd(buf: Buffer, start: number): number | null {
+  let i = start;
+  while (i < buf.length) {
+    const size = buf[i];
+    i += 1;
+    if (size === 0) return i;
+    if (i + size > buf.length) return null;
+    i += size;
+  }
+  return null;
+}
+
+/** Loop and colour-profile application extensions are kept so animation and display do not change. */
+const GIF_KEEP_APP = new Set(['NETSCAPE2.0', 'ANIMEXTS1.0', 'ICCRGBG1012']);
+
+/** Drop comments and non-essential application extensions (XMP, Photoshop, etc.). */
+function stripGif(buf: Buffer): Buffer {
+  if (buf.length < 13) return buf;
+  const sig = buf.subarray(0, 6).toString('ascii');
+  if (sig !== 'GIF87a' && sig !== 'GIF89a') return buf;
+  let i = 13;
+  if (buf[10] & 0x80) {
+    const tableSize = 3 * (1 << ((buf[10] & 0x07) + 1));
+    if (i + tableSize > buf.length) return buf;
+    i += tableSize;
+  }
+  const parts: Buffer[] = [buf.subarray(0, i)];
+  let changed = false;
+  while (i < buf.length) {
+    const introducer = buf[i];
+    if (introducer === 0x3b) {
+      parts.push(buf.subarray(i));
+      return changed ? Buffer.concat(parts) : buf;
+    }
+    if (introducer === 0x2c) {
+      if (i + 10 > buf.length) return buf;
+      const packed = buf[i + 9];
+      let j = i + 10;
+      if (packed & 0x80) {
+        const tableSize = 3 * (1 << ((packed & 0x07) + 1));
+        if (j + tableSize > buf.length) return buf;
+        j += tableSize;
+      }
+      if (j >= buf.length) return buf;
+      j += 1; // LZW minimum code size
+      const end = gifSubBlockEnd(buf, j);
+      if (end == null) return buf;
+      parts.push(buf.subarray(i, end));
+      i = end;
+      continue;
+    }
+    if (introducer === 0x21) {
+      if (i + 2 > buf.length) return buf;
+      const label = buf[i + 1];
+      const end = gifSubBlockEnd(buf, i + 2);
+      if (end == null) return buf;
+      let keep = true;
+      if (label === 0xfe) {
+        keep = false; // comment extension
+      } else if (label === 0xff) {
+        const blockSize = buf[i + 2];
+        if (blockSize !== 11 || i + 14 > buf.length) return buf;
+        const appId = buf.subarray(i + 3, i + 14).toString('ascii');
+        keep = GIF_KEEP_APP.has(appId);
+      }
+      if (keep) parts.push(buf.subarray(i, end));
+      else changed = true;
+      i = end;
+      continue;
+    }
+    return buf; // unknown block — leave the original untouched
+  }
+  return buf; // no trailer found
+}
+
+/** Returns the picture with EXIF/XMP/comments (hence GPS or hidden metadata) removed;
+ *  unchanged when the file has none, and left alone when it cannot be parsed safely. */
 export function stripPhotoMetadata(buf: Buffer, mime: string): Buffer {
   try {
     if (mime === 'image/jpeg') return stripJpeg(buf);
     if (mime === 'image/png') return stripPng(buf);
     if (mime === 'image/webp') return stripWebp(buf);
+    if (mime === 'image/gif') return stripGif(buf);
   } catch {
     /* unparseable: store what was signature-checked rather than failing */
   }

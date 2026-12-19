@@ -7,6 +7,7 @@ import { AuditService } from '../audit/audit.service';
 import { PermissionsService } from '../auth/permissions.service';
 import { declaredTypeMatchesBytes, imageSize, sniffAnyImage } from '../util/image-sniff';
 import { assertSafeUpload } from '../util/upload-security';
+import { stripPhotoMetadata } from '../assets/photo-metadata';
 
 const ALLOWED_MIME = [
   'image/jpeg', 'image/png', 'image/gif', 'image/webp',
@@ -169,10 +170,12 @@ export class AttachmentsService {
       filename: file.originalname || undefined,
     });
 
+    // Never keep EXIF/GPS in stored pictures (JPEG/PNG/WebP; GIF passes through).
+    const storedBuffer = file.mimetype.startsWith('image/') ? stripPhotoMetadata(file.buffer, file.mimetype) : file.buffer;
     this.ensureDir();
     const ext = EXT_BY_MIME[file.mimetype] ?? '.bin';
     const storedName = `${crypto.randomUUID()}${ext}`;
-    fs.writeFileSync(path.join(this.uploadRoot, storedName), file.buffer, { mode: 0o600 });
+    fs.writeFileSync(path.join(this.uploadRoot, storedName), storedBuffer, { mode: 0o600 });
 
     const attachment = await this.prisma.attachment.create({
       data: {
@@ -186,7 +189,7 @@ export class AttachmentsService {
         filename: file.originalname || storedName,
         storedName,
         mimeType: file.mimetype,
-        size: file.size,
+        size: storedBuffer.length,
         uploadedById: userId,
       },
     });

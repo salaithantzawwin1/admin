@@ -1023,6 +1023,34 @@ async function main() {
     assert.ok(!outWebp.includes(Buffer.from('EXIF')), 'the EXIF chunk is gone');
     assert.strictEqual(outWebp.readUInt32LE(4), outWebp.length - 8, 'RIFF size stays consistent');
     assert.strictEqual(outWebp[20] & 0x0c, 0, 'VP8X no longer announces EXIF/XMP');
+
+    const gifSub = (data: Buffer) => Buffer.concat([Buffer.from([data.length]), data]);
+    const gifApp = (id: string, data: Buffer) =>
+      Buffer.concat([Buffer.from([0x21, 0xff, 11]), Buffer.from(id, 'ascii'), gifSub(data), Buffer.from([0])]);
+    const gifComment = Buffer.concat([
+      Buffer.from([0x21, 0xfe]),
+      gifSub(Buffer.from('Comment GPS 16.8,96.1', 'latin1')),
+      Buffer.from([0]),
+    ]);
+    const gifImage = Buffer.from([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x4c, 0x01, 0]);
+    const gif = Buffer.concat([
+      Buffer.from('GIF89a', 'ascii'),
+      Buffer.from([1, 0, 1, 0, 0x80, 0, 0]),
+      Buffer.alloc(6, 0x11),
+      gifComment,
+      gifApp('XMP DataXMP', Buffer.from('GPS 16.8,96.1', 'latin1')),
+      gifApp('NETSCAPE2.0', Buffer.from([1, 0, 0])),
+      Buffer.from([0x21, 0xf9, 0x04, 0x00, 0x0a, 0x00, 0x00, 0x00]),
+      gifImage,
+      Buffer.from([0x3b]),
+    ]);
+    const outGif = stripPhotoMetadata(gif, 'image/gif');
+    assert.ok(!outGif.includes(Buffer.from('Comment GPS')) && !outGif.includes(Buffer.from('XMP DataXMP')), 'GIF comments and XMP gone');
+    assert.ok(outGif.includes(Buffer.from('NETSCAPE2.0')), 'animation loop extension stays');
+    assert.ok(outGif.includes(Buffer.from([0x21, 0xf9])), 'graphic control extension stays');
+    assert.ok(outGif.includes(gifImage), 'image descriptor and pixel data stay');
+    assert.strictEqual(outGif[outGif.length - 1], 0x3b, 'trailer stays');
+    assert.ok(outGif.length < gif.length, 'GIF metadata segments removed');
   });
 
     const { NumberingService } = require('../src/numbering/numbering.service');
