@@ -201,7 +201,44 @@ async function main() {
   PNG.write('IHDR', 12, 'ascii');
   PNG.writeUInt32BE(10, 16);
   PNG.writeUInt32BE(10, 20);
-  const ZIP = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(16, 0)]);
+  function makeZip(entries: { name: string; data: Buffer }[]) {
+    const locals: Buffer[] = [];
+    const centrals: Buffer[] = [];
+    let offset = 0;
+    for (const entry of entries) {
+      const name = Buffer.from(entry.name, 'utf8');
+      const data = entry.data;
+      const lh = Buffer.alloc(30);
+      lh.writeUInt32LE(0x04034b50, 0);
+      lh.writeUInt16LE(20, 4);
+      lh.writeUInt16LE(0x800, 6);
+      lh.writeUInt32LE(data.length, 18);
+      lh.writeUInt32LE(data.length, 22);
+      lh.writeUInt16LE(name.length, 26);
+      const local = Buffer.concat([lh, name, data]);
+      const cd = Buffer.alloc(46);
+      cd.writeUInt32LE(0x02014b50, 0);
+      cd.writeUInt16LE(20, 4);
+      cd.writeUInt16LE(20, 6);
+      cd.writeUInt16LE(0x800, 8);
+      cd.writeUInt32LE(data.length, 20);
+      cd.writeUInt32LE(data.length, 24);
+      cd.writeUInt16LE(name.length, 28);
+      cd.writeUInt32LE(offset, 42);
+      centrals.push(Buffer.concat([cd, name]));
+      locals.push(local);
+      offset += local.length;
+    }
+    const centralBuf = Buffer.concat(centrals);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(entries.length, 8);
+    eocd.writeUInt16LE(entries.length, 10);
+    eocd.writeUInt32LE(centralBuf.length, 12);
+    eocd.writeUInt32LE(offset, 16);
+    return Buffer.concat([...locals, centralBuf, eocd]);
+  }
+  const ZIP = makeZip([{ name: 'word/document.xml', data: Buffer.from('<w:document/>') }]);
 
   function makeFileWorld() {
     const calls: { sentFiles: any[]; created: any[]; audited: any[] } = { sentFiles: [], created: [], audited: [] };

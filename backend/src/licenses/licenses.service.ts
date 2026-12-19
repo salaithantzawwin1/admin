@@ -9,6 +9,7 @@ import { PERMISSIONS } from '../auth/permissions';
 import { Actor } from '../org/org.service';
 import { sniffImageType } from '../util/image-sniff';
 import { stripPhotoMetadata } from '../assets/photo-metadata';
+import { assertSafeUpload } from '../util/upload-security';
 import { daysUntilExpiry, ymd } from '../fleet/expiry';
 
 /** Files (pictures or PDFs) kept per license — mirrors the "up to 10" promise in the UI. */
@@ -344,6 +345,14 @@ export class LicensesService {
     const isPdf = file.buffer.length >= 5 && file.buffer.subarray(0, 5).toString('ascii') === '%PDF-';
     const type = isPdf ? { mime: 'application/pdf', ext: 'pdf' as const } : sniffImageType(file.buffer);
     if (!type) throw new BadRequestException('Only JPEG, PNG, WebP images or PDF files are allowed');
+
+    await assertSafeUpload(file.buffer, type.mime, {
+      audit: this.audit,
+      userId: actor.userId,
+      username: actor.username,
+      module: 'LICENSES',
+      filename: file.originalname,
+    });
 
     const storedName = `${crypto.randomUUID()}.${type.ext}`;
     const stored = isPdf ? file.buffer : stripPhotoMetadata(file.buffer, type.mime);

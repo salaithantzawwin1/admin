@@ -7,6 +7,7 @@ import { AuditService } from '../audit/audit.service';
 import { Actor } from '../org/org.service';
 import { sniffImageType } from '../util/image-sniff';
 import { stripPhotoMetadata } from '../assets/photo-metadata';
+import { assertSafeUpload } from '../util/upload-security';
 
 /** The three picture sections a vehicle carries. */
 export const VEHICLE_PHOTO_KINDS = ['PHOTO', 'REGISTRATION', 'DOCUMENT'] as const;
@@ -119,6 +120,14 @@ export class VehiclePhotosService {
     if (file.size !== file.buffer.length) throw new BadRequestException('Upload was truncated — please try again');
     const type = sniffImageType(file.buffer);
     if (!type) throw new BadRequestException('Only JPEG, PNG or WebP images are allowed');
+
+    await assertSafeUpload(file.buffer, type.mime, {
+      audit: this.audit,
+      userId: actor.userId,
+      username: actor.username,
+      module: 'FLEET',
+      filename: file.originalname,
+    });
 
     const dir = this.dir();
     const storedName = `${crypto.randomUUID()}.${type.ext}`;

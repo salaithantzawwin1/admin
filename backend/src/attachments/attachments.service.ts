@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { PermissionsService } from '../auth/permissions.service';
 import { declaredTypeMatchesBytes, imageSize, sniffAnyImage } from '../util/image-sniff';
+import { assertSafeUpload } from '../util/upload-security';
 
 const ALLOWED_MIME = [
   'image/jpeg', 'image/png', 'image/gif', 'image/webp',
@@ -15,7 +16,6 @@ const ALLOWED_MIME = [
   'application/vnd.ms-excel',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'text/plain', 'text/csv',
-  'application/zip',
 ];
 
 const MAX_SIZE = 5 * 1024 * 1024; // 5 MB per file (plan §31). nginx allows 6m total body (frontend/nginx.conf) for multipart overhead; this cap is the file limit.
@@ -30,7 +30,6 @@ const EXT_BY_MIME: Record<string, string> = {
   'application/vnd.ms-excel': '.xls',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
   'text/plain': '.txt', 'text/csv': '.csv',
-  'application/zip': '.zip',
 };
 
 /** Announcements may carry at most this many files (UI promises "up to 10"). */
@@ -161,6 +160,14 @@ export class AttachmentsService {
       const asset = await this.prisma.asset.findUnique({ where: { id: assetId }, select: { id: true } });
       if (!asset) throw new NotFoundException('Asset not found');
     }
+
+    await assertSafeUpload(file.buffer, file.mimetype, {
+      audit: this.audit,
+      userId,
+      username,
+      module: 'ATTACHMENTS',
+      filename: file.originalname || undefined,
+    });
 
     this.ensureDir();
     const ext = EXT_BY_MIME[file.mimetype] ?? '.bin';

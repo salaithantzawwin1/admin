@@ -12,6 +12,7 @@ import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.module';
 import { TelegramService } from '../telegram/telegram.service';
 import { declaredTypeMatchesBytes, imageSize, sniffDocumentType, sniffImageType } from '../util/image-sniff';
+import { assertSafeUpload } from '../util/upload-security';
 
 /** The Messages tab filters (plan §8). Unknown values are a 400, not an empty page. */
 export interface MessageQuery {
@@ -850,6 +851,13 @@ export class MessagesService {
     if (caption.length > 1024) throw new BadRequestException('A caption is limited to 1024 characters');
     if (!file?.buffer?.length) throw new BadRequestException('Attach a file first');
     const safeFile = validateMessageFile(file);
+    await assertSafeUpload(safeFile.buffer, safeFile.mimeType, {
+      audit: this.audit,
+      userId: actor.userId,
+      username: actor.username,
+      module: 'MESSAGES',
+      filename: safeFile.filename,
+    });
 
     let chatId: string;
     let announcementId: string | null = null;

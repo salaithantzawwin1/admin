@@ -1197,7 +1197,7 @@ export class FerryService {
    * row itself is otherwise untouched: no photo is written and no mileage moves.
    */
   private async recordRejected(tripId: string, stage: FerryStage, km: number, reason: string, actor: FerryActor, photo?: { buffer: Buffer; size?: number }) {
-    const rejectedPhoto = photo?.buffer?.length && this.capture.storeRejectedPhoto ? this.capture.storeRejectedPhoto('ferry', photo) : null;
+    const rejectedPhoto = photo?.buffer?.length && this.capture.storeRejectedPhoto ? await this.capture.storeRejectedPhoto('ferry', photo) : null;
     await this.prisma.ferryTrip
       .update({
         where: { id: tripId },
@@ -1230,7 +1230,7 @@ export class FerryService {
    *  the panel shows the picture and the reason but claims no kilo. Resolved
    *  when a real reading for that stage lands. */
   private async recordRejectedPhotoOnly(tripId: string, stage: FerryStage, reason: string, actor: FerryActor, photo?: { buffer: Buffer; size?: number }) {
-    const rejectedPhoto = photo?.buffer?.length && this.capture.storeRejectedPhoto ? this.capture.storeRejectedPhoto('ferry', photo) : null;
+    const rejectedPhoto = photo?.buffer?.length && this.capture.storeRejectedPhoto ? await this.capture.storeRejectedPhoto('ferry', photo) : null;
     if (!rejectedPhoto) return;
     await this.prisma.ferryTrip
       .update({

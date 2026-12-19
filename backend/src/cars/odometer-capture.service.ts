@@ -1,10 +1,12 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { imageSize, sniffImageType } from '../util/image-sniff';
 import { stripPhotoMetadata } from '../assets/photo-metadata';
 import { ODO_FILE_NAME } from './odometer-files';
+import { AuditService } from '../audit/audit.service';
+import { assertSafeUpload } from '../util/upload-security';
 
 /**
  * The odometer capture engine — the half of a reading that is the same whether
@@ -128,6 +130,8 @@ function assertRealPhoto(buffer: Buffer) {
 export class OdometerCaptureService {
   private readonly root = process.env.UPLOAD_PATH || '/app/uploads';
 
+  constructor(@Optional() private audit?: AuditService) {}
+
   /** The stage for this entity, or null when the caller sent something else. */
   stageOf(entity: OdoEntity, stage?: string): OdoStage | null {
     return STAGES[entity].includes(stage as OdoStage) ? (stage as OdoStage) : null;
@@ -179,6 +183,7 @@ export class OdometerCaptureService {
     const type = sniffImageType(buffer);
     if (!type) throw new BadRequestException('The odometer photo must be a JPEG, PNG or WebP image');
     assertRealPhoto(buffer);
+    await assertSafeUpload(buffer, type.mime, { audit: this.audit, module: 'ODOMETER' });
     const stripped = stripPhotoMetadata(buffer, type.mime);
     if (otherPhoto && ODO_FILE_NAME.test(otherPhoto)) {
       const otherHash = fileFingerprint(path.join(this.dir(entity), otherPhoto));
@@ -228,13 +233,14 @@ export class OdometerCaptureService {
    * can point at, or null when the upload is not a real photo to keep — a
    * non-photo refusal must never fail because the evidence could not be kept.
    */
-  storeRejectedPhoto(entity: OdoEntity, photo: OdoPhoto | undefined): string | null {
+  async storeRejectedPhoto(entity: OdoEntity, photo: OdoPhoto | undefined): Promise<string | null> {
     const buffer = photo?.buffer;
     if (!buffer?.length || buffer.length > MAX_BYTES) return null;
     try {
       const type = sniffImageType(buffer);
       if (!type) return null;
       assertRealPhoto(buffer);
+      await assertSafeUpload(buffer, type.mime, { audit: this.audit, module: 'ODOMETER' });
       const name = `${crypto.randomUUID()}.${type.ext}`;
       fs.writeFileSync(path.join(this.dir(entity), name), stripPhotoMetadata(buffer, type.mime), { mode: 0o600 });
       return name;

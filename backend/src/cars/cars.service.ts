@@ -1815,7 +1815,7 @@ export class CarsService {
     photo: { buffer: Buffer; size?: number } | undefined,
   ) {
     try {
-      const name = photo?.buffer?.length ? this.odo.storeRejectedPhoto('assignment', photo) : null;
+      const name = photo?.buffer?.length ? await this.odo.storeRejectedPhoto('assignment', photo) : null;
       if (name) {
         await this.prisma.carAssignment.update({
           where: { id: a.id },

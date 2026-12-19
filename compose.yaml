@@ -24,6 +24,20 @@ services:
       timeout: 5s
       retries: 12
 
+  clamav:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    environment:
+      CLAMAV_NO_MILTERD: "true"
+    volumes:
+      - clamav_db:/var/lib/clamav
+    healthcheck:
+      test: ["CMD-SHELL", "clamdcheck.sh"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 120s
+
   backend:
     build:
       context: ./backend
@@ -39,6 +53,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      clamav:
+        condition: service_healthy
     environment:
       NODE_ENV: production
       APP_ENV: ${APP_ENV:-testing}
@@ -49,6 +65,9 @@ services:
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET required}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
       UPLOAD_PATH: /app/uploads
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: "3310"
+      CLAMAV_ENABLED: "true"
       SEED_PASSWORD: ${SEED_PASSWORD:-ChangeMe#2026}
     volumes:
       - uploads_data:/app/uploads
@@ -81,3 +100,4 @@ services:
 volumes:
   db_data:
   uploads_data:
+  clamav_db:

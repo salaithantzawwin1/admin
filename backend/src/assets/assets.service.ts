@@ -12,6 +12,7 @@ import { stripPhotoMetadata } from './photo-metadata';
 import { csvCell } from '../util/csv';
 import { parseCsv } from '../util/csv-parse';
 import { sniffImageType as sniffImageTypeImpl } from '../util/image-sniff';
+import { assertSafeUpload } from '../util/upload-security';
 import { maskSupplierName } from '../procurement/ap-visibility';
 import { PurchaseOrdersService } from '../procurement/purchase-orders.service';
 
@@ -1317,6 +1318,14 @@ export class AssetsService {
     const kind = sniffImageType(file.buffer);
     if (!kind) throw new BadRequestException('Only JPEG, PNG or WebP images are allowed');
 
+    await assertSafeUpload(file.buffer, kind.mime, {
+      audit: this.audit,
+      userId: actor.userId,
+      username: actor.username,
+      module: 'ASSETS',
+      filename: file.originalname,
+    });
+
     const dir = path.join(this.uploadRoot, PHOTO_DIR);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     const storedName = `${crypto.randomUUID()}.${kind.ext}`;
@@ -1599,6 +1608,13 @@ export class AssetsService {
    */
   async importCsv(file: { buffer?: Buffer; originalname?: string } | undefined, opts: { dryRun?: boolean } = {}, actor: Actor) {
     if (!file?.buffer?.length) throw new BadRequestException('Upload a CSV file');
+    await assertSafeUpload(file.buffer, 'text/csv', {
+      audit: this.audit,
+      userId: actor.userId,
+      username: actor.username,
+      module: 'ASSETS',
+      filename: file.originalname,
+    });
     let table: string[][];
     try {
       table = parseCsv(file.buffer.toString('utf8'));

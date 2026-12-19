@@ -13,6 +13,7 @@ import { WorkflowService } from '../workflow/workflow.service';
 import { PermissionsService } from '../auth/permissions.service';
 import { Actor } from '../org/org.service';
 import { sniffAnyImage } from '../util/image-sniff';
+import { assertSafeUpload } from '../util/upload-security';
 import { csvCell } from '../util/csv';
 
 const DOC_PREFIX = 'OSR';
@@ -187,6 +188,14 @@ export class InventoryService {
     if (!sniffed) throw new BadRequestException('Only JPEG, PNG, GIF or WebP images are allowed');
     const item = await this.prisma.inventoryItem.findUnique({ where: { id } });
     if (!item) throw new NotFoundException('Item not found');
+
+    await assertSafeUpload(file.buffer, sniffed, {
+      audit: this.audit,
+      userId: actor.userId,
+      username: actor.username,
+      module: 'INVENTORY',
+      filename: file.originalname,
+    });
 
     if (!fs.existsSync(this.uploadRoot)) fs.mkdirSync(this.uploadRoot, { recursive: true });
     const byMime = Object.entries(InventoryService.IMAGE_MIME).find(([, mime]) => mime === sniffed);

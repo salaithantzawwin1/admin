@@ -12,6 +12,7 @@ import { SAME_PHOTO_REASON } from '../cars/odometer-capture.service';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
 import { ODO_REJECT_KEY, type OdoRejectTemplates } from '../settings/odo-reject-templates';
+import { assertSafeUpload } from '../util/upload-security';
 
 /**
  * Telegram driver-notification bot (Plan: Car assignment → Noted/Arrived/Back flow).
@@ -1894,6 +1895,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    */
   private async storePendingPhoto(assignmentId: string, buffer: Buffer, fileId?: string): Promise<string | null> {
     try {
+      await assertSafeUpload(buffer, 'image/jpeg', { audit: this.audit, module: 'TELEGRAM' });
       fs.mkdirSync(this.pendingOdoDir(), { recursive: true });
       const name = `${randomUUID()}.jpg`;
       fs.writeFileSync(path.join(this.pendingOdoDir(), name), buffer, { mode: 0o600 });
