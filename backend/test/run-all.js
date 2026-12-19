@@ -50,6 +50,7 @@ const SUITES = [
   'assets',
   'asset-reports',
   'security',
+  'upload-throttle',
   'petty-cash',
   'suppliers-guard',
   'request-detail-delegate',

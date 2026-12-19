@@ -7,6 +7,7 @@ import { AuthModule } from './auth/auth.module';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { RolesGuard } from './auth/roles.decorator';
 import { PermissionsGuard } from './auth/permissions.guard';
+import { UploadThrottleGuard } from './auth/upload-throttle.service';
 import { UsersModule } from './users/users.module';
 import { OrgModule } from './org/org.module';
 import { AuditModule } from './audit/audit.module';
@@ -82,6 +83,7 @@ import { BuildController } from './health/build.controller';
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_GUARD, useClass: PermissionsGuard },
+    { provide: APP_GUARD, useClass: UploadThrottleGuard },
   ],
 })
 export class AppModule implements OnModuleInit {
