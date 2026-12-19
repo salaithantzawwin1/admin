@@ -668,6 +668,14 @@ export class ManualService {
     if (!this.prisma.manualVersion) throw new NotFoundException('Version not found');
     const ver = await this.prisma.manualVersion.findFirst({ where: { id: versionId, sectionId: section.id } });
     if (!ver) throw new NotFoundException('Version not found');
+    // Validate the version we are restoring BEFORE taking a snapshot, so a bad
+    // or stale version fails without writing anything.
+    let restoreBodyJson: any = null;
+    let sourceHtml = ver.bodyHtml || '';
+    if (ver.bodyJson) {
+      restoreBodyJson = await validateBodyJson(ver.bodyJson, section.id, this.prisma);
+      sourceHtml = generateHTML(restoreBodyJson, createExtensions());
+    }
     await this.createVersionAndPrune(this.prisma, {
       sectionId: section.id, titleEn: section.titleEn, titleMm: section.titleMm ?? null,
       bodyHtml: section.bodyHtml, bodyJson: section.bodyJson ?? null, status: section.status,
@@ -676,12 +684,6 @@ export class ManualService {
     // Restore depends on version era: post-migration versions carry bodyJson ->
     // regenerate sanitized HTML; pre-migration versions carry bodyHtml only ->
     // sanitize it. Stored bodyHtml is never copied verbatim.
-    let restoreBodyJson: any = null;
-    let sourceHtml = ver.bodyHtml || '';
-    if (ver.bodyJson) {
-      restoreBodyJson = await validateBodyJson(ver.bodyJson, section.id, this.prisma);
-      sourceHtml = generateHTML(restoreBodyJson, createExtensions());
-    }
     const shots = /<img\b/i.test(sourceHtml)
       ? await this.prisma.attachment.findMany({ where: { manualSectionId: section.id }, select: { id: true } })
       : [];

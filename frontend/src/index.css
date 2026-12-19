@@ -445,6 +445,45 @@ html::-webkit-scrollbar-thumb:hover {
   .qr-sheet-print .qr-sticker { border-color: #9ca3af; }
 }
 
+/* ---- Tiptap manual editor: table/image editing affordances ---- */
+.manual-editor-content .ProseMirror { outline: none; min-height: 100%; }
+.manual-editor-content .tableWrapper { overflow-x: auto; }
+.manual-editor-content .ProseMirror table { table-layout: auto; }
+.manual-editor-content .ProseMirror table:has(> colgroup) { table-layout: fixed; }
+.manual-editor-content .ProseMirror th,
+.manual-editor-content .ProseMirror td { position: relative; min-width: 40px; }
+.manual-editor-content .ProseMirror .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(59, 130, 246, 0.12);
+  pointer-events: none;
+  z-index: 2;
+}
+.manual-editor-content .ProseMirror .column-resize-handle {
+  position: absolute;
+  right: -2px;
+  top: 0;
+  bottom: -2px;
+  width: 4px;
+  background-color: #3b82f6;
+  pointer-events: none;
+  z-index: 20;
+}
+.manual-editor-content .ProseMirror.resize-cursor { cursor: col-resize; }
+.manual-editor-content .ProseMirror img {
+  cursor: pointer;
+  max-width: 100%;
+  height: auto;
+}
+.manual-editor-content .ProseMirror img.ProseMirror-selectednode {
+  outline: 3px solid #2563eb;
+  outline-offset: 2px;
+  border-radius: 0.5rem;
+}
+.manual-editor-content .ProseMirror figure { cursor: pointer; }
+.manual-editor-content .ProseMirror figure.ProseMirror-selectednode { outline: 2px dashed #2563eb; outline-offset: 4px; }
+
 /* ---- Keyboard focus ----
    Interactive elements used to rely on the browser default ring, and every
    field here sets `outline-none` (it draws a border on focus instead), so a

@@ -21,7 +21,7 @@ export const NODE_ATTRS: Record<string, Set<string>> = {
   orderedList: new Set(['start', 'type']),
   codeBlock: new Set(['language']),
   link: new Set(['href', 'target', 'rel', 'class', 'title']),
-  image: new Set(['attachmentId', 'alt']),
+  image: new Set(['attachmentId', 'alt', 'width', 'wrap', 'caption']),
   tableCell: new Set(['colspan', 'rowspan', 'colwidth', 'align']),
   tableHeader: new Set(['colspan', 'rowspan', 'colwidth', 'align']),
 };
@@ -115,6 +115,21 @@ async function validateNode(node: unknown, depth: number, sectionId: string, pri
         throw new BadRequestException('image attachment does not belong to this section');
       }
       if (attrs.alt !== undefined && typeof attrs.alt !== 'string') attrs.alt = String(attrs.alt ?? '').slice(0, 200);
+      if (attrs.width !== undefined && attrs.width !== null) {
+        const w = attrs.width;
+        if (typeof w !== 'number' || !Number.isFinite(w) || w < 10 || w > 100 || w % 5 !== 0) {
+          throw new BadRequestException('image width must be 10-100 in steps of 5');
+        }
+      }
+      if (attrs.wrap !== undefined && attrs.wrap !== null) {
+        if (attrs.wrap !== 'left' && attrs.wrap !== 'center' && attrs.wrap !== 'right') {
+          throw new BadRequestException('image wrap must be left, center or right');
+        }
+      }
+      if (attrs.caption !== undefined && attrs.caption !== null) {
+        if (typeof attrs.caption !== 'string') delete attrs.caption;
+        else attrs.caption = attrs.caption.slice(0, 300);
+      }
     }
     if (Object.keys(attrs).length) out.attrs = attrs;
   }

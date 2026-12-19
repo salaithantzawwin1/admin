@@ -12,6 +12,8 @@ interface Props {
   onCompositionEnd?: () => void;
 }
 
+const WIDTH_OPTIONS = Array.from({ length: 19 }, (_, i) => 10 + i * 5);
+
 export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, onCompositionStart, onCompositionEnd }: Props) {
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -61,8 +63,9 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
       }));
     };
     void swap();
-    editor.on('update', () => { void swap(); });
-    return () => { cancelled = true; editor.off('update', swap); };
+    const onUpdate = () => { void swap(); };
+    editor.on('update', onUpdate);
+    return () => { cancelled = true; editor.off('update', onUpdate); };
   }, [editor]);
 
   if (!editor) return <div className="text-sm text-gray-400">Loading editor…</div>;
@@ -77,6 +80,15 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
       {label}
     </button>
   );
+
+  const inTable = editor.isActive('table');
+  const imgSelected = editor.isActive('image');
+  const imgAttrs = imgSelected ? editor.getAttributes('image') : {};
+  const imgWidth = typeof imgAttrs.width === 'number' ? imgAttrs.width : null;
+  const imgWrap = imgAttrs.wrap === 'left' || imgAttrs.wrap === 'right' || imgAttrs.wrap === 'center' ? imgAttrs.wrap : 'center';
+  const setImg = (patch: Record<string, any>) => {
+    editor.chain().focus().updateAttributes('image', patch).run();
+  };
 
   return (
     <div className="rounded-lg border border-gray-300">
@@ -115,9 +127,73 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
           </label>
         )}
       </div>
+
+      {inTable && (
+        <div className="flex flex-wrap items-center gap-1 border-b border-amber-100 bg-amber-50 px-2 py-1.5" aria-label="Table controls">
+          <span className="mr-1 text-[11px] font-semibold text-amber-900">Table</span>
+          {btn('+ Row ↑', () => editor.chain().focus().addRowBefore().run(), false, 'Add row above')}
+          {btn('+ Row ↓', () => editor.chain().focus().addRowAfter().run(), false, 'Add row below')}
+          {btn('+ Col ←', () => editor.chain().focus().addColumnBefore().run(), false, 'Add column left')}
+          {btn('+ Col →', () => editor.chain().focus().addColumnAfter().run(), false, 'Add column right')}
+          {btn('− Row', () => editor.chain().focus().deleteRow().run(), false, 'Delete row')}
+          {btn('− Col', () => editor.chain().focus().deleteColumn().run(), false, 'Delete column')}
+          {btn('Merge', () => editor.chain().focus().mergeCells().run(), false, 'Merge selected cells')}
+          {btn('Split', () => editor.chain().focus().splitCell().run(), false, 'Split cell')}
+          {btn('Delete table', () => editor.chain().focus().deleteTable().run(), false, 'Delete table')}
+        </div>
+      )}
+
+      {imgSelected && (
+        <div className="border-b border-blue-100 bg-blue-50 px-2 py-2 text-xs text-gray-700" aria-label="Image controls">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span className="font-semibold text-blue-800">🖼 ပုံ</span>
+            <label className="flex items-center gap-1.5">
+              <span className="text-gray-600">Size</span>
+              <select
+                value={imgWidth ?? ''}
+                aria-label="Image width"
+                className="rounded border border-gray-300 bg-white px-2 py-1 text-xs"
+                onChange={(e) => {
+                  const v = e.target.value ? Number(e.target.value) : null;
+                  setImg({ width: v });
+                }}
+              >
+                <option value="">Auto</option>
+                {WIDTH_OPTIONS.map((w) => (
+                  <option key={w} value={w}>{w}%</option>
+                ))}
+              </select>
+            </label>
+            <div className="inline-flex overflow-hidden rounded border border-blue-200 bg-white" role="group" aria-label="Image placement">
+              {([['left', '⬅ ဘယ်'], ['center', '⬌ အလယ်'], ['right', 'ညာ ➡']] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setImg({ wrap: key })}
+                  className={`px-2 py-1 text-xs ${imgWrap === key ? 'bg-blue-600 text-white' : 'text-gray-700 hover:bg-blue-50'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <input
+              type="text"
+              key={imgAttrs.attachmentId || 'caption'}
+              defaultValue={typeof imgAttrs.caption === 'string' ? imgAttrs.caption : ''}
+              placeholder="Caption (ပုံအောက် စာ)"
+              aria-label="Image caption"
+              maxLength={300}
+              className="min-w-[160px] flex-1 rounded border border-gray-300 bg-white px-2 py-1 text-xs"
+              onChange={(e) => editor.commands.updateAttributes('image', { caption: e.target.value.slice(0, 300) })}
+              onMouseDown={(e) => e.stopPropagation()}
+            />
+          </div>
+        </div>
+      )}
+
       <EditorContent
         editor={editor}
-        className="prose max-w-none px-3 py-2"
+        className="rich-content manual-editor-content prose max-w-none px-3 py-2"
         style={{ minHeight }}
         onCompositionStart={onCompositionStart}
         onCompositionEnd={onCompositionEnd}

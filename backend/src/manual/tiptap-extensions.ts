@@ -4,9 +4,22 @@ import { Image } from '@tiptap/extension-image';
 
 const UUID_RE = /\/api\/attachments\/([0-9a-fA-F-]{36})\/download/;
 
+function parsePct(v: unknown): number | null {
+  const raw = String(v ?? '').trim().replace(/%$/, '');
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) && n >= 10 && n <= 100 && n % 5 === 0 ? n : null;
+}
+
+function parseWrap(v: unknown): 'left' | 'center' | 'right' | null {
+  return v === 'left' || v === 'center' || v === 'right' ? v : null;
+}
+
 /**
  * Image node that stores only an attachment id. No URL, ticket or Base64 is
  * ever persisted; the src is rebuilt from the id at render time.
+ * Optional layout attrs (width %, wrap left/center/right, caption) render as
+ * the same <figure><img width><figcaption> markup the sanitizer and reader CSS
+ * already support.
  */
 export const AttachmentImage = Image.extend({
   name: 'image',
@@ -14,19 +27,68 @@ export const AttachmentImage = Image.extend({
     return {
       attachmentId: { default: null },
       alt: { default: null },
+      width: { default: null },
+      wrap: { default: null },
+      caption: { default: null },
     };
   },
   renderHTML({ HTMLAttributes }) {
     const id = HTMLAttributes.attachmentId;
-    return ['img', { src: `/api/attachments/${id}/download`, alt: HTMLAttributes.alt || '' }];
+    const width = parsePct(HTMLAttributes.width);
+    const wrap = parseWrap(HTMLAttributes.wrap);
+    const caption = typeof HTMLAttributes.caption === 'string' ? HTMLAttributes.caption.trim() : '';
+    const imgAttrs: Record<string, any> = {
+      src: `/api/attachments/${id}/download`,
+      alt: HTMLAttributes.alt || '',
+    };
+    if (width) imgAttrs.width = `${width}%`;
+    if (!width && !wrap && !caption) return ['img', imgAttrs];
+    const style: string[] = [];
+    if (wrap === 'left' || wrap === 'right') style.push(`float: ${wrap}`);
+    if (width) style.push(`width: ${width}%`);
+    const figAttrs = style.length ? { style: style.join('; ') } : {};
+    const children: any[] = [['img', imgAttrs]];
+    if (caption) children.push(['figcaption', {}, caption]);
+    return ['figure', figAttrs, ...children];
   },
   parseHTML() {
     return [
       {
+        tag: 'figure',
+        getAttrs: (el: any) => {
+          const img = el.querySelector?.('img[src]');
+          if (!img) return false;
+          const m = UUID_RE.exec(img.getAttribute('src') || '');
+          if (!m) return false;
+          const style = (el.getAttribute('style') || '').toLowerCase();
+          const wrap = /float\s*:\s*left/.test(style)
+            ? 'left'
+            : /float\s*:\s*right/.test(style)
+              ? 'right'
+              : 'center';
+          const figWidth = /width\s*:\s*(\d{1,3})\s*%/.exec(style)?.[1];
+          const width = parsePct(img.getAttribute('width')) ?? parsePct(figWidth);
+          const caption = (el.querySelector?.('figcaption')?.textContent || '').trim() || null;
+          return {
+            attachmentId: m[1],
+            alt: img.getAttribute('alt'),
+            width,
+            wrap,
+            caption,
+          };
+        },
+      },
+      {
         tag: 'img[src]',
         getAttrs: (el: any) => {
           const m = UUID_RE.exec(el.getAttribute('src') || '');
-          return { attachmentId: m ? m[1] : null, alt: el.getAttribute('alt') };
+          return {
+            attachmentId: m ? m[1] : null,
+            alt: el.getAttribute('alt'),
+            width: parsePct(el.getAttribute('width')),
+            wrap: null,
+            caption: null,
+          };
         },
       },
     ];
@@ -45,7 +107,7 @@ export function createExtensions() {
         validate: (url: string) => /^https?:\/\//i.test(url),
       },
     }),
-    TableKit,
+    TableKit.configure({ table: { resizable: true } }),
     AttachmentImage,
   ];
 }

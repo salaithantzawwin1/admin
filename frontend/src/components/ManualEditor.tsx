@@ -86,6 +86,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryAttempt = useRef(0);
   const inFlightRef = useRef(false);
+  const queueGenRef = useRef(0);
   const pendingRef = useRef<QueuedSave | null>(null);
   const lockVersionRef = useRef(0);
   const unmountedRef = useRef(false);
@@ -195,14 +196,30 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     return () => { cancelled = true; };
   }, [body]);
 
+  function clearRetryTimer() {
+    if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; }
+    retryAttempt.current = 0;
+  }
+
+  /** Drop queued work, timers and make any in-flight response stale. */
+  function clearSaveQueue(reason: Error = new Error('Save cancelled')) {
+    if (autosaveTimer.current) { clearTimeout(autosaveTimer.current); autosaveTimer.current = null; }
+    clearRetryTimer();
+    queueGenRef.current += 1;
+    const p = pendingRef.current;
+    pendingRef.current = null;
+    if (p) p.reject(reason);
+  }
+
   // Save queue: one in-flight request; newer saves replace the queued one
   // (latest-wins) and always send the latest lockVersion from the last response.
   async function runNextSave() {
-    if (inFlightRef.current) return;
+    if (inFlightRef.current || unmountedRef.current) return;
     const job = pendingRef.current;
     if (!job) return;
     pendingRef.current = null;
     inFlightRef.current = true;
+    const gen = queueGenRef.current;
     if (job.isAutosave) setSaveStatus('saving');
     try {
       const payload: any = {
@@ -217,6 +234,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
         method: 'PATCH',
         body: payload,
       });
+      if (gen !== queueGenRef.current) { job.reject(new Error('Save cancelled')); return; }
       if (typeof res?.lockVersion === 'number') {
         lockVersionRef.current = res.lockVersion;
         setLockVersion(res.lockVersion);
@@ -226,11 +244,15 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       const same = latest.titleEn === job.snapshot.titleEn && latest.titleMm === job.snapshot.titleMm && latest.body === job.snapshot.body && latest.status === job.snapshot.status;
       if (same) { setDirty(false); latestRef.current.dirty = false; }
       setConflict(null);
-      if (job.isAutosave) { setSaveStatus('saved'); setError(''); retryAttempt.current = 0; }
+      clearRetryTimer();
+      if (job.isAutosave) { setSaveStatus('saved'); setError(''); }
       job.resolve(res);
     } catch (e: any) {
+      if (gen !== queueGenRef.current) { job.reject(e); return; }
       const isConflict = e?.status === 409 || (e?.message || '').toLowerCase().includes('conflict') || (e?.message || '').includes('409');
       if (isConflict) {
+        // 409: drop any queued autosaves/manual saves and stale retry timers.
+        clearSaveQueue(new Error('Conflict: save queue dropped'));
         const d = e?.details ?? {};
         setConflict({
           currentLockVersion: typeof d.currentLockVersion === 'number' ? d.currentLockVersion : null,
@@ -247,6 +269,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           if (retryTimer.current) clearTimeout(retryTimer.current);
           retryTimer.current = setTimeout(() => {
             retryTimer.current = null;
+            if (gen !== queueGenRef.current || unmountedRef.current) return;
             const cur = latestRef.current;
             if (cur.dirty && cur.status !== 'PUBLISHED' && (!cur.legacy || cur.legacyConfirmed)) {
               void enqueueSaveRef.current({ titleEn: cur.titleEn, titleMm: cur.titleMm, body: cur.body, bodyJson: cur.bodyJson, status: cur.status }, true).catch(() => {});
@@ -257,7 +280,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       job.reject(e);
     } finally {
       inFlightRef.current = false;
-      if (pendingRef.current) void runNextSaveRef.current();
+      if (pendingRef.current && !unmountedRef.current && gen === queueGenRef.current) void runNextSaveRef.current();
     }
   }
   const runNextSaveRef = useRef(runNextSave);
@@ -265,6 +288,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
 
   function enqueueSave(snapshot: SaveSnapshot, isAutosave: boolean): Promise<any> {
     return new Promise((resolve, reject) => {
+      if (unmountedRef.current) { reject(new Error('Editor closed')); return; }
       const prev = pendingRef.current;
       if (prev) prev.resolve({ superseded: true });
       pendingRef.current = { snapshot, isAutosave, resolve, reject };
@@ -280,8 +304,10 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     if (!section || !dirty || composing) return;
     if (status === 'PUBLISHED') return;
     if (legacy && !legacyConfirmed) return;
-    if (conflict) return;
+    if (conflict || overwriting) return;
     if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
+    if (retryTimer.current) clearTimeout(retryTimer.current);
+    retryTimer.current = null;
     autosaveTimer.current = setTimeout(() => {
       autosaveTimer.current = null;
       const cur = latestRef.current;
@@ -289,7 +315,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       void enqueueSaveRef.current({ titleEn: cur.titleEn, titleMm: cur.titleMm, body: cur.body, bodyJson: cur.bodyJson, status: cur.status }, true).catch(() => {});
     }, 1500);
     return () => { if (autosaveTimer.current) clearTimeout(autosaveTimer.current); };
-  }, [section, dirty, composing, status, legacy, legacyConfirmed, conflict, titleEn, titleMm, body, bodyJson]);
+  }, [section, dirty, composing, status, legacy, legacyConfirmed, conflict, overwriting, titleEn, titleMm, body, bodyJson]);
 
   // Flush on unmount.
   useEffect(() => {
@@ -308,6 +334,12 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           }).catch(() => {});
         } catch { /* ignore */ }
       }
+      if (autosaveTimer.current) { clearTimeout(autosaveTimer.current); autosaveTimer.current = null; }
+      if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; }
+      queueGenRef.current += 1;
+      const pending = pendingRef.current;
+      pendingRef.current = null;
+      if (pending) pending.reject(new Error('Editor closed'));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug]);
@@ -335,8 +367,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   }, [dirty, slug]);
 
   const retryAutosaveNow = () => {
-    if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; }
-    retryAttempt.current = 0;
+    clearRetryTimer();
     setError('');
     const cur = latestRef.current;
     if (!cur.dirty || cur.status === 'PUBLISHED' || (cur.legacy && !cur.legacyConfirmed) || conflict) return;
@@ -344,14 +375,16 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   };
 
   const requestClose = () => {
-    if (!dirty) { onClose(); return; }
+    if (!dirty) { clearSaveQueue(new Error('Editor closed')); onClose(); return; }
     if (!discardArmed) { setDiscardArmed(true); return; }
+    clearSaveQueue(new Error('Editor closed'));
     try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
     setDirty(false);
     onClose();
   };
 
   const discardDraft = () => {
+    clearSaveQueue(new Error('Draft discarded'));
     const init = initialRef.current;
     if (init) { setTitleEn(init.titleEn); setTitleMm(init.titleMm); setBody(init.body); setStatus(init.status); }
     try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
@@ -368,6 +401,8 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   };
 
   const reloadLatest = async () => {
+    // Drop queued autosaves and stale retry timers before loading server state.
+    clearSaveQueue(new Error('Reloaded latest'));
     setError('');
     setConflict(null);
     setSaveStatus('idle');
@@ -402,6 +437,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   };
 
   const startOverwrite = async () => {
+    clearSaveQueue(new Error('Overwrite started'));
     setError('');
     try {
       const s = await api<EditableSection>(`/manual/manage/sections/${encodeURIComponent(slug)}`);
@@ -414,6 +450,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const confirmOverwrite = async () => {
     if (!pendingOverwrite) return;
     setOverwriting(true);
+    clearSaveQueue(new Error('Overwrite started'));
     setError('');
     try {
       lockVersionRef.current = pendingOverwrite.lockVersion;
@@ -425,6 +462,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       setDirty(false);
       setDraftRestored(false);
       setDraftSavedAt(null);
+      clearSaveQueue(new Error('Overwritten'));
       toast(status === 'PUBLISHED' ? 'Overwritten and published' : 'Overwritten as draft');
       onSaved();
       onClose();
@@ -495,6 +533,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       return;
     }
     setSaving(true);
+    clearSaveQueue(new Error('Manual save started'));
     setError('');
     try {
       await enqueueSaveRef.current({ titleEn, titleMm, body, bodyJson, status }, false);
@@ -503,6 +542,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       setDirty(false);
       setDraftRestored(false);
       setDraftSavedAt(null);
+      clearSaveQueue(new Error('Saved'));
       toast(status === 'PUBLISHED' ? 'Saved and published' : 'Saved as draft');
       onSaved();
       onClose();
