@@ -1,4 +1,4 @@
-import { BadRequestException, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
+import { ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import * as net from 'net';
 
 /**
@@ -7,6 +7,7 @@ import * as net from 'net';
  *  - OpenXML files (.docx/.xlsx) are ZIP archives; inspect their central
  *    directory without extracting to refuse path traversal, excessive entry
  *    counts, oversized expansion and extreme compression ratios (zip bombs).
+ *    Unsafe archives are refused with 422 and an audit entry.
  *  - When ClamAV is enabled, scan the buffer with clamd's INSTREAM protocol.
  *    A virus finding is refused with 422 and an audit entry; a scanner outage
  *    is refused with 503 (fail closed) instead of letting the file through.
@@ -40,7 +41,7 @@ function needsArchiveCheck(mimeType: string): boolean {
 export function assertSafeArchive(buffer: Buffer, mimeType: string): void {
   if (!needsArchiveCheck(mimeType)) return;
   const fail = (reason: string): never => {
-    throw new BadRequestException(`The archive failed a safety check: ${reason}`);
+    throw new UnprocessableEntityException(`The archive failed a safety check: ${reason}`);
   };
   if (!buffer || buffer.length < 22) fail('not a valid ZIP archive');
 

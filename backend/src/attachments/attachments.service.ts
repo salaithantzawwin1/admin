@@ -170,7 +170,7 @@ export class AttachmentsService {
       filename: file.originalname || undefined,
     });
 
-    // Never keep EXIF/GPS in stored pictures (JPEG/PNG/WebP; GIF passes through).
+    // Never keep EXIF/GPS/XMP/comments in stored pictures (JPEG, PNG, WebP, GIF).
     const storedBuffer = file.mimetype.startsWith('image/') ? stripPhotoMetadata(file.buffer, file.mimetype) : file.buffer;
     this.ensureDir();
     const ext = EXT_BY_MIME[file.mimetype] ?? '.bin';

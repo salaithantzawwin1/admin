@@ -5,7 +5,7 @@
  */
 const assert = require('assert');
 const net = require('net');
-const { BadRequestException, ServiceUnavailableException, UnprocessableEntityException } = require('@nestjs/common');
+const { ServiceUnavailableException, UnprocessableEntityException } = require('@nestjs/common');
 const { assertSafeArchive, assertSafeUpload, instreamScan } = require('../src/util/upload-security');
 
 let passed = 0;
@@ -134,20 +134,20 @@ async function startFakeClamd(reply: string) {
     assert.doesNotThrow(() => assertSafeArchive(makeZip([{ name: 'word/document.xml', data: Buffer.from('<w:document/>') }]), DOCX));
     assert.throws(
       () => assertSafeArchive(makeZip([{ name: '../evil.xml', data: Buffer.from('x') }]), DOCX),
-      (e: any) => e instanceof BadRequestException && /unsafe file path/.test(e.message),
+      (e: any) => e instanceof UnprocessableEntityException && e.getStatus() === 422 && /unsafe file path/.test(e.message),
     );
     assert.throws(
       () => assertSafeArchive(makeZip([{ name: '\\evil.xml', data: Buffer.from('x') }]), DOCX),
-      (e: any) => e instanceof BadRequestException && /unsafe file path/.test(e.message),
+      (e: any) => e instanceof UnprocessableEntityException && e.getStatus() === 422 && /unsafe file path/.test(e.message),
     );
     assert.throws(
       () => assertSafeArchive(makeZip([{ name: 'big.bin', data: Buffer.from('x'), uncompressed: 60 * 1024 * 1024 }]), DOCX),
-      (e: any) => e instanceof BadRequestException && /expanded size|compression ratio/.test(e.message),
+      (e: any) => e instanceof UnprocessableEntityException && e.getStatus() === 422 && /expanded size|compression ratio/.test(e.message),
     );
     const many = Array.from({ length: 1001 }, (_, i) => ({ name: `f${i}.xml`, data: Buffer.alloc(0) }));
     assert.throws(
       () => assertSafeArchive(makeZip(many), DOCX),
-      (e: any) => e instanceof BadRequestException && /too many entries/.test(e.message),
+      (e: any) => e instanceof UnprocessableEntityException && e.getStatus() === 422 && /too many entries/.test(e.message),
     );
   });
 
@@ -155,7 +155,7 @@ async function startFakeClamd(reply: string) {
     assert.doesNotThrow(() => assertSafeArchive(Buffer.from('not a zip'), 'image/png'));
     assert.throws(
       () => assertSafeArchive(Buffer.from('not a zip at all'), DOCX),
-      (e: any) => e instanceof BadRequestException && /not a valid ZIP archive/.test(e.message),
+      (e: any) => e instanceof UnprocessableEntityException && e.getStatus() === 422 && /not a valid ZIP archive/.test(e.message),
     );
   });
 
@@ -218,7 +218,7 @@ async function startFakeClamd(reply: string) {
           audit: { log: async (e: any) => badAudit.push(e) },
           module: 'ATTACHMENTS',
         }),
-      (e: any) => e instanceof BadRequestException,
+      (e: any) => e instanceof UnprocessableEntityException && e.getStatus() === 422,
     );
     assert.strictEqual(badAudit[0].action, 'UPLOAD_ARCHIVE_REJECTED');
 
