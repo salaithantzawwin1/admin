@@ -113,9 +113,11 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
       }));
     };
     void swap();
+    const mo = new MutationObserver(() => { void swap(); });
+    mo.observe(editor.view.dom, { childList: true, subtree: true });
     const onUpdate = () => { void swap(); };
     editor.on("update", onUpdate);
-    return () => { cancelled = true; editor.off("update", onUpdate); };
+    return () => { cancelled = true; mo.disconnect(); editor.off("update", onUpdate); };
   }, [editor]);
 
   // Close the color palettes / help card on an outside click.
