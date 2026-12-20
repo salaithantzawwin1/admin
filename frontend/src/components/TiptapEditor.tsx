@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useEditor, EditorContent } from '@tiptap/react';
-import { CellSelection, TableMap } from '@tiptap/pm/tables';
+import { CellSelection, TableMap, selectionCell } from '@tiptap/pm/tables';
 import { createExtensions } from '../manual/tiptap-extensions';
 import { mintPreviewUrl } from '../util/previewTicket';
 
@@ -96,24 +96,21 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
   // Select every cell in the current row or column so TableKit's mergeCells
   // can merge it into one cell (rowspan/colspan is computed by the command).
   const mergeLine = (mode: 'row' | 'col') => {
+    if (!editor.isActive('table')) return;
     const { state, view } = editor;
-    const { $from } = state.selection;
-    for (let d = $from.depth; d > 0; d--) {
-      const table = $from.node(d);
-      if (table.type.spec.tableRole !== 'table') continue;
-      const tableStart = $from.start(d);
-      const map = TableMap.get(table);
-      const cell = map.findCell($from.pos - tableStart);
-      const rect = mode === 'row'
-        ? { left: 0, top: cell.top, right: map.width, bottom: cell.top + 1 }
-        : { left: cell.left, top: 0, right: cell.left + 1, bottom: map.height };
-      const cells = map.cellsInRect(rect);
-      if (cells.length < 2) return;
-      const sel = CellSelection.create(state.doc, tableStart + cells[0], tableStart + cells[cells.length - 1]);
-      view.dispatch(state.tr.setSelection(sel));
-      editor.chain().focus().mergeCells().run();
-      return;
-    }
+    const $cell = selectionCell(state);
+    const table = $cell.node(-1);
+    const tableStart = $cell.start(-1);
+    const map = TableMap.get(table);
+    const cell = map.findCell($cell.pos - tableStart);
+    const rect = mode === 'row'
+      ? { left: 0, top: cell.top, right: map.width, bottom: cell.top + 1 }
+      : { left: cell.left, top: 0, right: cell.left + 1, bottom: map.height };
+    const cells = map.cellsInRect(rect);
+    if (cells.length < 2) return;
+    const sel = CellSelection.create(state.doc, tableStart + cells[0], tableStart + cells[cells.length - 1]);
+    view.dispatch(state.tr.setSelection(sel));
+    editor.chain().focus().mergeCells().run();
   };
 
   return (
