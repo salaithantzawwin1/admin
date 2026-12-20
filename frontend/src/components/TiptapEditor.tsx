@@ -94,25 +94,28 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
 
   // Swap stored attachment paths for ticketed preview URLs so images render
   // during editing (an <img> cannot send the session header).
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!editor) return;
     let cancelled = false;
     const swap = async () => {
-      const imgs = Array.from(editor.view.dom.querySelectorAll('img'));
+      const imgs = Array.from(editor.view.dom.querySelectorAll("img"));
       await Promise.all(imgs.map(async (img) => {
-        const src = img.getAttribute('src') || '';
-        if (/^\/api\/attachments\/.+\/download$/.test(src)) {
-          try {
-            const t = await mintPreviewUrl(src);
-            if (!cancelled) img.setAttribute('src', t);
-          } catch { /* ignore */ }
-        }
+        const src = img.getAttribute("src") || "";
+        const stored = img.dataset.srcPath || "";
+        if (src.includes("?ticket=") || stored.includes("?ticket=")) return;
+        const path = src.startsWith("/api/attachments/") ? src : stored;
+        if (!(path.indexOf("/api/attachments/") === 0 && path.endsWith("/download"))) return;
+        if (src.startsWith("/api/attachments/")) { img.dataset.srcPath = src; img.removeAttribute("src"); }
+        try {
+          const t = await mintPreviewUrl(path);
+          if (!cancelled) img.setAttribute("src", t);
+        } catch { /* ignore */ }
       }));
     };
     void swap();
     const onUpdate = () => { void swap(); };
-    editor.on('update', onUpdate);
-    return () => { cancelled = true; editor.off('update', onUpdate); };
+    editor.on("update", onUpdate);
+    return () => { cancelled = true; editor.off("update", onUpdate); };
   }, [editor]);
 
   // Close the color palettes / help card on an outside click.
@@ -719,7 +722,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
               placeholder="ပုံအောက်စာ ရေးရန်..."
               aria-label="Image caption"
               maxLength={300}
-              onChange={(e) => editor.commands.updateAttributes('image', { caption: e.target.value.slice(0, 300) })}
+              onChange={(e) => { editor.chain().updateAttributes('image', { caption: e.target.value.slice(0, 300) }).run(); } }
             />
           </label>
           <label className="word-float-field">
@@ -731,7 +734,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
               placeholder="ပုံအပေါ် စာ ရေးရန်..."
               aria-label="Text above image"
               maxLength={300}
-              onChange={(e) => editor.commands.updateAttributes('image', { captionTop: e.target.value.slice(0, 300) })}
+              onChange={(e) => { editor.chain().updateAttributes('image', { captionTop: e.target.value.slice(0, 300) }).run(); } }
             />
           </label>
           <div className="word-float-actions">
