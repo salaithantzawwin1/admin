@@ -22,10 +22,10 @@ interface Props {
 
 const SAFE_LINK = /^https?:\/\/[^\s"'<>`]+$/i;
 const WRAP_OPTIONS = [
-  ['left', 'ဘယ်', 'ပုံကို ဘယ်ဘက်ထားပြီး စာကို ညာဘက်တွင် ရစ်စေမည်'],
-  ['right', 'ညာ', 'ပုံကို ညာဘက်ထားပြီး စာကို ဘယ်ဘက်တွင် ရစ်စေမည်'],
-  ['center', 'အလယ်', 'ပုံကို အလယ်တွင် ထားမည် (စာ မရစ်စေပါ)'],
-  ['none', 'တစ်တန်း', 'ပုံကို သီးခြားတစ်တန်းထားမည် (ဘယ်ဘက်ကပ်၊ စာ မရစ်စေပါ)'],
+  ['left', '◀', 'Float left, text wraps on the right'],
+  ['right', '▶', 'Float right, text wraps on the left'],
+  ['center', '●', 'Centered, no text wrap'],
+  ['none', '■', 'Own row, left aligned, no text wrap'],
 ] as const;
 
 export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleEn, onImageFile, onCompositionStart, onCompositionEnd }: Props) {
@@ -637,30 +637,30 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
           style={{ left: panelPos.left, top: panelPos.top }}
         >
           <div className="word-float-head">
-            <span>▦ ဇယား</span>
-            <button type="button" aria-label="Panel ပိတ်ရန်" title="ပိတ်ရန်" onClick={() => setTableClosedAt(selFrom)}>×</button>
+            <span>▦ Table</span>
+            <button type="button" aria-label="Close panel" title="Close" onClick={() => setTableClosedAt(selFrom)}>×</button>
           </div>
-          <div className="word-float-label">Cell ပေါင်း / ခွဲ</div>
+          <div className="word-float-label">Merge / split cells</div>
           <div className="word-float-grid">
-            <button type="button" onClick={() => mergeNeighbor('right')} title="ညာဘက် Cell နှင့် ပေါင်းမည်">ညာနှင့်ပေါင်း</button>
-            <button type="button" onClick={() => mergeNeighbor('down')} title="အောက်ဘက် Cell နှင့် ပေါင်းမည်">အောက်နှင့်ပေါင်း</button>
-            <button type="button" onClick={() => editor.chain().focus().mergeCells().run()} title="ရွေးထားသော Cell များ ပေါင်းမည်">ရွေးထားတာပေါင်း</button>
-            <button type="button" onClick={() => editor.chain().focus().splitCell().run()} title="ပေါင်းထားသော Cell ကို ခွဲမည်">ခွဲမည်</button>
+            <button type="button" onClick={() => mergeNeighbor('right')} title="Merge with cell on the right">Merge right</button>
+            <button type="button" onClick={() => mergeNeighbor('down')} title="Merge with cell below">Merge below</button>
+            <button type="button" onClick={() => editor.chain().focus().mergeCells().run()} title="Merge selected cells">Merge selected</button>
+            <button type="button" onClick={() => editor.chain().focus().splitCell().run()} title="Split merged cell">Split</button>
           </div>
-          <div className="word-float-label">အတန်း / ကော်လံ</div>
+          <div className="word-float-label">Rows / columns</div>
           <div className="word-float-grid">
-            <button type="button" onClick={() => editor.chain().focus().addRowAfter().run()} title="အောက်တွင် အတန်းထည့်မည်">+ အတန်း</button>
-            <button type="button" onClick={() => editor.chain().focus().addColumnAfter().run()} title="ညာဘက်တွင် ကော်လံထည့်မည်">+ ကော်လံ</button>
-            <button type="button" onClick={() => editor.chain().focus().deleteRow().run()} title="လက်ရှိ အတန်းကို ဖျက်မည်">− အတန်း</button>
-            <button type="button" onClick={() => editor.chain().focus().deleteColumn().run()} title="လက်ရှိ ကော်လံကို ဖျက်မည်">− ကော်လံ</button>
+            <button type="button" onClick={() => editor.chain().focus().addRowAfter().run()} title="Add row below">+ Row</button>
+            <button type="button" onClick={() => editor.chain().focus().addColumnAfter().run()} title="Add column right">+ Column</button>
+            <button type="button" onClick={() => editor.chain().focus().deleteRow().run()} title="လက်ရှိ အတန်းကို Deleteမည်">- Row</button>
+            <button type="button" onClick={() => editor.chain().focus().deleteColumn().run()} title="လက်ရှိ ကော်လံကို Deleteမည်">- Column</button>
           </div>
           <button
             type="button"
             className="word-float-danger"
             onClick={() => editor.chain().focus().deleteTable().run()}
-            title="ဇယားတစ်ခုလုံး ဖျက်မည်"
+            title="ဇယားတစ်ခုလုံး Deleteမည်"
           >
-            ဒီဇယားကို ဖျက်မည်
+            ဒီဇယားကို Deleteမည်
           </button>
           <p className="word-float-tip">Shift + Click ဖြင့် Cell များစွာရွေးနိုင်သည်။ Cell များကို ဆွဲ၍လည်း ရွေးနိုင်သည်။ Row အောက်ချန်မျဉ်းကို ဆွဲ၍ အမြင့် ပြောင်းနိုင်သည်။</p>
         </div>
@@ -674,18 +674,18 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
           style={{ left: panelPos.left, top: panelPos.top }}
         >
           <div className="word-float-head">
-            <span>🖼 ပုံ ပြင်ဆင်ရန်</span>
+            <span>🖼 Edit image</span>
             <button
               type="button"
-              aria-label="Panel ပိတ်ရန်"
-              title="ပိတ်ရန်"
+              aria-label="Close panel"
+              title="Close"
               onClick={() => editor.chain().focus().setTextSelection(editor.state.selection.to).run()}
             >
               ×
             </button>
           </div>
           <label className="word-float-field">
-            <span>အကျယ်အစား</span>
+            <span>Width</span>
             <div className="word-range-row">
               <input
                 type="range"
@@ -694,14 +694,14 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
                 step={5}
                 value={imgWidth ?? 100}
                 aria-label="Image width slider"
-                title="ပုံ အကျယ် (%): 10–100, step 5"
+                title="Image width (%): 10-100, step 5"
                 onChange={(e) => editor.commands.updateAttributes('image', { width: Number(e.target.value) })}
               />
               <b>{imgWidth !== null ? `${imgWidth}%` : 'Auto'}</b>
             </div>
           </label>
           <div className="word-float-field">
-            <span>စာသားနှင့် ဆက်စပ်ပုံ</span>
+            <span>Text wrap</span>
             <div className="word-wrap-grid" role="group" aria-label="Image placement">
               {WRAP_OPTIONS.map(([key, label, title]) => (
                 <button
@@ -717,33 +717,33 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
             </div>
           </div>
           <label className="word-float-field">
-            <span>ပုံအောက်စာ</span>
+            <span>Caption (below)</span>
             <input
               type="text"
               key={`${imgAttrs.attachmentId || 'image'}-caption`}
               defaultValue={imgCaption}
-              placeholder="ပုံအောက်စာ ရေးရန်..."
+              placeholder="Write caption below image..."
               aria-label="Image caption"
               maxLength={300}
               onChange={(e) => { editor.chain().updateAttributes('image', { caption: e.target.value.slice(0, 300) }).run(); } }
             />
           </label>
           <label className="word-float-field">
-            <span>ပုံအပေါ်စာ (Text above)</span>
+            <span>Text above image</span>
             <input
               type="text"
               key={`${imgAttrs.attachmentId || 'image'}-top`}
               defaultValue={imgCaptionTop}
-              placeholder="ပုံအပေါ် စာ ရေးရန်..."
+              placeholder="Write text above image..."
               aria-label="Text above image"
               maxLength={300}
               onChange={(e) => { editor.chain().updateAttributes('image', { captionTop: e.target.value.slice(0, 300) }).run(); } }
             />
           </label>
           <div className="word-float-actions">
-            <button type="button" onClick={() => setImg({ width: null, wrap: 'center' })} title="မူလအရွယ်သို့ ပြန်ထားမည်">မူလအရွယ်</button>
-            <button type="button" onClick={() => setImg({ wrap: 'center' })} title="ပုံကို အလယ်တွင် ထားမည်">အလယ်ထား</button>
-            <button type="button" className="danger" onClick={() => editor.chain().focus().deleteSelection().run()} title="ပုံကို ဖျက်ရန်">ဖျက်</button>
+            <button type="button" onClick={() => setImg({ width: null, wrap: 'center' })} title="Reset to original size">Reset</button>
+            <button type="button" onClick={() => setImg({ wrap: 'center' })} title="Center image">Center</button>
+            <button type="button" className="danger" onClick={() => editor.chain().focus().deleteSelection().run()} title="Delete image">Delete</button>
           </div>
         </div>
       )}
