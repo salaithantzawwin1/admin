@@ -199,6 +199,10 @@ html::-webkit-scrollbar-thumb:hover {
 .rich-content figure { margin: 0.75em auto; max-width: 100%; }
 .rich-content figure img { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 0.5rem; }
 .rich-content figcaption { margin-top: 0.35em; text-align: center; font-size: 0.8125rem; color: #6b7280; }
+/* Text above a picture (Photo Adjust): a div inside the figure, above <img>. */
+.rich-content figure > div { margin: 0 0 0.35em; text-align: center; font-size: 0.8125rem; color: #6b7280; }
+.rich-content figure[style*="float: left"] > div,
+.rich-content figure[style*="float: right"] > div { text-align: left; }
 /* a heading trapped inside a figure (editor caret still in the caption) must
    still print as a heading, not as small grey caption text */
 .rich-content figure h2, .rich-content figure h3 { font-size: 1.1rem; font-weight: 600; color: #111827; text-align: left; }
@@ -251,7 +255,7 @@ html::-webkit-scrollbar-thumb:hover {
 /* A floated figure must shrink to its picture: the width-fit rule above makes
    it as wide as the caption text, which pushes following text below it. */
 .rich-content figure[style*="float: left"] > img[width], .rich-content figure[style*="float: right"] > img[width] { margin-left: 0 !important; margin-right: 0 !important; }
-.rich-content figure[style*="float: left"]:has(> img[width]), .rich-content figure[style*="float: right"]:has(> img[width]) { width: fit-content !important; }
+.rich-content figure[style*="float: left"]:has(> img[width]), .rich-content figure[style*="float: right"]:has(> img[width]) { width: fit-content !important; max-width: 100% !important; }
 
 /* Floated figure width: the saved % is the FIGURE's share of the text
    column (a % on the <img> inside a shrink-to-fit float resolves

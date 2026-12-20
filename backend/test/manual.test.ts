@@ -288,6 +288,15 @@ async function main() {
   check(img.ok === true && edited.bodyHtml.includes('<img'), 'an attachment screenshot survives sanitizing');
   check(edited.bodyHtml.includes('Figure 1'), 'the screenshot keeps its alt text');
 
+  const layout = await svc.update(
+    'car-request',
+    { bodyJson: { type: 'doc', content: [{ type: 'image', attrs: { attachmentId: '3f7c2b1a-1111-4222-8333-444455556666', alt: 'Figure 1', width: 50, wrap: 'left', caption: 'Below text', captionTop: 'Above text' } }] } },
+    actor,
+  );
+  check(layout.ok === true && edited.bodyHtml.includes('Above text'), 'image text above survives sanitizing');
+  check(edited.bodyHtml.includes('<figcaption>Below text</figcaption>'), 'image caption below survives sanitizing');
+  check(edited.bodyHtml.includes('float: left') && edited.bodyHtml.includes('width: 50%'), 'image wrap and width survive sanitizing');
+
   let otherPageRejected = false;
   try {
     await svc.update('car-request', { bodyJson: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'image', attrs: { attachmentId: '00000000-0000-4000-8000-000000000000', alt: 'other page' } }] }] } }, actor);

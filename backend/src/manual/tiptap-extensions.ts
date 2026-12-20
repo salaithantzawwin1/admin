@@ -17,9 +17,9 @@ function parseWrap(v: unknown): 'left' | 'center' | 'right' | null {
 /**
  * Image node that stores only an attachment id. No URL, ticket or Base64 is
  * ever persisted; the src is rebuilt from the id at render time.
- * Optional layout attrs (width %, wrap left/center/right, caption) render as
- * the same <figure><img width><figcaption> markup the sanitizer and reader CSS
- * already support.
+ * Optional layout attrs (width %, wrap left/center/right, text above, caption
+ * below) render as the same <figure><img width><figcaption> markup the
+ * sanitizer and reader CSS already support.
  */
 export const AttachmentImage = Image.extend({
   name: 'image',
@@ -30,6 +30,7 @@ export const AttachmentImage = Image.extend({
       width: { default: null },
       wrap: { default: null },
       caption: { default: null },
+      captionTop: { default: null },
     };
   },
   renderHTML({ HTMLAttributes }) {
@@ -37,17 +38,20 @@ export const AttachmentImage = Image.extend({
     const width = parsePct(HTMLAttributes.width);
     const wrap = parseWrap(HTMLAttributes.wrap);
     const caption = typeof HTMLAttributes.caption === 'string' ? HTMLAttributes.caption.trim() : '';
+    const captionTop = typeof HTMLAttributes.captionTop === 'string' ? HTMLAttributes.captionTop.trim() : '';
     const imgAttrs: Record<string, any> = {
       src: `/api/attachments/${id}/download`,
       alt: HTMLAttributes.alt || '',
     };
     if (width) imgAttrs.width = `${width}%`;
-    if (!width && !wrap && !caption) return ['img', imgAttrs];
+    if (!width && !wrap && !caption && !captionTop) return ['img', imgAttrs];
     const style: string[] = [];
     if (wrap === 'left' || wrap === 'right') style.push(`float: ${wrap}`);
     if (width) style.push(`width: ${width}%`);
     const figAttrs = style.length ? { style: style.join('; ') } : {};
-    const children: any[] = [['img', imgAttrs]];
+    const children: any[] = [];
+    if (captionTop) children.push(['div', {}, captionTop]);
+    children.push(['img', imgAttrs]);
     if (caption) children.push(['figcaption', {}, caption]);
     return ['figure', figAttrs, ...children];
   },
@@ -69,12 +73,14 @@ export const AttachmentImage = Image.extend({
           const figWidth = /width\s*:\s*(\d{1,3})\s*%/.exec(style)?.[1];
           const width = parsePct(img.getAttribute('width')) ?? parsePct(figWidth);
           const caption = (el.querySelector?.('figcaption')?.textContent || '').trim() || null;
+          const captionTop = (el.querySelector?.('div')?.textContent || '').trim() || null;
           return {
             attachmentId: m[1],
             alt: img.getAttribute('alt'),
             width,
             wrap,
             caption,
+            captionTop,
           };
         },
       },
@@ -88,6 +94,7 @@ export const AttachmentImage = Image.extend({
             width: parsePct(el.getAttribute('width')),
             wrap: null,
             caption: null,
+            captionTop: null,
           };
         },
       },

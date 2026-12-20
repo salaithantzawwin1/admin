@@ -60,11 +60,20 @@ const prisma: any = {
   const imgDoc = await validateBodyJson({ type: 'doc', content: [{ type: 'image', attrs: { attachmentId: ATT_ID, alt: 'a' } }] }, SECTION_ID, prisma);
   check(imgDoc.content[0].attrs.attachmentId === ATT_ID, 'owned image passes');
 
+  const layoutDoc = await validateBodyJson({ type: 'doc', content: [{ type: 'image', attrs: { attachmentId: ATT_ID, alt: 'a', width: 50, wrap: 'left', caption: 'below', captionTop: 'above' } }] }, SECTION_ID, prisma);
+  check(layoutDoc.content[0].attrs.captionTop === 'above' && layoutDoc.content[0].attrs.caption === 'below', 'image text above/below passes validation');
+  await throwsAsync(() => validateBodyJson({ type: 'doc', content: [{ type: 'image', attrs: { attachmentId: ATT_ID, width: 33 } }] }, SECTION_ID, prisma), 'bad image width rejected');
+  await throwsAsync(() => validateBodyJson({ type: 'doc', content: [{ type: 'image', attrs: { attachmentId: ATT_ID, wrap: 'sideways' } }] }, SECTION_ID, prisma), 'bad image wrap rejected');
+
   await throwsAsync(() => validateBodyJson({ type: 'paragraph', content: [{ type: 'text', text: 'x' }] }, SECTION_ID, prisma), 'non-doc root rejected');
 
   console.log('\nHTML generation round trip');
   const html = generateHTML(valid, createExtensions());
   check(typeof html === 'string' && html.includes('hi'), 'generateHTML produces html');
+  const layoutHtml = generateHTML(layoutDoc, createExtensions());
+  check(layoutHtml.includes('float: left') && layoutHtml.includes('width: 50%'), 'image wrap and width render');
+  check(layoutHtml.includes('<div>above</div>'), 'image text above renders');
+  check(layoutHtml.includes('<figcaption>below</figcaption>'), 'image caption below renders');
 
   console.log('Validation allow-list vs schema');
   const { ALLOWED_NODES, ALLOWED_MARKS } = require('../src/manual/tiptap-validation');

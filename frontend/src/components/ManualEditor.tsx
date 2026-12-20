@@ -751,8 +751,8 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           </aside>
           <div>
             <div className="mt-1.5 grid gap-1.5 rounded-md bg-blue-50 px-2.5 py-2 text-xs leading-5 text-blue-900 sm:grid-cols-2">
-              <p><strong>🖼 ပုံ:</strong> ပုံကို နှိပ်ပါ → Size (အကျယ် %) · ဘယ်/အလယ်/ညာ · Caption ကို ပြင်နိုင်သည်။</p>
-              <p><strong>▦ Table:</strong> Table ထည့်ပြီး cell ကို နှိပ်ပါ → Row/Column တိုး/ဖျက်ရန်နှင့် Merge/Split ခလုတ်များ ပေါ်မည်။ Column ညာဘက်မျဉ်းကို ဆွဲ၍ အကျယ်ပြောင်းနိုင်သည်။</p>
+              <p><strong>🖼 ပုံ (Photo Adjust):</strong> ပုံကို နှိပ်ပါ → Size slider (အကျယ် %) · ဘယ်/အလယ်/ညာ (စာကို ပုံဘေးမှာ ရစ်စေရန်) · ပုံအပေါ်စာ/အောက်စာ (Caption) ထည့်နိုင်သည်။</p>
+              <p><strong>▦ Table:</strong> Table ထည့်ပြီး cell ကို နှိပ်ပါ → Row/Column တိုး/ဖျက်ရန် · Merge (ရွေးထားသော cell) · Merge row · Merge col · Split ခလုတ်များ ပေါ်မည်။ Column ညာဘက်မျဉ်းကို ဆွဲ၍ အကျယ်ပြောင်းနိုင်သည်။</p>
               <p><strong>🔗 Link:</strong> စာကို ရွေးပါ → 🔗 Link ခလုတ်နှိပ် → URL ထည့်ပါ။</p>
             </div>
           </div>

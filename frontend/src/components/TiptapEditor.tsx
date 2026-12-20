@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useEditor, EditorContent } from '@tiptap/react';
+import { CellSelection, TableMap } from '@tiptap/pm/tables';
 import { createExtensions } from '../manual/tiptap-extensions';
 import { mintPreviewUrl } from '../util/previewTicket';
 
@@ -12,14 +13,15 @@ interface Props {
   onCompositionEnd?: () => void;
 }
 
-const WIDTH_OPTIONS = Array.from({ length: 19 }, (_, i) => 10 + i * 5);
-
 export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, onCompositionStart, onCompositionEnd }: Props) {
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
   const editor = useEditor({
     extensions: createExtensions(),
+    // Tiptap v3 does not re-render React on selection changes by default.
+    // The table/image toolbars depend on the current selection, so enable it.
+    shouldRerenderOnTransaction: true,
     content: value || { type: 'doc', content: [{ type: 'paragraph' }] },
     onUpdate: ({ editor }) => {
       onChangeRef.current(editor.getJSON(), editor.getHTML());
@@ -86,8 +88,32 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
   const imgAttrs = imgSelected ? editor.getAttributes('image') : {};
   const imgWidth = typeof imgAttrs.width === 'number' ? imgAttrs.width : null;
   const imgWrap = imgAttrs.wrap === 'left' || imgAttrs.wrap === 'right' || imgAttrs.wrap === 'center' ? imgAttrs.wrap : 'center';
+  const imgCaptionTop = typeof imgAttrs.captionTop === 'string' ? imgAttrs.captionTop : '';
+  const imgCaption = typeof imgAttrs.caption === 'string' ? imgAttrs.caption : '';
   const setImg = (patch: Record<string, any>) => {
     editor.chain().focus().updateAttributes('image', patch).run();
+  };
+  // Select every cell in the current row or column so TableKit's mergeCells
+  // can merge it into one cell (rowspan/colspan is computed by the command).
+  const mergeLine = (mode: 'row' | 'col') => {
+    const { state, view } = editor;
+    const { $from } = state.selection;
+    for (let d = $from.depth; d > 0; d--) {
+      const table = $from.node(d);
+      if (table.type.spec.tableRole !== 'table') continue;
+      const tableStart = $from.start(d);
+      const map = TableMap.get(table);
+      const cell = map.findCell($from.pos - tableStart);
+      const rect = mode === 'row'
+        ? { left: 0, top: cell.top, right: map.width, bottom: cell.top + 1 }
+        : { left: cell.left, top: 0, right: cell.left + 1, bottom: map.height };
+      const cells = map.cellsInRect(rect);
+      if (cells.length < 2) return;
+      const sel = CellSelection.create(state.doc, tableStart + cells[0], tableStart + cells[cells.length - 1]);
+      view.dispatch(state.tr.setSelection(sel));
+      editor.chain().focus().mergeCells().run();
+      return;
+    }
   };
 
   return (
@@ -137,8 +163,10 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
           {btn('+ Col →', () => editor.chain().focus().addColumnAfter().run(), false, 'Add column right')}
           {btn('− Row', () => editor.chain().focus().deleteRow().run(), false, 'Delete row')}
           {btn('− Col', () => editor.chain().focus().deleteColumn().run(), false, 'Delete column')}
-          {btn('Merge', () => editor.chain().focus().mergeCells().run(), false, 'Merge selected cells')}
-          {btn('Split', () => editor.chain().focus().splitCell().run(), false, 'Split cell')}
+          {btn('Merge', () => editor.chain().focus().mergeCells().run(), false, 'Merge cells selected by drag or Shift+click')}
+          {btn('Merge row', () => mergeLine('row'), false, 'Merge all cells in this row')}
+          {btn('Merge col', () => mergeLine('col'), false, 'Merge all cells in this column')}
+          {btn('Split', () => editor.chain().focus().splitCell().run(), false, 'Split merged cell')}
           {btn('Delete table', () => editor.chain().focus().deleteTable().run(), false, 'Delete table')}
         </div>
       )}
@@ -146,44 +174,60 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
       {imgSelected && (
         <div className="border-b border-blue-100 bg-blue-50 px-2 py-2 text-xs text-gray-700" aria-label="Image controls">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <span className="font-semibold text-blue-800">🖼 ပုံ</span>
+            <span className="font-semibold text-blue-800">🖼 Photo Adjust</span>
             <label className="flex items-center gap-1.5">
               <span className="text-gray-600">Size</span>
-              <select
-                value={imgWidth ?? ''}
-                aria-label="Image width"
-                className="rounded border border-gray-300 bg-white px-2 py-1 text-xs"
-                onChange={(e) => {
-                  const v = e.target.value ? Number(e.target.value) : null;
-                  setImg({ width: v });
-                }}
-              >
-                <option value="">Auto</option>
-                {WIDTH_OPTIONS.map((w) => (
-                  <option key={w} value={w}>{w}%</option>
-                ))}
-              </select>
+              <input
+                type="range"
+                min={10}
+                max={100}
+                step={5}
+                value={imgWidth ?? 100}
+                aria-label="Image width slider"
+                title="ပုံ အကျယ် (%): 10–100, step 5"
+                className="w-24 accent-blue-600"
+                onChange={(e) => setImg({ width: Number(e.target.value) })}
+              />
+              <span className="w-10 text-right tabular-nums">{imgWidth !== null ? `${imgWidth}%` : 'Auto'}</span>
             </label>
-            <div className="inline-flex overflow-hidden rounded border border-blue-200 bg-white" role="group" aria-label="Image placement">
-              {([['left', '⬅ ဘယ်'], ['center', '⬌ အလယ်'], ['right', 'ညာ ➡']] as const).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setImg({ wrap: key })}
-                  className={`px-2 py-1 text-xs ${imgWrap === key ? 'bg-blue-600 text-white' : 'text-gray-700 hover:bg-blue-50'}`}
-                >
-                  {label}
-                </button>
-              ))}
+            {btn('Auto', () => setImg({ width: null }), imgWidth === null, 'Original size')}
+            <div className="inline-flex items-center gap-1">
+              <span className="text-gray-600">Text wrap</span>
+              <div className="inline-flex overflow-hidden rounded border border-blue-200 bg-white" role="group" aria-label="Image placement">
+                {([['left', '⬅ ဘယ်', 'ပုံကို ဘယ်ဘက်ထားပြီး စာကို ညာဘက်တွင် ရစ်စေမည်'], ['center', '⬌ အလယ်', 'ပုံကို အလယ်တွင် ထားမည် (စာ မရစ်စေပါ)'], ['right', 'ညာ ➡', 'ပုံကို ညာဘက်ထားပြီး စာကို ဘယ်ဘက်တွင် ရစ်စေမည်']] as const).map(([key, label, title]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    title={title}
+                    onClick={() => setImg({ wrap: key })}
+                    className={`px-2 py-1 text-xs ${imgWrap === key ? 'bg-blue-600 text-white' : 'text-gray-700 hover:bg-blue-50'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
             <input
               type="text"
-              key={imgAttrs.attachmentId || 'caption'}
-              defaultValue={typeof imgAttrs.caption === 'string' ? imgAttrs.caption : ''}
-              placeholder="Caption (ပုံအောက် စာ)"
+              key={`${imgAttrs.attachmentId || 'image'}-top`}
+              defaultValue={imgCaptionTop}
+              placeholder="ပုံအပေါ် စာ (Text above)"
+              aria-label="Text above image"
+              maxLength={300}
+              className="min-w-[150px] flex-1 rounded border border-gray-300 bg-white px-2 py-1 text-xs"
+              onChange={(e) => editor.commands.updateAttributes('image', { captionTop: e.target.value.slice(0, 300) })}
+              onMouseDown={(e) => e.stopPropagation()}
+            />
+            <input
+              type="text"
+              key={`${imgAttrs.attachmentId || 'image'}-caption`}
+              defaultValue={imgCaption}
+              placeholder="ပုံအောက် စာ (Caption below)"
               aria-label="Image caption"
               maxLength={300}
-              className="min-w-[160px] flex-1 rounded border border-gray-300 bg-white px-2 py-1 text-xs"
+              className="min-w-[150px] flex-1 rounded border border-gray-300 bg-white px-2 py-1 text-xs"
               onChange={(e) => editor.commands.updateAttributes('image', { caption: e.target.value.slice(0, 300) })}
               onMouseDown={(e) => e.stopPropagation()}
             />

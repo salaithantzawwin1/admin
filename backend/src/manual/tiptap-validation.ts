@@ -21,7 +21,7 @@ export const NODE_ATTRS: Record<string, Set<string>> = {
   orderedList: new Set(['start', 'type']),
   codeBlock: new Set(['language']),
   link: new Set(['href', 'target', 'rel', 'class', 'title']),
-  image: new Set(['attachmentId', 'alt', 'width', 'wrap', 'caption']),
+  image: new Set(['attachmentId', 'alt', 'width', 'wrap', 'caption', 'captionTop']),
   tableCell: new Set(['colspan', 'rowspan', 'colwidth', 'align']),
   tableHeader: new Set(['colspan', 'rowspan', 'colwidth', 'align']),
 };
@@ -129,6 +129,10 @@ async function validateNode(node: unknown, depth: number, sectionId: string, pri
       if (attrs.caption !== undefined && attrs.caption !== null) {
         if (typeof attrs.caption !== 'string') delete attrs.caption;
         else attrs.caption = attrs.caption.slice(0, 300);
+      }
+      if (attrs.captionTop !== undefined && attrs.captionTop !== null) {
+        if (typeof attrs.captionTop !== 'string') delete attrs.captionTop;
+        else attrs.captionTop = attrs.captionTop.slice(0, 300);
       }
     }
     if (Object.keys(attrs).length) out.attrs = attrs;
