@@ -524,7 +524,7 @@ textarea:focus-visible {
   --w-bg: #e9edef;
   --w-surface: #ffffff;
   --w-paper: #ffffff;
-  --w-ink: #1b2a2f;
+  --w-ink: #1f2937;
   --w-muted: #6b7c85;
   --w-line: #dbe3e6;
   --w-accent: #1f7a72;
@@ -540,7 +540,7 @@ textarea:focus-visible {
   flex-direction: column;
   background: var(--w-bg);
   color: var(--w-ink);
-  font-family: 'Padauk', 'Myanmar Text', 'Noto Sans Myanmar', system-ui, sans-serif;
+  font-family: inherit;
 }
 .word-shell.word-theme-dark {
   --w-bg: #0f171a;
@@ -762,11 +762,8 @@ textarea:focus-visible {
 }
 .word-paper .ProseMirror { outline: none; min-height: inherit; }
 .word-paper.preview-paper { min-height: 480px; }
-.word-preview-title { margin: 0 0 4px; font-size: 28px; font-weight: 700; line-height: 1.4; color: inherit; }
-.word-preview-sub { margin-bottom: 18px; font-size: 14px; color: var(--w-muted); }
-.word-paper .rich-content p { line-height: 1.8; }
-.word-paper table { border-color: var(--w-line); }
-.word-paper th, .word-paper td { border-color: var(--w-line); }
+/* Editor, Preview and Live share ManualBody's typography; the paper only
+   adds the page frame (background, padding, shadow). */
 .word-float {
   position: fixed;
   z-index: 85;
@@ -880,13 +877,18 @@ textarea:focus-visible {
 .word-retry { border: 1px solid var(--w-line); border-radius: 6px; background: var(--w-surface); color: var(--w-ink); font-size: 11px; padding: 2px 8px; cursor: pointer; }
 .word-editor-loading { padding: 30px 16px; text-align: center; color: var(--w-muted); font-size: 13px; }
 /* Dark theme keeps the paper readable inside the rich content. */
+.word-theme-dark .word-paper .rich-content { color: #e6eef0; }
 .word-theme-dark .word-paper h1,
 .word-theme-dark .word-paper h2,
 .word-theme-dark .word-paper h3,
 .word-theme-dark .rich-content figure h2,
 .word-theme-dark .rich-content figure h3 { color: #eef5f6; }
 .word-theme-dark .word-paper figcaption,
-.word-theme-dark .word-paper figure > div { color: #9fb0b6; }
+.word-theme-dark .word-paper figure > div,
+.word-theme-dark .word-paper .word-doc-sub { color: #9fb0b6; }
+.word-theme-dark .word-paper table,
+.word-theme-dark .word-paper th,
+.word-theme-dark .word-paper td { border-color: #3a4d54; }
 .word-theme-dark .word-paper th { background: #23343a; }
 .word-theme-dark .word-paper a { color: #7cc4ff; }
 .word-theme-dark .word-paper blockquote { border-left-color: var(--w-accent); color: #b7c7cc; }
@@ -911,5 +913,4 @@ textarea:focus-visible {
   .word-meta-field input { width: 100%; max-width: none; }
   .word-meta-slug { padding-bottom: 4px; }
   .word-statusbar { padding: 4px 10px; font-size: 11px; gap: 6px; }
-  .word-preview-title { font-size: 22px; }
 }

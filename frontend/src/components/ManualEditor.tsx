@@ -871,6 +871,8 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                   value={bodyJson}
                   onChange={(j, h) => { setBodyJson(j); setBody(h); }}
                   minHeight={480}
+                  titleMm={titleMm}
+                  titleEn={titleEn}
                   onImageFile={(f) => uploadImage(f)}
                   onCompositionStart={() => setComposing(true)}
                   onCompositionEnd={() => setComposing(false)}
@@ -879,8 +881,8 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
             ) : (
               <div className="word-canvas">
                 <article className="word-paper preview-paper">
-                  <h1 className="word-preview-title">{titleMm || titleEn || 'Untitled'}</h1>
-                  {titleEn && titleMm && titleMm !== titleEn ? <div className="word-preview-sub">{titleEn}</div> : null}
+                  <h2 className="text-xl font-bold tracking-tight text-gray-900">{titleMm || titleEn || 'Untitled'}</h2>
+                  {titleEn && titleMm && titleMm !== titleEn ? <div className="mt-0.5 text-sm text-gray-500 word-doc-sub">{titleEn}</div> : null}
                   {body.trim() ? (
                     <ManualBody html={previewHtml || body} />
                   ) : (

@@ -13,6 +13,8 @@ interface Props {
   value: any;
   onChange: (json: any, html: string) => void;
   minHeight?: number;
+  titleMm?: string;
+  titleEn?: string;
   onImageFile?: (file: File) => Promise<string>;
   onCompositionStart?: () => void;
   onCompositionEnd?: () => void;
@@ -26,7 +28,7 @@ const WRAP_OPTIONS = [
   ['none', 'တစ်တန်း', 'ပုံကို သီးခြားတစ်တန်းထားမည် (ဘယ်ဘက်ကပ်၊ စာ မရစ်စေပါ)'],
 ] as const;
 
-export function TiptapEditor({ value, onChange, minHeight = 480, onImageFile, onCompositionStart, onCompositionEnd }: Props) {
+export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleEn, onImageFile, onCompositionStart, onCompositionEnd }: Props) {
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const [linkOpen, setLinkOpen] = useState(false);
@@ -600,13 +602,18 @@ export function TiptapEditor({ value, onChange, minHeight = 480, onImageFile, on
       </div>
 
       <div className="word-canvas">
-        <EditorContent
-          editor={editor}
-          className="rich-content manual-editor-content word-paper"
-          style={{ minHeight }}
-          onCompositionStart={onCompositionStart}
-          onCompositionEnd={onCompositionEnd}
-        />
+        <div className="word-paper">
+          <h2 className="text-xl font-bold tracking-tight text-gray-900">{titleMm || titleEn || 'Untitled'}</h2>
+          {titleEn && titleMm && titleMm !== titleEn ? <div className="mt-0.5 text-sm text-gray-500 word-doc-sub">{titleEn}</div> : null}
+          {/* Same typography classes ManualBody uses, so Editor, Preview and Live match. */}
+          <EditorContent
+            editor={editor}
+            className="rich-content manual-editor-content mt-4 text-[15px] leading-7 text-gray-800 [&_img]:my-3 [&_figure_img]:my-0 [&_img]:max-w-full [&_img]:rounded-lg [&_img]:ring-1 [&_img]:ring-gray-200 [overflow-wrap:anywhere]"
+            style={{ minHeight }}
+            onCompositionStart={onCompositionStart}
+            onCompositionEnd={onCompositionEnd}
+          />
+        </div>
       </div>
 
       {inTable && tableOpen && (
