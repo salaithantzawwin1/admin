@@ -204,7 +204,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
       drag = null;
       dom.style.cursor = '';
       const px = parseInt(tr.style.height || '', 10);
-      if (!Number.isFinite(px) || px < 20 || px > 600) return;
+      if (!Number.isFinite(px) || px < 10 || px > 600) return;
       const $pos = editor.state.doc.resolve(pos);
       if ($pos.nodeAfter?.type.name !== 'tableRow') return;
       const tr2 = editor.state.tr.setNodeMarkup(pos, undefined, { ...$pos.nodeAfter.attrs, height: px });
