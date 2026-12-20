@@ -177,7 +177,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
     };
     const onMove = (e: MouseEvent) => {
       if (drag) {
-        const next = Math.min(600, Math.max(30, Math.round(drag.startH + (e.clientY - drag.startY))));
+        const next = Math.min(600, Math.max(10, Math.round(drag.startH + (e.clientY - drag.startY))));
         drag.tr.style.height = `${next}px`;
         return;
       }
