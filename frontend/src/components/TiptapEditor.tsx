@@ -282,7 +282,14 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
       const sel = editor.state.selection;
       let node: Node | null = null;
       try {
-        node = imgSelected ? editor.view.nodeDOM(sel.from) : editor.view.nodeDOM(selectionCell(editor.state).pos);
+        if (imgSelected) {
+          node = editor.view.nodeDOM(sel.from);
+        } else {
+          const cellDom = editor.view.nodeDOM(selectionCell(editor.state).pos);
+          const cellEl = cellDom instanceof HTMLElement ? cellDom : (cellDom?.parentElement ?? null);
+          // Anchor the Table panel beside the whole table so it never hides columns.
+          node = cellEl?.closest('table') ?? cellDom;
+        }
       } catch { node = null; }
       const el = node instanceof HTMLElement ? node : (node?.parentElement ?? null);
       if (!el) return;

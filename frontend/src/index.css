@@ -760,6 +760,14 @@ textarea:focus-visible {
   box-shadow: 0 10px 28px rgba(15, 35, 40, 0.14);
   outline: none;
 }
+/* Let the editor paper use the same width as the Live reader card on desktop,
+   so photos (percent widths) and 100% tables have the same pixel size.
+   The width is taken from the measured Live reader card (--reader-card-width),
+   set by Manual.tsx, so it tracks the real layout instead of a hard-coded calc. */
+@media (min-width: 1024px) {
+  .word-canvas { padding-left: 0; padding-right: 0; }
+  .word-paper { max-width: none; width: var(--reader-card-width, 1020px); padding: 44px 28px; }
+}
 .word-paper .ProseMirror { outline: none; min-height: inherit; }
 .word-paper.preview-paper { min-height: 480px; }
 /* Editor, Preview and Live share ManualBody's typography; the paper only

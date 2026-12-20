@@ -255,6 +255,28 @@ export default function Manual() {
     };
       }, [slug, canManage, reloadKey]);
 
+  // Keep the editor paper width in sync with the Live reader card width, so
+  // photos (percent widths) and 100% tables have the same pixel size in the
+  // editor and in the published page. The card width is measured, not hard-coded.
+  useEffect(() => {
+    const card = document.querySelector('.manual-reader-card') as HTMLElement | null;
+    if (!card) return;
+    const update = () => {
+      const c = document.querySelector('.manual-reader-card') as HTMLElement | null;
+      if (c) document.documentElement.style.setProperty('--reader-card-width', `${c.offsetWidth}px`);
+    };
+    update();
+    const ro = new (window as any).ResizeObserver(update);
+    ro.observe(card);
+    window.addEventListener('resize', update);
+    const t = window.setTimeout(update, 200);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', update);
+      window.clearTimeout(t);
+    };
+  }, [page]);
+
   // Heading deep-link (#6): ?h=<id> scrolls to the heading once rendered.
   useEffect(() => {
     const h = new URLSearchParams(location.hash.split('?')[1] ?? '').get('h');
@@ -567,7 +589,7 @@ export default function Manual() {
             <Card className="p-8 text-center text-sm text-gray-400">{loading ? 'Loading…' : 'No page selected'}</Card>
           ) : (
             <>
-              <Card className="p-4 sm:p-7">
+              <Card className="manual-reader-card p-4 sm:p-7">
                 <div className="mb-1 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-gray-400 print:hidden">
                   {page.chapter && <span>{titleOf(page.chapter)}</span>}
                   {isDraft && <Badge color="gray">Draft preview</Badge>}
