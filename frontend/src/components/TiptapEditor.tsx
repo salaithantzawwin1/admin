@@ -400,6 +400,8 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
   const imgCaptionTop = typeof imgAttrs.captionTop === 'string' ? imgAttrs.captionTop : '';
   const imgCaption = typeof imgAttrs.caption === 'string' ? imgAttrs.caption : '';
   const rowHeight = inTable ? (typeof editor.getAttributes('tableRow')?.height === 'number' ? editor.getAttributes('tableRow').height : null) : null;
+  const [rowHeightDraft, setRowHeightDraft] = useState<string>(rowHeight != null ? String(rowHeight) : '');
+  useEffect(() => { setRowHeightDraft(rowHeight != null ? String(rowHeight) : ''); }, [rowHeight]);
   const setImg = (patch: Record<string, any>) => {
     editor.chain().focus().updateAttributes('image', patch).run();
   };
@@ -664,14 +666,22 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
                 min={10}
                 max={600}
                 step={5}
-                value={rowHeight ?? ''}
+                value={rowHeightDraft}
                 placeholder="Auto"
                 aria-label="Row height (px)"
                 title="Row height in pixels (10-600). Empty = auto."
                 onChange={(e) => {
+                  setRowHeightDraft(e.target.value);
+                  if (e.target.value === '') {
+                    editor.chain().focus().updateAttributes('tableRow', { height: null }).run();
+                    return;
+                  }
                   const v = Number(e.target.value);
-                  editor.chain().focus().updateAttributes('tableRow', { height: Number.isFinite(v) && v >= 10 && v <= 600 ? v : null }).run();
+                  if (Number.isFinite(v) && v >= 10 && v <= 600) {
+                    editor.chain().focus().updateAttributes('tableRow', { height: v }).run();
+                  }
                 }}
+                onBlur={() => setRowHeightDraft(rowHeight != null ? String(rowHeight) : '')}
               />
               <button type="button" title="Increase row height" onClick={() => editor.chain().focus().updateAttributes('tableRow', { height: Math.min(600, (rowHeight ?? 40) + 5) }).run()}>+</button>
               <button type="button" title="Reset row height to auto" onClick={() => editor.chain().focus().updateAttributes('tableRow', { height: null }).run()}>Auto</button>

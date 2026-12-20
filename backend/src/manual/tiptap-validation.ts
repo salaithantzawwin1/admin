@@ -108,7 +108,7 @@ async function validateNode(node: unknown, depth: number, sectionId: string, pri
     }
     if (type === 'tableRow') {
       const h = attrs.height;
-      if (typeof h !== 'number' || !Number.isFinite(h) || h < 20 || h > 600) delete attrs.height;
+      if (typeof h !== 'number' || !Number.isFinite(h) || h < 10 || h > 600) delete attrs.height;
     }
     if (type === 'orderedList') {
       if (attrs.start !== undefined && (typeof attrs.start !== 'number' || attrs.start < 1)) {

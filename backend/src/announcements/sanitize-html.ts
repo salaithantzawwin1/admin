@@ -232,7 +232,7 @@ function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFo
     // row resize (manual tables): an integer pixel height, bounded so a bad
     // paste cannot make a 60000px row
     const hpx = parseInt(/(?:^|;)\s*height\s*:\s*(\d{1,4})\s*px\b/.exec(style)?.[1] ?? '', 10);
-    if (Number.isFinite(hpx) && hpx >= 20 && hpx <= 600) decls.push(`height: ${hpx}px`);
+    if (Number.isFinite(hpx) && hpx >= 10 && hpx <= 600) decls.push(`height: ${hpx}px`);
   }
   if (allowClear && /clear\s*:\s*both\b/.test(style)) decls.push('clear: both');
   return decls.length ? ` style="${decls.join('; ')}"` : '';

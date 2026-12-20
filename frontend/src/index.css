@@ -460,10 +460,11 @@ html::-webkit-scrollbar-thumb:hover {
 /* ---- Tiptap manual editor: table/image editing affordances ---- */
 .manual-editor-content .ProseMirror { outline: none; min-height: 100%; }
 .manual-editor-content .tableWrapper { overflow-x: auto; }
-.manual-editor-content .ProseMirror table { table-layout: auto; }
+.manual-editor-content .ProseMirror table { border-collapse: collapse; width: 100%; margin: 0.6em 0; table-layout: auto; }
 .manual-editor-content .ProseMirror table:has(> colgroup) { table-layout: fixed; }
 .manual-editor-content .ProseMirror th,
-.manual-editor-content .ProseMirror td { position: relative; min-width: 40px; }
+.manual-editor-content .ProseMirror td { border: 1px solid #d1d5db; padding: 0.35em 0.6em; text-align: left; vertical-align: top; position: relative; min-width: 40px; }
+.manual-editor-content .ProseMirror th { background: #f3f4f6; font-weight: 600; }
 .manual-editor-content .ProseMirror .selectedCell::after {
   content: '';
   position: absolute;
