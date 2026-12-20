@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useEditor, EditorContent } from '@tiptap/react';
 import { CellSelection, TableMap, selectionCell } from '@tiptap/pm/tables';
 import { createExtensions } from '../manual/tiptap-extensions';
@@ -13,9 +13,15 @@ interface Props {
   onCompositionEnd?: () => void;
 }
 
+const SAFE_LINK = /^https?:\/\/[^\s"'<>`]+$/i;
+
 export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, onCompositionStart, onCompositionEnd }: Props) {
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState('');
+  const [linkError, setLinkError] = useState('');
+  const [linkExisting, setLinkExisting] = useState(false);
 
   const editor = useEditor({
     extensions: createExtensions(),
@@ -72,16 +78,69 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
 
   if (!editor) return <div className="text-sm text-gray-400">Loading editor…</div>;
 
-  const btn = (label: string, onClick: () => void, active = false, title?: string) => (
+  const btn = (label: string, onClick: () => void, active = false, title?: string, disabled = false) => (
     <button
       type="button"
       title={title || label}
+      disabled={disabled}
       onClick={onClick}
-      className={`rounded px-2 py-1 text-xs font-medium ${active ? 'bg-blue-100 text-blue-700' : 'text-gray-700 hover:bg-gray-100'}`}
+      className={`rounded px-2 py-1 text-xs font-medium ${active ? 'bg-blue-100 text-blue-700' : 'text-gray-700 hover:bg-gray-100'} disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent`}
     >
       {label}
     </button>
   );
+
+  // Text alignment: apply to the current block (or every selected block).
+  // Clicking the active alignment again removes it.
+  const setAlign = (value: 'left' | 'center' | 'right' | 'justify') => {
+    const next = editor.isActive({ textAlign: value }) ? null : value;
+    editor.chain().focus().updateAttributes('paragraph', { textAlign: next }).run();
+    editor.chain().focus().updateAttributes('heading', { textAlign: next }).run();
+  };
+
+  // Remove inline formatting (bold, italic, underline, strike, link) and
+  // block alignment, but keep the block type (heading, list, table, image).
+  const clearFormatting = () => {
+    editor.chain().focus().unsetAllMarks().run();
+    editor.chain().focus().updateAttributes('paragraph', { textAlign: null }).run();
+    editor.chain().focus().updateAttributes('heading', { textAlign: null }).run();
+  };
+
+  const openLinkDialog = () => {
+    const existing = editor.isActive('link') ? String(editor.getAttributes('link').href || '') : '';
+    setLinkExisting(!!existing);
+    setLinkUrl(existing || 'https://');
+    setLinkError('');
+    setLinkOpen(true);
+  };
+
+  const applyLink = () => {
+    const url = linkUrl.trim();
+    if (!SAFE_LINK.test(url)) {
+      setLinkError('http:// သို့မဟုတ် https:// ဖြင့်စသော လိပ်စာ ထည့်ပါ။');
+      return;
+    }
+    const hasSelection = !editor.state.selection.empty;
+    if (linkExisting) {
+      editor.chain().focus().extendMarkRange('link').setLink({ href: url }).run();
+    } else if (!hasSelection) {
+      editor.chain().focus().insertContent({
+        type: 'text',
+        text: url,
+        marks: [{ type: 'link', attrs: { href: url } }],
+      }).run();
+    } else {
+      editor.chain().focus().setLink({ href: url }).run();
+    }
+    setLinkOpen(false);
+    setLinkError('');
+  };
+
+  const removeLink = () => {
+    editor.chain().focus().extendMarkRange('link').unsetLink().run();
+    setLinkOpen(false);
+    setLinkError('');
+  };
 
   const inTable = editor.isActive('table');
   const imgSelected = editor.isActive('image');
@@ -116,6 +175,9 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
   return (
     <div className="rounded-lg border border-gray-300">
       <div className="flex flex-wrap items-center gap-1 border-b border-gray-200 bg-gray-50 px-2 py-1.5">
+        {btn('↶', () => editor.chain().focus().undo().run(), false, 'နောက်ပြန် (Ctrl+Z)', !editor.can().undo())}
+        {btn('↷', () => editor.chain().focus().redo().run(), false, 'ရှေ့ပြန် (Ctrl+Y)', !editor.can().redo())}
+        <span className="mx-1 text-gray-300">|</span>
         {btn('B', () => editor.chain().focus().toggleBold().run(), editor.isActive('bold'), 'Bold')}
         {btn('I', () => editor.chain().focus().toggleItalic().run(), editor.isActive('italic'), 'Italic')}
         {btn('U', () => editor.chain().focus().toggleUnderline().run(), editor.isActive('underline'), 'Underline')}
@@ -129,10 +191,13 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
         {btn('1.', () => editor.chain().focus().toggleOrderedList().run(), editor.isActive('orderedList'), 'Ordered list')}
         {btn('❝', () => editor.chain().focus().toggleBlockquote().run(), editor.isActive('blockquote'), 'Quote')}
         <span className="mx-1 text-gray-300">|</span>
-        {btn('🔗', () => {
-          const url = window.prompt('URL');
-          if (url) editor.chain().focus().setLink({ href: url }).run();
-        }, editor.isActive('link'), 'Link')}
+        {btn('Left', () => setAlign('left'), editor.isActive({ textAlign: 'left' }), 'ဘယ်ညှိ')}
+        {btn('Center', () => setAlign('center'), editor.isActive({ textAlign: 'center' }), 'အလယ်ညှိ')}
+        {btn('Right', () => setAlign('right'), editor.isActive({ textAlign: 'right' }), 'ညာညှိ')}
+        {btn('Justify', () => setAlign('justify'), editor.isActive({ textAlign: 'justify' }), 'နှစ်ဖက်ညှိ')}
+        {btn('Clear', clearFormatting, false, 'Format ရှင်းရန် (စာလုံးအသွင်း/စာပိုဒ်ပုံစံ ဖယ်ရန်)')}
+        <span className="mx-1 text-gray-300">|</span>
+        {btn('🔗', openLinkDialog, editor.isActive('link'), 'Link ထည့် / ပြင် / ဖယ်ရန်')}
         {btn('⊞', () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(), false, 'Table')}
         {onImageFile && (
           <label className="cursor-pointer rounded px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-100">
@@ -239,6 +304,47 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
         onCompositionStart={onCompositionStart}
         onCompositionEnd={onCompositionEnd}
       />
+
+      {linkOpen && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Link ထည့်ရန်"
+          onMouseDown={(e) => { if (e.target === e.currentTarget) { setLinkOpen(false); setLinkError(''); } }}
+        >
+          <div className="w-full max-w-sm rounded-xl bg-white p-4 shadow-xl" onMouseDown={(e) => e.stopPropagation()}>
+            <h3 className="mb-2 text-sm font-semibold text-gray-900">Link ထည့်ရန်</h3>
+            <input
+              type="url"
+              autoFocus
+              value={linkUrl}
+              placeholder="https://"
+              aria-label="Link လိပ်စာ"
+              onChange={(e) => { setLinkUrl(e.target.value); setLinkError(''); }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { e.preventDefault(); applyLink(); }
+                else if (e.key === 'Escape') { e.preventDefault(); setLinkOpen(false); setLinkError(''); }
+              }}
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+            />
+            {linkError && <p className="mt-1 text-xs text-red-600" role="alert">{linkError}</p>}
+            <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+              {linkExisting && (
+                <button type="button" onClick={removeLink} className="rounded px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50">
+                  Link ဖယ်ရန်
+                </button>
+              )}
+              <button type="button" onClick={() => { setLinkOpen(false); setLinkError(''); }} className="rounded border border-gray-300 px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">
+                မလုပ်တော့ပါ
+              </button>
+              <button type="button" onClick={applyLink} className="rounded bg-blue-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-blue-700">
+                ထည့်မည်
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

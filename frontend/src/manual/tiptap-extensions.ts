@@ -1,6 +1,43 @@
+import { Extension } from '@tiptap/core';
 import { StarterKit } from '@tiptap/starter-kit';
 import { TableKit } from '@tiptap/extension-table';
 import { Image } from '@tiptap/extension-image';
+
+const ALIGN_VALUES = ['left', 'center', 'right', 'justify'] as const;
+
+/**
+ * Text alignment for manual paragraphs and headings. Stored as a `textAlign`
+ * node attr and rendered as an inline `text-align` style — the same
+ * declaration the backend sanitizer rebuilds from its fixed enum, so it
+ * survives save -> bodyHtml -> reader. No extra package needed.
+ */
+const TextAlign = Extension.create({
+  name: 'textAlign',
+  addGlobalAttributes() {
+    return [
+      {
+        types: ['heading', 'paragraph'],
+        attributes: {
+          textAlign: {
+            default: null,
+            parseHTML: (element: HTMLElement) => {
+              const style = (element.getAttribute('style') || '').toLowerCase();
+              const m = /text-align\s*:\s*(left|center|right|justify)\b/.exec(style);
+              if (m) return m[1];
+              const a = (element.getAttribute('align') || '').toLowerCase();
+              return (ALIGN_VALUES as readonly string[]).includes(a) ? a : null;
+            },
+            renderHTML: (attributes: Record<string, any>) => {
+              const v = attributes.textAlign;
+              if (!(ALIGN_VALUES as readonly string[]).includes(v)) return {};
+              return { style: `text-align: ${v}` };
+            },
+          },
+        },
+      },
+    ];
+  },
+});
 
 const UUID_RE = /\/api\/attachments\/([0-9a-fA-F-]{36})\/download/;
 
@@ -115,6 +152,7 @@ export function createExtensions() {
       },
     }),
     TableKit.configure({ table: { resizable: true } }),
+    TextAlign,
     AttachmentImage,
   ];
 }

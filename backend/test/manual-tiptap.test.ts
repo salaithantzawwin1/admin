@@ -54,6 +54,13 @@ const prisma: any = {
   const stripped = await validateBodyJson({ type: 'doc', content: [{ type: 'heading', attrs: { level: 2, evil: 'x' }, content: [{ type: 'text', text: 'h' }] }] }, SECTION_ID, prisma);
   check(!stripped.content[0].attrs || stripped.content[0].attrs.evil === undefined, 'unknown attr stripped');
 
+  const aligned = await validateBodyJson({ type: 'doc', content: [{ type: 'paragraph', attrs: { textAlign: 'center' }, content: [{ type: 'text', text: 'a' }] }] }, SECTION_ID, prisma);
+  check(aligned.content[0].attrs && aligned.content[0].attrs.textAlign === 'center', 'paragraph textAlign passes validation');
+  const badAlign = await validateBodyJson({ type: 'doc', content: [{ type: 'paragraph', attrs: { textAlign: 'url(javascript:1)' }, content: [{ type: 'text', text: 'a' }] }] }, SECTION_ID, prisma);
+  check(!badAlign.content[0].attrs || badAlign.content[0].attrs.textAlign === undefined, 'bad textAlign value stripped');
+  const alignedHtml = generateHTML(aligned, createExtensions());
+  check(/text-align:\s*center/.test(alignedHtml), 'textAlign renders as inline style');
+
   await throwsAsync(() => validateBodyJson({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x', marks: [{ type: 'link', attrs: { href: 'javascript:alert(1)' } }] }] }] }, SECTION_ID, prisma), 'bad link href rejected');
   await throwsAsync(() => validateBodyJson({ type: 'doc', content: [{ type: 'image', attrs: { attachmentId: '33333333-3333-3333-3333-333333333333' } }] }, SECTION_ID, prisma), 'foreign image rejected');
 

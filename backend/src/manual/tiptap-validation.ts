@@ -16,8 +16,11 @@ export const ALLOWED_MARKS = new Set([
   'bold', 'italic', 'underline', 'strike', 'code', 'link',
 ]);
 
+const ALIGN_VALUES = new Set(['left', 'center', 'right', 'justify']);
+
 export const NODE_ATTRS: Record<string, Set<string>> = {
-  heading: new Set(['level']),
+  paragraph: new Set(['textAlign']),
+  heading: new Set(['level', 'textAlign']),
   orderedList: new Set(['start', 'type']),
   codeBlock: new Set(['language']),
   link: new Set(['href', 'target', 'rel', 'class', 'title']),
@@ -84,6 +87,9 @@ async function validateNode(node: unknown, depth: number, sectionId: string, pri
       if (lvl !== undefined && (typeof lvl !== 'number' || lvl < 1 || lvl > 6)) {
         throw new BadRequestException('heading level must be 1-6');
       }
+    }
+    if (type === 'paragraph' || type === 'heading') {
+      if (typeof attrs.textAlign !== 'string' || !ALIGN_VALUES.has(attrs.textAlign)) delete attrs.textAlign;
     }
     if (type === 'orderedList') {
       if (attrs.start !== undefined && (typeof attrs.start !== 'number' || attrs.start < 1)) {
