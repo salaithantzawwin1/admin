@@ -8,6 +8,7 @@ import {
   TEXT_COLOR_PALETTE,
 } from '../manual/tiptap-extensions';
 import { mintPreviewUrl } from '../util/previewTicket';
+import { toast } from './Toast';
 
 interface Props {
   value: any;
@@ -85,10 +86,14 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
 
   const insertImage = useCallback(async (file: File) => {
     if (!editor || !onImageFile) return;
-    const path = await onImageFile(file);
-    const m = path.match(/\/api\/attachments\/([0-9a-fA-F-]{36})\/download/);
-    if (m) {
-      editor.chain().focus().setImage({ attachmentId: m[1], alt: file.name } as any).run();
+    try {
+      const path = await onImageFile(file);
+      const m = path.match(/\/api\/attachments\/([0-9a-fA-F-]{36})\/download/);
+      if (m) {
+        editor.chain().focus().setImage({ attachmentId: m[1], alt: file.name } as any).run();
+      }
+    } catch (e) {
+      toast((e as Error)?.message || 'Image upload failed', 'error');
     }
   }, [editor, onImageFile]);
   insertImageRef.current = insertImage;

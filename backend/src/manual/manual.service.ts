@@ -82,6 +82,7 @@ export interface ManualVersionRow {
   status: string;
   savedByName: string | null;
   createdAt: Date;
+  hasPhotos: boolean;
 }
 
 type Actor = { userId: string; username: string };
@@ -289,7 +290,7 @@ export class ManualService {
 
   /** One page in any status — the editor loads drafts this way. */
   async findForEdit(slug: string) {
-    const row = await this.prisma.manualSection.findUnique({ where: { slug } });
+    const row = await this.prisma.manualSection.findUnique({ where: { slug }, include: { _count: { select: { attachments: true } } } });
     if (!row) throw new NotFoundException('Manual page not found');
     return row;
   }
@@ -655,11 +656,21 @@ export class ManualService {
     if (!this.prisma.manualVersion) return [];
     const rows = await this.prisma.manualVersion.findMany({
       where: { sectionId: section.id },
-      select: { id: true, titleEn: true, titleMm: true, status: true, savedByName: true, createdAt: true },
+      select: { id: true, titleEn: true, titleMm: true, status: true, savedByName: true, createdAt: true, bodyHtml: true },
       orderBy: { createdAt: 'desc' },
       take: 50,
     });
-    return rows as ManualVersionRow[];
+    return rows.map((r: any) => ({ ...r, hasPhotos: /<img/i.test(r.bodyHtml || '') })) as ManualVersionRow[];
+  }
+
+  async deleteVersion(slug: string, versionId: string) {
+    const section = await this.prisma.manualSection.findUnique({ where: { slug }, select: { id: true } });
+    if (!section) throw new NotFoundException('Manual page not found');
+    if (!this.prisma.manualVersion) throw new NotFoundException('Version not found');
+    const ver = await this.prisma.manualVersion.findFirst({ where: { id: versionId, sectionId: section.id } });
+    if (!ver) throw new NotFoundException('Version not found');
+    await this.prisma.manualVersion.delete({ where: { id: versionId } });
+    return { ok: true };
   }
 
   /** Restore one previous version (#5). The current state is snapshotted first. */
@@ -685,7 +696,7 @@ export class ManualService {
     // Restore depends on version era: post-migration versions carry bodyJson ->
     // regenerate sanitized HTML; pre-migration versions carry bodyHtml only ->
     // sanitize it. Stored bodyHtml is never copied verbatim.
-    const shots = /<img\b/i.test(sourceHtml)
+    const shots = /<img/i.test(sourceHtml)
       ? await this.prisma.attachment.findMany({ where: { manualSectionId: section.id }, select: { id: true } })
       : [];
     const restoreBodyHtml = sanitizeHtml(sourceHtml, {

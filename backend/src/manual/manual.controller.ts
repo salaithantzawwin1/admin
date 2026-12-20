@@ -118,6 +118,12 @@ export class ManualController {
   }
 
   @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
+  @Delete('manage/sections/:slug/versions/:versionId')
+  deleteVersion(@Param('slug') slug: string, @Param('versionId') versionId: string) {
+    return this.manual.deleteVersion(slug, versionId);
+  }
+
+  @RequirePermissions(PERMISSIONS.MANUAL_MANAGE)
   @Post('manage/sections/:slug/mark-checked')
   markChecked(@Req() req, @Param('slug') slug: string) {
     return this.manual.markChecked(slug, this.actor(req));

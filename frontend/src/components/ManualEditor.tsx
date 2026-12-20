@@ -136,7 +136,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const [draftRestored, setDraftRestored] = useState(false);
   const [discardArmed, setDiscardArmed] = useState(false);
   const [showVersions, setShowVersions] = useState(false);
-  const [versions, setVersions] = useState<{ id: string; titleEn: string; status: string; savedByName: string | null; createdAt: string }[]>([]);
+  const [versions, setVersions] = useState<{ id: string; titleEn: string; status: string; savedByName: string | null; createdAt: string; hasPhotos?: boolean }[]>([]);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
   const initialRef = useRef<{ titleEn: string; titleMm: string; body: string; status: string } | null>(null);
@@ -550,7 +550,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const loadVersions = async () => {
     setShowVersions((v) => !v);
     try {
-      const rows = await api<{ id: string; titleEn: string; status: string; savedByName: string | null; createdAt: string }[]>(
+      const rows = await api<{ id: string; titleEn: string; status: string; savedByName: string | null; createdAt: string; hasPhotos?: boolean }[]>(
         `/manual/manage/sections/${encodeURIComponent(slug)}/versions`,
       );
       setVersions(rows);
@@ -576,6 +576,16 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     } finally {
       setRestoring(null);
       setConfirmRestore(null);
+    }
+  };
+
+  const deleteVersion = async (versionId: string) => {
+    try {
+      await api(`/manual/manage/sections/${encodeURIComponent(slug)}/versions/${encodeURIComponent(versionId)}`, { method: 'DELETE' });
+      setVersions((vs) => vs.filter((v) => v.id !== versionId));
+      toast('Version deleted');
+    } catch (e) {
+      setError((e as Error).message || 'Delete failed');
     }
   };
 
@@ -709,6 +719,9 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
           <button type="button" className="word-abtn" onClick={() => void loadVersions()} title="Version history">
             🕘 <span className="word-abtn-text">History</span>
           </button>
+          <span className="word-abtn" title="Screenshots used on this page (limit 20)" style={{ cursor: 'default' }}>
+            📷 {(section as any)?._count?.attachments ?? 0}/20
+          </span>
           <button
             type="button"
             className="word-abtn"
@@ -832,15 +845,24 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                     <ul className="divide-y divide-gray-100">
                       {versions.map((v) => (
                         <li key={v.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
-                          <span>{v.titleEn} · {v.status}{v.savedByName ? ` · ${v.savedByName}` : ''} · {new Date(v.createdAt).toLocaleString()}</span>
-                          <button
-                            type="button"
-                            disabled={restoring !== null}
-                            onClick={() => setConfirmRestore(v.id)}
-                            className="rounded bg-blue-600 px-2 py-1 font-medium text-white disabled:opacity-50"
-                          >
-                            {restoring === v.id ? 'Restoring…' : 'Restore'}
-                          </button>
+                          <span>{v.hasPhotos ? '📷 ' : ''}{v.titleEn} · {v.status}{v.savedByName ? ` · ${v.savedByName}` : ''} · {new Date(v.createdAt).toLocaleString()}</span>
+                          <div className="flex gap-1">
+                            <button
+                              type="button"
+                              disabled={restoring !== null}
+                              onClick={() => setConfirmRestore(v.id)}
+                              className="rounded bg-blue-600 px-2 py-1 font-medium text-white disabled:opacity-50"
+                            >
+                              {restoring === v.id ? 'Restoring…' : 'Restore'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void deleteVersion(v.id)}
+                              className="rounded bg-red-600 px-2 py-1 font-medium text-white"
+                            >
+                              Delete
+                            </button>
+                          </div>
                         </li>
                       ))}
                     </ul>
