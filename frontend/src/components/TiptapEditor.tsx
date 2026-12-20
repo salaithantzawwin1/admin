@@ -399,6 +399,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
   const imgWrap = imgAttrs.wrap === 'left' || imgAttrs.wrap === 'right' || imgAttrs.wrap === 'none' ? imgAttrs.wrap : 'center';
   const imgCaptionTop = typeof imgAttrs.captionTop === 'string' ? imgAttrs.captionTop : '';
   const imgCaption = typeof imgAttrs.caption === 'string' ? imgAttrs.caption : '';
+  const rowHeight = inTable ? (typeof editor.getAttributes('tableRow')?.height === 'number' ? editor.getAttributes('tableRow').height : null) : null;
   const setImg = (patch: Record<string, any>) => {
     editor.chain().focus().updateAttributes('image', patch).run();
   };
@@ -449,7 +450,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
         {btn('↷', () => editor.chain().focus().redo().run(), false, 'ရှေ့ပြန် (Ctrl+Y)', !editor.can().redo())}
         <span className="word-sep" />
         <select
-          aria-label="စာပိုဒ် ပုံစံ"
+          aria-label="Paragraph style"
           title="စာပိုဒ် ပုံစံ"
           value={block}
           onChange={(e) => {
@@ -459,14 +460,14 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
           }}
           className="word-tb-select"
         >
-          <option value="0">စာပိုဒ်</option>
-          <option value="1">ခေါင်းစဉ် 1</option>
-          <option value="2">ခေါင်းစဉ် 2</option>
-          <option value="3">ခေါင်းစဉ် 3</option>
+          <option value="0">Paragraph</option>
+          <option value="1">Heading 1</option>
+          <option value="2">Heading 2</option>
+          <option value="3">Heading 3</option>
         </select>
         <select
-          aria-label="စာလုံးအရွယ်အစား"
-          title="စာလုံးအရွယ်အစား"
+          aria-label="Font size"
+          title="Font size"
           value={fontSize}
           onChange={(e) => {
             const size = e.target.value;
@@ -561,15 +562,15 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
         {btn('1≡', () => editor.chain().focus().toggleOrderedList().run(), editor.isActive('orderedList'), 'Ordered list')}
         {btn('❝', () => editor.chain().focus().toggleBlockquote().run(), editor.isActive('blockquote'), 'Quote')}
         <span className="word-sep" />
-        {btn(<AlignIcon kind="left" />, () => setAlign('left'), editor.isActive({ textAlign: 'left' }), 'ဘယ်ညှိ')}
-        {btn(<AlignIcon kind="center" />, () => setAlign('center'), editor.isActive({ textAlign: 'center' }), 'အလယ်ညှိ')}
-        {btn(<AlignIcon kind="right" />, () => setAlign('right'), editor.isActive({ textAlign: 'right' }), 'ညာညှိ')}
-        {btn(<AlignIcon kind="justify" />, () => setAlign('justify'), editor.isActive({ textAlign: 'justify' }), 'နှစ်ဖက်ညှိ')}
+        {btn(<AlignIcon kind="left" />, () => setAlign('left'), editor.isActive({ textAlign: 'left' }), 'Align left')}
+        {btn(<AlignIcon kind="center" />, () => setAlign('center'), editor.isActive({ textAlign: 'center' }), 'Align center')}
+        {btn(<AlignIcon kind="right" />, () => setAlign('right'), editor.isActive({ textAlign: 'right' }), 'Align right')}
+        {btn(<AlignIcon kind="justify" />, () => setAlign('justify'), editor.isActive({ textAlign: 'justify' }), 'Justify')}
         <span className="word-sep" />
         {btn('🔗 Link', openLinkDialog, editor.isActive('link'), 'Link ထည့် / ပြင် / ဖယ်ရန် (Ctrl+K)')}
-        {btn('▦ ဇယား', () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(), false, 'Table ထည့်ရန်')}
+        {btn('▦ ဇယား', () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(), false, 'Insert table')}
         {onImageFile && (
-          <label className="word-tb word-upload-btn" title="ပုံထည့်ရန် (Clipboard မှ Paste လည်း ရသည်)">
+          <label className="word-tb word-upload-btn" title="Insert image (paste from clipboard also works)">
             ▣ ပုံ
             <input
               type="file"
@@ -602,10 +603,10 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
                 <dt>Ctrl + B / I / U</dt><dd>Bold / Italic / Underline</dd>
                 <dt>Ctrl + K</dt><dd>Link ထည့် / ပြင်</dd>
                 <dt>Ctrl + S</dt><dd>သိမ်းမည်</dd>
-                <dt>Tab</dt><dd>ဇယား နောက် Cell သို့ ကူးမည်</dd>
-                <dt>Shift + Click</dt><dd>ဇယား Cell များစွာ ရွေးမည်</dd>
+                <dt>Tab</dt><dd>Move to next cell</dd>
+                <dt>Shift + Click</dt><dd>Select multiple cells</dd>
                 <dt>Paste</dt><dd>Clipboard မှ ပုံ တိုက်ရိုက်ထည့်မည်</dd>
-                <dt>မျဉ်းဆွဲ</dt><dd>ဇယား column အကျယ် / row အမြင့် ပြောင်းမည်</dd>
+                <dt>Drag</dt><dd>Resize column width</dd>
                 <dt>Esc</dt><dd>Panel / Dialog ပိတ်မည်</dd>
               </dl>
             </div>
@@ -654,13 +655,35 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
             <button type="button" onClick={() => editor.chain().focus().deleteRow().run()} title="လက်ရှိ အတန်းကို Deleteမည်">- Row</button>
             <button type="button" onClick={() => editor.chain().focus().deleteColumn().run()} title="လက်ရှိ ကော်လံကို Deleteမည်">- Column</button>
           </div>
+          <label className="word-float-field">
+            <span>Row height (px)</span>
+            <div className="word-range-row">
+              <button type="button" title="Decrease row height" onClick={() => editor.chain().focus().updateAttributes('tableRow', { height: Math.max(20, (rowHeight ?? 40) - 10) }).run()}>−</button>
+              <input
+                type="number"
+                min={20}
+                max={600}
+                step={10}
+                value={rowHeight ?? ''}
+                placeholder="Auto"
+                aria-label="Row height (px)"
+                title="Row height in pixels (20-600). Empty = auto."
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  editor.chain().focus().updateAttributes('tableRow', { height: Number.isFinite(v) && v >= 20 && v <= 600 ? v : null }).run();
+                }}
+              />
+              <button type="button" title="Increase row height" onClick={() => editor.chain().focus().updateAttributes('tableRow', { height: Math.min(600, (rowHeight ?? 40) + 10) }).run()}>+</button>
+              <button type="button" title="Reset row height to auto" onClick={() => editor.chain().focus().updateAttributes('tableRow', { height: null }).run()}>Auto</button>
+            </div>
+          </label>
           <button
             type="button"
             className="word-float-danger"
             onClick={() => editor.chain().focus().deleteTable().run()}
-            title="ဇယားတစ်ခုလုံး Deleteမည်"
+            title="Delete entire table"
           >
-            ဒီဇယားကို Deleteမည်
+            Delete table
           </button>
           <p className="word-float-tip">Shift + Click ဖြင့် Cell များစွာရွေးနိုင်သည်။ Cell များကို ဆွဲ၍လည်း ရွေးနိုင်သည်။ Row အောက်ချန်မျဉ်းကို ဆွဲ၍ အမြင့် ပြောင်းနိုင်သည်။</p>
         </div>
