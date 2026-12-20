@@ -72,6 +72,11 @@ const COST_KINDS = ['SERVICE', 'REPAIR', 'PART', 'CONSUMABLE', 'PURCHASE', 'OTHE
 const SERVICE_TYPES = ['CORRECTIVE', 'PREVENTIVE', 'INSPECTION', 'WARRANTY_SERVICE', 'EMERGENCY'];
 
 const today = () => new Date().toISOString().slice(0, 10);
+/** Petty-cash code written into a car-expense description (e.g. "PC-0012"), if any. */
+const pcCodeOf = (description?: string | null) => {
+  const m = /(?:^|\s)(PC-[0-9A-Za-z]+)/.exec(description ?? '');
+  return m ? m[1] : null;
+};
 const emptyForm = () => ({
   date: today(),
   description: '',
@@ -119,6 +124,8 @@ export default function Spending() {
   const canAssetsManage = hasPermission('assets.manage');
   const canFleetManage = hasPermission('fleet.manage');
   const canWrite = canSpend || canAssetsManage || canFleetManage;
+  // mirrors the delete routes: fleet.manage OR pettycash.manage only
+  const canDeleteVehicleExpense = canSpend || canFleetManage;
   // Loader gates (Plan section 4d): pickers only need READ rights — the write
   // right is enforced by the POST route itself.
   const canReadAssets = hasPermission('assets.read');
@@ -164,7 +171,10 @@ export default function Spending() {
   const [repairRows, setRepairRows] = useState<any[]>([]);
   const [repairLoading, setRepairLoading] = useState(false);
   const [repairError, setRepairError] = useState('');
-  const [deleteTarget, setDeleteTarget] = useState<{ id: string; label: string; kind: 'fuel' | 'repair' } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: string; kind: 'fuel' | 'repair'; vehicleLabel: string;
+    date: string; amount: number; description: string | null; pcCode: string | null;
+  } | null>(null);
   const [maintRecords, setMaintRecords] = useState<any[]>([]);
   const [maintLoading, setMaintLoading] = useState(false);
   const [maintError, setMaintError] = useState('');
@@ -213,35 +223,45 @@ export default function Spending() {
 
   useEffect(() => { void loadEntries(); }, [loadEntries]);
 
+    const listQuery = useCallback(() => {
+    const params = new URLSearchParams();
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    const qs = params.toString();
+    return qs ? `?${qs}` : '';
+  }, [from, to]);
+
   const loadFuelFills = useCallback(async () => {
     setFuelLoading(true); setFuelError('');
     try {
-      const data = await api<any[]>('/fleet/fuel-fills');
+      const data = await api<any[]>(`/fleet/fuel-fills${listQuery()}`);
       setFuelFills(data ?? []);
     } catch (e) {
       setFuelError(e instanceof Error ? e.message : 'Failed to load fuel fills');
     } finally { setFuelLoading(false); }
-  }, []);
+  }, [listQuery]);
 
   const loadRepairs = useCallback(async () => {
     setRepairLoading(true); setRepairError('');
     try {
-      const data = await api<any[]>('/fleet/vehicle-repairs');
+      const data = await api<any[]>(`/fleet/vehicle-repairs${listQuery()}`);
       setRepairRows(data ?? []);
     } catch (e) {
       setRepairError(e instanceof Error ? e.message : 'Failed to load vehicle repairs');
     } finally { setRepairLoading(false); }
-  }, []);
+  }, [listQuery]);
 
   const loadMaint = useCallback(async () => {
     setMaintLoading(true); setMaintError('');
     try {
-      const data = await api<any[]>('/maintenance/records');
+      const data = await api<any[]>(`/maintenance/records${listQuery()}`);
       setMaintRecords(data ?? []);
     } catch (e) {
       setMaintError(e instanceof Error ? e.message : 'Failed to load service records');
-    } finally { setMaintLoading(false); }
-  }, []);
+    } finally {
+      setMaintLoading(false);
+    }
+  }, [listQuery]);
 
   const loadStock = useCallback(async () => {
     setStockLoading(true); setStockError('');
@@ -286,6 +306,8 @@ export default function Spending() {
   const logRepair = preset === 'repair';
   const logVehicleExpense = logFuel || logRepair;
   const logService = preset === 'service';
+  // vehicle presets are only usable when the fleet list is available
+  const canLogVehicle = canFleet && vehicles.length > 0;
 
   const addLine = () => {
     if (!pick.itemId || pick.quantity <= 0) return;
@@ -317,7 +339,14 @@ export default function Spending() {
     setError('');
     if (p !== 'issue') setStockLines([]);
     if (p !== 'purchase') setPurchaseLines([]);
-    if (p === 'fuel' || p === 'repair') setForm((f) => ({ ...f, assetId: '' }));
+    // switching preset clears the conflicting extras (asset, and the vehicle fields)
+    setForm((f) => ({
+      ...f,
+      assetId: p === 'fuel' || p === 'repair' ? '' : f.assetId,
+      vehicleId: '',
+      litres: '',
+      odometerKm: '',
+    }));
   };
 
   const resetForm = () => {
@@ -469,7 +498,7 @@ export default function Spending() {
     summary.push(`Fuel fill${litres > 0 ? ` — ${litres.toLocaleString()} L` : ''} for ${vehicle?.vehicleNo ?? 'the car'}${form.odometerKm ? ` @ ${Number(form.odometerKm).toLocaleString()} km` : ''}`);
   } else if (logRepair && form.vehicleId) {
     summary.push(`Vehicle repair for ${vehicle?.vehicleNo ?? 'the car'}${form.odometerKm ? ` @ ${Number(form.odometerKm).toLocaleString()} km` : ''}`);
-  } else if (form.assetId && amount > 0 && !usingStock && !usingPurchase) {
+  } else if (form.assetId && amount > 0 && !logVehicleExpense && !usingStock && !usingPurchase) {
     summary.push(`Asset cost (${form.costKind}) on ${asset?.assetCode ?? 'the asset'}`);
   }
   if (logService && form.assetId && !logFuel) summary.push('Service log (no extra cost)');
@@ -611,8 +640,8 @@ export default function Spending() {
                     <td className="px-4 py-2.5 text-right tabular-nums">{f.odometerKm != null ? Number(f.odometerKm).toLocaleString() : '—'}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{f.prevKmPerLitre != null ? Number(f.prevKmPerLitre).toFixed(2) : '—'}</td>
                     <td className="px-4 py-2.5 text-right">
-                      {canWrite && (
-                        <button type="button" onClick={() => setDeleteTarget({ id: f.id, label: `${f.vehicleNo ?? f.vehicleId} fuel fill`, kind: 'fuel' })} className="text-xs text-red-600 hover:underline">Delete</button>
+                      {canDeleteVehicleExpense && (
+                        <button type="button" onClick={() => setDeleteTarget({ id: f.id, kind: 'fuel', vehicleLabel: f.vehicleNo ?? f.vehicleId, date: f.expenseDate, amount: Number(f.amount), description: f.description ?? null, pcCode: pcCodeOf(f.description) })} className="text-xs text-red-600 hover:underline">Delete</button>
                       )}
                     </td>
                   </tr>
@@ -637,8 +666,8 @@ export default function Spending() {
                     <td className="px-4 py-2.5 text-right tabular-nums">{r.odometerKm != null ? Number(r.odometerKm).toLocaleString() : '—'}</td>
                     <td className="px-4 py-2.5 max-w-[280px] truncate" title={r.description ?? ''}>{r.description ?? '—'}</td>
                     <td className="px-4 py-2.5 text-right">
-                      {canWrite && (
-                        <button type="button" onClick={() => setDeleteTarget({ id: r.id, label: `${r.vehicleNo ?? r.vehicleId} repair`, kind: 'repair' })} className="text-xs text-red-600 hover:underline">Delete</button>
+                      {canDeleteVehicleExpense && (
+                        <button type="button" onClick={() => setDeleteTarget({ id: r.id, kind: 'repair', vehicleLabel: r.vehicleNo ?? r.vehicleId, date: r.expenseDate, amount: Number(r.amount), description: r.description ?? null, pcCode: pcCodeOf(r.description) })} className="text-xs text-red-600 hover:underline">Delete</button>
                       )}
                     </td>
                   </tr>
@@ -738,18 +767,28 @@ export default function Spending() {
           <div className="mb-4">
             <p className="text-sm font-medium text-gray-700 mb-1.5">What kind of spend is this?</p>
             <div className="flex flex-wrap gap-1.5">
-              {PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => applyPreset(p.id)}
-                  className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${preset === p.id ? 'border-gold/70 bg-gold/10 text-gray-900' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
-                >
-                  {p.label}
-                </button>
-              ))}
+              {PRESETS.map((p) => {
+                const unavailable = (p.id === 'fuel' || p.id === 'repair') && !canLogVehicle;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    disabled={unavailable}
+                    title={unavailable ? 'Needs fleet read rights and at least one vehicle on file.' : undefined}
+                    onClick={() => applyPreset(p.id)}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${unavailable ? 'cursor-not-allowed border-gray-200 bg-gray-50 text-gray-300' : preset === p.id ? 'border-gold/70 bg-gold/10 text-gray-900' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
             </div>
             <p className="text-[11px] leading-tight text-gray-400 mt-1.5">{PRESETS.find((p) => p.id === preset)?.hint}</p>
+            {!canLogVehicle && (
+              <p className="text-[11px] leading-tight text-gray-400 mt-1">
+                Vehicle fuel fill and Vehicle repair need fleet read rights and at least one vehicle on file.
+              </p>
+            )}
           </div>
 
         <Step n={1} title="The money" hint="what left the office, and from where">
@@ -820,16 +859,16 @@ export default function Spending() {
         </Step>
 
         {/* --------------------------------------------- 2 · what it was for */}
-        <Step n={2} title="What it was for" hint="a machine, or a car's fuel — pick one">
+        <Step n={2} title="What it was for" hint="a machine, or a vehicle cost — pick one">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div className="md:col-span-2">
               <FieldLabel>Asset (optional)</FieldLabel>
-              <Select value={form.assetId} disabled={usingPurchase || logFuel} onChange={(e) => setForm({ ...form, assetId: e.target.value })}>
+              <Select value={form.assetId} disabled={usingPurchase || logVehicleExpense} onChange={(e) => setForm({ ...form, assetId: e.target.value })}>
                 <option value="">— none —</option>
                 {assets.map((a) => <option key={a.id} value={a.id}>{a.assetCode} · {a.name}</option>)}
               </Select>
-              {logFuel
-                ? <p className="text-[11px] leading-tight text-gray-400 mt-1">A fuel fill goes on the car below, not on an asset.</p>
+              {logVehicleExpense
+                ? <p className="text-[11px] leading-tight text-gray-400 mt-1">{logRepair ? 'A repair goes on the car below, not on an asset.' : 'A fuel fill goes on the car below, not on an asset.'}</p>
                 : usingPurchase
                   ? <p className="text-[11px] leading-tight text-gray-400 mt-1">Store purchases are not charged to an asset.</p>
                   : null}
@@ -852,43 +891,57 @@ export default function Spending() {
             </p>
           )}
 
-          {/* vehicle fuel fill — one entry writes the money AND the fill */}
-          {vehicles.length > 0 && (
-            <div className={`mt-4 rounded-lg border p-3 transition-colors ${logVehicleExpense ? 'border-gold/70 bg-gold/5' : 'border-gray-200'}`}>
+          {/* vehicle fuel fill / repair — one entry writes the money AND the car record */}
+          {logVehicleExpense && (
+            <div className="mt-4 rounded-lg border border-gold/70 bg-gold/5 p-3 transition-colors">
               <p className="text-sm font-medium text-gray-700">
                 {logRepair ? 'Repair for a vehicle' : 'Fuel fill for a vehicle'}{' '}
                 <span className="text-xs font-normal text-gray-400">no trip needed — writes the petty cash expense and the car's {logRepair ? 'repair' : 'fuel'} record together</span>
               </p>
-              {logVehicleExpense && (
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-3">
-                  <div>
-                    <FieldLabel required>Vehicle</FieldLabel>
-                    <Select value={form.vehicleId} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
-                      <option value="">— choose a vehicle —</option>
-                      {vehicles.map((v) => <option key={v.id} value={v.id}>{v.vehicleNo} · {v.brandModel}</option>)}
-                    </Select>
-                    {vehicle?.currentMileage != null && (
-                      <p className="text-[11px] leading-tight text-gray-400 mt-1">On the clock now: {vehicle.currentMileage.toLocaleString()} km.</p>
-                    )}
-                  </div>
-                  {logFuel && (
-                    <div>
-                      <FieldLabel>Litres</FieldLabel>
-                      <Input type="number" inputMode="decimal" min={0} step="0.01" placeholder="e.g. 20" value={form.litres} onChange={(e) => setForm({ ...form, litres: e.target.value })} describe="Optional — needed for price per litre and km/L." />
-                    </div>
-                  )}
-                  <div className={logFuel ? 'md:col-span-2' : 'md:col-span-3'}>
-                    <FieldLabel>Odometer (km)</FieldLabel>
-                    <Input type="number" inputMode="numeric" min={0} step="1" placeholder="e.g. 342030" value={form.odometerKm} onChange={(e) => setForm({ ...form, odometerKm: e.target.value })} describe="Optional — the reading on the dash now. The distance since the last fill and its km/L come from this; leave blank if you do not know it." />
-                  </div>
-                  {logFuel && litres > 0 && amount > 0 && (
-                    <p className="md:col-span-4 text-xs text-gray-600">
-                      Price per litre: <span className="font-semibold text-gray-800">{Math.round(amount / litres).toLocaleString()} {currency}/L</span>
-                    </p>
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-3">
+                <div>
+                  <FieldLabel required>Vehicle</FieldLabel>
+                  <Select value={form.vehicleId} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
+                    <option value="">— choose a vehicle —</option>
+                    {vehicles.map((v) => <option key={v.id} value={v.id}>{v.vehicleNo} · {v.brandModel}</option>)}
+                  </Select>
+                  {vehicle?.currentMileage != null && (
+                    <p className="text-[11px] leading-tight text-gray-400 mt-1">On the clock now: {vehicle.currentMileage.toLocaleString()} km.</p>
                   )}
                 </div>
-              )}
+                {logFuel && (
+                  <div>
+                    <FieldLabel>Litres</FieldLabel>
+                    <Input type="number" inputMode="decimal" min={0} step="0.01" placeholder="e.g. 20" value={form.litres} onChange={(e) => setForm({ ...form, litres: e.target.value })} describe="Optional — needed for price per litre and km/L." />
+                  </div>
+                )}
+                <div className={logFuel ? 'md:col-span-2' : 'md:col-span-3'}>
+                  <FieldLabel>Odometer (km)</FieldLabel>
+                  <Input
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    step="1"
+                    placeholder="e.g. 342030"
+                    value={form.odometerKm}
+                    onChange={(e) => setForm({ ...form, odometerKm: e.target.value })}
+                    describe={logRepair
+                      ? 'Optional — the reading on the dash now. It is kept on the repair record; leave blank if you do not know it.'
+                      : 'Optional — the reading on the dash now. The distance since the last fill and its km/L come from this; leave blank if you do not know it.'}
+                  />
+                </div>
+                {logFuel && litres > 0 && amount > 0 && (
+                  <p className="md:col-span-4 text-xs text-gray-600">
+                    Price per litre: <span className="font-semibold text-gray-800">{Math.round(amount / litres).toLocaleString()} {currency}/L</span>
+                  </p>
+                )}
+              </div>
             </div>
+          )}
+          {!logVehicleExpense && canLogVehicle && (
+            <p className="mt-4 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-500">
+              Recording a vehicle fuel fill or repair? Choose the Vehicle fuel fill or Vehicle repair preset above.
+            </p>
           )}
         </Step>
 
@@ -1098,8 +1151,22 @@ export default function Spending() {
 
       {deleteTarget && (
         <ConfirmDialog
-          title="Delete this entry?"
-          description={`Remove ${deleteTarget.label}. This is recorded in the audit log.`}
+          title={deleteTarget.kind === 'fuel' ? 'Delete this fuel fill?' : 'Delete this repair?'}
+          description={
+            <div className="space-y-2">
+              <p>Remove this {deleteTarget.kind === 'fuel' ? 'fuel fill' : 'repair'} for {deleteTarget.vehicleLabel}. It cannot be restored.</p>
+              <ul className="rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700 space-y-0.5">
+                <li>Date: {new Date(deleteTarget.date).toISOString().slice(0, 10)}</li>
+                <li>Amount: {deleteTarget.amount.toLocaleString()} {currency}</li>
+                {deleteTarget.description && <li>Description: {deleteTarget.description}</li>}
+              </ul>
+              {deleteTarget.pcCode && (
+                <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  Paid from petty cash ({deleteTarget.pcCode}). This does not delete the petty cash expense row — correct that row separately on the Petty Cash page.
+                </p>
+              )}
+            </div>
+          }
           confirmLabel="Delete"
           variant="danger"
           withNote

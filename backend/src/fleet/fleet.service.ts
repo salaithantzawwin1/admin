@@ -1273,9 +1273,28 @@ export class FleetService {
    * everywhere FUEL already counts (weekly digest, vehicle 360).
    */
   /** Global list of standalone fuel fills (no trip) across all vehicles. */
-  async listAllFuelFills() {
+  /** Optional inclusive YYYY-MM-DD range for the Spend list tabs (UTC days). */
+  private expenseDateRange(from?: string, to?: string) {
+    const parse = (value: string | undefined, label: string) => {
+      if (!value) return null;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new BadRequestException(`Invalid ${label}`);
+      const d = new Date(`${value}T00:00:00.000Z`);
+      if (Number.isNaN(d.getTime())) throw new BadRequestException(`Invalid ${label}`);
+      return d;
+    };
+    const gte = parse(from, 'from date');
+    const lt = parse(to, 'to date');
+    if (!gte && !lt) return undefined;
+    return {
+      ...(gte ? { gte } : {}),
+      ...(lt ? { lt: new Date(lt.getTime() + 24 * 60 * 60 * 1000) } : {}),
+    };
+  }
+
+  async listAllFuelFills(from?: string, to?: string) {
+    const date = this.expenseDateRange(from, to);
     const fills = await this.prisma.carExpense.findMany({
-      where: { type: 'FUEL', tripId: null },
+      where: { type: 'FUEL', tripId: null, ...(date ? { expenseDate: date } : {}) },
       orderBy: [{ vehicleId: 'asc' }, { expenseDate: 'asc' }, { createdAt: 'asc' }],
       include: { vehicle: { select: { id: true, vehicleNo: true, brandModel: true, currentMileage: true } } },
     });
@@ -1318,9 +1337,10 @@ export class FleetService {
   }
 
   /** Global list of standalone vehicle repairs (no trip) across all vehicles. */
-  async listAllVehicleRepairs() {
+  async listAllVehicleRepairs(from?: string, to?: string) {
+    const date = this.expenseDateRange(from, to);
     const rows = await this.prisma.carExpense.findMany({
-      where: { type: "REPAIR", tripId: null },
+      where: { type: "REPAIR", tripId: null, ...(date ? { expenseDate: date } : {}) },
       orderBy: [{ expenseDate: "desc" }, { createdAt: "desc" }],
       include: { vehicle: { select: { vehicleNo: true } } },
     });
