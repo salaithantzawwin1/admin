@@ -39,6 +39,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
   const [helpOpen, setHelpOpen] = useState(false);
   const [panelPos, setPanelPos] = useState({ left: 0, top: 0 });
   const [tableClosedAt, setTableClosedAt] = useState<number | null>(null);
+  const [selFrom, setSelFrom] = useState<number>(0);
   const insertImageRef = useRef<((file: File) => Promise<void>) | null>(null);
   const openLinkRef = useRef<() => void>(() => {});
 
@@ -211,9 +212,16 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
     };
   }, [editor]);
 
+  useEffect(() => {
+    if (!editor) return;
+    const sync = () => setSelFrom(editor.state.selection.from);
+    sync();
+    editor.on('selectionUpdate', sync);
+    return () => { editor.off('selectionUpdate', sync); };
+  }, [editor]);
+
   const inTable = !!editor?.isActive('table');
   const imgSelected = !!editor?.isActive('image');
-  const selFrom = editor ? editor.state.selection.from : 0;
   const tableOpen = inTable && tableClosedAt !== selFrom;
 
   // Place the floating panel beside the selected picture / table cell.
