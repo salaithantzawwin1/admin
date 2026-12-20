@@ -783,7 +783,9 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
               )}
               {dirty && !draftRestored && (
                 <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" role="status">
-                  Unsaved changes{draftSavedAt ? ` — draft saved ${draftSavedAt}` : ''}.
+                  {status === 'PUBLISHED'
+                    ? 'Unsaved changes — this page is published. Live still shows the saved version. Press Save (Ctrl+S) to update Live.'
+                    : `Unsaved changes${draftSavedAt ? ` — draft saved ${draftSavedAt}` : ''}.`}
                 </div>
               )}
               {legacy && !legacyConfirmed && (
@@ -906,9 +908,11 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                 : saveStatus === 'conflict'
                   ? '● Conflict'
                   : dirty
-                    ? draftSavedAt
-                      ? `● Draft auto-saved ${draftSavedAt}`
-                      : '● Unsaved changes'
+                    ? status === 'PUBLISHED'
+                      ? '● Unsaved changes — press Save to update Live'
+                      : draftSavedAt
+                        ? `● Draft auto-saved ${draftSavedAt}`
+                        : '● Unsaved changes'
                     : '● Saved'}
         </span>
         <span className="word-status-right">
