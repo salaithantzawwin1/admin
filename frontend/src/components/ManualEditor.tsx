@@ -595,7 +595,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     }
     const saved = (await res.json()) as { id: string; filename: string };
     const path = `/api/attachments/${saved.id}/download`;
-    toast('ပုံ ထည့်ပြီးပါပြီ');
+    toast('Image inserted');
     return path;
   };
   const upload = uploadImage;
@@ -669,7 +669,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      toast('HTML ဖိုင် သိမ်းပြီးပါပြီ');
+      toast('HTML file downloaded');
     } catch (e) {
       setError((e as Error).message || 'Download failed');
     } finally {
@@ -682,62 +682,62 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     <div className={`word-shell${theme === 'dark' ? ' word-theme-dark' : ''}`}>
       <header className="word-appbar">
         <div className="word-brand">
-          <span className="word-logo" aria-hidden="true">စ</span>
+          <span className="word-logo" aria-hidden="true">A</span>
           <input
             className="word-title"
-            aria-label="ခေါင်းစဉ် (မြန်မာ)"
-            placeholder={titleEn || 'စာတမ်း ခေါင်းစဉ်'}
+            aria-label="Title (Myanmar)"
+            placeholder={titleEn || 'Document title'}
             value={titleMm}
             maxLength={200}
             onChange={(e) => setTitleMm(e.target.value)}
           />
         </div>
         <div className="word-appbar-actions">
-          <button type="button" className="word-abtn word-icon-btn" title="Theme ပြောင်းရန်" aria-label="Theme ပြောင်းရန်" onClick={toggleTheme}>
+          <button type="button" className="word-abtn word-icon-btn" title="Toggle theme" aria-label="Toggle theme" onClick={toggleTheme}>
             {theme === 'dark' ? '☀' : '☾'}
           </button>
           <button
             type="button"
             className={`word-abtn word-icon-btn${metaOpen ? ' is-on' : ''}`}
-            title="စာမျက်နှာ အချက်အလက် (English title / Status / Slug)"
-            aria-label="စာမျက်နှာ အချက်အလက်"
+            title="Page info (English title / Status / Slug)"
+            aria-label="Page info"
             aria-expanded={metaOpen}
             onClick={() => setMetaOpen((v) => !v)}
           >
             ⚙
           </button>
-          <button type="button" className="word-abtn" onClick={() => void loadVersions()} title="မှတ်တမ်း (Version history)">
-            🕘 <span className="word-abtn-text">မှတ်တမ်း</span>
+          <button type="button" className="word-abtn" onClick={() => void loadVersions()} title="Version history">
+            🕘 <span className="word-abtn-text">History</span>
           </button>
           <button
             type="button"
             className="word-abtn"
             aria-pressed={layoutMode === 'preview'}
             onClick={() => setLayoutMode((m) => (m === 'editor' ? 'preview' : 'editor'))}
-            title="Preview ကြည့်ရန်"
+            title="Preview"
           >
-            {layoutMode === 'preview' ? '✎' : '👁'} <span className="word-abtn-text">{layoutMode === 'preview' ? 'ပြန်ရေးမည်' : 'Preview'}</span>
+            {layoutMode === 'preview' ? '✎' : '👁'} <span className="word-abtn-text">{layoutMode === 'preview' ? 'Back to edit' : 'Preview'}</span>
           </button>
           <button
             type="button"
             className="word-abtn"
             onClick={() => { if (dirty || conflict) setConfirmReload(true); else void reloadLatest(); }}
-            title="သိမ်းထားသော နောက်ဆုံးအခြေအနေကို ပြန်ဖွင့်မည်"
+            title="Reload last saved"
           >
-            ↻ <span className="word-abtn-text">ပြန်ဖွင့်</span>
+            ↻ <span className="word-abtn-text">Reload</span>
           </button>
           <button
             type="button"
             className="word-abtn"
             disabled={exporting || !section}
             onClick={() => void downloadHtml()}
-            title="HTML ဖိုင်အဖြစ် ဒေါင်းလုဒ်လုပ်မည်"
+            title="Download as HTML"
           >
-            ⬇ <span className="word-abtn-text">{exporting ? 'ထုတ်နေသည်…' : 'ဒေါင်းလုဒ်'}</span>
+            ⬇ <span className="word-abtn-text">{exporting ? 'Exporting…' : 'Download'}</span>
           </button>
           {dirty && discardArmed && (
-            <button type="button" className="word-abtn word-abtn-danger" onClick={requestClose} title="မသိမ်းဘဲ ထွက်မည်">
-              မသိမ်းဘဲ ထွက်မည်
+            <button type="button" className="word-abtn word-abtn-danger" onClick={requestClose} title="Discard changes">
+              Discard
             </button>
           )}
           <button
@@ -745,15 +745,15 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
             className="word-save"
             disabled={!section || saving || !!conflict || (legacy && !legacyConfirmed)}
             onClick={() => void save()}
-            title="သိမ်းရန် (Ctrl+S)"
+            title="Save (Ctrl+S)"
           >
-            ▣ {saving ? 'သိမ်းနေသည်…' : 'သိမ်းမည်'}
+            ▣ {saving ? 'Saving…' : 'Save'}
           </button>
           <button
             type="button"
             className="word-abtn word-icon-btn"
-            aria-label="ပိတ်ရန်"
-            title={dirty && !discardArmed ? 'ပိတ်ရန် (ပြောင်းလဲချက်ရှိသည်)' : 'ပိတ်ရန်'}
+            aria-label="Close"
+            title={dirty && !discardArmed ? 'Close (unsaved changes)' : 'Close'}
             onClick={requestClose}
           >
             ×
@@ -767,7 +767,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
         ) : !section ? (
           <div className="word-alerts">
             <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600" role="alert">{error}</div>
-            <button type="button" className="word-abtn" onClick={() => void reloadLatest()}>ပြန်ကြိုးစားရန်</button>
+            <button type="button" className="word-abtn" onClick={() => void reloadLatest()}>Retry</button>
           </div>
         ) : (
           <>
@@ -777,7 +777,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
               ) : null}
               {draftRestored && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                  <span>မသိမ်းရသေးသော draft ကို ပြန်ဖွင့်ထားပါသည်{draftSavedAt ? ` (${draftSavedAt})` : ''}။</span>
+                  <span>Draft restored{draftSavedAt ? ` (${draftSavedAt})` : ''}.</span>
                   <button type="button" className="font-medium underline" onClick={discardDraft}>Discard draft</button>
                 </div>
               )}
@@ -864,7 +864,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                       <option value="PUBLISHED">Published</option>
                     </select>
                   </label>
-                  <span className="word-meta-slug" title={`/manual/${slug}${section.updatedAt ? ` — ပြင်ဆင်ချိန် ${fmtDateTime(section.updatedAt)}` : ''}`}>
+                  <span className="word-meta-slug" title={section.updatedAt ? `/manual/${slug} — edited ${fmtDateTime(section.updatedAt)}` : `/manual/${slug}`}>
                     /manual/{slug}
                   </span>
                 </div>
@@ -888,7 +888,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                   {body.trim() ? (
                     <ManualBody html={previewHtml || body} />
                   ) : (
-                    <p className="text-sm text-gray-400">Preview တွင် ဘာမှ မရှိသေးပါ</p>
+                    <p className="text-sm text-gray-400">Nothing to preview yet</p>
                   )}
                 </article>
               </div>
@@ -920,22 +920,22 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
             <button type="button" className="word-retry" onClick={retryAutosaveNow}>Retry</button>
           )}
           <span className="word-counts">
-            {counts.words.toLocaleString()} စကားလုံး · {counts.chars.toLocaleString()} အက္ခရာ
+            {counts.words.toLocaleString()} words · {counts.chars.toLocaleString()} chars
           </span>
         </span>
       </footer>
     </div>
     {confirmReload ? (
       <ConfirmDialog
-        title="သိမ်းထားသော ဗားရှင်းကို ပြန်ဖွင့်မည်လား?"
+        title="Reload saved version?"
         description={
           dirty ? (
-            <>မသိမ်းရသေးသော အပြောင်းအလဲများ{draftSavedAt ? ` (draft ${draftSavedAt})` : ''} ပျောက်သွားမည်။ ဆာဗာပေါ်ရှိ နောက်ဆုံးအခြေအနေကို ပြန်ဖွင့်မည်။</>
+            <>Unsaved changes{draftSavedAt ? ` (draft ${draftSavedAt})` : ''} will be lost. Reload the latest saved version from the server.</>
           ) : (
-            <>ဆာဗာပေါ်ရှိ နောက်ဆုံးအခြေအနေကို ပြန်ဖွင့်မည်။</>
+            <>Reload the latest saved version from the server.</>
           )
         }
-        confirmLabel="ပြန်ဖွင့်မည်"
+        confirmLabel="Reload"
         variant="danger"
         onConfirm={() => { setConfirmReload(false); void reloadLatest(); }}
         onClose={() => setConfirmReload(false)}
