@@ -138,10 +138,10 @@ export default function ManualManage() {
     setBusy(true);
     try {
       await api(`/manual/manage/sections/${encodeURIComponent(row.slug)}/mark-checked`, { method: 'POST' });
-      toast('Reviewed အဖြစ် မှတ်ပြီးပါပြီ');
+      toast('Marked as reviewed');
       load();
     } catch (e) {
-      toast((e as Error).message || 'မမှတ်နိုင်ပါ', 'error');
+      toast((e as Error).message || 'Could not mark reviewed', 'error');
     } finally {
       setBusy(false);
     }
@@ -160,7 +160,7 @@ export default function ManualManage() {
         if (res.length > 0) setFeedbackCursor(res[res.length - 1].id);
         setFeedbackError('');
       })
-      .catch((e) => setFeedbackError((e as Error).message || 'မဖတ်နိုင်ပါ'))
+      .catch((e) => setFeedbackError((e as Error).message || 'Could not load'))
       .finally(() => setFeedbackLoading(false));
   };
 
@@ -186,7 +186,7 @@ export default function ManualManage() {
         if (res.length > 0) setInboxCursor(res[res.length - 1].id);
         setInboxError('');
       })
-      .catch((e) => setInboxError((e as Error).message || 'မဖတ်နိုင်ပါ'))
+      .catch((e) => setInboxError((e as Error).message || 'Could not load'))
       .finally(() => setInboxLoading(false));
   };
 
@@ -220,10 +220,10 @@ export default function ManualManage() {
       // Two clusters: reorder (icon pair) then the row actions, so the
       // destructive button never sits next to a small arrow.
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <div className="inline-flex overflow-hidden rounded-lg border border-gray-200 bg-white" role="group" aria-label="အစီအစဉ် ပြောင်းရန်">
+        <div className="inline-flex overflow-hidden rounded-lg border border-gray-200 bg-white" role="group" aria-label="Reorder">
           <button
             type="button"
-            title="အပေါ်သို့ ရွှေ့ရန်"
+            title="Move up"
             aria-label={`Move ${row.titleEn} up`}
             disabled={busy || at <= 0}
             onClick={() => move(row, 'up')}
@@ -233,7 +233,7 @@ export default function ManualManage() {
           </button>
           <button
             type="button"
-            title="အောက်သို့ ရွှေ့ရန်"
+            title="Move down"
             aria-label={`Move ${row.titleEn} down`}
             disabled={busy || at < 0 || at >= siblings.length - 1}
             onClick={() => move(row, 'down')}
@@ -261,11 +261,11 @@ export default function ManualManage() {
     <div>
       <PageHeader
         title="Manual Pages"
-        subtitle="အခန်းနှင့် စာမျက်နှာများကို စီစဉ်ပါ — အပြောင်းအလဲပြီးတိုင်း Publish နှိပ်ရန် မမေ့ပါနှင့်"
+        subtitle="Organize chapters and pages — remember to Publish after changes"
         actions={
           <>
-            <Button variant="ghost" onClick={openInbox} title="စာမျက်နှာအားလုံးမှ ပြဿနာ တင်ပြချက်များ">
-              💬 ပြဿနာများ{rows.reduce((n, r) => n + (r.feedbackNotHelpful ?? 0), 0) > 0 ? ` (${rows.reduce((n, r) => n + (r.feedbackNotHelpful ?? 0), 0)})` : ''}
+            <Button variant="ghost" onClick={openInbox} title="Issues reported across all pages">
+              💬 Issues{rows.reduce((n, r) => n + (r.feedbackNotHelpful ?? 0), 0) > 0 ? ` (${rows.reduce((n, r) => n + (r.feedbackNotHelpful ?? 0), 0)})` : ''}
             </Button>
             <Link to="/manual">
               <Button variant="ghost">📖 Open manual</Button>
@@ -281,7 +281,7 @@ export default function ManualManage() {
         <Card className="p-8 text-center text-sm text-gray-400">Loading…</Card>
       ) : chapters.length === 0 ? (
         <Card className="p-6">
-          <Empty label="Manual မရှိသေးပါ — “+ New chapter” နှိပ်ပြီး စတင်ပါ" />
+          <Empty label="No manual yet — click + New chapter to start" />
         </Card>
       ) : (
         <div className="space-y-3">
@@ -306,7 +306,7 @@ export default function ManualManage() {
                       type="button"
                       onClick={() => openFeedback(chapter)}
                       className="min-h-[36px] whitespace-nowrap rounded px-2 py-2 text-xs font-medium text-blue-600 hover:bg-blue-50"
-                      title="ပြဿနာ တင်ပြချက် comment များ"
+                      title="Issue comments"
                       aria-label={`Feedback comments for ${titleOf(chapter)}`}
                     >
                       💬 Feedback
@@ -322,7 +322,7 @@ export default function ManualManage() {
                 </div>
 
                 {pages.length === 0 ? (
-                  <div className="px-3 py-3 text-xs text-gray-400">ဒီအခန်းအောက်တွင် စာမျက်နှာ မရှိသေးပါ</div>
+                  <div className="px-3 py-3 text-xs text-gray-400">No pages in this chapter yet</div>
                 ) : (
                   <ul className="divide-y divide-gray-50">
                     {pages.map((page) => (
@@ -343,10 +343,10 @@ export default function ManualManage() {
                             type="button"
                             onClick={() => openFeedback(page)}
                             className="min-h-[36px] whitespace-nowrap rounded px-2 py-2 text-xs font-medium text-blue-600 hover:bg-blue-50"
-                            title="ပြဿနာ တင်ပြချက် comment များ"
+                            title="Issue comments"
                             aria-label={`Feedback comments for ${titleOf(page)}`}
                           >
-                            💬 {(page.feedbackNotHelpful ?? 0) > 0 ? `ပြဿနာ ${page.feedbackNotHelpful} ခု` : 'Feedback +'}
+                            💬 {(page.feedbackNotHelpful ?? 0) > 0 ? `Issues ${page.feedbackNotHelpful}` : 'Feedback +'}
                           </button>
                         </div>
                         {rowActions(page, pages)}
@@ -381,11 +381,11 @@ export default function ManualManage() {
               <Input value={newTitleEn} onChange={(e) => setNewTitleEn(e.target.value)} maxLength={200} placeholder="Car Request" />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs font-medium text-gray-600">ခေါင်းစဉ် (မြန်မာ)</span>
-              <Input value={newTitleMm} onChange={(e) => setNewTitleMm(e.target.value)} maxLength={200} placeholder="ကားတောင်းခံခြင်း" />
+              <span className="mb-1 block text-xs font-medium text-gray-600">Title (Myanmar)</span>
+              <Input value={newTitleMm} onChange={(e) => setNewTitleMm(e.target.value)} maxLength={200} placeholder="e.g. Car request" />
             </label>
             <p className="text-xs text-gray-500">
-              ခေါင်းစဉ် အနည်းဆုံး ၃ လုံး လိုသည်။ ဖန်တီးပြီးပါက Draft အဖြစ် စတင်မည်။ Edit ဖြင့် စာသားထည့်ပြီး Publish လုပ်ပါ။
+              Title needs at least 3 characters. Created as a draft. Add content in Edit, then Publish.
             </p>
           </div>
         </Modal>
@@ -404,7 +404,7 @@ export default function ManualManage() {
 
       {inboxOpen && (
         <Modal
-          title="စာမျက်နှာအားလုံး — ပြဿနာ တင်ပြချက်များ"
+          title="Issues across all pages"
           onClose={() => setInboxOpen(false)}
           footer={
             <div className="flex justify-end">
@@ -413,13 +413,13 @@ export default function ManualManage() {
           }
         >
           <div>
-            <p className="mb-2 text-xs text-gray-500">အသစ်မှ အဟောင်းသို့ စီထားသည်။ စာမျက်နှာကို နှိပ်လျှင် ထိုစာမျက်နှာ၏ Feedback ကို ဖတ်နိုင်သည်။</p>
+            <p className="mb-2 text-xs text-gray-500">Newest first. Click a page to read its feedback.</p>
             {inboxLoading ? (
               <div className="py-6 text-center text-sm text-gray-400">Loading…</div>
             ) : inboxError ? (
               <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{inboxError}</div>
             ) : inboxRows.length === 0 ? (
-              <div className="py-6 text-center text-sm text-gray-400">ပြဿနာ တင်ပြချက် comment မရှိသေးပါ။</div>
+              <div className="py-6 text-center text-sm text-gray-400">No issue comments yet.</div>
             ) : (
               <ul className="max-h-[55vh] space-y-2 overflow-y-auto">
                 {inboxRows.map((f) => {
@@ -427,7 +427,7 @@ export default function ManualManage() {
                   return (
                     <li key={f.id} className="rounded-lg border border-gray-100 px-3 py-2">
                       <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
-                        <span>{f.helpful ? '👍 အသုံးဝင်သည်' : '👎 ပြဿနာ'}</span>
+                        <span>{f.helpful ? '👍 Helpful' : '👎 Issue'}</span>
                         <span title={f.username ? `Login: ${f.username}` : undefined}>· {reporterLabel(f)}</span>
                         <span>· {fmtDateTime(f.createdAt)}</span>
                         {row ? (
@@ -449,13 +449,13 @@ export default function ManualManage() {
             {!inboxLoading && !inboxError && inboxHasMore && (
               <div className="mt-2 flex justify-center">
                 <Button variant="ghost" onClick={() => loadInboxPage(inboxCursor, true)}>
-                  ↓ ပိုဟောင်း ကြည့် (Load older)
+                  ↓ Load older
                 </Button>
               </div>
             )}
             {!inboxLoading && inboxRows.length > 0 && (
               <p className="mt-2 text-center text-[11px] text-gray-400">
-                ပြသနေသည် {inboxRows.length} ခု{inboxHasMore ? ' · နောက်ထပ် ရှိသေးသည်' : ' · အားလုံး ပြပြီး'}
+                Showing {inboxRows.length}{inboxHasMore ? ' · more available' : ' · all shown'}
               </p>
             )}
           </div>
@@ -474,20 +474,20 @@ export default function ManualManage() {
         >
           <div>
             <p className="mb-2 text-xs text-gray-500">
-              👍 {feedbackFor.feedbackHelpful ?? 0} · 👎 {feedbackFor.feedbackNotHelpful ?? 0} — comment တစ်ခုချင်းစီကို အသစ်မှ အဟောင်းသို့ စီထားသည်။
+              👍 {feedbackFor.feedbackHelpful ?? 0} · 👎 {feedbackFor.feedbackNotHelpful ?? 0} — comments, newest first
             </p>
             {feedbackLoading ? (
               <div className="py-6 text-center text-sm text-gray-400">Loading…</div>
             ) : feedbackError ? (
               <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{feedbackError}</div>
             ) : feedbackRows.length === 0 ? (
-              <div className="py-6 text-center text-sm text-gray-400">Comment မရှိသေးပါ။ Vote သာရှိပြီး ပြဿနာ တင်ပြချက် မရှိပါ။</div>
+              <div className="py-6 text-center text-sm text-gray-400">No comments. Only votes, no issue reports.</div>
             ) : (
               <ul className="max-h-[50vh] space-y-2 overflow-y-auto">
                 {feedbackRows.map((f) => (
                   <li key={f.id} className="rounded-lg border border-gray-100 px-3 py-2">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500">
-                      <span>{f.helpful ? '👍 အသုံးဝင်သည်' : '👎 ပြဿနာ တင်ပြချက်'}</span>
+                      <span>{f.helpful ? '👍 Helpful' : '👎 Issue report'}</span>
                       <span title={f.username ? `Login: ${f.username}` : undefined}>· {reporterLabel(f)}</span>
                       <span>· {fmtDateTime(f.createdAt)}</span>
                     </div>
@@ -499,13 +499,13 @@ export default function ManualManage() {
             {!feedbackLoading && !feedbackError && feedbackHasMore && (
               <div className="mt-2 flex justify-center">
                 <Button variant="ghost" onClick={() => feedbackFor && loadFeedbackPage(feedbackFor.slug, feedbackCursor, true)}>
-                  ↓ ပိုဟောင်း ကြည့် (Load older)
+                  ↓ Load older
                 </Button>
               </div>
             )}
             {!feedbackLoading && feedbackRows.length > 0 && (
               <p className="mt-2 text-center text-[11px] text-gray-400">
-                ပြသနေသည် {feedbackRows.length} ခု{feedbackHasMore ? ' · နောက်ထပ် ရှိသေးသည်' : ' · အားလုံး ပြပြီး'}
+                Showing {feedbackRows.length}{feedbackHasMore ? ' · more available' : ' · all shown'}
               </p>
             )}
           </div>
@@ -517,8 +517,8 @@ export default function ManualManage() {
           title={`Delete “${titleOf(deleting)}”?`}
           description={
             deleting.parentId
-              ? 'ဒီစာမျက်နှာကို ဖျက်မည်။ ပြန်ယူ၍ မရပါ။'
-              : 'ဒီအခန်းကို ဖျက်မည်။ အောက်တွင် စာမျက်နှာ ရှိသေးလျှင် ဖျက်မည် မဟုတ်ပါ။'
+              ? 'Delete this page. This cannot be undone.'
+              : 'Delete this chapter. Not allowed if pages remain under it.'
           }
           confirmLabel="Delete"
           variant="danger"
