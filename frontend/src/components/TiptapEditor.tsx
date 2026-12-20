@@ -658,22 +658,22 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
           <label className="word-float-field">
             <span>Row height (px)</span>
             <div className="word-range-row">
-              <button type="button" title="Decrease row height" onClick={() => editor.chain().focus().updateAttributes('tableRow', { height: Math.max(20, (rowHeight ?? 40) - 10) }).run()}>−</button>
+              <button type="button" title="Decrease row height" onClick={() => editor.chain().focus().updateAttributes('tableRow', { height: Math.max(10, (rowHeight ?? 40) - 5) }).run()}>−</button>
               <input
                 type="number"
-                min={20}
+                min={10}
                 max={600}
-                step={10}
+                step={5}
                 value={rowHeight ?? ''}
                 placeholder="Auto"
                 aria-label="Row height (px)"
-                title="Row height in pixels (20-600). Empty = auto."
+                title="Row height in pixels (10-600). Empty = auto."
                 onChange={(e) => {
                   const v = Number(e.target.value);
-                  editor.chain().focus().updateAttributes('tableRow', { height: Number.isFinite(v) && v >= 20 && v <= 600 ? v : null }).run();
+                  editor.chain().focus().updateAttributes('tableRow', { height: Number.isFinite(v) && v >= 10 && v <= 600 ? v : null }).run();
                 }}
               />
-              <button type="button" title="Increase row height" onClick={() => editor.chain().focus().updateAttributes('tableRow', { height: Math.min(600, (rowHeight ?? 40) + 10) }).run()}>+</button>
+              <button type="button" title="Increase row height" onClick={() => editor.chain().focus().updateAttributes('tableRow', { height: Math.min(600, (rowHeight ?? 40) + 5) }).run()}>+</button>
               <button type="button" title="Reset row height to auto" onClick={() => editor.chain().focus().updateAttributes('tableRow', { height: null }).run()}>Auto</button>
             </div>
           </label>

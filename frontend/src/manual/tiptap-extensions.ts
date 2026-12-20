@@ -106,7 +106,7 @@ const FontSize = styleSpanMark('fontSize', 'font-size', 'size', FONT_SIZE_OPTION
 const TextColor = styleSpanMark('textColor', 'color', 'color', TEXT_COLOR_PALETTE);
 const Highlight = styleSpanMark('highlight', 'background-color', 'color', HIGHLIGHT_COLOR_PALETTE);
 
-/** Row height (pixels, 20–600) written by the table row drag handle. */
+/** Row height (pixels, 10–600) written by the table row height control. */
 const TableRowHeight = Extension.create({
   name: 'tableRowHeight',
   addGlobalAttributes() {
@@ -119,11 +119,11 @@ const TableRowHeight = Extension.create({
             parseHTML: (element: HTMLElement) => {
               const m = /(?:^|;)\s*height\s*:\s*(\d{1,4})\s*px/i.exec(element.getAttribute('style') || '');
               const n = m ? parseInt(m[1], 10) : 0;
-              return n >= 20 && n <= 600 ? n : null;
+              return n >= 10 && n <= 600 ? n : null;
             },
             renderHTML: (attributes: Record<string, any>) => {
               const n = Number(attributes.height);
-              if (!Number.isFinite(n) || n < 20 || n > 600) return {};
+              if (!Number.isFinite(n) || n < 10 || n > 600) return {};
               return { style: `height: ${Math.round(n)}px` };
             },
           },
