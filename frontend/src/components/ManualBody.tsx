@@ -14,6 +14,24 @@ function slugifyHeading(text: string): string {
   return text.toLowerCase().trim().replace(/[^a-z0-9\u1000-\u109f]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
 }
 
+
+/** Strip bare attachment srcs from <img> tags so the browser never fetches
+ *  (and 401s on) the unauthorized URL; the ticket minting effect restores
+ *  them via data-src-path. Runs synchronously on the HTML string, before
+ *  React sets innerHTML. */
+function stripBareImgSrc(html: string): string {
+  return html.replace(/<img([^>]*)>/gi, (tag) => {
+    const srcMatch = /srcs*=s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
+    const src = srcMatch ? (srcMatch[1] ?? srcMatch[2] ?? '') : '';
+    if (!src.startsWith('/api/attachments/') || src.includes('?ticket=')) return tag;
+    let out = tag.replace(/srcs*=s*(?:"[^"]*"|'[^']*')/i, '');
+    if (!/data-src-paths*=/i.test(out)) {
+      out = out.replace(/<img/i, `<img data-src-path="${src}"`);
+    }
+    return out;
+  });
+}
+
 export function ManualBody({ html, highlightTerm, onHeadings, onImageClick }: {
   html: string;
   highlightTerm?: string;
@@ -179,7 +197,7 @@ export function ManualBody({ html, highlightTerm, onHeadings, onImageClick }: {
       }}
       className="rich-content mt-4 text-[15px] leading-7 text-gray-800 [&_img]:my-3 [&_figure_img]:my-0 [&_img]:max-w-full [&_img]:rounded-lg [&_img]:ring-1 [&_img]:ring-gray-200 [overflow-wrap:anywhere]"
       // sanitized on write (allow-list + attachment-only images)
-      dangerouslySetInnerHTML={{ __html: html }}
+      dangerouslySetInnerHTML={{ __html: stripBareImgSrc(html) }}
     />
   );
 }

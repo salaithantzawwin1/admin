@@ -1,4 +1,5 @@
 import { Extension, Mark, mergeAttributes } from '@tiptap/core';
+import { Plugin } from '@tiptap/pm/state';
 import { StarterKit } from '@tiptap/starter-kit';
 import { TableKit } from '@tiptap/extension-table';
 import { Image } from '@tiptap/extension-image';
@@ -187,6 +188,50 @@ export const AttachmentImage = Image.extend({
     if (caption) children.push(['figcaption', {}, caption]);
     return ['figure', figAttrs, ...children];
   },
+  addNodeView() {
+    return ({ node }: any) => {
+      const id = node.attrs.attachmentId;
+      const path = id ? `/api/attachments/${id}/download` : '';
+      const width = parsePct(node.attrs.width);
+      const wrap = parseWrap(node.attrs.wrap);
+      const caption = typeof node.attrs.caption === 'string' ? node.attrs.caption.trim() : '';
+      const captionTop = typeof node.attrs.captionTop === 'string' ? node.attrs.captionTop.trim() : '';
+
+      const dom = (globalThis as any).document.createElement('figure');
+      const style: string[] = [];
+      if (wrap === 'left' || wrap === 'right') style.push(`float: ${wrap}`);
+      if (wrap === 'none') style.push('text-align: left');
+      if (width) style.push(`width: ${width}%`);
+      if (style.length) dom.setAttribute('style', style.join('; '));
+
+      if (captionTop) {
+        const div = (globalThis as any).document.createElement('div');
+        div.textContent = captionTop;
+        dom.appendChild(div);
+      }
+      const img = (globalThis as any).document.createElement('img');
+      img.alt = node.attrs.alt || '';
+      if (width) img.setAttribute('width', `${width}%`);
+      if (path) img.dataset.srcPath = path;
+      // no src -> browser does not fetch (no 401); ticket minted by editor swap effect
+      dom.appendChild(img);
+      if (caption) {
+        const fc = (globalThis as any).document.createElement('figcaption');
+        fc.textContent = caption;
+        dom.appendChild(fc);
+      }
+
+      return {
+        dom,
+        update(updatedNode: any) {
+          if (updatedNode.type !== node.type) return false;
+          if (JSON.stringify(updatedNode.attrs) === JSON.stringify(node.attrs)) return true;
+          return false;
+        },
+        destroy() {},
+      };
+    };
+  },
   parseHTML() {
     return [
       {
@@ -237,6 +282,35 @@ export const AttachmentImage = Image.extend({
 });
 
 /**
+ * ProseMirror plugin that blanks bare attachment srcs synchronously, before the
+ * browser can fetch (and 401) them. The ticketed URL is minted afterwards by
+ * the editor's swap effect.
+ */
+export const BlankBareImageSrc = Extension.create({
+  name: 'blankBareImageSrc',
+  addProseMirrorPlugins() {
+    const blank = (view: any) => {
+      if (!view || !view.dom) return;
+      view.dom.querySelectorAll('img').forEach((img: HTMLImageElement) => {
+        const src = img.getAttribute('src') || '';
+        if (src.startsWith('/api/attachments/') && !src.includes('?ticket=')) {
+          img.dataset.srcPath = src;
+          img.removeAttribute('src');
+        }
+      });
+    };
+    return [
+      new Plugin({
+        view(editorView) {
+          blank(editorView);
+          return { update: () => blank(editorView), destroy: () => {} };
+        },
+      }),
+    ];
+  },
+});
+
+/**
  * Single extension list shared (as a copy) with the frontend. Keep in sync:
  * backend is canonical; CI hash-checks node/mark/attribute names.
  */
@@ -255,6 +329,7 @@ export function createExtensions() {
     Highlight,
     TableRowHeight,
     AttachmentImage,
+    BlankBareImageSrc,
   ];
 }
 
