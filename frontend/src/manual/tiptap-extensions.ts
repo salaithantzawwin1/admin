@@ -1,9 +1,24 @@
-import { Extension } from '@tiptap/core';
+import { Extension, Mark, mergeAttributes } from '@tiptap/core';
 import { StarterKit } from '@tiptap/starter-kit';
 import { TableKit } from '@tiptap/extension-table';
 import { Image } from '@tiptap/extension-image';
 
 const ALIGN_VALUES = ['left', 'center', 'right', 'justify'] as const;
+
+/** Fixed text-color palette (lowercase hex). The backend sanitizer keeps only these. */
+export const TEXT_COLOR_PALETTE = [
+  '#000000', '#374151', '#6b7280', '#b91c1c', '#dc2626', '#ea580c', '#d97706',
+  '#15803d', '#16a34a', '#0f766e', '#2563eb', '#1d4ed8', '#7c3aed', '#db2777',
+] as const;
+
+/** Fixed highlight palette, separate from the text-color palette. */
+export const HIGHLIGHT_COLOR_PALETTE = [
+  '#fef08a', '#fde68a', '#fed7aa', '#fecaca', '#fbcfe8', '#e9d5ff', '#bfdbfe', '#bbf7d0',
+] as const;
+
+export const FONT_SIZE_OPTIONS = [
+  '12px', '14px', '16px', '18px', '20px', '22px', '24px', '26px', '28px', '36px',
+] as const;
 
 /**
  * Text alignment for manual paragraphs and headings. Stored as a `textAlign`
@@ -39,6 +54,84 @@ const TextAlign = Extension.create({
   },
 });
 
+/** One inline style read from a <span style="…"> as a lowercase value. */
+function styleValue(element: HTMLElement, prop: string): string {
+  const style = element.getAttribute('style') || '';
+  const m = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, 'i').exec(style);
+  return m ? m[1].trim().toLowerCase() : '';
+}
+
+/**
+ * Inline style mark on <span>: stores one value from a fixed list and renders
+ * it as a single `prop: value` style. Values outside the list are rejected on
+ * parse and on render; the backend validates the same list again.
+ */
+function styleSpanMark(name: string, prop: string, attrKey: string, allowed: readonly string[]) {
+  return Mark.create({
+    name,
+    addAttributes() {
+      return {
+        [attrKey]: {
+          default: null,
+          parseHTML: (element: HTMLElement) => {
+            const v = styleValue(element, prop);
+            return allowed.includes(v) ? v : null;
+          },
+          renderHTML: (attributes: Record<string, any>) => {
+            const v = String(attributes[attrKey] || '').toLowerCase();
+            return allowed.includes(v) ? { style: `${prop}: ${v}` } : {};
+          },
+        },
+      };
+    },
+    parseHTML() {
+      return [
+        {
+          tag: 'span',
+          getAttrs: (element: HTMLElement) => {
+            const v = styleValue(element, prop);
+            return allowed.includes(v) ? { [attrKey]: v } : false;
+          },
+        },
+      ];
+    },
+    renderHTML({ HTMLAttributes }) {
+      return ['span', mergeAttributes(HTMLAttributes), 0];
+    },
+  });
+}
+
+const FontSize = styleSpanMark('fontSize', 'font-size', 'size', FONT_SIZE_OPTIONS);
+const TextColor = styleSpanMark('textColor', 'color', 'color', TEXT_COLOR_PALETTE);
+const Highlight = styleSpanMark('highlight', 'background-color', 'color', HIGHLIGHT_COLOR_PALETTE);
+
+/** Row height (pixels, 20–600) written by the table row drag handle. */
+const TableRowHeight = Extension.create({
+  name: 'tableRowHeight',
+  addGlobalAttributes() {
+    return [
+      {
+        types: ['tableRow'],
+        attributes: {
+          height: {
+            default: null,
+            parseHTML: (element: HTMLElement) => {
+              const m = /(?:^|;)\s*height\s*:\s*(\d{1,4})\s*px/i.exec(element.getAttribute('style') || '');
+              const n = m ? parseInt(m[1], 10) : 0;
+              return n >= 20 && n <= 600 ? n : null;
+            },
+            renderHTML: (attributes: Record<string, any>) => {
+              const n = Number(attributes.height);
+              if (!Number.isFinite(n) || n < 20 || n > 600) return {};
+              return { style: `height: ${Math.round(n)}px` };
+            },
+          },
+        },
+      },
+    ];
+  },
+});
+
 const UUID_RE = /\/api\/attachments\/([0-9a-fA-F-]{36})\/download/;
 
 function parsePct(v: unknown): number | null {
@@ -47,15 +140,15 @@ function parsePct(v: unknown): number | null {
   return Number.isFinite(n) && n >= 10 && n <= 100 && n % 5 === 0 ? n : null;
 }
 
-function parseWrap(v: unknown): 'left' | 'center' | 'right' | null {
-  return v === 'left' || v === 'center' || v === 'right' ? v : null;
+function parseWrap(v: unknown): 'left' | 'center' | 'right' | 'none' | null {
+  return v === 'left' || v === 'center' || v === 'right' || v === 'none' ? v : null;
 }
 
 /**
  * Image node that stores only an attachment id. No URL, ticket or Base64 is
  * ever persisted; the src is rebuilt from the id at render time.
- * Optional layout attrs (width %, wrap left/center/right, text above, caption
- * below) render as the same <figure><img width><figcaption> markup the
+ * Optional layout attrs (width %, wrap left/center/right/none, text above,
+ * caption below) render as the same <figure><img width><figcaption> markup the
  * sanitizer and reader CSS already support.
  */
 export const AttachmentImage = Image.extend({
@@ -84,6 +177,8 @@ export const AttachmentImage = Image.extend({
     if (!width && !wrap && !caption && !captionTop) return ['img', imgAttrs];
     const style: string[] = [];
     if (wrap === 'left' || wrap === 'right') style.push(`float: ${wrap}`);
+    // "none" = its own row, left aligned (the reader CSS honours text-align: left on figure).
+    if (wrap === 'none') style.push('text-align: left');
     if (width) style.push(`width: ${width}%`);
     const figAttrs = style.length ? { style: style.join('; ') } : {};
     const children: any[] = [];
@@ -106,7 +201,9 @@ export const AttachmentImage = Image.extend({
             ? 'left'
             : /float\s*:\s*right/.test(style)
               ? 'right'
-              : 'center';
+              : /text-align\s*:\s*left/.test(style)
+                ? 'none'
+                : 'center';
           const figWidth = /width\s*:\s*(\d{1,3})\s*%/.exec(style)?.[1];
           const width = parsePct(img.getAttribute('width')) ?? parsePct(figWidth);
           const caption = (el.querySelector?.('figcaption')?.textContent || '').trim() || null;
@@ -153,6 +250,10 @@ export function createExtensions() {
     }),
     TableKit.configure({ table: { resizable: true } }),
     TextAlign,
+    FontSize,
+    TextColor,
+    Highlight,
+    TableRowHeight,
     AttachmentImage,
   ];
 }

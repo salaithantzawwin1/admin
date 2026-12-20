@@ -211,6 +211,17 @@ function test(name: string, fn: () => void | Promise<void>) {
     assert.ok(!/color:/i.test(fig), `figure/caption must not carry a color: ${fig}`);
   });
 
+  await test('sanitizer keeps highlight (fixed palette) only on manual', () => {
+    const ok = sanitizeHtml('<p><span style="background-color: #fef08a">hi</span></p>', MANUAL);
+    assert.ok(ok.includes('background-color: #fef08a'), `highlight lost: ${ok}`);
+    const both = sanitizeHtml('<p><span style="color: #dc2626; background-color: #fef08a">x</span></p>', MANUAL);
+    assert.ok(both.includes('color: #dc2626') && both.includes('background-color: #fef08a'), `color+highlight lost: ${both}`);
+    const bad = sanitizeHtml('<p><span style="background-color: #123456">x</span></p>', MANUAL);
+    assert.ok(!/background-color/i.test(bad), `off-palette highlight survived: ${bad}`);
+    const ann = sanitizeHtml('<p><span style="background-color: #fef08a">x</span></p>');
+    assert.ok(!/background-color/i.test(ann), `announcements must never carry highlight: ${ann}`);
+  });
+
   await test('sanitizer keeps Word-style wrap: beside-text stays in a floated figure', () => {
     const src = '/api/attachments/3f7c2b1a-1111-4222-8333-444455556666/download';
     const body = `<figure style="float: left"><img src="${src}" alt="QR" width="35%" /><figcaption>QR.png</figcaption><p>Beside text wraps the picture.</p></figure>`;

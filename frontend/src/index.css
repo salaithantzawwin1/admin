@@ -197,6 +197,10 @@ html::-webkit-scrollbar-thumb:hover {
    text (Word-style wrap) when the editor wraps it. The figure carries the
    caption inside it, so the text after the figure wraps around both. */
 .rich-content figure { margin: 0.75em auto; max-width: 100%; }
+/* "တစ်တန်း" (wrap none): its own row, hugged to the left edge. */
+.rich-content figure[style*="text-align: left"]:has(> img[width]) { margin-left: 0 !important; margin-right: auto !important; }
+.rich-content figure[style*="text-align: left"] > div,
+.rich-content figure[style*="text-align: left"] figcaption { text-align: left; }
 .rich-content figure img { display: block; max-width: 100%; height: auto; margin: 0 auto; border-radius: 0.5rem; }
 .rich-content figcaption { margin-top: 0.35em; text-align: center; font-size: 0.8125rem; color: #6b7280; }
 /* Text above a picture (Photo Adjust): a div inside the figure, above <img>. */

@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { FONT_SIZE_OPTIONS, HIGHLIGHT_COLOR_PALETTE, TEXT_COLOR_PALETTE } from './tiptap-extensions';
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const SAFE_HREF = /^https?:\/\/[^\\s"'<>`]+$/i;
@@ -14,6 +15,7 @@ export const ALLOWED_NODES = new Set([
 
 export const ALLOWED_MARKS = new Set([
   'bold', 'italic', 'underline', 'strike', 'code', 'link',
+  'fontSize', 'textColor', 'highlight',
 ]);
 
 const ALIGN_VALUES = new Set(['left', 'center', 'right', 'justify']);
@@ -21,6 +23,10 @@ const ALIGN_VALUES = new Set(['left', 'center', 'right', 'justify']);
 export const NODE_ATTRS: Record<string, Set<string>> = {
   paragraph: new Set(['textAlign']),
   heading: new Set(['level', 'textAlign']),
+  tableRow: new Set(['height']),
+  fontSize: new Set(['size']),
+  textColor: new Set(['color']),
+  highlight: new Set(['color']),
   orderedList: new Set(['start', 'type']),
   codeBlock: new Set(['language']),
   link: new Set(['href', 'target', 'rel', 'class', 'title']),
@@ -50,6 +56,15 @@ function validateMarks(marks: unknown): any[] {
       if (!allowed.has(k)) delete attrs[k];
     }
     // mark-specific validation
+    if (type === 'fontSize') {
+      if (typeof attrs.size !== 'string' || !(FONT_SIZE_OPTIONS as readonly string[]).includes(attrs.size)) continue;
+    }
+    if (type === 'textColor') {
+      if (typeof attrs.color !== 'string' || !(TEXT_COLOR_PALETTE as readonly string[]).includes(attrs.color)) continue;
+    }
+    if (type === 'highlight') {
+      if (typeof attrs.color !== 'string' || !(HIGHLIGHT_COLOR_PALETTE as readonly string[]).includes(attrs.color)) continue;
+    }
     if (type === 'link') {
       const href = attrs.href;
       if (typeof href !== 'string' || !SAFE_HREF.test(href)) {
@@ -91,6 +106,10 @@ async function validateNode(node: unknown, depth: number, sectionId: string, pri
     if (type === 'paragraph' || type === 'heading') {
       if (typeof attrs.textAlign !== 'string' || !ALIGN_VALUES.has(attrs.textAlign)) delete attrs.textAlign;
     }
+    if (type === 'tableRow') {
+      const h = attrs.height;
+      if (typeof h !== 'number' || !Number.isFinite(h) || h < 20 || h > 600) delete attrs.height;
+    }
     if (type === 'orderedList') {
       if (attrs.start !== undefined && (typeof attrs.start !== 'number' || attrs.start < 1)) {
         delete attrs.start;
@@ -128,8 +147,8 @@ async function validateNode(node: unknown, depth: number, sectionId: string, pri
         }
       }
       if (attrs.wrap !== undefined && attrs.wrap !== null) {
-        if (attrs.wrap !== 'left' && attrs.wrap !== 'center' && attrs.wrap !== 'right') {
-          throw new BadRequestException('image wrap must be left, center or right');
+        if (attrs.wrap !== 'left' && attrs.wrap !== 'center' && attrs.wrap !== 'right' && attrs.wrap !== 'none') {
+          throw new BadRequestException('image wrap must be left, center, right or none');
         }
       }
       if (attrs.caption !== undefined && attrs.caption !== null) {

@@ -170,6 +170,11 @@ const MANUAL_COLORS = [
   '#7c3aed', '#db2777',
 ] as const;
 
+/** Fixed highlight palette shared with the editor / reader. Lowercase hex. */
+const HIGHLIGHT_COLORS = [
+  '#fef08a', '#fde68a', '#fed7aa', '#fecaca', '#fbcfe8', '#e9d5ff', '#bfdbfe', '#bbf7d0',
+] as const;
+
 /** Fixed font sizes shared with the editor picker, smallest first. */
 const FONT_SIZES = ['8px', '9px', '10px', '11px', '12px', '14px', '16px', '18px', '20px', '22px', '24px', '26px', '28px', '36px', '48px', '72px'] as const;
 
@@ -181,14 +186,15 @@ function fontSize(style: string): string | null {
   return (FONT_SIZES as readonly string[]).includes(px) ? px : null;
 }
 
-/** `color` → one palette hex (lowercase, rebuilt), or null. */
-function manualColor(style: string): string | null {
-  const m = /color\s*:\s*(#[0-9a-f]{3,8})/i.exec(style);
+/** One `prop: #hex` → a lowercase palette hex, or null. The leading boundary
+ *  keeps `color` from matching inside `background-color`. */
+function paletteHex(style: string, prop: string, palette: readonly string[]): string | null {
+  const m = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*(#[0-9a-f]{3,8})`, 'i').exec(style);
   if (!m) return null;
   let hex = m[1].toLowerCase();
   if (hex.length === 4) hex = `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}`;
   if (hex.length === 9) hex = hex.slice(0, 7);
-  return (MANUAL_COLORS as readonly string[]).includes(hex) ? hex : null;
+  return palette.includes(hex) ? hex : null;
 }
 
 function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFont = false, allowColor = false, allowFontSize = false, allowWidth = false, allowHeight = false): string {
@@ -204,8 +210,10 @@ function safeStyle(tag: string, allowFloat: boolean, allowClear = false, allowFo
     if (font) decls.push(`font-family: ${font}`);
   }
   if (allowColor) {
-    const color = manualColor(style);
+    const color = paletteHex(style, 'color', MANUAL_COLORS);
     if (color) decls.push(`color: ${color}`);
+    const bg = paletteHex(style, 'background-color', HIGHLIGHT_COLORS);
+    if (bg) decls.push(`background-color: ${bg}`);
   }
   if (allowFontSize) {
     const size = fontSize(style);

@@ -61,6 +61,28 @@ const prisma: any = {
   const alignedHtml = generateHTML(aligned, createExtensions());
   check(/text-align:\s*center/.test(alignedHtml), 'textAlign renders as inline style');
 
+  const styled = await validateBodyJson({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x', marks: [
+    { type: 'fontSize', attrs: { size: '20px' } },
+    { type: 'textColor', attrs: { color: '#dc2626' } },
+    { type: 'highlight', attrs: { color: '#fef08a' } },
+  ] }] }] }, SECTION_ID, prisma);
+  check(styled.content[0].content[0].marks.length === 3, 'fontSize, textColor and highlight marks pass validation');
+  const badMarks = await validateBodyJson({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x', marks: [
+    { type: 'fontSize', attrs: { size: '99px' } },
+    { type: 'textColor', attrs: { color: '#123456' } },
+    { type: 'highlight', attrs: { color: '#123456' } },
+  ] }] }] }, SECTION_ID, prisma);
+  check(!badMarks.content[0].content[0].marks, 'off-list style marks are dropped');
+  const styledHtml = generateHTML(styled, createExtensions());
+  check(styledHtml.includes('font-size: 20px') && styledHtml.includes('color: #dc2626') && styledHtml.includes('background-color: #fef08a'), 'style marks render as inline spans');
+
+  const row = await validateBodyJson({ type: 'doc', content: [{ type: 'table', content: [{ type: 'tableRow', attrs: { height: 120 }, content: [{ type: 'tableCell', content: [{ type: 'paragraph' }] }] }] }] }, SECTION_ID, prisma);
+  check(row.content[0].content[0].attrs.height === 120, 'table row height passes validation');
+  const badRow = await validateBodyJson({ type: 'doc', content: [{ type: 'table', content: [{ type: 'tableRow', attrs: { height: 5000 }, content: [{ type: 'tableCell', content: [{ type: 'paragraph' }] }] }] }] }, SECTION_ID, prisma);
+  check(!badRow.content[0].content[0].attrs || badRow.content[0].content[0].attrs.height === undefined, 'out-of-range row height stripped');
+  const noneDoc = await validateBodyJson({ type: 'doc', content: [{ type: 'image', attrs: { attachmentId: ATT_ID, alt: 'a', wrap: 'none' } }] }, SECTION_ID, prisma);
+  check(noneDoc.content[0].attrs.wrap === 'none', 'image wrap none passes validation');
+
   await throwsAsync(() => validateBodyJson({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'x', marks: [{ type: 'link', attrs: { href: 'javascript:alert(1)' } }] }] }] }, SECTION_ID, prisma), 'bad link href rejected');
   await throwsAsync(() => validateBodyJson({ type: 'doc', content: [{ type: 'image', attrs: { attachmentId: '33333333-3333-3333-3333-333333333333' } }] }, SECTION_ID, prisma), 'foreign image rejected');
 

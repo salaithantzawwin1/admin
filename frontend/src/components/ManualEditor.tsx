@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { generateJSON } from '@tiptap/core';
 import { api, getToken } from '../api';
 import { createExtensions } from '../manual/tiptap-extensions';
@@ -63,6 +63,26 @@ interface QueuedSave {
   reject: (e: any) => void;
 }
 
+/** Myanmar word count (Intl.Segmenter when available) + character count. */
+const SegmenterCtor = (Intl as any).Segmenter;
+let wordSegmenter: any = null;
+try {
+  if (SegmenterCtor) wordSegmenter = new SegmenterCtor('my', { granularity: 'word' });
+} catch { /* older browser: fall back to whitespace */ }
+
+function countManualText(html: string): { words: number; chars: number } {
+  if (!html) return { words: 0, chars: 0 };
+  const text = (new DOMParser().parseFromString(html, 'text/html').body.textContent || '').replace(/\u200b/g, '');
+  const chars = text.replace(/\s/g, '').length;
+  if (!text.trim()) return { words: 0, chars };
+  if (wordSegmenter) {
+    let words = 0;
+    for (const seg of wordSegmenter.segment(text)) if (seg.isWordLike) words += 1;
+    return { words, chars };
+  }
+  return { words: text.trim().split(/\s+/).length, chars };
+}
+
 export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose: () => void; onSaved: () => void }) {
   const [section, setSection] = useState<EditableSection | null>(null);
   const [titleEn, setTitleEn] = useState('');
@@ -103,6 +123,19 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   });
   const draftKey = `ams_manual_draft_${slug}`;
   const [layoutMode, setLayoutMode] = useState<'editor' | 'preview'>('editor');
+  const saveRef = useRef<() => void>(() => {});
+
+  // Ctrl+S saves, like the mock editor.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        saveRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const loadLatest = useLatestRequest();
   useEffect(() => {
@@ -552,6 +585,9 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       setSaving(false);
     }
   };
+  saveRef.current = () => { void save(); };
+
+  const counts = useMemo(() => countManualText(body), [body]);
 
   return (
     <>
@@ -726,6 +762,9 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
               <span className="text-xs font-medium text-gray-600">Content</span>
             </div>
             <TiptapEditor value={bodyJson} onChange={(j, h) => { setBodyJson(j); setBody(h); }} minHeight={280} onImageFile={(f) => uploadImage(f)} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} />
+            <p className="mt-1 text-right text-[11px] text-gray-400">
+              {counts.words.toLocaleString()} စကားလုံး · {counts.chars.toLocaleString()} အက္ခရာ
+            </p>
           </div>
           <aside className={`min-w-0 ${layoutMode === 'editor' ? 'hidden' : ''}`} aria-label="Live preview">
               <div className="rounded-lg border border-gray-200 bg-gray-50/60 p-3">
@@ -745,15 +784,15 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                   </div>
                 </div>
                 <p className="mt-2 text-[11px] text-gray-400">
-                  {body.replace(/<[^>]+>/g, '').length} characters · ပြင်ဆင်ချိန် {section ? fmtDateTime(section.updatedAt ?? new Date().toISOString()) : '—'}
+                  {counts.words.toLocaleString()} စကားလုံး · {counts.chars.toLocaleString()} အက္ခရာ · ပြင်ဆင်ချိန် {section ? fmtDateTime(section.updatedAt ?? new Date().toISOString()) : '—'}
                 </p>
               </div>
           </aside>
           <div>
             <div className="mt-1.5 grid gap-1.5 rounded-md bg-blue-50 px-2.5 py-2 text-xs leading-5 text-blue-900 sm:grid-cols-2">
-              <p><strong>🖼 ပုံ (Photo Adjust):</strong> ပုံကို နှိပ်ပါ → Size slider (အကျယ် %) · ဘယ်/အလယ်/ညာ (စာကို ပုံဘေးမှာ ရစ်စေရန်) · ပုံအပေါ်စာ/အောက်စာ (Caption) ထည့်နိုင်သည်။</p>
-              <p><strong>▦ Table:</strong> Table ထည့်ပြီး cell ကို နှိပ်ပါ → Row/Column တိုး/ဖျက်ရန် · Merge (ရွေးထားသော cell) · Merge row · Merge col · Split ခလုတ်များ ပေါ်မည်။ Column ညာဘက်မျဉ်းကို ဆွဲ၍ အကျယ်ပြောင်းနိုင်သည်။</p>
-              <p><strong>🔗 Link:</strong> စာကို ရွေးပါ → 🔗 Link ခလုတ်နှိပ် → URL ထည့်ပါ။</p>
+              <p><strong>🖼 ပုံ (Photo Adjust):</strong> ပုံကို နှိပ်ပါ → Size slider (အကျယ် %) · ဘယ်/အလယ်/ညာ/တစ်တန်း · ပုံအပေါ်စာ/အောက်စာ (Caption) · ပုံဖျက်။ Clipboard မှ ပုံကို Paste လုပ်လျှင်လည်း ထည့်ပေးမည်။</p>
+              <p><strong>▦ Table:</strong> Table ထည့်ပြီး cell ကို နှိပ်ပါ → Row/Column တိုး/ဖျက်ရန် · Merge · Merge row · Merge col · Split ခလုတ်များ ပေါ်မည်။ Column ညာဘက်မျဉ်း၊ Row အောက်ချန်မျဉ်းကို ဆွဲ၍ အကျယ်/အမြင့် ပြောင်းနိုင်သည်။</p>
+              <p><strong>🔗 Link / စာလုံးအသွင်း:</strong> စာကို ရွေးပါ → 🔗 (သို့) Ctrl+K → URL ထည့်ပါ။ Font size၊ စာလုံးအရောင်၊ Highlight၊ Align ၄ ခု၊ Clear၊ Undo/Redo နှင့် Ctrl+S သိမ်းခြင်း ရှိသည်။ ? ခလုတ်တွင် Shortcut စာရင်း ကြည့်နိုင်သည်။</p>
             </div>
           </div>
         </div>
