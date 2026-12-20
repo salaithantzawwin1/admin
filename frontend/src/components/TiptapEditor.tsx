@@ -362,7 +362,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
   const applyLink = () => {
     const url = linkUrl.trim();
     if (!SAFE_LINK.test(url)) {
-      setLinkError('http:// သို့မဟုတ် https:// ဖြင့်စသော လိပ်စာ ထည့်ပါ။');
+      setLinkError('Enter a URL starting with http:// or https://');
       return;
     }
     const hasSelection = !editor.state.selection.empty;
@@ -446,12 +446,12 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
   return (
     <>
       <div className="word-ribbon" role="toolbar" aria-label="Editor toolbar">
-        {btn('↶', () => editor.chain().focus().undo().run(), false, 'နောက်ပြန် (Ctrl+Z)', !editor.can().undo())}
-        {btn('↷', () => editor.chain().focus().redo().run(), false, 'ရှေ့ပြန် (Ctrl+Y)', !editor.can().redo())}
+        {btn('↶', () => editor.chain().focus().undo().run(), false, 'Undo (Ctrl+Z)', !editor.can().undo())}
+        {btn('↷', () => editor.chain().focus().redo().run(), false, 'Redo (Ctrl+Y)', !editor.can().redo())}
         <span className="word-sep" />
         <select
           aria-label="Paragraph style"
-          title="စာပိုဒ် ပုံစံ"
+          title="Paragraph style"
           value={block}
           onChange={(e) => {
             const v = e.target.value;
@@ -476,7 +476,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
           }}
           className="word-tb-select"
         >
-          <option value="">အရွယ်</option>
+          <option value="">Size</option>
           {FONT_SIZE_OPTIONS.map((size) => (
             <option key={size} value={size}>{parseInt(size, 10)}</option>
           ))}
@@ -488,8 +488,8 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
         <div className="word-pop-wrap" data-pop>
           <button
             type="button"
-            title="စာလုံးအရောင်"
-            aria-label="စာလုံးအရောင်"
+            title="Text color"
+            aria-label="Text color"
             onClick={() => setPop(pop === 'text' ? null : 'text')}
             className={`word-tb word-color-btn${pop === 'text' ? ' is-active' : ''}`}
           >
@@ -504,7 +504,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
                     key={c}
                     type="button"
                     title={c}
-                    aria-label={`စာလုံးအရောင် ${c}`}
+                    aria-label={`Text color ${c}`}
                     onClick={() => { editor.chain().focus().setMark('textColor', { color: c }).run(); setPop(null); }}
                     className={`word-swatch${textColor === c ? ' is-active' : ''}`}
                     style={{ background: c }}
@@ -516,7 +516,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
                 onClick={() => { editor.chain().focus().unsetMark('textColor').run(); setPop(null); }}
                 className="word-pop-clear"
               >
-                အရောင်ဖယ်ရန်
+                Remove color
               </button>
             </div>
           )}
@@ -524,8 +524,8 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
         <div className="word-pop-wrap" data-pop>
           <button
             type="button"
-            title="Highlight အရောင်"
-            aria-label="Highlight အရောင်"
+            title="Highlight color"
+            aria-label="Highlight color"
             onClick={() => setPop(pop === 'bg' ? null : 'bg')}
             className={`word-tb word-color-btn${pop === 'bg' ? ' is-active' : ''}`}
           >
@@ -539,7 +539,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
                     key={c}
                     type="button"
                     title={c}
-                    aria-label={`Highlight အရောင် ${c}`}
+                    aria-label={`Highlight color ${c}`}
                     onClick={() => { editor.chain().focus().setMark('highlight', { color: c }).run(); setPop(null); }}
                     className={`word-swatch word-swatch-lg${highlight === c ? ' is-active' : ''}`}
                     style={{ background: c }}
@@ -551,12 +551,12 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
                 onClick={() => { editor.chain().focus().unsetMark('highlight').run(); setPop(null); }}
                 className="word-pop-clear"
               >
-                Highlight ဖယ်ရန်
+                Remove highlight
               </button>
             </div>
           )}
         </div>
-        {btn(<span className="word-strike-t">T</span>, clearFormatting, false, 'Format ရှင်းရန် (စာလုံးအသွင်း/စာပိုဒ်ပုံစံ ဖယ်ရန်)')}
+        {btn(<span className="word-strike-t">T</span>, clearFormatting, false, 'Clear formatting')}
         <span className="word-sep" />
         {btn('•≡', () => editor.chain().focus().toggleBulletList().run(), editor.isActive('bulletList'), 'Bullet list')}
         {btn('1≡', () => editor.chain().focus().toggleOrderedList().run(), editor.isActive('orderedList'), 'Ordered list')}
@@ -567,11 +567,11 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
         {btn(<AlignIcon kind="right" />, () => setAlign('right'), editor.isActive({ textAlign: 'right' }), 'Align right')}
         {btn(<AlignIcon kind="justify" />, () => setAlign('justify'), editor.isActive({ textAlign: 'justify' }), 'Justify')}
         <span className="word-sep" />
-        {btn('🔗 Link', openLinkDialog, editor.isActive('link'), 'Link ထည့် / ပြင် / ဖယ်ရန် (Ctrl+K)')}
-        {btn('▦ ဇယား', () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(), false, 'Insert table')}
+        {btn('🔗 Link', openLinkDialog, editor.isActive('link'), 'Link add/edit/remove (Ctrl+K)')}
+        {btn('▦ Table', () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(), false, 'Insert table')}
         {onImageFile && (
           <label className="word-tb word-upload-btn" title="Insert image (paste from clipboard also works)">
-            ▣ ပုံ
+            ▣ Image
             <input
               type="file"
               accept="image/*"
@@ -587,8 +587,8 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
         <div className="word-pop-wrap word-help-wrap" data-help>
           <button
             type="button"
-            title="အကူအညီနှင့် Shortcut"
-            aria-label="အကူအညီ"
+            title="Help and shortcuts"
+            aria-label="Help"
             onClick={() => setHelpOpen((v) => !v)}
             className={`word-tb${helpOpen ? ' is-active' : ''}`}
           >
@@ -596,18 +596,18 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
           </button>
           {helpOpen && (
             <div className="word-pop word-help-card">
-              <div className="word-help-title">အသုံးဝင်သော Shortcut များ</div>
+              <div className="word-help-title">Useful shortcuts</div>
               <dl className="word-help-list">
-                <dt>Ctrl + Z</dt><dd>နောက်ပြန်</dd>
-                <dt>Ctrl + Y</dt><dd>ရှေ့ပြန်</dd>
+                <dt>Ctrl + Z</dt><dd>Undo</dd>
+                <dt>Ctrl + Y</dt><dd>Redo</dd>
                 <dt>Ctrl + B / I / U</dt><dd>Bold / Italic / Underline</dd>
-                <dt>Ctrl + K</dt><dd>Link ထည့် / ပြင်</dd>
-                <dt>Ctrl + S</dt><dd>သိမ်းမည်</dd>
+                <dt>Ctrl + K</dt><dd>Add/edit link</dd>
+                <dt>Ctrl + S</dt><dd>Save</dd>
                 <dt>Tab</dt><dd>Move to next cell</dd>
                 <dt>Shift + Click</dt><dd>Select multiple cells</dd>
-                <dt>Paste</dt><dd>Clipboard မှ ပုံ တိုက်ရိုက်ထည့်မည်</dd>
+                <dt>Paste</dt><dd>Insert image from clipboard</dd>
                 <dt>Drag</dt><dd>Resize column width</dd>
-                <dt>Esc</dt><dd>Panel / Dialog ပိတ်မည်</dd>
+                <dt>Esc</dt><dd>Close panel/dialog</dd>
               </dl>
             </div>
           )}
@@ -652,8 +652,8 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
           <div className="word-float-grid">
             <button type="button" onClick={() => editor.chain().focus().addRowAfter().run()} title="Add row below">+ Row</button>
             <button type="button" onClick={() => editor.chain().focus().addColumnAfter().run()} title="Add column right">+ Column</button>
-            <button type="button" onClick={() => editor.chain().focus().deleteRow().run()} title="လက်ရှိ အတန်းကို Deleteမည်">- Row</button>
-            <button type="button" onClick={() => editor.chain().focus().deleteColumn().run()} title="လက်ရှိ ကော်လံကို Deleteမည်">- Column</button>
+            <button type="button" onClick={() => editor.chain().focus().deleteRow().run()} title="Delete current row">- Row</button>
+            <button type="button" onClick={() => editor.chain().focus().deleteColumn().run()} title="Delete current column">- Column</button>
           </div>
           <label className="word-float-field">
             <span>Row height (px)</span>
@@ -685,7 +685,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
           >
             Delete table
           </button>
-          <p className="word-float-tip">Shift + Click ဖြင့် Cell များစွာရွေးနိုင်သည်။ Cell များကို ဆွဲ၍လည်း ရွေးနိုင်သည်။ Row အောက်ချန်မျဉ်းကို ဆွဲ၍ အမြင့် ပြောင်းနိုင်သည်။</p>
+          <p className="word-float-tip">Shift+Click or drag to select multiple cells. Drag the column edge to resize width.</p>
         </div>
       )}
 
@@ -776,17 +776,17 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Link ထည့်ရန်"
+          aria-label="Add link"
           onMouseDown={(e) => { if (e.target === e.currentTarget) { setLinkOpen(false); setLinkError(''); } }}
         >
           <div className="w-full max-w-sm rounded-xl bg-white p-4 shadow-xl" onMouseDown={(e) => e.stopPropagation()}>
-            <h3 className="mb-2 text-sm font-semibold text-gray-900">Link ထည့်ရန်</h3>
+            <h3 className="mb-2 text-sm font-semibold text-gray-900">Add link</h3>
             <input
               type="url"
               autoFocus
               value={linkUrl}
               placeholder="https://"
-              aria-label="Link လိပ်စာ"
+              aria-label="Link URL"
               onChange={(e) => { setLinkUrl(e.target.value); setLinkError(''); }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') { e.preventDefault(); applyLink(); }
@@ -798,14 +798,14 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
             <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
               {linkExisting && (
                 <button type="button" onClick={removeLink} className="rounded px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50">
-                  Link ဖယ်ရန်
+                  Remove link
                 </button>
               )}
               <button type="button" onClick={() => { setLinkOpen(false); setLinkError(''); }} className="rounded border border-gray-300 px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">
-                မလုပ်တော့ပါ
+                Cancel
               </button>
               <button type="button" onClick={applyLink} className="rounded bg-blue-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-blue-700">
-                ထည့်မည်
+                Add
               </button>
             </div>
           </div>
