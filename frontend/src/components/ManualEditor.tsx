@@ -139,6 +139,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   const [versions, setVersions] = useState<{ id: string; titleEn: string; status: string; savedByName: string | null; createdAt: string; hasPhotos?: boolean }[]>([]);
   const [restoring, setRestoring] = useState<string | null>(null);
   const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const initialRef = useRef<{ titleEn: string; titleMm: string; body: string; status: string } | null>(null);
   const latestRef = useRef<{ titleEn: string; titleMm: string; body: string; bodyJson: any; status: string; dirty: boolean; legacy: boolean; legacyConfirmed: boolean }>({
     titleEn: '', titleMm: '', body: '', bodyJson: null, status: 'DRAFT', dirty: false, legacy: false, legacyConfirmed: false,
@@ -857,7 +858,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
                             </button>
                             <button
                               type="button"
-                              onClick={() => void deleteVersion(v.id)}
+                              onClick={() => setConfirmDelete(v.id)}
                               className="rounded bg-red-600 px-2 py-1 font-medium text-white"
                             >
                               Delete
@@ -978,6 +979,16 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
         confirmDisabled={restoring !== null}
         onConfirm={() => restoreVersion(confirmRestore)}
         onClose={() => setConfirmRestore(null)}
+      />
+    ) : null}
+    {confirmDelete ? (
+      <ConfirmDialog
+        title="Delete this version?"
+        description={<>This saved version will be removed permanently. This cannot be undone.</>}
+        confirmLabel="Delete version"
+        variant="danger"
+        onConfirm={() => { const id = confirmDelete; setConfirmDelete(null); void deleteVersion(id); }}
+        onClose={() => setConfirmDelete(null)}
       />
     ) : null}
     {pendingOverwrite ? (
