@@ -157,70 +157,6 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
     return () => window.removeEventListener('keydown', onKey);
   }, [editor]);
 
-  // Drag the bottom edge of a table row to change its height (20–600 px).
-  useEffect(() => {
-    if (!editor) return;
-    const dom = editor.view.dom as HTMLElement;
-    const EDGE = 4;
-    let drag: { tr: HTMLTableRowElement; pos: number; startY: number; startH: number } | null = null;
-
-    // Document position of the tableRow node that owns this cell.
-    const rowAt = (cell: HTMLElement): number => {
-      const rect = cell.getBoundingClientRect();
-      const coords = editor.view.posAtCoords({ left: rect.left + 2, top: rect.top + 2 });
-      if (!coords) return -1;
-      const $pos = editor.state.doc.resolve(coords.pos);
-      for (let d = $pos.depth; d > 0; d -= 1) {
-        if ($pos.node(d).type.name === 'tableRow') return $pos.before(d);
-      }
-      return -1;
-    };
-    const onMove = (e: MouseEvent) => {
-      if (drag) {
-        const next = Math.min(600, Math.max(10, Math.round(drag.startH + (e.clientY - drag.startY))));
-        drag.tr.style.height = `${next}px`;
-        return;
-      }
-      const cell = (e.target as HTMLElement).closest?.('td, th') as HTMLElement | null;
-      dom.style.cursor = cell && Math.abs(e.clientY - cell.getBoundingClientRect().bottom) <= EDGE ? 'row-resize' : '';
-    };
-    const onDown = (e: MouseEvent) => {
-      if (drag) return;
-      const cell = (e.target as HTMLElement).closest?.('td, th') as HTMLElement | null;
-      if (!cell || !dom.contains(cell)) return;
-      const rect = cell.getBoundingClientRect();
-      if (Math.abs(e.clientY - rect.bottom) > EDGE) return;
-      const tr = cell.closest('tr') as HTMLTableRowElement | null;
-      if (!tr) return;
-      const pos = rowAt(cell);
-      if (pos < 0) return;
-      e.preventDefault();
-      drag = { tr, pos, startY: e.clientY, startH: rect.height };
-      dom.style.cursor = 'row-resize';
-    };
-    const onUp = () => {
-      if (!drag) return;
-      const { tr, pos } = drag;
-      drag = null;
-      dom.style.cursor = '';
-      const px = parseInt(tr.style.height || '', 10);
-      if (!Number.isFinite(px) || px < 10 || px > 600) return;
-      const $pos = editor.state.doc.resolve(pos);
-      if ($pos.nodeAfter?.type.name !== 'tableRow') return;
-      const tr2 = editor.state.tr.setNodeMarkup(pos, undefined, { ...$pos.nodeAfter.attrs, height: px });
-      editor.view.dispatch(tr2);
-    };
-    dom.addEventListener('mousemove', onMove);
-    dom.addEventListener('mousedown', onDown);
-    window.addEventListener('mouseup', onUp);
-    return () => {
-      dom.removeEventListener('mousemove', onMove);
-      dom.removeEventListener('mousedown', onDown);
-      window.removeEventListener('mouseup', onUp);
-      dom.style.cursor = '';
-    };
-  }, [editor]);
-
   // Shift+Click selects a block of table cells, like the mock editor.
   useEffect(() => {
     if (!editor) return;
@@ -407,23 +343,6 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
   };
   // Select every cell in the current row or column so TableKit's mergeCells
   // can merge it into one cell (rowspan/colspan is computed by the command).
-  const mergeLine = (mode: 'row' | 'col') => {
-    if (!editor.isActive('table')) return;
-    const { state, view } = editor;
-    const $cell = selectionCell(state);
-    const table = $cell.node(-1);
-    const tableStart = $cell.start(-1);
-    const map = TableMap.get(table);
-    const cell = map.findCell($cell.pos - tableStart);
-    const rect = mode === 'row'
-      ? { left: 0, top: cell.top, right: map.width, bottom: cell.top + 1 }
-      : { left: cell.left, top: 0, right: cell.left + 1, bottom: map.height };
-    const cells = map.cellsInRect(rect);
-    if (cells.length < 2) return;
-    const sel = CellSelection.create(state.doc, tableStart + cells[0], tableStart + cells[cells.length - 1]);
-    view.dispatch(state.tr.setSelection(sel));
-    editor.chain().focus().mergeCells().run();
-  };
   // Merge the current cell with the cell directly to its right / below it.
   const mergeNeighbor = (dir: 'right' | 'down') => {
     if (!editor.isActive('table')) return;
