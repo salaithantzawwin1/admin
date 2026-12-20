@@ -592,7 +592,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
           <label className="word-float-field">
             <span>Row height (px)</span>
             <div className="word-range-row">
-              <button type="button" title="Decrease row height" onClick={() => editor.chain().focus().updateAttributes('tableRow', { height: Math.max(10, (rowHeight ?? 40) - 5) }).run()}>−</button>
+              <button type="button" onClick={() => { const v = Math.max(10, (rowHeight ?? 30) - 5); editor.chain().focus().updateAttributes('tableRow', { height: v }).run(); setRowHeightDraft(String(v)); }}>−</button>
               <input
                 type="number"
                 min={10}
@@ -601,22 +601,19 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
                 value={rowHeightDraft}
                 placeholder="Auto"
                 aria-label="Row height (px)"
-                title="Row height in pixels (10-600). Empty = auto."
-                onChange={(e) => {
-                  setRowHeightDraft(e.target.value);
-                  if (e.target.value === '') {
-                    editor.chain().focus().updateAttributes('tableRow', { height: null }).run();
-                    return;
-                  }
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v) && v >= 10 && v <= 600) {
-                    editor.chain().focus().updateAttributes('tableRow', { height: v }).run();
-                  }
+                onChange={(e) => setRowHeightDraft(e.target.value)}
+                onBlur={() => {
+                  const raw = rowHeightDraft.trim();
+                  if (raw === '') { editor.chain().focus().updateAttributes('tableRow', { height: null }).run(); setRowHeightDraft(''); return; }
+                  const v = Number(raw);
+                  const clamped = Number.isFinite(v) ? Math.min(600, Math.max(10, Math.round(v))) : null;
+                  editor.chain().focus().updateAttributes('tableRow', { height: clamped }).run();
+                  setRowHeightDraft(clamped != null ? String(clamped) : '');
                 }}
-                onBlur={() => setRowHeightDraft(rowHeight != null ? String(rowHeight) : '')}
+                onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
               />
-              <button type="button" title="Increase row height" onClick={() => editor.chain().focus().updateAttributes('tableRow', { height: Math.min(600, (rowHeight ?? 40) + 5) }).run()}>+</button>
-              <button type="button" title="Reset row height to auto" onClick={() => editor.chain().focus().updateAttributes('tableRow', { height: null }).run()}>Auto</button>
+              <button type="button" onClick={() => { const v = Math.min(600, (rowHeight ?? 30) + 5); editor.chain().focus().updateAttributes('tableRow', { height: v }).run(); setRowHeightDraft(String(v)); }}>+</button>
+              <button type="button" onClick={() => { editor.chain().focus().updateAttributes('tableRow', { height: null }).run(); setRowHeightDraft(''); }}>Auto</button>
             </div>
           </label>
           <button
