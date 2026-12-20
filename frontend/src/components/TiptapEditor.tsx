@@ -617,6 +617,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
           {titleEn && titleMm && titleMm !== titleEn ? <div className="mt-0.5 text-sm text-gray-500 word-doc-sub">{titleEn}</div> : null}
           {/* Same typography classes ManualBody uses, so Editor, Preview and Live match. */}
           <EditorContent
+            ref={(el) => { if (!el) return; for (const img of el.querySelectorAll("img")) { const src = img.getAttribute("src") ?? ""; if (src.startsWith("/api/attachments/") && !src.includes("?ticket=")) { img.dataset.srcPath = src; img.removeAttribute("src"); } } }}
             editor={editor}
             className="rich-content manual-editor-content mt-4 text-[15px] leading-7 text-gray-800 [&_img]:my-3 [&_figure_img]:my-0 [&_img]:max-w-full [&_img]:rounded-lg [&_img]:ring-1 [&_img]:ring-gray-200 [overflow-wrap:anywhere]"
             style={{ minHeight }}
