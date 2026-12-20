@@ -2,10 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { generateJSON } from '@tiptap/core';
 import { api, getToken } from '../api';
 import { createExtensions } from '../manual/tiptap-extensions';
-import { Badge, Button, Input, Select } from '../components/ui';
 import { ManualBody } from '../components/ManualBody';
 import { fmtDateTime } from '../util/yangonTime';
-import { Modal } from '../components/Modal';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { TiptapEditor } from '../components/TiptapEditor';
 import { toast } from '../components/Toast';
@@ -83,6 +81,30 @@ function countManualText(html: string): { words: number; chars: number } {
   return { words: text.trim().split(/\s+/).length, chars };
 }
 
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/** Standalone reader CSS for the downloaded HTML file. */
+const EXPORT_CSS = `
+body{margin:0;background:#eef1f3;color:#1b2428;font-family:"Padauk","Myanmar Text","Noto Sans Myanmar",system-ui,sans-serif;line-height:1.75}
+.doc{max-width:860px;margin:32px auto;background:#fff;padding:48px 56px;box-shadow:0 8px 28px rgba(15,30,35,.12);border-radius:6px}
+.doc h1{margin:0 0 6px;font-size:28px;line-height:1.4}
+.doc .sub{margin:0 0 22px;color:#6b7a82;font-size:14px}
+.doc img{max-width:100%;height:auto;display:block}
+.doc figure{margin:18px 0;text-align:center}
+.doc figure[style*="text-align: left"]{text-align:left;margin-left:0;margin-right:0}
+.doc figure[style*="text-align: right"]{text-align:right;margin-left:0}
+.doc figcaption{font-size:13px;color:#66747b;margin-top:6px}
+.doc table{border-collapse:collapse;width:100%;margin:16px 0}
+.doc th,.doc td{border:1px solid #ccd6da;padding:8px 10px;vertical-align:top;text-align:left}
+.doc th{background:#f1f5f7;font-weight:600}
+.doc blockquote{margin:14px 0;padding:6px 14px;border-left:3px solid #287a73;color:#4b5c64}
+.doc a{color:#1f6f8b}
+.doc ul,.doc ol{padding-left:26px}
+@media print{body{background:#fff}.doc{box-shadow:none;margin:0;padding:0;max-width:none}}
+`;
+
 export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose: () => void; onSaved: () => void }) {
   const [section, setSection] = useState<EditableSection | null>(null);
   const [titleEn, setTitleEn] = useState('');
@@ -123,14 +145,29 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
   });
   const draftKey = `ams_manual_draft_${slug}`;
   const [layoutMode, setLayoutMode] = useState<'editor' | 'preview'>('editor');
+  const [confirmReload, setConfirmReload] = useState(false);
+  const [metaOpen, setMetaOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try { return localStorage.getItem('ams_word_theme') === 'dark' ? 'dark' : 'light'; } catch { return 'light'; }
+  });
   const saveRef = useRef<() => void>(() => {});
+  const saveBusyRef = useRef(false);
+
+  const toggleTheme = () => {
+    setTheme((t) => {
+      const next = t === 'dark' ? 'light' : 'dark';
+      try { localStorage.setItem('ams_word_theme', next); } catch { /* ignore */ }
+      return next;
+    });
+  };
 
   // Ctrl+S saves, like the mock editor.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        saveRef.current();
+        if (!e.repeat) saveRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -411,6 +448,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     if (!dirty) { clearSaveQueue(new Error('Editor closed')); onClose(); return; }
     if (!discardArmed) { setDiscardArmed(true); return; }
     clearSaveQueue(new Error('Editor closed'));
+    latestRef.current.dirty = false;
     try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
     setDirty(false);
     onClose();
@@ -420,6 +458,7 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
     clearSaveQueue(new Error('Draft discarded'));
     const init = initialRef.current;
     if (init) { setTitleEn(init.titleEn); setTitleMm(init.titleMm); setBody(init.body); setStatus(init.status); }
+    latestRef.current.dirty = false;
     try { localStorage.removeItem(draftKey); } catch { /* ignore */ }
     setDirty(false);
     setDraftRestored(false);
@@ -497,8 +536,9 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       setDraftSavedAt(null);
       clearSaveQueue(new Error('Overwritten'));
       toast(status === 'PUBLISHED' ? 'Overwritten and published' : 'Overwritten as draft');
+      setSection((prev) => (prev ? { ...prev, titleEn, titleMm, status, updatedAt: new Date().toISOString() } : prev));
+      setSaveStatus('saved');
       onSaved();
-      onClose();
     } catch (e) {
       setError((e as Error).message || 'Overwrite failed');
     } finally {
@@ -565,6 +605,8 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       setError('Confirm the legacy content before saving.');
       return;
     }
+    if (saveBusyRef.current) return;
+    saveBusyRef.current = true;
     setSaving(true);
     clearSaveQueue(new Error('Manual save started'));
     setError('');
@@ -576,12 +618,15 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
       setDraftRestored(false);
       setDraftSavedAt(null);
       clearSaveQueue(new Error('Saved'));
+      setSection((prev) => (prev ? { ...prev, titleEn, titleMm, status, updatedAt: new Date().toISOString() } : prev));
+      setSaveStatus('saved');
       toast(status === 'PUBLISHED' ? 'Saved and published' : 'Saved as draft');
       onSaved();
-      onClose();
+      // Stay in the editor after saving, like the mock; only Close leaves.
     } catch (e) {
       setError((e as Error).message || 'Save failed');
     } finally {
+      saveBusyRef.current = false;
       setSaving(false);
     }
   };
@@ -589,215 +634,307 @@ export function ManualEditor({ slug, onClose, onSaved }: { slug: string; onClose
 
   const counts = useMemo(() => countManualText(body), [body]);
 
+  // Download the current content as one standalone HTML file, with images
+  // embedded as data URLs so the file works offline.
+  const downloadHtml = async () => {
+    if (!section) return;
+    setExporting(true);
+    setError('');
+    try {
+      const doc = new DOMParser().parseFromString(body || '<p></p>', 'text/html');
+      for (const img of Array.from(doc.querySelectorAll('img'))) {
+        const src = img.getAttribute('src') || '';
+        if (!/^\/api\/attachments\/[0-9a-fA-F-]{36}\/download$/.test(src)) continue;
+        try {
+          const res = await fetch(src, { headers: { Authorization: `Bearer ${getToken()}` } });
+          if (!res.ok) continue;
+          const blob = await res.blob();
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const fr = new FileReader();
+            fr.onload = () => resolve(String(fr.result));
+            fr.onerror = () => reject(fr.error);
+            fr.readAsDataURL(blob);
+          });
+          img.setAttribute('src', dataUrl);
+        } catch { /* keep the stored path if this image cannot be fetched */ }
+      }
+      const docTitle = titleMm || titleEn || section.titleEn || slug;
+      const sub = titleEn && titleMm && titleMm !== titleEn ? `<p class="sub">${escapeHtml(titleEn)}</p>` : '';
+      const html = `<!doctype html>\n<html lang="my">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>${escapeHtml(docTitle)}</title>\n<style>${EXPORT_CSS}</style>\n</head>\n<body>\n<article class="doc">\n<h1>${escapeHtml(titleMm || titleEn || '')}</h1>\n${sub}\n${doc.body.innerHTML}\n</article>\n</body>\n</html>\n`;
+      const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${slug}.html`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast('HTML ဖိုင် သိမ်းပြီးပါပြီ');
+    } catch (e) {
+      setError((e as Error).message || 'Download failed');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <>
-    <Modal
-      title={section ? `Edit — ${section.titleEn}` : 'Edit page'}
-      onClose={requestClose}
-      xl
-      resizable
-      footer={
-        <div>
-          {error ? (
-            <div
-              className="mb-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600"
-              role="alert"
-            >
-              {error}
-            </div>
-          ) : null}
-          <div className="flex items-center justify-between gap-2">
-            <span className="hidden truncate text-xs text-gray-400 sm:inline" aria-live="polite">
-            {dirty
-              ? draftSavedAt
-                ? `Unsaved changes — draft saved ${draftSavedAt}`
-                : 'Unsaved changes'
-              : section
-                ? 'Saved'
-                : ''}
-          </span>
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" onClick={() => void loadVersions()}>
-              History
-            </Button>
-            <Button variant="ghost" onClick={requestClose}>
-              {dirty && discardArmed ? 'Discard changes' : 'Cancel'}
-            </Button>
-            <span className="text-xs text-gray-500">
-              {saveStatus === 'saving' && 'Autosaving…'}
-              {saveStatus === 'saved' && 'Autosaved'}
-              {saveStatus === 'error' && 'Autosave failed'}
-              {saveStatus === 'conflict' && 'Conflict'}
-            </span>
-            {saveStatus === 'error' && (
-              <Button variant="ghost" onClick={retryAutosaveNow}>
-                Retry
-              </Button>
-            )}
-            <Button disabled={!section || saving || !!conflict || (legacy && !legacyConfirmed)} onClick={save}>
-              {saving ? 'Saving…' : 'Save'}
-            </Button>
-          </div>
-          </div>
+    <div className={`word-shell${theme === 'dark' ? ' word-theme-dark' : ''}`}>
+      <header className="word-appbar">
+        <div className="word-brand">
+          <span className="word-logo" aria-hidden="true">စ</span>
+          <input
+            className="word-title"
+            aria-label="ခေါင်းစဉ် (မြန်မာ)"
+            placeholder={titleEn || 'စာတမ်း ခေါင်းစဉ်'}
+            value={titleMm}
+            maxLength={200}
+            onChange={(e) => setTitleMm(e.target.value)}
+          />
         </div>
-      }
-    >
-      {!section && !error ? (
-        <div className="py-8 text-center text-sm text-gray-400">Loading…</div>
-      ) : (
-        <div className="space-y-3">
-          {draftRestored && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              <span>မသိမ်းရသေးသော draft ကို ပြန်ဖွင့်ထားပါသည်{draftSavedAt ? ` (${draftSavedAt})` : ''}။</span>
-              <button type="button" className="font-medium underline" onClick={discardDraft}>Discard draft</button>
-            </div>
+        <div className="word-appbar-actions">
+          <button type="button" className="word-abtn word-icon-btn" title="Theme ပြောင်းရန်" aria-label="Theme ပြောင်းရန်" onClick={toggleTheme}>
+            {theme === 'dark' ? '☀' : '☾'}
+          </button>
+          <button
+            type="button"
+            className={`word-abtn word-icon-btn${metaOpen ? ' is-on' : ''}`}
+            title="စာမျက်နှာ အချက်အလက် (English title / Status / Slug)"
+            aria-label="စာမျက်နှာ အချက်အလက်"
+            aria-expanded={metaOpen}
+            onClick={() => setMetaOpen((v) => !v)}
+          >
+            ⚙
+          </button>
+          <button type="button" className="word-abtn" onClick={() => void loadVersions()} title="မှတ်တမ်း (Version history)">
+            🕘 <span className="word-abtn-text">မှတ်တမ်း</span>
+          </button>
+          <button
+            type="button"
+            className="word-abtn"
+            aria-pressed={layoutMode === 'preview'}
+            onClick={() => setLayoutMode((m) => (m === 'editor' ? 'preview' : 'editor'))}
+            title="Preview ကြည့်ရန်"
+          >
+            {layoutMode === 'preview' ? '✎' : '👁'} <span className="word-abtn-text">{layoutMode === 'preview' ? 'ပြန်ရေးမည်' : 'Preview'}</span>
+          </button>
+          <button
+            type="button"
+            className="word-abtn"
+            onClick={() => { if (dirty || conflict) setConfirmReload(true); else void reloadLatest(); }}
+            title="သိမ်းထားသော နောက်ဆုံးအခြေအနေကို ပြန်ဖွင့်မည်"
+          >
+            ↻ <span className="word-abtn-text">ပြန်ဖွင့်</span>
+          </button>
+          <button
+            type="button"
+            className="word-abtn"
+            disabled={exporting || !section}
+            onClick={() => void downloadHtml()}
+            title="HTML ဖိုင်အဖြစ် ဒေါင်းလုဒ်လုပ်မည်"
+          >
+            ⬇ <span className="word-abtn-text">{exporting ? 'ထုတ်နေသည်…' : 'ဒေါင်းလုဒ်'}</span>
+          </button>
+          {dirty && discardArmed && (
+            <button type="button" className="word-abtn word-abtn-danger" onClick={requestClose} title="မသိမ်းဘဲ ထွက်မည်">
+              မသိမ်းဘဲ ထွက်မည်
+            </button>
           )}
-          {dirty && !draftRestored && (
-            <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" role="status">
-              Unsaved changes{draftSavedAt ? ` — draft saved ${draftSavedAt}` : ''}. Cancel twice to discard.
-            </div>
-          )}
-          {legacy && !legacyConfirmed && (
-            <div className="rounded-lg bg-orange-50 px-3 py-2 text-xs text-orange-900" role="status">
-              <div className="font-medium">Legacy content</div>
-              <p className="mt-0.5">This page was converted from old HTML. Review it, then confirm before saving. Autosave is off until you confirm.</p>
-              <button
-                type="button"
-                className="mt-1.5 rounded bg-orange-600 px-2 py-1 font-medium text-white"
-                onClick={confirmLegacy}
-              >
-                Confirm and edit
-              </button>
-            </div>
-          )}
-          {conflict && (
-            <div className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-800" role="alert">
-              <div className="font-medium">Conflict: this page was changed by someone else.</div>
-              <p className="mt-0.5">Your content is still here. Reload the latest server version, or overwrite it. Overwrite snapshots the server version first.</p>
-              <div className="mt-1.5 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  className="rounded bg-white px-2 py-1 font-medium text-red-700 ring-1 ring-red-300"
-                  onClick={() => void reloadLatest()}
-                >
-                  Reload latest
-                </button>
-                <button
-                  type="button"
-                  className="rounded bg-red-600 px-2 py-1 font-medium text-white"
-                  onClick={() => void startOverwrite()}
-                >
-                  Overwrite…
-                </button>
-              </div>
-            </div>
-          )}
-          {showVersions && (
-            <div className="rounded-lg border border-gray-200 px-3 py-2 text-xs">
-              <div className="mb-1 font-medium text-gray-700">Version history</div>
-              {versions.length === 0 ? (
-                <div className="text-gray-400">No earlier versions yet.</div>
-              ) : (
-                <ul className="divide-y divide-gray-100">
-                  {versions.map((v) => (
-                    <li key={v.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
-                      <span>{v.titleEn} · {v.status}{v.savedByName ? ` · ${v.savedByName}` : ''} · {new Date(v.createdAt).toLocaleString()}</span>
-                      <button
-                        type="button"
-                        disabled={restoring !== null}
-                        onClick={() => setConfirmRestore(v.id)}
-                        className="rounded bg-blue-600 px-2 py-1 font-medium text-white disabled:opacity-50"
-                      >
-                        {restoring === v.id ? 'Restoring…' : 'Restore'}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-gray-600">Title (English)</span>
-              <Input value={titleEn} onChange={(e) => setTitleEn(e.target.value)} maxLength={200} />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-gray-600">ခေါင်းစဉ် (မြန်မာ)</span>
-              <Input value={titleMm} onChange={(e) => setTitleMm(e.target.value)} maxLength={200} />
-            </label>
+          <button
+            type="button"
+            className="word-save"
+            disabled={!section || saving || !!conflict || (legacy && !legacyConfirmed)}
+            onClick={() => void save()}
+            title="သိမ်းရန် (Ctrl+S)"
+          >
+            ▣ {saving ? 'သိမ်းနေသည်…' : 'သိမ်းမည်'}
+          </button>
+          <button
+            type="button"
+            className="word-abtn word-icon-btn"
+            aria-label="ပိတ်ရန်"
+            title={dirty && !discardArmed ? 'ပိတ်ရန် (ပြောင်းလဲချက်ရှိသည်)' : 'ပိတ်ရန်'}
+            onClick={requestClose}
+          >
+            ×
+          </button>
+        </div>
+      </header>
+
+      <div className="word-main">
+        {!section && !error ? (
+          <div className="word-loading">Loading…</div>
+        ) : !section ? (
+          <div className="word-alerts">
+            <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600" role="alert">{error}</div>
+            <button type="button" className="word-abtn" onClick={() => void reloadLatest()}>ပြန်ကြိုးစားရန်</button>
           </div>
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-gray-600">Status</span>
-              <Select value={status} onChange={(e) => setStatus(e.target.value)}>
-                <option value="DRAFT">Draft</option>
-                <option value="PUBLISHED">Published</option>
-              </Select>
-            </label>
-            <label className="block w-full min-w-0 sm:w-auto sm:flex-1 sm:max-w-xs">
-              <span className="mb-1 block text-xs font-medium text-gray-600">Slug (URL — read-only)</span>
-              <Input value={slug} readOnly aria-readonly="true" title="/manual/<slug> — ပြန်လည် မပြောင်းပါ" />
-            </label>
-            <span className="w-full pb-2 text-xs text-gray-400 sm:w-auto" title="ဤစာမျက်နှာကို ဖတ်လိုလျှင် /manual/<slug>">
-              /manual/{slug}
-            </span>
-          </div>
-          <div className="mb-1 flex justify-end" role="group" aria-label="Editor layout">
-            <div className="flex items-center rounded-lg bg-gray-100 p-0.5">
-              {([['editor', 'Editor'], ['preview', 'Preview']] as const).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  aria-pressed={layoutMode === mode}
-                  onClick={() => setLayoutMode(mode)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${layoutMode === mode ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className={`min-w-0 ${layoutMode === 'preview' ? 'hidden' : ''}`}>
-            <div className="mb-1">
-              <span className="text-xs font-medium text-gray-600">Content</span>
-            </div>
-            <TiptapEditor value={bodyJson} onChange={(j, h) => { setBodyJson(j); setBody(h); }} minHeight={280} onImageFile={(f) => uploadImage(f)} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} />
-            <p className="mt-1 text-right text-[11px] text-gray-400">
-              {counts.words.toLocaleString()} စကားလုံး · {counts.chars.toLocaleString()} အက္ခရာ
-            </p>
-          </div>
-          <aside className={`min-w-0 ${layoutMode === 'editor' ? 'hidden' : ''}`} aria-label="Live preview">
-              <div className="rounded-lg border border-gray-200 bg-gray-50/60 p-3">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Live Preview</span>
-                  <Badge color={status === 'PUBLISHED' ? 'green' : 'gray'}>{status === 'PUBLISHED' ? 'Published' : 'Draft'}</Badge>
+        ) : (
+          <>
+            <div className="word-alerts">
+              {error ? (
+                <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600" role="alert">{error}</div>
+              ) : null}
+              {draftRestored && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  <span>မသိမ်းရသေးသော draft ကို ပြန်ဖွင့်ထားပါသည်{draftSavedAt ? ` (${draftSavedAt})` : ''}။</span>
+                  <button type="button" className="font-medium underline" onClick={discardDraft}>Discard draft</button>
                 </div>
-                <div className="rounded-md border border-gray-200 bg-white p-3">
-                  <h2 className="text-xl font-bold tracking-tight text-gray-900">{titleMm || titleEn || 'Untitled'}</h2>
-                  {titleEn && titleMm && titleMm !== titleEn ? <div className="mt-0.5 text-sm text-gray-500">{titleEn}</div> : null}
-                  <div>
-                    {body.trim() ? (
-                      <ManualBody html={previewHtml || body} />
-                    ) : (
-                      <p className="text-sm text-gray-400">Preview တွင် ဘာမှ မရှိသေးပါ</p>
-                    )}
+              )}
+              {dirty && !draftRestored && (
+                <div className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900" role="status">
+                  Unsaved changes{draftSavedAt ? ` — draft saved ${draftSavedAt}` : ''}.
+                </div>
+              )}
+              {legacy && !legacyConfirmed && (
+                <div className="rounded-lg bg-orange-50 px-3 py-2 text-xs text-orange-900" role="status">
+                  <div className="font-medium">Legacy content</div>
+                  <p className="mt-0.5">This page was converted from old HTML. Review it, then confirm before saving. Autosave is off until you confirm.</p>
+                  <button
+                    type="button"
+                    className="mt-1.5 rounded bg-orange-600 px-2 py-1 font-medium text-white"
+                    onClick={confirmLegacy}
+                  >
+                    Confirm and edit
+                  </button>
+                </div>
+              )}
+              {conflict && (
+                <div className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-800" role="alert">
+                  <div className="font-medium">Conflict: this page was changed by someone else.</div>
+                  <p className="mt-0.5">Your content is still here. Reload the latest server version, or overwrite it. Overwrite snapshots the server version first.</p>
+                  <div className="mt-1.5 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="rounded bg-white px-2 py-1 font-medium text-red-700 ring-1 ring-red-300"
+                      onClick={() => void reloadLatest()}
+                    >
+                      Reload latest
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded bg-red-600 px-2 py-1 font-medium text-white"
+                      onClick={() => void startOverwrite()}
+                    >
+                      Overwrite…
+                    </button>
                   </div>
                 </div>
-                <p className="mt-2 text-[11px] text-gray-400">
-                  {counts.words.toLocaleString()} စကားလုံး · {counts.chars.toLocaleString()} အက္ခရာ · ပြင်ဆင်ချိန် {section ? fmtDateTime(section.updatedAt ?? new Date().toISOString()) : '—'}
-                </p>
-              </div>
-          </aside>
-          <div>
-            <div className="mt-1.5 grid gap-1.5 rounded-md bg-blue-50 px-2.5 py-2 text-xs leading-5 text-blue-900 sm:grid-cols-2">
-              <p><strong>🖼 ပုံ (Photo Adjust):</strong> ပုံကို နှိပ်ပါ → Size slider (အကျယ် %) · ဘယ်/အလယ်/ညာ/တစ်တန်း · ပုံအပေါ်စာ/အောက်စာ (Caption) · ပုံဖျက်။ Clipboard မှ ပုံကို Paste လုပ်လျှင်လည်း ထည့်ပေးမည်။</p>
-              <p><strong>▦ Table:</strong> Table ထည့်ပြီး cell ကို နှိပ်ပါ → Row/Column တိုး/ဖျက်ရန် · Merge · Merge row · Merge col · Split ခလုတ်များ ပေါ်မည်။ Column ညာဘက်မျဉ်း၊ Row အောက်ချန်မျဉ်းကို ဆွဲ၍ အကျယ်/အမြင့် ပြောင်းနိုင်သည်။</p>
-              <p><strong>🔗 Link / စာလုံးအသွင်း:</strong> စာကို ရွေးပါ → 🔗 (သို့) Ctrl+K → URL ထည့်ပါ။ Font size၊ စာလုံးအရောင်၊ Highlight၊ Align ၄ ခု၊ Clear၊ Undo/Redo နှင့် Ctrl+S သိမ်းခြင်း ရှိသည်။ ? ခလုတ်တွင် Shortcut စာရင်း ကြည့်နိုင်သည်။</p>
+              )}
+              {showVersions && (
+                <div className="rounded-lg border border-gray-200 bg-white/80 px-3 py-2 text-xs">
+                  <div className="mb-1 font-medium text-gray-700">Version history</div>
+                  {versions.length === 0 ? (
+                    <div className="text-gray-400">No earlier versions yet.</div>
+                  ) : (
+                    <ul className="divide-y divide-gray-100">
+                      {versions.map((v) => (
+                        <li key={v.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                          <span>{v.titleEn} · {v.status}{v.savedByName ? ` · ${v.savedByName}` : ''} · {new Date(v.createdAt).toLocaleString()}</span>
+                          <button
+                            type="button"
+                            disabled={restoring !== null}
+                            onClick={() => setConfirmRestore(v.id)}
+                            className="rounded bg-blue-600 px-2 py-1 font-medium text-white disabled:opacity-50"
+                          >
+                            {restoring === v.id ? 'Restoring…' : 'Restore'}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
-        </div>
-      )}
-    </Modal>
+
+            {layoutMode === 'editor' ? (
+              <>
+                {metaOpen && (
+                <div className="word-meta">
+                  <label className="word-meta-field">
+                    <span>Title (English)</span>
+                    <input value={titleEn} onChange={(e) => setTitleEn(e.target.value)} maxLength={200} aria-label="Title (English)" />
+                  </label>
+                  <label className="word-meta-field">
+                    <span>Status</span>
+                    <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
+                      <option value="DRAFT">Draft</option>
+                      <option value="PUBLISHED">Published</option>
+                    </select>
+                  </label>
+                  <span className="word-meta-slug" title={`/manual/${slug}${section.updatedAt ? ` — ပြင်ဆင်ချိန် ${fmtDateTime(section.updatedAt)}` : ''}`}>
+                    /manual/{slug}
+                  </span>
+                </div>
+                )}
+                <TiptapEditor
+                  value={bodyJson}
+                  onChange={(j, h) => { setBodyJson(j); setBody(h); }}
+                  minHeight={480}
+                  onImageFile={(f) => uploadImage(f)}
+                  onCompositionStart={() => setComposing(true)}
+                  onCompositionEnd={() => setComposing(false)}
+                />
+              </>
+            ) : (
+              <div className="word-canvas">
+                <article className="word-paper preview-paper">
+                  <h1 className="word-preview-title">{titleMm || titleEn || 'Untitled'}</h1>
+                  {titleEn && titleMm && titleMm !== titleEn ? <div className="word-preview-sub">{titleEn}</div> : null}
+                  {body.trim() ? (
+                    <ManualBody html={previewHtml || body} />
+                  ) : (
+                    <p className="text-sm text-gray-400">Preview တွင် ဘာမှ မရှိသေးပါ</p>
+                  )}
+                </article>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      <footer className="word-statusbar">
+        <span className="word-draft" aria-live="polite">
+          {!section
+            ? ''
+            : saveStatus === 'saving'
+              ? '● Autosaving…'
+              : saveStatus === 'error'
+                ? '● Autosave failed'
+                : saveStatus === 'conflict'
+                  ? '● Conflict'
+                  : dirty
+                    ? draftSavedAt
+                      ? `● Draft auto-saved ${draftSavedAt}`
+                      : '● Unsaved changes'
+                    : '● Saved'}
+        </span>
+        <span className="word-status-right">
+          {saveStatus === 'error' && (
+            <button type="button" className="word-retry" onClick={retryAutosaveNow}>Retry</button>
+          )}
+          <span className="word-counts">
+            {counts.words.toLocaleString()} စကားလုံး · {counts.chars.toLocaleString()} အက္ခရာ
+          </span>
+        </span>
+      </footer>
+    </div>
+    {confirmReload ? (
+      <ConfirmDialog
+        title="သိမ်းထားသော ဗားရှင်းကို ပြန်ဖွင့်မည်လား?"
+        description={
+          dirty ? (
+            <>မသိမ်းရသေးသော အပြောင်းအလဲများ{draftSavedAt ? ` (draft ${draftSavedAt})` : ''} ပျောက်သွားမည်။ ဆာဗာပေါ်ရှိ နောက်ဆုံးအခြေအနေကို ပြန်ဖွင့်မည်။</>
+          ) : (
+            <>ဆာဗာပေါ်ရှိ နောက်ဆုံးအခြေအနေကို ပြန်ဖွင့်မည်။</>
+          )
+        }
+        confirmLabel="ပြန်ဖွင့်မည်"
+        variant="danger"
+        onConfirm={() => { setConfirmReload(false); void reloadLatest(); }}
+        onClose={() => setConfirmReload(false)}
+      />
+    ) : null}
     {confirmRestore ? (
       <ConfirmDialog
         title="Restore this version?"

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useEditor, EditorContent } from '@tiptap/react';
 import { CellSelection, TableMap, selectionCell } from '@tiptap/pm/tables';
 import {
@@ -19,8 +19,14 @@ interface Props {
 }
 
 const SAFE_LINK = /^https?:\/\/[^\s"'<>`]+$/i;
+const WRAP_OPTIONS = [
+  ['left', 'ဘယ်', 'ပုံကို ဘယ်ဘက်ထားပြီး စာကို ညာဘက်တွင် ရစ်စေမည်'],
+  ['right', 'ညာ', 'ပုံကို ညာဘက်ထားပြီး စာကို ဘယ်ဘက်တွင် ရစ်စေမည်'],
+  ['center', 'အလယ်', 'ပုံကို အလယ်တွင် ထားမည် (စာ မရစ်စေပါ)'],
+  ['none', 'တစ်တန်း', 'ပုံကို သီးခြားတစ်တန်းထားမည် (ဘယ်ဘက်ကပ်၊ စာ မရစ်စေပါ)'],
+] as const;
 
-export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, onCompositionStart, onCompositionEnd }: Props) {
+export function TiptapEditor({ value, onChange, minHeight = 480, onImageFile, onCompositionStart, onCompositionEnd }: Props) {
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const [linkOpen, setLinkOpen] = useState(false);
@@ -29,13 +35,15 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
   const [linkExisting, setLinkExisting] = useState(false);
   const [pop, setPop] = useState<'text' | 'bg' | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [panelPos, setPanelPos] = useState({ left: 0, top: 0 });
+  const [tableClosedAt, setTableClosedAt] = useState<number | null>(null);
   const insertImageRef = useRef<((file: File) => Promise<void>) | null>(null);
   const openLinkRef = useRef<() => void>(() => {});
 
   const editor = useEditor({
     extensions: createExtensions(),
     // Tiptap v3 does not re-render React on selection changes by default.
-    // The table/image toolbars depend on the current selection, so enable it.
+    // The table/image panels depend on the current selection, so enable it.
     shouldRerenderOnTransaction: true,
     content: value || { type: 'doc', content: [{ type: 'paragraph' }] },
     editorProps: {
@@ -125,6 +133,10 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
         setHelpOpen(false);
         setLinkOpen(false);
         setLinkError('');
+        if (editor) {
+          if (editor.isActive('image')) editor.chain().focus().setTextSelection(editor.state.selection.to).run();
+          else if (editor.isActive('table')) setTableClosedAt(editor.state.selection.from);
+        }
         return;
       }
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'k') return;
@@ -202,15 +214,106 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
     };
   }, [editor]);
 
-  if (!editor) return <div className="text-sm text-gray-400">Loading editor…</div>;
+  // Shift+Click selects a block of table cells, like the mock editor.
+  useEffect(() => {
+    if (!editor) return;
+    const dom = editor.view.dom as HTMLElement;
+    let anchor: number | null = null;
+    const cellPosAt = (cell: HTMLElement): number | null => {
+      try {
+        const pos = editor.view.posAtDOM(cell, 0);
+        const $p = editor.state.doc.resolve(pos);
+        for (let d = $p.depth; d > 0; d -= 1) {
+          const name = $p.node(d).type.name;
+          if (name === 'tableCell' || name === 'tableHeader') return $p.before(d);
+        }
+      } catch { /* not inside the edited document */ }
+      return null;
+    };
+    const currentCellPos = (): number | null => {
+      const $from = editor.state.selection.$from;
+      for (let d = $from.depth; d > 0; d -= 1) {
+        const name = $from.node(d).type.name;
+        if (name === 'tableCell' || name === 'tableHeader') return $from.before(d);
+      }
+      return null;
+    };
+    const onDown = (e: MouseEvent) => {
+      const cell = (e.target as HTMLElement).closest?.('td, th') as HTMLElement | null;
+      if (!cell || !dom.contains(cell)) { anchor = null; return; }
+      const pos = cellPosAt(cell);
+      if (pos === null) return;
+      if (e.shiftKey) {
+        const start = anchor ?? currentCellPos();
+        if (start !== null && start !== pos) {
+          const sel = CellSelection.create(editor.state.doc, start, pos);
+          editor.view.dispatch(editor.state.tr.setSelection(sel).scrollIntoView());
+          editor.view.focus();
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+      }
+      anchor = pos;
+    };
+    const onSel = () => {
+      if (editor.state.selection instanceof CellSelection) return;
+      anchor = currentCellPos();
+    };
+    dom.addEventListener('mousedown', onDown, true);
+    editor.on('selectionUpdate', onSel);
+    return () => {
+      dom.removeEventListener('mousedown', onDown, true);
+      editor.off('selectionUpdate', onSel);
+    };
+  }, [editor]);
 
-  const btn = (label: string, onClick: () => void, active = false, title?: string, disabled = false) => (
+  const inTable = !!editor?.isActive('table');
+  const imgSelected = !!editor?.isActive('image');
+  const selFrom = editor ? editor.state.selection.from : 0;
+  const tableOpen = inTable && tableClosedAt !== selFrom;
+
+  // Place the floating panel beside the selected picture / table cell.
+  useLayoutEffect(() => {
+    if (!editor || (!imgSelected && !tableOpen)) return;
+    const place = () => {
+      const sel = editor.state.selection;
+      let node: Node | null = null;
+      try {
+        node = imgSelected ? editor.view.nodeDOM(sel.from) : editor.view.nodeDOM(selectionCell(editor.state).pos);
+      } catch { node = null; }
+      const el = node instanceof HTMLElement ? node : (node?.parentElement ?? null);
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const W = imgSelected ? 268 : 276;
+      const H = imgSelected ? 330 : 340;
+      const M = 10;
+      let left = r.right + M;
+      if (left + W > window.innerWidth - M) {
+        left = r.left - W - M;
+        if (left < M) left = Math.max(M, Math.min(window.innerWidth - W - M, r.left));
+      }
+      const top = Math.min(Math.max(M, r.top), Math.max(M, window.innerHeight - H - M));
+      setPanelPos((prev) => (prev.left === left && prev.top === top ? prev : { left, top }));
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [editor, imgSelected, tableOpen, selFrom]);
+
+  if (!editor) return <div className="word-editor-loading">Loading editor…</div>;
+
+  const btn = (label: any, onClick: () => void, active = false, title?: string, disabled = false) => (
     <button
       type="button"
-      title={title || label}
+      title={title || (typeof label === 'string' ? label : undefined)}
       disabled={disabled}
       onClick={onClick}
-      className={`rounded px-2 py-1 text-xs font-medium ${active ? 'bg-blue-100 text-blue-700' : 'text-gray-700 hover:bg-gray-100'} disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent`}
+      className={`word-tb${active ? ' is-active' : ''}`}
     >
       {label}
     </button>
@@ -273,9 +376,10 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
   const fontSize = String(editor.getAttributes('fontSize').size || '');
   const textColor = String(editor.getAttributes('textColor').color || '');
   const highlight = String(editor.getAttributes('highlight').color || '');
+  const block = editor.isActive('heading', { level: 1 }) ? '1'
+    : editor.isActive('heading', { level: 2 }) ? '2'
+      : editor.isActive('heading', { level: 3 }) ? '3' : '0';
 
-  const inTable = editor.isActive('table');
-  const imgSelected = editor.isActive('image');
   const imgAttrs = imgSelected ? editor.getAttributes('image') : {};
   const imgWidth = typeof imgAttrs.width === 'number' ? imgAttrs.width : null;
   const imgWrap = imgAttrs.wrap === 'left' || imgAttrs.wrap === 'right' || imgAttrs.wrap === 'none' ? imgAttrs.wrap : 'center';
@@ -303,13 +407,49 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
     view.dispatch(state.tr.setSelection(sel));
     editor.chain().focus().mergeCells().run();
   };
+  // Merge the current cell with the cell directly to its right / below it.
+  const mergeNeighbor = (dir: 'right' | 'down') => {
+    if (!editor.isActive('table')) return;
+    const { state, view } = editor;
+    const $cell = selectionCell(state);
+    const table = $cell.node(-1);
+    const tableStart = $cell.start(-1);
+    const map = TableMap.get(table);
+    const cell = map.findCell($cell.pos - tableStart);
+    if (dir === 'right' && cell.right >= map.width) return;
+    if (dir === 'down' && cell.bottom >= map.height) return;
+    const rect = dir === 'right'
+      ? { left: cell.left, top: cell.top, right: Math.min(map.width, cell.right + 1), bottom: cell.bottom }
+      : { left: cell.left, top: cell.top, right: cell.right, bottom: Math.min(map.height, cell.bottom + 1) };
+    const cells = map.cellsInRect(rect);
+    if (cells.length < 2) return;
+    const sel = CellSelection.create(state.doc, tableStart + cells[0], tableStart + cells[cells.length - 1]);
+    view.dispatch(state.tr.setSelection(sel));
+    editor.chain().focus().mergeCells().run();
+  };
 
   return (
-    <div className="rounded-lg border border-gray-300">
-      <div className="relative flex flex-wrap items-center gap-1 border-b border-gray-200 bg-gray-50 px-2 py-1.5">
+    <>
+      <div className="word-ribbon" role="toolbar" aria-label="Editor toolbar">
         {btn('↶', () => editor.chain().focus().undo().run(), false, 'နောက်ပြန် (Ctrl+Z)', !editor.can().undo())}
         {btn('↷', () => editor.chain().focus().redo().run(), false, 'ရှေ့ပြန် (Ctrl+Y)', !editor.can().redo())}
-        <span className="mx-1 text-gray-300">|</span>
+        <span className="word-sep" />
+        <select
+          aria-label="စာပိုဒ် ပုံစံ"
+          title="စာပိုဒ် ပုံစံ"
+          value={block}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v === '0') editor.chain().focus().setParagraph().run();
+            else editor.chain().focus().setHeading({ level: Number(v) as 1 | 2 | 3 }).run();
+          }}
+          className="word-tb-select"
+        >
+          <option value="0">စာပိုဒ်</option>
+          <option value="1">ခေါင်းစဉ် 1</option>
+          <option value="2">ခေါင်းစဉ် 2</option>
+          <option value="3">ခေါင်းစဉ် 3</option>
+        </select>
         <select
           aria-label="စာလုံးအရွယ်အစား"
           title="စာလုံးအရွယ်အစား"
@@ -319,31 +459,31 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
             if (size) editor.chain().focus().setMark('fontSize', { size }).run();
             else editor.chain().focus().unsetMark('fontSize').run();
           }}
-          className="h-7 rounded border border-gray-300 bg-white px-1 text-xs"
+          className="word-tb-select"
         >
           <option value="">အရွယ်</option>
           {FONT_SIZE_OPTIONS.map((size) => (
             <option key={size} value={size}>{parseInt(size, 10)}</option>
           ))}
         </select>
-        {btn('B', () => editor.chain().focus().toggleBold().run(), editor.isActive('bold'), 'Bold')}
-        {btn('I', () => editor.chain().focus().toggleItalic().run(), editor.isActive('italic'), 'Italic')}
-        {btn('U', () => editor.chain().focus().toggleUnderline().run(), editor.isActive('underline'), 'Underline')}
+        {btn('B', () => editor.chain().focus().toggleBold().run(), editor.isActive('bold'), 'Bold (Ctrl+B)')}
+        {btn('I', () => editor.chain().focus().toggleItalic().run(), editor.isActive('italic'), 'Italic (Ctrl+I)')}
+        {btn('U', () => editor.chain().focus().toggleUnderline().run(), editor.isActive('underline'), 'Underline (Ctrl+U)')}
         {btn('S', () => editor.chain().focus().toggleStrike().run(), editor.isActive('strike'), 'Strike')}
-        <div className="relative" data-pop>
+        <div className="word-pop-wrap" data-pop>
           <button
             type="button"
             title="စာလုံးအရောင်"
             aria-label="စာလုံးအရောင်"
             onClick={() => setPop(pop === 'text' ? null : 'text')}
-            className={`relative h-7 rounded px-2 pb-1 text-xs font-semibold ${pop === 'text' ? 'bg-blue-100 text-blue-700' : 'text-gray-700 hover:bg-gray-100'}`}
+            className={`word-tb word-color-btn${pop === 'text' ? ' is-active' : ''}`}
           >
             A
-            <span className="absolute bottom-0.5 left-1.5 right-1.5 h-[3px] rounded" style={{ background: textColor || '#1f2937' }} />
+            <span className="word-color-bar" style={{ background: textColor || 'currentColor' }} />
           </button>
           {pop === 'text' && (
-            <div className="absolute left-0 top-full z-50 mt-1 w-44 rounded-lg border border-gray-200 bg-white p-2 shadow-lg">
-              <div className="grid grid-cols-7 gap-1">
+            <div className="word-pop">
+              <div className="word-swatches">
                 {TEXT_COLOR_PALETTE.map((c) => (
                   <button
                     key={c}
@@ -351,7 +491,7 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
                     title={c}
                     aria-label={`စာလုံးအရောင် ${c}`}
                     onClick={() => { editor.chain().focus().setMark('textColor', { color: c }).run(); setPop(null); }}
-                    className={`h-5 w-5 rounded border ${textColor === c ? 'border-blue-600 ring-2 ring-blue-200' : 'border-gray-300'}`}
+                    className={`word-swatch${textColor === c ? ' is-active' : ''}`}
                     style={{ background: c }}
                   />
                 ))}
@@ -359,27 +499,26 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
               <button
                 type="button"
                 onClick={() => { editor.chain().focus().unsetMark('textColor').run(); setPop(null); }}
-                className="mt-1.5 w-full rounded px-2 py-1 text-left text-xs text-gray-600 hover:bg-gray-100"
+                className="word-pop-clear"
               >
                 အရောင်ဖယ်ရန်
               </button>
             </div>
           )}
         </div>
-        <div className="relative" data-pop>
+        <div className="word-pop-wrap" data-pop>
           <button
             type="button"
             title="Highlight အရောင်"
             aria-label="Highlight အရောင်"
             onClick={() => setPop(pop === 'bg' ? null : 'bg')}
-            className={`relative h-7 rounded px-2 pb-1 text-xs font-semibold ${pop === 'bg' ? 'bg-blue-100 text-blue-700' : 'text-gray-700 hover:bg-gray-100'}`}
+            className={`word-tb word-color-btn${pop === 'bg' ? ' is-active' : ''}`}
           >
-            <span className="rounded px-0.5" style={{ background: highlight || '#fef08a' }}>ab</span>
-            <span className="absolute bottom-0.5 left-1.5 right-1.5 h-[3px] rounded" style={{ background: highlight || '#fef08a' }} />
+            <span className="word-highlight-chip" style={{ background: highlight || '#fef08a' }}>ab</span>
           </button>
           {pop === 'bg' && (
-            <div className="absolute left-0 top-full z-50 mt-1 w-44 rounded-lg border border-gray-200 bg-white p-2 shadow-lg">
-              <div className="grid grid-cols-4 gap-1">
+            <div className="word-pop">
+              <div className="word-swatches word-swatches-4">
                 {HIGHLIGHT_COLOR_PALETTE.map((c) => (
                   <button
                     key={c}
@@ -387,7 +526,7 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
                     title={c}
                     aria-label={`Highlight အရောင် ${c}`}
                     onClick={() => { editor.chain().focus().setMark('highlight', { color: c }).run(); setPop(null); }}
-                    className={`h-6 w-6 rounded border ${highlight === c ? 'border-blue-600 ring-2 ring-blue-200' : 'border-gray-300'}`}
+                    className={`word-swatch word-swatch-lg${highlight === c ? ' is-active' : ''}`}
                     style={{ background: c }}
                   />
                 ))}
@@ -395,33 +534,29 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
               <button
                 type="button"
                 onClick={() => { editor.chain().focus().unsetMark('highlight').run(); setPop(null); }}
-                className="mt-1.5 w-full rounded px-2 py-1 text-left text-xs text-gray-600 hover:bg-gray-100"
+                className="word-pop-clear"
               >
                 Highlight ဖယ်ရန်
               </button>
             </div>
           )}
         </div>
-        <span className="mx-1 text-gray-300">|</span>
-        {btn('H1', () => editor.chain().focus().toggleHeading({ level: 1 }).run(), editor.isActive('heading', { level: 1 }))}
-        {btn('H2', () => editor.chain().focus().toggleHeading({ level: 2 }).run(), editor.isActive('heading', { level: 2 }))}
-        {btn('H3', () => editor.chain().focus().toggleHeading({ level: 3 }).run(), editor.isActive('heading', { level: 3 }))}
-        <span className="mx-1 text-gray-300">|</span>
-        {btn('•', () => editor.chain().focus().toggleBulletList().run(), editor.isActive('bulletList'), 'Bullet list')}
-        {btn('1.', () => editor.chain().focus().toggleOrderedList().run(), editor.isActive('orderedList'), 'Ordered list')}
+        {btn(<span className="word-strike-t">T</span>, clearFormatting, false, 'Format ရှင်းရန် (စာလုံးအသွင်း/စာပိုဒ်ပုံစံ ဖယ်ရန်)')}
+        <span className="word-sep" />
+        {btn('•≡', () => editor.chain().focus().toggleBulletList().run(), editor.isActive('bulletList'), 'Bullet list')}
+        {btn('1≡', () => editor.chain().focus().toggleOrderedList().run(), editor.isActive('orderedList'), 'Ordered list')}
         {btn('❝', () => editor.chain().focus().toggleBlockquote().run(), editor.isActive('blockquote'), 'Quote')}
-        <span className="mx-1 text-gray-300">|</span>
-        {btn('Left', () => setAlign('left'), editor.isActive({ textAlign: 'left' }), 'ဘယ်ညှိ')}
-        {btn('Center', () => setAlign('center'), editor.isActive({ textAlign: 'center' }), 'အလယ်ညှိ')}
-        {btn('Right', () => setAlign('right'), editor.isActive({ textAlign: 'right' }), 'ညာညှိ')}
-        {btn('Justify', () => setAlign('justify'), editor.isActive({ textAlign: 'justify' }), 'နှစ်ဖက်ညှိ')}
-        {btn('Clear', clearFormatting, false, 'Format ရှင်းရန် (စာလုံးအသွင်း/စာပိုဒ်ပုံစံ ဖယ်ရန်)')}
-        <span className="mx-1 text-gray-300">|</span>
-        {btn('🔗', openLinkDialog, editor.isActive('link'), 'Link ထည့် / ပြင် / ဖယ်ရန် (Ctrl+K)')}
-        {btn('⊞', () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(), false, 'Table')}
+        <span className="word-sep" />
+        {btn(<AlignIcon kind="left" />, () => setAlign('left'), editor.isActive({ textAlign: 'left' }), 'ဘယ်ညှိ')}
+        {btn(<AlignIcon kind="center" />, () => setAlign('center'), editor.isActive({ textAlign: 'center' }), 'အလယ်ညှိ')}
+        {btn(<AlignIcon kind="right" />, () => setAlign('right'), editor.isActive({ textAlign: 'right' }), 'ညာညှိ')}
+        {btn(<AlignIcon kind="justify" />, () => setAlign('justify'), editor.isActive({ textAlign: 'justify' }), 'နှစ်ဖက်ညှိ')}
+        <span className="word-sep" />
+        {btn('🔗 Link', openLinkDialog, editor.isActive('link'), 'Link ထည့် / ပြင် / ဖယ်ရန် (Ctrl+K)')}
+        {btn('▦ ဇယား', () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(), false, 'Table ထည့်ရန်')}
         {onImageFile && (
-          <label className="cursor-pointer rounded px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-100" title="ပုံထည့်ရန် (Clipboard မှ Paste လည်း ရသည်)">
-            🖼
+          <label className="word-tb word-upload-btn" title="ပုံထည့်ရန် (Clipboard မှ Paste လည်း ရသည်)">
+            ▣ ပုံ
             <input
               type="file"
               accept="image/*"
@@ -434,58 +569,104 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
             />
           </label>
         )}
-        <div className="relative ml-auto" data-help>
+        <div className="word-pop-wrap word-help-wrap" data-help>
           <button
             type="button"
             title="အကူအညီနှင့် Shortcut"
             aria-label="အကူအညီ"
             onClick={() => setHelpOpen((v) => !v)}
-            className={`h-7 w-7 rounded text-xs font-semibold ${helpOpen ? 'bg-blue-100 text-blue-700' : 'text-gray-600 hover:bg-gray-100'}`}
+            className={`word-tb${helpOpen ? ' is-active' : ''}`}
           >
             ?
           </button>
           {helpOpen && (
-            <div className="absolute right-0 top-full z-50 mt-1 w-72 rounded-lg border border-gray-200 bg-white p-3 text-xs shadow-lg">
-              <div className="mb-1.5 font-semibold text-gray-800">အသုံးဝင်သော Shortcut များ</div>
-              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-gray-700">
-                <dt className="font-semibold">Ctrl + Z</dt><dd>နောက်ပြန်</dd>
-                <dt className="font-semibold">Ctrl + Y</dt><dd>ရှေ့ပြန်</dd>
-                <dt className="font-semibold">Ctrl + B / I / U</dt><dd>Bold / Italic / Underline</dd>
-                <dt className="font-semibold">Ctrl + K</dt><dd>Link ထည့် / ပြင်</dd>
-                <dt className="font-semibold">Ctrl + S</dt><dd>သိမ်းမည်</dd>
-                <dt className="font-semibold">Tab</dt><dd>ဇယား နောက် Cell သို့ ကူးမည်</dd>
-                <dt className="font-semibold">Paste</dt><dd>Clipboard မှ ပုံ တိုက်ရိုက်ထည့်မည်</dd>
-                <dt className="font-semibold">မျဉ်းဆွဲ</dt><dd>ဇယား column အကျယ် / row အမြင့် ပြောင်းမည်</dd>
-                <dt className="font-semibold">Esc</dt><dd>Link dialog ပိတ်မည်</dd>
+            <div className="word-pop word-help-card">
+              <div className="word-help-title">အသုံးဝင်သော Shortcut များ</div>
+              <dl className="word-help-list">
+                <dt>Ctrl + Z</dt><dd>နောက်ပြန်</dd>
+                <dt>Ctrl + Y</dt><dd>ရှေ့ပြန်</dd>
+                <dt>Ctrl + B / I / U</dt><dd>Bold / Italic / Underline</dd>
+                <dt>Ctrl + K</dt><dd>Link ထည့် / ပြင်</dd>
+                <dt>Ctrl + S</dt><dd>သိမ်းမည်</dd>
+                <dt>Tab</dt><dd>ဇယား နောက် Cell သို့ ကူးမည်</dd>
+                <dt>Shift + Click</dt><dd>ဇယား Cell များစွာ ရွေးမည်</dd>
+                <dt>Paste</dt><dd>Clipboard မှ ပုံ တိုက်ရိုက်ထည့်မည်</dd>
+                <dt>မျဉ်းဆွဲ</dt><dd>ဇယား column အကျယ် / row အမြင့် ပြောင်းမည်</dd>
+                <dt>Esc</dt><dd>Panel / Dialog ပိတ်မည်</dd>
               </dl>
             </div>
           )}
         </div>
       </div>
 
-      {inTable && (
-        <div className="flex flex-wrap items-center gap-1 border-b border-amber-100 bg-amber-50 px-2 py-1.5" aria-label="Table controls">
-          <span className="mr-1 text-[11px] font-semibold text-amber-900">Table</span>
-          {btn('+ Row ↑', () => editor.chain().focus().addRowBefore().run(), false, 'Add row above')}
-          {btn('+ Row ↓', () => editor.chain().focus().addRowAfter().run(), false, 'Add row below')}
-          {btn('+ Col ←', () => editor.chain().focus().addColumnBefore().run(), false, 'Add column left')}
-          {btn('+ Col →', () => editor.chain().focus().addColumnAfter().run(), false, 'Add column right')}
-          {btn('− Row', () => editor.chain().focus().deleteRow().run(), false, 'Delete row')}
-          {btn('− Col', () => editor.chain().focus().deleteColumn().run(), false, 'Delete column')}
-          {btn('Merge', () => editor.chain().focus().mergeCells().run(), false, 'Merge cells selected by drag or Shift+click')}
-          {btn('Merge row', () => mergeLine('row'), false, 'Merge all cells in this row')}
-          {btn('Merge col', () => mergeLine('col'), false, 'Merge all cells in this column')}
-          {btn('Split', () => editor.chain().focus().splitCell().run(), false, 'Split merged cell')}
-          {btn('Delete table', () => editor.chain().focus().deleteTable().run(), false, 'Delete table')}
+      <div className="word-canvas">
+        <EditorContent
+          editor={editor}
+          className="rich-content manual-editor-content word-paper"
+          style={{ minHeight }}
+          onCompositionStart={onCompositionStart}
+          onCompositionEnd={onCompositionEnd}
+        />
+      </div>
+
+      {inTable && tableOpen && (
+        <div
+          className="word-float word-table-panel"
+          role="dialog"
+          aria-label="Table controls"
+          style={{ left: panelPos.left, top: panelPos.top }}
+        >
+          <div className="word-float-head">
+            <span>▦ ဇယား</span>
+            <button type="button" aria-label="Panel ပိတ်ရန်" title="ပိတ်ရန်" onClick={() => setTableClosedAt(selFrom)}>×</button>
+          </div>
+          <div className="word-float-label">Cell ပေါင်း / ခွဲ</div>
+          <div className="word-float-grid">
+            <button type="button" onClick={() => mergeNeighbor('right')} title="ညာဘက် Cell နှင့် ပေါင်းမည်">ညာနှင့်ပေါင်း</button>
+            <button type="button" onClick={() => mergeNeighbor('down')} title="အောက်ဘက် Cell နှင့် ပေါင်းမည်">အောက်နှင့်ပေါင်း</button>
+            <button type="button" onClick={() => editor.chain().focus().mergeCells().run()} title="ရွေးထားသော Cell များ ပေါင်းမည်">ရွေးထားတာပေါင်း</button>
+            <button type="button" onClick={() => editor.chain().focus().splitCell().run()} title="ပေါင်းထားသော Cell ကို ခွဲမည်">ခွဲမည်</button>
+          </div>
+          <div className="word-float-label">အတန်း / ကော်လံ</div>
+          <div className="word-float-grid">
+            <button type="button" onClick={() => editor.chain().focus().addRowAfter().run()} title="အောက်တွင် အတန်းထည့်မည်">+ အတန်း</button>
+            <button type="button" onClick={() => editor.chain().focus().addColumnAfter().run()} title="ညာဘက်တွင် ကော်လံထည့်မည်">+ ကော်လံ</button>
+            <button type="button" onClick={() => editor.chain().focus().deleteRow().run()} title="လက်ရှိ အတန်းကို ဖျက်မည်">− အတန်း</button>
+            <button type="button" onClick={() => editor.chain().focus().deleteColumn().run()} title="လက်ရှိ ကော်လံကို ဖျက်မည်">− ကော်လံ</button>
+          </div>
+          <button
+            type="button"
+            className="word-float-danger"
+            onClick={() => editor.chain().focus().deleteTable().run()}
+            title="ဇယားတစ်ခုလုံး ဖျက်မည်"
+          >
+            ဒီဇယားကို ဖျက်မည်
+          </button>
+          <p className="word-float-tip">Shift + Click ဖြင့် Cell များစွာရွေးနိုင်သည်။ Cell များကို ဆွဲ၍လည်း ရွေးနိုင်သည်။ Row အောက်ချန်မျဉ်းကို ဆွဲ၍ အမြင့် ပြောင်းနိုင်သည်။</p>
         </div>
       )}
 
       {imgSelected && (
-        <div className="border-b border-blue-100 bg-blue-50 px-2 py-2 text-xs text-gray-700" aria-label="Image controls">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <span className="font-semibold text-blue-800">🖼 Photo Adjust</span>
-            <label className="flex items-center gap-1.5">
-              <span className="text-gray-600">Size</span>
+        <div
+          className="word-float word-photo"
+          role="dialog"
+          aria-label="Image controls"
+          style={{ left: panelPos.left, top: panelPos.top }}
+        >
+          <div className="word-float-head">
+            <span>🖼 ပုံ ပြင်ဆင်ရန်</span>
+            <button
+              type="button"
+              aria-label="Panel ပိတ်ရန်"
+              title="ပိတ်ရန်"
+              onClick={() => editor.chain().focus().setTextSelection(editor.state.selection.to).run()}
+            >
+              ×
+            </button>
+          </div>
+          <label className="word-float-field">
+            <span>အကျယ်အစား</span>
+            <div className="word-range-row">
               <input
                 type="range"
                 min={10}
@@ -494,64 +675,58 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
                 value={imgWidth ?? 100}
                 aria-label="Image width slider"
                 title="ပုံ အကျယ် (%): 10–100, step 5"
-                className="w-24 accent-blue-600"
-                onChange={(e) => setImg({ width: Number(e.target.value) })}
+                onChange={(e) => editor.commands.updateAttributes('image', { width: Number(e.target.value) })}
               />
-              <span className="w-10 text-right tabular-nums">{imgWidth !== null ? `${imgWidth}%` : 'Auto'}</span>
-            </label>
-            {btn('Auto', () => setImg({ width: null }), imgWidth === null, 'Original size')}
-            <div className="inline-flex items-center gap-1">
-              <span className="text-gray-600">Text wrap</span>
-              <div className="inline-flex flex-wrap overflow-hidden rounded border border-blue-200 bg-white" role="group" aria-label="Image placement">
-                {([['left', '⬅ ဘယ်', 'ပုံကို ဘယ်ဘက်ထားပြီး စာကို ညာဘက်တွင် ရစ်စေမည်'], ['center', '⬌ အလယ်', 'ပုံကို အလယ်တွင် ထားမည် (စာ မရစ်စေပါ)'], ['right', 'ညာ ➡', 'ပုံကို ညာဘက်ထားပြီး စာကို ဘယ်ဘက်တွင် ရစ်စေမည်'], ['none', 'တစ်တန်း', 'ပုံကို သီးခြားတစ်တန်းထားမည် (ဘယ်ဘက်ကပ်၊ စာ မရစ်စေပါ)']] as const).map(([key, label, title]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    title={title}
-                    onClick={() => setImg({ wrap: key })}
-                    className={`px-2 py-1 text-xs ${imgWrap === key ? 'bg-blue-600 text-white' : 'text-gray-700 hover:bg-blue-50'}`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <b>{imgWidth !== null ? `${imgWidth}%` : 'Auto'}</b>
             </div>
-            {btn('ပုံဖျက်', () => editor.chain().focus().deleteSelection().run(), false, 'ပုံကို ဖျက်ရန်')}
+          </label>
+          <div className="word-float-field">
+            <span>စာသားနှင့် ဆက်စပ်ပုံ</span>
+            <div className="word-wrap-grid" role="group" aria-label="Image placement">
+              {WRAP_OPTIONS.map(([key, label, title]) => (
+                <button
+                  key={key}
+                  type="button"
+                  title={title}
+                  onClick={() => setImg({ wrap: key })}
+                  className={imgWrap === key ? 'is-active' : ''}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              key={`${imgAttrs.attachmentId || 'image'}-top`}
-              defaultValue={imgCaptionTop}
-              placeholder="ပုံအပေါ် စာ (Text above)"
-              aria-label="Text above image"
-              maxLength={300}
-              className="min-w-[150px] flex-1 rounded border border-gray-300 bg-white px-2 py-1 text-xs"
-              onChange={(e) => editor.commands.updateAttributes('image', { captionTop: e.target.value.slice(0, 300) })}
-              onMouseDown={(e) => e.stopPropagation()}
-            />
+          <label className="word-float-field">
+            <span>ပုံအောက်စာ</span>
             <input
               type="text"
               key={`${imgAttrs.attachmentId || 'image'}-caption`}
               defaultValue={imgCaption}
-              placeholder="ပုံအောက် စာ (Caption below)"
+              placeholder="ပုံအောက်စာ ရေးရန်..."
               aria-label="Image caption"
               maxLength={300}
-              className="min-w-[150px] flex-1 rounded border border-gray-300 bg-white px-2 py-1 text-xs"
               onChange={(e) => editor.commands.updateAttributes('image', { caption: e.target.value.slice(0, 300) })}
-              onMouseDown={(e) => e.stopPropagation()}
             />
+          </label>
+          <label className="word-float-field">
+            <span>ပုံအပေါ်စာ (Text above)</span>
+            <input
+              type="text"
+              key={`${imgAttrs.attachmentId || 'image'}-top`}
+              defaultValue={imgCaptionTop}
+              placeholder="ပုံအပေါ် စာ ရေးရန်..."
+              aria-label="Text above image"
+              maxLength={300}
+              onChange={(e) => editor.commands.updateAttributes('image', { captionTop: e.target.value.slice(0, 300) })}
+            />
+          </label>
+          <div className="word-float-actions">
+            <button type="button" onClick={() => setImg({ width: null, wrap: 'center' })} title="မူလအရွယ်သို့ ပြန်ထားမည်">မူလအရွယ်</button>
+            <button type="button" onClick={() => setImg({ wrap: 'center' })} title="ပုံကို အလယ်တွင် ထားမည်">အလယ်ထား</button>
+            <button type="button" className="danger" onClick={() => editor.chain().focus().deleteSelection().run()} title="ပုံကို ဖျက်ရန်">ဖျက်</button>
           </div>
         </div>
       )}
-
-      <EditorContent
-        editor={editor}
-        className="rich-content manual-editor-content prose max-w-none px-3 py-2"
-        style={{ minHeight }}
-        onCompositionStart={onCompositionStart}
-        onCompositionEnd={onCompositionEnd}
-      />
 
       {linkOpen && (
         <div
@@ -593,6 +768,22 @@ export function TiptapEditor({ value, onChange, minHeight = 280, onImageFile, on
           </div>
         </div>
       )}
-    </div>
+    </>
+  );
+}
+
+function AlignIcon({ kind }: { kind: 'left' | 'center' | 'right' | 'justify' }) {
+  const lines = kind === 'left' ? [16, 11, 16, 11]
+    : kind === 'center' ? [16, 11, 16, 11]
+      : kind === 'right' ? [16, 11, 16, 11]
+        : [16, 16, 16, 16];
+  return (
+    <svg width="16" height="14" viewBox="0 0 16 14" aria-hidden="true" fill="currentColor">
+      {lines.map((w, i) => {
+        const x = kind === 'left' || kind === 'justify' ? 1
+          : kind === 'center' ? (16 - w) / 2 : 16 - w - 1;
+        return <rect key={i} x={x} y={1 + i * 3.4} width={w} height="1.7" rx="0.6" />;
+      })}
+    </svg>
   );
 }

@@ -396,8 +396,8 @@ export default function ManualManage() {
           slug={editing}
           onClose={() => setEditing(null)}
           onSaved={() => {
+            // Refresh the list; the editor stays open until Close.
             load();
-            setEditing(null);
           }}
         />
       )}
