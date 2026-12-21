@@ -894,13 +894,16 @@ export function FerryTripsPanel({
                 className="mt-1"
                 value={kmDraft.end}
                 onChange={(n) => setKmDraft((k) => ({ ...k, end: n }))}
-                disabled={opened.endOdoKm == null}
-                title={opened.endOdoKm == null ? 'The return leg has not arrived yet' : undefined}
+                disabled={opened.status === 'OPEN' && opened.endOdoKm == null}
+                title={opened.status === 'OPEN' && opened.endOdoKm == null ? 'The return leg has not arrived yet' : undefined}
               />
             </label>
           </div>
-          {opened.endOdoKm == null && (
+          {opened.status === 'OPEN' && opened.endOdoKm == null && (
             <p className="text-[11px] text-gray-400">The return leg has not arrived yet — only the start km can be corrected.</p>
+          )}
+          {opened.status === 'CLOSED' && opened.endOdoKm == null && (
+            <p className="text-[11px] text-gray-400">This trip was closed without a return reading — enter the return km here.</p>
           )}
         </ConfirmDialog>
       )}

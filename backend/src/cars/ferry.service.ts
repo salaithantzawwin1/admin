@@ -1028,7 +1028,9 @@ export class FerryService {
     const vehicleChanged = newVehicleId !== trip.vehicleId;
     const startKm = input.startOdoKm === undefined ? trip.startOdoKm : this.kmOf(input.startOdoKm);
     const endKm = input.endOdoKm === undefined ? trip.endOdoKm : this.kmOf(input.endOdoKm);
-    const kmChanged = startKm !== trip.startOdoKm || endKm !== trip.endOdoKm;
+    const startChanged = startKm !== trip.startOdoKm;
+    const endChanged = endKm !== trip.endOdoKm;
+    const kmChanged = startChanged || endChanged;
     const hasPhoto = !!input.photo?.buffer?.length;
     if (!vehicleChanged && !kmChanged && !hasPhoto) throw new BadRequestException('Nothing to correct — send a vehicle, a reading, or a photo');
 
@@ -1043,15 +1045,18 @@ export class FerryService {
     }
 
     // a corrected reading may not undercut what the car already had before this
-    // run — the same rule attachStart/attachEnd apply (R26)
+    // run — the same rule attachStart/attachEnd apply (R26). Only the readings
+    // that changed are checked, and the baseline is the reading before this
+    // trip started: a later trip's reading must not block fixing an older run
+    // (e.g. entering the missing return reading of a closed trip).
     if (kmChanged) {
-      const baseline = await this.lastReading(newVehicleId, trip.id);
+      const baseline = await this.lastReading(newVehicleId, trip.id, trip.startedAt);
       if (baseline) {
-        for (const [label, km] of [
-          ['Departure', startKm],
-          ['Return', endKm],
-        ] as Array<[string, number | null]>) {
-          if (km != null && km < baseline.km) {
+        for (const [label, km, changed] of [
+          ['Departure', startKm, startChanged],
+          ['Return', endKm, endChanged],
+        ] as Array<[string, number | null, boolean]>) {
+          if (changed && km != null && km < baseline.km) {
             throw new BadRequestException(
               label +
                 ' reading (' +
@@ -1317,16 +1322,28 @@ export class FerryService {
     return trip;
   }
 
-  /** The newest reading the car already had — one rule for both flows (R26). */
-  private async lastReading(vehicleId: string, excludeTripId?: string): Promise<{ km: number; at: Date } | null> {
+  /** The newest reading the car already had before `before` (default: any time) — one rule for both flows (R26). */
+  private async lastReading(vehicleId: string, excludeTripId?: string, before?: Date): Promise<{ km: number; at: Date } | null> {
     const [assignment, ferry] = await Promise.all([
       this.prisma.carAssignment.findFirst({
-        where: { vehicleId, endOdoKm: { not: null } },
+        where: {
+          vehicleId,
+          endOdoKm: { not: null },
+          ...(before
+            ? { OR: [{ endOdoAt: { lt: before } }, { endOdoAt: null, releasedAt: { lt: before } }] }
+            : {}),
+        },
         orderBy: { endOdoAt: 'desc' },
         select: { endOdoKm: true, endOdoAt: true },
       }),
       this.prisma.ferryTrip.findFirst({
-        where: { vehicleId, ...(excludeTripId ? { id: { not: excludeTripId } } : {}), status: 'CLOSED', endOdoKm: { not: null } },
+        where: {
+          vehicleId,
+          ...(excludeTripId ? { id: { not: excludeTripId } } : {}),
+          status: 'CLOSED',
+          endOdoKm: { not: null },
+          ...(before ? { endedAt: { lt: before } } : {}),
+        },
         orderBy: { endedAt: 'desc' },
         select: { endOdoKm: true, endedAt: true },
       }),
