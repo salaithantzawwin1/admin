@@ -34,6 +34,8 @@ export default function Dashboard() {
   const user = getUser();
   const [inboxCount, setInboxCount] = useState<number | null>(null);
   const [carQueueCount, setCarQueueCount] = useState<number | null>(null);
+  const [carOdoIssueCount, setCarOdoIssueCount] = useState<number | null>(null);
+  const [ferryOdoIssueCount, setFerryOdoIssueCount] = useState<number | null>(null);
   const [roomQueueCount, setRoomQueueCount] = useState<number | null>(null);
   const [docAlertCount, setDocAlertCount] = useState<number | null>(null);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
@@ -59,6 +61,16 @@ export default function Dashboard() {
           ); }
         )
         .catch(() => { if (still()) setCarQueueCount(null); });
+    }
+    if (hasPermission('cars.assign')) {
+      api<{ count: number }>('/cars/odometer-issues/car')
+        .then((r) => { if (still()) setCarOdoIssueCount(r.count); })
+        .catch(() => { if (still()) setCarOdoIssueCount(null); });
+    }
+    if (hasPermission('ferry.manage')) {
+      api<{ count: number }>('/cars/odometer-issues/ferry')
+        .then((r) => { if (still()) setFerryOdoIssueCount(r.count); })
+        .catch(() => { if (still()) setFerryOdoIssueCount(null); });
     }
     if (hasPermission('meeting-rooms.assign')) {
       api<unknown[]>('/meeting-rooms/requests/approved-unassigned')
@@ -101,6 +113,7 @@ export default function Dashboard() {
   const canAssign = hasPermission('cars.assign');
   const canAssignRooms = hasPermission('meeting-rooms.assign');
   const canSeeFleet = hasPermission('fleet.read');
+  const canSeeFerry = hasPermission('ferry.manage');
   const canSeeLicenses = hasPermission('licenses.read');
 
   return (
@@ -111,7 +124,7 @@ export default function Dashboard() {
       <p className="text-sm text-gray-500 mb-6">Choose an action from the menu on the left.</p>
 
       {/* Role queues — only for people who act on requests */}
-      {(isApprover || canAssign || canAssignRooms || canSeeFleet) && (
+      {(isApprover || canAssign || canAssignRooms || canSeeFleet || canSeeFerry) && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
           {isApprover && (
             <Link to="/approvals" className="block">
@@ -128,6 +141,36 @@ export default function Dashboard() {
                 <div className="text-sm text-gray-500">Cars to Assign</div>
                 <div className="text-2xl font-bold text-gray-800 mt-1">{carQueueCount ?? '—'}</div>
                 <div className="text-xs text-gray-400 mt-2">Approved — waiting for vehicle →</div>
+              </Card>
+            </Link>
+          )}
+          {canAssign && (
+            <Link to="/car-requests" className="block">
+              <Card className={`p-5 transition-colors h-full ${carOdoIssueCount ? 'border-red-300 bg-red-50/40 hover:border-red-400' : 'hover:border-blue-300'}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="text-sm text-gray-500 flex items-center gap-1.5">
+                    <NavGlyph name="gauge" className="w-4 h-4 shrink-0" />
+                    <span>Car Trips — Odometer Issues</span>
+                  </div>
+                  {!!carOdoIssueCount && <Badge color="red">Needs attention</Badge>}
+                </div>
+                <div className={`text-2xl font-bold mt-1 ${carOdoIssueCount ? 'text-red-700' : 'text-gray-800'}`}>{carOdoIssueCount ?? '—'}</div>
+                <div className="text-xs text-gray-400 mt-2">Missing or rejected odometer readings →</div>
+              </Card>
+            </Link>
+          )}
+          {canSeeFerry && (
+            <Link to="/fleet?tab=ferry" className="block">
+              <Card className={`p-5 transition-colors h-full ${ferryOdoIssueCount ? 'border-red-300 bg-red-50/40 hover:border-red-400' : 'hover:border-blue-300'}`}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="text-sm text-gray-500 flex items-center gap-1.5">
+                    <NavGlyph name="ship" className="w-4 h-4 shrink-0" />
+                    <span>Ferry Trips — Odometer Issues</span>
+                  </div>
+                  {!!ferryOdoIssueCount && <Badge color="red">Needs attention</Badge>}
+                </div>
+                <div className={`text-2xl font-bold mt-1 ${ferryOdoIssueCount ? 'text-red-700' : 'text-gray-800'}`}>{ferryOdoIssueCount ?? '—'}</div>
+                <div className="text-xs text-gray-400 mt-2">Missing or rejected odometer readings →</div>
               </Card>
             </Link>
           )}
