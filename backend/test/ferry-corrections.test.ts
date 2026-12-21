@@ -506,6 +506,66 @@ async function main() {
     assert.strictEqual(car.currentMileage, 1042, 'nothing to learn');
   });
 
+  // ---------------------------------------------------------------- missing return on a CLOSED trip
+  await test('a CLOSED trip ended without a return reading can be corrected with the missing return km', async () => {
+    const w = world();
+    w.trip0.status = 'CLOSED';
+    w.trip0.endedAt = ago(2);
+    w.trip0.startOdoKm = 1000;
+    w.trip0.endOdoKm = null;
+    w.trip0.endOdoPhoto = null;
+    const car = w.vehicles.find((v: any) => v.id === 'a');
+    car.currentMileage = 1000;
+
+    // the Edit km dialog sends both drafts; Start km is unchanged
+    const saved = await w.svc.correct(w.trip0.id, { startOdoKm: 1000, endOdoKm: 1042, note: 'return reading was missing' }, ACTOR);
+
+    assert.strictEqual(saved.status, 'CLOSED');
+    assert.strictEqual(saved.startOdoKm, 1000);
+    assert.strictEqual(saved.endOdoKm, 1042, 'the missing return reading is recorded');
+    assert.strictEqual(saved.distanceKm, 42, 'distance is derived from the new reading');
+    assert.strictEqual(saved.correctionNote, 'return reading was missing');
+    assert.ok(saved.correctedAt instanceof Date);
+    assert.strictEqual(car.currentMileage, 1042, 'the car learns the newly recorded return reading');
+    const entry = w.audit.at(-1);
+    assert.strictEqual(entry.action, 'FERRY_TRIP_CORRECTED');
+    assert.strictEqual(entry.oldValue.endOdoKm, null);
+    assert.strictEqual(entry.newValue.endOdoKm, 1042);
+    assert.strictEqual(entry.newValue.note, 'return reading was missing');
+    assert.ok(w.sent[0].text.includes('1,042'), 'the driver is told the corrected reading');
+  });
+
+  await test('an older CLOSED trip with later readings on the same car still accepts its missing return km', async () => {
+    const w = makeWorld();
+    w.driver('d1');
+    const car = w.vehicle('a', { currentMileage: 1300, status: 'IN_USE' });
+    w.trip({ driverId: 'd1', vehicleId: 'a', startedAt: ago(60), endedAt: ago(59), startOdoKm: 800, endOdoKm: 900 });
+    const older = w.trip({
+      driverId: 'd1',
+      vehicleId: 'a',
+      startedAt: ago(50),
+      endedAt: ago(49),
+      startOdoKm: 1000,
+      endOdoKm: null,
+      endOdoPhoto: null,
+    });
+    // later readings on the same car: a ferry trip and an office assignment
+    w.trip({ driverId: 'd1', vehicleId: 'a', startedAt: ago(10), endedAt: ago(9), startOdoKm: 1200, endOdoKm: 1250 });
+    w.assignments.push({ id: 'asg-later', vehicleId: 'a', assignedAt: ago(8), releasedAt: ago(7), endOdoKm: 1300, endOdoAt: ago(7) });
+
+    const saved = await w.svc.correct(older.id, { startOdoKm: 1000, endOdoKm: 1042, note: 'older return reading was missing' }, ACTOR);
+
+    assert.strictEqual(saved.id, older.id);
+    assert.strictEqual(saved.endOdoKm, 1042, 'the older trip gets its missing reading despite later readings');
+    assert.strictEqual(saved.distanceKm, 42);
+    assert.strictEqual(car.currentMileage, 1300, 'the car keeps the highest later reading');
+    const entry = w.audit.at(-1);
+    assert.strictEqual(entry.recordId, older.id);
+    assert.strictEqual(entry.action, 'FERRY_TRIP_CORRECTED');
+    assert.strictEqual(entry.oldValue.endOdoKm, null);
+    assert.strictEqual(entry.newValue.endOdoKm, 1042);
+  });
+
   // ---------------------------------------------------------------- no orphan photos
   await test('a departure number below the last reading is refused before its photo is written', async () => {
     const w = world();
