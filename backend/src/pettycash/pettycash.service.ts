@@ -33,12 +33,14 @@ export class PettyCashService {
 
   /** Ledger listing + totals. Balance is computed sum[TOPUP] − sum[EXPENSE]
    *  (spec §23 — transactions are the source of truth; no balance column). */
-  async list(filters: { from?: string; to?: string; type?: string }) {
+  async list(filters: { from?: string; to?: string; type?: string; code?: string }) {
     const where: any = {};
     if (filters.type) {
       if (!PETTY_CASH_TYPES.includes(filters.type as never)) throw new BadRequestException('Unknown petty cash type');
       where.type = filters.type;
     }
+    // P2-2: deep link from a vehicle expense delete dialog (e.g. ?code=PC-202612-0001)
+    if (filters.code) where.code = filters.code.trim();
     // client input: an unparsable date is a 400, not a Prisma 500
     if (filters.from && Number.isNaN(new Date(filters.from).getTime())) throw new BadRequestException('Invalid from date');
     if (filters.to && Number.isNaN(new Date(filters.to).getTime())) throw new BadRequestException('Invalid to date');

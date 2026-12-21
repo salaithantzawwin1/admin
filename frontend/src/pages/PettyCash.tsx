@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, hasPermission, getToken } from '../api';
 import { PageHeader, Card, Button, Input, Select, Table, Empty, Badge } from '../components/ui';
 import { Modal } from '../components/Modal';
@@ -44,6 +44,14 @@ export default function PettyCash() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [type, setType] = useState('');
+  // P2-2: deep link from a vehicle expense delete dialog (?code=PC-…)
+  const [searchParams, setSearchParams] = useSearchParams();
+  const codeFilter = searchParams.get('code')?.trim() ?? '';
+  const clearCode = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('code');
+    setSearchParams(next);
+  };
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState<typeof emptyForm | null>(null);
@@ -64,19 +72,20 @@ export default function PettyCash() {
       if (from) params.set('from', from);
       if (to) params.set('to', to);
       if (type) params.set('type', type);
+      if (codeFilter) params.set('code', codeFilter);
       const data = await api<{ items: Txn[]; totals: Totals }>(`/petty-cash?${params.toString()}`);
       if (!still()) return;
       setItems(data.items);
       setTotals(data.totals);
       // only an unfiltered read knows the whole float (mount, or filters cleared);
       // it also supersedes any refreshCash still in flight (newest wins)
-      if (!from && !to && !type) { cashLatest.begin(); setCashBalance(data.totals.balance); }
+      if (!from && !to && !type && !codeFilter) { cashLatest.begin(); setCashBalance(data.totals.balance); }
     } catch (e) {
       if (still()) setError(e instanceof Error ? e.message : 'Failed to load petty cash');
     } finally {
       setLoading(false);
     }
-  }, [from, to, type, cashLatest]);
+  }, [from, to, type, codeFilter, cashLatest]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -156,7 +165,7 @@ export default function PettyCash() {
 
   const amountColor = (t: string) => (t === 'TOPUP' ? 'text-green-700' : 'text-red-700');
   // the tiles read the filtered rows, so they are not the lifetime ledger totals
-  const usingFilters = Boolean(from || to || type);
+  const usingFilters = Boolean(from || to || type || codeFilter);
 
   return (
     <div>
@@ -210,6 +219,13 @@ export default function PettyCash() {
           </div>
         </div>
       </Card>
+
+      {codeFilter && (
+        <div className="mb-4 flex items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+          <span>Showing <span className="font-mono font-medium">{codeFilter}</span> only.</span>
+          <button type="button" onClick={clearCode} className="text-blue-700 hover:underline">Show all entries</button>
+        </div>
+      )}
 
       {error && !form && !toDelete && (
         <div className="mb-4 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>

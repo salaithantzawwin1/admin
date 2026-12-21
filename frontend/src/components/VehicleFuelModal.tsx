@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, hasPermission, isDuplicateError, duplicateDialogText } from '../api';
 import { Modal } from './Modal';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -19,6 +20,8 @@ interface FuelFill {
   distanceSincePrevKm: number | null;
   /** km/L of the previous fill — the fuel it burned to reach this fill */
   prevKmPerLitre: number | null;
+  /** P2-2: the linked petty-cash row shown in the remove dialog */
+  pettyCash?: { id: string; code: string; amount: number; date: string } | null;
 }
 
 interface FuelFillsResponse {
@@ -171,7 +174,32 @@ export function VehicleFuelModal({
       {toRemove && (
         <ConfirmDialog
           title={`Remove this fuel fill?`}
-          description={`Date: ${fmtDate(toRemove.expenseDate)} · ${toRemove.amount.toLocaleString()} MMK${toRemove.litres != null ? ` · ${toRemove.litres.toLocaleString()} L` : ''}${toRemove.odometerKm != null ? ` · ${toRemove.odometerKm.toLocaleString()} km` : ''}. Removing it also removes it from the km/L history. Any petty-cash entry that paid for it is NOT deleted here - delete that on the Petty Cash page if the money itself was wrong. The removal is audited.`}
+          description={
+            <div className="space-y-2">
+              <p>
+                Date: {fmtDate(toRemove.expenseDate)} · {toRemove.amount.toLocaleString()} MMK{toRemove.litres != null ? ` · ${toRemove.litres.toLocaleString()} L` : ''}{toRemove.odometerKm != null ? ` · ${toRemove.odometerKm.toLocaleString()} km` : ''}.
+                {' '}Removing it also removes it from the km/L history. The removal is audited.
+              </p>
+              {toRemove.pettyCash ? (
+                <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  <p>
+                    Linked petty-cash row: <span className="font-mono font-medium">{toRemove.pettyCash.code}</span>
+                    {' '}— {toRemove.pettyCash.amount.toLocaleString()} MMK on {fmtDate(toRemove.pettyCash.date)}.
+                    {' '}It is NOT deleted here.
+                  </p>
+                  <Link
+                    to={`/petty-cash?code=${encodeURIComponent(toRemove.pettyCash.code)}`}
+                    onClick={() => setToRemove(null)}
+                    className="mt-1 inline-block font-medium text-blue-700 hover:underline"
+                  >
+                    Open in Petty Cash →
+                  </Link>
+                </div>
+              ) : (
+                <p>Any petty-cash entry that paid for it is NOT deleted here - delete that on the Petty Cash page if the money itself was wrong.</p>
+              )}
+            </div>
+          }
           variant="danger"
           confirmLabel="Remove fill"
           withNote

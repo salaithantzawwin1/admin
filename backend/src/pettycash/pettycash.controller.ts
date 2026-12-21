@@ -47,8 +47,13 @@ export class PettyCashController {
   /** { items, totals: { topup, expense, balance } } — balance is always computed. */
   @Get()
   @RequirePermissions(PERMISSIONS.PETTYCASH_READ)
-  list(@Query('from') from?: string, @Query('to') to?: string, @Query('type') type?: string) {
-    return this.petty.list({ from, to, type });
+  list(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('type') type?: string,
+    @Query('code') code?: string,
+  ) {
+    return this.petty.list({ from, to, type, code });
   }
 
   /** §41 report export (respects from/to). */

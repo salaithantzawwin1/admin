@@ -13,6 +13,7 @@
  * complete, with the missing piece named next to it.
  */
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, hasPermission, isDuplicateError, duplicateDialogText } from '../api';
 import { PageHeader, Card, Button, Input, Select, Table, Empty } from '../components/ui';
 import { Modal } from '../components/Modal';
@@ -174,6 +175,8 @@ export default function Spending() {
   const [deleteTarget, setDeleteTarget] = useState<{
     id: string; kind: 'fuel' | 'repair'; vehicleLabel: string;
     date: string; amount: number; description: string | null; pcCode: string | null;
+    /** P2-2: the linked petty-cash row, when the expense carries one */
+    pettyCash: { id: string; code: string; amount: number; date: string } | null;
   } | null>(null);
   const [maintRecords, setMaintRecords] = useState<any[]>([]);
   const [maintLoading, setMaintLoading] = useState(false);
@@ -692,7 +695,7 @@ export default function Spending() {
                     <td className="px-4 py-2.5 text-right tabular-nums">{f.prevKmPerLitre != null ? Number(f.prevKmPerLitre).toFixed(2) : '—'}</td>
                     <td className="px-4 py-2.5 text-right">
                       {canDeleteVehicleExpense && (
-                        <button type="button" onClick={() => setDeleteTarget({ id: f.id, kind: 'fuel', vehicleLabel: f.vehicleNo ?? f.vehicleId, date: f.expenseDate, amount: Number(f.amount), description: f.description ?? null, pcCode: pcCodeOf(f.description) })} className="text-xs text-red-600 hover:underline">Delete</button>
+                        <button type="button" onClick={() => setDeleteTarget({ id: f.id, kind: 'fuel', vehicleLabel: f.vehicleNo ?? f.vehicleId, date: f.expenseDate, amount: Number(f.amount), description: f.description ?? null, pcCode: pcCodeOf(f.description), pettyCash: f.pettyCash ?? null })} className="text-xs text-red-600 hover:underline">Delete</button>
                       )}
                     </td>
                   </tr>
@@ -718,7 +721,7 @@ export default function Spending() {
                     <td className="px-4 py-2.5 max-w-[280px] truncate" title={r.description ?? ''}>{r.description ?? '—'}</td>
                     <td className="px-4 py-2.5 text-right">
                       {canDeleteVehicleExpense && (
-                        <button type="button" onClick={() => setDeleteTarget({ id: r.id, kind: 'repair', vehicleLabel: r.vehicleNo ?? r.vehicleId, date: r.expenseDate, amount: Number(r.amount), description: r.description ?? null, pcCode: pcCodeOf(r.description) })} className="text-xs text-red-600 hover:underline">Delete</button>
+                        <button type="button" onClick={() => setDeleteTarget({ id: r.id, kind: 'repair', vehicleLabel: r.vehicleNo ?? r.vehicleId, date: r.expenseDate, amount: Number(r.amount), description: r.description ?? null, pcCode: pcCodeOf(r.description), pettyCash: r.pettyCash ?? null })} className="text-xs text-red-600 hover:underline">Delete</button>
                       )}
                     </td>
                   </tr>
@@ -1239,11 +1242,39 @@ export default function Spending() {
                 <li>Amount: {deleteTarget.amount.toLocaleString()} {currency}</li>
                 {deleteTarget.description && <li>Description: {deleteTarget.description}</li>}
               </ul>
-              {deleteTarget.pcCode && (
-                <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                  Paid from petty cash ({deleteTarget.pcCode}). This does not delete the petty cash expense row — correct that row separately on the Petty Cash page.
-                </p>
-              )}
+              {deleteTarget.pettyCash ? (
+                <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  <p>
+                    Linked petty-cash row: <span className="font-mono font-medium">{deleteTarget.pettyCash.code}</span>
+                    {' '}— {deleteTarget.pettyCash.amount.toLocaleString()} {currency} on {new Date(deleteTarget.pettyCash.date).toISOString().slice(0, 10)}.
+                    {' '}This does not delete the petty-cash row.
+                  </p>
+                  {(canReadEntries || canSpend) && (
+                    <Link
+                      to={`/petty-cash?code=${encodeURIComponent(deleteTarget.pettyCash.code)}`}
+                      onClick={() => setDeleteTarget(null)}
+                      className="mt-1 inline-block font-medium text-blue-700 hover:underline"
+                    >
+                      Open in Petty Cash →
+                    </Link>
+                  )}
+                </div>
+              ) : deleteTarget.pcCode ? (
+                <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  <p>
+                    Paid from petty cash ({deleteTarget.pcCode}). This does not delete the petty cash expense row — correct that row separately on the Petty Cash page.
+                  </p>
+                  {(canReadEntries || canSpend) && (
+                    <Link
+                      to={`/petty-cash?code=${encodeURIComponent(deleteTarget.pcCode)}`}
+                      onClick={() => setDeleteTarget(null)}
+                      className="mt-1 inline-block font-medium text-blue-700 hover:underline"
+                    >
+                      Open in Petty Cash →
+                    </Link>
+                  )}
+                </div>
+              ) : null}
             </div>
           }
           confirmLabel="Delete"

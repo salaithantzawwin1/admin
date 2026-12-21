@@ -85,7 +85,7 @@ function makeEnv(opts: { perms?: string[] } = {}) {
         fills.push(row);
         return row;
       },
-      findMany: async ({ where, take }: any = {}) => {
+      findMany: async ({ where, take, include }: any = {}) => {
         const gte = where?.expenseDate?.gte;
         const lt = where?.expenseDate?.lt;
         const rows = fills.filter((f) =>
@@ -95,7 +95,13 @@ function makeEnv(opts: { perms?: string[] } = {}) {
         const sorted = [...rows].sort((a, b) =>
           (new Date(b.expenseDate).getTime() - new Date(a.expenseDate).getTime()) ||
           (new Date(b.createdAt ?? 0).getTime() - new Date(a.createdAt ?? 0).getTime()));
-        return take ? sorted.slice(0, take) : sorted;
+        const out = take ? sorted.slice(0, take) : sorted;
+        return include?.pettyCash
+          ? out.map((r) => ({
+              ...r,
+              pettyCash: r.pettyCashId ? (pettyCash.find((p) => p.id === r.pettyCashId) ?? null) : null,
+            }))
+          : out;
       },
       findUnique: async ({ where, include }: any) => {
         const row = fills.find((f) => f.id === where.id) ?? null;
@@ -257,6 +263,36 @@ function makeEnv(opts: { perms?: string[] } = {}) {
     assert.strictEqual(env.pettyCash.length, 1);
     assert.strictEqual(env.fills[0].description, 'Diesel for the field visit');
     assert.strictEqual(env.fills[0].pettyCashId, env.pettyCash[0].id, 'link does not depend on the description');
+  });
+
+  await test('P2-2: list rows carry the linked petty-cash row for the delete dialog', async () => {
+    const env = makeEnv();
+    await env.spending.create({
+      date: '2026-12-15', amount: 50400, paidFrom: 'PETTY_CASH',
+      fuel: { vehicleId: 'v-1', litres: 18 },
+    }, ACTOR);
+    await env.spending.create({
+      date: '2026-12-16', amount: 88000, paidFrom: 'PETTY_CASH',
+      repair: { vehicleId: 'v-1' },
+    }, ACTOR);
+    await env.fleet.addVehicleFuelFill('v-1',
+      { litres: 5, amount: 14000, expenseDate: '2026-12-17' },
+      ACTOR, { withPettyCash: true, paidFrom: 'OTHER' });
+    const fuel = (await env.fleet.listAllFuelFills()).find((r: any) => r.amount === 50400);
+    assert.ok(fuel && fuel.pettyCash, 'fuel list carries the linked PC row');
+    assert.strictEqual(fuel.pettyCash.id, env.pettyCash[0].id);
+    assert.strictEqual(fuel.pettyCash.code, env.pettyCash[0].code);
+    assert.strictEqual(fuel.pettyCash.amount, 50400);
+    assert.ok(fuel.pettyCash.date, 'linked PC row carries its date');
+    const repair = (await env.fleet.listAllVehicleRepairs()).find((r: any) => r.amount === 88000);
+    assert.ok(repair && repair.pettyCash, 'repair list carries the linked PC row');
+    assert.strictEqual(repair.pettyCash.id, env.pettyCash[1].id);
+    const other = (await env.fleet.listAllFuelFills()).find((r: any) => r.amount === 14000);
+    assert.strictEqual(other.pettyCash, null, 'OTHER fill has no linked PC row');
+    const modal = await env.fleet.listVehicleFuelFills('v-1');
+    const modalRow = modal.fills.find((f: any) => f.amount === 50400);
+    assert.ok(modalRow && modalRow.pettyCash, 'vehicle fuel modal list carries the linked PC row');
+    assert.strictEqual(modalRow.pettyCash.id, env.pettyCash[0].id);
   });
 
   // ---------------------------------------------------------- Fleet (path 2)

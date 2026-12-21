@@ -1316,7 +1316,11 @@ export class FleetService {
       where: { type: 'FUEL', tripId: null, ...(date ? { expenseDate: date } : {}) },
       orderBy: [{ expenseDate: 'desc' }, { createdAt: 'desc' }],
       ...(limit ? { take: limit } : {}),
-      include: { vehicle: { select: { id: true, vehicleNo: true, brandModel: true, currentMileage: true } } },
+      include: {
+        vehicle: { select: { id: true, vehicleNo: true, brandModel: true, currentMileage: true } },
+        // P2-2: the linked petty-cash row for the delete dialog
+        pettyCash: { select: { id: true, code: true, amount: true, date: true } },
+      },
     });
     const byVehicle = new Map<string, any[]>();
     for (const f of fills) {
@@ -1350,6 +1354,9 @@ export class FleetService {
           odometerKm: km,
           distanceSincePrevKm: distanceKm,
           prevKmPerLitre: null,
+          pettyCash: f.pettyCash
+            ? { id: f.pettyCash.id, code: f.pettyCash.code, amount: Number(f.pettyCash.amount), date: f.pettyCash.date }
+            : null,
         };
         if (distanceKm != null && prevLitres > 0) entry.prevKmPerLitre = distanceKm / prevLitres;
         prevKm = km;
@@ -1369,7 +1376,11 @@ export class FleetService {
       where: { type: "REPAIR", tripId: null, ...(date ? { expenseDate: date } : {}) },
       orderBy: [{ expenseDate: "desc" }, { createdAt: "desc" }],
       ...(limit ? { take: limit } : {}),
-      include: { vehicle: { select: { vehicleNo: true } } },
+      include: {
+        vehicle: { select: { vehicleNo: true } },
+        // P2-2: the linked petty-cash row for the delete dialog
+        pettyCash: { select: { id: true, code: true, amount: true, date: true } },
+      },
     });
     return rows.map((r: any) => ({
       id: r.id,
@@ -1379,6 +1390,9 @@ export class FleetService {
       amount: Number(r.amount),
       odometerKm: r.odometerKm != null ? Number(r.odometerKm) : null,
       description: r.description ?? null,
+      pettyCash: r.pettyCash
+        ? { id: r.pettyCash.id, code: r.pettyCash.code, amount: Number(r.pettyCash.amount), date: r.pettyCash.date }
+        : null,
     }));
   }
 
@@ -1391,6 +1405,7 @@ export class FleetService {
     const fills = await this.prisma.carExpense.findMany({
       where: { vehicleId, type: 'FUEL', tripId: null },
       orderBy: [{ expenseDate: 'asc' }, { createdAt: 'asc' }],
+      include: { pettyCash: { select: { id: true, code: true, amount: true, date: true } } },
     });
     let prevKm: number | null = null;
     let prevLitres = 0;
@@ -1408,6 +1423,15 @@ export class FleetService {
         distanceSincePrevKm: distanceKm,
         /** km per litre of the PREVIOUS fill — the fuel it burned to get here */
         prevKmPerLitre: null as number | null,
+        /** P2-2: the linked petty-cash row shown in the remove dialog */
+        pettyCash: (f as any).pettyCash
+          ? {
+              id: (f as any).pettyCash.id,
+              code: (f as any).pettyCash.code,
+              amount: Number((f as any).pettyCash.amount),
+              date: (f as any).pettyCash.date,
+            }
+          : null,
       };
       if (distanceKm != null && prevLitres > 0) entry.prevKmPerLitre = distanceKm / prevLitres;
       prevKm = km;
