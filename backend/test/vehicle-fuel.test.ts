@@ -65,6 +65,7 @@ function makeEnv(opts: { perms?: string[] } = {}) {
   // real fills carry UUID ids (@db.Uuid); the mock must too, or the
   // UUID guard in removeVehicleFuelFill (0e2792d) rejects every mock fill
   const nextId = (_p: string) => randomUUID();
+  let txDepth = 0;
 
   const prisma: any = {
     vehicle: {
@@ -92,7 +93,15 @@ function makeEnv(opts: { perms?: string[] } = {}) {
           (!where?.type || f.type === where.type) &&
           (!gte || f.expenseDate >= gte) && (!lt || f.expenseDate < lt));
       },
-      findUnique: async ({ where }: any) => fills.find((f) => f.id === where.id) ?? null,
+      findUnique: async ({ where, include }: any) => {
+        const row = fills.find((f) => f.id === where.id) ?? null;
+        if (!row) return null;
+        if (include?.vehicle) {
+          const v = vehicles.get(row.vehicleId);
+          return { ...row, vehicle: v ? { vehicleNo: v.vehicleNo } : null };
+        }
+        return row;
+      },
       delete: async ({ where }: any) => {
         const i = fills.findIndex((f) => f.id === where.id);
         if (i < 0) throw new Error('Record not found');
@@ -114,7 +123,21 @@ function makeEnv(opts: { perms?: string[] } = {}) {
       },
     },
     assetCost: { create: async () => { throw new Error('asset cost must not be written for fuel'); } },
-    $transaction: async (fn: (tx: any) => Promise<any>) => fn(prisma),
+    // spy transaction: tracks nesting and restores the tables when the callback throws
+    $transaction: async (fn: (tx: any) => Promise<any>) => {
+      const snapFills = fills.map((f) => ({ ...f }));
+      const snapPetty = pettyCash.map((p) => ({ ...p }));
+      txDepth++;
+      try {
+        return await fn(prisma);
+      } catch (e) {
+        fills.length = 0; fills.push(...snapFills);
+        pettyCash.length = 0; pettyCash.push(...snapPetty);
+        throw e;
+      } finally {
+        txDepth--;
+      }
+    },
   };
 
   const audit: any = { log: async (e: any) => { audits.push(e); } };
@@ -131,7 +154,7 @@ function makeEnv(opts: { perms?: string[] } = {}) {
     undefined, // vehiclePhotos
     numbering,
   );
-  return { prisma, vehicles, pettyCash, fills, audits, spending, fleet };
+  return { prisma, vehicles, pettyCash, fills, audits, audit, txDepth: () => txDepth, spending, fleet };
 }
 
 (async () => {
@@ -156,6 +179,9 @@ function makeEnv(opts: { perms?: string[] } = {}) {
     assert.strictEqual(env.vehicles.get('v-1').currentMileage, 342030, 'mileage raised to the reading');
     assert.strictEqual(out.vehicleExpense.id, env.fills[0].id);
     assert.strictEqual(env.audits[0].newValue.fuelVehicleNo, 'YGN-1234');
+    assert.deepStrictEqual(env.audits[0].newValue.vehicleExpense, {
+      kind: 'FUEL', vehicleNo: 'YGN-1234', odometerKm: 342030, litres: 18,
+    }, 'P1-3: audit carries the vehicleExpense block');
   });
 
   await test('spend entry: litres and odometer are optional — the money alone still records', async () => {
@@ -294,6 +320,149 @@ function makeEnv(opts: { perms?: string[] } = {}) {
     assert.strictEqual(a.severity, 'WARNING');
     assert.strictEqual(a.newValue.reason, 'entered against the wrong car');
     assert.strictEqual(Number(a.oldValue.amount), 18000);
+  });
+
+  // ------------------------------------------------------ P1-3 repair audit
+  await test('spend entry: repair writes the vehicleExpense audit block (kind, vehicleNo, odometer, no litres)', async () => {
+    const env = makeEnv();
+    const out: any = await env.spending.create({
+      date: '2026-12-16', amount: 88000, paidFrom: 'PETTY_CASH',
+      repair: { vehicleId: 'v-1', odometerKm: 342100 },
+    }, ACTOR);
+    assert.strictEqual(env.fills.length, 1);
+    assert.strictEqual(env.fills[0].type, 'REPAIR');
+    assert.strictEqual(env.fills[0].litres, null, 'repair carries no litres');
+    assert.ok(String(env.fills[0].description).includes(env.pettyCash[0].code), 'repair description carries the PC code');
+    const a = env.audits.at(-1);
+    assert.strictEqual(a.action, 'SPEND_ENTRY_CREATED');
+    assert.deepStrictEqual(a.newValue.vehicleExpense, {
+      kind: 'REPAIR', vehicleNo: 'YGN-1234', odometerKm: 342100, litres: null,
+    });
+    assert.strictEqual(a.newValue.fuelVehicleNo, 'YGN-1234', 'old key kept');
+    assert.strictEqual(out.vehicleExpense.type, 'REPAIR');
+  });
+
+  await test('spend entry: repair duplicate refused (409), allowDuplicate records, fuel+repair together 400', async () => {
+    const env = makeEnv();
+    const repair = { date: '2026-12-17', amount: 25000, paidFrom: 'OTHER', repair: { vehicleId: 'v-1', odometerKm: 342200 } };
+    await env.spending.create(repair, ACTOR);
+    let err: any = null;
+    await env.spending.create(repair, ACTOR).catch((e: any) => { err = e; });
+    assert.ok(err && /repair looks already recorded/.test(err.message), `repeat refused: ${err && err.message}`);
+    assert.strictEqual(err.getStatus ? err.getStatus() : 409, 409, '409 Conflict');
+    assert.strictEqual(env.fills.length, 1, 'duplicate wrote nothing');
+    await env.spending.create({ ...repair, allowDuplicate: true }, ACTOR);
+    assert.strictEqual(env.fills.length, 2, 'confirmed repeat recorded');
+    let bothErr: any = null;
+    await env.spending.create({
+      date: '2026-12-18', amount: 1000, paidFrom: 'OTHER',
+      fuel: { vehicleId: 'v-1' }, repair: { vehicleId: 'v-1' },
+    }, ACTOR).catch((e: any) => { bothErr = e; });
+    assert.ok(bothErr && /not both/.test(bothErr.message), 'fuel + repair refused');
+    assert.strictEqual(env.fills.length, 2, 'mixed entry wrote nothing');
+  });
+
+  // ------------------------------------------------------ P1-5 repair delete
+  await test('fleet repair: removeVehicleRepair deletes a standalone repair with full audit snapshot', async () => {
+    const env = makeEnv();
+    const out: any = await env.spending.create({
+      date: '2026-12-18', amount: 42000, paidFrom: 'PETTY_CASH',
+      repair: { vehicleId: 'v-1', odometerKm: 342300 },
+    }, ACTOR);
+    const repairId = out.vehicleExpense.id;
+    const pcCode = env.pettyCash[0].code;
+    await env.fleet.removeVehicleRepair('v-1', repairId, '   ', ACTOR).then(
+      () => { throw new Error('repair removed without a reason'); },
+      (e: any) => assert.ok(/reason is required/.test(e.message), e.message),
+    );
+    assert.strictEqual(env.fills.length, 1, 'blank reason deletes nothing');
+    await env.fleet.removeVehicleRepair('v-2', repairId, 'wrong vehicle', ACTOR).then(
+      () => { throw new Error('repair removed through the wrong vehicle'); },
+      (e: any) => assert.ok(/not found/.test(e.message), e.message),
+    );
+    assert.strictEqual(env.fills.length, 1, 'wrong vehicle deletes nothing');
+    const res = await env.fleet.removeVehicleRepair('v-1', repairId, 'wrong car selected', ACTOR);
+    assert.strictEqual(res.success, true);
+    assert.strictEqual(env.fills.length, 0);
+    const a = env.audits.at(-1);
+    assert.strictEqual(a.action, 'VEHICLE_REPAIR_DELETED');
+    assert.strictEqual(a.severity, 'WARNING');
+    assert.strictEqual(a.newValue.reason, 'wrong car selected');
+    assert.strictEqual(a.oldValue.vehicleNo, 'YGN-1234', 'P1-2: vehicle number in snapshot');
+    assert.strictEqual(a.oldValue.kind, 'REPAIR', 'P1-2: kind in snapshot');
+    assert.strictEqual(a.oldValue.type, 'REPAIR');
+    assert.strictEqual(a.oldValue.pettyCashCode, pcCode, 'P1-2: PC code in snapshot');
+    assert.strictEqual(Number(a.oldValue.amount), 42000);
+    assert.strictEqual(a.oldValue.odometerKm, 342300);
+    assert.strictEqual(env.pettyCash.length, 1, 'petty cash row stays (separate correction)');
+  });
+
+  await test('fleet repair: fuel row and trip-linked row are refused through the repair endpoint', async () => {
+    const env = makeEnv();
+    const fuel: any = await env.fleet.addVehicleFuelFill('v-1', { litres: 5, amount: 10000, expenseDate: '2026-12-12' }, ACTOR);
+    await env.fleet.removeVehicleRepair('v-1', fuel.id, 'wrong endpoint', ACTOR).then(
+      () => { throw new Error('fuel deleted through repair endpoint'); },
+      (e: any) => assert.ok(/not found/.test(e.message), e.message),
+    );
+    assert.strictEqual(env.fills.length, 1, 'fuel row kept');
+    env.fills.push({
+      id: randomUUID(), vehicleId: 'v-1', type: 'REPAIR', tripId: randomUUID(),
+      amount: 5000, litres: null, odometerKm: null, description: 'trip repair',
+      expenseDate: new Date('2026-12-12'), createdAt: new Date(),
+    });
+    const tripRow = env.fills[1];
+    await env.fleet.removeVehicleExpense(tripRow.id, 'trip linked', ACTOR).then(
+      () => { throw new Error('trip-linked row deleted'); },
+      (e: any) => assert.ok(/not found/.test(e.message), e.message),
+    );
+    assert.strictEqual(env.fills.length, 2, 'trip-linked row kept');
+  });
+
+  // ------------------------------------------------------ P1-4 shared core
+  await test('fleet fuel: delete through shared core records vehicleNo, kind and PC code in audit', async () => {
+    const env = makeEnv();
+    const fill: any = await env.fleet.addVehicleFuelFill('v-1',
+      { litres: 20, amount: 56000, expenseDate: '2026-12-13', odometerKm: 342010 },
+      ACTOR, { withPettyCash: true, paidFrom: 'PETTY_CASH' });
+    const pcCode = env.pettyCash[0].code;
+    assert.ok(String(fill.description).includes(pcCode), 'fill description carries the PC code');
+    await env.fleet.removeVehicleFuelFill('v-1', fill.id, 'wrong car', ACTOR);
+    assert.strictEqual(env.fills.length, 0);
+    const a = env.audits.at(-1);
+    assert.strictEqual(a.action, 'VEHICLE_FUEL_DELETED');
+    assert.strictEqual(a.severity, 'WARNING');
+    assert.strictEqual(a.oldValue.vehicleNo, 'YGN-1234');
+    assert.strictEqual(a.oldValue.kind, 'FUEL');
+    assert.strictEqual(a.oldValue.pettyCashCode, pcCode);
+    assert.strictEqual(env.pettyCash.length, 1, 'petty cash row stays');
+  });
+
+  // ------------------------------------------------------ P1-1 transaction
+  await test('delete + audit share one transaction — an audit failure keeps the row', async () => {
+    const env = makeEnv();
+    const fill: any = await env.fleet.addVehicleFuelFill('v-1',
+      { litres: 6, amount: 18000, expenseDate: '2026-12-14' }, ACTOR);
+    let auditInsideTx = false;
+    env.audit.log = async () => {
+      auditInsideTx = env.txDepth() === 1;
+      throw new Error('audit store down');
+    };
+    let err: any = null;
+    await env.fleet.removeVehicleExpense(fill.id, 'cleanup', ACTOR).catch((e: any) => { err = e; });
+    assert.ok(err && /audit store down/.test(err.message), `audit failure surfaces: ${err && err.message}`);
+    assert.strictEqual(auditInsideTx, true, 'audit write runs inside the delete transaction');
+    assert.strictEqual(env.fills.length, 1, 'delete was rolled back');
+    assert.strictEqual(env.fills[0].id, fill.id);
+  });
+
+  const { AuditService } = require('../src/audit/audit.service');
+  await test('AuditService: rethrow option surfaces a failed audit write; default still swallows', async () => {
+    const svc = new AuditService({ auditLog: { create: async () => { throw new Error('audit db down'); } } } as any);
+    await svc.log({ action: 'X', module: 'FLEET' }); // old behavior: never breaks the caller
+    await svc.log({ action: 'X', module: 'FLEET' }, undefined, { rethrow: true }).then(
+      () => { throw new Error('strict audit failure swallowed'); },
+      (e: any) => assert.ok(/audit db down/.test(e.message), e.message),
+    );
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

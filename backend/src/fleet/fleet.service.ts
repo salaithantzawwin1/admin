@@ -46,6 +46,12 @@ import { EXPIRY_WARNING_DAYS, ExpiryStatus, expiryStatus, daysUntilExpiry, ymd }
 // importers (tests, dashboard code) keep working unchanged.
 export { EXPIRY_WARNING_DAYS, ExpiryStatus, expiryStatus, daysUntilExpiry } from './expiry';
 
+/** The petty-cash code embedded in a description: "Fuel — YGN-1234 · PC-202612-0001". */
+function pcCodeInDescription(description?: string | null): string | null {
+  const m = /(?:^|\s)(PC-[0-9A-Za-z]+(?:-[0-9A-Za-z]+)*)/.exec(description ?? '');
+  return m ? m[1] : null;
+}
+
 /** Leave granularity against the Company Time Table. */
 export type AbsenceDayType = 'FULL' | 'HALF';
 export type AbsencePeriod = 'FULL_DAY' | 'MORNING' | 'EVENING';
@@ -1558,25 +1564,8 @@ export class FleetService {
     if (!fill || fill.vehicleId !== vehicleId || fill.type !== 'FUEL' || fill.tripId != null) {
       throw new NotFoundException('Fuel fill not found');
     }
-    const why = (reason ?? '').trim();
-    if (!why) {
-      throw new BadRequestException('A reason is required to delete a fuel fill - it is kept in the audit log');
-    }
-    await this.prisma.carExpense.delete({ where: { id: fillId } });
-    await this.audit.log({
-      userId: actor.userId, username: actor.username,
-      action: 'VEHICLE_FUEL_DELETED', module: 'FLEET', recordId: fillId,
-      oldValue: {
-        vehicleId, expenseDate: fill.expenseDate,
-        amount: Number(fill.amount),
-        litres: fill.litres != null ? Number(fill.litres) : null,
-        odometerKm: fill.odometerKm ?? null,
-        description: fill.description ?? null,
-      },
-      newValue: { reason: why },
-      severity: 'WARNING',
-    });
-    return { success: true };
+    // one delete path for fuel and repair: same transaction, same audit shape
+    return this.deleteStandaloneCarExpense(fillId, reason, actor, 'FUEL');
   }
 
   /**
@@ -1588,7 +1577,10 @@ export class FleetService {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
       throw new NotFoundException('Car expense not found');
     }
-    const row = await this.prisma.carExpense.findUnique({ where: { id } });
+    const row = await this.prisma.carExpense.findUnique({
+      where: { id },
+      include: { vehicle: { select: { vehicleNo: true } } },
+    });
     if (!row || row.tripId != null || (typeFilter && row.type !== typeFilter) || (row.type !== 'FUEL' && row.type !== 'REPAIR')) {
       throw new NotFoundException('Car expense not found');
     }
@@ -1596,22 +1588,28 @@ export class FleetService {
     if (!why) {
       throw new BadRequestException('A reason is required to delete this entry - it is kept in the audit log');
     }
-    await this.prisma.carExpense.delete({ where: { id } });
     const action = row.type === 'REPAIR' ? 'VEHICLE_REPAIR_DELETED' : 'VEHICLE_FUEL_DELETED';
-    await this.audit.log({
-      userId: actor.userId, username: actor.username,
-      action, module: 'FLEET', recordId: id,
-      oldValue: {
-        vehicleId: row.vehicleId,
-        expenseDate: row.expenseDate,
-        amount: Number(row.amount),
-        litres: row.litres != null ? Number(row.litres) : null,
-        odometerKm: row.odometerKm ?? null,
-        description: row.description ?? null,
-        type: row.type,
-      },
-      newValue: { reason: why },
-      severity: 'WARNING',
+    // P1-1: row delete and its audit entry commit together or not at all
+    await this.prisma.$transaction(async (tx: any) => {
+      await tx.carExpense.delete({ where: { id } });
+      await this.audit.log({
+        userId: actor.userId, username: actor.username,
+        action, module: 'FLEET', recordId: id,
+        oldValue: {
+          vehicleId: row.vehicleId,
+          vehicleNo: row.vehicle?.vehicleNo ?? null,
+          kind: row.type,
+          pettyCashCode: pcCodeInDescription(row.description),
+          expenseDate: row.expenseDate,
+          amount: Number(row.amount),
+          litres: row.litres != null ? Number(row.litres) : null,
+          odometerKm: row.odometerKm ?? null,
+          description: row.description ?? null,
+          type: row.type,
+        },
+        newValue: { reason: why },
+        severity: 'WARNING',
+      }, tx, { rethrow: true });
     });
     return { success: true };
   }

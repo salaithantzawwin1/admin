@@ -526,6 +526,18 @@ export class SpendingService {
       return out;
     });
 
+    // P1-3: the vehicle record written by this entry, so fuel and repair can be
+    // told apart in the audit log (old fuelVehicleNo/fuelLitres keys stay).
+    const ve = result.vehicleExpense;
+    const auditVehicleExpense = ve
+      ? {
+          kind: vehicleExpense?.kind ?? ve.type ?? null,
+          vehicleNo: vehicle?.vehicleNo ?? null,
+          odometerKm: vehicleExpense?.odometerKm ?? ve.odometerKm ?? null,
+          litres: vehicleExpense?.kind === 'FUEL' && vehicleExpense.litres != null ? Number(vehicleExpense.litres) : null,
+        }
+      : null;
+
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'SPEND_ENTRY_CREATED', module: 'ADMINISTRATION', recordId: result.pettyCash?.id ?? asset?.id ?? 'n/a',
@@ -534,6 +546,7 @@ export class SpendingService {
         costKind: amount > 0 && !stockLines.length ? costKind : null,
         maintenanceCode: mrcCode, stock: result.stock, purchases: result.purchases,
         fuelVehicleNo: vehicle?.vehicleNo ?? null, fuelLitres: vehicleExpense?.litres ?? null,
+        vehicleExpense: auditVehicleExpense,
         description: data.description ?? null,
       },
     });

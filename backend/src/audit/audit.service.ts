@@ -21,8 +21,11 @@ export class AuditService {
 
   constructor(private prisma: PrismaService) {}
 
-  /** Append-only: creates an audit record. Never updates or deletes. */
-  async log(entry: AuditEntry, client?: any) {
+  /** Append-only: creates an audit record. Never updates or deletes.
+   *  Pass `{ rethrow: true }` when the caller runs inside a transaction: a
+   *  failed audit write then rolls the transaction back instead of leaving an
+   *  unaudited change behind. */
+  async log(entry: AuditEntry, client?: any, opts?: { rethrow?: boolean }) {
     try {
       // Entries written from services have no request object; the context
       // middleware carries the caller's address so the trail is complete.
@@ -45,6 +48,7 @@ export class AuditService {
     } catch (e) {
       // audit must never break the main flow, but must be visible in logs
       this.logger.error(`Failed to write audit log: ${e}`);
+      if (opts?.rethrow) throw e;
     }
   }
 }
