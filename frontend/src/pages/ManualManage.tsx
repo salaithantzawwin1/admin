@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { MouseEvent as ReactMouseEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { Badge, Button, Card, Empty, Input, PageHeader } from '../components/ui';
@@ -64,6 +66,9 @@ export default function ManualManage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [q, setQ] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'stale'>('all');
+  const [menu, setMenu] = useState<{ row: Row; siblings: Row[]; x: number; y: number } | null>(null);
 
   const [adding, setAdding] = useState<{ parentId: string | null } | null>(null);
   const [newTitleEn, setNewTitleEn] = useState('');
@@ -96,7 +101,54 @@ export default function ManualManage() {
 
   useEffect(load, [load]);
 
+  useEffect(() => {
+    if (!menu) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && t.closest('[data-row-menu]')) return;
+      setMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenu(null);
+    };
+    const onScroll = () => setMenu(null);
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onScroll);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onScroll);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [menu]);
+
   const chapters = rows.filter((r) => !r.parentId).sort(byOrder);
+
+  const query = q.trim().toLowerCase();
+  const matchesText = (r: Row) =>
+    !query ||
+    titleOf(r).toLowerCase().includes(query) ||
+    r.titleEn.toLowerCase().includes(query) ||
+    (r.titleMm ?? '').toLowerCase().includes(query);
+  const matchesStatus = (r: Row) =>
+    statusFilter === 'all' ||
+    (statusFilter === 'published' ? r.status === 'PUBLISHED' : isStale(r.lastCheckedAt));
+  const filtersActive = query.length > 0 || statusFilter !== 'all';
+  const visibleChapters = chapters
+    .map((chapter) => {
+      const allPages = rows.filter((r) => r.parentId === chapter.id).sort(byOrder);
+      const chapterTextMatch = matchesText(chapter);
+      const pages = allPages.filter((p) => (chapterTextMatch || matchesText(p)) && matchesStatus(p));
+      const include = (chapterTextMatch && matchesStatus(chapter)) || pages.length > 0;
+      return { chapter, allPages, pages, include };
+    })
+    .filter((x) => x.include);
+  const clearFilters = () => {
+    setQ('');
+    setStatusFilter('all');
+  };
 
   const openAdd = (parentId: string | null) => {
     setNewTitleEn('');
@@ -214,46 +266,68 @@ export default function ManualManage() {
     }
   };
 
-  const rowActions = (row: Row, siblings: Row[]) => {
-    const at = siblings.findIndex((s) => s.id === row.id);
+  const openRowMenu = (e: ReactMouseEvent<HTMLButtonElement>, row: Row, siblings: Row[]) => {
+    e.stopPropagation();
+    if (menu?.row.id === row.id) {
+      setMenu(null);
+      return;
+    }
+    const r = e.currentTarget.getBoundingClientRect();
+    const width = 192;
+    const x = Math.max(8, Math.min(window.innerWidth - width - 8, r.right - width));
+    const y = Math.max(8, Math.min(r.bottom + 4, window.innerHeight - 190));
+    setMenu({ row, siblings, x, y });
+  };
+
+  const rowMenuButton = (row: Row, siblings: Row[]) => {
+    const open = menu?.row.id === row.id;
     return (
-      // Two clusters: reorder (icon pair) then the row actions, so the
-      // destructive button never sits next to a small arrow.
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <div className="inline-flex overflow-hidden rounded-lg border border-gray-200 bg-white" role="group" aria-label="Reorder">
-          <button
-            type="button"
-            title="Move up"
-            aria-label={`Move ${row.titleEn} up`}
-            disabled={busy || at <= 0}
-            onClick={() => move(row, 'up')}
-            className="min-h-[36px] min-w-[36px] px-2.5 py-2 text-base text-gray-600 hover:bg-gray-100 disabled:opacity-30"
-          >
-            ↑
-          </button>
-          <button
-            type="button"
-            title="Move down"
-            aria-label={`Move ${row.titleEn} down`}
-            disabled={busy || at < 0 || at >= siblings.length - 1}
-            onClick={() => move(row, 'down')}
-            className="min-h-[36px] min-w-[36px] border-l border-gray-200 px-2.5 py-2 text-base text-gray-600 hover:bg-gray-100 disabled:opacity-30"
-          >
-            ↓
-          </button>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button onClick={() => setEditing(row.slug)}>
-            Edit
-          </Button>
-          <Button variant="ghost" onClick={() => void markChecked(row)} disabled={busy}>
-            Reviewed
-          </Button>
-          <Button variant="danger" onClick={() => setDeleting(row)}>
-            Delete
-          </Button>
-        </div>
+      <div className="relative" data-row-menu>
+        <button
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-label={`More actions for ${titleOf(row)}`}
+          title="More actions"
+          onClick={(e) => openRowMenu(e, row, siblings)}
+          className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 bg-white text-lg leading-none text-gray-600 transition-colors hover:bg-gray-50"
+        >
+          ⋯
+        </button>
       </div>
+    );
+  };
+
+  const menuItemCls =
+    'flex min-h-[36px] w-full items-center gap-2 px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40';
+
+  const renderRowMenu = () => {
+    if (!menu) return null;
+    const { row, siblings, x, y } = menu;
+    const at = siblings.findIndex((s) => s.id === row.id);
+    return createPortal(
+      <div
+        role="menu"
+        data-row-menu
+        aria-label={`Actions for ${titleOf(row)}`}
+        style={{ position: 'fixed', left: x, top: y, width: 192, zIndex: 60 }}
+        className="rounded-lg border border-gray-200 bg-white py-1 shadow-lg"
+      >
+        <button type="button" role="menuitem" disabled={busy} onClick={() => { setMenu(null); void markChecked(row); }} className={menuItemCls}>
+          ✓ Mark reviewed
+        </button>
+        <button type="button" role="menuitem" disabled={busy || at <= 0} onClick={() => { setMenu(null); void move(row, 'up'); }} className={menuItemCls}>
+          ↑ Move up
+        </button>
+        <button type="button" role="menuitem" disabled={busy || at < 0 || at >= siblings.length - 1} onClick={() => { setMenu(null); void move(row, 'down'); }} className={menuItemCls}>
+          ↓ Move down
+        </button>
+        <div className="my-1 border-t border-gray-100" />
+        <button type="button" role="menuitem" onClick={() => { setMenu(null); setDeleting(row); }} className={`${menuItemCls} font-medium text-red-600 hover:bg-red-50`}>
+          🗑 Delete
+        </button>
+      </div>,
+      document.body,
     );
   };
 
@@ -277,16 +351,69 @@ export default function ManualManage() {
 
       {error && <div className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
 
+      {!loading && chapters.length > 0 && (
+        <Card className="mb-3 p-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative w-full sm:max-w-xs">
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400" aria-hidden="true">🔍</span>
+              <Input
+                type="search"
+                aria-label="Search chapters and pages"
+                placeholder="Search chapters or pages…"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                className="!pl-9"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-lg bg-gray-100 p-1 text-xs font-medium" role="group" aria-label="Filter by status">
+                {([['all', 'All'], ['published', 'Published'], ['stale', 'Stale']] as const).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={statusFilter === value}
+                    onClick={() => setStatusFilter(value)}
+                    className={`min-h-[32px] rounded-md px-3 py-1 transition-colors ${statusFilter === value ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {filtersActive && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="min-h-[32px] rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+        </Card>
+      )}
+
       {loading ? (
         <Card className="p-8 text-center text-sm text-gray-400">Loading…</Card>
       ) : chapters.length === 0 ? (
         <Card className="p-6">
-          <Empty label="No manual yet — click + New chapter to start" />
+          <Empty label="No manual yet" />
+          <div className="flex justify-center pb-4">
+            <Button onClick={() => openAdd(null)}>+ New chapter</Button>
+          </div>
+        </Card>
+      ) : visibleChapters.length === 0 ? (
+        <Card className="p-6">
+          <Empty label="No chapters or pages match your search." />
+          <div className="flex justify-center pb-4">
+            <Button variant="ghost" onClick={clearFilters}>
+              Clear search and filters
+            </Button>
+          </div>
         </Card>
       ) : (
         <div className="space-y-3">
-          {chapters.map((chapter) => {
-            const pages = rows.filter((r) => r.parentId === chapter.id).sort(byOrder);
+          {visibleChapters.map(({ chapter, allPages, pages }) => {
             return (
               <Card key={chapter.id} className="p-0">
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-gray-100 px-3 py-2.5">
@@ -298,7 +425,9 @@ export default function ManualManage() {
                     <Badge color={chapter.status === 'PUBLISHED' ? 'green' : 'gray'}>
                       {chapter.status === 'PUBLISHED' ? 'Published' : 'Draft'}
                     </Badge>
-                    {isStale(chapter.lastCheckedAt) && <Badge color="yellow">Stale</Badge>}
+                    {isStale(chapter.lastCheckedAt) && (
+                      <Badge color="yellow" title="Not checked for more than 6 months">Stale</Badge>
+                    )}
                     {feedbackTotal(chapter) > 0 && (
                       <span className="whitespace-nowrap text-xs text-gray-500" title="Reader feedback">👍 {chapter.feedbackHelpful ?? 0} · 👎 {chapter.feedbackNotHelpful ?? 0}</span>
                     )}
@@ -314,15 +443,29 @@ export default function ManualManage() {
                   </div>
                   {/* phone: actions take their own full-width line so the card never scrolls sideways */}
                   <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2 sm:w-auto">
-                    {rowActions(chapter, chapters)}
+                    <Button onClick={() => setEditing(chapter.slug)}>Edit</Button>
                     <Button variant="ghost" onClick={() => openAdd(chapter.id)}>
                       + Page
                     </Button>
+                    {rowMenuButton(chapter, chapters)}
                   </div>
                 </div>
 
                 {pages.length === 0 ? (
-                  <div className="px-3 py-3 text-xs text-gray-400">No pages in this chapter yet</div>
+                  allPages.length === 0 ? (
+                    <div className="flex flex-wrap items-center gap-1.5 px-3 py-3 text-xs text-gray-500">
+                      <span>No pages yet —</span>
+                      <button
+                        type="button"
+                        onClick={() => openAdd(chapter.id)}
+                        className="font-medium text-blue-600 hover:underline"
+                      >
+                        + Add first page
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="px-3 py-3 text-xs text-gray-500">No pages match the current search or filter.</div>
+                  )
                 ) : (
                   <ul className="divide-y divide-gray-50">
                     {pages.map((page) => (
@@ -335,7 +478,9 @@ export default function ManualManage() {
                           <Badge color={page.status === 'PUBLISHED' ? 'green' : 'gray'}>
                             {page.status === 'PUBLISHED' ? 'Published' : 'Draft'}
                           </Badge>
-                          {isStale(page.lastCheckedAt) && <Badge color="yellow">Stale</Badge>}
+                          {isStale(page.lastCheckedAt) && (
+                            <Badge color="yellow" title="Not checked for more than 6 months">Stale</Badge>
+                          )}
                           {feedbackTotal(page) > 0 && (
                             <span className="whitespace-nowrap text-xs text-gray-500" title="Reader feedback">👍 {page.feedbackHelpful ?? 0} · 👎 {page.feedbackNotHelpful ?? 0}</span>
                           )}
@@ -349,7 +494,10 @@ export default function ManualManage() {
                             💬 {(page.feedbackNotHelpful ?? 0) > 0 ? `Issues ${page.feedbackNotHelpful}` : 'Feedback +'}
                           </button>
                         </div>
-                        {rowActions(page, pages)}
+                        <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2 sm:w-auto">
+                          <Button onClick={() => setEditing(page.slug)}>Edit</Button>
+                          {rowMenuButton(page, pages)}
+                        </div>
                       </li>
                     ))}
                   </ul>
@@ -526,6 +674,8 @@ export default function ManualManage() {
           onClose={() => setDeleting(null)}
         />
       )}
+
+      {renderRowMenu()}
     </div>
   );
 }
