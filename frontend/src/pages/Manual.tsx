@@ -379,8 +379,9 @@ export default function Manual() {
 
   return (
     <div>
-      <div className={tocCollapsed ? 'rounded-xl bg-white/95 lg:sticky lg:top-3 lg:z-30 lg:p-2 lg:shadow-sm lg:ring-1 lg:ring-gray-200 print:hidden' : 'print:hidden'}>
+      <div className={tocCollapsed ? 'mb-4 rounded-xl border border-gray-200/80 bg-white/95 lg:sticky lg:top-3 lg:z-30 lg:px-4 lg:py-3 lg:shadow-card print:hidden' : 'mb-4 print:hidden'}>
         <PageHeader
+          className="mb-3"
           title="User Manual"
           subtitle={`AMS အသုံးပြုနည်း လမ်းညွှန် · ${flat.length} မျက်နှာ`}
           actions={
@@ -399,17 +400,17 @@ export default function Manual() {
             </>
           }
         />
-        <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 print:hidden">
+        <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 print:hidden">
           {pageIndex >= 0 && flat.length > 0 ? (
             <span className="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600" aria-label={`Page ${pageIndex + 1} of ${flat.length}`}>
               📄 {pageIndex + 1} / {flat.length}
             </span>
           ) : null}
-          <span className="hidden text-[11px] text-gray-400 sm:inline" title="Keyboard shortcuts">
-            Shortcuts: <kbd className="rounded border border-gray-200 bg-white px-1 font-sans">/</kbd> search · <kbd className="rounded border border-gray-200 bg-white px-1 font-sans">[</kbd> TOC · <kbd className="rounded border border-gray-200 bg-white px-1 font-sans">←</kbd><kbd className="rounded border border-gray-200 bg-white px-1 font-sans">→</kbd> page
+          <span className="hidden text-[11px] text-gray-500 sm:inline" title="Keyboard shortcuts">
+            Shortcuts: <kbd className="rounded border border-gray-300 bg-white px-1 font-sans">/</kbd> search · <kbd className="rounded border border-gray-300 bg-white px-1 font-sans">[</kbd> TOC · <kbd className="rounded border border-gray-300 bg-white px-1 font-sans">←</kbd><kbd className="rounded border border-gray-300 bg-white px-1 font-sans">→</kbd> page
           </span>
         </div>
-        <div className="mb-4 flex items-center gap-2">
+        <div className="flex items-center gap-2">
           {tocCollapsed && (
             <button
               type="button"
@@ -417,7 +418,7 @@ export default function Manual() {
               aria-expanded={false}
               aria-label="အခန်းစာရင်းကို ဖွင့်ရန်"
               title="အခန်းစာရင်း ဖွင့်ရန် ( [ ခလုတ် )"
-              className="hidden shrink-0 items-center gap-1.5 rounded-lg border border-amber-400 bg-gold px-2.5 py-2 text-xs font-bold text-gray-900 shadow-sm transition-shadow hover:shadow lg:flex"
+              className="hidden h-[38px] shrink-0 items-center gap-1.5 rounded-lg border border-amber-400 bg-gold px-3 text-xs font-bold text-gray-900 shadow-sm transition hover:bg-gold-light hover:shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 lg:flex"
             >
               <span className="text-sm leading-none">▶</span>
               <span>TOC</span>

@@ -2,9 +2,9 @@ import type { CSSProperties } from "react";
 import { ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode }) {
+export function PageHeader({ title, subtitle, actions, className = 'mb-5' }: { title: string; subtitle?: string; actions?: ReactNode; className?: string }) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+    <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${className}`}>
       <div className="min-w-0">
         <h1 className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight">{title}</h1>
         {subtitle && <p className="text-sm text-gray-500 mt-0.5">{subtitle}</p>}
