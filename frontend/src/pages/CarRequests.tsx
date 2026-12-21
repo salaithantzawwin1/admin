@@ -244,6 +244,8 @@ interface Handover {
   generatedAt: string;
 }
 
+type OdoFilter = 'recent' | 'older' | null;
+
 export default function CarRequests() {
   // active tab lives in the URL (?tab=requests) so refresh / back / shared links keep it
   const [searchParams, setSearchParams] = useSearchParams();
@@ -251,7 +253,10 @@ export default function CarRequests() {
   const tab: CarTab =
     tabParam === 'requests' || tabParam === 'handover' || tabParam === 'usage' ? tabParam : 'availability';
   const setTab = (t: CarTab) => setSearchParams(t === 'availability' ? {} : { tab: t }, { replace: false });
-  const odometerIssueFromUrl = searchParams.get('odometerIssue') === '1';
+  const odometerIssueFromUrl: OdoFilter =
+    searchParams.get('odometerIssue') === 'older' ? 'older'
+    : (searchParams.get('odometerIssue') === '1' || searchParams.get('odometerIssue') === 'true') ? 'recent'
+    : null;
   const [rows, setRows] = useState<RequestRow[]>([]);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
@@ -260,6 +265,7 @@ export default function CarRequests() {
   // cars, not document numbers.
   const [qInput, setQInput] = useState('');
   const [filters, setFilters] = useState({ q: '', departmentId: '', driverId: '', odometerIssue: odometerIssueFromUrl });
+  const [odoIssueCounts, setOdoIssueCounts] = useState<{ recent: number; older: number } | null>(null);
   const [deptOptions, setDeptOptions] = useState<{ id: string; name: string }[]>([]);
   const [driverOptions, setDriverOptions] = useState<{ id: string; name: string }[]>([]);
   const [queue, setQueue] = useState<QueueRow[]>([]);
@@ -292,7 +298,8 @@ export default function CarRequests() {
     if (filters.q) fq.set('q', filters.q);
     if (filters.departmentId) fq.set('departmentId', filters.departmentId);
     if (filters.driverId) fq.set('driverId', filters.driverId);
-    if (filters.odometerIssue) fq.set('odometerIssue', '1');
+    if (filters.odometerIssue === 'recent') fq.set('odometerIssue', '1');
+    else if (filters.odometerIssue === 'older') fq.set('odometerIssue', 'older');
     const filterQs = fq.toString();
     api<{ items: RequestRow[]; total: number }>(
       `/requests?page=${page}&pageSize=${CAR_PAGE_SIZE}&docType=CAR_REQUEST${canAssign ? '' : '&scope=mine'}${filterQs ? `&${filterQs}` : ''}`,
@@ -309,6 +316,11 @@ export default function CarRequests() {
     // optional manager ack — the backend returns rows only for the requester's
     // department manager, so an empty list renders nothing for everyone else
     api<ManagerAckRow[]>('/cars/manager-acks/pending').then((v) => { if (still()) setAcks(v); }).catch(() => { if (still()) setAcks([]); });
+    if (canAssign) {
+      api<{ count: number; olderCount?: number }>('/cars/odometer-issues/car')
+        .then((r) => { if (still()) setOdoIssueCounts({ recent: r.count, older: r.olderCount ?? 0 }); })
+        .catch(() => { if (still()) setOdoIssueCounts(null); });
+    }
     if (canAssign && canSeeFleet) {
       api<QueueRow[]>('/cars/requests/approved-unassigned')
         .then((v) => { if (still()) setQueue(v); })
@@ -357,18 +369,20 @@ export default function CarRequests() {
   const pastQueue = queue.filter((q) => q.carRequest && new Date(q.carRequest.endDate).getTime() < now);
   const pageCount = Math.max(1, Math.ceil(total / CAR_PAGE_SIZE));
 
-  const toggleOdometerIssue = (next: boolean) => {
+  const toggleOdometerIssue = (bucket: 'recent' | 'older') => {
+    const next: OdoFilter = filters.odometerIssue === bucket ? null : bucket;
     setFilters((f) => ({ ...f, odometerIssue: next }));
     setPage(1);
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set('tab', 'requests');
-    if (next) nextParams.set('odometerIssue', '1');
+    if (next === 'recent') nextParams.set('odometerIssue', '1');
+    else if (next === 'older') nextParams.set('odometerIssue', 'older');
     else nextParams.delete('odometerIssue');
     setSearchParams(nextParams, { replace: false });
   };
   const clearRequestFilters = () => {
     setQInput('');
-    setFilters({ q: '', departmentId: '', driverId: '', odometerIssue: false });
+    setFilters({ q: '', departmentId: '', driverId: '', odometerIssue: null });
     setPage(1);
     if (searchParams.get('odometerIssue')) {
       const nextParams = new URLSearchParams(searchParams);
@@ -699,13 +713,22 @@ export default function CarRequests() {
             )}
             <button
               type="button"
-              onClick={() => toggleOdometerIssue(!filters.odometerIssue)}
-              aria-pressed={filters.odometerIssue}
-              title="Car trips with missing or rejected odometer readings"
-              className={`inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-lg border text-sm font-medium whitespace-nowrap transition-colors ${filters.odometerIssue ? 'border-red-300 bg-red-50 text-red-700 hover:bg-red-100' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}
+              onClick={() => toggleOdometerIssue('recent')}
+              aria-pressed={filters.odometerIssue === 'recent'}
+              title="Car trips with missing or rejected odometer readings in the last 30 days"
+              className={`inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-lg border text-sm font-medium whitespace-nowrap transition-colors ${filters.odometerIssue === 'recent' ? 'border-red-300 bg-red-50 text-red-700 hover:bg-red-100' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}
             >
               <NavGlyph name="gauge" className="w-4 h-4 shrink-0" />
-              <span>Odometer issues</span>
+              <span>Odometer issues{odoIssueCounts ? ` (${odoIssueCounts.recent})` : ''}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleOdometerIssue('older')}
+              aria-pressed={filters.odometerIssue === 'older'}
+              title="Car trips with missing or rejected odometer readings older than 30 days"
+              className={`inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-lg border text-sm font-medium whitespace-nowrap transition-colors ${filters.odometerIssue === 'older' ? 'border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}
+            >
+              <span>Older issues{odoIssueCounts ? ` (${odoIssueCounts.older})` : ''}</span>
             </button>
             {(filters.q || filters.departmentId || filters.driverId || filters.odometerIssue) && (
               <button
@@ -733,7 +756,7 @@ export default function CarRequests() {
             {rows.length === 0 && (
               <tr>
                 <td colSpan={canAssign ? 6 : 5}>
-                  <Empty label={filters.odometerIssue ? 'No car requests with odometer issues' : filters.q || filters.departmentId || filters.driverId ? 'No requests match this search' : 'No car requests yet'} />
+                  <Empty label={filters.odometerIssue === 'recent' ? `No car requests with odometer issues in the last 30 days${odoIssueCounts?.older ? ` — see Older issues (${odoIssueCounts.older})` : ''}` : filters.odometerIssue === 'older' ? 'No car requests with older odometer issues' : filters.q || filters.departmentId || filters.driverId ? 'No requests match this search' : 'No car requests yet'} />
                 </td>
               </tr>
             )}

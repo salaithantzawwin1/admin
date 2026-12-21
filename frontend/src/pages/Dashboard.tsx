@@ -35,7 +35,9 @@ export default function Dashboard() {
   const [inboxCount, setInboxCount] = useState<number | null>(null);
   const [carQueueCount, setCarQueueCount] = useState<number | null>(null);
   const [carOdoIssueCount, setCarOdoIssueCount] = useState<number | null>(null);
+  const [carOdoOlderCount, setCarOdoOlderCount] = useState<number | null>(null);
   const [ferryOdoIssueCount, setFerryOdoIssueCount] = useState<number | null>(null);
+  const [ferryOdoOlderCount, setFerryOdoOlderCount] = useState<number | null>(null);
   const [roomQueueCount, setRoomQueueCount] = useState<number | null>(null);
   const [docAlertCount, setDocAlertCount] = useState<number | null>(null);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
@@ -63,14 +65,14 @@ export default function Dashboard() {
         .catch(() => { if (still()) setCarQueueCount(null); });
     }
     if (hasPermission('cars.assign')) {
-      api<{ count: number }>('/cars/odometer-issues/car')
-        .then((r) => { if (still()) setCarOdoIssueCount(r.count); })
-        .catch(() => { if (still()) setCarOdoIssueCount(null); });
+      api<{ count: number; olderCount: number }>('/cars/odometer-issues/car')
+        .then((r) => { if (still()) { setCarOdoIssueCount(r.count); setCarOdoOlderCount(r.olderCount ?? 0); } })
+        .catch(() => { if (still()) { setCarOdoIssueCount(null); setCarOdoOlderCount(null); } });
     }
     if (hasPermission('ferry.manage')) {
-      api<{ count: number }>('/cars/odometer-issues/ferry')
-        .then((r) => { if (still()) setFerryOdoIssueCount(r.count); })
-        .catch(() => { if (still()) setFerryOdoIssueCount(null); });
+      api<{ count: number; olderCount: number }>('/cars/odometer-issues/ferry')
+        .then((r) => { if (still()) { setFerryOdoIssueCount(r.count); setFerryOdoOlderCount(r.olderCount ?? 0); } })
+        .catch(() => { if (still()) { setFerryOdoIssueCount(null); setFerryOdoOlderCount(null); } });
     }
     if (hasPermission('meeting-rooms.assign')) {
       api<unknown[]>('/meeting-rooms/requests/approved-unassigned')
@@ -145,8 +147,8 @@ export default function Dashboard() {
             </Link>
           )}
           {canAssign && (
-            <Link to="/car-requests?tab=requests&odometerIssue=1" className="block">
-              <Card className={`p-5 transition-colors h-full ${carOdoIssueCount ? 'border-red-300 bg-red-50/40 hover:border-red-400' : 'hover:border-blue-300'}`}>
+            <Card className={`p-5 transition-colors h-full ${carOdoIssueCount ? 'border-red-300 bg-red-50/40' : 'hover:border-blue-300'}`}>
+              <Link to="/car-requests?tab=requests&odometerIssue=1" className="block">
                 <div className="flex items-start justify-between gap-2">
                   <div className="text-sm text-gray-500 flex items-center gap-1.5">
                     <NavGlyph name="gauge" className="w-4 h-4 shrink-0" />
@@ -155,9 +157,14 @@ export default function Dashboard() {
                   {!!carOdoIssueCount && <Badge color="red">Needs attention</Badge>}
                 </div>
                 <div className={`text-2xl font-bold mt-1 ${carOdoIssueCount ? 'text-red-700' : 'text-gray-800'}`}>{carOdoIssueCount ?? '—'}</div>
-                <div className="text-xs text-gray-400 mt-2">Missing or rejected odometer readings →</div>
-              </Card>
-            </Link>
+                <div className="text-xs text-gray-400 mt-2">Last 30 days — missing or rejected odometer readings →</div>
+              </Link>
+              {!!carOdoOlderCount && (
+                <Link to="/car-requests?tab=requests&odometerIssue=older" className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-amber-700 hover:underline">
+                  Older issues: {carOdoOlderCount} →
+                </Link>
+              )}
+            </Card>
           )}
           {canSeeFerry && (
             <Link to="/fleet?tab=ferry" className="block">
@@ -170,7 +177,10 @@ export default function Dashboard() {
                   {!!ferryOdoIssueCount && <Badge color="red">Needs attention</Badge>}
                 </div>
                 <div className={`text-2xl font-bold mt-1 ${ferryOdoIssueCount ? 'text-red-700' : 'text-gray-800'}`}>{ferryOdoIssueCount ?? '—'}</div>
-                <div className="text-xs text-gray-400 mt-2">Missing or rejected odometer readings →</div>
+                <div className="text-xs text-gray-400 mt-2">Last 30 days — missing or rejected odometer readings →</div>
+                {!!ferryOdoOlderCount && (
+                  <div className="text-xs text-amber-700 mt-1">Older issues: {ferryOdoOlderCount}</div>
+                )}
               </Card>
             </Link>
           )}

@@ -562,12 +562,17 @@ export class WorkflowService {
     return updated;
   }
 
-  /** Car trips the Dashboard counts as unresolved odometer issues (same rules as OdometerIssuesService). */
-  private async carOdometerIssueRequestIds(): Promise<string[]> {
+  /** Car trips the Dashboard counts as unresolved odometer issues (same rules as OdometerIssuesService),
+   *  limited to the recent (last 30 days) or older bucket. */
+  private async carOdometerIssueRequestIds(bucket: 'recent' | 'older'): Promise<string[]> {
+    const dateFilter = bucket === 'older'
+      ? Prisma.sql`AND COALESCE(a."endOdoAt", a."driverBackAtOfficeAt", cr."endDate", a."assignedAt", r."createdAt") < NOW() - INTERVAL '30 days'`
+      : Prisma.sql`AND COALESCE(a."endOdoAt", a."driverBackAtOfficeAt", cr."endDate", a."assignedAt", r."createdAt") >= NOW() - INTERVAL '30 days'`;
     const rows = await this.prisma.$queryRaw<Array<{ requestId: string }>>`
       SELECT DISTINCT a."requestId"::text AS "requestId"
       FROM car_assignments a
       JOIN request_documents r ON r.id = a."requestId"
+      LEFT JOIN car_requests cr ON cr."requestId" = a."requestId"
       WHERE r."docType" = 'CAR_REQUEST'
         AND (
           (r.status = 'COMPLETED' AND (a."startOdoKm" IS NULL OR a."endOdoKm" IS NULL))
@@ -588,11 +593,12 @@ export class WorkflowService {
               )
           )
         )
+        ${dateFilter}
     `;
     return rows.map((r) => r.requestId);
   }
 
-  async list(params: { page: number; pageSize: number; status?: string; mine?: boolean; dept?: boolean; docType?: string; archived?: string; q?: string; departmentId?: string; driverId?: string; odometerIssue?: boolean }, actor: Actor) {
+  async list(params: { page: number; pageSize: number; status?: string; mine?: boolean; dept?: boolean; docType?: string; archived?: string; q?: string; departmentId?: string; driverId?: string; odometerIssue?: boolean | 'recent' | 'older' }, actor: Actor) {
     const where: Prisma.RequestDocumentWhereInput = {};
     if (params.mine) where.requesterId = actor.userId;
     if (params.status) where.status = params.status as WorkflowStatus;
@@ -642,10 +648,12 @@ export class WorkflowService {
       where.AND = Array.isArray(where.AND) ? [...where.AND, driverClause] : driverClause;
     }
     // Dashboard car-trip odometer alert: limited to the same trips the card counts.
-    // A non-car list cannot match the car-only issue rule.
+    // A non-car list cannot match the car-only issue rule. 'recent' covers only
+    // the last 30 days; 'older' covers the rest.
     if (params.odometerIssue) {
+      const bucket = params.odometerIssue === 'older' ? 'older' : 'recent';
       const issueClause = params.docType === 'CAR_REQUEST'
-        ? { id: { in: await this.carOdometerIssueRequestIds() } }
+        ? { id: { in: await this.carOdometerIssueRequestIds(bucket) } }
         : { id: { in: [] as string[] } };
       where.AND = Array.isArray(where.AND) ? [...where.AND, issueClause] : where.AND ? [where.AND, issueClause] : issueClause;
     }

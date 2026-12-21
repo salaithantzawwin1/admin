@@ -40,7 +40,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 // The deploy gate sets MINE_DB_REQUIRED=1 for full runs; keep the same
 // fail-closed switch so this real-DB suite cannot silently skip there.
 const DB_REQUIRED = process.env.MINE_DB_REQUIRED === '1';
-const EXPECTED_TESTS = 7;
+const EXPECTED_TESTS = 8;
 
 const U = '00000000-0000-4000-8000-00000000c001';
 const V = '00000000-0000-4000-8000-00000000c002';
@@ -180,22 +180,22 @@ async function main() {
     return;
   }
 
-  const doc = async (id: string, status: string) => {
+  const doc = async (id: string, status: string, daysAgo = 0) => {
     docs.push(id);
     await client.$executeRawUnsafe(
-      `INSERT INTO request_documents (id, "docNumber", "docType", title, status, "requesterId", "updatedAt")
-       VALUES ('${id}', 'ODO-TEST-${id.slice(-4)}', 'CAR_REQUEST', 'Odo test', '${status}', '${U}', now())`,
+      `INSERT INTO request_documents (id, "docNumber", "docType", title, status, "requesterId", "createdAt", "updatedAt")
+       VALUES ('${id}', 'ODO-TEST-${id.slice(-4)}', 'CAR_REQUEST', 'Odo test', '${status}', '${U}', now() - interval '${daysAgo} days', now())`,
     );
   };
   const assign = async (
     id: string,
     docId: string,
-    values: { start?: number | null; end?: number | null; pending?: string | null },
+    values: { start?: number | null; end?: number | null; pending?: string | null; assignedDaysAgo?: number },
   ) => {
     assignments.push(id);
     await client.$executeRawUnsafe(
-      `INSERT INTO car_assignments (id, "requestId", "vehicleId", "assignedById", "startOdoKm", "endOdoKm", "pendingOdoStage")
-       VALUES ('${id}', '${docId}', '${V}', '${U}', ${values.start ?? null}, ${values.end ?? null}, ${values.pending ? `'${values.pending}'` : 'null'})`,
+      `INSERT INTO car_assignments (id, "requestId", "vehicleId", "assignedById", "startOdoKm", "endOdoKm", "pendingOdoStage", "assignedAt")
+       VALUES ('${id}', '${docId}', '${V}', '${U}', ${values.start ?? null}, ${values.end ?? null}, ${values.pending ? `'${values.pending}'` : 'null'}, now() - interval '${values.assignedDaysAgo ?? 0} days')`,
     );
   };
   const audit = async (id: string, docId: string, action: string, stage: string, at: string) => {
@@ -213,12 +213,14 @@ async function main() {
       end?: number | null;
       rejectedStage?: string | null;
       resolvedAt?: string | null;
+      startedDaysAgo?: number;
+      endedDaysAgo?: number | null;
     },
   ) => {
     ferryIds.push(id);
     await client.$executeRawUnsafe(
-      `INSERT INTO ferry_trips (id, "driverId", "vehicleId", status, "startOdoKm", "endOdoKm", "rejectedOdoStage", "rejectedOdoResolvedAt", "updatedAt")
-       VALUES ('${id}', '${D}', '${V}', '${values.status}', ${values.start ?? null}, ${values.end ?? null}, ${values.rejectedStage ? `'${values.rejectedStage}'` : 'null'}, ${values.resolvedAt ? `'${values.resolvedAt}'` : 'null'}, now())`,
+      `INSERT INTO ferry_trips (id, "driverId", "vehicleId", status, "startedAt", "endedAt", "startOdoKm", "endOdoKm", "rejectedOdoStage", "rejectedOdoResolvedAt", "updatedAt")
+       VALUES ('${id}', '${D}', '${V}', '${values.status}', now() - interval '${values.startedDaysAgo ?? 0} days', ${values.endedDaysAgo == null ? 'null' : `now() - interval '${values.endedDaysAgo} days'`}, ${values.start ?? null}, ${values.end ?? null}, ${values.rejectedStage ? `'${values.rejectedStage}'` : 'null'}, ${values.resolvedAt ? `'${values.resolvedAt}'` : 'null'}, now())`,
     );
   };
 
@@ -253,33 +255,33 @@ async function main() {
        VALUES ('${D}', 'Odo Test Driver', now())`,
     );
 
-    // Car fixtures — expected issues: c101, c102, c103, c107, c109 = 5.
-    await doc('00000000-0000-4000-8000-00000000c101', 'COMPLETED');
-    await assign('00000000-0000-4000-8000-00000000c201', '00000000-0000-4000-8000-00000000c101', { start: null, end: 1000 });
-    await doc('00000000-0000-4000-8000-00000000c102', 'COMPLETED');
-    await assign('00000000-0000-4000-8000-00000000c202', '00000000-0000-4000-8000-00000000c102', { start: 1000, end: null });
-    await doc('00000000-0000-4000-8000-00000000c103', 'COMPLETED');
-    await assign('00000000-0000-4000-8000-00000000c203', '00000000-0000-4000-8000-00000000c103', { start: null, end: null });
-    await doc('00000000-0000-4000-8000-00000000c104', 'COMPLETED');
-    await assign('00000000-0000-4000-8000-00000000c204', '00000000-0000-4000-8000-00000000c104', { start: 1000, end: 1050 });
-    await doc('00000000-0000-4000-8000-00000000c105', 'CANCELLED');
-    await assign('00000000-0000-4000-8000-00000000c205', '00000000-0000-4000-8000-00000000c105', { start: null, end: null });
-    await doc('00000000-0000-4000-8000-00000000c106', 'IN_PROGRESS');
-    await assign('00000000-0000-4000-8000-00000000c206', '00000000-0000-4000-8000-00000000c106', { start: null, end: null });
-    await doc('00000000-0000-4000-8000-00000000c107', 'IN_PROGRESS');
-    await assign('00000000-0000-4000-8000-00000000c207', '00000000-0000-4000-8000-00000000c107', { start: null, end: null, pending: 'READY' });
-    await doc('00000000-0000-4000-8000-00000000c108', 'IN_PROGRESS');
-    await assign('00000000-0000-4000-8000-00000000c208', '00000000-0000-4000-8000-00000000c108', { start: 1000, end: 1050, pending: 'BACK' });
-    await doc('00000000-0000-4000-8000-00000000c109', 'IN_PROGRESS');
-    await assign('00000000-0000-4000-8000-00000000c209', '00000000-0000-4000-8000-00000000c109', { start: null, end: null });
+    // Car fixtures — expected issues: c101 (old), c102 (recent), c103 (old), c107 (recent), c109 (old).
+    await doc('00000000-0000-4000-8000-00000000c101', 'COMPLETED', 45);
+    await assign('00000000-0000-4000-8000-00000000c201', '00000000-0000-4000-8000-00000000c101', { start: null, end: 1000, assignedDaysAgo: 45 });
+    await doc('00000000-0000-4000-8000-00000000c102', 'COMPLETED', 5);
+    await assign('00000000-0000-4000-8000-00000000c202', '00000000-0000-4000-8000-00000000c102', { start: 1000, end: null, assignedDaysAgo: 5 });
+    await doc('00000000-0000-4000-8000-00000000c103', 'COMPLETED', 45);
+    await assign('00000000-0000-4000-8000-00000000c203', '00000000-0000-4000-8000-00000000c103', { start: null, end: null, assignedDaysAgo: 45 });
+    await doc('00000000-0000-4000-8000-00000000c104', 'COMPLETED', 5);
+    await assign('00000000-0000-4000-8000-00000000c204', '00000000-0000-4000-8000-00000000c104', { start: 1000, end: 1050, assignedDaysAgo: 5 });
+    await doc('00000000-0000-4000-8000-00000000c105', 'CANCELLED', 45);
+    await assign('00000000-0000-4000-8000-00000000c205', '00000000-0000-4000-8000-00000000c105', { start: null, end: null, assignedDaysAgo: 45 });
+    await doc('00000000-0000-4000-8000-00000000c106', 'IN_PROGRESS', 5);
+    await assign('00000000-0000-4000-8000-00000000c206', '00000000-0000-4000-8000-00000000c106', { start: null, end: null, assignedDaysAgo: 5 });
+    await doc('00000000-0000-4000-8000-00000000c107', 'IN_PROGRESS', 2);
+    await assign('00000000-0000-4000-8000-00000000c207', '00000000-0000-4000-8000-00000000c107', { start: null, end: null, pending: 'READY', assignedDaysAgo: 2 });
+    await doc('00000000-0000-4000-8000-00000000c108', 'IN_PROGRESS', 2);
+    await assign('00000000-0000-4000-8000-00000000c208', '00000000-0000-4000-8000-00000000c108', { start: 1000, end: 1050, pending: 'BACK', assignedDaysAgo: 2 });
+    await doc('00000000-0000-4000-8000-00000000c109', 'IN_PROGRESS', 40);
+    await assign('00000000-0000-4000-8000-00000000c209', '00000000-0000-4000-8000-00000000c109', { start: null, end: null, assignedDaysAgo: 40 });
     await audit('00000000-0000-4000-8000-00000000c309', '00000000-0000-4000-8000-00000000c109', 'CAR_ODOMETER_REJECTED', 'READY', '2026-12-01T00:00:00Z');
     await audit('00000000-0000-4000-8000-00000000c310', '00000000-0000-4000-8000-00000000c109', 'CAR_ODOMETER_REJECTED', 'READY', '2026-12-01T00:01:00Z');
-    await doc('00000000-0000-4000-8000-00000000c110', 'IN_PROGRESS');
-    await assign('00000000-0000-4000-8000-00000000c210', '00000000-0000-4000-8000-00000000c110', { start: null, end: null });
+    await doc('00000000-0000-4000-8000-00000000c110', 'IN_PROGRESS', 5);
+    await assign('00000000-0000-4000-8000-00000000c210', '00000000-0000-4000-8000-00000000c110', { start: null, end: null, assignedDaysAgo: 5 });
     await audit('00000000-0000-4000-8000-00000000c311', '00000000-0000-4000-8000-00000000c110', 'CAR_ODOMETER_REJECTED', 'READY', '2026-12-01T00:02:00Z');
     await audit('00000000-0000-4000-8000-00000000c312', '00000000-0000-4000-8000-00000000c110', 'CAR_ODOMETER_RECORDED', 'READY', '2026-12-01T00:03:00Z');
-    await doc('00000000-0000-4000-8000-00000000c111', 'IN_PROGRESS');
-    await assign('00000000-0000-4000-8000-00000000c211', '00000000-0000-4000-8000-00000000c111', { start: null, end: null });
+    await doc('00000000-0000-4000-8000-00000000c111', 'IN_PROGRESS', 5);
+    await assign('00000000-0000-4000-8000-00000000c211', '00000000-0000-4000-8000-00000000c111', { start: null, end: null, assignedDaysAgo: 5 });
     await audit('00000000-0000-4000-8000-00000000c313', '00000000-0000-4000-8000-00000000c111', 'CAR_ODOMETER_REJECTED', 'BACK', '2026-12-01T00:04:00Z');
     await audit('00000000-0000-4000-8000-00000000c314', '00000000-0000-4000-8000-00000000c111', 'CAR_ODOMETER_CORRECTED', 'BACK', '2026-12-01T00:05:00Z');
 
@@ -287,15 +289,15 @@ async function main() {
     // Only one OPEN trip per driver/vehicle is allowed by the schema; f405 is
     // the single OPEN row, and the unresolved-rejection case is CLOSED with
     // both readings present so it isolates the rejection rule.
-    await ferry('00000000-0000-4000-8000-00000000c401', { status: 'CLOSED', start: 1000, end: 1050 });
-    await ferry('00000000-0000-4000-8000-00000000c402', { status: 'CLOSED', start: 1000, end: null });
-    await ferry('00000000-0000-4000-8000-00000000c403', { status: 'CLOSED', start: null, end: 1050 });
-    await ferry('00000000-0000-4000-8000-00000000c404', { status: 'CANCELLED', start: null, end: null });
-    await ferry('00000000-0000-4000-8000-00000000c405', { status: 'OPEN', start: null, end: null });
-    await ferry('00000000-0000-4000-8000-00000000c407', { status: 'CLOSED', start: 1000, end: 1050, rejectedStage: 'END' });
-    await ferry('00000000-0000-4000-8000-00000000c408', { status: 'CLOSED', start: 1000, end: 1050, rejectedStage: 'END', resolvedAt: '2026-12-01T01:00:00Z' });
-    await ferry('00000000-0000-4000-8000-00000000c409', { status: 'CANCELLED', start: 1000, end: null, rejectedStage: 'END' });
-    await ferry('00000000-0000-4000-8000-00000000c410', { status: 'CLOSED', start: null, end: null });
+    await ferry('00000000-0000-4000-8000-00000000c401', { status: 'CLOSED', start: 1000, end: 1050, startedDaysAgo: 5, endedDaysAgo: 4 });
+    await ferry('00000000-0000-4000-8000-00000000c402', { status: 'CLOSED', start: 1000, end: null, startedDaysAgo: 6, endedDaysAgo: 5 });
+    await ferry('00000000-0000-4000-8000-00000000c403', { status: 'CLOSED', start: null, end: 1050, startedDaysAgo: 45, endedDaysAgo: 44 });
+    await ferry('00000000-0000-4000-8000-00000000c404', { status: 'CANCELLED', start: null, end: null, startedDaysAgo: 45, endedDaysAgo: 44 });
+    await ferry('00000000-0000-4000-8000-00000000c405', { status: 'OPEN', start: null, end: null, startedDaysAgo: 2, endedDaysAgo: null });
+    await ferry('00000000-0000-4000-8000-00000000c407', { status: 'CLOSED', start: 1000, end: 1050, rejectedStage: 'END', startedDaysAgo: 40, endedDaysAgo: 39 });
+    await ferry('00000000-0000-4000-8000-00000000c408', { status: 'CLOSED', start: 1000, end: 1050, rejectedStage: 'END', resolvedAt: '2026-12-01T01:00:00Z', startedDaysAgo: 5, endedDaysAgo: 4 });
+    await ferry('00000000-0000-4000-8000-00000000c409', { status: 'CANCELLED', start: 1000, end: null, rejectedStage: 'END', startedDaysAgo: 45, endedDaysAgo: 44 });
+    await ferry('00000000-0000-4000-8000-00000000c410', { status: 'CLOSED', start: null, end: null, startedDaysAgo: 50, endedDaysAgo: 49 });
 
     const carResult = await svc.carSummary();
     const ferryResult = await svc.ferrySummary();
@@ -307,26 +309,39 @@ async function main() {
       { log: noop } as any,
       { publish: () => undefined } as any,
     );
-    const listed = await wf.list(
-      { page: 1, pageSize: 10, docType: 'CAR_REQUEST', odometerIssue: true },
+    const listedRecent = await wf.list(
+      { page: 1, pageSize: 10, docType: 'CAR_REQUEST', odometerIssue: 'recent' },
+      { userId: U, username: 'odo-test' },
+    );
+    const listedOlder = await wf.list(
+      { page: 1, pageSize: 10, docType: 'CAR_REQUEST', odometerIssue: 'older' },
       { userId: U, username: 'odo-test' },
     );
 
-    await test('carSummary counts only unresolved car-trip odometer issues', () => {
-      assert.deepStrictEqual(carResult, { count: 5 });
+    await test('carSummary counts only unresolved car-trip odometer issues (recent + older)', () => {
+      assert.deepStrictEqual(carResult, { count: 2, olderCount: 3 });
     });
 
-    await test('ferrySummary counts only unresolved ferry odometer issues', () => {
-      assert.deepStrictEqual(ferryResult, { count: 5 });
+    await test('ferrySummary counts only unresolved ferry odometer issues (recent + older)', () => {
+      assert.deepStrictEqual(ferryResult, { count: 2, olderCount: 3 });
     });
 
-    await test('requests odometerIssue filter returns the same trips as the Dashboard car count', () => {
-      assert.strictEqual(listed.total, carResult.count);
-      assert.strictEqual(listed.items.length, carResult.count);
-      const expected = ['c101', 'c102', 'c103', 'c107', 'c109']
+    await test('requests odometerIssue recent filter returns the recent Dashboard car trips', () => {
+      assert.strictEqual(listedRecent.total, carResult.count);
+      assert.strictEqual(listedRecent.items.length, carResult.count);
+      const expected = ['c102', 'c107']
         .map((s) => '00000000-0000-4000-8000-00000000' + s)
         .sort();
-      assert.deepStrictEqual(listed.items.map((i: any) => i.id).sort(), expected);
+      assert.deepStrictEqual(listedRecent.items.map((i: any) => i.id).sort(), expected);
+    });
+
+    await test('requests odometerIssue older filter returns the older Dashboard car trips', () => {
+      assert.strictEqual(listedOlder.total, carResult.olderCount);
+      assert.strictEqual(listedOlder.items.length, carResult.olderCount);
+      const expected = ['c101', 'c103', 'c109']
+        .map((s) => '00000000-0000-4000-8000-00000000' + s)
+        .sort();
+      assert.deepStrictEqual(listedOlder.items.map((i: any) => i.id).sort(), expected);
     });
   } catch (e: any) {
     failures.push('seed/setup: ' + (e?.message ?? e));
