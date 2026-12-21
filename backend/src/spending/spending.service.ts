@@ -422,6 +422,9 @@ export class SpendingService {
                 : `Repair — ${vehicle.vehicleNo}${pcCode ? ` · ${pcCode}` : ''}`,
             expenseDate: date,
             createdById: actor.userId,
+            // P2-1: direct link to the petty-cash row that paid for this fill/
+            // repair (null when paid from another source)
+            pettyCashId: out.pettyCash?.id ?? null,
           },
         });
         if (vehicleExpense.odometerKm != null && vehicleExpense.odometerKm > (vehicle.currentMileage ?? 0)) {

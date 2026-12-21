@@ -1510,6 +1510,22 @@ export class FleetService {
       pcCode = await this.numbering.next('PC');
     }
     const writeFill = async (tx: any) => {
+      // P2-1: write the money row first so the fill carries its id directly
+      let pcRow: any = null;
+      if (wantMoney && pcCode) {
+        pcRow = await tx.pettyCashTransaction.create({
+          data: {
+            code: pcCode,
+            date,
+            type: 'EXPENSE',
+            amount: new Prisma.Decimal(data.amount),
+            payee: opts?.payee?.trim() || pcSupplierName || undefined,
+            accountId: opts?.accountId || undefined,
+            description: data.description?.trim() ? data.description.trim() : `Fuel — ${vehicle.vehicleNo} (${data.litres} L)`,
+            createdById: actor.userId,
+          },
+        });
+      }
       const f = await tx.carExpense.create({
         data: {
           vehicleId,
@@ -1525,25 +1541,11 @@ export class FleetService {
               : null,
           expenseDate: date,
           createdById: actor.userId,
+          pettyCashId: pcRow?.id ?? null,
         },
       });
       if (data.odometerKm != null && data.odometerKm > (vehicle.currentMileage ?? 0)) {
         await tx.vehicle.update({ where: { id: vehicleId }, data: { currentMileage: data.odometerKm } });
-      }
-      let pcRow: any = null;
-      if (wantMoney && pcCode) {
-        pcRow = await tx.pettyCashTransaction.create({
-          data: {
-            code: pcCode,
-            date,
-            type: 'EXPENSE',
-            amount: new Prisma.Decimal(data.amount),
-            payee: opts?.payee?.trim() || pcSupplierName || undefined,
-            accountId: opts?.accountId || undefined,
-            description: data.description?.trim() ? data.description.trim() : `Fuel — ${vehicle.vehicleNo} (${data.litres} L)`,
-            createdById: actor.userId,
-          },
-        });
       }
       return { fill: f, pettyCash: pcRow };
     };
@@ -1560,6 +1562,7 @@ export class FleetService {
         odometerKm: data.odometerKm ?? null,
         expenseDate: date.toISOString(),
         pettyCashCode: pcCode,
+        pettyCashId: written.pettyCash?.id ?? null,
       },
     });
     return wantMoney ? { ...fill, pettyCash: written.pettyCash } : fill;
@@ -1633,6 +1636,7 @@ export class FleetService {
           vehicleNo: row.vehicle?.vehicleNo ?? null,
           kind: row.type,
           pettyCashCode: pcCodeInDescription(row.description),
+          pettyCashId: row.pettyCashId ?? null,
           expenseDate: row.expenseDate,
           amount: Number(row.amount),
           litres: row.litres != null ? Number(row.litres) : null,

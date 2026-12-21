@@ -188,6 +188,7 @@ function makeEnv(opts: { perms?: string[] } = {}) {
     assert.strictEqual(Number(env.fills[0].litres), 18);
     assert.strictEqual(env.fills[0].odometerKm, 342030);
     assert.ok(String(env.fills[0].description).includes(env.pettyCash[0].code), 'fill description carries the PC code');
+    assert.strictEqual(env.fills[0].pettyCashId, env.pettyCash[0].id, 'P2-1: fill links to the PC row');
     assert.strictEqual(env.vehicles.get('v-1').currentMileage, 342030, 'mileage raised to the reading');
     assert.strictEqual(out.vehicleExpense.id, env.fills[0].id);
     assert.strictEqual(env.audits[0].newValue.fuelVehicleNo, 'YGN-1234');
@@ -206,6 +207,7 @@ function makeEnv(opts: { perms?: string[] } = {}) {
     assert.strictEqual(env.fills.length, 1);
     assert.strictEqual(env.fills[0].litres, null, 'no litres typed → none stored');
     assert.strictEqual(env.fills[0].odometerKm, null, 'no reading typed → none stored');
+    assert.strictEqual(env.fills[0].pettyCashId, null, 'P2-1: no PC link without a petty-cash row');
     assert.strictEqual(env.vehicles.get('v-1').currentMileage, 341790, 'mileage untouched');
   });
 
@@ -245,6 +247,18 @@ function makeEnv(opts: { perms?: string[] } = {}) {
     assert.strictEqual(env.fills.length, 1, 'only the first fill stands');
   });
 
+  await test('P2-1: a custom description without a PC code still links fill and petty cash', async () => {
+    const env = makeEnv();
+    await env.spending.create({
+      date: '2026-12-15', amount: 30000, paidFrom: 'PETTY_CASH', description: 'Diesel for the field visit',
+      fuel: { vehicleId: 'v-1', litres: 10 },
+    }, ACTOR);
+    assert.strictEqual(env.fills.length, 1);
+    assert.strictEqual(env.pettyCash.length, 1);
+    assert.strictEqual(env.fills[0].description, 'Diesel for the field visit');
+    assert.strictEqual(env.fills[0].pettyCashId, env.pettyCash[0].id, 'link does not depend on the description');
+  });
+
   // ---------------------------------------------------------- Fleet (path 2)
   await test('fleet fuel: petty cash writes the fill and the expense together', async () => {
     const env = makeEnv();
@@ -256,8 +270,10 @@ function makeEnv(opts: { perms?: string[] } = {}) {
     assert.strictEqual(env.pettyCash[0].type, 'EXPENSE');
     assert.strictEqual(Number(env.pettyCash[0].amount), 56000);
     assert.ok(String(env.fills[0].description).includes(env.pettyCash[0].code), 'fill row traces back to the PC code');
+    assert.strictEqual(env.fills[0].pettyCashId, env.pettyCash[0].id, 'P2-1: fill links to the PC row');
     assert.ok(out.pettyCash, 'response carries the petty cash row');
     assert.strictEqual(env.audits[0].newValue.pettyCashCode, env.pettyCash[0].code);
+    assert.strictEqual(env.audits[0].newValue.pettyCashId, env.pettyCash[0].id);
   });
 
   await test('fleet fuel: OTHER records the fill only, even without petty-cash rights', async () => {
@@ -266,6 +282,7 @@ function makeEnv(opts: { perms?: string[] } = {}) {
       { litres: 10, amount: 28000, expenseDate: '2026-12-10' },
       ACTOR, { withPettyCash: true, paidFrom: 'OTHER' });
     assert.strictEqual(env.fills.length, 1);
+    assert.strictEqual(env.fills[0].pettyCashId, null, 'P2-1: no PC link for OTHER');
     assert.strictEqual(env.pettyCash.length, 0, 'no money row for an already-paid fill');
     assert.ok(!out.pettyCash, 'no petty cash in the response');
   });
@@ -345,6 +362,7 @@ function makeEnv(opts: { perms?: string[] } = {}) {
     assert.strictEqual(env.fills[0].type, 'REPAIR');
     assert.strictEqual(env.fills[0].litres, null, 'repair carries no litres');
     assert.ok(String(env.fills[0].description).includes(env.pettyCash[0].code), 'repair description carries the PC code');
+    assert.strictEqual(env.fills[0].pettyCashId, env.pettyCash[0].id, 'P2-1: repair links to the PC row');
     const a = env.audits.at(-1);
     assert.strictEqual(a.action, 'SPEND_ENTRY_CREATED');
     assert.deepStrictEqual(a.newValue.vehicleExpense, {
@@ -404,6 +422,7 @@ function makeEnv(opts: { perms?: string[] } = {}) {
     assert.strictEqual(a.oldValue.kind, 'REPAIR', 'P1-2: kind in snapshot');
     assert.strictEqual(a.oldValue.type, 'REPAIR');
     assert.strictEqual(a.oldValue.pettyCashCode, pcCode, 'P1-2: PC code in snapshot');
+    assert.strictEqual(a.oldValue.pettyCashId, env.pettyCash[0].id, 'P2-1: PC row id in snapshot');
     assert.strictEqual(Number(a.oldValue.amount), 42000);
     assert.strictEqual(a.oldValue.odometerKm, 342300);
     assert.strictEqual(env.pettyCash.length, 1, 'petty cash row stays (separate correction)');
@@ -446,6 +465,7 @@ function makeEnv(opts: { perms?: string[] } = {}) {
     assert.strictEqual(a.oldValue.vehicleNo, 'YGN-1234');
     assert.strictEqual(a.oldValue.kind, 'FUEL');
     assert.strictEqual(a.oldValue.pettyCashCode, pcCode);
+    assert.strictEqual(a.oldValue.pettyCashId, env.pettyCash[0].id, 'P2-1: PC row id in snapshot');
     assert.strictEqual(env.pettyCash.length, 1, 'petty cash row stays');
   });
 
