@@ -1442,6 +1442,37 @@ export class FleetService {
   }
 
   /**
+   * Standalone repairs for one vehicle (no trip) — used by the per-vehicle
+   * repairs view. Each row carries its linked petty-cash row (P2-2) so the
+   * delete dialog can show it.
+   */
+  async listVehicleRepairs(vehicleId: string) {
+    const vehicle = await this.prisma.vehicle.findUnique({
+      where: { id: vehicleId },
+      select: { id: true, vehicleNo: true, currentMileage: true },
+    });
+    if (!vehicle) throw new NotFoundException('Vehicle not found');
+    const rows = await this.prisma.carExpense.findMany({
+      where: { vehicleId, type: 'REPAIR', tripId: null },
+      orderBy: [{ expenseDate: 'desc' }, { createdAt: 'desc' }],
+      include: {
+        pettyCash: { select: { id: true, code: true, amount: true, date: true } },
+      },
+    });
+    const repairs = rows.map((r: any) => ({
+      id: r.id,
+      expenseDate: r.expenseDate,
+      amount: Number(r.amount),
+      odometerKm: r.odometerKm != null ? Number(r.odometerKm) : null,
+      description: r.description ?? null,
+      pettyCash: r.pettyCash
+        ? { id: r.pettyCash.id, code: r.pettyCash.code, amount: Number(r.pettyCash.amount), date: r.pettyCash.date }
+        : null,
+    }));
+    return { vehicle, repairs };
+  }
+
+  /**
    * Record one standalone fuel fill for a vehicle — no trip required.
    * Date + litres + amount (price) are required; the odometer reading is
    * optional but recommended: the distance to the next fill (and its km/L)
@@ -1746,6 +1777,7 @@ export class FleetService {
         where: { vehicleId: id },
         orderBy: { expenseDate: 'desc' },
         take: 20,
+        include: { pettyCash: { select: { id: true, code: true, amount: true, date: true } } },
       }),
       this.prisma.carRequest.findMany({
         where: {

@@ -19,6 +19,7 @@ import { PageHeader, Card, Button, Input, Select, Table, Empty } from '../compon
 import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { VehicleExpenseDeleteDialog } from '../components/VehicleExpenseDeleteDialog';
 import { usePrCurrency } from '../util/pricing';
 
 interface AssetOption { id: string; assetCode: string; name: string }
@@ -1232,56 +1233,20 @@ export default function Spending() {
       )}
 
       {deleteTarget && (
-        <ConfirmDialog
-          title={deleteTarget.kind === 'fuel' ? 'Delete this fuel fill?' : 'Delete this repair?'}
-          description={
-            <div className="space-y-2">
-              <p>Remove this {deleteTarget.kind === 'fuel' ? 'fuel fill' : 'repair'} for {deleteTarget.vehicleLabel}. It cannot be restored.</p>
-              <ul className="rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700 space-y-0.5">
-                <li>Date: {new Date(deleteTarget.date).toISOString().slice(0, 10)}</li>
-                <li>Amount: {deleteTarget.amount.toLocaleString()} {currency}</li>
-                {deleteTarget.description && <li>Description: {deleteTarget.description}</li>}
-              </ul>
-              {deleteTarget.pettyCash ? (
-                <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                  <p>
-                    Linked petty-cash row: <span className="font-mono font-medium">{deleteTarget.pettyCash.code}</span>
-                    {' '}— {deleteTarget.pettyCash.amount.toLocaleString()} {currency} on {new Date(deleteTarget.pettyCash.date).toISOString().slice(0, 10)}.
-                    {' '}This does not delete the petty-cash row.
-                  </p>
-                  {(canReadEntries || canSpend) && (
-                    <Link
-                      to={`/petty-cash?code=${encodeURIComponent(deleteTarget.pettyCash.code)}`}
-                      onClick={() => setDeleteTarget(null)}
-                      className="mt-1 inline-block font-medium text-blue-700 hover:underline"
-                    >
-                      Open in Petty Cash →
-                    </Link>
-                  )}
-                </div>
-              ) : deleteTarget.pcCode ? (
-                <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                  <p>
-                    Paid from petty cash ({deleteTarget.pcCode}). This does not delete the petty cash expense row — correct that row separately on the Petty Cash page.
-                  </p>
-                  {(canReadEntries || canSpend) && (
-                    <Link
-                      to={`/petty-cash?code=${encodeURIComponent(deleteTarget.pcCode)}`}
-                      onClick={() => setDeleteTarget(null)}
-                      className="mt-1 inline-block font-medium text-blue-700 hover:underline"
-                    >
-                      Open in Petty Cash →
-                    </Link>
-                  )}
-                </div>
-              ) : null}
-            </div>
-          }
-          confirmLabel="Delete"
-          variant="danger"
-          withNote
-          noteRequired
-          notePlaceholder="Reason (required)"
+        <VehicleExpenseDeleteDialog
+          target={{
+            id: deleteTarget.id,
+            kind: deleteTarget.kind,
+            vehicleLabel: deleteTarget.vehicleLabel,
+            date: deleteTarget.date,
+            amount: deleteTarget.amount,
+            description: deleteTarget.description,
+            pettyCash: deleteTarget.pettyCash,
+            pcCode: deleteTarget.pcCode,
+          }}
+          currency={currency}
+          canOpenPettyCash={canReadEntries || canSpend}
+          onClose={() => setDeleteTarget(null)}
           onConfirm={async (note) => {
             await api(`/fleet/vehicle-expenses/${deleteTarget.id}`, { method: 'DELETE', body: { reason: note } });
             // P1-10: the server may have lowered currentMileage — refresh the picker
@@ -1292,7 +1257,6 @@ export default function Spending() {
             else void loadRepairs();
             setDeleteTarget(null);
           }}
-          onClose={() => setDeleteTarget(null)}
         />
       )}
     </>

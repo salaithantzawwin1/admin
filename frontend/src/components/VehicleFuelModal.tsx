@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, hasPermission, isDuplicateError, duplicateDialogText } from '../api';
 import { Modal } from './Modal';
 import { ConfirmDialog } from './ConfirmDialog';
+import { VehicleExpenseDeleteDialog } from './VehicleExpenseDeleteDialog';
 import { toast } from './Toast';
 import { Button, Input } from './ui';
 import { fmtDate } from '../util/yangonTime';
@@ -16,11 +17,8 @@ interface FuelFill {
   pricePerLitre: number | null;
   description: string | null;
   odometerKm: number | null;
-  /** km driven since the previous fill (null on the first fill / no readings) */
   distanceSincePrevKm: number | null;
-  /** km/L of the previous fill — the fuel it burned to reach this fill */
   prevKmPerLitre: number | null;
-  /** P2-2: the linked petty-cash row shown in the remove dialog */
   pettyCash?: { id: string; code: string; amount: number; date: string } | null;
 }
 
@@ -29,12 +27,6 @@ interface FuelFillsResponse {
   fills: FuelFill[];
 }
 
-/**
- * Standalone fuel fills for one vehicle — no trip needed. Each fill records
- * date + litres + price (amount) + the odometer reading; the distance to
- * the NEXT fill — and so that fill's km/L — is worked out from the readings
- * here, never typed by hand. Fills also count as fleet expenses server-side.
- */
 export function VehicleFuelModal({
   vehicle,
   onClose,
@@ -42,7 +34,6 @@ export function VehicleFuelModal({
 }: {
   vehicle: { id: string; vehicleNo: string; brandModel: string };
   onClose: () => void;
-  /** parent reloads (a fill may have raised the vehicle's odometer) */
   onChanged: () => void;
 }) {
   const canManage = hasPermission('fleet.manage') || hasPermission('pettycash.manage');
@@ -59,10 +50,7 @@ export function VehicleFuelModal({
     paidFrom: 'PETTY_CASH',
   });
   const [busy, setBusy] = useState(false);
-  /** The fill body the server refused as a duplicate (409); confirming
-   *  resubmits it with allowDuplicate. */
   const [dupBody, setDupBody] = useState<Record<string, unknown> | null>(null);
-  /** Standalone fill chosen for audited removal (reason required). */
   const [toRemove, setToRemove] = useState<FuelFill | null>(null);
   const [dupMessage, setDupMessage] = useState('');
   const latest = useLatestRequest();
@@ -90,7 +78,6 @@ export function VehicleFuelModal({
     allowDuplicate?: boolean;
   };
 
-  /** Send one fill; on success clear the form and reload. The caller handles errors. */
   const postFill = async (body: FuelBody) => {
     const res = await api<{ pettyCash?: { code?: string } | null }>(`/fleet/vehicles/${vehicle.id}/fuel-fills`, {
       method: 'POST',
@@ -107,11 +94,6 @@ export function VehicleFuelModal({
     onChanged();
   };
 
-  /**
-   * Send one fill. Returns the error, or null on success.
-   * A repeated-record refusal stores the body so the confirm dialog can
-   * send it again with the repeat allowed.
-   */
   const sendFill = async (body: FuelBody): Promise<unknown> => {
     setBusy(true);
     setError(null);
@@ -154,14 +136,12 @@ export function VehicleFuelModal({
     await sendFill(body);
   };
 
-  /** Confirm path: send the stored body once more, with the repeat allowed. */
   const resubmitDuplicate = async () => {
     if (!dupBody) return;
     const err = await sendFill({ ...(dupBody as FuelBody), allowDuplicate: true });
     if (err && !isDuplicateError(err)) throw err;
   };
 
-  // newest first for display; the km/L of a fill is the distance to the fill after it
   const newestFirst = [...fills].reverse();
   const byId = new Map(newestFirst.map((f) => [f.id, f]));
   const nextFillOf = (f: FuelFill) => {
@@ -172,39 +152,20 @@ export function VehicleFuelModal({
   return (
     <Modal title={`Fuel — ${vehicle.vehicleNo} (${vehicle.brandModel})`} onClose={onClose} wide>
       {toRemove && (
-        <ConfirmDialog
-          title={`Remove this fuel fill?`}
-          description={
-            <div className="space-y-2">
-              <p>
-                Date: {fmtDate(toRemove.expenseDate)} · {toRemove.amount.toLocaleString()} MMK{toRemove.litres != null ? ` · ${toRemove.litres.toLocaleString()} L` : ''}{toRemove.odometerKm != null ? ` · ${toRemove.odometerKm.toLocaleString()} km` : ''}.
-                {' '}Removing it also removes it from the km/L history. The removal is audited.
-              </p>
-              {toRemove.pettyCash ? (
-                <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                  <p>
-                    Linked petty-cash row: <span className="font-mono font-medium">{toRemove.pettyCash.code}</span>
-                    {' '}— {toRemove.pettyCash.amount.toLocaleString()} MMK on {fmtDate(toRemove.pettyCash.date)}.
-                    {' '}It is NOT deleted here.
-                  </p>
-                  <Link
-                    to={`/petty-cash?code=${encodeURIComponent(toRemove.pettyCash.code)}`}
-                    onClick={() => setToRemove(null)}
-                    className="mt-1 inline-block font-medium text-blue-700 hover:underline"
-                  >
-                    Open in Petty Cash →
-                  </Link>
-                </div>
-              ) : (
-                <p>Any petty-cash entry that paid for it is NOT deleted here - delete that on the Petty Cash page if the money itself was wrong.</p>
-              )}
-            </div>
-          }
-          variant="danger"
+        <VehicleExpenseDeleteDialog
+          target={{
+            id: toRemove.id,
+            kind: 'fuel',
+            vehicleLabel: `${vehicle.vehicleNo} fuel fill`,
+            date: toRemove.expenseDate,
+            amount: toRemove.amount,
+            description: toRemove.description,
+            pettyCash: toRemove.pettyCash ?? null,
+          }}
+          currency="MMK"
           confirmLabel="Remove fill"
-          withNote
-          noteRequired
-          notePlaceholder="Reason for removing this fill (required - kept in the audit log)"
+          extraNote="Removing it also removes it from the km/L history. The removal is audited."
+          fallbackMessage="Any petty-cash entry that paid for it is NOT deleted here - delete that on the Petty Cash page if the money itself was wrong."
           onClose={() => setToRemove(null)}
           onConfirm={async (note) => {
             await api(`/fleet/vehicles/${vehicle.id}/fuel-fills/${toRemove.id}`, { method: 'DELETE', body: { reason: note } });
@@ -228,53 +189,45 @@ export function VehicleFuelModal({
 
       <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">
         Shortcut note: this fill can also be recorded on Spend Entry. Record it in
-        ONE place only — entering it twice counts the money twice.
-      </p>
-
-      <p className="text-xs text-gray-500 mb-3">
-        Current odometer: <span className="font-medium text-gray-700">{odometer != null ? `${odometer.toLocaleString()} km` : '—'}</span>.
-        {' '}Record the odometer reading with each fill — the distance driven and km/L are worked out from it.
+        one place only.
       </p>
 
       {canManage && (
-        <form
-          className="mb-4 grid grid-cols-2 sm:grid-cols-5 gap-2 items-end"
-          onSubmit={(e) => { e.preventDefault(); void submit(); }}
-        >
-          <label className="block">
-            <span className="block text-xs text-gray-500 mb-1">Date</span>
-            <Input type="date" value={form.expenseDate} onChange={(e) => setForm({ ...form, expenseDate: e.target.value })} required />
-          </label>
-          <label className="block">
-            <span className="block text-xs text-gray-500 mb-1">Litres</span>
-            <Input type="number" min={0} step="0.01" placeholder="e.g. 20" value={form.litres} onChange={(e) => setForm({ ...form, litres: e.target.value })} required />
-          </label>
-          <label className="block">
-            <span className="block text-xs text-gray-500 mb-1">Price (MMK)</span>
-            <Input type="number" min={0} step="1" placeholder="e.g. 56000" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} required />
-          </label>
-          <label className="block">
-            <span className="block text-xs text-gray-500 mb-1">Odometer (km)</span>
-            <Input type="number" min={0} step="1" placeholder="km now" value={form.odometerKm} onChange={(e) => setForm({ ...form, odometerKm: e.target.value })} />
-          </label>
-          <label className="block">
-            <span className="block text-xs text-gray-500 mb-1">Note</span>
-            <Input placeholder="optional" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-          </label>
+        <form onSubmit={(e) => { e.preventDefault(); void submit(); }} className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Date</label>
+            <Input type="date" value={form.expenseDate} onChange={(e) => setForm((f) => ({ ...f, expenseDate: e.target.value }))} />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Litres</label>
+            <Input type="number" step="0.01" min="0" value={form.litres} onChange={(e) => setForm((f) => ({ ...f, litres: e.target.value }))} />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Amount (MMK)</label>
+            <Input type="number" step="1" min="0" value={form.amount} onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))} />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-600 mb-1">Odometer (km)</label>
+            <Input type="number" step="1" min="0" value={form.odometerKm} onChange={(e) => setForm((f) => ({ ...f, odometerKm: e.target.value }))} />
+          </div>
+          <div className="col-span-2 sm:col-span-4">
+            <label className="block text-xs font-medium text-gray-600 mb-1">Description (optional)</label>
+            <Input value={form.description} onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))} placeholder="e.g. Shell, full tank" />
+          </div>
           {canMoney && (
-            <label className="block">
-              <span className="block text-xs text-gray-500 mb-1">Money came from</span>
+            <div className="col-span-2 sm:col-span-4">
+              <label className="block text-xs font-medium text-gray-600 mb-1">Paid from</label>
               <select
-                className="w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
                 value={form.paidFrom}
-                onChange={(e) => setForm({ ...form, paidFrom: e.target.value })}
+                onChange={(e) => setForm((f) => ({ ...f, paidFrom: e.target.value }))}
               >
-                <option value="PETTY_CASH">Petty cash</option>
-                <option value="OTHER">Already paid (just record it)</option>
+                <option value="PETTY_CASH">Petty cash (writes a PC row too)</option>
+                <option value="OTHER">Other (no PC row)</option>
               </select>
-            </label>
+            </div>
           )}
-          <div className="col-span-full flex justify-end">
+          <div className="col-span-2 sm:col-span-4 flex justify-end">
             <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Add Fuel Fill'}</Button>
           </div>
         </form>

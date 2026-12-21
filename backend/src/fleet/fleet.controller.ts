@@ -414,6 +414,12 @@ export class FleetController {
     return this.fleet.listVehicleFuelFills(id);
   }
 
+  @AnyPermission([PERMISSIONS.FLEET_READ], [PERMISSIONS.PETTYCASH_READ])
+  @Get('vehicles/:id/vehicle-repairs')
+  vehicleRepairs(@Param('id') id: string) {
+    return this.fleet.listVehicleRepairs(id);
+  }
+
   /** Audited correction: remove one standalone fill (reason required). */
   @AnyPermission([PERMISSIONS.FLEET_MANAGE], [PERMISSIONS.PETTYCASH_MANAGE])
   @Delete('vehicles/:id/fuel-fills/:fillId')
