@@ -1318,8 +1318,9 @@ export class FleetService {
       ...(limit ? { take: limit } : {}),
       include: {
         vehicle: { select: { id: true, vehicleNo: true, brandModel: true, currentMileage: true } },
+        createdBy: { select: { id: true, username: true, fullName: true } },
         // P2-2: the linked petty-cash row for the delete dialog
-        pettyCash: { select: { id: true, code: true, amount: true, date: true } },
+        pettyCash: { select: { id: true, code: true, amount: true, date: true, invoice: { select: { id: true, invoiceNumber: true, supplierInvoiceNumber: true } } } },
       },
     });
     const byVehicle = new Map<string, any[]>();
@@ -1354,8 +1355,10 @@ export class FleetService {
           odometerKm: km,
           distanceSincePrevKm: distanceKm,
           prevKmPerLitre: null,
+          recordedBy: f.createdBy ? (f.createdBy.fullName || f.createdBy.username) : null,
+          recordedById: f.createdBy ? f.createdBy.id : null,
           pettyCash: f.pettyCash
-            ? { id: f.pettyCash.id, code: f.pettyCash.code, amount: Number(f.pettyCash.amount), date: f.pettyCash.date }
+            ? { id: f.pettyCash.id, code: f.pettyCash.code, amount: Number(f.pettyCash.amount), date: f.pettyCash.date, invoice: f.pettyCash.invoice ? { id: f.pettyCash.invoice.id, invoiceNumber: f.pettyCash.invoice.invoiceNumber, supplierInvoiceNumber: f.pettyCash.invoice.supplierInvoiceNumber } : null }
             : null,
         };
         if (distanceKm != null && prevLitres > 0) entry.prevKmPerLitre = distanceKm / prevLitres;
@@ -1378,8 +1381,9 @@ export class FleetService {
       ...(limit ? { take: limit } : {}),
       include: {
         vehicle: { select: { vehicleNo: true } },
+        createdBy: { select: { id: true, username: true, fullName: true } },
         // P2-2: the linked petty-cash row for the delete dialog
-        pettyCash: { select: { id: true, code: true, amount: true, date: true } },
+        pettyCash: { select: { id: true, code: true, amount: true, date: true, invoice: { select: { id: true, invoiceNumber: true, supplierInvoiceNumber: true } } } },
       },
     });
     return rows.map((r: any) => ({
@@ -1390,8 +1394,10 @@ export class FleetService {
       amount: Number(r.amount),
       odometerKm: r.odometerKm != null ? Number(r.odometerKm) : null,
       description: r.description ?? null,
+      recordedBy: r.createdBy ? (r.createdBy.fullName || r.createdBy.username) : null,
+      recordedById: r.createdBy ? r.createdBy.id : null,
       pettyCash: r.pettyCash
-        ? { id: r.pettyCash.id, code: r.pettyCash.code, amount: Number(r.pettyCash.amount), date: r.pettyCash.date }
+        ? { id: r.pettyCash.id, code: r.pettyCash.code, amount: Number(r.pettyCash.amount), date: r.pettyCash.date, invoice: r.pettyCash.invoice ? { id: r.pettyCash.invoice.id, invoiceNumber: r.pettyCash.invoice.invoiceNumber, supplierInvoiceNumber: r.pettyCash.invoice.supplierInvoiceNumber } : null }
         : null,
     }));
   }
@@ -1465,8 +1471,10 @@ export class FleetService {
       amount: Number(r.amount),
       odometerKm: r.odometerKm != null ? Number(r.odometerKm) : null,
       description: r.description ?? null,
+      recordedBy: r.createdBy ? (r.createdBy.fullName || r.createdBy.username) : null,
+      recordedById: r.createdBy ? r.createdBy.id : null,
       pettyCash: r.pettyCash
-        ? { id: r.pettyCash.id, code: r.pettyCash.code, amount: Number(r.pettyCash.amount), date: r.pettyCash.date }
+        ? { id: r.pettyCash.id, code: r.pettyCash.code, amount: Number(r.pettyCash.amount), date: r.pettyCash.date, invoice: r.pettyCash.invoice ? { id: r.pettyCash.invoice.id, invoiceNumber: r.pettyCash.invoice.invoiceNumber, supplierInvoiceNumber: r.pettyCash.invoice.supplierInvoiceNumber } : null }
         : null,
     }));
     return { vehicle, repairs };

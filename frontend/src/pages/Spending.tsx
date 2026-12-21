@@ -13,7 +13,7 @@
  * complete, with the missing piece named next to it.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, hasPermission, isDuplicateError, duplicateDialogText } from '../api';
 import { PageHeader, Card, Button, Input, Select, Table, Empty } from '../components/ui';
 import { Modal } from '../components/Modal';
@@ -166,7 +166,12 @@ export default function Spending() {
   const [entries, setEntries] = useState<EntryRow[]>([]);
   const [entriesLoading, setEntriesLoading] = useState(true);
   const [entriesError, setEntriesError] = useState('');
-  const [listTab, setListTab] = useState<'pettycash' | 'fuel' | 'repair' | 'service' | 'stock'>('pettycash');
+  const [searchParams] = useSearchParams();
+  const [listTab, setListTab] = useState<'pettycash' | 'fuel' | 'repair' | 'service' | 'stock'>((searchParams.get('tab') as any) || 'pettycash');
+  useEffect(() => {
+    const t = searchParams.get('tab');
+    if (t && ['pettycash', 'fuel', 'repair', 'service', 'stock'].includes(t)) setListTab(t as any);
+  }, [searchParams]);
   const [fuelFills, setFuelFills] = useState<any[]>([]);
   const [fuelLoading, setFuelLoading] = useState(false);
   const [fuelError, setFuelError] = useState('');
@@ -681,11 +686,11 @@ export default function Spending() {
           {listTab === 'fuel' && (
             <>
               {fuelError && <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{fuelError}</div>}
-              <Table head={['VEHICLE', 'DATE', 'LITRES', 'AMOUNT', 'ODOMETER', 'KM/L (PREV FILL)', '']}>
+              <Table head={['VEHICLE', 'DATE', 'LITRES', 'AMOUNT', 'ODOMETER', 'KM/L (PREV FILL)', 'RECORDED BY', 'PC CODE', 'INVOICE', '']}>
                 {fuelLoading ? (
-                  <tr><td colSpan={7}><Empty label="Loading..." /></td></tr>
+                  <tr><td colSpan={10}><Empty label="Loading..." /></td></tr>
                 ) : fuelFills.length === 0 ? (
-                  <tr><td colSpan={7}><Empty label="No fuel fills" /></td></tr>
+                  <tr><td colSpan={10}><Empty label="No fuel fills" /></td></tr>
                 ) : fuelFills.map((f: any) => (
                   <tr key={f.id} className="hover:bg-gray-50/60">
                     <td className="px-4 py-2.5">{f.vehicleNo ?? f.vehicleId}</td>
@@ -694,6 +699,9 @@ export default function Spending() {
                     <td className="px-4 py-2.5 text-right tabular-nums">{Number(f.amount).toLocaleString()} {currency}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{f.odometerKm != null ? Number(f.odometerKm).toLocaleString() : '—'}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{f.prevKmPerLitre != null ? Number(f.prevKmPerLitre).toFixed(2) : '—'}</td>
+                    <td className="px-4 py-2.5">{f.recordedBy ?? '—'}</td>
+                    <td className="px-4 py-2.5 font-mono text-xs">{f.pettyCash?.code ?? pcCodeOf(f.description) ?? '—'}</td>
+                    <td className="px-4 py-2.5 text-xs">{f.pettyCash?.invoice?.invoiceNumber ?? '—'}</td>
                     <td className="px-4 py-2.5 text-right">
                       {canDeleteVehicleExpense && (
                         <button type="button" onClick={() => setDeleteTarget({ id: f.id, kind: 'fuel', vehicleLabel: f.vehicleNo ?? f.vehicleId, date: f.expenseDate, amount: Number(f.amount), description: f.description ?? null, pcCode: pcCodeOf(f.description), pettyCash: f.pettyCash ?? null })} className="text-xs text-red-600 hover:underline">Delete</button>
@@ -708,11 +716,11 @@ export default function Spending() {
           {listTab === 'repair' && (
             <>
               {repairError && <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{repairError}</div>}
-              <Table head={['VEHICLE', 'DATE', 'AMOUNT', 'ODOMETER', 'DESCRIPTION', '']}>
+              <Table head={['VEHICLE', 'DATE', 'AMOUNT', 'ODOMETER', 'DESCRIPTION', 'RECORDED BY', 'PC CODE', 'INVOICE', '']}>
                 {repairLoading ? (
-                  <tr><td colSpan={6}><Empty label="Loading..." /></td></tr>
+                  <tr><td colSpan={9}><Empty label="Loading..." /></td></tr>
                 ) : repairRows.length === 0 ? (
-                  <tr><td colSpan={6}><Empty label="No vehicle repairs" /></td></tr>
+                  <tr><td colSpan={9}><Empty label="No vehicle repairs" /></td></tr>
                 ) : repairRows.map((r: any) => (
                   <tr key={r.id} className="hover:bg-gray-50/60">
                     <td className="px-4 py-2.5">{r.vehicleNo ?? r.vehicleId}</td>
@@ -720,6 +728,9 @@ export default function Spending() {
                     <td className="px-4 py-2.5 text-right tabular-nums">{Number(r.amount).toLocaleString()} {currency}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums">{r.odometerKm != null ? Number(r.odometerKm).toLocaleString() : '—'}</td>
                     <td className="px-4 py-2.5 max-w-[280px] truncate" title={r.description ?? ''}>{r.description ?? '—'}</td>
+                    <td className="px-4 py-2.5">{r.recordedBy ?? '—'}</td>
+                    <td className="px-4 py-2.5 font-mono text-xs">{r.pettyCash?.code ?? pcCodeOf(r.description) ?? '—'}</td>
+                    <td className="px-4 py-2.5 text-xs">{r.pettyCash?.invoice?.invoiceNumber ?? '—'}</td>
                     <td className="px-4 py-2.5 text-right">
                       {canDeleteVehicleExpense && (
                         <button type="button" onClick={() => setDeleteTarget({ id: r.id, kind: 'repair', vehicleLabel: r.vehicleNo ?? r.vehicleId, date: r.expenseDate, amount: Number(r.amount), description: r.description ?? null, pcCode: pcCodeOf(r.description), pettyCash: r.pettyCash ?? null })} className="text-xs text-red-600 hover:underline">Delete</button>

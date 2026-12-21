@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, getToken } from '../api';
+import { Link } from 'react-router-dom';
 import { Badge, Button, Card, Empty, Input, PageHeader, SearchPicker, Select } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { fmtDateTime } from '../util/yangonTime';
@@ -75,6 +76,24 @@ const actionLabel = (code: string): string =>
     .map((w) => w[0].toUpperCase() + w.slice(1))
     .join(' ');
 const PAGE_SIZES = [25, 50, 100];
+
+/** Map an audit entry to the page that owns its recordId, so the ID can deep-link. */
+function sourcePath(module: string, action: string, recordId?: string | null): string | null {
+  if (!recordId) return null;
+  const m = (module || '').toUpperCase();
+  const a = (action || '').toUpperCase();
+  if (m === 'PETTY_CASH' || a.includes('PETTY_CASH') || a.includes('PETTYCASH')) return `/petty-cash`;
+  if (m === 'FLEET' && (a.includes('FUEL') || a.includes('REPAIR'))) return a.includes('REPAIR') ? '/spend?tab=repair' : '/spend?tab=fuel';
+  if (m === 'FLEET') return '/fleet';
+  if (m === 'SPENDING' || m === 'SPEND') return '/spend';
+  if (m === 'ASSET' || m === 'ASSETS') return '/asset-register';
+  if (m === 'INVOICE' || m === 'INVOICES') return '/invoices';
+  if (m === 'PURCHASE' || m === 'PROCUREMENT') return '/procurement';
+  if (m === 'USER' || m === 'USERS' || m === 'RBAC') return '/users';
+  if (m === 'EMPLOYEE' || m === 'EMPLOYEES') return '/employees';
+  if (m === 'DEPARTMENT' || m === 'DEPARTMENTS') return '/departments';
+  return null;
+}
 
 const platformColor = (p: string): 'blue' | 'green' | 'teal' | 'gray' =>
   p === 'Desktop' ? 'blue' : p === 'Mobile' ? 'green' : p === 'Tablet' ? 'teal' : 'gray';
@@ -488,7 +507,13 @@ export default function AuditLogs() {
                   <details className="rounded-lg border border-gray-200 px-3 py-2">
                     <summary className="cursor-pointer select-none text-xs text-gray-500">Technical details</summary>
                     <div className="mt-2 grid grid-cols-1 gap-1.5 text-xs text-gray-600 sm:grid-cols-2">
-                      <div className="break-all"><span className="text-gray-400">Record ID:</span> <span className="font-mono text-[11px]">{detail.recordId ?? '—'}</span></div>
+                      <div className="break-all"><span className="text-gray-400">Record ID:</span> {(() => {
+                        const sp = sourcePath(detail.module, detail.action, detail.recordId);
+                        if (sp && detail.recordId) {
+                          return <Link to={sp} className="font-mono text-[11px] text-blue-700 hover:underline" onClick={() => setExpanded(null)}>{detail.recordId}</Link>;
+                        }
+                        return <span className="font-mono text-[11px]">{detail.recordId ?? '—'}</span>;
+                      })()}</div>
                       <div><span className="text-gray-400">IP address:</span> <span className="font-mono">{detail.ipAddress ?? '—'}</span></div>
                       <div><span className="text-gray-400">Platform:</span> {detail.platform}</div>
                       <div className="break-all"><span className="text-gray-400">Action code:</span> <span className="font-mono text-[11px]">{detail.action}</span></div>
