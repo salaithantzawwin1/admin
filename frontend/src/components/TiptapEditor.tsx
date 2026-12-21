@@ -343,7 +343,8 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
   const imgCaption = typeof imgAttrs.caption === 'string' ? imgAttrs.caption : '';
   const rowHeight = inTable ? (typeof editor.getAttributes('tableRow')?.height === 'number' ? editor.getAttributes('tableRow').height : null) : null;
   const [rowHeightDraft, setRowHeightDraft] = useState<string>(rowHeight != null ? String(rowHeight) : '');
-  useEffect(() => { setRowHeightDraft(rowHeight != null ? String(rowHeight) : ''); }, [rowHeight]);
+  const rowHeightDraftRef = useRef(rowHeightDraft);
+  useEffect(() => { const v = rowHeight != null ? String(rowHeight) : ''; setRowHeightDraft(v); rowHeightDraftRef.current = v; }, [rowHeight]);
   const setImg = (patch: Record<string, any>) => {
     editor.chain().focus().updateAttributes('image', patch).run();
   };
@@ -585,7 +586,7 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
           <label className="word-float-field">
             <span>Row height (px)</span>
             <div className="word-range-row">
-              <button type="button" onClick={() => { const v = Math.max(10, (rowHeight ?? 30) - 5); editor.chain().focus().updateAttributes('tableRow', { height: v }).run(); setRowHeightDraft(String(v)); }}>−</button>
+              <button type="button" onClick={() => { const v = Math.max(10, (rowHeight ?? 30) - 5); editor.chain().focus().updateAttributes('tableRow', { height: v }).run(); setRowHeightDraft(String(v)); rowHeightDraftRef.current = String(v); }}>−</button>
               <input
                 type="number"
                 min={10}
@@ -594,19 +595,20 @@ export function TiptapEditor({ value, onChange, minHeight = 480, titleMm, titleE
                 value={rowHeightDraft}
                 placeholder="Auto"
                 aria-label="Row height (px)"
-                onChange={(e) => setRowHeightDraft(e.target.value)}
+                onChange={(e) => { setRowHeightDraft(e.target.value); rowHeightDraftRef.current = e.target.value; const v = Number(e.target.value); if (e.target.value !== '' && Number.isFinite(v) && v >= 10 && v <= 600) { editor.chain().updateAttributes('tableRow', { height: Math.round(v) }).run(); } else if (e.target.value === '') { editor.chain().updateAttributes('tableRow', { height: null }).run(); } }}
                 onBlur={() => {
-                  const raw = rowHeightDraft.trim();
-                  if (raw === '') { editor.chain().focus().updateAttributes('tableRow', { height: null }).run(); setRowHeightDraft(''); return; }
+                  const raw = (rowHeightDraftRef.current || '').trim();
+                  if (raw === '') { editor.chain().updateAttributes('tableRow', { height: null }).run(); setRowHeightDraft(''); rowHeightDraftRef.current = ''; return; }
                   const v = Number(raw);
                   const clamped = Number.isFinite(v) ? Math.min(600, Math.max(10, Math.round(v))) : null;
-                  editor.chain().focus().updateAttributes('tableRow', { height: clamped }).run();
+                  editor.chain().updateAttributes('tableRow', { height: clamped }).run();
                   setRowHeightDraft(clamped != null ? String(clamped) : '');
+                  rowHeightDraftRef.current = clamped != null ? String(clamped) : '';
                 }}
-                onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); const raw = (rowHeightDraftRef.current || '').trim(); if (raw === '') { editor.chain().updateAttributes('tableRow', { height: null }).run(); setRowHeightDraft(''); rowHeightDraftRef.current = ''; } else { const v = Number(raw); const clamped = Number.isFinite(v) ? Math.min(600, Math.max(10, Math.round(v))) : null; editor.chain().updateAttributes('tableRow', { height: clamped }).run(); setRowHeightDraft(clamped != null ? String(clamped) : ''); rowHeightDraftRef.current = clamped != null ? String(clamped) : ''; } } }}
               />
-              <button type="button" onClick={() => { const v = Math.min(600, (rowHeight ?? 30) + 5); editor.chain().focus().updateAttributes('tableRow', { height: v }).run(); setRowHeightDraft(String(v)); }}>+</button>
-              <button type="button" onClick={() => { editor.chain().focus().updateAttributes('tableRow', { height: null }).run(); setRowHeightDraft(''); }}>Auto</button>
+              <button type="button" onClick={() => { const v = Math.min(600, (rowHeight ?? 30) + 5); editor.chain().focus().updateAttributes('tableRow', { height: v }).run(); setRowHeightDraft(String(v)); rowHeightDraftRef.current = String(v); }}>+</button>
+              <button type="button" onClick={() => { editor.chain().focus().updateAttributes('tableRow', { height: null }).run(); setRowHeightDraft(''); rowHeightDraftRef.current = ''; }}>Auto</button>
             </div>
           </label>
           <button
