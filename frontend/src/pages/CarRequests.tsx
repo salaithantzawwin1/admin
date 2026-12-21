@@ -251,6 +251,7 @@ export default function CarRequests() {
   const tab: CarTab =
     tabParam === 'requests' || tabParam === 'handover' || tabParam === 'usage' ? tabParam : 'availability';
   const setTab = (t: CarTab) => setSearchParams(t === 'availability' ? {} : { tab: t }, { replace: false });
+  const odometerIssueFromUrl = searchParams.get('odometerIssue') === '1';
   const [rows, setRows] = useState<RequestRow[]>([]);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
@@ -258,7 +259,7 @@ export default function CarRequests() {
   // no) plus an exact department and driver — the desk thinks in people and
   // cars, not document numbers.
   const [qInput, setQInput] = useState('');
-  const [filters, setFilters] = useState({ q: '', departmentId: '', driverId: '' });
+  const [filters, setFilters] = useState({ q: '', departmentId: '', driverId: '', odometerIssue: odometerIssueFromUrl });
   const [deptOptions, setDeptOptions] = useState<{ id: string; name: string }[]>([]);
   const [driverOptions, setDriverOptions] = useState<{ id: string; name: string }[]>([]);
   const [queue, setQueue] = useState<QueueRow[]>([]);
@@ -291,6 +292,7 @@ export default function CarRequests() {
     if (filters.q) fq.set('q', filters.q);
     if (filters.departmentId) fq.set('departmentId', filters.departmentId);
     if (filters.driverId) fq.set('driverId', filters.driverId);
+    if (filters.odometerIssue) fq.set('odometerIssue', '1');
     const filterQs = fq.toString();
     api<{ items: RequestRow[]; total: number }>(
       `/requests?page=${page}&pageSize=${CAR_PAGE_SIZE}&docType=CAR_REQUEST${canAssign ? '' : '&scope=mine'}${filterQs ? `&${filterQs}` : ''}`,
@@ -314,9 +316,16 @@ export default function CarRequests() {
       // shift-handover summary (next Administration shift picks up from here)
       api<Handover>('/cars/handover').then((v) => { if (still()) setHandover(v); }).catch(() => { if (still()) setHandover(null); });
     }
-  }, [page, canAssign, canSeeFleet, filters.q, filters.departmentId, filters.driverId]);
+  }, [page, canAssign, canSeeFleet, filters.q, filters.departmentId, filters.driverId, filters.odometerIssue]);
 
   useEffect(load, [load]);
+
+  // Dashboard card deep link (?tab=requests&odometerIssue=1): keep the toggle
+  // in sync with the URL on mount, tab changes and browser back/forward.
+  useEffect(() => {
+    setFilters((f) => (f.odometerIssue === odometerIssueFromUrl ? f : { ...f, odometerIssue: odometerIssueFromUrl }));
+    setPage(1);
+  }, [odometerIssueFromUrl]);
 
   // Search box: debounce typing, so one keystroke is not one request
   useEffect(() => {
@@ -347,6 +356,26 @@ export default function CarRequests() {
   const liveQueue = queue.filter((q) => !q.carRequest || new Date(q.carRequest.endDate).getTime() >= now);
   const pastQueue = queue.filter((q) => q.carRequest && new Date(q.carRequest.endDate).getTime() < now);
   const pageCount = Math.max(1, Math.ceil(total / CAR_PAGE_SIZE));
+
+  const toggleOdometerIssue = (next: boolean) => {
+    setFilters((f) => ({ ...f, odometerIssue: next }));
+    setPage(1);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('tab', 'requests');
+    if (next) nextParams.set('odometerIssue', '1');
+    else nextParams.delete('odometerIssue');
+    setSearchParams(nextParams, { replace: false });
+  };
+  const clearRequestFilters = () => {
+    setQInput('');
+    setFilters({ q: '', departmentId: '', driverId: '', odometerIssue: false });
+    setPage(1);
+    if (searchParams.get('odometerIssue')) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete('odometerIssue');
+      setSearchParams(nextParams, { replace: false });
+    }
+  };
 
   // auto-refresh: new requests/approvals/assignments appear without manual reload
   useEffect(() => {
@@ -668,14 +697,20 @@ export default function CarRequests() {
               </Select>
             </div>
             )}
-            {(filters.q || filters.departmentId || filters.driverId) && (
+            <button
+              type="button"
+              onClick={() => toggleOdometerIssue(!filters.odometerIssue)}
+              aria-pressed={filters.odometerIssue}
+              title="Car trips with missing or rejected odometer readings"
+              className={`inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-lg border text-sm font-medium whitespace-nowrap transition-colors ${filters.odometerIssue ? 'border-red-300 bg-red-50 text-red-700 hover:bg-red-100' : 'border-gray-300 text-gray-700 hover:bg-gray-50'}`}
+            >
+              <NavGlyph name="gauge" className="w-4 h-4 shrink-0" />
+              <span>Odometer issues</span>
+            </button>
+            {(filters.q || filters.departmentId || filters.driverId || filters.odometerIssue) && (
               <button
                 type="button"
-                onClick={() => {
-                  setQInput('');
-                  setFilters({ q: '', departmentId: '', driverId: '' });
-                  setPage(1);
-                }}
+                onClick={clearRequestFilters}
                 className="px-3 h-10 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 text-sm"
               >
                 Clear
@@ -698,7 +733,7 @@ export default function CarRequests() {
             {rows.length === 0 && (
               <tr>
                 <td colSpan={canAssign ? 6 : 5}>
-                  <Empty label={filters.q || filters.departmentId || filters.driverId ? 'No requests match this search' : 'No car requests yet'} />
+                  <Empty label={filters.odometerIssue ? 'No car requests with odometer issues' : filters.q || filters.departmentId || filters.driverId ? 'No requests match this search' : 'No car requests yet'} />
                 </td>
               </tr>
             )}

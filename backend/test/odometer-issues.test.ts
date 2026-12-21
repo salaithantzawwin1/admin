@@ -18,6 +18,7 @@ const { PrismaClient } = require('@prisma/client');
 const { ForbiddenException } = require('@nestjs/common');
 const { OdometerIssuesService } = require('../src/cars/odometer-issues.service');
 const { OdometerIssuesController } = require('../src/cars/odometer-issues.controller');
+const { WorkflowService } = require('../src/workflow/workflow.service');
 const { PermissionsGuard, PERMISSIONS_KEY } = require('../src/auth/permissions.guard');
 const { PERMISSIONS } = require('../src/auth/permissions');
 
@@ -39,7 +40,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 // The deploy gate sets MINE_DB_REQUIRED=1 for full runs; keep the same
 // fail-closed switch so this real-DB suite cannot silently skip there.
 const DB_REQUIRED = process.env.MINE_DB_REQUIRED === '1';
-const EXPECTED_TESTS = 6;
+const EXPECTED_TESTS = 7;
 
 const U = '00000000-0000-4000-8000-00000000c001';
 const V = '00000000-0000-4000-8000-00000000c002';
@@ -182,8 +183,8 @@ async function main() {
   const doc = async (id: string, status: string) => {
     docs.push(id);
     await client.$executeRawUnsafe(
-      `INSERT INTO request_documents (id, "docNumber", title, status, "requesterId", "updatedAt")
-       VALUES ('${id}', 'ODO-TEST-${id.slice(-4)}', 'Odo test', '${status}', '${U}', now())`,
+      `INSERT INTO request_documents (id, "docNumber", "docType", title, status, "requesterId", "updatedAt")
+       VALUES ('${id}', 'ODO-TEST-${id.slice(-4)}', 'CAR_REQUEST', 'Odo test', '${status}', '${U}', now())`,
     );
   };
   const assign = async (
@@ -298,6 +299,18 @@ async function main() {
 
     const carResult = await svc.carSummary();
     const ferryResult = await svc.ferrySummary();
+    const noop = async () => undefined;
+    const wf: any = new WorkflowService(
+      client,
+      {} as any,
+      { notifyMany: noop, notify: noop } as any,
+      { log: noop } as any,
+      { publish: () => undefined } as any,
+    );
+    const listed = await wf.list(
+      { page: 1, pageSize: 10, docType: 'CAR_REQUEST', odometerIssue: true },
+      { userId: U, username: 'odo-test' },
+    );
 
     await test('carSummary counts only unresolved car-trip odometer issues', () => {
       assert.deepStrictEqual(carResult, { count: 5 });
@@ -305,6 +318,15 @@ async function main() {
 
     await test('ferrySummary counts only unresolved ferry odometer issues', () => {
       assert.deepStrictEqual(ferryResult, { count: 5 });
+    });
+
+    await test('requests odometerIssue filter returns the same trips as the Dashboard car count', () => {
+      assert.strictEqual(listed.total, carResult.count);
+      assert.strictEqual(listed.items.length, carResult.count);
+      const expected = ['c101', 'c102', 'c103', 'c107', 'c109']
+        .map((s) => '00000000-0000-4000-8000-00000000' + s)
+        .sort();
+      assert.deepStrictEqual(listed.items.map((i: any) => i.id).sort(), expected);
     });
   } catch (e: any) {
     failures.push('seed/setup: ' + (e?.message ?? e));

@@ -562,7 +562,37 @@ export class WorkflowService {
     return updated;
   }
 
-  async list(params: { page: number; pageSize: number; status?: string; mine?: boolean; dept?: boolean; docType?: string; archived?: string; q?: string; departmentId?: string; driverId?: string }, actor: Actor) {
+  /** Car trips the Dashboard counts as unresolved odometer issues (same rules as OdometerIssuesService). */
+  private async carOdometerIssueRequestIds(): Promise<string[]> {
+    const rows = await this.prisma.$queryRaw<Array<{ requestId: string }>>`
+      SELECT DISTINCT a."requestId"::text AS "requestId"
+      FROM car_assignments a
+      JOIN request_documents r ON r.id = a."requestId"
+      WHERE r."docType" = 'CAR_REQUEST'
+        AND (
+          (r.status = 'COMPLETED' AND (a."startOdoKm" IS NULL OR a."endOdoKm" IS NULL))
+          OR (a."pendingOdoStage" = 'READY' AND a."startOdoKm" IS NULL)
+          OR (a."pendingOdoStage" = 'BACK' AND a."endOdoKm" IS NULL)
+          OR EXISTS (
+            SELECT 1 FROM audit_logs l
+            WHERE l.action = 'CAR_ODOMETER_REJECTED'
+              AND l."recordId" = a."requestId"::text
+              AND ((l."newValue"->>'stage' = 'READY' AND a."startOdoKm" IS NULL)
+                OR (l."newValue"->>'stage' = 'BACK' AND a."endOdoKm" IS NULL))
+              AND NOT EXISTS (
+                SELECT 1 FROM audit_logs l2
+                WHERE l2."recordId" = l."recordId"
+                  AND l2.action IN ('CAR_ODOMETER_RECORDED', 'CAR_ODOMETER_CORRECTED')
+                  AND (l2."newValue"->>'stage') = (l."newValue"->>'stage')
+                  AND l2."createdAt" > l."createdAt"
+              )
+          )
+        )
+    `;
+    return rows.map((r) => r.requestId);
+  }
+
+  async list(params: { page: number; pageSize: number; status?: string; mine?: boolean; dept?: boolean; docType?: string; archived?: string; q?: string; departmentId?: string; driverId?: string; odometerIssue?: boolean }, actor: Actor) {
     const where: Prisma.RequestDocumentWhereInput = {};
     if (params.mine) where.requesterId = actor.userId;
     if (params.status) where.status = params.status as WorkflowStatus;
@@ -610,6 +640,14 @@ export class WorkflowService {
         ],
       };
       where.AND = Array.isArray(where.AND) ? [...where.AND, driverClause] : driverClause;
+    }
+    // Dashboard car-trip odometer alert: limited to the same trips the card counts.
+    // A non-car list cannot match the car-only issue rule.
+    if (params.odometerIssue) {
+      const issueClause = params.docType === 'CAR_REQUEST'
+        ? { id: { in: await this.carOdometerIssueRequestIds() } }
+        : { id: { in: [] as string[] } };
+      where.AND = Array.isArray(where.AND) ? [...where.AND, issueClause] : where.AND ? [where.AND, issueClause] : issueClause;
     }
 
     const [items, total] = await this.prisma.$transaction([

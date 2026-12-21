@@ -145,7 +145,7 @@ export default function Dashboard() {
             </Link>
           )}
           {canAssign && (
-            <Link to="/car-requests" className="block">
+            <Link to="/car-requests?tab=requests&odometerIssue=1" className="block">
               <Card className={`p-5 transition-colors h-full ${carOdoIssueCount ? 'border-red-300 bg-red-50/40 hover:border-red-400' : 'hover:border-blue-300'}`}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="text-sm text-gray-500 flex items-center gap-1.5">

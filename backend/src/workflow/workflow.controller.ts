@@ -107,6 +107,8 @@ export class WorkflowController {
     @Query('q') q?: string,
     @Query('departmentId') departmentId?: string,
     @Query('driverId') driverId?: string,
+    // Dashboard car-trip odometer alert: only trips with an unresolved odometer issue
+    @Query('odometerIssue') odometerIssue?: string,
   ) {
     // RBAC: the office-wide (unscoped) list needs requests.read.all — callers
     // without it are silently scoped down to their own requests instead of 403
@@ -125,6 +127,7 @@ export class WorkflowController {
       q: (q ?? '').trim().slice(0, 80) || undefined,
       departmentId: departmentId || undefined,
       driverId: driverId || undefined,
+      odometerIssue: odometerIssue === '1' || odometerIssue === 'true',
       mine: effectiveScope === 'mine',
       dept: effectiveScope === 'dept',
     }, this.actor(req));

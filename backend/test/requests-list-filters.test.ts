@@ -11,6 +11,8 @@
  *   - `departmentId` narrows to one department;
  *   - `driverId` matches the car's current driver OR the driver the booking was
  *     made for (a released booking keeps only the assignment row);
+ *   - `odometerIssue` narrows to the car-trip ids from the Dashboard alert query
+ *     and never matches a non-car doc type;
  *   - the scope rules still hold when a filter is used (mine = own rows only).
  *
  * Run:  cd backend && node -r ts-node/register/transpile-only test/requests-list-filters.test.ts
@@ -46,6 +48,7 @@ function makePrisma() {
     },
     carRequest: { findMany: async () => [] }, // shared-ride ack lookup (empty list → early return)
     employee: { findFirst: async () => ({ departmentId: 'dept-own' }) },
+    $queryRaw: async () => [{ requestId: 'req-issue-1' }],
     $transaction: async (ops: any[]) => Promise.all(ops),
   };
   return { prisma, calls };
@@ -146,6 +149,19 @@ async function main() {
     const w = await where({ q: 'aung', mine: true });
     assert.strictEqual(w.requesterId, 'u-admin', 'own-requests scope survives a search');
     assert.ok((w.OR ?? []).length > 0, 'the search still applies inside the scope');
+  });
+
+  await test('odometerIssue narrows to the Dashboard issue request ids and combines with other filters', async () => {
+    const w = await where({ odometerIssue: true, q: 'kyaw' });
+    const and = Array.isArray(w.AND) ? w.AND : [w.AND];
+    assert.ok(and.some((c: any) => Array.isArray(c?.id?.in) && c.id.in.includes('req-issue-1')), 'issue id filter');
+    assert.ok((w.OR ?? []).length > 0, 'search OR kept alongside the issue filter');
+  });
+
+  await test('odometerIssue matches nothing for a non-car doc type', async () => {
+    const w = await where({ odometerIssue: true, docType: 'GENERIC_REQUEST' });
+    const and = Array.isArray(w.AND) ? w.AND : [w.AND];
+    assert.ok(and.some((c: any) => Array.isArray(c?.id?.in) && c.id.in.length === 0), 'empty id filter');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);
