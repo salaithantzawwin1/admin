@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
@@ -69,6 +69,8 @@ export default function ManualManage() {
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'stale'>('all');
   const [menu, setMenu] = useState<{ row: Row; siblings: Row[]; x: number; y: number } | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const [adding, setAdding] = useState<{ parentId: string | null } | null>(null);
   const [newTitleEn, setNewTitleEn] = useState('');
@@ -103,15 +105,25 @@ export default function ManualManage() {
 
   useEffect(() => {
     if (!menu) return;
+    const restoreFocus = () => {
+      menuTriggerRef.current?.focus();
+    };
     const onDown = (e: MouseEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && t.closest('[data-row-menu]')) return;
       setMenu(null);
+      restoreFocus();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenu(null);
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMenu(null);
+        restoreFocus();
+      }
     };
-    const onScroll = () => setMenu(null);
+    const onScroll = () => {
+      setMenu(null);
+    };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
     window.addEventListener('resize', onScroll);
@@ -122,6 +134,12 @@ export default function ManualManage() {
       window.removeEventListener('resize', onScroll);
       window.removeEventListener('scroll', onScroll, true);
     };
+  }, [menu]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const first = menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]:not([disabled])');
+    first?.focus();
   }, [menu]);
 
   const chapters = rows.filter((r) => !r.parentId).sort(byOrder);
@@ -273,10 +291,30 @@ export default function ManualManage() {
       return;
     }
     const r = e.currentTarget.getBoundingClientRect();
+    menuTriggerRef.current = e.currentTarget;
     const width = 192;
     const x = Math.max(8, Math.min(window.innerWidth - width - 8, r.right - width));
     const y = Math.max(8, Math.min(r.bottom + 4, window.innerHeight - 190));
     setMenu({ row, siblings, x, y });
+  };
+
+  const closeMenu = () => {
+    setMenu(null);
+    menuTriggerRef.current?.focus();
+  };
+
+  const moveMenuFocus = (step: 1 | -1 | 'first' | 'last') => {
+    const root = menuRef.current;
+    if (!root) return;
+    const items = Array.from(root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])'));
+    if (items.length === 0) return;
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    let next = 0;
+    if (step === 'first') next = 0;
+    else if (step === 'last') next = items.length - 1;
+    else if (current < 0) next = step === 1 ? 0 : items.length - 1;
+    else next = (current + step + items.length) % items.length;
+    items[next].focus();
   };
 
   const rowMenuButton = (row: Row, siblings: Row[]) => {
@@ -290,7 +328,7 @@ export default function ManualManage() {
           aria-label={`More actions for ${titleOf(row)}`}
           title="More actions"
           onClick={(e) => openRowMenu(e, row, siblings)}
-          className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 bg-white text-lg leading-none text-gray-600 transition-colors hover:bg-gray-50"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 bg-white text-lg leading-none text-gray-600 transition-colors hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold"
         >
           ⋯
         </button>
@@ -299,31 +337,52 @@ export default function ManualManage() {
   };
 
   const menuItemCls =
-    'flex min-h-[36px] w-full items-center gap-2 px-3 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40';
+    'flex min-h-[36px] w-full items-center gap-2 px-3 py-2 text-left text-sm text-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gold disabled:cursor-not-allowed disabled:opacity-40';
 
   const renderRowMenu = () => {
     if (!menu) return null;
     const { row, siblings, x, y } = menu;
     const at = siblings.findIndex((s) => s.id === row.id);
+    const itemCls = `${menuItemCls} hover:bg-gray-50 focus:bg-gray-50`;
     return createPortal(
       <div
+        ref={menuRef}
         role="menu"
         data-row-menu
         aria-label={`Actions for ${titleOf(row)}`}
+        aria-orientation="vertical"
         style={{ position: 'fixed', left: x, top: y, width: 192, zIndex: 60 }}
         className="rounded-lg border border-gray-200 bg-white py-1 shadow-lg"
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            moveMenuFocus(1);
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            moveMenuFocus(-1);
+          } else if (e.key === 'Home') {
+            e.preventDefault();
+            moveMenuFocus('first');
+          } else if (e.key === 'End') {
+            e.preventDefault();
+            moveMenuFocus('last');
+          } else if (e.key === 'Tab') {
+            e.preventDefault();
+            moveMenuFocus(e.shiftKey ? -1 : 1);
+          }
+        }}
       >
-        <button type="button" role="menuitem" disabled={busy} onClick={() => { setMenu(null); void markChecked(row); }} className={menuItemCls}>
+        <button type="button" role="menuitem" disabled={busy} onClick={() => { closeMenu(); void markChecked(row); }} className={itemCls}>
           ✓ Mark reviewed
         </button>
-        <button type="button" role="menuitem" disabled={busy || at <= 0} onClick={() => { setMenu(null); void move(row, 'up'); }} className={menuItemCls}>
+        <button type="button" role="menuitem" disabled={busy || at <= 0} onClick={() => { closeMenu(); void move(row, 'up'); }} className={itemCls}>
           ↑ Move up
         </button>
-        <button type="button" role="menuitem" disabled={busy || at < 0 || at >= siblings.length - 1} onClick={() => { setMenu(null); void move(row, 'down'); }} className={menuItemCls}>
+        <button type="button" role="menuitem" disabled={busy || at < 0 || at >= siblings.length - 1} onClick={() => { closeMenu(); void move(row, 'down'); }} className={itemCls}>
           ↓ Move down
         </button>
         <div className="my-1 border-t border-gray-100" />
-        <button type="button" role="menuitem" onClick={() => { setMenu(null); setDeleting(row); }} className={`${menuItemCls} font-medium text-red-600 hover:bg-red-50`}>
+        <button type="button" role="menuitem" onClick={() => { closeMenu(); setDeleting(row); }} className={`${menuItemCls} font-medium text-red-600 hover:bg-red-50 focus:bg-red-50`}>
           🗑 Delete
         </button>
       </div>,
