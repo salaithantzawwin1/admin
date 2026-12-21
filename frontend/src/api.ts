@@ -150,7 +150,7 @@ export function duplicateDialogText(e: unknown): string {
       ? `This service record is already on file: ${detail}. Record it again only if this is a new, separate job.`
       : `This service record is already on file. Record it again only if this is a new, separate job.`;
   }
-  const noun = /fuel fill/i.test(head) ? 'fuel fill' : 'spend';
+  const noun = /fuel fill/i.test(head) ? 'fuel fill' : /repair/i.test(head) ? 'repair' : 'spend';
   return detail
     ? `This ${noun} is already on file: ${detail}. Record it again only if this is a new, separate ${noun}.`
     : `This ${noun} is already on file. Record it again only if this is a new, separate ${noun}.`;

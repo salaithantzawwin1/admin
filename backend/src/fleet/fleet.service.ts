@@ -1297,25 +1297,44 @@ export class FleetService {
     };
   }
 
-  async listAllFuelFills(from?: string, to?: string) {
+  /** Optional row cap for the Spend list tabs (1–500); absent = no cap. */
+  private parseListTake(take?: string | number) {
+    if (take == null || take === '') return undefined;
+    const n = Number(take);
+    if (!Number.isInteger(n) || n < 1 || n > 500) {
+      throw new BadRequestException('take must be a whole number between 1 and 500');
+    }
+    return n;
+  }
+
+  async listAllFuelFills(from?: string, to?: string, take?: string | number) {
     const date = this.expenseDateRange(from, to);
+    const limit = this.parseListTake(take);
+    // newest-first query + take keeps the cap on the latest rows; each vehicle's
+    // km/L is still worked out in chronological order below
     const fills = await this.prisma.carExpense.findMany({
       where: { type: 'FUEL', tripId: null, ...(date ? { expenseDate: date } : {}) },
-      orderBy: [{ vehicleId: 'asc' }, { expenseDate: 'asc' }, { createdAt: 'asc' }],
+      orderBy: [{ expenseDate: 'desc' }, { createdAt: 'desc' }],
+      ...(limit ? { take: limit } : {}),
       include: { vehicle: { select: { id: true, vehicleNo: true, brandModel: true, currentMileage: true } } },
     });
-    const byVehicle = new Map();
+    const byVehicle = new Map<string, any[]>();
     for (const f of fills) {
       const vid = f.vehicleId;
       if (!byVehicle.has(vid)) byVehicle.set(vid, []);
-      byVehicle.get(vid).push(f);
+      byVehicle.get(vid)!.push(f);
     }
     const rows: any[] = [];
     for (const [vid, group] of byVehicle) {
-      let prevKm = null;
+      let prevKm: number | null = null;
       let prevLitres = 0;
       const vehicle = group[0] && group[0].vehicle;
-      for (const f of group) {
+      const chronological = [...group].sort((a, b) => {
+        const byDay = new Date(a.expenseDate).getTime() - new Date(b.expenseDate).getTime();
+        if (byDay !== 0) return byDay;
+        return new Date(a.createdAt ?? 0).getTime() - new Date(b.createdAt ?? 0).getTime();
+      });
+      for (const f of chronological) {
         const km = f.odometerKm ?? null;
         const distanceKm = km != null && prevKm != null ? km - prevKm : null;
         const entry: any = {
@@ -1343,11 +1362,13 @@ export class FleetService {
   }
 
   /** Global list of standalone vehicle repairs (no trip) across all vehicles. */
-  async listAllVehicleRepairs(from?: string, to?: string) {
+  async listAllVehicleRepairs(from?: string, to?: string, take?: string | number) {
     const date = this.expenseDateRange(from, to);
+    const limit = this.parseListTake(take);
     const rows = await this.prisma.carExpense.findMany({
       where: { type: "REPAIR", tripId: null, ...(date ? { expenseDate: date } : {}) },
       orderBy: [{ expenseDate: "desc" }, { createdAt: "desc" }],
+      ...(limit ? { take: limit } : {}),
       include: { vehicle: { select: { vehicleNo: true } } },
     });
     return rows.map((r: any) => ({
@@ -1579,7 +1600,7 @@ export class FleetService {
     }
     const row = await this.prisma.carExpense.findUnique({
       where: { id },
-      include: { vehicle: { select: { vehicleNo: true } } },
+      include: { vehicle: { select: { vehicleNo: true, currentMileage: true } } },
     });
     if (!row || row.tripId != null || (typeFilter && row.type !== typeFilter) || (row.type !== 'FUEL' && row.type !== 'REPAIR')) {
       throw new NotFoundException('Car expense not found');
@@ -1592,6 +1613,18 @@ export class FleetService {
     // P1-1: row delete and its audit entry commit together or not at all
     await this.prisma.$transaction(async (tx: any) => {
       await tx.carExpense.delete({ where: { id } });
+      // P1-10: if this reading was the one holding currentMileage up, drop it
+      // back to the highest reading the car still owns (never zero it)
+      if (
+        row.odometerKm != null &&
+        row.vehicle?.currentMileage != null &&
+        row.odometerKm >= row.vehicle.currentMileage
+      ) {
+        const next = await this.maxRemainingOdometer(tx, row.vehicleId);
+        if (next != null && next < row.vehicle.currentMileage) {
+          await tx.vehicle.update({ where: { id: row.vehicleId }, data: { currentMileage: next } });
+        }
+      }
       await this.audit.log({
         userId: actor.userId, username: actor.username,
         action, module: 'FLEET', recordId: id,
@@ -1612,6 +1645,29 @@ export class FleetService {
       }, tx, { rethrow: true });
     });
     return { success: true };
+  }
+
+  /**
+   * Highest odometer reading the vehicle still owns after a delete: remaining
+   * fuel/repair rows, trip return readings, ferry readings and trip start/end
+   * mileage. Returns null when nothing remains (the caller keeps the last value).
+   */
+  private async maxRemainingOdometer(tx: any, vehicleId: string): Promise<number | null> {
+    const maxOf = async (model: any, args: any, field: string): Promise<number | null> => {
+      if (!model || typeof model.aggregate !== 'function') return null;
+      const res = await model.aggregate(args);
+      const value = res?._max?.[field];
+      return value != null ? Number(value) : null;
+    };
+    const [expense, assignment, ferry, tripEnd, tripStart] = await Promise.all([
+      maxOf(tx.carExpense, { where: { vehicleId, odometerKm: { not: null } }, _max: { odometerKm: true } }, 'odometerKm'),
+      maxOf(tx.carAssignment, { where: { vehicleId, endOdoKm: { not: null } }, _max: { endOdoKm: true } }, 'endOdoKm'),
+      maxOf(tx.ferryTrip, { where: { vehicleId, endOdoKm: { not: null } }, _max: { endOdoKm: true } }, 'endOdoKm'),
+      maxOf(tx.carTrip, { where: { assignment: { vehicleId }, endMileage: { not: null } }, _max: { endMileage: true } }, 'endMileage'),
+      maxOf(tx.carTrip, { where: { assignment: { vehicleId }, startMileage: { not: null } }, _max: { startMileage: true } }, 'startMileage'),
+    ]);
+    const readings = [expense, assignment, ferry, tripEnd, tripStart].filter((v): v is number => v != null);
+    return readings.length ? Math.max(...readings) : null;
   }
 
   /** Audited delete of a standalone vehicle repair (per-vehicle, mirrors fuel). */

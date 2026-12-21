@@ -384,14 +384,14 @@ export class FleetController {
   // ---------- standalone fuel fills (no trip) ----------
   @AnyPermission([PERMISSIONS.FLEET_READ], [PERMISSIONS.PETTYCASH_READ])
   @Get('fuel-fills')
-  allFuelFills(@Query('from') from?: string, @Query('to') to?: string) {
-    return this.fleet.listAllFuelFills(from, to);
+  allFuelFills(@Query('from') from?: string, @Query('to') to?: string, @Query('take') take?: string) {
+    return this.fleet.listAllFuelFills(from, to, take);
   }
 
   @AnyPermission([PERMISSIONS.FLEET_READ], [PERMISSIONS.PETTYCASH_READ])
   @Get("vehicle-repairs")
-  allVehicleRepairs(@Query('from') from?: string, @Query('to') to?: string) {
-    return this.fleet.listAllVehicleRepairs(from, to);
+  allVehicleRepairs(@Query('from') from?: string, @Query('to') to?: string, @Query('take') take?: string) {
+    return this.fleet.listAllVehicleRepairs(from, to, take);
   }
 
   /** Audited delete of a standalone vehicle expense (fuel or repair) by id. */

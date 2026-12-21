@@ -183,6 +183,8 @@ export default function Spending() {
   const [stockError, setStockError] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [lastFill, setLastFill] = useState<{ odometerKm: number; expenseDate: string } | null>(null);
+  const [lastFillLoading, setLastFillLoading] = useState(false);
 
   useEffect(() => {
     void (async () => {
@@ -223,10 +225,11 @@ export default function Spending() {
 
   useEffect(() => { void loadEntries(); }, [loadEntries]);
 
-    const listQuery = useCallback(() => {
+  const listQuery = useCallback((take?: number) => {
     const params = new URLSearchParams();
     if (from) params.set('from', from);
     if (to) params.set('to', to);
+    if (take) params.set('take', String(take));
     const qs = params.toString();
     return qs ? `?${qs}` : '';
   }, [from, to]);
@@ -234,7 +237,7 @@ export default function Spending() {
   const loadFuelFills = useCallback(async () => {
     setFuelLoading(true); setFuelError('');
     try {
-      const data = await api<any[]>(`/fleet/fuel-fills${listQuery()}`);
+      const data = await api<any[]>(`/fleet/fuel-fills${listQuery(200)}`);
       setFuelFills(data ?? []);
     } catch (e) {
       setFuelError(e instanceof Error ? e.message : 'Failed to load fuel fills');
@@ -244,7 +247,7 @@ export default function Spending() {
   const loadRepairs = useCallback(async () => {
     setRepairLoading(true); setRepairError('');
     try {
-      const data = await api<any[]>(`/fleet/vehicle-repairs${listQuery()}`);
+      const data = await api<any[]>(`/fleet/vehicle-repairs${listQuery(200)}`);
       setRepairRows(data ?? []);
     } catch (e) {
       setRepairError(e instanceof Error ? e.message : 'Failed to load vehicle repairs');
@@ -308,6 +311,39 @@ export default function Spending() {
   const logService = preset === 'service';
   // vehicle presets are only usable when the fleet list is available
   const canLogVehicle = canFleet && vehicles.length > 0;
+
+  // P1-6: for a chosen vehicle, read its last fuel fill so the odometer field
+  // can show the last reading and warn before submit (the server still guards)
+  useEffect(() => {
+    setLastFill(null);
+    if (!modalOpen || !form.vehicleId || !logVehicleExpense || !canFleet) {
+      setLastFillLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLastFillLoading(true);
+    void (async () => {
+      try {
+        const data = await api<{ fills: any[] }>(`/fleet/vehicles/${form.vehicleId}/fuel-fills`);
+        if (cancelled) return;
+        const withOdo = (data.fills ?? []).filter((f: any) => f.odometerKm != null);
+        const last = withOdo[withOdo.length - 1] ?? null;
+        setLastFill(last ? { odometerKm: Number(last.odometerKm), expenseDate: last.expenseDate } : null);
+      } catch {
+        if (!cancelled) setLastFill(null);
+      } finally {
+        if (!cancelled) setLastFillLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [modalOpen, form.vehicleId, logVehicleExpense, canFleet]);
+
+  const lastFillDay = lastFill ? new Date(lastFill.expenseDate).toISOString().slice(0, 10) : null;
+  const typedOdometer = form.odometerKm === '' ? null : Number(form.odometerKm);
+  const odometerBelowLast =
+    !!lastFill && lastFillDay != null && typedOdometer != null && Number.isFinite(typedOdometer) &&
+    form.date >= lastFillDay && typedOdometer < lastFill.odometerKm;
+  const odometerBlocked = logFuel && odometerBelowLast;
 
   const addLine = () => {
     if (!pick.itemId || pick.quantity <= 0) return;
@@ -473,12 +509,15 @@ export default function Spending() {
     ? !!form.vehicleId && amount > 0
     : form.assetId
       ? usingStock || amount > 0
-      : !usingStock && amount > 0) && !invoiceOver;
+      : !usingStock && amount > 0) && !invoiceOver && !odometerBlocked;
 
   /** Why Record spend is still disabled — one plain sentence, shown next to the button. */
   const missing = !ready
     ? logVehicleExpense
-      ? !form.vehicleId ? 'Pick the vehicle to continue.' : 'Enter the amount spent.'
+      ? !form.vehicleId ? 'Pick the vehicle to continue.'
+        : !(amount > 0) ? 'Enter the amount spent.'
+          : odometerBlocked ? 'Odometer is lower than the last fuel fill.'
+            : ''
       : usingStock && !form.assetId
         ? 'Pick an asset — stock can only be issued to one.'
         : 'Enter an amount, or add stock from the store below.'
@@ -503,6 +542,18 @@ export default function Spending() {
   }
   if (logService && form.assetId && !logFuel) summary.push('Service log (no extra cost)');
   if (pickedBill && !usingStock && !usingPurchase) summary.push(`Link invoice ${pickedBill.invoiceNumber} as paid`);
+
+  const dupAny = dupBody as any;
+  const dupVehicleId = dupAny?.fuel?.vehicleId ?? dupAny?.repair?.vehicleId ?? null;
+  const dupVehicle = dupVehicleId ? vehicles.find((v) => v.id === dupVehicleId) ?? null : null;
+  const dupKind = dupAny?.fuel ? 'fuel fill' : dupAny?.repair ? 'repair' : null;
+  const dupTitle = dupMessage.startsWith('This service record is already on file')
+    ? 'This service record is already on file'
+    : dupMessage.startsWith('This repair is already on file')
+      ? 'This repair is already on file'
+      : dupMessage.startsWith('This fuel fill is already on file')
+        ? 'This fuel fill is already on file'
+        : 'This spend is already on file';
 
   return (
     <>
@@ -757,8 +808,21 @@ export default function Spending() {
         <Modal title="Add Spend Entry" onClose={closeModal} error={error || null} xl>
           {dupBody && (
             <ConfirmDialog
-              title={dupMessage.startsWith('This service record is already on file') ? 'This service record is already on file' : 'This spend is already on file'}
-              description={dupMessage}
+              title={dupTitle}
+              description={
+                <div className="space-y-2">
+                  <p>{dupMessage}</p>
+                  {(dupKind || dupVehicle || dupAny?.date || typeof dupAny?.amount === 'number' || dupAny?.description) && (
+                    <ul className="rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700 space-y-0.5">
+                      {dupKind && <li>Type: Vehicle {dupKind}</li>}
+                      {dupVehicle && <li>Vehicle: {dupVehicle.vehicleNo} · {dupVehicle.brandModel}</li>}
+                      {dupAny?.date && <li>Date: {String(dupAny.date)}</li>}
+                      {typeof dupAny?.amount === 'number' && <li>Amount: {dupAny.amount.toLocaleString()} {currency}</li>}
+                      {dupAny?.description && <li>Description: {String(dupAny.description)}</li>}
+                    </ul>
+                  )}
+                </div>
+              }
               confirmLabel="Record it again"
               onConfirm={resubmitDuplicate}
               onClose={() => { setDupBody(null); setDupMessage(''); }}
@@ -908,6 +972,14 @@ export default function Spending() {
                   {vehicle?.currentMileage != null && (
                     <p className="text-[11px] leading-tight text-gray-400 mt-1">On the clock now: {vehicle.currentMileage.toLocaleString()} km.</p>
                   )}
+                  {form.vehicleId && lastFillLoading && (
+                    <p className="text-[11px] leading-tight text-gray-400 mt-1">Checking the last fuel fill…</p>
+                  )}
+                  {form.vehicleId && !lastFillLoading && lastFill && lastFillDay && (
+                    <p className="text-[11px] leading-tight text-gray-500 mt-1">
+                      Last fuel fill: {lastFill.odometerKm.toLocaleString()} km on {lastFillDay}.
+                    </p>
+                  )}
                 </div>
                 {logFuel && (
                   <div>
@@ -929,6 +1001,13 @@ export default function Spending() {
                       ? 'Optional — the reading on the dash now. It is kept on the repair record; leave blank if you do not know it.'
                       : 'Optional — the reading on the dash now. The distance since the last fill and its km/L come from this; leave blank if you do not know it.'}
                   />
+                  {odometerBelowLast && lastFill && lastFillDay && (
+                    <p className={logFuel ? 'text-xs text-red-600 mt-1' : 'text-xs text-amber-700 mt-1'}>
+                      {logFuel
+                        ? `Lower than the last fuel fill (${lastFill.odometerKm.toLocaleString()} km on ${lastFillDay}). Record spend is blocked until the reading is at least that.`
+                        : `Lower than the last fuel fill (${lastFill.odometerKm.toLocaleString()} km on ${lastFillDay}) — check the reading. It is still saved as typed.`}
+                    </p>
+                  )}
                 </div>
                 {logFuel && litres > 0 && amount > 0 && (
                   <p className="md:col-span-4 text-xs text-gray-600">
@@ -1098,7 +1177,7 @@ export default function Spending() {
           )}
         </Step>
 
-          {canSeeBills && (preset === 'general' || preset === 'fuel' || preset === 'service') && (
+          {canSeeBills && (preset === 'general' || preset === 'fuel' || preset === 'repair' || preset === 'service') && (
             <div className="mt-4">
               <FieldLabel>Invoice paid (optional)</FieldLabel>
               <Select
@@ -1174,6 +1253,10 @@ export default function Spending() {
           notePlaceholder="Reason (required)"
           onConfirm={async (note) => {
             await api(`/fleet/vehicle-expenses/${deleteTarget.id}`, { method: 'DELETE', body: { reason: note } });
+            // P1-10: the server may have lowered currentMileage — refresh the picker
+            if (canFleet) {
+              try { setVehicles(await api<VehicleOption[]>('/fleet/vehicles')); } catch { /* keep the old list */ }
+            }
             if (deleteTarget.kind === 'fuel') void loadFuelFills();
             else void loadRepairs();
             setDeleteTarget(null);

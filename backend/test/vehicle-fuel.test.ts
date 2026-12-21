@@ -85,22 +85,34 @@ function makeEnv(opts: { perms?: string[] } = {}) {
         fills.push(row);
         return row;
       },
-      findMany: async ({ where }: any = {}) => {
+      findMany: async ({ where, take }: any = {}) => {
         const gte = where?.expenseDate?.gte;
         const lt = where?.expenseDate?.lt;
-        return fills.filter((f) =>
+        const rows = fills.filter((f) =>
           (!where?.vehicleId || f.vehicleId === where.vehicleId) &&
           (!where?.type || f.type === where.type) &&
           (!gte || f.expenseDate >= gte) && (!lt || f.expenseDate < lt));
+        const sorted = [...rows].sort((a, b) =>
+          (new Date(b.expenseDate).getTime() - new Date(a.expenseDate).getTime()) ||
+          (new Date(b.createdAt ?? 0).getTime() - new Date(a.createdAt ?? 0).getTime()));
+        return take ? sorted.slice(0, take) : sorted;
       },
       findUnique: async ({ where, include }: any) => {
         const row = fills.find((f) => f.id === where.id) ?? null;
         if (!row) return null;
         if (include?.vehicle) {
           const v = vehicles.get(row.vehicleId);
-          return { ...row, vehicle: v ? { vehicleNo: v.vehicleNo } : null };
+          return { ...row, vehicle: v ? { vehicleNo: v.vehicleNo, currentMileage: v.currentMileage } : null };
         }
         return row;
+      },
+      aggregate: async ({ where }: any = {}) => {
+        const rows = fills.filter((f) =>
+          (!where?.vehicleId || f.vehicleId === where.vehicleId) &&
+          (where?.odometerKm?.not === null ? f.odometerKm != null : true));
+        const max = rows.reduce((m: number | null, f: any) =>
+          f.odometerKm != null && (m == null || f.odometerKm > m) ? f.odometerKm : m, null);
+        return { _max: { odometerKm: max } };
       },
       delete: async ({ where }: any) => {
         const i = fills.findIndex((f) => f.id === where.id);
@@ -462,6 +474,44 @@ function makeEnv(opts: { perms?: string[] } = {}) {
     await svc.log({ action: 'X', module: 'FLEET' }, undefined, { rethrow: true }).then(
       () => { throw new Error('strict audit failure swallowed'); },
       (e: any) => assert.ok(/audit db down/.test(e.message), e.message),
+    );
+  });
+
+  // ------------------------------------------------------ P1-10 mileage recalc
+  await test('delete lowers currentMileage to the highest remaining reading; never zeroes it', async () => {
+    const env = makeEnv();
+    const a: any = await env.fleet.addVehicleFuelFill('v-1', { litres: 5, amount: 10000, expenseDate: '2026-12-10', odometerKm: 342000 }, ACTOR);
+    const b: any = await env.fleet.addVehicleFuelFill('v-1', { litres: 5, amount: 11000, expenseDate: '2026-12-11', odometerKm: 342500 }, ACTOR);
+    assert.strictEqual(env.vehicles.get('v-1').currentMileage, 342500, 'highest fill raised the clock');
+    await env.fleet.removeVehicleExpense(b.id, 'wrong reading', ACTOR);
+    assert.strictEqual(env.vehicles.get('v-1').currentMileage, 342000, 'clock drops to the remaining fill');
+    await env.fleet.removeVehicleExpense(a.id, 'cleanup', ACTOR);
+    assert.strictEqual(env.vehicles.get('v-1').currentMileage, 342000, 'no readings left → keep the last known value');
+  });
+
+  // ------------------------------------------------------ P1-9 take cap
+  await test('list endpoints cap rows with take and reject a bad take', async () => {
+    const env = makeEnv();
+    for (let i = 0; i < 3; i++) {
+      await env.fleet.addVehicleFuelFill('v-1', { litres: 5, amount: 10000 + i, expenseDate: `2026-12-1${i}`, odometerKm: 342000 + i * 100 }, ACTOR);
+      await env.spending.create({ date: `2026-12-1${i}`, amount: 20000 + i, paidFrom: 'OTHER', repair: { vehicleId: 'v-1', odometerKm: 342050 + i * 100 } }, ACTOR);
+    }
+    const allFuel = await env.fleet.listAllFuelFills();
+    assert.strictEqual(allFuel.length, 3);
+    const cappedFuel = await env.fleet.listAllFuelFills(undefined, undefined, 2);
+    assert.strictEqual(cappedFuel.length, 2, 'fuel take caps the list');
+    assert.ok(cappedFuel.every((r: any) => r.expenseDate >= new Date('2026-12-11T00:00:00.000Z')), 'take keeps the newest rows');
+    const allRepairs = await env.fleet.listAllVehicleRepairs();
+    assert.strictEqual(allRepairs.length, 3);
+    const cappedRepairs = await env.fleet.listAllVehicleRepairs(undefined, undefined, '2');
+    assert.strictEqual(cappedRepairs.length, 2, 'repair take caps the list');
+    await env.fleet.listAllFuelFills(undefined, undefined, 0).then(
+      () => { throw new Error('take 0 accepted'); },
+      (e: any) => assert.ok(/take must be/.test(e.message), e.message),
+    );
+    await env.fleet.listAllVehicleRepairs(undefined, undefined, '999').then(
+      () => { throw new Error('take 999 accepted'); },
+      (e: any) => assert.ok(/take must be/.test(e.message), e.message),
     );
   });
 
