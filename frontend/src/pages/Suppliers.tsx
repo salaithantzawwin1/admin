@@ -53,7 +53,10 @@ const fmtMoney = (n: number) => n.toLocaleString(undefined, { minimumFractionDig
 
 export default function Suppliers() {
   const [suppliers, setSuppliers] = useState<Supplier[] | null>(null);
-  const [showInactive, setShowInactive] = useState(false);
+  // list filter — the endpoint returns the whole supplier master (no paging),
+  // so the search and the status choice filter the rows already loaded
+  const [q, setQ] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'active' | 'inactive' | 'all'>('active');
   const [form, setForm] = useState<Partial<Supplier> | null>(null);
   const [deleting, setDeleting] = useState<Supplier | null>(null);
   const [historyFor, setHistoryFor] = useState<Supplier | null>(null);
@@ -87,7 +90,7 @@ export default function Suppliers() {
   const historyLatest = useLatestRequest();
   const load = useCallback(() => {
     const still = loadLatest.begin();
-    api<Supplier[]>(`/suppliers${showInactive ? '?all=1' : ''}`)
+    api<Supplier[]>(`/suppliers${statusFilter === 'active' ? '' : '?all=1'}`)
       .then((rows) => {
         if (!still()) return;
         setSuppliers(rows);
@@ -99,8 +102,17 @@ export default function Suppliers() {
         else setError(e instanceof Error ? e.message : 'Could not load suppliers');
         setSuppliers([]);
       });
-  }, [showInactive, loadLatest]);
+  }, [statusFilter, loadLatest]);
   useEffect(load, [load]);
+
+  const needle = q.trim().toLowerCase();
+  const visible = (suppliers ?? []).filter((s) => {
+    if (statusFilter === 'active' && !s.isActive) return false;
+    if (statusFilter === 'inactive' && s.isActive) return false;
+    if (!needle) return true;
+    return [s.name, s.phone, s.address, s.note].some((v) => (v ?? '').toLowerCase().includes(needle));
+  });
+  const filtersOn = !!needle || statusFilter !== 'active';
 
   const save = async () => {
     if (!form?.name?.trim()) return;
@@ -274,18 +286,40 @@ export default function Suppliers() {
 
       {showSuppliers && (
         <Card className="mb-5 p-5">
-          <div className="flex items-center justify-between mb-3">
-            <label className="flex items-center gap-2 text-sm text-gray-600">
-              <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
-              Show deactivated
-            </label>
-            <span className="text-xs text-gray-400">{suppliers?.filter((s) => s.isActive).length ?? 0} active supplier(s)</span>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
+            <Input
+              placeholder="Search name / phone / address / note…"
+              aria-label="Search suppliers"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+            <Select
+              value={statusFilter}
+              aria-label="Filter suppliers by status"
+              onChange={(e) => setStatusFilter(e.target.value as 'active' | 'inactive' | 'all')}
+            >
+              <option value="active">Active suppliers</option>
+              <option value="inactive">Deactivated only</option>
+              <option value="all">All statuses</option>
+            </Select>
+            <div className="flex items-center gap-3 text-xs text-gray-500">
+              <span>{suppliers === null ? '' : `${visible.length} supplier(s)`}</span>
+              {filtersOn && (
+                <button
+                  type="button"
+                  className="text-yellow-700 hover:underline"
+                  onClick={() => { setQ(''); setStatusFilter('active'); }}
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
           </div>
 
         {suppliers === null ? (
           <div className="text-sm text-gray-400 py-4">Loading…</div>
-        ) : suppliers.length === 0 ? (
-          <Empty label="No suppliers yet — add one to attach purchases to a source" />
+        ) : visible.length === 0 ? (
+          <Empty label={filtersOn ? 'No suppliers match the search or filter' : 'No suppliers yet — add one to attach purchases to a source'} />
         ) : (
           <table className="w-full text-sm">
             <thead>
@@ -298,7 +332,7 @@ export default function Suppliers() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {suppliers.map((s) => (
+              {visible.map((s) => (
                 <tr key={s.id} className="hover:bg-gray-50">
                   <td className="px-4 py-3 font-medium">{s.name}{!s.isActive && ' (inactive)'}</td>
                   <td className="px-4 py-3 text-gray-500">{s.phone || '—'}</td>
