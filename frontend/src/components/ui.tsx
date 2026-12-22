@@ -127,7 +127,12 @@ export function NumberField({
   min,
   max,
   integer = false,
+  invalid,
+  error,
+  describe,
   className,
+  id,
+  onEmpty,
   ...props
 }: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'type' | 'min' | 'max' | 'step'> & {
   value: number | null | undefined;
@@ -136,7 +141,15 @@ export function NumberField({
   max?: number;
   /** whole numbers only (counts, capacities) — decimals stay allowed otherwise */
   integer?: boolean;
+  invalid?: boolean;
+  error?: string;
+  describe?: string;
+  /** called on blur when the box is empty (optional numeric fields) */
+  onEmpty?: () => void;
 }) {
+  const autoId = useId();
+  const fieldId = id ?? autoId;
+  const describedBy = [props['aria-describedby'], error ? fieldErrorId(fieldId) : undefined, describe ? fieldHintId(fieldId) : undefined].filter(Boolean).join(' ') || undefined;
   const [draft, setDraft] = useState(value === null || value === undefined ? '' : String(value));
   const editing = useRef(false);
   useEffect(() => {
@@ -154,9 +167,12 @@ export function NumberField({
     <div>
       <input
         {...props}
+        id={fieldId}
         type="text"
         inputMode={integer ? 'numeric' : 'decimal'}
         autoComplete="off"
+        aria-invalid={(invalid || !!error) || undefined}
+        aria-describedby={describedBy}
         value={draft}
         onFocus={(e) => {
           editing.current = true;
@@ -174,14 +190,22 @@ export function NumberField({
         }}
         onBlur={(e) => {
           editing.current = false;
+          if (draft === '' && onEmpty) {
+            setDraft('');
+            onEmpty();
+            props.onBlur?.(e);
+            return;
+          }
           const n = Number(draft);
           const v = draft === '' || !Number.isFinite(n) ? (min ?? 0) : clamp(n);
           setDraft(String(v));
           onChange(v);
           props.onBlur?.(e);
         }}
-        className={fieldCls(undefined, 'w-full h-10 px-3 py-2', className)}
+        className={fieldCls(invalid || !!error, 'w-full h-10 px-3 py-2', className)}
       />
+      {error && <p id={fieldErrorId(fieldId)} className="mt-1 text-xs text-red-600">{error}</p>}
+      {describe && <p id={fieldHintId(fieldId)} className="mt-1 text-xs text-gray-600">{describe}</p>}
     </div>
   );
 }

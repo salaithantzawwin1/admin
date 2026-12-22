@@ -124,14 +124,29 @@ export function Modal({
       }
       return false;
     };
+    const isChoiceClick = (target: EventTarget | null) => {
+      if (!(target instanceof Element)) return false;
+      // Button/chip/toggle choices are state too (preset chips, aria-pressed,
+      // switches, radios, custom checkboxes) — plain action buttons are not.
+      const choice = target.closest('[aria-pressed], [aria-checked], [role="switch"], [role="checkbox"], [role="radio"], [data-dirty]');
+      if (!choice) return false;
+      if (choice.closest('[data-discard-ignore]')) return false;
+      if (choice instanceof HTMLButtonElement && choice.disabled) return false;
+      return true;
+    };
     const onEdit = (e: Event) => {
       if (!isIgnored(e.target)) setDirtyLocal(true);
     };
+    const onClick = (e: Event) => {
+      if (isChoiceClick(e.target)) setDirtyLocal(true);
+    };
     el.addEventListener('input', onEdit, true);
     el.addEventListener('change', onEdit, true);
+    el.addEventListener('click', onClick, true);
     return () => {
       el.removeEventListener('input', onEdit, true);
       el.removeEventListener('change', onEdit, true);
+      el.removeEventListener('click', onClick, true);
     };
   }, [dirty]);
 

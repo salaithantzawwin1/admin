@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, hasPermission, isDuplicateError, duplicateDialogText } from '../api';
-import { PageHeader, Card, Button, Input, Select, Table, Empty } from '../components/ui';
+import { PageHeader, Card, Button, Input, NumberField, Select, Table, Empty } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { toast } from '../components/Toast';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -161,6 +161,7 @@ export default function Spending() {
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [preset, setPreset] = useState<PresetId>('general');
   const [supplierId, setSupplierId] = useState('');
+  const [supplierOpen, setSupplierOpen] = useState(false);
   const [suppliers, setSuppliers] = useState<SupplierOption[]>([]);
   const [invoiceId, setInvoiceId] = useState('');
   const [bills, setBills] = useState<BillOption[]>([]);
@@ -197,7 +198,9 @@ export default function Spending() {
   const [lastFillLoading, setLastFillLoading] = useState(false);
   // P2-4: vehicle picker filter — active (not out-of-service) vehicles by default
   const [vehicleQuery, setVehicleQuery] = useState('');
+  const [vehicleOpen, setVehicleOpen] = useState(false);
   const [showOutOfService, setShowOutOfService] = useState(false);
+  const [clearConfirm, setClearConfirm] = useState(false);
 
   useEffect(() => {
     void (async () => {
@@ -314,6 +317,9 @@ export default function Spending() {
   const amount = Number(form.amount || 0);
   const litres = Number(form.litres || 0);
   const vehicle = vehicles.find((v) => v.id === form.vehicleId) ?? null;
+  const vehicleLabel = (v: VehicleOption) => `${v.vehicleNo} · ${v.brandModel}${v.status === 'OUT_OF_SERVICE' ? ' (out of service)' : ''}`;
+  const supplierNeedle = form.payee.trim().toLowerCase();
+  const supplierMatches = suppliers.filter((s) => !supplierNeedle || s.name.toLowerCase().includes(supplierNeedle)).slice(0, 8);
   // P2-4: active vehicles first, with a text filter; the chosen one stays visible
   const outOfServiceCount = vehicles.filter((v) => v.status === 'OUT_OF_SERVICE').length;
   const vehicleNeedle = vehicleQuery.trim().toLowerCase();
@@ -330,6 +336,8 @@ export default function Spending() {
   const logRepair = preset === 'repair';
   const logVehicleExpense = logFuel || logRepair;
   const logService = preset === 'service';
+  // Step 3 has real fields only for service, stock purchase, or stock issue.
+  const showExtraStep = logService || (canStockRead && (preset === 'purchase' || preset === 'issue'));
   // vehicle presets are only usable when the fleet list is available
   const canLogVehicle = canFleet && vehicles.length > 0;
 
@@ -412,9 +420,12 @@ export default function Spending() {
     setStockLines([]);
     setPurchaseLines([]);
     setSupplierId('');
+    setSupplierOpen(false);
     setInvoiceId('');
     setVehicleQuery('');
+    setVehicleOpen(false);
     setShowOutOfService(false);
+    setClearConfirm(false);
     setTouched({});
     setError('');
   };
@@ -430,6 +441,8 @@ export default function Spending() {
   const closeModal = () => {
     if (busy) return;
     setModalOpen(false);
+    setVehicleOpen(false);
+    setSupplierOpen(false);
     setError('');
   };
 
@@ -574,7 +587,9 @@ export default function Spending() {
   const formHasData = modalOpen && (
     Object.keys(empty).some((k) => String((form as Record<string, unknown>)[k] ?? '') !== String((empty as Record<string, unknown>)[k] ?? '')) ||
     preset !== 'general' || stockLines.length > 0 || purchaseLines.length > 0 ||
-    supplierId !== '' || invoiceId !== '' || vehicleQuery.trim() !== ''
+    supplierId !== '' || invoiceId !== '' || vehicleQuery.trim() !== '' || showOutOfService ||
+    buy.itemId !== '' || buy.quantity !== 1 || buy.unitPrice !== '' ||
+    pick.itemId !== '' || pick.quantity !== 1
   );
 
   /** Live preview of exactly what this entry will write. */
@@ -882,7 +897,7 @@ export default function Spending() {
           footer={
             <div className="flex flex-wrap items-center justify-end gap-2">
               {!ready && missing && <span role="status" className="text-xs text-gray-500 mr-auto">{missing}</span>}
-              <Button variant="ghost" disabled={busy} onClick={resetForm}>Clear</Button>
+              <Button variant="ghost" disabled={busy || !formHasData} onClick={() => setClearConfirm(true)}>Clear</Button>
               <Button variant="ghost" disabled={busy} onClick={closeModal}>Cancel</Button>
               <Button disabled={!ready || busy} onClick={submit}>
                 {busy ? 'Saving…' : 'Record spend'}
@@ -890,6 +905,17 @@ export default function Spending() {
             </div>
           }
         >
+          {clearConfirm && (
+            <ConfirmDialog
+              title="Clear this entry?"
+              description="All typed fields and added lines will be removed."
+              confirmLabel="Clear form"
+              cancelLabel="Keep editing"
+              variant="danger"
+              onConfirm={resetForm}
+              onClose={() => setClearConfirm(false)}
+            />
+          )}
           {dupBody && (
             <ConfirmDialog
               title={dupTitle}
@@ -923,6 +949,7 @@ export default function Spending() {
                     type="button"
                     disabled={unavailable}
                     aria-pressed={preset === p.id}
+                    data-dirty=""
                     title={unavailable ? 'Needs fleet read rights and at least one vehicle on file.' : undefined}
                     onClick={() => applyPreset(p.id)}
                     className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${unavailable ? 'cursor-not-allowed border-gray-200 bg-gray-50 text-gray-300' : preset === p.id ? 'border-gold/70 bg-gold/10 text-gray-900' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
@@ -955,24 +982,54 @@ export default function Spending() {
                 placeholder="e.g. Toner drum replacement, 2nd floor printer"
               />
             </div>
-            <div>
+            <div
+              className="relative"
+              onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSupplierOpen(false); }}
+            >
               <FieldLabel htmlFor="spend-payee">Paid to</FieldLabel>
-              <Input id="spend-payee" value={form.payee} onChange={(e) => setForm({ ...form, payee: e.target.value })} placeholder="Supplier / person" />
-              {canPickSupplier && suppliers.length > 0 && (
-                <Select
-                  aria-label="Pick a supplier"
-                  className="mt-1.5"
-                  value={supplierId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    const sup = suppliers.find((x) => x.id === id);
-                    setSupplierId(id);
-                    if (sup) setForm((f) => ({ ...f, payee: sup.name }));
-                  }}
-                >
-                  <option value="">— pick a supplier —</option>
-                  {suppliers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                </Select>
+              <Input
+                id="spend-payee"
+                role="combobox"
+                aria-expanded={supplierOpen}
+                aria-controls="spend-supplier-list"
+                aria-autocomplete="list"
+                autoComplete="off"
+                value={form.payee}
+                placeholder="Supplier / person"
+                onFocus={() => { if (canPickSupplier && suppliers.length > 0) setSupplierOpen(true); }}
+                onKeyDown={(e) => { if (e.key === 'Escape' && supplierOpen) { e.stopPropagation(); e.preventDefault(); setSupplierOpen(false); } }}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setForm((f) => ({ ...f, payee: val }));
+                  setSupplierOpen(true);
+                  if (supplierId) {
+                    const chosen = suppliers.find((x) => x.id === supplierId);
+                    if (!chosen || chosen.name !== val) setSupplierId('');
+                  }
+                }}
+              />
+              {supplierOpen && canPickSupplier && suppliers.length > 0 && (
+                <div id="spend-supplier-list" role="listbox" className="absolute left-0 right-0 top-full z-20 mt-1 max-h-48 overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg divide-y divide-gray-100">
+                  {supplierMatches.length === 0 ? (
+                    <div className="px-3 py-2 text-xs text-gray-600">No supplier matches. Keep typing to use this name.</div>
+                  ) : supplierMatches.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      role="option"
+                      aria-selected={supplierId === s.id}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setSupplierId(s.id);
+                        setForm((f) => ({ ...f, payee: s.name }));
+                        setSupplierOpen(false);
+                      }}
+                      className={`w-full text-left px-3 py-2 text-sm hover:bg-yellow-50 ${supplierId === s.id ? 'bg-yellow-50 font-medium' : ''}`}
+                    >
+                      {s.name}
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
           </div>
@@ -988,16 +1045,14 @@ export default function Spending() {
             </div>
             <div>
               <FieldLabel required={!usingStock && !usingPurchase} htmlFor="spend-amount">Amount ({currency})</FieldLabel>
-              <Input
+              <NumberField
                 id="spend-amount"
-                type="number"
-                inputMode="decimal"
                 min={0}
-                value={form.amount}
+                value={form.amount === '' ? null : amount}
                 disabled={usingStock}
                 error={amountError || undefined}
                 onBlur={() => setTouched((t) => ({ ...t, amount: true }))}
-                onChange={(e) => setForm({ ...form, amount: e.target.value })}
+                onChange={(n) => setForm({ ...form, amount: String(n) })}
                 placeholder={usingStock ? 'stock, not money' : usingPurchase ? 'optional — lines price it' : '0'}
               />
             </div>
@@ -1010,6 +1065,40 @@ export default function Spending() {
               <p className="text-[11px] leading-tight text-gray-600 mt-1">Without an account the spend stays out of the month's budget.</p>
             </div>
           </div>
+
+          {canSeeBills && (preset === 'general' || preset === 'fuel' || preset === 'repair' || preset === 'service') && (
+            <div className="mt-3">
+              <FieldLabel htmlFor="spend-invoice">Invoice paid (optional)</FieldLabel>
+              <Select
+                id="spend-invoice"
+                value={invoiceId}
+                disabled={form.paidFrom !== 'PETTY_CASH'}
+                error={invoiceOver ? `More than the outstanding balance on ${pickedBill?.invoiceNumber} (${Number(pickedBill?.balance).toLocaleString()} ${currency}) — record a separate entry per instalment.` : undefined}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  const bill = bills.find((b) => b.id === id);
+                  setInvoiceId(id);
+                  if (bill) {
+                    setSupplierId(bill.supplier.id);
+                    setForm((f) => ({ ...f, payee: bill.supplier.name }));
+                    setSupplierOpen(false);
+                  }
+                }}
+              >
+                <option value="">— none (ordinary expense) —</option>
+                {bills.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.invoiceNumber} · {b.supplier.name} · balance {Number(b.balance).toLocaleString()}
+                  </option>
+                ))}
+              </Select>
+              <p className="text-[11px] leading-tight text-gray-600 mt-1">
+                {form.paidFrom !== 'PETTY_CASH'
+                  ? 'Invoice link needs petty cash money — choose Petty cash above.'
+                  : 'Linking marks the bill paid with this petty-cash expense. The supplier must match the payee.'}
+              </p>
+            </div>
+          )}
         </Step>
 
         {/* --------------------------------------------- 2 · what it was for */}
@@ -1054,22 +1143,54 @@ export default function Spending() {
                 <span className="text-xs font-normal text-gray-600">no trip needed — writes the petty cash expense and the car's {logRepair ? 'repair' : 'fuel'} record together</span>
               </p>
               <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-3">
-                <div>
+                <div
+                  className="relative"
+                  onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setVehicleOpen(false); }}
+                >
                   <FieldLabel required htmlFor="spend-vehicle">Vehicle</FieldLabel>
                   <Input
-                    type="search"
-                    aria-label="Search vehicles"
+                    id="spend-vehicle"
+                    role="combobox"
+                    aria-expanded={vehicleOpen}
+                    aria-controls="spend-vehicle-list"
+                    aria-autocomplete="list"
+                    autoComplete="off"
                     placeholder="Search vehicle no or model…"
                     value={vehicleQuery}
-                    onChange={(e) => setVehicleQuery(e.target.value)}
-                    className="mb-2"
+                    onFocus={(e) => { setVehicleOpen(true); if (form.vehicleId) e.currentTarget.select(); }}
+                    onKeyDown={(e) => { if (e.key === 'Escape' && vehicleOpen) { e.stopPropagation(); e.preventDefault(); setVehicleOpen(false); } }}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setVehicleQuery(val);
+                      setVehicleOpen(true);
+                      if (form.vehicleId && val !== (vehicle ? vehicleLabel(vehicle) : '')) {
+                        setForm({ ...form, vehicleId: '' });
+                      }
+                    }}
+                    error={vehicleError || undefined}
                   />
-                  <Select id="spend-vehicle" value={form.vehicleId} error={vehicleError || undefined} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
-                    <option value="">— choose a vehicle —</option>
-                    {vehicleMatches.map((v) => <option key={v.id} value={v.id}>{v.vehicleNo} · {v.brandModel}{v.status === 'OUT_OF_SERVICE' ? ' (out of service)' : ''}</option>)}
-                  </Select>
-                  {vehicleNeedle !== '' && vehicleMatches.length === 0 && (
-                    <p className="mt-1 text-[11px] leading-tight text-amber-700">No vehicle matches “{vehicleQuery.trim()}”.</p>
+                  {vehicleOpen && (
+                    <div id="spend-vehicle-list" role="listbox" className="absolute left-0 right-0 top-full z-20 mt-1 max-h-48 overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg divide-y divide-gray-100">
+                      {vehicleMatches.length === 0 ? (
+                        <div className="px-3 py-2 text-xs text-amber-700">No vehicle matches “{vehicleQuery.trim()}”.</div>
+                      ) : vehicleMatches.map((v) => (
+                        <button
+                          key={v.id}
+                          type="button"
+                          role="option"
+                          aria-selected={form.vehicleId === v.id}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setForm({ ...form, vehicleId: v.id });
+                            setVehicleQuery(vehicleLabel(v));
+                            setVehicleOpen(false);
+                          }}
+                          className={`w-full text-left px-3 py-2 text-sm hover:bg-yellow-50 ${form.vehicleId === v.id ? 'bg-yellow-50 font-medium' : ''}`}
+                        >
+                          {vehicleLabel(v)}
+                        </button>
+                      ))}
+                    </div>
                   )}
                   {outOfServiceCount > 0 && (
                     <label className="mt-1 flex items-center gap-1.5 text-[11px] leading-tight text-gray-500">
@@ -1092,21 +1213,29 @@ export default function Spending() {
                 {logFuel && (
                   <div>
                     <FieldLabel htmlFor="spend-litres">Litres</FieldLabel>
-                    <Input id="spend-litres" type="number" inputMode="decimal" min={0} step="0.01" placeholder="e.g. 20" value={form.litres} error={litresError || undefined} onChange={(e) => setForm({ ...form, litres: e.target.value })} describe="Optional — needed for price per litre and km/L." />
+                    <NumberField
+                      id="spend-litres"
+                      min={0}
+                      placeholder="e.g. 20"
+                      value={form.litres === '' ? null : litres}
+                      error={litresError || undefined}
+                      onChange={(n) => setForm({ ...form, litres: String(n) })}
+                      onEmpty={() => setForm({ ...form, litres: '' })}
+                      describe="Optional — needed for price per litre and km/L."
+                    />
                   </div>
                 )}
                 <div className={logFuel ? 'md:col-span-2' : 'md:col-span-3'}>
                   <FieldLabel htmlFor="spend-odometer">Odometer (km)</FieldLabel>
-                  <Input
+                  <NumberField
                     id="spend-odometer"
-                    type="number"
-                    inputMode="numeric"
+                    integer
                     min={0}
-                    step="1"
                     placeholder="e.g. 342030"
-                    value={form.odometerKm}
+                    value={form.odometerKm === '' ? null : Number(form.odometerKm)}
                     error={odometerError || undefined}
-                    onChange={(e) => setForm({ ...form, odometerKm: e.target.value })}
+                    onChange={(n) => setForm({ ...form, odometerKm: String(n) })}
+                    onEmpty={() => setForm({ ...form, odometerKm: '' })}
                     describe={logRepair
                       ? 'Optional — the reading on the dash now. It is kept on the repair record; leave blank if you do not know it.'
                       : 'Optional — the reading on the dash now. The distance since the last fill and its km/L come from this; leave blank if you do not know it.'}
@@ -1133,14 +1262,12 @@ export default function Spending() {
         </Step>
 
         {/* ------------------------------------------------ 3 · extra records */}
+        {showExtraStep && (
         <Step n={3} title="Extra records" hint="only if this spend includes them">
           {/* service log */}
-          <p className="text-sm text-gray-700">
-            Service log on that asset{' '}
-            <span className="text-xs font-normal text-gray-600">(choose the Machine service preset above)</span>
-          </p>
           {logService && (
             <>
+              <p className="text-sm text-gray-700">Service log on that asset</p>
               <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-3">
                 <div>
                   <FieldLabel htmlFor="spend-service-type">Service type</FieldLabel>
@@ -1207,11 +1334,18 @@ export default function Spending() {
                   </div>
                   <div>
                     <FieldLabel htmlFor="spend-purchase-qty">Quantity</FieldLabel>
-                    <Input id="spend-purchase-qty" type="number" inputMode="numeric" min={1} value={buy.quantity} onChange={(e) => setBuy({ ...buy, quantity: Number(e.target.value) })} />
+                    <NumberField id="spend-purchase-qty" integer min={1} value={buy.quantity} onChange={(n) => setBuy({ ...buy, quantity: n })} />
                   </div>
                   <div>
                     <FieldLabel htmlFor="spend-purchase-unit-price">Unit price ({currency})</FieldLabel>
-                    <Input id="spend-purchase-unit-price" type="number" inputMode="decimal" min={0} placeholder="0" value={buy.unitPrice} onChange={(e) => setBuy({ ...buy, unitPrice: e.target.value })} />
+                    <NumberField
+                      id="spend-purchase-unit-price"
+                      min={0}
+                      placeholder="0"
+                      value={buy.unitPrice === '' ? null : Number(buy.unitPrice)}
+                      onChange={(n) => setBuy({ ...buy, unitPrice: String(n) })}
+                      onEmpty={() => setBuy({ ...buy, unitPrice: '' })}
+                    />
                   </div>
                   <div>
                     <Button variant="ghost" disabled={!buy.itemId || buy.quantity <= 0 || logFuel} onClick={addPurchase} className="w-full md:w-auto">Add purchase</Button>
@@ -1265,14 +1399,7 @@ export default function Spending() {
                   </div>
                   <div>
                     <FieldLabel htmlFor="spend-stock-qty">Quantity</FieldLabel>
-                    <Input
-                      id="spend-stock-qty"
-                      type="number"
-                      inputMode="numeric"
-                      min={1}
-                      value={pick.quantity}
-                      onChange={(e) => setPick({ ...pick, quantity: Number(e.target.value) })}
-                    />
+                    <NumberField id="spend-stock-qty" integer min={1} value={pick.quantity} onChange={(n) => setPick({ ...pick, quantity: n })} />
                   </div>
                   <div>
                     <Button variant="ghost" disabled={!pick.itemId || !form.assetId} onClick={addLine} className="w-full md:w-auto">Add usage</Button>
@@ -1285,37 +1412,7 @@ export default function Spending() {
             </div>
           )}
         </Step>
-
-          {canSeeBills && (preset === 'general' || preset === 'fuel' || preset === 'repair' || preset === 'service') && (
-            <div className="mt-4">
-              <FieldLabel htmlFor="spend-invoice">Invoice paid (optional)</FieldLabel>
-              <Select
-                id="spend-invoice"
-                value={invoiceId}
-                disabled={form.paidFrom !== 'PETTY_CASH'}
-                error={invoiceOver ? `More than the outstanding balance on ${pickedBill?.invoiceNumber} (${Number(pickedBill?.balance).toLocaleString()} ${currency}) — record a separate entry per instalment.` : undefined}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  const bill = bills.find((b) => b.id === id);
-                  setInvoiceId(id);
-                  if (bill) setForm((f) => ({ ...f, payee: bill.supplier.name }));
-                }}
-              >
-                <option value="">— none (ordinary expense) —</option>
-                {bills.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.invoiceNumber} · {b.supplier.name} · balance {Number(b.balance).toLocaleString()}
-                  </option>
-                ))}
-              </Select>
-              <p className="text-[11px] leading-tight text-gray-600 mt-1">
-                {form.paidFrom !== 'PETTY_CASH'
-                  ? 'Invoice link needs petty cash money — choose Petty cash above.'
-                  : 'Linking marks the bill paid with this petty-cash expense. The supplier must match the payee.'}
-              </p>
-            </div>
-          )}
-
+        )}
 
         {summary.length > 0 && (
           <p className="mt-6 rounded-lg bg-gray-50 border border-gray-200 px-3 py-2 text-xs text-gray-600">
