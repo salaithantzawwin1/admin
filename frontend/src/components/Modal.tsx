@@ -154,7 +154,7 @@ export function Modal({
       >
         <div className="flex items-center justify-between px-4 sm:px-5 py-4 border-b border-gray-100 shrink-0">
           <h2 className="font-semibold text-gray-800">{title}</h2>
-          <button className="text-gray-400 hover:text-gray-600 text-xl leading-none" onClick={onClose}>×</button>
+          <button type="button" aria-label="Close" title="Close" className="text-gray-500 hover:text-gray-700 text-xl leading-none" onClick={onClose}>×</button>
         </div>
         <div className="p-4 sm:p-5 flex-1 overflow-y-auto">
           {error ? (

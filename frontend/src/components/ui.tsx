@@ -102,7 +102,7 @@ export function Input({ invalid, error, describe, className, id, ...props }: Rea
         className={fieldCls(invalid || !!error, 'w-full h-10 px-3 py-2', className)}
       />
       {error && <p id={fieldErrorId(fieldId)} className="mt-1 text-xs text-red-600">{error}</p>}
-      {describe && <p id={fieldHintId(fieldId)} className="mt-1 text-xs text-gray-400">{describe}</p>}
+      {describe && <p id={fieldHintId(fieldId)} className="mt-1 text-xs text-gray-600">{describe}</p>}
     </div>
   );
 }
@@ -200,7 +200,7 @@ export function Textarea({ invalid, error, describe, className, id, ...props }: 
         className={fieldCls(invalid || !!error, 'w-full px-3 py-2', className)}
       />
       {error && <p id={fieldErrorId(fieldId)} className="mt-1 text-xs text-red-600">{error}</p>}
-      {describe && <p id={fieldHintId(fieldId)} className="mt-1 text-xs text-gray-400">{describe}</p>}
+      {describe && <p id={fieldHintId(fieldId)} className="mt-1 text-xs text-gray-600">{describe}</p>}
     </div>
   );
 }
@@ -220,7 +220,7 @@ export function Select({ invalid, error, describe, className, id, ...props }: Re
         className={fieldCls(invalid || !!error, `w-full ${props.multiple ? '' : 'h-10'} px-3 py-2`, className)}
       />
       {error && <p id={fieldErrorId(fieldId)} className="mt-1 text-xs text-red-600">{error}</p>}
-      {describe && <p id={fieldHintId(fieldId)} className="mt-1 text-xs text-gray-400">{describe}</p>}
+      {describe && <p id={fieldHintId(fieldId)} className="mt-1 text-xs text-gray-600">{describe}</p>}
     </div>
   );
 }

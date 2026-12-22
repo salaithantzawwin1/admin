@@ -104,16 +104,16 @@ function Step({ n, title, hint, children }: { n: number; title: string; hint?: s
       <div className="flex items-baseline gap-2.5 mb-3">
         <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gold/20 text-xs font-bold text-gray-800">{n}</span>
         <h2 className="text-sm font-semibold text-gray-800">{title}</h2>
-        {hint && <span className="text-xs text-gray-400">{hint}</span>}
+        {hint && <span className="text-xs text-gray-600">{hint}</span>}
       </div>
       {children}
     </section>
   );
 }
 
-function FieldLabel({ children, required }: { children: React.ReactNode; required?: boolean }) {
+function FieldLabel({ children, required, htmlFor }: { children: React.ReactNode; required?: boolean; htmlFor?: string }) {
   return (
-    <label className="block text-xs font-medium text-gray-500 mb-1">
+    <label htmlFor={htmlFor} className="block text-xs font-medium text-gray-500 mb-1">
       {children}
       {required && <span className="text-red-500"> *</span>}
     </label>
@@ -731,7 +731,7 @@ export default function Spending() {
           </Table>
           )}
           {listTab === 'pettycash' && (
-          <p className="text-[11px] text-gray-400 mt-2 leading-tight">
+          <p className="text-[11px] text-gray-600 mt-2 leading-tight">
             To correct a row, delete it on the Petty Cash page (audited, with a reason) and re-enter it here — there is no delete button on this list.
           </p>
           )}
@@ -940,6 +940,7 @@ export default function Spending() {
                     key={p.id}
                     type="button"
                     disabled={unavailable}
+                    aria-pressed={preset === p.id}
                     title={unavailable ? 'Needs fleet read rights and at least one vehicle on file.' : undefined}
                     onClick={() => applyPreset(p.id)}
                     className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${unavailable ? 'cursor-not-allowed border-gray-200 bg-gray-50 text-gray-300' : preset === p.id ? 'border-gold/70 bg-gold/10 text-gray-900' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
@@ -949,9 +950,9 @@ export default function Spending() {
                 );
               })}
             </div>
-            <p className="text-[11px] leading-tight text-gray-400 mt-1.5">{PRESETS.find((p) => p.id === preset)?.hint}</p>
+            <p className="text-[11px] leading-tight text-gray-600 mt-1.5">{PRESETS.find((p) => p.id === preset)?.hint}</p>
             {!canLogVehicle && (
-              <p className="text-[11px] leading-tight text-gray-400 mt-1">
+              <p className="text-[11px] leading-tight text-gray-600 mt-1">
                 Vehicle fuel fill and Vehicle repair need fleet read rights and at least one vehicle on file.
               </p>
             )}
@@ -960,22 +961,24 @@ export default function Spending() {
         <Step n={1} title="The money" hint="what left the office, and from where">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div>
-              <FieldLabel required>Date</FieldLabel>
-              <Input type="date" value={form.date} error={dateError || undefined} onChange={(e) => setForm({ ...form, date: e.target.value })} />
+              <FieldLabel required htmlFor="spend-date">Date</FieldLabel>
+              <Input id="spend-date" type="date" value={form.date} error={dateError || undefined} onChange={(e) => setForm({ ...form, date: e.target.value })} />
             </div>
             <div className="md:col-span-2">
-              <FieldLabel>What was it for?</FieldLabel>
+              <FieldLabel htmlFor="spend-description">What was it for?</FieldLabel>
               <Input
+                id="spend-description"
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
                 placeholder="e.g. Toner drum replacement, 2nd floor printer"
               />
             </div>
             <div>
-              <FieldLabel>Paid to</FieldLabel>
-              <Input value={form.payee} onChange={(e) => setForm({ ...form, payee: e.target.value })} placeholder="Supplier / person" />
+              <FieldLabel htmlFor="spend-payee">Paid to</FieldLabel>
+              <Input id="spend-payee" value={form.payee} onChange={(e) => setForm({ ...form, payee: e.target.value })} placeholder="Supplier / person" />
               {canPickSupplier && suppliers.length > 0 && (
                 <Select
+                  aria-label="Pick a supplier"
                   className="mt-1.5"
                   value={supplierId}
                   onChange={(e) => {
@@ -994,16 +997,17 @@ export default function Spending() {
 
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-3">
             <div>
-              <FieldLabel>Money came from</FieldLabel>
-              <Select value={form.paidFrom} onChange={(e) => setForm({ ...form, paidFrom: e.target.value })} disabled={usingStock}>
+              <FieldLabel htmlFor="spend-paid-from">Money came from</FieldLabel>
+              <Select id="spend-paid-from" value={form.paidFrom} onChange={(e) => setForm({ ...form, paidFrom: e.target.value })} disabled={usingStock}>
                 <option value="PETTY_CASH">Petty cash</option>
                 <option value="OTHER">Already paid (just record it)</option>
               </Select>
-              {usingStock && <p className="text-[11px] leading-tight text-gray-400 mt-1">Store stock was paid for when it was bought — no money now.</p>}
+              {usingStock && <p className="text-[11px] leading-tight text-gray-600 mt-1">Store stock was paid for when it was bought — no money now.</p>}
             </div>
             <div>
-              <FieldLabel required={!usingStock && !usingPurchase}>Amount ({currency})</FieldLabel>
+              <FieldLabel required={!usingStock && !usingPurchase} htmlFor="spend-amount">Amount ({currency})</FieldLabel>
               <Input
+                id="spend-amount"
                 type="number"
                 inputMode="decimal"
                 min={0}
@@ -1016,12 +1020,12 @@ export default function Spending() {
               />
             </div>
             <div className="md:col-span-2">
-              <FieldLabel>Budget account</FieldLabel>
-              <Select value={form.accountId} onChange={(e) => setForm({ ...form, accountId: e.target.value })}>
+              <FieldLabel htmlFor="spend-account">Budget account</FieldLabel>
+              <Select id="spend-account" value={form.accountId} onChange={(e) => setForm({ ...form, accountId: e.target.value })}>
                 <option value="">— none —</option>
                 {accounts.map((a) => <option key={a.id} value={a.id}>{a.code ? `${a.code} · ${a.name}` : a.name}</option>)}
               </Select>
-              <p className="text-[11px] leading-tight text-gray-400 mt-1">Without an account the spend stays out of the month's budget.</p>
+              <p className="text-[11px] leading-tight text-gray-600 mt-1">Without an account the spend stays out of the month's budget.</p>
             </div>
           </div>
         </Step>
@@ -1030,20 +1034,21 @@ export default function Spending() {
         <Step n={2} title="What it was for" hint="a machine, or a vehicle cost — pick one">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div className="md:col-span-2">
-              <FieldLabel required={usingStock}>Asset (optional)</FieldLabel>
-              <Select value={form.assetId} disabled={usingPurchase || logVehicleExpense} error={assetError || undefined} onChange={(e) => setForm({ ...form, assetId: e.target.value })}>
+              <FieldLabel required={usingStock} htmlFor="spend-asset">Asset (optional)</FieldLabel>
+              <Select id="spend-asset" value={form.assetId} disabled={usingPurchase || logVehicleExpense} error={assetError || undefined} onChange={(e) => setForm({ ...form, assetId: e.target.value })}>
                 <option value="">— none —</option>
                 {assets.map((a) => <option key={a.id} value={a.id}>{a.assetCode} · {a.name}</option>)}
               </Select>
               {logVehicleExpense
-                ? <p className="text-[11px] leading-tight text-gray-400 mt-1">{logRepair ? 'A repair goes on the car below, not on an asset.' : 'A fuel fill goes on the car below, not on an asset.'}</p>
+                ? <p className="text-[11px] leading-tight text-gray-600 mt-1">{logRepair ? 'A repair goes on the car below, not on an asset.' : 'A fuel fill goes on the car below, not on an asset.'}</p>
                 : usingPurchase
-                  ? <p className="text-[11px] leading-tight text-gray-400 mt-1">Store purchases are not charged to an asset.</p>
+                  ? <p className="text-[11px] leading-tight text-gray-600 mt-1">Store purchases are not charged to an asset.</p>
                   : null}
             </div>
             <div>
-              <FieldLabel>Kind of spend</FieldLabel>
+              <FieldLabel htmlFor="spend-cost-kind">Kind of spend</FieldLabel>
               <Select
+                id="spend-cost-kind"
                 value={form.costKind}
                 disabled={usingStock || usingPurchase || logVehicleExpense || !form.assetId}
                 onChange={(e) => setForm({ ...form, costKind: e.target.value })}
@@ -1064,11 +1069,11 @@ export default function Spending() {
             <div className="mt-4 rounded-lg border border-gold/70 bg-gold/5 p-3 transition-colors">
               <p className="text-sm font-medium text-gray-700">
                 {logRepair ? 'Repair for a vehicle' : 'Fuel fill for a vehicle'}{' '}
-                <span className="text-xs font-normal text-gray-400">no trip needed — writes the petty cash expense and the car's {logRepair ? 'repair' : 'fuel'} record together</span>
+                <span className="text-xs font-normal text-gray-600">no trip needed — writes the petty cash expense and the car's {logRepair ? 'repair' : 'fuel'} record together</span>
               </p>
               <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-3">
                 <div>
-                  <FieldLabel required>Vehicle</FieldLabel>
+                  <FieldLabel required htmlFor="spend-vehicle">Vehicle</FieldLabel>
                   <Input
                     type="search"
                     aria-label="Search vehicles"
@@ -1077,7 +1082,7 @@ export default function Spending() {
                     onChange={(e) => setVehicleQuery(e.target.value)}
                     className="mb-2"
                   />
-                  <Select value={form.vehicleId} error={vehicleError || undefined} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
+                  <Select id="spend-vehicle" value={form.vehicleId} error={vehicleError || undefined} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
                     <option value="">— choose a vehicle —</option>
                     {vehicleMatches.map((v) => <option key={v.id} value={v.id}>{v.vehicleNo} · {v.brandModel}{v.status === 'OUT_OF_SERVICE' ? ' (out of service)' : ''}</option>)}
                   </Select>
@@ -1091,10 +1096,10 @@ export default function Spending() {
                     </label>
                   )}
                   {vehicle?.currentMileage != null && (
-                    <p className="text-[11px] leading-tight text-gray-400 mt-1">On the clock now: {vehicle.currentMileage.toLocaleString()} km.</p>
+                    <p className="text-[11px] leading-tight text-gray-600 mt-1">On the clock now: {vehicle.currentMileage.toLocaleString()} km.</p>
                   )}
                   {form.vehicleId && lastFillLoading && (
-                    <p className="text-[11px] leading-tight text-gray-400 mt-1">Checking the last fuel fill…</p>
+                    <p className="text-[11px] leading-tight text-gray-600 mt-1">Checking the last fuel fill…</p>
                   )}
                   {form.vehicleId && !lastFillLoading && lastFill && lastFillDay && (
                     <p className="text-[11px] leading-tight text-gray-500 mt-1">
@@ -1104,13 +1109,14 @@ export default function Spending() {
                 </div>
                 {logFuel && (
                   <div>
-                    <FieldLabel>Litres</FieldLabel>
-                    <Input type="number" inputMode="decimal" min={0} step="0.01" placeholder="e.g. 20" value={form.litres} error={litresError || undefined} onChange={(e) => setForm({ ...form, litres: e.target.value })} describe="Optional — needed for price per litre and km/L." />
+                    <FieldLabel htmlFor="spend-litres">Litres</FieldLabel>
+                    <Input id="spend-litres" type="number" inputMode="decimal" min={0} step="0.01" placeholder="e.g. 20" value={form.litres} error={litresError || undefined} onChange={(e) => setForm({ ...form, litres: e.target.value })} describe="Optional — needed for price per litre and km/L." />
                   </div>
                 )}
                 <div className={logFuel ? 'md:col-span-2' : 'md:col-span-3'}>
-                  <FieldLabel>Odometer (km)</FieldLabel>
+                  <FieldLabel htmlFor="spend-odometer">Odometer (km)</FieldLabel>
                   <Input
+                    id="spend-odometer"
                     type="number"
                     inputMode="numeric"
                     min={0}
@@ -1149,31 +1155,31 @@ export default function Spending() {
           {/* service log */}
           <p className="text-sm text-gray-700">
             Service log on that asset{' '}
-            <span className="text-xs font-normal text-gray-400">(choose the Machine service preset above)</span>
+            <span className="text-xs font-normal text-gray-600">(choose the Machine service preset above)</span>
           </p>
           {logService && (
             <>
               <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-3">
                 <div>
-                  <FieldLabel>Service type</FieldLabel>
-                  <Select value={form.serviceType} onChange={(e) => setForm({ ...form, serviceType: e.target.value })}>
+                  <FieldLabel htmlFor="spend-service-type">Service type</FieldLabel>
+                  <Select id="spend-service-type" value={form.serviceType} onChange={(e) => setForm({ ...form, serviceType: e.target.value })}>
                     {SERVICE_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
                   </Select>
                 </div>
                 <div>
-                  <FieldLabel>Problem</FieldLabel>
-                  <Input value={form.problem} onChange={(e) => setForm({ ...form, problem: e.target.value })} />
+                  <FieldLabel htmlFor="spend-problem">Problem</FieldLabel>
+                  <Input id="spend-problem" value={form.problem} onChange={(e) => setForm({ ...form, problem: e.target.value })} />
                 </div>
                 <div>
-                  <FieldLabel>Work done</FieldLabel>
-                  <Input value={form.workDone} onChange={(e) => setForm({ ...form, workDone: e.target.value })} />
+                  <FieldLabel htmlFor="spend-work-done">Work done</FieldLabel>
+                  <Input id="spend-work-done" value={form.workDone} onChange={(e) => setForm({ ...form, workDone: e.target.value })} />
                 </div>
                 <div>
-                  <FieldLabel>Next service due</FieldLabel>
-                  <Input type="date" value={form.nextDueDate} onChange={(e) => setForm({ ...form, nextDueDate: e.target.value })} />
+                  <FieldLabel htmlFor="spend-next-due">Next service due</FieldLabel>
+                  <Input id="spend-next-due" type="date" value={form.nextDueDate} onChange={(e) => setForm({ ...form, nextDueDate: e.target.value })} />
                 </div>
               </div>
-              <p className="text-[11px] leading-tight text-gray-400 mt-1.5">
+              <p className="text-[11px] leading-tight text-gray-600 mt-1.5">
                 The service record carries no cost of its own — the money above is the cost, so it is counted once.
               </p>
             </>
@@ -1184,7 +1190,7 @@ export default function Spending() {
             <div className="mt-5">
               <p className="text-sm font-medium text-gray-700">
                 Bought into the store{' '}
-                <span className="text-xs font-normal text-gray-400">(the stock rises; the money is the purchase, not an asset charge)</span>
+                <span className="text-xs font-normal text-gray-600">(the stock rises; the money is the purchase, not an asset charge)</span>
               </p>
               {usingPurchase ? (
                 <ul className="text-sm text-gray-700 space-y-1 mt-2 mb-2">
@@ -1211,19 +1217,19 @@ export default function Spending() {
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-5 gap-3 mt-2 items-end">
                   <div className="md:col-span-2">
-                    <FieldLabel>Item</FieldLabel>
-                    <Select value={buy.itemId} onChange={(e) => setBuy({ ...buy, itemId: e.target.value })}>
+                    <FieldLabel htmlFor="spend-purchase-item">Item</FieldLabel>
+                    <Select id="spend-purchase-item" value={buy.itemId} onChange={(e) => setBuy({ ...buy, itemId: e.target.value })}>
                       <option value="">— choose an item —</option>
                       {items.map((i) => <option key={i.id} value={i.id}>{i.code} · {i.name}</option>)}
                     </Select>
                   </div>
                   <div>
-                    <FieldLabel>Quantity</FieldLabel>
-                    <Input type="number" inputMode="numeric" min={1} value={buy.quantity} onChange={(e) => setBuy({ ...buy, quantity: Number(e.target.value) })} />
+                    <FieldLabel htmlFor="spend-purchase-qty">Quantity</FieldLabel>
+                    <Input id="spend-purchase-qty" type="number" inputMode="numeric" min={1} value={buy.quantity} onChange={(e) => setBuy({ ...buy, quantity: Number(e.target.value) })} />
                   </div>
                   <div>
-                    <FieldLabel>Unit price ({currency})</FieldLabel>
-                    <Input type="number" inputMode="decimal" min={0} placeholder="0" value={buy.unitPrice} onChange={(e) => setBuy({ ...buy, unitPrice: e.target.value })} />
+                    <FieldLabel htmlFor="spend-purchase-unit-price">Unit price ({currency})</FieldLabel>
+                    <Input id="spend-purchase-unit-price" type="number" inputMode="decimal" min={0} placeholder="0" value={buy.unitPrice} onChange={(e) => setBuy({ ...buy, unitPrice: e.target.value })} />
                   </div>
                   <div>
                     <Button variant="ghost" disabled={!buy.itemId || buy.quantity <= 0 || logFuel} onClick={addPurchase} className="w-full md:w-auto">Add purchase</Button>
@@ -1231,7 +1237,7 @@ export default function Spending() {
                 </div>
               )}
               {logFuel && !usingPurchase && (
-                <p className="text-[11px] leading-tight text-gray-400 mt-1">Turn off the fuel fill above to buy stock instead — one entry does one job.</p>
+                <p className="text-[11px] leading-tight text-gray-600 mt-1">Turn off the fuel fill above to buy stock instead — one entry does one job.</p>
               )}
             </div>
           )}
@@ -1241,7 +1247,7 @@ export default function Spending() {
             <div className="mt-5">
               <p className="text-sm font-medium text-gray-700">
                 Stock taken from the store{' '}
-                <span className="text-xs font-normal text-gray-400">(already paid for when it was bought — do not enter an amount)</span>
+                <span className="text-xs font-normal text-gray-600">(already paid for when it was bought — do not enter an amount)</span>
               </p>
               {usingStock ? (
                 <ul className="text-sm text-gray-700 space-y-1 mt-2 mb-2">
@@ -1265,8 +1271,8 @@ export default function Spending() {
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-2 items-end">
                   <div className="md:col-span-2">
-                    <FieldLabel>Item</FieldLabel>
-                    <Select value={pick.itemId} onChange={(e) => setPick({ ...pick, itemId: e.target.value })}>
+                    <FieldLabel htmlFor="spend-stock-item">Item</FieldLabel>
+                    <Select id="spend-stock-item" value={pick.itemId} onChange={(e) => setPick({ ...pick, itemId: e.target.value })}>
                       <option value="">— choose an item —</option>
                       {items.map((i) => (
                         <option key={i.id} value={i.id} disabled={i.balance <= 0}>
@@ -1276,8 +1282,9 @@ export default function Spending() {
                     </Select>
                   </div>
                   <div>
-                    <FieldLabel>Quantity</FieldLabel>
+                    <FieldLabel htmlFor="spend-stock-qty">Quantity</FieldLabel>
                     <Input
+                      id="spend-stock-qty"
                       type="number"
                       inputMode="numeric"
                       min={1}
@@ -1291,7 +1298,7 @@ export default function Spending() {
                 </div>
               )}
               {!form.assetId && !usingStock && (
-                <p className="text-[11px] leading-tight text-gray-400 mt-1">Pick an asset above first — stock can only be issued to a named asset.</p>
+                <p className="text-[11px] leading-tight text-gray-600 mt-1">Pick an asset above first — stock can only be issued to a named asset.</p>
               )}
             </div>
           )}
@@ -1299,8 +1306,9 @@ export default function Spending() {
 
           {canSeeBills && (preset === 'general' || preset === 'fuel' || preset === 'repair' || preset === 'service') && (
             <div className="mt-4">
-              <FieldLabel>Invoice paid (optional)</FieldLabel>
+              <FieldLabel htmlFor="spend-invoice">Invoice paid (optional)</FieldLabel>
               <Select
+                id="spend-invoice"
                 value={invoiceId}
                 disabled={form.paidFrom !== 'PETTY_CASH'}
                 error={invoiceOver ? `More than the outstanding balance on ${pickedBill?.invoiceNumber} (${Number(pickedBill?.balance).toLocaleString()} ${currency}) — record a separate entry per instalment.` : undefined}
@@ -1318,7 +1326,7 @@ export default function Spending() {
                   </option>
                 ))}
               </Select>
-              <p className="text-[11px] leading-tight text-gray-400 mt-1">
+              <p className="text-[11px] leading-tight text-gray-600 mt-1">
                 {form.paidFrom !== 'PETTY_CASH'
                   ? 'Invoice link needs petty cash money — choose Petty cash above.'
                   : 'Linking marks the bill paid with this petty-cash expense. The supplier must match the payee.'}
