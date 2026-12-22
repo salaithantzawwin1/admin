@@ -6,15 +6,29 @@
 # (Testing = project "ams-test" on :8030 — see deploy-testing.sh)
 #
 # Usage:
-#   bash scripts/server/deploy-prod.sh              # pull + rebuild + health
-#   NO_PULL=1 bash scripts/server/deploy-prod.sh    # deploy local edits
-#   REBUILD=0 bash scripts/server/deploy-prod.sh    # up without rebuild
-#   NIGHT_HOUR=23:30 bash scripts/server/deploy-prod.sh  # night gate at another hour
+#   ROLLBACK_COMMIT=<sha> bash scripts/server/deploy-prod.sh  # required: previous known-good commit
+#   ROLLBACK_COMMIT=<sha> NO_PULL=1 bash scripts/server/deploy-prod.sh    # deploy local edits
+#   ROLLBACK_COMMIT=<sha> REBUILD=0 bash scripts/server/deploy-prod.sh    # up without rebuild
+#   ROLLBACK_COMMIT=<sha> NIGHT_HOUR=23:30 bash scripts/server/deploy-prod.sh  # night gate at another hour
 # =============================================================
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$DIR"
+
+echo "== 0. Pre-deploy reminder — read docs/DEPLOYMENT.md Section 6 and Rollback A first =="
+# Read-only: find the build that is serving production right now, before any
+# pull, build or container restart can change it.
+CURRENT_PROD_COMMIT="$(docker exec ams-backend-1 cat /app/dist/BUILD_COMMIT 2>/dev/null | tr -d '[:space:]' || true)"
+echo "   Read docs/DEPLOYMENT.md Section 6 (Deploy — Production) and its Rollback A method first."
+echo "   current production BUILD_COMMIT: ${CURRENT_PROD_COMMIT:-UNKNOWN}"
+if [ -z "${ROLLBACK_COMMIT:-}" ]; then
+  echo "ERROR: ROLLBACK_COMMIT is not set — production deploy stopped before any build or restart."
+  echo "       Record the current known-good production commit in the deploy notes, then re-run:"
+  echo "         ROLLBACK_COMMIT=${CURRENT_PROD_COMMIT:-<previous-good-commit>} bash scripts/server/deploy-prod.sh"
+  exit 1
+fi
+echo "   rollback target (ROLLBACK_COMMIT): $ROLLBACK_COMMIT"
 
 echo "== 1. Pre-flight =="
 test -f .env.prod || { echo "ERROR: .env.prod missing in $DIR — create it (see env/)"; exit 1; }

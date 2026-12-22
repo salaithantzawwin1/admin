@@ -349,6 +349,31 @@ docker compose -f compose.yaml -f compose.prod.yaml --env-file .env.prod up -d -
   prints `GATE_ALLOW_STALE=1`, because their `node_modules` are not this checkout's.
 - Production containers: `ams-backend-1`, `ams-db-1`, `ams-frontend-1`.
 - Deploy order: verify on testing (`:8030`) first, then deploy prod (`:80`).
+- Before every deploy, record the current known-good production commit. Read the running backend build stamp first:
+  `docker compose -f compose.yaml -f compose.prod.yaml --env-file .env.prod exec -T backend cat /app/dist/BUILD_COMMIT`.
+  Write that commit, the date/time and the deploy log path in the deploy notes. For a deploy with a migration, take
+  fresh database and uploads backups first (`scripts/server/backup-db.sh`, `scripts/server/backup-uploads.sh`).
+
+### Rollback A — code rollback to the previous known-good commit
+
+Use Rollback A when a production deploy fails after `up`, when health, build provenance or SSE is red, or when the
+UI/API breaks and the database change is additive (new tables/columns only). Keep the new schema: old code runs on it.
+Do not restore the database unless data is corrupt or the migration is not compatible with old code.
+
+```bash
+cd /opt/admin
+git checkout <previous-known-good-commit>     # the commit recorded before deploy
+git rev-parse HEAD                             # confirm the rollback commit
+NO_PULL=1 bash scripts/server/deploy-prod.sh   # rebuild + gate + up + health checks
+# verify health, build provenance (must show <previous-known-good-commit>), SSE and the affected flow
+git checkout main                              # return the checkout to main after rollback
+```
+
+- If the deploy stops before `up` (build failure or red night gate), `:80` still runs the old build. Fix the cause
+  or stop; no rollback is needed.
+- For a migration or data problem, restore the pre-deploy database backup with `scripts/server/restore-db.sh`
+  (and the uploads backup if needed) before bringing the old build up.
+- Record why Rollback A ran and the verification result in the deploy notes.
 
 ## 7. Ports cheat-sheet (current VM)
 
