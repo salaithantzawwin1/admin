@@ -321,6 +321,7 @@ export default function Suppliers() {
         ) : visible.length === 0 ? (
           <Empty label={filtersOn ? 'No suppliers match the search or filter' : 'No suppliers yet — add one to attach purchases to a source'} />
         ) : (
+          <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-gray-200 text-left text-xs text-gray-500 uppercase tracking-wide">
@@ -359,6 +360,7 @@ export default function Suppliers() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </Card>
       )}
