@@ -157,10 +157,10 @@ if ! SSE_BASE=http://127.0.0.1:3000/api SSE_DB=ams-db-1 SSE_BACKEND=ams-backend-
   echo "       To go back by hand — first find the last commit that passed this gate:"
   echo "         git log --oneline -5"
   echo "         git revert --no-edit $NEW_HEAD        # or: git checkout <good-commit>"
-  echo "         NO_PULL=1 bash scripts/server/deploy-prod.sh"
+  echo "         ROLLBACK_COMMIT=${ROLLBACK_COMMIT:-<good-commit>} NO_PULL=1 bash scripts/server/deploy-prod.sh"
   echo "       (the revert is a local commit, so the stack is rebuilt from it; the gate runs again)"
   echo "       If only the gate is broken and the code is fine: repair the SSE path, then re-run"
-  echo "         bash scripts/server/deploy-prod.sh"
+  echo "         ROLLBACK_COMMIT=${ROLLBACK_COMMIT:-<good-commit>} bash scripts/server/deploy-prod.sh"
   exit 1
 fi
 grep -E "^(   401|PASS)" "$GATE_LOG" || true
