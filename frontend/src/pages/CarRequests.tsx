@@ -246,6 +246,40 @@ interface Handover {
 
 type OdoFilter = 'recent' | 'older' | null;
 
+type IssueStatus = 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'DISMISSED';
+
+interface OdometerIssueMeta {
+  requestId: string;
+  issueReason: string;
+  reasonLabel: string;
+  status: IssueStatus;
+  ownerId: string | null;
+  ownerName: string | null;
+  reason: string | null;
+  updatedByUsername: string | null;
+  updatedAt: string | null;
+}
+
+interface OwnerOption {
+  id: string;
+  fullName: string;
+  username: string;
+}
+
+const ISSUE_STATUS_OPTIONS: { value: IssueStatus; label: string }[] = [
+  { value: 'OPEN', label: 'Open' },
+  { value: 'IN_PROGRESS', label: 'In progress' },
+  { value: 'RESOLVED', label: 'Resolved' },
+  { value: 'DISMISSED', label: 'Dismissed' },
+];
+
+const ISSUE_STATUS_STYLE: Record<IssueStatus, string> = {
+  OPEN: 'bg-red-50 text-red-700 border border-red-200',
+  IN_PROGRESS: 'bg-blue-50 text-blue-700 border border-blue-200',
+  RESOLVED: 'bg-green-100 text-green-700',
+  DISMISSED: 'bg-gray-100 text-gray-600',
+};
+
 export default function CarRequests() {
   // active tab lives in the URL (?tab=requests) so refresh / back / shared links keep it
   const [searchParams, setSearchParams] = useSearchParams();
@@ -268,6 +302,18 @@ export default function CarRequests() {
   const [odoIssueCounts, setOdoIssueCounts] = useState<{ recent: number; older: number } | null>(null);
   const [deptOptions, setDeptOptions] = useState<{ id: string; name: string }[]>([]);
   const [driverOptions, setDriverOptions] = useState<{ id: string; name: string }[]>([]);
+  const [issueMeta, setIssueMeta] = useState<Record<string, OdometerIssueMeta>>({});
+  const [showClosedIssues, setShowClosedIssues] = useState(false);
+  const [ownerOptions, setOwnerOptions] = useState<OwnerOption[]>([]);
+  const [issueEdit, setIssueEdit] = useState<{
+    row: RequestRow;
+    meta: OdometerIssueMeta;
+    status: IssueStatus;
+    ownerId: string;
+    reason: string;
+  } | null>(null);
+  const [issueSaving, setIssueSaving] = useState(false);
+  const [issueError, setIssueError] = useState('');
   const [queue, setQueue] = useState<QueueRow[]>([]);
   const [acks, setAcks] = useState<ManagerAckRow[]>([]);
   const [fleet, setFleet] = useState<FleetVehicle[]>([]);
@@ -300,6 +346,7 @@ export default function CarRequests() {
     if (filters.driverId) fq.set('driverId', filters.driverId);
     if (filters.odometerIssue === 'recent') fq.set('odometerIssue', '1');
     else if (filters.odometerIssue === 'older') fq.set('odometerIssue', 'older');
+    if (filters.odometerIssue && canAssign && showClosedIssues) fq.set('issueClosed', '1');
     const filterQs = fq.toString();
     api<{ items: RequestRow[]; total: number }>(
       `/requests?page=${page}&pageSize=${CAR_PAGE_SIZE}&docType=CAR_REQUEST${canAssign ? '' : '&scope=mine'}${filterQs ? `&${filterQs}` : ''}`,
@@ -310,6 +357,18 @@ export default function CarRequests() {
         setTotal(r.total ?? r.items.length);
         // the last row of a page can disappear (cancel / complete elsewhere) — step back
         if (r.items.length === 0 && page > 1) setPage((p) => Math.max(1, p - 1));
+        // Issue workflow metadata (reason, status, owner, latest note) for the visible issue rows.
+        if (filters.odometerIssue && canAssign && r.items.length > 0) {
+          const ids = r.items.map((x) => x.id).join(',');
+          api<{ items: OdometerIssueMeta[] }>(`/cars/odometer-issues/car/meta?requestIds=${encodeURIComponent(ids)}`)
+            .then((m) => {
+              if (!still()) return;
+              setIssueMeta(Object.fromEntries(m.items.map((it) => [it.requestId, it])));
+            })
+            .catch(() => { if (still()) setIssueMeta({}); });
+        } else {
+          setIssueMeta({});
+        }
       })
       .catch((e) => { if (still()) setError(e.message); });
     api<FleetVehicle[]>('/cars/fleet-overview').then((v) => { if (still()) setFleet(v); }).catch(() => { if (still()) setFleet([]); });
@@ -328,7 +387,7 @@ export default function CarRequests() {
       // shift-handover summary (next Administration shift picks up from here)
       api<Handover>('/cars/handover').then((v) => { if (still()) setHandover(v); }).catch(() => { if (still()) setHandover(null); });
     }
-  }, [page, canAssign, canSeeFleet, filters.q, filters.departmentId, filters.driverId, filters.odometerIssue]);
+  }, [page, canAssign, canSeeFleet, filters.q, filters.departmentId, filters.driverId, filters.odometerIssue, showClosedIssues]);
 
   useEffect(load, [load]);
 
@@ -360,6 +419,48 @@ export default function CarRequests() {
     }
   }, [canAssign, canFilterByDept, canFilterByDriver]);
 
+  // The issue owner picker is only needed when the odometer issue view is open.
+  useEffect(() => {
+    if (!canAssign || !filters.odometerIssue || ownerOptions.length > 0) return;
+    api<OwnerOption[]>('/users/directory').then(setOwnerOptions).catch(() => setOwnerOptions([]));
+  }, [canAssign, filters.odometerIssue, ownerOptions.length]);
+
+  const openIssueEdit = (row: RequestRow, meta: OdometerIssueMeta) => {
+    setIssueError('');
+    setIssueEdit({
+      row,
+      meta,
+      status: meta.status,
+      ownerId: meta.ownerId ?? '',
+      reason: meta.reason ?? '',
+    });
+  };
+
+  const saveIssue = async () => {
+    if (!issueEdit) return;
+    const reason = issueEdit.reason.trim();
+    if ((issueEdit.status === 'RESOLVED' || issueEdit.status === 'DISMISSED') && reason.length < 2) {
+      setIssueError('Add a reason of 2–500 characters to resolve or dismiss this issue.');
+      return;
+    }
+    setIssueSaving(true);
+    setIssueError('');
+    try {
+      const updated = await api<OdometerIssueMeta>(`/cars/odometer-issues/car/${issueEdit.row.id}`, {
+        method: 'PATCH',
+        body: { status: issueEdit.status, ownerId: issueEdit.ownerId || null, reason },
+      });
+      setIssueMeta((prev) => ({ ...prev, [issueEdit.row.id]: updated }));
+      setIssueEdit(null);
+      toast('Odometer issue updated');
+      load();
+    } catch (e: any) {
+      setIssueError(e?.message || 'Could not update the odometer issue');
+    } finally {
+      setIssueSaving(false);
+    }
+  };
+
   // Split the Administration queue: trips that can still be served, versus trips
   // whose window already ended with no car ever assigned. The stale ones stay in
   // the API response until the +24h auto-expiry closes them, but they must not
@@ -371,6 +472,7 @@ export default function CarRequests() {
 
   const toggleOdometerIssue = (bucket: 'recent' | 'older') => {
     const next: OdoFilter = filters.odometerIssue === bucket ? null : bucket;
+    if (next === null) setShowClosedIssues(false);
     setFilters((f) => ({ ...f, odometerIssue: next }));
     setPage(1);
     const nextParams = new URLSearchParams(searchParams);
@@ -382,6 +484,7 @@ export default function CarRequests() {
   };
   const clearRequestFilters = () => {
     setQInput('');
+    setShowClosedIssues(false);
     setFilters({ q: '', departmentId: '', driverId: '', odometerIssue: null });
     setPage(1);
     if (searchParams.get('odometerIssue')) {
@@ -530,6 +633,90 @@ export default function CarRequests() {
               navigate(`/car-requests/${id}`);
             }}
           />
+        </Modal>
+      )}
+
+      {/* Older/recent odometer issue workflow: status, owner and reason with audit */}
+      {issueEdit && (
+        <Modal
+          title={`Odometer issue — ${issueEdit.row.docNumber}`}
+          onClose={() => { if (!issueSaving) setIssueEdit(null); }}
+          error={issueError}
+        >
+          <div className="space-y-3">
+            <div className="rounded-lg bg-gray-50 border border-gray-200 p-3 text-sm">
+              <div className="text-xs uppercase tracking-wide text-gray-500">Why this trip is flagged</div>
+              <div className="font-medium text-gray-800 mt-0.5">{issueEdit.meta.reasonLabel}</div>
+              <div className="text-xs text-gray-500 mt-1">
+                {issueEdit.row.title} · {issueEdit.row.requester?.fullName ?? '—'}
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1" htmlFor="odo-issue-status">Status</label>
+              <Select
+                id="odo-issue-status"
+                value={issueEdit.status}
+                onChange={(e) => setIssueEdit((s) => (s ? { ...s, status: e.target.value as IssueStatus } : s))}
+                aria-label="Odometer issue status"
+              >
+                {ISSUE_STATUS_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1" htmlFor="odo-issue-owner">Owner</label>
+              <Select
+                id="odo-issue-owner"
+                value={issueEdit.ownerId}
+                onChange={(e) => setIssueEdit((s) => (s ? { ...s, ownerId: e.target.value } : s))}
+                aria-label="Odometer issue owner"
+              >
+                <option value="">Unassigned</option>
+                {ownerOptions.map((u) => (
+                  <option key={u.id} value={u.id}>{u.fullName} ({u.username})</option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1" htmlFor="odo-issue-reason">
+                Reason / note <span className="text-gray-400">(required to resolve or dismiss)</span>
+              </label>
+              <textarea
+                id="odo-issue-reason"
+                rows={3}
+                value={issueEdit.reason}
+                onChange={(e) => setIssueEdit((s) => (s ? { ...s, reason: e.target.value } : s))}
+                placeholder="Why is this issue open or closed?"
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <p className="text-xs text-gray-400 mt-1">2–500 characters. Every update is written to the audit trail.</p>
+            </div>
+            {issueEdit.meta.updatedByUsername && (
+              <p className="text-xs text-gray-500">
+                Last updated by {issueEdit.meta.updatedByUsername}
+                {issueEdit.meta.updatedAt ? ` on ${fmtDateTime(issueEdit.meta.updatedAt)}` : ''}.
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={issueSaving}
+                onClick={() => setIssueEdit(null)}
+                className="px-3 py-1.5 text-sm rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={issueSaving || ((issueEdit.status === 'RESOLVED' || issueEdit.status === 'DISMISSED') && issueEdit.reason.trim().length < 2)}
+                onClick={saveIssue}
+                className="px-3 py-1.5 text-sm rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                {issueSaving ? 'Saving…' : 'Save issue'}
+              </button>
+            </div>
+          </div>
         </Modal>
       )}
 
@@ -730,6 +917,16 @@ export default function CarRequests() {
             >
               <span>Older issues{odoIssueCounts ? ` (${odoIssueCounts.older})` : ''}</span>
             </button>
+            {filters.odometerIssue && canAssign && (
+              <label className="inline-flex items-center gap-1.5 h-10 px-2 text-xs text-gray-600 whitespace-nowrap" title="Include resolved and dismissed issues">
+                <input
+                  type="checkbox"
+                  checked={showClosedIssues}
+                  onChange={(e) => { setShowClosedIssues(e.target.checked); setPage(1); }}
+                />
+                Show resolved/dismissed
+              </label>
+            )}
             {(filters.q || filters.departmentId || filters.driverId || filters.odometerIssue) && (
               <button
                 type="button"
@@ -741,12 +938,18 @@ export default function CarRequests() {
             )}
           </div>
         )}
+        {filters.odometerIssue && canAssign && (
+          <div className="px-4 py-2 bg-amber-50/60 border-b border-amber-100 text-xs text-amber-800">
+            {filters.odometerIssue === 'older' ? 'Older car-trip odometer issues' : 'Recent car-trip odometer issues'} — set an owner, status and reason. Resolved and dismissed issues are removed from the Dashboard counts and the open list.
+          </div>
+        )}
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-gray-200 text-left text-xs text-gray-500 uppercase tracking-wide">
               <th className="px-4 py-3 font-medium">Doc No.</th>
               {canAssign && <th className="px-4 py-3 font-medium">Requester</th>}
               <th className="px-4 py-3 font-medium">Title</th>
+              {filters.odometerIssue && canAssign && <th className="px-4 py-3 font-medium">Odometer issue</th>}
               <th className="px-4 py-3 font-medium text-center">Status</th>
               <th className="px-4 py-3 font-medium">Level</th>
               <th className="px-4 py-3 font-medium">Created</th>
@@ -755,7 +958,7 @@ export default function CarRequests() {
           <tbody className="divide-y divide-gray-100">
             {rows.length === 0 && (
               <tr>
-                <td colSpan={canAssign ? 6 : 5}>
+                <td colSpan={(canAssign ? 6 : 5) + (filters.odometerIssue && canAssign ? 1 : 0)}>
                   <Empty label={filters.odometerIssue === 'recent' ? `No car requests with odometer issues in the last 30 days${odoIssueCounts?.older ? ` — see Older issues (${odoIssueCounts.older})` : ''}` : filters.odometerIssue === 'older' ? 'No car requests with older odometer issues' : filters.q || filters.departmentId || filters.driverId ? 'No requests match this search' : 'No car requests yet'} />
                 </td>
               </tr>
@@ -784,6 +987,35 @@ export default function CarRequests() {
                     </div>
                   )}
                 </td>
+                {filters.odometerIssue && canAssign && (
+                  <td className="px-4 py-3 max-w-xs">
+                    {issueMeta[r.id] ? (
+                      <div className="space-y-1">
+                        <div className="text-xs text-gray-700">{issueMeta[r.id].reasonLabel}</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${ISSUE_STATUS_STYLE[issueMeta[r.id].status] ?? ISSUE_STATUS_STYLE.OPEN}`}>
+                            {ISSUE_STATUS_OPTIONS.find((o) => o.value === issueMeta[r.id].status)?.label ?? issueMeta[r.id].status}
+                          </span>
+                          <span className="text-xs text-gray-500">
+                            {issueMeta[r.id].ownerName ? `Owner: ${issueMeta[r.id].ownerName}` : 'Unassigned'}
+                          </span>
+                        </div>
+                        {issueMeta[r.id].reason && (
+                          <div className="text-xs text-gray-500 break-words">“{issueMeta[r.id].reason}”</div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openIssueEdit(r, issueMeta[r.id])}
+                          className="text-xs text-blue-600 hover:underline"
+                        >
+                          Update issue
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-xs text-gray-400">Loading…</span>
+                    )}
+                  </td>
+                )}
                 <td className="px-4 py-3 text-center">
                   <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${
                     r.status === 'APPROVED' ? 'bg-green-100 text-green-700'

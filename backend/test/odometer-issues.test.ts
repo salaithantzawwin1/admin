@@ -257,7 +257,7 @@ async function main() {
     await del(() => client.vehicle.deleteMany({ where: { id: { in: [V, V2] } } }));
   };
 
-  const svc: any = new OdometerIssuesService(client);
+  const svc: any = new OdometerIssuesService(client, { log: async () => undefined } as any);
   try {
     // Remove any leftovers from an interrupted shared-DB run.
     await cleanup();

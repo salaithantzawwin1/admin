@@ -77,6 +77,7 @@ const SUITES = [
   'messages-composer-answerable',
   'odometer-gaps',
   'odometer-issues',
+  'odometer-issue-workflow',
   'odometer-clear-pending',
   // Test files that existed but were never listed here, so `npm test` skipped
   // them silently — including the odometer sweep and evidence guards. Added

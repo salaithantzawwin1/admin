@@ -110,6 +110,8 @@ export class WorkflowController {
     // Dashboard car-trip odometer alert: only trips with an unresolved odometer issue.
     // '1'/'true' = last 30 days, 'older' = everything older than 30 days.
     @Query('odometerIssue') odometerIssue?: string,
+    // "Show resolved/dismissed" on the odometer issue list
+    @Query('issueClosed') issueClosed?: string,
   ) {
     // RBAC: the office-wide (unscoped) list needs requests.read.all — callers
     // without it are silently scoped down to their own requests instead of 403
@@ -131,6 +133,7 @@ export class WorkflowController {
       odometerIssue: odometerIssue === 'older'
         ? 'older'
         : (odometerIssue === '1' || odometerIssue === 'true' ? 'recent' : undefined),
+      odometerIssueIncludeClosed: issueClosed === '1' || issueClosed === 'true',
       mine: effectiveScope === 'mine',
       dept: effectiveScope === 'dept',
     }, this.actor(req));

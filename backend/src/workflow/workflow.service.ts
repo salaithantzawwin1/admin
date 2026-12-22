@@ -2,7 +2,11 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ApprovalActionType, Prisma, RequestDocType, WorkflowStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.module';
-import { KILO_NUDGE_AFTER_MS } from '../cars/odometer-files';
+import {
+  carIssueBaseSql,
+  carIssueNotClosedSql,
+  carIssueTripDateSql,
+} from '../cars/odometer-issues.sql';
 import { NumberingService } from '../numbering/numbering.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AuditService } from '../audit/audit.service';
@@ -565,62 +569,28 @@ export class WorkflowService {
 
   /** Car trips the Dashboard counts as unresolved odometer issues (same rules as OdometerIssuesService),
    *  limited to the recent (last 30 days) or older bucket. */
-  private async carOdometerIssueRequestIds(bucket: 'recent' | 'older'): Promise<string[]> {
-    // Keep the WHERE branches in sync with carSummary() in
-    // backend/src/cars/odometer-issues.service.ts (list filter = dashboard count).
+  private async carOdometerIssueRequestIds(bucket: 'recent' | 'older', includeClosed = false): Promise<string[]> {
+    // Shared rule with carSummary() in backend/src/cars/odometer-issues.service.ts
+    // (list filter = dashboard count). Closed issues stay out of the open list
+    // unless the caller explicitly asks for the "Show closed" view.
     const dateFilter = bucket === 'older'
-      ? Prisma.sql`AND COALESCE(a."endOdoAt", a."driverBackAtOfficeAt", cr."endDate", a."assignedAt", r."createdAt") < NOW() - INTERVAL '30 days'`
-      : Prisma.sql`AND COALESCE(a."endOdoAt", a."driverBackAtOfficeAt", cr."endDate", a."assignedAt", r."createdAt") >= NOW() - INTERVAL '30 days'`;
+      ? Prisma.sql`AND ${carIssueTripDateSql} < NOW() - INTERVAL '30 days'`
+      : Prisma.sql`AND ${carIssueTripDateSql} >= NOW() - INTERVAL '30 days'`;
+    const closedFilter = includeClosed ? Prisma.sql`` : Prisma.sql`AND ${carIssueNotClosedSql()}`;
     const rows = await this.prisma.$queryRaw<Array<{ requestId: string }>>`
       SELECT DISTINCT a."requestId"::text AS "requestId"
       FROM car_assignments a
       JOIN request_documents r ON r.id = a."requestId"
       LEFT JOIN car_requests cr ON cr."requestId" = a."requestId"
       WHERE r."docType" = 'CAR_REQUEST'
-        AND (
-          (r.status = 'COMPLETED' AND (
-            (a."startOdoKm" IS NULL AND NOT EXISTS (
-              SELECT 1 FROM car_trips ts WHERE ts."assignmentId" = a.id AND ts."startMileage" IS NOT NULL
-            ))
-            OR (a."endOdoKm" IS NULL AND NOT EXISTS (
-              SELECT 1 FROM car_trips te WHERE te."assignmentId" = a.id AND te."endMileage" IS NOT NULL
-            ))
-          ))
-          OR (a."pendingOdoStage" = 'READY' AND a."startOdoKm" IS NULL)
-          OR (a."pendingOdoStage" = 'BACK' AND a."endOdoKm" IS NULL)
-          OR (
-            r.status = 'IN_PROGRESS'
-            AND a."releasedAt" IS NULL
-            AND a."startOdoKm" IS NULL
-            AND a."pendingOdoStage" IS NULL
-            AND cr."startDate" <= NOW() - (${KILO_NUDGE_AFTER_MS} * INTERVAL '1 millisecond')
-            AND NOT EXISTS (
-              SELECT 1 FROM car_trips t
-              WHERE t."assignmentId" = a.id
-                AND (t.status = 'STARTED' OR t."startMileage" IS NOT NULL)
-            )
-          )
-          OR EXISTS (
-            SELECT 1 FROM audit_logs l
-            WHERE l.action = 'CAR_ODOMETER_REJECTED'
-              AND l."recordId" = a."requestId"::text
-              AND ((l."newValue"->>'stage' = 'READY' AND a."startOdoKm" IS NULL)
-                OR (l."newValue"->>'stage' = 'BACK' AND a."endOdoKm" IS NULL))
-              AND NOT EXISTS (
-                SELECT 1 FROM audit_logs l2
-                WHERE l2."recordId" = l."recordId"
-                  AND l2.action IN ('CAR_ODOMETER_RECORDED', 'CAR_ODOMETER_CORRECTED')
-                  AND (l2."newValue"->>'stage') = (l."newValue"->>'stage')
-                  AND l2."createdAt" > l."createdAt"
-              )
-          )
-        )
+        AND ${carIssueBaseSql()}
+        ${closedFilter}
         ${dateFilter}
     `;
     return rows.map((r) => r.requestId);
   }
 
-  async list(params: { page: number; pageSize: number; status?: string; mine?: boolean; dept?: boolean; docType?: string; archived?: string; q?: string; departmentId?: string; driverId?: string; odometerIssue?: boolean | 'recent' | 'older' }, actor: Actor) {
+  async list(params: { page: number; pageSize: number; status?: string; mine?: boolean; dept?: boolean; docType?: string; archived?: string; q?: string; departmentId?: string; driverId?: string; odometerIssue?: boolean | 'recent' | 'older'; odometerIssueIncludeClosed?: boolean }, actor: Actor) {
     const where: Prisma.RequestDocumentWhereInput = {};
     if (params.mine) where.requesterId = actor.userId;
     if (params.status) where.status = params.status as WorkflowStatus;
@@ -675,7 +645,7 @@ export class WorkflowService {
     if (params.odometerIssue) {
       const bucket = params.odometerIssue === 'older' ? 'older' : 'recent';
       const issueClause = params.docType === 'CAR_REQUEST'
-        ? { id: { in: await this.carOdometerIssueRequestIds(bucket) } }
+        ? { id: { in: await this.carOdometerIssueRequestIds(bucket, params.odometerIssueIncludeClosed === true) } }
         : { id: { in: [] as string[] } };
       where.AND = Array.isArray(where.AND) ? [...where.AND, issueClause] : where.AND ? [where.AND, issueClause] : issueClause;
     }

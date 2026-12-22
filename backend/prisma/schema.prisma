@@ -69,6 +69,7 @@ model User {
 
   userRoles              UserRole[]
   auditLogs              AuditLog[]
+  odometerIssueOwned     OdometerIssueState[] @relation("OdometerIssueOwner")
   employee               Employee?
   actions                ApprovalAction[]        @relation("ApprovalActions")
   delegationsFrom        ApprovalDelegation[]    @relation("DelegationsFrom")
@@ -2696,6 +2697,33 @@ model OdometerGapNote {
   @@unique([vehicleId, fromAt, toAt])
   @@index([vehicleId])
   @@map("odometer_gap_notes")
+}
+
+/// Workflow for unresolved car-trip odometer issues: owner, status and the
+/// latest reason note. Every update also writes an audit log row; resolved and
+/// dismissed rows are excluded from Dashboard counts and the open issue list.
+model OdometerIssueState {
+  id                String    @id @default(uuid()) @db.Uuid
+  /// CAR
+  issueType         String
+  /// request_documents.id for a CAR issue
+  issueKey          String    @db.Uuid
+  /// OPEN | IN_PROGRESS | RESOLVED | DISMISSED
+  status            String    @default("OPEN")
+  ownerId           String?   @db.Uuid
+  reason            String?
+  updatedById       String?   @db.Uuid
+  updatedByUsername String?
+  resolvedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  owner User? @relation("OdometerIssueOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+
+  @@unique([issueType, issueKey])
+  @@index([issueType, status])
+  @@index([ownerId])
+  @@map("odometer_issue_states")
 }
 
 // ---------------- P3-4 notification outbox (Req 17 / ND-5) ----------------
