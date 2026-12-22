@@ -167,6 +167,50 @@ export interface DriverTemplates {
   delayDriverBody: string;
   etaDriverMovedTitle: string;
   etaDriverMovedBody: string;
+  // --- phase 2c: remaining card bodies & error messages ---
+  meetingCommandDenied: string;
+  odoStageStart: string;
+  odoStageEnd: string;
+  odoFailFallback: string;
+  carReadyTitle: string;
+  carReadyPrompt: string;
+  rlate15Button: string;
+  rlate30Button: string;
+  retaCardTitle: string;
+  retaCardEtaLine: string;
+  retaCardPrompt: string;
+  cardPassengersLabel: string;
+  cardRequesterLabel: string;
+  cardTripInstructionLabel: string;
+  cardEtaLabel: string;
+  cardSpecialRequestLabel: string;
+  cardSharedTripHeading: string;
+  cardStageNoted: string;
+  cardStageReady: string;
+  cardStageBack: string;
+  cardMapLink: string;
+  delayByRequester: string;
+  delayByAdmin: string;
+  requesterDelayConfirmText: string;
+  requesterDelayToast: string;
+  verdictLate: string;
+  verdictEarly: string;
+  verdictOnTime: string;
+  requesterArrivedToast: string;
+  noShowAdminSuffix: string;
+  noShowDriverTitle: string;
+  noShowDriverNote: string;
+  noShowToastAlready: string;
+  noShowToastSent: string;
+  delayErrReleased: string;
+  delayErrNotArrived: string;
+  delayErrInvalid: string;
+  errGeneric: string;
+  etaErrNotStarted: string;
+  etaErrOnlyForward: string;
+  etaErrInvalid: string;
+  requesterEtaMovedText: string;
+  btnRequesterNoShow: string;
 }
 
 export const DRIVER_TEMPLATES_KEY = 'telegram.driver.templates';
@@ -301,6 +345,49 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   delayDriverBody: "👤 {who} · ခန့်မှန်း <b>{until}</b> အထိ စောင့်ပါ။",
   etaDriverMovedTitle: "⏰ <b>တောင်းခံသူ ပြန်ရောက်ချိန်ကို ရွှေ့လိုက်သည် — {doc}</b>",
   etaDriverMovedBody: "👤 {who} · ခန့်မှန်း <b>{until}</b> အထိ\n⏱️ ခရီးကို အဲဒီအချိန်အထိ ရှည်ထားသည်။",
+  meetingCommandDenied: "⛔ /meeting ကို AMS အကောင့် ချိတ်ထားသူသာ အသုံးပြုနိုင်သည်",
+  odoStageStart: "Start (ထွက်ခွာ)",
+  odoStageEnd: "End (ရုံးပြန်ရောက်)",
+  odoFailFallback: "မှတ်တမ်းတင် မရပါ",
+  carReadyTitle: "🚗 <b>ကား အသင့်ဖြစ်ပါပြီ — {doc}</b>",
+  carReadyPrompt: "⏰ ကိုယ်တိုင် နောက်ကျမည်ဆိုရင် အောက်က ခလုတ် နှိပ်ပြီး driver ကို အသိပေးပါ — ကားက စောင့်ပါမည်။",
+  rlate15Button: "⏰ ၁၅ မိနစ်",
+  rlate30Button: "⏰ ၃၀ မိနစ်",
+  retaCardTitle: "🚗 <b>ကားထွက်ခွာသွားပါပြီ — {doc}</b>",
+  retaCardEtaLine: "🕒 ခန့်မှန်း ပြန်ရောက်ချိန်: <b>{eta}</b>",
+  retaCardPrompt: "⏰ ပြန်ရောက်ချိန် နောက်ကျမည်ဆိုရင် အောက်က ခလုတ် နှိပ်ပါ — driver နှင့် Administration ကို အသိပေးပါမည်။",
+  cardPassengersLabel: "👥 လူဦးရေ: {passengers}",
+  cardRequesterLabel: "👤 တောင်းခံသူ: {name}{phone}",
+  cardTripInstructionLabel: "🧭 ခရီးစဉ် ညွှန်ကြားချက်: {instruction}",
+  cardEtaLabel: "⏰ ခန့်မှန်း ပြန်ရောက်ချိန်: {eta} ({date})",
+  cardSpecialRequestLabel: "⭐ အထူး ညွှန်ကြားချက်: {request}",
+  cardSharedTripHeading: "<b>🧑‍🤝‍🧑 ခရီးစဉ် မျှဝေ</b>",
+  cardStageNoted: "✓ လက်ခံပြီး · {time}",
+  cardStageReady: "🚦 ကား အသင့် · {time}",
+  cardStageBack: "🏁 ရုံးပြန်ရောက် · {time}",
+  cardMapLink: "🗺 <a href=\"{url}\">မြေပုံတွင် ကြည့်ရန်</a>",
+  delayByRequester: "တောင်းခံသူ ကိုယ်တိုင်",
+  delayByAdmin: "Administration က",
+  requesterDelayConfirmText: "🚗 <b>ကား အသင့်ဖြစ်ပါပြီ — {doc}</b>\n⏰ <b>{minutes} မိနစ် နောက်ကျမည်</b> — {until} အထိ\n✅ Driver ကို အသိပေးပြီး · Administration လည်း သိပါပြီ",
+  requesterDelayToast: "✅ Driver ကို {minutes} မိနစ် စောင့်ပါ လို့ အသိပေးလိုက်ပြီ",
+  verdictLate: "{min} မိနစ် နောက်ကျ",
+  verdictEarly: "{min} မိနစ် စော",
+  verdictOnTime: "အချိန်မှန်",
+  requesterArrivedToast: "✅ မှတ်တမ်းတင်ပြီး — {verdict}",
+  noShowAdminSuffix: " · စောင့်ဆုံးချိန် {until} — ဆုံးဖြတ်ရန်: ဆက်စောင့် / ခရီးစဉ် ပယ်ဖျက်",
+  noShowDriverTitle: "⚠️ <b>Requester မ‌လာကြောင်း Administration ကို အသိပေးပြီး — {doc}</b>",
+  noShowDriverNote: "<i>ဒီနေရာမှာ စောင့်နေပါ — ဆက်လုပ်မလား ဆုံးဖြတ်ချက် Administration ဆီက လာပါမယ်။</i>",
+  noShowToastAlready: "⚠️ မှတ်တမ်းတင်ပြီးသား",
+  noShowToastSent: "⚠️ Administration ကို အသိပေးလိုက်ပြီ",
+  delayErrReleased: "ကား ပြန်လွှတ်ပြီးပါပြီ — ခရီးစဉ် ပြန်တာဝန်ပေးမှသာ delay မှတ်နိုင်ပါသည်",
+  delayErrNotArrived: "ကား မ‌ရောက်သေးပါ — ဒရိုင်ဘာ ရောက်ပြီးမှ စောင့်ခိုင်းနိုင်ပါသည်",
+  delayErrInvalid: "မမှန်ကန်သော delay တောင်းခံမှု — ၁၅ သို့မဟုတ် ၃၀ မိနစ်သာ ရွေးနိုင်ပါသည်",
+  errGeneric: "မှတ်တမ်းတင်၍ မရပါ — ခဏနေမှ ပြန်ကြိုးစားပါ",
+  etaErrNotStarted: "ခရီးစဉ် မ‌စတင်သေးပါ — ကားထွက်ပြီးမှ ပြန်ရောက်ချိန် ရွှေ့နိုင်ပါသည်",
+  etaErrOnlyForward: "ပြန်ရောက်ချိန်ကို နောက်ရက်သို့သာ ရွှေ့နိုင်ပါသည် — အချိန်ကို ပြန်စစ်ပါ",
+  etaErrInvalid: "မမှန်ကန်သော အချိန် — 15:30 / 3:30pm သို့မဟုတ် မိနစ် (45) လိုမျိုး ရေးပါ",
+  requesterEtaMovedText: "⏰ <b>ပြန်ရောက်ချိန် ရွှေ့ပြီး — {doc}</b>\n🕒 ခန့်မှန်း ပြန်ရောက်ချိန်: <b>{until}</b>\n· Driver နှင့် Administration ကို အသိပေးပြီးပါပြီ",
+  btnRequesterNoShow: "⚠️ Requester မ‌လာဘူး",
 };
 
 /** One optional template field: only a non-empty string overrides the current text. */

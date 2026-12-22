@@ -666,7 +666,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return false;
       });
       if (!handled) {
-        await this.sendRaw(chatId, '⛔ /ferry ကို ယာဉ်မောင်း အကောင့်သာ အသုံးပြုနိုင်သည်').catch(() => undefined);
+        await this.sendRaw(chatId, (await this.driverTemplates()).ferryNotDriver).catch(() => undefined);
       }
       return;
     }
@@ -679,7 +679,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return false;
       });
       if (!handled) {
-        await this.sendRaw(chatId, '⛔ /meeting ကို AMS အကောင့် ချိတ်ထားသူသာ အသုံးပြုနိုင်သည်').catch(() => undefined);
+        await this.sendRaw(chatId, (await this.driverTemplates()).meetingCommandDenied).catch(() => undefined);
       }
       return;
     }
@@ -2402,9 +2402,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * saved, so he does not need to send it twice.
    */
   odoRejectedText(stage: 'READY' | 'BACK', km: number, reason: string, driverTpl: Partial<DriverTemplates> = DEFAULT_DRIVER_TEMPLATES): string {
-    const stageWord = stage === 'READY' ? 'Start (ထွက်ခွာ)' : 'End (ရုံးပြန်ရောက်)';
     // Refusal wording lives in Settings -> Driver Messages.
     const driver = normalizeDriverTemplates(driverTpl);
+    const stageWord = stage === 'READY' ? driver.odoStageStart : driver.odoStageEnd;
     const templates = { belowDeparture: driver.rejectBelowDeparture, belowLastReturn: driver.rejectBelowLastReturn, samePhoto: driver.rejectSamePhotoCar, generic: driver.rejectGeneric };
     const base = { stage: stageWord, km: km.toLocaleString(), reason };
     const m = /\((\d[\d,]*) km\) cannot be less than the departure reading \((\d[\d,]*) km\)/.exec(reason);
@@ -2490,7 +2490,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             newValue: {
               stage: pending.stage,
               km,
-              reason: (e as Error).message || 'မှတ်တမ်းတင် မရပါ',
+              reason: (e as Error).message || (await this.driverTemplates()).odoFailFallback,
               via: 'telegram',
             } as never,
           });
@@ -2506,7 +2506,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }
       await this.call('sendMessage', {
         chat_id: chatId,
-        text: this.odoRejectedText(pending.stage, km, (e as Error).message || 'မှန်တမ်တင် မဋညအု', await this.driverTemplates()),
+        text: this.odoRejectedText(pending.stage, km, (e as Error).message || (await this.driverTemplates()).odoFailFallback, await this.driverTemplates()),
       });
     }
   }
@@ -2835,20 +2835,21 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       .findUnique({ where: { id: assignmentId }, select: { requesterReadyAt: true } })
       .catch(() => null);
     if (row?.requesterReadyAt) return false;
+    const tpl = await this.driverTemplates();
     const ok = await this.call('sendMessage', {
       chat_id: chatId,
       text: [
-        `🚗 <b>ကား အသင့်ဖြစ်ပါပြီ — ${escapeHtml(doc)}</b>`,
+        fillTemplate(tpl.carReadyTitle, { doc: escapeHtml(doc) }),
         escapeHtml(body),
         '',
-        '⏰ ကိုယ်တိုင် နောက်ကျမည်ဆိုရင် အောက်က ခလုတ် နှိပ်ပြီး driver ကို အသိပေးပါ — ကားက စောင့်ပါမည်။',
+        fillTemplate(tpl.carReadyPrompt, {}),
       ].join('\n'),
       parse_mode: 'HTML',
       link_preview_options: { is_disabled: true },
       reply_markup: {
         inline_keyboard: [[
-          { text: '⏰ ၁၅ မိနစ်', callback_data: `rlate:15:${assignmentId}` },
-          { text: '⏰ ၃၀ မိနစ်', callback_data: `rlate:30:${assignmentId}` },
+          { text: tpl.rlate15Button, callback_data: `rlate:15:${assignmentId}` },
+          { text: tpl.rlate30Button, callback_data: `rlate:30:${assignmentId}` },
         ]],
       },
     })
@@ -2903,11 +2904,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return this.call('sendMessage', {
       chat_id: chatId,
       text: [
-        `🚗 <b>ကားထွက်ခွာသွားပါပြီ — ${escapeHtml(a.request.docNumber)}</b>`,
+        fillTemplate(tpl.retaCardTitle, { doc: escapeHtml(a.request.docNumber) }),
         a.request.carRequest?.destination ? `📍 ${escapeHtml(a.request.carRequest.destination)}` : '',
-        eta ? `🕒 ခန့်မှန်း ပြန်ရောက်ချိန်: <b>${fmtTime(eta)}</b>` : '',
+        eta ? fillTemplate(tpl.retaCardEtaLine, { eta: fmtTime(eta) }) : '',
         '',
-        '⏰ ပြန်ရောက်ချိန် နောက်ကျမည်ဆိုရင် အောက်က ခလုတ် နှိပ်ပါ — driver နှင့် Administration ကို အသိပေးပါမည်။',
+        fillTemplate(tpl.retaCardPrompt, {}),
       ]
         .filter(Boolean)
         .join('\n'),
@@ -2920,7 +2921,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             { text: tpl.retaMinutes60, callback_data: `reta:60:${a.id}` },
             { text: tpl.retaMinutes120, callback_data: `reta:120:${a.id}` },
           ],
-          [{ text: '✏️ အချိန်ကိုယ်တိုင်ရေး', callback_data: `retacustom:${a.id}` }],
+          [{ text: tpl.etaCustomButton, callback_data: `retacustom:${a.id}` }],
         ],
       },
     })
@@ -3120,7 +3121,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     },
     stages?: { noted?: Date | null; arrived?: Date | null; back?: Date | null } | null,
     sharedRiders?: { docNumber: string; destination: string; requester: { fullName: string } }[] | null,
-    tpl?: Pick<DriverTemplates, 'cardGuide' | 'cardNotedPrompt' | 'cardTitle' | 'cardPickupLabel' | 'cardDestinationLabel'> | null,
+    tpl?: DriverTemplates | null,
   ): string {
     const cr = a.carRequest;
     if (!cr) return escapeHtml(fillTemplate((tpl?.cardTitle) ?? DEFAULT_DRIVER_TEMPLATES.cardTitle, { doc: a.request.docNumber, destination: '' }));
@@ -3138,21 +3139,21 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       `🚙 ${a.vehicle ? escapeHtml(`${a.vehicle.brandModel} · ${a.vehicle.vehicleNo}`) : '—'}`,
       `${escapeHtml(fillTemplate((tpl?.cardPickupLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardPickupLabel, { pickup }))}`,
       `${escapeHtml(fillTemplate((tpl?.cardDestinationLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardDestinationLabel, { destination: cr.destination }))}`,
-      `👥 လူဦးရေ: ${cr.passengers ?? 1}`,
-      `👤 တောင်းခံသူ: ${escapeHtml(a.request.requester.fullName)}${phone ? ` (${escapeHtml(phone)})` : ''}`,
+      fillTemplate((tpl?.cardPassengersLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardPassengersLabel, { passengers: cr.passengers ?? 1 }),
+      fillTemplate((tpl?.cardRequesterLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardRequesterLabel, { name: escapeHtml(a.request.requester.fullName), phone: phone ? ' (' + escapeHtml(phone) + ')' : '' }),
       cr.purpose ? `📝 ${escapeHtml(cr.purpose)}` : '',
       // Administration's optional Trip Instructions for the driver — entered at
       // assign time or edited later in the Car Request Details panel
-      a.tripInstruction?.trim() ? `🧭 ခရီးစဉ် ညွှန်ကြားချက်: ${escapeHtml(a.tripInstruction.trim())}` : '',
+      a.tripInstruction?.trim() ? fillTemplate((tpl?.cardTripInstructionLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardTripInstructionLabel, { instruction: escapeHtml(a.tripInstruction.trim()) }) : '',
       // driver-reported ETA (⏰ Delay) — replaces the planned end on the card
       // until Back at Office clears it
-      a.estimatedReturnAt ? `⏰ ခန့်မှန်း ပြန်ရောက်ချိန်: ${fmtTime(a.estimatedReturnAt)} (${fmtDate(a.estimatedReturnAt)})` : '',
+      a.estimatedReturnAt ? fillTemplate((tpl?.cardEtaLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardEtaLabel, { eta: fmtTime(a.estimatedReturnAt), date: fmtDate(a.estimatedReturnAt) }) : '',
       // requester's special instruction ("wait and call me", "carrying goods…")
       // — the driver must see it BEFORE heading out
-      cr.specialRequest ? `⭐ အထူး ညွှန်ကြားချက်: ${escapeHtml(cr.specialRequest)}` : '',
+      cr.specialRequest ? fillTemplate((tpl?.cardSpecialRequestLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardSpecialRequestLabel, { request: escapeHtml(cr.specialRequest) }) : '',
       // shared trip — the driver sees who else is riding the same car
       ...(riders && riders.length > 0
-        ? [``, `<b>🧑‍🤝‍🧑 ခရီးစဉ် မျှဝေ</b>`, ...riders.map((r) => `• ${escapeHtml(r.docNumber)} — ${escapeHtml(r.destination)} · ${escapeHtml(r.requester.fullName)}`)]
+        ? [``, fillTemplate((tpl?.cardSharedTripHeading) ?? DEFAULT_DRIVER_TEMPLATES.cardSharedTripHeading, {}), ...riders.map((r) => `• ${escapeHtml(r.docNumber)} — ${escapeHtml(r.destination)} · ${escapeHtml(r.requester.fullName)}`)]
         : []),
     ].filter((l) => l !== undefined);
     const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${pickup} to ${cr.destination}`)}`;
@@ -3165,14 +3166,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       'မနှိပ်ဘဲထားခဲ့ရင် window ကုန်ပြီး မကြာမီ အလိုအလျောက် ပိတ်သွားမည်။</i>';
     const cardGuide = tpl ? `<i>${escapeHtml(tpl.cardGuide)}</i>` : guide;
     if (stages) {
-      if (stages.noted) lines.push(`✓ လက်ခံပြီး · ${fmtTime(stages.noted)}`);
-      if (stages.arrived) lines.push(`🚦 ကား အသင့် · ${fmtTime(stages.arrived)}`);
-      if (stages.back) lines.push(`🏁 ရုံးပြန်ရောက် · ${fmtTime(stages.back)}`);
+      if (stages.noted) lines.push(fillTemplate((tpl?.cardStageNoted) ?? DEFAULT_DRIVER_TEMPLATES.cardStageNoted, { time: fmtTime(stages.noted) }));
+      if (stages.arrived) lines.push(fillTemplate((tpl?.cardStageReady) ?? DEFAULT_DRIVER_TEMPLATES.cardStageReady, { time: fmtTime(stages.arrived) }));
+      if (stages.back) lines.push(fillTemplate((tpl?.cardStageBack) ?? DEFAULT_DRIVER_TEMPLATES.cardStageBack, { time: fmtTime(stages.back) }));
       lines.push('', cardGuide);
     } else {
       lines.push(tpl ? escapeHtml(tpl.cardNotedPrompt) : 'ခရီးစဉ်ကို လက်ခံကြောင်း သိရအောင် "✓ Noted" ကို နှိပ်ပါ။', '', cardGuide);
     }
-    return `${lines.join('\n')}\n🗺 <a href="${mapsUrl}">မြေပုံတွင် ကြည့်ရန်</a>`;
+    return `${lines.join('\n')}\n${fillTemplate((tpl?.cardMapLink) ?? DEFAULT_DRIVER_TEMPLATES.cardMapLink, { url: mapsUrl })}`;
   }
 
   /** Push the assignment message (all three stage buttons) to the driver's chat.
@@ -3610,7 +3611,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         },
       });
       if (!a?.driver?.telegramChatId) return;
-      const byWhom = origin === 'requester' ? 'တောင်းခံသူ ကိုယ်တိုင်' : 'Administration က';
+      const byWhom = origin === 'requester' ? (await this.driverTemplates()).delayByRequester : (await this.driverTemplates()).delayByAdmin;
       // Close the live card FIRST: leaving Ready/Back buttons under a cancelled
       // trip let a stray tap stamp stages and ring "car is ready" / "car
       // available" to Administration and the requester for a trip that is gone.
@@ -3716,19 +3717,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         await this.call('editMessageText', {
           chat_id: fromChatId,
           message_id: tappedMessageId,
-          text:
-            `🚗 <b>ကား အသင့်ဖြစ်ပါပြီ — ${escapeHtml(docNumber)}</b>
-` +
-            `⏰ <b>${minutes} မိနစ် နောက်ကျမည်</b> — ${fmtTime(until)} အထိ
-` +
-            `✅ Driver ကို အသိပေးပြီး · Administration လည်း သိပါပြီ`,
+          text: fillTemplate((await this.driverTemplates()).requesterDelayConfirmText, { doc: escapeHtml(docNumber), minutes, until: fmtTime(until) }),
           parse_mode: 'HTML',
           reply_markup: { inline_keyboard: [] },
         }).catch(() => undefined);
       }
       await this.call('answerCallbackQuery', {
         callback_query_id: callbackId,
-        text: `✅ Driver ကို ${minutes} မိနစ် စောင့်ပါ လို့ အသိပေးလိုက်ပြီ`,
+        text: fillTemplate((await this.driverTemplates()).requesterDelayToast, { minutes }),
       });
     } catch (e) {
       // the shared method throws English (it also backs the web endpoint) —
@@ -3805,7 +3801,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       where: { id: a.id },
       data: { requesterArrivedAt: arrivedAt },
     });
-    const verdict = lateMin > 0 ? `${lateMin} မိနစ် နောက်ကျ` : lateMin < 0 ? `${-lateMin} မိနစ် စော` : 'အချိန်မှန်';
+    const verdict = lateMin > 0
+      ? fillTemplate(tpl.verdictLate, { min: lateMin })
+      : lateMin < 0
+        ? fillTemplate(tpl.verdictEarly, { min: -lateMin })
+        : tpl.verdictOnTime;
     // Administration keeps the verdict in the bell (the panel shows it too)
     const adminIds = await this.permissions.usersWithPermissions(['cars.assign']).catch(() => [] as string[]);
     if (adminIds.length) {
@@ -3857,7 +3857,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     await this.call('answerCallbackQuery', {
       callback_query_id: callbackId,
-      text: `✅ မှတ်တမ်းတင်ပြီး — ${verdict}`,
+      text: fillTemplate(tpl.requesterArrivedToast, { verdict }),
     });
   }
 
@@ -3932,8 +3932,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
               type: 'CAR_NO_SHOW' as const,
               title: fillTemplate(tpl.noShowTitle, { doc }),
               body:
-                fillTemplate(tpl.noShowBody, { driverName, who }) + ' · စောင့်ဆုံးချိန် ' + fmtTime(until) +
-                ' — ဆုံးဖြတ်ရန်: ဆက်စောင့် / ခရီးစဉ် ပယ်ဖျက်',
+                fillTemplate(tpl.noShowBody, { driverName, who }) +
+                fillTemplate(tpl.noShowAdminSuffix, { until: fmtTime(until) }),
               link: `/requests/${a.request.id}`,
               requestId: a.request.id,
             })),
@@ -3971,15 +3971,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         chat_id: fromChatId,
         message_id: tappedMessageId,
         text:
-          `⚠️ <b>Requester မ‌လာကြောင်း Administration ကို အသိပေးပြီး — ${escapeHtml(doc)}</b>\n` +
-          `<i>ဒီနေရာမှာ စောင့်နေပါ — ဆက်လုပ်မလား ဆုံးဖြတ်ချက် Administration ဆီက လာပါမယ်။</i>`,
+          fillTemplate(tpl.noShowDriverTitle, { doc: escapeHtml(doc) }) + '\n' +
+          fillTemplate(tpl.noShowDriverNote, {}),
         parse_mode: 'HTML',
         reply_markup: { inline_keyboard: [] },
       }).catch(() => undefined);
     }
     await this.call('answerCallbackQuery', {
       callback_query_id: callbackId,
-      text: alreadyFlagged ? '⚠️ မှတ်တမ်းတင်ပြီးသား' : '⚠️ Administration ကို အသိပေးလိုက်ပြီ',
+      text: alreadyFlagged ? tpl.noShowToastAlready : tpl.noShowToastSent,
     });
   }
 
@@ -3989,12 +3989,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (e instanceof NotFoundException) return tpl.toastAssignmentNotFound;
     if (e instanceof BadRequestException) {
       const msg = (e.message ?? '').toLowerCase();
-      if (msg.includes('released')) return 'ကား ပြန်လွှတ်ပြီးပါပြီ — ခရီးစဉ် ပြန်တာဝန်ပေးမှသာ delay မှတ်နိုင်ပါသည်';
+      if (msg.includes('released')) return tpl.delayErrReleased;
       if (msg.includes('closed')) return tpl.toastTripFinishedDelay;
-      if (msg.includes('not arrived')) return 'ကား မ‌ရောက်သေးပါ — ဒရိုင်ဘာ ရောက်ပြီးမှ စောင့်ခိုင်းနိုင်ပါသည်';
-      return 'မမှန်ကန်သော delay တောင်းခံမှု — ၁၅ သို့မဟုတ် ၃၀ မိနစ်သာ ရွေးနိုင်ပါသည်';
+      if (msg.includes('not arrived')) return tpl.delayErrNotArrived;
+      return tpl.delayErrInvalid;
     }
-    return 'မှတ်တမ်းတင်၍ မရပါ — ခဏနေမှ ပြန်ကြိုးစားပါ';
+    return tpl.errGeneric;
   }
 
   /** Burmese answer for a failed ⏰ return-ETA report. */
@@ -4004,11 +4004,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (e instanceof BadRequestException) {
       const msg = (e.message ?? '').toLowerCase();
       if (msg.includes('closed')) return tpl.toastTripFinishedEta;
-      if (msg.includes('not started')) return 'ခရီးစဉ် မ‌စတင်သေးပါ — ကားထွက်ပြီးမှ ပြန်ရောက်ချိန် ရွှေ့နိုင်ပါသည်';
-      if (msg.includes('only reach forward')) return 'ပြန်ရောက်ချိန်ကို နောက်ရက်သို့သာ ရွှေ့နိုင်ပါသည် — အချိန်ကို ပြန်စစ်ပါ';
-      return 'မမှန်ကန်သော အချိန် — 15:30 / 3:30pm သို့မဟုတ် မိနစ် (45) လိုမျိုး ရေးပါ';
+      if (msg.includes('not started')) return tpl.etaErrNotStarted;
+      if (msg.includes('only reach forward')) return tpl.etaErrOnlyForward;
+      return tpl.etaErrInvalid;
     }
-    return 'မှတ်တမ်းတင်၍ မရပါ — ခဏနေမှ ပြန်ကြိုးစားပါ';
+    return tpl.errGeneric;
   }
 
   /**
@@ -4057,7 +4057,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastEtaMovedDone });
       await this.call('sendMessage', {
         chat_id: fromChatId,
-        text: `⏰ <b>ပြန်ရောက်ချိန် ရွှေ့ပြီး — ${escapeHtml(docNumber)}</b>\n🕒 ခန့်မှန်း ပြန်ရောက်ချိန်: <b>${fmtTime(estimatedReturnAt)}</b>\n· Driver နှင့် Administration ကို အသိပေးပြီးပါပြီ`,
+        text: fillTemplate(tpl.requesterEtaMovedText, { doc: escapeHtml(docNumber), until: fmtTime(estimatedReturnAt) }),
         parse_mode: 'HTML',
       }).catch(() => undefined);
     } catch (e) {
@@ -4089,7 +4089,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       );
       await this.call('sendMessage', {
         chat_id: fromChatId,
-        text: `⏰ <b>ပြန်ရောက်ချိန် ရွှေ့ပြီး — ${escapeHtml(docNumber)}</b>\n🕒 ခန့်မှန်း ပြန်ရောက်ချိန်: <b>${fmtTime(estimatedReturnAt)}</b>\n· Driver နှင့် Administration ကို အသိပေးပြီးပါပြီ`,
+        text: fillTemplate((await this.driverTemplates()).requesterEtaMovedText, { doc: escapeHtml(docNumber), until: fmtTime(estimatedReturnAt) }),
         parse_mode: 'HTML',
       }).catch(() => undefined);
     } catch (e) {
@@ -4216,7 +4216,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         // the driver is parked and waiting — the only person who can see that the
         // requester never turned up (spec 6.1). Administration decides what follows.
         reply_markup: {
-          inline_keyboard: [[{ text: '⚠️ Requester မ‌လာဘူး', callback_data: `drvnoshow:${a.id}` }]],
+          inline_keyboard: [[{ text: tpl.btnRequesterNoShow, callback_data: `drvnoshow:${a.id}` }]],
         },
       }).catch(() => undefined);
       // …and the trip card itself gains the ✅ Requester ရောက်ပြီ row — the wait
