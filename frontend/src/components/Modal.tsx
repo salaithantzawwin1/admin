@@ -116,13 +116,12 @@ export function Modal({
   useEffect(() => () => resizeCleanup.current?.(), []);
 
   // Auto-track real edits inside the dialog when the page does not pass `dirty`.
-  // Search boxes (type=search) and anything marked data-discard-ignore are not data.
+  // Search boxes (type=search) are not data.
   useEffect(() => {
     const el = dialogRef.current;
     if (!el || dirty !== undefined) return;
     const isIgnored = (target: EventTarget | null) => {
       if (!(target instanceof HTMLElement)) return true;
-      if (target.closest('[data-discard-ignore]')) return true;
       if (target instanceof HTMLInputElement) {
         const type = (target.type || '').toLowerCase();
         if (['search', 'hidden', 'button', 'submit', 'reset'].includes(type)) return true;
@@ -135,7 +134,6 @@ export function Modal({
       // switches, radios, custom checkboxes) — plain action buttons are not.
       const choice = target.closest('[aria-pressed], [aria-checked], [role="switch"], [role="checkbox"], [role="radio"]');
       if (!choice) return false;
-      if (choice.closest('[data-discard-ignore]')) return false;
       if (choice instanceof HTMLButtonElement && choice.disabled) return false;
       return true;
     };
@@ -254,7 +252,7 @@ export function Modal({
               panelRef={discardTrapRef}
               role="alertdialog"
               title="Discard changes?"
-              description="You have unsaved changes. Closing now will lose them."
+              description="You have unsaved changes."
               cancelLabel="Keep editing"
               confirmLabel="Discard and close"
               variant="danger"

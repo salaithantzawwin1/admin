@@ -410,6 +410,10 @@ async function main() {
       await pressEscape();
       await waitFor(`!!${ALERT}`, 'discard confirm on Escape');
       assert(await ev(`!!${D}`), 'modal closed before the user chose');
+      const alertCopy = await ev(`${ALERT}.innerText`);
+      assert(alertCopy.includes('You have unsaved changes.'), `discard text missing: "${alertCopy}"`);
+      assert(!alertCopy.includes('typed data'), 'old discard wording should be gone');
+      assert(!(await ev(`!!(${D}).querySelector('[data-dirty], [data-discard-ignore]')`)), 'unused dirty attributes should be gone');
       await waitFor(`document.activeElement?.innerText?.trim() === 'Keep editing' && ${ALERT}.contains(document.activeElement)`,
         'focus moves into the discard alertdialog');
       await ev(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }))`);
