@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { getToken } from '../api';
+import { ApiError, api, getToken } from '../api';
+import { ConfirmDialog } from './ConfirmDialog';
 import { Modal } from './Modal';
 import { toast } from './Toast';
 import { Button, Input } from './ui';
@@ -106,6 +107,84 @@ function OdoThumb({ assignmentId, stage, version, label }: { assignmentId: strin
   );
 }
 
+/** Human copy + stable code for a failed clear-pending response. */
+const CLEAR_PENDING_ERROR_TEXT: Record<string, string> = {
+  ODO_PENDING_NOT_FOUND: 'No live assignment is waiting for Ready on this request.',
+  ODO_PENDING_NOT_READY: 'This capture is no longer pending Ready.',
+  ODO_READING_ALREADY_EXISTS: 'A reading is already recorded — close the trip with the return km instead.',
+  ODO_TRIP_ALREADY_STARTED: 'This trip already has a trip row — close it with the return km instead.',
+  ODO_PENDING_CLEAR_FAILED: 'The server could not clear the pending capture. Nothing was changed — try again.',
+};
+
+function clearPendingDialogError(e: unknown): Error {
+  if (e instanceof ApiError) {
+    const details = e.details as { code?: string; message?: string } | undefined;
+    const code = details?.code;
+    if (code) {
+      return new Error(`${code} — ${CLEAR_PENDING_ERROR_TEXT[code] ?? details?.message ?? e.message}`);
+    }
+    return new Error(details?.message ?? e.message);
+  }
+  return e instanceof Error ? e : new Error('Could not clear pending Ready');
+}
+
+/**
+ * Clear a pending READY capture — admin confirms the car did not leave and
+ * writes a required note. The button is only for `cars.assign` holders.
+ */
+export function ClearPendingReadyButton({
+  requestId,
+  onCleared,
+  label = 'Clear pending Ready',
+}: {
+  requestId: string;
+  onCleared?: () => void;
+  label?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="text-amber-700 hover:underline font-medium" onClick={() => setOpen(true)}>
+        {label}
+      </button>
+      {open && (
+        <ConfirmDialog
+          title="Clear pending Ready?"
+          description={
+            <>
+              Confirm the car has <b>not left the office</b>. This clears the driver's pending Ready photo/number and
+              writes an audit note. After it succeeds, <b>Change vehicle / driver</b> becomes available.
+            </>
+          }
+          confirmLabel="Clear pending Ready"
+          variant="danger"
+          withNote
+          noteRequired
+          notePlaceholder="Admin note (required, 2–500 characters)"
+          onConfirm={async (note) => {
+            const comment = note.trim();
+            if (comment.length < 2 || comment.length > 500) {
+              throw new Error('Enter an admin note of 2–500 characters.');
+            }
+            try {
+              await api(`/cars/requests/${requestId}/odometer/clear-pending`, {
+                method: 'POST',
+                body: { comment },
+              });
+            } catch (e) {
+              throw clearPendingDialogError(e);
+            }
+            setOpen(false);
+            toast('Pending Ready capture cleared — Change vehicle / driver is available now');
+            onCleared?.();
+          }}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
+  );
+}
+
 /**
  * Odometer (car kilo) of one trip — the departure reading comes from the driver's
  * "Ready" tap and the return reading from "Back at office". Usage for the trip is
@@ -118,10 +197,15 @@ function OdoThumb({ assignmentId, stage, version, label }: { assignmentId: strin
 export function OdometerBox({
   assignment,
   canManage,
+  canAssign = false,
+  requestId,
   onSaved,
 }: {
   assignment?: OdometerAssignment | null;
   canManage: boolean;
+  /** cars.assign — gates the clear-pending action (not canManageOdometer) */
+  canAssign?: boolean;
+  requestId?: string;
   onSaved?: () => void;
 }) {
   const [stage, setStage] = useState<Stage | null>(null);
@@ -209,6 +293,11 @@ export function OdometerBox({
             </button>
           )}
         </span>
+        {assignment.pendingOdoStage === 'READY' && !assignment.pendingOdoPhoto && (
+          <span className="flex items-center gap-1 text-amber-700">
+            🚦 Driver tapped Ready — waiting for odometer photo/number
+          </span>
+        )}
         {assignment.pendingOdoPhoto && assignment.pendingOdoStage && (
           <span className="flex items-center gap-1 text-amber-700">
             📷 Driver sent photo ({assignment.pendingOdoStage === 'BACK' ? 'return' : 'departure'})
@@ -220,6 +309,9 @@ export function OdometerBox({
             />
             {assignment.pendingOdoKm != null && <span>typed {assignment.pendingOdoKm.toLocaleString()} km — rejected</span>}
           </span>
+        )}
+        {canAssign && requestId && assignment.pendingOdoStage === 'READY' && start == null && (
+          <ClearPendingReadyButton requestId={requestId} onCleared={onSaved} />
         )}
         <span className="flex items-center gap-1">
           🏁

@@ -578,7 +578,14 @@ export class WorkflowService {
       LEFT JOIN car_requests cr ON cr."requestId" = a."requestId"
       WHERE r."docType" = 'CAR_REQUEST'
         AND (
-          (r.status = 'COMPLETED' AND (a."startOdoKm" IS NULL OR a."endOdoKm" IS NULL))
+          (r.status = 'COMPLETED' AND (
+            (a."startOdoKm" IS NULL AND NOT EXISTS (
+              SELECT 1 FROM car_trips ts WHERE ts."assignmentId" = a.id AND ts."startMileage" IS NOT NULL
+            ))
+            OR (a."endOdoKm" IS NULL AND NOT EXISTS (
+              SELECT 1 FROM car_trips te WHERE te."assignmentId" = a.id AND te."endMileage" IS NOT NULL
+            ))
+          ))
           OR (a."pendingOdoStage" = 'READY' AND a."startOdoKm" IS NULL)
           OR (a."pendingOdoStage" = 'BACK' AND a."endOdoKm" IS NULL)
           OR (

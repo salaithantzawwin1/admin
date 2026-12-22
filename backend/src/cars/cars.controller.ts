@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Query, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Transform } from 'class-transformer';
 import { Response } from 'express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsBoolean, IsDateString, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
@@ -76,6 +77,15 @@ class StartTripDto {
 class CompleteTripDto {
   @IsInt() @Min(0) endMileage!: number;
   @IsOptional() @IsString() @MaxLength(1000) remarks?: string;
+}
+
+/** Clear a pending READY capture — the admin note is required and trimmed. */
+export class ClearPendingOdometerDto {
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MinLength(2)
+  @MaxLength(500)
+  comment!: string;
 }
 
 /** Administration close of an overdue ride: the return km is required, a reason
@@ -216,6 +226,13 @@ export class CarsController {
     @UploadedFile() file?: Express.Multer.File,
   ) {
     return this.cars.captureOdometer(assignmentId, body, file, this.actor(req));
+  }
+
+  /** Clear a driver's pending READY capture after admin confirms the car did not leave. */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Post('requests/:requestId/odometer/clear-pending')
+  clearPendingOdometer(@Req() req, @Param('requestId') requestId: string, @Body() dto: ClearPendingOdometerDto) {
+    return this.cars.clearPendingOdometer(requestId, dto.comment, this.actor(req));
   }
 
   /** Odometer photo of one stage (READY | BACK) — request-access checked in the service. */

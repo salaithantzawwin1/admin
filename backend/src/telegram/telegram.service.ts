@@ -2593,6 +2593,47 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Clear a pending capture after a confirmed DB clear (or clear it directly).
+   * Unlike the best-effort clearPending(), a direct call awaits the DB update and
+   * throws on failure; memory and the pending photo file are only touched after
+   * the DB update succeeds.
+   */
+  async discardPendingOdo(
+    assignmentId: string,
+    opts?: { dbAlreadyCleared?: boolean; photoName?: string | null },
+  ): Promise<void> {
+    let photoName = opts?.photoName ?? null;
+    if (!opts?.dbAlreadyCleared) {
+      const row = await this.prisma.carAssignment.findUnique({
+        where: { id: assignmentId },
+        select: { pendingOdoPhoto: true },
+      });
+      if (!row) throw new Error('Assignment not found');
+      photoName = row.pendingOdoPhoto ?? null;
+      await this.prisma.carAssignment.update({
+        where: { id: assignmentId },
+        data: {
+          pendingOdoStage: null,
+          pendingOdoPhoto: null,
+          pendingOdoFileId: null,
+          pendingOdoKm: null,
+          pendingOdoAt: null,
+        },
+      });
+    }
+    for (const [chatId, p] of this.pendingOdo) {
+      if (p.assignmentId === assignmentId) this.pendingOdo.delete(chatId);
+    }
+    if (photoName) {
+      try {
+        fs.unlinkSync(path.join(this.pendingOdoDir(), photoName));
+      } catch {
+        /* already gone */
+      }
+    }
+  }
+
+  /**
    * Drop an armed odometer capture for this assignment — a re-assign or release
    * makes the driver's half-finished photo/number belong to a car that is no
    * longer theirs, and writing it to the new row would corrupt its history.

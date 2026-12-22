@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, InternalServerErrorException, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma, TripStatus, VehicleStatus, WorkflowStatus } from '@prisma/client';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
@@ -2927,6 +2927,145 @@ export class CarsService {
     // a re-assign of a released booking re-opens it (APPROVED → IN_PROGRESS)
     this.push(requestId);
     return this.prisma.carAssignment.findUnique({ where: { requestId }, include: { vehicle: true, driver: true } });
+  }
+
+  /**
+   * Clear a driver's pending READY capture so Change vehicle / driver can run.
+   * One transaction locks the live assignment + request, re-checks eligibility,
+   * performs the conditional update, and writes the audit log; any failure rolls
+   * back and no audit row is kept. Memory/file cleanup happens after commit.
+   */
+  async clearPendingOdometer(requestId: string, comment: string, actor: Actor) {
+    const note = typeof comment === 'string' ? comment.trim() : '';
+    if (note.length < 2 || note.length > 500) {
+      throw new BadRequestException('comment must be 2–500 characters after trimming');
+    }
+    let cleared: { assignmentId: string; photoName: string | null };
+    try {
+      cleared = await this.prisma.$transaction(async (tx) => {
+        const rows = await tx.$queryRaw<Array<{
+          assignmentId: string;
+          pendingOdoStage: string | null;
+          pendingOdoPhoto: string | null;
+          pendingOdoKm: number | null;
+          pendingOdoAt: Date | null;
+          startOdoKm: number | null;
+          startOdoAt: Date | null;
+          startOdoPhoto: string | null;
+          driverArrivedAt: Date | null;
+          endOdoKm: number | null;
+          endOdoAt: Date | null;
+          driverBackAtOfficeAt: Date | null;
+          tripExists: boolean;
+        }>>`
+          SELECT a.id AS "assignmentId",
+                 a."pendingOdoStage",
+                 a."pendingOdoPhoto",
+                 a."pendingOdoKm",
+                 a."pendingOdoAt",
+                 a."startOdoKm",
+                 a."startOdoAt",
+                 a."startOdoPhoto",
+                 a."driverArrivedAt",
+                 a."endOdoKm",
+                 a."endOdoAt",
+                 a."driverBackAtOfficeAt",
+                 EXISTS (SELECT 1 FROM car_trips t WHERE t."assignmentId" = a.id) AS "tripExists"
+          FROM car_assignments a
+          JOIN request_documents r ON r.id = a."requestId"
+          WHERE a."requestId" = ${requestId}::uuid
+            AND a."releasedAt" IS NULL
+            AND r.status = 'IN_PROGRESS'
+          FOR UPDATE OF a, r
+        `;
+        const row = rows[0];
+        if (!row) {
+          throw new NotFoundException({
+            code: 'ODO_PENDING_NOT_FOUND',
+            message: 'No live assignment, or the request is not IN_PROGRESS',
+          });
+        }
+        if (row.tripExists) {
+          throw new ConflictException({
+            code: 'ODO_TRIP_ALREADY_STARTED',
+            message: 'A trip row already exists for this assignment — close it with the return km instead',
+          });
+        }
+        if (row.pendingOdoStage !== 'READY') {
+          throw new ConflictException({
+            code: 'ODO_PENDING_NOT_READY',
+            message: 'The pending capture is not at READY',
+          });
+        }
+        if (
+          row.startOdoKm != null || row.startOdoAt != null || row.startOdoPhoto != null ||
+          row.driverArrivedAt != null || row.endOdoKm != null || row.endOdoAt != null ||
+          row.driverBackAtOfficeAt != null
+        ) {
+          throw new ConflictException({
+            code: 'ODO_READING_ALREADY_EXISTS',
+            message: 'A departure or return reading is already recorded — close the trip with the return km instead',
+          });
+        }
+        const updated = await tx.$executeRaw`
+          UPDATE car_assignments
+          SET "pendingOdoStage" = NULL,
+              "pendingOdoPhoto" = NULL,
+              "pendingOdoFileId" = NULL,
+              "pendingOdoKm" = NULL,
+              "pendingOdoAt" = NULL
+          WHERE id = ${row.assignmentId}::uuid
+            AND "releasedAt" IS NULL
+            AND "pendingOdoStage" = 'READY'
+            AND "startOdoKm" IS NULL
+            AND "startOdoAt" IS NULL
+            AND "startOdoPhoto" IS NULL
+            AND "driverArrivedAt" IS NULL
+            AND "endOdoKm" IS NULL
+            AND "endOdoAt" IS NULL
+            AND "driverBackAtOfficeAt" IS NULL
+            AND NOT EXISTS (SELECT 1 FROM car_trips t WHERE t."assignmentId" = ${row.assignmentId}::uuid)
+            AND EXISTS (SELECT 1 FROM request_documents r WHERE r.id = ${requestId}::uuid AND r.status = 'IN_PROGRESS')
+        `;
+        if (Number(updated) !== 1) {
+          throw new ConflictException({
+            code: 'ODO_READING_ALREADY_EXISTS',
+            message: 'Odometer state changed — reload the request and try again',
+          });
+        }
+        await this.audit.log(
+          {
+            userId: actor.userId,
+            username: actor.username,
+            action: 'CAR_ODOMETER_PENDING_CLEARED',
+            module: 'CARS',
+            recordId: requestId,
+            newValue: {
+              stage: row.pendingOdoStage,
+              pendingOdoAt: row.pendingOdoAt,
+              pendingOdoKm: row.pendingOdoKm,
+              hasPhoto: Boolean(row.pendingOdoPhoto),
+              comment: note,
+            },
+          },
+          tx,
+          { rethrow: true },
+        );
+        return { assignmentId: row.assignmentId, photoName: row.pendingOdoPhoto ?? null };
+      });
+    } catch (e) {
+      if (e instanceof HttpException) throw e;
+      throw new InternalServerErrorException({
+        code: 'ODO_PENDING_CLEAR_FAILED',
+        message: 'Could not clear the pending capture — nothing was changed',
+      });
+    }
+    // DB transaction committed — now drop the in-memory capture and pending photo.
+    await this.telegram?.discardPendingOdo?.(cleared.assignmentId, {
+      dbAlreadyCleared: true,
+      photoName: cleared.photoName,
+    });
+    return { id: cleared.assignmentId, cleared: true };
   }
 
   async release(requestId: string, actor: Actor) {

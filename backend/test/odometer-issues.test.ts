@@ -19,8 +19,14 @@ const { ForbiddenException } = require('@nestjs/common');
 const { OdometerIssuesService } = require('../src/cars/odometer-issues.service');
 const { OdometerIssuesController } = require('../src/cars/odometer-issues.controller');
 const { WorkflowService } = require('../src/workflow/workflow.service');
+const { CarsService } = require('../src/cars/cars.service');
 const { PermissionsGuard, PERMISSIONS_KEY } = require('../src/auth/permissions.guard');
 const { PERMISSIONS } = require('../src/auth/permissions');
+const { AuditService } = require('../src/audit/audit.service');
+const { TelegramService } = require('../src/telegram/telegram.service');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
 let passed = 0;
 const failures: string[] = [];
@@ -40,11 +46,12 @@ function test(name: string, fn: () => void | Promise<void>) {
 // The deploy gate sets MINE_DB_REQUIRED=1 for full runs; keep the same
 // fail-closed switch so this real-DB suite cannot silently skip there.
 const DB_REQUIRED = process.env.MINE_DB_REQUIRED === '1';
-const EXPECTED_TESTS = 9;
+const EXPECTED_TESTS = 16;
 
 const U = '00000000-0000-4000-8000-00000000c001';
 const V = '00000000-0000-4000-8000-00000000c002';
 const D = '00000000-0000-4000-8000-00000000c003';
+const V2 = '00000000-0000-4000-8000-00000000c004';
 const docs: string[] = [];
 const assignments: string[] = [];
 const auditIds: string[] = [];
@@ -241,12 +248,13 @@ async function main() {
       try { await fn(); } catch { /* best effort */ }
     };
     await del(() => client.auditLog.deleteMany({ where: { id: { in: auditIds } } }));
+    await del(() => client.auditLog.deleteMany({ where: { recordId: { in: docs } } }));
     await del(() => client.carAssignment.deleteMany({ where: { id: { in: assignments } } }));
     await del(() => client.ferryTrip.deleteMany({ where: { id: { in: ferryIds } } }));
     await del(() => client.requestDocument.deleteMany({ where: { id: { in: docs } } }));
     await del(() => client.user.deleteMany({ where: { id: U } }));
     await del(() => client.driver.deleteMany({ where: { id: D } }));
-    await del(() => client.vehicle.deleteMany({ where: { id: V } }));
+    await del(() => client.vehicle.deleteMany({ where: { id: { in: [V, V2] } } }));
   };
 
   const svc: any = new OdometerIssuesService(client);
@@ -260,7 +268,7 @@ async function main() {
     );
     await client.$executeRawUnsafe(
       `INSERT INTO vehicles (id, "vehicleNo", "brandModel", "updatedAt")
-       VALUES ('${V}', 'ODO-TEST-1', 'Test', now())`,
+       VALUES ('${V}', 'ODO-TEST-1', 'Test', now()), ('${V2}', 'ODO-TEST-2', 'Test', now())`,
     );
     await client.$executeRawUnsafe(
       `INSERT INTO drivers (id, name, "updatedAt")
@@ -322,6 +330,13 @@ async function main() {
     await carRequestRow('00000000-0000-4000-8000-00000000c518', '00000000-0000-4000-8000-00000000c118', "now() - interval '20 minutes'", "now() + interval '1 hour'");
     await assign('00000000-0000-4000-8000-00000000c218', '00000000-0000-4000-8000-00000000c118', { assignedDaysAgo: 0 });
 
+    // COMPLETED web trip: the readings live on car_trips.startMileage/endMileage,
+    // so it must not count as a missing odometer even when car_assignments is null.
+    await doc('00000000-0000-4000-8000-00000000c119', 'COMPLETED', 3);
+    await assign('00000000-0000-4000-8000-00000000c219', '00000000-0000-4000-8000-00000000c119', { assignedDaysAgo: 3 });
+    await trip('00000000-0000-4000-8000-00000000c619', '00000000-0000-4000-8000-00000000c219', 'STARTED', 1000);
+    await client.carTrip.update({ where: { id: '00000000-0000-4000-8000-00000000c619' }, data: { status: 'COMPLETED', endMileage: 1050 } });
+
     // Ferry fixtures — expected issues: f402, f403, f405, f407, f410 = 5.
     // Only one OPEN trip per driver/vehicle is allowed by the schema; f405 is
     // the single OPEN row, and the unresolved-rejection case is CLOSED with
@@ -377,6 +392,12 @@ async function main() {
       assert.ok(older.includes(id('c116')), 'old IN_PROGRESS missing departure lands in older');
     });
 
+    await test('COMPLETED trips with car_trips mileage are not flagged as missing readings', () => {
+      const recent = listedRecent.items.map((i: any) => i.id);
+      assert.ok(!recent.includes('00000000-0000-4000-8000-00000000c119'), 'car_trips readings count as recorded');
+      assert.ok(recent.includes('00000000-0000-4000-8000-00000000c102'), 'a COMPLETED trip missing its end reading still counts');
+    });
+
     await test('ferrySummary counts only unresolved ferry odometer issues (recent + older)', () => {
       assert.deepStrictEqual(ferryResult, { count: 2, olderCount: 3 });
     });
@@ -399,6 +420,206 @@ async function main() {
         .map((s) => '00000000-0000-4000-8000-00000000' + s)
         .sort();
       assert.deepStrictEqual(listedOlder.items.map((i: any) => i.id).sort(), expected);
+    });
+
+    // ------------------------------------------------ clear pending READY capture
+    const actor = { userId: U, username: 'odo-test' };
+    const idOf = (s: string) => '00000000-0000-4000-8000-00000000' + s;
+    const auditSvc: any = new AuditService(client);
+    const tg: any = new TelegramService(client, {} as any, {} as any, {} as any);
+    tg.sendAssignment = async () => undefined;
+    tg.notifyDriverOfReassign = async () => undefined;
+    const clearSvc: any = new CarsService(
+      client,
+      {} as any,
+      {} as any,
+      { notify: async () => undefined } as any,
+      auditSvc,
+      tg,
+      {} as any,
+      { publish: () => undefined } as any,
+    );
+    const codeOf = async (fn: () => Promise<unknown>) => {
+      try {
+        await fn();
+        return null;
+      } catch (e: any) {
+        const res = e?.getResponse?.();
+        return {
+          status: e?.getStatus?.(),
+          code: res && typeof res === 'object' ? res.code : undefined,
+          message: typeof res === 'string' ? res : (res?.message ?? e?.message),
+        };
+      }
+    };
+    const countClearedAudit = async (docId: string) =>
+      client.auditLog.count({ where: { action: 'CAR_ODOMETER_PENDING_CLEARED', recordId: docId } });
+
+    await test('clearPendingOdometer clears a READY capture, audits it and clears memory + photo', async () => {
+      const docId = idOf('c120');
+      const asgId = idOf('c220');
+      const photoName = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd.jpg';
+      await doc(docId, 'IN_PROGRESS', 0);
+      await assign(asgId, docId, { pending: 'READY' });
+      const pendingAt = new Date('2026-12-22T10:00:00.000Z');
+      await client.carAssignment.update({
+        where: { id: asgId },
+        data: { pendingOdoPhoto: photoName, pendingOdoFileId: 'file-clear-1', pendingOdoKm: 341250, pendingOdoAt: pendingAt },
+      });
+      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-clear-'));
+      const prevUpload = process.env.UPLOAD_PATH;
+      process.env.UPLOAD_PATH = tmpRoot;
+      const pendDir = path.join(tmpRoot, 'odometer', 'pending');
+      fs.mkdirSync(pendDir, { recursive: true });
+      fs.writeFileSync(path.join(pendDir, photoName), 'pending-photo');
+      tg.pendingOdo.set('chat-clear', { assignmentId: asgId, stage: 'READY', at: Date.now() });
+      try {
+        const res = await clearSvc.clearPendingOdometer(docId, '  Car did not leave  ', actor);
+        assert.deepStrictEqual(res, { id: asgId, cleared: true });
+        const row = await client.carAssignment.findUnique({ where: { id: asgId } });
+        assert.strictEqual(row.pendingOdoStage, null);
+        assert.strictEqual(row.pendingOdoPhoto, null);
+        assert.strictEqual(row.pendingOdoFileId, null);
+        assert.strictEqual(row.pendingOdoKm, null);
+        assert.strictEqual(row.pendingOdoAt, null);
+        const auditRow = await client.auditLog.findFirst({ where: { action: 'CAR_ODOMETER_PENDING_CLEARED', recordId: docId } });
+        assert.ok(auditRow, 'audit row is written');
+        assert.strictEqual(auditRow.module, 'CARS');
+        assert.strictEqual(auditRow.userId, U);
+        assert.strictEqual(auditRow.username, 'odo-test');
+        assert.strictEqual(auditRow.newValue.stage, 'READY');
+        assert.strictEqual(auditRow.newValue.pendingOdoKm, 341250);
+        assert.strictEqual(auditRow.newValue.hasPhoto, true);
+        assert.strictEqual(auditRow.newValue.comment, 'Car did not leave');
+        assert.ok(String(auditRow.newValue.pendingOdoAt).startsWith('2026-12-22'));
+        assert.strictEqual(tg.pendingOdo.has('chat-clear'), false, 'in-memory capture is cleared');
+        assert.strictEqual(fs.existsSync(path.join(pendDir, photoName)), false, 'pending photo file is deleted');
+      } finally {
+        if (prevUpload === undefined) delete process.env.UPLOAD_PATH; else process.env.UPLOAD_PATH = prevUpload;
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      }
+    });
+
+    const docRef = idOf('c123');
+    const asgRef = idOf('c223');
+    await doc(docRef, 'IN_PROGRESS', 0);
+    await assign(asgRef, docRef, { pending: 'READY' });
+    const resetRefusal = async (over: Record<string, unknown> = {}) => {
+      await client.carTrip.deleteMany({ where: { assignmentId: asgRef } });
+      await client.requestDocument.update({ where: { id: docRef }, data: { status: 'IN_PROGRESS' } });
+      await client.carAssignment.update({
+        where: { id: asgRef },
+        data: {
+          releasedAt: null,
+          pendingOdoStage: 'READY',
+          pendingOdoPhoto: null,
+          pendingOdoFileId: null,
+          pendingOdoKm: 500,
+          pendingOdoAt: new Date('2026-12-22T10:00:00Z'),
+          startOdoKm: null,
+          startOdoAt: null,
+          startOdoPhoto: null,
+          driverArrivedAt: null,
+          endOdoKm: null,
+          endOdoAt: null,
+          driverBackAtOfficeAt: null,
+          ...over,
+        },
+      });
+    };
+
+    await test('clearPendingOdometer refuses BACK, existing readings/stamps with stable codes', async () => {
+      const cases: Array<[Record<string, unknown>, string]> = [
+        [{ pendingOdoStage: 'BACK' }, 'ODO_PENDING_NOT_READY'],
+        [{ startOdoKm: 100 }, 'ODO_READING_ALREADY_EXISTS'],
+        [{ startOdoAt: new Date('2026-12-22T10:01:00Z') }, 'ODO_READING_ALREADY_EXISTS'],
+        [{ startOdoPhoto: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg' }, 'ODO_READING_ALREADY_EXISTS'],
+        [{ endOdoKm: 200 }, 'ODO_READING_ALREADY_EXISTS'],
+        [{ endOdoAt: new Date('2026-12-22T10:02:00Z') }, 'ODO_READING_ALREADY_EXISTS'],
+        [{ driverArrivedAt: new Date('2026-12-22T10:03:00Z') }, 'ODO_READING_ALREADY_EXISTS'],
+        [{ driverBackAtOfficeAt: new Date('2026-12-22T10:04:00Z') }, 'ODO_READING_ALREADY_EXISTS'],
+      ];
+      for (const [over, code] of cases) {
+        await resetRefusal(over);
+        const got = await codeOf(() => clearSvc.clearPendingOdometer(docRef, 'valid note', actor));
+        assert.ok(got, `expected refusal for ${Object.keys(over)[0]}`);
+        assert.strictEqual(got.status, 409, `${Object.keys(over)[0]} status`);
+        assert.strictEqual(got.code, code, `${Object.keys(over)[0]} code`);
+        const row = await client.carAssignment.findUnique({ where: { id: asgRef } });
+        assert.strictEqual(row.pendingOdoStage, over.pendingOdoStage ?? 'READY', 'pending stage kept on refusal');
+      }
+      assert.strictEqual(await countClearedAudit(docRef), 0, 'no audit row on refusal');
+    });
+
+    await test('clearPendingOdometer refuses non-live assignment / not IN_PROGRESS', async () => {
+      await resetRefusal({ releasedAt: new Date('2026-12-22T10:05:00Z') });
+      let got = await codeOf(() => clearSvc.clearPendingOdometer(docRef, 'valid note', actor));
+      assert.strictEqual(got.status, 404);
+      assert.strictEqual(got.code, 'ODO_PENDING_NOT_FOUND');
+      await resetRefusal();
+      await client.requestDocument.update({ where: { id: docRef }, data: { status: 'COMPLETED' } });
+      got = await codeOf(() => clearSvc.clearPendingOdometer(docRef, 'valid note', actor));
+      assert.strictEqual(got.status, 404);
+      assert.strictEqual(got.code, 'ODO_PENDING_NOT_FOUND');
+      const row = await client.carAssignment.findUnique({ where: { id: asgRef } });
+      assert.strictEqual(row.pendingOdoStage, 'READY');
+      assert.strictEqual(await countClearedAudit(docRef), 0);
+    });
+
+    await test('clearPendingOdometer refuses any car_trips row (NOT_STARTED and STARTED)', async () => {
+      await resetRefusal();
+      const tripId = idOf('c623');
+      await client.carTrip.create({ data: { id: tripId, assignmentId: asgRef, status: 'NOT_STARTED' } });
+      let got = await codeOf(() => clearSvc.clearPendingOdometer(docRef, 'valid note', actor));
+      assert.strictEqual(got.status, 409);
+      assert.strictEqual(got.code, 'ODO_TRIP_ALREADY_STARTED');
+      await client.carTrip.update({ where: { id: tripId }, data: { status: 'STARTED' } });
+      got = await codeOf(() => clearSvc.clearPendingOdometer(docRef, 'valid note', actor));
+      assert.strictEqual(got.status, 409);
+      assert.strictEqual(got.code, 'ODO_TRIP_ALREADY_STARTED');
+      const row = await client.carAssignment.findUnique({ where: { id: asgRef } });
+      assert.strictEqual(row.pendingOdoStage, 'READY');
+      assert.strictEqual(await countClearedAudit(docRef), 0);
+      await client.carTrip.deleteMany({ where: { assignmentId: asgRef } });
+    });
+
+    await test('reassign still refuses a pending READY capture and keeps it', async () => {
+      const docId = idOf('c122');
+      const asgId = idOf('c222');
+      await doc(docId, 'IN_PROGRESS', 0);
+      await carRequestRow(idOf('c522'), docId, "now() - interval '1 hour'", "now() + interval '2 hours'");
+      await client.carRequest.update({ where: { requestId: docId }, data: { vehicleId: V } });
+      await assign(asgId, docId, { pending: 'READY' });
+      await client.carAssignment.update({ where: { id: asgId }, data: { carRequestId: idOf('c522'), pendingOdoPhoto: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.jpg', pendingOdoKm: 600 } });
+      const got = await codeOf(() => clearSvc.reassign(docId, { vehicleId: V2 }, actor));
+      assert.ok(got, 'reassign must refuse while READY pending');
+      assert.ok(String(got.message).includes('return km'), 'reassign names the return-km close');
+      const row = await client.carAssignment.findUnique({ where: { id: asgId } });
+      assert.strictEqual(row.pendingOdoStage, 'READY', 'pending capture is kept');
+      assert.strictEqual(row.pendingOdoPhoto, 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.jpg');
+      assert.strictEqual(row.startOdoKm, null);
+    });
+
+    await test('reassign succeeds right after clearPendingOdometer clears READY', async () => {
+      const docId = idOf('c121');
+      const asgId = idOf('c221');
+      await doc(docId, 'IN_PROGRESS', 0);
+      await carRequestRow(idOf('c521'), docId, "now() - interval '1 hour'", "now() + interval '2 hours'");
+      await client.carRequest.update({ where: { requestId: docId }, data: { vehicleId: V } });
+      await assign(asgId, docId, { pending: 'READY' });
+      await client.carAssignment.update({ where: { id: asgId }, data: { carRequestId: idOf('c521') } });
+      const cleared = await clearSvc.clearPendingOdometer(docId, 'Car did not leave', actor);
+      assert.strictEqual(cleared.cleared, true);
+      clearSvc.assertDispatchCompliant = async () => undefined;
+      clearSvc.assertVehicleNotHeld = async () => undefined;
+      clearSvc.driverClash = async () => null;
+      clearSvc.pruneSharedGroup = async () => undefined;
+      const updated = await clearSvc.reassign(docId, { vehicleId: V2 }, actor);
+      assert.strictEqual(updated.vehicleId, V2, 'reassign moved to the new vehicle');
+      const row = await client.carAssignment.findUnique({ where: { id: asgId } });
+      assert.strictEqual(row.vehicleId, V2);
+      assert.strictEqual(row.pendingOdoStage, null);
+      assert.strictEqual(row.startOdoKm, null);
     });
   } catch (e: any) {
     failures.push('seed/setup: ' + (e?.message ?? e));

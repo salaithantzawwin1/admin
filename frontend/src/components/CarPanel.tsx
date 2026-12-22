@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { api, getUser, hasPermission, hasRole } from '../api';
+import { ApiError, api, getUser, hasPermission, hasRole } from '../api';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Disclosure } from './Disclosure';
 import { CloseTripModal } from './CloseTripModal';
-import { OdometerBox } from './OdometerBox';
+import { ClearPendingReadyButton, OdometerBox } from './OdometerBox';
 import { Badge, Button, Card, Empty, Input, SearchPicker, Select } from './ui';
 import { toast } from './Toast';
 import { useLiveReload } from '../hooks/useLiveReload';
@@ -648,6 +648,12 @@ export function CarPanel({
     }
   };
 
+  const dialogError = (e: unknown): Error => {
+    const details = e instanceof ApiError ? (e.details as { code?: string; message?: string } | undefined) : undefined;
+    const msg = e instanceof Error ? e.message : 'Action failed';
+    return new Error(details?.code ? `${details.code}: ${msg}` : msg);
+  };
+
   const reportDelay = async (minutes: number) => {
     setDelayBusy(true);
     const ok = await act(() =>
@@ -685,6 +691,10 @@ export function CarPanel({
   // car/driver, release it, or record the driver's Noted. All of them need a live
   // assignment whose mileage trip has not begun — one flag for all four.
   const canManageAssignment = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && !trip;
+  // Ready pending with no departure reading: the only safe way out is Clear pending
+  // Ready first; a recorded departure/return reading needs the return-km close.
+  const pendingReadyCanClear = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && liveAssignment.pendingOdoStage === 'READY' && liveAssignment.startOdoKm == null;
+  const rideOutNeedsReturnKm = !!liveAssignment && status === 'IN_PROGRESS' && (liveAssignment.pendingOdoStage === 'BACK' || liveAssignment.startOdoKm != null);
   // Noted is the driver's own tap; Administration records it when the driver
   // phoned instead — only while the stamp is still missing.
   const canRecordNoted = canManageAssignment && !assignment?.driverNotedAt && !selfDrive;
@@ -1008,7 +1018,7 @@ export function CarPanel({
           {/* 🛣️ car kilo at Ready / Back at office — the trip's distance and the
               evidence photo; Administration records it here when the driver phoned */}
           {odoAssignment && (
-            <OdometerBox assignment={odoAssignment} canManage={canManageOdometer} onSaved={() => load()} />
+            <OdometerBox assignment={odoAssignment} canManage={canManageOdometer} canAssign={canAssign} requestId={requestId} onSaved={() => load()} />
           )}
           {/* a corrected kilo names the old number, the new one, who and when right
               here: "2,351,107 → 235,107" is the whole story */}
@@ -1645,6 +1655,20 @@ export function CarPanel({
               Change assignment
             </Button>
           </div>
+          {pendingReadyCanClear && (
+            <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-800">
+              <b>Clear pending Ready first</b> — the driver tapped Ready and the departure km/photo is not recorded yet.
+              Change vehicle / driver stays blocked until you clear it.
+              <div className="mt-1">
+                <ClearPendingReadyButton requestId={requestId} onCleared={() => load()} />
+              </div>
+            </div>
+          )}
+          {!pendingReadyCanClear && rideOutNeedsReturnKm && (
+            <p className="text-xs text-amber-700 mt-2">
+              Ride is still out — close it with the return km instead of changing the car or driver.
+            </p>
+          )}
           <p className="text-xs text-gray-400 mt-1.5">
             The previous driver gets a Telegram notice that the trip is no longer theirs; the new driver gets the route message; the requester is notified.
           </p>
@@ -1785,14 +1809,18 @@ export function CarPanel({
           confirmLabel="Change assignment"
           withNote
           onConfirm={async (note) => {
-            const ok = await act(() => api(`/cars/requests/${requestId}/reassign`, {
-              method: 'POST',
-              body: { vehicleId: reassignForm.vehicleId, driverId: reassignForm.driverId || undefined, comment: note || undefined },
-            }));
-            if (ok) {
-              setConfirmReassign(false);
-              setReassignForm({ vehicleId: '', driverId: '' });
+            try {
+              await api(`/cars/requests/${requestId}/reassign`, {
+                method: 'POST',
+                body: { vehicleId: reassignForm.vehicleId, driverId: reassignForm.driverId || undefined, comment: note || undefined },
+              });
+            } catch (e) {
+              throw dialogError(e);
             }
+            setConfirmReassign(false);
+            setReassignForm({ vehicleId: '', driverId: '' });
+            load();
+            toast('Assignment changed');
           }}
           onClose={() => setConfirmReassign(false)}
         />
