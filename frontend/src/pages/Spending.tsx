@@ -704,7 +704,11 @@ export default function Spending() {
                     <td className="px-4 py-2.5 text-xs">{f.pettyCash?.invoice?.invoiceNumber ?? '—'}</td>
                     <td className="px-4 py-2.5 text-right">
                       {canDeleteVehicleExpense && (
-                        <button type="button" onClick={() => setDeleteTarget({ id: f.id, kind: 'fuel', vehicleLabel: f.vehicleNo ?? f.vehicleId, date: f.expenseDate, amount: Number(f.amount), description: f.description ?? null, pcCode: pcCodeOf(f.description), pettyCash: f.pettyCash ?? null })} className="text-xs text-red-600 hover:underline">Delete</button>
+                        <Button
+                          variant="danger"
+                          ariaLabel={`Delete fuel fill for ${f.vehicleNo ?? f.vehicleId} on ${new Date(f.expenseDate).toISOString().slice(0, 10)}`}
+                          onClick={() => setDeleteTarget({ id: f.id, kind: 'fuel', vehicleLabel: f.vehicleNo ?? f.vehicleId, date: f.expenseDate, amount: Number(f.amount), description: f.description ?? null, pcCode: pcCodeOf(f.description), pettyCash: f.pettyCash ?? null })}
+                        >Delete</Button>
                       )}
                     </td>
                   </tr>
@@ -733,7 +737,11 @@ export default function Spending() {
                     <td className="px-4 py-2.5 text-xs">{r.pettyCash?.invoice?.invoiceNumber ?? '—'}</td>
                     <td className="px-4 py-2.5 text-right">
                       {canDeleteVehicleExpense && (
-                        <button type="button" onClick={() => setDeleteTarget({ id: r.id, kind: 'repair', vehicleLabel: r.vehicleNo ?? r.vehicleId, date: r.expenseDate, amount: Number(r.amount), description: r.description ?? null, pcCode: pcCodeOf(r.description), pettyCash: r.pettyCash ?? null })} className="text-xs text-red-600 hover:underline">Delete</button>
+                        <Button
+                          variant="danger"
+                          ariaLabel={`Delete repair for ${r.vehicleNo ?? r.vehicleId} on ${new Date(r.expenseDate).toISOString().slice(0, 10)}`}
+                          onClick={() => setDeleteTarget({ id: r.id, kind: 'repair', vehicleLabel: r.vehicleNo ?? r.vehicleId, date: r.expenseDate, amount: Number(r.amount), description: r.description ?? null, pcCode: pcCodeOf(r.description), pettyCash: r.pettyCash ?? null })}
+                        >Delete</Button>
                       )}
                     </td>
                   </tr>

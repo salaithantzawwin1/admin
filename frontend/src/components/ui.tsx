@@ -26,6 +26,7 @@ export function Button({
   disabled,
   type = 'button',
   title,
+  ariaLabel,
   className,
 }: {
   children: ReactNode;
@@ -35,6 +36,8 @@ export function Button({
   type?: 'button' | 'submit';
   /** native tooltip (hover hint, e.g. on icon-only buttons) */
   title?: string;
+  /** accessible name when the text alone is not clear out of context (e.g. a row Delete) */
+  ariaLabel?: string;
   /** extra classes for layout (e.g. inline-flex items-center gap-1.5) */
   className?: string;
 }) {
@@ -51,6 +54,7 @@ export function Button({
       onClick={onClick}
       disabled={disabled}
       title={title}
+      aria-label={ariaLabel}
       className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap px-4 py-2 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${styles} ${className ?? ''}`}
     >
       {children}

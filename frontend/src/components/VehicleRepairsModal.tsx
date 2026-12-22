@@ -95,7 +95,7 @@ export function VehicleRepairsModal({
                   <td className="px-3 py-2">{r.description ?? '—'}</td>
                   {canManage && (
                     <td className="px-3 py-2 whitespace-nowrap">
-                      <Button variant="danger" title="Remove this repair (audited)" onClick={() => setToRemove(r)}>Remove</Button>
+                      <Button variant="danger" title="Remove this repair (audited)" ariaLabel={`Remove repair on ${fmtDate(r.expenseDate)}`} onClick={() => setToRemove(r)}>Remove</Button>
                     </td>
                   )}
                 </tr>

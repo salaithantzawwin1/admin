@@ -277,7 +277,7 @@ export function VehicleFuelModal({
                     </td>
                     {canManage && (
                       <td className="px-3 py-2 whitespace-nowrap">
-                        <Button variant="danger" title="Remove this fill (audited)" onClick={() => setToRemove(f)}>Remove</Button>
+                        <Button variant="danger" title="Remove this fill (audited)" ariaLabel={`Remove fuel fill on ${fmtDate(f.expenseDate)}`} onClick={() => setToRemove(f)}>Remove</Button>
                       </td>
                     )}
                   </tr>
