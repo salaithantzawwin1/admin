@@ -3122,7 +3122,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     tpl?: Pick<DriverTemplates, 'cardGuide' | 'cardNotedPrompt' | 'cardTitle' | 'cardPickupLabel' | 'cardDestinationLabel'> | null,
   ): string {
     const cr = a.carRequest;
-    if (!cr) return escapeHtml(fillTemplate(tpl?.cardTitle ?? '🚗 ကား တာဝန်ပေးအပ်ပြီး — {doc} · {destination}', { doc: a.request.docNumber, destination: '' }));
+    if (!cr) return escapeHtml(fillTemplate((tpl?.cardTitle) ?? DEFAULT_DRIVER_TEMPLATES.cardTitle, { doc: a.request.docNumber, destination: '' }));
     // the rider list arrives as the 3rd parameter (sendAssignment / editStageMessage);
     // a.sharedRiders is kept as a legacy fallback — the prisma row never carries it,
     // so the section silently never rendered before this was fixed.
@@ -3131,12 +3131,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const pickup = cr.pickupLocation || '—';
     const phone = a.request.requester.employee?.phone;
     const lines = [
-      `<b>${escapeHtml(fillTemplate(tpl?.cardTitle ?? '🚗 ကား တာဝန်ပေးအပ်ပြီး — {doc} · {destination}', { doc: a.request.docNumber, destination: cr.destination }))}</b>`,
+      `<b>${escapeHtml(fillTemplate((tpl?.cardTitle) ?? DEFAULT_DRIVER_TEMPLATES.cardTitle, { doc: a.request.docNumber, destination: cr.destination }))}</b>`,
       ``,
       `📅 ${escapeHtml(when)}`,
       `🚙 ${a.vehicle ? escapeHtml(`${a.vehicle.brandModel} · ${a.vehicle.vehicleNo}`) : '—'}`,
-      `${escapeHtml(fillTemplate(tpl?.cardPickupLabel ?? '📍 ကားထွက်မည့်နေရာ: {pickup}', { pickup }))}`,
-      `${escapeHtml(fillTemplate(tpl?.cardDestinationLabel ?? '🗺 သွားရမည့်နေရာ: {destination}', { destination: cr.destination }))}`,
+      `${escapeHtml(fillTemplate((tpl?.cardPickupLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardPickupLabel, { pickup }))}`,
+      `${escapeHtml(fillTemplate((tpl?.cardDestinationLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardDestinationLabel, { destination: cr.destination }))}`,
       `👥 လူဦးရေ: ${cr.passengers ?? 1}`,
       `👤 တောင်းခံသူ: ${escapeHtml(a.request.requester.fullName)}${phone ? ` (${escapeHtml(phone)})` : ''}`,
       cr.purpose ? `📝 ${escapeHtml(cr.purpose)}` : '',

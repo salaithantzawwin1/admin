@@ -274,10 +274,10 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   etaLateBody: "{who} asked the driver to wait about {minutes} minutes.",
   etaMovedTitle: "⏰ Requester moved the return ETA — {doc}",
   etaMovedBody: "{who} expects the car back around {until}.",
-  delayDriverTitle: "⏰ တောင်းခံသူ {minutes} မိနစ် နောက်ကျမည် — {doc}",
-  delayDriverBody: "👤 {who} · ခန့်မှန်း {until} အထိ စောင့်ပါ။",
-  etaDriverMovedTitle: "⏰ တောင်းခံသူ ပြန်ရောက်ချိန်ကို ရွှေ့လိုက်သည် — {doc}",
-  etaDriverMovedBody: "👤 {who} · ခန့်မှန်း {until} အထိ\n⏱️ ခရီးကို အဲဒီအချိန်အထိ ရှည်ထားသည်။",
+  delayDriverTitle: "⏰ <b>တောင်းခံသူ {minutes} မိနစ် နောက်ကျမည် — {doc}</b>",
+  delayDriverBody: "👤 {who} · ခန့်မှန်း <b>{until}</b> အထိ စောင့်ပါ။",
+  etaDriverMovedTitle: "⏰ <b>တောင်းခံသူ ပြန်ရောက်ချိန်ကို ရွှေ့လိုက်သည် — {doc}</b>",
+  etaDriverMovedBody: "👤 {who} · ခန့်မှန်း <b>{until}</b> အထိ\n⏱️ ခရီးကို အဲဒီအချိန်အထိ ရှည်ထားသည်။",
 };
 
 /** One optional template field: only a non-empty string overrides the current text. */
