@@ -158,7 +158,6 @@ export default function Spending() {
   const [result, setResult] = useState<SpendResult | null>(null);
   const [linkError, setLinkError] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
-  const [confirmClose, setConfirmClose] = useState(false);
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [preset, setPreset] = useState<PresetId>('general');
   const [supplierId, setSupplierId] = useState('');
@@ -416,7 +415,6 @@ export default function Spending() {
     setInvoiceId('');
     setVehicleQuery('');
     setShowOutOfService(false);
-    setConfirmClose(false);
     setTouched({});
     setError('');
   };
@@ -431,7 +429,6 @@ export default function Spending() {
 
   const closeModal = () => {
     if (busy) return;
-    setConfirmClose(false);
     setModalOpen(false);
     setError('');
   };
@@ -572,18 +569,13 @@ export default function Spending() {
             : 'Enter an amount, or add stock from the store below.'
     : '';
 
-  // Closing by backdrop / × / Esc keeps typed data — the user must confirm discard.
+  // Unsaved-data check for the shared Modal discard guard (covers presets and line lists too).
   const empty = emptyForm();
   const formHasData = modalOpen && (
     Object.keys(empty).some((k) => String((form as Record<string, unknown>)[k] ?? '') !== String((empty as Record<string, unknown>)[k] ?? '')) ||
     preset !== 'general' || stockLines.length > 0 || purchaseLines.length > 0 ||
     supplierId !== '' || invoiceId !== '' || vehicleQuery.trim() !== ''
   );
-  const requestClose = () => {
-    if (busy) return;
-    if (formHasData) { setConfirmClose(true); return; }
-    closeModal();
-  };
 
   /** Live preview of exactly what this entry will write. */
   const summary: string[] = [];
@@ -883,7 +875,8 @@ export default function Spending() {
       {modalOpen && (
         <Modal
           title="Add Spend Entry"
-          onClose={requestClose}
+          onClose={closeModal}
+          dirty={formHasData}
           error={error || null}
           xl
           footer={
@@ -897,17 +890,6 @@ export default function Spending() {
             </div>
           }
         >
-          {confirmClose && (
-            <ConfirmDialog
-              title="Discard this entry?"
-              description="You have typed data that is not recorded yet. Closing now will lose it."
-              confirmLabel="Discard and close"
-              cancelLabel="Keep editing"
-              variant="danger"
-              onConfirm={() => { setConfirmClose(false); closeModal(); }}
-              onClose={() => setConfirmClose(false)}
-            />
-          )}
           {dupBody && (
             <ConfirmDialog
               title={dupTitle}

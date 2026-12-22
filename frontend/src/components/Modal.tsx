@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useRef } from 'react';
+import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 /** Lock body scroll while `active`. */
 export function useScrollLock(active: boolean) {
@@ -63,6 +63,9 @@ export function useFocusTrap<T extends HTMLElement>(active: boolean) {
  * - Tab focus is trapped inside; focus returns to the trigger on close
  * - pass `error` to surface submit/validation failures *inside* the dialog —
  *   page-level banners stay free for list-loading errors
+ * - if the user typed or changed data, closing by ESC / backdrop / × asks
+ *   "Discard changes?" first. Changes are detected automatically; pass
+ *   `dirty` when the page tracks its own form state (e.g. preset buttons).
  */
 export function Modal({
   title,
@@ -73,11 +76,14 @@ export function Modal({
   xl,
   resizable,
   footer,
+  dirty,
   backdropClassName = 'bg-black/40',
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  /** controlled unsaved-data flag; when omitted, edits inside the dialog are tracked automatically */
+  dirty?: boolean;
   /** validation / API error shown as a red banner inside the modal body */
   error?: string | null;
   /** wider dialog (max-w-2xl) for multi-column forms */
@@ -95,9 +101,63 @@ export function Modal({
   const trapRef = useFocusTrap<HTMLDivElement>(true);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const resizeCleanup = useRef<(() => void) | null>(null);
+  const [dirtyLocal, setDirtyLocal] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const isDirty = dirty ?? dirtyLocal;
+  const keepEditRef = useRef<HTMLButtonElement | null>(null);
+  const beforeConfirmRef = useRef<HTMLElement | null>(null);
 
   // A drag must not leave window listeners behind if the dialog closes mid-drag.
   useEffect(() => () => resizeCleanup.current?.(), []);
+
+  // Auto-track real edits inside the dialog when the page does not pass `dirty`.
+  // Search boxes (type=search) and anything marked data-discard-ignore are not data.
+  useEffect(() => {
+    const el = dialogRef.current;
+    if (!el || dirty !== undefined) return;
+    const isIgnored = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return true;
+      if (target.closest('[data-discard-ignore]')) return true;
+      if (target instanceof HTMLInputElement) {
+        const type = (target.type || '').toLowerCase();
+        if (['search', 'hidden', 'button', 'submit', 'reset'].includes(type)) return true;
+      }
+      return false;
+    };
+    const onEdit = (e: Event) => {
+      if (!isIgnored(e.target)) setDirtyLocal(true);
+    };
+    el.addEventListener('input', onEdit, true);
+    el.addEventListener('change', onEdit, true);
+    return () => {
+      el.removeEventListener('input', onEdit, true);
+      el.removeEventListener('change', onEdit, true);
+    };
+  }, [dirty]);
+
+  const cancelDiscard = useCallback(() => {
+    setConfirmDiscard(false);
+    beforeConfirmRef.current?.focus?.();
+  }, []);
+
+  const discardAndClose = useCallback(() => {
+    setConfirmDiscard(false);
+    onClose();
+  }, [onClose]);
+
+  const requestClose = useCallback(() => {
+    if (confirmDiscard) { cancelDiscard(); return; }
+    if (isDirty) {
+      beforeConfirmRef.current = document.activeElement as HTMLElement | null;
+      setConfirmDiscard(true);
+      return;
+    }
+    onClose();
+  }, [confirmDiscard, cancelDiscard, isDirty, onClose]);
+
+  useEffect(() => {
+    if (confirmDiscard) keepEditRef.current?.focus();
+  }, [confirmDiscard]);
 
   const startResize = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return;
@@ -133,13 +193,19 @@ export function Modal({
   };
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (confirmDiscard) { cancelDiscard(); return; }
+      // A nested dialog (e.g. an in-modal confirm) handles its own Escape.
+      if (dialogRef.current?.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      requestClose();
+    };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [confirmDiscard, cancelDiscard, requestClose]);
 
   return (
-    <div className={`fixed inset-0 z-50 flex items-center justify-center ${backdropClassName}`} onMouseDown={onClose}>
+    <div className={`fixed inset-0 z-50 flex items-center justify-center ${backdropClassName}`} onMouseDown={requestClose}>
       <div
         ref={(el) => {
           trapRef.current = el;
@@ -154,7 +220,7 @@ export function Modal({
       >
         <div className="flex items-center justify-between px-4 sm:px-5 py-4 border-b border-gray-100 shrink-0">
           <h2 className="font-semibold text-gray-800">{title}</h2>
-          <button type="button" aria-label="Close" title="Close" className="text-gray-500 hover:text-gray-700 text-xl leading-none" onClick={onClose}>×</button>
+          <button type="button" aria-label="Close" title="Close" className="text-gray-500 hover:text-gray-700 text-xl leading-none" onClick={requestClose}>×</button>
         </div>
         <div className="p-4 sm:p-5 flex-1 overflow-y-auto">
           {error ? (
@@ -165,6 +231,44 @@ export function Modal({
         {footer ? (
           <div className="px-4 sm:px-5 py-3 border-t border-gray-100 bg-white shrink-0">{footer}</div>
         ) : null}
+        {confirmDiscard && (
+          <div
+            className="fixed inset-0 z-30 flex items-center justify-center bg-black/40 p-3"
+            onMouseDown={(e) => { e.stopPropagation(); cancelDiscard(); }}
+          >
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              aria-label="Discard changes?"
+              className="w-full max-w-sm rounded-xl bg-white shadow-xl outline-none animate-[modalIn_.15s_ease-out]"
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-4 border-b border-gray-100">
+                <h2 className="font-semibold text-gray-800">Discard changes?</h2>
+              </div>
+              <div className="p-5 space-y-4">
+                <p className="text-sm text-gray-600">You have typed data that is not saved yet. Closing now will lose it.</p>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <button
+                    ref={keepEditRef}
+                    type="button"
+                    className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-gold/60"
+                    onClick={cancelDiscard}
+                  >
+                    Keep editing
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-300/60"
+                    onClick={discardAndClose}
+                  >
+                    Discard and close
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
         {resizable ? (
           <button
             type="button"
