@@ -19,6 +19,13 @@ interface Supplier {
   createdAt: string;
 }
 
+interface SupplierPage {
+  items: Supplier[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
 interface HistoryData {
   supplier: { id: string; name: string };
   totalCost: number;
@@ -49,12 +56,15 @@ interface PoDraft {
 
 const CHANNELS = ['CALL', 'EMAIL', 'VISIT', 'TELEGRAM', 'OTHER'] as const;
 
+const PAGE_SIZE = 20;
+
 const fmtMoney = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default function Suppliers() {
   const [suppliers, setSuppliers] = useState<Supplier[] | null>(null);
-  // list filter — the endpoint returns the whole supplier master (no paging),
-  // so the search and the status choice filter the rows already loaded
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  // search and status filter run on the server, one page at a time
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState<'active' | 'inactive' | 'all'>('active');
   const [form, setForm] = useState<Partial<Supplier> | null>(null);
@@ -89,30 +99,40 @@ export default function Suppliers() {
   const vendorLatest = useLatestRequest();
   const historyLatest = useLatestRequest();
   const load = useCallback(() => {
+    const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE), status: statusFilter });
+    if (q.trim()) params.set('q', q.trim());
     const still = loadLatest.begin();
-    api<Supplier[]>(`/suppliers${statusFilter === 'active' ? '' : '?all=1'}`)
-      .then((rows) => {
+    api<SupplierPage>(`/suppliers?${params.toString()}`)
+      .then((data) => {
         if (!still()) return;
-        setSuppliers(rows);
+        setSuppliers(data.items);
+        setTotal(data.total);
         setListDenied(false);
+        setError('');
       })
       .catch((e) => {
         if (!still()) return;
         if (e instanceof ApiError && e.status === 403) setListDenied(true);
         else setError(e instanceof Error ? e.message : 'Could not load suppliers');
         setSuppliers([]);
+        setTotal(0);
       });
-  }, [statusFilter, loadLatest]);
-  useEffect(load, [load]);
+  }, [statusFilter, page, q, loadLatest]);
+  // typing in the search box reloads after a short pause, not on every key
+  useEffect(() => {
+    const timer = setTimeout(load, q ? 250 : 0);
+    return () => clearTimeout(timer);
+  }, [load, q]);
+  // a new search or status choice always starts at page 1
+  useEffect(() => {
+    setPage(1);
+  }, [q, statusFilter]);
 
-  const needle = q.trim().toLowerCase();
-  const visible = (suppliers ?? []).filter((s) => {
-    if (statusFilter === 'active' && !s.isActive) return false;
-    if (statusFilter === 'inactive' && s.isActive) return false;
-    if (!needle) return true;
-    return [s.name, s.phone, s.address, s.note].some((v) => (v ?? '').toLowerCase().includes(needle));
-  });
-  const filtersOn = !!needle || statusFilter !== 'active';
+  const visible = suppliers ?? [];
+  const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const firstRow = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const lastRow = Math.min(page * PAGE_SIZE, total);
+  const filtersOn = !!q.trim() || statusFilter !== 'active';
 
   const save = async () => {
     if (!form?.name?.trim()) return;
@@ -139,7 +159,9 @@ export default function Suppliers() {
     await api(`/suppliers/${s.id}`, { method: 'DELETE' });
     toast('Supplier deleted');
     setDeleting(null);
-    load();
+    // deleting the last row of a page falls back to the previous page
+    if (suppliers && suppliers.length === 1 && page > 1) setPage(page - 1);
+    else load();
   };
 
   const openHistory = async (s: Supplier, from = histFrom, to = histTo) => {
@@ -303,7 +325,7 @@ export default function Suppliers() {
               <option value="all">All statuses</option>
             </Select>
             <div className="flex items-center gap-3 text-xs text-gray-500">
-              <span>{suppliers === null ? '' : `${visible.length} supplier(s)`}</span>
+              <span>{suppliers === null ? '' : `${total} supplier(s)`}</span>
               {filtersOn && (
                 <button
                   type="button"
@@ -360,6 +382,32 @@ export default function Suppliers() {
               ))}
             </tbody>
           </table>
+          </div>
+        )}
+        {suppliers !== null && total > 0 && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-gray-500">
+              {firstRow}–{lastRow} of {total}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={page <= 1}
+                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-40"
+              >
+                ‹ Prev
+              </button>
+              <span className="text-xs text-gray-600">Page {page} / {lastPage}</span>
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.min(lastPage, p + 1))}
+                disabled={page >= lastPage}
+                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-40"
+              >
+                Next ›
+              </button>
+            </div>
           </div>
         )}
       </Card>

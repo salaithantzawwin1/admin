@@ -26,6 +26,39 @@ export class SuppliersService {
     });
   }
 
+  /** One page of the supplier master — search and status filter run in SQL. */
+  async listPage(
+    q: string | undefined,
+    status: 'active' | 'inactive' | 'all',
+    page: number,
+    pageSize: number,
+  ) {
+    const where = {
+      ...(status === 'active' ? { isActive: true } : {}),
+      ...(status === 'inactive' ? { isActive: false } : {}),
+      ...(q
+        ? {
+            OR: [
+              { name: { contains: q, mode: 'insensitive' as const } },
+              { phone: { contains: q, mode: 'insensitive' as const } },
+              { address: { contains: q, mode: 'insensitive' as const } },
+              { note: { contains: q, mode: 'insensitive' as const } },
+            ],
+          }
+        : {}),
+    };
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.supplier.findMany({
+        where,
+        orderBy: { name: 'asc' },
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+      this.prisma.supplier.count({ where }),
+    ]);
+    return { items, total, page, pageSize };
+  }
+
   async create(data: { name: string; phone?: string; address?: string; note?: string }, actor: Actor) {
     const name = data.name.trim();
     if (!name) throw new BadRequestException('Supplier name is required');

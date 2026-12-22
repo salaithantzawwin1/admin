@@ -52,7 +52,10 @@ export class SuppliersController {
     return { userId: req.user.id, username: req.user.username };
   }
 
-  /** Supplier master list — active only by default, ?all=1 includes deactivated. */
+  /** Supplier master list — active only by default, ?all=1 includes deactivated.
+   *  With any of q / status / page / pageSize the answer is one page
+   *  { items, total, page, pageSize }; without them the full array is kept for
+   *  the picker screens (Maintenance, Spending, RFQ invites, /inventory alias). */
   // Standalone Suppliers module → dedicated suppliers.read. Inventory managers
   // reach the same master through /inventory/suppliers (alias gated by
   // inventory.manage / suppliers.* — NOT plain inventory.read); keeping
@@ -64,7 +67,22 @@ export class SuppliersController {
   // opens the name list — the supplier screens themselves stay on suppliers.read.
   @AnyPermission([PERMISSIONS.SUPPLIERS_READ], [PERMISSIONS.PROCUREMENT_MANAGE])
   @Get()
-  list(@Query('all') all?: string) {
+  list(
+    @Query('all') all?: string,
+    @Query('q') q?: string,
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    if (q !== undefined || status !== undefined || page !== undefined || pageSize !== undefined) {
+      const current = Math.max(1, Number(page) || 1);
+      const size = Math.min(200, Math.max(1, Number(pageSize) || 20));
+      const st: 'active' | 'inactive' | 'all' =
+        status === 'active' || status === 'inactive' || status === 'all'
+          ? status
+          : all === '1' ? 'all' : 'active';
+      return this.suppliers.listPage(q?.trim() || undefined, st, current, size);
+    }
     return this.suppliers.list(all === '1');
   }
 
