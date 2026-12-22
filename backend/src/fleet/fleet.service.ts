@@ -1462,7 +1462,10 @@ export class FleetService {
       where: { vehicleId, type: 'REPAIR', tripId: null },
       orderBy: [{ expenseDate: 'desc' }, { createdAt: 'desc' }],
       include: {
-        pettyCash: { select: { id: true, code: true, amount: true, date: true } },
+        createdBy: { select: { id: true, username: true, fullName: true } },
+        // Q1 parity with the global repairs list: the linked supplier invoice
+        // travels with the petty-cash row (mapped below)
+        pettyCash: { select: { id: true, code: true, amount: true, date: true, invoice: { select: { id: true, invoiceNumber: true, supplierInvoiceNumber: true } } } },
       },
     });
     const repairs = rows.map((r: any) => ({
