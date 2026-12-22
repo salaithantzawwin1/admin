@@ -1101,6 +1101,22 @@ function AdminSettingsPage() {
         ] },
       ],
     },
+    {
+      group: 'Remaining toasts',
+      hint: 'Other toast messages shown to drivers/requesters.',
+      subs: [
+        { sub: 'Toasts', fields: [
+          ['toastNoDelayAsk', 'No delay ask', 1],
+          ['toastEnterTime', 'Enter time', 1],
+          ['toastEtaMovedDone', 'ETA moved done', 1],
+          ['toastAlreadyRecorded', 'Already recorded', 1],
+          ['toastOdoReadyPartial', 'Odo ready partial', 2],
+          ['toastStaleMessage', 'Stale message', 2],
+          ['toastEtaPrompt', 'ETA prompt', 2],
+          ['toastEtaInvalid', 'ETA invalid', 2],
+        ] },
+      ],
+    },
   ];
   // Start fully collapsed: open only the group / sub-group the admin needs.
   const [dmOpenGroups, setDmOpenGroups] = useState<Record<string, boolean>>({});

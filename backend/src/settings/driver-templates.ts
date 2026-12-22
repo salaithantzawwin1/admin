@@ -103,6 +103,15 @@ export interface DriverTemplates {
   toastNotRequester: string;
   toastTripFinishedDelay: string;
   toastTripFinishedEta: string;
+  // --- remaining toasts (Phase 2b) ---
+  toastNoDelayAsk: string;
+  toastEnterTime: string;
+  toastEtaMovedDone: string;
+  toastAlreadyRecorded: string;
+  toastOdoReadyPartial: string;
+  toastStaleMessage: string;
+  toastEtaPrompt: string;
+  toastEtaInvalid: string;
   cardCancelledBanner: string;
   cardCancelledBy: string;
   cardCancelledButtonsDead: string;
@@ -229,6 +238,14 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   toastNotRequester: "ခွင့်ပြုချက် မရှိပါ — ဒီခရီးစဉ်ရဲ့ တောင်းခံသူ မဟုတ်ပါ",
   toastTripFinishedDelay: "ခရီးစဉ် ပြီးသွားပါပြီ — delay မှတ်လို့ မရတော့ပါ",
   toastTripFinishedEta: "ခရီးစဉ် ပြီးသွားပါပြီ — ပြန်ရောက်ချိန် ရွှေ့လို့ မရတော့ပါ",
+  toastNoDelayAsk: "ဒီခရီးစဉ်မှာ စောင့်ခိုင်းမှု မ\u200cရှိပါ",
+  toastEnterTime: "အချိန်ကို ရိုက်ထည့်ပါ",
+  toastEtaMovedDone: "✅ ပြန်ရောက်ချိန် ရွှေ့ပြီး — Driver နှင့် Administration ကို အသိပေးပြီ",
+  toastAlreadyRecorded: "✅ မှတ်တမ်းတင်ပြီးသား",
+  toastOdoReadyPartial: "⚠️ Odometer မှတ်တမ်းတင်ပြီး — ဒါပေမယ့် Ready မမှတ်ရသေးပါ။ Requester ဆီကို Ready မပို့သေးပါ။ Administration ကို အကြောင်းကြားပါ။",
+  toastStaleMessage: "⚠️ ဒီ message က ဟောင်းသွားပါပြီ — အသစ်ဆုံး assignment message ကို သုံးပါ",
+  toastEtaPrompt: "✏️ ပြန်ရောက်မယ့် အချိန်ကို ရေးပါ — (ဥပမာ: 15:30 သို့မဟုတ် 3:30pm၊ မိနစ်: 45)",
+  toastEtaInvalid: "❌ အချိန်မထောက်ခံပါ — 15:30 / 3:30pm သို့မဟုတ် မိနစ် (45) လိုမျိုး ရေးပါ။",
   cardCancelledBanner: "❌ <b>ပယ်ဖျက်လိုက်ပါပြီ — {docNumber}</b>",
   cardCancelledBy: "<i>{byWhom} ပယ်ဖျက်လိုက်သည်{commentPart}</i>",
   cardCancelledButtonsDead: "<i>ဒီ card ရဲ့ ခလုတ်တွေ အသုံးမပြုတော့ပါ — ကား ပြန်လွှတ်ပြီးပါပြီ။</i>",

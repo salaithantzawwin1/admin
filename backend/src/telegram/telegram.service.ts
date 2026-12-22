@@ -1506,7 +1506,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (tappedMessageId && assignment.telegramMessageId && String(tappedMessageId) !== assignment.telegramMessageId) {
       await this.call('answerCallbackQuery', {
         callback_query_id: callbackId,
-        text: '⚠️ ဒီ message က ဟောင်းသွားပါပြီ — အသစ်ဆုံး assignment message ကို သုံးပါ',
+        text: (await this.driverTemplates()).toastStaleMessage,
       });
       return;
     }
@@ -4042,7 +4042,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         chat_id: fromChatId,
         text: '✏️ ပြန်ရောက်မယ့် အချိန်ကို ရေးပါ — (ဥပမာ: 15:30 သို့မဟုတ် 3:30pm၊ မိနစ်: 45)',
       });
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'အချိန်ကို ရိုက်ထည့်ပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastEnterTime });
       return;
     }
     try {
@@ -4052,7 +4052,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         { userId: a.request.requesterId, username: a.request.requester.fullName },
         'telegram',
       );
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: '✅ ပြန်ရောက်ချိန် ရွှေ့ပြီး — Driver နှင့် Administration ကို အသိပေးပြီ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastEtaMovedDone });
       await this.call('sendMessage', {
         chat_id: fromChatId,
         text: `⏰ <b>ပြန်ရောက်ချိန် ရွှေ့ပြီး — ${escapeHtml(docNumber)}</b>\n🕒 ခန့်မှန်း ပြန်ရောက်ချိန်: <b>${fmtTime(estimatedReturnAt)}</b>\n· Driver နှင့် Administration ကို အသိပေးပြီးပါပြီ`,

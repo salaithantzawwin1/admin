@@ -114,6 +114,14 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) toastNotRequester?: string;
   @IsOptional() @IsString() @MaxLength(2000) toastTripFinishedDelay?: string;
   @IsOptional() @IsString() @MaxLength(2000) toastTripFinishedEta?: string;
+  @IsOptional() @IsString() @MaxLength(2000) toastNoDelayAsk?: string;
+  @IsOptional() @IsString() @MaxLength(2000) toastEnterTime?: string;
+  @IsOptional() @IsString() @MaxLength(2000) toastEtaMovedDone?: string;
+  @IsOptional() @IsString() @MaxLength(2000) toastAlreadyRecorded?: string;
+  @IsOptional() @IsString() @MaxLength(2000) toastOdoReadyPartial?: string;
+  @IsOptional() @IsString() @MaxLength(2000) toastStaleMessage?: string;
+  @IsOptional() @IsString() @MaxLength(2000) toastEtaPrompt?: string;
+  @IsOptional() @IsString() @MaxLength(2000) toastEtaInvalid?: string;
   @IsOptional() @IsString() @MaxLength(2000) cardCancelledBanner?: string;
   @IsOptional() @IsString() @MaxLength(2000) cardCancelledBy?: string;
   @IsOptional() @IsString() @MaxLength(2000) cardCancelledButtonsDead?: string;
