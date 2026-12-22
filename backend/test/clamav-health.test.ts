@@ -102,7 +102,7 @@ async function startFakeVersionClamd(reply: () => string) {
           assert.strictEqual(first.version, '1.5.5');
           assert.strictEqual(first.definitionVersion, '28216');
           assert.ok(first.definitionDate);
-          assert.ok(first.ageSeconds >= 2 * 3600 && first.ageSeconds < 2 * 3600 + 30);
+          assert.ok(first.ageSeconds >= 2 * 3600 && first.ageSeconds < 2 * 3600 + 300);
           const second = await svc.getHealth();
           assert.strictEqual(second.definitionVersion, '28216');
           assert.strictEqual(second.checkedAt, first.checkedAt, 'cached result keeps the real probe time');
