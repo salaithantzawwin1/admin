@@ -76,6 +76,10 @@ export interface DriverTemplates {
   ackBack: string;
   cardGuide: string;
   cardNotedPrompt: string;
+  // --- assignment card body headings ---
+  cardTitle: string;
+  cardPickupLabel: string;
+  cardDestinationLabel: string;
   btnNoted: string;
   btnReady: string;
   btnBackAtOffice: string;
@@ -199,6 +203,9 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   ackBack: "🏁 ရုံးပြန်ရောက် — ကား ပြန်လွတ်ပါပြီ",
   cardGuide: "📌 ထွက်ခွာမီ \"🚦 Ready\" နှိပ်ပြီး odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။ ရုံးပြန်ရောက်ရင် \"🏁 Back at Office\" နှိပ်ပြီး ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။ ဓာတ်ပုံနဲ့ ဂဏန်း နှစ်ခုလုံး ပြီးမှ အဆင့် မှတ်တမ်းတင်မည်။ မနှိပ်ဘဲထားခဲ့ရင် window ကုန်ပြီး မကြာမီ အလိုအလျောက် ပိတ်သွားမည်။",
   cardNotedPrompt: "ခရီးစဉ်ကို လက်ခံကြောင်း သိရအောင် \"✓ Noted\" ကို နှိပ်ပါ။",
+  cardTitle: "🚗 ကား တာဝန်ပေးအပ်ပြီး — {doc} · {destination}",
+  cardPickupLabel: "📍 ကားထွက်မည့်နေရာ: {pickup}",
+  cardDestinationLabel: "🗺 သွားရမည့်နေရာ: {destination}",
   btnNoted: "✓ Noted",
   btnReady: "🚦 Ready",
   btnBackAtOffice: "🏁 Back at Office",

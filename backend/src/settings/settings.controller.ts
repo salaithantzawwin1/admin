@@ -88,6 +88,9 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) ackBack?: string;
   @IsOptional() @IsString() @MaxLength(2000) cardGuide?: string;
   @IsOptional() @IsString() @MaxLength(2000) cardNotedPrompt?: string;
+  @IsOptional() @IsString() @MaxLength(2000) cardTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) cardPickupLabel?: string;
+  @IsOptional() @IsString() @MaxLength(2000) cardDestinationLabel?: string;
   @IsOptional() @IsString() @MaxLength(2000) btnNoted?: string;
   @IsOptional() @IsString() @MaxLength(2000) btnReady?: string;
   @IsOptional() @IsString() @MaxLength(2000) btnBackAtOffice?: string;

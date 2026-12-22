@@ -1090,6 +1090,17 @@ function AdminSettingsPage() {
         ] },
       ],
     },
+    {
+      group: 'Assignment card',
+      hint: 'Headings used in the driver assignment card message.',
+      subs: [
+        { sub: 'Headings', fields: [
+          ['cardTitle', 'Title', 1],
+          ['cardPickupLabel', 'Pickup label', 1],
+          ['cardDestinationLabel', 'Destination label', 1],
+        ] },
+      ],
+    },
   ];
   // Start fully collapsed: open only the group / sub-group the admin needs.
   const [dmOpenGroups, setDmOpenGroups] = useState<Record<string, boolean>>({});
