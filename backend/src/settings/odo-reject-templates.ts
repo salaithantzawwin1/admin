@@ -30,8 +30,8 @@ export const DEFAULT_ODO_REJECT_TEMPLATES: OdoRejectTemplates = {
 };
 
 /** Fill {placeholder} slots. Unknown slots stay as typed, so a typo is visible, never silent. */
-export function fillTemplate(tpl: string, values: Record<string, string>): string {
-  return tpl.replace(/\{(\w+)\}/g, (m0, name) => (name in values ? values[name] : m0));
+export function fillTemplate(tpl: string, values: Record<string, string | number>): string {
+  return tpl.replace(/\{(\w+)\}/g, (m0, name) => (name in values ? String(values[name]) : m0));
 }
 
 /** One optional template field: only a non-empty string overrides the current text. */

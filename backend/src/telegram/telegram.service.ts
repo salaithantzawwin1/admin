@@ -2794,13 +2794,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         data: {
           userId: done.requesterId,
           type: 'TRIP_COMPLETED',
-          title: `✅ Trip completed — ${done.docNumber}`,
-          body: 'Driver is back at office — the car request was closed automatically.',
+          title: fillTemplate((await this.driverTemplates()).tripCompletedTitle, { doc: done.docNumber }),
+          body: fillTemplate((await this.driverTemplates()).tripCompletedBody, {}),
           link: `/requests/${requestId}`,
           requestId,
         },
       });
-      await this.mirrorToUser(done.requesterId, `✅ Trip completed — ${done.docNumber}`, 'Driver is back at office — the car request was closed automatically.', `/requests/${requestId}`, 'TRIP_COMPLETED').catch(() => undefined);
+      await this.mirrorToUser(done.requesterId, fillTemplate((await this.driverTemplates()).tripCompletedTitle, { doc: done.docNumber }), fillTemplate((await this.driverTemplates()).tripCompletedBody, {}), `/requests/${requestId}`, 'TRIP_COMPLETED').catch(() => undefined);
     } catch {
       /* best-effort — freeing the vehicle must never fail the driver's ack */
     }
@@ -2944,6 +2944,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     a: PrismaCarAssignment,
     action: 'noted' | 'arrived' | 'returned',
   ) {
+    const tpl = await this.driverTemplates();
     const doc = a.request.docNumber;
     const driverName = a.driver?.name ?? 'Driver';
     // RBAC-native: the broadcast goes to whoever can assign cars/trips
@@ -2967,36 +2968,36 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         data: userIds.map((userId) => ({
           userId,
           type: 'CAR_DRIVER_NOTED' as const,
-          title: `✓ ${driverName} noted ${doc}`,
-          body: 'Driver acknowledged the car assignment.',
+          title: fillTemplate(tpl.driverNotedAdminTitle, { driverName, doc }),
+          body: fillTemplate(tpl.driverNotedAdminBody, {}),
           link,
           requestId: a.request.id,
         })),
       });
       for (const userId of userIds) {
-        await this.mirrorToUser(userId, `✓ ${driverName} noted ${doc}`, 'Driver acknowledged the car assignment.', link, 'CAR_DRIVER_NOTED').catch(() => undefined);
+        await this.mirrorToUser(userId, fillTemplate(tpl.driverNotedAdminTitle, { driverName, doc }), fillTemplate(tpl.driverNotedAdminBody, {}), link, 'CAR_DRIVER_NOTED').catch(() => undefined);
       }
       // the requester also learns their trip is acknowledged — with WHO is coming
-      const notedBody = `Driver ${driverName} (${a.vehicle?.brandModel ?? 'vehicle'} · ${a.vehicle?.vehicleNo ?? '-'}) acknowledged the trip and is on the way. Pickup: ${a.carRequest?.pickupLocation || '-'} → ${a.carRequest?.destination ?? ''}.`;
+      const notedBody = fillTemplate(tpl.driverNotedRequesterBody, { driverName, vehicleModel: a.vehicle?.brandModel ?? 'vehicle', vehicleNo: a.vehicle?.vehicleNo ?? '-', pickup: a.carRequest?.pickupLocation || '-', destination: a.carRequest?.destination ?? '' });
       await this.prisma.notification.create({
         data: {
           userId: a.request.requesterId,
           type: 'CAR_DRIVER_NOTED' as const,
-          title: `✓ Driver noted — ${doc}`,
+          title: fillTemplate(tpl.driverNotedRequesterTitle, { doc }),
           body: notedBody,
           link,
           requestId: a.request.id,
         },
       });
-      await this.mirrorToUser(a.request.requesterId, `✓ Driver noted — ${doc}`, notedBody, link, 'CAR_DRIVER_NOTED').catch(() => undefined);
+      await this.mirrorToUser(a.request.requesterId, fillTemplate(tpl.driverNotedRequesterTitle, { doc }), notedBody, link, 'CAR_DRIVER_NOTED').catch(() => undefined);
     } else if (action === 'arrived') {
       // requester gets the rich "your car is ready" message…
-      const requesterBody = `Driver ${driverName} (${a.vehicle?.brandModel ?? 'vehicle'} · ${a.vehicle?.vehicleNo ?? '-'}) is ready. Pickup: ${a.carRequest?.pickupLocation || '-'} → ${a.carRequest?.destination ?? ''}.`;
+      const requesterBody = fillTemplate(tpl.carReadyRequesterBody, { driverName, vehicleModel: a.vehicle?.brandModel ?? 'vehicle', vehicleNo: a.vehicle?.vehicleNo ?? '-', pickup: a.carRequest?.pickupLocation || '-', destination: a.carRequest?.destination ?? '' });
       await this.prisma.notification.create({
         data: {
           userId: a.request.requesterId,
           type: 'CAR_DRIVER_ARRIVED' as const,
-          title: `🚗 Car is ready — ${doc}`,
+          title: fillTemplate(tpl.carReadyRequesterTitle, { doc }),
           body: requesterBody,
           link,
           requestId: a.request.id,
@@ -3010,7 +3011,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         // sent once the Ready stage is stamped (start odometer accepted, or override)
         await this.sendRequesterReadyCard(a.id, a.assignedAt, requesterChat, doc, requesterBody);
       } else {
-        await this.mirrorToUser(a.request.requesterId, `🚗 Car is ready — ${doc}`, requesterBody, link, 'CAR_DRIVER_ARRIVED').catch(() => undefined);
+        await this.mirrorToUser(a.request.requesterId, fillTemplate(tpl.carReadyRequesterTitle, { doc }), requesterBody, link, 'CAR_DRIVER_ARRIVED').catch(() => undefined);
       }
       // …and Administration sees the driver's Ready report too (fleet oversight)
       const userIds = recipients;
@@ -3018,14 +3019,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         data: userIds.map((userId) => ({
           userId,
           type: 'CAR_DRIVER_ARRIVED' as const,
-          title: `🚦 ${driverName} ready — ${doc}`,
-          body: 'Driver reports the car is ready — the requester has been notified.',
+          title: fillTemplate(tpl.carReadyAdminTitle, { driverName, doc }),
+          body: fillTemplate(tpl.carReadyAdminBody, {}),
           link,
           requestId: a.request.id,
         })),
       });
       for (const userId of userIds) {
-        await this.mirrorToUser(userId, `🚦 ${driverName} ready — ${doc}`, 'Driver reports the car is ready — the requester has been notified.', link, 'CAR_DRIVER_ARRIVED').catch(() => undefined);
+        await this.mirrorToUser(userId, fillTemplate(tpl.carReadyAdminTitle, { driverName, doc }), fillTemplate(tpl.carReadyAdminBody, {}), link, 'CAR_DRIVER_ARRIVED').catch(() => undefined);
       }
     } else {
       const userIds = recipients;
@@ -3033,14 +3034,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         data: userIds.map((userId) => ({
           userId,
           type: 'CAR_DRIVER_RETURNED' as const,
-          title: `🏁 Car available — ${doc}`,
-          body: `${driverName} is back at office — ${a.vehicle?.vehicleNo ?? 'vehicle'} is available for the next trip.`,
+          title: fillTemplate(tpl.carAvailableTitle, { doc }),
+          body: fillTemplate(tpl.carAvailableBody, { driverName, vehicleNo: a.vehicle?.vehicleNo ?? 'vehicle' }),
           link,
           requestId: a.request.id,
         })),
       });
       for (const userId of userIds) {
-        await this.mirrorToUser(userId, `🏁 Car available — ${doc}`, `${driverName} is back at office — ${a.vehicle?.vehicleNo ?? 'vehicle'} is available for the next trip.`, link, 'CAR_DRIVER_RETURNED').catch(() => undefined);
+        await this.mirrorToUser(userId, fillTemplate(tpl.carAvailableTitle, { doc }), fillTemplate(tpl.carAvailableBody, { driverName, vehicleNo: a.vehicle?.vehicleNo ?? 'vehicle' }), link, 'CAR_DRIVER_RETURNED').catch(() => undefined);
       }
     }
   }
@@ -3749,6 +3750,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * a stale tap is refused in Burmese and nothing is written.
    */
   private async handleRequesterArrived(data: string, fromChatId: string, callbackId: string, tappedMessageId?: number) {
+    const tpl = await this.driverTemplates();
     const [, assignmentId] = data.split(':');
     if (!assignmentId) {
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastInvalidRequest });
@@ -3811,8 +3813,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           data: adminIds.map((userId) => ({
             userId,
             type: 'CAR_REQUESTER_ARRIVED' as const,
-            title: `✅ Requester ရောက်ပြီ — ${doc}`,
-            body: `${who} က ${minutes ?? '—'} မိနစ် တောင်းခံထားတာ → ${fmtTime(arrivedAt)} ရောက်တယ် (${verdict})`,
+            title: fillTemplate(tpl.requesterArrivedTitle, { doc }),
+            body: fillTemplate(tpl.requesterArrivedBody, { who, minutes: minutes ?? '—', arrivedTime: fmtTime(arrivedAt), verdict }),
             link: `/requests/${a.request.id}`,
             requestId: a.request.id,
           })),
@@ -3821,8 +3823,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       for (const userId of adminIds) {
         await this.mirrorToUser(
           userId,
-          `✅ Requester ရောက်ပြီ — ${doc}`,
-          `${who} က ${minutes ?? '—'} မိနစ် တောင်းခံထားတာ → ${fmtTime(arrivedAt)} ရောက်တယ် (${verdict})`,
+          fillTemplate(tpl.requesterArrivedTitle, { doc }),
+          fillTemplate(tpl.requesterArrivedBody, { who, minutes: minutes ?? '—', arrivedTime: fmtTime(arrivedAt), verdict }),
           `/requests/${a.request.id}`,
           'CAR_REQUESTER_ARRIVED',
         ).catch(() => undefined);
@@ -3867,6 +3869,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * tap is a no-op so the bell cannot ring twice for the same wait.
    */
   private async handleDriverNoShow(data: string, fromChatId: string, callbackId: string, tappedMessageId?: number) {
+    const tpl = await this.driverTemplates();
     const [, assignmentId] = data.split(':');
     if (!assignmentId) {
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastInvalidRequest });
@@ -3926,9 +3929,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             data: adminIds.map((userId) => ({
               userId,
               type: 'CAR_NO_SHOW' as const,
-              title: `⚠️ Requester မ‌လာဘူး — ${doc}`,
+              title: fillTemplate(tpl.noShowTitle, { doc }),
               body:
-                `${driverName} က စောင့်နေရင်း ${who} မ‌ရောက်ကြောင်း အသိပေးတယ် · စောင့်ဆုံးချိန် ${fmtTime(until)}` +
+                fillTemplate(tpl.noShowBody, { driverName, who }) + ' · စောင့်ဆုံးချိန် ' + fmtTime(until) +
                 ' — ဆုံးဖြတ်ရန်: ဆက်စောင့် / ခရီးစဉ် ပယ်ဖျက်',
               link: `/requests/${a.request.id}`,
               requestId: a.request.id,
@@ -3938,8 +3941,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         for (const userId of adminIds) {
           await this.mirrorToUser(
             userId,
-            `⚠️ Requester မ‌လာဘူး — ${doc}`,
-            `${driverName} က ${who} မ‌ရောက်ကြောင်း အသိပေးတယ်။`,
+            fillTemplate(tpl.noShowTitle, { doc }),
+            fillTemplate(tpl.noShowBody, { driverName, who }),
             `/requests/${a.request.id}`,
             'CAR_NO_SHOW',
           ).catch(() => undefined);
@@ -4133,6 +4136,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     actor: { userId: string; username: string },
     source: 'web' | 'telegram',
   ): Promise<{ until: Date; docNumber: string; requesterName: string }> {
+    const tpl = await this.driverTemplates();
     if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 120) {
       throw new BadRequestException('A requester wait must be 15 or 30 minutes');
     }
@@ -4227,8 +4231,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           data: adminIds.map((userId) => ({
             userId,
             type: 'CAR_ETA_SET' as const,
-            title: `⏰ Requester ${minutes} min late — ${doc}`,
-            body: `${who} asked the driver to wait about ${minutes} minutes (until ${fmtTime(until)}).`,
+            title: fillTemplate(tpl.etaLateTitle, { minutes, doc }),
+            body: fillTemplate(tpl.etaLateBody, { who, minutes }) + ' (until ' + fmtTime(until) + ').',
             link: `/requests/${a.request.id}`,
             requestId: a.request.id,
           })),
@@ -4237,8 +4241,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       for (const userId of adminIds) {
         await this.mirrorToUser(
           userId,
-          `⏰ Requester ${minutes} min late — ${doc}`,
-          `${who} asked the driver to wait about ${minutes} minutes.`,
+          fillTemplate(tpl.etaLateTitle, { minutes, doc }),
+          fillTemplate(tpl.etaLateBody, { who, minutes }),
           `/requests/${a.request.id}`,
           'CAR_ETA_SET',
         ).catch(() => undefined);
@@ -4278,6 +4282,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     actor: { userId: string; username: string },
     source: 'web' | 'telegram',
   ): Promise<{ estimatedReturnAt: Date; docNumber: string; requesterName: string }> {
+    const tpl = await this.driverTemplates();
     const a = await this.prisma.carAssignment.findUnique({
       where: { requestId },
       include: {
@@ -4358,8 +4363,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           data: adminIds.map((userId) => ({
             userId,
             type: 'CAR_ETA_SET' as const,
-            title: `⏰ Requester moved the return ETA — ${doc}`,
-            body: `${who} expects the car back around ${fmtTime(until)}. The car stays blocked until then or Back at Office.`,
+            title: fillTemplate(tpl.etaMovedTitle, { doc }),
+            body: fillTemplate(tpl.etaMovedBody, { who, until: fmtTime(until) }) + ' The car stays blocked until then or Back at Office.',
             link: `/requests/${a.request!.id}`,
             requestId: a.request!.id,
           })),
@@ -4368,8 +4373,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       for (const userId of adminIds) {
         await this.mirrorToUser(
           userId,
-          `⏰ Requester moved the return ETA — ${doc}`,
-          `${who} expects the car back around ${fmtTime(until)}.`,
+          fillTemplate(tpl.etaMovedTitle, { doc }),
+          fillTemplate(tpl.etaMovedBody, { who, until: fmtTime(until) }),
           `/requests/${a.request!.id}`,
           'CAR_ETA_SET',
         ).catch(() => undefined);

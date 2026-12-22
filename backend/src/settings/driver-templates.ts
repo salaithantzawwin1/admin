@@ -122,6 +122,30 @@ export interface DriverTemplates {
   ferryStartDone: string;
   ferryError: string;
   ferryRejectedOdoNudge: string;
+  // --- auto-nudge (ferry reminders) ---
+  ferryNudgeOpen: string;
+  ferryNudgeReturn: string;
+  // --- requester / trip notifications (mirrorToUser + in-app) ---
+  tripCompletedTitle: string;
+  tripCompletedBody: string;
+  driverNotedAdminTitle: string;
+  driverNotedAdminBody: string;
+  driverNotedRequesterTitle: string;
+  driverNotedRequesterBody: string;
+  carReadyRequesterTitle: string;
+  carReadyRequesterBody: string;
+  carReadyAdminTitle: string;
+  carReadyAdminBody: string;
+  carAvailableTitle: string;
+  carAvailableBody: string;
+  requesterArrivedTitle: string;
+  requesterArrivedBody: string;
+  noShowTitle: string;
+  noShowBody: string;
+  etaLateTitle: string;
+  etaLateBody: string;
+  etaMovedTitle: string;
+  etaMovedBody: string;
 }
 
 export const DRIVER_TEMPLATES_KEY = 'telegram.driver.templates';
@@ -216,6 +240,28 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   ferryStartDone: "✅ မှတ်တမ်းတင်ပြီး — {vehicleNo} · ထွက်ခွာ {km} km\nရုံးပြန်ရောက်ရင် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (/ferry ထပ်ရိုက်ဖို့ မလို)",
   ferryError: "⛔ {reason}",
   ferryRejectedOdoNudge: "⏳ <b>သတိပေးချက် — {vehicleNo}</b>\nသင့် odometer ဂဏန်း {km} ကို လက်မခံရပါ — {reason}။\nဒါကြောင့် ဖယ်ရီ ခရီးစဉ်ရဲ့ ဂဏန်း မမှတ်ရသေးပါ။\n\nမှန်သော ဂဏန်းကို ဒီ chat ထဲ ရိုက်ထည့်ပါ (ဓာတ်ပုံ ထပ်ပို့ရန် မလို)။\n(မလုပ်တော့ရင် /cancel — Administration က ဆက်လုပ်နိုင်ပါတယ်)",
+  ferryNudgeOpen: "⏳ ဖယ်ရီ ခရီးစဉ် မပြီးသေးပါ — {what}။ ဆက်ပို့ပါ သို့မဟုတ် /cancel ဖြင့် ပယ်ဖျက်ပါ။",
+  ferryNudgeReturn: "🏁 {vehicleNo} ဖြင့် ထွက်ထားတာ {hours} နာရီ ရှိပါပြီ — ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (/ferry ထပ်ရိုက်ဖို့ မလို)။",
+  tripCompletedTitle: "✅ Trip completed — {doc}",
+  tripCompletedBody: "Driver is back at office — the car request was closed automatically.",
+  driverNotedAdminTitle: "✓ {driverName} noted {doc}",
+  driverNotedAdminBody: "Driver acknowledged the car assignment.",
+  driverNotedRequesterTitle: "✓ Driver noted — {doc}",
+  driverNotedRequesterBody: "Driver {driverName} ({vehicleModel} · {vehicleNo}) acknowledged the trip and is on the way. Pickup: {pickup} → {destination}.",
+  carReadyRequesterTitle: "🚗 Car is ready — {doc}",
+  carReadyRequesterBody: "Driver {driverName} ({vehicleModel} · {vehicleNo}) is ready. Pickup: {pickup} → {destination}.",
+  carReadyAdminTitle: "🚦 {driverName} ready — {doc}",
+  carReadyAdminBody: "Driver reports the car is ready — the requester has been notified.",
+  carAvailableTitle: "🏁 Car available — {doc}",
+  carAvailableBody: "{driverName} is back at office — {vehicleNo} is available for the next trip.",
+  requesterArrivedTitle: "✅ Requester ရောက်ပြီ — {doc}",
+  requesterArrivedBody: "{who} က {minutes} မိနစ် တောင်းခံထားတာ → {arrivedTime} ရောက်တယ် ({verdict})",
+  noShowTitle: "⚠️ Requester မ‌လာဘူး — {doc}",
+  noShowBody: "{driverName} က {who} မ‌ရောက်ကြောင်း အသိပေးတယ်။",
+  etaLateTitle: "⏰ Requester {minutes} min late — {doc}",
+  etaLateBody: "{who} asked the driver to wait about {minutes} minutes.",
+  etaMovedTitle: "⏰ Requester moved the return ETA — {doc}",
+  etaMovedBody: "{who} expects the car back around {until}.",
 };
 
 /** One optional template field: only a non-empty string overrides the current text. */

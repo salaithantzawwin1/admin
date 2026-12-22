@@ -134,6 +134,28 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) ferryStartDone?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryError?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryRejectedOdoNudge?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryNudgeOpen?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryNudgeReturn?: string;
+  @IsOptional() @IsString() @MaxLength(2000) tripCompletedTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) tripCompletedBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) driverNotedAdminTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) driverNotedAdminBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) driverNotedRequesterTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) driverNotedRequesterBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carReadyRequesterTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carReadyRequesterBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carReadyAdminTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carReadyAdminBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carAvailableTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carAvailableBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) requesterArrivedTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) requesterArrivedBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) noShowTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) noShowBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) etaLateTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) etaLateBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) etaMovedTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) etaMovedBody?: string;
 }
 
 class TelegramConfigDto {

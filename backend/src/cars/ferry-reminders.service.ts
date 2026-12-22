@@ -143,7 +143,7 @@ export class FerryRemindersService {
     // minutes quiet, which is stricter.
     const what = trip.startOdoPhoto ? 'ဂဏန်း (km) သာ ကျန်သည်' : 'odometer ဓာတ်ပုံနှင့် ဂဏန်း ကျန်သည်';
     const ok = await this.telegram
-      .sendRaw(chatId, `⏳ ဖယ်ရီ ခရီးစဉ် မပြီးသေးပါ — ${what}။ ဆက်ပို့ပါ သို့မဟုတ် /cancel ဖြင့် ပယ်ဖျက်ပါ။`)
+      .sendRaw(chatId, fillTemplate((await this.driverTpl()).ferryNudgeOpen, { what }))
       .catch(() => false);
     if (!ok) return; // stays NULL → the next tick retries (R24)
     await this.prisma.ferryTrip
@@ -172,10 +172,7 @@ export class FerryRemindersService {
       if (!chatId) continue;
       const hours = Math.round((now.getTime() - trip.startedAt.getTime()) / 3_600_000);
       const ok = await this.telegram
-        .sendRaw(
-          chatId,
-          `🏁 ${escapeHtml(trip.vehicle?.vehicleNo ?? '—')} ဖြင့် ထွက်ထားတာ ${hours} နာရီ ရှိပါပြီ — ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (/ferry ထပ်ရိုက်ဖို့ မလို)။`,
-        )
+        .sendRaw(chatId, fillTemplate((await this.driverTpl()).ferryNudgeReturn, { vehicleNo: escapeHtml(trip.vehicle?.vehicleNo ?? '—'), hours }))
         .catch(() => false);
       if (!ok) continue; // stays NULL → the next tick retries (same rule as driverNudgeAt)
       await this.prisma.ferryTrip

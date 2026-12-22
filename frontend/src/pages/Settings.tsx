@@ -1026,13 +1026,63 @@ function AdminSettingsPage() {
         ] },
       ],
     },
+    {
+      group: 'Ferry auto-nudges',
+      hint: 'Messages the bot sends automatically for stalled ferry trips.',
+      subs: [
+        { sub: 'Nudges', fields: [
+          ['ferryNudgeOpen', 'Open trip nudge (photo/kilo missing)', 1],
+          ['ferryNudgeReturn', 'Return leg nudge (12 h, no return odo)', 1],
+        ] },
+      ],
+    },
+    {
+      group: 'Requester & trip notifications',
+      hint: 'Messages sent to the requester (and Administration) when a driver acts.',
+      subs: [
+        { sub: 'Trip completed', fields: [
+          ['tripCompletedTitle', 'Title', 1],
+          ['tripCompletedBody', 'Body', 1],
+        ] },
+        { sub: 'Driver noted', fields: [
+          ['driverNotedAdminTitle', 'Admin title', 1],
+          ['driverNotedAdminBody', 'Admin body', 1],
+          ['driverNotedRequesterTitle', 'Requester title', 1],
+          ['driverNotedRequesterBody', 'Requester body', 4],
+        ] },
+        { sub: 'Car ready', fields: [
+          ['carReadyRequesterTitle', 'Requester title', 1],
+          ['carReadyRequesterBody', 'Requester body', 4],
+          ['carReadyAdminTitle', 'Admin title', 1],
+          ['carReadyAdminBody', 'Admin body', 1],
+        ] },
+        { sub: 'Car available', fields: [
+          ['carAvailableTitle', 'Title', 1],
+          ['carAvailableBody', 'Body', 1],
+        ] },
+        { sub: 'Requester arrived', fields: [
+          ['requesterArrivedTitle', 'Title', 1],
+          ['requesterArrivedBody', 'Body', 4],
+        ] },
+        { sub: 'No-show', fields: [
+          ['noShowTitle', 'Title', 1],
+          ['noShowBody', 'Body', 1],
+        ] },
+        { sub: 'ETA', fields: [
+          ['etaLateTitle', 'Late title', 1],
+          ['etaLateBody', 'Late body', 1],
+          ['etaMovedTitle', 'Moved ETA title', 1],
+          ['etaMovedBody', 'Moved ETA body', 1],
+        ] },
+      ],
+    },
   ];
   // Start fully collapsed: open only the group / sub-group the admin needs.
   const [dmOpenGroups, setDmOpenGroups] = useState<Record<string, boolean>>({});
   const [dmOpenSubs, setDmOpenSubs] = useState<Record<string, boolean>>({});
   const [dmSearch, setDmSearch] = useState('');
   const [dmPreviewKey, setDmPreviewKey] = useState<string | null>(null);
-  const DRIVERSAMPLE: Record<string, string> = { time: '14:30', byWhom: 'Administration', commentPart: ' — test', docNumber: 'CAR-202612-0036', km: '342,429', stageAction: '"Ready"', reason: 'Return reading cannot be less', name: 'U Aung Kyaw', vehicleNo: 'YGN-1234', from: '342,423', to: '342,429', kmPart: ' (6 km)', timePart: '', hours: '3', stage: 'End', startKm: '342,423', lastReturnKm: '342,423', lastReturnDate: '2026-12-05' };
+  const DRIVERSAMPLE: Record<string, string> = { time: '14:30', byWhom: 'Administration', commentPart: ' — test', docNumber: 'CAR-202612-0036', doc: 'CAR-202612-0036', km: '342,429', stageAction: '"Ready"', reason: 'Return reading cannot be less', name: 'U Aung Kyaw', driverName: 'U Aung Kyaw', vehicleNo: 'YGN-1234', vehicleModel: 'Toyota Hiace', from: '342,423', to: '342,429', pickup: 'Office', destination: 'Airport', kmPart: ' (6 km)', timePart: '', hours: '3', stage: 'End', startKm: '342,423', lastReturnKm: '342,423', lastReturnDate: '2026-12-05', who: 'Daw Mya', minutes: '15', arrivedTime: '14:45', verdict: 'အချိန်မှန်', until: '15:00', what: 'odometer ဓာတ်ပုံနှင့် ဂဏန်း ကျန်သည်', arrivedAt: '' };
   const previewDriver = (key: string) => {
     const raw = tgCfg?.driverTemplates?.[key] ?? '';
     let out = raw;
