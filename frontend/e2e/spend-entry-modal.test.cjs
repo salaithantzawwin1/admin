@@ -584,6 +584,19 @@ async function main() {
       assert(resetStatus.includes('Enter an amount, or add stock from the store below.'), `footer status after reset: "${resetStatus}"`);
     });
 
+    await run('focus returns to opener after clean Escape close', async () => {
+      await openSpendPage();
+      await ev(`[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === '+ Add Spend Entry')?.focus()`);
+      await openModal();
+      await pressEscape();
+      await waitFor(`!${D}`, 'clean modal closes on Escape');
+      assert(!(await ev(`!!${ALERT}`)), 'clean modal showed a discard confirm');
+      await sleep(100);
+      const info = await ev(`({tag: document.activeElement?.tagName, text: (document.activeElement?.innerText || document.activeElement?.textContent || '').trim().slice(0,60), isBody: document.activeElement === document.body})`);
+      assert(!info.isBody, `focus on body after close: ${JSON.stringify(info)}`);
+      assert((info.text || '').includes('Add Spend Entry'), `focus not on opener: ${JSON.stringify(info)}`);
+    });
+
     await run('no uncaught page errors', async () => {
       assert(pageErrors.length === 0, pageErrors.join('\n'));
     });
