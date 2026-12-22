@@ -59,6 +59,10 @@ function makeEnv(opts: { perms?: string[] } = {}) {
   ]);
   const accounts = new Map<string, any>([['acc-1', { id: 'acc-1', name: 'Office supplies' }]]);
   const pettyCash: any[] = [];
+  const invoices = new Map<string, any>();
+  const users = new Map<string, any>([
+    ['u-1', { id: 'u-1', username: 'admin1', fullName: 'Admin One' }],
+  ]);
   const fills: any[] = [];
   const audits: any[] = [];
   let seq = 0;
@@ -96,12 +100,26 @@ function makeEnv(opts: { perms?: string[] } = {}) {
           (new Date(b.expenseDate).getTime() - new Date(a.expenseDate).getTime()) ||
           (new Date(b.createdAt ?? 0).getTime() - new Date(a.createdAt ?? 0).getTime()));
         const out = take ? sorted.slice(0, take) : sorted;
-        return include?.pettyCash
-          ? out.map((r) => ({
-              ...r,
-              pettyCash: r.pettyCashId ? (pettyCash.find((p) => p.id === r.pettyCashId) ?? null) : null,
-            }))
-          : out;
+        return out.map((r) => {
+          if (!include?.pettyCash && !include?.createdBy) return r;
+          const pc = r.pettyCashId ? pettyCash.find((p) => p.id === r.pettyCashId) ?? null : null;
+          return {
+            ...r,
+            ...(include?.createdBy ? { createdBy: users.get(r.createdById) ?? null } : {}),
+            ...(include?.pettyCash
+              ? {
+                  pettyCash: pc
+                    ? {
+                        ...pc,
+                        ...(include?.pettyCash?.select?.invoice && pc.invoiceId
+                          ? { invoice: invoices.get(pc.invoiceId) ?? null }
+                          : {}),
+                      }
+                    : null,
+                }
+              : {}),
+          };
+        });
       },
       findUnique: async ({ where, include }: any) => {
         const row = fills.find((f) => f.id === where.id) ?? null;
@@ -172,7 +190,7 @@ function makeEnv(opts: { perms?: string[] } = {}) {
     undefined, // vehiclePhotos
     numbering,
   );
-  return { prisma, vehicles, pettyCash, fills, audits, audit, txDepth: () => txDepth, spending, fleet };
+  return { prisma, vehicles, pettyCash, invoices, users, fills, audits, audit, txDepth: () => txDepth, spending, fleet };
 }
 
 (async () => {
@@ -293,6 +311,26 @@ function makeEnv(opts: { perms?: string[] } = {}) {
     const modalRow = modal.fills.find((f: any) => f.amount === 50400);
     assert.ok(modalRow && modalRow.pettyCash, 'vehicle fuel modal list carries the linked PC row');
     assert.strictEqual(modalRow.pettyCash.id, env.pettyCash[0].id);
+  });
+
+  await test('Q1: per-vehicle repairs return the linked invoice and recorded-by user', async () => {
+    const env = makeEnv();
+    await env.spending.create({
+      date: '2026-12-16', amount: 88000, paidFrom: 'PETTY_CASH',
+      repair: { vehicleId: 'v-1' },
+    }, ACTOR);
+    const inv = { id: 'inv-1', invoiceNumber: 'INV-202612-0003', supplierInvoiceNumber: 'SUP-Q1' };
+    env.invoices.set(inv.id, inv);
+    env.pettyCash[0].invoiceId = inv.id;
+    const out = await env.fleet.listVehicleRepairs('v-1');
+    assert.strictEqual(out.repairs.length, 1, 'one repair for the vehicle');
+    const row = out.repairs[0];
+    assert.ok(row.pettyCash, 'repair carries its linked petty-cash row');
+    assert.strictEqual(row.pettyCash.id, env.pettyCash[0].id);
+    assert.strictEqual(row.pettyCash.code, env.pettyCash[0].code);
+    assert.deepStrictEqual(row.pettyCash.invoice, inv, 'linked supplier invoice is returned');
+    assert.strictEqual(row.recordedBy, 'Admin One', 'recordedBy resolves from the creator');
+    assert.strictEqual(row.recordedById, 'u-1');
   });
 
   // ---------------------------------------------------------- Fleet (path 2)
