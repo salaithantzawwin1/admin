@@ -28,7 +28,20 @@ if [ -z "${ROLLBACK_COMMIT:-}" ]; then
   echo "         ROLLBACK_COMMIT=${CURRENT_PROD_COMMIT:-<previous-good-commit>} bash scripts/server/deploy-prod.sh"
   exit 1
 fi
-echo "   rollback target (ROLLBACK_COMMIT): $ROLLBACK_COMMIT"
+# The rollback target must be a real commit in this repo, not just a string.
+# A typo or a sha from another repo would only surface after the deploy broke.
+if ! printf '%s' "$ROLLBACK_COMMIT" | grep -Eq '^[0-9a-fA-F]{4,40}$'; then
+  echo "ERROR: ROLLBACK_COMMIT is not a git commit hash: $ROLLBACK_COMMIT — production deploy stopped before pull, build or restart."
+  echo "       Give the full or short sha of a known-good commit (git log --oneline -10)."
+  exit 1
+fi
+ROLLBACK_SHA="$(git rev-parse --verify --quiet "${ROLLBACK_COMMIT}^{commit}" 2>/dev/null || true)"
+if [ -z "$ROLLBACK_SHA" ]; then
+  echo "ERROR: git commit not found: $ROLLBACK_COMMIT — production deploy stopped before pull, build or restart."
+  echo "       Check the sha in this repo: git log --oneline -10"
+  exit 1
+fi
+echo "   rollback target (ROLLBACK_COMMIT): $ROLLBACK_COMMIT ($ROLLBACK_SHA)"
 
 echo "== 1. Pre-flight =="
 test -f .env.prod || { echo "ERROR: .env.prod missing in $DIR — create it (see env/)"; exit 1; }
