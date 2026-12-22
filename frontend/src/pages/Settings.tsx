@@ -963,6 +963,11 @@ function AdminSettingsPage() {
           ['etaChooseToast', 'ETA: choose a time toast', 1],
           ['etaTypeTimeToast', 'ETA: type the time toast', 1],
         ] },
+        { sub: 'Return-ETA card buttons', fields: [
+          ['retaMinutes30', 'Return ETA: +30 minutes', 1],
+          ['retaMinutes60', 'Return ETA: +1 hour', 1],
+          ['retaMinutes120', 'Return ETA: +2 hours', 1],
+        ] },
       ],
     },
     {

@@ -91,6 +91,9 @@ export interface DriverTemplates {
   etaMinutes30: string;
   etaMinutes60: string;
   etaMinutes180: string;
+  retaMinutes30: string;
+  retaMinutes60: string;
+  retaMinutes120: string;
   etaCustomButton: string;
   etaCustomPrompt: string;
   etaChooseToast: string;
@@ -226,6 +229,9 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   etaMinutes30: "+30 မိနစ်",
   etaMinutes60: "+1 နာရီ",
   etaMinutes180: "+3 နာရီ",
+  retaMinutes30: "⏰ +၃၀ မိနစ်",
+  retaMinutes60: "⏰ +၁ နာရီ",
+  retaMinutes120: "⏰ +၂ နာရီ",
   etaCustomButton: "✏️ အချိန်ကိုယ်တိုင်ရေး",
   etaCustomPrompt: "✏️ ပြန်ရောက်မယ့် အချိန်ကို ရေးပါ — (ဥပမာ: 15:30 သို့မဟုတ် 3:30pm)",
   etaChooseToast: "နောက်ကျမည့် အချိန်ကို ရွေးပါ",

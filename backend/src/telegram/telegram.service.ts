@@ -2899,6 +2899,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (a.requesterEtaCardSentAt) return false;
     const plannedEnd = a.request.carRequest ? new Date(a.request.carRequest.endDate) : null;
     const eta = a.estimatedReturnAt ? new Date(a.estimatedReturnAt) : plannedEnd;
+    const tpl = await this.driverTemplates();
     return this.call('sendMessage', {
       chat_id: chatId,
       text: [
@@ -2915,9 +2916,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       reply_markup: {
         inline_keyboard: [
           [
-            { text: '⏰ +၃၀ မိနစ်', callback_data: `reta:30:${a.id}` },
-            { text: '⏰ +၁ နာရီ', callback_data: `reta:60:${a.id}` },
-            { text: '⏰ +၂ နာရီ', callback_data: `reta:120:${a.id}` },
+            { text: tpl.retaMinutes30, callback_data: `reta:30:${a.id}` },
+            { text: tpl.retaMinutes60, callback_data: `reta:60:${a.id}` },
+            { text: tpl.retaMinutes120, callback_data: `reta:120:${a.id}` },
           ],
           [{ text: '✏️ အချိန်ကိုယ်တိုင်ရေး', callback_data: `retacustom:${a.id}` }],
         ],

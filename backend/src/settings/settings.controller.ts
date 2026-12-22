@@ -102,6 +102,9 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) etaMinutes30?: string;
   @IsOptional() @IsString() @MaxLength(2000) etaMinutes60?: string;
   @IsOptional() @IsString() @MaxLength(2000) etaMinutes180?: string;
+  @IsOptional() @IsString() @MaxLength(2000) retaMinutes30?: string;
+  @IsOptional() @IsString() @MaxLength(2000) retaMinutes60?: string;
+  @IsOptional() @IsString() @MaxLength(2000) retaMinutes120?: string;
   @IsOptional() @IsString() @MaxLength(2000) etaCustomButton?: string;
   @IsOptional() @IsString() @MaxLength(2000) etaCustomPrompt?: string;
   @IsOptional() @IsString() @MaxLength(2000) etaChooseToast?: string;
