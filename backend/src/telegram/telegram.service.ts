@@ -2036,7 +2036,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (pending.stage === 'READY') {
         const readyText = gateOk
           ? fillTemplate(tpl.recordSuccessReady, { km: km.toLocaleString() })
-          : '⚠️ Odometer မှတ်တမ်းတင်ပြီး — ဒါပေမယ့် Ready မမှတ်ရသေးပါ။ Requester ဆီကို Ready မပို့သေးပါ။ Administration ကို အကြောင်းကြားပါ။';
+          : tpl.toastOdoReadyPartial;
         await this.editCallbackMessage(chatId, callbackId, readyText);
       } else {
         await this.editCallbackMessage(chatId, callbackId, fillTemplate(tpl.confirmRecorded, { km: km.toLocaleString() }));
@@ -2458,7 +2458,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (pending.stage === 'READY' && !gateOk) {
         await this.call('sendMessage', {
           chat_id: chatId,
-          text: '⚠️ Odometer မှတ်တမ်းတင်ပြီး — ဒါပေမယ့် Ready မမှတ်ရသေးပါ။ Requester ဆီကို Ready မပို့သေးပါ။ Administration ကို အကြောင်းကြားပါ။',
+          text: (await this.driverTemplates()).toastOdoReadyPartial,
         });
         return;
       }
@@ -3753,7 +3753,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const tpl = await this.driverTemplates();
     const [, assignmentId] = data.split(':');
     if (!assignmentId) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastInvalidRequest });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastInvalidRequest });
       return;
     }
     const a = await this.prisma.carAssignment.findUnique({
@@ -3771,26 +3771,26 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       },
     });
     if (!a) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခရီးစဉ် တာဝန်ပေးမှု မ‌တွေ့ပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastAssignmentNotFound });
       return;
     }
     // security: only the driver of THIS trip (their bound chat) may stamp it
     if (!a.driver?.telegramChatId || a.driver.telegramChatId !== fromChatId) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastNoPermission });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastNoPermission });
       return;
     }
     if (a.releasedAt || a.driverBackAtOfficeAt || a.request.status !== 'IN_PROGRESS') {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastTripFinished });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastTripFinished });
       return;
     }
     // no ⏰ ask → nobody was waiting on a promise, so there is nothing to record
     if (!a.requesterDelayUntil) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ဒီခရီးစဉ်မှာ စောင့်ခိုင်းမှု မ‌ရှိပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastNoDelayAsk });
       return;
     }
     if (a.requesterArrivedAt) {
       if (tappedMessageId) await this.sendAssignment(a.id, true).catch(() => undefined);
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: '✅ မှတ်တမ်းတင်ပြီးသား' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastAlreadyRecorded });
       return;
     }
     const arrivedAt = new Date();
@@ -3872,7 +3872,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const tpl = await this.driverTemplates();
     const [, assignmentId] = data.split(':');
     if (!assignmentId) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastInvalidRequest });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastInvalidRequest });
       return;
     }
     const a = await this.prisma.carAssignment.findUnique({
@@ -3892,21 +3892,21 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       },
     });
     if (!a) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ခရီးစဉ် တာဝန်ပေးမှု မ‌တွေ့ပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastAssignmentNotFound });
       return;
     }
     // security: only the driver of THIS trip (their bound chat) may report it
     if (!a.driver?.telegramChatId || a.driver.telegramChatId !== fromChatId) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastNoPermission });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastNoPermission });
       return;
     }
     if (a.releasedAt || a.driverBackAtOfficeAt || a.request.status !== 'IN_PROGRESS') {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastTripFinished });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastTripFinished });
       return;
     }
     // a no-show only means something while somebody is actually being waited for
     if (!a.requesterDelayUntil) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'ဒီခရီးစဉ်မှာ စောင့်ခိုင်းမှု မ‌ရှိပါ' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastNoDelayAsk });
       return;
     }
     const until = a.requesterDelayUntil;
@@ -4016,11 +4016,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * STARTED trip and the extend-only rule.
    */
   private async handleRequesterEta(data: string, fromChatId: string, callbackId: string): Promise<void> {
+    const tpl = await this.driverTemplates();
     const custom = data.startsWith('retacustom:');
     const assignmentId = custom ? data.slice('retacustom:'.length) : data.split(':')[2];
     const minutes = custom ? null : Number(data.split(':')[1]);
     if (!assignmentId || (!custom && (!Number.isFinite(minutes) || (minutes as number) <= 0))) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastInvalidRequest });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastInvalidRequest });
       return;
     }
     const a = await this.prisma.carAssignment.findUnique({
@@ -4028,11 +4029,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       select: { requestId: true, request: { select: { requesterId: true, requester: { select: { fullName: true, telegramChatId: true } } } } },
     });
     if (!a) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastAssignmentNotFound });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastAssignmentNotFound });
       return;
     }
     if (!a.request.requester.telegramChatId || a.request.requester.telegramChatId !== fromChatId) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastNoPermission });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastNoPermission });
       return;
     }
     if (custom) {
@@ -4040,9 +4041,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       setTimeout(() => this.pendingRequesterEta.delete(fromChatId), 10 * 60_000).unref?.();
       await this.call('sendMessage', {
         chat_id: fromChatId,
-        text: '✏️ ပြန်ရောက်မယ့် အချိန်ကို ရေးပါ — (ဥပမာ: 15:30 သို့မဟုတ် 3:30pm၊ မိနစ်: 45)',
+        text: tpl.toastEtaPrompt,
       });
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastEnterTime });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastEnterTime });
       return;
     }
     try {
@@ -4052,14 +4053,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         { userId: a.request.requesterId, username: a.request.requester.fullName },
         'telegram',
       );
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastEtaMovedDone });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastEtaMovedDone });
       await this.call('sendMessage', {
         chat_id: fromChatId,
         text: `⏰ <b>ပြန်ရောက်ချိန် ရွှေ့ပြီး — ${escapeHtml(docNumber)}</b>\n🕒 ခန့်မှန်း ပြန်ရောက်ချိန်: <b>${fmtTime(estimatedReturnAt)}</b>\n· Driver နှင့် Administration ကို အသိပေးပြီးပါပြီ`,
         parse_mode: 'HTML',
       }).catch(() => undefined);
     } catch (e) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: this.etaErrorText(e, await this.driverTemplates()) });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: this.etaErrorText(e, tpl) });
     }
   }
 
@@ -4074,7 +4075,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (!parsed) {
       await this.call('sendMessage', {
         chat_id: fromChatId,
-        text: '❌ အချိန်မထောက်ခံပါ — 15:30 / 3:30pm သို့မဟုတ် မိနစ် (45) လိုမျိုး ရေးပါ။',
+        text: (await this.driverTemplates()).toastEtaInvalid,
       }).catch(() => undefined);
       return;
     }
