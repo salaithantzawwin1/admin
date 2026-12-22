@@ -158,10 +158,11 @@ export default function Spending() {
   const [result, setResult] = useState<SpendResult | null>(null);
   const [linkError, setLinkError] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
-  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [amountTouched, setAmountTouched] = useState(false);
   const [preset, setPreset] = useState<PresetId>('general');
   const [supplierId, setSupplierId] = useState('');
   const [supplierOpen, setSupplierOpen] = useState(false);
+  const [supplierActive, setSupplierActive] = useState(0);
   const [suppliers, setSuppliers] = useState<SupplierOption[]>([]);
   const [invoiceId, setInvoiceId] = useState('');
   const [bills, setBills] = useState<BillOption[]>([]);
@@ -199,6 +200,7 @@ export default function Spending() {
   // P2-4: vehicle picker filter — active (not out-of-service) vehicles by default
   const [vehicleQuery, setVehicleQuery] = useState('');
   const [vehicleOpen, setVehicleOpen] = useState(false);
+  const [vehicleActive, setVehicleActive] = useState(0);
   const [showOutOfService, setShowOutOfService] = useState(false);
   const [clearConfirm, setClearConfirm] = useState(false);
 
@@ -320,6 +322,15 @@ export default function Spending() {
   const vehicleLabel = (v: VehicleOption) => `${v.vehicleNo} · ${v.brandModel}${v.status === 'OUT_OF_SERVICE' ? ' (out of service)' : ''}`;
   const supplierNeedle = form.payee.trim().toLowerCase();
   const supplierMatches = suppliers.filter((s) => !supplierNeedle || s.name.toLowerCase().includes(supplierNeedle)).slice(0, 8);
+  const supplierActiveIndex = supplierOpen && supplierMatches.length > 0
+    ? Math.min(Math.max(supplierActive, 0), supplierMatches.length - 1)
+    : -1;
+  const pickSupplier = (s: SupplierOption) => {
+    setSupplierId(s.id);
+    setForm((f) => ({ ...f, payee: s.name }));
+    setSupplierOpen(false);
+    setSupplierActive(0);
+  };
   // P2-4: active vehicles first, with a text filter; the chosen one stays visible
   const outOfServiceCount = vehicles.filter((v) => v.status === 'OUT_OF_SERVICE').length;
   const vehicleNeedle = vehicleQuery.trim().toLowerCase();
@@ -328,6 +339,15 @@ export default function Spending() {
     if (!vehicleNeedle || v.id === form.vehicleId) return true;
     return `${v.vehicleNo} ${v.brandModel}`.toLowerCase().includes(vehicleNeedle);
   });
+  const vehicleActiveIndex = vehicleOpen && vehicleMatches.length > 0
+    ? Math.min(Math.max(vehicleActive, 0), vehicleMatches.length - 1)
+    : -1;
+  const pickVehicle = (v: VehicleOption) => {
+    setForm((f) => ({ ...f, vehicleId: v.id }));
+    setVehicleQuery(vehicleLabel(v));
+    setVehicleOpen(false);
+    setVehicleActive(0);
+  };
   const asset = assets.find((a) => a.id === form.assetId) ?? null;
   const purchaseTotal = purchaseLines.reduce((s, l) => s + Number(l.unitPrice) * l.quantity, 0);
   const pickedBill = invoiceId ? bills.find((b) => b.id === invoiceId) : undefined;
@@ -412,6 +432,10 @@ export default function Spending() {
       litres: '',
       odometerKm: '',
     }));
+    setVehicleQuery('');
+    setVehicleOpen(false);
+    setVehicleActive(0);
+    setShowOutOfService(false);
   };
 
   const resetForm = () => {
@@ -421,12 +445,14 @@ export default function Spending() {
     setPurchaseLines([]);
     setSupplierId('');
     setSupplierOpen(false);
+    setSupplierActive(0);
     setInvoiceId('');
     setVehicleQuery('');
     setVehicleOpen(false);
+    setVehicleActive(0);
     setShowOutOfService(false);
     setClearConfirm(false);
-    setTouched({});
+    setAmountTouched(false);
     setError('');
   };
 
@@ -544,23 +570,19 @@ export default function Spending() {
 
   // Field-level validation — each message is shown under its own field.
   const dateError = !form.date ? 'Pick the date.' : '';
-  const amountInvalid = !usingStock && !usingPurchase && !(amount > 0);
-  const amountError = amountInvalid && (form.amount !== '' || touched.amount)
-    ? (form.amount === '' ? 'Enter the amount spent.' : 'Amount must be more than 0.')
+  const amountError = !usingStock && !usingPurchase && amountTouched && !(amount > 0)
+    ? 'Amount must be more than 0.'
     : '';
   const vehicleError = logVehicleExpense && !form.vehicleId ? 'Pick the vehicle to continue.' : '';
   const litresError = logFuel && form.litres !== '' && (!Number.isFinite(litres) || litres <= 0)
     ? 'Litres must be more than 0.'
     : '';
-  const odometerInvalid = logVehicleExpense && typedOdometer != null && (!Number.isInteger(typedOdometer) || typedOdometer < 0);
-  const odometerError = odometerInvalid
-    ? 'Enter a whole number of kilometres, 0 or more.'
-    : odometerBlocked
-      ? `Lower than the last fuel fill (${lastFill?.odometerKm.toLocaleString()} km on ${lastFillDay}). Record spend is blocked until the reading is at least that.`
-      : '';
+  const odometerError = odometerBlocked
+    ? `Lower than the last fuel fill (${lastFill?.odometerKm.toLocaleString()} km on ${lastFillDay}). Record spend is blocked until the reading is at least that.`
+    : '';
   const assetError = usingStock && !form.assetId ? 'Pick the asset these items go to.' : '';
 
-  const ready = !!form.date && !odometerInvalid
+  const ready = !!form.date
     && (logVehicleExpense
       ? !!form.vehicleId && amount > 0
       : form.assetId
@@ -568,18 +590,14 @@ export default function Spending() {
         : !usingStock && amount > 0)
     && !invoiceOver && !odometerBlocked;
 
-  /** Why Record spend is still disabled — one plain sentence, shown next to the button. */
+  /** Why Record spend is still disabled — field errors speak for themselves. */
+  const hasFieldError = !!dateError || !!amountError || !!vehicleError || !!litresError || !!odometerError || !!assetError || invoiceOver;
   const missing = !ready
-    ? !form.date ? 'Pick the date.'
-      : odometerInvalid ? 'Fix the odometer reading.'
-        : logVehicleExpense
-          ? !form.vehicleId ? 'Pick the vehicle to continue.'
-            : !(amount > 0) ? 'Enter the amount spent.'
-              : odometerBlocked ? 'Odometer is lower than the last fuel fill.'
-                : ''
-          : usingStock && !form.assetId
-            ? 'Pick an asset — stock can only be issued to one.'
-            : 'Enter an amount, or add stock from the store below.'
+    ? hasFieldError
+      ? 'Complete the highlighted fields.'
+      : logVehicleExpense
+        ? 'Enter the amount spent.'
+        : 'Enter an amount, or add stock from the store below.'
     : '';
 
   // Unsaved-data check for the shared Modal discard guard (covers presets and line lists too).
@@ -587,7 +605,7 @@ export default function Spending() {
   const formHasData = modalOpen && (
     Object.keys(empty).some((k) => String((form as Record<string, unknown>)[k] ?? '') !== String((empty as Record<string, unknown>)[k] ?? '')) ||
     preset !== 'general' || stockLines.length > 0 || purchaseLines.length > 0 ||
-    supplierId !== '' || invoiceId !== '' || vehicleQuery.trim() !== '' || showOutOfService ||
+    supplierId !== '' || invoiceId !== '' ||
     buy.itemId !== '' || buy.quantity !== 1 || buy.unitPrice !== '' ||
     pick.itemId !== '' || pick.quantity !== 1
   );
@@ -949,7 +967,6 @@ export default function Spending() {
                     type="button"
                     disabled={unavailable}
                     aria-pressed={preset === p.id}
-                    data-dirty=""
                     title={unavailable ? 'Needs fleet read rights and at least one vehicle on file.' : undefined}
                     onClick={() => applyPreset(p.id)}
                     className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${unavailable ? 'cursor-not-allowed border-gray-200 bg-gray-50 text-gray-300' : preset === p.id ? 'border-gold/70 bg-gold/10 text-gray-900' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
@@ -993,15 +1010,54 @@ export default function Spending() {
                 aria-expanded={supplierOpen}
                 aria-controls="spend-supplier-list"
                 aria-autocomplete="list"
+                aria-haspopup="listbox"
+                aria-activedescendant={supplierActiveIndex >= 0 ? `spend-supplier-opt-${supplierMatches[supplierActiveIndex].id}` : undefined}
                 autoComplete="off"
                 value={form.payee}
                 placeholder="Supplier / person"
-                onFocus={() => { if (canPickSupplier && suppliers.length > 0) setSupplierOpen(true); }}
-                onKeyDown={(e) => { if (e.key === 'Escape' && supplierOpen) { e.stopPropagation(); e.preventDefault(); setSupplierOpen(false); } }}
+                onFocus={() => {
+                  if (canPickSupplier && suppliers.length > 0) {
+                    setSupplierOpen(true);
+                    setSupplierActive(0);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && supplierOpen) {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    setSupplierOpen(false);
+                    return;
+                  }
+                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    if (!supplierOpen) {
+                      if (canPickSupplier && suppliers.length > 0) {
+                        e.preventDefault();
+                        setSupplierOpen(true);
+                        setSupplierActive(e.key === 'ArrowDown' ? 0 : Math.max(supplierMatches.length - 1, 0));
+                      }
+                      return;
+                    }
+                    e.preventDefault();
+                    if (supplierMatches.length === 0) return;
+                    setSupplierActive((i) => {
+                      const cur = Math.min(Math.max(i, 0), supplierMatches.length - 1);
+                      return e.key === 'ArrowDown'
+                        ? (cur + 1) % supplierMatches.length
+                        : (cur - 1 + supplierMatches.length) % supplierMatches.length;
+                    });
+                    return;
+                  }
+                  if (e.key === 'Enter' && supplierActiveIndex >= 0) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    pickSupplier(supplierMatches[supplierActiveIndex]);
+                  }
+                }}
                 onChange={(e) => {
                   const val = e.target.value;
                   setForm((f) => ({ ...f, payee: val }));
-                  setSupplierOpen(true);
+                  setSupplierOpen(canPickSupplier && suppliers.length > 0);
+                  setSupplierActive(0);
                   if (supplierId) {
                     const chosen = suppliers.find((x) => x.id === supplierId);
                     if (!chosen || chosen.name !== val) setSupplierId('');
@@ -1012,19 +1068,18 @@ export default function Spending() {
                 <div id="spend-supplier-list" role="listbox" className="absolute left-0 right-0 top-full z-20 mt-1 max-h-48 overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg divide-y divide-gray-100">
                   {supplierMatches.length === 0 ? (
                     <div className="px-3 py-2 text-xs text-gray-600">No supplier matches. Keep typing to use this name.</div>
-                  ) : supplierMatches.map((s) => (
+                  ) : supplierMatches.map((s, i) => (
                     <button
                       key={s.id}
+                      id={`spend-supplier-opt-${s.id}`}
                       type="button"
                       role="option"
+                      tabIndex={-1}
                       aria-selected={supplierId === s.id}
                       onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        setSupplierId(s.id);
-                        setForm((f) => ({ ...f, payee: s.name }));
-                        setSupplierOpen(false);
-                      }}
-                      className={`w-full text-left px-3 py-2 text-sm hover:bg-yellow-50 ${supplierId === s.id ? 'bg-yellow-50 font-medium' : ''}`}
+                      onMouseEnter={() => setSupplierActive(i)}
+                      onClick={() => pickSupplier(s)}
+                      className={`w-full text-left px-3 py-2 text-sm hover:bg-yellow-50 ${supplierActiveIndex === i || supplierId === s.id ? 'bg-yellow-50' : ''} ${supplierId === s.id ? 'font-medium' : ''}`}
                     >
                       {s.name}
                     </button>
@@ -1051,7 +1106,7 @@ export default function Spending() {
                 value={form.amount === '' ? null : amount}
                 disabled={usingStock}
                 error={amountError || undefined}
-                onBlur={() => setTouched((t) => ({ ...t, amount: true }))}
+                onBlur={() => setAmountTouched(true)}
                 onChange={(n) => setForm({ ...form, amount: String(n) })}
                 placeholder={usingStock ? 'stock, not money' : usingPurchase ? 'optional — lines price it' : '0'}
               />
@@ -1154,15 +1209,52 @@ export default function Spending() {
                     aria-expanded={vehicleOpen}
                     aria-controls="spend-vehicle-list"
                     aria-autocomplete="list"
+                    aria-haspopup="listbox"
+                    aria-activedescendant={vehicleActiveIndex >= 0 ? `spend-vehicle-opt-${vehicleMatches[vehicleActiveIndex].id}` : undefined}
                     autoComplete="off"
                     placeholder="Search vehicle no or model…"
                     value={vehicleQuery}
-                    onFocus={(e) => { setVehicleOpen(true); if (form.vehicleId) e.currentTarget.select(); }}
-                    onKeyDown={(e) => { if (e.key === 'Escape' && vehicleOpen) { e.stopPropagation(); e.preventDefault(); setVehicleOpen(false); } }}
+                    onFocus={(e) => {
+                      setVehicleOpen(true);
+                      const selectedIndex = vehicleMatches.findIndex((v) => v.id === form.vehicleId);
+                      setVehicleActive(selectedIndex >= 0 ? selectedIndex : 0);
+                      if (form.vehicleId) e.currentTarget.select();
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape' && vehicleOpen) {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        setVehicleOpen(false);
+                        return;
+                      }
+                      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                        if (!vehicleOpen) {
+                          e.preventDefault();
+                          setVehicleOpen(true);
+                          setVehicleActive(e.key === 'ArrowDown' ? 0 : Math.max(vehicleMatches.length - 1, 0));
+                          return;
+                        }
+                        e.preventDefault();
+                        if (vehicleMatches.length === 0) return;
+                        setVehicleActive((i) => {
+                          const cur = Math.min(Math.max(i, 0), vehicleMatches.length - 1);
+                          return e.key === 'ArrowDown'
+                            ? (cur + 1) % vehicleMatches.length
+                            : (cur - 1 + vehicleMatches.length) % vehicleMatches.length;
+                        });
+                        return;
+                      }
+                      if (e.key === 'Enter' && vehicleActiveIndex >= 0) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        pickVehicle(vehicleMatches[vehicleActiveIndex]);
+                      }
+                    }}
                     onChange={(e) => {
                       const val = e.target.value;
                       setVehicleQuery(val);
                       setVehicleOpen(true);
+                      setVehicleActive(0);
                       if (form.vehicleId && val !== (vehicle ? vehicleLabel(vehicle) : '')) {
                         setForm({ ...form, vehicleId: '' });
                       }
@@ -1173,19 +1265,18 @@ export default function Spending() {
                     <div id="spend-vehicle-list" role="listbox" className="absolute left-0 right-0 top-full z-20 mt-1 max-h-48 overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg divide-y divide-gray-100">
                       {vehicleMatches.length === 0 ? (
                         <div className="px-3 py-2 text-xs text-amber-700">No vehicle matches “{vehicleQuery.trim()}”.</div>
-                      ) : vehicleMatches.map((v) => (
+                      ) : vehicleMatches.map((v, i) => (
                         <button
                           key={v.id}
+                          id={`spend-vehicle-opt-${v.id}`}
                           type="button"
                           role="option"
+                          tabIndex={-1}
                           aria-selected={form.vehicleId === v.id}
                           onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => {
-                            setForm({ ...form, vehicleId: v.id });
-                            setVehicleQuery(vehicleLabel(v));
-                            setVehicleOpen(false);
-                          }}
-                          className={`w-full text-left px-3 py-2 text-sm hover:bg-yellow-50 ${form.vehicleId === v.id ? 'bg-yellow-50 font-medium' : ''}`}
+                          onMouseEnter={() => setVehicleActive(i)}
+                          onClick={() => pickVehicle(v)}
+                          className={`w-full text-left px-3 py-2 text-sm hover:bg-yellow-50 ${vehicleActiveIndex === i || form.vehicleId === v.id ? 'bg-yellow-50' : ''} ${form.vehicleId === v.id ? 'font-medium' : ''}`}
                         >
                           {vehicleLabel(v)}
                         </button>
@@ -1295,7 +1386,7 @@ export default function Spending() {
           )}
 
           {/* bought into the store */}
-          {canStockRead && preset === 'purchase' && (
+          {preset === 'purchase' && (
             <div className="mt-5">
               <p className="text-sm font-medium text-gray-700">
                 Bought into the store{' '}
@@ -1359,7 +1450,7 @@ export default function Spending() {
           )}
 
           {/* stock taken from the store */}
-          {canStockRead && preset === 'issue' && (
+          {preset === 'issue' && (
             <div className="mt-5">
               <p className="text-sm font-medium text-gray-700">
                 Stock taken from the store{' '}

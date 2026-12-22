@@ -1,4 +1,5 @@
 import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { ConfirmPanel } from './ConfirmPanel';
 
 /** Lock body scroll while `active`. */
 export function useScrollLock(active: boolean) {
@@ -9,30 +10,40 @@ export function useScrollLock(active: boolean) {
   }, [active]);
 }
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function focusablesIn(root: HTMLElement) {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => el.offsetParent !== null);
+}
+
 /**
  * Trap Tab focus inside `ref` while `active` (a11y): Tab/Shift+Tab cycle
  * through focusable children; on open, focus moves to the first one.
+ * `suspended` pauses the Tab listener (e.g. while a nested alertdialog owns
+ * focus) without moving or restoring focus.
  */
-export function useFocusTrap<T extends HTMLElement>(active: boolean) {
+export function useFocusTrap<T extends HTMLElement>(active: boolean, suspended = false) {
   const ref = useRef<T | null>(null);
 
   useEffect(() => {
     if (!active || !ref.current) return;
     const root = ref.current;
     const previouslyFocused = document.activeElement as HTMLElement | null;
-
-    const selector =
-      'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-    const focusables = () => Array.from(root.querySelectorAll<HTMLElement>(selector)).filter((el) => el.offsetParent !== null);
-
-    // move focus into the dialog on open
-    const first = focusables()[0];
+    const first = focusablesIn(root)[0];
     (first ?? root).focus();
+    return () => {
+      // restore focus to what the user was doing (a11y)
+      previouslyFocused?.focus?.();
+    };
+  }, [active]);
 
+  useEffect(() => {
+    if (!active || suspended || !ref.current) return;
+    const root = ref.current;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Tab') return;
-      const list = focusables();
+      const list = focusablesIn(root);
       if (list.length === 0) return;
       const firstEl = list[0];
       const lastEl = list[list.length - 1];
@@ -45,14 +56,9 @@ export function useFocusTrap<T extends HTMLElement>(active: boolean) {
         firstEl.focus();
       }
     };
-
     root.addEventListener('keydown', onKey);
-    return () => {
-      root.removeEventListener('keydown', onKey);
-      // restore focus to what the user was doing (a11y)
-      previouslyFocused?.focus?.();
-    };
-  }, [active]);
+    return () => root.removeEventListener('keydown', onKey);
+  }, [active, suspended]);
 
   return ref;
 }
@@ -98,14 +104,13 @@ export function Modal({
   backdropClassName?: string;
 }) {
   useScrollLock(true);
-  const trapRef = useFocusTrap<HTMLDivElement>(true);
-  const dialogRef = useRef<HTMLDivElement | null>(null);
-  const resizeCleanup = useRef<(() => void) | null>(null);
   const [dirtyLocal, setDirtyLocal] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const trapRef = useFocusTrap<HTMLDivElement>(true, confirmDiscard);
+  const discardTrapRef = useFocusTrap<HTMLDivElement>(confirmDiscard);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const resizeCleanup = useRef<(() => void) | null>(null);
   const isDirty = dirty ?? dirtyLocal;
-  const keepEditRef = useRef<HTMLButtonElement | null>(null);
-  const beforeConfirmRef = useRef<HTMLElement | null>(null);
 
   // A drag must not leave window listeners behind if the dialog closes mid-drag.
   useEffect(() => () => resizeCleanup.current?.(), []);
@@ -128,7 +133,7 @@ export function Modal({
       if (!(target instanceof Element)) return false;
       // Button/chip/toggle choices are state too (preset chips, aria-pressed,
       // switches, radios, custom checkboxes) — plain action buttons are not.
-      const choice = target.closest('[aria-pressed], [aria-checked], [role="switch"], [role="checkbox"], [role="radio"], [data-dirty]');
+      const choice = target.closest('[aria-pressed], [aria-checked], [role="switch"], [role="checkbox"], [role="radio"]');
       if (!choice) return false;
       if (choice.closest('[data-discard-ignore]')) return false;
       if (choice instanceof HTMLButtonElement && choice.disabled) return false;
@@ -152,7 +157,6 @@ export function Modal({
 
   const cancelDiscard = useCallback(() => {
     setConfirmDiscard(false);
-    beforeConfirmRef.current?.focus?.();
   }, []);
 
   const discardAndClose = useCallback(() => {
@@ -163,16 +167,11 @@ export function Modal({
   const requestClose = useCallback(() => {
     if (confirmDiscard) { cancelDiscard(); return; }
     if (isDirty) {
-      beforeConfirmRef.current = document.activeElement as HTMLElement | null;
       setConfirmDiscard(true);
       return;
     }
     onClose();
   }, [confirmDiscard, cancelDiscard, isDirty, onClose]);
-
-  useEffect(() => {
-    if (confirmDiscard) keepEditRef.current?.focus();
-  }, [confirmDiscard]);
 
   const startResize = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return;
@@ -251,37 +250,17 @@ export function Modal({
             className="fixed inset-0 z-30 flex items-center justify-center bg-black/40 p-3"
             onMouseDown={(e) => { e.stopPropagation(); cancelDiscard(); }}
           >
-            <div
+            <ConfirmPanel
+              panelRef={discardTrapRef}
               role="alertdialog"
-              aria-modal="true"
-              aria-label="Discard changes?"
-              className="w-full max-w-sm rounded-xl bg-white shadow-xl outline-none animate-[modalIn_.15s_ease-out]"
-              onMouseDown={(e) => e.stopPropagation()}
-            >
-              <div className="px-5 py-4 border-b border-gray-100">
-                <h2 className="font-semibold text-gray-800">Discard changes?</h2>
-              </div>
-              <div className="p-5 space-y-4">
-                <p className="text-sm text-gray-600">You have typed data that is not saved yet. Closing now will lose it.</p>
-                <div className="flex flex-wrap justify-end gap-2">
-                  <button
-                    ref={keepEditRef}
-                    type="button"
-                    className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-gold/60"
-                    onClick={cancelDiscard}
-                  >
-                    Keep editing
-                  </button>
-                  <button
-                    type="button"
-                    className="rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-300/60"
-                    onClick={discardAndClose}
-                  >
-                    Discard and close
-                  </button>
-                </div>
-              </div>
-            </div>
+              title="Discard changes?"
+              description="You have unsaved changes. Closing now will lose them."
+              cancelLabel="Keep editing"
+              confirmLabel="Discard and close"
+              variant="danger"
+              onCancel={cancelDiscard}
+              onConfirm={discardAndClose}
+            />
           </div>
         )}
         {resizable ? (

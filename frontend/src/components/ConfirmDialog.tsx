@@ -1,5 +1,6 @@
-import { ReactNode, useEffect, useRef, useState } from 'react';
-import { Button, Textarea } from './ui';
+import { ReactNode, useEffect, useState } from 'react';
+import { Textarea } from './ui';
+import { ConfirmPanel } from './ConfirmPanel';
 import { useScrollLock, useFocusTrap } from './Modal';
 
 /**
@@ -71,38 +72,29 @@ export function ConfirmDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4" onMouseDown={onClose}>
-      <div
-        ref={trapRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        className="bg-white rounded-xl shadow-xl w-full max-w-md outline-none animate-[modalIn_.15s_ease-out]"
-        onMouseDown={(e) => e.stopPropagation()}
+      <ConfirmPanel
+        panelRef={trapRef}
+        title={title}
+        description={description}
+        error={error || undefined}
+        confirmLabel={confirmLabel}
+        cancelLabel={cancelLabel}
+        variant={variant}
+        busy={busy}
+        confirmDisabled={confirmDisabled || (noteRequired && !note.trim())}
+        onCancel={onClose}
+        onConfirm={run}
       >
-        <div className="px-5 py-4 border-b border-gray-100">
-          <h2 className="font-semibold text-gray-800">{title}</h2>
-        </div>
-        <div className="p-5 space-y-3">
-          {description && <div className="text-sm text-gray-600">{description}</div>}
-          {error && <div className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{error}</div>}
-          {children}
-          {(withNote || noteRequired) && (
-            <Textarea
-              rows={3}
-              placeholder={notePlaceholder}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-            />
-          )}
-          <div className="flex justify-end gap-2 pt-1">
-            <Button variant="ghost" disabled={busy} onClick={onClose}>{cancelLabel}</Button>
-            <Button variant={variant} disabled={busy || confirmDisabled || (noteRequired && !note.trim())} onClick={run}>
-              {busy ? 'Working…' : confirmLabel}
-            </Button>
-          </div>
-        </div>
-      </div>
+        {children}
+        {(withNote || noteRequired) && (
+          <Textarea
+            rows={3}
+            placeholder={notePlaceholder}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+        )}
+      </ConfirmPanel>
     </div>
   );
 }

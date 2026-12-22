@@ -4,10 +4,11 @@
  *
  * Covers:
  *  - sticky footer stays visible while the modal body scrolls
- *  - discard confirm on Escape / close button (Keep editing, Discard and close)
+ *  - discard confirm on Escape / close button with its own focus trap
  *  - inline field errors (date, amount, litres, vehicle) + aria wiring
- *  - supplier and vehicle comboboxes (open, filter, pick, Escape closes list)
+ *  - supplier and vehicle comboboxes (open, Arrow keys/Enter, filter, Escape)
  *  - Clear confirm (Keep editing keeps data, Clear form resets it)
+ *  - filter/search state returns clean after switching back to General spend
  *
  * Run from frontend/ (needs Node 22+ for built-in WebSocket, and Edge/Chrome):
  *   npm run test:ui:spend
@@ -392,16 +393,36 @@ async function main() {
       await waitFor(`!${D}`, 'clean modal closes on Escape');
       assert(!(await ev(`!!${ALERT}`)), 'clean modal showed a discard confirm');
 
+      // Filter/search text alone must not dirty the form after returning to General spend.
+      await openModal();
+      await clickButton('Vehicle repair', D);
+      await waitFor(`!!document.querySelector('#spend-vehicle')`, 'vehicle field');
+      await setValue('#spend-vehicle', 'zzz-no-vehicle', false);
+      await clickButton('General spend', D);
+      await waitFor(`!document.querySelector('#spend-vehicle')`, 'back to General spend');
+      await pressEscape();
+      await waitFor(`!${D}`, 'filter-only form closes cleanly');
+      assert(!(await ev(`!!${ALERT}`)), 'filter/search state must not dirty the form');
+
       await openModal();
       const typed = 'Unsaved UI test entry';
       await setValue('#spend-description', typed, false);
       await pressEscape();
       await waitFor(`!!${ALERT}`, 'discard confirm on Escape');
       assert(await ev(`!!${D}`), 'modal closed before the user chose');
+      await waitFor(`document.activeElement?.innerText?.trim() === 'Keep editing' && ${ALERT}.contains(document.activeElement)`,
+        'focus moves into the discard alertdialog');
+      await ev(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }))`);
+      assert(await ev(`document.activeElement?.innerText?.trim() === 'Discard and close' && ${ALERT}.contains(document.activeElement)`),
+        'Shift+Tab should stay inside the discard alertdialog');
+      await ev(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))`);
+      assert(await ev(`document.activeElement?.innerText?.trim() === 'Keep editing' && ${ALERT}.contains(document.activeElement)`),
+        'Tab should cycle back inside the discard alertdialog');
       await clickButton('Keep editing', ALERT);
       await waitFor(`!${ALERT}`, 'confirm closes after Keep editing');
       assert(await ev(`(${D})?.querySelector('#spend-description')?.value === ${JSON.stringify(typed)}`),
         'Keep editing must keep the typed value');
+      await waitFor(`document.activeElement?.id === 'spend-description'`, 'focus returns to the field after Keep editing');
 
       await ev(`(${D}).querySelector('button[aria-label="Close"]').click()`);
       await waitFor(`!!${ALERT}`, 'discard confirm on close button');
@@ -441,18 +462,36 @@ async function main() {
       info = await waitFieldError('#spend-vehicle', 'Pick the vehicle to continue.');
       assert(info.invalid === 'true', 'vehicle error should stay visible for repair');
       const status = await ev(`(${D})?.querySelector('[role="status"]')?.innerText || ''`);
-      assert(status.includes('Pick the vehicle to continue.'), `footer status should explain the block: "${status}"`);
+      assert(status === 'Complete the highlighted fields.', `footer should not repeat the inline error: "${status}"`);
     });
 
-    // 4) Supplier + vehicle combobox behavior.
-    await run('supplier and vehicle comboboxes open, filter, pick, and close on Escape', async () => {
+    // 4) Supplier + vehicle combobox behavior (keyboard, filter, mouse, Escape).
+    await run('supplier and vehicle comboboxes support keyboard, filter, pick, and Escape', async () => {
       await openSpendPage();
       await openModal();
 
       await openOptions('#spend-payee', 'spend-supplier-list');
       assert(await ev(`document.querySelector('#spend-payee').getAttribute('aria-expanded') === 'true'`), 'supplier aria-expanded should be true');
       const supplierNames = await ev(`[...document.querySelectorAll('#spend-supplier-list [role="option"]')].map((b) => b.innerText.trim())`);
+      const supplierOptionIds = await ev(`[...document.querySelectorAll('#spend-supplier-list [role="option"]')].map((b) => b.id)`);
       const firstSupplier = supplierNames[0];
+      const firstSupplierId = supplierOptionIds[0];
+      assert(await ev(`document.querySelector('#spend-payee').getAttribute('aria-activedescendant') === ${JSON.stringify(firstSupplierId)}`),
+        'supplier aria-activedescendant should point at the first option');
+      if (supplierOptionIds.length > 1) {
+        await ev(`document.querySelector('#spend-payee').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))`);
+        assert(await ev(`document.querySelector('#spend-payee').getAttribute('aria-activedescendant') === ${JSON.stringify(supplierOptionIds[1])}`),
+          'ArrowDown should move the supplier active option');
+      }
+      await ev(`document.querySelector('#spend-payee').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))`);
+      assert(await ev(`document.querySelector('#spend-payee').getAttribute('aria-activedescendant') === ${JSON.stringify(firstSupplierId)}`),
+        'ArrowUp should move the supplier active option back');
+      await ev(`document.querySelector('#spend-payee').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+      await waitFor(`!document.querySelector('#spend-supplier-list')`, 'supplier list closes after Enter');
+      assert(await ev(`document.querySelector('#spend-payee').value === ${JSON.stringify(firstSupplier)}`),
+        'Enter should pick the active supplier');
+      assert(await ev(`document.querySelector('#spend-payee').getAttribute('aria-expanded') === 'false'`), 'supplier aria-expanded should be false after pick');
+
       const needle = firstSupplier.slice(0, Math.min(4, firstSupplier.length));
       await setValue('#spend-payee', needle, false);
       await waitFor(`document.querySelectorAll('#spend-supplier-list [role="option"]').length > 0`, 'filtered supplier options');
@@ -460,10 +499,9 @@ async function main() {
       assert(filtered.every((n) => n.toLowerCase().includes(needle.toLowerCase())), 'supplier filter did not filter the list');
       const pickedSupplier = filtered[0];
       await ev(`[...document.querySelectorAll('#spend-supplier-list [role="option"]')].find((b) => b.innerText.trim() === ${JSON.stringify(pickedSupplier)}).click()`);
-      await waitFor(`!document.querySelector('#spend-supplier-list')`, 'supplier list closes after pick');
+      await waitFor(`!document.querySelector('#spend-supplier-list')`, 'supplier list closes after mouse pick');
       assert(await ev(`document.querySelector('#spend-payee').value === ${JSON.stringify(pickedSupplier)}`),
         'picked supplier name should fill the Paid to input');
-      assert(await ev(`document.querySelector('#spend-payee').getAttribute('aria-expanded') === 'false'`), 'supplier aria-expanded should be false after pick');
       await openOptions('#spend-payee', 'spend-supplier-list');
       await pressEscapeOn('#spend-payee');
       await waitFor(`!document.querySelector('#spend-supplier-list')`, 'supplier list closes on Escape');
@@ -474,11 +512,23 @@ async function main() {
       await waitFieldError('#spend-vehicle', 'Pick the vehicle to continue.');
       await openOptions('#spend-vehicle', 'spend-vehicle-list');
       assert(await ev(`document.querySelector('#spend-vehicle').getAttribute('aria-expanded') === 'true'`), 'vehicle aria-expanded should be true');
-      const firstVehicle = await ev(`document.querySelector('#spend-vehicle-list [role="option"]').innerText.trim()`);
-      await ev(`document.querySelector('#spend-vehicle-list [role="option"]').click()`);
-      await waitFor(`!document.querySelector('#spend-vehicle-list')`, 'vehicle list closes after pick');
+      const vehicleNames = await ev(`[...document.querySelectorAll('#spend-vehicle-list [role="option"]')].map((b) => b.innerText.trim())`);
+      const vehicleOptionIds = await ev(`[...document.querySelectorAll('#spend-vehicle-list [role="option"]')].map((b) => b.id)`);
+      const firstVehicle = vehicleNames[0];
+      assert(await ev(`document.querySelector('#spend-vehicle').getAttribute('aria-activedescendant') === ${JSON.stringify(vehicleOptionIds[0])}`),
+        'vehicle aria-activedescendant should point at the first option');
+      if (vehicleOptionIds.length > 1) {
+        await ev(`document.querySelector('#spend-vehicle').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))`);
+        assert(await ev(`document.querySelector('#spend-vehicle').getAttribute('aria-activedescendant') === ${JSON.stringify(vehicleOptionIds[1])}`),
+          'ArrowDown should move the vehicle active option');
+      }
+      await ev(`document.querySelector('#spend-vehicle').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))`);
+      assert(await ev(`document.querySelector('#spend-vehicle').getAttribute('aria-activedescendant') === ${JSON.stringify(vehicleOptionIds[0])}`),
+        'ArrowUp should move the vehicle active option back');
+      await ev(`document.querySelector('#spend-vehicle').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+      await waitFor(`!document.querySelector('#spend-vehicle-list')`, 'vehicle list closes after Enter');
       assert(await ev(`document.querySelector('#spend-vehicle').value === ${JSON.stringify(firstVehicle)}`),
-        'picked vehicle label should fill the Vehicle input');
+        'Enter should pick the active vehicle');
       await waitFor(`document.getElementById('spend-vehicle-error') === null`, 'vehicle error clears after picking a vehicle');
 
       await setValue('#spend-vehicle', 'zzz-no-vehicle', false);
