@@ -33,8 +33,14 @@ export function useFocusTrap<T extends HTMLElement>(active: boolean, suspended =
     const first = focusablesIn(root)[0];
     (first ?? root).focus();
     return () => {
-      // restore focus to what the user was doing (a11y)
-      previouslyFocused?.focus?.();
+      // Restore focus to the element that opened the modal/dialog. Defer the
+      // call so it runs after React removes the (focused) dialog from the DOM;
+      // otherwise the browser moves focus to <body> and clobbers the restore.
+      const target = previouslyFocused;
+      if (!target || target === document.body) return;
+      setTimeout(() => {
+        if (document.contains(target)) target.focus();
+      }, 0);
     };
   }, [active]);
 
