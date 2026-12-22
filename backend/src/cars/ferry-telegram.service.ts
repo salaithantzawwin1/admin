@@ -195,9 +195,10 @@ export class FerryTelegramService {
         return true;
       }
       if (msg === SAME_PHOTO_REASON) {
-        const stageWord = startDone ? 'End (ရုံးပြန်ရောက်)' : 'Start (ထွက်ခွာ)';
+        const tp = await this.tpl();
+        const stageWord = startDone ? tp.odoStageEnd : tp.odoStageStart;
         const kmWord = leg.km != null ? leg.km.toLocaleString() : '';
-        const tpl = (await this.tpl()).rejectSamePhotoFerry;
+        const tpl = tp.rejectSamePhotoFerry;
         await this.say(chatId, fillTemplate(tpl, { stage: stageWord, km: kmWord, reason: escapeHtml(msg) }));
         return true;
       }
@@ -346,8 +347,8 @@ export class FerryTelegramService {
     const kmPart = km != null ? ` (${km.toLocaleString()} km)` : '';
     const parts = [fillTemplate(tpl.ferryReturnDone, { vehicleNo: escapeHtml(trip.vehicle.vehicleNo), from, to, kmPart, timePart: '' })];
 
-    if (hours != null) parts.push(`· ${hours < 1 ? Math.round(hours * 60) + ' မိနစ်' : Math.round(hours) + ' နာရီ'}`);
-    if (!trip.endOdoPhoto) parts.push('(return photo not on file — Administration may ask for it later)');
+    if (hours != null) parts.push(`· ${hours < 1 ? Math.round(hours * 60) + ' ' + tpl.unitMinutes : Math.round(hours) + ' ' + tpl.unitHours}`);
+    if (!trip.endOdoPhoto) parts.push(tpl.ferryReturnPhotoMissing);
     await this.say(chatId, parts.join(' ') + '\n' + (await this.tpl()).ferryReturnNewTrip);
   }
 

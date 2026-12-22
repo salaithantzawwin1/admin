@@ -5,6 +5,8 @@ import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.module';
 import { KILO_NUDGE_AFTER_MS, ODO_FILE_NAME, ODO_FILE_TTL_MS, ODO_PENDING_DIR, ODO_REJECTED_TTL_MS, odoPath } from './odometer-files';
 import { isHeldRide, isOutOnRoad, liveRideWhere } from './overdue.util';
+import { fillTemplate } from '../settings/odo-reject-templates';
+import { resolveDriverTemplates } from '../settings/driver-templates';
 import { NotificationsService } from '../notifications/notifications.service';
 import { TelegramService } from '../telegram/telegram.service';
 import { PermissionsService } from '../auth/permissions.service';
@@ -145,24 +147,8 @@ export class TripRemindersService {
       if (this.kiloNudged.has(key)) continue;
       const doc = escapeHtml(row.request?.docNumber ?? '');
       const stage = row.pendingOdoStage === 'READY' ? 'READY' : 'BACK';
-      const text =
-        stage === 'READY'
-          ? [
-              `⏳ <b>သတိပေးချက် — ${doc}</b>`,
-              `odometer (kilo) ဓာတ်ပုံနှင့် ဂဏန်း မပို့ရသေးပါ။`,
-              `ဒါကြောင့် <b>"🚦 Ready"</b> ကို မမှတ်ရသေးဘဲ ခရီးစဉ် မစရသေးပါ။`,
-              ``,
-              `odometer ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷 ပြီးရင် ဂဏန်း ရိုက်ထည့်ပါ။`,
-              `(မလုပ်တော့ရင် /cancel — Administration က ဆက်လုပ်နိုင်ပါတယ်)`,
-            ].join('\n')
-          : [
-              `⏳ <b>သတိပေးချက် — ${doc}</b>`,
-              `ပြန်ရောက် odometer (kilo) ဓာတ်ပုံနှင့် ဂဏန်း မပို့ရသေးပါ။`,
-              `ဒါကြောင့် <b>"🏁 Back at Office"</b> ကို မမှတ်ရသေးဘဲ ခရီးစဉ် မပိတ်ရသေးပါ။`,
-              ``,
-              `odometer ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷 ပြီးရင် ဂဏန်း ရိုက်ထည့်ပါ။`,
-              `(မလုပ်တော့ရင် /cancel — Administration က ဆက်လုပ်နိုင်ပါတယ်)`,
-            ].join('\n');
+      const tpl = await resolveDriverTemplates(this.telegram);
+      const text = fillTemplate(stage === 'READY' ? tpl.reminderOdoReady : tpl.reminderOdoBack, { doc });
       const ok = await this.telegram.sendRaw(chatId, text).catch(() => false);
       if (ok) {
         this.kiloNudged.set(key, now);
@@ -300,17 +286,15 @@ export class TripRemindersService {
 
         // 1) driver nudge — direct Telegram message to the driver's chat
         if (a.driver.telegramChatId) {
+          const tpl = await resolveDriverTemplates(this.telegram);
           await this.telegram.sendRaw(
             a.driver.telegramChatId,
-            [
-              `⏰ <b>သတိပေးချက် — ${escapeHtml(a.request.docNumber)}</b>`,
-              `သင့်ခရီးစဉ်ကို ${escapeHtml(when)} မှာ စတင်ခဲ့ပြီး ဖြစ်ပေမယ့် လက်ခံကြောင်း (acknowledge) မလုပ်ရသေးပါ။`,
-              ``,
-              `📍 ကားထွက်မည့်နေရာ: ${escapeHtml(pickup)}`,
-              `🗺 သွားရမည့်နေရာ: ${escapeHtml(dest)}`,
-              ``,
-              `ခရီးစဉ်ကို ကြည့်ပြီး <b>"✓ Noted"</b> ကို နှိပ်ပေးပါ၊ ဒါမှ Administration က သင်ခရီးစဉ်ကို သိရှိကြောင်း သိပါမယ်။`,
-            ].join('\n'),
+            fillTemplate(tpl.reminderNoted, {
+              doc: escapeHtml(a.request.docNumber),
+              when: escapeHtml(when),
+              pickupLine: fillTemplate(tpl.cardPickupLabel, { pickup: escapeHtml(pickup) }),
+              destLine: fillTemplate(tpl.cardDestinationLabel, { destination: escapeHtml(dest) }),
+            }),
           ).catch(() => undefined);
         }
 
@@ -928,16 +912,16 @@ export class TripRemindersService {
           data: {
             userId: r.requesterId,
             type: 'CANCELLED' as never,
-            title: `Request expired — ${r.docNumber}`,
+            title: fillTemplate((await resolveDriverTemplates(this.telegram)).tripExpiredTitle, { doc: r.docNumber }),
             body: everAssigned
-              ? 'A car and driver were assigned, but the trip was never confirmed. The window has passed, so the request was closed — submit a new one if the ride is still needed.'
-              : 'No vehicle was assigned before the trip window ended, so the request was closed automatically. Submit a new request if you still need the car.',
+              ? (await resolveDriverTemplates(this.telegram)).tripExpiredBodyAssigned
+              : (await resolveDriverTemplates(this.telegram)).tripExpiredBodyNoCar,
             link: `/requests/${r.id}`,
             requestId: r.id,
           },
         }).catch(() => undefined);
         await this.telegram
-          .mirrorToUser(r.requesterId, `⌛ Request expired — ${r.docNumber}`, 'The trip window passed without the request being used, so it was closed automatically. /car နဲ့ အသစ်ပြန်တောင်းနိုင်ပါတယ်။', `/requests/${r.id}`, 'CANCELLED')
+          .mirrorToUser(r.requesterId, fillTemplate((await resolveDriverTemplates(this.telegram)).tripExpiredMirrorTitle, { doc: r.docNumber }), (await resolveDriverTemplates(this.telegram)).tripExpiredMirrorBody, `/requests/${r.id}`, 'CANCELLED')
           .catch(() => undefined);
         // Administration learns too: an unserved window is a dispatch miss to review
         try {
@@ -1004,20 +988,16 @@ export class TripRemindersService {
           data: {
             userId: a.request.requesterId,
             type: 'WINDOW_ENDING' as never,
-            title: `⏳ Trip ending soon — ${a.request.docNumber}`,
-            body: `The vehicle window ends at ${when}. The driver was asked to confirm the return time.`,
+            title: fillTemplate((await resolveDriverTemplates(this.telegram)).windowEndingRequesterTitle, { doc: a.request.docNumber }),
+            body: fillTemplate((await resolveDriverTemplates(this.telegram)).windowEndingRequesterBody, { when }),
             link: `/requests/${a.request.id}`,
             requestId: a.request.id,
           },
         }).catch(() => undefined);
-        const driverMsg = [
-          `⏳ <b>အချိန်ကုန်တော့မည် — ${escapeHtml(a.request.docNumber)}</b>`,
-          `ခရီးစဉ်အတွက် ယူထားသော အချိန် (booking window) သည် ${escapeHtml(when)} မှာ ကုန်ဆုံးပါမယ်။`,
-          ``,
-          `အချိန်မီ ပြန်ရောက်နိုင်မှာလား?`,
-          `• ရောက်နိုင်တယ် — ပြန်ရောက်တာနဲ့ သင့်အတွက် သတ်မှတ်ထားတဲ့ ခရီးစဉ်ပေါ်က <b>"🏁 Back at Office"</b> ကို နှိပ်ပြီး ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။`,
-          `• နောက်ကျမယ် — <b>"⏰ နောက်ကျ"</b> ကို နှိပ်ပြီး ပြန်ရောက်နိုင်မယ့် အချိန်အသစ်ကို အသိပေးပါ၊ ဒါမှ Administration က ကား အပြင်မှာ ရှိနေတုန်းဆိုတာ သိပါမယ်။`,
-        ].join('\n');
+        const driverMsg = fillTemplate((await resolveDriverTemplates(this.telegram)).reminderWindowEndingDriver, {
+          doc: escapeHtml(a.request.docNumber),
+          when: escapeHtml(when),
+        });
         if (a.driver?.telegramChatId) {
           await this.telegram.sendRaw(a.driver.telegramChatId, driverMsg).catch(() => undefined);
         } else {
@@ -1029,8 +1009,8 @@ export class TripRemindersService {
               data: {
                 userId: uid,
                 type: 'WINDOW_ENDING' as never,
-                title: `⏳ ခရီးစဉ် အချိန်ကုန်တော့မည် — ${a.request.docNumber}`,
-                body: `ခရီးစဉ်အတွက် ယူထားသော အချိန် (booking window) သည် ${when} မှာ ကုန်ဆုံးပါမယ်။ နောက်ကျမည်ဆိုရင် Administration ကို အသိပေးပါ။`,
+                title: fillTemplate((await resolveDriverTemplates(this.telegram)).reminderWindowEndingAdminTitle, { doc: a.request.docNumber }),
+                body: fillTemplate((await resolveDriverTemplates(this.telegram)).reminderWindowEndingAdminBody, { when }),
                 link: `/requests/${a.request.id}`,
                 requestId: a.request.id,
               },
@@ -1318,7 +1298,7 @@ export class TripRemindersService {
           lines.push(`• ${escapeHtml(plate)} — ${km.toLocaleString()} km`);
         }
       }
-      lines.push('', '<i>⏰ ETA သည် ကား ပြန်ရောက်မည့် ခန့်မှန်းချိန် — Back at Office နှိပ်ပါက အလိုအလျောက် ပျက်ပြယ်မည်။</i>');
+      lines.push('', (await resolveDriverTemplates(this.telegram)).etaFooterNote);
       const text = lines.join('\n');
       const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
       const admins = await this.prisma.user.findMany({
@@ -1589,13 +1569,12 @@ export class TripRemindersService {
         if (nudgeDriver && driverChat) {
           await this.telegram.sendRaw(
             driverChat,
-            [
-              `🏁 <b>အချိန်ကျော်နေသည် — ${escapeHtml(a.request.docNumber)}</b>`,
-              `ခရီးစဉ်အတွက် ယူထားသော အချိန်သည် ${escapeHtml(when)} မှာ ကုန်ဆုံးခဲ့ပြီး (${overMins} မိနစ် ကြာပြီ) ခရီးစဉ် မပိတ်ရသေးပါ။`,
-              `ကား ${escapeHtml(a.vehicle?.vehicleNo ?? '—')} ကို ဆက်လက် သိမ်းထားဆဲ ဖြစ်ပါတယ်။`,
-              ``,
-              `ရုံးပြန်ရောက်ပြီဆိုရင် သင့် assignment message ပေါ်က <b>"🏁 Back at Office"</b> ကို နှိပ်ပါ — ကား ချက်ချင်း ပြန်လွတ်ပါမယ်။`,
-            ].join('\n'),
+            fillTemplate((await resolveDriverTemplates(this.telegram)).reminderOverdueDriver, {
+              doc: escapeHtml(a.request.docNumber),
+              when: escapeHtml(when),
+              mins: overMins,
+              vehicleNo: escapeHtml(a.vehicle?.vehicleNo ?? '—'),
+            }),
           ).catch(() => undefined);
         }
 

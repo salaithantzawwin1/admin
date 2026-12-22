@@ -217,6 +217,31 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) etaErrInvalid?: string;
   @IsOptional() @IsString() @MaxLength(2000) requesterEtaMovedText?: string;
   @IsOptional() @IsString() @MaxLength(2000) btnRequesterNoShow?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryAdminCancelled?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryAdminClosed?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryAdminEdited?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryWhatNumberOnly?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryWhatPhotoAndNumber?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryRejectedReasonFallback?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferrySummaryFooter?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ferryReturnPhotoMissing?: string;
+  @IsOptional() @IsString() @MaxLength(2000) unitMinutes?: string;
+  @IsOptional() @IsString() @MaxLength(2000) unitHours?: string;
+  @IsOptional() @IsString() @MaxLength(2000) reminderOdoReady?: string;
+  @IsOptional() @IsString() @MaxLength(2000) reminderOdoBack?: string;
+  @IsOptional() @IsString() @MaxLength(2000) reminderNoted?: string;
+  @IsOptional() @IsString() @MaxLength(2000) tripExpiredTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) tripExpiredBodyAssigned?: string;
+  @IsOptional() @IsString() @MaxLength(2000) tripExpiredBodyNoCar?: string;
+  @IsOptional() @IsString() @MaxLength(2000) tripExpiredMirrorTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) tripExpiredMirrorBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) windowEndingRequesterTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) windowEndingRequesterBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) reminderWindowEndingDriver?: string;
+  @IsOptional() @IsString() @MaxLength(2000) reminderWindowEndingAdminTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) reminderWindowEndingAdminBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) etaFooterNote?: string;
+  @IsOptional() @IsString() @MaxLength(2000) reminderOverdueDriver?: string;
 }
 
 class TelegramConfigDto {

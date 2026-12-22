@@ -6,6 +6,8 @@ import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { TelegramService } from '../telegram/telegram.service';
 import { OdometerCaptureService, SAME_PHOTO_REASON, fileFingerprint, photoFingerprint, samePhoto } from './odometer-capture.service';
+import { fillTemplate } from '../settings/odo-reject-templates';
+import { resolveDriverTemplates } from '../settings/driver-templates';
 import { sniffImageType } from '../util/image-sniff';
 import { ODO_FILE_NAME } from './odometer-files';
 import { liveRideWhere } from './overdue.util';
@@ -950,7 +952,7 @@ export class FerryService {
       newValue: { status: 'CANCELLED', note: text },
     });
     if (opts.notifyDriver !== false) {
-      await this.notifyDriver(trip.driverId, '🚫 ဖယ်ရီ ခရီးစဉ်ကို Administration က ပယ်ဖျက်လိုက်သည် — ' + text);
+      await this.notifyDriver(trip.driverId, fillTemplate((await resolveDriverTemplates(this.telegram)).ferryAdminCancelled, { text }));
     }
     return this.getOne(trip.id);
   }
@@ -1010,7 +1012,7 @@ export class FerryService {
     });
     await this.notifyDriver(
       trip.driverId,
-      '🏁 သင့်ဖယ်ရီ ခရီးစဉ်ကို Administration က ရုံးပြန်ရောက်အဖြစ် ပိတ်လိုက်သည် — ' + text,
+      fillTemplate((await resolveDriverTemplates(this.telegram)).ferryAdminClosed, { text }),
     );
     return this.getOne(trip.id);
   }
@@ -1184,8 +1186,7 @@ export class FerryService {
     });
     await this.notifyDriver(
       trip.driverId,
-      '✏️ Administration က သင့်ဖယ်ရီ ခရီးစဉ်ကို ပြင်လိုက်သည် — ' +
-        note +
+      fillTemplate((await resolveDriverTemplates(this.telegram)).ferryAdminEdited, { note }) +
         ' · ' +
         target.vehicleNo +
         (startKm != null ? ' · ' + startKm.toLocaleString() + ' km' : '') +

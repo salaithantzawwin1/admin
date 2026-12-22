@@ -211,9 +211,46 @@ export interface DriverTemplates {
   etaErrInvalid: string;
   requesterEtaMovedText: string;
   btnRequesterNoShow: string;
+  // --- phase 2d: ferry & trip reminders ---
+  ferryAdminCancelled: string;
+  ferryAdminClosed: string;
+  ferryAdminEdited: string;
+  ferryWhatNumberOnly: string;
+  ferryWhatPhotoAndNumber: string;
+  ferryRejectedReasonFallback: string;
+  ferrySummaryFooter: string;
+  ferryReturnPhotoMissing: string;
+  unitMinutes: string;
+  unitHours: string;
+  reminderOdoReady: string;
+  reminderOdoBack: string;
+  reminderNoted: string;
+  tripExpiredTitle: string;
+  tripExpiredBodyAssigned: string;
+  tripExpiredBodyNoCar: string;
+  tripExpiredMirrorTitle: string;
+  tripExpiredMirrorBody: string;
+  windowEndingRequesterTitle: string;
+  windowEndingRequesterBody: string;
+  reminderWindowEndingDriver: string;
+  reminderWindowEndingAdminTitle: string;
+  reminderWindowEndingAdminBody: string;
+  etaFooterNote: string;
+  reminderOverdueDriver: string;
 }
 
 export const DRIVER_TEMPLATES_KEY = 'telegram.driver.templates';
+
+/** Resolve templates from a TelegramService-like object, falling back to defaults when it is absent (tests, optional deps). */
+export async function resolveDriverTemplates(
+  src?: { driverTemplates?: () => Promise<DriverTemplates> } | null,
+): Promise<DriverTemplates> {
+  try {
+    return src?.driverTemplates ? await src.driverTemplates() : DEFAULT_DRIVER_TEMPLATES;
+  } catch {
+    return DEFAULT_DRIVER_TEMPLATES;
+  }
+}
 
 /** Built-in wording — used until a sysadmin saves their own in Settings. */
 export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
@@ -388,6 +425,31 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   etaErrInvalid: "မမှန်ကန်သော အချိန် — 15:30 / 3:30pm သို့မဟုတ် မိနစ် (45) လိုမျိုး ရေးပါ",
   requesterEtaMovedText: "⏰ <b>ပြန်ရောက်ချိန် ရွှေ့ပြီး — {doc}</b>\n🕒 ခန့်မှန်း ပြန်ရောက်ချိန်: <b>{until}</b>\n· Driver နှင့် Administration ကို အသိပေးပြီးပါပြီ",
   btnRequesterNoShow: "⚠️ Requester မ‌လာဘူး",
+  ferryAdminCancelled: "🚫 ဖယ်ရီ ခရီးစဉ်ကို Administration က ပယ်ဖျက်လိုက်သည် — {text}",
+  ferryAdminClosed: "🏁 သင့်ဖယ်ရီ ခရီးစဉ်ကို Administration က ရုံးပြန်ရောက်အဖြစ် ပိတ်လိုက်သည် — {text}",
+  ferryAdminEdited: "✏️ Administration က သင့်ဖယ်ရီ ခရီးစဉ်ကို ပြင်လိုက်သည် — {note}",
+  ferryWhatNumberOnly: "ဂဏန်း (km) သာ ကျန်သည်",
+  ferryWhatPhotoAndNumber: "odometer ဓာတ်ပုံနှင့် ဂဏန်း ကျန်သည်",
+  ferryRejectedReasonFallback: "ဂဏန်း မမှန်ပါ",
+  ferrySummaryFooter: "<i>မော်တာကားစာရင်း (ferry) အတွက် ဒီစာမှာ နေ့စဉ် အနှစ်ချုပ် ပို့ပါသည် — အသေးစိတ်ကို Fleet → Ferry trips မှာ ကြည့်ပါ။</i>",
+  ferryReturnPhotoMissing: "(return photo not on file — Administration may ask for it later)",
+  unitMinutes: "မိနစ်",
+  unitHours: "နာရီ",
+  reminderOdoReady: "⏳ <b>သတိပေးချက် — {doc}</b>\nodometer (kilo) ဓာတ်ပုံနှင့် ဂဏန်း မပို့ရသေးပါ။\nဒါကြောင့် <b>\"🚦 Ready\"</b> ကို မမှတ်ရသေးဘဲ ခရီးစဉ် မစရသေးပါ။\n\nodometer ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷 ပြီးရင် ဂဏန်း ရိုက်ထည့်ပါ။\n(မလုပ်တော့ရင် /cancel — Administration က ဆက်လုပ်နိုင်ပါတယ်)",
+  reminderOdoBack: "⏳ <b>သတိပေးချက် — {doc}</b>\nပြန်ရောက် odometer (kilo) ဓာတ်ပုံနှင့် ဂဏန်း မပို့ရသေးပါ။\nဒါကြောင့် <b>\"🏁 Back at Office\"</b> ကို မမှတ်ရသေးဘဲ ခရီးစဉ် မပိတ်ရသေးပါ။\n\nodometer ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷 ပြီးရင် ဂဏန်း ရိုက်ထည့်ပါ။\n(မလုပ်တော့ရင် /cancel — Administration က ဆက်လုပ်နိုင်ပါတယ်)",
+  reminderNoted: "⏰ <b>သတိပေးချက် — {doc}</b>\nသင့်ခရီးစဉ်ကို {when} မှာ စတင်ခဲ့ပြီး ဖြစ်ပေမယ့် လက်ခံကြောင်း (acknowledge) မလုပ်ရသေးပါ။\n\n{pickupLine}\n{destLine}\n\nခရီးစဉ်ကို ကြည့်ပြီး <b>\"✓ Noted\"</b> ကို နှိပ်ပေးပါ၊ ဒါမှ Administration က သင်ခရီးစဉ်ကို သိရှိကြောင်း သိပါမယ်။",
+  tripExpiredTitle: "Request expired — {doc}",
+  tripExpiredBodyAssigned: "A car and driver were assigned, but the trip was never confirmed. The window has passed, so the request was closed — submit a new one if the ride is still needed.",
+  tripExpiredBodyNoCar: "No vehicle was assigned before the trip window ended, so the request was closed automatically. Submit a new request if you still need the car.",
+  tripExpiredMirrorTitle: "⌛ Request expired — {doc}",
+  tripExpiredMirrorBody: "The trip window passed without the request being used, so it was closed automatically. /car နဲ့ အသစ်ပြန်တောင်းနိုင်ပါတယ်။",
+  windowEndingRequesterTitle: "⏳ Trip ending soon — {doc}",
+  windowEndingRequesterBody: "The vehicle window ends at {when}. The driver was asked to confirm the return time.",
+  reminderWindowEndingDriver: "⏳ <b>အချိန်ကုန်တော့မည် — {doc}</b>\nခရီးစဉ်အတွက် ယူထားသော အချိန် (booking window) သည် {when} မှာ ကုန်ဆုံးပါမယ်။\n\nအချိန်မီ ပြန်ရောက်နိုင်မှာလား?\n• ရောက်နိုင်တယ် — ပြန်ရောက်တာနဲ့ သင့်အတွက် သတ်မှတ်ထားတဲ့ ခရီးစဉ်ပေါ်က <b>\"🏁 Back at Office\"</b> ကို နှိပ်ပြီး ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။\n• နောက်ကျမယ် — <b>\"⏰ နောက်ကျ\"</b> ကို နှိပ်ပြီး ပြန်ရောက်နိုင်မယ့် အချိန်အသစ်ကို အသိပေးပါ၊ ဒါမှ Administration က ကား အပြင်မှာ ရှိနေတုန်းဆိုတာ သိပါမယ်။",
+  reminderWindowEndingAdminTitle: "⏳ ခရီးစဉ် အချိန်ကုန်တော့မည် — {doc}",
+  reminderWindowEndingAdminBody: "ခရီးစဉ်အတွက် ယူထားသော အချိန် (booking window) သည် {when} မှာ ကုန်ဆုံးပါမယ်။ နောက်ကျမည်ဆိုရင် Administration ကို အသိပေးပါ။",
+  etaFooterNote: "<i>⏰ ETA သည် ကား ပြန်ရောက်မည့် ခန့်မှန်းချိန် — Back at Office နှိပ်ပါက အလိုအလျောက် ပျက်ပြယ်မည်။</i>",
+  reminderOverdueDriver: "🏁 <b>အချိန်ကျော်နေသည် — {doc}</b>\nခရီးစဉ်အတွက် ယူထားသော အချိန်သည် {when} မှာ ကုန်ဆုံးခဲ့ပြီး ({mins} မိနစ် ကြာပြီ) ခရီးစဉ် မပိတ်ရသေးပါ။\nကား {vehicleNo} ကို ဆက်လက် သိမ်းထားဆဲ ဖြစ်ပါတယ်။\n\nရုံးပြန်ရောက်ပြီဆိုရင် သင့် assignment message ပေါ်က <b>\"🏁 Back at Office\"</b> ကို နှိပ်ပါ — ကား ချက်ချင်း ပြန်လွတ်ပါမယ်။",
 };
 
 /** One optional template field: only a non-empty string overrides the current text. */

@@ -1191,6 +1191,41 @@ function AdminSettingsPage() {
         ] },
       ],
     },
+    {
+      group: 'Ferry & trip reminders',
+      hint: 'Ferry admin notices and trip reminder messages.',
+      subs: [
+        { sub: 'Ferry', fields: [
+          ['ferryAdminCancelled', 'Admin cancelled', 1],
+          ['ferryAdminClosed', 'Admin closed', 1],
+          ['ferryAdminEdited', 'Admin edited', 1],
+          ['ferryWhatNumberOnly', 'Nudge: number only', 1],
+          ['ferryWhatPhotoAndNumber', 'Nudge: photo + number', 1],
+          ['ferryRejectedReasonFallback', 'Rejected reason fallback', 1],
+          ['ferrySummaryFooter', 'Summary footer', 2],
+          ['ferryReturnPhotoMissing', 'Return photo missing', 1],
+          ['unitMinutes', 'Unit: minutes', 1],
+          ['unitHours', 'Unit: hours', 1],
+        ] },
+        { sub: 'Trip reminders', fields: [
+          ['reminderOdoReady', 'Odo reminder: ready', 2],
+          ['reminderOdoBack', 'Odo reminder: back', 2],
+          ['reminderNoted', 'Noted reminder', 2],
+          ['tripExpiredTitle', 'Expired title', 1],
+          ['tripExpiredBodyAssigned', 'Expired body: assigned', 2],
+          ['tripExpiredBodyNoCar', 'Expired body: no car', 2],
+          ['tripExpiredMirrorTitle', 'Expired mirror title', 1],
+          ['tripExpiredMirrorBody', 'Expired mirror body', 2],
+          ['windowEndingRequesterTitle', 'Window ending: requester title', 1],
+          ['windowEndingRequesterBody', 'Window ending: requester body', 1],
+          ['reminderWindowEndingDriver', 'Window ending: driver', 2],
+          ['reminderWindowEndingAdminTitle', 'Window ending: admin title', 1],
+          ['reminderWindowEndingAdminBody', 'Window ending: admin body', 1],
+          ['etaFooterNote', 'ETA footer note', 2],
+          ['reminderOverdueDriver', 'Overdue driver', 2],
+        ] },
+      ],
+    },
   ];
   // Start fully collapsed: open only the group / sub-group the admin needs.
   const [dmOpenGroups, setDmOpenGroups] = useState<Record<string, boolean>>({});

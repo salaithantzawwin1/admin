@@ -2372,7 +2372,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    *  than the screen shows. */
   private lastDriverTplCheck = 0;
   private cachedDriverTpl: DriverTemplates | null = null;
-  private async driverTemplates(): Promise<DriverTemplates> {
+  async driverTemplates(): Promise<DriverTemplates> {
     const now = Date.now();
     if (!this.cachedDriverTpl || now - this.lastDriverTplCheck > CONFIG_REFRESH_MS) {
       try {

@@ -141,9 +141,10 @@ export class FerryRemindersService {
     // §11.2's second quiet skip — "a driver who messaged in the last 2 minutes" —
     // cannot fire from here: the query above only returns trips already 15
     // minutes quiet, which is stricter.
-    const what = trip.startOdoPhoto ? 'ဂဏန်း (km) သာ ကျန်သည်' : 'odometer ဓာတ်ပုံနှင့် ဂဏန်း ကျန်သည်';
+    const tpl = await this.driverTpl();
+    const what = trip.startOdoPhoto ? tpl.ferryWhatNumberOnly : tpl.ferryWhatPhotoAndNumber;
     const ok = await this.telegram
-      .sendRaw(chatId, fillTemplate((await this.driverTpl()).ferryNudgeOpen, { what }))
+      .sendRaw(chatId, fillTemplate(tpl.ferryNudgeOpen, { what }))
       .catch(() => false);
     if (!ok) return; // stays NULL → the next tick retries (R24)
     await this.prisma.ferryTrip
@@ -206,10 +207,10 @@ export class FerryRemindersService {
       if (!chatId) continue;
       const km = Number(trip.rejectedOdoKm).toLocaleString();
       const vehicleNo = escapeHtml(trip.vehicle?.vehicleNo ?? '—');
-      const reason = escapeHtml(trip.rejectedOdoReason ?? 'ဂဏန်း မမှန်ပါ');
       // Wording comes from Settings -> Driver Messages (same cache pattern as
       // FerryTelegramService); values are escaped — the card is sent as HTML.
       const tpl = await this.driverTpl();
+      const reason = escapeHtml(trip.rejectedOdoReason ?? tpl.ferryRejectedReasonFallback);
       const text = fillTemplate(tpl.ferryRejectedOdoNudge, { vehicleNo, km, reason });
       const ok = await this.telegram.sendRaw(chatId, text).catch(() => false);
       if (!ok) continue; // stays NULL → the next tick retries
@@ -369,7 +370,7 @@ export class FerryRemindersService {
       const busiest = countBy(returned, (t) => t.vehicle?.vehicleNo ?? '—');
       const top = busiest.sort((a, b) => b[1] - a[1])[0];
       lines.push('', `<b>📊 ${returned.length} trip${returned.length === 1 ? '' : 's'} today · ${totalKm.toLocaleString()} km${top ? ` · ${escapeHtml(top[0])} (${top[1]})` : ''}</b>`);
-      lines.push('', '<i>မော်တာကားစာရင်း (ferry) အတွက် ဒီစာမှာ နေ့စဉ် အနှစ်ချုပ် ပို့ပါသည် — အသေးစိတ်ကို Fleet → Ferry trips မှာ ကြည့်ပါ။</i>');
+      lines.push('', (await this.driverTpl()).ferrySummaryFooter);
 
       const text = lines.join('\n');
       const adminIds = await this.permissions.usersWithPermissions(['ferry.manage']);
