@@ -673,7 +673,7 @@ export function CarPanel({
   // the block with the live booking left those trips unfixable and photo-less in
   // the UI (the usage tab showed "⏳ pending" with no way in).
   const odoAssignment = liveAssignment ?? (assignment &&
-    (assignment.startOdoKm != null || assignment.startOdoPhoto || assignment.endOdoKm != null || assignment.endOdoPhoto || assignment.pendingOdoPhoto)
+    (status === 'COMPLETED' || assignment.startOdoKm != null || assignment.startOdoPhoto || assignment.endOdoKm != null || assignment.endOdoPhoto || assignment.pendingOdoPhoto)
     ? assignment
     : null);
   const showAssign = canPickCarOrDriver && status === 'APPROVED' && !liveAssignment;

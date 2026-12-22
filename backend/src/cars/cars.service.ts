@@ -1557,7 +1557,7 @@ export class CarsService {
       include: {
         vehicle: { select: { id: true, vehicleNo: true, currentMileage: true } },
         request: { select: { id: true, docNumber: true } },
-        carRequest: { select: { sharedTripId: true } },
+        carRequest: { select: { sharedTripId: true, startDate: true } },
       },
     });
     if (!a) throw new NotFoundException('Assignment not found');
@@ -1597,8 +1597,19 @@ export class CarsService {
       }
     }
     if (stage === 'READY') {
+      // Compare against the return recorded BEFORE this trip, not the latest
+      // return of the car. A historical correction (a completed trip recorded
+      // after a later trip already has its reading) otherwise fails against a
+      // return that happened AFTER this trip. Anchor = this trip's planned start,
+      // falling back to when it was assigned.
+      const tripStart = a.carRequest?.startDate ?? a.assignedAt ?? new Date();
       const lastReturn = await this.prisma.carAssignment.findFirst({
-        where: { vehicleId: a.vehicleId, id: { not: assignmentId }, endOdoKm: { not: null } },
+        where: {
+          vehicleId: a.vehicleId,
+          id: { not: assignmentId },
+          endOdoKm: { not: null },
+          endOdoAt: { lt: tripStart },
+        },
         orderBy: { endOdoAt: 'desc' },
         select: { endOdoKm: true, endOdoAt: true },
       });

@@ -55,10 +55,14 @@ function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?
   const audits: any[] = [];
   const ackCalls: any[] = [];
   const vehicleUpdates: any[] = [];
+  const findFirstCalls: any[] = [];
   const prisma: any = {
     carAssignment: {
       findUnique: async () => opts.row ?? assignment(),
-      findFirst: async () => opts.lastReturn ?? null,
+      findFirst: async (args: any) => {
+        findFirstCalls.push(args);
+        return opts.lastReturn ?? null;
+      },
       update: async (args: any) => {
         updates.push(args);
         return { ...(opts.row ?? assignment()), ...args.data };
@@ -95,7 +99,7 @@ function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?
     },
   };
   const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, audit, telegram, {} as any, { publish: () => undefined } as any);
-  return { svc, updates, audits, ackCalls, doneCalls, vehicleUpdates };
+  return { svc, updates, audits, ackCalls, doneCalls, vehicleUpdates, findFirstCalls };
 }
 
 async function main() {
@@ -135,6 +139,23 @@ async function main() {
       () => svc.captureOdometer(ASSIGNMENT_ID, { stage: 'READY', km: 45200 }, undefined, ACTOR),
       /below the last recorded return/,
     );
+  });
+
+  await test('captureOdometer: a historical READY compares only with returns before that trip', async () => {
+    const tripStart = new Date('2026-12-21T08:16:00.000Z');
+    const { svc, findFirstCalls } = build({
+      row: assignment({
+        startOdoPhoto: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg',
+        assignedAt: new Date('2026-12-21T08:20:57.674Z'),
+        carRequest: { sharedTripId: null, startDate: tripStart },
+      }),
+      lastReturn: { endOdoKm: 235554, endOdoAt: new Date('2026-12-18T10:29:52.911Z') },
+    });
+    const res = await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'READY', km: 235554 }, undefined, ACTOR);
+    assert.strictEqual(res.startOdoKm, 235554);
+    const where = findFirstCalls[0]?.where;
+    assert.ok(where?.endOdoAt?.lt instanceof Date, 'guard filters earlier returns only');
+    assert.strictEqual(where.endOdoAt.lt.toISOString(), tripStart.toISOString());
   });
 
   await test('captureOdometer: saving READY in AMS stamps Ready (no separate override)', async () => {
