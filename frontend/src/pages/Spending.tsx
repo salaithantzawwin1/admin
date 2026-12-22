@@ -158,6 +158,8 @@ export default function Spending() {
   const [result, setResult] = useState<SpendResult | null>(null);
   const [linkError, setLinkError] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [preset, setPreset] = useState<PresetId>('general');
   const [supplierId, setSupplierId] = useState('');
   const [suppliers, setSuppliers] = useState<SupplierOption[]>([]);
@@ -414,6 +416,8 @@ export default function Spending() {
     setInvoiceId('');
     setVehicleQuery('');
     setShowOutOfService(false);
+    setConfirmClose(false);
+    setTouched({});
     setError('');
   };
 
@@ -427,6 +431,7 @@ export default function Spending() {
 
   const closeModal = () => {
     if (busy) return;
+    setConfirmClose(false);
     setModalOpen(false);
     setError('');
   };
@@ -527,23 +532,58 @@ export default function Spending() {
     if (err && !isDuplicateError(err)) throw err;
   };
 
-  const ready = (logVehicleExpense
-    ? !!form.vehicleId && amount > 0
-    : form.assetId
-      ? usingStock || amount > 0
-      : !usingStock && amount > 0) && !invoiceOver && !odometerBlocked;
+  // Field-level validation — each message is shown under its own field.
+  const dateError = !form.date ? 'Pick the date.' : '';
+  const amountInvalid = !usingStock && !usingPurchase && !(amount > 0);
+  const amountError = amountInvalid && (form.amount !== '' || touched.amount)
+    ? (form.amount === '' ? 'Enter the amount spent.' : 'Amount must be more than 0.')
+    : '';
+  const vehicleError = logVehicleExpense && !form.vehicleId ? 'Pick the vehicle to continue.' : '';
+  const litresError = logFuel && form.litres !== '' && (!Number.isFinite(litres) || litres <= 0)
+    ? 'Litres must be more than 0.'
+    : '';
+  const odometerInvalid = logVehicleExpense && typedOdometer != null && (!Number.isInteger(typedOdometer) || typedOdometer < 0);
+  const odometerError = odometerInvalid
+    ? 'Enter a whole number of kilometres, 0 or more.'
+    : odometerBlocked
+      ? `Lower than the last fuel fill (${lastFill?.odometerKm.toLocaleString()} km on ${lastFillDay}). Record spend is blocked until the reading is at least that.`
+      : '';
+  const assetError = usingStock && !form.assetId ? 'Pick the asset these items go to.' : '';
+
+  const ready = !!form.date && !odometerInvalid
+    && (logVehicleExpense
+      ? !!form.vehicleId && amount > 0
+      : form.assetId
+        ? usingStock || amount > 0
+        : !usingStock && amount > 0)
+    && !invoiceOver && !odometerBlocked;
 
   /** Why Record spend is still disabled — one plain sentence, shown next to the button. */
   const missing = !ready
-    ? logVehicleExpense
-      ? !form.vehicleId ? 'Pick the vehicle to continue.'
-        : !(amount > 0) ? 'Enter the amount spent.'
-          : odometerBlocked ? 'Odometer is lower than the last fuel fill.'
-            : ''
-      : usingStock && !form.assetId
-        ? 'Pick an asset — stock can only be issued to one.'
-        : 'Enter an amount, or add stock from the store below.'
+    ? !form.date ? 'Pick the date.'
+      : odometerInvalid ? 'Fix the odometer reading.'
+        : logVehicleExpense
+          ? !form.vehicleId ? 'Pick the vehicle to continue.'
+            : !(amount > 0) ? 'Enter the amount spent.'
+              : odometerBlocked ? 'Odometer is lower than the last fuel fill.'
+                : ''
+          : usingStock && !form.assetId
+            ? 'Pick an asset — stock can only be issued to one.'
+            : 'Enter an amount, or add stock from the store below.'
     : '';
+
+  // Closing by backdrop / × / Esc keeps typed data — the user must confirm discard.
+  const empty = emptyForm();
+  const formHasData = modalOpen && (
+    Object.keys(empty).some((k) => String((form as Record<string, unknown>)[k] ?? '') !== String((empty as Record<string, unknown>)[k] ?? '')) ||
+    preset !== 'general' || stockLines.length > 0 || purchaseLines.length > 0 ||
+    supplierId !== '' || invoiceId !== '' || vehicleQuery.trim() !== ''
+  );
+  const requestClose = () => {
+    if (busy) return;
+    if (formHasData) { setConfirmClose(true); return; }
+    closeModal();
+  };
 
   /** Live preview of exactly what this entry will write. */
   const summary: string[] = [];
@@ -841,7 +881,33 @@ export default function Spending() {
       )}
 
       {modalOpen && (
-        <Modal title="Add Spend Entry" onClose={closeModal} error={error || null} xl>
+        <Modal
+          title="Add Spend Entry"
+          onClose={requestClose}
+          error={error || null}
+          xl
+          footer={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {!ready && missing && <span role="status" className="text-xs text-gray-500 mr-auto">{missing}</span>}
+              <Button variant="ghost" disabled={busy} onClick={resetForm}>Clear</Button>
+              <Button variant="ghost" disabled={busy} onClick={closeModal}>Cancel</Button>
+              <Button disabled={!ready || busy} onClick={submit}>
+                {busy ? 'Saving…' : 'Record spend'}
+              </Button>
+            </div>
+          }
+        >
+          {confirmClose && (
+            <ConfirmDialog
+              title="Discard this entry?"
+              description="You have typed data that is not recorded yet. Closing now will lose it."
+              confirmLabel="Discard and close"
+              cancelLabel="Keep editing"
+              variant="danger"
+              onConfirm={() => { setConfirmClose(false); closeModal(); }}
+              onClose={() => setConfirmClose(false)}
+            />
+          )}
           {dupBody && (
             <ConfirmDialog
               title={dupTitle}
@@ -894,8 +960,8 @@ export default function Spending() {
         <Step n={1} title="The money" hint="what left the office, and from where">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div>
-              <FieldLabel>Date</FieldLabel>
-              <Input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
+              <FieldLabel required>Date</FieldLabel>
+              <Input type="date" value={form.date} error={dateError || undefined} onChange={(e) => setForm({ ...form, date: e.target.value })} />
             </div>
             <div className="md:col-span-2">
               <FieldLabel>What was it for?</FieldLabel>
@@ -943,6 +1009,8 @@ export default function Spending() {
                 min={0}
                 value={form.amount}
                 disabled={usingStock}
+                error={amountError || undefined}
+                onBlur={() => setTouched((t) => ({ ...t, amount: true }))}
                 onChange={(e) => setForm({ ...form, amount: e.target.value })}
                 placeholder={usingStock ? 'stock, not money' : usingPurchase ? 'optional — lines price it' : '0'}
               />
@@ -962,8 +1030,8 @@ export default function Spending() {
         <Step n={2} title="What it was for" hint="a machine, or a vehicle cost — pick one">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div className="md:col-span-2">
-              <FieldLabel>Asset (optional)</FieldLabel>
-              <Select value={form.assetId} disabled={usingPurchase || logVehicleExpense} onChange={(e) => setForm({ ...form, assetId: e.target.value })}>
+              <FieldLabel required={usingStock}>Asset (optional)</FieldLabel>
+              <Select value={form.assetId} disabled={usingPurchase || logVehicleExpense} error={assetError || undefined} onChange={(e) => setForm({ ...form, assetId: e.target.value })}>
                 <option value="">— none —</option>
                 {assets.map((a) => <option key={a.id} value={a.id}>{a.assetCode} · {a.name}</option>)}
               </Select>
@@ -1009,7 +1077,7 @@ export default function Spending() {
                     onChange={(e) => setVehicleQuery(e.target.value)}
                     className="mb-2"
                   />
-                  <Select value={form.vehicleId} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
+                  <Select value={form.vehicleId} error={vehicleError || undefined} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
                     <option value="">— choose a vehicle —</option>
                     {vehicleMatches.map((v) => <option key={v.id} value={v.id}>{v.vehicleNo} · {v.brandModel}{v.status === 'OUT_OF_SERVICE' ? ' (out of service)' : ''}</option>)}
                   </Select>
@@ -1037,7 +1105,7 @@ export default function Spending() {
                 {logFuel && (
                   <div>
                     <FieldLabel>Litres</FieldLabel>
-                    <Input type="number" inputMode="decimal" min={0} step="0.01" placeholder="e.g. 20" value={form.litres} onChange={(e) => setForm({ ...form, litres: e.target.value })} describe="Optional — needed for price per litre and km/L." />
+                    <Input type="number" inputMode="decimal" min={0} step="0.01" placeholder="e.g. 20" value={form.litres} error={litresError || undefined} onChange={(e) => setForm({ ...form, litres: e.target.value })} describe="Optional — needed for price per litre and km/L." />
                   </div>
                 )}
                 <div className={logFuel ? 'md:col-span-2' : 'md:col-span-3'}>
@@ -1049,16 +1117,15 @@ export default function Spending() {
                     step="1"
                     placeholder="e.g. 342030"
                     value={form.odometerKm}
+                    error={odometerError || undefined}
                     onChange={(e) => setForm({ ...form, odometerKm: e.target.value })}
                     describe={logRepair
                       ? 'Optional — the reading on the dash now. It is kept on the repair record; leave blank if you do not know it.'
                       : 'Optional — the reading on the dash now. The distance since the last fill and its km/L come from this; leave blank if you do not know it.'}
                   />
-                  {odometerBelowLast && lastFill && lastFillDay && (
-                    <p className={logFuel ? 'text-xs text-red-600 mt-1' : 'text-xs text-amber-700 mt-1'}>
-                      {logFuel
-                        ? `Lower than the last fuel fill (${lastFill.odometerKm.toLocaleString()} km on ${lastFillDay}). Record spend is blocked until the reading is at least that.`
-                        : `Lower than the last fuel fill (${lastFill.odometerKm.toLocaleString()} km on ${lastFillDay}) — check the reading. It is still saved as typed.`}
+                  {logRepair && odometerBelowLast && lastFill && lastFillDay && (
+                    <p className="text-xs text-amber-700 mt-1">
+                      Lower than the last fuel fill ({lastFill.odometerKm.toLocaleString()} km on {lastFillDay}) — check the reading. It is still saved as typed.
                     </p>
                   )}
                 </div>
@@ -1236,6 +1303,7 @@ export default function Spending() {
               <Select
                 value={invoiceId}
                 disabled={form.paidFrom !== 'PETTY_CASH'}
+                error={invoiceOver ? `More than the outstanding balance on ${pickedBill?.invoiceNumber} (${Number(pickedBill?.balance).toLocaleString()} ${currency}) — record a separate entry per instalment.` : undefined}
                 onChange={(e) => {
                   const id = e.target.value;
                   const bill = bills.find((b) => b.id === id);
@@ -1255,11 +1323,6 @@ export default function Spending() {
                   ? 'Invoice link needs petty cash money — choose Petty cash above.'
                   : 'Linking marks the bill paid with this petty-cash expense. The supplier must match the payee.'}
               </p>
-              {invoiceOver && (
-                <p className="text-xs text-red-600 mt-1">
-                  More than the outstanding balance on {pickedBill?.invoiceNumber} ({Number(pickedBill?.balance).toLocaleString()} {currency}) — record a separate entry per instalment.
-                </p>
-              )}
             </div>
           )}
 
@@ -1270,14 +1333,6 @@ export default function Spending() {
             {summary.join('  ·  ')}
           </p>
         )}
-        <div className="flex flex-wrap items-center justify-end gap-2 mt-4">
-          {!ready && missing && <span className="text-xs text-gray-400 mr-auto">{missing}</span>}
-          <Button variant="ghost" disabled={busy} onClick={resetForm}>Clear</Button>
-          <Button variant="ghost" disabled={busy} onClick={closeModal}>Cancel</Button>
-          <Button disabled={!ready || busy} onClick={submit}>
-            {busy ? 'Saving…' : 'Record spend'}
-          </Button>
-        </div>
         </Modal>
       )}
 
