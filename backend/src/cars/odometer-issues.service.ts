@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.module';
+import { KILO_NUDGE_AFTER_MS } from './odometer-files';
 
 export interface OdometerIssueSummary {
   count: number;
@@ -24,6 +25,8 @@ export class OdometerIssuesService {
   constructor(private prisma: PrismaService) {}
 
   async carSummary(): Promise<OdometerIssueSummary> {
+    // Keep the WHERE branches in sync with carOdometerIssueRequestIds() in
+    // backend/src/workflow/workflow.service.ts (dashboard count = list filter).
     const rows = await this.prisma.$queryRaw<Array<{ count: number; olderCount: number }>>`
       WITH issues AS (
         SELECT DISTINCT a.id,
@@ -36,6 +39,18 @@ export class OdometerIssuesService {
             (r.status = 'COMPLETED' AND (a."startOdoKm" IS NULL OR a."endOdoKm" IS NULL))
             OR (a."pendingOdoStage" = 'READY' AND a."startOdoKm" IS NULL)
             OR (a."pendingOdoStage" = 'BACK' AND a."endOdoKm" IS NULL)
+            OR (
+              r.status = 'IN_PROGRESS'
+              AND a."releasedAt" IS NULL
+              AND a."startOdoKm" IS NULL
+              AND a."pendingOdoStage" IS NULL
+              AND cr."startDate" <= NOW() - (${KILO_NUDGE_AFTER_MS} * INTERVAL '1 millisecond')
+              AND NOT EXISTS (
+                SELECT 1 FROM car_trips t
+                WHERE t."assignmentId" = a.id
+                  AND (t.status = 'STARTED' OR t."startMileage" IS NOT NULL)
+              )
+            )
             OR EXISTS (
               SELECT 1 FROM audit_logs l
               WHERE l.action = 'CAR_ODOMETER_REJECTED'

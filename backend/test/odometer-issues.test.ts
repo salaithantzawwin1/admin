@@ -40,7 +40,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 // The deploy gate sets MINE_DB_REQUIRED=1 for full runs; keep the same
 // fail-closed switch so this real-DB suite cannot silently skip there.
 const DB_REQUIRED = process.env.MINE_DB_REQUIRED === '1';
-const EXPECTED_TESTS = 8;
+const EXPECTED_TESTS = 9;
 
 const U = '00000000-0000-4000-8000-00000000c001';
 const V = '00000000-0000-4000-8000-00000000c002';
@@ -190,12 +190,24 @@ async function main() {
   const assign = async (
     id: string,
     docId: string,
-    values: { start?: number | null; end?: number | null; pending?: string | null; assignedDaysAgo?: number },
+    values: { start?: number | null; end?: number | null; pending?: string | null; assignedDaysAgo?: number; released?: boolean },
   ) => {
     assignments.push(id);
     await client.$executeRawUnsafe(
-      `INSERT INTO car_assignments (id, "requestId", "vehicleId", "assignedById", "startOdoKm", "endOdoKm", "pendingOdoStage", "assignedAt")
-       VALUES ('${id}', '${docId}', '${V}', '${U}', ${values.start ?? null}, ${values.end ?? null}, ${values.pending ? `'${values.pending}'` : 'null'}, now() - interval '${values.assignedDaysAgo ?? 0} days')`,
+      `INSERT INTO car_assignments (id, "requestId", "vehicleId", "assignedById", "startOdoKm", "endOdoKm", "pendingOdoStage", "assignedAt", "releasedAt")
+       VALUES ('${id}', '${docId}', '${V}', '${U}', ${values.start ?? null}, ${values.end ?? null}, ${values.pending ? `'${values.pending}'` : 'null'}, now() - interval '${values.assignedDaysAgo ?? 0} days', ${values.released ? 'now()' : 'null'})`,
+    );
+  };
+  const carRequestRow = async (id: string, docId: string, startSql: string, endSql: string) => {
+    await client.$executeRawUnsafe(
+      `INSERT INTO car_requests (id, "requestId", destination, "startDate", "endDate", status, "updatedAt")
+       VALUES ('${id}', '${docId}', 'Odo test', ${startSql}, ${endSql}, 'IN_PROGRESS', now())`,
+    );
+  };
+  const trip = async (id: string, assignmentId: string, status: string, startMileage: number | null) => {
+    await client.$executeRawUnsafe(
+      `INSERT INTO car_trips (id, "assignmentId", status, "startMileage", "startedAt", "createdAt", "updatedAt")
+       VALUES ('${id}', '${assignmentId}', '${status}', ${startMileage ?? null}, ${startMileage != null ? 'now()' : 'null'}, now(), now())`,
     );
   };
   const audit = async (id: string, docId: string, action: string, stage: string, at: string) => {
@@ -285,6 +297,31 @@ async function main() {
     await audit('00000000-0000-4000-8000-00000000c313', '00000000-0000-4000-8000-00000000c111', 'CAR_ODOMETER_REJECTED', 'BACK', '2026-12-01T00:04:00Z');
     await audit('00000000-0000-4000-8000-00000000c314', '00000000-0000-4000-8000-00000000c111', 'CAR_ODOMETER_CORRECTED', 'BACK', '2026-12-01T00:05:00Z');
 
+    // IN_PROGRESS missing-departure rule fixtures: only a live trip past the
+    // 15-minute grace with no start km and no pending capture is counted.
+    await doc('00000000-0000-4000-8000-00000000c112', 'IN_PROGRESS', 1);
+    await carRequestRow('00000000-0000-4000-8000-00000000c512', '00000000-0000-4000-8000-00000000c112', "now() - interval '1 day'", "now() + interval '1 hour'");
+    await assign('00000000-0000-4000-8000-00000000c212', '00000000-0000-4000-8000-00000000c112', { assignedDaysAgo: 1 });
+    await doc('00000000-0000-4000-8000-00000000c113', 'IN_PROGRESS', 0);
+    await carRequestRow('00000000-0000-4000-8000-00000000c513', '00000000-0000-4000-8000-00000000c113', "now() + interval '1 hour'", "now() + interval '2 hours'");
+    await assign('00000000-0000-4000-8000-00000000c213', '00000000-0000-4000-8000-00000000c113', { assignedDaysAgo: 0 });
+    await doc('00000000-0000-4000-8000-00000000c114', 'IN_PROGRESS', 1);
+    await carRequestRow('00000000-0000-4000-8000-00000000c514', '00000000-0000-4000-8000-00000000c114', "now() - interval '1 day'", "now() + interval '1 hour'");
+    await assign('00000000-0000-4000-8000-00000000c214', '00000000-0000-4000-8000-00000000c114', { assignedDaysAgo: 1, released: true });
+    await doc('00000000-0000-4000-8000-00000000c115', 'IN_PROGRESS', 1);
+    await carRequestRow('00000000-0000-4000-8000-00000000c515', '00000000-0000-4000-8000-00000000c115', "now() - interval '1 day'", "now() + interval '1 hour'");
+    await assign('00000000-0000-4000-8000-00000000c215', '00000000-0000-4000-8000-00000000c115', { assignedDaysAgo: 1 });
+    await trip('00000000-0000-4000-8000-00000000c615', '00000000-0000-4000-8000-00000000c215', 'STARTED', 1000);
+    await doc('00000000-0000-4000-8000-00000000c116', 'IN_PROGRESS', 40);
+    await carRequestRow('00000000-0000-4000-8000-00000000c516', '00000000-0000-4000-8000-00000000c116', "now() - interval '40 days'", "now() - interval '40 days' + interval '1 hour'");
+    await assign('00000000-0000-4000-8000-00000000c216', '00000000-0000-4000-8000-00000000c116', { assignedDaysAgo: 40 });
+    await doc('00000000-0000-4000-8000-00000000c117', 'IN_PROGRESS', 0);
+    await carRequestRow('00000000-0000-4000-8000-00000000c517', '00000000-0000-4000-8000-00000000c117', "now() - interval '10 minutes'", "now() + interval '1 hour'");
+    await assign('00000000-0000-4000-8000-00000000c217', '00000000-0000-4000-8000-00000000c117', { assignedDaysAgo: 0 });
+    await doc('00000000-0000-4000-8000-00000000c118', 'IN_PROGRESS', 0);
+    await carRequestRow('00000000-0000-4000-8000-00000000c518', '00000000-0000-4000-8000-00000000c118', "now() - interval '20 minutes'", "now() + interval '1 hour'");
+    await assign('00000000-0000-4000-8000-00000000c218', '00000000-0000-4000-8000-00000000c118', { assignedDaysAgo: 0 });
+
     // Ferry fixtures — expected issues: f402, f403, f405, f407, f410 = 5.
     // Only one OPEN trip per driver/vehicle is allowed by the schema; f405 is
     // the single OPEN row, and the unresolved-rejection case is CLOSED with
@@ -313,13 +350,31 @@ async function main() {
       { page: 1, pageSize: 10, docType: 'CAR_REQUEST', odometerIssue: 'recent' },
       { userId: U, username: 'odo-test' },
     );
+    const listedRecentOne = await wf.list(
+      { page: 1, pageSize: 10, docType: 'CAR_REQUEST', odometerIssue: '1' },
+      { userId: U, username: 'odo-test' },
+    );
     const listedOlder = await wf.list(
       { page: 1, pageSize: 10, docType: 'CAR_REQUEST', odometerIssue: 'older' },
       { userId: U, username: 'odo-test' },
     );
 
     await test('carSummary counts only unresolved car-trip odometer issues (recent + older)', () => {
-      assert.deepStrictEqual(carResult, { count: 2, olderCount: 3 });
+      assert.deepStrictEqual(carResult, { count: 4, olderCount: 4 });
+    });
+
+    await test('IN_PROGRESS missing-departure rule catches only live trips past the grace window', () => {
+      const ids = (rows: any[]) => rows.map((i: any) => i.id);
+      const id = (s: string) => '00000000-0000-4000-8000-00000000' + s;
+      const recent = ids(listedRecent.items);
+      const older = ids(listedOlder.items);
+      assert.ok(recent.includes(id('c112')), 'past-start live trip is counted');
+      assert.ok(recent.includes(id('c118')), '20 minutes past start is counted');
+      assert.ok(!recent.includes(id('c113')), 'future booking is not counted');
+      assert.ok(!recent.includes(id('c114')), 'released assignment is not counted');
+      assert.ok(!recent.includes(id('c115')), 'started trip with startMileage is not counted');
+      assert.ok(!recent.includes(id('c117')), '10 minutes past start stays in the grace window');
+      assert.ok(older.includes(id('c116')), 'old IN_PROGRESS missing departure lands in older');
     });
 
     await test('ferrySummary counts only unresolved ferry odometer issues (recent + older)', () => {
@@ -329,16 +384,18 @@ async function main() {
     await test('requests odometerIssue recent filter returns the recent Dashboard car trips', () => {
       assert.strictEqual(listedRecent.total, carResult.count);
       assert.strictEqual(listedRecent.items.length, carResult.count);
-      const expected = ['c102', 'c107']
+      const expected = ['c102', 'c107', 'c112', 'c118']
         .map((s) => '00000000-0000-4000-8000-00000000' + s)
         .sort();
       assert.deepStrictEqual(listedRecent.items.map((i: any) => i.id).sort(), expected);
+      assert.deepStrictEqual(listedRecentOne.items.map((i: any) => i.id).sort(), expected);
+      assert.strictEqual(listedRecentOne.total, carResult.count);
     });
 
     await test('requests odometerIssue older filter returns the older Dashboard car trips', () => {
       assert.strictEqual(listedOlder.total, carResult.olderCount);
       assert.strictEqual(listedOlder.items.length, carResult.olderCount);
-      const expected = ['c101', 'c103', 'c109']
+      const expected = ['c101', 'c103', 'c109', 'c116']
         .map((s) => '00000000-0000-4000-8000-00000000' + s)
         .sort();
       assert.deepStrictEqual(listedOlder.items.map((i: any) => i.id).sort(), expected);

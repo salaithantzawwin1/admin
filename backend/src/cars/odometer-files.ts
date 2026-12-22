@@ -19,6 +19,11 @@ export const ODO_PENDING_DIR = 'pending';
 /** A capture nobody finished, and a photo no row names, are orphan after a day. */
 export const ODO_FILE_TTL_MS = 24 * 3600 * 1000;
 
+/** 15 minutes: the kilo nudge delay and the dashboard missing-departure grace.
+ *  The summary and list queries each read NOW(), so at the exact boundary the
+ *  count and list can differ for one request briefly. */
+export const KILO_NUDGE_AFTER_MS = 15 * 60 * 1000;
+
 /** A refused reading's photo the panel still shows — kept for seven days. */
 export const ODO_REJECTED_TTL_MS = 7 * 24 * 3600 * 1000;
 

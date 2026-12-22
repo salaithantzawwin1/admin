@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ApprovalActionType, Prisma, RequestDocType, WorkflowStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.module';
+import { KILO_NUDGE_AFTER_MS } from '../cars/odometer-files';
 import { NumberingService } from '../numbering/numbering.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AuditService } from '../audit/audit.service';
@@ -565,6 +566,8 @@ export class WorkflowService {
   /** Car trips the Dashboard counts as unresolved odometer issues (same rules as OdometerIssuesService),
    *  limited to the recent (last 30 days) or older bucket. */
   private async carOdometerIssueRequestIds(bucket: 'recent' | 'older'): Promise<string[]> {
+    // Keep the WHERE branches in sync with carSummary() in
+    // backend/src/cars/odometer-issues.service.ts (list filter = dashboard count).
     const dateFilter = bucket === 'older'
       ? Prisma.sql`AND COALESCE(a."endOdoAt", a."driverBackAtOfficeAt", cr."endDate", a."assignedAt", r."createdAt") < NOW() - INTERVAL '30 days'`
       : Prisma.sql`AND COALESCE(a."endOdoAt", a."driverBackAtOfficeAt", cr."endDate", a."assignedAt", r."createdAt") >= NOW() - INTERVAL '30 days'`;
@@ -578,6 +581,18 @@ export class WorkflowService {
           (r.status = 'COMPLETED' AND (a."startOdoKm" IS NULL OR a."endOdoKm" IS NULL))
           OR (a."pendingOdoStage" = 'READY' AND a."startOdoKm" IS NULL)
           OR (a."pendingOdoStage" = 'BACK' AND a."endOdoKm" IS NULL)
+          OR (
+            r.status = 'IN_PROGRESS'
+            AND a."releasedAt" IS NULL
+            AND a."startOdoKm" IS NULL
+            AND a."pendingOdoStage" IS NULL
+            AND cr."startDate" <= NOW() - (${KILO_NUDGE_AFTER_MS} * INTERVAL '1 millisecond')
+            AND NOT EXISTS (
+              SELECT 1 FROM car_trips t
+              WHERE t."assignmentId" = a.id
+                AND (t.status = 'STARTED' OR t."startMileage" IS NOT NULL)
+            )
+          )
           OR EXISTS (
             SELECT 1 FROM audit_logs l
             WHERE l.action = 'CAR_ODOMETER_REJECTED'

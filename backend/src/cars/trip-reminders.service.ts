@@ -3,7 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import * as fs from 'fs';
 import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.module';
-import { ODO_FILE_NAME, ODO_FILE_TTL_MS, ODO_PENDING_DIR, ODO_REJECTED_TTL_MS, odoPath } from './odometer-files';
+import { KILO_NUDGE_AFTER_MS, ODO_FILE_NAME, ODO_FILE_TTL_MS, ODO_PENDING_DIR, ODO_REJECTED_TTL_MS, odoPath } from './odometer-files';
 import { isHeldRide, isOutOnRoad, liveRideWhere } from './overdue.util';
 import { NotificationsService } from '../notifications/notifications.service';
 import { TelegramService } from '../telegram/telegram.service';
@@ -17,9 +17,6 @@ const REMINDER_TYPE = 'REMINDER' as never; // existing NotificationType enum val
  *  retention kept yesterday's trips in the Administration queue under "window
  *  passed" as if they were still waiting for a car (CAR-202611-0004). */
 const STALE_AFTER_MS = 2 * 3600 * 1000;
-
-/** An armed kilo capture waits this long before the driver gets one reminder. */
-const KILO_NUDGE_AFTER_MS = 15 * 60 * 1000;
 
 /** An armed Ready capture that never completes waits this long before Admin is told. */
 const KILO_STALL_AFTER_MS = 60 * 60 * 1000;
