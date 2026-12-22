@@ -23,7 +23,7 @@ import { VehicleExpenseDeleteDialog } from '../components/VehicleExpenseDeleteDi
 import { usePrCurrency } from '../util/pricing';
 
 interface AssetOption { id: string; assetCode: string; name: string }
-interface VehicleOption { id: string; vehicleNo: string; brandModel: string; currentMileage?: number }
+interface VehicleOption { id: string; vehicleNo: string; brandModel: string; status?: string; currentMileage?: number }
 interface ItemOption { id: string; code: string; name: string; unit: string; balance: number }
 interface SupplierOption { id: string; name: string }
 
@@ -194,6 +194,9 @@ export default function Spending() {
   const [to, setTo] = useState('');
   const [lastFill, setLastFill] = useState<{ odometerKm: number; expenseDate: string } | null>(null);
   const [lastFillLoading, setLastFillLoading] = useState(false);
+  // P2-4: vehicle picker filter — active (not out-of-service) vehicles by default
+  const [vehicleQuery, setVehicleQuery] = useState('');
+  const [showOutOfService, setShowOutOfService] = useState(false);
 
   useEffect(() => {
     void (async () => {
@@ -310,6 +313,14 @@ export default function Spending() {
   const amount = Number(form.amount || 0);
   const litres = Number(form.litres || 0);
   const vehicle = vehicles.find((v) => v.id === form.vehicleId) ?? null;
+  // P2-4: active vehicles first, with a text filter; the chosen one stays visible
+  const outOfServiceCount = vehicles.filter((v) => v.status === 'OUT_OF_SERVICE').length;
+  const vehicleNeedle = vehicleQuery.trim().toLowerCase();
+  const vehicleMatches = vehicles.filter((v) => {
+    if (!showOutOfService && v.status === 'OUT_OF_SERVICE' && v.id !== form.vehicleId) return false;
+    if (!vehicleNeedle || v.id === form.vehicleId) return true;
+    return `${v.vehicleNo} ${v.brandModel}`.toLowerCase().includes(vehicleNeedle);
+  });
   const asset = assets.find((a) => a.id === form.assetId) ?? null;
   const purchaseTotal = purchaseLines.reduce((s, l) => s + Number(l.unitPrice) * l.quantity, 0);
   const pickedBill = invoiceId ? bills.find((b) => b.id === invoiceId) : undefined;
@@ -401,6 +412,8 @@ export default function Spending() {
     setPurchaseLines([]);
     setSupplierId('');
     setInvoiceId('');
+    setVehicleQuery('');
+    setShowOutOfService(false);
     setError('');
   };
 
@@ -988,10 +1001,27 @@ export default function Spending() {
               <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mt-3">
                 <div>
                   <FieldLabel required>Vehicle</FieldLabel>
+                  <Input
+                    type="search"
+                    aria-label="Search vehicles"
+                    placeholder="Search vehicle no or model…"
+                    value={vehicleQuery}
+                    onChange={(e) => setVehicleQuery(e.target.value)}
+                    className="mb-2"
+                  />
                   <Select value={form.vehicleId} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
                     <option value="">— choose a vehicle —</option>
-                    {vehicles.map((v) => <option key={v.id} value={v.id}>{v.vehicleNo} · {v.brandModel}</option>)}
+                    {vehicleMatches.map((v) => <option key={v.id} value={v.id}>{v.vehicleNo} · {v.brandModel}{v.status === 'OUT_OF_SERVICE' ? ' (out of service)' : ''}</option>)}
                   </Select>
+                  {vehicleNeedle !== '' && vehicleMatches.length === 0 && (
+                    <p className="mt-1 text-[11px] leading-tight text-amber-700">No vehicle matches “{vehicleQuery.trim()}”.</p>
+                  )}
+                  {outOfServiceCount > 0 && (
+                    <label className="mt-1 flex items-center gap-1.5 text-[11px] leading-tight text-gray-500">
+                      <input type="checkbox" checked={showOutOfService} onChange={(e) => setShowOutOfService(e.target.checked)} />
+                      Show out-of-service vehicles ({outOfServiceCount})
+                    </label>
+                  )}
                   {vehicle?.currentMileage != null && (
                     <p className="text-[11px] leading-tight text-gray-400 mt-1">On the clock now: {vehicle.currentMileage.toLocaleString()} km.</p>
                   )}
