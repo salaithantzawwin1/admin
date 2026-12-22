@@ -4208,9 +4208,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.call('sendMessage', {
         chat_id: a.driver.telegramChatId,
         text:
-          `⏰ <b>တောင်းခံသူ ${minutes} မိနစ် နောက်ကျမည် — ${escapeHtml(doc)}</b>
-` +
-          `👤 ${escapeHtml(who)} · ခန့်မှန်း ${fmtTime(until)} အထိ စောင့်ပါ။`,
+          fillTemplate(tpl.delayDriverTitle, { minutes, doc: escapeHtml(doc) }) + '\n' +
+          fillTemplate(tpl.delayDriverBody, { who: escapeHtml(who), until: fmtTime(until) }),
         parse_mode: 'HTML',
         // the driver is parked and waiting — the only person who can see that the
         // requester never turned up (spec 6.1). Administration decides what follows.
@@ -4348,9 +4347,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.call('sendMessage', {
         chat_id: a.driver.telegramChatId,
         text:
-          `⏰ <b>တောင်းခံသူ ပြန်ရောက်ချိန်ကို ရွှေ့လိုက်သည် — ${escapeHtml(doc)}</b>\n` +
-          `👤 ${escapeHtml(who)} · ခန့်မှန်း <b>${fmtTime(until)}</b> အထိ\n` +
-          `⏱️ ခရီးကို အဲဒီအချိန်အထိ ရှည်ထားသည်။`,
+          fillTemplate(tpl.etaDriverMovedTitle, { doc: escapeHtml(doc) }) + '\n' +
+          fillTemplate(tpl.etaDriverMovedBody, { who: escapeHtml(who), until: fmtTime(until) }),
         parse_mode: 'HTML',
       }).catch(() => undefined);
       await this.sendAssignment(a.id, true).catch(() => undefined);

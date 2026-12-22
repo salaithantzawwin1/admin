@@ -1076,6 +1076,20 @@ function AdminSettingsPage() {
         ] },
       ],
     },
+    {
+      group: 'Driver-facing delay/ETA messages',
+      hint: 'Messages sent to the driver when a requester is late or moves the return ETA.',
+      subs: [
+        { sub: 'Delay (requester late)', fields: [
+          ['delayDriverTitle', 'Title', 1],
+          ['delayDriverBody', 'Body', 1],
+        ] },
+        { sub: 'ETA moved', fields: [
+          ['etaDriverMovedTitle', 'Title', 1],
+          ['etaDriverMovedBody', 'Body', 2],
+        ] },
+      ],
+    },
   ];
   // Start fully collapsed: open only the group / sub-group the admin needs.
   const [dmOpenGroups, setDmOpenGroups] = useState<Record<string, boolean>>({});

@@ -156,6 +156,10 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) etaLateBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) etaMovedTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) etaMovedBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) delayDriverTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) delayDriverBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) etaDriverMovedTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) etaDriverMovedBody?: string;
 }
 
 class TelegramConfigDto {
