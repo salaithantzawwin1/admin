@@ -327,8 +327,8 @@ The gaps, in order of risk:
 
 ```bash
 cd /opt/admin
-bash scripts/server/deploy-prod.sh           # pull + build + night gate + up + health
-REBUILD=0 bash scripts/server/deploy-prod.sh # up without rebuild
+ROLLBACK_COMMIT=<sha> bash scripts/server/deploy-prod.sh           # pull + build + night gate + up + health
+ROLLBACK_COMMIT=<sha> REBUILD=0 bash scripts/server/deploy-prod.sh # up without rebuild
 # equivalent manual command:
 docker compose -f compose.yaml -f compose.prod.yaml --env-file .env.prod up -d --build
 ```
@@ -342,8 +342,8 @@ docker compose -f compose.yaml -f compose.prod.yaml --env-file .env.prod up -d -
 - Step 2b runs the whole test suite at **03:00 Yangon** inside the image just built
   (`scripts/server/night-gate.sh`, `backend/test/run-hours.js`). A red suite stops the
   deploy **before** `up`, so `:80` keeps the previous build.
-- `NIGHT_HOUR=23:30 bash scripts/server/deploy-prod.sh` — gate at another hour;
-  `NIGHT_HOUR=skip bash scripts/server/deploy-prod.sh` — skip the gate for one deploy.
+- `ROLLBACK_COMMIT=<sha> NIGHT_HOUR=23:30 bash scripts/server/deploy-prod.sh` — gate at another hour;
+  `ROLLBACK_COMMIT=<sha> NIGHT_HOUR=skip bash scripts/server/deploy-prod.sh` — skip the gate for one deploy.
   Use it only when you understand the red test, and tell the team why.
 - `REBUILD=0` reuses the images already on the host; the gate then runs on those and
   prints `GATE_ALLOW_STALE=1`, because their `node_modules` are not this checkout's.
@@ -364,7 +364,8 @@ Do not restore the database unless data is corrupt or the migration is not compa
 cd /opt/admin
 git checkout <previous-known-good-commit>     # the commit recorded before deploy
 git rev-parse HEAD                             # confirm the rollback commit
-NO_PULL=1 bash scripts/server/deploy-prod.sh   # rebuild + gate + up + health checks
+ROLLBACK_COMMIT=<previous-known-good-commit> NO_PULL=1 bash scripts/server/deploy-prod.sh
+# rebuild + gate + up + health checks (ROLLBACK_COMMIT is required by deploy-prod.sh)
 # verify health, build provenance (must show <previous-known-good-commit>), SSE and the affected flow
 git checkout main                              # return the checkout to main after rollback
 ```
