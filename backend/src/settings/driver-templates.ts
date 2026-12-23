@@ -784,14 +784,14 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   vehConfirmNo: "❌ No",
   vehConfirmWrongVehicle: "⚠️ Please contact Administration to reassign the correct vehicle before recording odometer.",
   toastAlreadyDone: "Already done ✓",
-  driverReassignNotice: "🔄 <b>{doc} was reassigned</b>\nThis trip is no longer yours — the vehicle went to {vehicle}.\nYou are free for other duties.",
-  driverTimeChangeNotice: "🕒 <b>{doc} — time changed by Administration</b>\nNew schedule: {start} → {end}.{note}",
-  driverCancelledNotice: "❌ <b>{doc} was cancelled by {who}</b>\nVehicle {vehicle} — no longer needed.{reason}",
-  driverBindInvalid: "❌ Invalid or expired bind code. Ask Administration for a new code.",
-  driverBindExpired: "❌ This bind code has expired. Ask Administration to regenerate it.",
-  driverBindInUse: "⚠️ This driver account is already linked to another Telegram chat. Ask Administration to regenerate the code.",
-  driverBindLinked: "✅ Linked! You are now registered as driver {name}.\nYou will receive car assignments here.",
-  meetDriverCard: "<b>🚘 Driver request — {title}</b>\n\n📅 {when}\n👥 {attendees} attendees\n👤 Requester: {name}{phone}\n\nHi {driver} — Administration will assign the trip shortly. You may receive the assignment here — tap ✓ Noted when it arrives.",
+  driverReassignNotice: "🔄 <b>{doc} was reassigned — တာဝန်ပြန်ပြောင်းလိုက်ပါပြီ</b>\nThis trip is no longer yours — the vehicle went to {vehicle}.\nဒီခရီးစဉ်ကို သင်တာဝန်မယူတော့ပါ — ကားကို {vehicle} ဆီ ပြောင်းပေးလိုက်ပါပြီ။\nYou are free for other duties. — အခြား တာဝန်များ ယူနိုင်ပါပြီ။",
+  driverTimeChangeNotice: "🕒 <b>{doc} — time changed by Administration — အချိန်ပြောင်းလိုက်ပါပြီ</b>\nNew schedule: {start} → {end}.\nအချိန်အသစ်: {start} → {end}။{note}",
+  driverCancelledNotice: "❌ <b>{doc} was cancelled by {who} — ပယ်ဖျက်လိုက်ပါပြီ</b>\nVehicle {vehicle} — no longer needed. — ကား {vehicle} မလိုအပ်တော့ပါ။{reason}",
+  driverBindInvalid: "❌ Invalid or expired bind code. Ask Administration for a new code.\n❌ Bind code မမှန် သို့မဟုတ် သက်တမ်းကုန်သွားပါပြီ — Administration ဆီက code အသစ် တောင်းပါ။",
+  driverBindExpired: "❌ This bind code has expired. Ask Administration to regenerate it.\n❌ Bind code သက်တမ်းကုန်သွားပါပြီ — Administration ကို code အသစ် ထုတ်ပေးပါ။",
+  driverBindInUse: "⚠️ This driver account is already linked to another Telegram chat. Ask Administration to regenerate the code.\n⚠️ ဒီ driver အကောင့်ကို အခြား Telegram chat နဲ့ ချိတ်ထားပြီးဖြစ်နေပါတယ် — Administration ကို code အသစ် ထုတ်ပေးပါ။",
+  driverBindLinked: "✅ Linked! You are now registered as driver {name}.\nYou will receive car assignments here.\n✅ ချိတ်ဆက်ပြီးပါပြီ — {name} (driver) အဖြစ် မှတ်ပုံတင်ပြီးပါပြီ။\nကားတာဝန်များကို ဒီ chat မှာ လက်ခံရပါမယ်။",
+  meetDriverCard: "<b>🚘 Driver request — {title}</b>\n<b>🚘 ယာဉ်မောင်း တောင်းခံမှု — {title}</b>\n\n📅 {when}\n👥 {attendees} attendees / တက်ရောက်သူ\n👤 Requester: {name}{phone}\n\nHi {driver} — Administration will assign the trip shortly. You may receive the assignment here — tap ✓ Noted when it arrives.\n{driver} — Administration က ခရီးစဉ်ကို မကြာမီ တာဝန်ပေးပါမယ်။ တာဝန်ရောက်လာရင် ဒီ chat မှာ လက်ခံပြီး ✓ Noted ကို နှိပ်ပါ။",
 };
 
 /** One optional template field: only a non-empty string overrides the current text. */
