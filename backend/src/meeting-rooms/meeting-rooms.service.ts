@@ -776,15 +776,14 @@ export class MeetingRoomsService {
     const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const when = `${yangonShort(mr.startTime)} → ${yangonShort(mr.endTime)}`;
     const phone = request.requester.employee?.phone;
-    return [
-      fillTemplate(tpl.meetDriverCardTitle, { title: esc(mr.title) }),
-      ``,
-      fillTemplate(tpl.meetDriverCardWhen, { when: esc(when) }),
-      fillTemplate(tpl.meetDriverCardAttendees, { attendees: mr.attendees }),
-      fillTemplate(tpl.meetDriverCardRequester, { name: esc(request.requester.fullName), phone: phone ? ` (${esc(phone)})` : '' }),
-      ``,
-      fillTemplate(tpl.meetDriverCardNote, { name: esc(driverName) }),
-    ].join('\n');
+    return fillTemplate(tpl.meetDriverCard, {
+      title: esc(mr.title),
+      when: esc(when),
+      attendees: mr.attendees,
+      name: esc(request.requester.fullName),
+      phone: phone ? ` (${esc(phone)})` : '',
+      driver: esc(driverName),
+    });
   }
 
   /** User ids of the participants invited to a meeting. */

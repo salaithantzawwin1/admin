@@ -1200,15 +1200,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     });
     // the driver may already hold an active assignment (assigned before linking)
     await this.resendActiveAssignments(driver.id);
-    const bindTpl = await this.driverTemplates();
     await this.call('sendMessage', {
       chat_id: chatId,
-      text: fillTemplate(bindTpl.driverBindLinkedMd, { name: escapeMarkdown(driver.name) }),
-      parse_mode: 'MarkdownV2',
-    }).catch(() =>
-      // Markdown escaping edge cases should never lose the confirmation
-      this.call('sendMessage', { chat_id: chatId, text: fillTemplate(bindTpl.driverBindLinked, { name: driver.name }) }),
-    );
+      text: fillTemplate((await this.driverTemplates()).driverBindLinked, { name: driver.name }),
+    });
   }
 
   private codeCreatedAt(code: string): number {
@@ -1597,7 +1592,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (!assignment.driverNotedAt) patch.driverNotedAt = now;
       if (!assignment.driverArrivedAt) patch.driverArrivedAt = now;
     } else {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastStageDone });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastAlreadyDone });
       return;
     }
     // Stamp the stage BEFORE the completion step: completeAfterReturn() reads the
@@ -3396,14 +3391,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const prev = await this.prisma.driver.findUnique({ where: { id: previousDriverId } });
       if (!prev?.telegramChatId) return;
       const tpl = await this.driverTemplates();
-      const lines = [
-        fillTemplate(tpl.driverReassignTitle, { doc: escapeHtml(docNumber) }),
-        fillTemplate(tpl.driverReassignBody, { vehicle: escapeHtml(newVehicleLabel) }),
-        tpl.driverReassignFree,
-      ];
       await this.call('sendMessage', {
         chat_id: prev.telegramChatId,
-        text: lines.join('\n'),
+        text: fillTemplate(tpl.driverReassignNotice, { doc: escapeHtml(docNumber), vehicle: escapeHtml(newVehicleLabel) }),
         parse_mode: 'HTML',
       });
       await this.audit.log({
@@ -3424,12 +3414,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const driver = await this.prisma.driver.findUnique({ where: { id: driverId } });
       if (!driver?.telegramChatId) return;
       const tpl = await this.driverTemplates();
-      const lines = [
-        fillTemplate(tpl.driverTimeChangeTitle, { doc: escapeHtml(docNumber) }),
-        fillTemplate(tpl.driverTimeChangeSchedule, { start: escapeHtml(yangonShort(start)), end: escapeHtml(yangonShort(end)) }),
-      ];
-      if (comment) lines.push(fillTemplate(tpl.driverTimeChangeNote, { comment: escapeHtml(comment) }));
-      await this.call('sendMessage', { chat_id: driver.telegramChatId, text: lines.join('\n'), parse_mode: 'HTML' });
+      await this.call('sendMessage', {
+        chat_id: driver.telegramChatId,
+        text: fillTemplate(tpl.driverTimeChangeNotice, {
+          doc: escapeHtml(docNumber),
+          start: escapeHtml(yangonShort(start)),
+          end: escapeHtml(yangonShort(end)),
+          note: comment ? `\nNote: ${escapeHtml(comment)}` : '',
+        }),
+        parse_mode: 'HTML',
+      });
       await this.audit.log({
         action: 'TELEGRAM_DRIVER_TIMECHANGE_NOTIFIED', module: 'CARS', recordId: requestId,
         newValue: { driver: driver.name, start: start.toISOString(), end: end.toISOString() },
@@ -3620,7 +3614,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         },
       });
       if (!a?.driver?.telegramChatId) return;
-      const byWhom = origin === 'requester' ? (await this.driverTemplates()).delayByRequester : (await this.driverTemplates()).delayByAdmin;
+      const cancelTpl = await this.driverTemplates();
+      const byWhom = origin === 'requester' ? cancelTpl.delayByRequester : cancelTpl.delayByAdmin;
       // Close the live card FIRST: leaving Ready/Back buttons under a cancelled
       // trip let a stray tap stamp stages and ring "car is ready" / "car
       // available" to Administration and the requester for a trip that is gone.
@@ -3628,15 +3623,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (!cardClosed) {
         // no card to close (never sent, or the edit was rejected) — a plain notice
         // still has to reach the driver
-        const tpl = await this.driverTemplates();
-        const lines = [
-          fillTemplate(tpl.driverCancelledTitle, { doc: escapeHtml(docNumber), who: origin === 'requester' ? tpl.driverCancelledByRequester : tpl.driverCancelledByAdmin }),
-          fillTemplate(tpl.driverCancelledVehicle, { vehicle: escapeHtml(a.vehicle?.vehicleNo ?? '-') }),
-        ];
-        if (comment) lines.push(fillTemplate(tpl.driverCancelledReason, { comment: escapeHtml(comment) }));
         await this.call('sendMessage', {
           chat_id: a.driver.telegramChatId,
-          text: lines.join('\n'),
+          text: fillTemplate(cancelTpl.driverCancelledNotice, {
+            doc: escapeHtml(docNumber),
+            who: origin === 'requester' ? 'the requester' : 'Administration',
+            vehicle: escapeHtml(a.vehicle?.vehicleNo ?? '-'),
+            reason: comment ? `\nReason: ${escapeHtml(comment)}` : '',
+          }),
           parse_mode: 'HTML',
         });
       }

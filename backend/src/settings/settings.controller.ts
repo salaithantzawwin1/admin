@@ -401,28 +401,14 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) vehConfirmNo?: string;
   @IsOptional() @IsString() @MaxLength(2000) vehConfirmWrongVehicle?: string;
   @IsOptional() @IsString() @MaxLength(2000) toastAlreadyDone?: string;
-  @IsOptional() @IsString() @MaxLength(2000) toastStageDone?: string;
-  @IsOptional() @IsString() @MaxLength(2000) driverReassignTitle?: string;
-  @IsOptional() @IsString() @MaxLength(2000) driverReassignBody?: string;
-  @IsOptional() @IsString() @MaxLength(2000) driverReassignFree?: string;
-  @IsOptional() @IsString() @MaxLength(2000) driverTimeChangeTitle?: string;
-  @IsOptional() @IsString() @MaxLength(2000) driverTimeChangeSchedule?: string;
-  @IsOptional() @IsString() @MaxLength(2000) driverTimeChangeNote?: string;
-  @IsOptional() @IsString() @MaxLength(2000) driverCancelledTitle?: string;
-  @IsOptional() @IsString() @MaxLength(2000) driverCancelledByRequester?: string;
-  @IsOptional() @IsString() @MaxLength(2000) driverCancelledByAdmin?: string;
-  @IsOptional() @IsString() @MaxLength(2000) driverCancelledVehicle?: string;
-  @IsOptional() @IsString() @MaxLength(2000) driverCancelledReason?: string;
+  @IsOptional() @IsString() @MaxLength(2000) driverReassignNotice?: string;
+  @IsOptional() @IsString() @MaxLength(2000) driverTimeChangeNotice?: string;
+  @IsOptional() @IsString() @MaxLength(2000) driverCancelledNotice?: string;
   @IsOptional() @IsString() @MaxLength(2000) driverBindInvalid?: string;
   @IsOptional() @IsString() @MaxLength(2000) driverBindExpired?: string;
   @IsOptional() @IsString() @MaxLength(2000) driverBindInUse?: string;
-  @IsOptional() @IsString() @MaxLength(2000) driverBindLinkedMd?: string;
   @IsOptional() @IsString() @MaxLength(2000) driverBindLinked?: string;
-  @IsOptional() @IsString() @MaxLength(2000) meetDriverCardTitle?: string;
-  @IsOptional() @IsString() @MaxLength(2000) meetDriverCardWhen?: string;
-  @IsOptional() @IsString() @MaxLength(2000) meetDriverCardAttendees?: string;
-  @IsOptional() @IsString() @MaxLength(2000) meetDriverCardRequester?: string;
-  @IsOptional() @IsString() @MaxLength(2000) meetDriverCardNote?: string;
+  @IsOptional() @IsString() @MaxLength(2000) meetDriverCard?: string;
 }
 
 class TelegramConfigDto {
