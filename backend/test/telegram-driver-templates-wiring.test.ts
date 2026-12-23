@@ -43,6 +43,29 @@ const { fillTemplate } = require('../src/settings/odo-reject-templates');
 const DRIVER_CHAT = '4242';
 type Row = Record<string, any>;
 
+const flush = () => new Promise((r) => setTimeout(r, 20));
+const texts = (calls: Row[], method = 'sendMessage') =>
+  calls.filter((c) => c.method === method).map((c) => String(c.text ?? ''));
+const mirroredMessage = (calls: Row[], needle: string) =>
+  texts(calls).find((t) => t.includes(needle));
+
+/** Stub only the outbound HTTP boundary; services run through their public methods. */
+function installTelegramApi(calls: Row[], opts: { messageId?: number } = {}) {
+  const updates: Row[] = [];
+  (globalThis as any).fetch = async (url: any, init?: any) => {
+    const method = String(url).split('/').pop() || 'unknown';
+    const payload = init?.body ? JSON.parse(String(init.body)) : {};
+    calls.push({ method, ...payload });
+    let result: any = true;
+    if (method === 'getUpdates') result = updates.splice(0);
+    else if (method === 'sendMessage') result = { message_id: opts.messageId ?? 900 + calls.length };
+    else if (method === 'editMessageText') result = { message_id: payload?.message_id ?? 1 };
+    return { ok: true, status: 200, json: async () => ({ ok: true, result }) };
+  };
+  return { enqueue: (update: Row) => { updates.push(update); } };
+}
+const apiByService = new WeakMap<object, { enqueue(update: Row): void }>();
+
 const CUSTOM = {
   toastAlreadyDone: 'CUSTOM-ALREADY-DONE',
   driverReassignNotice: 'CUSTOM-REASSIGN {doc} → {vehicle}',
@@ -64,9 +87,17 @@ function build(opts: { saved?: Row; driver?: Row | null; assignment?: Row | null
   const calls: Row[] = [];
   const audits: Row[] = [];
   const saved = opts.saved ?? CUSTOM;
+  const settings = [
+    { key: DRIVER_TEMPLATES_KEY, value: JSON.stringify(saved) },
+    { key: 'telegram.bot_token', value: 'TESTTOKEN' },
+    { key: 'telegram.enabled', value: 'true' },
+  ];
   const prisma: any = {
     systemSetting: {
-      findMany: async () => [{ key: DRIVER_TEMPLATES_KEY, value: JSON.stringify(saved) }],
+      findMany: async ({ where }: Row = {}) => {
+        const keys: string[] = where?.key?.in ?? [];
+        return keys.length ? settings.filter((r) => keys.includes(r.key)) : settings;
+      },
       findUnique: async () => null,
     },
     telegramJoinRequest: { updateMany: async () => ({ count: 1 }) },
@@ -82,21 +113,26 @@ function build(opts: { saved?: Row; driver?: Row | null; assignment?: Row | null
   };
   const svc: any = new TelegramService(
     prisma,
-    { log: async () => undefined } as any,
+    { log: async (e: Row) => audits.push(e) } as any,
     { usersWithPermissions: async () => [] } as any,
     { publish: () => undefined } as any,
   );
-  svc.audit = { log: async (e: Row) => audits.push(e) };
-  svc.call = async (method: string, payload: Row) => {
-    calls.push({ method, ...payload });
-    return method === 'sendMessage' ? { message_id: 555 } : true;
-  };
+  apiByService.set(svc, installTelegramApi(calls, { messageId: 555 }));
   svc.resendActiveAssignments = async () => undefined;
   return { svc, calls, audits };
 }
 
+/** Drive one update through the public polling lifecycle (onModuleInit/onModuleDestroy). */
+async function dispatchUpdate(svc: any, update: Row) {
+  const api = apiByService.get(svc);
+  if (!api) throw new Error('Telegram API mock is not installed');
+  api.enqueue(update);
+  await svc.onModuleInit();
+  await svc.onModuleDestroy();
+}
+
 const sendStart = (svc: any, raw: string) =>
-  svc.handleUpdate({
+  dispatchUpdate(svc, {
     update_id: 1,
     message: { message_id: 1, chat: { id: Number(DRIVER_CHAT) }, from: { id: Number(DRIVER_CHAT) }, text: `/start ${raw}` },
   });
@@ -155,7 +191,7 @@ const sendStart = (svc: any, raw: string) =>
 
   await test('toast: Already done button uses Admin’s toastAlreadyDone text', async () => {
     const { svc, calls } = build();
-    await svc.handleUpdate({
+    await dispatchUpdate(svc, {
       update_id: 1,
       callback_query: {
         id: 'cb-done',
@@ -297,12 +333,7 @@ const sendStart = (svc: any, raw: string) =>
       { usersWithPermissions: async () => [] } as any,
       { publish: () => undefined } as any,
     );
-    telegram.call = async (method: string, payload: Row) => {
-      calls.push({ method, ...payload });
-      if (method === 'sendMessage') return { message_id: 900 + calls.length };
-      if (method === 'editMessageText') return { message_id: payload?.message_id ?? 1 };
-      return true;
-    };
+    apiByService.set(telegram, installTelegramApi(calls));
     const notifications: any = new NotificationsService(
       prisma,
       telegram,
@@ -310,9 +341,6 @@ const sendStart = (svc: any, raw: string) =>
     );
     return { prisma, telegram, notifications, calls };
   }
-  const flush = () => new Promise((r) => setTimeout(r, 20));
-  const texts = (calls: Row[], method = 'sendMessage') =>
-    calls.filter((c) => c.method === method).map((c) => String(c.text ?? ''));
 
   await test('runtime /assign: overrides reach the bot API (no perm, queue, not found, wrong status)', async () => {
     const O = {
@@ -423,9 +451,9 @@ const sendStart = (svc: any, raw: string) =>
 
     await svc.assign('mr1', 'room1', { userId: 'u-admin', username: 'admin' });
     await flush();
-    const mirrored = texts(st.calls).find((t) => t.includes('CUSTOM-MEET-TITLE MR-202612-0001'));
-    assert(mirrored, 'assigned notification override mirrored to Telegram');
-    assert(mirrored.includes('CUSTOM-MEET-BODY Hall (Floor 2)'), 'assigned body override');
+    const assignedMsg = mirroredMessage(st.calls, 'CUSTOM-MEET-TITLE MR-202612-0001');
+    assert(assignedMsg, 'assigned notification override mirrored to Telegram');
+    assert(assignedMsg.includes('CUSTOM-MEET-BODY Hall (Floor 2)'), 'assigned body override');
     const card = st.calls.find((c) => c.method === 'sendMessage' && String(c.chat_id) === 'chat-req');
     assert(card, 'calendar card sent to requester');
     assert(String(card.text).startsWith('CUSTOM-ROOM Weekly|Hall| · Floor 2|2|https://calendar.google.com/'), 'meetRoomCard override + placeholders');
@@ -433,7 +461,7 @@ const sendStart = (svc: any, raw: string) =>
 
     await svc.unassignedMeetingReminderCron();
     await flush();
-    const unassigned = texts(st.calls).find((t) => t.includes('CUSTOM-UNASSIGNED-T 1'));
+    const unassigned = mirroredMessage(st.calls, 'CUSTOM-UNASSIGNED-T 1');
     assert(unassigned, 'unassigned reminder override mirrored');
     assert(unassigned.includes('CUSTOM-UNASSIGNED-I MR-202612-0002|Old meeting|4'), 'unassigned item override');
   });
@@ -479,14 +507,13 @@ const sendStart = (svc: any, raw: string) =>
     const audit: any = { log: async () => undefined };
     const actor = { userId: 'u-admin', username: 'admin' };
     const svc: any = new MeetingRoomsService(st.prisma, {} as any, st.notifications, audit, permissions, st.telegram);
-    const mirrored = (needle: string) => texts(st.calls).find((t) => t.includes(needle));
 
     // changed assignment (IN_PROGRESS re-assignment from room0 to room1)
     mrRow.status = 'IN_PROGRESS';
     mrRow.meetingRequest.roomId = 'room0';
     await svc.assign('mr1', 'room1', actor);
     await flush();
-    const changed = mirrored('CUSTOM-MEET-CHANGED-T MR-202612-0001');
+    const changed = mirroredMessage(st.calls, 'CUSTOM-MEET-CHANGED-T MR-202612-0001');
     assert(changed, 'assigned-changed title override mirrored');
     assert(changed!.includes('CUSTOM-MEET-CHANGED-B Hall (Floor 2)'), 'assigned-changed body override');
 
@@ -495,7 +522,7 @@ const sendStart = (svc: any, raw: string) =>
     mrRow.meetingRequest.roomId = 'room1';
     await svc.assign('mr1', undefined, actor);
     await flush();
-    const removed = mirrored('CUSTOM-MEET-REMOVED-T MR-202612-0001');
+    const removed = mirroredMessage(st.calls, 'CUSTOM-MEET-REMOVED-T MR-202612-0001');
     assert(removed, 'removed title override mirrored');
     assert(removed!.includes('CUSTOM-MEET-REMOVED-B'), 'removed body override');
 
@@ -504,7 +531,7 @@ const sendStart = (svc: any, raw: string) =>
     mrRow.meetingRequest.roomId = null;
     await svc.adminShiftTime('mr1', { startTime: '2026-12-08T02:30:00Z', endTime: '2026-12-08T03:30:00Z', comment: 'New slot' }, actor);
     await flush();
-    const shifted = mirrored('CUSTOM-MEET-TIME-T MR-202612-0001');
+    const shifted = mirroredMessage(st.calls, 'CUSTOM-MEET-TIME-T MR-202612-0001');
     assert(shifted, 'time-changed title override mirrored');
     assert(shifted!.includes('CUSTOM-MEET-TIME-B '), 'time-changed body override');
     assert(shifted!.includes('Note: New slot'), 'time-changed note placeholder filled');
@@ -514,7 +541,7 @@ const sendStart = (svc: any, raw: string) =>
     mrRow.meetingRequest.roomId = 'room1';
     await svc.complete('mr1', { userId: 'u-req', username: 'requester' });
     await flush();
-    const completed = mirrored('CUSTOM-MEET-COMPLETE-T MR-202612-0001');
+    const completed = mirroredMessage(st.calls, 'CUSTOM-MEET-COMPLETE-T MR-202612-0001');
     assert(completed, 'completed title override mirrored');
     assert(completed!.includes('CUSTOM-MEET-COMPLETE-B Weekly Sync'), 'completed body override');
 
@@ -523,10 +550,10 @@ const sendStart = (svc: any, raw: string) =>
     mrRow.meetingRequest.roomId = null;
     await svc.adminCancel('mr1', undefined, actor);
     await flush();
-    const cancelledReq = mirrored('CUSTOM-MEET-CANCEL-T MR-202612-0001');
+    const cancelledReq = mirroredMessage(st.calls, 'CUSTOM-MEET-CANCEL-T MR-202612-0001');
     assert(cancelledReq, 'cancelled-by-admin title override mirrored');
     assert(cancelledReq!.includes('CUSTOM-MEET-CANCEL-B'), 'cancelled-by-admin body override');
-    const cancelledAdm = mirrored('CUSTOM-MEET-CANCEL-ADM-T MR-202612-0001');
+    const cancelledAdm = mirroredMessage(st.calls, 'CUSTOM-MEET-CANCEL-ADM-T MR-202612-0001');
     assert(cancelledAdm, 'cancelled-to-participants title override mirrored');
     assert(cancelledAdm!.includes('CUSTOM-MEET-CANCEL-ADM-B'), 'cancelled-to-participants body override');
   });
@@ -556,20 +583,19 @@ const sendStart = (svc: any, raw: string) =>
     const permissions: any = { usersWithPermissions: async () => [] };
     const audit: any = { log: async () => undefined };
     const svc: any = new MeetingRoomsService(st.prisma, {} as any, st.notifications, audit, permissions, st.telegram);
-    const mirrored = (needle: string) => texts(st.calls).find((t) => t.includes(needle));
 
     await svc.notifySupportTeams('mr1');
     await flush();
-    const it = mirrored('CUSTOM-MEET-IT-T MR-202612-0001');
+    const it = mirroredMessage(st.calls, 'CUSTOM-MEET-IT-T MR-202612-0001');
     assert(it, 'IT assist title override mirrored');
     assert(it!.includes('CUSTOM-MEET-IT-B Weekly Sync|') && it!.includes('|5'), 'IT assist body override + placeholders');
-    const approved = mirrored('CUSTOM-MEET-APPROVED-T MR-202612-0001');
+    const approved = mirroredMessage(st.calls, 'CUSTOM-MEET-APPROVED-T MR-202612-0001');
     assert(approved, 'approved participant title override mirrored');
     assert(approved!.includes('CUSTOM-MEET-APPROVED-B Weekly Sync|'), 'approved participant body override');
 
     await svc.notifyParticipantsOnSubmit('mr1', { userId: 'u-req', username: 'requester' });
     await flush();
-    const invite = mirrored('CUSTOM-MEET-INVITE-T MR-202612-0001');
+    const invite = mirroredMessage(st.calls, 'CUSTOM-MEET-INVITE-T MR-202612-0001');
     assert(invite, 'invite title override mirrored');
     assert(invite!.includes('CUSTOM-MEET-INVITE-B Weekly Sync|') && invite!.includes('|5'), 'invite body override + placeholders');
   });
@@ -593,18 +619,33 @@ const sendStart = (svc: any, raw: string) =>
 
     const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'ams-ann-wire-'));
     fs.writeFileSync(path.join(tmp, 'p1.jpg'), 'x');
+    const draft = {
+      id: 'a1', code: 'ANN-1', title: 'Hello <All>', content: '<p>Body text</p>',
+      priority: 'NORMAL', requiresAck: false, status: 'DRAFT', publishAt: null, endAt: null, createdById: 'u-admin',
+    };
+    st.prisma.announcement = {
+      findUnique: async () => ({ ...draft }),
+      updateMany: async () => ({ count: 1 }),
+    };
+    st.prisma.announcementTarget = { findMany: async () => [{ targetType: 'ALL', targetId: null }] };
     st.prisma.attachment = { findMany: async () => [{ storedName: 'p1.jpg', mimeType: 'image/jpeg' }] };
     st.prisma.announcementChatSend = { createMany: async () => ({ count: 1 }) };
-    st.prisma.user.findMany = async ({ where }: Row = {}) => (where?.id?.in ? [{ id: 'u1', telegramChatId: 'chat-u1' }] : []);
+    st.prisma.user.findMany = async ({ where }: Row = {}) => {
+      if (where?.status === 'ACTIVE') return [{ id: 'u1' }];
+      if (where?.id?.in) return [{ id: 'u1', telegramChatId: 'chat-u1' }];
+      return [];
+    };
+    const prevUploadRoot = process.env.UPLOAD_PATH;
+    process.env.UPLOAD_PATH = tmp;
     const annSvc: any = new AnnouncementsService(st.prisma, {} as any, st.notifications, { log: async () => undefined } as any, st.telegram);
-    annSvc.uploadRoot = tmp;
+    process.env.UPLOAD_PATH = prevUploadRoot;
     const albumCaptions: string[] = [];
     st.telegram.sendPhotoAlbum = async (_chat: string, _files: string[], caption: string) => {
       albumCaptions.push(caption);
       return [{ message_id: 1 }];
     };
     try {
-      await annSvc.sendPhotosToAudience('a1', ['u1'], { ...ann, priority: 'NORMAL', requiresAck: false }, 'Body text');
+      await annSvc.publish('a1', { userId: 'u-admin', username: 'admin' });
       assert(albumCaptions[0]?.startsWith('CUSTOM-ANN-CAP Announcement|Hello &lt;All&gt; (ANN-1)|Body text'), 'album caption override');
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
@@ -621,9 +662,8 @@ const sendStart = (svc: any, raw: string) =>
     };
     await annSvc.unackedDigestCron();
     await flush();
-    const msgs = texts(st.calls);
-    assert(msgs.some((t) => t.includes('CUSTOM-UNACK-T 2 Notice')), 'unacked title override');
-    assert(msgs.some((t) => t.includes('CUSTOM-UNACK-B ANN-1/URGENT/2/2/Aung, Hla')), 'unacked body override');
+    assert(mirroredMessage(st.calls, 'CUSTOM-UNACK-T 2 Notice'), 'unacked title override');
+    assert(mirroredMessage(st.calls, 'CUSTOM-UNACK-B ANN-1/URGENT/2/2/Aung, Hla'), 'unacked body override');
   });
 
   await test('runtime ferry started: overrides reach the Telegram notification mirror', async () => {
@@ -631,15 +671,23 @@ const sendStart = (svc: any, raw: string) =>
       ferryStartedTitle: 'CUSTOM-FERRY-T {vehicle}',
       ferryStartedBody: 'CUSTOM-FERRY-B {driver}|{brand}|{vehicle}|{at}|{km}',
     });
-    st.prisma.ferryTrip = { updateMany: async () => ({ count: 1 }) };
+    const trip = {
+      id: 't1', startedAt: new Date('2026-12-07T02:30:00Z'), startOdoKm: null, startOdoPhoto: '/uploads/start.jpg',
+      vehicle: { id: 'v1', vehicleNo: 'CAR-1', brandModel: 'Hiace' }, driver: { name: 'U Kyaw' },
+    };
+    st.prisma.driver = { findFirst: async () => ({ id: 'd1', name: 'U Kyaw', status: 'AVAILABLE' }) };
+    st.prisma.ferryTrip = {
+      findFirst: async () => trip,
+      findUnique: async () => ({ ...trip, startOdoKm: 45210 }),
+      updateMany: async () => ({ count: 1 }),
+    };
+    const ferry: any = { attachStart: async () => ({ complete: true }) };
     const permissions: any = { usersWithPermissions: async () => ['u-adm'] };
-    const svc: any = new FerryTelegramService(st.prisma, {} as any, st.telegram, st.notifications, permissions);
-    await svc.adminStartCard({
-      id: 't1', startedAt: new Date('2026-12-07T02:30:00Z'), startOdoKm: 45210,
-      vehicle: { vehicleNo: 'CAR-1', brandModel: 'Hiace' }, driver: { name: 'U Kyaw' },
-    });
+    const svc: any = new FerryTelegramService(st.prisma, ferry, st.telegram, st.notifications, permissions);
+    // Public driver entrypoint: typed start odometer completes the start leg and sends the admin card.
+    await svc.handleText(DRIVER_CHAT, '45210');
     await flush();
-    const msg = texts(st.calls).find((t) => t.includes('CUSTOM-FERRY-T CAR-1'));
+    const msg = mirroredMessage(st.calls, 'CUSTOM-FERRY-T CAR-1');
     assert(msg, 'ferry started title override mirrored');
     assert(msg.includes('CUSTOM-FERRY-B U Kyaw|Hiace|CAR-1|'), 'ferry started body override filled');
   });
