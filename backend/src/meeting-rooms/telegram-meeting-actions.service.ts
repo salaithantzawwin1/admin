@@ -3,6 +3,8 @@ import { PrismaService } from '../prisma/prisma.module';
 import { WorkflowService } from '../workflow/workflow.module';
 import { TelegramService } from '../telegram/telegram.service';
 import { MeetingRoomsService } from './meeting-rooms.service';
+import { fillTemplate } from '../settings/odo-reject-templates';
+import { DEFAULT_DRIVER_TEMPLATES, DriverTemplates, resolveDriverTemplates } from '../settings/driver-templates';
 
 /**
  * Telegram `/meeting` — a bound AMS user files a meeting-room request from
@@ -30,6 +32,13 @@ export class TelegramMeetingActionsService {
     private workflow: WorkflowService,
     private telegram: TelegramService,
   ) {}
+
+  /** Editable wording (Settings → Driver Messages); refreshed on every entry. */
+  private tplCache: DriverTemplates = DEFAULT_DRIVER_TEMPLATES;
+  private async tpl(): Promise<DriverTemplates> {
+    this.tplCache = await resolveDriverTemplates(this.telegram);
+    return this.tplCache;
+  }
 
   /** Called by MeetingRoomsModule bootstrap: hook the poll loop. */
   wire() {
@@ -75,9 +84,10 @@ export class TelegramMeetingActionsService {
 
   /** /meeting — open (or re-show) the form card. `/meeting <title>` prefills the title. */
   async handleMeetingCommand(text: string, chatId: string): Promise<void> {
+    const tpl = await this.tpl();
     const user = await this.boundUser(chatId);
     if (!user) {
-      await this.telegram.sendRaw(chatId, '❌ Your Telegram is not linked to an AMS account.');
+      await this.telegram.sendRaw(chatId, tpl.notLinkedAccount);
       return;
     }
     const draft: Draft = { attendees: 1, type: 'INTERNAL' };
@@ -95,15 +105,16 @@ export class TelegramMeetingActionsService {
   async handleMeetingText(text: string, chatId: string): Promise<void> {
     const entry = this.pendingMeetings.get(chatId);
     if (!entry) return;
+    const tpl = await this.tpl();
     if (Date.now() - entry.at > MEETING_TTL_MS) {
       this.pendingMeetings.delete(chatId);
-      await this.sendMeetingCard(chatId, '⌛ Meeting request form expired — send /meeting again.', { keyboard: 'none' });
+      await this.sendMeetingCard(chatId, tpl.meetFormExpired, { keyboard: 'none' });
       this.meetingCardMessages.delete(chatId);
       return;
     }
     if (text === '/cancel') {
       this.pendingMeetings.delete(chatId);
-      await this.sendMeetingCard(chatId, '↩️ Meeting request cancelled — nothing was submitted.', { keyboard: 'none' });
+      await this.sendMeetingCard(chatId, tpl.meetCancelledText, { keyboard: 'none' });
       this.meetingCardMessages.delete(chatId);
       return;
     }
@@ -133,19 +144,19 @@ export class TelegramMeetingActionsService {
       }
       // a bare date/time fills Start first, then End
       if (TelegramMeetingActionsService.parseMeetingDateStatic(line)) {
-        this.setMeetingField(entry.draft, entry.draft.start ? 'end' : 'start', line);
+        await this.setMeetingField(entry.draft, entry.draft.start ? 'end' : 'start', line);
         continue;
       }
       // "4:00 PM" — rewrites the TIME, keeps the day already on Start (today if none)
       const tShort = TelegramMeetingActionsService.parseTimeShorthandStatic(line);
       if (tShort) {
         const datePart = String(entry.draft.start ?? '').split(' ')[0] || TelegramMeetingActionsService.todayYangonStatic();
-        this.setMeetingField(entry.draft, 'start', `${datePart} ${tShort.time}`);
+        await this.setMeetingField(entry.draft, 'start', `${datePart} ${tShort.time}`);
         continue;
       }
       // a lone number is the attendee count once a title exists
       if (/^\d{1,4}$/.test(line) && entry.draft.title) {
-        this.setMeetingField(entry.draft, 'attendees', line);
+        await this.setMeetingField(entry.draft, 'attendees', line);
         continue;
       }
       // a KNOWN label ("Title: ...", "ခေါင်းစဉ်: ...") wins over the bare-title
@@ -155,14 +166,14 @@ export class TelegramMeetingActionsService {
         const keyPre = line.slice(0, sepPre).trim().toLowerCase();
         const fieldPre = TelegramMeetingActionsService.MEETING_FIELDS.find((f) => f.aliases.includes(keyPre));
         if (fieldPre) {
-          const warning = this.setMeetingField(entry.draft, fieldPre.key, line.slice(sepPre + 1).trim());
+          const warning = await this.setMeetingField(entry.draft, fieldPre.key, line.slice(sepPre + 1).trim());
           if (warning) warnings.push(warning);
           continue;
         }
       }
       // plain typing: first bare line is the meeting title
       if (!entry.draft.title) {
-        this.setMeetingField(entry.draft, 'title', line);
+        await this.setMeetingField(entry.draft, 'title', line);
         continue;
       }
 
@@ -177,30 +188,31 @@ export class TelegramMeetingActionsService {
       if (!field) {
         // the "colon" may be a bare time ("09:00") — try the date reading first
         if (TelegramMeetingActionsService.parseMeetingDateStatic(line)) {
-          this.setMeetingField(entry.draft, entry.draft.start ? 'end' : 'start', line);
+          await this.setMeetingField(entry.draft, entry.draft.start ? 'end' : 'start', line);
           continue;
         }
         unknownKeys.push(key);
         continue;
       }
-      const warning = this.setMeetingField(entry.draft, field.key, value);
+      const warning = await this.setMeetingField(entry.draft, field.key, value);
       if (warning) warnings.push(warning);
     }
 
     if (unknownKeys.length > 0) {
       await this.telegram.sendRaw(
         chatId,
-        `❓ မသိပါသော အကွက်များ — ${escapeHtml(unknownKeys.join(', '))}\n` +
-          'အကွက် အမည်ရှေ့မှာ ထည့်ရေးပါ — ဥပမာ <b>ခေါင်းစဉ်:</b> Weekly sync\n' +
-          'ရိုးရိုးရေးလည်းရ — "Weekly sync" (ခေါင်းစဉ်) / "5/10 09:00" (အချိန်)\n' +
-          escapeHtml(TelegramMeetingActionsService.MEETING_FIELDS.map((f) => f.aliases[0]).join(', ')),
+        fillTemplate(tpl.meetUnknownFields, {
+          keys: escapeHtml(unknownKeys.join(', ')),
+          fields: escapeHtml(TelegramMeetingActionsService.MEETING_FIELDS.map((f) => f.aliases[0]).join(', ')),
+        }),
       );
     }
     await this.sendMeetingCard(chatId, (warnings.length > 0 ? `${warnings.join('\n')}\n\n` : '') + this.renderMeetingCard(chatId));
   }
 
   /** Returns an optional warning line. '-' / '/skip' / empty clears the field. */
-  private setMeetingField(draft: Draft, key: string, value: string): string | undefined {
+  private async setMeetingField(draft: Draft, key: string, value: string): Promise<string | undefined> {
+    const tpl = await this.tpl();
     const v = value.trim();
     const empty = v === '' || v === '-' || v === '/skip';
     switch (key) {
@@ -230,7 +242,7 @@ export class TelegramMeetingActionsService {
             this.keepEndAfterStart(draft);
             break;
           }
-          return `⚠️ ${key === 'start' ? 'Start (စတင်ချိန်)' : 'End (ပြီးဆုံးချိန်)'} နားမလည်ပါ — ဥပမာ <b>2026-12-12 09:00</b> (ဒါမှမဟုတ် 12/12 09:00)`;
+          return fillTemplate(tpl.meetWarnDateUnknown, { field: key === 'start' ? 'Start (စတင်ချိန်)' : 'End (ပြီးဆုံးချိန်)' });
         }
         break;
       }
@@ -241,14 +253,14 @@ export class TelegramMeetingActionsService {
         }
         const n = Number.parseInt(v, 10);
         if (Number.isFinite(n) && n >= 1 && n <= 9999) draft.attendees = n;
-        else return '⚠️ တက်ရောက်သူ အရေအတွက် မမှန်ပါ — 1 မှ 9999 အတွင်း ဂဏန်းဖြင့် ရေးပါ';
+        else return tpl.meetWarnAttendees;
         break;
       }
       case 'type': {
         const t = v.toUpperCase();
         if (t.startsWith('EXT')) draft.type = 'EXTERNAL';
         else if (t.startsWith('INT')) draft.type = 'INTERNAL';
-        else if (!empty) return '⚠️ Meeting type — INTERNAL (အတွင်း) / EXTERNAL (အပြင်) ထဲက ရွေးပါ';
+        else if (!empty) return tpl.meetWarnType;
         break;
       }
       case 'it':
@@ -274,16 +286,17 @@ export class TelegramMeetingActionsService {
 
   async handleCallback(data: string, chatId: string, callbackId: string, messageId?: number): Promise<boolean> {
     if (!data.startsWith('mtgf:')) return false;
+    const tpl = await this.tpl();
     const action = data.split(':')[1] ?? '';
     // stale-card guard: only the newest /meeting card may drive the draft
     const liveCard = this.meetingCardMessages.get(chatId);
     if (messageId && liveCard && messageId !== liveCard) {
-      await this.telegram.answer(callbackId, '⚠️ ဒီကဒ်က ဟောင်းသွားပါပြီ — အသစ်ဆုံး meeting ကဒ်ကို သုံးပါ (သို့) /meeting ပြန်ရိုက်ပါ');
+      await this.telegram.answer(callbackId, tpl.meetStaleCard);
       return true;
     }
     const entry = this.pendingMeetings.get(chatId);
     if (!entry) {
-      await this.telegram.answer(callbackId, 'Expired — send /meeting again');
+      await this.telegram.answer(callbackId, tpl.meetToastExpired);
       return true;
     }
     entry.at = Date.now();
@@ -299,7 +312,7 @@ export class TelegramMeetingActionsService {
       const label = TelegramMeetingActionsService.shortYangonStatic(d);
       draft.start = label;
       this.keepEndAfterStart(draft);
-      await this.telegram.answer(callbackId, `Start: ${label}`);
+      await this.telegram.answer(callbackId, fillTemplate(tpl.meetToastStart, { label }));
       await this.sendMeetingCard(chatId, this.renderMeetingCard(chatId));
       return true;
     }
@@ -307,42 +320,42 @@ export class TelegramMeetingActionsService {
       const mins = Number(data.split(':')[2] ?? '');
       const startIso = draft.start ? TelegramMeetingActionsService.parseMeetingDateStatic(String(draft.start)) : null;
       if (!startIso || ![60, 120, 180].includes(mins)) {
-        await this.telegram.answer(callbackId, 'Start အချိန်ကို အရင် ရွေးပါ');
+        await this.telegram.answer(callbackId, tpl.meetToastStartFirst);
         return true;
       }
       draft.end = TelegramMeetingActionsService.shortYangonStatic(new Date(new Date(startIso).getTime() + mins * 60 * 1000 + 6.5 * 3600 * 1000));
-      await this.telegram.answer(callbackId, `End: ${draft.end}`);
+      await this.telegram.answer(callbackId, fillTemplate(tpl.meetToastEnd, { label: draft.end }));
       await this.sendMeetingCard(chatId, this.renderMeetingCard(chatId));
       return true;
     }
     if (action === 'type') {
       draft.type = draft.type === 'EXTERNAL' ? 'INTERNAL' : 'EXTERNAL';
-      await this.telegram.answer(callbackId, `Meeting type: ${draft.type}`);
+      await this.telegram.answer(callbackId, fillTemplate(tpl.meetToastType, { type: draft.type }));
       await this.sendMeetingCard(chatId, this.renderMeetingCard(chatId));
       return true;
     }
     if (action === 'it') {
       draft.it = draft.it ? undefined : 1;
-      await this.telegram.answer(callbackId, draft.it ? 'IT assist: on' : 'IT assist: off');
+      await this.telegram.answer(callbackId, draft.it ? tpl.meetToastItOn : tpl.meetToastItOff);
       await this.sendMeetingCard(chatId, this.renderMeetingCard(chatId));
       return true;
     }
     if (action === 'driver') {
       draft.driver = draft.driver ? undefined : 1;
-      await this.telegram.answer(callbackId, draft.driver ? 'Reserved driver: on' : 'Reserved driver: off');
+      await this.telegram.answer(callbackId, draft.driver ? tpl.meetToastDriverOn : tpl.meetToastDriverOff);
       await this.sendMeetingCard(chatId, this.renderMeetingCard(chatId));
       return true;
     }
     if (action === 'extra') {
       draft.showExtra = draft.showExtra ? undefined : 1;
-      await this.telegram.answer(callbackId, draft.showExtra ? 'ထပ်ဖြည့်ရန် ပြလိုက်ပါပြီ' : 'ဖျောက်လိုက်ပါပြီ');
+      await this.telegram.answer(callbackId, draft.showExtra ? tpl.toastExtraShown : tpl.toastExtraHidden);
       await this.sendMeetingCard(chatId, this.renderMeetingCard(chatId));
       return true;
     }
     if (action === 'cancel') {
       this.pendingMeetings.delete(chatId);
-      await this.telegram.answer(callbackId, 'ပယ်ဖျက်လိုက်ပါသည်');
-      await this.sendMeetingCard(chatId, '↩️ Meeting request cancelled — nothing was submitted.', { keyboard: 'none' });
+      await this.telegram.answer(callbackId, tpl.meetToastCancelDone);
+      await this.sendMeetingCard(chatId, tpl.meetCancelledText, { keyboard: 'none' });
       this.meetingCardMessages.delete(chatId);
       return true;
     }
@@ -350,46 +363,47 @@ export class TelegramMeetingActionsService {
       await this.actMeetingSubmit(chatId, callbackId);
       return true;
     }
-    await this.telegram.answer(callbackId, 'Unknown button');
+    await this.telegram.answer(callbackId, tpl.meetToastUnknownButton);
     return true;
   }
 
   /** ✅ Submit — validate, create + submit as the bound user, confirm. */
   private async actMeetingSubmit(chatId: string, callbackId: string): Promise<void> {
+    const tpl = await this.tpl();
     const entry = this.pendingMeetings.get(chatId);
     if (!entry) {
-      await this.telegram.answer(callbackId, 'Expired — send /meeting again');
+      await this.telegram.answer(callbackId, tpl.meetToastExpired);
       return;
     }
     const user = await this.boundUser(chatId);
     if (!user) {
       this.pendingMeetings.delete(chatId);
-      await this.telegram.answer(callbackId, 'Not authorized');
+      await this.telegram.answer(callbackId, (await this.tpl()).toastNotAuthorized);
       return;
     }
     const draft = entry.draft as Draft;
     const str = (k: string): string | undefined => (typeof draft[k] === 'string' ? (draft[k] as string) : undefined);
     const problems: string[] = [];
     const title = (str('title') ?? '').trim();
-    if (title.length < 3) problems.push('❌ ခေါင်းစဉ် (Title) လိုအပ်ပါသည် — အနည်းဆုံး စာလုံး 3 လုံး');
+    if (title.length < 3) problems.push(tpl.meetReqTitle);
     const startIso = str('start') ? TelegramMeetingActionsService.parseMeetingDateStatic(str('start')!) : null;
-    if (!startIso) problems.push('❌ စတင်ချိန် (Start) — ဥပမာ 2026-12-12 09:00 ဒါမှမဟုတ် 12/12 09:00');
+    if (!startIso) problems.push(tpl.meetReqStart);
     let endIso: string | null = null;
     if (startIso) {
       const endRaw = str('end');
       endIso = endRaw ? TelegramMeetingActionsService.parseMeetingDateStatic(endRaw) : null;
-      if (endRaw && !endIso) problems.push('❌ ပြီးဆုံးချိန် (End) နားမလည်ပါ');
+      if (endRaw && !endIso) problems.push(tpl.meetReqEndUnknown);
       else if (!endIso) endIso = new Date(new Date(startIso).getTime() + 3600 * 1000).toISOString(); // web default +1h
-      else if (new Date(endIso).getTime() <= new Date(startIso).getTime()) problems.push('❌ ပြီးဆုံးချိန် (End) သည် စတင်ချိန် (Start) နောက်မှာ ဖြစ်ရမည်');
+      else if (new Date(endIso).getTime() <= new Date(startIso).getTime()) problems.push(tpl.meetReqEndAfterStart);
     }
     if (problems.length > 0) {
-      await this.telegram.answer(callbackId, 'ဖြည့်စွက်ရန် လိုအပ်သေးသည်');
+      await this.telegram.answer(callbackId, tpl.meetToastNeedMore);
       await this.sendMeetingCard(chatId, `${problems.map((p) => `• ${p}`).join('\n')}\n\n${this.renderMeetingCard(chatId)}`);
       return;
     }
     // one submit at a time per chat (a double-tap must not file twice)
     if (draft.submitting) {
-      await this.telegram.answer(callbackId, 'ပို့နေဆဲပါ — ခဏစောင့်ပါ');
+      await this.telegram.answer(callbackId, tpl.meetToastSubmitting);
       return;
     }
     draft.submitting = 1;
@@ -443,19 +457,19 @@ export class TelegramMeetingActionsService {
         docNumber = doc.docNumber;
       }
       this.pendingMeetings.delete(chatId);
-      await this.telegram.answer(callbackId, 'တောင်းခံလိုက်ပါပြီ');
+      await this.telegram.answer(callbackId, tpl.meetToastSubmitted);
       const opened = await this.openInAmsRow(`/requests/${draftId}`);
       const openMarkup = opened?.reply_markup as { inline_keyboard: Array<Array<{ text: string; url?: string }>> } | undefined;
       await this.sendMeetingCard(
         chatId,
-        `✅ တောင်းခံလိုက်ပါပြီ — <b>${escapeHtml(docNumber ?? draftId)}</b> — ခွင့်ပြုချက် စောင့်နေပါသည်။\n(Submitted — waiting for approval.)`,
+        fillTemplate(tpl.meetSubmittedText, { doc: escapeHtml(docNumber ?? draftId) }),
         { keyboard: openMarkup ?? 'none' },
       );
       this.meetingCardMessages.delete(chatId);
     } catch (e) {
       delete draft.submitting;
-      await this.telegram.answer(callbackId, 'မအောင်မြင်ပါ — စစ်ကြည့်ပါ');
-      await this.sendMeetingCard(chatId, `⚠️ ${escapeHtml((e as Error).message || 'Submit failed')}\n\n${this.renderMeetingCard(chatId)}`);
+      await this.telegram.answer(callbackId, tpl.meetToastSubmitFailed);
+      await this.sendMeetingCard(chatId, `${fillTemplate(tpl.meetSubmitError, { error: escapeHtml((e as Error).message || 'Submit failed') })}\n\n${this.renderMeetingCard(chatId)}`);
     }
   }
 
@@ -464,6 +478,7 @@ export class TelegramMeetingActionsService {
   private renderMeetingCard(chatId: string): string {
     const entry = this.pendingMeetings.get(chatId);
     const draft = (entry?.draft ?? {}) as Draft;
+    const tpl = this.tplCache;
     const sval = (k: string): string => (typeof draft[k] === 'string' ? (draft[k] as string) : '');
     const title = sval('title');
     const startRaw = sval('start');
@@ -472,50 +487,51 @@ export class TelegramMeetingActionsService {
     const endIso = endRaw ? TelegramMeetingActionsService.parseMeetingDateStatic(endRaw) : null;
     const effectiveEnd = endIso ?? (startIso ? new Date(new Date(startIso).getTime() + 3600 * 1000).toISOString() : null);
     const optional = [
-      title || draft.names ? `✅ တက်ရောက်သူများ: ${escapeHtml(sval('names') || '—')}` : '➖ တက်ရောက်သူများ: —',
-      draft.it === 1 ? '✅ IT assist: လိုအပ်' : '➖ IT assist: —',
-      draft.driver === 1 ? '✅ Reserved driver: လိုအပ်' : '➖ Reserved driver: —',
-      sval('services') ? `✅ ဧည့်ခံရန်: ${escapeHtml(sval('services'))}` : '➖ ဧည့်ခံရန်: —',
-      sval('external') ? `✅ ပြင်ပကုမ္ပဏီ: ${escapeHtml(sval('external'))}` : '➖ ပြင်ပကုမ္ပဏီ: —',
-      sval('notes') ? `✅ မှတ်ချက်: ${escapeHtml(sval('notes'))}` : '➖ မှတ်ချက် / Agenda: —',
+      title || draft.names ? fillTemplate(tpl.meetOptNamesOn, { value: escapeHtml(sval('names') || '—') }) : tpl.meetOptNamesOff,
+      draft.it === 1 ? tpl.meetOptItOn : tpl.meetOptItOff,
+      draft.driver === 1 ? tpl.meetOptDriverOn : tpl.meetOptDriverOff,
+      sval('services') ? fillTemplate(tpl.meetOptServicesOn, { value: escapeHtml(sval('services')) }) : tpl.meetOptServicesOff,
+      sval('external') ? fillTemplate(tpl.meetOptExternalOn, { value: escapeHtml(sval('external')) }) : tpl.meetOptExternalOff,
+      sval('notes') ? fillTemplate(tpl.meetOptNotesOn, { value: escapeHtml(sval('notes')) }) : tpl.meetOptNotesOff,
     ];
     const showExtra = !!draft.showExtra || ['names', 'external', 'services', 'notes'].some((k) => draft[k] != null) || draft.it === 1 || draft.driver === 1;
     const lines = [
-      '📅 <b>အစည်းအဝေး တောင်းခံမှု — New meeting request</b>',
+      tpl.meetCardTitle,
       '────────────────',
-      title ? `✅ ခေါင်းစဉ်: ${escapeHtml(title)}` : '1️⃣ ခေါင်းစဉ် — ဒီ chat မှာ ရေးပါ (ဥပမာ Weekly progress review)',
+      title ? fillTemplate(tpl.meetCardTitleSet, { title: escapeHtml(title) }) : tpl.meetCardTitleAsk,
       startRaw
-        ? (startIso ? `✅ စတင်ချိန်: ${escapeHtml(startRaw)}` : '❌ စတင်ချိန်: (မမှန်ပါ)')
-        : '2️⃣ စတင်ချိန် — အောက်က ခလုတ်နှိပ် / ရေးပါ (ဥပမာ 12/12 09:00)',
+        ? (startIso ? fillTemplate(tpl.meetCardStartSet, { start: escapeHtml(startRaw) }) : tpl.meetCardStartInvalid)
+        : tpl.meetCardStartAsk,
       endRaw
-        ? (endIso ? `✅ ပြီးဆုံးချိန်: ${escapeHtml(endRaw)}` : '❌ ပြီးဆုံးချိန်: (မမှန်ပါ)')
+        ? (endIso ? fillTemplate(tpl.meetCardEndSet, { end: escapeHtml(endRaw) }) : tpl.meetCardEndInvalid)
         : effectiveEnd
-          ? `• ပြီးဆုံးချိန်: ${escapeHtml(TelegramMeetingActionsService.shortYangonStatic(new Date(new Date(effectiveEnd).getTime() + 6.5 * 3600 * 1000)))} (မထည့်ရင် +1 နာရီ)`
-          : '• ပြီးဆုံးချိန်: — (မထည့်ရင် စတင်ချိန် +1 နာရီ)',
-      `• အမျိုးအစား: ${draft.type === 'EXTERNAL' ? 'External (အပြင်)' : 'Internal (အတွင်း)'} · တက်ရောက်သူ: ${draft.attendees ?? 1}`,
+          ? fillTemplate(tpl.meetCardEndDefault, { end: escapeHtml(TelegramMeetingActionsService.shortYangonStatic(new Date(new Date(effectiveEnd).getTime() + 6.5 * 3600 * 1000))) })
+          : tpl.meetCardEndAsk,
+      fillTemplate(tpl.meetCardTypeLine, { type: draft.type === 'EXTERNAL' ? tpl.meetTypeExternal : tpl.meetTypeInternal, attendees: draft.attendees ?? 1 }),
       '────────────────',
-      ...(showExtra ? optional : ['➕ တက်ရောက်သူများ / IT / Driver / ဧည့်ခံရန် / မှတ်ချက် ထပ်ဖြည့်ချင်ရင် — အောက်က [➕ ထပ်ဖြည့်မယ်] နှိပ်ပါ']),
+      ...(showExtra ? optional : [tpl.meetExtraHint]),
       '────────────────',
-      'ရိုးရိုးရေးလည်းရ — "Weekly sync" (ခေါင်းစဉ်) · "12/12 09:00" (အချိန်) · "5" (တက်ရောက်သူ)',
-      '<i>အမြန်စတင် — /meeting Weekly sync</i>',
+      tpl.meetCardHint,
+      tpl.meetCardQuickHint,
     ];
     return lines.join('\n');
   }
 
   private meetingKeyboard(draft: Draft): { inline_keyboard: { text: string; callback_data: string }[][] } {
+    const tpl = this.tplCache;
     const b = (text: string, data: string) => ({ text, callback_data: data });
-    const quick = TelegramMeetingActionsService.quickTimeButtonsStatic(Date.now()).map((q) => b(q.text, `mtgf:quick:${q.data}`));
+    const quick = TelegramMeetingActionsService.quickTimeButtonsStatic(Date.now(), tpl).map((q) => b(q.text, `mtgf:quick:${q.data}`));
     return {
       inline_keyboard: [
         quick,
         [
-          b(draft.type === 'EXTERNAL' ? '🌐 External ✓' : '🏢 Internal ✓', 'mtgf:type'),
-          b(draft.it === 1 ? '🖥 IT ✓' : '🖥 IT', 'mtgf:it'),
-          b(draft.driver === 1 ? '🚗 Driver ✓' : '🚗 Driver', 'mtgf:driver'),
+          b(draft.type === 'EXTERNAL' ? tpl.meetBtnTypeExternal : tpl.meetBtnTypeInternal, 'mtgf:type'),
+          b(draft.it === 1 ? tpl.meetBtnItOn : tpl.meetBtnItOff, 'mtgf:it'),
+          b(draft.driver === 1 ? tpl.meetBtnDriverOn : tpl.meetBtnDriverOff, 'mtgf:driver'),
         ],
-        [b('⏱ +1 နာရီ', 'mtgf:dur:60'), b('⏱ +2 နာရီ', 'mtgf:dur:120'), b('⏱ +3 နာရီ', 'mtgf:dur:180')],
-        [b(draft.showExtra ? '➖ ထပ်ဖြည့်ဖျောက်' : '➕ ထပ်ဖြည့်မယ်', 'mtgf:extra')],
-        [b('✅ Submit', 'mtgf:submit'), b('❌ Cancel', 'mtgf:cancel')],
+        [b(tpl.meetBtnDur60, 'mtgf:dur:60'), b(tpl.meetBtnDur120, 'mtgf:dur:120'), b(tpl.meetBtnDur180, 'mtgf:dur:180')],
+        [b(draft.showExtra ? tpl.meetBtnExtraHide : tpl.meetBtnExtraShow, 'mtgf:extra')],
+        [b(tpl.btnSubmit, 'mtgf:submit'), b(tpl.btnCancel, 'mtgf:cancel')],
       ],
     };
   }
@@ -561,7 +577,7 @@ export class TelegramMeetingActionsService {
   // ============================================================ static helpers (same rules as /car)
 
   /** Dynamic quick Start times — now+1h / now+2h, never past 17:30 (office close). */
-  private static quickTimeButtonsStatic(nowMs: number): { text: string; data: string }[] {
+  private static quickTimeButtonsStatic(nowMs: number, tpl: DriverTemplates = DEFAULT_DRIVER_TEMPLATES): { text: string; data: string }[] {
     const p2 = (n: number) => String(n).padStart(2, '0');
     const out: { text: string; data: string }[] = [];
     const seen = new Set<string>();
@@ -575,11 +591,11 @@ export class TelegramMeetingActionsService {
         d = new Date(nowMs + 6.5 * 3600 * 1000 + 24 * 3600 * 1000);
         d.setUTCHours(9, 0, 0, 0);
         data = 'tomorrow|09:00';
-        dayLabel = 'မနက်ဖြန်';
+        dayLabel = tpl.dayTomorrow;
       } else {
         d = cand;
         data = `today|${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
-        dayLabel = 'ယနေ့';
+        dayLabel = tpl.dayToday;
       }
       if (seen.has(data)) continue;
       seen.add(data);

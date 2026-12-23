@@ -237,6 +237,163 @@ export interface DriverTemplates {
   reminderWindowEndingAdminBody: string;
   etaFooterNote: string;
   reminderOverdueDriver: string;
+  // --- phase 4: shared bits for /car and /meeting forms ---
+  notLinkedAccount: string;
+  btnSubmit: string;
+  btnCancel: string;
+  toastExtraShown: string;
+  toastExtraHidden: string;
+  toastNotAuthorized: string;
+  dayToday: string;
+  dayTomorrow: string;
+  // --- phase 4: /car command ---
+  carHelpCard: string;
+  carNoTrips: string;
+  carTripStatusPending: string;
+  carTripStatusApproved: string;
+  carTripStatusInProgress: string;
+  carTripsCancelButton: string;
+  carCancelConfirm: string;
+  carCancelDone: string;
+  carCancelDoneToast: string;
+  carCancelFailed: string;
+  carCancelFailedToast: string;
+  carCancelCannot: string;
+  carCancelNotYours: string;
+  carShiftConfirm: string;
+  carShiftDone: string;
+  carToastStaleCard: string;
+  carToastExpired: string;
+  carFormExpired: string;
+  carCancelledText: string;
+  carCancelToast: string;
+  carCancelAlreadyToast: string;
+  carUnknownFields: string;
+  carWarnDateUnknown: string;
+  carWarnPax: string;
+  carReqDestination: string;
+  carReqStart: string;
+  carReqEnd: string;
+  carReqPast: string;
+  carToastNeedMore: string;
+  carToastSubmitting: string;
+  carToastSubmitted: string;
+  carSubmittedText: string;
+  carToastSubmitFailed: string;
+  carSubmitError: string;
+  carToastNewForm: string;
+  carToastReturnReady: string;
+  carToastSlotUpdated: string;
+  carToastBadDay: string;
+  carToastNoPax: string;
+  carToastPax: string;
+  carToastStart: string;
+  carDayToast: string;
+  carWarnPastTime: string;
+  carWarnAfterClose: string;
+  carCardTitle: string;
+  carCardDestinationSet: string;
+  carCardDestinationAsk: string;
+  carCardPickupSet: string;
+  carCardPickupAsk: string;
+  carCardDay: string;
+  carCardTime: string;
+  carCardTimeInvalid: string;
+  carCardDateTimeAsk: string;
+  carCardPax: string;
+  carCardPurpose: string;
+  carCardNotes: string;
+  carCardEtaCustomOk: string;
+  carCardEtaCustomAsk: string;
+  carCardEtaHintHalf: string;
+  carCardEtaHintFull: string;
+  carCardHint: string;
+  carCardLateHint: string;
+  carCardQuickHint: string;
+  carChooserTitle: string;
+  carChooserReturn: string;
+  carChooserNew: string;
+  carBtnReturn: string;
+  carBtnNew: string;
+  carReturnTitle: string;
+  carReturnTime: string;
+  carReturnTimeInvalid: string;
+  carReturnTimeAsk: string;
+  carReturnPickup: string;
+  carReturnPickupAsk: string;
+  carReturnPax: string;
+  carReturnEta: string;
+  carReturnWriteHint: string;
+  carDaySuffixToday: string;
+  carDaySuffixTomorrow: string;
+  // --- phase 4: /meeting command ---
+  meetFormExpired: string;
+  meetCancelledText: string;
+  meetToastExpired: string;
+  meetUnknownFields: string;
+  meetWarnDateUnknown: string;
+  meetWarnAttendees: string;
+  meetWarnType: string;
+  meetStaleCard: string;
+  meetToastStart: string;
+  meetToastStartFirst: string;
+  meetToastEnd: string;
+  meetToastType: string;
+  meetToastItOn: string;
+  meetToastItOff: string;
+  meetToastDriverOn: string;
+  meetToastDriverOff: string;
+  meetToastCancelDone: string;
+  meetToastUnknownButton: string;
+  meetReqTitle: string;
+  meetReqStart: string;
+  meetReqEndUnknown: string;
+  meetReqEndAfterStart: string;
+  meetToastNeedMore: string;
+  meetToastSubmitting: string;
+  meetToastSubmitted: string;
+  meetSubmittedText: string;
+  meetToastSubmitFailed: string;
+  meetSubmitError: string;
+  meetCardTitle: string;
+  meetCardTitleSet: string;
+  meetCardTitleAsk: string;
+  meetCardStartSet: string;
+  meetCardStartInvalid: string;
+  meetCardStartAsk: string;
+  meetCardEndSet: string;
+  meetCardEndInvalid: string;
+  meetCardEndDefault: string;
+  meetCardEndAsk: string;
+  meetCardTypeLine: string;
+  meetTypeExternal: string;
+  meetTypeInternal: string;
+  meetOptNamesOn: string;
+  meetOptNamesOff: string;
+  meetOptItOn: string;
+  meetOptItOff: string;
+  meetOptDriverOn: string;
+  meetOptDriverOff: string;
+  meetOptServicesOn: string;
+  meetOptServicesOff: string;
+  meetOptExternalOn: string;
+  meetOptExternalOff: string;
+  meetOptNotesOn: string;
+  meetOptNotesOff: string;
+  meetExtraHint: string;
+  meetCardHint: string;
+  meetCardQuickHint: string;
+  meetBtnExtraShow: string;
+  meetBtnExtraHide: string;
+  meetBtnDur60: string;
+  meetBtnDur120: string;
+  meetBtnDur180: string;
+  meetBtnTypeExternal: string;
+  meetBtnTypeInternal: string;
+  meetBtnItOn: string;
+  meetBtnItOff: string;
+  meetBtnDriverOn: string;
+  meetBtnDriverOff: string;
 }
 
 export const DRIVER_TEMPLATES_KEY = 'telegram.driver.templates';
@@ -450,6 +607,163 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   reminderWindowEndingAdminBody: "ခရီးစဉ်အတွက် ယူထားသော အချိန် (booking window) သည် {when} မှာ ကုန်ဆုံးပါမယ်။ နောက်ကျမည်ဆိုရင် Administration ကို အသိပေးပါ။",
   etaFooterNote: "<i>⏰ ETA သည် ကား ပြန်ရောက်မည့် ခန့်မှန်းချိန် — Back at Office နှိပ်ပါက အလိုအလျောက် ပျက်ပြယ်မည်။</i>",
   reminderOverdueDriver: "🏁 <b>အချိန်ကျော်နေသည် — {doc}</b>\nခရီးစဉ်အတွက် ယူထားသော အချိန်သည် {when} မှာ ကုန်ဆုံးခဲ့ပြီး ({mins} မိနစ် ကြာပြီ) ခရီးစဉ် မပိတ်ရသေးပါ။\nကား {vehicleNo} ကို ဆက်လက် သိမ်းထားဆဲ ဖြစ်ပါတယ်။\n\nရုံးပြန်ရောက်ပြီဆိုရင် သင့် assignment message ပေါ်က <b>\"🏁 Back at Office\"</b> ကို နှိပ်ပါ — ကား ချက်ချင်း ပြန်လွတ်ပါမယ်။",
+  // --- phase 4: shared bits for /car and /meeting forms ---
+  notLinkedAccount: "❌ Your Telegram is not linked to an AMS account.",
+  btnSubmit: "✅ Submit",
+  btnCancel: "❌ Cancel",
+  toastExtraShown: "ထပ်ဖြည့်ရန် ပြလိုက်ပါပြီ",
+  toastExtraHidden: "ဖျောက်လိုက်ပါပြီ",
+  toastNotAuthorized: "Not authorized",
+  dayToday: "ယနေ့",
+  dayTomorrow: "မနက်ဖြန်",
+  // --- phase 4: /car command ---
+  carHelpCard: "📖 <b>ကားတောင်းခံမှု — အသုံးပြုနည်း အမြန်လမ်းညွှန်</b>\n\n<b>/car</b> — ကားတောင်းခံမှု အသစ်\n<b>/meeting</b> — အစည်းအဝေး တောင်းခံမှု အသစ် (ခေါင်းစဉ် / စတင်ချိန် / တက်ရောက်သူ)\n• ↩️ <b>ရုံးချုပ်ပြန်</b> — လက်ရှိနေရာကနေ ရုံးချုပ်ပြန် (အမြန်)\n  ဥပမာ — <b>\"4:00 PM / 2 / Fortune Office\"</b> (အချိန် / လိုက်ပါသူ / နေရာ)\n• 🆕 <b>အသစ်တောင်းခံမယ်</b> — ခရီးအသစ် (ပုံမှန် form)\n  ရိုးရိုးရေးလည်းရ — \"မန္တလေး\" (နေရာ) · \"5/10 09:00\" (အချိန်) · \"full day\"\n\n<b>/mytrips</b> — ကျွန်ုပ်၏ ခရီးများ ကြည့်ရန် + [❌ ပယ်ဖျက်]\n  (ပယ်ဖျက်ရန် ခလုတ်ကို နှစ်ချက်နှိပ်)\n\n<i>အခြား — /help ဒီ card ကို ပြန်ပြမယ်</i>",
+  carNoTrips: "🎉 လက်ရှိ တောင်းခံထားတဲ့ ခရီး မရှိပါ။ (No open car requests — send /car to make one.)",
+  carTripStatusPending: "⏳ ခွင့်ပြုချက် စောင့်နေ",
+  carTripStatusApproved: "✅ အတည်ဖြစ် — ကား စောင့်နေ",
+  carTripStatusInProgress: "🚗 ခရီးဆက်နေ/လာချိန်",
+  carTripsCancelButton: "❌ {docNumber} ပယ်ဖျက်",
+  carCancelConfirm: "❓ {doc} ကို ပယ်ဖျက်မှာလား? — အတည်ပြုရန် ထပ်နှိပ်ပါ",
+  carCancelDone: "❌ ပယ်ဖျက်လိုက်ပါပြီ — {doc} · {stamp}",
+  carCancelDoneToast: "ပယ်ဖျက်ပြီးပါပြီ",
+  carCancelFailed: "⚠️ ပယ်ဖျက်မရပါ — {error}",
+  carCancelFailedToast: "Could not cancel",
+  carCancelCannot: "Cannot cancel from {status}",
+  carCancelNotYours: "Not your request",
+  carShiftConfirm: "❓ {doc} ကို +{minutes} မိနစ် ရွှေ့မှာလား? — ထပ်နှိပ်ပါ",
+  carShiftDone: "အချိန် +{minutes} မိနစ် ရွှေ့ပြီးပါပြီ — requester ကို အသိပေးလိုက်ပါပြီ",
+  carToastStaleCard: "⚠️ ဒီကဒ်က ဟောင်းသွားပါပြီ — အသစ်ဆုံး ကားတောင်းခံမှု ကဒ်ကို သုံးပါ (သို့) /car ပြန်ရိုက်ပါ",
+  carToastExpired: "Expired — send /car again",
+  carFormExpired: "⌛ ကားတောင်းခံမှု form က အချိန်ကုန်သွားပါပြီ — /car ကို ပြန်ရိုက်ပါ။ (The form expired — send /car again.)",
+  carCancelledText: "↩️ ကားတောင်းခံမှု ပယ်ဖျက်လိုက်ပါပြီ။ (Request cancelled — nothing was submitted.)",
+  carCancelToast: "ပယ်ဖျက်လိုက်ပါသည်",
+  carCancelAlreadyToast: "ပယ်ဖျက်ပြီးသား — /car ဖြင့် အသစ် တောင်းနိုင်ပါသည်",
+  carUnknownFields: "❓ မသိပါသော အကွက်များ — {keys}\nအကွက်အမည် ရှေ့တွင် ထည့်ရေးပါ — ဥပမာ <b>သွားမယ့်နေရာ:</b> မန္တလေး\nရိုးရိုးရေးလည်းရ — \"မန္တလေး\" (နေရာ) / \"5/10 09:00\" (အချိန်)\n{fields}",
+  carWarnDateUnknown: "⚠️ {field} နားမလည်ပါ — ရက်စွဲပုံစံ ဥပမာ <b>2026-10-05 08:30</b> (ဒါမှမဟုတ် 5/10 08:30)",
+  carWarnPax: "⚠️ လိုက်ပါသူ အရေအတွက် မမှန်ပါ — 1 မှ 60 အတွင်း ဂဏန်းဖြင့် ရေးပါ",
+  carReqDestination: "❌ သွားမယ့်နေရာ (Destination) လိုအပ်ပါသည်",
+  carReqStart: "❌ ထွက်မယ့်အချိန် (Start) — ဥပမာ 2026-09-28 08:30 ဒါမှမဟုတ် 5/10 09:00",
+  carReqEnd: "❌ ပြန်ရောက်မည့်အချိန် (End) — Custom slot အတွက် လိုအပ်ပါသည်",
+  carReqPast: "❌ ပြီးသွားပြီဖြစ်တဲ့ အချိန်ဖြစ်နေပါသည် — အခုအချိန်မှစ၍ ရွေးပါ",
+  carToastNeedMore: "ဖြည့်စွက်ရန် လိုအပ်သေးသည်",
+  carToastSubmitting: "ပို့နေဆဲပါ — ခဏစောင့်ပါ",
+  carToastSubmitted: "တောင်းခံလိုက်ပါပြီ",
+  carSubmittedText: "✅ တောင်းခံလိုက်ပါပြီ — <b>{doc}</b> — ခွင့်ပြုချက် စောင့်နေပါသည်။\n(Submitted — waiting for approval.)",
+  carToastSubmitFailed: "မအောင်မြင်ပါ — စစ်ကြည့်ပါ",
+  carSubmitError: "⚠️ {error}",
+  carToastNewForm: "ပုံမှန် ကားတောင်းခံမှု ဖောင် ဖွင့်လိုက်ပါပြီ",
+  carToastReturnReady: "ပြန်တောင်းခံမှု အသင့် — ဥပမာ \"1:30 PM / 3 / Fortune Office\" ရေးပါ",
+  carToastSlotUpdated: "Slot updated",
+  carToastBadDay: "ဒီရက်ကို ရွေးလို့မရပါ — ဒီနေ့မှ ရက်သတ္တပတ်အတွင်း ရွေးပါ",
+  carToastNoPax: "လိုက်ပါသူ အရေအတွက် မမှန်ပါ",
+  carToastPax: "လိုက်ပါသူ: {n}",
+  carToastStart: "Start: {label}",
+  carDayToast: "ရက်: {day}",
+  carWarnPastTime: "⚠️ ကုန်သွားတဲ့အချိန်ဖြစ်နေပါသည် — လက်ရှိအချိန်နောက်ပိုင်း ရွေးပါ",
+  carWarnAfterClose: "⚠️ ၁၇:၃၀ ကျော်အချိန်ဖြစ်နေပါသည် — ရုံးချိန် ကုန်ပါပြီ",
+  carCardTitle: "🚗 <b>ကားတောင်းခံမှု — New car request</b>",
+  carCardDestinationSet: "✅ သွားမယ့်နေရာ: {destination}",
+  carCardDestinationAsk: "1️⃣ သွားမယ့်နေရာ — ဒီ chat မှာ ရေးပါ (ဥပမာ မန္တလေး)",
+  carCardPickupSet: "✅ တက်မည့်နေရာ (Pickup): {pickup}",
+  carCardPickupAsk: "2️⃣ တက်မည့်နေရာ (Pickup) — ရေးပါ (ဥပမာ KBZ 7 Mile)",
+  carCardDay: "✅ ထွက်မယ့်ရက်: {day}",
+  carCardTime: "✅ ထွက်မယ့်အချိန်: {time}",
+  carCardTimeInvalid: "❌ ထွက်မယ့်အချိန်: (မမှန်ပါ)",
+  carCardDateTimeAsk: "3️⃣ ထွက်မယ့်ရက် / အချိန် — အောက်က ခလုတ်နှိပ်ပါ",
+  carCardPax: "✅ လိုက်ပါသူ: {pax}",
+  carCardPurpose: "✅ ရည်ရွယ်ချက်: {purpose}",
+  carCardNotes: "✅ မှတ်ချက်: {notes}",
+  carCardEtaCustomOk: "⏰ ပြန်ရောက်ချိန်: {end}",
+  carCardEtaCustomAsk: "⏰ ပြန်ရောက်ချိန် လိုအပ် (Custom)",
+  carCardEtaHintHalf: "⏰ ပြန်ရောက်ချိန် — Company Time Table အတိုင်း",
+  carCardEtaHintFull: "⏰ ပြန်ရောက်ချိန် မထည့်ရင် 17:00",
+  carCardHint: "ရိုးရိုးရေးလည်းရ — \"မန္တလေး\" (နေရာ) · \"5/10 09:00\" (အချိန်) · \"Pickup: KBZ 7 Mile\"",
+  carCardLateHint: "⏰ ခလုတ်မှာ မပါတဲ့ 15:30 ကျော်အချိန် — \"16:00\" သို့ \"4:15 PM\" ဟု ရေးပါ (17:30 အထိ)",
+  carCardQuickHint: "<i>အမြန်စတင် — /car မန္တလေး</i>",
+  carChooserTitle: "🚗 <b>ကားတောင်းခံမှု</b> — ဘယ်ဟာ လိုချင်လဲ?",
+  carChooserReturn: "↩️ <b>ရုံးချုပ်ပြန်မယ်</b> — လက်ရှိရောက်နေတဲ့နေရာကနေ ရုံးချုပ်ပြန်မယ် (အမြန် form)",
+  carChooserNew: "🆕 <b>အသစ်တောင်းခံမယ်</b> — ခရီးအသစ်အတွက် ပုံမှန် form",
+  carBtnReturn: "↩️ ရုံးချုပ်ပြန်",
+  carBtnNew: "🆕 အသစ်တောင်းခံမယ်",
+  carReturnTitle: "🚗 <b>ရုံးချုပ် ပြန်တောင်းခံမှု</b> — Return to Head Office",
+  carReturnTime: "✅ ကားလာခေါ်မယ့်အချိန်: {start}{dayLabel}",
+  carReturnTimeInvalid: "❌ ကားလာခေါ်မယ့်အချိန်: (မမှန်ပါ)",
+  carReturnTimeAsk: "1️⃣ ကားလာခေါ်မယ့်အချိန် — အောက်က ခလုတ်နှိပ် / ရေးပါ",
+  carReturnPickup: "✅ ကားလာခေါ်ရမဲ့နေရာ: {pickup}",
+  carReturnPickupAsk: "2️⃣ ကားလာခေါ်ရမဲ့နေရာ — ရေးပါ (ဥပမာ Fortune Office)",
+  carReturnPax: "✅ လိုက်ပါသူ: {pax}",
+  carReturnEta: "• ကား ပြန်ရနိုင်မည့်အချိန် (ETA): {eta}",
+  carReturnWriteHint: "ရေးရန် — <b>\"4:00 PM / 2 / Fortune Office\"</b> (အချိန် / လိုက်ပါသူ / နေရာ)",
+  carDaySuffixToday: " (ဒီနေ့)",
+  carDaySuffixTomorrow: " (မနက်ဖြန်)",
+  // --- phase 4: /meeting command ---
+  meetFormExpired: "⌛ Meeting request form expired — send /meeting again.",
+  meetCancelledText: "↩️ Meeting request cancelled — nothing was submitted.",
+  meetToastExpired: "Expired — send /meeting again",
+  meetUnknownFields: "❓ မသိပါသော အကွက်များ — {keys}\nအကွက် အမည်ရှေ့မှာ ထည့်ရေးပါ — ဥပမာ <b>ခေါင်းစဉ်:</b> Weekly sync\nရိုးရိုးရေးလည်းရ — \"Weekly sync\" (ခေါင်းစဉ်) / \"5/10 09:00\" (အချိန်)\n{fields}",
+  meetWarnDateUnknown: "⚠️ {field} နားမလည်ပါ — ဥပမာ <b>2026-12-12 09:00</b> (ဒါမှမဟုတ် 12/12 09:00)",
+  meetWarnAttendees: "⚠️ တက်ရောက်သူ အရေအတွက် မမှန်ပါ — 1 မှ 9999 အတွင်း ဂဏန်းဖြင့် ရေးပါ",
+  meetWarnType: "⚠️ Meeting type — INTERNAL (အတွင်း) / EXTERNAL (အပြင်) ထဲက ရွေးပါ",
+  meetStaleCard: "⚠️ ဒီကဒ်က ဟောင်းသွားပါပြီ — အသစ်ဆုံး meeting ကဒ်ကို သုံးပါ (သို့) /meeting ပြန်ရိုက်ပါ",
+  meetToastStart: "Start: {label}",
+  meetToastStartFirst: "Start အချိန်ကို အရင် ရွေးပါ",
+  meetToastEnd: "End: {label}",
+  meetToastType: "Meeting type: {type}",
+  meetToastItOn: "IT assist: on",
+  meetToastItOff: "IT assist: off",
+  meetToastDriverOn: "Reserved driver: on",
+  meetToastDriverOff: "Reserved driver: off",
+  meetToastCancelDone: "ပယ်ဖျက်လိုက်ပါသည်",
+  meetToastUnknownButton: "Unknown button",
+  meetReqTitle: "❌ ခေါင်းစဉ် (Title) လိုအပ်ပါသည် — အနည်းဆုံး စာလုံး 3 လုံး",
+  meetReqStart: "❌ စတင်ချိန် (Start) — ဥပမာ 2026-12-12 09:00 ဒါမှမဟုတ် 12/12 09:00",
+  meetReqEndUnknown: "❌ ပြီးဆုံးချိန် (End) နားမလည်ပါ",
+  meetReqEndAfterStart: "❌ ပြီးဆုံးချိန် (End) သည် စတင်ချိန် (Start) နောက်မှာ ဖြစ်ရမည်",
+  meetToastNeedMore: "ဖြည့်စွက်ရန် လိုအပ်သေးသည်",
+  meetToastSubmitting: "ပို့နေဆဲပါ — ခဏစောင့်ပါ",
+  meetToastSubmitted: "တောင်းခံလိုက်ပါပြီ",
+  meetSubmittedText: "✅ တောင်းခံလိုက်ပါပြီ — <b>{doc}</b> — ခွင့်ပြုချက် စောင့်နေပါသည်။\n(Submitted — waiting for approval.)",
+  meetToastSubmitFailed: "မအောင်မြင်ပါ — စစ်ကြည့်ပါ",
+  meetSubmitError: "⚠️ {error}",
+  meetCardTitle: "📅 <b>အစည်းအဝေး တောင်းခံမှု — New meeting request</b>",
+  meetCardTitleSet: "✅ ခေါင်းစဉ်: {title}",
+  meetCardTitleAsk: "1️⃣ ခေါင်းစဉ် — ဒီ chat မှာ ရေးပါ (ဥပမာ Weekly progress review)",
+  meetCardStartSet: "✅ စတင်ချိန်: {start}",
+  meetCardStartInvalid: "❌ စတင်ချိန်: (မမှန်ပါ)",
+  meetCardStartAsk: "2️⃣ စတင်ချိန် — အောက်က ခလုတ်နှိပ် / ရေးပါ (ဥပမာ 12/12 09:00)",
+  meetCardEndSet: "✅ ပြီးဆုံးချိန်: {end}",
+  meetCardEndInvalid: "❌ ပြီးဆုံးချိန်: (မမှန်ပါ)",
+  meetCardEndDefault: "• ပြီးဆုံးချိန်: {end} (မထည့်ရင် +1 နာရီ)",
+  meetCardEndAsk: "• ပြီးဆုံးချိန်: — (မထည့်ရင် စတင်ချိန် +1 နာရီ)",
+  meetCardTypeLine: "• အမျိုးအစား: {type} · တက်ရောက်သူ: {attendees}",
+  meetTypeExternal: "External (အပြင်)",
+  meetTypeInternal: "Internal (အတွင်း)",
+  meetOptNamesOn: "✅ တက်ရောက်သူများ: {value}",
+  meetOptNamesOff: "➖ တက်ရောက်သူများ: —",
+  meetOptItOn: "✅ IT assist: လိုအပ်",
+  meetOptItOff: "➖ IT assist: —",
+  meetOptDriverOn: "✅ Reserved driver: လိုအပ်",
+  meetOptDriverOff: "➖ Reserved driver: —",
+  meetOptServicesOn: "✅ ဧည့်ခံရန်: {value}",
+  meetOptServicesOff: "➖ ဧည့်ခံရန်: —",
+  meetOptExternalOn: "✅ ပြင်ပကုမ္ပဏီ: {value}",
+  meetOptExternalOff: "➖ ပြင်ပကုမ္ပဏီ: —",
+  meetOptNotesOn: "✅ မှတ်ချက်: {value}",
+  meetOptNotesOff: "➖ မှတ်ချက် / Agenda: —",
+  meetExtraHint: "➕ တက်ရောက်သူများ / IT / Driver / ဧည့်ခံရန် / မှတ်ချက် ထပ်ဖြည့်ချင်ရင် — အောက်က [➕ ထပ်ဖြည့်မယ်] နှိပ်ပါ",
+  meetCardHint: "ရိုးရိုးရေးလည်းရ — \"Weekly sync\" (ခေါင်းစဉ်) · \"12/12 09:00\" (အချိန်) · \"5\" (တက်ရောက်သူ)",
+  meetCardQuickHint: "<i>အမြန်စတင် — /meeting Weekly sync</i>",
+  meetBtnExtraShow: "➕ ထပ်ဖြည့်မယ်",
+  meetBtnExtraHide: "➖ ထပ်ဖြည့်ဖျောက်",
+  meetBtnDur60: "⏱ +1 နာရီ",
+  meetBtnDur120: "⏱ +2 နာရီ",
+  meetBtnDur180: "⏱ +3 နာရီ",
+  meetBtnTypeExternal: "🌐 External ✓",
+  meetBtnTypeInternal: "🏢 Internal ✓",
+  meetBtnItOn: "🖥 IT ✓",
+  meetBtnItOff: "🖥 IT",
+  meetBtnDriverOn: "🚗 Driver ✓",
+  meetBtnDriverOff: "🚗 Driver",
 };
 
 /** One optional template field: only a non-empty string overrides the current text. */
