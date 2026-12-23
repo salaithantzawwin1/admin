@@ -75,8 +75,8 @@ export class TripRemindersService {
       await this.notifications.notify({
         userId: trip.request.requesterId,
         type: REMINDER_TYPE,
-        title:  fillTemplate(ntpl.tripStartingSoonTitle, { p1: isSameDay ? 'Today' : 'Tomorrow', p2: trip.request.docNumber }) ,
-        body:  fillTemplate(ntpl.tripStartingSoonBody, { p1: trip.vehicle?.vehicleNo ?? '', p2: trip.vehicle?.brandModel ?? '', p3: trip.driver ? ` with driver ${trip.driver.name}` : '', p4: yangonShort(trip.startDate) }) ,
+        title:  fillTemplate(ntpl.tripStartingSoonTitle, { p1: isSameDay ? ntpl.tripStartingSoonToday : ntpl.tripStartingSoonTomorrow, p2: trip.request.docNumber }) ,
+        body:  fillTemplate(ntpl.tripStartingSoonBody, { p1: trip.vehicle?.vehicleNo ?? '', p2: trip.vehicle?.brandModel ?? '', p3: trip.driver ? fillTemplate(ntpl.tripStartingSoonDriverNote, { driver: trip.driver.name }) : '', p4: yangonShort(trip.startDate) }) ,
         link: `/requests/${trip.requestId}`,
         requestId: trip.requestId,
       });
@@ -225,7 +225,7 @@ export class TripRemindersService {
       await this.notifications.notifyMany(adminIds, {
         type: 'ESCALATED' as never,
         title:  fillTemplate(ntpl.tripOdometerNotCapturedTitle, { p1: doc }) ,
-        body:  fillTemplate(ntpl.tripOdometerNotCapturedBody, { p1: row.driver?.name ?? 'The driver', p2: waited, p3: row.vehicle?.vehicleNo ?? 'The car' }) ,
+        body:  fillTemplate(ntpl.tripOdometerNotCapturedBody, { p1: row.driver?.name ?? ntpl.fallbackDriver, p2: waited, p3: row.vehicle?.vehicleNo ?? ntpl.fallbackCar }) ,
         link: `/requests/${row.requestId}`,
         requestId: row.requestId,
       });
@@ -543,7 +543,7 @@ export class TripRemindersService {
           await this.notifications.notifyMany(adminIds.filter((id) => id !== a.request.requesterId), {
             type: 'TRIP_COMPLETED' as never,
             title:  fillTemplate(ntpl.tripAutoClosedAdminTitle, { p1: a.request.docNumber }) ,
-            body:  fillTemplate(ntpl.tripAutoClosedAdminBody, { p1: a.driver?.name ?? 'The driver', p2: a.vehicle?.vehicleNo ?? 'the vehicle' }) ,
+            body:  fillTemplate(ntpl.tripAutoClosedAdminBody, { p1: a.driver?.name ?? ntpl.fallbackDriver, p2: a.vehicle?.vehicleNo ?? ntpl.fallbackVehicleLower }) ,
             link: `/requests/${a.requestId}`,
             requestId: a.requestId,
           });
@@ -579,7 +579,7 @@ export class TripRemindersService {
           await this.notifications.notifyMany(adminIds.filter((id) => id !== a.request.requesterId), {
             type: 'TRIP_COMPLETED' as never,
             title:  fillTemplate(ntpl.tripWindowEndedAdminTitle, { p1: a.request.docNumber }) ,
-            body:  fillTemplate(ntpl.tripWindowEndedAdminBody, { p1: a.vehicle?.vehicleNo ?? 'The vehicle', p2: a.driver?.name ?? 'the driver' }) ,
+            body:  fillTemplate(ntpl.tripWindowEndedAdminBody, { p1: a.vehicle?.vehicleNo ?? ntpl.fallbackVehicle, p2: a.driver?.name ?? ntpl.fallbackDriverLower }) ,
             link: `/requests/${a.requestId}`,
             requestId: a.requestId,
           });
@@ -1087,14 +1087,18 @@ export class TripRemindersService {
       let sent = 0;
       for (const a of rows) {
         const missing: string[] = [];
-        if (a.startOdoKm == null) missing.push('departure kilometre (Ready)');
-        if (a.endOdoKm == null) missing.push('return kilometre (Back at office)');
+        if (a.startOdoKm == null) missing.push(ntpl.tripOdometerMissingReady);
+        if (a.endOdoKm == null) missing.push(ntpl.tripOdometerMissingBack);
         if (missing.length === 0) continue;
         if (adminIds.length > 0) {
           await this.notifications.notifyMany(adminIds, {
             type: REMINDER_TYPE as never,
             title:  fillTemplate(ntpl.tripOdometerMissingTitle, { p1: a.request.docNumber }) ,
-            body:  fillTemplate(ntpl.tripOdometerMissingBody, { p1: a.vehicle?.vehicleNo ?? 'The vehicle', p2: a.driver?.name ? ` (${a.driver.name})` : '', p3: missing.join(' and ') }) ,
+            body:  fillTemplate(ntpl.tripOdometerMissingBody, {
+              p1: a.vehicle?.vehicleNo ?? ntpl.fallbackVehicle,
+              p2: a.driver?.name ? fillTemplate(ntpl.tripOdometerMissingDriverNote, { driver: a.driver.name }) : '',
+              p3: missing.join(ntpl.tripOdometerMissingJoin),
+            }) ,
             link: `/requests/${a.request.id}`,
             requestId: a.request.id,
           }).catch(() => undefined);
@@ -1177,7 +1181,7 @@ export class TripRemindersService {
           const ended = new Date(a.request.carRequest!.endDate);
           const daysLate = Math.floor((now.getTime() - ended.getTime()) / 86_400_000);
           lines.push(fillTemplate(tpl.digDayHeldItem, {
-            doc: escapeHtml(a.request.docNumber), driver: escapeHtml(a.driver?.name ?? 'no driver'),
+            doc: escapeHtml(a.request.docNumber), driver: escapeHtml(a.driver?.name ?? tpl.fallbackNoDriver),
             vehicle: escapeHtml(a.vehicle?.vehicleNo ?? '—'), ended: yangonShort(ended),
             late: daysLate > 0 ? fillTemplate(tpl.digDayLate, { days: daysLate }) : '',
           }));
@@ -1186,7 +1190,7 @@ export class TripRemindersService {
       if (noBack.length > 0) {
         lines.push('', tpl.digDayNoBack);
         for (const a of noBack) lines.push(fillTemplate(tpl.digDayNoBackItem, {
-          doc: escapeHtml(a.request.docNumber), driver: escapeHtml(a.driver?.name ?? 'no driver'),
+          doc: escapeHtml(a.request.docNumber), driver: escapeHtml(a.driver?.name ?? tpl.fallbackNoDriver),
           vehicle: escapeHtml(a.vehicle?.vehicleNo ?? '—'), ended: fmtYgn(a.request.carRequest!.endDate),
         }));
       }
@@ -1301,10 +1305,10 @@ export class TripRemindersService {
         lines.push('', fillTemplate(tpl.digShiftOnRoad, { n: onRoad.length }));
         for (const a of onRoad) {
           const planned = a.request.carRequest ? yangonClock(new Date(a.request.carRequest.endDate)) : '—';
-          const eta = a.estimatedReturnAt ? ` · ⏰ ETA ${yangonClock(new Date(a.estimatedReturnAt))}` : '';
+          const eta = a.estimatedReturnAt ? fillTemplate(tpl.digShiftEtaSuffix, { eta: yangonClock(new Date(a.estimatedReturnAt)) }) : '';
           lines.push(fillTemplate(tpl.digShiftOnRoadItem, {
             doc: escapeHtml(a.request.docNumber), vehicle: escapeHtml(a.vehicle?.vehicleNo ?? '—'),
-            driver: escapeHtml(a.driver?.name ?? 'no driver'), planned, eta,
+            driver: escapeHtml(a.driver?.name ?? tpl.fallbackNoDriver), planned, eta,
           }));
         }
       }
@@ -1322,7 +1326,7 @@ export class TripRemindersService {
           lines.push(fillTemplate(tpl.digShiftTodayItem, {
             time: yangonClock(new Date(t.startDate)), doc: escapeHtml(t.request.docNumber),
             vehicle: escapeHtml(t.vehicle?.vehicleNo ?? '—'),
-            driver: t.driver ? ` · ${escapeHtml(t.driver.name)}` : '',
+            driver: t.driver ? fillTemplate(tpl.digShiftDriverSuffix, { driver: escapeHtml(t.driver.name) }) : '',
           }));
         }
         if (today.length > 10) lines.push(fillTemplate(tpl.digMore, { count: today.length - 10 }));
@@ -1330,7 +1334,7 @@ export class TripRemindersService {
       if (blocked.length > 0) {
         lines.push('', fillTemplate(tpl.digShiftBlocked, { n: blocked.length }));
         for (const u of blocked) lines.push(fillTemplate(tpl.digShiftBlockedItem, {
-          vehicle: escapeHtml(u.vehicle?.vehicleNo ?? '—'), reason: escapeHtml(u.reason || 'Unavailable'),
+          vehicle: escapeHtml(u.vehicle?.vehicleNo ?? '—'), reason: escapeHtml(u.reason || tpl.digShiftReasonFallback),
           until: yangonClock(new Date(u.endsAt)),
         }));
       }
@@ -1474,16 +1478,17 @@ export class TripRemindersService {
 
     const tpl = await resolveDriverTemplates(this.telegram);
     const lines: string[] = [fillTemplate(tpl.digWeeklyTitle, { from: escapeHtml(yangonShort(from)), to: escapeHtml(yangonShort(to)) })];
-    lines.push(`🛣️ <b>${totalKm.toLocaleString()} km</b> · ⛽ ${Math.round(totalFuel).toLocaleString()} MMK${fleetPerKm ? ` · ${Math.round(fleetPerKm).toLocaleString()} MMK/km` : ''}`);
-    if (totalLitres > 0) lines.push(`⛽ ${Math.round(totalLitres).toLocaleString()} L · ${Math.round(totalFuel / totalLitres).toLocaleString()} MMK/L`);
+    const perKmTxt = fleetPerKm ? fillTemplate(tpl.digWeeklyPerKm, { perKm: Math.round(fleetPerKm).toLocaleString() }) : '';
+    lines.push(fillTemplate(tpl.digWeeklySummary, { km: totalKm.toLocaleString(), fuel: Math.round(totalFuel).toLocaleString(), perKm: perKmTxt }));
+    if (totalLitres > 0) lines.push(fillTemplate(tpl.digWeeklyLitres, { litres: Math.round(totalLitres).toLocaleString(), price: Math.round(totalFuel / totalLitres).toLocaleString() }));
     lines.push('', tpl.digWeeklyPerVehicle);
     for (const v of perVehicle.slice(0, 20)) {
-      const parts = [`${v.km.toLocaleString()} km`];
-      if (v.fuel > 0) parts.push(`${Math.round(v.fuel).toLocaleString()} MMK`);
-      if (v.litres > 0) parts.push(`${Math.round(v.litres).toLocaleString()} L`);
-      if (v.perKm != null) parts.push(`${Math.round(v.perKm).toLocaleString()} MMK/km`);
+      const parts = [fillTemplate(tpl.digWeeklyPartKm, { km: v.km.toLocaleString() })];
+      if (v.fuel > 0) parts.push(fillTemplate(tpl.digWeeklyPartFuel, { fuel: Math.round(v.fuel).toLocaleString() }));
+      if (v.litres > 0) parts.push(fillTemplate(tpl.digWeeklyPartLitres, { litres: Math.round(v.litres).toLocaleString() }));
+      if (v.perKm != null) parts.push(fillTemplate(tpl.digWeeklyPartPerKm, { perKm: Math.round(v.perKm).toLocaleString() }));
       lines.push(fillTemplate(tpl.digWeeklyItem, {
-        plate: escapeHtml(v.plate), parts: parts.join(' · '), flag: v.flagged ? ' ⚠️ high' : '',
+        plate: escapeHtml(v.plate), parts: parts.join(' · '), flag: v.flagged ? tpl.digWeeklyFlag : '',
       }));
     }
     if (perVehicle.length > 20) lines.push(fillTemplate(tpl.digMore, { count: perVehicle.length - 20 }));
@@ -1639,7 +1644,10 @@ export class TripRemindersService {
           await this.notifications.notifyMany(adminIds, {
             type: 'ESCALATED' as never,
             title:  fillTemplate(ntpl.tripOverdueTitle, { p1: a.request.docNumber }) ,
-            body:  fillTemplate(ntpl.tripOverdueBody, { p1: a.driver?.name ?? 'The driver', p2: overMins, p3: when, p4: a.vehicle?.vehicleNo ?? '—', p5: nudgeDriver ? ' — driver was nudged on Telegram' : a.driver?.telegramChatId ? ' — nudges stopped after 24 h, call the driver' : ' — driver has no Telegram, call them' }) ,
+            body:  fillTemplate(ntpl.tripOverdueBody, {
+              p1: a.driver?.name ?? ntpl.fallbackDriver, p2: overMins, p3: when, p4: a.vehicle?.vehicleNo ?? '—',
+              p5: nudgeDriver ? ntpl.tripOverdueNoteNudged : a.driver?.telegramChatId ? ntpl.tripOverdueNoteStopped : ntpl.tripOverdueNoteNoTelegram,
+            }) ,
             link: `/requests/${a.requestId}`,
             requestId: a.requestId,
           });
@@ -1671,7 +1679,7 @@ export class TripRemindersService {
         await this.notifications.notifyMany(adminsHeld, {
           type: 'ESCALATED' as never,
           title:  fillTemplate(ntpl.tripReturnOverdueTitle, { p1: a.request.docNumber, p2: Math.floor(overMins / 60), p3: overMins % 60 }) ,
-          body:  fillTemplate(ntpl.tripReturnOverdueBody, { p1: a.driver?.name ?? 'The driver', p2: a.vehicle?.vehicleNo ?? 'The vehicle' }) ,
+          body:  fillTemplate(ntpl.tripReturnOverdueBody, { p1: a.driver?.name ?? ntpl.fallbackDriver, p2: a.vehicle?.vehicleNo ?? ntpl.fallbackVehicle }) ,
           link: `/requests/${a.requestId}`,
           requestId: a.requestId,
         });

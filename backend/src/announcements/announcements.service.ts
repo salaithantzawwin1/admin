@@ -523,9 +523,10 @@ export class AnnouncementsService {
   ) {
     const userIds = [...new Set(await this.audienceIds(a.id))];
     const notifBody = htmlToText(a.content).slice(0, 300) || a.title;
+    const annTpl = await resolveDriverTemplates(this.notifications);
     await this.notifications.notifyMany(userIds, {
       type: 'ANNOUNCEMENT',
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).announcementNotifyTitle, { p1: a.priority === 'NORMAL' ? 'Announcement' : a.priority, p2: a.title }) ,
+      title:  fillTemplate(annTpl.announcementNotifyTitle, { p1: a.priority === 'NORMAL' ? annTpl.announcementDefaultLabel : a.priority, p2: a.title }) ,
       // Telegram/notification channels take plain text — strip the rich-text markup
       body: notifBody,
       link: '/announcements',
@@ -565,9 +566,9 @@ export class AnnouncementsService {
       // only keeps a future caller from printing "(null)" on the card.
       const tpl = ntpl;
       const caption = fillTemplate(tpl.announcementAlbumCaption, {
-        label: escapeTgHtml(a.priority === 'NORMAL' ? 'Announcement' : a.priority),
+        label: escapeTgHtml(a.priority === 'NORMAL' ? tpl.announcementDefaultLabel : a.priority),
         title: escapeTgHtml(a.title),
-        codePart: a.code ? ` (${escapeTgHtml(a.code)})` : '',
+        codePart: a.code ? fillTemplate(tpl.announcementCodePart, { code: escapeTgHtml(a.code) }) : '',
         body: escapeTgHtml(body.slice(0, 300)),
       });
       // EVERY bound recipient gets the card. The old `slice(0, 100)` silently
@@ -1144,15 +1145,15 @@ export class AnnouncementsService {
         where: { id: { in: pending.slice(0, 5) } },
         select: { id: true, fullName: true },
       });
-      const who = names.map((n) => n.fullName).join(', ');
       const tpl = await resolveDriverTemplates(this.telegram);
+      const who = names.map((n) => n.fullName).join(tpl.announcementUnackedSeparator);
       const title = fillTemplate(tpl.announcementUnackedTitle, { count: pending.length, title: a.title });
       const body = fillTemplate(tpl.announcementUnackedBody, {
         code: a.code ?? '',
         priority: a.priority,
         count: pending.length,
         total: audience.length,
-        names: who ? `${who}${pending.length > names.length ? ' …' : ''}` : '',
+        names: who ? `${who}${pending.length > names.length ? tpl.announcementUnackedMore : ''}` : '',
       }).trimEnd();
       const recipients = [...new Set([a.createdById, ...managers.map((m) => m.id)])];
 

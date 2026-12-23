@@ -77,8 +77,8 @@ export class LicenseRemindersService {
       const licTpl = await resolveDriverTemplates(this.notifications);
       const expired = threshold === 'expired';
       const title = expired
-        ? fillTemplate(licTpl.licenseExpiredTitle, { name: license.name, days: -left, daysWord: left === -1 ? '' : 's' })
-        : fillTemplate(licTpl.licenseExpiringTitle, { name: license.name, days: left, daysWord: left === 1 ? '' : 's' });
+        ? fillTemplate(licTpl.licenseExpiredTitle, { name: license.name, days: -left, daysWord: left === -1 ? '' : licTpl.licenseDayPlural })
+        : fillTemplate(licTpl.licenseExpiringTitle, { name: license.name, days: left, daysWord: left === 1 ? '' : licTpl.licenseDayPlural });
       const body = expired
         ? fillTemplate(licTpl.licenseExpiredBody, { reg: license.registrationNo ?? '—', due: ymd(license.dueDate as Date) })
         : fillTemplate(licTpl.licenseExpiringBody, { reg: license.registrationNo ?? '—', due: ymd(license.dueDate as Date), threshold });

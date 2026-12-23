@@ -733,12 +733,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     try {
       // RBAC-native: whoever manages users gets join requests
       const userIds = await this.permissions.usersWithPermissions(['users.manage']);
-      const who = [displayName, tgUsername ? `@${tgUsername}` : null].filter(Boolean).join(' · ') || chatId;
       const tpl = await this.driverTemplates();
+      const who = [displayName, tgUsername ? `@${tgUsername}` : null].filter(Boolean).join(tpl.tgJoinWhoSeparator) || chatId;
       const title = fillTemplate(tpl.tgJoinRequestTitle, { who });
       const body = fillTemplate(tpl.tgJoinRequestBody, {
         name: displayName ?? chatId,
-        username: tgUsername ? ` (@${tgUsername})` : '',
+        username: tgUsername ? fillTemplate(tpl.tgJoinUsername, { username: tgUsername }) : '',
       });
       const link = '/settings?tab=joins';
       if (userIds.length) {
@@ -2990,7 +2990,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         await this.mirrorToUser(userId, fillTemplate(tpl.driverNotedAdminTitle, { driverName, doc }), fillTemplate(tpl.driverNotedAdminBody, {}), link, 'CAR_DRIVER_NOTED').catch(() => undefined);
       }
       // the requester also learns their trip is acknowledged — with WHO is coming
-      const notedBody = fillTemplate(tpl.driverNotedRequesterBody, { driverName, vehicleModel: a.vehicle?.brandModel ?? 'vehicle', vehicleNo: a.vehicle?.vehicleNo ?? '-', pickup: a.carRequest?.pickupLocation || '-', destination: a.carRequest?.destination ?? '' });
+      const notedBody = fillTemplate(tpl.driverNotedRequesterBody, { driverName, vehicleModel: a.vehicle?.brandModel ?? tpl.fallbackVehicleWord, vehicleNo: a.vehicle?.vehicleNo ?? '-', pickup: a.carRequest?.pickupLocation || '-', destination: a.carRequest?.destination ?? '' });
       await this.prisma.notification.create({
         data: {
           userId: a.request.requesterId,
@@ -3004,7 +3004,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.mirrorToUser(a.request.requesterId, fillTemplate(tpl.driverNotedRequesterTitle, { doc }), notedBody, link, 'CAR_DRIVER_NOTED').catch(() => undefined);
     } else if (action === 'arrived') {
       // requester gets the rich "your car is ready" message…
-      const requesterBody = fillTemplate(tpl.carReadyRequesterBody, { driverName, vehicleModel: a.vehicle?.brandModel ?? 'vehicle', vehicleNo: a.vehicle?.vehicleNo ?? '-', pickup: a.carRequest?.pickupLocation || '-', destination: a.carRequest?.destination ?? '' });
+      const requesterBody = fillTemplate(tpl.carReadyRequesterBody, { driverName, vehicleModel: a.vehicle?.brandModel ?? tpl.fallbackVehicleWord, vehicleNo: a.vehicle?.vehicleNo ?? '-', pickup: a.carRequest?.pickupLocation || '-', destination: a.carRequest?.destination ?? '' });
       await this.prisma.notification.create({
         data: {
           userId: a.request.requesterId,
@@ -3047,13 +3047,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           userId,
           type: 'CAR_DRIVER_RETURNED' as const,
           title: fillTemplate(tpl.carAvailableTitle, { doc }),
-          body: fillTemplate(tpl.carAvailableBody, { driverName, vehicleNo: a.vehicle?.vehicleNo ?? 'vehicle' }),
+          body: fillTemplate(tpl.carAvailableBody, { driverName, vehicleNo: a.vehicle?.vehicleNo ?? tpl.fallbackVehicleWord }),
           link,
           requestId: a.request.id,
         })),
       });
       for (const userId of userIds) {
-        await this.mirrorToUser(userId, fillTemplate(tpl.carAvailableTitle, { doc }), fillTemplate(tpl.carAvailableBody, { driverName, vehicleNo: a.vehicle?.vehicleNo ?? 'vehicle' }), link, 'CAR_DRIVER_RETURNED').catch(() => undefined);
+        await this.mirrorToUser(userId, fillTemplate(tpl.carAvailableTitle, { doc }), fillTemplate(tpl.carAvailableBody, { driverName, vehicleNo: a.vehicle?.vehicleNo ?? tpl.fallbackVehicleWord }), link, 'CAR_DRIVER_RETURNED').catch(() => undefined);
       }
     }
   }
@@ -4469,7 +4469,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     body: string,
   ): Promise<{ message_id: number } | null> {
     const tpl = await this.driverTemplates();
-    const label = a.priority === 'NORMAL' ? 'Announcement' : a.priority;
+    const label = a.priority === 'NORMAL' ? tpl.announcementDefaultLabel : a.priority;
     const lines = [
       fillTemplate(tpl.announcementCardHeading, {
         emoji: a.priority === 'NORMAL' ? '📢' : '🚨',

@@ -490,23 +490,26 @@ export class CarsService {
     const instructionChanged = tripInstruction !== undefined && !!currentAssignment
       && tripInstruction !== previousInstruction;
 
+    const updTpl = await resolveDriverTemplates(this.notifications);
+    const empty = updTpl.fallbackDash;
     const changes: { field: string; from: string; to: string }[] = [];
     if (destination !== car.destination) {
-      changes.push({ field: 'Destination', from: car.destination, to: destination });
+      changes.push({ field: updTpl.carsUpdatedFieldDestination, from: car.destination, to: destination });
     }
     if ((purpose ?? '') !== (car.purpose ?? '')) {
-      changes.push({ field: 'Purpose', from: car.purpose ?? '—', to: purpose ?? '—' });
+      changes.push({ field: updTpl.carsUpdatedFieldPurpose, from: car.purpose ?? empty, to: purpose ?? empty });
     }
     if (passengers !== car.passengers) {
-      changes.push({ field: 'Passengers', from: String(car.passengers), to: String(passengers) });
+      changes.push({ field: updTpl.carsUpdatedFieldPassengers, from: String(car.passengers), to: String(passengers) });
     }
     // self-drive: the desk may correct a request that never carried the choice
     const driverRequired = data.driverRequired ?? car.driverRequired;
     if (driverRequired !== car.driverRequired) {
-      changes.push({ field: 'Driver needed', from: car.driverRequired ? 'Yes' : 'No (self-drive)', to: driverRequired ? 'Yes' : 'No (self-drive)' });
+      const yesNo = (v: boolean) => v ? updTpl.carsUpdatedYes : updTpl.carsUpdatedNoSelfDrive;
+      changes.push({ field: updTpl.carsUpdatedFieldDriver, from: yesNo(car.driverRequired), to: yesNo(driverRequired) });
     }
     if (instructionChanged) {
-      changes.push({ field: 'Trip instructions', from: previousInstruction ?? '—', to: tripInstruction ?? '—' });
+      changes.push({ field: updTpl.carsUpdatedFieldInstructions, from: previousInstruction ?? empty, to: tripInstruction ?? empty });
     }
     if (changes.length === 0) return { success: true, changed: 0 };
 
@@ -539,7 +542,6 @@ export class CarsService {
     // what. A live trip still needs the warning — the car may be on its way to
     // the old place.
     if (request.status !== 'COMPLETED') {
-      const updTpl = await resolveDriverTemplates(this.notifications);
       await this.notifications.notify({
         userId: request.requesterId, type: 'CAR_ADMIN_EDITED' as never,
         title:  fillTemplate(updTpl.carAdminEditedTitle, { p1: request.docNumber }) ,
@@ -1179,10 +1181,10 @@ export class CarsService {
     const readyTpl = await resolveDriverTemplates(this.notifications);
     const title = fillTemplate(readyTpl.carsReadyAssignTitle, { doc: request.docNumber });
     const body = fillTemplate(readyTpl.carsReadyAssignBody, {
-      route: `${c.destination}${c.pickupLocation ? ` (pickup ${c.pickupLocation})` : ''}`,
-      when: `${yangonShort(c.startDate)} → ${yangonShort(c.endDate)}`,
-      pax: `${c.passengers ?? 1} pax`,
-      type: c.vehicleTypeRequired ? ` · ${c.vehicleTypeRequired}` : '',
+      route: `${c.destination}${c.pickupLocation ? fillTemplate(readyTpl.carsReadyPickupNote, { pickup: c.pickupLocation }) : ''}`,
+      when: fillTemplate(readyTpl.carsReadyWhen, { start: yangonShort(c.startDate), end: yangonShort(c.endDate) }),
+      pax: fillTemplate(readyTpl.carsReadyPax, { count: c.passengers ?? 1 }),
+      type: c.vehicleTypeRequired ? fillTemplate(readyTpl.carsReadyTypeNote, { type: c.vehicleTypeRequired }) : '',
     });
     await this.notifications.notifyMany(admins, {
       type: 'APPROVED',
@@ -1485,7 +1487,11 @@ export class CarsService {
       type: 'CAR_ASSIGNED',
       title:  fillTemplate(ntpl.carAssignedRequesterTitle, { p1: request.docNumber }) ,
       // shared-trip riders are told up front: one car, other riders, same window
-      body:  fillTemplate(ntpl.carAssignedRequesterBody, { p1: vehicle.vehicleNo, p2: vehicle.brandModel, p3: driver?.name ? ` — Driver ${driver.name}` : '', p4: share ? ' Note: this is a SHARED trip — you ride the same car as another request in this window.' : '' }) ,
+      body:  fillTemplate(ntpl.carAssignedRequesterBody, {
+        p1: vehicle.vehicleNo, p2: vehicle.brandModel,
+        p3: driver?.name ? fillTemplate(ntpl.carAssignedDriverNote, { name: driver.name }) : '',
+        p4: share ? ntpl.carAssignedSharedNote : '',
+      }) ,
       link: `/requests/${requestId}`, requestId,
     });
 
@@ -2916,7 +2922,7 @@ export class CarsService {
           userId: newDriverUserId,
           type: 'CAR_ASSIGNED',
           title:  fillTemplate(assignTpl.carAssignedDriverTitle, { p1: request.docNumber }) ,
-          body:  fillTemplate(assignTpl.carAssignedDriverBody, { p1: vehicle.vehicleNo, p2: vehicle.brandModel, p3: yangonShort(carReq.startDate), p4: yangonShort(carReq.endDate), p5: carReq.pickupLocation ?? '—', p6: carReq.destination, p7: carReq.specialRequest ? ` ⭐ Special: ${carReq.specialRequest}` : '' }) ,
+          body:  fillTemplate(assignTpl.carAssignedDriverBody, { p1: vehicle.vehicleNo, p2: vehicle.brandModel, p3: yangonShort(carReq.startDate), p4: yangonShort(carReq.endDate), p5: carReq.pickupLocation ?? assignTpl.fallbackDash, p6: carReq.destination, p7: carReq.specialRequest ? fillTemplate(assignTpl.carAssignedSpecialNote, { note: carReq.specialRequest }) : '' }) ,
           link: `/requests/${requestId}`, requestId,
         });
       }
@@ -3309,7 +3315,7 @@ export class CarsService {
     await this.notifications.notify({
       userId: request.requesterId, type: 'CAR_ADMIN_EDITED' as never,
       title:  fillTemplate(ntpl.carTimeChangedTitle, { p1: request.docNumber }) ,
-      body:  fillTemplate(ntpl.carTimeChangedBody, { p1: yangonShort(start), p2: yangonShort(end), p3: data.comment ? ` Note: ${data.comment}` : '' }) ,
+      body:  fillTemplate(ntpl.carTimeChangedBody, { p1: yangonShort(start), p2: yangonShort(end), p3: data.comment ? fillTemplate(ntpl.carTimeChangeNote, { note: data.comment }) : '' }) ,
       link: `/requests/${requestId}`, requestId,
     });
     // the assigned driver holds no AMS account — tell them on Telegram directly
@@ -3403,20 +3409,22 @@ export class CarsService {
     const when = yangonShort(eta);
     const plannedTxt = yangonShort(planned);
     const late = eta > planned;
-    const veh = assignment.vehicle ? `${assignment.vehicle.brandModel} · ${assignment.vehicle.vehicleNo}` : 'vehicle';
-    const reporterLabel = actor?.username?.trim()
-      ? `AMS user ${actor.username.trim()}`
-      : `Driver ${assignment.driver?.name?.trim() || 'Unknown'}`;
-    const clashLine = driverClash
-      ? `⚠️ Driver clash: they are also booked on ${driverClash.request.docNumber} from ${yangonShort(driverClash.startDate)} — one driver cannot take both, reassign or shift that trip.`
-      : null;
     const etaTpl = await resolveDriverTemplates(this.notifications);
+    const veh = assignment.vehicle
+      ? fillTemplate(etaTpl.carsEtaVehicle, { brand: assignment.vehicle.brandModel, vehicle: assignment.vehicle.vehicleNo })
+      : etaTpl.fallbackVehicleWord;
+    const reporterLabel = actor?.username?.trim()
+      ? fillTemplate(etaTpl.carsEtaReporterUser, { username: actor.username.trim() })
+      : fillTemplate(etaTpl.carsEtaReporterDriver, { name: assignment.driver?.name?.trim() || etaTpl.fallbackUnknown });
+    const clashLine = driverClash
+      ? fillTemplate(etaTpl.carsEtaClashNote, { doc: driverClash.request.docNumber, start: yangonShort(driverClash.startDate) })
+      : null;
     const title = driverClash
       ? fillTemplate(etaTpl.carsEtaTitleClash, { doc: assignment.request.docNumber })
       : fillTemplate(etaTpl.carsEtaTitle, { doc: assignment.request.docNumber });
     const body = late
-      ? fillTemplate(etaTpl.carsEtaBodyLate, { reporter: reporterLabel, vehicle: veh, when, planned: plannedTxt, clash: clashLine ? ` ${clashLine}` : '' })
-      : fillTemplate(etaTpl.carsEtaBodyOnTime, { reporter: reporterLabel, vehicle: veh, when, planned: plannedTxt, clash: clashLine ? ` ${clashLine}` : '' });
+      ? fillTemplate(etaTpl.carsEtaBodyLate, { reporter: reporterLabel, vehicle: veh, when, planned: plannedTxt, clash: clashLine ?? '' })
+      : fillTemplate(etaTpl.carsEtaBodyOnTime, { reporter: reporterLabel, vehicle: veh, when, planned: plannedTxt, clash: clashLine ?? '' });
     await this.notifications.notifyMany(recipients, {
       type: 'CAR_ETA_SET' as never,
       title,
@@ -3921,7 +3929,8 @@ export class CarsService {
 
     const who = { ...(actor.userId ? { userId: actor.userId } : {}), username: actor.username };
     const docNumber = assignment.request.docNumber;
-    const kmTxt = `${endOdoKm.toLocaleString()} km`;
+    const closeTpl = await resolveDriverTemplates(this.telegram);
+    const kmTxt = fillTemplate(closeTpl.carsCloseKm, { km: endOdoKm.toLocaleString() });
     // the reading keeps its ordinary odometer audit, marked as an admin write so
     // the monthly report can tell a typed-in number from a photographed one
     await this.audit.log({
@@ -3947,20 +3956,20 @@ export class CarsService {
       },
     });
 
-    const closeTpl = await resolveDriverTemplates(this.telegram);
+    const estimatedTxt = estimated ? closeTpl.carManualCloseEstimated : '';
     const title = fillTemplate(closeTpl.carsAdminCloseTitle, { doc: docNumber });
-    const body = fillTemplate(closeTpl.carsAdminCloseBody, { km: kmTxt, est: estimated ? ' (estimated)' : '' });
+    const body = fillTemplate(closeTpl.carsAdminCloseBody, { km: kmTxt, est: estimatedTxt });
     await this.notifications.notify({
       userId: assignment.request.requesterId,
       type: 'TRIP_COMPLETED',
       title:  fillTemplate(closeTpl.carManualCloseRequesterTitle, { p1: docNumber }) ,
-      body:  fillTemplate(closeTpl.carManualCloseRequesterBody, { p1: kmTxt, p2: estimated ? ' (estimated)' : '' }) ,
+      body:  fillTemplate(closeTpl.carManualCloseRequesterBody, { p1: kmTxt, p2: estimatedTxt }) ,
       link: `/requests/${requestId}`,
       requestId,
     });
     // the driver's own Telegram card said "on trip" — tell them it is closed
     if (assignment.driver?.telegramChatId) {
-      const dist = assignment.startOdoKm != null ? ` · ${endOdoKm - assignment.startOdoKm} km` : '';
+      const dist = assignment.startOdoKm != null ? fillTemplate(closeTpl.carsCloseDistance, { km: endOdoKm - assignment.startOdoKm }) : '';
       const tpl = closeTpl;
       await this.telegram
         .sendRaw(assignment.driver.telegramChatId, fillTemplate(tpl.carsCloseAdminNotice, {

@@ -1824,14 +1824,14 @@ export class WorkflowService {
           request.id, next.level, 'ESCALATED',
           fillTemplate(ntpl.wfApproverUrgentTitle, { doc: request.docNumber }),
           fillTemplate(ntpl.wfApproverUrgentBody, {
-            title: request.title, hours, level: request.currentLevel, role: step?.roleName ?? 'approval',
+            title: request.title, hours, level: request.currentLevel, role: step?.roleName ?? ntpl.wfApproverRoleFallback,
           }),
         );
       }
       await this.notifications.notify({
         userId: request.requesterId, type: 'ESCALATED',
         title:  fillTemplate(ntpl.workflowUrgentSlaRequesterTitle, { p1: request.docNumber }) ,
-        body:  fillTemplate(ntpl.workflowUrgentSlaRequesterBody, { p1: hours, p2: request.currentLevel, p3: next ? 'The next approvers have been told.' : 'It is with the last approver.' }) ,
+        body:  fillTemplate(ntpl.workflowUrgentSlaRequesterBody, { p1: hours, p2: request.currentLevel, p3: next ? ntpl.wfUrgentNextNotified : ntpl.wfUrgentLastApprover }) ,
         link: `/requests/${request.id}`, requestId: request.id,
       });
       await this.audit.log({

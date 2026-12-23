@@ -39,17 +39,17 @@ export function clamavAlertCopy(health: ClamavHealth, tpl: DriverTemplates = DEF
   if (health.status === 'stale') {
     const hours = health.ageSeconds == null ? null : Math.max(1, Math.floor(health.ageSeconds / 3600));
     const parts = [
-      health.version ? `ClamAV ${health.version}` : null,
-      health.definitionVersion ? `definitions #${health.definitionVersion}` : null,
-      health.definitionDate ? `dated ${health.definitionDate}` : null,
-    ].filter(Boolean).join(' · ');
+      health.version ? fillTemplate(tpl.clamavMetaVersion, { version: health.version }) : null,
+      health.definitionVersion ? fillTemplate(tpl.clamavMetaDefinitions, { version: health.definitionVersion }) : null,
+      health.definitionDate ? fillTemplate(tpl.clamavMetaDate, { date: health.definitionDate }) : null,
+    ].filter(Boolean).join(tpl.clamavMetaSeparator);
     const age = hours == null
       ? tpl.clamavStaleAgeMore
       : fillTemplate(tpl.clamavStaleAgeHours, { hours });
     return {
       status: 'stale',
       title: fillTemplate(tpl.clamavStaleTitle, { age }),
-      body: fillTemplate(tpl.clamavStaleBody, { parts: parts ? `${parts}. ` : '' }),
+      body: fillTemplate(tpl.clamavStaleBody, { parts: parts ? `${parts}${tpl.clamavStalePartsSuffix}` : '' }),
     };
   }
   if (health.status === 'unavailable') {

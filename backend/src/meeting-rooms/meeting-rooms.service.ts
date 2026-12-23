@@ -304,7 +304,7 @@ export class MeetingRoomsService {
     return fillTemplate(tpl.meetRoomCard, {
       title: esc(mr.title),
       room: esc(room.name),
-      location: room.location ? ` · ${esc(room.location)}` : '',
+      location: room.location ? fillTemplate(tpl.meetRoomCardLocation, { location: esc(room.location) }) : '',
       when: esc(when),
       attendees: mr.attendees,
       link,
@@ -394,7 +394,7 @@ export class MeetingRoomsService {
     });
 
     const changed = !!prevRoomId && prevRoomId !== roomId;
-    const locParen = room.location ? ` (${room.location})` : '';
+    const locParen = room.location ? fillTemplate(tpl.meetRoomLocationNote, { location: room.location }) : '';
     await this.notifications.notify({
       userId: request.requesterId,
       type: 'MEETING_ROOM_ASSIGNED',
@@ -490,7 +490,7 @@ export class MeetingRoomsService {
       title: fillTemplate(tpl.meetTimeChangedTitle, { doc: request.docNumber }),
       body: fillTemplate(tpl.meetTimeChangedBody, {
         start: yangonShort(start), end: yangonShort(end),
-        note: data.comment ? ` Note: ${data.comment}` : '',
+        note: data.comment ? fillTemplate(tpl.meetTimeChangeNote, { note: data.comment }) : '',
       }),
       link: `/requests/${requestId}`, requestId,
     });
@@ -794,7 +794,7 @@ export class MeetingRoomsService {
       when: esc(when),
       attendees: mr.attendees,
       name: esc(request.requester.fullName),
-      phone: phone ? ` (${esc(phone)})` : '',
+      phone: phone ? fillTemplate(tpl.meetDriverPhoneNote, { phone: esc(phone) }) : '',
       driver: esc(driverName),
     });
   }

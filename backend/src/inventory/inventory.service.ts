@@ -818,7 +818,7 @@ export class InventoryService {
       await this.notifications.notify({
         userId: doc.requesterId, type: 'RETURNED' as never,
         title:  fillTemplate(ntpl.supplyOutOfStockTitle, { p1: doc.docNumber }) ,
-        body:  fillTemplate(ntpl.supplyOutOfStockBody, { p1: result.shortages.map((s) => `${s.code} (need ${s.requested}, have ${s.available})`).join(', ') }) ,
+        body:  fillTemplate(ntpl.supplyOutOfStockBody, { p1: result.shortages.map((s) => fillTemplate(ntpl.invShortageItem, { code: s.code, requested: s.requested, available: s.available })).join(', ') }) ,
         link: `/requests/${doc.id}`, requestId: doc.id,
       });
     } else if (result.newStatus === 'FULFILLED') {
@@ -1361,13 +1361,13 @@ export class InventoryService {
     const reorderTpl = await resolveDriverTemplates(this.notifications);
     const lines = suggestions.map((s) => fillTemplate(reorderTpl.invReorderItem, {
       code: s.code, name: s.name, available: s.available, unit: s.unit,
-      reserved: s.reserved > 0 ? ` (${s.balance} on shelf, ${s.reserved} reserved)` : '',
-      reorder: s.reorderLevel ?? `≈3× threshold ${s.threshold}`,
+      reserved: s.reserved > 0 ? fillTemplate(reorderTpl.invReorderReservedNote, { balance: s.balance, reserved: s.reserved }) : '',
+      reorder: s.reorderLevel ?? fillTemplate(reorderTpl.invReorderFallbackLevel, { threshold: s.threshold }),
       qty: s.suggestedQty,
-      cost: s.estimatedCost !== null ? ` (≈ ${s.estimatedCost.toLocaleString()})` : '',
+      cost: s.estimatedCost !== null ? fillTemplate(reorderTpl.invReorderCostNote, { cost: s.estimatedCost.toLocaleString() }) : '',
     }));
     const n = suggestions.length;
-    const word = n === 1 ? 'item' : 'items';
+    const word = n === 1 ? reorderTpl.invReorderItemWordOne : reorderTpl.invReorderItemWordMany;
     const title = fillTemplate(reorderTpl.invReorderTitle, { count: n, word });
     const body = fillTemplate(reorderTpl.invReorderBody, { count: n, word, lines: lines.join('\n') });
     await this.notifications.notifyMany(recipients, {
@@ -1526,7 +1526,7 @@ export class InventoryService {
         await this.notifications.notifyMany(admins, {
           type: 'LOW_STOCK',
           title:  fillTemplate(ntpl.lowStockAlertTitle, { p1: item.name }) ,
-          body:  fillTemplate(ntpl.lowStockAlertBody, { p1: item.code, p2: item.available, p3: item.unit, p4: item.reserved > 0 ? ` (${item.balance} on shelf, ${item.reserved} reserved for approved requests)` : '', p5: item.minStock, p6: Math.max(suggested, item.minStock), p7: item.unit }) ,
+          body:  fillTemplate(ntpl.lowStockAlertBody, { p1: item.code, p2: item.available, p3: item.unit, p4: item.reserved > 0 ? fillTemplate(ntpl.invLowStockReservedNote, { balance: item.balance, reserved: item.reserved }) : '', p5: item.minStock, p6: Math.max(suggested, item.minStock), p7: item.unit }) ,
           link: '/inventory',
         });
         sent++;
@@ -1654,14 +1654,14 @@ export class InventoryService {
       await this.notifications.notify({
         userId: request.requesterId, type: 'SUPPLY_PICKUP_REMINDER',
         title:  fillTemplate(ntpl.supplyStillWaitingTitle, { p1: request.docNumber }) ,
-        body:  fillTemplate(ntpl.supplyStillWaitingBody, { p1: days, p2: days === 1 ? '' : 's', p3: store }) ,
+        body:  fillTemplate(ntpl.supplyStillWaitingBody, { p1: days, p2: days === 1 ? '' : ntpl.supplyDayPlural, p3: store }) ,
         link: `/requests/${request.id}`, requestId: request.id,
       });
       if (days >= escalateDays && managers.length > 0) {
         await this.notifications.notifyMany(managers, {
           type: 'SUPPLY_PICKUP_REMINDER',
           title:  fillTemplate(ntpl.supplyNotCollectedTitle, { p1: request.docNumber }) ,
-          body:  fillTemplate(ntpl.supplyNotCollectedBody, { p1: request.requester?.fullName ?? 'The requester', p2: days }) ,
+          body:  fillTemplate(ntpl.supplyNotCollectedBody, { p1: request.requester?.fullName ?? ntpl.fallbackRequester, p2: days }) ,
           link: '/inventory?tab=management', requestId: request.id,
         });
       }

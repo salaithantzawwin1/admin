@@ -1936,12 +1936,13 @@ export class FleetService {
     // (RBAC-native: fleet.manage holders, SYSTEM_ADMIN included via superuser)
     const adminIds = await this.permissions.usersWithPermissions(['fleet.manage']);
     if (adminIds.length) {
-      const clash = trips.length ? ` ⚠️ ${trips.length} assigned trip(s) fall inside this window (${trips.map((t) => t.request.docNumber).join(', ')}) — re-assign them.` : '';
-      const span = data.dayType === 'FULL' ? 'a full day' : `the ${data.period === 'MORNING' ? 'morning' : 'evening'} half`;
+      const clash = trips.length ? fillTemplate(ntpl.fleetAbsenceClashNote, { count: trips.length, docs: trips.map((t) => t.request.docNumber).join(', ') }) : '';
+      const halfPart = data.period === 'MORNING' ? ntpl.fleetAbsenceMorning : ntpl.fleetAbsenceEvening;
+      const span = data.dayType === 'FULL' ? ntpl.fleetAbsenceFullDay : fillTemplate(ntpl.fleetAbsenceHalfDay, { part: halfPart });
       await this.notifications.notifyMany(adminIds, {
         type: 'REMINDER' as never,
         title:  fillTemplate(ntpl.fleetAbsenceTitle, { p1: driver.name }) ,
-        body:  fillTemplate(ntpl.fleetAbsenceBody, { p1: driver.name, p2: span, p3: startsAt.toISOString().slice(0, 10), p4: data.reason ? ` (${data.reason})` : '', p5: clash }) ,
+        body:  fillTemplate(ntpl.fleetAbsenceBody, { p1: driver.name, p2: span, p3: startsAt.toISOString().slice(0, 10), p4: data.reason ? fillTemplate(ntpl.fleetAbsenceReasonNote, { reason: data.reason }) : '', p5: clash }) ,
         link: '/fleet',
       });
     }

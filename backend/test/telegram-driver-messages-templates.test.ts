@@ -87,10 +87,14 @@ const NEW_EDITABLE_KEY_GROUPS: Record<string, string[]> = {
     "wfApproverEscalatedBody", "wfApproverUrgentTitle", "wfApproverUrgentBody", "fleetExpiryDriverTitle", "fleetExpiryDocTitle", "fleetExpiryBody",
     "fleetExpiryWhenExpired", "fleetExpiryWhenToday", "fleetExpiryWhenInDays", "licenseExpiredTitle", "licenseExpiringTitle", "licenseExpiredBody",
     "licenseExpiringBody", "clamavStaleTitle", "clamavStaleBody", "clamavStaleAgeMore", "clamavStaleAgeHours", "clamavUnavailableTitle",
-    "clamavUnavailableBody", "clamavUnreachable", "tgMirrorAlertTitle", "tgMirrorAlertBody",
+    "clamavUnavailableBody", "clamavUnreachable",     "tgMirrorAlertTitle", "tgMirrorAlertBody",
+  ],
+  "Conditional notification & digest parts": [
+    "carAssignedDriverNote", "carAssignedSharedNote", "carAssignedSpecialNote", "carTimeChangeNote", "carsReadyPickupNote", "carsReadyWhen", "carsReadyPax", "carsReadyTypeNote", "carsEtaReporterUser", "carsEtaReporterDriver", "carsEtaVehicle", "carsEtaClashNote", "carsUpdatedFieldDestination", "carsUpdatedFieldPurpose", "carsUpdatedFieldPassengers", "carsUpdatedFieldDriver", "carsUpdatedFieldInstructions", "carsUpdatedYes", "carsUpdatedNoSelfDrive", "carManualCloseEstimated", "carsCloseKm", "carsCloseDistance", "tripStartingSoonToday", "tripStartingSoonTomorrow", "tripStartingSoonDriverNote", "tripOverdueNoteNudged", "tripOverdueNoteStopped", "tripOverdueNoteNoTelegram", "tripOdometerMissingDriverNote", "tripOdometerMissingJoin", "tripOdometerMissingReady", "tripOdometerMissingBack", "announcementDefaultLabel", "announcementCodePart", "announcementUnackedSeparator", "announcementUnackedMore", "invShortageItem", "invLowStockReservedNote", "invReorderReservedNote", "invReorderFallbackLevel", "invReorderCostNote", "invReorderItemWordOne", "invReorderItemWordMany", "supplyDayPlural", "wfUrgentNextNotified", "wfUrgentLastApprover", "wfApproverRoleFallback", "procPricingItem", "procPricingListSeparator", "poRequestCompleteAssets", "poListNone", "poDocFallback", "fleetAbsenceFullDay", "fleetAbsenceHalfDay", "fleetAbsenceMorning", "fleetAbsenceEvening", "fleetAbsenceReasonNote", "fleetAbsenceClashNote", "licenseDayPlural", "clamavMetaVersion", "clamavMetaDefinitions", "clamavMetaDate", "clamavMetaSeparator", "clamavStalePartsSuffix", "meetRoomLocationNote", "meetRoomCardLocation", "meetTimeChangeNote", "meetDriverPhoneNote", "tgJoinWhoSeparator", "tgJoinUsername", "fallbackDriver", "fallbackVehicle", "fallbackDriverLower", "fallbackVehicleLower", "fallbackRequester", "fallbackCar", "fallbackNoDriver", "fallbackVehicleWord", "fallbackUnknown", "fallbackDash", "digWeeklySummary", "digWeeklyPerKm", "digWeeklyLitres", "digWeeklyPartKm", "digWeeklyPartFuel", "digWeeklyPartLitres", "digWeeklyPartPerKm", "digWeeklyFlag", "digShiftEtaSuffix", "digShiftDriverSuffix", "digShiftReasonFallback", "digFerryOutFor", "digFerryCorrectedReadings", "digFerryTripOne", "digFerryTripMany", "digFerryTop",
   ],
 };
 async function main() {
+  const NEW_CONDITIONAL_KEYS: string[] = NEW_EDITABLE_KEY_GROUPS["Conditional notification & digest parts"];
   await test('defaults: askReadyHead fills {docNumber} byte-identically', () => {
     const t = fillTemplate(DEFAULT_DRIVER_TEMPLATES.askReadyHead, { docNumber: 'CAR-202612-0036' });
     assert.strictEqual(t, EXPECTED_ASK_READY);
@@ -342,7 +346,7 @@ async function main() {
       assert.ok(keys.length > 0, 'group non-empty: ' + sub);
       return keys;
     });
-    assert.strictEqual(all.length, 210, 'new editable key count');
+    assert.strictEqual(all.length, 306, 'new editable key count');
     assert.strictEqual(new Set(all).size, all.length, 'no duplicate keys');
     const defaults = DEFAULT_DRIVER_TEMPLATES as unknown as Record<string, string>;
     const feSrc = process.env.FE_SRC || path.join(__dirname, '..', '..', 'frontend', 'src');
@@ -369,6 +373,19 @@ async function main() {
         assert.ok(settings.includes('["' + k + '",') || settings.includes("['" + k + "',"), 'Settings field: ' + k);
       }
     }
+  });
+
+  await test('conditional notification and digest fragments are wired into the services', () => {
+    const dir = path.join(__dirname, '..', 'src');
+    const files = [
+      'cars/cars.service.ts', 'cars/trip-reminders.service.ts', 'cars/ferry-reminders.service.ts',
+      'announcements/announcements.service.ts', 'inventory/inventory.service.ts', 'workflow/workflow.service.ts',
+      'procurement/procurement.service.ts', 'procurement/purchase-orders.service.ts', 'fleet/fleet.service.ts',
+      'licenses/license-reminders.service.ts', 'settings/clamav-alerts.service.ts',
+      'meeting-rooms/meeting-rooms.service.ts', 'telegram/telegram.service.ts',
+    ];
+    const src = files.map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
+    for (const k of NEW_CONDITIONAL_KEYS) assert.ok(src.includes(k), 'service uses key: ' + k);
   });
 
   console.log(`\ntelegram-driver-messages-templates: ${passed} passed`);

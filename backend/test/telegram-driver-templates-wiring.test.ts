@@ -37,6 +37,7 @@ const { TelegramCarActionsService } = require('../src/cars/telegram-car-actions.
 const { AnnouncementsService } = require('../src/announcements/announcements.service');
 const { FerryTelegramService } = require('../src/cars/ferry-telegram.service');
 const { CarsService } = require('../src/cars/cars.service');
+const { TripRemindersService } = require('../src/cars/trip-reminders.service');
 const { DEFAULT_DRIVER_TEMPLATES, DRIVER_TEMPLATES_KEY } = require('../src/settings/driver-templates');
 const { fillTemplate } = require('../src/settings/odo-reject-templates');
 
@@ -727,6 +728,112 @@ const sendStart = (svc: any, raw: string) =>
     assert(msg, 'driver chat received the close notice');
     assert.strictEqual(msg.text, 'CUSTOM-CLOSE CAR-202611-0039|341,651 km · 25 km');
     assert.strictEqual(notes.length, 1, 'requester notification still sent');
+  });
+
+  await test('runtime car ready-to-assign + ETA conditional fragments: overrides reach notifications', async () => {
+    const st = stack({
+      carsReadyAssignTitle: 'CUSTOM-READY-T {doc}',
+      carsReadyAssignBody: 'CUSTOM-READY-B {route}|{when}|{pax}{type}',
+      carsReadyPickupNote: ' [P:{pickup}]',
+      carsReadyWhen: '{start}=>{end}',
+      carsReadyPax: '{count} riders',
+      carsReadyTypeNote: ' [{type}]',
+      carsEtaTitleClash: 'CUSTOM-ETA-T {doc}',
+      carsEtaBodyLate: 'CUSTOM-ETA-B {reporter}|{vehicle}|{when}|{planned}{clash}',
+      carsEtaReporterUser: 'R-USER {username}',
+      carsEtaVehicle: 'V {brand}/{vehicle}',
+      carsEtaClashNote: ' CLASH {doc} {start}',
+    });
+    st.prisma.requestDocument = {
+      findUnique: async () => ({
+        id: 'r1', docNumber: 'CAR-1', requesterId: 'u-req',
+        carRequest: {
+          destination: 'Airport', pickupLocation: 'Office', passengers: 3, vehicleTypeRequired: 'SUV',
+          startDate: new Date('2026-12-07T02:30:00Z'), endDate: new Date('2026-12-07T04:30:00Z'),
+        },
+      }),
+    };
+    const permissions: any = { usersWithPermissions: async () => ['u-adm'] };
+    const notes: Row[] = [];
+    st.notifications.notifyMany = async (_ids: string[], p: Row) => { notes.push(p); };
+    st.notifications.notify = async (p: Row) => { notes.push(p); };
+    st.telegram.mirrorToUser = async () => undefined;
+    st.telegram.sendAssignment = async () => undefined;
+    const svc: any = new CarsService(
+      st.prisma, permissions, {} as any, st.notifications, { log: async () => undefined } as any,
+      st.telegram, {} as any, { publish: () => undefined } as any,
+    );
+    await svc.notifyReadyToAssign('r1');
+    const ready = notes.find((n) => n.title === 'CUSTOM-READY-T CAR-1');
+    assert(ready, 'ready title override sent');
+    assert(ready!.body.startsWith('CUSTOM-READY-B Airport [P:Office]|'), 'pickup note override');
+    assert(ready!.body.includes('3 riders [SUV]'), 'pax/type overrides');
+    assert(ready!.body.includes('=>'), 'when override');
+
+    const assignmentRow: Row = {
+      id: 'a1', requestId: 'r1', driverId: 'd1', releasedAt: null, estimatedReturnAt: null,
+      vehicle: { vehicleNo: '9F1213', brandModel: 'Hiace' }, driver: { name: 'U Kyaw' },
+      request: { docNumber: 'CAR-1', requesterId: 'u-req', status: 'IN_PROGRESS' },
+      carRequest: { endDate: new Date(Date.now() + 3600_000), sharedTripId: null },
+    };
+    st.prisma.carAssignment = {
+      findUnique: async () => assignmentRow,
+      update: async () => ({ estimatedReturnAt: new Date(Date.now() + 5400_000) }),
+    };
+    st.prisma.carRequest = {
+      findFirst: async () => ({
+        startDate: new Date(Date.now() + 2 * 3600_000), endDate: new Date(Date.now() + 3 * 3600_000),
+        sharedTripId: null, request: { docNumber: 'CAR-2' }, assignment: null,
+      }),
+    };
+    await svc.setEstimatedReturn('r1', { minutes: 30 }, { userId: 'u-admin', username: 'admin' });
+    const etaNote = notes.find((n) => n.title === 'CUSTOM-ETA-T CAR-1');
+    assert(etaNote, 'clash ETA title override sent');
+    assert(etaNote!.body.includes('CUSTOM-ETA-B R-USER admin|V Hiace/9F1213|'), 'reporter + vehicle overrides');
+    assert(etaNote!.body.includes(' CLASH CAR-2 '), 'driver clash note override');
+  });
+
+  await test('runtime weekly usage + ferry digest parts: overrides reach Telegram sendRaw', async () => {
+    const st = stack({
+      digWeeklyTitle: 'CUSTOM-WEEK {from} {to}',
+      digWeeklySummary: 'CUSTOM-SUM {km}|{fuel}|{perKm}',
+      digWeeklyPerKm: 'CUSTOM-PK {perKm}',
+      digWeeklyLitres: 'CUSTOM-LIT {litres}|{price}',
+      digWeeklyPartKm: 'CUSTOM-KM {km}',
+      digWeeklyPartFuel: 'CUSTOM-FUEL {fuel}',
+      digWeeklyPartLitres: 'CUSTOM-L {litres}',
+      digWeeklyPartPerKm: 'CUSTOM-PK2 {perKm}',
+      digWeeklyFlag: ' CUSTOM-HIGH',
+      digWeeklyItem: 'CUSTOM-ITEM {plate} {parts}{flag}',
+    });
+    Object.assign(st.prisma, {
+      carAssignment: {
+        findMany: async () => [
+          { startOdoKm: 1000, endOdoKm: 1100, vehicle: { id: 'v1', vehicleNo: 'YGN-1234' }, carRequest: { sharedTripId: null } },
+          { startOdoKm: 500, endOdoKm: 600, vehicle: { id: 'v2', vehicleNo: 'YGN-5678' }, carRequest: { sharedTripId: null } },
+        ],
+      },
+      carExpense: {
+        findMany: async () => [{ vehicleId: 'v1', amount: 400000 }, { vehicleId: 'v2', amount: 30000 }],
+      },
+      user: {
+        ...st.prisma.user,
+        findMany: async () => [{ telegramChatId: '777' }],
+      },
+      carRequest: { findMany: async () => [] },
+      vehicleUnavailability: { findMany: async () => [] },
+    });
+    const svc: any = new TripRemindersService(
+      st.prisma, st.notifications, st.telegram, { usersWithPermissions: async () => ['u-adm'] } as any,
+    );
+    const res = await svc.weeklyUsageDigest();
+    await flush();
+    assert.strictEqual(res.sent, 1);
+    const msg = texts(st.calls).find((t) => t.includes('CUSTOM-WEEK')) ?? '';
+    assert(msg, 'weekly digest override sent via Telegram API');
+    assert(msg.includes('CUSTOM-SUM 200|430,000|CUSTOM-PK 2,150'), 'summary + perKm overrides');
+    assert(msg.includes('CUSTOM-ITEM YGN-1234 CUSTOM-KM 100 · CUSTOM-FUEL 400,000 · CUSTOM-PK2 4,000 CUSTOM-HIGH'), 'flagged item parts override');
+    assert(msg.includes('CUSTOM-ITEM YGN-5678 CUSTOM-KM 100 · CUSTOM-FUEL 30,000 · CUSTOM-PK2 300'), 'second item parts override');
   });
 
   const failed = failures.length;

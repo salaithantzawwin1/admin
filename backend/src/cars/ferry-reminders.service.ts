@@ -321,7 +321,7 @@ export class FerryRemindersService {
       if (started.length) {
         lines.push('', fillTemplate(tpl.digFerryStarted, { n: started.length }));
         for (const t of started.slice(0, MAX_LINES)) {
-          const outFor = t.status === 'OPEN' ? ` · out ${span(now.getTime() - t.startedAt.getTime())}` : '';
+          const outFor = t.status === 'OPEN' ? fillTemplate(tpl.digFerryOutFor, { span: span(now.getTime() - t.startedAt.getTime()) }) : '';
           lines.push(fillTemplate(tpl.digFerryStartedItem, {
             at: yangonClock(t.startedAt), vehicle: escapeHtml(t.vehicle?.vehicleNo ?? '—'),
             driver: escapeHtml(t.driver?.name ?? '—'), km: (t.startOdoKm ?? 0).toLocaleString(), outFor,
@@ -365,7 +365,7 @@ export class FerryRemindersService {
         lines.push('', fillTemplate(tpl.digFerryCorrected, { n: corrected.length }));
         for (const t of corrected.slice(0, MAX_LINES)) {
           const km = t.startOdoKm != null && t.endOdoKm != null
-            ? `${t.startOdoKm.toLocaleString()} → ${t.endOdoKm.toLocaleString()} km`
+            ? fillTemplate(tpl.digFerryCorrectedReadings, { start: t.startOdoKm.toLocaleString(), end: t.endOdoKm.toLocaleString() })
             : tpl.digFerryCorrectedNoReadings;
           lines.push(fillTemplate(tpl.digFerryCorrectedItem, {
             vehicle: escapeHtml(t.vehicle?.vehicleNo ?? '—'), km,
@@ -390,7 +390,9 @@ export class FerryRemindersService {
       const totalKm = returned.reduce((n, t) => n + ((t.endOdoKm as number) - (t.startOdoKm as number)), 0);
       const busiest = countBy(returned, (t) => t.vehicle?.vehicleNo ?? '—');
       const top = busiest.sort((a, b) => b[1] - a[1])[0];
-      lines.push('', fillTemplate(tpl.digFerrySummary, { count: returned.length, tripWord: returned.length === 1 ? 'trip' : 'trips', km: totalKm.toLocaleString(), top: top ? ` · ${escapeHtml(top[0])} (${top[1]})` : '' }));
+      const tripWord = returned.length === 1 ? tpl.digFerryTripOne : tpl.digFerryTripMany;
+      const topTxt = top ? fillTemplate(tpl.digFerryTop, { vehicle: escapeHtml(top[0]), count: top[1] }) : '';
+      lines.push('', fillTemplate(tpl.digFerrySummary, { count: returned.length, tripWord, km: totalKm.toLocaleString(), top: topTxt }));
       lines.push('', tpl.ferrySummaryFooter);
 
       const text = lines.join('\n');

@@ -749,6 +749,104 @@ export interface DriverTemplates {
   approvalShiftFailed: string;
   approvalRequestNotFound: string;
   approvalRejectNotPending: string;
+
+  // --- conditional / variable notification fragments & digest details ---
+  carAssignedDriverNote: string;
+  carAssignedSharedNote: string;
+  carAssignedSpecialNote: string;
+  carTimeChangeNote: string;
+  carsReadyPickupNote: string;
+  carsReadyWhen: string;
+  carsReadyPax: string;
+  carsReadyTypeNote: string;
+  carsEtaReporterUser: string;
+  carsEtaReporterDriver: string;
+  carsEtaVehicle: string;
+  carsEtaClashNote: string;
+  carsUpdatedFieldDestination: string;
+  carsUpdatedFieldPurpose: string;
+  carsUpdatedFieldPassengers: string;
+  carsUpdatedFieldDriver: string;
+  carsUpdatedFieldInstructions: string;
+  carsUpdatedYes: string;
+  carsUpdatedNoSelfDrive: string;
+  carManualCloseEstimated: string;
+  carsCloseKm: string;
+  carsCloseDistance: string;
+  tripStartingSoonToday: string;
+  tripStartingSoonTomorrow: string;
+  tripStartingSoonDriverNote: string;
+  tripOverdueNoteNudged: string;
+  tripOverdueNoteStopped: string;
+  tripOverdueNoteNoTelegram: string;
+  tripOdometerMissingDriverNote: string;
+  tripOdometerMissingJoin: string;
+  tripOdometerMissingReady: string;
+  tripOdometerMissingBack: string;
+  announcementDefaultLabel: string;
+  announcementCodePart: string;
+  announcementUnackedSeparator: string;
+  announcementUnackedMore: string;
+  invShortageItem: string;
+  invLowStockReservedNote: string;
+  invReorderReservedNote: string;
+  invReorderFallbackLevel: string;
+  invReorderCostNote: string;
+  invReorderItemWordOne: string;
+  invReorderItemWordMany: string;
+  supplyDayPlural: string;
+  wfUrgentNextNotified: string;
+  wfUrgentLastApprover: string;
+  wfApproverRoleFallback: string;
+  procPricingItem: string;
+  procPricingListSeparator: string;
+  poRequestCompleteAssets: string;
+  poListNone: string;
+  poDocFallback: string;
+  fleetAbsenceFullDay: string;
+  fleetAbsenceHalfDay: string;
+  fleetAbsenceMorning: string;
+  fleetAbsenceEvening: string;
+  fleetAbsenceReasonNote: string;
+  fleetAbsenceClashNote: string;
+  licenseDayPlural: string;
+  clamavMetaVersion: string;
+  clamavMetaDefinitions: string;
+  clamavMetaDate: string;
+  clamavMetaSeparator: string;
+  clamavStalePartsSuffix: string;
+  meetRoomLocationNote: string;
+  meetRoomCardLocation: string;
+  meetTimeChangeNote: string;
+  meetDriverPhoneNote: string;
+  tgJoinWhoSeparator: string;
+  tgJoinUsername: string;
+  fallbackDriver: string;
+  fallbackVehicle: string;
+  fallbackDriverLower: string;
+  fallbackVehicleLower: string;
+  fallbackRequester: string;
+  fallbackCar: string;
+  fallbackNoDriver: string;
+  fallbackVehicleWord: string;
+  fallbackUnknown: string;
+  fallbackDash: string;
+  digWeeklySummary: string;
+  digWeeklyPerKm: string;
+  digWeeklyLitres: string;
+  digWeeklyPartKm: string;
+  digWeeklyPartFuel: string;
+  digWeeklyPartLitres: string;
+  digWeeklyPartPerKm: string;
+  digWeeklyFlag: string;
+  digShiftEtaSuffix: string;
+  digShiftDriverSuffix: string;
+  digShiftReasonFallback: string;
+  digFerryOutFor: string;
+  digFerryCorrectedReadings: string;
+  digFerryTripOne: string;
+  digFerryTripMany: string;
+  digFerryTop: string;
 }
 
 export const DRIVER_TEMPLATES_KEY = 'telegram.driver.templates';
@@ -1481,6 +1579,104 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   clamavUnreachable: "Virus scanner is not reachable",
   tgMirrorAlertTitle: "⚠️ Telegram mirror failures: {count} in the last hour",
   tgMirrorAlertBody: "{count} notification mirrors did not reach Telegram in the last hour ({rejected} rejected by Telegram, {network} network errors). Check Settings → Telegram (bot token / enabled) and the backend log ('telegram mirror skipped ... reason=rejected|network-error').",
+
+  // --- conditional / variable notification fragments & digest details ---
+  carAssignedDriverNote: " — Driver {name}",
+  carAssignedSharedNote: " Note: this is a SHARED trip — you ride the same car as another request in this window.",
+  carAssignedSpecialNote: " ⭐ Special: {note}",
+  carTimeChangeNote: " Note: {note}",
+  carsReadyPickupNote: " (pickup {pickup})",
+  carsReadyWhen: "{start} → {end}",
+  carsReadyPax: "{count} pax",
+  carsReadyTypeNote: " · {type}",
+  carsEtaReporterUser: "AMS user {username}",
+  carsEtaReporterDriver: "Driver {name}",
+  carsEtaVehicle: "{brand} · {vehicle}",
+  carsEtaClashNote: " ⚠️ Driver clash: they are also booked on {doc} from {start} — one driver cannot take both, reassign or shift that trip.",
+  carsUpdatedFieldDestination: "Destination",
+  carsUpdatedFieldPurpose: "Purpose",
+  carsUpdatedFieldPassengers: "Passengers",
+  carsUpdatedFieldDriver: "Driver needed",
+  carsUpdatedFieldInstructions: "Trip instructions",
+  carsUpdatedYes: "Yes",
+  carsUpdatedNoSelfDrive: "No (self-drive)",
+  carManualCloseEstimated: " (estimated)",
+  carsCloseKm: "{km} km",
+  carsCloseDistance: " · {km} km",
+  tripStartingSoonToday: "Today",
+  tripStartingSoonTomorrow: "Tomorrow",
+  tripStartingSoonDriverNote: " with driver {driver}",
+  tripOverdueNoteNudged: " — driver was nudged on Telegram",
+  tripOverdueNoteStopped: " — nudges stopped after 24 h, call the driver",
+  tripOverdueNoteNoTelegram: " — driver has no Telegram, call them",
+  tripOdometerMissingDriverNote: " ({driver})",
+  tripOdometerMissingJoin: " and ",
+  tripOdometerMissingReady: "departure kilometre (Ready)",
+  tripOdometerMissingBack: "return kilometre (Back at office)",
+  announcementDefaultLabel: "Announcement",
+  announcementCodePart: " ({code})",
+  announcementUnackedSeparator: ", ",
+  announcementUnackedMore: " …",
+  invShortageItem: "{code} (need {requested}, have {available})",
+  invLowStockReservedNote: " ({balance} on shelf, {reserved} reserved for approved requests)",
+  invReorderReservedNote: " ({balance} on shelf, {reserved} reserved)",
+  invReorderFallbackLevel: "≈3× threshold {threshold}",
+  invReorderCostNote: " (≈ {cost})",
+  invReorderItemWordOne: "item",
+  invReorderItemWordMany: "items",
+  supplyDayPlural: "s",
+  wfUrgentNextNotified: "The next approvers have been told.",
+  wfUrgentLastApprover: "It is with the last approver.",
+  wfApproverRoleFallback: "approval",
+  procPricingItem: "{description} ×{quantity}",
+  procPricingListSeparator: ", ",
+  poRequestCompleteAssets: " Asset tag(s): {tags}.",
+  poListNone: "none",
+  poDocFallback: "request",
+  fleetAbsenceFullDay: "a full day",
+  fleetAbsenceHalfDay: "the {part} half",
+  fleetAbsenceMorning: "morning",
+  fleetAbsenceEvening: "evening",
+  fleetAbsenceReasonNote: " ({reason})",
+  fleetAbsenceClashNote: " ⚠️ {count} assigned trip(s) fall inside this window ({docs}) — re-assign them.",
+  licenseDayPlural: "s",
+  clamavMetaVersion: "ClamAV {version}",
+  clamavMetaDefinitions: "definitions #{version}",
+  clamavMetaDate: "dated {date}",
+  clamavMetaSeparator: " · ",
+  clamavStalePartsSuffix: ". ",
+  meetRoomLocationNote: " ({location})",
+  meetRoomCardLocation: " · {location}",
+  meetTimeChangeNote: " Note: {note}",
+  meetDriverPhoneNote: " ({phone})",
+  tgJoinWhoSeparator: " · ",
+  tgJoinUsername: " (@{username})",
+  fallbackDriver: "The driver",
+  fallbackVehicle: "The vehicle",
+  fallbackDriverLower: "the driver",
+  fallbackVehicleLower: "the vehicle",
+  fallbackRequester: "The requester",
+  fallbackCar: "The car",
+  fallbackNoDriver: "no driver",
+  fallbackVehicleWord: "vehicle",
+  fallbackUnknown: "Unknown",
+  fallbackDash: "—",
+  digWeeklySummary: "🛣️ <b>{km} km</b> · ⛽ {fuel} MMK{perKm}",
+  digWeeklyPerKm: " · {perKm} MMK/km",
+  digWeeklyLitres: "⛽ {litres} L · {price} MMK/L",
+  digWeeklyPartKm: "{km} km",
+  digWeeklyPartFuel: "{fuel} MMK",
+  digWeeklyPartLitres: "{litres} L",
+  digWeeklyPartPerKm: "{perKm} MMK/km",
+  digWeeklyFlag: " ⚠️ high",
+  digShiftEtaSuffix: " · ⏰ ETA {eta}",
+  digShiftDriverSuffix: " · {driver}",
+  digShiftReasonFallback: "Unavailable",
+  digFerryOutFor: " · out {span}",
+  digFerryCorrectedReadings: "{start} → {end} km",
+  digFerryTripOne: "trip",
+  digFerryTripMany: "trips",
+  digFerryTop: " · {vehicle} ({count})",
 };
 
 /** One optional template field: only a non-empty string overrides the current text. */

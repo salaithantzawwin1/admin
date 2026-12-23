@@ -736,7 +736,7 @@ export class ProcurementService {
     await this.notifications.notifyMany(buyers, {
       type: 'SUBMITTED',
       title,
-      body:  fillTemplate(ntpl.procurementPricingNeededBody, { p1: request.title, p2: open.map((i) => `${i.description} ×${i.quantity}`).join(', ') }) ,
+      body:  fillTemplate(ntpl.procurementPricingNeededBody, { p1: request.title, p2: open.map((i) => fillTemplate(ntpl.procPricingItem, { description: i.description, quantity: i.quantity })).join(ntpl.procPricingListSeparator) }) ,
       link: '/procurement?pricing=1',
       requestId: request.id,
     });
@@ -919,7 +919,7 @@ export class ProcurementService {
       const catTitle = fillTemplate(catTpl.procurementCategoryCorrectedTitle, { p1: request.docNumber });
       const catBody = fillTemplate(catTpl.procurementCategoryCorrectedBody, {
         p1: corrections.map((c) => fillTemplate(catTpl.procCategoryCorrectedItem, {
-          description: c.description, old: c.oldValue ?? '—', new: c.newValue ?? '—',
+          description: c.description, old: c.oldValue ?? catTpl.fallbackDash, new: c.newValue ?? catTpl.fallbackDash,
         })).join('; '),
         p2: note,
       });

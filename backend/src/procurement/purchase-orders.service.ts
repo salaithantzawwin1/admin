@@ -177,8 +177,8 @@ export class PurchaseOrdersService {
           ? fillTemplate(ntpl.poCreatedTitle, { po: po.poNumber })
           : fillTemplate(ntpl.poApprovedTitle, { po: po.poNumber }),
         body: kind === 'PO_CREATED'
-          ? fillTemplate(ntpl.poCreatedBody, { po: po.poNumber, doc: reqDoc.docNumber ?? 'request' })
-          : fillTemplate(ntpl.poApprovedBody, { po: po.poNumber, doc: reqDoc.docNumber ?? 'request' }),
+          ? fillTemplate(ntpl.poCreatedBody, { po: po.poNumber, doc: reqDoc.docNumber ?? ntpl.poDocFallback })
+          : fillTemplate(ntpl.poApprovedBody, { po: po.poNumber, doc: reqDoc.docNumber ?? ntpl.poDocFallback }),
         link: reqDoc.id ? `/requests/${reqDoc.id}` : undefined,
         requestId: reqDoc.id,
       });
@@ -829,8 +829,8 @@ export class PurchaseOrdersService {
         title:  fillTemplate(ntpl.poRequestCompleteTitle, { p1: load.request.docNumber }) ,
         body: fillTemplate(ntpl.poRequestCompleteBody, {
           doc: load.request.docNumber, accepted: acceptedQty, receiptCount: grns.length,
-          grns: grns.join(', ') || 'none', poCount: poNumbers.length, pos: poNumbers.join(', '),
-          assets: assetTags.length ? ` Asset tag(s): ${assetTags.join(', ')}.` : '',
+          grns: grns.join(', ') || ntpl.poListNone, poCount: poNumbers.length, pos: poNumbers.join(', '),
+          assets: assetTags.length ? fillTemplate(ntpl.poRequestCompleteAssets, { tags: assetTags.join(', ') }) : '',
         }),
         link: `/requests/${load.request.id}`, requestId: load.request.id,
       });
