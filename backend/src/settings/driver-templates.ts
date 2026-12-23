@@ -399,6 +399,30 @@ export interface DriverTemplates {
   vehConfirmYes: string;
   vehConfirmNo: string;
   vehConfirmWrongVehicle: string;
+  // --- driver notices, binding & meeting driver request ---
+  toastAlreadyDone: string;
+  toastStageDone: string;
+  driverReassignTitle: string;
+  driverReassignBody: string;
+  driverReassignFree: string;
+  driverTimeChangeTitle: string;
+  driverTimeChangeSchedule: string;
+  driverTimeChangeNote: string;
+  driverCancelledTitle: string;
+  driverCancelledByRequester: string;
+  driverCancelledByAdmin: string;
+  driverCancelledVehicle: string;
+  driverCancelledReason: string;
+  driverBindInvalid: string;
+  driverBindExpired: string;
+  driverBindInUse: string;
+  driverBindLinkedMd: string;
+  driverBindLinked: string;
+  meetDriverCardTitle: string;
+  meetDriverCardWhen: string;
+  meetDriverCardAttendees: string;
+  meetDriverCardRequester: string;
+  meetDriverCardNote: string;
 }
 
 export const DRIVER_TEMPLATES_KEY = 'telegram.driver.templates';
@@ -773,6 +797,29 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   vehConfirmYes: "✅ Yes",
   vehConfirmNo: "❌ No",
   vehConfirmWrongVehicle: "⚠️ Please contact Administration to reassign the correct vehicle before recording odometer.",
+  toastAlreadyDone: "Already done ✓",
+  toastStageDone: "Already done",
+  driverReassignTitle: "🔄 <b>{doc} was reassigned</b>",
+  driverReassignBody: "This trip is no longer yours — the vehicle went to {vehicle}.",
+  driverReassignFree: "You are free for other duties.",
+  driverTimeChangeTitle: "🕒 <b>{doc} — time changed by Administration</b>",
+  driverTimeChangeSchedule: "New schedule: {start} → {end}.",
+  driverTimeChangeNote: "Note: {comment}",
+  driverCancelledTitle: "❌ <b>{doc} was cancelled by {who}</b>",
+  driverCancelledByRequester: "the requester",
+  driverCancelledByAdmin: "Administration",
+  driverCancelledVehicle: "Vehicle {vehicle} — no longer needed.",
+  driverCancelledReason: "Reason: {comment}",
+  driverBindInvalid: "❌ Invalid or expired bind code. Ask Administration for a new code.",
+  driverBindExpired: "❌ This bind code has expired. Ask Administration to regenerate it.",
+  driverBindInUse: "⚠️ This driver account is already linked to another Telegram chat. Ask Administration to regenerate the code.",
+  driverBindLinkedMd: "✅ Linked! You are now registered as driver *{name}*.\nYou will receive car assignments here.",
+  driverBindLinked: "✅ Linked! You are now registered as driver {name}.\nYou will receive car assignments here.",
+  meetDriverCardTitle: "<b>🚘 Driver request — {title}</b>",
+  meetDriverCardWhen: "📅 {when}",
+  meetDriverCardAttendees: "👥 {attendees} attendees",
+  meetDriverCardRequester: "👤 Requester: {name}{phone}",
+  meetDriverCardNote: "Hi {name} — Administration will assign the trip shortly. You may receive the assignment here — tap ✓ Noted when it arrives.",
 };
 
 /** One optional template field: only a non-empty string overrides the current text. */

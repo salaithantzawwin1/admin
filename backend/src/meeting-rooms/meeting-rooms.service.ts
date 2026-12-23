@@ -9,6 +9,8 @@ import { TelegramService } from '../telegram/telegram.service';
 import { PermissionsService } from '../auth/permissions.service';
 import { Actor } from '../org/org.service';
 import { yangonShort } from '../util/yangon-time';
+import { fillTemplate } from '../settings/odo-reject-templates';
+import { DEFAULT_DRIVER_TEMPLATES, DriverTemplates, resolveDriverTemplates } from '../settings/driver-templates';
 
 const ACTIVE: WorkflowStatus[] = ['PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'];
 
@@ -738,9 +740,10 @@ export class MeetingRoomsService {
         where: { telegramChatId: { not: null }, status: { not: 'INACTIVE' } },
         select: { name: true, telegramChatId: true },
       });
+      const drvTpl = await resolveDriverTemplates(this.telegram);
       for (const d of drivers) {
         await this.telegram
-          .sendRaw(d.telegramChatId!, this.driverRequestCard(request, mr, d.name))
+          .sendRaw(d.telegramChatId!, this.driverRequestCard(request, mr, d.name, drvTpl))
           .catch(() => undefined);
       }
       if (drivers.length > 0) {
@@ -768,18 +771,19 @@ export class MeetingRoomsService {
     request: { docNumber: string; requester: { fullName: string; employee?: { phone: string | null } | null } },
     mr: { title: string; startTime: Date; endTime: Date; attendees: number },
     driverName: string,
+    tpl: DriverTemplates = DEFAULT_DRIVER_TEMPLATES,
   ): string {
     const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const when = `${yangonShort(mr.startTime)} → ${yangonShort(mr.endTime)}`;
     const phone = request.requester.employee?.phone;
     return [
-      `<b>🚘 Driver request — ${esc(mr.title)}</b>`,
+      fillTemplate(tpl.meetDriverCardTitle, { title: esc(mr.title) }),
       ``,
-      `📅 ${esc(when)}`,
-      `👥 ${mr.attendees} attendees`,
-      `👤 Requester: ${esc(request.requester.fullName)}${phone ? ` (${esc(phone)})` : ''}`,
+      fillTemplate(tpl.meetDriverCardWhen, { when: esc(when) }),
+      fillTemplate(tpl.meetDriverCardAttendees, { attendees: mr.attendees }),
+      fillTemplate(tpl.meetDriverCardRequester, { name: esc(request.requester.fullName), phone: phone ? ` (${esc(phone)})` : '' }),
       ``,
-      `Hi ${esc(driverName)} — Administration will assign the trip shortly. You may receive the assignment here — tap ✓ Noted when it arrives.`,
+      fillTemplate(tpl.meetDriverCardNote, { name: esc(driverName) }),
     ].join('\n');
   }
 

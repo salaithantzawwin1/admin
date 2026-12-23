@@ -1176,17 +1176,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       data: { status: 'SUPERSEDED', displayName: displayName ?? null, tgUsername: tgUsername ?? null },
     });
     if (!driver || !driver.telegramBindCode) {
-      await this.call('sendMessage', { chat_id: chatId, text: '❌ Invalid or expired bind code. Ask Administration for a new code.' });
+      await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).driverBindInvalid });
       return;
     }
     if (Date.now() - this.codeCreatedAt(driver.telegramBindCode) > BIND_CODE_TTL_MS) {
-      await this.call('sendMessage', { chat_id: chatId, text: '❌ This bind code has expired. Ask Administration to regenerate it.' });
+      await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).driverBindExpired });
       return;
     }
     if (driver.telegramChatId && driver.telegramChatId !== chatId) {
       await this.call('sendMessage', {
         chat_id: chatId,
-        text: '⚠️ This driver account is already linked to another Telegram chat. Ask Administration to regenerate the code.',
+        text: (await this.driverTemplates()).driverBindInUse,
       });
       return;
     }
@@ -1200,13 +1200,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     });
     // the driver may already hold an active assignment (assigned before linking)
     await this.resendActiveAssignments(driver.id);
+    const bindTpl = await this.driverTemplates();
     await this.call('sendMessage', {
       chat_id: chatId,
-      text: `✅ Linked! You are now registered as driver *${escapeMarkdown(driver.name)}*.\nYou will receive car assignments here.`,
+      text: fillTemplate(bindTpl.driverBindLinkedMd, { name: escapeMarkdown(driver.name) }),
       parse_mode: 'MarkdownV2',
     }).catch(() =>
       // Markdown escaping edge cases should never lose the confirmation
-      this.call('sendMessage', { chat_id: chatId, text: `✅ Linked! You are now registered as driver ${driver.name}.\nYou will receive car assignments here.` }),
+      this.call('sendMessage', { chat_id: chatId, text: fillTemplate(bindTpl.driverBindLinked, { name: driver.name }) }),
     );
   }
 
@@ -1435,7 +1436,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (!assignmentId) return;
     // ✅-labelled (grayed) buttons on a finished stage — acknowledge politely, change nothing
     if (action === 'noop') {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'Already done ✓' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastAlreadyDone });
       return;
     }
     // ⏰ Delay (driver-reported ETA): data = eta:<minutes>:<assignmentId>, minutes=0
@@ -1596,7 +1597,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (!assignment.driverNotedAt) patch.driverNotedAt = now;
       if (!assignment.driverArrivedAt) patch.driverArrivedAt = now;
     } else {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'Already done' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastStageDone });
       return;
     }
     // Stamp the stage BEFORE the completion step: completeAfterReturn() reads the
@@ -3394,10 +3395,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     try {
       const prev = await this.prisma.driver.findUnique({ where: { id: previousDriverId } });
       if (!prev?.telegramChatId) return;
+      const tpl = await this.driverTemplates();
       const lines = [
-        `🔄 <b>${escapeHtml(docNumber)} was reassigned</b>`,
-        `This trip is no longer yours — the vehicle went to ${escapeHtml(newVehicleLabel)}.`,
-        `You are free for other duties.`,
+        fillTemplate(tpl.driverReassignTitle, { doc: escapeHtml(docNumber) }),
+        fillTemplate(tpl.driverReassignBody, { vehicle: escapeHtml(newVehicleLabel) }),
+        tpl.driverReassignFree,
       ];
       await this.call('sendMessage', {
         chat_id: prev.telegramChatId,
@@ -3421,11 +3423,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     try {
       const driver = await this.prisma.driver.findUnique({ where: { id: driverId } });
       if (!driver?.telegramChatId) return;
+      const tpl = await this.driverTemplates();
       const lines = [
-        `🕒 <b>${escapeHtml(docNumber)} — time changed by Administration</b>`,
-        `New schedule: ${escapeHtml(yangonShort(start))} → ${escapeHtml(yangonShort(end))}.`,
+        fillTemplate(tpl.driverTimeChangeTitle, { doc: escapeHtml(docNumber) }),
+        fillTemplate(tpl.driverTimeChangeSchedule, { start: escapeHtml(yangonShort(start)), end: escapeHtml(yangonShort(end)) }),
       ];
-      if (comment) lines.push(`Note: ${escapeHtml(comment)}`);
+      if (comment) lines.push(fillTemplate(tpl.driverTimeChangeNote, { comment: escapeHtml(comment) }));
       await this.call('sendMessage', { chat_id: driver.telegramChatId, text: lines.join('\n'), parse_mode: 'HTML' });
       await this.audit.log({
         action: 'TELEGRAM_DRIVER_TIMECHANGE_NOTIFIED', module: 'CARS', recordId: requestId,
@@ -3625,11 +3628,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (!cardClosed) {
         // no card to close (never sent, or the edit was rejected) — a plain notice
         // still has to reach the driver
+        const tpl = await this.driverTemplates();
         const lines = [
-          `❌ <b>${escapeHtml(docNumber)} was cancelled by ${origin === 'requester' ? 'the requester' : 'Administration'}</b>`,
-          `Vehicle ${escapeHtml(a.vehicle?.vehicleNo ?? '-')} — no longer needed.`,
+          fillTemplate(tpl.driverCancelledTitle, { doc: escapeHtml(docNumber), who: origin === 'requester' ? tpl.driverCancelledByRequester : tpl.driverCancelledByAdmin }),
+          fillTemplate(tpl.driverCancelledVehicle, { vehicle: escapeHtml(a.vehicle?.vehicleNo ?? '-') }),
         ];
-        if (comment) lines.push(`Reason: ${escapeHtml(comment)}`);
+        if (comment) lines.push(fillTemplate(tpl.driverCancelledReason, { comment: escapeHtml(comment) }));
         await this.call('sendMessage', {
           chat_id: a.driver.telegramChatId,
           text: lines.join('\n'),
