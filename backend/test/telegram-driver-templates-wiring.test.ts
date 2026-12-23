@@ -438,6 +438,142 @@ const sendStart = (svc: any, raw: string) =>
     assert(unassigned.includes('CUSTOM-UNASSIGNED-I MR-202612-0002|Old meeting|4'), 'unassigned item override');
   });
 
+  await test('runtime meeting room lifecycle: changed assignment, removed, time changed, completed and cancelled overrides reach Telegram mirror', async () => {
+    const O = {
+      meetAssignedTitleChanged: 'CUSTOM-MEET-CHANGED-T {doc}',
+      meetAssignedBodyChanged: 'CUSTOM-MEET-CHANGED-B {room}{location}',
+      meetRemovedTitle: 'CUSTOM-MEET-REMOVED-T {doc}',
+      meetRemovedBody: 'CUSTOM-MEET-REMOVED-B',
+      meetTimeChangedTitle: 'CUSTOM-MEET-TIME-T {doc}',
+      meetTimeChangedBody: 'CUSTOM-MEET-TIME-B {start} -> {end}{note}',
+      meetCompletedTitle: 'CUSTOM-MEET-COMPLETE-T {doc}',
+      meetCompletedBody: 'CUSTOM-MEET-COMPLETE-B {title}',
+      meetCancelledByAdminTitle: 'CUSTOM-MEET-CANCEL-T {doc}',
+      meetCancelledByAdminBody: 'CUSTOM-MEET-CANCEL-B',
+      meetCancelledToAdminTitle: 'CUSTOM-MEET-CANCEL-ADM-T {doc}',
+      meetCancelledToAdminBody: 'CUSTOM-MEET-CANCEL-ADM-B',
+    };
+    const st = stack(O);
+    const mrRow: Row = {
+      id: 'mr1', docNumber: 'MR-202612-0001', status: 'APPROVED', requesterId: 'u-req',
+      requester: { telegramChatId: 'chat-req' },
+      meetingRequest: {
+        id: 'mt1', title: 'Weekly Sync', roomId: null,
+        startTime: new Date('2026-12-07T02:30:00Z'), endTime: new Date('2026-12-07T03:30:00Z'), attendees: 2,
+      },
+    };
+    st.prisma.requestDocument = { findUnique: async () => mrRow };
+    st.prisma.meetingRoom = { findUnique: async () => ({ id: 'room1', name: 'Hall', location: 'Floor 2', capacity: 10, status: 'AVAILABLE' }) };
+    st.prisma.meetingRoomRequest = {
+      findMany: async () => [],
+      count: async () => 0,
+      update: async () => ({}),
+      findUnique: async () => ({ participants: [{ userId: 'u-p1' }, { userId: 'u-p2' }] }),
+    };
+    st.prisma.$transaction = async (fn: any) => fn({
+      meetingRoomRequest: { update: async () => ({}), count: async () => 0 },
+      requestDocument: { update: async () => ({}) },
+      meetingRoom: { update: async () => ({}) },
+    });
+    const permissions: any = { usersWithPermissions: async () => ['u-mgr'], userHas: async () => false };
+    const audit: any = { log: async () => undefined };
+    const actor = { userId: 'u-admin', username: 'admin' };
+    const svc: any = new MeetingRoomsService(st.prisma, {} as any, st.notifications, audit, permissions, st.telegram);
+    const mirrored = (needle: string) => texts(st.calls).find((t) => t.includes(needle));
+
+    // changed assignment (IN_PROGRESS re-assignment from room0 to room1)
+    mrRow.status = 'IN_PROGRESS';
+    mrRow.meetingRequest.roomId = 'room0';
+    await svc.assign('mr1', 'room1', actor);
+    await flush();
+    const changed = mirrored('CUSTOM-MEET-CHANGED-T MR-202612-0001');
+    assert(changed, 'assigned-changed title override mirrored');
+    assert(changed!.includes('CUSTOM-MEET-CHANGED-B Hall (Floor 2)'), 'assigned-changed body override');
+
+    // removed room (clear)
+    mrRow.status = 'IN_PROGRESS';
+    mrRow.meetingRequest.roomId = 'room1';
+    await svc.assign('mr1', undefined, actor);
+    await flush();
+    const removed = mirrored('CUSTOM-MEET-REMOVED-T MR-202612-0001');
+    assert(removed, 'removed title override mirrored');
+    assert(removed!.includes('CUSTOM-MEET-REMOVED-B'), 'removed body override');
+
+    // time shifted
+    mrRow.status = 'APPROVED';
+    mrRow.meetingRequest.roomId = null;
+    await svc.adminShiftTime('mr1', { startTime: '2026-12-08T02:30:00Z', endTime: '2026-12-08T03:30:00Z', comment: 'New slot' }, actor);
+    await flush();
+    const shifted = mirrored('CUSTOM-MEET-TIME-T MR-202612-0001');
+    assert(shifted, 'time-changed title override mirrored');
+    assert(shifted!.includes('CUSTOM-MEET-TIME-B '), 'time-changed body override');
+    assert(shifted!.includes('Note: New slot'), 'time-changed note placeholder filled');
+
+    // completed by requester
+    mrRow.status = 'IN_PROGRESS';
+    mrRow.meetingRequest.roomId = 'room1';
+    await svc.complete('mr1', { userId: 'u-req', username: 'requester' });
+    await flush();
+    const completed = mirrored('CUSTOM-MEET-COMPLETE-T MR-202612-0001');
+    assert(completed, 'completed title override mirrored');
+    assert(completed!.includes('CUSTOM-MEET-COMPLETE-B Weekly Sync'), 'completed body override');
+
+    // cancelled by admin: requester + participants
+    mrRow.status = 'APPROVED';
+    mrRow.meetingRequest.roomId = null;
+    await svc.adminCancel('mr1', undefined, actor);
+    await flush();
+    const cancelledReq = mirrored('CUSTOM-MEET-CANCEL-T MR-202612-0001');
+    assert(cancelledReq, 'cancelled-by-admin title override mirrored');
+    assert(cancelledReq!.includes('CUSTOM-MEET-CANCEL-B'), 'cancelled-by-admin body override');
+    const cancelledAdm = mirrored('CUSTOM-MEET-CANCEL-ADM-T MR-202612-0001');
+    assert(cancelledAdm, 'cancelled-to-participants title override mirrored');
+    assert(cancelledAdm!.includes('CUSTOM-MEET-CANCEL-ADM-B'), 'cancelled-to-participants body override');
+  });
+
+  await test('runtime meeting room support and invite: IT assist, approved and invite overrides reach Telegram mirror', async () => {
+    const O = {
+      meetItTitle: 'CUSTOM-MEET-IT-T {doc}',
+      meetItBody: 'CUSTOM-MEET-IT-B {title}|{when}|{pax}',
+      meetApprovedTitle: 'CUSTOM-MEET-APPROVED-T {doc}',
+      meetApprovedBody: 'CUSTOM-MEET-APPROVED-B {title}|{when}',
+      meetInviteTitle: 'CUSTOM-MEET-INVITE-T {doc}',
+      meetInviteBody: 'CUSTOM-MEET-INVITE-B {title}|{when}|{pax}',
+    };
+    const st = stack(O);
+    const mrRow: Row = {
+      id: 'mr1', docNumber: 'MR-202612-0001', status: 'APPROVED', requesterId: 'u-req',
+      requester: { fullName: 'Daw & Hla', employee: { phone: '09-123' }, telegramChatId: 'chat-req' },
+      meetingRequest: {
+        id: 'mt1', title: 'Weekly Sync', roomId: null,
+        startTime: new Date('2026-12-07T02:30:00Z'), endTime: new Date('2026-12-07T04:30:00Z'),
+        attendees: 5, itAssist: true, reservedDriver: false,
+      },
+    };
+    st.prisma.requestDocument = { findUnique: async () => mrRow };
+    st.prisma.employee = { findMany: async () => [{ userId: 'u-it' }] };
+    st.prisma.meetingRoomRequest = { findUnique: async () => ({ participants: [{ userId: 'u-p1' }] }) };
+    const permissions: any = { usersWithPermissions: async () => [] };
+    const audit: any = { log: async () => undefined };
+    const svc: any = new MeetingRoomsService(st.prisma, {} as any, st.notifications, audit, permissions, st.telegram);
+    const mirrored = (needle: string) => texts(st.calls).find((t) => t.includes(needle));
+
+    await svc.notifySupportTeams('mr1');
+    await flush();
+    const it = mirrored('CUSTOM-MEET-IT-T MR-202612-0001');
+    assert(it, 'IT assist title override mirrored');
+    assert(it!.includes('CUSTOM-MEET-IT-B Weekly Sync|') && it!.includes('|5'), 'IT assist body override + placeholders');
+    const approved = mirrored('CUSTOM-MEET-APPROVED-T MR-202612-0001');
+    assert(approved, 'approved participant title override mirrored');
+    assert(approved!.includes('CUSTOM-MEET-APPROVED-B Weekly Sync|'), 'approved participant body override');
+
+    await svc.notifyParticipantsOnSubmit('mr1', { userId: 'u-req', username: 'requester' });
+    await flush();
+    const invite = mirrored('CUSTOM-MEET-INVITE-T MR-202612-0001');
+    assert(invite, 'invite title override mirrored');
+    assert(invite!.includes('CUSTOM-MEET-INVITE-B Weekly Sync|') && invite!.includes('|5'), 'invite body override + placeholders');
+  });
+
   await test('runtime announcement: card heading/code/ack button, album caption and unacked digest overrides', async () => {
     const O = {
       announcementCardHeading: 'CUSTOM-ANN-HEAD {emoji} {label} {title}',
