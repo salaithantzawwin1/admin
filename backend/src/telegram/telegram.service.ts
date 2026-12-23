@@ -286,11 +286,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const { token, enabled } = await this.config();
     if (!token) return { ok: false, error: 'Bot token is not set' };
     if (!enabled) return { ok: false, error: 'Telegram integration is disabled' };
+    const tpl = await this.driverTemplates();
     try {
       const res = await fetch(API(token, 'sendMessage'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: chatId, text: '✅ AMS test message — Telegram integration is working.' }),
+        body: JSON.stringify({ chat_id: chatId, text: tpl.tgTestMessage }),
       });
       const json = (await res.json()) as { ok: boolean; description?: string };
       return json.ok ? { ok: true } : { ok: false, error: json.description ?? `HTTP ${res.status}` };
@@ -733,8 +734,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // RBAC-native: whoever manages users gets join requests
       const userIds = await this.permissions.usersWithPermissions(['users.manage']);
       const who = [displayName, tgUsername ? `@${tgUsername}` : null].filter(Boolean).join(' · ') || chatId;
-      const title = `📨 Telegram join request — ${who}`;
-      const body = `"${displayName ?? chatId}"${tgUsername ? ` (@${tgUsername})` : ''} sent /start to the bot and is waiting for approval. Open Settings → Telegram Joins to link them to a system user or driver.`;
+      const tpl = await this.driverTemplates();
+      const title = fillTemplate(tpl.tgJoinRequestTitle, { who });
+      const body = fillTemplate(tpl.tgJoinRequestBody, {
+        name: displayName ?? chatId,
+        username: tgUsername ? ` (@${tgUsername})` : '',
+      });
       const link = '/settings?tab=joins';
       if (userIds.length) {
         await this.prisma.notification.createMany({
@@ -1271,9 +1276,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       newValue: { chatId: join.chatId, holder: prevLabel, via: 'joins-ui' },
     });
 
+    const tpl = await this.driverTemplates();
     await this.call('sendMessage', {
       chat_id: join.chatId,
-      text: `ℹ️ Your chat has been unlinked from ${escapeHtml(prevLabel)} by Administration. Send /start if you want to join again.`,
+      text: fillTemplate(tpl.tgUnlinkNotice, { name: escapeHtml(prevLabel) }),
     }).catch(() => undefined);
 
     return { unbound: prevLabel };
@@ -1322,13 +1328,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    */
   private async handleMeetingEnd(requestId: string, fromChatId: string, callbackId: string) {
     const reply = (text: string) => this.call('answerCallbackQuery', { callback_query_id: callbackId, text });
+    const tpl = await this.driverTemplates();
     if (!this.meetingEndRef) {
-      await reply('Meeting handler not ready');
+      await reply(tpl.meetEndHandlerNotReady);
       return;
     }
     const user = await this.prisma.user.findFirst({ where: { telegramChatId: fromChatId }, select: { id: true, fullName: true } });
     if (!user) {
-      await reply('This Telegram chat is not linked to an AMS account');
+      await reply(tpl.meetEndChatNotLinked);
       return;
     }
     const actor = { userId: user.id, username: user.fullName };
@@ -1337,21 +1344,21 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       select: { status: true, docNumber: true },
     });
     if (!req) {
-      await reply('Meeting request not found');
+      await reply(tpl.meetEndRequestNotFound);
       return;
     }
     if (req.status !== 'IN_PROGRESS') {
-      await reply(req.status === 'COMPLETED' ? 'This meeting has already ended ✓' : 'This meeting is not live right now');
+      await reply(req.status === 'COMPLETED' ? tpl.meetEndAlreadyEnded : tpl.meetEndNotLive);
       return;
     }
     if (!(await this.meetingEndRef.canComplete(requestId, actor))) {
-      await reply('Only the requester or Administration can end this meeting');
+      await reply(tpl.meetEndNoPermission);
       return;
     }
     try {
       await this.meetingEndRef.complete(requestId, actor);
     } catch (e) {
-      await reply((e as Error).message || 'Could not end the meeting');
+      await reply((e as Error).message || tpl.meetEndFailed);
       return;
     }
     // repaint the card button as done, like the announcement ack
@@ -1360,10 +1367,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.call('editMessageReplyMarkup', {
         chat_id: fromChatId,
         message_id: msgId,
-        reply_markup: { inline_keyboard: [[{ text: '✅ Meeting ended', callback_data: 'noop' }]] },
+        reply_markup: { inline_keyboard: [[{ text: tpl.meetEndDoneButton, callback_data: 'noop' }]] },
       }).catch(() => undefined);
     }
-    await reply(`✓ Meeting ${req.docNumber} ended — room freed`);
+    await reply(fillTemplate(tpl.meetEndToast, { doc: req.docNumber }));
   }
 
   private async handleAnnouncementAck(announcementId: string, fromChatId: string, callbackId: string) {
@@ -3421,7 +3428,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           doc: escapeHtml(docNumber),
           start: escapeHtml(yangonShort(start)),
           end: escapeHtml(yangonShort(end)),
-          note: comment ? `\nNote: ${escapeHtml(comment)}` : '',
+          note: comment ? fillTemplate(tpl.driverTimeChangeNote, { note: escapeHtml(comment) }) : '',
         }),
         parse_mode: 'HTML',
       });
@@ -3617,6 +3624,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (!a?.driver?.telegramChatId) return;
       const cancelTpl = await this.driverTemplates();
       const byWhom = origin === 'requester' ? cancelTpl.delayByRequester : cancelTpl.delayByAdmin;
+      const cancelWho = origin === 'requester' ? cancelTpl.driverCancelByRequester : cancelTpl.driverCancelByAdmin;
       // Close the live card FIRST: leaving Ready/Back buttons under a cancelled
       // trip let a stray tap stamp stages and ring "car is ready" / "car
       // available" to Administration and the requester for a trip that is gone.
@@ -3628,9 +3636,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           chat_id: a.driver.telegramChatId,
           text: fillTemplate(cancelTpl.driverCancelledNotice, {
             doc: escapeHtml(docNumber),
-            who: origin === 'requester' ? 'the requester' : 'Administration',
+            who: cancelWho,
             vehicle: escapeHtml(a.vehicle?.vehicleNo ?? '-'),
-            reason: comment ? `\nReason: ${escapeHtml(comment)}` : '',
+            reason: comment ? fillTemplate(cancelTpl.driverCancelReason, { reason: escapeHtml(comment) }) : '',
           }),
           parse_mode: 'HTML',
         });
@@ -4463,17 +4471,23 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     a: { id: string; code: string | null; title: string; priority: string; requiresAck: boolean },
     body: string,
   ): Promise<{ message_id: number } | null> {
+    const tpl = await this.driverTemplates();
+    const label = a.priority === 'NORMAL' ? 'Announcement' : a.priority;
     const lines = [
-      `${a.priority === 'NORMAL' ? '📢' : '🚨'} <b>${escapeHtml(a.priority === 'NORMAL' ? 'Announcement' : a.priority)} — ${escapeHtml(a.title)}</b>`,
+      fillTemplate(tpl.announcementCardHeading, {
+        emoji: a.priority === 'NORMAL' ? '📢' : '🚨',
+        label: escapeHtml(label),
+        title: escapeHtml(a.title),
+      }),
       // code is claimed before the card is sent; the guard only keeps a
       // future caller from printing an empty tag line.
-      ...(a.code ? [`🏷 ${escapeHtml(a.code)}`] : []),
+      ...(a.code ? [fillTemplate(tpl.announcementCodeLine, { code: escapeHtml(a.code) })] : []),
     ];
     if (body) lines.push(escapeHtml(body));
     const { webUrl } = await this.webUrl();
-    const openRow = webUrl ? [{ text: 'Open in AMS', url: `${webUrl.replace(/\/$/, '')}/announcements` }] : [];
+    const openRow = webUrl ? [{ text: tpl.openInAmsButton, url: `${webUrl.replace(/\/$/, '')}/announcements` }] : [];
     const rows = a.requiresAck
-      ? [[{ text: '✓ Acknowledge', callback_data: `anack:${a.id}` }], openRow]
+      ? [[{ text: tpl.announcementAckButton, callback_data: `anack:${a.id}` }], openRow]
       : [openRow];
     const res = await this.call<{ message_id?: number }>('sendMessage', {
       chat_id: chatId,
@@ -4579,11 +4593,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   /** Shared notification payload — text plus an optional "Open in AMS" deep link. */
   private async sendToChat(chatId: string, title: string, body?: string, link?: string) {
+    const tpl = await this.driverTemplates();
     const lines = [`🔔 ${escapeHtml(title)}`];
     if (body) lines.push(escapeHtml(body));
     const { webUrl } = await this.webUrl();
     const keyboard = webUrl && link?.startsWith('/')
-      ? { inline_keyboard: [[{ text: 'Open in AMS', url: `${webUrl.replace(/\/$/, '')}${link}` }]] }
+      ? { inline_keyboard: [[{ text: tpl.openInAmsButton, url: `${webUrl.replace(/\/$/, '')}${link}` }]] }
       : undefined;
     // Telegram's result (message_id) on success, null on failure/disabled —
     // callers must not treat "no throw" as proof the message was sent.

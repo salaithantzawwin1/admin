@@ -110,14 +110,15 @@ export class TelegramCarActionsService {
     const docNumber = rest.join(' ').trim().toUpperCase();
     try {
       const user = await this.boundUser(chatId);
+      const tpl = await this.tpl();
       if (!user) {
-        await this.telegram.sendRaw(chatId, (await this.tpl()).notLinkedAccount);
+        await this.telegram.sendRaw(chatId, tpl.notLinkedAccount);
         return true;
       }
       // same gate as the web UI's @RequirePermissions(cars.assign)
       const perms = await this.permissions.forUser(user.id);
       if (!perms.includes('cars.assign')) {
-        await this.telegram.sendRaw(chatId, '⛔ You need the car-assignment permission (cars.assign) to use /assign.');
+        await this.telegram.sendRaw(chatId, tpl.assignNoPerm);
         return true;
       }
       if (!docNumber) {
@@ -129,28 +130,28 @@ export class TelegramCarActionsService {
         include: { carRequest: { select: { assignment: { select: { releasedAt: true } } } } },
       });
       if (!request || !request.carRequest) {
-        await this.telegram.sendRaw(chatId, `❌ Car request ${escapeHtml(docNumber)} not found.`);
+        await this.telegram.sendRaw(chatId, fillTemplate(tpl.assignRequestNotFound, { doc: escapeHtml(docNumber) }));
         return true;
       }
       if (request.status === 'APPROVED' && request.carRequest.assignment?.releasedAt === null) {
-        await this.telegram.sendRaw(chatId, `ℹ️ ${escapeHtml(docNumber)} already has an active assignment. Use the web UI to change it.`);
+        await this.telegram.sendRaw(chatId, fillTemplate(tpl.assignAlreadyActive, { doc: escapeHtml(docNumber) }));
         return true;
       }
       if (request.status !== 'APPROVED') {
-        await this.telegram.sendRaw(chatId, `⚠️ ${escapeHtml(docNumber)} is ${request.status} — only APPROVED requests can be assigned.`);
+        await this.telegram.sendRaw(chatId, fillTemplate(tpl.assignWrongStatus, { doc: escapeHtml(docNumber), status: request.status }));
         return true;
       }
       // window already long gone → the trip can no longer happen; the 07:00 cron
       // will expire it — refuse instead of booking a car for a forgotten request
       const crWin = await this.prisma.carRequest.findUnique({ where: { requestId: request.id }, select: { endDate: true } });
       if (crWin?.endDate && new Date(crWin.endDate).getTime() < Date.now() - 2 * 3600 * 1000) {
-        await this.telegram.sendRaw(chatId, `⌛ ${escapeHtml(docNumber)} — the trip window ended more than 2 hours ago. It is closed as unserved; ask the requester to submit a new /car request if still needed.`);
+        await this.telegram.sendRaw(chatId, fillTemplate(tpl.assignWindowEnded, { doc: escapeHtml(docNumber) }));
         return true;
       }
       await this.offerAssignVehicle(request.id, chatId);
     } catch (e) {
       this.logger.warn(`/assign failed: ${(e as Error).message}`);
-      await this.telegram.sendRaw(chatId, '⚠️ Something went wrong — please try again.').catch(() => undefined);
+      await this.telegram.sendRaw(chatId, (await this.tpl()).assignFailed).catch(() => undefined);
     }
     return true;
   }
@@ -207,7 +208,7 @@ export class TelegramCarActionsService {
     const keyboard = {
       inline_keyboard: trips.map((t) => [{ text: fillTemplate(tpl.carTripsCancelButton, { docNumber: t.docNumber }), callback_data: `wfa:tripcancel:${t.id}` }]),
     };
-    await this.telegram.sendRaw(chatId, `🧳 <b>ကျွန်ုပ်၏ ခရီးများ (${trips.length})</b>\n\n${lines.join('\n\n')}`, { reply_markup: keyboard });
+    await this.telegram.sendRaw(chatId, `${fillTemplate(tpl.carMyTripsHeader, { count: trips.length })}\n\n${lines.join('\n\n')}`, { reply_markup: keyboard });
   }
 
   /** [❌ <doc> ပယ်ဖျက်] — first tap arms (5 min TTL), the second tap on the SAME
@@ -267,6 +268,7 @@ export class TelegramCarActionsService {
 
   /** List approved-unassigned car requests with ready-to-tap /assign commands. */
   private async sendAssignQueue(chatId: string) {
+    const tpl = await this.tpl();
     const rows = await this.prisma.requestDocument.findMany({
       // expired windows (>24h past) are hidden — the 07:00 cron expires them; serving a forgotten request would book a dead trip
       where: { docType: 'CAR_REQUEST', status: 'APPROVED', carRequest: { vehicleId: null, endDate: { gt: new Date(Date.now() - 2 * 3600 * 1000) } } },
@@ -279,16 +281,19 @@ export class TelegramCarActionsService {
       },
     });
     if (rows.length === 0) {
-      await this.telegram.sendRaw(chatId, '🎉 No approved car requests are waiting for a vehicle.');
+      await this.telegram.sendRaw(chatId, tpl.assignQueueEmpty);
       return;
     }
     const lines = rows.map((r) => {
       const cr = r.carRequest;
       const when = cr ? `\n📅 ${yangonShort(new Date(cr.startDate))} → ${yangonShort(new Date(cr.endDate))}` : '';
       const dest = cr?.destination ? `\n🗺 ${escapeHtml(cr.destination)}` : '';
-      return `🚗 <b>${escapeHtml(r.docNumber)}</b> — ${escapeHtml(r.title)}\n👤 ${escapeHtml(r.requester.fullName)}${dest}${when}\n➡️ /assign ${r.docNumber}`;
+      return fillTemplate(tpl.assignQueueItem, {
+        doc: escapeHtml(r.docNumber), title: escapeHtml(r.title),
+        requester: escapeHtml(r.requester.fullName), dest, when,
+      });
     });
-    await this.telegram.sendRaw(chatId, `📋 <b>Approved — waiting for vehicle (${rows.length})</b>\n\n${lines.join('\n\n')}`);
+    await this.telegram.sendRaw(chatId, `${fillTemplate(tpl.assignQueueHeader, { count: rows.length })}\n\n${lines.join('\n\n')}`);
   }
 
   /** Resolve the AMS user bound to this Telegram chat (null = not authorized). */
@@ -500,7 +505,7 @@ export class TelegramCarActionsService {
 
     const user = await this.boundUser(chatId);
     if (!user) {
-      await this.telegram.answer(callbackId, 'Not authorized — your Telegram is not linked to an AMS account');
+      await this.telegram.answer(callbackId, (await this.tpl()).assignNotAuthorizedToast);
       return true;
     }
     const actor = { userId: user.id, username: user.username };
@@ -521,11 +526,12 @@ export class TelegramCarActionsService {
       // [🚗 Assign Car] on the approved stamp — re-offers the vehicle picker (repeatable)
       const payload = this.pickTokens.get(arg1 ?? '');
       if (!payload) {
-        await this.telegram.answer(callbackId, 'This button expired — send /assign <doc number> again');
+        const tpl = await this.tpl();
+        await this.telegram.answer(callbackId, tpl.assignBtnExpired);
         return true;
       }
       await this.offerAssignVehicle(payload.requestId, chatId);
-      await this.telegram.answer(callbackId, 'Pick a vehicle');
+      await this.telegram.answer(callbackId, (await this.tpl()).assignPickVehicleToast);
       return true;
     }
     if (action === 'pv') {
@@ -773,8 +779,9 @@ export class TelegramCarActionsService {
       },
     });
     if (!request?.carRequest) return;
+    const tpl = await this.tpl();
     if (request.carRequest.assignment?.releasedAt === null) {
-      await this.telegram.sendRaw(chatId, `ℹ️ ${escapeHtml(request.docNumber)} already has an active assignment. Use the web UI to change it.`);
+      await this.telegram.sendRaw(chatId, fillTemplate(tpl.assignAlreadyActive, { doc: escapeHtml(request.docNumber) }));
       return;
     }
     const cr = request.carRequest;
@@ -799,7 +806,7 @@ export class TelegramCarActionsService {
     })).map((h) => h.vehicle);
     const exclude = [...new Set([...busyIds, ...blocked.map((b) => b.vehicleId), ...held.map((v) => v.id)])];
     const heldNote = held.length
-      ? `\n\n🏁 <b>Still out — return overdue, close that trip first:</b>\n${held.map((v) => `• ${escapeHtml(v.vehicleNo)}`).join('\n')}`
+      ? fillTemplate(tpl.assignHeldNote, { vehicles: held.map((v) => `• ${escapeHtml(v.vehicleNo)}`).join('\n') })
       : '';
     const vehicles = await this.prisma.vehicle.findMany({
       // DB status IN_USE also covers cars committed to a FUTURE trip — those are
@@ -812,22 +819,21 @@ export class TelegramCarActionsService {
     const when = `\n📅 ${yangonShort(new Date(cr.startDate))} → ${yangonShort(new Date(cr.endDate))}`;
     // ⌛ assigning a trip whose window already ended (same warning the web panel
     // shows before its Assign button) — keep it visible at the decision point
-    const pastWarn = new Date(cr.endDate).getTime() < Date.now()
-      ? '\n⌛ <b>Window already passed</b> — you are assigning a trip that has already ended.'
-      : '';
+    const pastWarn = new Date(cr.endDate).getTime() < Date.now() ? tpl.assignPastWindowWarn : '';
     const special = cr.specialRequest ? `\n⭐ Special: ${escapeHtml(cr.specialRequest)}` : '';
     const dest = cr.destination ? `\n🗺 ${escapeHtml(cr.destination)}` : '';
     const who = `\n👤 ${escapeHtml(request.requester.fullName)}`;
+    const title = fillTemplate(tpl.assignVehicleTitle, { doc: escapeHtml(request.docNumber) });
     if (vehicles.length === 0) {
       await this.telegram.sendRaw(
         chatId,
-        `🚗 <b>Assign a vehicle — ${escapeHtml(request.docNumber)}</b>${who}${dest}${when}${pastWarn}${special}${heldNote}\n\n⚠️ No AVAILABLE vehicles for this window right now — free one up or retry later with <b>/assign ${escapeHtml(request.docNumber)}</b>`,
+        `${title}${who}${dest}${when}${pastWarn}${special}${heldNote}${fillTemplate(tpl.assignVehicleNoAvail, { doc: escapeHtml(request.docNumber) })}`,
       );
       return;
     }
     await this.telegram.sendRaw(
       chatId,
-      `🚗 <b>Assign a vehicle — ${escapeHtml(request.docNumber)}</b>${who}${dest}${when}${pastWarn}${special}${heldNote}`,
+      `${title}${who}${dest}${when}${pastWarn}${special}${heldNote}`,
       {
         reply_markup: {
           inline_keyboard: vehicles.map((v) => [{ text: `${v.vehicleNo} — ${v.brandModel}`, callback_data: `wfa:pv:${this.newToken({ requestId: request.id, vehicleId: v.id })}` }]),
@@ -838,9 +844,10 @@ export class TelegramCarActionsService {
 
   /** Vehicle chosen (token → ids) → offer drivers. */
   private async actPickVehicle(token: string, chatId: string, callbackId: string) {
+    const tpl = await this.tpl();
     const payload = this.pickTokens.get(token);
     if (!payload) {
-      await this.telegram.answer(callbackId, 'This button expired — send /assign <doc number> again');
+      await this.telegram.answer(callbackId, tpl.assignBtnExpired);
       return;
     }
     const request = await this.prisma.requestDocument.findUnique({
@@ -849,14 +856,16 @@ export class TelegramCarActionsService {
     });
     const vehicle = await this.prisma.vehicle.findUnique({ where: { id: payload.vehicleId }, select: { vehicleNo: true, brandModel: true } });
     if (!request || !vehicle) {
-      await this.telegram.answer(callbackId, 'Request or vehicle not found');
+      await this.telegram.answer(callbackId, tpl.assignRequestOrVehicleNotFound);
       return;
     }
     if (request.status !== 'APPROVED') {
-      await this.telegram.answer(callbackId, `Request is ${request.status} — not assignable`);
+      await this.telegram.answer(callbackId, fillTemplate(tpl.assignNotAssignable, { status: request.status }));
       return;
     }
-    await this.telegram.editCallbackMessage(chatId, callbackId, `🚗 ${escapeHtml(request.docNumber)} · ${escapeHtml(vehicle.vehicleNo)} (${escapeHtml(vehicle.brandModel)}) — pick a driver:`);
+    await this.telegram.editCallbackMessage(chatId, callbackId, fillTemplate(tpl.assignPickDriverLine, {
+      doc: escapeHtml(request.docNumber), vehicle: escapeHtml(vehicle.vehicleNo), brand: escapeHtml(vehicle.brandModel),
+    }));
     // AVAILABLE and not on planned absence during this trip's window
     const cr = await this.prisma.requestDocument.findUnique({
       where: { id: payload.requestId },
@@ -896,15 +905,15 @@ export class TelegramCarActionsService {
       take: 8,
       select: { id: true, name: true },
     });
-    await this.telegram.sendRaw(chatId, `👤 <b>Pick a driver — ${escapeHtml(request.docNumber)}</b>`, {
+    await this.telegram.sendRaw(chatId, fillTemplate(tpl.assignPickDriverTitle, { doc: escapeHtml(request.docNumber) }), {
       reply_markup: {
         inline_keyboard: [
           ...drivers.map((d) => [{ text: d.name, callback_data: `wfa:pd:${this.newToken({ requestId: payload.requestId, vehicleId: payload.vehicleId, driverId: d.id })}` }]),
-          [{ text: 'No driver (car only)', callback_data: `wfa:pd:${this.newToken({ requestId: payload.requestId, vehicleId: payload.vehicleId, driverId: '-' })}` }],
+          [{ text: tpl.assignNoDriverButton, callback_data: `wfa:pd:${this.newToken({ requestId: payload.requestId, vehicleId: payload.vehicleId, driverId: '-' })}` }],
         ],
       },
     });
-    await this.telegram.answer(callbackId, 'Now pick a driver');
+    await this.telegram.answer(callbackId, tpl.assignPickDriverToast);
   }
 
   /** Driver chosen (token → ids) → run the real assign() (overlap checks + driver message) and paint the result. */
@@ -914,14 +923,15 @@ export class TelegramCarActionsService {
     callbackId: string,
     actor: { userId: string; username: string },
   ) {
+    const tpl = await this.tpl();
     const payload = this.pickTokens.get(token);
     if (!payload?.vehicleId) {
-      await this.telegram.answer(callbackId, 'This button expired — send /assign <doc number> again');
+      await this.telegram.answer(callbackId, tpl.assignBtnExpired);
       return;
     }
     const request = await this.prisma.requestDocument.findUnique({ where: { id: payload.requestId }, select: { docNumber: true } });
     if (!request) {
-      await this.telegram.answer(callbackId, 'Request not found');
+      await this.telegram.answer(callbackId, tpl.assignRequestNotFoundShort);
       return;
     }
     const driverId = payload.driverId ?? '-';
@@ -932,11 +942,15 @@ export class TelegramCarActionsService {
       this.pickTokens.delete(token); // one-shot — a second tap must not double-assign
 
       const who = driverName ? `\n👤 ${escapeHtml(driverName)}` : '';
-      await this.telegram.editCallbackMessage(chatId, callbackId, `✅ Assigned — ${escapeHtml(request.docNumber)}${who}\n· by ${escapeHtml(actor.username)} · ${stamp}`);
-      await this.telegram.answer(callbackId, 'Assigned — driver notified');
+      await this.telegram.editCallbackMessage(chatId, callbackId, fillTemplate(tpl.assignAssignedCard, {
+        doc: escapeHtml(request.docNumber), who, by: escapeHtml(actor.username), time: stamp,
+      }));
+      await this.telegram.answer(callbackId, tpl.assignAssignedToast);
     } catch (e) {
-      await this.telegram.editCallbackMessage(chatId, callbackId, `⚠️ ${escapeHtml((e as Error).message || 'Assign failed')}`);
-      await this.telegram.answer(callbackId, 'Assign failed — see message');
+      await this.telegram.editCallbackMessage(chatId, callbackId, fillTemplate(tpl.assignFailedCard, {
+        error: escapeHtml((e as Error).message || 'Assign failed'),
+      }));
+      await this.telegram.answer(callbackId, tpl.assignFailedToast);
     }
   }
 
@@ -2091,6 +2105,7 @@ export class TelegramCarActionsService {
     chatId: string,
     callbackId?: string,
   ): Promise<void> {
+    const tpl = await this.tpl();
     const done = (toast: string) =>
       callbackId ? this.telegram.answer(callbackId, toast).catch(() => undefined) : Promise.resolve();
     const assignment = await this.prisma.carAssignment.findUnique({
@@ -2098,14 +2113,14 @@ export class TelegramCarActionsService {
       select: { id: true, requestId: true, driverId: true, releasedAt: true, driver: { select: { name: true, telegramChatId: true } }, request: { select: { docNumber: true } } },
     });
     if (!assignment || assignment.releasedAt !== null) {
-      await done('Assignment not found');
-      if (!callbackId) await this.telegram.sendRaw(chatId, '❌ Assignment not found.');
+      await done(tpl.etaNotFoundToast);
+      if (!callbackId) await this.telegram.sendRaw(chatId, tpl.etaNotFoundCard);
       return;
     }
     // security: only the bound driver's chat may report the ETA (same rule as
     // the Noted/Ready/Back buttons — a stolen callback id can't move someone's car)
     if (!assignment.driver || assignment.driver.telegramChatId !== chatId) {
-      await done('Not authorized');
+      await done(tpl.etaNotAuthorizedToast);
       return;
     }
     let minutes: number | undefined;
@@ -2115,7 +2130,7 @@ export class TelegramCarActionsService {
     } else {
       const parsed = TelegramCarActionsService.parseEtaClockStatic(minutesOrText);
       if (!parsed) {
-        await this.telegram.sendRaw(chatId, '❌ အချိန်မထောက်ခံပါ — 15:30 သို့မဟုတ် 3:30pm လိုမျိုး ရေးပါ။');
+        await this.telegram.sendRaw(chatId, tpl.etaInvalidTime);
         return;
       }
       etaIso = parsed;
@@ -2127,10 +2142,10 @@ export class TelegramCarActionsService {
         undefined, // driver voice — no AMS actor; the audit stamps the driver name
       );
       const eta = res?.estimatedReturnAt ? yangonShort(new Date(res.estimatedReturnAt)) : '';
-      await done(`⏰ ETA saved: ${eta}`);
+      await done(fillTemplate(tpl.etaSavedToast, { eta }));
       await this.telegram.sendRaw(
         chatId,
-        `⏰ ETA မွတ်တမ်းတင်ပြီး — ${escapeHtml(assignment.request.docNumber)}\n🕒 ခန့်မှန်း ပြန်ရောက်ချိန်: ${escapeHtml(eta)}\n· Administration နှင့် တောင်းခံသူ အား အသိပေးလိုက်ပါပြီ`,
+        fillTemplate(tpl.etaSavedCard, { doc: escapeHtml(assignment.request.docNumber), eta: escapeHtml(eta) }),
       );
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -2167,7 +2182,8 @@ export class TelegramCarActionsService {
   private async openInAmsRow(link: string): Promise<{ inline_keyboard: Array<Array<{ text: string; url: string }>> } | null> {
     const { webUrl } = await this.telegramWebUrl();
     if (!webUrl) return null;
-    return { inline_keyboard: [[{ text: '👁 Open in AMS', url: `${webUrl.replace(/\/$/, '')}${link}` }]] };
+    const tpl = await this.tpl();
+    return { inline_keyboard: [[{ text: tpl.approvalBtnOpen, url: `${webUrl.replace(/\/$/, '')}${link}` }]] };
   }
 
   private async telegramWebUrl(): Promise<{ webUrl: string | null }> {

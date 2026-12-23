@@ -217,6 +217,36 @@ async function main() {
     }
   });
 
+  await test('remaining Telegram texts: admin /assign, service notices, meeting rooms and announcements are editable', () => {
+    const keys = ['assignNoPerm','assignRequestNotFound','assignQueueItem','assignVehicleNoAvail','assignAssignedCard','etaSavedCard','tgTestMessage','tgUnlinkNotice','meetEndToast','openInAmsButton','announcementCardHeading','announcementAlbumCaption','announcementUnackedBody','driverCancelReason','carsCloseAdminNotice','ferryStartedBody','meetRoomCard','meetTimeChangedBody','meetInviteBody','meetUnassignedItem','meetItBody'];
+    for (const k of keys) {
+      assert.ok(typeof (DEFAULT_DRIVER_TEMPLATES as any)[k] === 'string' && (DEFAULT_DRIVER_TEMPLATES as any)[k].length > 0, 'default ' + k);
+    }
+    const dir = path.join(__dirname, '..', 'src');
+    const cars = fs.readFileSync(path.join(dir, 'cars', 'telegram-car-actions.service.ts'), 'utf8');
+    for (const k of ['assignNoPerm','assignRequestNotFound','assignWrongStatus','assignQueueItem','assignHeldNote','assignPickDriverLine','assignAssignedCard','assignFailedCard','etaSavedToast','etaSavedCard','approvalBtnOpen']) {
+      assert.ok(cars.includes(k), 'car actions uses ' + k);
+    }
+    assert.ok(!cars.includes('You need the car-assignment permission'), 'no hard-coded /assign permission text');
+    const tg = fs.readFileSync(path.join(dir, 'telegram', 'telegram.service.ts'), 'utf8');
+    for (const k of ['tgTestMessage','tgJoinRequestTitle','tgUnlinkNotice','meetEndToast','meetEndNoPermission','announcementCardHeading','announcementAckButton','openInAmsButton','driverCancelReason','driverTimeChangeNote']) {
+      assert.ok(tg.includes(k), 'telegram service uses ' + k);
+    }
+    const meeting = fs.readFileSync(path.join(dir, 'meeting-rooms', 'meeting-rooms.service.ts'), 'utf8');
+    for (const k of ['meetRoomCard','meetEndMeetingButton','meetAssignedTitleChanged','meetTimeChangedBody','meetCompletedBody','meetUnassignedItem','meetCancelledByAdminTitle','meetItBody','meetApprovedBody','meetInviteBody']) {
+      assert.ok(meeting.includes(k), 'meeting service uses ' + k);
+    }
+    assert.ok(!meeting.includes('<b>📅 Meeting room assigned — '), 'no hard-coded room card');
+    const ann = fs.readFileSync(path.join(dir, 'announcements', 'announcements.service.ts'), 'utf8');
+    for (const k of ['announcementAlbumCaption','announcementUnackedTitle','announcementUnackedBody']) assert.ok(ann.includes(k), 'announcements uses ' + k);
+    const carsSvc = fs.readFileSync(path.join(dir, 'cars', 'cars.service.ts'), 'utf8');
+    assert.ok(carsSvc.includes('carsCloseAdminNotice'), 'cars service uses close notice template');
+    const ferry = fs.readFileSync(path.join(dir, 'cars', 'ferry-telegram.service.ts'), 'utf8');
+    assert.ok(ferry.includes('ferryStartedTitle') && ferry.includes('ferryStartedBody'), 'ferry started notice editable');
+    const dto = fs.readFileSync(path.join(dir, 'settings', 'settings.controller.ts'), 'utf8');
+    for (const k of ['assignNoPerm','etaSavedCard','tgTestMessage','meetRoomCard','announcementAlbumCaption']) assert.ok(dto.includes(k + '?:'), 'DTO field ' + k);
+  });
+
   console.log(`\ntelegram-driver-messages-templates: ${passed} passed`);
   if (process.exitCode) throw new Error('failures above');
 }

@@ -12,6 +12,8 @@ import { InboundCaptureInput, InboundHandledBy, TelegramService } from '../teleg
 import { EventsService } from '../events/events.service';
 import { Actor } from '../org/org.service';
 import { htmlToText, sanitizeHtml } from './sanitize-html';
+import { fillTemplate } from '../settings/odo-reject-templates';
+import { resolveDriverTemplates } from '../settings/driver-templates';
 
 const CATEGORIES = ['GENERAL', 'OFFICE', 'FACILITY', 'TRANSPORT', 'MEETING_ROOM', 'MAINTENANCE', 'SAFETY', 'HOLIDAY', 'IT', 'EMERGENCY', 'OTHER'] as const;
 const PRIORITIES = ['NORMAL', 'IMPORTANT', 'URGENT', 'EMERGENCY'] as const;
@@ -560,7 +562,13 @@ export class AnnouncementsService {
       const files = photos.map((p) => path.join(this.uploadRoot, p.storedName));
       // code is claimed before delivery, so it is set here; the null guard
       // only keeps a future caller from printing "(null)" on the card.
-      const caption = `🖼 <b>${a.priority === 'NORMAL' ? 'Announcement' : a.priority} — ${escapeTgHtml(a.title)}</b>${a.code ? ` (${a.code})` : ''}\n${escapeTgHtml(body.slice(0, 300))}`;
+      const tpl = await resolveDriverTemplates(this.telegram);
+      const caption = fillTemplate(tpl.announcementAlbumCaption, {
+        label: escapeTgHtml(a.priority === 'NORMAL' ? 'Announcement' : a.priority),
+        title: escapeTgHtml(a.title),
+        codePart: a.code ? ` (${escapeTgHtml(a.code)})` : '',
+        body: escapeTgHtml(body.slice(0, 300)),
+      });
       // EVERY bound recipient gets the card. The old `slice(0, 100)` silently
       // dropped the card — and with it the ✓ Acknowledge button — for anyone
       // past the 100th audience member, so acknowledgement stats were wrong on
@@ -1136,12 +1144,15 @@ export class AnnouncementsService {
         select: { id: true, fullName: true },
       });
       const who = names.map((n) => n.fullName).join(', ');
-      const title = `${pending.length} still unacked — ${a.title}`;
-      const body = [
-        `${a.code} · ${a.priority} · published over 24 h ago`,
-        `${pending.length} of ${audience.length} have not acknowledged`,
-        who ? `${who}${pending.length > names.length ? ' …' : ''}` : '',
-      ].filter(Boolean).join('\n');
+      const tpl = await resolveDriverTemplates(this.telegram);
+      const title = fillTemplate(tpl.announcementUnackedTitle, { count: pending.length, title: a.title });
+      const body = fillTemplate(tpl.announcementUnackedBody, {
+        code: a.code ?? '',
+        priority: a.priority,
+        count: pending.length,
+        total: audience.length,
+        names: who ? `${who}${pending.length > names.length ? ' …' : ''}` : '',
+      }).trimEnd();
       const recipients = [...new Set([a.createdById, ...managers.map((m) => m.id)])];
 
       for (const userId of recipients) {

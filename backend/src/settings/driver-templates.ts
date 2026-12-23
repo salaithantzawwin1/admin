@@ -409,6 +409,92 @@ export interface DriverTemplates {
   driverBindInUse: string;
   driverBindLinked: string;
   meetDriverCard: string;
+  assignNoPerm: string;
+  assignRequestNotFound: string;
+  assignAlreadyActive: string;
+  assignWrongStatus: string;
+  assignWindowEnded: string;
+  assignFailed: string;
+  carMyTripsHeader: string;
+  assignQueueEmpty: string;
+  assignQueueHeader: string;
+  assignQueueItem: string;
+  assignNotAuthorizedToast: string;
+  assignBtnExpired: string;
+  assignPickVehicleToast: string;
+  assignVehicleTitle: string;
+  assignVehicleNoAvail: string;
+  assignHeldNote: string;
+  assignPastWindowWarn: string;
+  assignPickDriverTitle: string;
+  assignNoDriverButton: string;
+  assignPickDriverToast: string;
+  assignRequestNotFoundShort: string;
+  assignRequestOrVehicleNotFound: string;
+  assignNotAssignable: string;
+  assignPickDriverLine: string;
+  assignAssignedCard: string;
+  assignAssignedToast: string;
+  assignFailedCard: string;
+  assignFailedToast: string;
+  etaNotFoundToast: string;
+  etaNotFoundCard: string;
+  etaNotAuthorizedToast: string;
+  etaInvalidTime: string;
+  etaSavedToast: string;
+  etaSavedCard: string;
+  tgTestMessage: string;
+  tgJoinRequestTitle: string;
+  tgJoinRequestBody: string;
+  tgUnlinkNotice: string;
+  meetEndHandlerNotReady: string;
+  meetEndChatNotLinked: string;
+  meetEndRequestNotFound: string;
+  meetEndAlreadyEnded: string;
+  meetEndNotLive: string;
+  meetEndNoPermission: string;
+  meetEndFailed: string;
+  meetEndDoneButton: string;
+  meetEndToast: string;
+  openInAmsButton: string;
+  announcementCardHeading: string;
+  announcementCodeLine: string;
+  announcementAckButton: string;
+  announcementAlbumCaption: string;
+  announcementUnackedTitle: string;
+  announcementUnackedBody: string;
+  driverTimeChangeNote: string;
+  driverCancelByAdmin: string;
+  driverCancelByRequester: string;
+  driverCancelReason: string;
+  carsCloseAdminNotice: string;
+  ferryStartedTitle: string;
+  ferryStartedBody: string;
+  meetRoomCard: string;
+  meetEndMeetingButton: string;
+  meetAssignedTitleChanged: string;
+  meetAssignedTitleNew: string;
+  meetAssignedBodyChanged: string;
+  meetAssignedBodyNew: string;
+  meetRemovedTitle: string;
+  meetRemovedBody: string;
+  meetTimeChangedTitle: string;
+  meetTimeChangedBody: string;
+  meetCompletedTitle: string;
+  meetCompletedBody: string;
+  meetUnassignedTitle: string;
+  meetUnassignedBody: string;
+  meetUnassignedItem: string;
+  meetCancelledByAdminTitle: string;
+  meetCancelledByAdminBody: string;
+  meetCancelledToAdminTitle: string;
+  meetCancelledToAdminBody: string;
+  meetItTitle: string;
+  meetItBody: string;
+  meetApprovedTitle: string;
+  meetApprovedBody: string;
+  meetInviteTitle: string;
+  meetInviteBody: string;
   // --- user bind, join & announcement acknowledgement ---
   bindInvalid: string;
   userBindInvalid: string;
@@ -889,6 +975,92 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   approvalShiftFailed: "Shift failed: {error}",
   approvalRequestNotFound: "Request not found",
   approvalRejectNotPending: "Already {status} — nothing to reject",
+  assignNoPerm: "⛔ You need the car-assignment permission (cars.assign) to use /assign.",
+  assignRequestNotFound: "❌ Car request {doc} not found.",
+  assignAlreadyActive: "ℹ️ {doc} already has an active assignment. Use the web UI to change it.",
+  assignWrongStatus: "⚠️ {doc} is {status} — only APPROVED requests can be assigned.",
+  assignWindowEnded: "⌛ {doc} — the trip window ended more than 2 hours ago. It is closed as unserved; ask the requester to submit a new /car request if still needed.",
+  assignFailed: "⚠️ Something went wrong — please try again.",
+  carMyTripsHeader: "🧳 <b>ကျွန်ုပ်၏ ခရီးများ ({count})</b>",
+  assignQueueEmpty: "🎉 No approved car requests are waiting for a vehicle.",
+  assignQueueHeader: "📋 <b>Approved — waiting for vehicle ({count})</b>",
+  assignQueueItem: "🚗 <b>{doc}</b> — {title}\n👤 {requester}{dest}{when}\n➡️ /assign {doc}",
+  assignNotAuthorizedToast: "Not authorized — your Telegram is not linked to an AMS account",
+  assignBtnExpired: "This button expired — send /assign <doc number> again",
+  assignPickVehicleToast: "Pick a vehicle",
+  assignVehicleTitle: "🚗 <b>Assign a vehicle — {doc}</b>",
+  assignVehicleNoAvail: "\n\n⚠️ No AVAILABLE vehicles for this window right now — free one up or retry later with <b>/assign {doc}</b>",
+  assignHeldNote: "\n\n🏁 <b>Still out — return overdue, close that trip first:</b>\n{vehicles}",
+  assignPastWindowWarn: "\n⌛ <b>Window already passed</b> — you are assigning a trip that has already ended.",
+  assignPickDriverTitle: "👤 <b>Pick a driver — {doc}</b>",
+  assignNoDriverButton: "No driver (car only)",
+  assignPickDriverToast: "Now pick a driver",
+  assignRequestNotFoundShort: "Request not found",
+  assignRequestOrVehicleNotFound: "Request or vehicle not found",
+  assignNotAssignable: "Request is {status} — not assignable",
+  assignPickDriverLine: "🚗 {doc} · {vehicle} ({brand}) — pick a driver:",
+  assignAssignedCard: "✅ Assigned — {doc}{who}\n· by {by} · {time}",
+  assignAssignedToast: "Assigned — driver notified",
+  assignFailedCard: "⚠️ {error}",
+  assignFailedToast: "Assign failed — see message",
+  etaNotFoundToast: "Assignment not found",
+  etaNotFoundCard: "❌ Assignment not found.",
+  etaNotAuthorizedToast: "Not authorized",
+  etaInvalidTime: "❌ အချိန်မထောက်ခံပါ — 15:30 သို့မဟုတ် 3:30pm လိုမျိုး ရေးပါ။",
+  etaSavedToast: "⏰ ETA saved: {eta}",
+  etaSavedCard: "⏰ ETA မွတ်တမ်းတင်ပြီး — {doc}\n🕒 ခန့်မှန်း ပြန်ရောက်ချိန်: {eta}\n· Administration နှင့် တောင်းခံသူ အား အသိပေးလိုက်ပါပြီ",
+  tgTestMessage: "✅ AMS test message — Telegram integration is working.",
+  tgJoinRequestTitle: "📨 Telegram join request — {who}",
+  tgJoinRequestBody: "\"{name}\"{username} sent /start to the bot and is waiting for approval. Open Settings → Telegram Joins to link them to a system user or driver.",
+  tgUnlinkNotice: "ℹ️ Your chat has been unlinked from {name} by Administration. Send /start if you want to join again.",
+  meetEndHandlerNotReady: "Meeting handler not ready",
+  meetEndChatNotLinked: "This Telegram chat is not linked to an AMS account",
+  meetEndRequestNotFound: "Meeting request not found",
+  meetEndAlreadyEnded: "This meeting has already ended ✓",
+  meetEndNotLive: "This meeting is not live right now",
+  meetEndNoPermission: "Only the requester or Administration can end this meeting",
+  meetEndFailed: "Could not end the meeting",
+  meetEndDoneButton: "✅ Meeting ended",
+  meetEndToast: "✓ Meeting {doc} ended — room freed",
+  openInAmsButton: "Open in AMS",
+  announcementCardHeading: "{emoji} <b>{label} — {title}</b>",
+  announcementCodeLine: "🏷 {code}",
+  announcementAckButton: "✓ Acknowledge",
+  announcementAlbumCaption: "🖼 <b>{label} — {title}</b>{codePart}\n{body}",
+  announcementUnackedTitle: "{count} still unacked — {title}",
+  announcementUnackedBody: "{code} · {priority} · published over 24 h ago\n{count} of {total} have not acknowledged\n{names}",
+  driverTimeChangeNote: "\nNote: {note}",
+  driverCancelByAdmin: "Administration",
+  driverCancelByRequester: "the requester",
+  driverCancelReason: "\nReason: {reason}",
+  carsCloseAdminNotice: "✅ {doc} closed by Administration — return {km}{dist}",
+  ferryStartedTitle: "🚐 Ferry started — {vehicle}",
+  ferryStartedBody: "{driver} took {brand} ({vehicle}) at {at} with {km} km. Photo on the trip (Fleet → Ferry trips).",
+  meetRoomCard: "<b>📅 Meeting room assigned — {title}</b>\n\n🏢 {room}{location}\n🕐 {when}\n👥 {attendees} attendees\n\n<a href=\"{link}\">📅 Add to calendar</a>",
+  meetEndMeetingButton: "🏁 End meeting",
+  meetAssignedTitleChanged: "Room changed on {doc}",
+  meetAssignedTitleNew: "Room assigned to {doc}",
+  meetAssignedBodyChanged: "Your meeting was moved to {room}{location}.",
+  meetAssignedBodyNew: "{room}{location} has been booked for your meeting.",
+  meetRemovedTitle: "Room removed from {doc}",
+  meetRemovedBody: "Administration removed the room assignment — the request is back in the queue for a new room.",
+  meetTimeChangedTitle: "Request {doc} time changed by Administration",
+  meetTimeChangedBody: "New schedule: {start} → {end}.{note}",
+  meetCompletedTitle: "Meeting completed — {doc}",
+  meetCompletedBody: "Your meeting \"{title}\" is marked as completed. Thank you.",
+  meetUnassignedTitle: "{count} approved meeting(s) still waiting for a room",
+  meetUnassignedBody: "Waiting more than 24h without a room assignment:\n{list}",
+  meetUnassignedItem: "• {doc} — {title} ({when}, {pax} pax)",
+  meetCancelledByAdminTitle: "Request {doc} cancelled by Administration",
+  meetCancelledByAdminBody: "Your meeting request was cancelled by the Administration Department.",
+  meetCancelledToAdminTitle: "Meeting cancelled — {doc}",
+  meetCancelledToAdminBody: "The meeting request was cancelled by the Administration Department.",
+  meetItTitle: "🖥 IT assist needed — {doc}",
+  meetItBody: "\"{title}\" on {when} ({pax} pax) needs IT presentation support. Administration is arranging the room — please stand by to assist.",
+  meetApprovedTitle: "Meeting approved — {doc}",
+  meetApprovedBody: "\"{title}\" on {when} has been approved. Administration is arranging the room.",
+  meetInviteTitle: "Meeting invitation — {doc}",
+  meetInviteBody: "You are invited to \"{title}\" on {when} ({pax} pax).",
 };
 
 /** One optional template field: only a non-empty string overrides the current text. */

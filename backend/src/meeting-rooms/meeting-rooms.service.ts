@@ -295,20 +295,20 @@ export class MeetingRoomsService {
     request: { id: string; docNumber: string; requester: { telegramChatId: string | null } },
     mr: { title: string; startTime: Date; endTime: Date; attendees: number },
     room: { name: string; location: string | null },
+    tpl: DriverTemplates = DEFAULT_DRIVER_TEMPLATES,
   ): string {
     const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const when = `${yangonShort(mr.startTime)} → ${yangonShort(mr.endTime)}`;
     const details = `Room ${room.name}${room.location ? ` (${room.location})` : ''} · ${mr.attendees} pax · ${request.docNumber}`;
     const link = this.calendarLink(`${mr.title} — ${room.name}`, details, mr.startTime, mr.endTime);
-    return [
-      `<b>📅 Meeting room assigned — ${esc(mr.title)}</b>`,
-      ``,
-      `🏢 ${esc(room.name)}${room.location ? ` · ${esc(room.location)}` : ''}`,
-      `🕐 ${esc(when)}`,
-      `👥 ${mr.attendees} attendees`,
-      ``,
-      `<a href="${link}">📅 Add to calendar</a>`,
-    ].join('\n');
+    return fillTemplate(tpl.meetRoomCard, {
+      title: esc(mr.title),
+      room: esc(room.name),
+      location: room.location ? ` · ${esc(room.location)}` : '',
+      when: esc(when),
+      attendees: mr.attendees,
+      link,
+    });
   }
 
   /**
@@ -331,6 +331,7 @@ export class MeetingRoomsService {
 
     const mr = request.meetingRequest;
     const prevRoomId = mr.roomId;
+    const tpl = await resolveDriverTemplates(this.telegram);
 
     if (!roomId) {
       // clear the room: free it and re-queue the request as APPROVED (unassigned).
@@ -351,8 +352,8 @@ export class MeetingRoomsService {
       });
       await this.notifications.notify({
         userId: request.requesterId, type: 'RETURNED' as never,
-        title: `Room removed from ${request.docNumber}`,
-        body: 'Administration removed the room assignment — the request is back in the queue for a new room.',
+        title: fillTemplate(tpl.meetRemovedTitle, { doc: request.docNumber }),
+        body: tpl.meetRemovedBody,
         link: `/requests/${requestId}`, requestId,
       });
       return { success: true };
@@ -393,13 +394,16 @@ export class MeetingRoomsService {
     });
 
     const changed = !!prevRoomId && prevRoomId !== roomId;
+    const locParen = room.location ? ` (${room.location})` : '';
     await this.notifications.notify({
       userId: request.requesterId,
       type: 'MEETING_ROOM_ASSIGNED',
-      title: changed ? `Room changed on ${request.docNumber}` : `Room assigned to ${request.docNumber}`,
+      title: changed
+        ? fillTemplate(tpl.meetAssignedTitleChanged, { doc: request.docNumber })
+        : fillTemplate(tpl.meetAssignedTitleNew, { doc: request.docNumber }),
       body: changed
-        ? `Your meeting was moved to ${room.name}${room.location ? ` (${room.location})` : ''}.`
-        : `${room.name}${room.location ? ` (${room.location})` : ''} has been booked for your meeting.`,
+        ? fillTemplate(tpl.meetAssignedBodyChanged, { room: room.name, location: locParen })
+        : fillTemplate(tpl.meetAssignedBodyNew, { room: room.name, location: locParen }),
       link: `/requests/${requestId}`, requestId,
     });
 
@@ -409,9 +413,9 @@ export class MeetingRoomsService {
     // Only sent to a bound requester — an unbound chat id would fail anyway.
     if (request.requester.telegramChatId) {
       await this.telegram
-        .sendRaw(request.requester.telegramChatId, this.meetingCalendarCard(request, mr, room), {
+        .sendRaw(request.requester.telegramChatId, this.meetingCalendarCard(request, mr, room, tpl), {
           reply_markup: {
-            inline_keyboard: [[{ text: '🏁 End meeting', callback_data: `mtgend:${request.id}` }]],
+            inline_keyboard: [[{ text: tpl.meetEndMeetingButton, callback_data: `mtgend:${request.id}` }]],
           },
         })
         .catch(() => undefined);
@@ -480,10 +484,14 @@ export class MeetingRoomsService {
       oldValue: { start: request.meetingRequest.startTime, end: request.meetingRequest.endTime },
       newValue: { start, end },
     });
+    const tpl = await resolveDriverTemplates(this.telegram);
     await this.notifications.notify({
       userId: request.requesterId, type: 'RETURNED' as never,
-      title: `Request ${request.docNumber} time changed by Administration`,
-      body: `New schedule: ${yangonShort(start)} → ${yangonShort(end)}.${data.comment ? ` Note: ${data.comment}` : ''}`,
+      title: fillTemplate(tpl.meetTimeChangedTitle, { doc: request.docNumber }),
+      body: fillTemplate(tpl.meetTimeChangedBody, {
+        start: yangonShort(start), end: yangonShort(end),
+        note: data.comment ? ` Note: ${data.comment}` : '',
+      }),
       link: `/requests/${requestId}`, requestId,
     });
     return { success: true };
@@ -545,11 +553,12 @@ export class MeetingRoomsService {
       action: 'MEETING_COMPLETED', module: 'MEETING_ROOMS', recordId: requestId,
       oldValue: { status: 'IN_PROGRESS' }, newValue: { status: 'COMPLETED' },
     });
+    const tpl = await resolveDriverTemplates(this.telegram);
     await this.notifications.notify({
       userId: request.requesterId,
       type: 'MEETING_COMPLETED' as never,
-      title: `Meeting completed — ${request.docNumber}`,
-      body: `Your meeting "${mr.title}" is marked as completed. Thank you.`,
+      title: fillTemplate(tpl.meetCompletedTitle, { doc: request.docNumber }),
+      body: fillTemplate(tpl.meetCompletedBody, { title: mr.title }),
       link: `/requests/${requestId}`, requestId,
     });
     return { success: true };
@@ -611,18 +620,21 @@ export class MeetingRoomsService {
     // RBAC-native: whoever can assign rooms gets the unassigned-meetings reminder
     const userIds = await this.permissions.usersWithPermissions(['meeting-rooms.assign']);
     if (userIds.length === 0) return;
+    const tpl = await resolveDriverTemplates(this.telegram);
     const list = rows
       .map((r) => {
         const when = r.meetingRequest?.startTime
           ? yangonShort(new Date(r.meetingRequest.startTime))
           : '?';
-        return `• ${r.docNumber} — ${r.title} (${when}, ${r.meetingRequest?.attendees ?? 1} pax)`;
+        return fillTemplate(tpl.meetUnassignedItem, {
+          doc: r.docNumber, title: r.title, when, pax: r.meetingRequest?.attendees ?? 1,
+        });
       })
       .join('\n');
     await this.notifications.notifyMany(userIds, {
       type: 'REMINDER',
-      title: `${rows.length} approved meeting(s) still waiting for a room`,
-      body: `Waiting more than 24h without a room assignment:\n${list}`,
+      title: fillTemplate(tpl.meetUnassignedTitle, { count: rows.length }),
+      body: fillTemplate(tpl.meetUnassignedBody, { list }),
       link: '/meeting-rooms?tab=requests',
     });
     this.logger.log(`unassigned-meeting reminder sent for ${rows.length} request(s) to ${userIds.length} admin(s)`);
@@ -659,10 +671,11 @@ export class MeetingRoomsService {
       action: 'MEETING_ADMIN_CANCELLED', module: 'MEETING_ROOMS', recordId: requestId,
       newValue: { comment },
     });
+    const tpl = await resolveDriverTemplates(this.telegram);
     await this.notifications.notify({
       userId: request.requesterId, type: 'CANCELLED',
-      title: `Request ${request.docNumber} cancelled by Administration`,
-      body: comment || 'Your meeting request was cancelled by the Administration Department.',
+      title: fillTemplate(tpl.meetCancelledByAdminTitle, { doc: request.docNumber }),
+      body: comment || tpl.meetCancelledByAdminBody,
       link: `/requests/${requestId}`, requestId,
     });
     // participants are also told so they do not show up to a cancelled meeting
@@ -670,8 +683,8 @@ export class MeetingRoomsService {
     if (cancelParticipantIds.length > 0) {
       await this.notifications.notifyMany(cancelParticipantIds, {
         type: 'CANCELLED',
-        title: `Meeting cancelled — ${request.docNumber}`,
-        body: comment || 'The meeting request was cancelled by the Administration Department.',
+        title: fillTemplate(tpl.meetCancelledToAdminTitle, { doc: request.docNumber }),
+        body: comment || tpl.meetCancelledToAdminBody,
         link: `/requests/${requestId}`, requestId,
       });
     }
@@ -713,6 +726,7 @@ export class MeetingRoomsService {
     const mr = request?.meetingRequest;
     if (!request || !mr) return;
     const when = `${yangonShort(mr.startTime)} → ${yangonShort(mr.endTime)}`;
+    const tpl = await resolveDriverTemplates(this.telegram);
 
     if (mr.itAssist) {
       const itEmployees = await this.prisma.employee.findMany({
@@ -723,8 +737,8 @@ export class MeetingRoomsService {
       if (userIds.length > 0) {
         await this.notifications.notifyMany(userIds, {
           type: 'REMINDER',
-          title: `🖥 IT assist needed — ${request.docNumber}`,
-          body: `"${mr.title}" on ${when} (${mr.attendees} pax) needs IT presentation support. Administration is arranging the room — please stand by to assist.`,
+          title: fillTemplate(tpl.meetItTitle, { doc: request.docNumber }),
+          body: fillTemplate(tpl.meetItBody, { title: mr.title, when, pax: mr.attendees }),
           link: `/requests/${requestId}`,
           requestId,
         });
@@ -740,10 +754,9 @@ export class MeetingRoomsService {
         where: { telegramChatId: { not: null }, status: { not: 'INACTIVE' } },
         select: { name: true, telegramChatId: true },
       });
-      const drvTpl = await resolveDriverTemplates(this.telegram);
       for (const d of drivers) {
         await this.telegram
-          .sendRaw(d.telegramChatId!, this.driverRequestCard(request, mr, d.name, drvTpl))
+          .sendRaw(d.telegramChatId!, this.driverRequestCard(request, mr, d.name, tpl))
           .catch(() => undefined);
       }
       if (drivers.length > 0) {
@@ -759,8 +772,8 @@ export class MeetingRoomsService {
     if (participantIds.length > 0) {
       await this.notifications.notifyMany(participantIds, {
         type: 'MEETING_ROOM_ASSIGNED' as never,
-        title: `Meeting approved — ${request.docNumber}`,
-        body: `"${mr.title}" on ${when} has been approved. Administration is arranging the room.`,
+        title: fillTemplate(tpl.meetApprovedTitle, { doc: request.docNumber }),
+        body: fillTemplate(tpl.meetApprovedBody, { title: mr.title, when }),
         link: `/requests/${requestId}`, requestId,
       });
     }
@@ -806,10 +819,11 @@ export class MeetingRoomsService {
     if (ids.length === 0) return;
     const mr = request.meetingRequest;
     const when = `${yangonShort(mr.startTime)} → ${yangonShort(mr.endTime)}`;
+    const tpl = await resolveDriverTemplates(this.telegram);
     await this.notifications.notifyMany(ids, {
       type: 'REMINDER' as never,
-      title: `Meeting invitation — ${request.docNumber}`,
-      body: `You are invited to "${mr.title}" on ${when} (${mr.attendees} pax).`,
+      title: fillTemplate(tpl.meetInviteTitle, { doc: request.docNumber }),
+      body: fillTemplate(tpl.meetInviteBody, { title: mr.title, when, pax: mr.attendees }),
       link: `/requests/${requestId}`, requestId,
     });
   }

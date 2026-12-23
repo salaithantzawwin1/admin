@@ -394,11 +394,15 @@ export class FerryTelegramService {
     if (!userIds.length) return;
     const car = trip.vehicle.vehicleNo;
     const km = (trip.startOdoKm ?? 0).toLocaleString();
+    const tpl = await this.tpl();
     await this.notifications
       .notifyMany(userIds, {
         type: 'FERRY_STARTED',
-        title: `🚐 Ferry started — ${car}`,
-        body: `${trip.driver.name} took ${trip.vehicle.brandModel} (${car}) at ${yangonShort(trip.startedAt)} with ${km} km. Photo on the trip (Fleet → Ferry trips).`,
+        title: fillTemplate(tpl.ferryStartedTitle, { vehicle: car }),
+        body: fillTemplate(tpl.ferryStartedBody, {
+          driver: trip.driver.name, brand: trip.vehicle.brandModel, vehicle: car,
+          at: yangonShort(trip.startedAt), km,
+        }),
         link: '/fleet?tab=ferry',
       })
       .catch((err) => this.logger.warn(`ferry start notification failed: ${(err as Error).message}`));

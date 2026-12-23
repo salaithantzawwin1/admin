@@ -19,6 +19,8 @@ import { DepartmentHeadsService } from '../org/department-heads.service';
 import { isHeldRide, isOutOnRoad, liveRideWhere, outOnRoadWhere } from './overdue.util';
 import { OdometerCaptureService, SAME_PHOTO_REASON } from './odometer-capture.service';
 import { syncTripMirror } from './trip-mirror';
+import { fillTemplate } from '../settings/odo-reject-templates';
+import { resolveDriverTemplates } from '../settings/driver-templates';
 
 /**
  * One CSV cell: = + - @ at the start, or after leading spaces/tabs/control
@@ -3953,8 +3955,11 @@ export class CarsService {
     // the driver's own Telegram card said "on trip" — tell them it is closed
     if (assignment.driver?.telegramChatId) {
       const dist = assignment.startOdoKm != null ? ` · ${endOdoKm - assignment.startOdoKm} km` : '';
+      const tpl = await resolveDriverTemplates(this.telegram);
       await this.telegram
-        .sendRaw(assignment.driver.telegramChatId, `✅ ${docNumber} closed by Administration — return ${kmTxt}${dist}`)
+        .sendRaw(assignment.driver.telegramChatId, fillTemplate(tpl.carsCloseAdminNotice, {
+          doc: docNumber, km: kmTxt, dist,
+        }))
         .catch(() => undefined);
     }
     // the other dispatchers need to see the close, not just the one who did it
