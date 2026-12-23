@@ -396,6 +396,10 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) meetBtnItOff?: string;
   @IsOptional() @IsString() @MaxLength(2000) meetBtnDriverOn?: string;
   @IsOptional() @IsString() @MaxLength(2000) meetBtnDriverOff?: string;
+  @IsOptional() @IsString() @MaxLength(2000) vehConfirmText?: string;
+  @IsOptional() @IsString() @MaxLength(2000) vehConfirmYes?: string;
+  @IsOptional() @IsString() @MaxLength(2000) vehConfirmNo?: string;
+  @IsOptional() @IsString() @MaxLength(2000) vehConfirmWrongVehicle?: string;
 }
 
 class TelegramConfigDto {

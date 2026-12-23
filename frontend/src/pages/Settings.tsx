@@ -944,6 +944,12 @@ function AdminSettingsPage() {
             ['msgReceivedAck', '/msg acknowledgement', 1],
           ],
         },
+        { sub: 'Vehicle confirm', fields: [
+          ['vehConfirmText', 'Vehicle confirm prompt (uses {vehicleNo} {carNumber} {model})', 2],
+          ['vehConfirmYes', 'Button: Yes', 1],
+          ['vehConfirmNo', 'Button: No', 1],
+          ['vehConfirmWrongVehicle', 'Wrong vehicle notice', 2],
+        ] },
         { sub: 'Button labels', fields: [
           ['btnNoted', 'Button: Noted', 1],
           ['btnReady', 'Button: Ready', 1],

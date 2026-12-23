@@ -1645,14 +1645,20 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     });
     const chatId = a?.driver?.telegramChatId;
     if (!a || !chatId) return;
+    const tpl = await this.driverTemplates();
+    const model = a.vehicle.brandModel ? ' (' + a.vehicle.brandModel + ')' : '';
     await this.call('sendMessage', {
       chat_id: chatId,
-      text: `🚗 Assigned vehicle: ${a.vehicle.vehicleNo}${a.vehicle.brandModel ? ' (' + a.vehicle.brandModel + ')' : ''}\nIs this the car you are using?`,
+      text: fillTemplate(tpl.vehConfirmText, {
+        vehicleNo: `${a.vehicle.vehicleNo}${model}`,
+        carNumber: a.vehicle.vehicleNo,
+        model: a.vehicle.brandModel ?? '',
+      }),
       reply_markup: {
         inline_keyboard: [
           [
-            { text: '✅ Yes', callback_data: `vehconfirm:yes:${assignmentId}:${stage}` },
-            { text: '❌ No', callback_data: `vehconfirm:no:${assignmentId}:${stage}` },
+            { text: tpl.vehConfirmYes, callback_data: `vehconfirm:yes:${assignmentId}:${stage}` },
+            { text: tpl.vehConfirmNo, callback_data: `vehconfirm:no:${assignmentId}:${stage}` },
           ],
         ],
       },
@@ -1668,7 +1674,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(`Driver reported wrong vehicle for assignment ${assignmentId}`);
       await this.call('sendMessage', {
         chat_id: chatId,
-        text: '⚠️ Please contact Administration to reassign the correct vehicle before recording odometer.',
+        text: (await this.driverTemplates()).vehConfirmWrongVehicle,
       });
     }
   }

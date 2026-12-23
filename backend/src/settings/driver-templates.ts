@@ -394,6 +394,11 @@ export interface DriverTemplates {
   meetBtnItOff: string;
   meetBtnDriverOn: string;
   meetBtnDriverOff: string;
+  // --- vehicle confirmation before odometer capture ---
+  vehConfirmText: string;
+  vehConfirmYes: string;
+  vehConfirmNo: string;
+  vehConfirmWrongVehicle: string;
 }
 
 export const DRIVER_TEMPLATES_KEY = 'telegram.driver.templates';
@@ -764,6 +769,10 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   meetBtnItOff: "🖥 IT",
   meetBtnDriverOn: "🚗 Driver ✓",
   meetBtnDriverOff: "🚗 Driver",
+  vehConfirmText: "🚗 Assigned vehicle: {vehicleNo}\nIs this the car you are using?\nဒီဟာ ပါပြီမလား?",
+  vehConfirmYes: "✅ Yes",
+  vehConfirmNo: "❌ No",
+  vehConfirmWrongVehicle: "⚠️ Please contact Administration to reassign the correct vehicle before recording odometer.",
 };
 
 /** One optional template field: only a non-empty string overrides the current text. */
