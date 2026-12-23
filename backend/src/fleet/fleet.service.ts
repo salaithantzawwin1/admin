@@ -1880,6 +1880,7 @@ export class FleetService {
     data: { driverId: string; startsAt: Date; endsAt: Date; dayType: AbsenceDayType; period: AbsencePeriod; reason?: string; existingId?: string },
     actor: { userId: string; username: string },
   ) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const { startsAt, endsAt, existingId } = data;
     const driver = await this.prisma.driver.findUnique({ where: { id: data.driverId } });
     if (!driver) throw new NotFoundException('Driver not found');
@@ -1939,8 +1940,8 @@ export class FleetService {
       const span = data.dayType === 'FULL' ? 'a full day' : `the ${data.period === 'MORNING' ? 'morning' : 'evening'} half`;
       await this.notifications.notifyMany(adminIds, {
         type: 'REMINDER' as never,
-        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).fleetNtf01T, { p1: driver.name }) ,
-        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).fleetNtf02B, { p1: driver.name, p2: span, p3: startsAt.toISOString().slice(0, 10), p4: data.reason ? ` (${data.reason})` : '', p5: clash }) ,
+        title:  fillTemplate(ntpl.fleetAbsenceTitle, { p1: driver.name }) ,
+        body:  fillTemplate(ntpl.fleetAbsenceBody, { p1: driver.name, p2: span, p3: startsAt.toISOString().slice(0, 10), p4: data.reason ? ` (${data.reason})` : '', p5: clash }) ,
         link: '/fleet',
       });
     }

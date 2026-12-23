@@ -166,6 +166,7 @@ export class PurchaseOrdersService {
    * and PR-linked only — ad-hoc POs have no requester to tell.
    */
   private async notifyPrRequester(kind: 'PO_CREATED' | 'PO_APPROVED', po: { poNumber: string; purchaseRequest?: { request?: { id?: string; docNumber?: string; requesterId?: string } } | null }) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const reqDoc = po.purchaseRequest?.request;
     if (!reqDoc?.requesterId) return;
     try {
@@ -173,11 +174,11 @@ export class PurchaseOrdersService {
         userId: reqDoc.requesterId,
         type: kind,
         title: kind === 'PO_CREATED'
-          ? fillTemplate((await resolveDriverTemplates(this.notifications)).poCreatedTitle, { po: po.poNumber })
-          : fillTemplate((await resolveDriverTemplates(this.notifications)).poApprovedTitle, { po: po.poNumber }),
+          ? fillTemplate(ntpl.poCreatedTitle, { po: po.poNumber })
+          : fillTemplate(ntpl.poApprovedTitle, { po: po.poNumber }),
         body: kind === 'PO_CREATED'
-          ? fillTemplate((await resolveDriverTemplates(this.notifications)).poCreatedBody, { po: po.poNumber, doc: reqDoc.docNumber ?? 'request' })
-          : fillTemplate((await resolveDriverTemplates(this.notifications)).poApprovedBody, { po: po.poNumber, doc: reqDoc.docNumber ?? 'request' }),
+          ? fillTemplate(ntpl.poCreatedBody, { po: po.poNumber, doc: reqDoc.docNumber ?? 'request' })
+          : fillTemplate(ntpl.poApprovedBody, { po: po.poNumber, doc: reqDoc.docNumber ?? 'request' }),
         link: reqDoc.id ? `/requests/${reqDoc.id}` : undefined,
         requestId: reqDoc.id,
       });
@@ -383,6 +384,7 @@ export class PurchaseOrdersService {
   // ---------- GRN (receiving) ----------
 
   async createGrn(poId: string, data: CreateGrnInput, actor: Actor) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const po = await this.prisma.purchaseOrder.findUnique({
       where: { id: poId },
       include: {
@@ -603,12 +605,12 @@ export class PurchaseOrdersService {
       const collectable = lines.filter((l) => l.disposition === 'INVENTORY' || l.disposition === 'ASSET').reduce((s, l) => s + l.acceptedQty, 0);
       await this.notifications.notify({
         userId: pr.request.requesterId, type: 'SUPPLY_READY_FOR_PICKUP',
-        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).poNtf01T, { p1: pr.request.docNumber }) ,
+        title:  fillTemplate(ntpl.poGoodsReceivedTitle, { p1: pr.request.docNumber }) ,
         // the requester only ever sees "approved", then silence — say plainly
         // that what they asked for has physically arrived and where it is
         body: collectable > 0
-          ? fillTemplate((await resolveDriverTemplates(this.notifications)).poGoodsBodyCollect, { grn: grnNumber, count: collectable, po: po.poNumber, store: grnStoreName })
-          : fillTemplate((await resolveDriverTemplates(this.notifications)).poGoodsBodyService, { grn: grnNumber, po: po.poNumber }),
+          ? fillTemplate(ntpl.poGoodsBodyCollect, { grn: grnNumber, count: collectable, po: po.poNumber, store: grnStoreName })
+          : fillTemplate(ntpl.poGoodsBodyService, { grn: grnNumber, po: po.poNumber }),
         link: `/requests/${pr.request.id}`, requestId: pr.request.id,
       });
       const osr = pr.sourceSupplyRequest;
@@ -618,8 +620,8 @@ export class PurchaseOrdersService {
         if (osr.request.requesterId !== pr.request.requesterId) {
           await this.notifications.notify({
             userId: osr.request.requesterId, type: 'SUPPLY_PURCHASING',
-            title:  fillTemplate((await resolveDriverTemplates(this.notifications)).poNtf02T, { p1: osr.request.docNumber }) ,
-            body:  fillTemplate((await resolveDriverTemplates(this.notifications)).poNtf03B, { p1: grnNumber, p2: po.poNumber }) ,
+            title:  fillTemplate(ntpl.poItemsArrivedTitle, { p1: osr.request.docNumber }) ,
+            body:  fillTemplate(ntpl.poItemsArrivedBody, { p1: grnNumber, p2: po.poNumber }) ,
             link: `/requests/${osr.request.id}`, requestId: osr.request.id,
           });
         }
@@ -661,6 +663,7 @@ export class PurchaseOrdersService {
     prId: string,
     actor: Actor,
   ): Promise<{ assetTags: string[]; assetLinks: string[]; grns: string[]; pos: string[] } | null> {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const load = await this.prisma.purchaseRequest.findUnique({
       where: { id: prId },
       select: {
@@ -823,8 +826,8 @@ export class PurchaseOrdersService {
     try {
       await this.notifications.notify({
         userId: load.request.requesterId, type: 'PR_COMPLETED',
-        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).poNtf04T, { p1: load.request.docNumber }) ,
-        body: fillTemplate((await resolveDriverTemplates(this.notifications)).poRequestCompleteBody, {
+        title:  fillTemplate(ntpl.poRequestCompleteTitle, { p1: load.request.docNumber }) ,
+        body: fillTemplate(ntpl.poRequestCompleteBody, {
           doc: load.request.docNumber, accepted: acceptedQty, receiptCount: grns.length,
           grns: grns.join(', ') || 'none', poCount: poNumbers.length, pos: poNumbers.join(', '),
           assets: assetTags.length ? ` Asset tag(s): ${assetTags.join(', ')}.` : '',

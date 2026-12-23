@@ -530,95 +530,95 @@ export interface DriverTemplates {
   clamavUnreachable: string;
   tgMirrorAlertTitle: string;
   tgMirrorAlertBody: string;
-  carsNtf01T: string;
-  carsNtf02T: string;
-  carsNtf03B: string;
-  carsNtf04T: string;
-  carsNtf05T: string;
-  carsNtf06B: string;
-  carsNtf07T: string;
-  carsNtf08B: string;
-  carsNtf09T: string;
-  carsNtf10B: string;
-  carsNtf11T: string;
-  carsNtf12B: string;
-  tripRemNtf01T: string;
-  tripRemNtf02B: string;
-  tripRemNtf03T: string;
-  tripRemNtf04B: string;
-  tripRemNtf05T: string;
-  tripRemNtf06B: string;
-  tripRemNtf07T: string;
-  tripRemNtf08B: string;
-  tripRemNtf09T: string;
-  tripRemNtf10T: string;
-  tripRemNtf11B: string;
-  tripRemNtf12T: string;
-  tripRemNtf13T: string;
-  tripRemNtf14B: string;
-  tripRemNtf15T: string;
-  tripRemNtf16B: string;
-  tripRemNtf17T: string;
-  tripRemNtf18B: string;
-  tripRemNtf19T: string;
-  tripRemNtf20B: string;
-  annNtf01T: string;
-  annNtf02T: string;
-  invNtf01T: string;
-  invNtf02B: string;
-  invNtf03T: string;
-  invNtf04B: string;
-  invNtf05T: string;
-  invNtf06B: string;
-  invNtf07T: string;
-  invNtf08B: string;
-  invNtf09T: string;
-  invNtf10B: string;
-  invNtf11T: string;
-  invNtf12B: string;
-  invNtf13T: string;
-  invNtf14B: string;
-  invNtf15T: string;
-  invNtf16T: string;
-  invNtf17T: string;
-  invNtf18B: string;
-  invNtf19T: string;
-  invNtf20B: string;
-  invNtf21T: string;
-  invNtf22B: string;
-  wfNtf01T: string;
-  wfNtf02B: string;
-  wfNtf03T: string;
-  wfNtf04B: string;
-  wfNtf05T: string;
-  wfNtf06B: string;
-  wfNtf07T: string;
-  wfNtf08B: string;
-  wfNtf09T: string;
-  wfNtf10T: string;
-  wfNtf11T: string;
-  wfNtf12B: string;
-  wfNtf13T: string;
-  wfNtf14B: string;
-  wfNtf15T: string;
-  wfNtf16B: string;
-  wfNtf17T: string;
-  wfNtf18B: string;
-  wfNtf19T: string;
-  wfNtf20B: string;
-  procNtf01B: string;
-  procNtf02T: string;
-  procNtf03B: string;
-  procNtf04T: string;
-  procNtf05B: string;
-  poNtf01T: string;
-  poNtf02T: string;
-  poNtf03B: string;
-  poNtf04T: string;
-  fleetNtf01T: string;
-  fleetNtf02B: string;
-  delegNtf01T: string;
-  delegNtf02B: string;
+  carAdminEditedTitle: string;
+  carAssignedRequesterTitle: string;
+  carAssignedRequesterBody: string;
+  carAssignmentChangedTitle: string;
+  carAssignedDriverTitle: string;
+  carAssignedDriverBody: string;
+  carTimeChangedTitle: string;
+  carTimeChangedBody: string;
+  carTripCompletedTitle: string;
+  carTripCompletedBody: string;
+  carManualCloseRequesterTitle: string;
+  carManualCloseRequesterBody: string;
+  tripStartingSoonTitle: string;
+  tripStartingSoonBody: string;
+  tripOdometerNotCapturedTitle: string;
+  tripOdometerNotCapturedBody: string;
+  tripAutoClosedAdminTitle: string;
+  tripAutoClosedAdminBody: string;
+  tripWindowEndedAdminTitle: string;
+  tripWindowEndedAdminBody: string;
+  tripStartPassedTitle: string;
+  tripNoVehicleAssignedTitle: string;
+  tripNoVehicleAssignedBody: string;
+  tripClosedUnservedTitle: string;
+  tripOdometerMissingTitle: string;
+  tripOdometerMissingBody: string;
+  tripServiceDueTitle: string;
+  tripServiceDueBody: string;
+  tripOverdueTitle: string;
+  tripOverdueBody: string;
+  tripReturnOverdueTitle: string;
+  tripReturnOverdueBody: string;
+  announcementNotifyTitle: string;
+  announcementPriorityRaisedTitle: string;
+  supplyApprovedTitle: string;
+  supplyApprovedBody: string;
+  supplyBuyingTitle: string;
+  supplyBuyingBody: string;
+  supplyReadyToCollectTitle: string;
+  supplyReadyToCollectBody: string;
+  supplyOutOfStockTitle: string;
+  supplyOutOfStockBody: string;
+  supplyHandedOverTitle: string;
+  supplyHandedOverBody: string;
+  supplyPartlyIssuedTitle: string;
+  supplyPartlyIssuedBody: string;
+  supplyCollectionConfirmedTitle: string;
+  supplyCollectionConfirmedBody: string;
+  supplyCancelledTitle: string;
+  supplyNotFulfilledTitle: string;
+  lowStockAlertTitle: string;
+  lowStockAlertBody: string;
+  supplyStillWaitingTitle: string;
+  supplyStillWaitingBody: string;
+  supplyNotCollectedTitle: string;
+  supplyNotCollectedBody: string;
+  workflowApprovalFallbackTitle: string;
+  workflowApprovalFallbackBody: string;
+  workflowApprovedIntermediateTitle: string;
+  workflowApprovedIntermediateBody: string;
+  workflowApprovedAutoAdminTitle: string;
+  workflowApprovedAutoAdminBody: string;
+  workflowApprovedFinalTitle: string;
+  workflowApprovedFinalBody: string;
+  workflowRejectedTitle: string;
+  workflowReturnedTitle: string;
+  workflowWithdrawnTitle: string;
+  workflowWithdrawnBody: string;
+  workflowCancelledByAdminTitle: string;
+  workflowCancelledByAdminBody: string;
+  workflowEscalatedRequesterTitle: string;
+  workflowEscalatedRequesterBody: string;
+  workflowUrgentSlaRequesterTitle: string;
+  workflowUrgentSlaRequesterBody: string;
+  workflowHeadStepPassedTitle: string;
+  workflowHeadStepPassedBody: string;
+  procurementPricingNeededBody: string;
+  procurementPricedTitle: string;
+  procurementPricedBody: string;
+  procurementCategoryCorrectedTitle: string;
+  procurementCategoryCorrectedBody: string;
+  poGoodsReceivedTitle: string;
+  poItemsArrivedTitle: string;
+  poItemsArrivedBody: string;
+  poRequestCompleteTitle: string;
+  fleetAbsenceTitle: string;
+  fleetAbsenceBody: string;
+  delegationReceivedTitle: string;
+  delegationReceivedBody: string;
   assignNoPerm: string;
   assignRequestNotFound: string;
   assignAlreadyActive: string;
@@ -1271,95 +1271,95 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   meetApprovedBody: "\"{title}\" on {when} has been approved. Administration is arranging the room.",
   meetInviteTitle: "Meeting invitation — {doc}",
   meetInviteBody: "You are invited to \"{title}\" on {when} ({pax} pax).",
-  carsNtf01T: "Request {p1} updated by Administration",
-  carsNtf02T: "Vehicle assigned to {p1}",
-  carsNtf03B: "{p1} ({p2}) has been assigned for your trip{p3}.{p4}",
-  carsNtf04T: "Assignment changed for {p1}",
-  carsNtf05T: "You are the driver for {p1}",
-  carsNtf06B: "{p1} ({p2}) · {p3} → {p4} · pickup {p5} → {p6}.{p7}",
-  carsNtf07T: "Request {p1} time changed by Administration",
-  carsNtf08B: "New schedule: {p1} → {p2}.{p3}",
-  carsNtf09T: "Trip completed for {p1}",
-  carsNtf10B: "Distance: {p1} km",
-  carsNtf11T: "Trip completed for {p1}",
-  carsNtf12B: "Closed by Administration after the return window. Return reading: {p1}{p2}.",
-  tripRemNtf01T: "{p1}'s trip — {p2}",
-  tripRemNtf02B: "Vehicle {p1} ({p2}){p3} is arranged for your trip starting {p4}.",
-  tripRemNtf03T: "Odometer not captured — {p1}",
-  tripRemNtf04B: "{p1} tapped Ready {p2} min ago but the dashboard photo + number never arrived, so the trip is not started. {p3} is treated as out on the road and stays reserved. Get the reading, or close the trip manually from the request page.",
-  tripRemNtf05T: "🤖 Auto-closed — {p1}",
-  tripRemNtf06B: "{p1} never tapped \"🏁 Back at Office\" and the window ended, so the ride was closed and {p2} returned to the pool automatically.",
-  tripRemNtf07T: "Window ended — {p1}",
-  tripRemNtf08B: "{p1} / {p2} were assigned, but nobody confirmed the trip, so the booking was released and the car returned to the pool. Assign again if the ride still has to happen.",
-  tripRemNtf09T: "⏳ Start time passed — {p1}",
-  tripRemNtf10T: "🚗 No vehicle assigned — {p1}",
-  tripRemNtf11B: "Approved, but {p1} passed without a car being assigned. Assign a vehicle or cancel it so the requester is not left waiting.",
-  tripRemNtf12T: "Closed unserved — {p1}",
-  tripRemNtf13T: "Odometer missing — {p1}",
-  tripRemNtf14B: "{p1}{p2} has no {p3}. Open the car panel, enter the kilo and attach the dashboard photo so the monthly usage stays correct.",
-  tripRemNtf15T: "🛠 {p1} is due for service",
-  tripRemNtf16B: "{p1} km since the last service (every {p2} km) — book it before the next trip.",
-  tripRemNtf17T: "🏁 Trip overdue — {p1}",
-  tripRemNtf18B: "{p1} has not tapped \"Back at Office\" {p2} min after the window ended ({p3}). Vehicle {p4} is still reserved{p5}. Use the request page to complete the trip or release the assignment.",
-  tripRemNtf19T: "🏁 Return overdue — {p1} ({p2}h {p3}m)",
-  tripRemNtf20B: "{p1} has not tapped \"Back at Office\". {p2} is still held and cannot be assigned. Close the trip manually with the return km from the request page (Cars → request → Odometer / Close trip).",
-  annNtf01T: "{p1} — {p2}",
-  annNtf02T: "🔺 Priority raised to {p1} — {p2}",
-  invNtf01T: "Supplies approved — {p1}",
-  invNtf02B: "Administration is preparing your items. You will be told when they are ready to collect.",
-  invNtf03T: "Buying your supplies — {p1}",
-  invNtf04B: "Administration is buying the items. Expected ready to collect: {p1}.",
-  invNtf05T: "Ready to collect — {p1}",
-  invNtf06B: "Your items are ready. Please collect them from the {p1}.",
-  invNtf07T: "Request {p1} — some items are out of stock",
-  invNtf08B: "Short items: {p1}. Administration will restock and fulfill later.",
-  invNtf09T: "Supplies handed over — {p1}",
-  invNtf10B: "The items were handed over and the stock ledger has been updated. Please confirm you received them.",
-  invNtf11T: "Some items issued — {p1}",
-  invNtf12B: "The items we had in stock were handed over. The rest is being bought and we will tell you when it is ready.",
-  invNtf13T: "Collection confirmed — {p1}",
-  invNtf14B: "{p1} confirmed receiving the items.",
-  invNtf15T: "Request {p1} cancelled by Administration",
-  invNtf16T: "Supply request {p1} not fulfilled",
-  invNtf17T: "Low stock — {p1}",
-  invNtf18B: "{p1} has {p2} {p3} free{p4} (threshold {p5}). Suggested restock: {p6} {p7}.",
-  invNtf19T: "Still waiting — {p1}",
-  invNtf20B: "Your items have been ready for {p1} day{p2}. Please collect them from the {p3}.",
-  invNtf21T: "Not collected — {p1}",
-  invNtf22B: "{p1} has not collected the items for {p2} days; they are still on the shelf.",
-  wfNtf01T: "Approval fallback — {p1}",
-  wfNtf02B: "{p1}: {p2}.",
-  wfNtf03T: "Request {p1} approved at level {p2}",
-  wfNtf04B: "Approved so far — {p1} now waits at approval level {p2}.",
-  wfNtf05T: "Request {p1} approved",
-  wfNtf06B: "Approved — Administration department requests need no separate Administration sign-off.",
-  wfNtf07T: "Request {p1} approved",
-  wfNtf08B: "Your request has been fully approved.",
-  wfNtf09T: "Request {p1} rejected",
-  wfNtf10T: "Request {p1} returned",
-  wfNtf11T: "Request {p1} withdrawn by requester",
-  wfNtf12B: "{p1} was cancelled while awaiting approval. Reason: {p2}",
-  wfNtf13T: "Request {p1} cancelled by Administration",
-  wfNtf14B: "{p1} was cancelled. Reason: {p2}",
-  wfNtf15T: "Request {p1} escalated",
-  wfNtf16B: "Your request is taking longer than usual and has been escalated.",
-  wfNtf17T: "Urgent request {p1} is past its SLA",
-  wfNtf18B: "Your urgent request has waited more than {p1}h at level {p2}. {p3}",
-  wfNtf19T: "Request {p1} needs approval",
-  wfNtf20B: "{p1}h with no decision at the head step — it passed to you as the next head",
-  procNtf01B: "{p1}: {p2}. Set the estimates so the approval chain can be chosen.",
-  procNtf02T: "Priced — {p1}",
-  procNtf03B: "Administration set the estimates ({p1} Ks) and sent the request into approval.",
-  procNtf04T: "Category corrected — {p1}",
-  procNtf05B: "Administration corrected the category: {p1}. Reason: {p2}",
-  poNtf01T: "Goods received — {p1}",
-  poNtf02T: "Your items arrived — {p1}",
-  poNtf03B: "The items you requested have arrived — {p1} (PO {p2}) delivered them. Administration will hand them over next.",
-  poNtf04T: "Your request is complete — {p1}",
-  fleetNtf01T: "🗓 Driver absence — {p1}",
-  fleetNtf02B: "{p1} is on leave {p2} on {p3}{p4}.{p5}",
-  delegNtf01T: "Approval delegation received",
-  delegNtf02B: "{p1} delegated approvals to you from {p2} to {p3}",
+  carAdminEditedTitle: "Request {p1} updated by Administration",
+  carAssignedRequesterTitle: "Vehicle assigned to {p1}",
+  carAssignedRequesterBody: "{p1} ({p2}) has been assigned for your trip{p3}.{p4}",
+  carAssignmentChangedTitle: "Assignment changed for {p1}",
+  carAssignedDriverTitle: "You are the driver for {p1}",
+  carAssignedDriverBody: "{p1} ({p2}) · {p3} → {p4} · pickup {p5} → {p6}.{p7}",
+  carTimeChangedTitle: "Request {p1} time changed by Administration",
+  carTimeChangedBody: "New schedule: {p1} → {p2}.{p3}",
+  carTripCompletedTitle: "Trip completed for {p1}",
+  carTripCompletedBody: "Distance: {p1} km",
+  carManualCloseRequesterTitle: "Trip completed for {p1}",
+  carManualCloseRequesterBody: "Closed by Administration after the return window. Return reading: {p1}{p2}.",
+  tripStartingSoonTitle: "{p1}'s trip — {p2}",
+  tripStartingSoonBody: "Vehicle {p1} ({p2}){p3} is arranged for your trip starting {p4}.",
+  tripOdometerNotCapturedTitle: "Odometer not captured — {p1}",
+  tripOdometerNotCapturedBody: "{p1} tapped Ready {p2} min ago but the dashboard photo + number never arrived, so the trip is not started. {p3} is treated as out on the road and stays reserved. Get the reading, or close the trip manually from the request page.",
+  tripAutoClosedAdminTitle: "🤖 Auto-closed — {p1}",
+  tripAutoClosedAdminBody: "{p1} never tapped \"🏁 Back at Office\" and the window ended, so the ride was closed and {p2} returned to the pool automatically.",
+  tripWindowEndedAdminTitle: "Window ended — {p1}",
+  tripWindowEndedAdminBody: "{p1} / {p2} were assigned, but nobody confirmed the trip, so the booking was released and the car returned to the pool. Assign again if the ride still has to happen.",
+  tripStartPassedTitle: "⏳ Start time passed — {p1}",
+  tripNoVehicleAssignedTitle: "🚗 No vehicle assigned — {p1}",
+  tripNoVehicleAssignedBody: "Approved, but {p1} passed without a car being assigned. Assign a vehicle or cancel it so the requester is not left waiting.",
+  tripClosedUnservedTitle: "Closed unserved — {p1}",
+  tripOdometerMissingTitle: "Odometer missing — {p1}",
+  tripOdometerMissingBody: "{p1}{p2} has no {p3}. Open the car panel, enter the kilo and attach the dashboard photo so the monthly usage stays correct.",
+  tripServiceDueTitle: "🛠 {p1} is due for service",
+  tripServiceDueBody: "{p1} km since the last service (every {p2} km) — book it before the next trip.",
+  tripOverdueTitle: "🏁 Trip overdue — {p1}",
+  tripOverdueBody: "{p1} has not tapped \"Back at Office\" {p2} min after the window ended ({p3}). Vehicle {p4} is still reserved{p5}. Use the request page to complete the trip or release the assignment.",
+  tripReturnOverdueTitle: "🏁 Return overdue — {p1} ({p2}h {p3}m)",
+  tripReturnOverdueBody: "{p1} has not tapped \"Back at Office\". {p2} is still held and cannot be assigned. Close the trip manually with the return km from the request page (Cars → request → Odometer / Close trip).",
+  announcementNotifyTitle: "{p1} — {p2}",
+  announcementPriorityRaisedTitle: "🔺 Priority raised to {p1} — {p2}",
+  supplyApprovedTitle: "Supplies approved — {p1}",
+  supplyApprovedBody: "Administration is preparing your items. You will be told when they are ready to collect.",
+  supplyBuyingTitle: "Buying your supplies — {p1}",
+  supplyBuyingBody: "Administration is buying the items. Expected ready to collect: {p1}.",
+  supplyReadyToCollectTitle: "Ready to collect — {p1}",
+  supplyReadyToCollectBody: "Your items are ready. Please collect them from the {p1}.",
+  supplyOutOfStockTitle: "Request {p1} — some items are out of stock",
+  supplyOutOfStockBody: "Short items: {p1}. Administration will restock and fulfill later.",
+  supplyHandedOverTitle: "Supplies handed over — {p1}",
+  supplyHandedOverBody: "The items were handed over and the stock ledger has been updated. Please confirm you received them.",
+  supplyPartlyIssuedTitle: "Some items issued — {p1}",
+  supplyPartlyIssuedBody: "The items we had in stock were handed over. The rest is being bought and we will tell you when it is ready.",
+  supplyCollectionConfirmedTitle: "Collection confirmed — {p1}",
+  supplyCollectionConfirmedBody: "{p1} confirmed receiving the items.",
+  supplyCancelledTitle: "Request {p1} cancelled by Administration",
+  supplyNotFulfilledTitle: "Supply request {p1} not fulfilled",
+  lowStockAlertTitle: "Low stock — {p1}",
+  lowStockAlertBody: "{p1} has {p2} {p3} free{p4} (threshold {p5}). Suggested restock: {p6} {p7}.",
+  supplyStillWaitingTitle: "Still waiting — {p1}",
+  supplyStillWaitingBody: "Your items have been ready for {p1} day{p2}. Please collect them from the {p3}.",
+  supplyNotCollectedTitle: "Not collected — {p1}",
+  supplyNotCollectedBody: "{p1} has not collected the items for {p2} days; they are still on the shelf.",
+  workflowApprovalFallbackTitle: "Approval fallback — {p1}",
+  workflowApprovalFallbackBody: "{p1}: {p2}.",
+  workflowApprovedIntermediateTitle: "Request {p1} approved at level {p2}",
+  workflowApprovedIntermediateBody: "Approved so far — {p1} now waits at approval level {p2}.",
+  workflowApprovedAutoAdminTitle: "Request {p1} approved",
+  workflowApprovedAutoAdminBody: "Approved — Administration department requests need no separate Administration sign-off.",
+  workflowApprovedFinalTitle: "Request {p1} approved",
+  workflowApprovedFinalBody: "Your request has been fully approved.",
+  workflowRejectedTitle: "Request {p1} rejected",
+  workflowReturnedTitle: "Request {p1} returned",
+  workflowWithdrawnTitle: "Request {p1} withdrawn by requester",
+  workflowWithdrawnBody: "{p1} was cancelled while awaiting approval. Reason: {p2}",
+  workflowCancelledByAdminTitle: "Request {p1} cancelled by Administration",
+  workflowCancelledByAdminBody: "{p1} was cancelled. Reason: {p2}",
+  workflowEscalatedRequesterTitle: "Request {p1} escalated",
+  workflowEscalatedRequesterBody: "Your request is taking longer than usual and has been escalated.",
+  workflowUrgentSlaRequesterTitle: "Urgent request {p1} is past its SLA",
+  workflowUrgentSlaRequesterBody: "Your urgent request has waited more than {p1}h at level {p2}. {p3}",
+  workflowHeadStepPassedTitle: "Request {p1} needs approval",
+  workflowHeadStepPassedBody: "{p1}h with no decision at the head step — it passed to you as the next head",
+  procurementPricingNeededBody: "{p1}: {p2}. Set the estimates so the approval chain can be chosen.",
+  procurementPricedTitle: "Priced — {p1}",
+  procurementPricedBody: "Administration set the estimates ({p1} Ks) and sent the request into approval.",
+  procurementCategoryCorrectedTitle: "Category corrected — {p1}",
+  procurementCategoryCorrectedBody: "Administration corrected the category: {p1}. Reason: {p2}",
+  poGoodsReceivedTitle: "Goods received — {p1}",
+  poItemsArrivedTitle: "Your items arrived — {p1}",
+  poItemsArrivedBody: "The items you requested have arrived — {p1} (PO {p2}) delivered them. Administration will hand them over next.",
+  poRequestCompleteTitle: "Your request is complete — {p1}",
+  fleetAbsenceTitle: "🗓 Driver absence — {p1}",
+  fleetAbsenceBody: "{p1} is on leave {p2} on {p3}{p4}.{p5}",
+  delegationReceivedTitle: "Approval delegation received",
+  delegationReceivedBody: "{p1} delegated approvals to you from {p2} to {p3}",
   digDayTitle: "📋 <b>Day-end — trips without \"Back at Office\"</b>",
   digDayHeld: "<b>🏁 Overdue returns — close with the return km:</b>",
   digDayNoBack: "<b>🤖 Auto-closed (window ended, driver never tapped):</b>",
@@ -1488,6 +1488,105 @@ function cleanTpl(v: unknown, fallback: string): string {
   return typeof v === 'string' && v.trim() !== '' ? v : fallback;
 }
 
+/** Old auto-generated keys kept as read aliases so saved overrides survive the rename. */
+const LEGACY_DRIVER_TEMPLATE_ALIASES: Record<string, keyof DriverTemplates> = {
+  carsNtf01T: 'carAdminEditedTitle',
+  carsNtf02T: 'carAssignedRequesterTitle',
+  carsNtf03B: 'carAssignedRequesterBody',
+  carsNtf04T: 'carAssignmentChangedTitle',
+  carsNtf05T: 'carAssignedDriverTitle',
+  carsNtf06B: 'carAssignedDriverBody',
+  carsNtf07T: 'carTimeChangedTitle',
+  carsNtf08B: 'carTimeChangedBody',
+  carsNtf09T: 'carTripCompletedTitle',
+  carsNtf10B: 'carTripCompletedBody',
+  carsNtf11T: 'carManualCloseRequesterTitle',
+  carsNtf12B: 'carManualCloseRequesterBody',
+  tripRemNtf01T: 'tripStartingSoonTitle',
+  tripRemNtf02B: 'tripStartingSoonBody',
+  tripRemNtf03T: 'tripOdometerNotCapturedTitle',
+  tripRemNtf04B: 'tripOdometerNotCapturedBody',
+  tripRemNtf05T: 'tripAutoClosedAdminTitle',
+  tripRemNtf06B: 'tripAutoClosedAdminBody',
+  tripRemNtf07T: 'tripWindowEndedAdminTitle',
+  tripRemNtf08B: 'tripWindowEndedAdminBody',
+  tripRemNtf09T: 'tripStartPassedTitle',
+  tripRemNtf10T: 'tripNoVehicleAssignedTitle',
+  tripRemNtf11B: 'tripNoVehicleAssignedBody',
+  tripRemNtf12T: 'tripClosedUnservedTitle',
+  tripRemNtf13T: 'tripOdometerMissingTitle',
+  tripRemNtf14B: 'tripOdometerMissingBody',
+  tripRemNtf15T: 'tripServiceDueTitle',
+  tripRemNtf16B: 'tripServiceDueBody',
+  tripRemNtf17T: 'tripOverdueTitle',
+  tripRemNtf18B: 'tripOverdueBody',
+  tripRemNtf19T: 'tripReturnOverdueTitle',
+  tripRemNtf20B: 'tripReturnOverdueBody',
+  annNtf01T: 'announcementNotifyTitle',
+  annNtf02T: 'announcementPriorityRaisedTitle',
+  invNtf01T: 'supplyApprovedTitle',
+  invNtf02B: 'supplyApprovedBody',
+  invNtf03T: 'supplyBuyingTitle',
+  invNtf04B: 'supplyBuyingBody',
+  invNtf05T: 'supplyReadyToCollectTitle',
+  invNtf06B: 'supplyReadyToCollectBody',
+  invNtf07T: 'supplyOutOfStockTitle',
+  invNtf08B: 'supplyOutOfStockBody',
+  invNtf09T: 'supplyHandedOverTitle',
+  invNtf10B: 'supplyHandedOverBody',
+  invNtf11T: 'supplyPartlyIssuedTitle',
+  invNtf12B: 'supplyPartlyIssuedBody',
+  invNtf13T: 'supplyCollectionConfirmedTitle',
+  invNtf14B: 'supplyCollectionConfirmedBody',
+  invNtf15T: 'supplyCancelledTitle',
+  invNtf16T: 'supplyNotFulfilledTitle',
+  invNtf17T: 'lowStockAlertTitle',
+  invNtf18B: 'lowStockAlertBody',
+  invNtf19T: 'supplyStillWaitingTitle',
+  invNtf20B: 'supplyStillWaitingBody',
+  invNtf21T: 'supplyNotCollectedTitle',
+  invNtf22B: 'supplyNotCollectedBody',
+  wfNtf01T: 'workflowApprovalFallbackTitle',
+  wfNtf02B: 'workflowApprovalFallbackBody',
+  wfNtf03T: 'workflowApprovedIntermediateTitle',
+  wfNtf04B: 'workflowApprovedIntermediateBody',
+  wfNtf05T: 'workflowApprovedAutoAdminTitle',
+  wfNtf06B: 'workflowApprovedAutoAdminBody',
+  wfNtf07T: 'workflowApprovedFinalTitle',
+  wfNtf08B: 'workflowApprovedFinalBody',
+  wfNtf09T: 'workflowRejectedTitle',
+  wfNtf10T: 'workflowReturnedTitle',
+  wfNtf11T: 'workflowWithdrawnTitle',
+  wfNtf12B: 'workflowWithdrawnBody',
+  wfNtf13T: 'workflowCancelledByAdminTitle',
+  wfNtf14B: 'workflowCancelledByAdminBody',
+  wfNtf15T: 'workflowEscalatedRequesterTitle',
+  wfNtf16B: 'workflowEscalatedRequesterBody',
+  wfNtf17T: 'workflowUrgentSlaRequesterTitle',
+  wfNtf18B: 'workflowUrgentSlaRequesterBody',
+  wfNtf19T: 'workflowHeadStepPassedTitle',
+  wfNtf20B: 'workflowHeadStepPassedBody',
+  procNtf01B: 'procurementPricingNeededBody',
+  procNtf02T: 'procurementPricedTitle',
+  procNtf03B: 'procurementPricedBody',
+  procNtf04T: 'procurementCategoryCorrectedTitle',
+  procNtf05B: 'procurementCategoryCorrectedBody',
+  poNtf01T: 'poGoodsReceivedTitle',
+  poNtf02T: 'poItemsArrivedTitle',
+  poNtf03B: 'poItemsArrivedBody',
+  poNtf04T: 'poRequestCompleteTitle',
+  fleetNtf01T: 'fleetAbsenceTitle',
+  fleetNtf02B: 'fleetAbsenceBody',
+  delegNtf01T: 'delegationReceivedTitle',
+  delegNtf02B: 'delegationReceivedBody',
+};
+function legacyAliasFor(key: keyof DriverTemplates): string | null {
+  for (const [oldKey, newKey] of Object.entries(LEGACY_DRIVER_TEMPLATE_ALIASES)) {
+    if (newKey === key) return oldKey;
+  }
+  return null;
+}
+
 /** Merge a saved/stored template set over the defaults (missing/blank -> default). */
 /** Fold the old refusal wording under the driver wording, field by field.
  * The old row was edited in Settings -> Telegram before the move. A field set
@@ -1498,6 +1597,9 @@ export function mergeLegacyRefusal(current: Partial<DriverTemplates> | null | un
   const pick = (key: keyof DriverTemplates): string => {
     const cur = current?.[key];
     if (typeof cur === 'string' && cur.trim() !== '') return cur;
+    const alias = legacyAliasFor(key);
+    const savedOld = alias ? (current as Record<string, unknown> | null | undefined)?.[alias] : undefined;
+    if (typeof savedOld === 'string' && savedOld.trim() !== '') return savedOld;
     const old = legacy?.[key];
     return typeof old === 'string' && old.trim() !== '' ? old : DEFAULT_DRIVER_TEMPLATES[key];
   };
@@ -1509,8 +1611,15 @@ export function mergeLegacyRefusal(current: Partial<DriverTemplates> | null | un
 
 export function normalizeDriverTemplates(input: Partial<DriverTemplates> | null | undefined): DriverTemplates {
   const out = { ...DEFAULT_DRIVER_TEMPLATES };
+  const raw = input as Record<string, unknown> | null | undefined;
   for (const key of Object.keys(DEFAULT_DRIVER_TEMPLATES) as Array<keyof DriverTemplates>) {
-    out[key] = cleanTpl(input?.[key], DEFAULT_DRIVER_TEMPLATES[key]);
+    let val = input?.[key];
+    if (typeof val !== 'string' || val.trim() === '') {
+      const alias = legacyAliasFor(key);
+      const oldVal = alias ? raw?.[alias] : undefined;
+      if (typeof oldVal === 'string' && oldVal.trim() !== '') val = oldVal as never;
+    }
+    out[key] = cleanTpl(val, DEFAULT_DRIVER_TEMPLATES[key]);
   }
   return out;
 }
@@ -1519,8 +1628,14 @@ export function normalizeDriverTemplates(input: Partial<DriverTemplates> | null 
  *  reset or a default-valued save pins nothing and later built-in changes flow. */
 export function stripDefaultDriverTemplates(input: Partial<DriverTemplates> | null | undefined): Partial<DriverTemplates> {
   const out: Partial<DriverTemplates> = {};
+  const raw = input as Record<string, unknown> | null | undefined;
   for (const key of Object.keys(DEFAULT_DRIVER_TEMPLATES) as Array<keyof DriverTemplates>) {
-    const v = input?.[key];
+    let v = input?.[key];
+    if (typeof v !== 'string' || v.trim() === '') {
+      const alias = legacyAliasFor(key);
+      const oldVal = alias ? raw?.[alias] : undefined;
+      if (typeof oldVal === 'string') v = oldVal as never;
+    }
     if (typeof v === 'string' && v !== DEFAULT_DRIVER_TEMPLATES[key]) out[key] = v;
   }
   return out;

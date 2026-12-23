@@ -15,6 +15,7 @@ export class DelegationsService {
   ) {}
 
   async create(dto: { toUserId: string; startAt: string; endAt: string; reason?: string; overrideOverlap?: boolean }, actor: Actor) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const startAt = new Date(dto.startAt);
     const endAt = new Date(dto.endAt);
     if (Number.isNaN(startAt.getTime()) || Number.isNaN(endAt.getTime())) {
@@ -51,8 +52,8 @@ export class DelegationsService {
     await this.notifications.notify({
       userId: dto.toUserId,
       type: 'DELEGATED',
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).delegNtf01T, {  }) ,
-      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).delegNtf02B, { p1: actor.username, p2: startAt.toISOString(), p3: endAt.toISOString() }) ,
+      title:  fillTemplate(ntpl.delegationReceivedTitle, {  }) ,
+      body:  fillTemplate(ntpl.delegationReceivedBody, { p1: actor.username, p2: startAt.toISOString(), p3: endAt.toISOString() }) ,
     });
 
     await this.audit.log({

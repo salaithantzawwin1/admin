@@ -588,11 +588,12 @@ export class InventoryService {
    * items and moves them through buying → ready for pickup → handed over.
    */
   async onApproved(requestId: string) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const doc = await this.supplyDoc(requestId);
     await this.notifications.notify({
       userId: doc.requesterId, type: 'APPROVED',
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf01T, { p1: doc.docNumber }) ,
-      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf02B, {  }) ,
+      title:  fillTemplate(ntpl.supplyApprovedTitle, { p1: doc.docNumber }) ,
+      body:  fillTemplate(ntpl.supplyApprovedBody, {  }) ,
       link: `/requests/${requestId}`, requestId,
     });
   }
@@ -602,6 +603,7 @@ export class InventoryService {
    * ("today / tomorrow"), and an optional note carries the supplier or PO number.
    */
   async startPurchasing(requestId: string, data: { expectedReadyOn: string; note?: string }, actor: Actor) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const expected = new Date(data.expectedReadyOn);
     if (Number.isNaN(expected.getTime())) throw new BadRequestException('Choose the day the items will be ready');
     const doc = await this.supplyDoc(requestId);
@@ -632,8 +634,8 @@ export class InventoryService {
     });
     await this.notifications.notify({
       userId: doc.requesterId, type: 'SUPPLY_PURCHASING',
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf03T, { p1: doc.docNumber }) ,
-      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf04B, { p1: this.dayText(expected) }) ,
+      title:  fillTemplate(ntpl.supplyBuyingTitle, { p1: doc.docNumber }) ,
+      body:  fillTemplate(ntpl.supplyBuyingBody, { p1: this.dayText(expected) }) ,
       link: `/requests/${requestId}`, requestId,
     });
     return { status: 'PURCHASING', expectedReadyOn: expected };
@@ -641,6 +643,7 @@ export class InventoryService {
 
   /** Buying → on the shelf. No stock moves yet; collection still has to happen. */
   async markReady(requestId: string, actor: Actor) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const doc = await this.supplyDoc(requestId);
     const supply = doc.supplyRequest!;
     if (!['PENDING', 'PURCHASING', 'PARTIAL'].includes(supply.status)) {
@@ -661,8 +664,8 @@ export class InventoryService {
     });
     await this.notifications.notify({
       userId: doc.requesterId, type: 'SUPPLY_READY_FOR_PICKUP',
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf05T, { p1: doc.docNumber }) ,
-      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf06B, { p1: await this.storeName() }) ,
+      title:  fillTemplate(ntpl.supplyReadyToCollectTitle, { p1: doc.docNumber }) ,
+      body:  fillTemplate(ntpl.supplyReadyToCollectBody, { p1: await this.storeName() }) ,
       link: `/requests/${requestId}`, requestId,
     });
     return { status: 'READY_FOR_PICKUP', readyAt: now };
@@ -679,6 +682,7 @@ export class InventoryService {
     actor: Actor,
     opts: { partial?: boolean; receivedByName?: string; overrideReserved?: boolean } = {},
   ) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const doc = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
       include: {
@@ -813,23 +817,23 @@ export class InventoryService {
     if (result.shortages.length > 0) {
       await this.notifications.notify({
         userId: doc.requesterId, type: 'RETURNED' as never,
-        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf07T, { p1: doc.docNumber }) ,
-        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf08B, { p1: result.shortages.map((s) => `${s.code} (need ${s.requested}, have ${s.available})`).join(', ') }) ,
+        title:  fillTemplate(ntpl.supplyOutOfStockTitle, { p1: doc.docNumber }) ,
+        body:  fillTemplate(ntpl.supplyOutOfStockBody, { p1: result.shortages.map((s) => `${s.code} (need ${s.requested}, have ${s.available})`).join(', ') }) ,
         link: `/requests/${doc.id}`, requestId: doc.id,
       });
     } else if (result.newStatus === 'FULFILLED') {
       await this.notifications.notify({
         userId: doc.requesterId, type: 'TRIP_COMPLETED' as never,
-        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf09T, { p1: doc.docNumber }) ,
-        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf10B, {  }) ,
+        title:  fillTemplate(ntpl.supplyHandedOverTitle, { p1: doc.docNumber }) ,
+        body:  fillTemplate(ntpl.supplyHandedOverBody, {  }) ,
         link: `/requests/${doc.id}`, requestId: doc.id,
       });
     } else {
       // mixed sourcing — part of the basket left the shelf, the rest is bought
       await this.notifications.notify({
         userId: doc.requesterId, type: 'SUPPLY_PURCHASING',
-        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf11T, { p1: doc.docNumber }) ,
-        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf12B, {  }) ,
+        title:  fillTemplate(ntpl.supplyPartlyIssuedTitle, { p1: doc.docNumber }) ,
+        body:  fillTemplate(ntpl.supplyPartlyIssuedBody, {  }) ,
         link: `/requests/${doc.id}`, requestId: doc.id,
       });
     }
@@ -863,6 +867,7 @@ export class InventoryService {
    * record, so a later "I never received them" has an answer.
    */
   async confirmReceipt(requestId: string, actor: Actor) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const doc = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
       include: { supplyRequest: true, requester: { select: { fullName: true, username: true } } },
@@ -891,8 +896,8 @@ export class InventoryService {
     const managers = await this.permissions.usersWithPermissions(['inventory.manage']);
     await this.notifications.notifyMany(managers, {
       type: 'SUPPLY_COLLECTED',
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf13T, { p1: doc.docNumber }) ,
-      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf14B, { p1: doc.requester.fullName ?? doc.requester.username }) ,
+      title:  fillTemplate(ntpl.supplyCollectionConfirmedTitle, { p1: doc.docNumber }) ,
+      body:  fillTemplate(ntpl.supplyCollectionConfirmedBody, { p1: doc.requester.fullName ?? doc.requester.username }) ,
       link: `/requests/${doc.id}`, requestId: doc.id,
     });
     return { success: true, receivedConfirmedAt: now };
@@ -956,6 +961,7 @@ export class InventoryService {
    * (FULFILLED lines) is left intact; only still-pending lines are closed.
    */
   async adminCancelSupply(requestId: string, reason: string | undefined, actor: Actor) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const doc = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
       include: { supplyRequest: true },
@@ -992,14 +998,15 @@ export class InventoryService {
     });
     await this.notifications.notify({
       userId: doc.requesterId, type: 'CANCELLED',
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf15T, { p1: doc.docNumber }) ,
-      body: reason || (await resolveDriverTemplates(this.notifications)).invCancelDefaultBody,
+      title:  fillTemplate(ntpl.supplyCancelledTitle, { p1: doc.docNumber }) ,
+      body: reason || ntpl.invCancelDefaultBody,
       link: `/requests/${requestId}`, requestId,
     });
     return { success: true };
   }
 
   async rejectFulfillment(requestId: string, reason: string | undefined, actor: Actor) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const doc = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
       include: { supplyRequest: true },
@@ -1028,8 +1035,8 @@ export class InventoryService {
     });
     await this.notifications.notify({
       userId: doc.requesterId, type: 'REJECTED',
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf16T, { p1: doc.docNumber }) ,
-      body: reason || (await resolveDriverTemplates(this.notifications)).invNotFulfilledDefaultBody,
+      title:  fillTemplate(ntpl.supplyNotFulfilledTitle, { p1: doc.docNumber }) ,
+      body: reason || ntpl.invNotFulfilledDefaultBody,
       link: `/requests/${doc.id}`, requestId: doc.id,
     });
     await this.audit.log({
@@ -1503,6 +1510,7 @@ export class InventoryService {
 
   /** Notify Administration when items drop to/below threshold (idempotent per state change). */
   async alertLowStock(actor?: Actor) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const items = await this.lowStock();
     let sent = 0;
     if (items.length > 0) {
@@ -1517,8 +1525,8 @@ export class InventoryService {
         const suggested = item.minStock * 3 - item.available;
         await this.notifications.notifyMany(admins, {
           type: 'LOW_STOCK',
-          title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf17T, { p1: item.name }) ,
-          body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf18B, { p1: item.code, p2: item.available, p3: item.unit, p4: item.reserved > 0 ? ` (${item.balance} on shelf, ${item.reserved} reserved for approved requests)` : '', p5: item.minStock, p6: Math.max(suggested, item.minStock), p7: item.unit }) ,
+          title:  fillTemplate(ntpl.lowStockAlertTitle, { p1: item.name }) ,
+          body:  fillTemplate(ntpl.lowStockAlertBody, { p1: item.code, p2: item.available, p3: item.unit, p4: item.reserved > 0 ? ` (${item.balance} on shelf, ${item.reserved} reserved for approved requests)` : '', p5: item.minStock, p6: Math.max(suggested, item.minStock), p7: item.unit }) ,
           link: '/inventory',
         });
         sent++;
@@ -1621,6 +1629,7 @@ export class InventoryService {
    * Idempotent per day so a cron rerun never spams.
    */
   async remindStalePickups(staleDays = 3, escalateDays = 7) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const now = Date.now();
     const stale = await this.prisma.officeSupplyRequest.findMany({
       where: { status: 'READY_FOR_PICKUP', readyAt: { lte: new Date(now - staleDays * 24 * 3600 * 1000) } },
@@ -1644,15 +1653,15 @@ export class InventoryService {
       const days = Math.floor((now - (s.readyAt?.getTime() ?? now)) / (24 * 3600 * 1000));
       await this.notifications.notify({
         userId: request.requesterId, type: 'SUPPLY_PICKUP_REMINDER',
-        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf19T, { p1: request.docNumber }) ,
-        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf20B, { p1: days, p2: days === 1 ? '' : 's', p3: store }) ,
+        title:  fillTemplate(ntpl.supplyStillWaitingTitle, { p1: request.docNumber }) ,
+        body:  fillTemplate(ntpl.supplyStillWaitingBody, { p1: days, p2: days === 1 ? '' : 's', p3: store }) ,
         link: `/requests/${request.id}`, requestId: request.id,
       });
       if (days >= escalateDays && managers.length > 0) {
         await this.notifications.notifyMany(managers, {
           type: 'SUPPLY_PICKUP_REMINDER',
-          title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf21T, { p1: request.docNumber }) ,
-          body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf22B, { p1: request.requester?.fullName ?? 'The requester', p2: days }) ,
+          title:  fillTemplate(ntpl.supplyNotCollectedTitle, { p1: request.docNumber }) ,
+          body:  fillTemplate(ntpl.supplyNotCollectedBody, { p1: request.requester?.fullName ?? 'The requester', p2: days }) ,
           link: '/inventory?tab=management', requestId: request.id,
         });
       }

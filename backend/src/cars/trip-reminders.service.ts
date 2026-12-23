@@ -42,6 +42,7 @@ export class TripRemindersService {
 
   /** Send TRIP_REMINDER for APPROVED/IN_PROGRESS car requests starting within the next 24h. */
   async runOnce(): Promise<number> {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const now = new Date();
     const in24h = new Date(now.getTime() + 24 * 3600 * 1000);
 
@@ -74,8 +75,8 @@ export class TripRemindersService {
       await this.notifications.notify({
         userId: trip.request.requesterId,
         type: REMINDER_TYPE,
-        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf01T, { p1: isSameDay ? 'Today' : 'Tomorrow', p2: trip.request.docNumber }) ,
-        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf02B, { p1: trip.vehicle?.vehicleNo ?? '', p2: trip.vehicle?.brandModel ?? '', p3: trip.driver ? ` with driver ${trip.driver.name}` : '', p4: yangonShort(trip.startDate) }) ,
+        title:  fillTemplate(ntpl.tripStartingSoonTitle, { p1: isSameDay ? 'Today' : 'Tomorrow', p2: trip.request.docNumber }) ,
+        body:  fillTemplate(ntpl.tripStartingSoonBody, { p1: trip.vehicle?.vehicleNo ?? '', p2: trip.vehicle?.brandModel ?? '', p3: trip.driver ? ` with driver ${trip.driver.name}` : '', p4: yangonShort(trip.startDate) }) ,
         link: `/requests/${trip.requestId}`,
         requestId: trip.requestId,
       });
@@ -175,6 +176,7 @@ export class TripRemindersService {
    */
   @Cron('0 20 * * * *') // hourly, just after escalateOverdueRunning
   async escalateStalledCapture(): Promise<number> {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     let rows: any[] = [];
     try {
       rows = await this.prisma.carAssignment.findMany({
@@ -222,8 +224,8 @@ export class TripRemindersService {
       const doc = row.request.docNumber;
       await this.notifications.notifyMany(adminIds, {
         type: 'ESCALATED' as never,
-        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf03T, { p1: doc }) ,
-        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf04B, { p1: row.driver?.name ?? 'The driver', p2: waited, p3: row.vehicle?.vehicleNo ?? 'The car' }) ,
+        title:  fillTemplate(ntpl.tripOdometerNotCapturedTitle, { p1: doc }) ,
+        body:  fillTemplate(ntpl.tripOdometerNotCapturedBody, { p1: row.driver?.name ?? 'The driver', p2: waited, p3: row.vehicle?.vehicleNo ?? 'The car' }) ,
         link: `/requests/${row.requestId}`,
         requestId: row.requestId,
       });
@@ -252,6 +254,7 @@ export class TripRemindersService {
    */
   @Cron('0 */30 * * * *') // same cadence as releaseExpired — every 30 min
   async escalateUnacknowledged() {
+    const ntpl = await resolveDriverTemplates(this.telegram);
     try {
       const now = new Date();
       // window started 15+ min ago and ends in the future (still relevant), or
@@ -286,7 +289,7 @@ export class TripRemindersService {
 
         // 1) driver nudge — direct Telegram message to the driver's chat
         if (a.driver.telegramChatId) {
-          const tpl = await resolveDriverTemplates(this.telegram);
+          const tpl = ntpl;
           await this.telegram.sendRaw(
             a.driver.telegramChatId,
             fillTemplate(tpl.reminderNoted, {
@@ -311,7 +314,7 @@ export class TripRemindersService {
 
         // RBAC-native: whoever can assign cars/trips gets the no-ack escalation
         const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
-        const escTpl = await resolveDriverTemplates(this.notifications);
+        const escTpl = ntpl;
         const title = fillTemplate(escTpl.tripEscalatedTitle, { doc: a.request.docNumber });
         const body = fillTemplate(escTpl.tripEscalatedBody, {
           driver: a.driver.name, when, vehicle: a.vehicle?.vehicleNo ?? '—',
@@ -363,6 +366,7 @@ export class TripRemindersService {
    */
   @Cron('0 */30 * * * *')
   async releaseExpired() {
+    const ntpl = await resolveDriverTemplates(this.telegram);
     const now = new Date();
     // Late-return buffer: a driver who finishes the ride a few minutes after the
     // planned end taps Noted/Ready/Back on his phone. Releasing exactly on the
@@ -515,7 +519,7 @@ export class TripRemindersService {
             newValue: { reason: 'Window ended without "Back at Office" — auto-closed', auto: true },
           },
         }).catch(() => undefined);
-        const autoTpl = await resolveDriverTemplates(this.telegram);
+        const autoTpl = ntpl;
         const autoTitle = fillTemplate(autoTpl.tripCompletedTitle, { doc: a.request.docNumber });
         const autoBody = autoTpl.tripAutoCompletedBody;
         await this.prisma.notification.create({
@@ -538,8 +542,8 @@ export class TripRemindersService {
           const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
           await this.notifications.notifyMany(adminIds.filter((id) => id !== a.request.requesterId), {
             type: 'TRIP_COMPLETED' as never,
-            title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf05T, { p1: a.request.docNumber }) ,
-            body:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf06B, { p1: a.driver?.name ?? 'The driver', p2: a.vehicle?.vehicleNo ?? 'the vehicle' }) ,
+            title:  fillTemplate(ntpl.tripAutoClosedAdminTitle, { p1: a.request.docNumber }) ,
+            body:  fillTemplate(ntpl.tripAutoClosedAdminBody, { p1: a.driver?.name ?? 'The driver', p2: a.vehicle?.vehicleNo ?? 'the vehicle' }) ,
             link: `/requests/${a.requestId}`,
             requestId: a.requestId,
           });
@@ -574,8 +578,8 @@ export class TripRemindersService {
           const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
           await this.notifications.notifyMany(adminIds.filter((id) => id !== a.request.requesterId), {
             type: 'TRIP_COMPLETED' as never,
-            title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf07T, { p1: a.request.docNumber }) ,
-            body:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf08B, { p1: a.vehicle?.vehicleNo ?? 'The vehicle', p2: a.driver?.name ?? 'the driver' }) ,
+            title:  fillTemplate(ntpl.tripWindowEndedAdminTitle, { p1: a.request.docNumber }) ,
+            body:  fillTemplate(ntpl.tripWindowEndedAdminBody, { p1: a.vehicle?.vehicleNo ?? 'The vehicle', p2: a.driver?.name ?? 'the driver' }) ,
             link: `/requests/${a.requestId}`,
             requestId: a.requestId,
           });
@@ -784,6 +788,7 @@ export class TripRemindersService {
    */
   @Cron('0 */5 * * * *') // every 5 min — "immediately" from the requester's side
   async startPassedNudge() {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     try {
       const now = new Date();
       const overdue = await this.prisma.carRequest.findMany({
@@ -816,14 +821,14 @@ export class TripRemindersService {
         });
         if (!existing) {
           const pending = r.request.status !== 'APPROVED';
-          const spTpl = await resolveDriverTemplates(this.notifications);
+          const spTpl = ntpl;
           const body = pending
             ? fillTemplate(spTpl.tripStartPassedBodyPending, { when })
             : fillTemplate(spTpl.tripStartPassedBodyApproved, { when });
           await this.notifications.notify({
             userId: r.request.requesterId,
             type: 'START_PASSED' as never,
-            title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf09T, { p1: r.request.docNumber }) ,
+            title:  fillTemplate(ntpl.tripStartPassedTitle, { p1: r.request.docNumber }) ,
             body,
             link: `/requests/${r.request.id}`,
             requestId: r.request.id,
@@ -847,8 +852,8 @@ export class TripRemindersService {
             if (admins.length > 0) {
               await this.notifications.notifyMany(admins, {
                 type: 'ADMIN_UNASSIGNED' as never,
-                title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf10T, { p1: r.request.docNumber }) ,
-                body:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf11B, { p1: when }) ,
+                title:  fillTemplate(ntpl.tripNoVehicleAssignedTitle, { p1: r.request.docNumber }) ,
+                body:  fillTemplate(ntpl.tripNoVehicleAssignedBody, { p1: when }) ,
                 link: '/car-requests',
                 requestId: r.request.id,
               });
@@ -878,6 +883,7 @@ export class TripRemindersService {
   // (CAR-202610-0007). Same 24h rule, just a cadence that survives reboots.
   @Cron('0 */5 * * * *') // every 5 min — a dead window must leave the queue promptly
   async expireStaleRequests() {
+    const ntpl = await resolveDriverTemplates(this.telegram);
     try {
       const cutoff = new Date(Date.now() - STALE_AFTER_MS);
       const stale = await this.prisma.requestDocument.findMany({
@@ -920,26 +926,26 @@ export class TripRemindersService {
           data: {
             userId: r.requesterId,
             type: 'CANCELLED' as never,
-            title: fillTemplate((await resolveDriverTemplates(this.telegram)).tripExpiredTitle, { doc: r.docNumber }),
+            title: fillTemplate(ntpl.tripExpiredTitle, { doc: r.docNumber }),
             body: everAssigned
-              ? (await resolveDriverTemplates(this.telegram)).tripExpiredBodyAssigned
-              : (await resolveDriverTemplates(this.telegram)).tripExpiredBodyNoCar,
+              ? ntpl.tripExpiredBodyAssigned
+              : ntpl.tripExpiredBodyNoCar,
             link: `/requests/${r.id}`,
             requestId: r.id,
           },
         }).catch(() => undefined);
         await this.telegram
-          .mirrorToUser(r.requesterId, fillTemplate((await resolveDriverTemplates(this.telegram)).tripExpiredMirrorTitle, { doc: r.docNumber }), (await resolveDriverTemplates(this.telegram)).tripExpiredMirrorBody, `/requests/${r.id}`, 'CANCELLED')
+          .mirrorToUser(r.requesterId, fillTemplate(ntpl.tripExpiredMirrorTitle, { doc: r.docNumber }), ntpl.tripExpiredMirrorBody, `/requests/${r.id}`, 'CANCELLED')
           .catch(() => undefined);
         // Administration learns too: an unserved window is a dispatch miss to review
         try {
           const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
           await this.notifications.notifyMany(adminIds.filter((id) => id !== r.requesterId), {
             type: 'CANCELLED' as never,
-            title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf12T, { p1: r.docNumber }) ,
+            title:  fillTemplate(ntpl.tripClosedUnservedTitle, { p1: r.docNumber }) ,
             body: everAssigned
-              ? (await resolveDriverTemplates(this.notifications)).tripExpiredAdminBodyAssigned
-              : (await resolveDriverTemplates(this.notifications)).tripExpiredAdminBodyNoCar,
+              ? ntpl.tripExpiredAdminBodyAssigned
+              : ntpl.tripExpiredAdminBodyNoCar,
             link: `/requests/${r.id}`,
             requestId: r.id,
           });
@@ -965,6 +971,7 @@ export class TripRemindersService {
    */
   @Cron('0 */15 * * * *') // every 15 min at :00/:15/:30/:45 — the tick just before the T-15 point
   async endingSoonNudge() {
+    const ntpl = await resolveDriverTemplates(this.telegram);
     try {
       const now = new Date();
       const soon = new Date(now.getTime() + 15 * 60 * 1000);
@@ -996,13 +1003,13 @@ export class TripRemindersService {
           data: {
             userId: a.request.requesterId,
             type: 'WINDOW_ENDING' as never,
-            title: fillTemplate((await resolveDriverTemplates(this.telegram)).windowEndingRequesterTitle, { doc: a.request.docNumber }),
-            body: fillTemplate((await resolveDriverTemplates(this.telegram)).windowEndingRequesterBody, { when }),
+            title: fillTemplate(ntpl.windowEndingRequesterTitle, { doc: a.request.docNumber }),
+            body: fillTemplate(ntpl.windowEndingRequesterBody, { when }),
             link: `/requests/${a.request.id}`,
             requestId: a.request.id,
           },
         }).catch(() => undefined);
-        const driverMsg = fillTemplate((await resolveDriverTemplates(this.telegram)).reminderWindowEndingDriver, {
+        const driverMsg = fillTemplate(ntpl.reminderWindowEndingDriver, {
           doc: escapeHtml(a.request.docNumber),
           when: escapeHtml(when),
         });
@@ -1017,8 +1024,8 @@ export class TripRemindersService {
               data: {
                 userId: uid,
                 type: 'WINDOW_ENDING' as never,
-                title: fillTemplate((await resolveDriverTemplates(this.telegram)).reminderWindowEndingAdminTitle, { doc: a.request.docNumber }),
-                body: fillTemplate((await resolveDriverTemplates(this.telegram)).reminderWindowEndingAdminBody, { when }),
+                title: fillTemplate(ntpl.reminderWindowEndingAdminTitle, { doc: a.request.docNumber }),
+                body: fillTemplate(ntpl.reminderWindowEndingAdminBody, { when }),
                 link: `/requests/${a.request.id}`,
                 requestId: a.request.id,
               },
@@ -1041,6 +1048,7 @@ export class TripRemindersService {
    */
   @Cron('0 20 * * * *') // hourly at :20 — quiet, and after the shift's rush
   async odometerMissingNudge() {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     try {
       const now = new Date();
       const old = new Date(now.getTime() - 2 * 3600 * 1000); // give the driver time to send it
@@ -1085,8 +1093,8 @@ export class TripRemindersService {
         if (adminIds.length > 0) {
           await this.notifications.notifyMany(adminIds, {
             type: REMINDER_TYPE as never,
-            title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf13T, { p1: a.request.docNumber }) ,
-            body:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf14B, { p1: a.vehicle?.vehicleNo ?? 'The vehicle', p2: a.driver?.name ? ` (${a.driver.name})` : '', p3: missing.join(' and ') }) ,
+            title:  fillTemplate(ntpl.tripOdometerMissingTitle, { p1: a.request.docNumber }) ,
+            body:  fillTemplate(ntpl.tripOdometerMissingBody, { p1: a.vehicle?.vehicleNo ?? 'The vehicle', p2: a.driver?.name ? ` (${a.driver.name})` : '', p3: missing.join(' and ') }) ,
             link: `/requests/${a.request.id}`,
             requestId: a.request.id,
           }).catch(() => undefined);
@@ -1513,6 +1521,7 @@ export class TripRemindersService {
    */
   @Cron('0 0 9 * * *')
   async serviceDueNudge() {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     try {
       const vehicles = await this.prisma.vehicle.findMany({
         where: { serviceIntervalKm: { not: null }, lastServiceKm: { not: null } },
@@ -1531,8 +1540,8 @@ export class TripRemindersService {
         const sinceServiceKm = v.currentMileage - (v.lastServiceKm as number);
         await this.notifications.notifyMany(userIds, {
           type: 'VEHICLE_SERVICE_DUE' as never,
-          title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf15T, { p1: v.vehicleNo }) ,
-          body:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf16B, { p1: sinceServiceKm.toLocaleString(), p2: (v.serviceIntervalKm as number).toLocaleString() }) ,
+          title:  fillTemplate(ntpl.tripServiceDueTitle, { p1: v.vehicleNo }) ,
+          body:  fillTemplate(ntpl.tripServiceDueBody, { p1: sinceServiceKm.toLocaleString(), p2: (v.serviceIntervalKm as number).toLocaleString() }) ,
           link: '/fleet',
         });
       }
@@ -1566,6 +1575,7 @@ export class TripRemindersService {
    */
   @Cron('0 15 * * * *') // hourly at :15
   async escalateOverdueRunning() {
+    const ntpl = await resolveDriverTemplates(this.telegram);
     try {
       const now = new Date();
       const overdue = await this.prisma.carAssignment.findMany({
@@ -1606,7 +1616,7 @@ export class TripRemindersService {
         if (nudgeDriver && driverChat) {
           await this.telegram.sendRaw(
             driverChat,
-            fillTemplate((await resolveDriverTemplates(this.telegram)).reminderOverdueDriver, {
+            fillTemplate(ntpl.reminderOverdueDriver, {
               doc: escapeHtml(a.request.docNumber),
               when: escapeHtml(when),
               mins: overMins,
@@ -1628,8 +1638,8 @@ export class TripRemindersService {
           const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
           await this.notifications.notifyMany(adminIds, {
             type: 'ESCALATED' as never,
-            title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf17T, { p1: a.request.docNumber }) ,
-            body:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf18B, { p1: a.driver?.name ?? 'The driver', p2: overMins, p3: when, p4: a.vehicle?.vehicleNo ?? '—', p5: nudgeDriver ? ' — driver was nudged on Telegram' : a.driver?.telegramChatId ? ' — nudges stopped after 24 h, call the driver' : ' — driver has no Telegram, call them' }) ,
+            title:  fillTemplate(ntpl.tripOverdueTitle, { p1: a.request.docNumber }) ,
+            body:  fillTemplate(ntpl.tripOverdueBody, { p1: a.driver?.name ?? 'The driver', p2: overMins, p3: when, p4: a.vehicle?.vehicleNo ?? '—', p5: nudgeDriver ? ' — driver was nudged on Telegram' : a.driver?.telegramChatId ? ' — nudges stopped after 24 h, call the driver' : ' — driver has no Telegram, call them' }) ,
             link: `/requests/${a.requestId}`,
             requestId: a.requestId,
           });
@@ -1660,8 +1670,8 @@ export class TripRemindersService {
         const adminsHeld = await this.permissions.usersWithPermissions(['cars.assign']);
         await this.notifications.notifyMany(adminsHeld, {
           type: 'ESCALATED' as never,
-          title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf19T, { p1: a.request.docNumber, p2: Math.floor(overMins / 60), p3: overMins % 60 }) ,
-          body:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf20B, { p1: a.driver?.name ?? 'The driver', p2: a.vehicle?.vehicleNo ?? 'The vehicle' }) ,
+          title:  fillTemplate(ntpl.tripReturnOverdueTitle, { p1: a.request.docNumber, p2: Math.floor(overMins / 60), p3: overMins % 60 }) ,
+          body:  fillTemplate(ntpl.tripReturnOverdueBody, { p1: a.driver?.name ?? 'The driver', p2: a.vehicle?.vehicleNo ?? 'The vehicle' }) ,
           link: `/requests/${a.requestId}`,
           requestId: a.requestId,
         });

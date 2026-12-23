@@ -11,7 +11,7 @@
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal } from '../src/settings/driver-templates';
+import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal, stripDefaultDriverTemplates } from '../src/settings/driver-templates';
 import { fillTemplate } from '../src/settings/odo-reject-templates';
 import { TelegramConfigService } from '../src/settings/telegram-config.service';
 
@@ -245,6 +245,32 @@ async function main() {
     assert.ok(ferry.includes('ferryStartedTitle') && ferry.includes('ferryStartedBody'), 'ferry started notice editable');
     const dto = fs.readFileSync(path.join(dir, 'settings', 'settings.controller.ts'), 'utf8');
     for (const k of ['assignNoPerm','etaSavedCard','tgTestMessage','meetRoomCard','announcementAlbumCaption']) assert.ok(dto.includes(k + '?:'), 'DTO field ' + k);
+  });
+
+  await test('semantic keys replace auto-generated Ntf keys and legacy aliases still load/save', () => {
+    const t: any = DEFAULT_DRIVER_TEMPLATES;
+    assert.strictEqual(typeof t.carAdminEditedTitle, 'string');
+    assert.strictEqual(typeof t.tripStartingSoonTitle, 'string');
+    assert.strictEqual(typeof t.supplyApprovedTitle, 'string');
+    assert.strictEqual(typeof t.workflowApprovedFinalTitle, 'string');
+    assert.strictEqual(typeof t.poRequestCompleteTitle, 'string');
+    const oldKey = 'carsNtf01T';
+    assert.strictEqual(oldKey in t, false, 'no auto-named key in defaults');
+    const n = normalizeDriverTemplates({ [oldKey]: 'LEGACY-CAR-TITLE' } as any);
+    assert.strictEqual(n.carAdminEditedTitle, 'LEGACY-CAR-TITLE', 'normalize maps legacy key');
+    const m = mergeLegacyRefusal({ [oldKey]: 'LEGACY-MERGED' } as any, null);
+    assert.strictEqual(m.carAdminEditedTitle, 'LEGACY-MERGED', 'merge maps legacy key');
+    const stripped = stripDefaultDriverTemplates({ [oldKey]: 'LEGACY-STRIPPED' } as any);
+    assert.strictEqual(stripped.carAdminEditedTitle, 'LEGACY-STRIPPED', 'strip migrates legacy key');
+    assert.strictEqual(oldKey in stripped, false, 'legacy key not written back');
+    const dir = path.join(__dirname, '..', 'src');
+    const feSrc = process.env.FE_SRC || path.join(__dirname, '..', '..', 'frontend', 'src');
+    const dto = fs.readFileSync(path.join(dir, 'settings', 'settings.controller.ts'), 'utf8');
+    assert.ok(dto.includes('carAdminEditedTitle?:'), 'DTO exposes semantic key');
+    assert.ok(!/\b(?:cars|tripRem|inv|wf|proc|po|fleet|deleg|ann)Ntf\d+[TB]\b/.test(dto), 'no auto-named DTO fields');
+    const settings = fs.readFileSync(path.join(feSrc, 'pages', 'Settings.tsx'), 'utf8');
+    assert.ok(settings.includes('carAdminEditedTitle') && settings.includes('Cars: Admin edited request'), 'Settings shows semantic key and readable label');
+    assert.ok(!/\b(?:cars|tripRem|inv|wf|proc|po|fleet|deleg|ann)Ntf\d+[TB]\b/.test(settings), 'no auto-named Settings fields');
   });
 
   console.log(`\ntelegram-driver-messages-templates: ${passed} passed`);

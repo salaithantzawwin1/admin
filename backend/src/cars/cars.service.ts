@@ -542,7 +542,7 @@ export class CarsService {
       const updTpl = await resolveDriverTemplates(this.notifications);
       await this.notifications.notify({
         userId: request.requesterId, type: 'CAR_ADMIN_EDITED' as never,
-        title:  fillTemplate(updTpl.carsNtf01T, { p1: request.docNumber }) ,
+        title:  fillTemplate(updTpl.carAdminEditedTitle, { p1: request.docNumber }) ,
         body: changes.map((c) => fillTemplate(updTpl.carsUpdatedItem, { field: c.field, from: c.from, to: c.to })).join(' · '),
         link: `/requests/${requestId}`, requestId,
       }).catch(() => undefined);
@@ -1203,6 +1203,7 @@ export class CarsService {
    *  (convoy mode) — the overlap/driver-busy guards deliberately step aside, but
    *  maintenance/out-of-service vehicles and planned-absent drivers still block. */
   async assign(requestId: string, data: { vehicleId: string; driverId?: string; share?: boolean; tripInstruction?: string }, actor: Actor) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
       include: { carRequest: { include: { assignment: true } } },
@@ -1482,9 +1483,9 @@ export class CarsService {
     await this.notifications.notify({
       userId: request.requesterId,
       type: 'CAR_ASSIGNED',
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf02T, { p1: request.docNumber }) ,
+      title:  fillTemplate(ntpl.carAssignedRequesterTitle, { p1: request.docNumber }) ,
       // shared-trip riders are told up front: one car, other riders, same window
-      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf03B, { p1: vehicle.vehicleNo, p2: vehicle.brandModel, p3: driver?.name ? ` — Driver ${driver.name}` : '', p4: share ? ' Note: this is a SHARED trip — you ride the same car as another request in this window.' : '' }) ,
+      body:  fillTemplate(ntpl.carAssignedRequesterBody, { p1: vehicle.vehicleNo, p2: vehicle.brandModel, p3: driver?.name ? ` — Driver ${driver.name}` : '', p4: share ? ' Note: this is a SHARED trip — you ride the same car as another request in this window.' : '' }) ,
       link: `/requests/${requestId}`, requestId,
     });
 
@@ -2899,7 +2900,7 @@ export class CarsService {
     await this.notifications.notify({
       userId: request.requesterId,
       type: 'CAR_ASSIGNED',
-      title:  fillTemplate(assignTpl.carsNtf04T, { p1: request.docNumber }) ,
+      title:  fillTemplate(assignTpl.carAssignmentChangedTitle, { p1: request.docNumber }) ,
       body: [
         vehicleChanged ? fillTemplate(assignTpl.carsAssignChangedVehicle, { prev: prevVehicleLabel, vehicle: vehicle.vehicleNo, brand: vehicle.brandModel }) : null,
         driverChanged ? (newDriver?.name ? fillTemplate(assignTpl.carsAssignChangedDriver, { driver: newDriver.name }) : assignTpl.carsAssignChangedDriverGeneric) : null,
@@ -2914,8 +2915,8 @@ export class CarsService {
         await this.notifications.notify({
           userId: newDriverUserId,
           type: 'CAR_ASSIGNED',
-          title:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf05T, { p1: request.docNumber }) ,
-          body:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf06B, { p1: vehicle.vehicleNo, p2: vehicle.brandModel, p3: yangonShort(carReq.startDate), p4: yangonShort(carReq.endDate), p5: carReq.pickupLocation ?? '—', p6: carReq.destination, p7: carReq.specialRequest ? ` ⭐ Special: ${carReq.specialRequest}` : '' }) ,
+          title:  fillTemplate(assignTpl.carAssignedDriverTitle, { p1: request.docNumber }) ,
+          body:  fillTemplate(assignTpl.carAssignedDriverBody, { p1: vehicle.vehicleNo, p2: vehicle.brandModel, p3: yangonShort(carReq.startDate), p4: yangonShort(carReq.endDate), p5: carReq.pickupLocation ?? '—', p6: carReq.destination, p7: carReq.specialRequest ? ` ⭐ Special: ${carReq.specialRequest}` : '' }) ,
           link: `/requests/${requestId}`, requestId,
         });
       }
@@ -3235,6 +3236,7 @@ export class CarsService {
   }
 
   async adminShiftTime(requestId: string, data: { startDate: string; endDate?: string; comment?: string }, actor: Actor) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
       include: { carRequest: true },
@@ -3306,8 +3308,8 @@ export class CarsService {
     });
     await this.notifications.notify({
       userId: request.requesterId, type: 'CAR_ADMIN_EDITED' as never,
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf07T, { p1: request.docNumber }) ,
-      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf08B, { p1: yangonShort(start), p2: yangonShort(end), p3: data.comment ? ` Note: ${data.comment}` : '' }) ,
+      title:  fillTemplate(ntpl.carTimeChangedTitle, { p1: request.docNumber }) ,
+      body:  fillTemplate(ntpl.carTimeChangedBody, { p1: yangonShort(start), p2: yangonShort(end), p3: data.comment ? ` Note: ${data.comment}` : '' }) ,
       link: `/requests/${requestId}`, requestId,
     });
     // the assigned driver holds no AMS account — tell them on Telegram directly
@@ -3723,6 +3725,7 @@ export class CarsService {
   }
 
   async completeTrip(requestId: string, data: { endMileage: number; remarks?: string }, actor: Actor) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const assignment = await this.prisma.carAssignment.findUnique({
       where: { requestId },
       include: { vehicle: true, trip: true },
@@ -3784,8 +3787,8 @@ export class CarsService {
     await this.notifications.notify({
       userId: (await this.prisma.requestDocument.findUnique({ where: { id: requestId }, select: { requesterId: true } }))!.requesterId,
       type: 'TRIP_COMPLETED',
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf09T, { p1: (await this.prisma.requestDocument.findUnique({ where: { id: requestId }, select: { docNumber: true } }))!.docNumber }) ,
-      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf10B, { p1: distance }) ,
+      title:  fillTemplate(ntpl.carTripCompletedTitle, { p1: (await this.prisma.requestDocument.findUnique({ where: { id: requestId }, select: { docNumber: true } }))!.docNumber }) ,
+      body:  fillTemplate(ntpl.carTripCompletedBody, { p1: distance }) ,
       link: `/requests/${requestId}`, requestId,
     });
 
@@ -3950,15 +3953,15 @@ export class CarsService {
     await this.notifications.notify({
       userId: assignment.request.requesterId,
       type: 'TRIP_COMPLETED',
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf11T, { p1: docNumber }) ,
-      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf12B, { p1: kmTxt, p2: estimated ? ' (estimated)' : '' }) ,
+      title:  fillTemplate(closeTpl.carManualCloseRequesterTitle, { p1: docNumber }) ,
+      body:  fillTemplate(closeTpl.carManualCloseRequesterBody, { p1: kmTxt, p2: estimated ? ' (estimated)' : '' }) ,
       link: `/requests/${requestId}`,
       requestId,
     });
     // the driver's own Telegram card said "on trip" — tell them it is closed
     if (assignment.driver?.telegramChatId) {
       const dist = assignment.startOdoKm != null ? ` · ${endOdoKm - assignment.startOdoKm} km` : '';
-      const tpl = await resolveDriverTemplates(this.telegram);
+      const tpl = closeTpl;
       await this.telegram
         .sendRaw(assignment.driver.telegramChatId, fillTemplate(tpl.carsCloseAdminNotice, {
           doc: docNumber, km: kmTxt, dist,

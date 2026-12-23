@@ -616,6 +616,7 @@ export class ProcurementService {
 
   /** The one IT gate decision path — approve and return differ only by decision values. */
   private async signItReview(decision: 'approve' | 'return', requestId: string, comment: string, actor: Actor) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const approved = decision === 'approve';
     const status = approved ? 'APPROVED' : 'RETURNED';
     const note = (comment ?? '').trim();
@@ -666,10 +667,10 @@ export class ProcurementService {
       userId: request.requesterId,
       type: approved ? 'SUBMITTED' : 'RETURNED',
       title: approved
-        ? fillTemplate((await resolveDriverTemplates(this.notifications)).procItApprovedTitle, { doc: request.docNumber })
-        : fillTemplate((await resolveDriverTemplates(this.notifications)).procItReturnedTitle, { doc: request.docNumber }),
+        ? fillTemplate(ntpl.procItApprovedTitle, { doc: request.docNumber })
+        : fillTemplate(ntpl.procItReturnedTitle, { doc: request.docNumber }),
       body: approved
-        ? fillTemplate((await resolveDriverTemplates(this.notifications)).procItApprovedBody, { note })
+        ? fillTemplate(ntpl.procItApprovedBody, { note })
         : note,
       link: `/requests/${requestId}`, requestId,
     });
@@ -722,9 +723,10 @@ export class ProcurementService {
     request: { id: string; docNumber: string; title: string },
     items: { description: string; quantity: number; estimatedUnitPrice?: unknown }[],
   ) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const open = items.filter((i) => !(Number(i.estimatedUnitPrice) > 0));
     if (open.length === 0) return { lines: 0, notified: 0 };
-    const title = fillTemplate((await resolveDriverTemplates(this.notifications)).procPricingTitle, { doc: request.docNumber });
+    const title = fillTemplate(ntpl.procPricingTitle, { doc: request.docNumber });
     const already = await this.prisma.notification.findFirst({
       where: { type: 'SUBMITTED', title, createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
       select: { id: true },
@@ -734,7 +736,7 @@ export class ProcurementService {
     await this.notifications.notifyMany(buyers, {
       type: 'SUBMITTED',
       title,
-      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).procNtf01B, { p1: request.title, p2: open.map((i) => `${i.description} ×${i.quantity}`).join(', ') }) ,
+      body:  fillTemplate(ntpl.procurementPricingNeededBody, { p1: request.title, p2: open.map((i) => `${i.description} ×${i.quantity}`).join(', ') }) ,
       link: '/procurement?pricing=1',
       requestId: request.id,
     });
@@ -752,6 +754,7 @@ export class ProcurementService {
     actor: Actor,
     categoryReason?: string,
   ) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const { request, pr } = await this.prForPricing(requestId);
     const given = new Map(prices.map((p) => [p.itemId, Number(p.estimatedUnitPrice)]));
     const givenCategory = new Map(
@@ -822,8 +825,8 @@ export class ProcurementService {
     const total = lines.reduce((sum, i) => sum + i.estimatedUnitPrice * i.quantity, 0);
     await this.notifications.notify({
       userId: request.requesterId, type: 'SUBMITTED',
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).procNtf02T, { p1: request.docNumber }) ,
-      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).procNtf03B, { p1: total.toLocaleString() }) ,
+      title:  fillTemplate(ntpl.procurementPricedTitle, { p1: request.docNumber }) ,
+      body:  fillTemplate(ntpl.procurementPricedBody, { p1: total.toLocaleString() }) ,
       link: `/requests/${requestId}`, requestId,
     });
     await this.audit.log({
@@ -843,8 +846,8 @@ export class ProcurementService {
     if (corrections.length > 0) {
       await this.notifications.notify({
         userId: request.requesterId, type: 'SUBMITTED',
-        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).procNtf04T, { p1: request.docNumber }) ,
-        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).procNtf05B, { p1: corrections
+        title:  fillTemplate(ntpl.procurementCategoryCorrectedTitle, { p1: request.docNumber }) ,
+        body:  fillTemplate(ntpl.procurementCategoryCorrectedBody, { p1: corrections
           .map((c) => `${c.description}: ${c.oldValue ?? '—'} → ${c.newValue ?? '—'}`)
           .join('; '), p2: reason }) ,
         link: `/requests/${requestId}`, requestId,
@@ -913,8 +916,8 @@ export class ProcurementService {
       // swallows DB errors by design, so its row is built here directly
       // with the same fields and request meta.
       const catTpl = await resolveDriverTemplates(this.notifications);
-      const catTitle = fillTemplate(catTpl.procNtf04T, { p1: request.docNumber });
-      const catBody = fillTemplate(catTpl.procNtf05B, {
+      const catTitle = fillTemplate(catTpl.procurementCategoryCorrectedTitle, { p1: request.docNumber });
+      const catBody = fillTemplate(catTpl.procurementCategoryCorrectedBody, {
         p1: corrections.map((c) => fillTemplate(catTpl.procCategoryCorrectedItem, {
           description: c.description, old: c.oldValue ?? '—', new: c.newValue ?? '—',
         })).join('; '),

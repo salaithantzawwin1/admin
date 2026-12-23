@@ -246,6 +246,7 @@ export class WorkflowService {
     request: { id: string; docNumber: string; title: string; requesterId: string },
     fallback: { code: string; reason: string },
   ) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const staff = await this.prisma.userRole.findMany({
       where: { role: { name: { in: ['ADMINISTRATION', 'SYSTEM_ADMIN'] } }, user: { status: 'ACTIVE' } },
       select: { userId: true },
@@ -253,8 +254,8 @@ export class WorkflowService {
     const ids = [...new Set([...staff.map((s) => s.userId), request.requesterId])];
     await this.notifications.notifyMany(ids, {
       type: 'SUBMITTED',
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf01T, { p1: request.docNumber }) ,
-      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf02B, { p1: request.title, p2: fallback.reason }) ,
+      title:  fillTemplate(ntpl.workflowApprovalFallbackTitle, { p1: request.docNumber }) ,
+      body:  fillTemplate(ntpl.workflowApprovalFallbackBody, { p1: request.title, p2: fallback.reason }) ,
       link: `/requests/${request.id}`,
       requestId: request.id,
     });
@@ -361,13 +362,14 @@ export class WorkflowService {
    * settings read failure must never fail the approval itself.
    */
   private async notifyRequesterIntermediate(request: { id: string; docNumber: string; requesterId: string; title: string }, nextLevel: number) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     try {
       const row = await this.prisma.systemSetting.findUnique({ where: { key: EMAIL_CONFIG_KEY } });
       if (!parseEmailConfig(row?.value).notifyRequesterOnIntermediate) return;
       await this.notifications.notify({
         userId: request.requesterId, type: 'APPROVED_INTERMEDIATE',
-        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf03T, { p1: request.docNumber, p2: nextLevel - 1 }) ,
-        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf04B, { p1: request.title, p2: nextLevel }) ,
+        title:  fillTemplate(ntpl.workflowApprovedIntermediateTitle, { p1: request.docNumber, p2: nextLevel - 1 }) ,
+        body:  fillTemplate(ntpl.workflowApprovedIntermediateBody, { p1: request.title, p2: nextLevel }) ,
         link: `/requests/${request.id}`, requestId: request.id,
       });
     } catch (e) {
@@ -864,6 +866,7 @@ export class WorkflowService {
 
   /** `onBehalf` is internal (PR pricing): the caller verified the actor's permission. */
   async submit(id: string, actor: Actor, opts: { onBehalf?: boolean } = {}) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const request = await this.mustFind(id);
     if (request.requesterId !== actor.userId && !opts.onBehalf) throw new ForbiddenException('Only the requester can submit');
     if (request.status !== 'DRAFT') throw new BadRequestException(`Cannot submit from status ${request.status}`);
@@ -972,8 +975,8 @@ export class WorkflowService {
     if (signed.status === 'PENDING_APPROVAL') {
       await this.notifyApprovers(
         id, signed.currentLevel, 'SUBMITTED',
-        fillTemplate((await resolveDriverTemplates(this.notifications)).wfApproverSubmittedTitle, { doc: request.docNumber }),
-        fillTemplate((await resolveDriverTemplates(this.notifications)).wfApproverSubmittedBody, { title: request.title }),
+        fillTemplate(ntpl.wfApproverSubmittedTitle, { doc: request.docNumber }),
+        fillTemplate(ntpl.wfApproverSubmittedBody, { title: request.title }),
       );
       // Telegram surface: bound Administration users get [Approve]/[Reject] buttons (optional hook)
       await this.onSubmittedTelegram?.(id).catch(() => undefined);
@@ -1020,6 +1023,7 @@ export class WorkflowService {
    * step they do not hold.
    */
   private async autoSignAdministration(requestId: string) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     for (;;) {
       const doc = await this.prisma.requestDocument.findUnique({ where: { id: requestId } });
       if (!doc) throw new NotFoundException('Request not found');
@@ -1074,8 +1078,8 @@ export class WorkflowService {
       if (isLastLevel) {
         await this.notifications.notify({
           userId: requesterId, type: 'FINAL_APPROVED',
-          title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf05T, { p1: doc.docNumber }) ,
-          body:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf06B, {  }) ,
+          title:  fillTemplate(ntpl.workflowApprovedAutoAdminTitle, { p1: doc.docNumber }) ,
+          body:  fillTemplate(ntpl.workflowApprovedAutoAdminBody, {  }) ,
           link: `/requests/${requestId}`, requestId,
         });
         const hook = this.finalApproveHooks.get(doc.docType as RequestDocType);
@@ -1097,6 +1101,7 @@ export class WorkflowService {
   }
 
   async approve(id: string, comment: string | undefined, actor: Actor, commentVisibility?: CommentVisibility | unknown) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const request = await this.mustFind(id);
     if (request.status !== 'PENDING_APPROVAL') throw new BadRequestException(`Cannot approve from status ${request.status}`);
     // separation of duties: a requester can never approve/reject their own request
@@ -1211,8 +1216,8 @@ export class WorkflowService {
     if (isLastLevel) {
       await this.notifications.notify({
         userId: request.requesterId, type: 'FINAL_APPROVED',
-        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf07T, { p1: request.docNumber }) ,
-        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf08B, {  }) ,
+        title:  fillTemplate(ntpl.workflowApprovedFinalTitle, { p1: request.docNumber }) ,
+        body:  fillTemplate(ntpl.workflowApprovedFinalBody, {  }) ,
         link: `/requests/${id}`, requestId: id,
       });
       // module hook (e.g. office supply → stock deduction / fulfillment)
@@ -1232,8 +1237,8 @@ export class WorkflowService {
       if (signed.status === 'PENDING_APPROVAL') {
         await this.notifyApprovers(
           id, signed.currentLevel, 'SUBMITTED',
-          fillTemplate((await resolveDriverTemplates(this.notifications)).wfApproverNextTitle, { doc: request.docNumber, level: signed.currentLevel }),
-          fillTemplate((await resolveDriverTemplates(this.notifications)).wfApproverNextBody, { title: request.title }),
+          fillTemplate(ntpl.wfApproverNextTitle, { doc: request.docNumber, level: signed.currentLevel }),
+          fillTemplate(ntpl.wfApproverNextBody, { title: request.title }),
         );
         // P3-4: same transition, requester side (setting-gated) — the audit
         // above recorded level currentLevel; the next level is the signed one
@@ -1308,6 +1313,7 @@ export class WorkflowService {
   }
 
   async reject(id: string, comment: string | undefined, actor: Actor, commentVisibility?: CommentVisibility | unknown) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const request = await this.mustFind(id);
     if (request.status !== 'PENDING_APPROVAL') throw new BadRequestException(`Cannot reject from status ${request.status}`);
     if (!comment) throw new BadRequestException('A comment is required when rejecting');
@@ -1337,11 +1343,11 @@ export class WorkflowService {
 
     await this.notifications.notify({
       userId: request.requesterId, type: 'REJECTED',
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf09T, { p1: request.docNumber }) ,
+      title:  fillTemplate(ntpl.workflowRejectedTitle, { p1: request.docNumber }) ,
       // P3-8 leak fix: PUBLIC keeps the exact reason text; INTERNAL sends a
       // general body only. The stored internal comment stays audit-only.
       body: visibility === 'INTERNAL'
-        ? (await resolveDriverTemplates(this.notifications)).wfRejectedInternalBody
+        ? ntpl.wfRejectedInternalBody
         : comment,
       link: `/requests/${id}`, requestId: id,
     });
@@ -1360,6 +1366,7 @@ export class WorkflowService {
   async returnToRequester(id: string, comment: string | undefined, actor: Actor, commentVisibility?: CommentVisibility | unknown) {
     // §13.4 point 3: a RETURN is a revision instruction — without a comment
     // the requester has nothing to act on, so it is mandatory for every step.
+    const ntpl = await resolveDriverTemplates(this.notifications);
     if (!comment?.trim()) throw new BadRequestException('A reason comment is required to return a request');
     // P3-8 (D17): a RETURN's comment is the revision instruction, so it must
     // stay requester-visible — an INTERNAL return would strand them.
@@ -1389,8 +1396,8 @@ export class WorkflowService {
 
     await this.notifications.notify({
       userId: request.requesterId, type: 'RETURNED',
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf10T, { p1: request.docNumber }) ,
-      body: comment || (await resolveDriverTemplates(this.notifications)).wfReturnedDefaultBody,
+      title:  fillTemplate(ntpl.workflowReturnedTitle, { p1: request.docNumber }) ,
+      body: comment || ntpl.wfReturnedDefaultBody,
       link: `/requests/${id}`, requestId: id,
     });
 
@@ -1407,6 +1414,7 @@ export class WorkflowService {
   async cancel(id: string, actor: Actor, reason?: string) {
     // P1-6: a cancel always needs a written reason (spec S8). The DELETE route
     // has no body, so the controller also accepts ?reason= — one mandatory rule.
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const cancelReason = (reason ?? '').trim();
     if (!cancelReason) throw new BadRequestException('Cancel reason is required');
     const request = await this.mustFind(id);
@@ -1450,8 +1458,8 @@ export class WorkflowService {
           if (userId === actor.userId) continue;
           await this.notifications.notify({
             userId, type: 'CANCELLED',
-            title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf11T, { p1: request.docNumber }) ,
-            body:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf12B, { p1: request.title, p2: cancelReason }) ,
+            title:  fillTemplate(ntpl.workflowWithdrawnTitle, { p1: request.docNumber }) ,
+            body:  fillTemplate(ntpl.workflowWithdrawnBody, { p1: request.title, p2: cancelReason }) ,
             link: `/requests/${id}`, requestId: id,
           });
         }
@@ -1469,6 +1477,7 @@ export class WorkflowService {
    * (in-app + Telegram mirror). Only the requester may do this.
    */
   async cancelApproved(id: string, actor: Actor, reason?: string) {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const cancelReason = (reason ?? '').trim();
     if (!cancelReason) throw new BadRequestException('Cancel reason is required');
     const request = await this.mustFind(id);
@@ -1523,8 +1532,8 @@ export class WorkflowService {
     if (request.requesterId !== actor.userId) {
       await this.notifications.notify({
         userId: request.requesterId, type: 'CANCELLED',
-        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf13T, { p1: request.docNumber }) ,
-        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf14B, { p1: request.title, p2: cancelReason }) ,
+        title:  fillTemplate(ntpl.workflowCancelledByAdminTitle, { p1: request.docNumber }) ,
+        body:  fillTemplate(ntpl.workflowCancelledByAdminBody, { p1: request.title, p2: cancelReason }) ,
         link: `/requests/${id}`, requestId: id,
       }).catch(() => undefined);
     }
@@ -1719,6 +1728,7 @@ export class WorkflowService {
   /** Escalation: escalate pending L1 requests older than N days to MANAGEMENT (Plan §5). */
   @Cron(CronExpression.EVERY_HOUR)
   async escalateStaleRequests() {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const hours = Number(process.env.ESCALATION_AFTER_HOURS || 72);
     const cutoff = new Date(Date.now() - hours * 3600 * 1000);
 
@@ -1756,13 +1766,13 @@ export class WorkflowService {
       });
       await this.notifyApprovers(
         request.id, next.level, 'ESCALATED',
-        fillTemplate((await resolveDriverTemplates(this.notifications)).wfApproverEscalatedTitle, { doc: request.docNumber }),
-        fillTemplate((await resolveDriverTemplates(this.notifications)).wfApproverEscalatedBody, { hours }),
+        fillTemplate(ntpl.wfApproverEscalatedTitle, { doc: request.docNumber }),
+        fillTemplate(ntpl.wfApproverEscalatedBody, { hours }),
       );
       await this.notifications.notify({
         userId: request.requesterId, type: 'ESCALATED',
-        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf15T, { p1: request.docNumber }) ,
-        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf16B, {  }) ,
+        title:  fillTemplate(ntpl.workflowEscalatedRequesterTitle, { p1: request.docNumber }) ,
+        body:  fillTemplate(ntpl.workflowEscalatedRequesterBody, {  }) ,
         link: `/requests/${request.id}`, requestId: request.id,
       });
     }
@@ -1781,6 +1791,7 @@ export class WorkflowService {
    */
   @Cron(CronExpression.EVERY_HOUR)
   async escalateUrgentSla() {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const hours = await this.urgentSlaHours();
     const cutoff = new Date(Date.now() - hours * 3600 * 1000);
     const stale = await this.prisma.requestDocument.findMany({
@@ -1811,16 +1822,16 @@ export class WorkflowService {
       if (next) {
         await this.notifyApprovers(
           request.id, next.level, 'ESCALATED',
-          fillTemplate((await resolveDriverTemplates(this.notifications)).wfApproverUrgentTitle, { doc: request.docNumber }),
-          fillTemplate((await resolveDriverTemplates(this.notifications)).wfApproverUrgentBody, {
+          fillTemplate(ntpl.wfApproverUrgentTitle, { doc: request.docNumber }),
+          fillTemplate(ntpl.wfApproverUrgentBody, {
             title: request.title, hours, level: request.currentLevel, role: step?.roleName ?? 'approval',
           }),
         );
       }
       await this.notifications.notify({
         userId: request.requesterId, type: 'ESCALATED',
-        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf17T, { p1: request.docNumber }) ,
-        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf18B, { p1: hours, p2: request.currentLevel, p3: next ? 'The next approvers have been told.' : 'It is with the last approver.' }) ,
+        title:  fillTemplate(ntpl.workflowUrgentSlaRequesterTitle, { p1: request.docNumber }) ,
+        body:  fillTemplate(ntpl.workflowUrgentSlaRequesterBody, { p1: hours, p2: request.currentLevel, p3: next ? 'The next approvers have been told.' : 'It is with the last approver.' }) ,
         link: `/requests/${request.id}`, requestId: request.id,
       });
       await this.audit.log({
@@ -1851,6 +1862,7 @@ export class WorkflowService {
    */
   @Cron(CronExpression.EVERY_HOUR)
   async advanceHeadTurns() {
+    const ntpl = await resolveDriverTemplates(this.notifications);
     const hours = Number(process.env.HEAD_HANDOFF_AFTER_HOURS || 24);
     const cutoff = new Date(Date.now() - hours * 3600 * 1000);
     const waiting = await this.prisma.requestDocument.findMany({
@@ -1877,8 +1889,8 @@ export class WorkflowService {
       moved++;
       await this.notifications.notify({
         userId: next, type: 'SUBMITTED',
-        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf19T, { p1: request.docNumber }) ,
-        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf20B, { p1: hours }) ,
+        title:  fillTemplate(ntpl.workflowHeadStepPassedTitle, { p1: request.docNumber }) ,
+        body:  fillTemplate(ntpl.workflowHeadStepPassedBody, { p1: hours }) ,
         link: `/requests/${request.id}`, requestId: request.id,
       });
       await this.audit.log({

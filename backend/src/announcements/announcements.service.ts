@@ -525,7 +525,7 @@ export class AnnouncementsService {
     const notifBody = htmlToText(a.content).slice(0, 300) || a.title;
     await this.notifications.notifyMany(userIds, {
       type: 'ANNOUNCEMENT',
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).annNtf01T, { p1: a.priority === 'NORMAL' ? 'Announcement' : a.priority, p2: a.title }) ,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).announcementNotifyTitle, { p1: a.priority === 'NORMAL' ? 'Announcement' : a.priority, p2: a.title }) ,
       // Telegram/notification channels take plain text — strip the rich-text markup
       body: notifBody,
       link: '/announcements',
@@ -552,6 +552,7 @@ export class AnnouncementsService {
    * opening AMS. Best-effort, never blocks the publish.
    */
   private async sendPhotosToAudience(announcementId: string, userIds: string[], a: { id: string; code: string | null; title: string; priority: string; requiresAck: boolean }, body: string, opts: { album?: boolean } = {}) {
+    const ntpl = await resolveDriverTemplates(this.telegram);
     try {
       // a re-notify sends only the card — the photos were already seen (F5)
       const photos = opts.album === false ? [] : await this.prisma.attachment.findMany({
@@ -562,7 +563,7 @@ export class AnnouncementsService {
       const files = photos.map((p) => path.join(this.uploadRoot, p.storedName));
       // code is claimed before delivery, so it is set here; the null guard
       // only keeps a future caller from printing "(null)" on the card.
-      const tpl = await resolveDriverTemplates(this.telegram);
+      const tpl = ntpl;
       const caption = fillTemplate(tpl.announcementAlbumCaption, {
         label: escapeTgHtml(a.priority === 'NORMAL' ? 'Announcement' : a.priority),
         title: escapeTgHtml(a.title),
@@ -598,7 +599,7 @@ export class AnnouncementsService {
             // F9 dropped the text mirror, so the card is the only Telegram copy
             // of this notice: if it fails, fall back to plain text rather than
             // leaving that chat with nothing at all.
-            await this.telegram.mirrorToUser(u.id, fillTemplate((await resolveDriverTemplates(this.telegram)).announcementFallbackTitle, { title: a.title }), body.slice(0, 300), '/announcements', 'ANNOUNCEMENT')
+            await this.telegram.mirrorToUser(u.id, fillTemplate(ntpl.announcementFallbackTitle, { title: a.title }), body.slice(0, 300), '/announcements', 'ANNOUNCEMENT')
               .catch(() => undefined);
           }
         }
@@ -1074,7 +1075,7 @@ export class AnnouncementsService {
     const body = htmlToText(a.content).slice(0, 300) || a.title;
     await this.notifications.notifyMany(pending, {
       type: 'ANNOUNCEMENT',
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).annNtf02T, { p1: a.priority, p2: a.title }) ,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).announcementPriorityRaisedTitle, { p1: a.priority, p2: a.title }) ,
       body,
       link: '/announcements',
       // the card below is the Telegram message (F9)
