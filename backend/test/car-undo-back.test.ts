@@ -291,6 +291,7 @@ async function main() {
     assert.ok(panel.includes('Undo Back at Office'), 'button + confirmation label exist');
     assert.ok(panel.includes('/undo-back'), 'calls the undo endpoint');
     assert.ok(panel.includes('Back at Office override undone'), 'trip log renders the undo audit row');
+    assert.ok(panel.includes('{action && (') && !panel.includes('{!at && action && ('), 'an action button stays visible next to an existing stamp (Undo Back)');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

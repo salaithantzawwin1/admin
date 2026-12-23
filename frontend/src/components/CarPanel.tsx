@@ -370,7 +370,7 @@ function AckLine({
       ) : (
         <span className="text-gray-500">⏳ {label} — not recorded</span>
       )}
-      {!at && action && (
+      {action && (
         <Button variant="ghost" onClick={action.onClick}>
           {action.label}
         </Button>
