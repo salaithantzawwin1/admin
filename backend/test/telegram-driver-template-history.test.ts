@@ -7,6 +7,7 @@
 import * as assert from 'node:assert/strict';
 import { TelegramConfigService } from '../src/settings/telegram-config.service';
 import { DEFAULT_DRIVER_TEMPLATES, DRIVER_TEMPLATES_KEY, DRIVER_TEMPLATES_HISTORY_KEY } from '../src/settings/driver-templates';
+import { ODO_REJECT_KEY } from '../src/settings/odo-reject-templates';
 
 let passed = 0;
 const failures: string[] = [];
@@ -33,6 +34,7 @@ function build() {
         store.set(where.key, value);
         return { key: where.key, value };
       },
+      delete: async ({ where }: any) => { store.delete(where.key); return {}; },
     },
     user: {
       findUnique: async () => ({ fullName: 'Daw Admin' }),
@@ -112,6 +114,63 @@ async function main() {
     const hist = await svc.getDriverTemplateHistory();
     assert.strictEqual(hist.length, 30, 'capped at 30');
     assert.strictEqual(hist[0].before.driverBindInvalid, 'V30', 'newest first');
+  });
+
+  await test('save stores only keys that differ from the built-in default', async () => {
+    const { svc, store } = build();
+    await svc.setConfig({ driverTemplates: { ...DEFAULT_DRIVER_TEMPLATES, userBindInvalid: 'CUSTOM-ONLY' } } as any, { userId: 'u-1', username: 'admin' });
+    const row = JSON.parse(store.get(DRIVER_TEMPLATES_KEY) as string);
+    assert.deepStrictEqual(Object.keys(row), ['userBindInvalid'], 'default-valued keys not stored');
+    assert.strictEqual(row.userBindInvalid, 'CUSTOM-ONLY');
+    const eff = (await svc.getConfig()).driverTemplates;
+    assert.strictEqual(eff.userBindInvalid, 'CUSTOM-ONLY');
+    assert.strictEqual(eff.userBindLinked, DEFAULT_DRIVER_TEMPLATES.userBindLinked);
+  });
+
+  await test('saving the default text back removes the override', async () => {
+    const { svc, store } = build();
+    const actor = { userId: 'u-1', username: 'admin' };
+    await svc.setConfig({ driverTemplates: { ...DEFAULT_DRIVER_TEMPLATES, userBindInvalid: 'CUSTOM-ONLY' } } as any, actor);
+    assert.strictEqual(JSON.parse(store.get(DRIVER_TEMPLATES_KEY) as string).userBindInvalid, 'CUSTOM-ONLY');
+    await svc.setConfig({ driverTemplates: { ...DEFAULT_DRIVER_TEMPLATES } } as any, actor);
+    assert.deepStrictEqual(JSON.parse(store.get(DRIVER_TEMPLATES_KEY) as string), {}, 'row has no pinned keys');
+    assert.strictEqual((await svc.getConfig()).driverTemplates.userBindInvalid, DEFAULT_DRIVER_TEMPLATES.userBindInvalid);
+  });
+
+  await test('reset ({}) clears overrides and the legacy refusal row', async () => {
+    const { svc, store } = build();
+    const actor = { userId: 'u-1', username: 'admin' };
+    store.set(DRIVER_TEMPLATES_KEY, JSON.stringify({ ...DEFAULT_DRIVER_TEMPLATES, userBindInvalid: 'OLD-CUSTOM' }));
+    store.set(ODO_REJECT_KEY, JSON.stringify({ generic: 'OLD-LEGACY {km}', belowDeparture: 'OLD-BELOW {km}' }));
+    assert.strictEqual((await svc.getConfig()).driverTemplates.userBindInvalid, 'OLD-CUSTOM');
+    const res = await svc.setConfig({ driverTemplates: {} } as any, actor);
+    assert.strictEqual(res.driverTemplates.userBindInvalid, DEFAULT_DRIVER_TEMPLATES.userBindInvalid, 'custom cleared');
+    assert.strictEqual(res.driverTemplates.rejectGeneric, DEFAULT_DRIVER_TEMPLATES.rejectGeneric, 'legacy refusal not resurrected');
+    assert.deepStrictEqual(JSON.parse(store.get(DRIVER_TEMPLATES_KEY) as string), {}, 'no overrides left');
+    assert.ok(!store.has(ODO_REJECT_KEY), 'legacy row removed');
+    const hist = await svc.getDriverTemplateHistory();
+    assert.ok(hist.length >= 1 && hist[0].changed.includes('userBindInvalid'), 'reset logged in history');
+  });
+
+  await test('restore stores only differing keys and clears the legacy row', async () => {
+    const { svc, store } = build();
+    const actor = { userId: 'u-1', username: 'admin' };
+    await svc.setConfig({ driverTemplates: { ...DEFAULT_DRIVER_TEMPLATES, userBindInvalid: 'CUSTOM-ONE' } } as any, actor);
+    store.set(ODO_REJECT_KEY, JSON.stringify({ generic: 'OLD-LEGACY {km}' }));
+    const hist = await svc.getDriverTemplateHistory();
+    const res = await svc.restoreDriverTemplateVersion(hist[0].id, { userId: 'u-2', username: 'admin2' });
+    assert.strictEqual(res.config.driverTemplates.userBindInvalid, DEFAULT_DRIVER_TEMPLATES.userBindInvalid);
+    assert.strictEqual(res.config.driverTemplates.rejectGeneric, DEFAULT_DRIVER_TEMPLATES.rejectGeneric);
+    assert.deepStrictEqual(JSON.parse(store.get(DRIVER_TEMPLATES_KEY) as string), {}, 'restore does not pin defaults');
+    assert.ok(!store.has(ODO_REJECT_KEY), 'legacy row removed');
+    // restore an intermediate custom version → only that key is stored, not the whole map
+    await svc.setConfig({ driverTemplates: { ...DEFAULT_DRIVER_TEMPLATES, userBindInvalid: 'CUSTOM-TWO' } } as any, actor);
+    const h2 = await svc.getDriverTemplateHistory();
+    const oneEntry = h2.find((h: any) => h.before.userBindInvalid === 'CUSTOM-ONE');
+    assert.ok(oneEntry, 'history keeps the intermediate wording');
+    const back = await svc.restoreDriverTemplateVersion(oneEntry.id, { userId: 'u-2', username: 'admin2' });
+    assert.strictEqual(back.config.driverTemplates.userBindInvalid, 'CUSTOM-ONE');
+    assert.deepStrictEqual(JSON.parse(store.get(DRIVER_TEMPLATES_KEY) as string), { userBindInvalid: 'CUSTOM-ONE', rejectGeneric: 'OLD-LEGACY {km}' }, 'only the differing keys stored');
   });
 
   console.log(`\ntelegram-driver-template-history: ${passed} passed`);

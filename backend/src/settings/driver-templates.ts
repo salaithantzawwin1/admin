@@ -922,3 +922,14 @@ export function normalizeDriverTemplates(input: Partial<DriverTemplates> | null 
   }
   return out;
 }
+
+/** Saved overrides only: drop keys whose text equals the built-in default, so a
+ *  reset or a default-valued save pins nothing and later built-in changes flow. */
+export function stripDefaultDriverTemplates(input: Partial<DriverTemplates> | null | undefined): Partial<DriverTemplates> {
+  const out: Partial<DriverTemplates> = {};
+  for (const key of Object.keys(DEFAULT_DRIVER_TEMPLATES) as Array<keyof DriverTemplates>) {
+    const v = input?.[key];
+    if (typeof v === 'string' && v !== DEFAULT_DRIVER_TEMPLATES[key]) out[key] = v;
+  }
+  return out;
+}

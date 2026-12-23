@@ -4,7 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { TelegramService } from '../telegram/telegram.service';
 import { Actor } from '../org/org.service';
 import { normalizeOdoReject, ODO_REJECT_KEY, type OdoRejectTemplates } from './odo-reject-templates';
-import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal, DRIVER_TEMPLATES_KEY, DRIVER_TEMPLATES_HISTORY_KEY, type DriverTemplates, type DriverTemplateHistoryEntry } from './driver-templates';
+import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal, stripDefaultDriverTemplates, DRIVER_TEMPLATES_KEY, DRIVER_TEMPLATES_HISTORY_KEY, type DriverTemplates, type DriverTemplateHistoryEntry } from './driver-templates';
 export interface TelegramConfig {
   /** masked for display — the real token never leaves the server */
   botToken: string;
@@ -108,6 +108,13 @@ export class TelegramConfigService {
     }
   }
 
+  /** Drop the old Telegram-tab refusal row once Driver Messages saves its own map. */
+  private async clearLegacyOdoRejectRow(): Promise<void> {
+    try {
+      await this.prisma.systemSetting.delete({ where: { key: ODO_REJECT_KEY } });
+    } catch { /* row absent, or a test mock without delete */ }
+  }
+
   private async appendDriverHistory(
     before: DriverTemplates,
     after: DriverTemplates,
@@ -148,8 +155,9 @@ export class TelegramConfigService {
     if (!entry || !entry.before) throw new Error('Wording history entry not found');
     const before = await this.getConfig();
     const restored = normalizeDriverTemplates(entry.before);
-    const value = JSON.stringify(restored);
+    const value = JSON.stringify(stripDefaultDriverTemplates(restored));
     await this.prisma.systemSetting.upsert({ where: { key: DRIVER_TEMPLATES_KEY }, update: { value }, create: { key: DRIVER_TEMPLATES_KEY, value } });
+    await this.clearLegacyOdoRejectRow();
     this.telegram.invalidateConfig();
     const nextHistory = await this.appendDriverHistory(before.driverTemplates, restored, actor, entry.id);
     await this.audit.log({
@@ -171,10 +179,16 @@ export class TelegramConfigService {
     // longer sends it — Settings -> Driver Messages is the only editor now.
     const nextTpl = patch.odoReject === undefined
       ? undefined
-      : JSON.stringify(normalizeDriverTemplates({ ...before.driverTemplates, rejectBelowDeparture: patch.odoReject.belowDeparture ?? before.driverTemplates.rejectBelowDeparture, rejectBelowLastReturn: patch.odoReject.belowLastReturn ?? before.driverTemplates.rejectBelowLastReturn, rejectGeneric: patch.odoReject.generic ?? before.driverTemplates.rejectGeneric, rejectSamePhotoCar: patch.odoReject.samePhoto ?? before.driverTemplates.rejectSamePhotoCar }));
+      : JSON.stringify(stripDefaultDriverTemplates(normalizeDriverTemplates({ ...before.driverTemplates, rejectBelowDeparture: patch.odoReject.belowDeparture ?? before.driverTemplates.rejectBelowDeparture, rejectBelowLastReturn: patch.odoReject.belowLastReturn ?? before.driverTemplates.rejectBelowLastReturn, rejectGeneric: patch.odoReject.generic ?? before.driverTemplates.rejectGeneric, rejectSamePhotoCar: patch.odoReject.samePhoto ?? before.driverTemplates.rejectSamePhotoCar })));
+    // Driver Messages sends the whole map (or {} for Reset): an empty map means
+    // "back to built-in defaults", any other map merges over the current wording.
     const nextDriver = patch.driverTemplates === undefined
       ? undefined
-      : JSON.stringify(normalizeDriverTemplates({ ...before.driverTemplates, ...patch.driverTemplates }));
+      : JSON.stringify(stripDefaultDriverTemplates(
+          Object.keys(patch.driverTemplates).length === 0
+            ? DEFAULT_DRIVER_TEMPLATES
+            : normalizeDriverTemplates({ ...before.driverTemplates, ...patch.driverTemplates }),
+        ));
     const driverValue = nextTpl ?? nextDriver;
     const entries: [string, string | undefined][] = [
       ['telegram.bot_token', nextToken],
@@ -187,6 +201,9 @@ export class TelegramConfigService {
       if (value === undefined) continue;
       await this.prisma.systemSetting.upsert({ where: { key }, update: { value }, create: { key, value } });
     }
+    // the new Driver Messages editor owns the refusal wording now: the old
+    // Telegram-tab row must not resurrect custom text after a reset/default save
+    if (patch.driverTemplates !== undefined) await this.clearLegacyOdoRejectRow();
     // polling loop picks up the new config on its next cycle; also refresh immediately
     this.telegram.invalidateConfig();
     const after = await this.getConfig();
