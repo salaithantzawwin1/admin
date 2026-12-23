@@ -81,7 +81,15 @@ function tripRow(id: string, seed: Record<string, unknown> = {}) {
     pendingOdoFileId: null,
     pendingOdoKm: null,
     pendingOdoAt: null,
-    request: { carRequest: { endDate: new Date(now + 2 * HOUR) } },
+    driver: { name: 'U Kyaw', telegramChatId: CHAT },
+    vehicle: { brandModel: 'Toyota Hiace', vehicleNo: 'YC-1234' },
+    carRequest: { pickupLocation: 'Office', destination: 'Site' },
+    request: {
+      docNumber: 'CAR-202612-0001',
+      requesterId: 'u-rq',
+      requester: { telegramChatId: null },
+      carRequest: { endDate: new Date(now + 2 * HOUR) },
+    },
     ...seed,
   } as any;
 }
@@ -199,6 +207,12 @@ function build(rows: any[]) {
 const photoUpdate = buildPhotoUpdate(CHAT, 'file-b', undefined, { message_id: 71 });
 const snap = (row: any) => JSON.stringify(row);
 
+async function armViaTap(h: any, assignmentId: string, stage: 'READY' | 'BACK' = 'READY') {
+  await dispatchUpdate(h.svc, callbackUpdate(CHAT, `vehconfirm:yes:${assignmentId}:${stage}`, 'cb-arm', 777));
+  await flush();
+  h.calls.length = 0;
+}
+
 async function main() {
   console.log('telegram odometer cross-trip (two trips, one driver)');
 
@@ -212,8 +226,7 @@ async function main() {
     const h = build([a, b]);
     try {
       const before = snap(h.store[A]);
-      h.svc.armOdo(CHAT, B, 'READY');
-      await flush();
+      await armViaTap(h, B, 'READY');
       await dispatchUpdate(h.svc, photoUpdate);
       await dispatchUpdate(h.svc, messageUpdate(CHAT, '45210', { message_id: 72 }));
       await flush();
@@ -239,8 +252,7 @@ async function main() {
     const h = build([a, b]);
     try {
       const beforeA = snap(h.store[A]);
-      h.svc.armOdo(CHAT, B, 'READY', { buffer: Buffer.from('jpeg'), size: 4 }, 45210);
-      await flush();
+      await armViaTap(h, B, 'READY');
 
       await dispatchUpdate(h.svc, callbackUpdate(CHAT, `odo:ok:${A}`, 'cb-stale', 71));
 
@@ -390,8 +402,7 @@ async function main() {
     try {
       const beforeA = snap(h.store[A]);
       const beforeB = snap(h.store[B]);
-      h.svc.armOdo(CHAT, C, 'READY');
-      await flush();
+      await armViaTap(h, C, 'READY');
       await flush();
       await dispatchUpdate(h.svc, photoUpdate);
       await dispatchUpdate(h.svc, messageUpdate(CHAT, '47000', { message_id: 72 }));
@@ -629,6 +640,50 @@ async function main() {
       assert.ok(h.replies().some((t) => t.includes('⚠️')), 'the driver still gets his warning');
       const rearmed = h.svc.pendingOdoState(CHAT);
       assert.ok(rearmed, 'capture re-armed so the driver can correct the number');
+      assert.strictEqual(h.store[A].endOdoKm, null, 'nothing recorded for the rejected reading');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('a confirm-card reading (odo:ok) rejected writes the same CAR_ODOMETER_REJECTED trail', async () => {
+    const a = tripRow(A, {
+      startOdoKm: 253195,
+      driverArrivedAt: new Date(now - 2 * HOUR),
+      driverBackAtOfficeAt: new Date(now - HOUR),
+    });
+    a.requestId = 'req-ok-reject';
+    const h = build([a]);
+    try {
+      await armViaTap(h, A, 'BACK');
+      // number first, then photo → confirm card (no reading recorded yet)
+      await dispatchUpdate(h.svc, messageUpdate(CHAT, '235211', { message_id: 72 }));
+      await flush();
+      assert.strictEqual(h.captures.length, 0, 'number alone records nothing');
+      await dispatchUpdate(h.svc, photoUpdate);
+      await flush();
+      const card = h.calls.find((c) => JSON.stringify(c.payload?.reply_markup ?? {}).includes(`odo:ok:${A}`));
+      assert.ok(card, 'the photo + number pair produces the confirm card');
+      assert.strictEqual(h.captures.length, 0, 'nothing recorded before odo:ok');
+
+      const reason = 'Return reading (235,211 km) cannot be less than the departure reading (253,195 km)';
+      h.svc.odoRef.capture = async () => { throw new Error(reason); };
+      await dispatchUpdate(h.svc, callbackUpdate(CHAT, `odo:ok:${A}`, 'cb-ok-reject', 71));
+      await flush();
+
+      const rejected = h.audits.filter((x: any) => x.action === 'CAR_ODOMETER_REJECTED');
+      assert.strictEqual(rejected.length, 1, 'exactly one rejection audit row');
+      assert.strictEqual(rejected[0].username, 'driver-telegram');
+      assert.strictEqual(rejected[0].module, 'CARS');
+      assert.strictEqual(rejected[0].severity, 'WARNING');
+      assert.strictEqual(rejected[0].recordId, 'req-ok-reject');
+      assert.strictEqual(rejected[0].newValue.stage, 'BACK');
+      assert.strictEqual(rejected[0].newValue.km, 235211);
+      assert.strictEqual(rejected[0].newValue.reason, reason);
+      assert.strictEqual(rejected[0].newValue.via, 'telegram');
+      assert.ok(h.published.some((p: any) => p.topic === 'request.updated' && p.payload.requestId === 'req-ok-reject'), 'open panels repaint at once');
+      assert.ok(h.replies().some((t) => t.includes(reason)), 'the driver gets the same retry prompt');
+      assert.ok(h.svc.pendingOdoState(CHAT), 'capture stays armed for a retry');
       assert.strictEqual(h.store[A].endOdoKm, null, 'nothing recorded for the rejected reading');
     } finally {
       h.restore();

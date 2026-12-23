@@ -46,6 +46,12 @@ function build(seed: Record<string, unknown> = {}) {
     pendingOdoFileId: null,
     pendingOdoKm: null,
     pendingOdoAt: null,
+    startOdoKm: null,
+    endOdoKm: null,
+    driver: { name: 'U Kyaw', telegramChatId: CHAT },
+    vehicle: { brandModel: 'Toyota Hiace', vehicleNo: 'YC-1234' },
+    carRequest: { pickupLocation: 'Office', destination: 'Site' },
+    request: { docNumber: 'CAR-202612-0001', requesterId: 'u-1', requester: { telegramChatId: null } },
     ...seed,
   };
   const updates: any[] = [];
@@ -90,14 +96,19 @@ function build(seed: Record<string, unknown> = {}) {
 
 const photoUpdate = buildPhotoUpdate(CHAT, 'file-9', undefined, { message_id: 71 });
 
+async function armViaTap(h: any, stage: 'READY' | 'BACK') {
+  await dispatchUpdate(h.svc, callbackUpdate(CHAT, `vehconfirm:yes:${ASSIGN}:${stage}`, 'cb-arm'));
+  await flush();
+  h.calls.length = 0;
+}
+
 async function main() {
   console.log('telegram odometer pending capture');
 
   await test('a photo is written to disk and recorded on the assignment', async () => {
     const h = build();
     try {
-      h.svc.armOdo(CHAT, ASSIGN, 'BACK');
-      await flush();
+      await armViaTap(h, 'BACK');
       await dispatchUpdate(h.svc, photoUpdate);
       const files = fs.existsSync(PENDING_DIR) ? fs.readdirSync(PENDING_DIR) : [];
       assert.ok(files.some((f: string) => f === h.row.pendingOdoPhoto), 'the file is on disk, not only in memory');
@@ -114,8 +125,7 @@ async function main() {
   await test('a number sent as the photo caption is recorded with the photo, no re-ask', async () => {
     const h = build();
     try {
-      h.svc.armOdo(CHAT, ASSIGN, 'BACK');
-      await flush();
+      await armViaTap(h, 'BACK');
       const caption = { ...photoUpdate, message: { ...photoUpdate.message, caption: '341,363' } };
       await dispatchUpdate(h.svc, caption);
       assert.strictEqual(h.captures.length, 1, 'caption + photo is one complete reading');
@@ -133,8 +143,7 @@ async function main() {
   await test('photo alone, then the number as its own message, still records (no caption needed)', async () => {
     const h = build();
     try {
-      h.svc.armOdo(CHAT, ASSIGN, 'READY');
-      await flush();
+      await armViaTap(h, 'READY');
       await dispatchUpdate(h.svc, photoUpdate);
       assert.strictEqual(h.captures.length, 0, 'the photo alone records nothing yet');
       assert.ok(h.replies().some((t) => /ဂဏန်း/.test(t)), 'the number is asked for');
@@ -153,8 +162,7 @@ async function main() {
   await test('a caption that is not a bare number still asks (a note must not become a reading)', async () => {
     const h = build();
     try {
-      h.svc.armOdo(CHAT, ASSIGN, 'BACK');
-      await flush();
+      await armViaTap(h, 'BACK');
       const caption = { ...photoUpdate, message: { ...photoUpdate.message, caption: '341363 km ပါ' } };
       await dispatchUpdate(h.svc, caption);
       assert.strictEqual(h.captures.length, 0);
@@ -168,8 +176,7 @@ async function main() {
   await test('a number typed before the photo is kept and confirmed, never auto-recorded', async () => {
     const h = build();
     try {
-      h.svc.armOdo(CHAT, ASSIGN, 'BACK');
-      await flush();
+      await armViaTap(h, 'BACK');
       await dispatchUpdate(h.svc, messageUpdate(CHAT, '341363', { message_id: 72 }));
       assert.strictEqual(h.row.pendingOdoKm, 341363, 'the number is stored, not discarded');
       assert.strictEqual(h.captures.length, 0, 'nothing is recorded without the photo');

@@ -37,6 +37,7 @@ const { CarsController, ClearPendingOdometerDto } = require('../src/cars/cars.co
 const { TelegramService } = require('../src/telegram/telegram.service');
 const { PermissionsGuard, PERMISSIONS_KEY } = require('../src/auth/permissions.guard');
 const { PERMISSIONS } = require('../src/auth/permissions');
+const { bindTelegramApi, callbackUpdate, dispatchUpdate, flush, withTelegramConfig } = require('./telegram-harness');
 
 const ACTOR = { userId: '11111111-1111-4111-8111-111111111111', username: 'admin1' };
 const REQUEST_ID = '33333333-3333-4333-8333-333333333333';
@@ -220,22 +221,45 @@ async function main() {
     try {
       const updates: any[] = [];
       let fail = true;
-      const row: any = { pendingOdoPhoto: photoName };
+      const rows: Record<string, any> = {
+        'asg-1': {
+          id: 'asg-1', pendingOdoPhoto: photoName, startOdoKm: null, endOdoKm: null,
+          driver: { name: 'U Kyaw', telegramChatId: 'chat-1' },
+          vehicle: { brandModel: 'Toyota Hiace', vehicleNo: 'YC-1234' },
+          carRequest: { pickupLocation: 'Office', destination: 'Site' },
+          request: { docNumber: 'CAR-1', requesterId: 'u-1', requester: { telegramChatId: null } },
+        },
+        other: {
+          id: 'other', pendingOdoPhoto: null, startOdoKm: null, endOdoKm: null,
+          driver: { name: 'U Kyaw', telegramChatId: 'chat-2' },
+          vehicle: { brandModel: 'Toyota Hiace', vehicleNo: 'YC-1234' },
+          carRequest: { pickupLocation: 'Office', destination: 'Site' },
+          request: { docNumber: 'CAR-2', requesterId: 'u-1', requester: { telegramChatId: null } },
+        },
+      };
       const prisma: any = {
         carAssignment: {
-          findUnique: async () => row,
+          findUnique: async (args: any) => {
+            const row = rows[args?.where?.id];
+            if (!row) return null;
+            if (args?.select?.pendingOdoPhoto && Object.keys(args.select).length === 1) return { pendingOdoPhoto: row.pendingOdoPhoto };
+            return row;
+          },
           update: async (args: any) => {
             if (fail) throw new Error('db write failed');
             updates.push(args);
-            Object.assign(row, args.data);
-            return row;
+            Object.assign(rows[args.where.id], args.data);
+            return rows[args.where.id];
           },
         },
       };
+      withTelegramConfig(prisma);
       const tg: any = new TelegramService(prisma, {} as any, {} as any, {} as any);
-      tg.armOdo('chat-1', 'asg-1', 'READY', { buffer: Buffer.from('x'), size: 1 });
-      tg.armOdo('chat-2', 'other', 'READY', { buffer: Buffer.from('x'), size: 1 });
-      await new Promise((r) => setTimeout(r, 20)); // let the failed fire-and-forget writes settle
+      const calls: any[] = [];
+      bindTelegramApi(tg, calls);
+      await dispatchUpdate(tg, callbackUpdate('chat-1', 'vehconfirm:yes:asg-1:READY', 'cb-arm-1'));
+      await dispatchUpdate(tg, callbackUpdate('chat-2', 'vehconfirm:yes:other:READY', 'cb-arm-2'));
+      await flush(20); // let the failed fire-and-forget writes settle
 
       await assert.rejects(() => tg.discardPendingOdo('asg-1'), /db write failed/);
       assert.ok(tg.pendingOdoState('chat-1'), 'memory kept on DB failure');

@@ -63,7 +63,7 @@ function baseRow(over: Row = {}): Row {
   };
 }
 
-function build(row: Row = baseRow()) {
+function build(row: Row = baseRow(), opts: { recent?: boolean } = {}) {
   const stamps: Array<{ id: string; patch: Row; action: string }> = [];
   const audits: Row[] = [];
   const calls: Row[] = [];
@@ -97,7 +97,7 @@ function build(row: Row = baseRow()) {
     // the inbound log the bot reads back: a kilo typed in the chat, and a photo
     // sent earlier (the reopen of a caption/pre-photo capture)
     telegramInboundMessage: {
-      findFirst: async (args: any) => (args?.where?.kind === 'PHOTO' ? { photoFileId: 'file-9' } : { text: '1,000' }),
+      findFirst: async (args: any) => (opts.recent === false ? null : args?.where?.kind === 'PHOTO' ? { photoFileId: 'file-9' } : { text: '1,000' }),
     },
   };
   withTelegramConfig(prisma);
@@ -151,15 +151,20 @@ function build(row: Row = baseRow()) {
   };
 }
 
+async function armViaTap(h: any, stage: 'READY' | 'BACK') {
+  await dispatchUpdate(h.svc, callbackUpdate(CHAT, `vehconfirm:yes:${ASSIGN}:${stage}`, 'cb-arm', 777));
+  await flush();
+  h.calls.length = 0;
+}
+
 async function main() {
   console.log('\ntelegram kilo gate');
 
   // --- the two message shapes a driver actually uses -------------------------
 
   await test('a photo with the kilo as its caption records it and stamps Ready', async () => {
-    const h = build(); // no reading on the row
-      h.svc.armOdo(CHAT, ASSIGN, 'READY');
-      await flush();
+    const h = build(baseRow(), { recent: false }); // no reading on the row
+      await armViaTap(h, 'READY');
       await dispatchUpdate(h.svc, photoUpdate(CHAT, 'file-9', '1,000', { message_id: 71 }));
       assert.strictEqual(h.photos.length, 1, 'caption + photo is one complete reading');
       assert.deepStrictEqual(h.photos[0], { id: ASSIGN, stage: 'READY', km: 1000, photo: h.photos[0].photo });
@@ -170,9 +175,8 @@ async function main() {
   });
 
   await test('a photo alone and then the number alone records it and stamps Back at office', async () => {
-    const h = build(baseRow({ startOdoKm: 1000, driverArrivedAt: new Date() }));
-      h.svc.armOdo(CHAT, ASSIGN, 'BACK');
-      await flush();
+    const h = build(baseRow({ startOdoKm: 1000, driverArrivedAt: new Date() }), { recent: false });
+      await armViaTap(h, 'BACK');
       await dispatchUpdate(h.svc, photoUpdate(CHAT, 'file-9', undefined, { message_id: 71 }));
       assert.strictEqual(h.photos.length, 0, 'the photo alone records nothing yet');
       assert.strictEqual(h.stamps.length, 0, 'and it does not stamp the stage');

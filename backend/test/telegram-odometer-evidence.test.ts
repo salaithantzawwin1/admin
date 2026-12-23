@@ -8,7 +8,10 @@
  *
  * Run:  cd backend && node -r ts-node/register/transpile-only test/telegram-odometer-evidence.test.ts
  */
+process.env.UPLOAD_PATH = require('os').tmpdir() + '/ams-odo-evidence-' + process.pid;
+process.env.CLAMAV_ENABLED = 'false';
 const assert = require('assert');
+const fs = require('fs');
 
 let passed = 0;
 const failures: string[] = [];
@@ -26,7 +29,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 }
 
 const { TelegramService } = require('../src/telegram/telegram.service');
-const { bindTelegramApi, dispatchUpdate, messageUpdate, texts, withTelegramConfig } = require('./telegram-harness');
+const { bindTelegramApi, callbackUpdate, dispatchUpdate, flush, messageUpdate, photoUpdate, texts, withTelegramConfig } = require('./telegram-harness');
 
 const CHAT = '4242';
 const ASSIGN = 'as-1';
@@ -38,8 +41,32 @@ const PHOTO_AT = new Date(Date.now() - 9 * 60_000);
 function build(opts: { photo?: { photoFileId: string; receivedAt: Date } | null; fetchOk?: boolean } = {}) {
   const captured: any[] = [];
   let findFirstWhere: any = null;
+  const row: any = {
+    id: ASSIGN,
+    assignedAt: ASSIGNED_AT,
+    startOdoKm: null,
+    endOdoKm: null,
+    pendingOdoStage: null,
+    pendingOdoPhoto: null,
+    pendingOdoFileId: null,
+    pendingOdoKm: null,
+    pendingOdoAt: null,
+    driver: { name: 'U Kyaw', telegramChatId: CHAT },
+    vehicle: { brandModel: 'Toyota Hiace', vehicleNo: 'YC-1234' },
+    carRequest: { pickupLocation: 'Office', destination: 'Site' },
+    request: { docNumber: 'CAR-202612-0001', requesterId: 'u-1', requester: { telegramChatId: null } },
+  };
   const prisma: any = {
-    carAssignment: { findUnique: async () => ({ assignedAt: ASSIGNED_AT }) },
+    carAssignment: {
+      findUnique: async (args: any) => {
+        if (args?.select?.assignedAt && Object.keys(args.select).length === 1) return { assignedAt: ASSIGNED_AT };
+        return row;
+      },
+      update: async (args: any) => {
+        Object.assign(row, args.data);
+        return row;
+      },
+    },
     telegramInboundMessage: {
       findFirst: async (args: any) => {
         findFirstWhere = args?.where ?? null;
@@ -66,20 +93,26 @@ function build(opts: { photo?: { photoFileId: string; receivedAt: Date } | null;
     get where() {
       return findFirstWhere;
     },
+    reset() {
+      findFirstWhere = null;
+      calls.length = 0;
+    },
     restore() {},
   };
 }
 
-/** The capture is armed (the driver already tapped) but no photo is in memory. */
-function arm(svc: any, extra: Record<string, unknown> = {}) {
-  svc.armOdo(CHAT, ASSIGN, 'BACK', extra.photo as any, extra.km as any);
+/** The capture is armed through the public vehicle-confirm callback. */
+async function arm(h: any) {
+  await dispatchUpdate(h.svc, callbackUpdate(CHAT, `vehconfirm:yes:${ASSIGN}:BACK`, 'cb-arm'));
+  await flush();
+  h.reset();
 }
 
 async function main() {
   await test('a photo sent before the tap becomes the reading evidence', async () => {
     const h = build({ photo: { photoFileId: 'file-1', receivedAt: PHOTO_AT } });
     try {
-      arm(h.svc);
+      await arm(h);
       await dispatchUpdate(h.svc, messageUpdate(CHAT, '341363', { message_id: 72 }));
       assert.strictEqual(h.captured.length, 1, 'the reading is captured');
       assert.strictEqual(h.captured[0].data.km, 341363);
@@ -97,7 +130,7 @@ async function main() {
   await test('the fallback only looks at photos from this chat, after the assignment started', async () => {
     const h = build({ photo: { photoFileId: 'file-1', receivedAt: PHOTO_AT } });
     try {
-      arm(h.svc);
+      await arm(h);
       await dispatchUpdate(h.svc, messageUpdate(CHAT, '341363', { message_id: 72 }));
       assert.strictEqual(h.where.chatId, CHAT, 'scoped to the driver chat');
       assert.strictEqual(h.where.kind, 'PHOTO', 'photos only');
@@ -116,7 +149,7 @@ async function main() {
   await test('no stored photo → still asks for one and keeps the capture armed', async () => {
     const h = build({ photo: null });
     try {
-      arm(h.svc);
+      await arm(h);
       await dispatchUpdate(h.svc, messageUpdate(CHAT, '341363', { message_id: 72 }));
       assert.strictEqual(h.captured.length, 0, 'nothing is captured without evidence');
       assert.ok(/ဓာတ်ပုံ/.test(h.replies.join(' | ')), 'the driver is asked for the photo');
@@ -129,10 +162,12 @@ async function main() {
   await test('a photo already in memory is used without a lookup', async () => {
     const h = build({ photo: { photoFileId: 'file-9', receivedAt: new Date() } });
     try {
-      arm(h.svc, { photo: { buffer: Buffer.from('in-memory'), size: 9 } });
+      await arm(h);
+      await dispatchUpdate(h.svc, photoUpdate(CHAT, 'file-9', undefined, { message_id: 71 }));
+      h.reset();
       await dispatchUpdate(h.svc, messageUpdate(CHAT, '341363', { message_id: 72 }));
       assert.strictEqual(h.captured.length, 1);
-      assert.strictEqual(h.captured[0].data.photo.buffer.toString(), 'in-memory');
+      assert.strictEqual(h.captured[0].data.photo.buffer.toString(), 'jpeg-bytes');
       assert.strictEqual(h.where, null, 'no unnecessary query');
     } finally {
       h.restore();
@@ -142,7 +177,7 @@ async function main() {
   await test('a failed download keeps the capture armed instead of dropping the reading', async () => {
     const h = build({ photo: { photoFileId: 'file-1', receivedAt: new Date() }, fetchOk: false });
     try {
-      arm(h.svc);
+      await arm(h);
       await dispatchUpdate(h.svc, messageUpdate(CHAT, '341363', { message_id: 72 }));
       assert.strictEqual(h.captured.length, 0);
       assert.ok(Boolean(h.svc.pendingOdoState(CHAT)), 'the driver can retry');
@@ -151,6 +186,7 @@ async function main() {
     }
   });
 
+  try { fs.rmSync(process.env.UPLOAD_PATH, { recursive: true, force: true }); } catch { /* temp */ }
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     console.error(`FAILED (${failures.length}): ${failures.join(' | ')}`);

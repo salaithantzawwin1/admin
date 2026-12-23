@@ -101,7 +101,7 @@ export class CarsService {
   /** VMS §6.5 — mandatory-document + driver-licence rules for one assignment.
    *  Throws the block reason so assign/reassign/dispatch all fail the same way;
    *  the message is surfaced verbatim by the Car panel. */
-  async assertDispatchCompliant(vehicle: { id: string; vehicleNo: string; vehicleType: string; driverId?: string | null }, driverId: string | null | undefined, when: 'assign' | 'dispatch') {
+  private async assertDispatchCompliant(vehicle: { id: string; vehicleNo: string; vehicleType: string; driverId?: string | null }, driverId: string | null | undefined, when: 'assign' | 'dispatch') {
     if (!this.compliance) return; // compliance module not wired (tests) — no block
     const violations = await this.compliance.violationsFor(vehicle, { driverId: driverId ?? null });
     if (violations.length > 0) {
@@ -199,7 +199,7 @@ export class CarsService {
         vehicle: true, driver: true, managerAckBy: { select: { fullName: true } },
         // Purpose + Details on the details card: the base document carries the
         // title and the free-text description the requester wrote at creation.
-        request: { select: { title: true, description: true } },
+        request: { select: { title: true, description: true, status: true } },
         // a released booking still has to name the car and driver that were sent
         assignment: {
           include: {
@@ -299,7 +299,7 @@ export class CarsService {
           recordId: requestId,
           action: {
             in: [
-              'DRIVER_NOTED', 'DRIVER_ARRIVED_OVERRIDE', 'DRIVER_RETURNED_OVERRIDE', 'CAR_ODOMETER_RECORDED', 'CAR_ODOMETER_REJECTED',
+              'DRIVER_NOTED', 'DRIVER_ARRIVED_OVERRIDE', 'DRIVER_RETURNED_OVERRIDE', 'CAR_ODOMETER_RECORDED', 'CAR_ODOMETER_REJECTED', 'CAR_BACK_AT_OFFICE_UNDONE',
               // the desk's other edits belong on the trip too: a delay it recorded and
               // a destination/purpose/passenger fix it made after the trip closed
               'CAR_ETA_SET', 'CAR_REQUEST_ADMIN_EDITED',
@@ -431,6 +431,30 @@ export class CarsService {
     // the button can never appear for someone the POST would refuse
     (car as typeof car & { canManagerAck?: boolean }).canManagerAck =
       !car.managerAckAt && (isSystemAdmin || ackByPermission || ackManagers.includes(actor.userId));
+
+    // Server verdict for the accidental "Override Back" undo button: only an
+    // Administration override, still-open request, no return odometer, live row.
+    let lastReturnAudit: { action: string } | null = null;
+    try {
+      if (typeof (this.prisma.auditLog as { findFirst?: unknown })?.findFirst === 'function') {
+        lastReturnAudit = await this.prisma.auditLog.findFirst({
+          where: { recordId: requestId, action: { in: ['DRIVER_RETURNED', 'DRIVER_RETURNED_OVERRIDE'] } },
+          orderBy: { createdAt: 'desc' },
+          select: { action: true },
+        });
+      }
+    } catch {
+      /* panel still opens when the audit read fails */
+    }
+    const undoable =
+      car.request?.status === 'IN_PROGRESS' &&
+      !!car.assignment &&
+      !car.assignment.releasedAt &&
+      !!car.assignment.driverBackAtOfficeAt &&
+      car.assignment.endOdoKm == null &&
+      car.assignment.endOdoAt == null &&
+      lastReturnAudit?.action === 'DRIVER_RETURNED_OVERRIDE';
+    (car as typeof car & { canUndoBackAtOffice?: boolean }).canUndoBackAtOffice = undoable;
 
     return car;
   }
@@ -641,7 +665,7 @@ export class CarsService {
    * hold). `client` is either `this.prisma` (the fast pre-check) or the
    * transaction, so the pre-check and the insert ask the very same question.
    */
-  async assertVehicleNotHeld(
+  private async assertVehicleNotHeld(
     client: { carAssignment: { findMany: (args: unknown) => PromiseLike<unknown[]> } },
     vehicleId: string,
     vehicleNo: string,
@@ -663,7 +687,7 @@ export class CarsService {
    * after its partner was gone. The last member is stamped back to a plain
    * single booking here, inside the same transaction that removed the partner.
    */
-  async pruneSharedGroup(
+  private async pruneSharedGroup(
     tx: {
       carRequest: {
         findMany: (args: unknown) => PromiseLike<Array<{ requestId: string }>>;
@@ -1128,7 +1152,7 @@ export class CarsService {
    * purpose; those callers skip the guard themselves, so this helper only
    * answers "is this driver holding another trip?".
    */
-  async driverClash(driverId: string, window: { start: Date; end: Date }, opts: { excludeRequestId?: string; sharedTripId?: string | null } = {}) {
+  private async driverClash(driverId: string, window: { start: Date; end: Date }, opts: { excludeRequestId?: string; sharedTripId?: string | null } = {}) {
     return findDriverClash(this.prisma, driverId, window, opts);
   }
 

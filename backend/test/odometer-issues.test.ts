@@ -24,6 +24,7 @@ const { PermissionsGuard, PERMISSIONS_KEY } = require('../src/auth/permissions.g
 const { PERMISSIONS } = require('../src/auth/permissions');
 const { AuditService } = require('../src/audit/audit.service');
 const { TelegramService } = require('../src/telegram/telegram.service');
+const { bindTelegramApi, callbackUpdate, dispatchUpdate, flush, withTelegramConfig } = require('./telegram-harness');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -426,7 +427,28 @@ async function main() {
     const actor = { userId: U, username: 'odo-test' };
     const idOf = (s: string) => '00000000-0000-4000-8000-00000000' + s;
     const auditSvc: any = new AuditService(client);
-    const tg: any = new TelegramService(client, {} as any, {} as any, {} as any);
+    // The TelegramService wire only needs a fake row for arming via the public
+    // vehicle-confirm callback; clearPendingOdometer does the real DB write.
+    const tgRows: Record<string, any> = {};
+    const tgPrisma: any = {
+      systemSetting: { findMany: async () => [], findUnique: async () => null },
+      carAssignment: {
+        findUnique: async (args: any) => {
+          const row = tgRows[args?.where?.id];
+          if (!row) return null;
+          if (args?.select?.pendingOdoPhoto && Object.keys(args.select).length === 1) return { pendingOdoPhoto: row.pendingOdoPhoto ?? null };
+          return row;
+        },
+        update: async (args: any) => {
+          const row = tgRows[args?.where?.id];
+          if (row) Object.assign(row, args.data);
+          return row;
+        },
+      },
+    };
+    withTelegramConfig(tgPrisma);
+    const tg: any = new TelegramService(tgPrisma, {} as any, {} as any, { publish: () => undefined } as any);
+    bindTelegramApi(tg, []);
     tg.sendAssignment = async () => undefined;
     tg.notifyDriverOfReassign = async () => undefined;
     const clearSvc: any = new CarsService(
@@ -472,8 +494,15 @@ async function main() {
       const pendDir = path.join(tmpRoot, 'odometer', 'pending');
       fs.mkdirSync(pendDir, { recursive: true });
       fs.writeFileSync(path.join(pendDir, photoName), 'pending-photo');
-      tg.armOdo('chat-clear', asgId, 'READY', { buffer: Buffer.from('x'), size: 1 });
-      await new Promise((r) => setTimeout(r, 20));
+      tgRows[asgId] = {
+        id: asgId, startOdoKm: null, endOdoKm: null,
+        driver: { name: 'Odo Test Driver', telegramChatId: 'chat-clear' },
+        vehicle: { brandModel: 'Test', vehicleNo: 'ODO-TEST-1' },
+        carRequest: { pickupLocation: 'Office', destination: 'Odo test' },
+        request: { docNumber: 'CAR-ODO-CLEAR', requesterId: U, requester: { telegramChatId: null } },
+      };
+      await dispatchUpdate(tg, callbackUpdate('chat-clear', `vehconfirm:yes:${asgId}:READY`, 'cb-arm'));
+      await flush(20);
       await client.carAssignment.update({ where: { id: asgId }, data: { pendingOdoAt: pendingAt } });
       try {
         const res = await clearSvc.clearPendingOdometer(docId, '  Car did not leave  ', actor);
@@ -612,10 +641,6 @@ async function main() {
       await client.carAssignment.update({ where: { id: asgId }, data: { carRequestId: idOf('c521') } });
       const cleared = await clearSvc.clearPendingOdometer(docId, 'Car did not leave', actor);
       assert.strictEqual(cleared.cleared, true);
-      clearSvc.assertDispatchCompliant = async () => undefined;
-      clearSvc.assertVehicleNotHeld = async () => undefined;
-      clearSvc.driverClash = async () => null;
-      clearSvc.pruneSharedGroup = async () => undefined;
       const updated = await clearSvc.reassign(docId, { vehicleId: V2 }, actor);
       assert.strictEqual(updated.vehicleId, V2, 'reassign moved to the new vehicle');
       const row = await client.carAssignment.findUnique({ where: { id: asgId } });

@@ -135,7 +135,43 @@ const SUITES = [
   // 2026-12-10 with the rest of the directory sweep.
   'head-handoff',
   'trip-mirror',
+  // Remaining suites that were still absent from this list (2026-12-23).
+  'announcement-attachments',
+  'announcement-draft-cleanup',
+  'auto-complete-release',
+  'car-trip-instruction',
+  'ferry-history',
+  'ferry-manual',
+  'ferry-rejected-photo',
+  'odometer-same-photo',
+  'rfq-attachments',
+  'rfq-decision-paper',
+  'ticket-path-upload',
+  'vehicle-fuel',
+  'workflow-submit-guard',
+  // New suites for the Undo Back / late-odometer fixes.
+  'car-undo-back',
+  'late-odometer',
 ];
+
+// Fail loudly if a test file exists on disk but was never added to SUITES —
+// the old hardcoded list silently skipped whole suites for months.
+const fs = require('fs');
+const onDisk = fs
+  .readdirSync(__dirname)
+  .filter((f) => f.endsWith('.test.ts'))
+  .map((f) => f.replace(/\.test\.ts$/, ''))
+  .sort();
+const missingFromList = onDisk.filter((n) => !SUITES.includes(n));
+const duplicate = SUITES.filter((n, i) => SUITES.indexOf(n) !== i);
+const stale = SUITES.filter((n) => !onDisk.includes(n));
+if (missingFromList.length || duplicate.length || stale.length) {
+  console.error('run-all.js SUITES does not match backend/test/*.test.ts');
+  if (missingFromList.length) console.error('  missing from SUITES:', missingFromList.join(', '));
+  if (duplicate.length) console.error('  duplicated in SUITES:', [...new Set(duplicate)].join(', '));
+  if (stale.length) console.error('  listed but no file:', stale.join(', '));
+  process.exit(1);
+}
 
 const results = [];
 for (const name of SUITES) {

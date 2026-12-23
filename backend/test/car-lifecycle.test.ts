@@ -35,7 +35,7 @@ const GROUP = '22222222-2222-4222-8222-222222222222';
 
 const { CarsService } = require('../src/cars/cars.service');
 const { TelegramService, freeVehicleAndDriver } = require('../src/telegram/telegram.service');
-const { bindTelegramApi, dispatchUpdate, withTelegramConfig } = require('./telegram-harness');
+const { bindTelegramApi, callbackUpdate, dispatchUpdate, flush, withTelegramConfig } = require('./telegram-harness');
 const { TripRemindersService } = require('../src/cars/trip-reminders.service');
 
 function cars(prisma: any, extra: { permissions?: any; notifications?: any; telegram?: any; audit?: any; events?: any } = {}) {
@@ -407,15 +407,33 @@ async function main() {
     process.env.UPLOAD_PATH = dir;
     try {
       const writes: any[] = [];
+      const row: any = {
+        id: 'a1',
+        assignedAt: new Date(),
+        startOdoKm: null,
+        endOdoKm: null,
+        pendingOdoStage: 'READY',
+        pendingOdoPhoto: oldName,
+        driver: { name: 'U Kyaw', telegramChatId: 'chat-1' },
+        vehicle: { brandModel: 'Toyota Hiace', vehicleNo: 'YC-1234' },
+        carRequest: { pickupLocation: 'Office', destination: 'Site' },
+        request: { docNumber: 'CAR-202612-0001', requesterId: 'u-1', requester: { telegramChatId: null } },
+      };
       const prisma: any = {
         carAssignment: {
-          findUnique: async () => ({ pendingOdoPhoto: oldName }),
-          update: async (a: any) => { writes.push(a.data); },
+          findUnique: async (args: any) => {
+            if (args?.select?.pendingOdoPhoto && Object.keys(args.select).length === 1) return { pendingOdoPhoto: oldName };
+            return row;
+          },
+          update: async (a: any) => { writes.push(a.data); Object.assign(row, a.data); return row; },
         },
       };
+      withTelegramConfig(prisma);
       const svc: any = new TelegramService(prisma, { log: async () => {} }, {}, { publish: () => 0 });
-      svc.armOdo('chat-1', 'a1', 'BACK'); // the unanswered READY capture is replaced
-      await new Promise((r) => setTimeout(r, 30));
+      const calls: any[] = [];
+      bindTelegramApi(svc, calls);
+      await dispatchUpdate(svc, callbackUpdate('chat-1', 'vehconfirm:yes:a1:BACK', 'cb-arm'));
+      await flush(30); // let the fire-and-forget pending write settle
       assert.strictEqual(fs.existsSync(path.join(pendingDir, oldName)), false, 'the orphaned photo must be reclaimed');
       assert.strictEqual(writes[0].pendingOdoStage, 'BACK', 'the row arms the new stage');
       assert.strictEqual(writes[0].pendingOdoPhoto, null, 'the old photo is no longer referenced');

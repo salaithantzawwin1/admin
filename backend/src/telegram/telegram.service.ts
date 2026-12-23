@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit, BadRequestException, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit, BadRequestException, NotFoundException, ForbiddenException, ConflictException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -1753,16 +1753,61 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (!a) return false;
       // a closed or dropped request has nothing left to move — an odometer entered
       // later is a correction, not a stage
+      let docStatus: string | null = null;
       try {
         const doc = await this.prisma.requestDocument.findUnique({
           where: { id: a.requestId },
           select: { status: true },
         });
-        if (doc && ['COMPLETED', 'CANCELLED', 'REJECTED'].includes(doc.status)) return false;
+        docStatus = doc?.status ?? null;
       } catch {
         /* older callers mock prisma without requestDocument — carry on */
       }
+      if (docStatus === 'CANCELLED' || docStatus === 'REJECTED') return false;
       const action = stage === 'READY' ? 'arrived' : 'returned';
+      // Late odometer after auto-close (CAR-202612-0081): the janitor already
+      // closed the request COMPLETED and released the booking. The accepted
+      // reading still proves the stage happened, so stamp the missing ack on
+      // the assignment — but keep the request COMPLETED and do NOT re-run the
+      // notifications / vehicle-free / completion side effects.
+      if (docStatus === 'COMPLETED') {
+        if (stage === 'READY' ? !!a.driverArrivedAt : !!a.driverBackAtOfficeAt) return true;
+        if (stage === 'READY' && a.driverBackAtOfficeAt) return false;
+        const now = new Date();
+        const patch: Record<string, Date> = {};
+        if (stage === 'READY') {
+          patch.driverArrivedAt = now;
+          if (!a.driverNotedAt) patch.driverNotedAt = now;
+        } else {
+          patch.driverBackAtOfficeAt = now;
+          if (!a.driverNotedAt) patch.driverNotedAt = now;
+          if (!a.driverArrivedAt) patch.driverArrivedAt = now;
+        }
+        await this.prisma.carAssignment.update({ where: { id: assignmentId }, data: patch });
+        try {
+          this.events?.publish('assignment.updated', { requestId: a.requestId });
+          this.events?.publish('request.updated', { requestId: a.requestId });
+          this.events?.publish('driver.updated', { driverId: a.driverId ?? undefined });
+        } catch {
+          /* SSE push is best-effort */
+        }
+        await this.audit.log({
+          action: stage === 'READY' ? 'DRIVER_ARRIVED' : 'DRIVER_RETURNED',
+          module: 'CARS',
+          recordId: a.requestId,
+          ...(actor?.userId ? { userId: actor.userId } : {}),
+          username: actor?.username ?? 'driver-telegram',
+          newValue: {
+            ...patch,
+            kiloGated: true,
+            lateOdometer: true,
+            requestStatus: 'COMPLETED',
+            recordedBy: actor?.username ?? 'driver-telegram',
+            ...(stage === 'READY' ? { startOdoKm: a.startOdoKm } : { endOdoKm: a.endOdoKm }),
+          },
+        });
+        return true;
+      }
       // already moved (a second confirm tap, or an admin override landed first)
       if (stage === 'READY' ? !!a.driverArrivedAt : !!a.driverBackAtOfficeAt) return true;
       const now = new Date();
@@ -1832,7 +1877,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * kilo after their next errand, and a capture that expired in between left the
    * photo unanswered (the bot went silent) and the trip without a return reading.
    */
-  armOdo(chatId: string, assignmentId: string, stage: 'READY' | 'BACK', photo?: { buffer: Buffer; size: number }, km?: number) {
+  private armOdo(chatId: string, assignmentId: string, stage: 'READY' | 'BACK', photo?: { buffer: Buffer; size: number }, km?: number) {
     const at = Date.now();
     const entry: OdoPending = { assignmentId, stage, at };
     if (photo) entry.photo = photo;
@@ -1995,6 +2040,43 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * One audit trail for every refused Telegram odometer reading, whichever path
+   * carried it: the number typed after a photo (`recordOdoReading`) and the
+   * confirm-card tap `odo:ok` (`handleOdoCallback`). Car Trip Details reads
+   * these CAR_ODOMETER_REJECTED rows, so both paths must write the same shape.
+   * Best-effort: an audit failure must never break the driver's reply.
+   */
+  private async auditOdoRejection(
+    assignmentId: string,
+    stage: 'READY' | 'BACK',
+    km: number,
+    reason: string,
+  ) {
+    try {
+      const row = await this.prisma.carAssignment
+        .findUnique({ where: { id: assignmentId }, select: { requestId: true } })
+        .catch(() => null);
+      if (!row?.requestId) return;
+      await this.audit.log({
+        username: 'driver-telegram',
+        action: 'CAR_ODOMETER_REJECTED',
+        module: 'CARS',
+        recordId: row.requestId,
+        severity: 'WARNING',
+        newValue: { stage, km, reason, via: 'telegram' } as never,
+      });
+      // repaint open panels at once — the desk sees the rejection without a reload
+      try {
+        this.events.publish('request.updated', { requestId: row.requestId });
+      } catch {
+        /* SSE push is best-effort */
+      }
+    } catch {
+      /* the audit trail must never break the driver reply */
+    }
+  }
+
+  /**
    * [✓ မှန်] / [✏️ ဂဏန်း ပြင] on the "does this photo match the number" card.
    *
    * A photo that arrives AFTER a number is not recorded on its own: it could be a
@@ -2043,10 +2125,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         await this.editCallbackMessage(chatId, callbackId, fillTemplate(tpl.confirmRecorded, { km: km.toLocaleString() }));
       }
     } catch (e) {
+      const reason = (e as Error).message || (await this.driverTemplates()).confirmFailedToast;
+      await this.auditOdoRejection(assignmentId, pending.stage, km, reason);
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmFailedToast });
       await this.call('sendMessage', {
         chat_id: chatId,
-        text: fillTemplate((await this.driverTemplates()).rejectRetryPrompt, { reason: (e as Error).message || (await this.driverTemplates()).confirmFailedToast }),
+        text: fillTemplate((await this.driverTemplates()).rejectRetryPrompt, { reason }),
       });
     }
   }
@@ -2156,7 +2240,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * Driver sent the dashboard photo: keep it until the number arrives — unless the
    * number came with it as the caption, in which case the reading is recorded now.
    */
-  async handleOdoPhoto(
+  private async handleOdoPhoto(
     chatId: string,
     photos: { file_id: string; file_size?: number }[],
     captionKm: number | null = null,
@@ -2317,7 +2401,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Driver sent text while a capture is armed: the number (or /cancel). true = consumed. */
-  async handleOdoText(chatId: string, text: string): Promise<boolean> {
+  private async handleOdoText(chatId: string, text: string): Promise<boolean> {
     // P8 — a capture survives a deploy: the row still says which trip is waiting
     const pending = this.pendingOdo.get(chatId) ?? (await this.loadPending(chatId));
     if (!pending) return false;
@@ -2471,43 +2555,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     } catch (e) {
       // keep the capture armed so the driver can correct the number
       this.armOdo(chatId, pending.assignmentId, pending.stage, photo);
+      const reason = (e as Error).message || (await this.driverTemplates()).odoFailFallback;
       // The driver saw this ⚠️ in Telegram — now Administration must see it too:
       // without a trail the desk learned about a stuck capture only when the
       // driver phoned (CAR-202612-0029: 235,211 rejected against the typo'd
       // 253,195 departure, trip parked IN_PROGRESS with nobody knowing why).
-      // Best-effort like every audit write: a failure here must never break the
-      // driver's reply below, and the capture stays armed either way.
-      try {
-        const row = await this.prisma.carAssignment
-          .findUnique({ where: { id: pending.assignmentId }, select: { requestId: true } })
-          .catch(() => null);
-        if (row?.requestId) {
-          await this.audit.log({
-            username: 'driver-telegram',
-            action: 'CAR_ODOMETER_REJECTED',
-            module: 'CARS',
-            recordId: row.requestId,
-            severity: 'WARNING',
-            newValue: {
-              stage: pending.stage,
-              km,
-              reason: (e as Error).message || (await this.driverTemplates()).odoFailFallback,
-              via: 'telegram',
-            } as never,
-          });
-          // repaint open panels at once — the desk sees the rejection without a reload
-          try {
-            this.events.publish('request.updated', { requestId: row.requestId });
-          } catch {
-            /* SSE push is best-effort */
-          }
-        }
-      } catch {
-        /* the audit trail must never break the driver reply */
-      }
+      await this.auditOdoRejection(pending.assignmentId, pending.stage, km, reason);
       await this.call('sendMessage', {
         chat_id: chatId,
-        text: this.odoRejectedText(pending.stage, km, (e as Error).message || (await this.driverTemplates()).odoFailFallback, await this.driverTemplates()),
+        text: this.odoRejectedText(pending.stage, km, reason, await this.driverTemplates()),
       });
     }
   }
@@ -2591,6 +2647,142 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       newValue: { manual: true, via: actor.username, ...(opts.override ? { kiloOverride: true } : {}), ...patch },
     });
     return updated;
+  }
+
+  /**
+   * Undo an accidental Administration "Override Back" (CAR-202612-0082).
+   *
+   * Only while the request is still open (IN_PROGRESS), the booking has not been
+   * released, no return odometer exists and the trip is not closed. The stamp and
+   * any Noted/Ready fields the override back-filled are cleared, the vehicle and
+   * driver go back to IN_USE / ON_TRIP, and the request keeps IN_PROGRESS. Every
+   * undo writes CAR_BACK_AT_OFFICE_UNDONE with the old stamps and restored state.
+   */
+  async undoBackAtOffice(requestId: string, actor: { userId: string; username: string }, comment?: string) {
+    const doc = await this.prisma.requestDocument.findUnique({
+      where: { id: requestId },
+      select: {
+        status: true,
+        docNumber: true,
+        carRequest: {
+          select: {
+            assignment: {
+              select: {
+                id: true,
+                requestId: true,
+                vehicleId: true,
+                driverId: true,
+                releasedAt: true,
+                driverNotedAt: true,
+                driverArrivedAt: true,
+                driverBackAtOfficeAt: true,
+                startOdoKm: true,
+                startOdoAt: true,
+                endOdoKm: true,
+                endOdoAt: true,
+                trip: { select: { status: true, endMileage: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!doc?.carRequest?.assignment) throw new NotFoundException('No assignment for this request');
+    if (doc.status !== 'IN_PROGRESS') {
+      throw new BadRequestException(`Cannot undo Back at Office from status ${doc.status}`);
+    }
+    const a = doc.carRequest.assignment;
+    if (a.releasedAt) throw new ConflictException('This assignment was already released — Back at Office cannot be undone');
+    if (!a.driverBackAtOfficeAt) throw new ConflictException('Back at Office is not recorded on this assignment');
+    if (a.endOdoKm != null || a.endOdoAt != null) {
+      throw new ConflictException('A return odometer is already recorded — Back at Office cannot be undone');
+    }
+    if (a.trip?.status === 'COMPLETED' || a.trip?.endMileage != null) {
+      throw new ConflictException('The trip is already closed — Back at Office cannot be undone');
+    }
+    const lastReturn = await this.prisma.auditLog.findFirst({
+      where: { recordId: requestId, action: { in: ['DRIVER_RETURNED', 'DRIVER_RETURNED_OVERRIDE'] } },
+      orderBy: { createdAt: 'desc' },
+      select: { action: true, username: true, createdAt: true, newValue: true },
+    });
+    if (lastReturn?.action !== 'DRIVER_RETURNED_OVERRIDE') {
+      throw new BadRequestException('Only an Administration Override Back at Office can be undone');
+    }
+    const overridePatch = (lastReturn.newValue ?? {}) as Record<string, unknown>;
+    const sameTime = (v: unknown, at: Date | null) => {
+      if (!v || !at) return false;
+      const d = v instanceof Date ? v : new Date(String(v));
+      return !Number.isNaN(d.getTime()) && d.getTime() === at.getTime();
+    };
+    const clears: Record<string, null> = { driverBackAtOfficeAt: null };
+    if (overridePatch.driverArrivedAt && sameTime(overridePatch.driverArrivedAt, a.driverArrivedAt)) {
+      clears.driverArrivedAt = null;
+    }
+    if (overridePatch.driverNotedAt && sameTime(overridePatch.driverNotedAt, a.driverNotedAt)) {
+      clears.driverNotedAt = null;
+    }
+    await this.prisma.$transaction(async (tx: any) => {
+      const others = await tx.carAssignment.findMany({
+        where: {
+          id: { not: a.id },
+          releasedAt: null,
+          driverBackAtOfficeAt: null,
+          OR: [
+            ...(a.vehicleId ? [{ vehicleId: a.vehicleId }] : []),
+            ...(a.driverId ? [{ driverId: a.driverId }] : []),
+          ],
+        },
+        select: { id: true },
+      });
+      if (others.length > 0) {
+        throw new ConflictException('Vehicle or driver is now assigned to another live trip — Back at Office cannot be undone');
+      }
+      await tx.carAssignment.update({ where: { id: a.id }, data: clears });
+      if (a.vehicleId) await tx.vehicle.update({ where: { id: a.vehicleId }, data: { status: 'IN_USE' } });
+      if (a.driverId) await tx.driver.update({ where: { id: a.driverId }, data: { status: 'ON_TRIP' } });
+    });
+    const clearedStages = Object.keys(clears);
+    const note = typeof comment === 'string' ? comment.trim().slice(0, 500) : '';
+    await this.audit.log({
+      userId: actor.userId,
+      username: actor.username,
+      action: 'CAR_BACK_AT_OFFICE_UNDONE',
+      module: 'CARS',
+      recordId: requestId,
+      oldValue: {
+        driverBackAtOfficeAt: a.driverBackAtOfficeAt,
+        ...('driverArrivedAt' in clears ? { driverArrivedAt: a.driverArrivedAt } : {}),
+        ...('driverNotedAt' in clears ? { driverNotedAt: a.driverNotedAt } : {}),
+        overrideBy: lastReturn.username ?? null,
+        overrideAt: lastReturn.createdAt ?? null,
+      },
+      newValue: {
+        action: 'returned',
+        clearedStages,
+        vehicleId: a.vehicleId ?? null,
+        driverId: a.driverId ?? null,
+        vehicleStatus: a.vehicleId ? 'IN_USE' : null,
+        driverStatus: a.driverId ? 'ON_TRIP' : null,
+        requestStatus: doc.status,
+        ...(note ? { comment: note } : {}),
+      },
+    });
+    try {
+      this.events?.publish('assignment.updated', { requestId });
+      this.events?.publish('request.updated', { requestId });
+      this.events?.publish('driver.updated', { driverId: a.driverId ?? undefined });
+    } catch {
+      /* SSE push is best-effort */
+    }
+    return {
+      success: true,
+      requestId,
+      assignmentId: a.id,
+      clearedStages,
+      status: doc.status,
+      vehicleStatus: a.vehicleId ? 'IN_USE' : null,
+      driverStatus: a.driverId ? 'ON_TRIP' : null,
+    };
   }
 
   /**

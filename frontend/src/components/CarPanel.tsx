@@ -30,6 +30,8 @@ interface CarRequest {
   managerAckBy?: { fullName: string } | null;
   /** server verdict: this viewer may record the FYI ack (org-tree manager or cars.manager-ack) */
   canManagerAck?: boolean;
+  /** server verdict: an accidental Override Back can still be undone (open, no endOdo) */
+  canUndoBackAtOffice?: boolean;
   vehicle?: { id: string; vehicleNo: string; brandModel: string } | null;
   driver?: { id: string; name: string } | null;
   sharedTripId?: string | null;
@@ -426,6 +428,7 @@ function tripLogEntry(e: {
     };
   }
   if (e.action === 'DRIVER_RETURNED_OVERRIDE') return { icon: '🏁', text: 'Back at Office recorded (driver did not tap)' };
+  if (e.action === 'CAR_BACK_AT_OFFICE_UNDONE') return { icon: '↩️', text: 'Back at Office override undone — trip reopened' };
   if (e.action === 'DRIVER_ARRIVED_OVERRIDE') return { icon: '🚗', text: 'Ready recorded (driver did not tap)' };
   if (e.action === 'DRIVER_NOTED') return { icon: '📝', text: '“Driver Noted” recorded' };
   if (e.action === 'CAR_ETA_SET') {
@@ -542,6 +545,7 @@ export function CarPanel({
   // Admin kilo override — Ready / Back at office without the driver's dashboard
   // photo + number (camera failure, phone call). Audit-logged as an override.
   const [confirmKiloOverride, setConfirmKiloOverride] = useState<'arrived' | 'returned' | null>(null);
+  const [confirmUndoBack, setConfirmUndoBack] = useState(false);
   const [confirmManagerAck, setConfirmManagerAck] = useState(false);
   // Administration manual close of an overdue ride (departure recorded, return
   // missing) — the only way out of the hold: release/reassign are refused.
@@ -710,6 +714,9 @@ export function CarPanel({
   // tap it, and the desk's return is what frees the car (Fleet → AVAILABLE) and
   // closes the request. A late return is handled best by ⏰ Set ETA first.
   const canOverrideBack = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && !assignment?.driverBackAtOfficeAt && assignment?.endOdoKm == null;
+  // Undo only an accidental Override Back the server still allows (open request,
+  // no return odometer, latest return audit = override).
+  const canUndoBack = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && car?.canUndoBackAtOffice === true;
   // The department manager's FYI ack: an eligible head, or a superuser recording
   // it on their behalf (managerAck() allows a SYSTEM_ADMIN).
   const canRecordManagerAck = !car.managerAckAt && (car.canManagerAck === true || canManagerAck || (canAssign && sysAdmin));
@@ -1342,7 +1349,8 @@ export function CarPanel({
           on a released booking only the manager ack is left, so that alone opens it. */}
       {/* the requester's wait outlives the trip (releasedAt set), so it keeps this
           block — and its ⏰/✓ line — open on a COMPLETED request too */}
-      {(liveAssignment || car.managerAckAt || assignment?.requesterDelayUntil || canRecordManagerAck) && (
+      {(liveAssignment || car.managerAckAt || assignment?.requesterDelayUntil || canRecordManagerAck
+        || assignment?.driverNotedAt || assignment?.driverArrivedAt || assignment?.driverBackAtOfficeAt) && (
         <div className="border-t border-gray-100 pt-4 mt-4">
           <div className="text-xs font-semibold text-gray-500 uppercase mb-2">Acknowledgements</div>
           <div className="space-y-1.5 text-sm">
@@ -1376,7 +1384,13 @@ export function CarPanel({
               label={selfDrive ? 'Back at office (kilo)' : 'Driver Back at office (kilo)'}
               at={assignment?.driverBackAtOfficeAt ?? car.sharedRide?.backAtOfficeAt}
               by={assignment?.driver?.name ?? car.driver?.name ?? car.sharedRide?.driverName}
-              action={canOverrideBack ? { label: selfDrive ? '🏁 Back at Office' : '🏁 Override Back', onClick: () => setConfirmKiloOverride('returned') } : null}
+              action={
+                canUndoBack
+                  ? { label: '↩ Undo Back at Office', onClick: () => setConfirmUndoBack(true) }
+                  : canOverrideBack
+                    ? { label: selfDrive ? '🏁 Back at Office' : '🏁 Override Back', onClick: () => setConfirmKiloOverride('returned') }
+                    : null
+              }
             />
             <AckLine
               label="Department manager ack"
@@ -1773,6 +1787,35 @@ export function CarPanel({
             load();
           }}
           onClose={() => setConfirmKiloOverride(null)}
+        />
+      )}
+
+      {confirmUndoBack && (
+        <ConfirmDialog
+          title="Undo Back at Office?"
+          description={
+            <>
+              Clears the <b>Back at Office</b> stamp recorded by Administration override and puts the
+              vehicle and driver back on this trip. The request stays open and the return odometer is still required.
+              This is logged in the audit trail.
+            </>
+          }
+          confirmLabel="Undo Back at Office"
+          withNote
+          onConfirm={async (note) => {
+            try {
+              await api(`/cars/requests/${requestId}/undo-back`, {
+                method: 'POST',
+                body: { comment: note || undefined },
+              });
+            } catch (e) {
+              throw dialogError(e);
+            }
+            setConfirmUndoBack(false);
+            toast('Back at Office undone — request is back on the road');
+            load();
+          }}
+          onClose={() => setConfirmUndoBack(false)}
         />
       )}
 

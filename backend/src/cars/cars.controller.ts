@@ -311,6 +311,14 @@ export class CarsController {
   }
 
 
+  /** Undo an accidental Administration Override Back at Office while the request
+   *  is still open and no return odometer exists. */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Post('requests/:requestId/undo-back')
+  undoBack(@Req() req, @Param('requestId') requestId: string, @Body() body: { comment?: string }) {
+    return this.telegram.undoBackAtOffice(requestId, this.actor(req), body?.comment);
+  }
+
   /** Combined "Back at Office — BOTH trips" for a shared-trip pair — frees the car
    *  once, completes every still-active member request, repaints both driver cards. */
   @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
