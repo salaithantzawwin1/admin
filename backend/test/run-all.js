@@ -99,6 +99,7 @@ const SUITES = [
   'telegram-odo-reject-templates',
   'telegram-driver-messages-templates',
   'telegram-driver-templates-wiring',
+  'telegram-driver-template-history',
   'telegram-joins-list',
   'invoice-attachments',
   'license-images',

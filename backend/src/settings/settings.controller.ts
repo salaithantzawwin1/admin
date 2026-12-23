@@ -423,6 +423,10 @@ class TelegramTestDto {
   @IsString() chatId!: string;
 }
 
+class RestoreDriverTemplateDto {
+  @IsString() @MaxLength(64) versionId!: string;
+}
+
 class EmailConfigDto {
   @IsOptional() @IsBoolean() enabled?: boolean;
   @IsOptional() @IsString() @MaxLength(255) host?: string;
@@ -568,6 +572,24 @@ export class SettingsController {
   @Patch('telegram')
   setTelegram(@Body() dto: TelegramConfigDto, @Req() req) {
     return this.telegramConfig.setConfig(dto as Partial<TelegramConfig>, { userId: req.user.id, username: req.user.username });
+  }
+
+  /** Driver Messages change log: who changed wording, when, and the wording before that change. */
+  @RequirePermissions(PERMISSIONS.USERS_MANAGE)
+  @Get('telegram/driver-templates/history')
+  driverTemplateHistory() {
+    return this.telegramConfig.getDriverTemplateHistory();
+  }
+
+  /** Restore the wording that existed before a history entry (logged as a new change). */
+  @RequirePermissions(PERMISSIONS.USERS_MANAGE)
+  @Post('telegram/driver-templates/restore')
+  async restoreDriverTemplate(@Body() dto: RestoreDriverTemplateDto, @Req() req) {
+    try {
+      return await this.telegramConfig.restoreDriverTemplateVersion(dto.versionId, { userId: req.user.id, username: req.user.username });
+    } catch (e) {
+      throw new ConflictException((e as Error).message);
+    }
   }
 
   /** Send a Telegram test message to the given chat id (admin pastes their own chat id). */

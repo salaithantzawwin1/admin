@@ -4,7 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { TelegramService } from '../telegram/telegram.service';
 import { Actor } from '../org/org.service';
 import { normalizeOdoReject, ODO_REJECT_KEY, type OdoRejectTemplates } from './odo-reject-templates';
-import { normalizeDriverTemplates, mergeLegacyRefusal, DRIVER_TEMPLATES_KEY, type DriverTemplates } from './driver-templates';
+import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal, DRIVER_TEMPLATES_KEY, DRIVER_TEMPLATES_HISTORY_KEY, type DriverTemplates, type DriverTemplateHistoryEntry } from './driver-templates';
 export interface TelegramConfig {
   /** masked for display — the real token never leaves the server */
   botToken: string;
@@ -49,6 +49,10 @@ function odoRejectLegacyView(d: DriverTemplates): OdoRejectTemplates {
     generic: d.rejectGeneric,
   };
 }
+
+function diffDriverTemplates(a: DriverTemplates, b: DriverTemplates): string[] {
+  return (Object.keys(DEFAULT_DRIVER_TEMPLATES) as Array<keyof DriverTemplates>).filter((k) => a[k] !== b[k]);
+}
 @Injectable()
 export class TelegramConfigService {
   constructor(private prisma: PrismaService, private audit: AuditService, private telegram: TelegramService) {}
@@ -89,6 +93,74 @@ export class TelegramConfigService {
     return (await this.getConfig()).driverTemplates;
   }
 
+  /** Driver wording change log (newest first, capped at 30). */
+  async getDriverTemplateHistory(): Promise<DriverTemplateHistoryEntry[]> {
+    return this.readDriverHistory();
+  }
+
+  private async readDriverHistory(): Promise<DriverTemplateHistoryEntry[]> {
+    try {
+      const row = await this.prisma.systemSetting.findUnique({ where: { key: DRIVER_TEMPLATES_HISTORY_KEY } });
+      const parsed = row?.value ? JSON.parse(row.value) : [];
+      return Array.isArray(parsed) ? (parsed as DriverTemplateHistoryEntry[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private async appendDriverHistory(
+    before: DriverTemplates,
+    after: DriverTemplates,
+    actor: Actor,
+    restoredFrom?: string,
+  ): Promise<DriverTemplateHistoryEntry[]> {
+    const history = await this.readDriverHistory();
+    const changed = diffDriverTemplates(before, after);
+    if (changed.length === 0) return history;
+    let by = actor.username;
+    try {
+      const u = await this.prisma.user.findUnique({ where: { id: actor.userId }, select: { fullName: true } });
+      if (u?.fullName) by = u.fullName;
+    } catch { /* keep the username */ }
+    const entry: DriverTemplateHistoryEntry = {
+      id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      at: new Date().toISOString(),
+      by,
+      byUsername: actor.username,
+      changed,
+      before,
+      ...(restoredFrom ? { restoredFrom } : {}),
+    };
+    const next = [entry, ...history].slice(0, 30);
+    const value = JSON.stringify(next);
+    await this.prisma.systemSetting.upsert({
+      where: { key: DRIVER_TEMPLATES_HISTORY_KEY },
+      update: { value },
+      create: { key: DRIVER_TEMPLATES_HISTORY_KEY, value },
+    });
+    return next;
+  }
+
+  /** Put back the wording as it was before the chosen history entry (logged as a new change). */
+  async restoreDriverTemplateVersion(versionId: string, actor: Actor) {
+    const history = await this.readDriverHistory();
+    const entry = history.find((h) => h.id === versionId);
+    if (!entry || !entry.before) throw new Error('Wording history entry not found');
+    const before = await this.getConfig();
+    const restored = normalizeDriverTemplates(entry.before);
+    const value = JSON.stringify(restored);
+    await this.prisma.systemSetting.upsert({ where: { key: DRIVER_TEMPLATES_KEY }, update: { value }, create: { key: DRIVER_TEMPLATES_KEY, value } });
+    this.telegram.invalidateConfig();
+    const nextHistory = await this.appendDriverHistory(before.driverTemplates, restored, actor, entry.id);
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'TELEGRAM_DRIVER_TEMPLATES_RESTORED', module: 'SETTINGS',
+      oldValue: { driverTemplates: before.driverTemplates },
+      newValue: { driverTemplates: restored, restoredFrom: entry.id },
+    });
+    return { config: await this.getConfig(), history: nextHistory };
+  }
+
   async setConfig(patch: Partial<TelegramConfig>, actor: Actor): Promise<TelegramConfig> {
     const before = await this.getConfig();
     const wanted = patch.botToken?.trim();
@@ -103,12 +175,13 @@ export class TelegramConfigService {
     const nextDriver = patch.driverTemplates === undefined
       ? undefined
       : JSON.stringify(normalizeDriverTemplates({ ...before.driverTemplates, ...patch.driverTemplates }));
+    const driverValue = nextTpl ?? nextDriver;
     const entries: [string, string | undefined][] = [
       ['telegram.bot_token', nextToken],
       ['telegram.enabled', patch.enabled === undefined ? undefined : String(patch.enabled)],
       ['telegram.web_url', patch.webUrl === undefined ? undefined : patch.webUrl.trim()],
       // a legacy odoReject patch wins over a driverTemplates patch in the same call
-      [DRIVER_TEMPLATES_KEY, nextTpl ?? nextDriver],
+      [DRIVER_TEMPLATES_KEY, driverValue],
     ];
     for (const [key, value] of entries) {
       if (value === undefined) continue;
@@ -116,13 +189,17 @@ export class TelegramConfigService {
     }
     // polling loop picks up the new config on its next cycle; also refresh immediately
     this.telegram.invalidateConfig();
+    const after = await this.getConfig();
+    if (driverValue !== undefined && diffDriverTemplates(before.driverTemplates, after.driverTemplates).length > 0) {
+      await this.appendDriverHistory(before.driverTemplates, after.driverTemplates, actor);
+    }
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'TELEGRAM_CONFIG_UPDATED', module: 'SETTINGS',
       oldValue: { enabled: before.enabled, tokenSet: before.botTokenSet, webUrl: before.webUrl, odoReject: before.odoReject, driverTemplates: before.driverTemplates },
       newValue: { enabled: patch.enabled ?? before.enabled, tokenSet: Boolean(nextToken) || before.botTokenSet, webUrl: patch.webUrl ?? before.webUrl, odoReject: patch.odoReject ?? before.odoReject, driverTemplates: patch.driverTemplates ?? before.driverTemplates },
     });
-    return this.getConfig();
+    return after;
   }
 
   /** Pass-through for the Settings "Send test message" button. */

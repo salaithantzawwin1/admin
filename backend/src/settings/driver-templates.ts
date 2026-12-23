@@ -412,6 +412,17 @@ export interface DriverTemplates {
 }
 
 export const DRIVER_TEMPLATES_KEY = 'telegram.driver.templates';
+/** Change log row: who changed the wording, when, and the wording before that change. */
+export const DRIVER_TEMPLATES_HISTORY_KEY = 'telegram.driver.templates.history';
+export interface DriverTemplateHistoryEntry {
+  id: string;
+  at: string;
+  by: string;
+  byUsername?: string;
+  changed: string[];
+  before: DriverTemplates;
+  restoredFrom?: string;
+}
 
 /** Resolve templates from a TelegramService-like object, falling back to defaults when it is absent (tests, optional deps). */
 export async function resolveDriverTemplates(

@@ -39,6 +39,15 @@ interface TelegramConfig {
   driverTemplates?: Record<string, string>;
 }
 
+interface DriverTemplateHistoryEntry {
+  id: string;
+  at: string;
+  by: string;
+  byUsername?: string;
+  changed: string[];
+  restoredFrom?: string;
+}
+
 /** P3-4 email config (Settings -> Email). Password comes back masked from the
  *  API, so the field starts empty and only a newly typed value replaces it. */
 interface EmailConfig {
@@ -432,6 +441,12 @@ function AdminSettingsPage() {
   const [tgTestChat, setTgTestChat] = useState('');
   const [tgTestResult, setTgTestResult] = useState<{ ok: boolean; error?: string } | null>(null);
   const [tgBusy, setTgBusy] = useState(false);
+  // Driver wording history (who changed the text, when, and restore previous wording)
+  const [dmHistory, setDmHistory] = useState<DriverTemplateHistoryEntry[] | null>(null);
+  const [dmHistoryOpen, setDmHistoryOpen] = useState(false);
+  const [dmHistoryBusy, setDmHistoryBusy] = useState(false);
+  const [dmHistoryError, setDmHistoryError] = useState('');
+  const [dmRestore, setDmRestore] = useState<DriverTemplateHistoryEntry | null>(null);
 
   // ---------- Email notifications (P3-4, Req 17 / ND-5) state ----------
   const [emCfg, setEmCfg] = useState<EmailConfig | null>(null);
@@ -1467,6 +1482,18 @@ function AdminSettingsPage() {
     !dmSearchLc || key.toLowerCase().includes(dmSearchLc) || label.toLowerCase().includes(dmSearchLc);
   const toggleDmGroup = (g: string) => setDmOpenGroups((p) => ({ ...p, [g]: !p[g] }));
   const toggleDmSub = (k: string) => setDmOpenSubs((p) => ({ ...p, [k]: !p[k] }));
+  const loadDmHistory = useCallback(() => {
+    setDmHistoryBusy(true); setDmHistoryError('');
+    api<DriverTemplateHistoryEntry[]>('/settings/telegram/driver-templates/history')
+      .then((h) => setDmHistory(h))
+      .catch((e) => setDmHistoryError(e instanceof Error ? e.message : 'Failed to load history'))
+      .finally(() => setDmHistoryBusy(false));
+  }, []);
+  const toggleDmHistory = () => {
+    const next = !dmHistoryOpen;
+    setDmHistoryOpen(next);
+    if (next) loadDmHistory();
+  };
 
   const saveTelegram = async () => {
     if (!tgCfg) return;
@@ -1482,6 +1509,7 @@ function AdminSettingsPage() {
       setTgCfg({ ...saved, botToken: '' });
       setDmBaseline({ ...(saved.driverTemplates ?? {}) });
       setTgMsg('Telegram settings saved');
+      if (dmHistoryOpen) loadDmHistory();
     } catch (e) {
       setTgError(e instanceof Error ? e.message : 'Failed to save Telegram settings');
     } finally {
@@ -3061,6 +3089,7 @@ function AdminSettingsPage() {
           <div className="flex items-center gap-2">
             {dmHasChanges && <Badge color="yellow">{dmChangedKeys.length} changed</Badge>}
             <Badge color="gray">EDITABLE</Badge>
+            <Button variant="ghost" onClick={toggleDmHistory} disabled={tgBusy}>{dmHistoryOpen ? 'Hide history' : 'History'}</Button>
           </div>
         </div>
         <p className="text-sm text-gray-500 mb-1">
@@ -3178,6 +3207,38 @@ function AdminSettingsPage() {
           <p className="mt-4 text-sm text-gray-500">No messages match “{dmSearch}”. Clear the search to see all groups.</p>
         )}
 
+        {dmHistoryOpen && (
+          <div className="mt-4 rounded-xl border border-gray-200 bg-gray-50 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <h3 className="text-sm font-semibold text-gray-800">Wording history</h3>
+              <span className="text-xs text-gray-400">Who changed the wording, when, and the text before the change. Keeps the last 30 changes.</span>
+            </div>
+            {dmHistoryError && <div className="mb-2 text-sm text-red-600">{dmHistoryError}</div>}
+            {dmHistoryBusy && !dmHistory && <div className="text-sm text-gray-500">Loading history…</div>}
+            {dmHistory && dmHistory.length === 0 && (
+              <div className="text-sm text-gray-500">No changes recorded yet. Save a change to see it here.</div>
+            )}
+            {dmHistory && dmHistory.length > 0 && (
+              <ul className="space-y-2">
+                {dmHistory.map((h) => (
+                  <li key={h.id} className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-gray-200 bg-white p-3">
+                    <div className="min-w-0">
+                      <div className="text-sm text-gray-800">
+                        <span className="font-medium">{h.by}</span>
+                        {h.byUsername && h.byUsername !== h.by ? <span className="text-gray-400"> (@{h.byUsername})</span> : null}
+                        <span className="text-gray-500"> — {fmtDateTime(h.at)}</span>
+                      </div>
+                      <div className="mt-0.5 text-xs text-gray-500">
+                        {h.restoredFrom ? 'Restored earlier wording — ' : ''}{h.changed.length} field(s) changed: {h.changed.slice(0, 6).join(', ')}{h.changed.length > 6 ? ` +${h.changed.length - 6} more` : ''}
+                      </div>
+                    </div>
+                    <Button variant="ghost" onClick={() => setDmRestore(h)} disabled={tgBusy || dmHistoryBusy}>Restore wording before</Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         {tgMsg && <div className="mt-4 text-sm text-green-700 bg-green-50 rounded-lg px-3 py-2">{tgMsg}</div>}
         {tgError && <div className="mt-4 text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{tgError}</div>}
         <div className="flex flex-wrap justify-end items-center gap-2 mt-4">
@@ -3535,6 +3596,38 @@ function AdminSettingsPage() {
 
       {/* ---------- Tab: System Health (admin/sysadmin only, read-only) ---------- */}
       {tab === 'health' && canSeeSystemHealth && <ClamavHealthCard />}
+
+      {dmRestore && (
+        <ConfirmDialog
+          title="Restore earlier driver wording?"
+          description={
+            <>
+              Puts back the wording as it was before <b>{dmRestore.by}</b>'s change on {fmtDateTime(dmRestore.at)}.
+              The restore is saved and logged as a new change. You can undo it from this history list.
+            </>
+          }
+          confirmLabel="Restore"
+          onConfirm={async () => {
+            try {
+              const res = await api<{ config: TelegramConfig; history: DriverTemplateHistoryEntry[] }>('/settings/telegram/driver-templates/restore', {
+                method: 'POST',
+                body: { versionId: dmRestore.id },
+              });
+              tgCfgLatest.cancel();
+              setTgCfg({ ...res.config, botToken: '' });
+              setDmBaseline({ ...(res.config.driverTemplates ?? {}) });
+              setDmHistory(res.history);
+              setTgMsg('Driver wording restored — the change is in the history list.');
+              setTgError('');
+              setDmRestore(null);
+            } catch (e) {
+              setTgError(e instanceof Error ? e.message : 'Restore failed');
+              throw e;
+            }
+          }}
+          onClose={() => setDmRestore(null)}
+        />
+      )}
 
       {unbindJoin && (
         <ConfirmDialog
