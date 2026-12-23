@@ -539,10 +539,11 @@ export class CarsService {
     // what. A live trip still needs the warning — the car may be on its way to
     // the old place.
     if (request.status !== 'COMPLETED') {
+      const updTpl = await resolveDriverTemplates(this.notifications);
       await this.notifications.notify({
         userId: request.requesterId, type: 'CAR_ADMIN_EDITED' as never,
-        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf01T, { p1: request.docNumber }) ,
-        body: changes.map((c) => `${c.field}: ${c.from} → ${c.to}`).join(' · '),
+        title:  fillTemplate(updTpl.carsNtf01T, { p1: request.docNumber }) ,
+        body: changes.map((c) => fillTemplate(updTpl.carsUpdatedItem, { field: c.field, from: c.from, to: c.to })).join(' · '),
         link: `/requests/${requestId}`, requestId,
       }).catch(() => undefined);
     }
@@ -1175,13 +1176,14 @@ export class CarsService {
     const admins = (await this.permissions.usersWithPermissions(['cars.assign'])).filter((id) => id !== request.requesterId);
     if (admins.length === 0) return;
     const c = request.carRequest;
-    const title = `🚗 Ready to assign — ${request.docNumber}`;
-    const body = [
-      `${c.destination}${c.pickupLocation ? ` (pickup ${c.pickupLocation})` : ''}`,
-      `${yangonShort(c.startDate)} → ${yangonShort(c.endDate)}`,
-      `${c.passengers ?? 1} pax${c.vehicleTypeRequired ? ` · ${c.vehicleTypeRequired}` : ''}`,
-      'Approved — pick a vehicle and driver.',
-    ].join(' · ');
+    const readyTpl = await resolveDriverTemplates(this.notifications);
+    const title = fillTemplate(readyTpl.carsReadyAssignTitle, { doc: request.docNumber });
+    const body = fillTemplate(readyTpl.carsReadyAssignBody, {
+      route: `${c.destination}${c.pickupLocation ? ` (pickup ${c.pickupLocation})` : ''}`,
+      when: `${yangonShort(c.startDate)} → ${yangonShort(c.endDate)}`,
+      pax: `${c.passengers ?? 1} pax`,
+      type: c.vehicleTypeRequired ? ` · ${c.vehicleTypeRequired}` : '',
+    });
     await this.notifications.notifyMany(admins, {
       type: 'APPROVED',
       title,
@@ -2893,14 +2895,15 @@ export class CarsService {
     const newDriver = (driverChanged && data.driverId)
       ? await this.prisma.driver.findUnique({ where: { id: data.driverId }, select: { name: true, employee: { select: { user: { select: { id: true } } } } } })
       : null;
+    const assignTpl = await resolveDriverTemplates(this.notifications);
     await this.notifications.notify({
       userId: request.requesterId,
       type: 'CAR_ASSIGNED',
-      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf04T, { p1: request.docNumber }) ,
+      title:  fillTemplate(assignTpl.carsNtf04T, { p1: request.docNumber }) ,
       body: [
-        vehicleChanged ? `Vehicle: ${prevVehicleLabel} → ${vehicle.vehicleNo} (${vehicle.brandModel})` : null,
-        driverChanged ? (newDriver?.name ? `Driver: ${newDriver.name}.` : 'Driver has been updated.') : null,
-        `Schedule: ${yangonShort(carReq.startDate)} → ${yangonShort(carReq.endDate)} (unchanged unless you were told otherwise).`,
+        vehicleChanged ? fillTemplate(assignTpl.carsAssignChangedVehicle, { prev: prevVehicleLabel, vehicle: vehicle.vehicleNo, brand: vehicle.brandModel }) : null,
+        driverChanged ? (newDriver?.name ? fillTemplate(assignTpl.carsAssignChangedDriver, { driver: newDriver.name }) : assignTpl.carsAssignChangedDriverGeneric) : null,
+        fillTemplate(assignTpl.carsAssignChangedSchedule, { start: yangonShort(carReq.startDate), end: yangonShort(carReq.endDate) }),
       ].filter(Boolean).join(' · '),
       link: `/requests/${requestId}`, requestId,
     });
@@ -3212,14 +3215,15 @@ export class CarsService {
       module: 'CARS', recordId: requestId,
       newValue: { comment, origin },
     });
+    const cancelTpl = await resolveDriverTemplates(this.notifications);
     await this.notifications.notify({
       userId: request.requesterId, type: 'CANCELLED',
       title: origin === 'requester'
-        ? `Request ${request.docNumber} cancelled`
-        : `Request ${request.docNumber} cancelled by Administration`,
+        ? fillTemplate(cancelTpl.carsCancelTitleRequester, { doc: request.docNumber })
+        : fillTemplate(cancelTpl.carsCancelTitleAdmin, { doc: request.docNumber }),
       body: origin === 'requester'
-        ? comment || 'You cancelled this car request.'
-        : comment || 'Your car request was cancelled by the Administration Department.',
+        ? comment || cancelTpl.carsCancelBodyRequester
+        : comment || cancelTpl.carsCancelBodyAdmin,
       link: `/requests/${requestId}`, requestId,
     });
     // the assigned driver doesn't hold an AMS account — reply to their Telegram directly
@@ -3404,15 +3408,13 @@ export class CarsService {
     const clashLine = driverClash
       ? `⚠️ Driver clash: they are also booked on ${driverClash.request.docNumber} from ${yangonShort(driverClash.startDate)} — one driver cannot take both, reassign or shift that trip.`
       : null;
+    const etaTpl = await resolveDriverTemplates(this.notifications);
     const title = driverClash
-      ? `Delay + driver clash — ${assignment.request.docNumber}`
-      : `Delay reported — ${assignment.request.docNumber}`;
-    const body = [
-      late
-        ? `${reporterLabel} reports the car (${veh}) will be back around ${when} — past the planned ${plannedTxt}. The car stays blocked until then (or Back at Office).`
-        : `${reporterLabel} reports the car (${veh}) will be back around ${when} (planned: ${plannedTxt}).`,
-      clashLine,
-    ].filter(Boolean).join(' ');
+      ? fillTemplate(etaTpl.carsEtaTitleClash, { doc: assignment.request.docNumber })
+      : fillTemplate(etaTpl.carsEtaTitle, { doc: assignment.request.docNumber });
+    const body = late
+      ? fillTemplate(etaTpl.carsEtaBodyLate, { reporter: reporterLabel, vehicle: veh, when, planned: plannedTxt, clash: clashLine ? ` ${clashLine}` : '' })
+      : fillTemplate(etaTpl.carsEtaBodyOnTime, { reporter: reporterLabel, vehicle: veh, when, planned: plannedTxt, clash: clashLine ? ` ${clashLine}` : '' });
     await this.notifications.notifyMany(recipients, {
       type: 'CAR_ETA_SET' as never,
       title,
@@ -3942,8 +3944,9 @@ export class CarsService {
       },
     });
 
-    const title = `🏁 Trip closed manually — ${docNumber}`;
-    const body = `Administration closed this trip after the return window and recorded ${kmTxt}${estimated ? ' (estimated)' : ''}.`;
+    const closeTpl = await resolveDriverTemplates(this.telegram);
+    const title = fillTemplate(closeTpl.carsAdminCloseTitle, { doc: docNumber });
+    const body = fillTemplate(closeTpl.carsAdminCloseBody, { km: kmTxt, est: estimated ? ' (estimated)' : '' });
     await this.notifications.notify({
       userId: assignment.request.requesterId,
       type: 'TRIP_COMPLETED',

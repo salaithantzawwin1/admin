@@ -970,7 +970,11 @@ export class WorkflowService {
     // — the document may already be APPROVED when this returns.
     const signed = await this.autoSignAdministration(id);
     if (signed.status === 'PENDING_APPROVAL') {
-      await this.notifyApprovers(id, signed.currentLevel, 'SUBMITTED', `New request ${request.docNumber}`, `${request.title} awaits approval`);
+      await this.notifyApprovers(
+        id, signed.currentLevel, 'SUBMITTED',
+        fillTemplate((await resolveDriverTemplates(this.notifications)).wfApproverSubmittedTitle, { doc: request.docNumber }),
+        fillTemplate((await resolveDriverTemplates(this.notifications)).wfApproverSubmittedBody, { title: request.title }),
+      );
       // Telegram surface: bound Administration users get [Approve]/[Reject] buttons (optional hook)
       await this.onSubmittedTelegram?.(id).catch(() => undefined);
     }
@@ -1226,7 +1230,11 @@ export class WorkflowService {
       // own document — sign it and move on instead of notifying anyone.
       const signed = await this.autoSignAdministration(id);
       if (signed.status === 'PENDING_APPROVAL') {
-        await this.notifyApprovers(id, signed.currentLevel, 'SUBMITTED', `Request ${request.docNumber} needs approval (L${signed.currentLevel})`, request.title);
+        await this.notifyApprovers(
+          id, signed.currentLevel, 'SUBMITTED',
+          fillTemplate((await resolveDriverTemplates(this.notifications)).wfApproverNextTitle, { doc: request.docNumber, level: signed.currentLevel }),
+          fillTemplate((await resolveDriverTemplates(this.notifications)).wfApproverNextBody, { title: request.title }),
+        );
         // P3-4: same transition, requester side (setting-gated) — the audit
         // above recorded level currentLevel; the next level is the signed one
         await this.notifyRequesterIntermediate(request, signed.currentLevel);
@@ -1333,7 +1341,7 @@ export class WorkflowService {
       // P3-8 leak fix: PUBLIC keeps the exact reason text; INTERNAL sends a
       // general body only. The stored internal comment stays audit-only.
       body: visibility === 'INTERNAL'
-        ? 'Your request was rejected. Please contact Administration for details.'
+        ? (await resolveDriverTemplates(this.notifications)).wfRejectedInternalBody
         : comment,
       link: `/requests/${id}`, requestId: id,
     });
@@ -1382,7 +1390,7 @@ export class WorkflowService {
     await this.notifications.notify({
       userId: request.requesterId, type: 'RETURNED',
       title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf10T, { p1: request.docNumber }) ,
-      body: comment || 'Please review and resubmit.',
+      body: comment || (await resolveDriverTemplates(this.notifications)).wfReturnedDefaultBody,
       link: `/requests/${id}`, requestId: id,
     });
 
@@ -1746,7 +1754,11 @@ export class WorkflowService {
           roleName: (current ?? next).roleName, workflowId: wf?.id, commentVisibility: 'PUBLIC',
         },
       });
-      await this.notifyApprovers(request.id, next.level, 'ESCALATED', `Escalated: ${request.docNumber}`, `Pending > ${hours}h at level 1`);
+      await this.notifyApprovers(
+        request.id, next.level, 'ESCALATED',
+        fillTemplate((await resolveDriverTemplates(this.notifications)).wfApproverEscalatedTitle, { doc: request.docNumber }),
+        fillTemplate((await resolveDriverTemplates(this.notifications)).wfApproverEscalatedBody, { hours }),
+      );
       await this.notifications.notify({
         userId: request.requesterId, type: 'ESCALATED',
         title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf15T, { p1: request.docNumber }) ,
@@ -1799,8 +1811,10 @@ export class WorkflowService {
       if (next) {
         await this.notifyApprovers(
           request.id, next.level, 'ESCALATED',
-          `Urgent request ${request.docNumber} is past its SLA`,
-          `${request.title}: more than ${hours}h at level ${request.currentLevel} (${step?.roleName ?? 'approval'}) — needs a decision`,
+          fillTemplate((await resolveDriverTemplates(this.notifications)).wfApproverUrgentTitle, { doc: request.docNumber }),
+          fillTemplate((await resolveDriverTemplates(this.notifications)).wfApproverUrgentBody, {
+            title: request.title, hours, level: request.currentLevel, role: step?.roleName ?? 'approval',
+          }),
         );
       }
       await this.notifications.notify({

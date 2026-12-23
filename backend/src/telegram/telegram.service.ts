@@ -3562,12 +3562,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // kept and reported then).
       this.mirrorFailures = [];
       if (!admins.length) return;
-      const title = `⚠️ Telegram mirror failures: ${failCount} in the last hour`;
-      const body =
-        `${failCount} notification mirrors did not reach Telegram in the last hour ` +
-        `(${rejected} rejected by Telegram, ${network} network errors). ` +
-        `Check Settings → Telegram (bot token / enabled) and the backend log ` +
-        `('telegram mirror skipped ... reason=rejected|network-error').`;
+      const alertTpl = await this.driverTemplates();
+      const title = fillTemplate(alertTpl.tgMirrorAlertTitle, { count: failCount });
+      const body = fillTemplate(alertTpl.tgMirrorAlertBody, { count: failCount, rejected, network });
       const data = admins.map((a) => ({
         userId: a.userId,
         type: 'TELEGRAM_MIRROR_FAILURE' as const,

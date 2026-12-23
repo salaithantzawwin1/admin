@@ -3,6 +3,8 @@ import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.module';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ClamavHealthService } from './clamav-health.service';
+import { DEFAULT_DRIVER_TEMPLATES, resolveDriverTemplates, type DriverTemplates } from './driver-templates';
+import { fillTemplate } from './odo-reject-templates';
 import type { ClamavHealth, ClamavHealthStatus } from './clamav-health.service';
 
 export type ClamavAlertStatus = 'stale' | 'unavailable';
@@ -33,7 +35,7 @@ export function clamavAlertKey(status: ClamavAlertStatus, nowMs: number, userId:
 }
 
 /** Alert only for stale definitions (>48h) or an unavailable scanner. */
-export function clamavAlertCopy(health: ClamavHealth): ClamavAlertCopy | null {
+export function clamavAlertCopy(health: ClamavHealth, tpl: DriverTemplates = DEFAULT_DRIVER_TEMPLATES): ClamavAlertCopy | null {
   if (health.status === 'stale') {
     const hours = health.ageSeconds == null ? null : Math.max(1, Math.floor(health.ageSeconds / 3600));
     const parts = [
@@ -41,23 +43,20 @@ export function clamavAlertCopy(health: ClamavHealth): ClamavAlertCopy | null {
       health.definitionVersion ? `definitions #${health.definitionVersion}` : null,
       health.definitionDate ? `dated ${health.definitionDate}` : null,
     ].filter(Boolean).join(' · ');
-    const age = hours == null ? 'more than 48 hours old' : `${hours} hours old`;
+    const age = hours == null
+      ? tpl.clamavStaleAgeMore
+      : fillTemplate(tpl.clamavStaleAgeHours, { hours });
     return {
       status: 'stale',
-      title: `ClamAV definitions are stale (${age})`,
-      body:
-        `${parts ? `${parts}. ` : ''}Definitions are older than 48 hours. ` +
-        `Run freshclam or check the ClamAV container. Uploads are still scanned with these old definitions.`,
+      title: fillTemplate(tpl.clamavStaleTitle, { age }),
+      body: fillTemplate(tpl.clamavStaleBody, { parts: parts ? `${parts}. ` : '' }),
     };
   }
   if (health.status === 'unavailable') {
     return {
       status: 'unavailable',
-      title: 'ClamAV scanner is unavailable',
-      body:
-        `${health.message ?? 'Virus scanner is not reachable'}. ` +
-        `File uploads are refused while the scanner is down. ` +
-        `Check the ClamAV container and the System Health card in Settings.`,
+      title: tpl.clamavUnavailableTitle,
+      body: fillTemplate(tpl.clamavUnavailableBody, { message: health.message ?? tpl.clamavUnreachable }),
     };
   }
   return null;
@@ -90,7 +89,7 @@ export class ClamavAlertsService {
 
   async runCheck(now: Date = new Date(), healthOverride?: ClamavHealth): Promise<ClamavAlertRunResult> {
     const health = healthOverride ?? (await this.clamavHealth.getHealth());
-    const alert = clamavAlertCopy(health);
+    const alert = clamavAlertCopy(health, await resolveDriverTemplates(this.notifications));
     if (!alert) return { status: health.status, recipients: 0, sent: 0 };
 
     const recipients = await this.activeAdminRecipients();

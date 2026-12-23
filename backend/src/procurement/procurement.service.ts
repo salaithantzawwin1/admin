@@ -665,8 +665,12 @@ export class ProcurementService {
     await this.notifications.notify({
       userId: request.requesterId,
       type: approved ? 'SUBMITTED' : 'RETURNED',
-      title: approved ? `IT review approved — ${request.docNumber}` : `IT review returned — ${request.docNumber}`,
-      body: approved ? `IT review passed: ${note}. You can submit the purchase request for approval now.` : note,
+      title: approved
+        ? fillTemplate((await resolveDriverTemplates(this.notifications)).procItApprovedTitle, { doc: request.docNumber })
+        : fillTemplate((await resolveDriverTemplates(this.notifications)).procItReturnedTitle, { doc: request.docNumber }),
+      body: approved
+        ? fillTemplate((await resolveDriverTemplates(this.notifications)).procItApprovedBody, { note })
+        : note,
       link: `/requests/${requestId}`, requestId,
     });
     return { success: true, itReviewStatus: status };
@@ -720,7 +724,7 @@ export class ProcurementService {
   ) {
     const open = items.filter((i) => !(Number(i.estimatedUnitPrice) > 0));
     if (open.length === 0) return { lines: 0, notified: 0 };
-    const title = `Pricing needed — ${request.docNumber}`;
+    const title = fillTemplate((await resolveDriverTemplates(this.notifications)).procPricingTitle, { doc: request.docNumber });
     const already = await this.prisma.notification.findFirst({
       where: { type: 'SUBMITTED', title, createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
       select: { id: true },
@@ -908,6 +912,14 @@ export class ProcurementService {
       // requester notification: all land or none does. Audit's own log()
       // swallows DB errors by design, so its row is built here directly
       // with the same fields and request meta.
+      const catTpl = await resolveDriverTemplates(this.notifications);
+      const catTitle = fillTemplate(catTpl.procNtf04T, { p1: request.docNumber });
+      const catBody = fillTemplate(catTpl.procNtf05B, {
+        p1: corrections.map((c) => fillTemplate(catTpl.procCategoryCorrectedItem, {
+          description: c.description, old: c.oldValue ?? '—', new: c.newValue ?? '—',
+        })).join('; '),
+        p2: note,
+      });
       const meta = auditContext.getStore();
       await this.prisma.$transaction([
         ...stamps.map((i) =>
@@ -937,10 +949,8 @@ export class ProcurementService {
         this.prisma.notification.create({
           data: {
             userId: request.requesterId, type: 'SUBMITTED',
-            title: `Category corrected — ${request.docNumber}`,
-            body: `Administration corrected the category: ${corrections
-              .map((c) => `${c.description}: ${c.oldValue ?? '—'} → ${c.newValue ?? '—'}`)
-              .join('; ')}. Reason: ${note}`,
+            title: catTitle,
+            body: catBody,
             link: `/requests/${requestId}`, requestId,
           },
         }),
@@ -951,10 +961,8 @@ export class ProcurementService {
       try {
         await this.notifications.publishCorrection(
           request.requesterId,
-          `Category corrected — ${request.docNumber}`,
-          `Administration corrected the category: ${corrections
-            .map((c) => `${c.description}: ${c.oldValue ?? '—'} → ${c.newValue ?? '—'}`)
-            .join('; ')}. Reason: ${note}`,
+          catTitle,
+          catBody,
           `/requests/${requestId}`, 'SUBMITTED', requestId,
         );
       } catch {

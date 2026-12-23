@@ -5,6 +5,8 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { PermissionsService } from '../auth/permissions.service';
 import { PERMISSIONS } from '../auth/permissions';
 import { daysUntilExpiry, ymd } from '../fleet/expiry';
+import { fillTemplate } from '../settings/odo-reject-templates';
+import { resolveDriverTemplates } from '../settings/driver-templates';
 
 /** Reminder days before the licence due date. */
 export const LICENSE_REMINDER_DAYS = [60, 30, 7] as const;
@@ -72,13 +74,14 @@ export class LicenseRemindersService {
 
     let sent = 0;
     for (const { license, left, threshold } of due) {
+      const licTpl = await resolveDriverTemplates(this.notifications);
       const expired = threshold === 'expired';
       const title = expired
-        ? `🔴 Import/Export license — ${license.name} expired ${-left} day${left === -1 ? '' : 's'} ago`
-        : `🛂 Import/Export license — ${license.name} expires in ${left} day${left === 1 ? '' : 's'}`;
-      const body =
-        `Registration No. ${license.registrationNo ?? '—'} · due ${ymd(license.dueDate as Date)}` +
-        (expired ? ' — the license has LAPSED. Renew it and upload the new certificate.' : ` (${threshold}-day reminder). Start the renewal and upload the new certificate.`);
+        ? fillTemplate(licTpl.licenseExpiredTitle, { name: license.name, days: -left, daysWord: left === -1 ? '' : 's' })
+        : fillTemplate(licTpl.licenseExpiringTitle, { name: license.name, days: left, daysWord: left === 1 ? '' : 's' });
+      const body = expired
+        ? fillTemplate(licTpl.licenseExpiredBody, { reg: license.registrationNo ?? '—', due: ymd(license.dueDate as Date) })
+        : fillTemplate(licTpl.licenseExpiringBody, { reg: license.registrationNo ?? '—', due: ymd(license.dueDate as Date), threshold });
       for (const userId of recipients) {
         const dedupeKey = key(license.id, threshold, userId);
         if (existing.has(dedupeKey)) continue;

@@ -249,14 +249,15 @@ export class FerryRemindersService {
 
     const car = trip.vehicle?.vehicleNo ?? '—';
     const driver = trip.driver?.name ?? '—';
+    const stallTpl = await resolveDriverTemplates(this.notifications);
     const what = trip.startOdoPhoto
-      ? `photo received at ${yangonClock(trip.lastActivityAt)}, kilo missing`
-      : 'no kilo/photo yet';
+      ? fillTemplate(stallTpl.ferryStallPhotoMissing, { at: yangonClock(trip.lastActivityAt) })
+      : stallTpl.ferryStallNoPhoto;
     await this.notifications
       .notifyMany(userIds, {
         type: 'FERRY_START_STALLED',
-        title: `⏳ Ferry start not finished — ${car}`,
-        body: `${driver} picked the car at ${yangonClock(trip.startedAt)} and it is still open (${what}).`,
+        title: fillTemplate(stallTpl.ferryStallTitle, { vehicle: car }),
+        body: fillTemplate(stallTpl.ferryStallBody, { driver, at: yangonClock(trip.startedAt), what }),
         link: '/fleet?tab=ferry',
       })
       .catch(async (e) => {
@@ -321,9 +322,12 @@ export class FerryRemindersService {
         lines.push('', fillTemplate(tpl.digFerryStarted, { n: started.length }));
         for (const t of started.slice(0, MAX_LINES)) {
           const outFor = t.status === 'OPEN' ? ` · out ${span(now.getTime() - t.startedAt.getTime())}` : '';
-          lines.push(`• ${yangonClock(t.startedAt)} — ${escapeHtml(t.vehicle?.vehicleNo ?? '—')} · ${escapeHtml(t.driver?.name ?? '—')} · ${(t.startOdoKm ?? 0).toLocaleString()} km${outFor}`);
+          lines.push(fillTemplate(tpl.digFerryStartedItem, {
+            at: yangonClock(t.startedAt), vehicle: escapeHtml(t.vehicle?.vehicleNo ?? '—'),
+            driver: escapeHtml(t.driver?.name ?? '—'), km: (t.startOdoKm ?? 0).toLocaleString(), outFor,
+          }));
         }
-        if (started.length > MAX_LINES) lines.push(`• …and ${started.length - MAX_LINES} more`);
+        if (started.length > MAX_LINES) lines.push(fillTemplate(tpl.digMore, { count: started.length - MAX_LINES }));
       }
 
       if (returned.length) {
@@ -331,9 +335,12 @@ export class FerryRemindersService {
         for (const t of returned.slice(0, MAX_LINES)) {
           const km = (t.endOdoKm as number) - (t.startOdoKm as number);
           const took = t.endedAt ? span(t.endedAt.getTime() - t.startedAt.getTime()) : '—';
-          lines.push(`• ${yangonClock(t.endedAt as Date)} — ${escapeHtml(t.vehicle?.vehicleNo ?? '—')} · ${(t.endOdoKm as number).toLocaleString()} km · ${km.toLocaleString()} km · ${took}`);
+          lines.push(fillTemplate(tpl.digFerryReturnedItem, {
+            at: yangonClock(t.endedAt as Date), vehicle: escapeHtml(t.vehicle?.vehicleNo ?? '—'),
+            endKm: (t.endOdoKm as number).toLocaleString(), tripKm: km.toLocaleString(), took,
+          }));
         }
-        if (returned.length > MAX_LINES) lines.push(`• …and ${returned.length - MAX_LINES} more`);
+        if (returned.length > MAX_LINES) lines.push(fillTemplate(tpl.digMore, { count: returned.length - MAX_LINES }));
       }
 
       if (open.length) {
@@ -341,31 +348,43 @@ export class FerryRemindersService {
         for (const t of open.slice(0, MAX_LINES)) {
           const state = t.startOdoKm == null
             ? t.startOdoPhoto
-              ? `photo sent ${yangonClock(t.startedAt)}, kilo missing`
-              : `no kilo/photo since ${yangonClock(t.startedAt)}`
-            : `out since ${yangonClock(t.startedAt)} (${span(now.getTime() - t.startedAt.getTime())})`;
-          const late = t.startedAt < dayStart ? ` · ${Math.floor((dayStart.getTime() - t.startedAt.getTime()) / 86_400_000) + 1} d late` : '';
-          lines.push(`• ${escapeHtml(t.vehicle?.vehicleNo ?? '—')} — ${escapeHtml(t.driver?.name ?? '—')} · ${state}${late}`);
+              ? fillTemplate(tpl.digFerryOpenStatePhoto, { at: yangonClock(t.startedAt) })
+              : fillTemplate(tpl.digFerryOpenStateMissing, { at: yangonClock(t.startedAt) })
+            : fillTemplate(tpl.digFerryOpenStateOut, { at: yangonClock(t.startedAt), span: span(now.getTime() - t.startedAt.getTime()) });
+          const late = t.startedAt < dayStart
+            ? fillTemplate(tpl.digFerryLate, { days: Math.floor((dayStart.getTime() - t.startedAt.getTime()) / 86_400_000) + 1 })
+            : '';
+          lines.push(fillTemplate(tpl.digFerryOpenItem, {
+            vehicle: escapeHtml(t.vehicle?.vehicleNo ?? '—'), driver: escapeHtml(t.driver?.name ?? '—'), state, late,
+          }));
         }
-        if (open.length > MAX_LINES) lines.push(`• …and ${open.length - MAX_LINES} more`);
+        if (open.length > MAX_LINES) lines.push(fillTemplate(tpl.digMore, { count: open.length - MAX_LINES }));
       }
 
       if (corrected.length) {
         lines.push('', fillTemplate(tpl.digFerryCorrected, { n: corrected.length }));
         for (const t of corrected.slice(0, MAX_LINES)) {
-          const km = t.startOdoKm != null && t.endOdoKm != null ? `${t.startOdoKm.toLocaleString()} → ${t.endOdoKm.toLocaleString()} km` : 'readings changed';
-          lines.push(`• ${escapeHtml(t.vehicle?.vehicleNo ?? '—')} · ${km} — ${escapeHtml(t.correctionNote ?? 'no note')}`);
+          const km = t.startOdoKm != null && t.endOdoKm != null
+            ? `${t.startOdoKm.toLocaleString()} → ${t.endOdoKm.toLocaleString()} km`
+            : tpl.digFerryCorrectedNoReadings;
+          lines.push(fillTemplate(tpl.digFerryCorrectedItem, {
+            vehicle: escapeHtml(t.vehicle?.vehicleNo ?? '—'), km,
+            note: escapeHtml(t.correctionNote ?? tpl.digFerryCorrectedNoNote),
+          }));
         }
-        if (corrected.length > MAX_LINES) lines.push(`• …and ${corrected.length - MAX_LINES} more`);
+        if (corrected.length > MAX_LINES) lines.push(fillTemplate(tpl.digMore, { count: corrected.length - MAX_LINES }));
       }
 
       if (cancelled.length) {
         lines.push('', fillTemplate(tpl.digFerryCancelled, { n: cancelled.length }));
         for (const t of cancelled.slice(0, MAX_LINES)) {
-          const auto = (t.correctionNote ?? '').startsWith('auto:') ? ' · auto: start never completed' : '';
-          lines.push(`• ${escapeHtml(t.vehicle?.vehicleNo ?? '—')} · ${escapeHtml(t.driver?.name ?? '—')} · ${yangonClock(t.startedAt)}${auto}`);
+          const auto = (t.correctionNote ?? '').startsWith('auto:') ? tpl.digFerryAuto : '';
+          lines.push(fillTemplate(tpl.digFerryCancelledItem, {
+            vehicle: escapeHtml(t.vehicle?.vehicleNo ?? '—'), driver: escapeHtml(t.driver?.name ?? '—'),
+            at: yangonClock(t.startedAt), auto,
+          }));
         }
-        if (cancelled.length > MAX_LINES) lines.push(`• …and ${cancelled.length - MAX_LINES} more`);
+        if (cancelled.length > MAX_LINES) lines.push(fillTemplate(tpl.digMore, { count: cancelled.length - MAX_LINES }));
       }
 
       const totalKm = returned.reduce((n, t) => n + ((t.endOdoKm as number) - (t.startOdoKm as number)), 0);

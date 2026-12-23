@@ -172,10 +172,12 @@ export class PurchaseOrdersService {
       await this.notifications.notify({
         userId: reqDoc.requesterId,
         type: kind,
-        title: kind === 'PO_CREATED' ? `Purchase order raised — ${po.poNumber}` : `Purchase order approved — ${po.poNumber}`,
+        title: kind === 'PO_CREATED'
+          ? fillTemplate((await resolveDriverTemplates(this.notifications)).poCreatedTitle, { po: po.poNumber })
+          : fillTemplate((await resolveDriverTemplates(this.notifications)).poApprovedTitle, { po: po.poNumber }),
         body: kind === 'PO_CREATED'
-          ? `A purchase order (${po.poNumber}) was raised for your approved ${reqDoc.docNumber ?? 'request'}.`
-          : `Purchase order ${po.poNumber} for your ${reqDoc.docNumber ?? 'request'} was approved and sent to the vendor.`,
+          ? fillTemplate((await resolveDriverTemplates(this.notifications)).poCreatedBody, { po: po.poNumber, doc: reqDoc.docNumber ?? 'request' })
+          : fillTemplate((await resolveDriverTemplates(this.notifications)).poApprovedBody, { po: po.poNumber, doc: reqDoc.docNumber ?? 'request' }),
         link: reqDoc.id ? `/requests/${reqDoc.id}` : undefined,
         requestId: reqDoc.id,
       });
@@ -605,8 +607,8 @@ export class PurchaseOrdersService {
         // the requester only ever sees "approved", then silence — say plainly
         // that what they asked for has physically arrived and where it is
         body: collectable > 0
-          ? `Your order has arrived: ${grnNumber} accepted ${collectable} item(s) from ${po.poNumber}. Collect them from the ${grnStoreName}.`
-          : `Your order has arrived: ${grnNumber} recorded the service bought on ${po.poNumber}. Nothing needs collecting — the Administration office will confirm it with you.`,
+          ? fillTemplate((await resolveDriverTemplates(this.notifications)).poGoodsBodyCollect, { grn: grnNumber, count: collectable, po: po.poNumber, store: grnStoreName })
+          : fillTemplate((await resolveDriverTemplates(this.notifications)).poGoodsBodyService, { grn: grnNumber, po: po.poNumber }),
         link: `/requests/${pr.request.id}`, requestId: pr.request.id,
       });
       const osr = pr.sourceSupplyRequest;
@@ -822,11 +824,11 @@ export class PurchaseOrdersService {
       await this.notifications.notify({
         userId: load.request.requesterId, type: 'PR_COMPLETED',
         title:  fillTemplate((await resolveDriverTemplates(this.notifications)).poNtf04T, { p1: load.request.docNumber }) ,
-        body: `Everything on ${load.request.docNumber} has arrived: ${acceptedQty} accepted unit(s) ` +
-          `across ${grns.length} receipt(s) (${grns.join(', ') || 'none'}) from ${poNumbers.length} ` +
-          `purchase order(s) (${poNumbers.join(', ')}).` +
-          (assetTags.length ? ` Asset tag(s): ${assetTags.join(', ')}.` : '') +
-          ` Open the request to see every line.`,
+        body: fillTemplate((await resolveDriverTemplates(this.notifications)).poRequestCompleteBody, {
+          doc: load.request.docNumber, accepted: acceptedQty, receiptCount: grns.length,
+          grns: grns.join(', ') || 'none', poCount: poNumbers.length, pos: poNumbers.join(', '),
+          assets: assetTags.length ? ` Asset tag(s): ${assetTags.join(', ')}.` : '',
+        }),
         link: `/requests/${load.request.id}`, requestId: load.request.id,
       });
     } catch (e) {

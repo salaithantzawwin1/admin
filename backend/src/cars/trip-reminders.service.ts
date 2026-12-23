@@ -311,8 +311,12 @@ export class TripRemindersService {
 
         // RBAC-native: whoever can assign cars/trips gets the no-ack escalation
         const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
-        const title = `Driver has not acknowledged — ${a.request.docNumber}`;
-        const body = `${a.driver.name} has not tapped ✓ Noted for the trip that started ${when} (vehicle ${a.vehicle?.vehicleNo ?? '—'}). ${a.driver.telegramChatId ? 'Driver was reminded on Telegram.' : 'Driver has no Telegram link — reach them directly.'}`;
+        const escTpl = await resolveDriverTemplates(this.notifications);
+        const title = fillTemplate(escTpl.tripEscalatedTitle, { doc: a.request.docNumber });
+        const body = fillTemplate(escTpl.tripEscalatedBody, {
+          driver: a.driver.name, when, vehicle: a.vehicle?.vehicleNo ?? '—',
+          note: a.driver.telegramChatId ? escTpl.tripEscalatedNoteReminded : escTpl.tripEscalatedNoteNoTelegram,
+        });
         await this.notifications.notifyMany(adminIds, {
           type: 'ESCALATED' as never,
           title,
@@ -511,19 +515,22 @@ export class TripRemindersService {
             newValue: { reason: 'Window ended without "Back at Office" — auto-closed', auto: true },
           },
         }).catch(() => undefined);
+        const autoTpl = await resolveDriverTemplates(this.telegram);
+        const autoTitle = fillTemplate(autoTpl.tripCompletedTitle, { doc: a.request.docNumber });
+        const autoBody = autoTpl.tripAutoCompletedBody;
         await this.prisma.notification.create({
           data: {
             userId: a.request.requesterId,
             type: 'TRIP_COMPLETED' as never,
-            title: `✅ Trip completed — ${a.request.docNumber}`,
-            body: 'The trip window ended, so the request was closed automatically.',
+            title: autoTitle,
+            body: autoBody,
             link: `/requests/${a.requestId}`,
             requestId: a.requestId,
           },
         }).catch(() => undefined);
         // same Telegram mirror the Back-at-Office completion sends (best-effort)
         await this.telegram
-          .mirrorToUser(a.request.requesterId, `✅ Trip completed — ${a.request.docNumber}`, 'The trip window ended, so the request was closed automatically.', `/requests/${a.requestId}`, 'TRIP_COMPLETED')
+          .mirrorToUser(a.request.requesterId, autoTitle, autoBody, `/requests/${a.requestId}`, 'TRIP_COMPLETED')
           .catch(() => undefined);
         // Administration learns IMMEDIATELY (not only at the 17:30 digest) that
         // the driver never tapped "🏁 Back at Office" and the ride was auto-closed
@@ -809,9 +816,10 @@ export class TripRemindersService {
         });
         if (!existing) {
           const pending = r.request.status !== 'APPROVED';
+          const spTpl = await resolveDriverTemplates(this.notifications);
           const body = pending
-            ? `Your car request for ${when} is still awaiting approval, so the trip could not start on time. Contact Administration — or submit a new request — if you still need the vehicle.`
-            : `Your car request for ${when} was approved, but no vehicle was assigned before the start time passed. Contact Administration: the trip needs to be re-planned.`;
+            ? fillTemplate(spTpl.tripStartPassedBodyPending, { when })
+            : fillTemplate(spTpl.tripStartPassedBodyApproved, { when });
           await this.notifications.notify({
             userId: r.request.requesterId,
             type: 'START_PASSED' as never,
@@ -930,8 +938,8 @@ export class TripRemindersService {
             type: 'CANCELLED' as never,
             title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf12T, { p1: r.docNumber }) ,
             body: everAssigned
-              ? 'A car and driver were assigned but the driver never confirmed the trip, and the window has now passed — the request was closed.'
-              : 'The trip window ended with no vehicle assigned, so the request was closed unserved.',
+              ? (await resolveDriverTemplates(this.notifications)).tripExpiredAdminBodyAssigned
+              : (await resolveDriverTemplates(this.notifications)).tripExpiredAdminBodyNoCar,
             link: `/requests/${r.id}`,
             requestId: r.id,
           });
@@ -1160,16 +1168,26 @@ export class TripRemindersService {
           // read like it ended at 17:30 today
           const ended = new Date(a.request.carRequest!.endDate);
           const daysLate = Math.floor((now.getTime() - ended.getTime()) / 86_400_000);
-          lines.push(`• ${escapeHtml(a.request.docNumber)} — ${escapeHtml(a.driver?.name ?? 'no driver')} · ${escapeHtml(a.vehicle?.vehicleNo ?? '—')} · ended ${yangonShort(ended)}${daysLate > 0 ? ` · ${daysLate} d late` : ''}`);
+          lines.push(fillTemplate(tpl.digDayHeldItem, {
+            doc: escapeHtml(a.request.docNumber), driver: escapeHtml(a.driver?.name ?? 'no driver'),
+            vehicle: escapeHtml(a.vehicle?.vehicleNo ?? '—'), ended: yangonShort(ended),
+            late: daysLate > 0 ? fillTemplate(tpl.digDayLate, { days: daysLate }) : '',
+          }));
         }
       }
       if (noBack.length > 0) {
         lines.push('', tpl.digDayNoBack);
-        for (const a of noBack) lines.push(`• ${escapeHtml(a.request.docNumber)} — ${escapeHtml(a.driver?.name ?? 'no driver')} · ${escapeHtml(a.vehicle?.vehicleNo ?? '—')} · ended ${fmtYgn(a.request.carRequest!.endDate)}`);
+        for (const a of noBack) lines.push(fillTemplate(tpl.digDayNoBackItem, {
+          doc: escapeHtml(a.request.docNumber), driver: escapeHtml(a.driver?.name ?? 'no driver'),
+          vehicle: escapeHtml(a.vehicle?.vehicleNo ?? '—'), ended: fmtYgn(a.request.carRequest!.endDate),
+        }));
       }
       if (mileageOpen.length > 0) {
         lines.push('', tpl.digDayMileage);
-        for (const a of mileageOpen) lines.push(`• ${escapeHtml(a.request.docNumber)} — ${escapeHtml(a.driver?.name ?? '—')} · ${escapeHtml(a.vehicle?.vehicleNo ?? '—')}`);
+        for (const a of mileageOpen) lines.push(fillTemplate(tpl.digDayMileageItem, {
+          doc: escapeHtml(a.request.docNumber), driver: escapeHtml(a.driver?.name ?? '—'),
+          vehicle: escapeHtml(a.vehicle?.vehicleNo ?? '—'),
+        }));
       }
       lines.push('', tpl.digDayFooter);
       const text = lines.join('\n');
@@ -1276,28 +1294,42 @@ export class TripRemindersService {
         for (const a of onRoad) {
           const planned = a.request.carRequest ? yangonClock(new Date(a.request.carRequest.endDate)) : '—';
           const eta = a.estimatedReturnAt ? ` · ⏰ ETA ${yangonClock(new Date(a.estimatedReturnAt))}` : '';
-          lines.push(`• ${escapeHtml(a.request.docNumber)} — ${escapeHtml(a.vehicle?.vehicleNo ?? '—')} · ${escapeHtml(a.driver?.name ?? 'no driver')} · planned end ${planned}${eta}`);
+          lines.push(fillTemplate(tpl.digShiftOnRoadItem, {
+            doc: escapeHtml(a.request.docNumber), vehicle: escapeHtml(a.vehicle?.vehicleNo ?? '—'),
+            driver: escapeHtml(a.driver?.name ?? 'no driver'), planned, eta,
+          }));
         }
       }
       if (delayed.length > 0) {
         lines.push('', fillTemplate(tpl.digShiftDelayed, { n: delayed.length }));
-        for (const a of delayed) lines.push(`• ${escapeHtml(a.request.docNumber)} — ETA ${yangonClock(new Date(a.estimatedReturnAt!))} (planned ${yangonClock(new Date(a.request.carRequest!.endDate))})`);
+        for (const a of delayed) lines.push(fillTemplate(tpl.digShiftDelayedItem, {
+          doc: escapeHtml(a.request.docNumber),
+          eta: yangonClock(new Date(a.estimatedReturnAt!)),
+          planned: yangonClock(new Date(a.request.carRequest!.endDate)),
+        }));
       }
       if (today.length > 0) {
         lines.push('', fillTemplate(tpl.digShiftToday, { n: today.length }));
         for (const t of today.slice(0, 10)) {
-          lines.push(`• ${yangonClock(new Date(t.startDate))} — ${escapeHtml(t.request.docNumber)} · ${escapeHtml(t.vehicle?.vehicleNo ?? '—')}${t.driver ? ` · ${escapeHtml(t.driver.name)}` : ''}`);
+          lines.push(fillTemplate(tpl.digShiftTodayItem, {
+            time: yangonClock(new Date(t.startDate)), doc: escapeHtml(t.request.docNumber),
+            vehicle: escapeHtml(t.vehicle?.vehicleNo ?? '—'),
+            driver: t.driver ? ` · ${escapeHtml(t.driver.name)}` : '',
+          }));
         }
-        if (today.length > 10) lines.push(`• …and ${today.length - 10} more`);
+        if (today.length > 10) lines.push(fillTemplate(tpl.digMore, { count: today.length - 10 }));
       }
       if (blocked.length > 0) {
         lines.push('', fillTemplate(tpl.digShiftBlocked, { n: blocked.length }));
-        for (const u of blocked) lines.push(`• ${escapeHtml(u.vehicle?.vehicleNo ?? '—')} — ${escapeHtml(u.reason || 'Unavailable')} · until ${yangonClock(new Date(u.endsAt))}`);
+        for (const u of blocked) lines.push(fillTemplate(tpl.digShiftBlockedItem, {
+          vehicle: escapeHtml(u.vehicle?.vehicleNo ?? '—'), reason: escapeHtml(u.reason || 'Unavailable'),
+          until: yangonClock(new Date(u.endsAt)),
+        }));
       }
       if (todayKm > 0) {
         lines.push('', fillTemplate(tpl.digShiftDistance, { km: todayKm.toLocaleString() }));
         for (const [plate, km] of [...kmByVehicle.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10)) {
-          lines.push(`• ${escapeHtml(plate)} — ${km.toLocaleString()} km`);
+          lines.push(fillTemplate(tpl.digShiftDistanceItem, { plate: escapeHtml(plate), km: km.toLocaleString() }));
         }
       }
       lines.push('', tpl.etaFooterNote);
@@ -1442,9 +1474,11 @@ export class TripRemindersService {
       if (v.fuel > 0) parts.push(`${Math.round(v.fuel).toLocaleString()} MMK`);
       if (v.litres > 0) parts.push(`${Math.round(v.litres).toLocaleString()} L`);
       if (v.perKm != null) parts.push(`${Math.round(v.perKm).toLocaleString()} MMK/km`);
-      lines.push(`• ${escapeHtml(v.plate)} — ${parts.join(' · ')}${v.flagged ? ' ⚠️ high' : ''}`);
+      lines.push(fillTemplate(tpl.digWeeklyItem, {
+        plate: escapeHtml(v.plate), parts: parts.join(' · '), flag: v.flagged ? ' ⚠️ high' : '',
+      }));
     }
-    if (perVehicle.length > 20) lines.push(`• …and ${perVehicle.length - 20} more`);
+    if (perVehicle.length > 20) lines.push(fillTemplate(tpl.digMore, { count: perVehicle.length - 20 }));
     if (perVehicle.some((v) => v.flagged)) {
       lines.push('', tpl.digWeeklyFlagged);
     }

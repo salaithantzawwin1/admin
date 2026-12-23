@@ -993,7 +993,7 @@ export class InventoryService {
     await this.notifications.notify({
       userId: doc.requesterId, type: 'CANCELLED',
       title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf15T, { p1: doc.docNumber }) ,
-      body: reason || 'Your supply request was cancelled by the Administration Department.',
+      body: reason || (await resolveDriverTemplates(this.notifications)).invCancelDefaultBody,
       link: `/requests/${requestId}`, requestId,
     });
     return { success: true };
@@ -1029,7 +1029,7 @@ export class InventoryService {
     await this.notifications.notify({
       userId: doc.requesterId, type: 'REJECTED',
       title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf16T, { p1: doc.docNumber }) ,
-      body: reason || 'The Administration Department could not fulfill this request.',
+      body: reason || (await resolveDriverTemplates(this.notifications)).invNotFulfilledDefaultBody,
       link: `/requests/${doc.id}`, requestId: doc.id,
     });
     await this.audit.log({
@@ -1351,13 +1351,18 @@ export class InventoryService {
     // managers decide, Purchasing buys — both get the reorder queue
     const recipients = await this.permissions.usersWithPermissions(['inventory.manage', 'org.manage']);
     if (recipients.length === 0) return 0;
-    const lines = suggestions.map((s) =>
-      `${s.code} ${s.name}: ${s.available} ${s.unit} free${s.reserved > 0 ? ` (${s.balance} on shelf, ${s.reserved} reserved)` : ''} (reorder level ${s.reorderLevel ?? `≈3× threshold ${s.threshold}`}); suggested order ${s.suggestedQty} ${s.unit}${s.estimatedCost !== null ? ` (≈ ${s.estimatedCost.toLocaleString()})` : ''}.`,
-    );
+    const reorderTpl = await resolveDriverTemplates(this.notifications);
+    const lines = suggestions.map((s) => fillTemplate(reorderTpl.invReorderItem, {
+      code: s.code, name: s.name, available: s.available, unit: s.unit,
+      reserved: s.reserved > 0 ? ` (${s.balance} on shelf, ${s.reserved} reserved)` : '',
+      reorder: s.reorderLevel ?? `≈3× threshold ${s.threshold}`,
+      qty: s.suggestedQty,
+      cost: s.estimatedCost !== null ? ` (≈ ${s.estimatedCost.toLocaleString()})` : '',
+    }));
     const n = suggestions.length;
     const word = n === 1 ? 'item' : 'items';
-    const title = `Reorder — ${n} ${word}`;
-    const body = `${n} ${word} below reorder level:\n${lines.join('\n')}\nOpen Inventory to act.`;
+    const title = fillTemplate(reorderTpl.invReorderTitle, { count: n, word });
+    const body = fillTemplate(reorderTpl.invReorderBody, { count: n, word, lines: lines.join('\n') });
     await this.notifications.notifyMany(recipients, {
       type: 'LOW_STOCK',
       title,

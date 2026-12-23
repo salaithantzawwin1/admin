@@ -901,13 +901,14 @@ export class FleetService {
     );
     let sent = 0;
     for (const a of alerts) {
+      const expTpl = await resolveDriverTemplates(this.notifications);
       const title = a.kind === 'DRIVER'
-        ? `🪪 Driver license expiring — ${a.label}`
-        : `📄 ${a.docLabel} expiring — ${a.label}`;
-      const when = a.status === 'EXPIRED' ? 'has EXPIRED'
-        : a.status === 'DUE_TODAY' ? 'expires TODAY'
-        : `expires in ${a.daysLeft} day(s)`;
-      const body = `${a.docLabel} for ${a.label} ${when} — ${ymd(a.expiry)}. Start the renewal and update the record.`;
+        ? fillTemplate(expTpl.fleetExpiryDriverTitle, { label: a.label })
+        : fillTemplate(expTpl.fleetExpiryDocTitle, { docLabel: a.docLabel, label: a.label });
+      const when = a.status === 'EXPIRED' ? expTpl.fleetExpiryWhenExpired
+        : a.status === 'DUE_TODAY' ? expTpl.fleetExpiryWhenToday
+        : fillTemplate(expTpl.fleetExpiryWhenInDays, { days: a.daysLeft });
+      const body = fillTemplate(expTpl.fleetExpiryBody, { docLabel: a.docLabel, label: a.label, when, date: ymd(a.expiry) });
       for (const userId of recipients) {
         const dedupeKey = `${alertKey(a)}:${userId}`;
         if (existing.has(dedupeKey)) continue;

@@ -430,6 +430,106 @@ export interface DriverTemplates {
   digFerryCorrected: string;
   digFerryCancelled: string;
   digFerrySummary: string;
+  digDayHeldItem: string;
+  digDayNoBackItem: string;
+  digDayMileageItem: string;
+  digDayLate: string;
+  digShiftOnRoadItem: string;
+  digShiftDelayedItem: string;
+  digShiftTodayItem: string;
+  digShiftBlockedItem: string;
+  digShiftDistanceItem: string;
+  digWeeklyItem: string;
+  digMore: string;
+  digFerryStartedItem: string;
+  digFerryReturnedItem: string;
+  digFerryOpenItem: string;
+  digFerryCorrectedItem: string;
+  digFerryCancelledItem: string;
+  digFerryOpenStatePhoto: string;
+  digFerryOpenStateMissing: string;
+  digFerryOpenStateOut: string;
+  digFerryLate: string;
+  digFerryAuto: string;
+  digFerryCorrectedNoReadings: string;
+  digFerryCorrectedNoNote: string;
+  carsReadyAssignTitle: string;
+  carsReadyAssignBody: string;
+  carsEtaTitleClash: string;
+  carsEtaTitle: string;
+  carsEtaBodyLate: string;
+  carsEtaBodyOnTime: string;
+  carsUpdatedItem: string;
+  carsAssignChangedVehicle: string;
+  carsAssignChangedDriver: string;
+  carsAssignChangedDriverGeneric: string;
+  carsAssignChangedSchedule: string;
+  carsCancelTitleRequester: string;
+  carsCancelTitleAdmin: string;
+  carsCancelBodyRequester: string;
+  carsCancelBodyAdmin: string;
+  carsAdminCloseTitle: string;
+  carsAdminCloseBody: string;
+  tripAutoCompletedBody: string;
+  tripEscalatedTitle: string;
+  tripEscalatedBody: string;
+  tripEscalatedNoteReminded: string;
+  tripEscalatedNoteNoTelegram: string;
+  tripStartPassedBodyPending: string;
+  tripStartPassedBodyApproved: string;
+  tripExpiredAdminBodyAssigned: string;
+  tripExpiredAdminBodyNoCar: string;
+  ferryStallTitle: string;
+  ferryStallBody: string;
+  ferryStallPhotoMissing: string;
+  ferryStallNoPhoto: string;
+  announcementFallbackTitle: string;
+  procPricingTitle: string;
+  procItApprovedTitle: string;
+  procItReturnedTitle: string;
+  procItApprovedBody: string;
+  procCategoryCorrectedItem: string;
+  poCreatedTitle: string;
+  poApprovedTitle: string;
+  poCreatedBody: string;
+  poApprovedBody: string;
+  poGoodsBodyCollect: string;
+  poGoodsBodyService: string;
+  poRequestCompleteBody: string;
+  invCancelDefaultBody: string;
+  invNotFulfilledDefaultBody: string;
+  invReorderTitle: string;
+  invReorderBody: string;
+  invReorderItem: string;
+  wfRejectedInternalBody: string;
+  wfReturnedDefaultBody: string;
+  wfApproverSubmittedTitle: string;
+  wfApproverSubmittedBody: string;
+  wfApproverNextTitle: string;
+  wfApproverNextBody: string;
+  wfApproverEscalatedTitle: string;
+  wfApproverEscalatedBody: string;
+  wfApproverUrgentTitle: string;
+  wfApproverUrgentBody: string;
+  fleetExpiryDriverTitle: string;
+  fleetExpiryDocTitle: string;
+  fleetExpiryBody: string;
+  fleetExpiryWhenExpired: string;
+  fleetExpiryWhenToday: string;
+  fleetExpiryWhenInDays: string;
+  licenseExpiredTitle: string;
+  licenseExpiringTitle: string;
+  licenseExpiredBody: string;
+  licenseExpiringBody: string;
+  clamavStaleTitle: string;
+  clamavStaleBody: string;
+  clamavStaleAgeMore: string;
+  clamavStaleAgeHours: string;
+  clamavUnavailableTitle: string;
+  clamavUnavailableBody: string;
+  clamavUnreachable: string;
+  tgMirrorAlertTitle: string;
+  tgMirrorAlertBody: string;
   carsNtf01T: string;
   carsNtf02T: string;
   carsNtf03B: string;
@@ -1281,6 +1381,106 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   digFerryCorrected: "<b>✏️ Corrected ({n})</b>",
   digFerryCancelled: "<b>✖️ Cancelled ({n})</b>",
   digFerrySummary: "<b>📊 {count} {tripWord} today · {km} km{top}</b>",
+  digDayHeldItem: "• {doc} — {driver} · {vehicle} · ended {ended}{late}",
+  digDayNoBackItem: "• {doc} — {driver} · {vehicle} · ended {ended}",
+  digDayMileageItem: "• {doc} — {driver} · {vehicle}",
+  digDayLate: " · {days} d late",
+  digShiftOnRoadItem: "• {doc} — {vehicle} · {driver} · planned end {planned}{eta}",
+  digShiftDelayedItem: "• {doc} — ETA {eta} (planned {planned})",
+  digShiftTodayItem: "• {time} — {doc} · {vehicle}{driver}",
+  digShiftBlockedItem: "• {vehicle} — {reason} · until {until}",
+  digShiftDistanceItem: "• {plate} — {km} km",
+  digWeeklyItem: "• {plate} — {parts}{flag}",
+  digMore: "• …and {count} more",
+  digFerryStartedItem: "• {at} — {vehicle} · {driver} · {km} km{outFor}",
+  digFerryReturnedItem: "• {at} — {vehicle} · {endKm} km · {tripKm} km · {took}",
+  digFerryOpenItem: "• {vehicle} — {driver} · {state}{late}",
+  digFerryCorrectedItem: "• {vehicle} · {km} — {note}",
+  digFerryCancelledItem: "• {vehicle} · {driver} · {at}{auto}",
+  digFerryOpenStatePhoto: "photo sent {at}, kilo missing",
+  digFerryOpenStateMissing: "no kilo/photo since {at}",
+  digFerryOpenStateOut: "out since {at} ({span})",
+  digFerryLate: " · {days} d late",
+  digFerryAuto: " · auto: start never completed",
+  digFerryCorrectedNoReadings: "readings changed",
+  digFerryCorrectedNoNote: "no note",
+  carsReadyAssignTitle: "🚗 Ready to assign — {doc}",
+  carsReadyAssignBody: "{route} · {when} · {pax}{type} · Approved — pick a vehicle and driver.",
+  carsEtaTitleClash: "Delay + driver clash — {doc}",
+  carsEtaTitle: "Delay reported — {doc}",
+  carsEtaBodyLate: "{reporter} reports the car ({vehicle}) will be back around {when} — past the planned {planned}. The car stays blocked until then (or Back at Office).{clash}",
+  carsEtaBodyOnTime: "{reporter} reports the car ({vehicle}) will be back around {when} (planned: {planned}).{clash}",
+  carsUpdatedItem: "{field}: {from} → {to}",
+  carsAssignChangedVehicle: "Vehicle: {prev} → {vehicle} ({brand})",
+  carsAssignChangedDriver: "Driver: {driver}.",
+  carsAssignChangedDriverGeneric: "Driver has been updated.",
+  carsAssignChangedSchedule: "Schedule: {start} → {end} (unchanged unless you were told otherwise).",
+  carsCancelTitleRequester: "Request {doc} cancelled",
+  carsCancelTitleAdmin: "Request {doc} cancelled by Administration",
+  carsCancelBodyRequester: "You cancelled this car request.",
+  carsCancelBodyAdmin: "Your car request was cancelled by the Administration Department.",
+  carsAdminCloseTitle: "🏁 Trip closed manually — {doc}",
+  carsAdminCloseBody: "Administration closed this trip after the return window and recorded {km}{est}.",
+  tripAutoCompletedBody: "The trip window ended, so the request was closed automatically.",
+  tripEscalatedTitle: "Driver has not acknowledged — {doc}",
+  tripEscalatedBody: "{driver} has not tapped ✓ Noted for the trip that started {when} (vehicle {vehicle}). {note}",
+  tripEscalatedNoteReminded: "Driver was reminded on Telegram.",
+  tripEscalatedNoteNoTelegram: "Driver has no Telegram link — reach them directly.",
+  tripStartPassedBodyPending: "Your car request for {when} is still awaiting approval, so the trip could not start on time. Contact Administration — or submit a new request — if you still need the vehicle.",
+  tripStartPassedBodyApproved: "Your car request for {when} was approved, but no vehicle was assigned before the start time passed. Contact Administration: the trip needs to be re-planned.",
+  tripExpiredAdminBodyAssigned: "A car and driver were assigned but the driver never confirmed the trip, and the window has now passed — the request was closed.",
+  tripExpiredAdminBodyNoCar: "The trip window ended with no vehicle assigned, so the request was closed unserved.",
+  ferryStallTitle: "⏳ Ferry start not finished — {vehicle}",
+  ferryStallBody: "{driver} picked the car at {at} and it is still open ({what}).",
+  ferryStallPhotoMissing: "photo received at {at}, kilo missing",
+  ferryStallNoPhoto: "no kilo/photo yet",
+  announcementFallbackTitle: "📢 {title}",
+  procPricingTitle: "Pricing needed — {doc}",
+  procItApprovedTitle: "IT review approved — {doc}",
+  procItReturnedTitle: "IT review returned — {doc}",
+  procItApprovedBody: "IT review passed: {note}. You can submit the purchase request for approval now.",
+  procCategoryCorrectedItem: "{description}: {old} → {new}",
+  poCreatedTitle: "Purchase order raised — {po}",
+  poApprovedTitle: "Purchase order approved — {po}",
+  poCreatedBody: "A purchase order ({po}) was raised for your approved {doc}.",
+  poApprovedBody: "Purchase order {po} for your {doc} was approved and sent to the vendor.",
+  poGoodsBodyCollect: "Your order has arrived: {grn} accepted {count} item(s) from {po}. Collect them from the {store}.",
+  poGoodsBodyService: "Your order has arrived: {grn} recorded the service bought on {po}. Nothing needs collecting — the Administration office will confirm it with you.",
+  poRequestCompleteBody: "Everything on {doc} has arrived: {accepted} accepted unit(s) across {receiptCount} receipt(s) ({grns}) from {poCount} purchase order(s) ({pos}).{assets} Open the request to see every line.",
+  invCancelDefaultBody: "Your supply request was cancelled by the Administration Department.",
+  invNotFulfilledDefaultBody: "The Administration Department could not fulfill this request.",
+  invReorderTitle: "Reorder — {count} {word}",
+  invReorderBody: "{count} {word} below reorder level:\n{lines}\nOpen Inventory to act.",
+  invReorderItem: "{code} {name}: {available} {unit} free{reserved} (reorder level {reorder}); suggested order {qty} {unit}{cost}.",
+  wfRejectedInternalBody: "Your request was rejected. Please contact Administration for details.",
+  wfReturnedDefaultBody: "Please review and resubmit.",
+  wfApproverSubmittedTitle: "New request {doc}",
+  wfApproverSubmittedBody: "{title} awaits approval",
+  wfApproverNextTitle: "Request {doc} needs approval (L{level})",
+  wfApproverNextBody: "{title}",
+  wfApproverEscalatedTitle: "Escalated: {doc}",
+  wfApproverEscalatedBody: "Pending > {hours}h at level 1",
+  wfApproverUrgentTitle: "Urgent request {doc} is past its SLA",
+  wfApproverUrgentBody: "{title}: more than {hours}h at level {level} ({role}) — needs a decision",
+  fleetExpiryDriverTitle: "🪪 Driver license expiring — {label}",
+  fleetExpiryDocTitle: "📄 {docLabel} expiring — {label}",
+  fleetExpiryBody: "{docLabel} for {label} {when} — {date}. Start the renewal and update the record.",
+  fleetExpiryWhenExpired: "has EXPIRED",
+  fleetExpiryWhenToday: "expires TODAY",
+  fleetExpiryWhenInDays: "expires in {days} day(s)",
+  licenseExpiredTitle: "🔴 Import/Export license — {name} expired {days} day{daysWord} ago",
+  licenseExpiringTitle: "🛂 Import/Export license — {name} expires in {days} day{daysWord}",
+  licenseExpiredBody: "Registration No. {reg} · due {due} — the license has LAPSED. Renew it and upload the new certificate.",
+  licenseExpiringBody: "Registration No. {reg} · due {due} ({threshold}-day reminder). Start the renewal and upload the new certificate.",
+  clamavStaleTitle: "ClamAV definitions are stale ({age})",
+  clamavStaleBody: "{parts}Definitions are older than 48 hours. Run freshclam or check the ClamAV container. Uploads are still scanned with these old definitions.",
+  clamavStaleAgeMore: "more than 48 hours old",
+  clamavStaleAgeHours: "{hours} hours old",
+  clamavUnavailableTitle: "ClamAV scanner is unavailable",
+  clamavUnavailableBody: "{message}. File uploads are refused while the scanner is down. Check the ClamAV container and the System Health card in Settings.",
+  clamavUnreachable: "Virus scanner is not reachable",
+  tgMirrorAlertTitle: "⚠️ Telegram mirror failures: {count} in the last hour",
+  tgMirrorAlertBody: "{count} notification mirrors did not reach Telegram in the last hour ({rejected} rejected by Telegram, {network} network errors). Check Settings → Telegram (bot token / enabled) and the backend log ('telegram mirror skipped ... reason=rejected|network-error').",
 };
 
 /** One optional template field: only a non-empty string overrides the current text. */
