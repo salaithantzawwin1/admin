@@ -31,7 +31,12 @@ function test(name: string, fn: () => void | Promise<void>) {
 process.env.UPLOAD_PATH = require('os').tmpdir() + '/ams-driver-wiring-' + process.pid;
 
 const { TelegramService } = require('../src/telegram/telegram.service');
+const { NotificationsService } = require('../src/notifications/notifications.service');
 const { MeetingRoomsService } = require('../src/meeting-rooms/meeting-rooms.service');
+const { TelegramCarActionsService } = require('../src/cars/telegram-car-actions.service');
+const { AnnouncementsService } = require('../src/announcements/announcements.service');
+const { FerryTelegramService } = require('../src/cars/ferry-telegram.service');
+const { CarsService } = require('../src/cars/cars.service');
 const { DEFAULT_DRIVER_TEMPLATES, DRIVER_TEMPLATES_KEY } = require('../src/settings/driver-templates');
 const { fillTemplate } = require('../src/settings/odo-reject-templates');
 
@@ -252,6 +257,292 @@ const sendStart = (svc: any, raw: string) =>
     assert.ok(sent[0].text.includes(' → '), 'when filled');
     // sanity: the same template would fill from the default shape too
     assert.strictEqual(fillTemplate('X {name}', { name: 'Y' }), 'X Y');
+  });
+
+  // ============================================================ runtime wiring:
+  // Admin overrides from system_settings must reach the REAL Telegram API calls
+  // (captured at telegram.call) for the new key groups, not only the source pins.
+  function stack(saved: Row) {
+    const calls: Row[] = [];
+    const settings = [
+      { key: DRIVER_TEMPLATES_KEY, value: JSON.stringify(saved) },
+      { key: 'telegram.bot_token', value: 'TESTTOKEN' },
+      { key: 'telegram.enabled', value: 'true' },
+    ];
+    const prisma: any = {
+      systemSetting: {
+        findMany: async ({ where }: Row = {}) => {
+          const keys: string[] = where?.key?.in ?? [];
+          return keys.length ? settings.filter((r) => keys.includes(r.key)) : settings;
+        },
+        findUnique: async ({ where }: Row = {}) => {
+          if (where?.key === DRIVER_TEMPLATES_KEY) return settings[0];
+          if (where?.key === 'telegram.web_url') return { value: 'https://ams.test' };
+          return null;
+        },
+      },
+      user: {
+        findUnique: async ({ where }: Row = {}) => (where?.id ? { telegramChatId: 'chat-' + where.id } : null),
+        findFirst: async () => null,
+        findMany: async () => [],
+      },
+      notification: {
+        create: async (p: Row) => ({ id: 'n1', ...p.data }),
+        createMany: async () => ({ count: 1 }),
+      },
+    };
+    const telegram: any = new TelegramService(
+      prisma,
+      { log: async () => undefined } as any,
+      { usersWithPermissions: async () => [] } as any,
+      { publish: () => undefined } as any,
+    );
+    telegram.call = async (method: string, payload: Row) => {
+      calls.push({ method, ...payload });
+      if (method === 'sendMessage') return { message_id: 900 + calls.length };
+      if (method === 'editMessageText') return { message_id: payload?.message_id ?? 1 };
+      return true;
+    };
+    const notifications: any = new NotificationsService(
+      prisma,
+      telegram,
+      { publish: () => undefined } as any,
+    );
+    return { prisma, telegram, notifications, calls };
+  }
+  const flush = () => new Promise((r) => setTimeout(r, 20));
+  const texts = (calls: Row[], method = 'sendMessage') =>
+    calls.filter((c) => c.method === method).map((c) => String(c.text ?? ''));
+
+  await test('runtime /assign: overrides reach the bot API (no perm, queue, not found, wrong status)', async () => {
+    const O = {
+      assignNoPerm: 'CUSTOM-ASSIGN-NOPERM',
+      assignRequestNotFound: 'CUSTOM-ASSIGN-NOTFOUND {doc}',
+      assignQueueEmpty: 'CUSTOM-ASSIGN-QUEUE-EMPTY',
+      assignQueueHeader: 'CUSTOM-ASSIGN-QUEUE-HEADER {count}',
+      assignQueueItem: 'CUSTOM-ASSIGN-QUEUE-ITEM {doc} {title} {requester}',
+      assignWrongStatus: 'CUSTOM-ASSIGN-WRONG {doc} {status}',
+      assignAssignedCard: 'CUSTOM-ASSIGN-CARD {doc} {who} {by} {time}',
+      assignAssignedToast: 'CUSTOM-ASSIGN-TOAST',
+      assignFailedCard: 'CUSTOM-ASSIGN-FAILCARD {error}',
+      assignFailedToast: 'CUSTOM-ASSIGN-FAILTOAST',
+    };
+    const st = stack(O);
+    let perms: string[] = [];
+    let findFirst: any = null;
+    let findMany: any[] = [];
+    let failAssign = false;
+    st.prisma.user.findFirst = async () => ({ id: 'u-admin', username: 'admin', fullName: 'Admin' });
+    st.prisma.requestDocument = {
+      findFirst: async () => findFirst,
+      findMany: async () => findMany,
+      findUnique: async () => ({ docNumber: 'CAR-202612-0001' }),
+    };
+    st.prisma.carRequest = { findUnique: async () => ({ endDate: new Date(Date.now() + 3600_000) }) };
+    st.prisma.driver = { findUnique: async () => ({ name: 'U Driver' }) };
+    const permissions: any = { forUser: async () => perms };
+    const cars: any = { assign: async () => { if (failAssign) throw new Error('boom'); return {}; } };
+    const svc: any = new TelegramCarActionsService(
+      st.prisma, { log: async () => undefined } as any, {} as any, cars, st.telegram, permissions,
+    );
+
+    await svc.handleCommand('/assign', 'admin-chat');
+    assert.strictEqual(texts(st.calls).pop(), 'CUSTOM-ASSIGN-NOPERM');
+
+    perms = ['cars.assign'];
+    await svc.handleCommand('/assign', 'admin-chat');
+    assert.strictEqual(texts(st.calls).pop(), 'CUSTOM-ASSIGN-QUEUE-EMPTY');
+
+    findMany = [{ docNumber: 'CAR-202612-0009', title: 'Site visit', requester: { fullName: 'Daw A' }, carRequest: { destination: 'Office', startDate: new Date(), endDate: new Date() } }];
+    await svc.handleCommand('/assign', 'admin-chat');
+    const queue = texts(st.calls).pop() ?? '';
+    assert(queue.startsWith('CUSTOM-ASSIGN-QUEUE-HEADER 1\n\n'), 'queue header override');
+    assert(queue.includes('CUSTOM-ASSIGN-QUEUE-ITEM CAR-202612-0009 Site visit Daw A'), 'queue item override');
+
+    findFirst = null;
+    await svc.handleCommand('/assign CAR-202612-0001', 'admin-chat');
+    assert.strictEqual(texts(st.calls).pop(), 'CUSTOM-ASSIGN-NOTFOUND CAR-202612-0001');
+
+    findFirst = { id: 'r1', docNumber: 'CAR-202612-0001', status: 'PENDING_APPROVAL', carRequest: { assignment: null } };
+    await svc.handleCommand('/assign CAR-202612-0001', 'admin-chat');
+    assert.strictEqual(texts(st.calls).pop(), 'CUSTOM-ASSIGN-WRONG CAR-202612-0001 PENDING_APPROVAL');
+
+    svc.pickTokens.set('tok1', { requestId: 'r1', vehicleId: 'v1', driverId: 'd1' });
+    st.telegram.callbackMessages.set('admin-chat:cb1', 777);
+    await svc.actPickDriver('tok1', 'admin-chat', 'cb1', { userId: 'u-admin', username: 'admin' });
+    assert.match(texts(st.calls, 'editMessageText').pop() ?? '', /^CUSTOM-ASSIGN-CARD CAR-202612-0001 /);
+    assert.strictEqual(st.calls.filter((c) => c.method === 'answerCallbackQuery').pop()?.text, 'CUSTOM-ASSIGN-TOAST');
+
+    failAssign = true;
+    svc.pickTokens.set('tok2', { requestId: 'r1', vehicleId: 'v1', driverId: 'd1' });
+    st.telegram.callbackMessages.set('admin-chat:cb2', 778);
+    await svc.actPickDriver('tok2', 'admin-chat', 'cb2', { userId: 'u-admin', username: 'admin' });
+    assert.strictEqual(texts(st.calls, 'editMessageText').pop(), 'CUSTOM-ASSIGN-FAILCARD boom');
+    assert.strictEqual(st.calls.filter((c) => c.method === 'answerCallbackQuery').pop()?.text, 'CUSTOM-ASSIGN-FAILTOAST');
+  });
+
+  await test('runtime meeting room: overrides reach notification mirror + Telegram room card', async () => {
+    const O = {
+      meetRoomCard: 'CUSTOM-ROOM {title}|{room}|{location}|{attendees}|{link}',
+      meetEndMeetingButton: 'CUSTOM-END',
+      meetAssignedTitleNew: 'CUSTOM-MEET-TITLE {doc}',
+      meetAssignedBodyNew: 'CUSTOM-MEET-BODY {room}{location}',
+      meetUnassignedTitle: 'CUSTOM-UNASSIGNED-T {count}',
+      meetUnassignedBody: 'CUSTOM-UNASSIGNED-B {list}',
+      meetUnassignedItem: 'CUSTOM-UNASSIGNED-I {doc}|{title}|{pax}',
+    };
+    const st = stack(O);
+    const mrRow = {
+      id: 'mr1', docNumber: 'MR-202612-0001', status: 'APPROVED', requesterId: 'u-req',
+      requester: { telegramChatId: 'chat-req' },
+      meetingRequest: {
+        id: 'mt1', title: 'Weekly', roomId: null,
+        startTime: new Date('2026-12-07T02:30:00Z'), endTime: new Date('2026-12-07T03:30:00Z'), attendees: 2,
+      },
+    };
+    st.prisma.requestDocument = {
+      findUnique: async () => mrRow,
+      findMany: async () => ({
+        // handled below via override for the cron test too
+      } as any),
+    };
+    st.prisma.requestDocument.findMany = async () => [{
+      docNumber: 'MR-202612-0002', title: 'Old meeting', meetingRequest: { startTime: new Date('2026-12-01T02:00:00Z'), attendees: 4 },
+    }];
+    st.prisma.meetingRoom = { findUnique: async () => ({ id: 'room1', name: 'Hall', location: 'Floor 2', capacity: 10, status: 'AVAILABLE' }) };
+    st.prisma.meetingRoomRequest = { findMany: async () => [], count: async () => 0 };
+    st.prisma.$transaction = async (fn: any) => fn({
+      meetingRoomRequest: { update: async () => ({}) },
+      requestDocument: { update: async () => ({}) },
+      meetingRoom: { update: async () => ({}) },
+      count: async () => 0,
+    });
+    const permissions: any = { usersWithPermissions: async () => ['u-mgr'] };
+    const audit: any = { log: async () => undefined };
+    const svc: any = new MeetingRoomsService(st.prisma, {} as any, st.notifications, audit, permissions, st.telegram);
+
+    await svc.assign('mr1', 'room1', { userId: 'u-admin', username: 'admin' });
+    await flush();
+    const mirrored = texts(st.calls).find((t) => t.includes('CUSTOM-MEET-TITLE MR-202612-0001'));
+    assert(mirrored, 'assigned notification override mirrored to Telegram');
+    assert(mirrored.includes('CUSTOM-MEET-BODY Hall (Floor 2)'), 'assigned body override');
+    const card = st.calls.find((c) => c.method === 'sendMessage' && String(c.chat_id) === 'chat-req');
+    assert(card, 'calendar card sent to requester');
+    assert(String(card.text).startsWith('CUSTOM-ROOM Weekly|Hall| · Floor 2|2|https://calendar.google.com/'), 'meetRoomCard override + placeholders');
+    assert.strictEqual(card.reply_markup?.inline_keyboard?.[0]?.[0]?.text, 'CUSTOM-END', 'End meeting button override');
+
+    await svc.unassignedMeetingReminderCron();
+    await flush();
+    const unassigned = texts(st.calls).find((t) => t.includes('CUSTOM-UNASSIGNED-T 1'));
+    assert(unassigned, 'unassigned reminder override mirrored');
+    assert(unassigned.includes('CUSTOM-UNASSIGNED-I MR-202612-0002|Old meeting|4'), 'unassigned item override');
+  });
+
+  await test('runtime announcement: card heading/code/ack button, album caption and unacked digest overrides', async () => {
+    const O = {
+      announcementCardHeading: 'CUSTOM-ANN-HEAD {emoji} {label} {title}',
+      announcementCodeLine: 'CUSTOM-ANN-CODE {code}',
+      announcementAckButton: 'CUSTOM-ANN-ACK',
+      announcementAlbumCaption: 'CUSTOM-ANN-CAP {label}|{title}{codePart}|{body}',
+      announcementUnackedTitle: 'CUSTOM-UNACK-T {count} {title}',
+      announcementUnackedBody: 'CUSTOM-UNACK-B {code}/{priority}/{count}/{total}/{names}',
+    };
+    const st = stack(O);
+    const ann = { id: 'a1', code: 'ANN-1', title: 'Hello <All>', priority: 'IMPORTANT', requiresAck: true };
+    await st.telegram.sendAnnouncementCard('chat-a', ann, 'Body');
+    const card = st.calls.find((c) => c.method === 'sendMessage' && String(c.chat_id) === 'chat-a');
+    assert(card, 'announcement card sent');
+    assert(String(card.text).startsWith('CUSTOM-ANN-HEAD 🚨 IMPORTANT Hello &lt;All&gt;\nCUSTOM-ANN-CODE ANN-1\nBody'), 'card overrides');
+    assert.strictEqual(card.reply_markup?.inline_keyboard?.[0]?.[0]?.text, 'CUSTOM-ANN-ACK', 'ack button override');
+
+    const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'ams-ann-wire-'));
+    fs.writeFileSync(path.join(tmp, 'p1.jpg'), 'x');
+    st.prisma.attachment = { findMany: async () => [{ storedName: 'p1.jpg', mimeType: 'image/jpeg' }] };
+    st.prisma.announcementChatSend = { createMany: async () => ({ count: 1 }) };
+    st.prisma.user.findMany = async ({ where }: Row = {}) => (where?.id?.in ? [{ id: 'u1', telegramChatId: 'chat-u1' }] : []);
+    const annSvc: any = new AnnouncementsService(st.prisma, {} as any, st.notifications, { log: async () => undefined } as any, st.telegram);
+    annSvc.uploadRoot = tmp;
+    const albumCaptions: string[] = [];
+    st.telegram.sendPhotoAlbum = async (_chat: string, _files: string[], caption: string) => {
+      albumCaptions.push(caption);
+      return [{ message_id: 1 }];
+    };
+    try {
+      await annSvc.sendPhotosToAudience('a1', ['u1'], { ...ann, priority: 'NORMAL', requiresAck: false }, 'Body text');
+      assert(albumCaptions[0]?.startsWith('CUSTOM-ANN-CAP Announcement|Hello &lt;All&gt; (ANN-1)|Body text'), 'album caption override');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+
+    st.prisma.announcement = { findMany: async () => [{ id: 'a1', code: 'ANN-1', title: 'Notice', priority: 'URGENT', createdById: 'u-creator' }] };
+    st.prisma.announcementTarget = { findMany: async () => [{ targetType: 'ALL', targetId: null }] };
+    st.prisma.announcementRead = { findMany: async () => [] };
+    st.prisma.user.findMany = async ({ where }: Row = {}) => {
+      if (where?.status === 'ACTIVE' && where?.userRoles) return [{ id: 'u-mgr' }];
+      if (where?.id?.in) return [{ id: 'u-a1', fullName: 'Aung' }, { id: 'u-a2', fullName: 'Hla' }];
+      if (where?.status === 'ACTIVE') return [{ id: 'u-a1' }, { id: 'u-a2' }];
+      return [];
+    };
+    await annSvc.unackedDigestCron();
+    await flush();
+    const msgs = texts(st.calls);
+    assert(msgs.some((t) => t.includes('CUSTOM-UNACK-T 2 Notice')), 'unacked title override');
+    assert(msgs.some((t) => t.includes('CUSTOM-UNACK-B ANN-1/URGENT/2/2/Aung, Hla')), 'unacked body override');
+  });
+
+  await test('runtime ferry started: overrides reach the Telegram notification mirror', async () => {
+    const st = stack({
+      ferryStartedTitle: 'CUSTOM-FERRY-T {vehicle}',
+      ferryStartedBody: 'CUSTOM-FERRY-B {driver}|{brand}|{vehicle}|{at}|{km}',
+    });
+    st.prisma.ferryTrip = { updateMany: async () => ({ count: 1 }) };
+    const permissions: any = { usersWithPermissions: async () => ['u-adm'] };
+    const svc: any = new FerryTelegramService(st.prisma, {} as any, st.telegram, st.notifications, permissions);
+    await svc.adminStartCard({
+      id: 't1', startedAt: new Date('2026-12-07T02:30:00Z'), startOdoKm: 45210,
+      vehicle: { vehicleNo: 'CAR-1', brandModel: 'Hiace' }, driver: { name: 'U Kyaw' },
+    });
+    await flush();
+    const msg = texts(st.calls).find((t) => t.includes('CUSTOM-FERRY-T CAR-1'));
+    assert(msg, 'ferry started title override mirrored');
+    assert(msg.includes('CUSTOM-FERRY-B U Kyaw|Hiace|CAR-1|'), 'ferry started body override filled');
+  });
+
+  await test('runtime car close: carsCloseAdminNotice override reaches the driver chat', async () => {
+    const st = stack({ carsCloseAdminNotice: 'CUSTOM-CLOSE {doc}|{km}{dist}' });
+    const row: any = {
+      id: 'a1', requestId: 'r1', vehicleId: 'v1', driverId: 'd1',
+      releasedAt: null, driverBackAtOfficeAt: null, endOdoAt: null,
+      startOdoKm: 341626, startOdoAt: new Date(Date.now() - 240 * 60_000), driverArrivedAt: new Date(Date.now() - 230 * 60_000),
+      estimatedReturnAt: null,
+      request: { docNumber: 'CAR-202611-0039', requesterId: 'u-req' },
+      vehicle: { id: 'v1', vehicleNo: '9F1213', currentMileage: 341000 },
+      driver: { id: 'd1', name: 'Naing Naing Tun', telegramChatId: 'chat-driver' },
+      carRequest: { endDate: new Date(Date.now() - 180 * 60_000) }, trip: null,
+    };
+    st.prisma.carAssignment = {
+      findUnique: async () => ({ ...row }),
+      update: async (p: Row) => { Object.assign(row, p.data); return {}; },
+      count: async () => 0,
+    };
+    for (const m of ['carTrip', 'vehicle', 'driver', 'carRequest', 'requestDocument']) st.prisma[m] = { update: async () => ({}) };
+    st.prisma.$transaction = async (fn: any) => fn(st.prisma);
+    const notes: Row[] = [];
+    const svc: any = new CarsService(
+      st.prisma,
+      { usersWithPermissions: async () => ['u-admin', 'u-actor'] } as any,
+      {} as any,
+      { notify: async (p: Row) => { notes.push(p); return {}; } } as any,
+      { log: async () => undefined } as any,
+      st.telegram,
+      {} as any,
+      { publish: () => undefined } as any,
+    );
+    await svc.closeTripManually('r1', { endOdoKm: 341651 }, { userId: 'u-admin', username: 'admin' });
+    const msg = st.calls.find((c) => c.method === 'sendMessage' && String(c.chat_id) === 'chat-driver');
+    assert(msg, 'driver chat received the close notice');
+    assert.strictEqual(msg.text, 'CUSTOM-CLOSE CAR-202611-0039|341,651 km · 25 km');
+    assert.strictEqual(notes.length, 1, 'requester notification still sent');
   });
 
   const failed = failures.length;
