@@ -610,7 +610,7 @@ async function main() {
     assert.strictEqual(open.endOdoPhoto, null);
   });
 
-  await test('a leg that passes the guard still stores its photo', async () => {
+  await test('a departure number exactly 200 km above the last return is accepted', async () => {
     const w = world();
     const open = w.trip({
       driverId: 'd1',
@@ -623,9 +623,96 @@ async function main() {
       startOdoPhoto: null,
     });
 
-    await w.svc.attachStart(open.id, { km: 2000, photo: { buffer: Buffer.from('photo') } }, ACTOR);
-    assert.strictEqual(w.photoCalls(), 1);
-    assert.strictEqual(open.startOdoPhoto, 'unused.jpg');
+    await w.svc.attachStart(open.id, { km: 1242, photo: { buffer: Buffer.from('photo') } }, ACTOR);
+    assert.strictEqual(open.startOdoKm, 1242);
+    assert.strictEqual(open.startOdoPhoto, 'unused.jpg', 'the accepted photo is stored on the row');
+    assert.strictEqual(w.photoCalls(), 1, 'the accepted photo reaches the volume');
+  });
+
+  await test('a departure number 201 km above the last return is refused before its photo is written', async () => {
+    const w = world();
+    const open = w.trip({
+      driverId: 'd1',
+      vehicleId: 'a',
+      status: 'OPEN',
+      startedAt: ago(1),
+      endedAt: null,
+      startOdoKm: null,
+      endOdoKm: null,
+      startOdoPhoto: null,
+    });
+
+    await assert.rejects(
+      () => w.svc.attachStart(open.id, { km: 1243, photo: { buffer: Buffer.from('photo') } }, ACTOR),
+      /more than 200 km above the last recorded return/,
+    );
+    assert.strictEqual(w.photoCalls(), 0, 'the rejected photo never reaches the volume');
+    assert.strictEqual(open.startOdoPhoto, null, 'and the row is untouched');
+    assert.strictEqual(open.rejectedOdoStage, 'START');
+    assert.strictEqual(open.rejectedOdoKm, 1243);
+  });
+
+  await test('a return number exactly 200 km above the departure is accepted', async () => {
+    const w = world();
+    const open = w.trip({
+      driverId: 'd1',
+      vehicleId: 'a',
+      status: 'OPEN',
+      startedAt: ago(1),
+      endedAt: null,
+      startOdoKm: 1000,
+      startOdoPhoto: 'start.jpg',
+      endOdoKm: null,
+      endOdoPhoto: null,
+    });
+
+    await w.svc.attachEnd(open.id, { km: 1200, photo: { buffer: Buffer.from('photo') } }, ACTOR);
+    assert.strictEqual(open.endOdoKm, 1200);
+    assert.strictEqual(open.endOdoPhoto, 'unused.jpg', 'the accepted photo is stored on the row');
+    assert.strictEqual(open.status, 'CLOSED');
+    assert.strictEqual(w.photoCalls(), 1, 'the accepted photo reaches the volume');
+  });
+
+  await test('a return number 201 km above the departure is refused before its photo is written', async () => {
+    const w = world();
+    const open = w.trip({
+      driverId: 'd1',
+      vehicleId: 'a',
+      status: 'OPEN',
+      startedAt: ago(1),
+      endedAt: null,
+      startOdoKm: 1000,
+      startOdoPhoto: 'start.jpg',
+      endOdoKm: null,
+      endOdoPhoto: null,
+    });
+
+    await assert.rejects(
+      () => w.svc.attachEnd(open.id, { km: 1201, photo: { buffer: Buffer.from('photo') } }, ACTOR),
+      /more than 200 km above the departure reading/,
+    );
+    assert.strictEqual(w.photoCalls(), 0, 'the rejected photo never reaches the volume');
+    assert.strictEqual(open.endOdoPhoto, null);
+    assert.strictEqual(open.rejectedOdoStage, 'END');
+  });
+
+  await test('a corrected departure more than 200 km above the car’s last reading is refused', async () => {
+    const w = world();
+    w.trip({ driverId: 'd1', vehicleId: 'a', startedAt: ago(30), endedAt: ago(28), startOdoKm: 940, endOdoKm: 980, status: 'CLOSED' });
+    w.trip0.endOdoKm = 1500;
+
+    await assert.rejects(
+      () => w.svc.correct(w.trip0.id, { startOdoKm: 1181, note: 'typo' }, ACTOR),
+      /more than 200 km above the car's last reading \(980 km\)/,
+    );
+  });
+
+  await test('a corrected return more than 200 km above the departure is refused', async () => {
+    const w = world();
+    await assert.rejects(
+      () => w.svc.correct(w.trip0.id, { endOdoKm: 1201, note: 'typo' }, ACTOR),
+      /more than 200 km above the departure reading \(1,000 km\)/,
+    );
   });
 
   // ------------------------------------------------- refused readings stay visible

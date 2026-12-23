@@ -95,6 +95,10 @@ export interface FerryCorrectInput extends FerryLegInput {
 /** D5: a correction may not reach further back than this. */
 const CORRECTION_WINDOW_DAYS = 30;
 
+/** Mirrors CarsService.MAX_TRIP_KM: one trip cannot plausibly drive more than
+ *  this many kilometres — a higher number is a typo or a misread odometer. */
+const MAX_TRIP_KM = 200;
+
 /** One page of the web table; the CSV is the surface that carries the whole range. */
 const LIST_PAGE_SIZE = 100;
 const LIST_PAGE_MAX = 200;
@@ -541,6 +545,22 @@ export class FerryService {
         await this.recordRejected(trip.id, 'START', km, reason, actor, input.photo);
         throw new BadRequestException(reason);
       }
+      if (last != null && km > last.km + MAX_TRIP_KM) {
+        const reason =
+          'Departure reading (' +
+          km.toLocaleString() +
+          ' km) is more than ' +
+          MAX_TRIP_KM +
+          ' km above the last recorded return of ' +
+          trip.vehicle.vehicleNo +
+          ' (' +
+          last.km.toLocaleString() +
+          ' km on ' +
+          last.at.toISOString().slice(0, 10) +
+          ') — check the number or the vehicle';
+        await this.recordRejected(trip.id, 'START', km, reason, actor, input.photo);
+        throw new BadRequestException(reason);
+      }
     }
 
     // a photo identical to the return leg's is the same picture twice (the
@@ -597,6 +617,18 @@ export class FerryService {
         ' km) cannot be less than the departure reading (' +
         trip.startOdoKm.toLocaleString() +
         ' km)';
+      await this.recordRejected(trip.id, 'END', nextKm, reason, actor, input.photo);
+      throw new BadRequestException(reason);
+    }
+    if (nextKm != null && trip.startOdoKm != null && nextKm > trip.startOdoKm + MAX_TRIP_KM) {
+      const reason =
+        'Return reading (' +
+        nextKm.toLocaleString() +
+        ' km) is more than ' +
+        MAX_TRIP_KM +
+        ' km above the departure reading (' +
+        trip.startOdoKm.toLocaleString() +
+        ' km) — check the number or the vehicle';
       await this.recordRejected(trip.id, 'END', nextKm, reason, actor, input.photo);
       throw new BadRequestException(reason);
     }
@@ -1070,6 +1102,28 @@ export class FerryService {
             );
           }
         }
+        if (startChanged && startKm != null && startKm > baseline.km + MAX_TRIP_KM) {
+          throw new BadRequestException(
+            'Departure reading (' +
+              startKm.toLocaleString() +
+              ' km) is more than ' +
+              MAX_TRIP_KM +
+              ' km above the car\'s last reading (' +
+              baseline.km.toLocaleString() +
+              ' km) — check the number or the vehicle',
+          );
+        }
+      }
+      if (endChanged && endKm != null && startKm != null && endKm > startKm + MAX_TRIP_KM) {
+        throw new BadRequestException(
+          'Return reading (' +
+            endKm.toLocaleString() +
+            ' km) is more than ' +
+            MAX_TRIP_KM +
+            ' km above the departure reading (' +
+            startKm.toLocaleString() +
+            ' km) — check the number or the vehicle',
+        );
       }
     }
 
