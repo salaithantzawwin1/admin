@@ -71,7 +71,18 @@ function installTelegramApi(calls, opts = {}) {
       return { ok: true, status: 200, arrayBuffer: async () => bytes };
     }
     const method = href.split('/').pop() || 'unknown';
-    const payload = init?.body ? JSON.parse(String(init.body)) : {};
+    // Multipart (sendPhoto / editMessageMedia) — read string fields into a plain
+    // payload so tests can assert chat_id/message_id/caption/media as usual.
+    let payload = {};
+    const body = init?.body;
+    if (body && typeof body === 'object' && typeof body.entries === 'function') {
+      for (const [key, value] of body.entries()) {
+        payload[key] = typeof value === 'string' ? value : `[file:${value?.name ?? 'blob'}]`;
+      }
+      if (payload.message_id != null) payload.message_id = Number(payload.message_id);
+    } else if (body) {
+      payload = JSON.parse(String(body));
+    }
     if (method !== 'getUpdates' && method !== 'deleteWebhook') {
       calls.push({ method, ...payload, payload });
     }
@@ -94,9 +105,13 @@ function installTelegramApi(calls, opts = {}) {
     if (method === 'sendMessage') {
       return { message_id: opts.messageId ?? 900 + calls.length, chat: { id: payload.chat_id } };
     }
-    if (method === 'editMessageText') {
+    if (method === 'editMessageText' || method === 'editMessageMedia' || method === 'editMessageCaption') {
       return { message_id: payload?.message_id ?? 1, chat: { id: payload.chat_id } };
     }
+    if (method === 'sendPhoto') {
+      return { message_id: opts.messageId ?? 900 + calls.length, chat: { id: payload.chat_id } };
+    }
+    if (method === 'deleteMessage') return true;
     if (method === 'getFile') return { file_path: opts.filePath ?? 'photos/file.jpg' };
     return true;
   }

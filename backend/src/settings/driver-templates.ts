@@ -47,6 +47,8 @@ export interface DriverTemplates {
   bareNumberKept: string;
   recordSuccessReady: string;
   recordSuccessBack: string;
+  legStartCaption: string;
+  legEndCaption: string;
   confirmRecorded: string;
   cancelDone: string;
   photoTooBig: string;
@@ -888,6 +890,8 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   bareNumberKept: "🔢 ဂဏန်း {km} ကို မှတ်ထားပါတယ် — ဒါပေမယ့် odometer မှတ်တမ်းတင်ဖို့ \"🚦 Ready\" သို့မဟုတ် \"🏁 Back at Office\" ကို အရင်နှိပ်ပါ။\nပြီးရင် ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷 (ဂဏန်း ပြန်ရိုက်စရာ မလိုပါ)",
   recordSuccessReady: "✅ Odometer {km} km မှတ်တမ်းတင်ပြီး — ကျေးဇူးတင်ပါသည်\n🚦 ခရီးစဉ် စတင်ပြီး (Ready)\n📨 Requester ဆီကို Ready ပို့လိုက်ပါပြီ။",
   recordSuccessBack: "✅ Odometer {km} km မှတ်တမ်းတင်ပြီး — ကျေးဇူးတင်ပါသည်\n🏁 ရုံးပြန်ရောက် မှတ်တမ်းတင်ပြီး (Back at Office)",
+  legStartCaption: "🟢 Start Odometer — {km} km\n🚗 {docNumber} · {vehicleNo}\n🕒 {time}",
+  legEndCaption: "🔴 End Odometer — {km} km\n🚗 {docNumber} · {vehicleNo}\n🕒 {time}",
   confirmRecorded: "✅ Odometer {km} km မှတ်တမ်းတင်ပြီး",
   cancelDone: "🛣️ Odometer ထည့်သွင်းမှု ပယ်ဖျက်ပြီး — Administration မှ နောက်မှ ထည့်နိုင်သည်",
   photoTooBig: "⚠️ ဓာတ်ပုံ ကြီးလွန်းသည် (အများဆုံး 5 MB) — သေးငယ်သော ဓာတ်ပုံ ပြန်ပို့ပါ",

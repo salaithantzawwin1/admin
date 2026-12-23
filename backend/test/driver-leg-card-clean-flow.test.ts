@@ -1,0 +1,472 @@
+/**
+ * Plan §16 — leg-card clean flow, DB tracker, restart cleanup, reminder cleanup
+ * and undo card retraction.
+ *
+ * Run:  cd backend && node -r ts-node/register/transpile-only test/driver-leg-card-clean-flow.test.ts
+ */
+process.env.UPLOAD_PATH = require('os').tmpdir() + '/ams-clean-flow-' + process.pid;
+process.env.CLAMAV_ENABLED = 'false';
+require('reflect-metadata');
+
+const assert = require('assert');
+const { TelegramService } = require('../src/telegram/telegram.service');
+const { DEFAULT_DRIVER_TEMPLATES } = require('../src/settings/driver-templates');
+const {
+  bindTelegramApi,
+  dispatchUpdate,
+  flush,
+  withTelegramConfig,
+  messageUpdate,
+  photoUpdate,
+  callbackUpdate,
+} = require('./telegram-harness');
+
+let passed = 0;
+const failures = [];
+function test(name, fn) {
+  return Promise.resolve()
+    .then(fn)
+    .then(() => {
+      passed++;
+      console.log(`  ✓ ${name}`);
+    })
+    .catch((e) => {
+      failures.push(`${name}: ${e instanceof Error ? e.message : String(e)}`);
+      console.error(`  ✗ ${name}\n    ${e instanceof Error ? e.stack : e}`);
+    });
+}
+
+const CHAT = '1501493695';
+const ASSIGN = '30000000-0000-4000-8000-000000000082';
+const REQ = '10000000-0000-4000-8000-000000000082';
+const DOC = 'CAR-202612-0082';
+const BACK_AT = new Date('2026-12-23T07:13:05.000Z');
+const READY_AT = new Date('2026-12-23T06:41:00.000Z');
+
+function matches(row, where) {
+  if (!where) return true;
+  for (const [k, v] of Object.entries(where)) {
+    if (k === 'role' && v && typeof v === 'object' && Array.isArray(v.in)) {
+      if (!v.in.includes(row.role)) return false;
+      continue;
+    }
+    if (k === 'cleanupStatus' && v === null) {
+      if (row.cleanupStatus != null) return false;
+      continue;
+    }
+    if (k === 'createdAt' && v && typeof v === 'object' && v.lt) {
+      if (!(new Date(row.createdAt).getTime() < new Date(v.lt).getTime())) return false;
+      continue;
+    }
+    if (row[k] !== v) return false;
+  }
+  return true;
+}
+function sorted(rows, orderBy) {
+  if (!orderBy) return [...rows];
+  const [k, dir] = Object.entries(orderBy)[0];
+  const mul = dir === 'desc' ? -1 : 1;
+  return [...rows].sort((a, b) => {
+    const av = a[k] instanceof Date ? a[k].getTime() : new Date(a[k] ?? 0).getTime();
+    const bv = b[k] instanceof Date ? b[k].getTime() : new Date(b[k] ?? 0).getTime();
+    return (av - bv) * mul;
+  });
+}
+
+function createWorld(opts = {}) {
+  const calls = [];
+  const tracker = [];
+  const captures = [];
+  const audit = [];
+  const marks = [];
+  let seq = 1;
+
+  const row = {
+    id: ASSIGN,
+    requestId: REQ,
+    vehicleId: 'veh-1',
+    driverId: 'drv-1',
+    assignedAt: new Date(Date.now() - 3600_000),
+    releasedAt: null,
+    driverNotedAt: null,
+    driverArrivedAt: null,
+    driverBackAtOfficeAt: null,
+    startOdoKm: null,
+    endOdoKm: null,
+    startOdoAt: null,
+    endOdoAt: null,
+    startOdoPhoto: null,
+    endOdoPhoto: null,
+    pendingOdoStage: null,
+    pendingOdoKm: null,
+    pendingOdoPhoto: null,
+    pendingOdoFileId: null,
+    pendingOdoAt: null,
+    telegramMessageId: '346',
+    trip: { status: 'STARTED', endMileage: null },
+    driver: { name: 'U Aung Kyaw', telegramChatId: CHAT },
+    vehicle: { brandModel: 'Toyota Corolla', vehicleNo: 'YGN-1234' },
+    carRequest: {
+      pickupLocation: 'Office',
+      destination: 'Site',
+      startDate: new Date(Date.now() - 300_000),
+      endDate: new Date(Date.now() + 7200_000),
+      timeSlot: 'FULL_DAY',
+      purpose: 'E2E test',
+      specialRequest: null,
+      sharedTripId: null,
+      passengers: 1,
+    },
+    request: {
+      id: REQ,
+      requestId: REQ,
+      docNumber: DOC,
+      requesterId: 'u-1',
+      requester: { fullName: 'Requester', telegramChatId: null, employee: { phone: '09' } },
+    },
+    ...(opts.seed || {}),
+  };
+
+  const prisma = {
+    systemSetting: { findMany: async () => [], findUnique: async () => null },
+    carAssignment: {
+      findUnique: async () => row,
+      findFirst: async (args) => {
+        const w = args && args.where;
+        if (!w || !w.pendingOdoStage) return null; // only loadPending asks for this shape
+        if (!row.pendingOdoStage || !row.pendingOdoAt) return null;
+        const gte = w.pendingOdoAt && w.pendingOdoAt.gte;
+        if (gte && new Date(row.pendingOdoAt).getTime() < new Date(gte).getTime()) return null;
+        return row;
+      },
+      findMany: async () => [],
+      update: async (args) => {
+        Object.assign(row, args.data);
+        return row;
+      },
+    },
+    telegramInboundMessage: { findFirst: async () => null },
+    requestDocument: { findUnique: async () => ({ status: 'IN_PROGRESS' }) },
+    vehicle: { update: async () => ({}) },
+    driver: { update: async () => ({}) },
+    auditLog: { findFirst: async () => null, create: async () => ({}), findMany: async () => [] },
+    $transaction: async (fn) => fn(prisma),
+    carDriverMessage: {
+      findFirst: async (args) => sorted(tracker.filter((r) => matches(r, args && args.where)), args && args.orderBy)[0] ?? null,
+      findMany: async (args) => sorted(tracker.filter((r) => matches(r, args && args.where)), args && args.orderBy),
+      create: async (args) => {
+        const r = { id: `cm-${seq++}`, createdAt: new Date(), updatedAt: new Date(), cleanupStatus: null, lastError: null, ...args.data };
+        tracker.push(r);
+        return r;
+      },
+      update: async (args) => {
+        const r = tracker.find((x) => x.id === args.where.id);
+        if (!r) throw new Error('tracker row not found');
+        Object.assign(r, args.data, { updatedAt: new Date() });
+        return r;
+      },
+      upsert: async (args) => {
+        const u = args.where.chatId_messageId_role;
+        let r = tracker.find((x) => x.chatId === u.chatId && x.messageId === u.messageId && x.role === u.role);
+        if (r) {
+          Object.assign(r, args.update, { updatedAt: new Date() });
+          return r;
+        }
+        r = { id: `cm-${seq++}`, createdAt: new Date(), updatedAt: new Date(), cleanupStatus: null, lastError: null, ...args.create };
+        tracker.push(r);
+        return r;
+      },
+    },
+  };
+  withTelegramConfig(prisma, [{ key: 'driver.clean_cards', value: opts.clean === false ? '0' : '1' }]);
+
+  function makeService() {
+    const svc = new TelegramService(prisma, { log: async (entry) => audit.push(entry) }, {}, {});
+    svc.invalidateConfig();
+    svc.inbound = {
+      capture: async () => ({ id: 'in-1', announcementId: null }),
+      markHandled: async (id, by) => marks.push([id, by]),
+    };
+    svc.auditOdoRejection = async () => undefined;
+    svc.finishKiloGate = async (assignmentId, stage) => {
+      row[stage === 'READY' ? 'driverArrivedAt' : 'driverBackAtOfficeAt'] = new Date();
+      row[stage === 'READY' ? 'startOdoAt' : 'endOdoAt'] = new Date();
+      row[stage === 'READY' ? 'startOdoPhoto' : 'endOdoPhoto'] = 'saved.jpg';
+      return true;
+    };
+    svc.odoRef = {
+      capture: async (assignmentId, data) => {
+        captures.push({ assignmentId, ...data });
+        if (opts.rejectKm && opts.rejectKm(data.km)) {
+          throw new Error(
+            `Departure reading (${data.km.toLocaleString()} km) is below the last recorded return of YGN-1234 (341,790 km on 2026-12-18) — check the number, or correct that earlier entry first`,
+          );
+        }
+        row[data.stage === 'READY' ? 'startOdoKm' : 'endOdoKm'] = data.km;
+      },
+    };
+    bindTelegramApi(svc, calls, opts.apiOpts);
+    return svc;
+  }
+
+  const svc = makeService();
+  return {
+    svc,
+    makeService,
+    row,
+    prisma,
+    tracker,
+    calls,
+    captures,
+    audit,
+    marks,
+    activeRows: (role) => tracker.filter((r) => r.role === role && r.cleanupStatus == null),
+    addTracker: (r) => {
+      const created = { id: `cm-${seq++}`, createdAt: new Date(), updatedAt: new Date(), cleanupStatus: null, lastError: null, ...r };
+      tracker.push(created);
+      return created;
+    },
+  };
+}
+
+async function main() {
+  console.log('§16 leg-card clean flow + tracker + reminders + undo');
+
+  await test('Start leg card edits one message through ASK_VEHICLE → ASK_PHOTO → ASK_NUMBER → ERROR → SAVED, and deletes inputs', async () => {
+    const w = createWorld({ rejectKm: (km) => km < 341800 });
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `arrived:${ASSIGN}`, 'cb-ready', 346));
+    await flush(40);
+
+    let card = w.tracker.find((r) => r.role === 'LEG_CARD' && r.legStage === 'READY');
+    assert.ok(card, 'leg card row created');
+    assert.strictEqual(card.state, 'ASK_VEHICLE');
+    assert.ok(w.calls.some((c) => c.method === 'sendMessage' && JSON.stringify(c.payload).includes('vehconfirm:yes:')));
+    const cardMsg = card.messageId;
+
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `vehconfirm:yes:${ASSIGN}:READY`, 'cb-yes', cardMsg));
+    await flush(40);
+    card = w.tracker.find((r) => r.id === card.id);
+    assert.strictEqual(card.state, 'ASK_PHOTO', 'vehicle yes edits the same card to photo prompt');
+    assert.ok(w.calls.some((c) => c.method === 'editMessageText' && c.payload.message_id === cardMsg));
+    assert.strictEqual(w.calls.filter((c) => c.method === 'sendMessage').length, 1, 'no second ask message');
+
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-9', undefined, { message_id: 7001 }));
+    await flush(40);
+    card = w.tracker.find((r) => r.id === card.id);
+    assert.strictEqual(card.state, 'ASK_NUMBER', 'photo asks for the number on the same card');
+    assert.ok(w.tracker.some((r) => r.role === 'INPUT' && r.messageId === 7001 && r.cleanupStatus == null), 'photo input tracked');
+
+    await dispatchUpdate(w.svc, messageUpdate(CHAT, '341000', { message_id: 7002 }));
+    await flush(40);
+    card = w.tracker.find((r) => r.id === card.id);
+    assert.strictEqual(card.state, 'ERROR', 'rejected number edits the active card to ERROR');
+    assert.strictEqual(w.calls.filter((c) => c.method === 'sendMessage').length, 1, 'error adds no separate bot message');
+    assert.ok(w.calls.some((c) => c.method === 'editMessageText' && c.payload.message_id === cardMsg && /341,000/.test(String(c.payload.text))));
+
+    await dispatchUpdate(w.svc, messageUpdate(CHAT, '341860', { message_id: 7003 }));
+    await flush(60);
+    card = w.tracker.find((r) => r.id === card.id);
+    assert.strictEqual(card.state, 'SAVED', 'valid number edits the same card to SAVED');
+    assert.strictEqual(w.row.startOdoKm, 341860);
+    assert.ok(
+      w.calls.some((c) => c.method === 'editMessageMedia' && c.payload.message_id === cardMsg && /Start Odometer/.test(String(c.payload.media))),
+      'final card is photo+caption on the same message',
+    );
+    assert.strictEqual(w.calls.filter((c) => c.method === 'sendMessage').length, 1, 'no success message');
+    const inputs = w.tracker.filter((r) => r.role === 'INPUT');
+    assert.deepStrictEqual(inputs.map((r) => r.messageId).sort((a, b) => a - b), [7001, 7002, 7003]);
+    assert.ok(inputs.every((r) => r.cleanupStatus === 'DELETED' && r.deletedAt), 'all driver inputs marked DELETED with deletedAt');
+    const deleted = w.calls.filter((c) => c.method === 'deleteMessage').map((c) => c.payload.message_id).sort((a, b) => a - b);
+    assert.deepStrictEqual(deleted, [7001, 7002, 7003]);
+  });
+
+  await test('clean mode BACK skips vehicle confirm and opens the End Odometer card directly', async () => {
+    const w = createWorld({ seed: { driverNotedAt: READY_AT, driverArrivedAt: READY_AT, startOdoKm: 341799, startOdoAt: READY_AT } });
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `returned:${ASSIGN}`, 'cb-back', 346));
+    await flush(40);
+    const sent = w.calls.filter((c) => c.method === 'sendMessage');
+    assert.strictEqual(sent.length, 1, 'one End card is sent');
+    assert.ok(!JSON.stringify(sent[0].payload).includes('vehconfirm:'), 'no vehicle confirm buttons');
+    assert.ok(!JSON.stringify(sent[0].payload).includes('Is this the car'), 'no vehicle confirm question');
+    const card = w.tracker.find((r) => r.role === 'LEG_CARD' && r.legStage === 'BACK');
+    assert.ok(card, 'BACK leg card tracked');
+    assert.strictEqual(card.state, 'ASK_PHOTO');
+    assert.strictEqual(w.tracker.filter((r) => r.role === 'LEG_CARD').length, 1);
+    assert.ok(w.calls.some((c) => c.method === 'answerCallbackQuery'));
+  });
+
+  await test('flag off keeps the old BACK vehicle-confirm message and creates no tracker row', async () => {
+    const w = createWorld({
+      clean: false,
+      seed: { driverNotedAt: READY_AT, driverArrivedAt: READY_AT, startOdoKm: 341799, startOdoAt: READY_AT },
+    });
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `returned:${ASSIGN}`, 'cb-back-old', 346));
+    await flush(40);
+    const sent = w.calls.filter((c) => c.method === 'sendMessage');
+    assert.strictEqual(sent.length, 1);
+    assert.ok(JSON.stringify(sent[0].payload).includes('vehconfirm:yes:'), 'old mode still asks vehicle confirm');
+    assert.strictEqual(w.tracker.length, 0, 'flag-off flow does not write tracker rows');
+  });
+
+  await test('tracker survives restart mid-capture: number edits the same card and deletes photo + number inputs', async () => {
+    const w = createWorld({
+      seed: { driverNotedAt: READY_AT, driverArrivedAt: READY_AT, startOdoKm: 341799, startOdoAt: READY_AT },
+      rejectKm: () => false,
+    });
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `returned:${ASSIGN}`, 'cb-back2', 346));
+    await flush(40);
+    const card = w.tracker.find((r) => r.role === 'LEG_CARD' && r.legStage === 'BACK');
+    assert.ok(card && card.state === 'ASK_PHOTO');
+    const cardMsg = card.messageId;
+
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-9', undefined, { message_id: 7101 }));
+    await flush(50);
+    assert.strictEqual(w.tracker.find((r) => r.id === card.id).state, 'ASK_NUMBER');
+    assert.ok(w.row.pendingOdoPhoto, 'pending photo persisted to DB/disk');
+    assert.ok(w.tracker.some((r) => r.role === 'INPUT' && r.messageId === 7101 && r.cleanupStatus == null));
+
+    // simulate backend restart: brand new TelegramService, same DB/disk/fetch boundary
+    const svc2 = w.makeService();
+    const beforeSends = w.calls.filter((c) => c.method === 'sendMessage').length;
+    await dispatchUpdate(svc2, messageUpdate(CHAT, '341900', { message_id: 7102 }));
+    await flush(70);
+
+    assert.strictEqual(w.captures.length, 1);
+    assert.strictEqual(w.captures[0].km, 341900);
+    assert.strictEqual(w.captures[0].stage, 'BACK');
+    const cardAfter = w.tracker.find((r) => r.id === card.id);
+    assert.strictEqual(cardAfter.state, 'SAVED', 'restarted service reuses the tracked card');
+    assert.ok(
+      w.calls.some((c) => c.method === 'editMessageMedia' && c.payload.message_id === cardMsg && /End Odometer/.test(String(c.payload.media))),
+      'same tracked End card edited to final',
+    );
+    assert.strictEqual(w.calls.filter((c) => c.method === 'sendMessage').length, beforeSends, 'restart creates no duplicate ask/success card');
+    const inputs = w.tracker.filter((r) => r.role === 'INPUT');
+    assert.deepStrictEqual(inputs.map((r) => r.messageId).sort((a, b) => a - b), [7101, 7102]);
+    assert.ok(inputs.every((r) => r.cleanupStatus === 'DELETED' && r.deletedAt), 'photo from before restart and number after restart both deleted');
+    const deleted = w.calls.filter((c) => c.method === 'deleteMessage').map((c) => c.payload.message_id).sort((a, b) => a - b);
+    assert.ok(deleted.includes(7101) && deleted.includes(7102));
+  });
+
+  await test('driver reminders: one active per type, stage cleanup deletes it, >24h sweep deletes stale rows', async () => {
+    const w = createWorld();
+    const first = await w.svc.sendDriverReminder({
+      assignmentId: ASSIGN, legStage: 'READY', type: 'ODO_PENDING', chatId: CHAT, text: 'nudge 1',
+    });
+    assert.strictEqual(first, true);
+    const rem = w.tracker.find((r) => r.role === 'REMINDER' && r.state === 'ODO_PENDING');
+    assert.ok(rem && rem.legStage === 'READY' && rem.cleanupStatus == null, 'reminder tracked');
+    const sentBefore = w.calls.filter((c) => c.method === 'sendMessage').length;
+    const dup = await w.svc.sendDriverReminder({
+      assignmentId: ASSIGN, legStage: 'READY', type: 'ODO_PENDING', chatId: CHAT, text: 'nudge 2',
+    });
+    assert.strictEqual(dup, false, 'active duplicate blocked');
+    assert.strictEqual(w.calls.filter((c) => c.method === 'sendMessage').length, sentBefore, 'no duplicate send');
+    assert.strictEqual(w.tracker.filter((r) => r.role === 'REMINDER' && r.cleanupStatus == null).length, 1);
+
+    const ending = await w.svc.sendDriverReminder({
+      assignmentId: ASSIGN, type: 'ENDING_SOON', chatId: CHAT, text: 'ending soon',
+    });
+    assert.strictEqual(ending, true);
+    await w.svc.cleanupDriverReminders(ASSIGN, 'READY');
+    assert.strictEqual(rem.cleanupStatus, 'DELETED', 'READY reminder cleaned when READY resolves');
+    assert.ok(rem.deletedAt);
+    const endingRow = w.tracker.find((r) => r.role === 'REMINDER' && r.state === 'ENDING_SOON');
+    assert.strictEqual(endingRow.cleanupStatus, null, 'BACK/other reminder stays until its stage resolves');
+    assert.ok(w.calls.some((c) => c.method === 'deleteMessage' && c.payload.message_id === rem.messageId));
+
+    const oldMsg = w.addTracker({
+      assignmentId: ASSIGN, legStage: null, role: 'REMINDER', kind: 'BOT', chatId: CHAT,
+      messageId: 7999, state: 'OVERDUE', createdAt: new Date(Date.now() - 25 * 3600_000),
+    });
+    const swept = await w.svc.sweepDriverReminders();
+    assert.strictEqual(swept, 1, 'one stale reminder swept');
+    assert.strictEqual(oldMsg.cleanupStatus, 'DELETED');
+    assert.ok(oldMsg.deletedAt);
+    assert.ok(w.calls.some((c) => c.method === 'deleteMessage' && c.payload.message_id === 7999));
+
+    await w.svc.cleanupDriverReminders(ASSIGN, 'BACK');
+    assert.strictEqual(endingRow.cleanupStatus, 'DELETED', 'Back resolves remaining reminders');
+  });
+
+  await test('undo Back at Office retracts the End card + inputs and the next Back opens a fresh card', async () => {
+    const w = createWorld({
+      seed: {
+        driverNotedAt: READY_AT,
+        driverArrivedAt: READY_AT,
+        driverBackAtOfficeAt: BACK_AT,
+        startOdoKm: 341799,
+        startOdoAt: READY_AT,
+        endOdoKm: null,
+        endOdoAt: null,
+        trip: { status: 'STARTED', endMileage: null },
+      },
+    });
+    const cardRow = w.addTracker({
+      assignmentId: ASSIGN, legStage: 'BACK', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT,
+      messageId: 7300, state: 'SAVED',
+    });
+    const inputRow = w.addTracker({
+      assignmentId: ASSIGN, legStage: 'BACK', role: 'INPUT', kind: 'USER', chatId: CHAT,
+      messageId: 7301, state: 'PENDING',
+    });
+    // fake undo endpoint prerequisites
+    w.prisma.requestDocument.findUnique = async () => ({
+      status: 'IN_PROGRESS',
+      docNumber: DOC,
+      carRequest: {
+        assignment: {
+          id: ASSIGN,
+          requestId: REQ,
+          vehicleId: 'veh-1',
+          driverId: 'drv-1',
+          releasedAt: null,
+          driverNotedAt: w.row.driverNotedAt,
+          driverArrivedAt: w.row.driverArrivedAt,
+          driverBackAtOfficeAt: w.row.driverBackAtOfficeAt,
+          startOdoKm: w.row.startOdoKm,
+          startOdoAt: w.row.startOdoAt,
+          endOdoKm: null,
+          endOdoAt: null,
+          trip: { status: 'STARTED', endMileage: null },
+        },
+      },
+    });
+    w.prisma.auditLog.findFirst = async () => ({
+      action: 'DRIVER_RETURNED_OVERRIDE',
+      username: 'admin1',
+      createdAt: BACK_AT,
+      newValue: { manual: true, via: 'admin1', driverBackAtOfficeAt: BACK_AT.toISOString() },
+    });
+    const res = await w.svc.undoBackAtOffice(REQ, { userId: 'admin-1', username: 'admin1' }, 'mistake');
+    assert.strictEqual(res.success, true);
+    assert.strictEqual(w.row.driverBackAtOfficeAt, null);
+    assert.strictEqual(cardRow.cleanupStatus, 'DELETED');
+    assert.strictEqual(cardRow.state, 'UNDONE');
+    assert.ok(cardRow.deletedAt, 'End card row marked retracted');
+    assert.strictEqual(inputRow.cleanupStatus, 'DELETED');
+    assert.ok(w.calls.some((c) => c.method === 'deleteMessage' && c.payload.message_id === 7300));
+    assert.ok(w.calls.some((c) => c.method === 'deleteMessage' && c.payload.message_id === 7301));
+    assert.ok(w.audit.some((a) => a.action === 'CAR_BACK_AT_OFFICE_UNDONE'), 'undo audit unchanged');
+
+    const sendsBefore = w.calls.filter((c) => c.method === 'sendMessage').length;
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `returned:${ASSIGN}`, 'cb-again', 346));
+    await flush(40);
+    const fresh = w.tracker.find((r) => r.role === 'LEG_CARD' && r.legStage === 'BACK' && r.cleanupStatus == null);
+    assert.ok(fresh, 'next Back creates a fresh active tracked card');
+    assert.notStrictEqual(fresh.id, cardRow.id);
+    assert.strictEqual(fresh.state, 'ASK_PHOTO');
+    assert.strictEqual(w.calls.filter((c) => c.method === 'sendMessage').length, sendsBefore + 1, 'fresh card sent once');
+  });
+
+  console.log(`\ndriver-leg-card-clean-flow: ${passed} passed, ${failures.length} failed`);
+  if (failures.length) {
+    console.error('Failures:\n' + failures.map((f) => ' - ' + f).join('\n'));
+    process.exit(1);
+  }
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

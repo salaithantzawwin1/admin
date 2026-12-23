@@ -13,6 +13,13 @@ import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
 import { ODO_REJECT_KEY, type OdoRejectTemplates } from '../settings/odo-reject-templates';
 import { assertSafeUpload } from '../util/upload-security';
+import {
+  cleanupDriverMessages,
+  type CleanupBatchItem,
+  type DriverMessageCleanupOutcome,
+  type TelegramApiCall,
+  type TelegramApiResult,
+} from './driver-message-cleanup';
 
 /**
  * Telegram driver-notification bot (Plan: Car assignment → Noted/Arrived/Back flow).
@@ -42,6 +49,10 @@ interface OdoPending {
   photo?: { buffer: Buffer; size: number };
   /** a number the driver typed BEFORE the photo — kept, never discarded */
   km?: number;
+}
+
+interface CardKeyboard {
+  inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>>;
 }
 
 const KEY_TOKEN = 'telegram.bot_token';
@@ -507,7 +518,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // (the photo was just stored too — R2: consumed ≠ lost)
     if (u.message?.photo?.length && this.pendingOdo.has(chatId)) {
       await this.markInbound(rec?.id, 'ODOMETER');
-      await this.handleOdoPhoto(chatId, u.message.photo, captionKm).catch((err) =>
+      await this.handleOdoPhoto(chatId, u.message.photo, captionKm, u.message.message_id).catch((err) =>
         this.logger.warn(`odometer photo failed: ${(err as Error).message}`),
       );
       return;
@@ -519,9 +530,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (u.message?.photo?.length) {
       const resumed = await this.resumeOdometerCapture(chatId).catch(() => null);
       if (resumed) {
-        this.armOdo(chatId, resumed.assignmentId, resumed.stage);
+        // keep a persisted pending number/photo across a restart (armOdo without
+        // them would clear the pending columns before the photo is handled)
+        const restored = await this.loadPending(chatId).catch(() => null);
+        this.armOdo(chatId, resumed.assignmentId, resumed.stage, restored?.photo, restored?.km);
         await this.markInbound(rec?.id, 'ODOMETER');
-        await this.handleOdoPhoto(chatId, u.message.photo, captionKm).catch((err) =>
+        await this.handleOdoPhoto(chatId, u.message.photo, captionKm, u.message.message_id).catch((err) =>
           this.logger.warn(`odometer photo failed: ${(err as Error).message}`),
         );
         return;
@@ -552,7 +566,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // a capture the deploy interrupted.
     const bareNumber = /^\d{1,7}$/.test(text.replace(/[,\s]/g, ''));
     if (this.pendingOdo.has(chatId) || bareNumber || text === '/cancel') {
-      const handled = await this.handleOdoText(chatId, text).catch(() => false);
+      const handled = await this.handleOdoText(chatId, text, u.message?.message_id).catch(() => false);
       if (handled) {
         await this.markInbound(rec?.id, 'ODOMETER');
         return;
@@ -1635,23 +1649,36 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     });
     const chatId = a?.driver?.telegramChatId;
     if (!a || !chatId) return;
+    const cleanMode = await this.cleanCardsEnabled();
+    // Clean leg-card flow: Ready confirms the vehicle once; Back at Office goes
+    // straight to the End Odometer photo prompt on the same trip (no repeat ask).
+    if (cleanMode && stage === 'BACK') {
+      await this.askOdometer(assignmentId, stage);
+      return;
+    }
     const tpl = await this.driverTemplates();
     const model = a.vehicle.brandModel ? ' (' + a.vehicle.brandModel + ')' : '';
+    const text = fillTemplate(tpl.vehConfirmText, {
+      vehicleNo: `${a.vehicle.vehicleNo}${model}`,
+      carNumber: a.vehicle.vehicleNo,
+      model: a.vehicle.brandModel ?? '',
+    });
+    const keyboard: CardKeyboard = {
+      inline_keyboard: [
+        [
+          { text: tpl.vehConfirmYes, callback_data: `vehconfirm:yes:${assignmentId}:${stage}` },
+          { text: tpl.vehConfirmNo, callback_data: `vehconfirm:no:${assignmentId}:${stage}` },
+        ],
+      ],
+    };
+    if (cleanMode) {
+      await this.showLegCard(chatId, assignmentId, stage, text, 'ASK_VEHICLE', keyboard);
+      return;
+    }
     await this.call('sendMessage', {
       chat_id: chatId,
-      text: fillTemplate(tpl.vehConfirmText, {
-        vehicleNo: `${a.vehicle.vehicleNo}${model}`,
-        carNumber: a.vehicle.vehicleNo,
-        model: a.vehicle.brandModel ?? '',
-      }),
-      reply_markup: {
-        inline_keyboard: [
-          [
-            { text: tpl.vehConfirmYes, callback_data: `vehconfirm:yes:${assignmentId}:${stage}` },
-            { text: tpl.vehConfirmNo, callback_data: `vehconfirm:no:${assignmentId}:${stage}` },
-          ],
-        ],
-      },
+      text,
+      reply_markup: keyboard,
     });
   }
 
@@ -1662,10 +1689,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.askOdometer(assignmentId, stage as 'READY' | 'BACK');
     } else {
       this.logger.warn(`Driver reported wrong vehicle for assignment ${assignmentId}`);
-      await this.call('sendMessage', {
-        chat_id: chatId,
-        text: (await this.driverTemplates()).vehConfirmWrongVehicle,
-      });
+      const text = (await this.driverTemplates()).vehConfirmWrongVehicle;
+      if (await this.cleanCardsEnabled()) {
+        await this.editLegCardState(chatId, assignmentId, stage as 'READY' | 'BACK', text, 'ERROR');
+      } else {
+        await this.call('sendMessage', {
+          chat_id: chatId,
+          text,
+        });
+      }
     }
   }
 
@@ -1693,6 +1725,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const chatId = a?.driver?.telegramChatId;
     if (!a || !chatId) return;
     if (stage === 'READY' ? a.startOdoKm != null : a.endOdoKm != null) return; // already captured
+    const cleanMode = await this.cleanCardsEnabled();
     // The Ready tap only arms the odometer capture. The requester's ⏰ 15/30
     // card is NOT sent here: it goes out from notifyStage('arrived') once the
     // start odometer (photo + number) is accepted and the Ready stage is
@@ -1709,31 +1742,31 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const recentPhoto = await this.recentOdoPhoto(chatId, assignmentId).catch(() => null);
       if (recentPhoto) {
         this.armOdo(chatId, assignmentId, stage, recentPhoto, recentKm);
-        await this.call('sendMessage', {
-          chat_id: chatId,
-          text: fillTemplate((await this.driverTemplates()).askConfirmPhotoNumber, { docNumber: a.request.docNumber, km: recentKm.toLocaleString(), stageAction: stage === 'READY' ? '"Ready"' : '"Back at Office"' }),
-          reply_markup: {
-            inline_keyboard: [
-              [
-                { text: (await this.driverTemplates()).askConfirmButtonOk, callback_data: `odo:ok:${assignmentId}` },
-                { text: (await this.driverTemplates()).askConfirmButtonFix, callback_data: `odo:fix:${assignmentId}` },
-              ],
+        const tpl = await this.driverTemplates();
+        const text = fillTemplate(tpl.askConfirmPhotoNumber, { docNumber: a.request.docNumber, km: recentKm.toLocaleString(), stageAction: stage === 'READY' ? '"Ready"' : '"Back at Office"' });
+        const keyboard: CardKeyboard = {
+          inline_keyboard: [
+            [
+              { text: tpl.askConfirmButtonOk, callback_data: `odo:ok:${assignmentId}` },
+              { text: tpl.askConfirmButtonFix, callback_data: `odo:fix:${assignmentId}` },
             ],
-          },
-        });
+          ],
+        };
+        if (cleanMode) await this.showLegCard(chatId, assignmentId, stage, text, 'CONFIRM', keyboard);
+        else await this.call('sendMessage', { chat_id: chatId, text, reply_markup: keyboard });
         return;
       }
     }
     this.armOdo(chatId, assignmentId, stage, undefined, recentKm ?? undefined);
-    const tplHead = fillTemplate((await this.driverTemplates()).askReadyHead, { docNumber: a.request.docNumber });
-    const head = stage === 'READY' ? tplHead : fillTemplate((await this.driverTemplates()).askBackHead, { docNumber: a.request.docNumber });
-    await this.call('sendMessage', {
-      chat_id: chatId,
-      text:
-        recentKm != null
-          ? `${head}\n${fillTemplate((await this.driverTemplates()).askNumberKnown, { km: recentKm.toLocaleString() })}`
-          : `${head}\n${(await this.driverTemplates()).askNumberFirst}`,
-    });
+    const tpl = await this.driverTemplates();
+    const tplHead = fillTemplate(tpl.askReadyHead, { docNumber: a.request.docNumber });
+    const head = stage === 'READY' ? tplHead : fillTemplate(tpl.askBackHead, { docNumber: a.request.docNumber });
+    const askText =
+      recentKm != null
+        ? `${head}\n${fillTemplate(tpl.askNumberKnown, { km: recentKm.toLocaleString() })}`
+        : `${head}\n${tpl.askNumberFirst}`;
+    if (cleanMode) await this.showLegCard(chatId, assignmentId, stage, askText, 'ASK_PHOTO');
+    else await this.call('sendMessage', { chat_id: chatId, text: askText });
   }
 
   /**
@@ -1749,6 +1782,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     actor?: { userId?: string; username: string },
   ): Promise<boolean> {
     try {
+      const cleanMode = await this.cleanCardsEnabled();
       const a = await this.prisma.carAssignment.findUnique({ where: { id: assignmentId } });
       if (!a) return false;
       // a closed or dropped request has nothing left to move — an odometer entered
@@ -1806,6 +1840,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             ...(stage === 'READY' ? { startOdoKm: a.startOdoKm } : { endOdoKm: a.endOdoKm }),
           },
         });
+        if (cleanMode && actor?.userId) await this.finalizeLegCard(assignmentId, stage);
         return true;
       }
       // already moved (a second confirm tap, or an admin override landed first)
@@ -1849,7 +1884,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       });
       // AMS OdometerBox acceptance: the driver did not send this photo/number in
       // Telegram, so tell them the Ready went out to the requester there too.
-      if (stage === 'READY' && actor?.userId) {
+      if (cleanMode && actor?.userId) {
+        await this.finalizeLegCard(assignmentId, stage);
+      }
+      if (stage === 'READY' && actor?.userId && !cleanMode) {
         const chatId = updated.driver?.telegramChatId;
         if (chatId) {
           try {
@@ -1877,7 +1915,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * kilo after their next errand, and a capture that expired in between left the
    * photo unanswered (the bot went silent) and the trip without a return reading.
    */
-  private armOdo(chatId: string, assignmentId: string, stage: 'READY' | 'BACK', photo?: { buffer: Buffer; size: number }, km?: number) {
+  private armOdo(
+    chatId: string,
+    assignmentId: string,
+    stage: 'READY' | 'BACK',
+    photo?: { buffer: Buffer; size: number },
+    km?: number,
+  ) {
     const at = Date.now();
     const entry: OdoPending = { assignmentId, stage, at };
     if (photo) entry.photo = photo;
@@ -2090,16 +2134,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmExpiredToast });
       return;
     }
+    const cleanMode = await this.cleanCardsEnabled();
     if (action === 'fix') {
       this.pendingOdo.set(chatId, { ...pending, km: undefined });
       void Promise.resolve()
         .then(() => this.prisma.carAssignment.update({ where: { id: assignmentId }, data: { pendingOdoKm: null } }))
         .catch(() => undefined);
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).fixNumberToast });
-      await this.call('sendMessage', {
-        chat_id: chatId,
-        text: (await this.driverTemplates()).fixNumberPrompt,
-      });
+      const fixText = (await this.driverTemplates()).fixNumberPrompt;
+      if (cleanMode) await this.editLegCardState(chatId, assignmentId, pending.stage, fixText, 'ASK_NUMBER');
+      else await this.call('sendMessage', { chat_id: chatId, text: fixText });
       return;
     }
     const km = pending.km;
@@ -2115,7 +2159,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const gateOk = await this.finishKiloGate(assignmentId, pending.stage);
       await this.clearPending(assignmentId);
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmDoneToast });
+      await this.cleanupTrackedMessages(chatId, assignmentId, pending.stage);
       const tpl = await this.driverTemplates();
+      if (cleanMode) {
+        await this.finalizeLegCard(assignmentId, pending.stage, km, photo);
+        return;
+      }
       if (pending.stage === 'READY') {
         const readyText = gateOk
           ? fillTemplate(tpl.recordSuccessReady, { km: km.toLocaleString() })
@@ -2128,9 +2177,18 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const reason = (e as Error).message || (await this.driverTemplates()).confirmFailedToast;
       await this.auditOdoRejection(assignmentId, pending.stage, km, reason);
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmFailedToast });
+      const rejectText = fillTemplate((await this.driverTemplates()).rejectRetryPrompt, { reason });
+      if (cleanMode) {
+        const tpl = await this.driverTemplates();
+        const keyboard: CardKeyboard = {
+          inline_keyboard: [[{ text: tpl.askConfirmButtonFix, callback_data: `odo:fix:${assignmentId}` }]],
+        };
+        await this.editLegCardState(chatId, assignmentId, pending.stage, rejectText, 'ERROR', keyboard);
+        return;
+      }
       await this.call('sendMessage', {
         chat_id: chatId,
-        text: fillTemplate((await this.driverTemplates()).rejectRetryPrompt, { reason }),
+        text: rejectText,
       });
     }
   }
@@ -2244,18 +2302,25 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     chatId: string,
     photos: { file_id: string; file_size?: number }[],
     captionKm: number | null = null,
+    messageId?: number,
   ) {
     const pending = this.pendingOdo.get(chatId);
     if (!pending) return;
+    const cleanMode = await this.cleanCardsEnabled();
+    if (messageId != null) await this.trackDriverInput(chatId, pending.assignmentId, pending.stage, messageId);
     const best = [...photos].sort((a, b) => (b.file_size ?? 0) - (a.file_size ?? 0))[0];
     if (!best) return;
     if ((best.file_size ?? 0) > 5 * 1024 * 1024) {
-      await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).photoTooBig });
+      const text = (await this.driverTemplates()).photoTooBig;
+      if (cleanMode) await this.editLegCardState(chatId, pending.assignmentId, pending.stage, text, 'ERROR');
+      else await this.call('sendMessage', { chat_id: chatId, text });
       return;
     }
     const photo = await this.fetchPhoto(best.file_id).catch(() => null);
     if (!photo) {
-      await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).photoGetFailed });
+      const text = (await this.driverTemplates()).photoGetFailed;
+      if (cleanMode) await this.editLegCardState(chatId, pending.assignmentId, pending.stage, text, 'ERROR');
+      else await this.call('sendMessage', { chat_id: chatId, text });
       return;
     }
     // keep the file (P8) and bind it to this assignment, then re-arm with a fresh window
@@ -2270,27 +2335,31 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     this.armOdo(chatId, pending.assignmentId, pending.stage, photo, pending.km);
+    const tpl = await this.driverTemplates();
     if (pending.km != null) {
       // P7 — the number came first, so the photo is offered as evidence and the
       // driver confirms the pairing (a receipt must never become the odometer)
-      await this.call('sendMessage', {
-        chat_id: chatId,
-        text: fillTemplate((await this.driverTemplates()).photoConfirmText, { km: pending.km.toLocaleString() }),
-        reply_markup: {
-          inline_keyboard: [
-            [
-              { text: (await this.driverTemplates()).askConfirmButtonOk, callback_data: `odo:ok:${pending.assignmentId}` },
-              { text: (await this.driverTemplates()).askConfirmButtonFix, callback_data: `odo:fix:${pending.assignmentId}` },
-            ],
+      const text = fillTemplate(tpl.photoConfirmText, { km: pending.km.toLocaleString() });
+      const keyboard: CardKeyboard = {
+        inline_keyboard: [
+          [
+            { text: tpl.askConfirmButtonOk, callback_data: `odo:ok:${pending.assignmentId}` },
+            { text: tpl.askConfirmButtonFix, callback_data: `odo:fix:${pending.assignmentId}` },
           ],
-        },
-      });
+        ],
+      };
+      if (cleanMode) {
+        await this.showLegCard(chatId, pending.assignmentId, pending.stage, text, 'CONFIRM', keyboard);
+        return;
+      }
+      await this.call('sendMessage', { chat_id: chatId, text, reply_markup: keyboard });
       return;
     }
-    await this.call('sendMessage', {
-      chat_id: chatId,
-      text: (await this.driverTemplates()).photoReceivedAskNumber,
-    });
+    if (cleanMode) {
+      await this.showLegCard(chatId, pending.assignmentId, pending.stage, tpl.photoReceivedAskNumber, 'ASK_NUMBER');
+      return;
+    }
+    await this.call('sendMessage', { chat_id: chatId, text: tpl.photoReceivedAskNumber });
   }
 
   /** One photo from the bot's file API, size-checked. null = retry / too big / no token. */
@@ -2401,13 +2470,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Driver sent text while a capture is armed: the number (or /cancel). true = consumed. */
-  private async handleOdoText(chatId: string, text: string): Promise<boolean> {
+  private async handleOdoText(chatId: string, text: string, messageId?: number): Promise<boolean> {
     // P8 — a capture survives a deploy: the row still says which trip is waiting
     const pending = this.pendingOdo.get(chatId) ?? (await this.loadPending(chatId));
     if (!pending) return false;
+    const cleanMode = await this.cleanCardsEnabled();
     if (text === '/cancel') {
       await this.clearPending(pending.assignmentId);
-      await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).cancelDone });
+      const textCancel = (await this.driverTemplates()).cancelDone;
+      if (cleanMode) await this.editLegCardState(chatId, pending.assignmentId, pending.stage, textCancel, 'ERROR');
+      else await this.call('sendMessage', { chat_id: chatId, text: textCancel });
       return true;
     }
     // any other command aborts the capture instead of being swallowed by it
@@ -2428,27 +2500,591 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       // exactly here (the driver typed it 80 minutes after the photo window shut).
       const digits = text.replace(/[,\s]/g, '');
       if (!/^\d{1,7}$/.test(digits)) {
-        await this.call('sendMessage', {
-          chat_id: chatId,
-          text: (await this.driverTemplates()).askSendNumberOnly,
-        });
+        const textAsk = (await this.driverTemplates()).askSendNumberOnly;
+        if (cleanMode) await this.editLegCardState(chatId, pending.assignmentId, pending.stage, textAsk, 'ASK_NUMBER');
+        else await this.call('sendMessage', { chat_id: chatId, text: textAsk });
         return true;
       }
       const num = Number(digits);
+      if (messageId != null) await this.trackDriverInput(chatId, pending.assignmentId, pending.stage, messageId);
       this.armOdo(chatId, pending.assignmentId, pending.stage, undefined, num);
-      await this.call('sendMessage', {
-        chat_id: chatId,
-        text: fillTemplate((await this.driverTemplates()).askNumberKept, { km: num.toLocaleString() }),
-      });
+      const textKept = fillTemplate((await this.driverTemplates()).askNumberKept, { km: num.toLocaleString() });
+      if (cleanMode) await this.showLegCard(chatId, pending.assignmentId, pending.stage, textKept, 'ASK_PHOTO');
+      else await this.call('sendMessage', { chat_id: chatId, text: textKept });
       return true;
     }
-    const clean = text.replace(/[,\s]/g, '');
-    if (!/^\d{1,7}$/.test(clean)) {
-      await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).askNumberOnlyWithPhoto });
+    const cleanNum = text.replace(/[,\s]/g, '');
+    if (!/^\d{1,7}$/.test(cleanNum)) {
+      const textAsk = (await this.driverTemplates()).askNumberOnlyWithPhoto;
+      if (cleanMode) await this.editLegCardState(chatId, pending.assignmentId, pending.stage, textAsk, 'ASK_NUMBER');
+      else await this.call('sendMessage', { chat_id: chatId, text: textAsk });
       return true;
     }
-    await this.recordOdoReading(chatId, pending, Number(clean), photo);
+    if (messageId != null) await this.trackDriverInput(chatId, pending.assignmentId, pending.stage, messageId);
+    await this.recordOdoReading(chatId, pending, Number(cleanNum), photo);
     return true;
+  }
+
+  /** Plan §16 leg-card flow switch (test DB / env; default off = old flow). */
+  private async cleanCardsEnabled(): Promise<boolean> {
+    if (process.env.DRIVER_CLEAN_CARDS === '1') return true;
+    try {
+      const row = await this.prisma.systemSetting.findUnique({
+        where: { key: 'driver.clean_cards' },
+        select: { value: true },
+      });
+      return row?.value === '1' || row?.value === 'true';
+    } catch {
+      return false;
+    }
+  }
+
+  private driverMessagesDb(): any {
+    return (this.prisma as any).carDriverMessage;
+  }
+
+  private async getLegCardRow(assignmentId: string, stage: 'READY' | 'BACK'): Promise<any | null> {
+    try {
+      const db = this.driverMessagesDb();
+      if (!db?.findFirst) return null;
+      return await db.findFirst({
+        where: { assignmentId, legStage: stage, role: 'LEG_CARD', cleanupStatus: null },
+        orderBy: { createdAt: 'desc' },
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  /** Persist a driver photo/number message id for cleanup after restart. */
+  private async trackDriverInput(
+    chatId: string,
+    assignmentId: string,
+    stage: 'READY' | 'BACK',
+    messageId?: number,
+  ): Promise<void> {
+    if (typeof messageId !== 'number' || !Number.isFinite(messageId) || messageId <= 0) return;
+    try {
+      const db = this.driverMessagesDb();
+      if (!db?.upsert) return;
+      await db.upsert({
+        where: { chatId_messageId_role: { chatId, messageId, role: 'INPUT' } },
+        update: { assignmentId, legStage: stage, kind: 'USER', state: 'PENDING', cleanupStatus: null, lastError: null },
+        create: {
+          assignmentId,
+          legStage: stage,
+          role: 'INPUT',
+          kind: 'USER',
+          chatId,
+          messageId,
+          state: 'PENDING',
+        },
+      });
+    } catch (e) {
+      this.logger.warn(`track driver input failed: ${(e as Error).message}`);
+    }
+  }
+
+  private async sendPhotoBuffer(
+    chatId: string,
+    buffer: Buffer,
+    caption: string,
+  ): Promise<{ message_id: number } | null> {
+    const { token, enabled } = await this.config();
+    if (!token || !enabled) return null;
+    try {
+      const fd = new FormData();
+      fd.append('chat_id', chatId);
+      fd.append('caption', caption);
+      fd.append('parse_mode', 'HTML');
+      fd.append('photo', new Blob([new Uint8Array(buffer)], { type: 'image/jpeg' }), 'odometer.jpg');
+      const res = await fetch(API(token, 'sendPhoto'), { method: 'POST', body: fd });
+      const json = (await res.json()) as { ok: boolean; result?: { message_id?: number }; description?: string };
+      if (!json.ok || !json.result?.message_id) {
+        this.logger.warn(`Telegram sendPhoto failed: ${json.description ?? res.status}`);
+        return null;
+      }
+      return { message_id: json.result.message_id };
+    } catch (err) {
+      this.logger.warn(`Telegram sendPhoto error: ${(err as Error).message}`);
+      return null;
+    }
+  }
+
+  private async editMessageMediaPhoto(
+    chatId: string,
+    messageId: number,
+    buffer: Buffer,
+    caption: string,
+  ): Promise<boolean> {
+    const { token, enabled } = await this.config();
+    if (!token || !enabled) return false;
+    try {
+      const fd = new FormData();
+      fd.append('chat_id', chatId);
+      fd.append('message_id', String(messageId));
+      fd.append(
+        'media',
+        JSON.stringify({ type: 'photo', media: 'attach://odoPhoto', caption, parse_mode: 'HTML' }),
+      );
+      fd.append('reply_markup', JSON.stringify({ inline_keyboard: [] }));
+      fd.append('odoPhoto', new Blob([new Uint8Array(buffer)], { type: 'image/jpeg' }), 'odometer.jpg');
+      const res = await fetch(API(token, 'editMessageMedia'), { method: 'POST', body: fd });
+      const json = (await res.json()) as { ok: boolean; description?: string };
+      if (json.ok) return true;
+      if (/message is not modified/i.test(json.description ?? '')) return true;
+      this.logger.warn(`Telegram editMessageMedia failed: ${json.description ?? res.status}`);
+      return false;
+    } catch (err) {
+      this.logger.warn(`Telegram editMessageMedia error: ${(err as Error).message}`);
+      return false;
+    }
+  }
+
+  /** Send or edit the single tracked leg card (ASK_VEHICLE/ASK_PHOTO/CONFIRM/ERROR). */
+  private async showLegCard(
+    chatId: string,
+    assignmentId: string,
+    stage: 'READY' | 'BACK',
+    text: string,
+    state: string,
+    keyboard?: CardKeyboard,
+  ): Promise<any | null> {
+    const db = this.driverMessagesDb();
+    const row = await this.getLegCardRow(assignmentId, stage);
+    if (row && row.cleanupStatus == null) {
+      if (row.state === 'SAVED') return row;
+      const ok = await this.editMessage(
+        chatId,
+        Number(row.messageId),
+        text,
+        keyboard ?? { inline_keyboard: [] },
+      ).catch(() => false);
+      if (ok) {
+        try {
+          await db.update({ where: { id: row.id }, data: { state, lastError: null } });
+        } catch { /* row state is best-effort */ }
+        this.logger.log(`leg card ${stage} ${state} msg=${row.messageId}`);
+        return { ...row, state };
+      }
+    }
+    const sent = await this.call<{ message_id?: number }>('sendMessage', {
+      chat_id: chatId,
+      text,
+      ...(keyboard ? { reply_markup: keyboard } : {}),
+    });
+    if (!sent?.message_id) return row ?? null;
+    if (row) {
+      const oldMessageId = Number(row.messageId);
+      try {
+        await db.update({
+          where: { id: row.id },
+          data: { chatId, messageId: sent.message_id, state, cleanupStatus: null, lastError: null },
+        });
+      } catch { /* best-effort */ }
+      if (oldMessageId && oldMessageId !== sent.message_id) {
+        // edit failed on the old card: remove/archive it so only the replacement
+        // stays with active buttons (R5 fallback — never two visible asks).
+        await this.cleanupDriverChatMessages(
+          chatId,
+          [{ messageId: oldMessageId, kind: 'BOT' }],
+          { maxAttempts: 1 },
+        ).catch(() => []);
+      }
+      this.logger.log(`leg card ${stage} ${state} msg=${sent.message_id}`);
+      return { ...row, chatId, messageId: sent.message_id, state };
+    }
+    try {
+      const created = await db.create({
+        data: { assignmentId, legStage: stage, role: 'LEG_CARD', kind: 'BOT', chatId, messageId: sent.message_id, state },
+      });
+      this.logger.log(`leg card ${stage} ${state} msg=${sent.message_id}`);
+      return created;
+    } catch (e) {
+      this.logger.warn(`leg card create failed ${stage}: ${(e as Error).message}`);
+      return null;
+    }
+  }
+
+  /** Edit the active leg card to an error/ask state; never touches a saved final card. */
+  private async editLegCardState(
+    chatId: string,
+    assignmentId: string,
+    stage: 'READY' | 'BACK',
+    text: string,
+    state: string,
+    keyboard?: CardKeyboard,
+  ): Promise<void> {
+    const db = this.driverMessagesDb();
+    const row = await this.getLegCardRow(assignmentId, stage);
+    if (row && row.cleanupStatus == null) {
+      if (row.state === 'SAVED') return;
+      const ok = await this.editMessage(
+        chatId,
+        Number(row.messageId),
+        text,
+        keyboard ?? { inline_keyboard: [] },
+      ).catch(() => false);
+      if (ok) {
+        try {
+          await db.update({ where: { id: row.id }, data: { state, lastError: null } });
+        } catch { /* best-effort */ }
+        return;
+      }
+    }
+    await this.showLegCard(chatId, assignmentId, stage, text, state, keyboard);
+  }
+
+  /** Final Start/End Odometer card = the captured photo + km/time caption (in place). */
+  private async finalizeLegCard(
+    assignmentId: string,
+    stage: 'READY' | 'BACK',
+    km?: number,
+    photoOverride?: { buffer: Buffer; size: number },
+  ): Promise<void> {
+    try {
+      if (!(await this.cleanCardsEnabled())) return;
+      const a = await this.prisma.carAssignment.findUnique({
+        where: { id: assignmentId },
+        select: {
+          startOdoKm: true,
+          endOdoKm: true,
+          startOdoAt: true,
+          endOdoAt: true,
+          startOdoPhoto: true,
+          endOdoPhoto: true,
+          driver: { select: { telegramChatId: true } },
+          vehicle: { select: { vehicleNo: true } },
+          request: { select: { docNumber: true } },
+        },
+      });
+      const chatId = a?.driver?.telegramChatId;
+      if (!a || !chatId) return;
+      const tpl = await this.driverTemplates();
+      const finalKm = (stage === 'READY' ? a.startOdoKm : a.endOdoKm) ?? km ?? 0;
+      const when = (stage === 'READY' ? a.startOdoAt : a.endOdoAt) ?? new Date();
+      const caption = fillTemplate(stage === 'READY' ? tpl.legStartCaption : tpl.legEndCaption, {
+        docNumber: escapeHtml(a.request?.docNumber ?? ''),
+        vehicleNo: escapeHtml(a.vehicle?.vehicleNo ?? ''),
+        km: Number(finalKm).toLocaleString(),
+        time: fmtTime(when),
+      });
+      let photo = photoOverride;
+      if (!photo) {
+        const name = stage === 'READY' ? a.startOdoPhoto : a.endOdoPhoto;
+        if (name && /^[0-9a-f-]{36}\.(jpg|png|webp)$/.test(name)) {
+          try {
+            const file = odoPath(name);
+            if (fs.existsSync(file)) {
+              const buffer = fs.readFileSync(file);
+              if (buffer.length) photo = { buffer, size: buffer.length };
+            }
+          } catch { /* keep text fallback below */ }
+        }
+      }
+      const db = this.driverMessagesDb();
+      const row = await this.getLegCardRow(assignmentId, stage);
+      const saveRow = async (data: Record<string, unknown>, messageId?: number) => {
+        try {
+          if (row) await db.update({ where: { id: row.id }, data });
+          else if (messageId != null && db?.create) {
+            await db.create({
+              data: { assignmentId, legStage: stage, role: 'LEG_CARD', kind: 'BOT', chatId, messageId, state: 'SAVED' },
+            });
+          }
+        } catch { /* best-effort */ }
+      };
+      if (!photo) {
+        const text = `${caption}\n📷 —`;
+        if (row) {
+          const ok = await this.editMessage(chatId, Number(row.messageId), text, { inline_keyboard: [] }).catch(() => false);
+          if (ok) {
+            await saveRow({ state: 'SAVED', cleanupStatus: null, lastError: null });
+            this.logger.log(`leg card ${stage} SAVED msg=${row.messageId}`);
+            return;
+          }
+        }
+        const sent = await this.call<{ message_id?: number }>('sendMessage', { chat_id: chatId, text });
+        if (sent?.message_id) {
+          await saveRow({ messageId: sent.message_id, state: 'SAVED', cleanupStatus: null, lastError: null }, sent.message_id);
+          this.logger.log(`leg card ${stage} SAVED msg=${sent.message_id}`);
+        }
+        return;
+      }
+      if (row) {
+        const edited = await this.editMessageMediaPhoto(chatId, Number(row.messageId), photo.buffer, caption);
+        if (edited) {
+          await saveRow({ state: 'SAVED', cleanupStatus: null, lastError: null });
+          this.logger.log(`leg card ${stage} SAVED msg=${row.messageId}`);
+          return;
+        }
+        const sent = await this.sendPhotoBuffer(chatId, photo.buffer, caption);
+        if (sent?.message_id) {
+          await saveRow({ messageId: sent.message_id, state: 'SAVED', cleanupStatus: null, lastError: null });
+          await this.cleanupDriverChatMessages(chatId, [{ messageId: Number(row.messageId), kind: 'BOT' }], { maxAttempts: 1 }).catch(() => []);
+          this.logger.log(`leg card ${stage} SAVED replacement msg=${sent.message_id}`);
+        }
+        return;
+      }
+      const sent = await this.sendPhotoBuffer(chatId, photo.buffer, caption);
+      if (sent?.message_id) {
+        await saveRow({}, sent.message_id);
+        this.logger.log(`leg card ${stage} SAVED msg=${sent.message_id}`);
+      }
+    } catch (e) {
+      this.logger.warn(`finalize leg card failed ${stage} ${assignmentId}: ${(e as Error).message}`);
+    }
+  }
+
+  /** Clean DB-tracked driver inputs + any transient bot rows for one leg; survives restart. */
+  private async cleanupTrackedMessages(
+    chatId: string,
+    assignmentId: string,
+    stage: 'READY' | 'BACK',
+  ): Promise<void> {
+    try {
+      const db = this.driverMessagesDb();
+      if (!db?.findMany) return;
+      const rows = await db.findMany({
+        where: { assignmentId, legStage: stage, role: { in: ['INPUT', 'TRANSIENT'] }, cleanupStatus: null },
+        orderBy: { createdAt: 'asc' },
+      });
+      if (!Array.isArray(rows) || rows.length === 0) return;
+      const items = rows.map((r: any) => ({
+        messageId: Number(r.messageId),
+        kind: r.kind === 'BOT' ? ('BOT' as const) : ('USER' as const),
+      }));
+      const outcomes = await this.cleanupDriverChatMessages(chatId, items, { maxAttempts: 2, retryDelayMs: 250 });
+      const now = new Date();
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        const outcome = outcomes[i];
+        if (!outcome) continue;
+        try {
+          await db.update({
+            where: { id: row.id },
+            data: {
+              cleanupStatus: outcome.status,
+              cleanupAttemptedAt: now,
+              deletedAt: ['DELETED', 'NOT_FOUND', 'ARCHIVED'].includes(outcome.status) ? now : null,
+              lastError: outcome.error ?? null,
+            },
+          });
+        } catch { /* best-effort */ }
+      }
+      const summary = outcomes.map((o) => `${o.kind}:${o.messageId}:${o.status}`).join(', ');
+      this.logger.log(`tracked cleanup ${assignmentId} ${stage}: ${summary}`);
+      const skippedAge = outcomes.filter((o) => o.status === 'SKIPPED_AGE');
+      const failed = outcomes.filter((o) => o.status === 'FAILED');
+      if (skippedAge.length > 0 || failed.length > 0) {
+        this.logger.warn(`tracked cleanup skipped ${assignmentId} ${stage}: ${summary}`);
+      }
+      if (skippedAge.length > 0) {
+        const a = await this.prisma.carAssignment
+          .findUnique({ where: { id: assignmentId }, select: { requestId: true } })
+          .catch(() => null);
+        if (a?.requestId) {
+          await this.audit.log({
+            username: 'driver-telegram',
+            action: 'TELEGRAM_CLEANUP_SKIPPED_AGE',
+            module: 'CARS',
+            recordId: a.requestId,
+            newValue: { assignmentId, stage, outcomes: skippedAge },
+          });
+        }
+      }
+    } catch (e) {
+      this.logger.warn(`tracked cleanup failed ${assignmentId}: ${(e as Error).message}`);
+    }
+  }
+
+  /**
+   * R7 — send a tracked driver reminder. One active reminder per assignment +
+   * type (+ leg stage); duplicate sends while active are skipped. A reminder older
+   * than 24h is cleaned first (delete / §16.8 archive) and may be sent again.
+   */
+  async sendDriverReminder(input: {
+    assignmentId?: string | null;
+    legStage?: 'READY' | 'BACK' | null;
+    type: string;
+    chatId: string;
+    text: string;
+  }): Promise<boolean> {
+    try {
+      const db = this.driverMessagesDb();
+      const ttlMs = 24 * 3600_000;
+      if (input.assignmentId && db?.findMany) {
+        const existing = await db.findMany({
+          where: {
+            assignmentId: input.assignmentId,
+            role: 'REMINDER',
+            state: input.type,
+            cleanupStatus: null,
+            ...(input.legStage ? { legStage: input.legStage } : {}),
+          },
+          orderBy: { createdAt: 'asc' },
+        });
+        if (Array.isArray(existing) && existing.length) {
+          const now = Date.now();
+          const age = (r: any) => now - new Date(r.createdAt).getTime();
+          const stale = existing.filter((r: any) => age(r) >= ttlMs);
+          const fresh = existing.filter((r: any) => age(r) < ttlMs);
+          if (stale.length) await this.cleanupReminderRows(stale);
+          if (fresh.length) return false;
+        }
+      }
+      const sent = await this.call<{ message_id?: number }>('sendMessage', {
+        chat_id: input.chatId,
+        text: input.text,
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
+      });
+      if (!sent?.message_id) return false;
+      this.lastSentMessageId = sent.message_id;
+      if (input.assignmentId && db?.upsert) {
+        await db.upsert({
+          where: { chatId_messageId_role: { chatId: input.chatId, messageId: sent.message_id, role: 'REMINDER' } },
+          update: {
+            assignmentId: input.assignmentId,
+            legStage: input.legStage ?? null,
+            state: input.type,
+            kind: 'BOT',
+            cleanupStatus: null,
+            lastError: null,
+          },
+          create: {
+            assignmentId: input.assignmentId,
+            legStage: input.legStage ?? null,
+            role: 'REMINDER',
+            state: input.type,
+            kind: 'BOT',
+            chatId: input.chatId,
+            messageId: sent.message_id,
+          },
+        });
+      }
+      return true;
+    } catch (e) {
+      this.logger.warn(`send driver reminder failed: ${(e as Error).message}`);
+      return false;
+    }
+  }
+
+  /** Clean tracked REMINDER rows with delete / >48h archive fallback and record outcomes. */
+  private async cleanupReminderRows(rows: any[]): Promise<void> {
+    const db = this.driverMessagesDb();
+    if (!Array.isArray(rows) || rows.length === 0 || !db?.update) return;
+    for (const row of rows) {
+      try {
+        const outcomes = await this.cleanupDriverChatMessages(
+          String(row.chatId),
+          [{ messageId: Number(row.messageId), kind: 'BOT' }],
+          { maxAttempts: 2, retryDelayMs: 250 },
+        );
+        const outcome = outcomes[0];
+        if (!outcome) continue;
+        const now = new Date();
+        await db.update({
+          where: { id: row.id },
+          data: {
+            cleanupStatus: outcome.status,
+            cleanupAttemptedAt: now,
+            deletedAt: ['DELETED', 'NOT_FOUND', 'ARCHIVED'].includes(outcome.status) ? now : null,
+            lastError: outcome.error ?? null,
+          },
+        });
+        this.logger.log(
+          `reminder cleanup ${row.assignmentId ?? ''} ${row.state ?? ''}: BOT:${row.messageId}:${outcome.status}`,
+        );
+      } catch (e) {
+        this.logger.warn(`reminder cleanup failed ${row.messageId}: ${(e as Error).message}`);
+      }
+    }
+  }
+
+  /** R7 — remove active driver reminders whose stage/scope is now resolved. */
+  async cleanupDriverReminders(
+    assignmentId: string,
+    scope: 'NOTED' | 'READY' | 'BACK' | 'ALL' = 'ALL',
+  ): Promise<void> {
+    try {
+      const db = this.driverMessagesDb();
+      if (!db?.findMany) return;
+      const rows = await db.findMany({
+        where: { assignmentId, role: 'REMINDER', cleanupStatus: null },
+        orderBy: { createdAt: 'asc' },
+      });
+      if (!Array.isArray(rows) || rows.length === 0) return;
+      const selected = rows.filter((r: any) => {
+        if (scope === 'ALL' || scope === 'BACK') return true;
+        if (scope === 'NOTED') return r.state === 'NOTED';
+        return r.state === 'NOTED' || r.legStage === 'READY';
+      });
+      await this.cleanupReminderRows(selected);
+    } catch (e) {
+      this.logger.warn(`cleanup driver reminders failed ${assignmentId}: ${(e as Error).message}`);
+    }
+  }
+
+  /** R7 — auto-delete/archive active driver reminders older than 24h. */
+  async sweepDriverReminders(maxAgeMs = 24 * 3600_000): Promise<number> {
+    try {
+      const db = this.driverMessagesDb();
+      if (!db?.findMany) return 0;
+      const rows = await db.findMany({
+        where: { role: 'REMINDER', cleanupStatus: null, createdAt: { lt: new Date(Date.now() - maxAgeMs) } },
+        orderBy: { createdAt: 'asc' },
+      });
+      if (!Array.isArray(rows) || rows.length === 0) return 0;
+      await this.cleanupReminderRows(rows);
+      return rows.length;
+    } catch (e) {
+      this.logger.warn(`sweep driver reminders failed: ${(e as Error).message}`);
+      return 0;
+    }
+  }
+
+  /** §16.5 — undo Back at Office retracts the End Odometer card and tracked inputs. */
+  private async retractLegCard(assignmentId: string, stage: 'READY' | 'BACK'): Promise<void> {
+    try {
+      const db = this.driverMessagesDb();
+      if (!db?.findMany || !db?.update) return;
+      const rows = await db.findMany({
+        where: {
+          assignmentId,
+          legStage: stage,
+          role: { in: ['LEG_CARD', 'INPUT', 'TRANSIENT'] },
+          cleanupStatus: null,
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+      if (!Array.isArray(rows) || rows.length === 0) return;
+      for (const row of rows) {
+        const chatId = String(row.chatId);
+        const kind = row.kind === 'USER' ? ('USER' as const) : ('BOT' as const);
+        const outcomes = await this.cleanupDriverChatMessages(
+          chatId,
+          [{ messageId: Number(row.messageId), kind }],
+          { maxAttempts: 2, retryDelayMs: 250 },
+        );
+        const outcome = outcomes[0];
+        if (!outcome) continue;
+        const now = new Date();
+        await db.update({
+          where: { id: row.id },
+          data: {
+            state: row.role === 'LEG_CARD' ? 'UNDONE' : row.state,
+            cleanupStatus: outcome.status,
+            cleanupAttemptedAt: now,
+            deletedAt: ['DELETED', 'NOT_FOUND', 'ARCHIVED'].includes(outcome.status) ? now : null,
+            lastError: outcome.error ?? null,
+          },
+        });
+        this.logger.log(`leg card retract ${assignmentId} ${stage} ${row.role}:${row.messageId}:${outcome.status}`);
+      }
+    } catch (e) {
+      this.logger.warn(`leg card retract failed ${assignmentId} ${stage}: ${(e as Error).message}`);
+    }
   }
 
   /** Driver ask/record/cancel wording from system_settings (Settings -> Driver Messages); built-in when unset.
@@ -2529,6 +3165,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     photo: { buffer: Buffer; size: number },
   ) {
     this.pendingOdo.delete(chatId);
+    const cleanMode = await this.cleanCardsEnabled();
     try {
       if (!this.odoRef) throw new Error('Odometer handler not ready');
       await this.odoRef.capture(
@@ -2540,6 +3177,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const gateOk = await this.finishKiloGate(pending.assignmentId, pending.stage);
       // the reading landed — the kept photo and the pending row are done
       await this.clearPending(pending.assignmentId);
+      await this.cleanupTrackedMessages(chatId, pending.assignmentId, pending.stage);
+      if (cleanMode) {
+        await this.finalizeLegCard(pending.assignmentId, pending.stage, km, photo);
+        return;
+      }
       if (pending.stage === 'READY' && !gateOk) {
         await this.call('sendMessage', {
           chat_id: chatId,
@@ -2554,16 +3196,21 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       });
     } catch (e) {
       // keep the capture armed so the driver can correct the number
-      this.armOdo(chatId, pending.assignmentId, pending.stage, photo);
+      this.armOdo(chatId, pending.assignmentId, pending.stage, photo, undefined);
       const reason = (e as Error).message || (await this.driverTemplates()).odoFailFallback;
       // The driver saw this ⚠️ in Telegram — now Administration must see it too:
       // without a trail the desk learned about a stuck capture only when the
       // driver phoned (CAR-202612-0029: 235,211 rejected against the typo'd
       // 253,195 departure, trip parked IN_PROGRESS with nobody knowing why).
       await this.auditOdoRejection(pending.assignmentId, pending.stage, km, reason);
+      const rejectText = this.odoRejectedText(pending.stage, km, reason, await this.driverTemplates());
+      if (cleanMode) {
+        await this.editLegCardState(chatId, pending.assignmentId, pending.stage, rejectText, 'ERROR');
+        return;
+      }
       await this.call('sendMessage', {
         chat_id: chatId,
-        text: this.odoRejectedText(pending.stage, km, reason, await this.driverTemplates()),
+        text: rejectText,
       });
     }
   }
@@ -2588,6 +3235,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       },
     })) as PrismaCarAssignment;
     await this.notifyStage(updated, action as 'noted' | 'arrived' | 'returned');
+    // R7 — a stamped stage resolves its driver reminders: remove the transient
+    // reminder bubbles from the driver chat (best-effort; never blocks a stage).
+    await this.cleanupDriverReminders(
+      assignmentId,
+      action === 'noted' ? 'NOTED' : action === 'arrived' ? 'READY' : 'BACK',
+    );
     // live push — open Car Panels / dashboards refetch immediately (best-effort).
     // A stage moves the DOCUMENT too (Ready starts the trip, Back at Office can
     // close it), so the header badge and the lists hear the same signal.
@@ -2767,6 +3420,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         ...(note ? { comment: note } : {}),
       },
     });
+    // §16.5 — remove the End Odometer card / tracked inputs so a stale End card
+    // never remains; the next Back tap rebuilds the flow on a fresh card.
+    await this.retractLegCard(a.id, 'BACK');
     try {
       this.events?.publish('assignment.updated', { requestId });
       this.events?.publish('request.updated', { requestId });
@@ -4471,6 +5127,44 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   /** message_id of the most recent successful sendMessage via sendRaw/call —
    *  lets the /car form track its live card without exposing call(). */
   lastSentMessageId?: number;
+
+  /** Plan §16.8 — clean tracked driver-chat messages with bounded retries. */
+  private async cleanupDriverChatMessages(
+    chatId: string,
+    items: CleanupBatchItem[],
+    opts: { maxAttempts?: number; retryDelayMs?: number } = {},
+  ): Promise<DriverMessageCleanupOutcome[]> {
+    const api = await this.driverCleanupApi();
+    if (!api) {
+      return items.map((it) => ({
+        chatId,
+        messageId: it.messageId,
+        kind: it.kind,
+        status: 'FAILED' as const,
+        retryable: false,
+        error: 'Telegram integration is disabled',
+      }));
+    }
+    return cleanupDriverMessages(api, chatId, items, opts);
+  }
+
+  private async driverCleanupApi(): Promise<TelegramApiCall | null> {
+    const { token, enabled } = await this.config();
+    if (!token || !enabled) return null;
+    return async (method, payload): Promise<TelegramApiResult> => {
+      try {
+        const res = await fetch(API(token, method), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const json = (await res.json()) as { ok: boolean; result?: unknown; description?: string };
+        return { ok: !!json.ok, result: json.result, description: json.description };
+      } catch (err) {
+        return { ok: false, description: (err as Error).message, networkError: true };
+      }
+    };
+  }
 
   async sendRaw(chatId: string, text: string, extra: Record<string, unknown> = {}): Promise<boolean> {
     const sent = await this.call<{ message_id?: number }>('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...extra });

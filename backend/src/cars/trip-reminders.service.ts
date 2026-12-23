@@ -41,6 +41,21 @@ export class TripRemindersService {
     private permissions: PermissionsService,
   ) {}
 
+  /** Plan §16 R7 — send a tracked, deduped driver reminder via TelegramService. */
+  private async sendTrackedReminder(input: {
+    assignmentId: string;
+    legStage?: 'READY' | 'BACK' | null;
+    type: string;
+    chatId: string;
+    text: string;
+  }): Promise<boolean> {
+    const tg: any = this.telegram;
+    if (typeof tg.sendDriverReminder === 'function') {
+      return tg.sendDriverReminder(input).catch(() => false);
+    }
+    return tg.sendRaw(input.chatId, input.text).catch(() => false);
+  }
+
   /** Send TRIP_REMINDER for APPROVED/IN_PROGRESS car requests starting within the next 24h. */
   async runOnce(): Promise<number> {
     const ntpl = await resolveDriverTemplates(this.notifications);
@@ -109,6 +124,10 @@ export class TripRemindersService {
   async nudgePendingKilo(): Promise<number> {
     const now = Date.now();
     for (const [key, at] of this.kiloNudged) if (now - at > 24 * 3600_000) this.kiloNudged.delete(key);
+    const tgAny: any = this.telegram;
+    if (typeof tgAny.sweepDriverReminders === 'function') {
+      await tgAny.sweepDriverReminders().catch(() => 0);
+    }
     let rows: any[] = [];
     try {
       rows = await this.prisma.carAssignment.findMany({
@@ -151,7 +170,13 @@ export class TripRemindersService {
       const stage = row.pendingOdoStage === 'READY' ? 'READY' : 'BACK';
       const tpl = await resolveDriverTemplates(this.telegram);
       const text = fillTemplate(stage === 'READY' ? tpl.reminderOdoReady : tpl.reminderOdoBack, { doc });
-      const ok = await this.telegram.sendRaw(chatId, text).catch(() => false);
+      const ok = await this.sendTrackedReminder({
+        assignmentId: row.id,
+        legStage: stage,
+        type: 'ODO_PENDING',
+        chatId,
+        text,
+      });
       if (ok) {
         this.kiloNudged.set(key, now);
         sent++;
@@ -291,15 +316,17 @@ export class TripRemindersService {
         // 1) driver nudge — direct Telegram message to the driver's chat
         if (a.driver.telegramChatId) {
           const tpl = ntpl;
-          await this.telegram.sendRaw(
-            a.driver.telegramChatId,
-            fillTemplate(tpl.reminderNoted, {
+          await this.sendTrackedReminder({
+            assignmentId: a.id,
+            type: 'NOTED',
+            chatId: a.driver.telegramChatId,
+            text: fillTemplate(tpl.reminderNoted, {
               doc: escapeHtml(a.request.docNumber),
               when: escapeHtml(when),
               pickupLine: fillTemplate(tpl.cardPickupLabel, { pickup: escapeHtml(pickup) }),
               destLine: fillTemplate(tpl.cardDestinationLabel, { destination: escapeHtml(dest) }),
             }),
-          ).catch(() => undefined);
+          });
         }
 
         // 2) Administration escalation — idempotent: at most one per request per day
@@ -960,7 +987,12 @@ export class TripRemindersService {
           when: escapeHtml(when),
         });
         if (a.driver?.telegramChatId) {
-          await this.telegram.sendRaw(a.driver.telegramChatId, driverMsg).catch(() => undefined);
+          await this.sendTrackedReminder({
+            assignmentId: a.id,
+            type: 'ENDING_SOON',
+            chatId: a.driver.telegramChatId,
+            text: driverMsg,
+          });
         } else {
           // no Telegram link — a bell in the driver's AMS account, if any
           const driverUser = await this.prisma.driver.findUnique({ where: { id: a.driver?.id ?? '' }, select: { employee: { select: { user: { select: { id: true } } } } } }).catch(() => null);
@@ -1565,15 +1597,17 @@ export class TripRemindersService {
         const driverChat = a.driver?.telegramChatId;
         const nudgeDriver = !!driverChat && overMins < 24 * 60;
         if (nudgeDriver && driverChat) {
-          await this.telegram.sendRaw(
-            driverChat,
-            fillTemplate(ntpl.reminderOverdueDriver, {
+          await this.sendTrackedReminder({
+            assignmentId: a.id,
+            type: 'OVERDUE',
+            chatId: driverChat,
+            text: fillTemplate(ntpl.reminderOverdueDriver, {
               doc: escapeHtml(a.request.docNumber),
               when: escapeHtml(when),
               mins: overMins,
               vehicleNo: escapeHtml(a.vehicle?.vehicleNo ?? '—'),
             }),
-          ).catch(() => undefined);
+          });
         }
 
         // 2) Administration — two stages: a STARTED trip can be completed, a

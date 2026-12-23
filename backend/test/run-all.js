@@ -152,6 +152,10 @@ const SUITES = [
   // New suites for the Undo Back / late-odometer fixes.
   'car-undo-back',
   'late-odometer',
+  // Plan §16.8 — >48h driver-message cleanup fallback.
+  'driver-message-cleanup',
+  // Plan §16 — leg-card clean flow, DB tracker/restart cleanup, reminders, undo retraction.
+  'driver-leg-card-clean-flow',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —

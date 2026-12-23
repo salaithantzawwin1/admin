@@ -1763,6 +1763,30 @@ model CarRequest {
   @@map("car_requests")
 }
 
+/// Plan §16 driver-chat cleanup tracker: leg cards, driver inputs, transients.
+/// Survives a backend restart so cleanup and in-place card edits keep their ids.
+model CarDriverMessage {
+  id                 String    @id @default(uuid()) @db.Uuid
+  assignmentId       String?   @db.Uuid
+  legStage           String?
+  role               String
+  kind               String    @default("BOT")
+  chatId             String
+  messageId          Int
+  state              String?
+  cleanupStatus      String?
+  cleanupAttemptedAt DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  deletedAt          DateTime?
+  lastError          String?
+
+  @@unique([chatId, messageId, role])
+  @@index([assignmentId, legStage, role])
+  @@index([cleanupStatus, cleanupAttemptedAt])
+  @@map("car_driver_messages")
+}
+
 model CarAssignment {
   id                   String    @id @default(uuid()) @db.Uuid
   requestId            String    @unique @db.Uuid
