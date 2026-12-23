@@ -38,6 +38,10 @@ const { AnnouncementsService } = require('../src/announcements/announcements.ser
 const { FerryTelegramService } = require('../src/cars/ferry-telegram.service');
 const { CarsService } = require('../src/cars/cars.service');
 const { TripRemindersService } = require('../src/cars/trip-reminders.service');
+const { LicenseRemindersService } = require('../src/licenses/license-reminders.service');
+const { ClamavAlertsService } = require('../src/settings/clamav-alerts.service');
+const { FleetService } = require('../src/fleet/fleet.service');
+const { FerryRemindersService } = require('../src/cars/ferry-reminders.service');
 const { DEFAULT_DRIVER_TEMPLATES, DRIVER_TEMPLATES_KEY } = require('../src/settings/driver-templates');
 const { fillTemplate } = require('../src/settings/odo-reject-templates');
 
@@ -834,6 +838,152 @@ const sendStart = (svc: any, raw: string) =>
     assert(msg.includes('CUSTOM-SUM 200|430,000|CUSTOM-PK 2,150'), 'summary + perKm overrides');
     assert(msg.includes('CUSTOM-ITEM YGN-1234 CUSTOM-KM 100 · CUSTOM-FUEL 400,000 · CUSTOM-PK2 4,000 CUSTOM-HIGH'), 'flagged item parts override');
     assert(msg.includes('CUSTOM-ITEM YGN-5678 CUSTOM-KM 100 · CUSTOM-FUEL 30,000 · CUSTOM-PK2 300'), 'second item parts override');
+  });
+
+  await test('runtime license reminder: overridden title, body and day suffix reach Telegram mirror', async () => {
+    const st = stack({
+      licenseExpiringTitle: 'CUSTOM-LIC {name} · {days} {daysWord}',
+      licenseExpiringBody: 'CUSTOM-LIC-B {reg} · due {due} · threshold {threshold}',
+      licenseDayPlural: 'DAYS',
+    });
+    const now = new Date();
+    const dueDate = new Date(now.getTime() + 5 * 86_400_000);
+    st.prisma.importExportLicense = {
+      findMany: async () => [{ id: 'lic-1', name: 'Export Licence', registrationNo: 'LIC-9', dueDate }],
+    };
+    st.prisma.notification.findMany = async () => [];
+    const permissions: any = { usersWithPermissions: async () => ['u-lic'] };
+    const svc: any = new LicenseRemindersService(st.prisma, st.notifications, permissions);
+    const res = await svc.runReminders(now);
+    await flush();
+    assert.strictEqual(res.sent, 1);
+    const msg = mirroredMessage(st.calls, 'CUSTOM-LIC Export Licence ·') ?? '';
+    assert(msg, 'license reminder override mirrored to Telegram');
+    assert.match(msg, /CUSTOM-LIC Export Licence · \d+ DAYS/);
+    assert(msg.includes('CUSTOM-LIC-B LIC-9 · due '), 'license reminder body override');
+  });
+
+  await test('runtime ClamAV stale alert: overridden copy and metadata parts reach Telegram mirror', async () => {
+    const st = stack({
+      clamavStaleTitle: 'CUSTOM-CLAM {age}',
+      clamavStaleAgeHours: 'AGE{hours}',
+      clamavStaleBody: 'CUSTOM-CLAM-B [{parts}]',
+      clamavMetaVersion: 'CV {version}',
+      clamavMetaDefinitions: 'DEF#{version}',
+      clamavMetaDate: 'DATED {date}',
+      clamavMetaSeparator: ' + ',
+      clamavStalePartsSuffix: ' END',
+    });
+    const now = new Date('2026-12-19T12:00:00.000Z');
+    const health = {
+      enabled: true, status: 'stale', version: '1.5.5', definitionVersion: '28216',
+      definitionDate: '2026-12-16T12:00:00.000Z', ageSeconds: 72 * 3600, checkedAt: now.toISOString(),
+    };
+    st.prisma.userRole = { findMany: async () => [{ userId: 'u-clam' }] };
+    st.prisma.notification.findMany = async () => [];
+    const svc: any = new ClamavAlertsService(st.prisma, st.notifications, { getHealth: async () => health });
+    const res = await svc.runCheck(now, health);
+    await flush();
+    assert.strictEqual(res.sent, 1);
+    const msg = mirroredMessage(st.calls, 'CUSTOM-CLAM AGE72') ?? '';
+    assert(msg, 'ClamAV alert override mirrored to Telegram');
+    assert(
+      msg.includes('CUSTOM-CLAM-B [CV 1.5.5 + DEF#28216 + DATED 2026-12-16T12:00:00.000Z END]'),
+      'ClamAV metadata parts override',
+    );
+  });
+
+  await test('runtime fleet expiry alert: overridden title, body and in-days wording reach Telegram mirror', async () => {
+    const st = stack({
+      fleetExpiryDocTitle: 'CUSTOM-FLEET {docLabel}/{label}',
+      fleetExpiryBody: 'CUSTOM-FLEET-B {docLabel}|{label}|{when}|{date}',
+      fleetExpiryWhenInDays: 'IN {days} DAYS',
+    });
+    const now = new Date('2026-10-16T06:00:00Z');
+    const expiry = new Date(now.getTime() + 7 * 86_400_000);
+    st.prisma.vehicle = {
+      findMany: async () => [{ id: 'v-week', vehicleNo: 'YGN-1003', registrationExpiry: expiry, insuranceExpiry: null }],
+    };
+    st.prisma.driver = { findMany: async () => [] };
+    st.prisma.vehicleDocument = { findMany: async () => [] };
+    st.prisma.carRequest = { findMany: async () => [] };
+    st.prisma.carAssignment = { findMany: async () => [] };
+    st.prisma.notification.findMany = async () => [];
+    const permissions: any = { usersWithPermissions: async () => ['u-fleet'] };
+    const svc: any = new FleetService(
+      st.prisma, {} as any, {} as any, st.telegram, st.notifications, permissions, {} as any,
+    );
+    const res = await svc.runExpiryAlerts(now);
+    await flush();
+    assert.strictEqual(res.sent, 1);
+    const msg = mirroredMessage(st.calls, 'CUSTOM-FLEET ') ?? '';
+    assert(msg, 'fleet expiry override mirrored to Telegram');
+    assert(msg.includes('CUSTOM-FLEET-B '), 'fleet expiry body override');
+    assert(msg.includes('|IN 7 DAYS|2026-10-23'), 'fleet expiry in-days wording override');
+  });
+
+  await test('runtime ferry daily digest: overridden item lines, readings, trip word and top vehicle reach Telegram API', async () => {
+    const st = stack({
+      digFerryTitle: 'CUSTOM-FERRY-DIG {date}',
+      digFerryStarted: 'STARTED {n}',
+      digFerryStartedItem: 'START [{at}] {vehicle}/{driver} km {km}{outFor}',
+      digFerryOutFor: ' · OUT {span}',
+      digFerryReturned: 'RETURNED {n}',
+      digFerryReturnedItem: 'RET [{at}] {vehicle} end {endKm} trip {tripKm} took {took}',
+      digFerryOpen: 'OPEN {n}',
+      digFerryOpenStateOut: 'OUTSINCE {at} {span}',
+      digFerryOpenItem: 'OPEN-LINE {vehicle}/{driver} {state}{late}',
+      digFerryCorrected: 'CORRECTED {n}',
+      digFerryCorrectedReadings: 'READ {start}->{end}',
+      digFerryCorrectedItem: 'CORR {vehicle} {km} {note}',
+      digFerryCancelled: 'CANCELLED {n}',
+      digFerrySummary: 'SUMMARY {count} {tripWord} {km} km{top}',
+      digFerryTripOne: 'ONE-TRIP',
+      digFerryTripMany: 'MANY-TRIPS',
+      digFerryTop: ' TOP {vehicle} x{count}',
+      ferrySummaryFooter: 'CUSTOM-FOOTER',
+    });
+    const nowMs = Date.now();
+    const started = [{
+      id: 't-open', status: 'OPEN', startedAt: new Date(nowMs - 20 * 60_000),
+      startOdoKm: 100, endOdoKm: null, endedAt: null,
+      vehicle: { vehicleNo: 'FERRY-1' }, driver: { name: 'U Kyaw' },
+      correctionNote: null, correctedAt: null,
+    }];
+    const returned = [{
+      id: 't-return', status: 'CLOSED', startedAt: new Date(nowMs - 70 * 60_000), endedAt: new Date(nowMs - 10 * 60_000),
+      startOdoKm: 100, endOdoKm: 150, vehicle: { vehicleNo: 'FERRY-1' }, driver: { name: 'U Kyaw' },
+      correctionNote: null, correctedAt: null,
+    }];
+    const corrected = [{
+      id: 't-corr', status: 'CLOSED', startedAt: new Date(nowMs - 90 * 60_000), endedAt: new Date(nowMs - 30 * 60_000),
+      startOdoKm: 200, endOdoKm: 260, correctedAt: new Date(nowMs - 5 * 60_000),
+      vehicle: { vehicleNo: 'FERRY-2' }, driver: { name: 'U Aung' }, correctionNote: 'fixed',
+    }];
+    let findCalls = 0;
+    st.prisma.ferryTrip = {
+      findMany: async () => {
+        findCalls += 1;
+        if (findCalls === 1) return started;
+        if (findCalls === 2) return returned;
+        if (findCalls === 3) return started;
+        if (findCalls === 4) return corrected;
+        return [];
+      },
+    };
+    st.prisma.user.findMany = async () => [{ telegramChatId: 'chat-ferry' }];
+    const permissions: any = { usersWithPermissions: async () => ['u-ferry'] };
+    const svc: any = new FerryRemindersService(st.prisma, st.notifications, st.telegram, permissions, {} as any);
+    await svc.ferryDailyDigest();
+    await flush();
+    const msg = mirroredMessage(st.calls, 'CUSTOM-FERRY-DIG') ?? '';
+    assert(msg, 'ferry digest override sent via Telegram API');
+    assert(msg.includes('START ['), 'started item override');
+    assert(msg.includes(' · OUT '), 'open-trip outFor override');
+    assert(msg.includes('RET ['), 'returned item override');
+    assert(msg.includes('CORR FERRY-2 READ 200->260 fixed'), 'corrected readings + item override');
+    assert(msg.includes('SUMMARY 1 ONE-TRIP 50 km TOP FERRY-1 x1'), 'trip word + top override');
+    assert(msg.includes('CUSTOM-FOOTER'), 'ferry digest footer override');
   });
 
   const failed = failures.length;
