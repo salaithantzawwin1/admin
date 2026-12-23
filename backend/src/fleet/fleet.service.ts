@@ -42,6 +42,8 @@ export function collapseConvoyTrips<
 }
 import { EXPIRY_WARNING_DAYS, ExpiryStatus, expiryStatus, daysUntilExpiry, ymd } from './expiry';
 
+import { fillTemplate } from '../settings/odo-reject-templates';
+import { resolveDriverTemplates } from '../settings/driver-templates';
 // Phase A helpers moved to ./expiry.ts in Phase B — re-exported so existing
 // importers (tests, dashboard code) keep working unchanged.
 export { EXPIRY_WARNING_DAYS, ExpiryStatus, expiryStatus, daysUntilExpiry } from './expiry';
@@ -1936,8 +1938,8 @@ export class FleetService {
       const span = data.dayType === 'FULL' ? 'a full day' : `the ${data.period === 'MORNING' ? 'morning' : 'evening'} half`;
       await this.notifications.notifyMany(adminIds, {
         type: 'REMINDER' as never,
-        title: `🗓 Driver absence — ${driver.name}`,
-        body: `${driver.name} is on leave ${span} on ${startsAt.toISOString().slice(0, 10)}${data.reason ? ` (${data.reason})` : ''}.${clash}`,
+        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).fleetNtf01T, { p1: driver.name }) ,
+        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).fleetNtf02B, { p1: driver.name, p2: span, p3: startsAt.toISOString().slice(0, 10), p4: data.reason ? ` (${data.reason})` : '', p5: clash }) ,
         link: '/fleet',
       });
     }

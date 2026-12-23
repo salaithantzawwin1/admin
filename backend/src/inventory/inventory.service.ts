@@ -17,6 +17,8 @@ import { stripPhotoMetadata } from '../assets/photo-metadata';
 import { assertSafeUpload } from '../util/upload-security';
 import { csvCell } from '../util/csv';
 
+import { fillTemplate } from '../settings/odo-reject-templates';
+import { resolveDriverTemplates } from '../settings/driver-templates';
 const DOC_PREFIX = 'OSR';
 
 /**
@@ -589,8 +591,8 @@ export class InventoryService {
     const doc = await this.supplyDoc(requestId);
     await this.notifications.notify({
       userId: doc.requesterId, type: 'APPROVED',
-      title: `Supplies approved — ${doc.docNumber}`,
-      body: 'Administration is preparing your items. You will be told when they are ready to collect.',
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf01T, { p1: doc.docNumber }) ,
+      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf02B, {  }) ,
       link: `/requests/${requestId}`, requestId,
     });
   }
@@ -630,8 +632,8 @@ export class InventoryService {
     });
     await this.notifications.notify({
       userId: doc.requesterId, type: 'SUPPLY_PURCHASING',
-      title: `Buying your supplies — ${doc.docNumber}`,
-      body: `Administration is buying the items. Expected ready to collect: ${this.dayText(expected)}.`,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf03T, { p1: doc.docNumber }) ,
+      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf04B, { p1: this.dayText(expected) }) ,
       link: `/requests/${requestId}`, requestId,
     });
     return { status: 'PURCHASING', expectedReadyOn: expected };
@@ -659,8 +661,8 @@ export class InventoryService {
     });
     await this.notifications.notify({
       userId: doc.requesterId, type: 'SUPPLY_READY_FOR_PICKUP',
-      title: `Ready to collect — ${doc.docNumber}`,
-      body: `Your items are ready. Please collect them from the ${await this.storeName()}.`,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf05T, { p1: doc.docNumber }) ,
+      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf06B, { p1: await this.storeName() }) ,
       link: `/requests/${requestId}`, requestId,
     });
     return { status: 'READY_FOR_PICKUP', readyAt: now };
@@ -811,23 +813,23 @@ export class InventoryService {
     if (result.shortages.length > 0) {
       await this.notifications.notify({
         userId: doc.requesterId, type: 'RETURNED' as never,
-        title: `Request ${doc.docNumber} — some items are out of stock`,
-        body: `Short items: ${result.shortages.map((s) => `${s.code} (need ${s.requested}, have ${s.available})`).join(', ')}. Administration will restock and fulfill later.`,
+        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf07T, { p1: doc.docNumber }) ,
+        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf08B, { p1: result.shortages.map((s) => `${s.code} (need ${s.requested}, have ${s.available})`).join(', ') }) ,
         link: `/requests/${doc.id}`, requestId: doc.id,
       });
     } else if (result.newStatus === 'FULFILLED') {
       await this.notifications.notify({
         userId: doc.requesterId, type: 'TRIP_COMPLETED' as never,
-        title: `Supplies handed over — ${doc.docNumber}`,
-        body: 'The items were handed over and the stock ledger has been updated. Please confirm you received them.',
+        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf09T, { p1: doc.docNumber }) ,
+        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf10B, {  }) ,
         link: `/requests/${doc.id}`, requestId: doc.id,
       });
     } else {
       // mixed sourcing — part of the basket left the shelf, the rest is bought
       await this.notifications.notify({
         userId: doc.requesterId, type: 'SUPPLY_PURCHASING',
-        title: `Some items issued — ${doc.docNumber}`,
-        body: 'The items we had in stock were handed over. The rest is being bought and we will tell you when it is ready.',
+        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf11T, { p1: doc.docNumber }) ,
+        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf12B, {  }) ,
         link: `/requests/${doc.id}`, requestId: doc.id,
       });
     }
@@ -889,8 +891,8 @@ export class InventoryService {
     const managers = await this.permissions.usersWithPermissions(['inventory.manage']);
     await this.notifications.notifyMany(managers, {
       type: 'SUPPLY_COLLECTED',
-      title: `Collection confirmed — ${doc.docNumber}`,
-      body: `${doc.requester.fullName ?? doc.requester.username} confirmed receiving the items.`,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf13T, { p1: doc.docNumber }) ,
+      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf14B, { p1: doc.requester.fullName ?? doc.requester.username }) ,
       link: `/requests/${doc.id}`, requestId: doc.id,
     });
     return { success: true, receivedConfirmedAt: now };
@@ -990,7 +992,7 @@ export class InventoryService {
     });
     await this.notifications.notify({
       userId: doc.requesterId, type: 'CANCELLED',
-      title: `Request ${doc.docNumber} cancelled by Administration`,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf15T, { p1: doc.docNumber }) ,
       body: reason || 'Your supply request was cancelled by the Administration Department.',
       link: `/requests/${requestId}`, requestId,
     });
@@ -1026,7 +1028,7 @@ export class InventoryService {
     });
     await this.notifications.notify({
       userId: doc.requesterId, type: 'REJECTED',
-      title: `Supply request ${doc.docNumber} not fulfilled`,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf16T, { p1: doc.docNumber }) ,
       body: reason || 'The Administration Department could not fulfill this request.',
       link: `/requests/${doc.id}`, requestId: doc.id,
     });
@@ -1510,8 +1512,8 @@ export class InventoryService {
         const suggested = item.minStock * 3 - item.available;
         await this.notifications.notifyMany(admins, {
           type: 'LOW_STOCK',
-          title: `Low stock — ${item.name}`,
-          body: `${item.code} has ${item.available} ${item.unit} free${item.reserved > 0 ? ` (${item.balance} on shelf, ${item.reserved} reserved for approved requests)` : ''} (threshold ${item.minStock}). Suggested restock: ${Math.max(suggested, item.minStock)} ${item.unit}.`,
+          title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf17T, { p1: item.name }) ,
+          body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf18B, { p1: item.code, p2: item.available, p3: item.unit, p4: item.reserved > 0 ? ` (${item.balance} on shelf, ${item.reserved} reserved for approved requests)` : '', p5: item.minStock, p6: Math.max(suggested, item.minStock), p7: item.unit }) ,
           link: '/inventory',
         });
         sent++;
@@ -1637,15 +1639,15 @@ export class InventoryService {
       const days = Math.floor((now - (s.readyAt?.getTime() ?? now)) / (24 * 3600 * 1000));
       await this.notifications.notify({
         userId: request.requesterId, type: 'SUPPLY_PICKUP_REMINDER',
-        title: `Still waiting — ${request.docNumber}`,
-        body: `Your items have been ready for ${days} day${days === 1 ? '' : 's'}. Please collect them from the ${store}.`,
+        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf19T, { p1: request.docNumber }) ,
+        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf20B, { p1: days, p2: days === 1 ? '' : 's', p3: store }) ,
         link: `/requests/${request.id}`, requestId: request.id,
       });
       if (days >= escalateDays && managers.length > 0) {
         await this.notifications.notifyMany(managers, {
           type: 'SUPPLY_PICKUP_REMINDER',
-          title: `Not collected — ${request.docNumber}`,
-          body: `${request.requester?.fullName ?? 'The requester'} has not collected the items for ${days} days; they are still on the shelf.`,
+          title:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf21T, { p1: request.docNumber }) ,
+          body:  fillTemplate((await resolveDriverTemplates(this.notifications)).invNtf22B, { p1: request.requester?.fullName ?? 'The requester', p2: days }) ,
           link: '/inventory?tab=management', requestId: request.id,
         });
       }

@@ -11,6 +11,8 @@ import { WorkflowService } from '../workflow/workflow.service';
 import { DepartmentHeadsService } from '../org/department-heads.service';
 import { ProcurementSettingsService, ProcurementUiSettings } from './procurement-settings.service';
 
+import { fillTemplate } from '../settings/odo-reject-templates';
+import { resolveDriverTemplates } from '../settings/driver-templates';
 /** Every WorkflowStatus value — the only statuses /procurement/requests filters by. */
 const DOC_STATUSES = [
   'DRAFT', 'SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED',
@@ -728,7 +730,7 @@ export class ProcurementService {
     await this.notifications.notifyMany(buyers, {
       type: 'SUBMITTED',
       title,
-      body: `${request.title}: ${open.map((i) => `${i.description} ×${i.quantity}`).join(', ')}. Set the estimates so the approval chain can be chosen.`,
+      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).procNtf01B, { p1: request.title, p2: open.map((i) => `${i.description} ×${i.quantity}`).join(', ') }) ,
       link: '/procurement?pricing=1',
       requestId: request.id,
     });
@@ -816,8 +818,8 @@ export class ProcurementService {
     const total = lines.reduce((sum, i) => sum + i.estimatedUnitPrice * i.quantity, 0);
     await this.notifications.notify({
       userId: request.requesterId, type: 'SUBMITTED',
-      title: `Priced — ${request.docNumber}`,
-      body: `Administration set the estimates (${total.toLocaleString()} Ks) and sent the request into approval.`,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).procNtf02T, { p1: request.docNumber }) ,
+      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).procNtf03B, { p1: total.toLocaleString() }) ,
       link: `/requests/${requestId}`, requestId,
     });
     await this.audit.log({
@@ -837,10 +839,10 @@ export class ProcurementService {
     if (corrections.length > 0) {
       await this.notifications.notify({
         userId: request.requesterId, type: 'SUBMITTED',
-        title: `Category corrected — ${request.docNumber}`,
-        body: `Administration corrected the category: ${corrections
+        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).procNtf04T, { p1: request.docNumber }) ,
+        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).procNtf05B, { p1: corrections
           .map((c) => `${c.description}: ${c.oldValue ?? '—'} → ${c.newValue ?? '—'}`)
-          .join('; ')}. Reason: ${reason}`,
+          .join('; '), p2: reason }) ,
         link: `/requests/${requestId}`, requestId,
       });
     }

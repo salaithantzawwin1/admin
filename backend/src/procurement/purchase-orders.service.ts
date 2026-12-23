@@ -10,6 +10,8 @@ import { ProcurementSettingsService, storeNameOrDefault } from './procurement-se
 import { Actor } from '../org/org.service';
 import { normalizePurchaseType } from './purchase-types';
 
+import { fillTemplate } from '../settings/odo-reject-templates';
+import { resolveDriverTemplates } from '../settings/driver-templates';
 export interface PoItemInput {
   description: string;
   inventoryItemId?: string;
@@ -599,7 +601,7 @@ export class PurchaseOrdersService {
       const collectable = lines.filter((l) => l.disposition === 'INVENTORY' || l.disposition === 'ASSET').reduce((s, l) => s + l.acceptedQty, 0);
       await this.notifications.notify({
         userId: pr.request.requesterId, type: 'SUPPLY_READY_FOR_PICKUP',
-        title: `Goods received — ${pr.request.docNumber}`,
+        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).poNtf01T, { p1: pr.request.docNumber }) ,
         // the requester only ever sees "approved", then silence — say plainly
         // that what they asked for has physically arrived and where it is
         body: collectable > 0
@@ -614,8 +616,8 @@ export class PurchaseOrdersService {
         if (osr.request.requesterId !== pr.request.requesterId) {
           await this.notifications.notify({
             userId: osr.request.requesterId, type: 'SUPPLY_PURCHASING',
-            title: `Your items arrived — ${osr.request.docNumber}`,
-            body: `The items you requested have arrived — ${grnNumber} (PO ${po.poNumber}) delivered them. Administration will hand them over next.`,
+            title:  fillTemplate((await resolveDriverTemplates(this.notifications)).poNtf02T, { p1: osr.request.docNumber }) ,
+            body:  fillTemplate((await resolveDriverTemplates(this.notifications)).poNtf03B, { p1: grnNumber, p2: po.poNumber }) ,
             link: `/requests/${osr.request.id}`, requestId: osr.request.id,
           });
         }
@@ -819,7 +821,7 @@ export class PurchaseOrdersService {
     try {
       await this.notifications.notify({
         userId: load.request.requesterId, type: 'PR_COMPLETED',
-        title: `Your request is complete — ${load.request.docNumber}`,
+        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).poNtf04T, { p1: load.request.docNumber }) ,
         body: `Everything on ${load.request.docNumber} has arrived: ${acceptedQty} accepted unit(s) ` +
           `across ${grns.length} receipt(s) (${grns.join(', ') || 'none'}) from ${poNumbers.length} ` +
           `purchase order(s) (${poNumbers.join(', ')}).` +

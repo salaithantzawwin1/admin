@@ -541,7 +541,7 @@ export class CarsService {
     if (request.status !== 'COMPLETED') {
       await this.notifications.notify({
         userId: request.requesterId, type: 'CAR_ADMIN_EDITED' as never,
-        title: `Request ${request.docNumber} updated by Administration`,
+        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf01T, { p1: request.docNumber }) ,
         body: changes.map((c) => `${c.field}: ${c.from} → ${c.to}`).join(' · '),
         link: `/requests/${requestId}`, requestId,
       }).catch(() => undefined);
@@ -1480,9 +1480,9 @@ export class CarsService {
     await this.notifications.notify({
       userId: request.requesterId,
       type: 'CAR_ASSIGNED',
-      title: `Vehicle assigned to ${request.docNumber}`,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf02T, { p1: request.docNumber }) ,
       // shared-trip riders are told up front: one car, other riders, same window
-      body: `${vehicle.vehicleNo} (${vehicle.brandModel}) has been assigned for your trip${driver?.name ? ` — Driver ${driver.name}` : ''}.${share ? ' Note: this is a SHARED trip — you ride the same car as another request in this window.' : ''}`,
+      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf03B, { p1: vehicle.vehicleNo, p2: vehicle.brandModel, p3: driver?.name ? ` — Driver ${driver.name}` : '', p4: share ? ' Note: this is a SHARED trip — you ride the same car as another request in this window.' : '' }) ,
       link: `/requests/${requestId}`, requestId,
     });
 
@@ -2896,7 +2896,7 @@ export class CarsService {
     await this.notifications.notify({
       userId: request.requesterId,
       type: 'CAR_ASSIGNED',
-      title: `Assignment changed for ${request.docNumber}`,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf04T, { p1: request.docNumber }) ,
       body: [
         vehicleChanged ? `Vehicle: ${prevVehicleLabel} → ${vehicle.vehicleNo} (${vehicle.brandModel})` : null,
         driverChanged ? (newDriver?.name ? `Driver: ${newDriver.name}.` : 'Driver has been updated.') : null,
@@ -2911,8 +2911,8 @@ export class CarsService {
         await this.notifications.notify({
           userId: newDriverUserId,
           type: 'CAR_ASSIGNED',
-          title: `You are the driver for ${request.docNumber}`,
-          body: `${vehicle.vehicleNo} (${vehicle.brandModel}) · ${yangonShort(carReq.startDate)} → ${yangonShort(carReq.endDate)} · pickup ${carReq.pickupLocation ?? '—'} → ${carReq.destination}.${carReq.specialRequest ? ` ⭐ Special: ${carReq.specialRequest}` : ''}`,
+          title:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf05T, { p1: request.docNumber }) ,
+          body:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf06B, { p1: vehicle.vehicleNo, p2: vehicle.brandModel, p3: yangonShort(carReq.startDate), p4: yangonShort(carReq.endDate), p5: carReq.pickupLocation ?? '—', p6: carReq.destination, p7: carReq.specialRequest ? ` ⭐ Special: ${carReq.specialRequest}` : '' }) ,
           link: `/requests/${requestId}`, requestId,
         });
       }
@@ -3302,8 +3302,8 @@ export class CarsService {
     });
     await this.notifications.notify({
       userId: request.requesterId, type: 'CAR_ADMIN_EDITED' as never,
-      title: `Request ${request.docNumber} time changed by Administration`,
-      body: `New schedule: ${yangonShort(start)} → ${yangonShort(end)}.${data.comment ? ` Note: ${data.comment}` : ''}`,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf07T, { p1: request.docNumber }) ,
+      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf08B, { p1: yangonShort(start), p2: yangonShort(end), p3: data.comment ? ` Note: ${data.comment}` : '' }) ,
       link: `/requests/${requestId}`, requestId,
     });
     // the assigned driver holds no AMS account — tell them on Telegram directly
@@ -3782,8 +3782,8 @@ export class CarsService {
     await this.notifications.notify({
       userId: (await this.prisma.requestDocument.findUnique({ where: { id: requestId }, select: { requesterId: true } }))!.requesterId,
       type: 'TRIP_COMPLETED',
-      title: `Trip completed for ${(await this.prisma.requestDocument.findUnique({ where: { id: requestId }, select: { docNumber: true } }))!.docNumber}`,
-      body: `Distance: ${distance} km`,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf09T, { p1: (await this.prisma.requestDocument.findUnique({ where: { id: requestId }, select: { docNumber: true } }))!.docNumber }) ,
+      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf10B, { p1: distance }) ,
       link: `/requests/${requestId}`, requestId,
     });
 
@@ -3947,8 +3947,8 @@ export class CarsService {
     await this.notifications.notify({
       userId: assignment.request.requesterId,
       type: 'TRIP_COMPLETED',
-      title: `Trip completed for ${docNumber}`,
-      body: `Closed by Administration after the return window. Return reading: ${kmTxt}${estimated ? ' (estimated)' : ''}.`,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf11T, { p1: docNumber }) ,
+      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).carsNtf12B, { p1: kmTxt, p2: estimated ? ' (estimated)' : '' }) ,
       link: `/requests/${requestId}`,
       requestId,
     });

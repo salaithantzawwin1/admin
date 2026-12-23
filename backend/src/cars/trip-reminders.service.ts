@@ -74,8 +74,8 @@ export class TripRemindersService {
       await this.notifications.notify({
         userId: trip.request.requesterId,
         type: REMINDER_TYPE,
-        title: `${isSameDay ? 'Today' : 'Tomorrow'}'s trip — ${trip.request.docNumber}`,
-        body: `Vehicle ${trip.vehicle?.vehicleNo ?? ''} (${trip.vehicle?.brandModel ?? ''})${trip.driver ? ` with driver ${trip.driver.name}` : ''} is arranged for your trip starting ${yangonShort(trip.startDate)}.`,
+        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf01T, { p1: isSameDay ? 'Today' : 'Tomorrow', p2: trip.request.docNumber }) ,
+        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf02B, { p1: trip.vehicle?.vehicleNo ?? '', p2: trip.vehicle?.brandModel ?? '', p3: trip.driver ? ` with driver ${trip.driver.name}` : '', p4: yangonShort(trip.startDate) }) ,
         link: `/requests/${trip.requestId}`,
         requestId: trip.requestId,
       });
@@ -222,8 +222,8 @@ export class TripRemindersService {
       const doc = row.request.docNumber;
       await this.notifications.notifyMany(adminIds, {
         type: 'ESCALATED' as never,
-        title: `Odometer not captured — ${doc}`,
-        body: `${row.driver?.name ?? 'The driver'} tapped Ready ${waited} min ago but the dashboard photo + number never arrived, so the trip is not started. ${row.vehicle?.vehicleNo ?? 'The car'} is treated as out on the road and stays reserved. Get the reading, or close the trip manually from the request page.`,
+        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf03T, { p1: doc }) ,
+        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf04B, { p1: row.driver?.name ?? 'The driver', p2: waited, p3: row.vehicle?.vehicleNo ?? 'The car' }) ,
         link: `/requests/${row.requestId}`,
         requestId: row.requestId,
       });
@@ -531,8 +531,8 @@ export class TripRemindersService {
           const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
           await this.notifications.notifyMany(adminIds.filter((id) => id !== a.request.requesterId), {
             type: 'TRIP_COMPLETED' as never,
-            title: `🤖 Auto-closed — ${a.request.docNumber}`,
-            body: `${a.driver?.name ?? 'The driver'} never tapped "🏁 Back at Office" and the window ended, so the ride was closed and ${a.vehicle?.vehicleNo ?? 'the vehicle'} returned to the pool automatically.`,
+            title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf05T, { p1: a.request.docNumber }) ,
+            body:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf06B, { p1: a.driver?.name ?? 'The driver', p2: a.vehicle?.vehicleNo ?? 'the vehicle' }) ,
             link: `/requests/${a.requestId}`,
             requestId: a.requestId,
           });
@@ -567,8 +567,8 @@ export class TripRemindersService {
           const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
           await this.notifications.notifyMany(adminIds.filter((id) => id !== a.request.requesterId), {
             type: 'TRIP_COMPLETED' as never,
-            title: `Window ended — ${a.request.docNumber}`,
-            body: `${a.vehicle?.vehicleNo ?? 'The vehicle'} / ${a.driver?.name ?? 'the driver'} were assigned, but nobody confirmed the trip, so the booking was released and the car returned to the pool. Assign again if the ride still has to happen.`,
+            title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf07T, { p1: a.request.docNumber }) ,
+            body:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf08B, { p1: a.vehicle?.vehicleNo ?? 'The vehicle', p2: a.driver?.name ?? 'the driver' }) ,
             link: `/requests/${a.requestId}`,
             requestId: a.requestId,
           });
@@ -815,7 +815,7 @@ export class TripRemindersService {
           await this.notifications.notify({
             userId: r.request.requesterId,
             type: 'START_PASSED' as never,
-            title: `⏳ Start time passed — ${r.request.docNumber}`,
+            title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf09T, { p1: r.request.docNumber }) ,
             body,
             link: `/requests/${r.request.id}`,
             requestId: r.request.id,
@@ -839,8 +839,8 @@ export class TripRemindersService {
             if (admins.length > 0) {
               await this.notifications.notifyMany(admins, {
                 type: 'ADMIN_UNASSIGNED' as never,
-                title: `🚗 No vehicle assigned — ${r.request.docNumber}`,
-                body: `Approved, but ${when} passed without a car being assigned. Assign a vehicle or cancel it so the requester is not left waiting.`,
+                title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf10T, { p1: r.request.docNumber }) ,
+                body:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf11B, { p1: when }) ,
                 link: '/car-requests',
                 requestId: r.request.id,
               });
@@ -928,7 +928,7 @@ export class TripRemindersService {
           const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
           await this.notifications.notifyMany(adminIds.filter((id) => id !== r.requesterId), {
             type: 'CANCELLED' as never,
-            title: `Closed unserved — ${r.docNumber}`,
+            title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf12T, { p1: r.docNumber }) ,
             body: everAssigned
               ? 'A car and driver were assigned but the driver never confirmed the trip, and the window has now passed — the request was closed.'
               : 'The trip window ended with no vehicle assigned, so the request was closed unserved.',
@@ -1077,8 +1077,8 @@ export class TripRemindersService {
         if (adminIds.length > 0) {
           await this.notifications.notifyMany(adminIds, {
             type: REMINDER_TYPE as never,
-            title: `Odometer missing — ${a.request.docNumber}`,
-            body: `${a.vehicle?.vehicleNo ?? 'The vehicle'}${a.driver?.name ? ` (${a.driver.name})` : ''} has no ${missing.join(' and ')}. Open the car panel, enter the kilo and attach the dashboard photo so the monthly usage stays correct.`,
+            title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf13T, { p1: a.request.docNumber }) ,
+            body:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf14B, { p1: a.vehicle?.vehicleNo ?? 'The vehicle', p2: a.driver?.name ? ` (${a.driver.name})` : '', p3: missing.join(' and ') }) ,
             link: `/requests/${a.request.id}`,
             requestId: a.request.id,
           }).catch(() => undefined);
@@ -1151,9 +1151,10 @@ export class TripRemindersService {
           !(a.estimatedReturnAt && a.estimatedReturnAt > now),
       );
       if (noBack.length === 0 && mileageOpen.length === 0 && held.length === 0) return;
-      const lines: string[] = ['📋 <b>Day-end — trips without "Back at Office"</b>'];
+      const tpl = await resolveDriverTemplates(this.telegram);
+      const lines: string[] = [tpl.digDayTitle];
       if (held.length > 0) {
-        lines.push('', '<b>🏁 Overdue returns — close with the return km:</b>');
+        lines.push('', tpl.digDayHeld);
         for (const a of held) {
           // the date, not just a clock time: a car held since Monday must not
           // read like it ended at 17:30 today
@@ -1163,14 +1164,14 @@ export class TripRemindersService {
         }
       }
       if (noBack.length > 0) {
-        lines.push('', '<b>🤖 Auto-closed (window ended, driver never tapped):</b>');
+        lines.push('', tpl.digDayNoBack);
         for (const a of noBack) lines.push(`• ${escapeHtml(a.request.docNumber)} — ${escapeHtml(a.driver?.name ?? 'no driver')} · ${escapeHtml(a.vehicle?.vehicleNo ?? '—')} · ended ${fmtYgn(a.request.carRequest!.endDate)}`);
       }
       if (mileageOpen.length > 0) {
-        lines.push('', '<b>🧮 Mileage open (trip STARTED — complete the trip form):</b>');
+        lines.push('', tpl.digDayMileage);
         for (const a of mileageOpen) lines.push(`• ${escapeHtml(a.request.docNumber)} — ${escapeHtml(a.driver?.name ?? '—')} · ${escapeHtml(a.vehicle?.vehicleNo ?? '—')}`);
       }
-      lines.push('', '<i>Ask drivers to tap 🏁 Back at Office right when they return and send the return odometer photo + km — the trip closes and the car frees once both are in.</i>');
+      lines.push('', tpl.digDayFooter);
       const text = lines.join('\n');
       const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
       const admins = await this.prisma.user.findMany({
@@ -1268,9 +1269,10 @@ export class TripRemindersService {
         return;
       }
 
-      const lines: string[] = [`🔄 <b>Shift handover — ${escapeHtml(yangonClock(now))}</b>`];
+      const tpl = await resolveDriverTemplates(this.telegram);
+      const lines: string[] = [fillTemplate(tpl.digShiftTitle, { time: escapeHtml(yangonClock(now)) })];
       if (onRoad.length > 0) {
-        lines.push('', `<b>🚗 On the road (${onRoad.length}):</b>`);
+        lines.push('', fillTemplate(tpl.digShiftOnRoad, { n: onRoad.length }));
         for (const a of onRoad) {
           const planned = a.request.carRequest ? yangonClock(new Date(a.request.carRequest.endDate)) : '—';
           const eta = a.estimatedReturnAt ? ` · ⏰ ETA ${yangonClock(new Date(a.estimatedReturnAt))}` : '';
@@ -1278,27 +1280,27 @@ export class TripRemindersService {
         }
       }
       if (delayed.length > 0) {
-        lines.push('', `<b>⏰ Delayed (${delayed.length}) — driver reported a later return:</b>`);
+        lines.push('', fillTemplate(tpl.digShiftDelayed, { n: delayed.length }));
         for (const a of delayed) lines.push(`• ${escapeHtml(a.request.docNumber)} — ETA ${yangonClock(new Date(a.estimatedReturnAt!))} (planned ${yangonClock(new Date(a.request.carRequest!.endDate))})`);
       }
       if (today.length > 0) {
-        lines.push('', `<b>📅 Still to come today (${today.length}):</b>`);
+        lines.push('', fillTemplate(tpl.digShiftToday, { n: today.length }));
         for (const t of today.slice(0, 10)) {
           lines.push(`• ${yangonClock(new Date(t.startDate))} — ${escapeHtml(t.request.docNumber)} · ${escapeHtml(t.vehicle?.vehicleNo ?? '—')}${t.driver ? ` · ${escapeHtml(t.driver.name)}` : ''}`);
         }
         if (today.length > 10) lines.push(`• …and ${today.length - 10} more`);
       }
       if (blocked.length > 0) {
-        lines.push('', `<b>🛠 Blocked vehicles (${blocked.length}):</b>`);
+        lines.push('', fillTemplate(tpl.digShiftBlocked, { n: blocked.length }));
         for (const u of blocked) lines.push(`• ${escapeHtml(u.vehicle?.vehicleNo ?? '—')} — ${escapeHtml(u.reason || 'Unavailable')} · until ${yangonClock(new Date(u.endsAt))}`);
       }
       if (todayKm > 0) {
-        lines.push('', `<b>🛣️ Today's distance (${todayKm.toLocaleString()} km):</b>`);
+        lines.push('', fillTemplate(tpl.digShiftDistance, { km: todayKm.toLocaleString() }));
         for (const [plate, km] of [...kmByVehicle.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10)) {
           lines.push(`• ${escapeHtml(plate)} — ${km.toLocaleString()} km`);
         }
       }
-      lines.push('', (await resolveDriverTemplates(this.telegram)).etaFooterNote);
+      lines.push('', tpl.etaFooterNote);
       const text = lines.join('\n');
       const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
       const admins = await this.prisma.user.findMany({
@@ -1430,10 +1432,11 @@ export class TripRemindersService {
       })
       .sort((a, b) => b.km - a.km);
 
-    const lines: string[] = [`🗓️ <b>Weekly fleet usage — ${escapeHtml(yangonShort(from))} → ${escapeHtml(yangonShort(to))}</b>`];
+    const tpl = await resolveDriverTemplates(this.telegram);
+    const lines: string[] = [fillTemplate(tpl.digWeeklyTitle, { from: escapeHtml(yangonShort(from)), to: escapeHtml(yangonShort(to)) })];
     lines.push(`🛣️ <b>${totalKm.toLocaleString()} km</b> · ⛽ ${Math.round(totalFuel).toLocaleString()} MMK${fleetPerKm ? ` · ${Math.round(fleetPerKm).toLocaleString()} MMK/km` : ''}`);
     if (totalLitres > 0) lines.push(`⛽ ${Math.round(totalLitres).toLocaleString()} L · ${Math.round(totalFuel / totalLitres).toLocaleString()} MMK/L`);
-    lines.push('', '<b>Per vehicle:</b>');
+    lines.push('', tpl.digWeeklyPerVehicle);
     for (const v of perVehicle.slice(0, 20)) {
       const parts = [`${v.km.toLocaleString()} km`];
       if (v.fuel > 0) parts.push(`${Math.round(v.fuel).toLocaleString()} MMK`);
@@ -1443,7 +1446,7 @@ export class TripRemindersService {
     }
     if (perVehicle.length > 20) lines.push(`• …and ${perVehicle.length - 20} more`);
     if (perVehicle.some((v) => v.flagged)) {
-      lines.push('', '<i>⚠️ = more than 30% above the fleet average per km — check the fuel receipts or the odometer entry.</i>');
+      lines.push('', tpl.digWeeklyFlagged);
     }
     const text = lines.join('\n');
 
@@ -1494,8 +1497,8 @@ export class TripRemindersService {
         const sinceServiceKm = v.currentMileage - (v.lastServiceKm as number);
         await this.notifications.notifyMany(userIds, {
           type: 'VEHICLE_SERVICE_DUE' as never,
-          title: `🛠 ${v.vehicleNo} is due for service`,
-          body: `${sinceServiceKm.toLocaleString()} km since the last service (every ${(v.serviceIntervalKm as number).toLocaleString()} km) — book it before the next trip.`,
+          title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf15T, { p1: v.vehicleNo }) ,
+          body:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf16B, { p1: sinceServiceKm.toLocaleString(), p2: (v.serviceIntervalKm as number).toLocaleString() }) ,
           link: '/fleet',
         });
       }
@@ -1591,8 +1594,8 @@ export class TripRemindersService {
           const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
           await this.notifications.notifyMany(adminIds, {
             type: 'ESCALATED' as never,
-            title: `🏁 Trip overdue — ${a.request.docNumber}`,
-            body: `${a.driver?.name ?? 'The driver'} has not tapped "Back at Office" ${overMins} min after the window ended (${when}). Vehicle ${a.vehicle?.vehicleNo ?? '—'} is still reserved${nudgeDriver ? ' — driver was nudged on Telegram' : a.driver?.telegramChatId ? ' — nudges stopped after 24 h, call the driver' : ' — driver has no Telegram, call them'}. Use the request page to complete the trip or release the assignment.`,
+            title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf17T, { p1: a.request.docNumber }) ,
+            body:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf18B, { p1: a.driver?.name ?? 'The driver', p2: overMins, p3: when, p4: a.vehicle?.vehicleNo ?? '—', p5: nudgeDriver ? ' — driver was nudged on Telegram' : a.driver?.telegramChatId ? ' — nudges stopped after 24 h, call the driver' : ' — driver has no Telegram, call them' }) ,
             link: `/requests/${a.requestId}`,
             requestId: a.requestId,
           });
@@ -1623,8 +1626,8 @@ export class TripRemindersService {
         const adminsHeld = await this.permissions.usersWithPermissions(['cars.assign']);
         await this.notifications.notifyMany(adminsHeld, {
           type: 'ESCALATED' as never,
-          title: `🏁 Return overdue — ${a.request.docNumber} (${Math.floor(overMins / 60)}h ${overMins % 60}m)`,
-          body: `${a.driver?.name ?? 'The driver'} has not tapped "Back at Office". ${a.vehicle?.vehicleNo ?? 'The vehicle'} is still held and cannot be assigned. Close the trip manually with the return km from the request page (Cars → request → Odometer / Close trip).`,
+          title:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf19T, { p1: a.request.docNumber, p2: Math.floor(overMins / 60), p3: overMins % 60 }) ,
+          body:  fillTemplate((await resolveDriverTemplates(this.notifications)).tripRemNtf20B, { p1: a.driver?.name ?? 'The driver', p2: a.vehicle?.vehicleNo ?? 'The vehicle' }) ,
           link: `/requests/${a.requestId}`,
           requestId: a.requestId,
         });

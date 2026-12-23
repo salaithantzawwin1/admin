@@ -9,6 +9,7 @@ import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, DRIVER_TEMPLATES_KE
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { YANGON_OFFSET_MS, yangonClock, yangonNow, yangonShort } from '../util/yangon-time';
 
+import { resolveDriverTemplates } from '../settings/driver-templates';
 /**
  * P7 — the two ferry notifications of docs/FERRY_TRIP_PLAN.md §11, wired exactly
  * as §11.2 (stall card + driver reminder + 24 h auto-cancel) and §11.3 (17:40
@@ -313,10 +314,11 @@ export class FerryRemindersService {
         return;
       }
 
-      const lines: string[] = [`🚐 <b>Ferry digest — ${yangonShort(now)}</b>`];
+      const tpl = await this.driverTpl();
+      const lines: string[] = [fillTemplate(tpl.digFerryTitle, { date: yangonShort(now) })];
 
       if (started.length) {
-        lines.push('', `<b>🚀 Started (${started.length})</b>`);
+        lines.push('', fillTemplate(tpl.digFerryStarted, { n: started.length }));
         for (const t of started.slice(0, MAX_LINES)) {
           const outFor = t.status === 'OPEN' ? ` · out ${span(now.getTime() - t.startedAt.getTime())}` : '';
           lines.push(`• ${yangonClock(t.startedAt)} — ${escapeHtml(t.vehicle?.vehicleNo ?? '—')} · ${escapeHtml(t.driver?.name ?? '—')} · ${(t.startOdoKm ?? 0).toLocaleString()} km${outFor}`);
@@ -325,7 +327,7 @@ export class FerryRemindersService {
       }
 
       if (returned.length) {
-        lines.push('', `<b>🏁 Returned (${returned.length})</b>`);
+        lines.push('', fillTemplate(tpl.digFerryReturned, { n: returned.length }));
         for (const t of returned.slice(0, MAX_LINES)) {
           const km = (t.endOdoKm as number) - (t.startOdoKm as number);
           const took = t.endedAt ? span(t.endedAt.getTime() - t.startedAt.getTime()) : '—';
@@ -335,7 +337,7 @@ export class FerryRemindersService {
       }
 
       if (open.length) {
-        lines.push('', `<b>⏳ Still open (${open.length})</b>`);
+        lines.push('', fillTemplate(tpl.digFerryOpen, { n: open.length }));
         for (const t of open.slice(0, MAX_LINES)) {
           const state = t.startOdoKm == null
             ? t.startOdoPhoto
@@ -349,7 +351,7 @@ export class FerryRemindersService {
       }
 
       if (corrected.length) {
-        lines.push('', `<b>✏️ Corrected (${corrected.length})</b>`);
+        lines.push('', fillTemplate(tpl.digFerryCorrected, { n: corrected.length }));
         for (const t of corrected.slice(0, MAX_LINES)) {
           const km = t.startOdoKm != null && t.endOdoKm != null ? `${t.startOdoKm.toLocaleString()} → ${t.endOdoKm.toLocaleString()} km` : 'readings changed';
           lines.push(`• ${escapeHtml(t.vehicle?.vehicleNo ?? '—')} · ${km} — ${escapeHtml(t.correctionNote ?? 'no note')}`);
@@ -358,7 +360,7 @@ export class FerryRemindersService {
       }
 
       if (cancelled.length) {
-        lines.push('', `<b>✖️ Cancelled (${cancelled.length})</b>`);
+        lines.push('', fillTemplate(tpl.digFerryCancelled, { n: cancelled.length }));
         for (const t of cancelled.slice(0, MAX_LINES)) {
           const auto = (t.correctionNote ?? '').startsWith('auto:') ? ' · auto: start never completed' : '';
           lines.push(`• ${escapeHtml(t.vehicle?.vehicleNo ?? '—')} · ${escapeHtml(t.driver?.name ?? '—')} · ${yangonClock(t.startedAt)}${auto}`);
@@ -369,8 +371,8 @@ export class FerryRemindersService {
       const totalKm = returned.reduce((n, t) => n + ((t.endOdoKm as number) - (t.startOdoKm as number)), 0);
       const busiest = countBy(returned, (t) => t.vehicle?.vehicleNo ?? '—');
       const top = busiest.sort((a, b) => b[1] - a[1])[0];
-      lines.push('', `<b>📊 ${returned.length} trip${returned.length === 1 ? '' : 's'} today · ${totalKm.toLocaleString()} km${top ? ` · ${escapeHtml(top[0])} (${top[1]})` : ''}</b>`);
-      lines.push('', (await this.driverTpl()).ferrySummaryFooter);
+      lines.push('', fillTemplate(tpl.digFerrySummary, { count: returned.length, tripWord: returned.length === 1 ? 'trip' : 'trips', km: totalKm.toLocaleString(), top: top ? ` · ${escapeHtml(top[0])} (${top[1]})` : '' }));
+      lines.push('', tpl.ferrySummaryFooter);
 
       const text = lines.join('\n');
       const adminIds = await this.permissions.usersWithPermissions(['ferry.manage']);

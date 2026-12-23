@@ -16,6 +16,8 @@ import { DepartmentHeadsService } from '../org/department-heads.service';
 import { PROCUREMENT_SETTINGS_KEY, parseProcurementSettings } from '../procurement/procurement-settings.service';
 import { EMAIL_CONFIG_KEY, parseEmailConfig } from '../notifications/email-config.service';
 
+import { fillTemplate } from '../settings/odo-reject-templates';
+import { resolveDriverTemplates } from '../settings/driver-templates';
 const DOC_PREFIX: Record<string, string> = {
   GENERIC_REQUEST: 'GEN',
   CAR_REQUEST: 'CAR',
@@ -251,8 +253,8 @@ export class WorkflowService {
     const ids = [...new Set([...staff.map((s) => s.userId), request.requesterId])];
     await this.notifications.notifyMany(ids, {
       type: 'SUBMITTED',
-      title: `Approval fallback — ${request.docNumber}`,
-      body: `${request.title}: ${fallback.reason}.`,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf01T, { p1: request.docNumber }) ,
+      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf02B, { p1: request.title, p2: fallback.reason }) ,
       link: `/requests/${request.id}`,
       requestId: request.id,
     });
@@ -364,8 +366,8 @@ export class WorkflowService {
       if (!parseEmailConfig(row?.value).notifyRequesterOnIntermediate) return;
       await this.notifications.notify({
         userId: request.requesterId, type: 'APPROVED_INTERMEDIATE',
-        title: `Request ${request.docNumber} approved at level ${nextLevel - 1}`,
-        body: `Approved so far — ${request.title} now waits at approval level ${nextLevel}.`,
+        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf03T, { p1: request.docNumber, p2: nextLevel - 1 }) ,
+        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf04B, { p1: request.title, p2: nextLevel }) ,
         link: `/requests/${request.id}`, requestId: request.id,
       });
     } catch (e) {
@@ -1068,8 +1070,8 @@ export class WorkflowService {
       if (isLastLevel) {
         await this.notifications.notify({
           userId: requesterId, type: 'FINAL_APPROVED',
-          title: `Request ${doc.docNumber} approved`,
-          body: 'Approved — Administration department requests need no separate Administration sign-off.',
+          title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf05T, { p1: doc.docNumber }) ,
+          body:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf06B, {  }) ,
           link: `/requests/${requestId}`, requestId,
         });
         const hook = this.finalApproveHooks.get(doc.docType as RequestDocType);
@@ -1205,8 +1207,8 @@ export class WorkflowService {
     if (isLastLevel) {
       await this.notifications.notify({
         userId: request.requesterId, type: 'FINAL_APPROVED',
-        title: `Request ${request.docNumber} approved`,
-        body: 'Your request has been fully approved.',
+        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf07T, { p1: request.docNumber }) ,
+        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf08B, {  }) ,
         link: `/requests/${id}`, requestId: id,
       });
       // module hook (e.g. office supply → stock deduction / fulfillment)
@@ -1327,7 +1329,7 @@ export class WorkflowService {
 
     await this.notifications.notify({
       userId: request.requesterId, type: 'REJECTED',
-      title: `Request ${request.docNumber} rejected`,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf09T, { p1: request.docNumber }) ,
       // P3-8 leak fix: PUBLIC keeps the exact reason text; INTERNAL sends a
       // general body only. The stored internal comment stays audit-only.
       body: visibility === 'INTERNAL'
@@ -1379,7 +1381,7 @@ export class WorkflowService {
 
     await this.notifications.notify({
       userId: request.requesterId, type: 'RETURNED',
-      title: `Request ${request.docNumber} returned`,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf10T, { p1: request.docNumber }) ,
       body: comment || 'Please review and resubmit.',
       link: `/requests/${id}`, requestId: id,
     });
@@ -1440,8 +1442,8 @@ export class WorkflowService {
           if (userId === actor.userId) continue;
           await this.notifications.notify({
             userId, type: 'CANCELLED',
-            title: `Request ${request.docNumber} withdrawn by requester`,
-            body: `${request.title} was cancelled while awaiting approval. Reason: ${cancelReason}`,
+            title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf11T, { p1: request.docNumber }) ,
+            body:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf12B, { p1: request.title, p2: cancelReason }) ,
             link: `/requests/${id}`, requestId: id,
           });
         }
@@ -1513,8 +1515,8 @@ export class WorkflowService {
     if (request.requesterId !== actor.userId) {
       await this.notifications.notify({
         userId: request.requesterId, type: 'CANCELLED',
-        title: `Request ${request.docNumber} cancelled by Administration`,
-        body: `${request.title} was cancelled. Reason: ${cancelReason}`,
+        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf13T, { p1: request.docNumber }) ,
+        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf14B, { p1: request.title, p2: cancelReason }) ,
         link: `/requests/${id}`, requestId: id,
       }).catch(() => undefined);
     }
@@ -1747,8 +1749,8 @@ export class WorkflowService {
       await this.notifyApprovers(request.id, next.level, 'ESCALATED', `Escalated: ${request.docNumber}`, `Pending > ${hours}h at level 1`);
       await this.notifications.notify({
         userId: request.requesterId, type: 'ESCALATED',
-        title: `Request ${request.docNumber} escalated`,
-        body: 'Your request is taking longer than usual and has been escalated.',
+        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf15T, { p1: request.docNumber }) ,
+        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf16B, {  }) ,
         link: `/requests/${request.id}`, requestId: request.id,
       });
     }
@@ -1803,8 +1805,8 @@ export class WorkflowService {
       }
       await this.notifications.notify({
         userId: request.requesterId, type: 'ESCALATED',
-        title: `Urgent request ${request.docNumber} is past its SLA`,
-        body: `Your urgent request has waited more than ${hours}h at level ${request.currentLevel}. ${next ? 'The next approvers have been told.' : 'It is with the last approver.'}`,
+        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf17T, { p1: request.docNumber }) ,
+        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf18B, { p1: hours, p2: request.currentLevel, p3: next ? 'The next approvers have been told.' : 'It is with the last approver.' }) ,
         link: `/requests/${request.id}`, requestId: request.id,
       });
       await this.audit.log({
@@ -1861,8 +1863,8 @@ export class WorkflowService {
       moved++;
       await this.notifications.notify({
         userId: next, type: 'SUBMITTED',
-        title: `Request ${request.docNumber} needs approval`,
-        body: `${hours}h with no decision at the head step — it passed to you as the next head`,
+        title:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf19T, { p1: request.docNumber }) ,
+        body:  fillTemplate((await resolveDriverTemplates(this.notifications)).wfNtf20B, { p1: hours }) ,
         link: `/requests/${request.id}`, requestId: request.id,
       });
       await this.audit.log({

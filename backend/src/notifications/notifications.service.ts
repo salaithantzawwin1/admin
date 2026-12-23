@@ -5,6 +5,7 @@ import { TelegramService } from '../telegram/telegram.service';
 import { EventsService } from '../events/events.service';
 import { NotificationDeliveriesService } from './notification-deliveries.service';
 import { EmailConfigService } from './email-config.service';
+import { resolveDriverTemplates, type DriverTemplates } from '../settings/driver-templates';
 
 /**
  * P3-4 (Req 17 / ND-5): in-app stays the system of record. After the
@@ -27,6 +28,11 @@ export class NotificationsService {
     @Optional() private deliveries?: NotificationDeliveriesService,
     @Optional() private emailConfig?: EmailConfigService,
   ) {}
+
+  /** Wording templates for notifications that are also mirrored to Telegram. */
+  async driverTemplates(): Promise<DriverTemplates> {
+    return resolveDriverTemplates(this.telegram);
+  }
 
   /** Queue the email mirror — best-effort, never fails the caller. */
   private async queueEmail(params: {

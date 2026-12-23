@@ -4,6 +4,8 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { AuditService } from '../audit/audit.service';
 import { Actor } from '../org/org.service';
 
+import { fillTemplate } from '../settings/odo-reject-templates';
+import { resolveDriverTemplates } from '../settings/driver-templates';
 @Injectable()
 export class DelegationsService {
   constructor(
@@ -49,8 +51,8 @@ export class DelegationsService {
     await this.notifications.notify({
       userId: dto.toUserId,
       type: 'DELEGATED',
-      title: 'Approval delegation received',
-      body: `${actor.username} delegated approvals to you from ${startAt.toISOString()} to ${endAt.toISOString()}`,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).delegNtf01T, {  }) ,
+      body:  fillTemplate((await resolveDriverTemplates(this.notifications)).delegNtf02B, { p1: actor.username, p2: startAt.toISOString(), p3: endAt.toISOString() }) ,
     });
 
     await this.audit.log({

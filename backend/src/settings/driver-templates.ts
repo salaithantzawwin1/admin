@@ -409,6 +409,116 @@ export interface DriverTemplates {
   driverBindInUse: string;
   driverBindLinked: string;
   meetDriverCard: string;
+  digDayTitle: string;
+  digDayHeld: string;
+  digDayNoBack: string;
+  digDayMileage: string;
+  digDayFooter: string;
+  digShiftTitle: string;
+  digShiftOnRoad: string;
+  digShiftDelayed: string;
+  digShiftToday: string;
+  digShiftBlocked: string;
+  digShiftDistance: string;
+  digWeeklyTitle: string;
+  digWeeklyPerVehicle: string;
+  digWeeklyFlagged: string;
+  digFerryTitle: string;
+  digFerryStarted: string;
+  digFerryReturned: string;
+  digFerryOpen: string;
+  digFerryCorrected: string;
+  digFerryCancelled: string;
+  digFerrySummary: string;
+  carsNtf01T: string;
+  carsNtf02T: string;
+  carsNtf03B: string;
+  carsNtf04T: string;
+  carsNtf05T: string;
+  carsNtf06B: string;
+  carsNtf07T: string;
+  carsNtf08B: string;
+  carsNtf09T: string;
+  carsNtf10B: string;
+  carsNtf11T: string;
+  carsNtf12B: string;
+  tripRemNtf01T: string;
+  tripRemNtf02B: string;
+  tripRemNtf03T: string;
+  tripRemNtf04B: string;
+  tripRemNtf05T: string;
+  tripRemNtf06B: string;
+  tripRemNtf07T: string;
+  tripRemNtf08B: string;
+  tripRemNtf09T: string;
+  tripRemNtf10T: string;
+  tripRemNtf11B: string;
+  tripRemNtf12T: string;
+  tripRemNtf13T: string;
+  tripRemNtf14B: string;
+  tripRemNtf15T: string;
+  tripRemNtf16B: string;
+  tripRemNtf17T: string;
+  tripRemNtf18B: string;
+  tripRemNtf19T: string;
+  tripRemNtf20B: string;
+  annNtf01T: string;
+  annNtf02T: string;
+  invNtf01T: string;
+  invNtf02B: string;
+  invNtf03T: string;
+  invNtf04B: string;
+  invNtf05T: string;
+  invNtf06B: string;
+  invNtf07T: string;
+  invNtf08B: string;
+  invNtf09T: string;
+  invNtf10B: string;
+  invNtf11T: string;
+  invNtf12B: string;
+  invNtf13T: string;
+  invNtf14B: string;
+  invNtf15T: string;
+  invNtf16T: string;
+  invNtf17T: string;
+  invNtf18B: string;
+  invNtf19T: string;
+  invNtf20B: string;
+  invNtf21T: string;
+  invNtf22B: string;
+  wfNtf01T: string;
+  wfNtf02B: string;
+  wfNtf03T: string;
+  wfNtf04B: string;
+  wfNtf05T: string;
+  wfNtf06B: string;
+  wfNtf07T: string;
+  wfNtf08B: string;
+  wfNtf09T: string;
+  wfNtf10T: string;
+  wfNtf11T: string;
+  wfNtf12B: string;
+  wfNtf13T: string;
+  wfNtf14B: string;
+  wfNtf15T: string;
+  wfNtf16B: string;
+  wfNtf17T: string;
+  wfNtf18B: string;
+  wfNtf19T: string;
+  wfNtf20B: string;
+  procNtf01B: string;
+  procNtf02T: string;
+  procNtf03B: string;
+  procNtf04T: string;
+  procNtf05B: string;
+  poNtf01T: string;
+  poNtf02T: string;
+  poNtf03B: string;
+  poNtf04T: string;
+  fleetNtf01T: string;
+  fleetNtf02B: string;
+  delegNtf01T: string;
+  delegNtf02B: string;
   assignNoPerm: string;
   assignRequestNotFound: string;
   assignAlreadyActive: string;
@@ -1061,6 +1171,116 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   meetApprovedBody: "\"{title}\" on {when} has been approved. Administration is arranging the room.",
   meetInviteTitle: "Meeting invitation — {doc}",
   meetInviteBody: "You are invited to \"{title}\" on {when} ({pax} pax).",
+  carsNtf01T: "Request {p1} updated by Administration",
+  carsNtf02T: "Vehicle assigned to {p1}",
+  carsNtf03B: "{p1} ({p2}) has been assigned for your trip{p3}.{p4}",
+  carsNtf04T: "Assignment changed for {p1}",
+  carsNtf05T: "You are the driver for {p1}",
+  carsNtf06B: "{p1} ({p2}) · {p3} → {p4} · pickup {p5} → {p6}.{p7}",
+  carsNtf07T: "Request {p1} time changed by Administration",
+  carsNtf08B: "New schedule: {p1} → {p2}.{p3}",
+  carsNtf09T: "Trip completed for {p1}",
+  carsNtf10B: "Distance: {p1} km",
+  carsNtf11T: "Trip completed for {p1}",
+  carsNtf12B: "Closed by Administration after the return window. Return reading: {p1}{p2}.",
+  tripRemNtf01T: "{p1}'s trip — {p2}",
+  tripRemNtf02B: "Vehicle {p1} ({p2}){p3} is arranged for your trip starting {p4}.",
+  tripRemNtf03T: "Odometer not captured — {p1}",
+  tripRemNtf04B: "{p1} tapped Ready {p2} min ago but the dashboard photo + number never arrived, so the trip is not started. {p3} is treated as out on the road and stays reserved. Get the reading, or close the trip manually from the request page.",
+  tripRemNtf05T: "🤖 Auto-closed — {p1}",
+  tripRemNtf06B: "{p1} never tapped \"🏁 Back at Office\" and the window ended, so the ride was closed and {p2} returned to the pool automatically.",
+  tripRemNtf07T: "Window ended — {p1}",
+  tripRemNtf08B: "{p1} / {p2} were assigned, but nobody confirmed the trip, so the booking was released and the car returned to the pool. Assign again if the ride still has to happen.",
+  tripRemNtf09T: "⏳ Start time passed — {p1}",
+  tripRemNtf10T: "🚗 No vehicle assigned — {p1}",
+  tripRemNtf11B: "Approved, but {p1} passed without a car being assigned. Assign a vehicle or cancel it so the requester is not left waiting.",
+  tripRemNtf12T: "Closed unserved — {p1}",
+  tripRemNtf13T: "Odometer missing — {p1}",
+  tripRemNtf14B: "{p1}{p2} has no {p3}. Open the car panel, enter the kilo and attach the dashboard photo so the monthly usage stays correct.",
+  tripRemNtf15T: "🛠 {p1} is due for service",
+  tripRemNtf16B: "{p1} km since the last service (every {p2} km) — book it before the next trip.",
+  tripRemNtf17T: "🏁 Trip overdue — {p1}",
+  tripRemNtf18B: "{p1} has not tapped \"Back at Office\" {p2} min after the window ended ({p3}). Vehicle {p4} is still reserved{p5}. Use the request page to complete the trip or release the assignment.",
+  tripRemNtf19T: "🏁 Return overdue — {p1} ({p2}h {p3}m)",
+  tripRemNtf20B: "{p1} has not tapped \"Back at Office\". {p2} is still held and cannot be assigned. Close the trip manually with the return km from the request page (Cars → request → Odometer / Close trip).",
+  annNtf01T: "{p1} — {p2}",
+  annNtf02T: "🔺 Priority raised to {p1} — {p2}",
+  invNtf01T: "Supplies approved — {p1}",
+  invNtf02B: "Administration is preparing your items. You will be told when they are ready to collect.",
+  invNtf03T: "Buying your supplies — {p1}",
+  invNtf04B: "Administration is buying the items. Expected ready to collect: {p1}.",
+  invNtf05T: "Ready to collect — {p1}",
+  invNtf06B: "Your items are ready. Please collect them from the {p1}.",
+  invNtf07T: "Request {p1} — some items are out of stock",
+  invNtf08B: "Short items: {p1}. Administration will restock and fulfill later.",
+  invNtf09T: "Supplies handed over — {p1}",
+  invNtf10B: "The items were handed over and the stock ledger has been updated. Please confirm you received them.",
+  invNtf11T: "Some items issued — {p1}",
+  invNtf12B: "The items we had in stock were handed over. The rest is being bought and we will tell you when it is ready.",
+  invNtf13T: "Collection confirmed — {p1}",
+  invNtf14B: "{p1} confirmed receiving the items.",
+  invNtf15T: "Request {p1} cancelled by Administration",
+  invNtf16T: "Supply request {p1} not fulfilled",
+  invNtf17T: "Low stock — {p1}",
+  invNtf18B: "{p1} has {p2} {p3} free{p4} (threshold {p5}). Suggested restock: {p6} {p7}.",
+  invNtf19T: "Still waiting — {p1}",
+  invNtf20B: "Your items have been ready for {p1} day{p2}. Please collect them from the {p3}.",
+  invNtf21T: "Not collected — {p1}",
+  invNtf22B: "{p1} has not collected the items for {p2} days; they are still on the shelf.",
+  wfNtf01T: "Approval fallback — {p1}",
+  wfNtf02B: "{p1}: {p2}.",
+  wfNtf03T: "Request {p1} approved at level {p2}",
+  wfNtf04B: "Approved so far — {p1} now waits at approval level {p2}.",
+  wfNtf05T: "Request {p1} approved",
+  wfNtf06B: "Approved — Administration department requests need no separate Administration sign-off.",
+  wfNtf07T: "Request {p1} approved",
+  wfNtf08B: "Your request has been fully approved.",
+  wfNtf09T: "Request {p1} rejected",
+  wfNtf10T: "Request {p1} returned",
+  wfNtf11T: "Request {p1} withdrawn by requester",
+  wfNtf12B: "{p1} was cancelled while awaiting approval. Reason: {p2}",
+  wfNtf13T: "Request {p1} cancelled by Administration",
+  wfNtf14B: "{p1} was cancelled. Reason: {p2}",
+  wfNtf15T: "Request {p1} escalated",
+  wfNtf16B: "Your request is taking longer than usual and has been escalated.",
+  wfNtf17T: "Urgent request {p1} is past its SLA",
+  wfNtf18B: "Your urgent request has waited more than {p1}h at level {p2}. {p3}",
+  wfNtf19T: "Request {p1} needs approval",
+  wfNtf20B: "{p1}h with no decision at the head step — it passed to you as the next head",
+  procNtf01B: "{p1}: {p2}. Set the estimates so the approval chain can be chosen.",
+  procNtf02T: "Priced — {p1}",
+  procNtf03B: "Administration set the estimates ({p1} Ks) and sent the request into approval.",
+  procNtf04T: "Category corrected — {p1}",
+  procNtf05B: "Administration corrected the category: {p1}. Reason: {p2}",
+  poNtf01T: "Goods received — {p1}",
+  poNtf02T: "Your items arrived — {p1}",
+  poNtf03B: "The items you requested have arrived — {p1} (PO {p2}) delivered them. Administration will hand them over next.",
+  poNtf04T: "Your request is complete — {p1}",
+  fleetNtf01T: "🗓 Driver absence — {p1}",
+  fleetNtf02B: "{p1} is on leave {p2} on {p3}{p4}.{p5}",
+  delegNtf01T: "Approval delegation received",
+  delegNtf02B: "{p1} delegated approvals to you from {p2} to {p3}",
+  digDayTitle: "📋 <b>Day-end — trips without \"Back at Office\"</b>",
+  digDayHeld: "<b>🏁 Overdue returns — close with the return km:</b>",
+  digDayNoBack: "<b>🤖 Auto-closed (window ended, driver never tapped):</b>",
+  digDayMileage: "<b>🧮 Mileage open (trip STARTED — complete the trip form):</b>",
+  digDayFooter: "<i>Ask drivers to tap 🏁 Back at Office right when they return and send the return odometer photo + km — the trip closes and the car frees once both are in.</i>",
+  digShiftTitle: "🔄 <b>Shift handover — {time}</b>",
+  digShiftOnRoad: "<b>🚗 On the road ({n}):</b>",
+  digShiftDelayed: "<b>⏰ Delayed ({n}) — driver reported a later return:</b>",
+  digShiftToday: "<b>📅 Still to come today ({n}):</b>",
+  digShiftBlocked: "<b>🛠 Blocked vehicles ({n}):</b>",
+  digShiftDistance: "<b>🛣️ Today's distance ({km} km):</b>",
+  digWeeklyTitle: "🗓️ <b>Weekly fleet usage — {from} → {to}</b>",
+  digWeeklyPerVehicle: "<b>Per vehicle:</b>",
+  digWeeklyFlagged: "<i>⚠️ = more than 30% above the fleet average per km — check the fuel receipts or the odometer entry.</i>",
+  digFerryTitle: "🚐 <b>Ferry digest — {date}</b>",
+  digFerryStarted: "<b>🚀 Started ({n})</b>",
+  digFerryReturned: "<b>🏁 Returned ({n})</b>",
+  digFerryOpen: "<b>⏳ Still open ({n})</b>",
+  digFerryCorrected: "<b>✏️ Corrected ({n})</b>",
+  digFerryCancelled: "<b>✖️ Cancelled ({n})</b>",
+  digFerrySummary: "<b>📊 {count} {tripWord} today · {km} km{top}</b>",
 };
 
 /** One optional template field: only a non-empty string overrides the current text. */

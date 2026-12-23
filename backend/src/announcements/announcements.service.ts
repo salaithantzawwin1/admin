@@ -525,7 +525,7 @@ export class AnnouncementsService {
     const notifBody = htmlToText(a.content).slice(0, 300) || a.title;
     await this.notifications.notifyMany(userIds, {
       type: 'ANNOUNCEMENT',
-      title: `${a.priority === 'NORMAL' ? 'Announcement' : a.priority} — ${a.title}`,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).annNtf01T, { p1: a.priority === 'NORMAL' ? 'Announcement' : a.priority, p2: a.title }) ,
       // Telegram/notification channels take plain text — strip the rich-text markup
       body: notifBody,
       link: '/announcements',
@@ -1074,7 +1074,7 @@ export class AnnouncementsService {
     const body = htmlToText(a.content).slice(0, 300) || a.title;
     await this.notifications.notifyMany(pending, {
       type: 'ANNOUNCEMENT',
-      title: `🔺 Priority raised to ${a.priority} — ${a.title}`,
+      title:  fillTemplate((await resolveDriverTemplates(this.notifications)).annNtf02T, { p1: a.priority, p2: a.title }) ,
       body,
       link: '/announcements',
       // the card below is the Telegram message (F9)
