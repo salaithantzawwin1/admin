@@ -13,6 +13,7 @@
  * Run:  cd backend && node -r ts-node/register/transpile-only test/ferry-eligibility.test.ts
  */
 const assert = require('assert');
+const { listFerryFreeCars, releaseFerryVehicle } = require('../src/cars/ferry-availability.util');
 const { Prisma } = require('@prisma/client');
 
 let passed = 0;
@@ -205,7 +206,7 @@ async function main() {
     w.vehicle('v4', { status: 'AVAILABLE' });
     w.trip({ vehicleId: 'v4', driverId: 'd9', status: 'OPEN' });
 
-    const rows = await (w.bot as any).freeCars();
+    const rows = await listFerryFreeCars(w.prisma);
     assert.deepStrictEqual(rows.map((r: any) => r.id), ['v1'], 'only the free, in-service car');
   });
 
@@ -261,7 +262,7 @@ async function main() {
     w.vehicle('v1', { status: 'IN_USE' });
     w.bookings.push({ requestId: 'r1', vehicleId: 'v1', endDate: new Date(Date.now() + 3 * 3600_000) });
 
-    await (w.svc as any).releaseVehicle('v1');
+    await releaseFerryVehicle(w.prisma, 'v1');
     assert.strictEqual(w.vehicles[0].status, 'IN_USE', 'still committed to the 15:00 trip');
   });
 
@@ -269,7 +270,7 @@ async function main() {
     const w = makeWorld();
     w.vehicle('v1', { status: 'IN_USE' });
 
-    await (w.svc as any).releaseVehicle('v1');
+    await releaseFerryVehicle(w.prisma, 'v1');
     assert.strictEqual(w.vehicles[0].status, 'AVAILABLE');
   });
 

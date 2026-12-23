@@ -20,6 +20,7 @@
 const assert = require('assert');
 const { AnnouncementsService } = require('../src/announcements/announcements.service');
 const { TelegramService } = require('../src/telegram/telegram.service');
+const { bindTelegramApi, withTelegramConfig } = require('./telegram-harness');
 
 let passed = 0;
 const failures: string[] = [];
@@ -36,16 +37,15 @@ function test(name: string, fn: () => void | Promise<void>) {
     });
 }
 
-/** TelegramService with `call()` stubbed — no token, no fetch, no polling. */
+/** TelegramService bound to the fake Bot API (no network, no polling). */
 function telegramWithCall(result: unknown) {
   const prisma: any = { systemSetting: { findUnique: async () => ({ value: 'https://ams.example' }) } };
+  withTelegramConfig(prisma);
   const svc: any = new TelegramService(prisma, {} as any, {} as any, {} as any);
+  svc.invalidateConfig();
   const calls: any[] = [];
-  svc.call = async (method: string, payload: any) => {
-    calls.push({ method, payload });
-    return result;
-  };
-  return { svc, calls };
+  const api = bindTelegramApi(svc, calls, { respond: () => result });
+  return { svc, calls, restore: api.restore };
 }
 
 const CARD = {
@@ -114,23 +114,35 @@ async function main() {
   console.log('announcement chat sends');
 
   await test('sendAnnouncementCard returns the message id Telegram assigned', async () => {
-    const { svc, calls } = telegramWithCall({ message_id: 42, chat: { id: 4242 } });
-    const res = await svc.sendAnnouncementCard('4242', CARD, 'body');
-    assert.deepStrictEqual(res, { message_id: 42 }, 'id comes straight back');
-    assert.strictEqual(calls[0].method, 'sendMessage');
-    assert.strictEqual(calls[0].payload.chat_id, '4242');
-    assert.ok(calls[0].payload.reply_markup.inline_keyboard[0][0].callback_data === `anack:${CARD.id}`, 'ack button kept');
+    const { svc, calls, restore } = telegramWithCall({ message_id: 42, chat: { id: 4242 } });
+    try {
+      const res = await svc.sendAnnouncementCard('4242', CARD, 'body');
+      assert.deepStrictEqual(res, { message_id: 42 }, 'id comes straight back');
+      assert.strictEqual(calls[0].method, 'sendMessage');
+      assert.strictEqual(calls[0].payload.chat_id, '4242');
+      assert.ok(calls[0].payload.reply_markup.inline_keyboard[0][0].callback_data === `anack:${CARD.id}`, 'ack button kept');
+    } finally {
+      restore();
+    }
   });
 
   await test('sendAnnouncementCard returns null when the send failed', async () => {
-    const { svc } = telegramWithCall(null);
-    const res = await svc.sendAnnouncementCard('4242', CARD, 'body');
-    assert.strictEqual(res, null, 'no id invented for a message that never went out');
+    const { svc, restore } = telegramWithCall(null);
+    try {
+      const res = await svc.sendAnnouncementCard('4242', CARD, 'body');
+      assert.strictEqual(res, null, 'no id invented for a message that never went out');
+    } finally {
+      restore();
+    }
   });
 
   await test('sendAnnouncementCard tolerates a reply without message_id', async () => {
-    const { svc } = telegramWithCall({ chat: { id: 4242 } });
-    assert.strictEqual(await svc.sendAnnouncementCard('4242', CARD, 'body'), null);
+    const { svc, restore } = telegramWithCall({ chat: { id: 4242 } });
+    try {
+      assert.strictEqual(await svc.sendAnnouncementCard('4242', CARD, 'body'), null);
+    } finally {
+      restore();
+    }
   });
 
   await test('a successful fan-out records the card and album ids for that chat', async () => {

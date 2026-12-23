@@ -9,6 +9,7 @@
  * Run:  cd backend && node -r ts-node/register/transpile-only test/telegram-odometer-pending.test.ts
  */
 process.env.UPLOAD_PATH = require('os').tmpdir() + '/ams-odo-pending-' + process.pid;
+process.env.CLAMAV_ENABLED = 'false';
 
 const assert = require('assert');
 const fs = require('fs');
@@ -30,6 +31,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 }
 
 const { TelegramService } = require('../src/telegram/telegram.service');
+const { bindTelegramApi, callbackUpdate, dispatchUpdate, flush, messageUpdate, photoUpdate: buildPhotoUpdate, withTelegramConfig } = require('./telegram-harness');
 
 const CHAT = '4242';
 const ASSIGN = 'as-77';
@@ -65,6 +67,7 @@ function build(seed: Record<string, unknown> = {}) {
       },
     },
   };
+  withTelegramConfig(prisma);
   const svc: any = new TelegramService(prisma, {} as any, { usersWithPermissions: async () => [] } as any, {} as any);
   svc.inbound = {
     capture: async () => ({ id: 'row-1', announcementId: null }),
@@ -72,32 +75,20 @@ function build(seed: Record<string, unknown> = {}) {
       marks.push([id, by]);
     },
   };
-  svc.config = async () => ({ token: 'test-token', enabled: true });
-  svc.call = async (method: string, payload: any) => {
-    calls.push({ method, payload });
-    return { file_path: 'photos/odo.jpg', message_id: 1 };
-  };
+  bindTelegramApi(svc, calls);
   svc.odoRef = {
     capture: async (assignmentId: string, data: any, actor: any) => {
       captures.push({ assignmentId, ...data, actor });
     },
   };
-  const realFetch = global.fetch;
-  global.fetch = (async () => ({ ok: true, arrayBuffer: async () => Buffer.from('jpeg-bytes') })) as any;
   return {
     svc, row, updates, captures, calls, marks,
     replies: () => calls.filter((c) => c.method === 'sendMessage').map((c) => String(c.payload?.text ?? '')),
-    restore: () => {
-      global.fetch = realFetch;
-    },
+    restore: () => {},
   };
 }
 
-const photoUpdate = {
-  update_id: 1,
-  message: { message_id: 71, chat: { id: Number(CHAT) }, photo: [{ file_id: 'file-9', file_size: 900 }] },
-};
-const textUpdate = (text: string) => ({ update_id: 2, message: { message_id: 72, chat: { id: Number(CHAT) }, text } });
+const photoUpdate = buildPhotoUpdate(CHAT, 'file-9', undefined, { message_id: 71 });
 
 async function main() {
   console.log('telegram odometer pending capture');
@@ -105,8 +96,9 @@ async function main() {
   await test('a photo is written to disk and recorded on the assignment', async () => {
     const h = build();
     try {
-      h.svc.pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'BACK', at: Date.now() });
-      await h.svc.handleUpdate(photoUpdate);
+      h.svc.armOdo(CHAT, ASSIGN, 'BACK');
+      await flush();
+      await dispatchUpdate(h.svc, photoUpdate);
       const files = fs.existsSync(PENDING_DIR) ? fs.readdirSync(PENDING_DIR) : [];
       assert.ok(files.some((f: string) => f === h.row.pendingOdoPhoto), 'the file is on disk, not only in memory');
       assert.match(String(h.row.pendingOdoPhoto), /\.jpg$/);
@@ -122,9 +114,10 @@ async function main() {
   await test('a number sent as the photo caption is recorded with the photo, no re-ask', async () => {
     const h = build();
     try {
-      h.svc.pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'BACK', at: Date.now() });
+      h.svc.armOdo(CHAT, ASSIGN, 'BACK');
+      await flush();
       const caption = { ...photoUpdate, message: { ...photoUpdate.message, caption: '341,363' } };
-      await h.svc.handleUpdate(caption);
+      await dispatchUpdate(h.svc, caption);
       assert.strictEqual(h.captures.length, 1, 'caption + photo is one complete reading');
       assert.strictEqual(h.captures[0].km, 341363);
       assert.strictEqual(h.captures[0].stage, 'BACK');
@@ -140,12 +133,13 @@ async function main() {
   await test('photo alone, then the number as its own message, still records (no caption needed)', async () => {
     const h = build();
     try {
-      h.svc.pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'READY', at: Date.now() });
-      await h.svc.handleUpdate(photoUpdate);
+      h.svc.armOdo(CHAT, ASSIGN, 'READY');
+      await flush();
+      await dispatchUpdate(h.svc, photoUpdate);
       assert.strictEqual(h.captures.length, 0, 'the photo alone records nothing yet');
       assert.ok(h.replies().some((t) => /ဂဏန်း/.test(t)), 'the number is asked for');
 
-      await h.svc.handleUpdate(textUpdate('341,363'));
+      await dispatchUpdate(h.svc, messageUpdate(CHAT, '341,363', { message_id: 72 }));
       assert.strictEqual(h.captures.length, 1, 'the follow-up text completes the capture');
       assert.strictEqual(h.captures[0].km, 341363);
       assert.strictEqual(h.captures[0].stage, 'READY');
@@ -159,9 +153,10 @@ async function main() {
   await test('a caption that is not a bare number still asks (a note must not become a reading)', async () => {
     const h = build();
     try {
-      h.svc.pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'BACK', at: Date.now() });
+      h.svc.armOdo(CHAT, ASSIGN, 'BACK');
+      await flush();
       const caption = { ...photoUpdate, message: { ...photoUpdate.message, caption: '341363 km ပါ' } };
-      await h.svc.handleUpdate(caption);
+      await dispatchUpdate(h.svc, caption);
       assert.strictEqual(h.captures.length, 0);
       assert.strictEqual(h.row.pendingOdoKm, null);
       assert.ok(h.replies().some((t) => /ဂဏန်း/.test(t)), 'the driver is asked for a clean number');
@@ -173,14 +168,15 @@ async function main() {
   await test('a number typed before the photo is kept and confirmed, never auto-recorded', async () => {
     const h = build();
     try {
-      h.svc.pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'BACK', at: Date.now() });
-      await h.svc.handleUpdate(textUpdate('341363'));
+      h.svc.armOdo(CHAT, ASSIGN, 'BACK');
+      await flush();
+      await dispatchUpdate(h.svc, messageUpdate(CHAT, '341363', { message_id: 72 }));
       assert.strictEqual(h.row.pendingOdoKm, 341363, 'the number is stored, not discarded');
       assert.strictEqual(h.captures.length, 0, 'nothing is recorded without the photo');
       assert.ok(h.replies().some((t) => /မှတ်ထားပါတယ်/.test(t)));
 
       // the photo arrives afterwards → a confirmation card, still no capture
-      await h.svc.handleUpdate(photoUpdate);
+      await dispatchUpdate(h.svc, photoUpdate);
       const card = h.calls.find((c) => c.payload?.reply_markup);
       assert.ok(card, 'a confirm card is sent');
       const buttons = card.payload.reply_markup.inline_keyboard.flat().map((b: any) => b.callback_data);
@@ -188,7 +184,7 @@ async function main() {
       assert.strictEqual(h.captures.length, 0, 'the pairing is the driver\'s call');
 
       // tapping ✓ records it and clears the pending row
-      await h.svc.handleOdoCallback(`odo:ok:${ASSIGN}`, CHAT, 'cb-1');
+      await dispatchUpdate(h.svc, callbackUpdate(CHAT, `odo:ok:${ASSIGN}`, 'cb-1', 71));
       assert.strictEqual(h.captures.length, 1);
       assert.strictEqual(h.captures[0].km, 341363);
       assert.strictEqual(h.captures[0].stage, 'BACK');
@@ -211,7 +207,7 @@ async function main() {
       h.row.pendingOdoPhoto = name;
       h.row.pendingOdoAt = new Date(Date.now() - 60_000);
 
-      await h.svc.handleUpdate(textUpdate('341363')); // fresh process: the map is empty
+      await dispatchUpdate(h.svc, messageUpdate(CHAT, '341363', { message_id: 72 })); // fresh process: the map is empty
       assert.strictEqual(h.captures.length, 1, 'the number is recorded against the kept photo');
       assert.strictEqual(h.captures[0].km, 341363);
       assert.strictEqual(h.row.pendingOdoStage, null, 'and the pending row is cleared');
@@ -227,7 +223,7 @@ async function main() {
       pendingOdoAt: new Date(Date.now() - 25 * 3600_000),
     });
     try {
-      await h.svc.handleUpdate(textUpdate('341363'));
+      await dispatchUpdate(h.svc, messageUpdate(CHAT, '341363', { message_id: 72 }));
       assert.strictEqual(h.captures.length, 0, 'a stale capture never swallows a message');
     } finally {
       h.restore();

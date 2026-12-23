@@ -28,6 +28,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 process.env.UPLOAD_PATH = require('os').tmpdir() + '/ams-requester-late-' + process.pid;
 
 const { TelegramService } = require('../src/telegram/telegram.service');
+const { bindTelegramApi, callbackUpdate, dispatchUpdate, withTelegramConfig } = require('./telegram-harness');
 
 const DRIVER_CHAT = '4242';
 const REQ_CHAT = '9191';
@@ -113,30 +114,19 @@ function build(row: Row = assignmentRow(), opts: { adminIds?: string[] } = {}) {
     systemSetting: { findMany: async () => [], findUnique: async () => null },
   };
   const permissions = { usersWithPermissions: async () => opts.adminIds ?? ['adm-1'] };
+  withTelegramConfig(prisma);
   const svc: any = new TelegramService(
     prisma,
-    { log: async () => undefined } as any,
+    { log: async (e: Row) => audits.push(e) } as any,
     permissions as any,
     { publish: () => undefined } as any,
   );
-  svc.audit = { log: async (e: Row) => audits.push(e) };
-  svc.call = async (method: string, payload: Row) => {
-    calls.push({ method, ...payload });
-    return method === 'sendMessage' ? { message_id: 555 } : true;
-  };
+  bindTelegramApi(svc, calls, { respond: (method: string) => (method === 'sendMessage' ? { message_id: 555 } : true) });
   return { svc, calls, audits, notes, created, writes, writeArgs };
 }
 
 const tap = (svc: any, data: string, from: string, messageId = 900) =>
-  svc.handleUpdate({
-    update_id: 1,
-    callback_query: {
-      id: `cb-${data}`,
-      data,
-      from: { id: Number(from) },
-      message: { message_id: messageId, chat: { id: Number(from) } },
-    },
-  });
+  dispatchUpdate(svc, callbackUpdate(from, data, `cb-${data}`, messageId));
 
 (async () => {
   console.log('telegram-requester-late');
@@ -183,9 +173,9 @@ const tap = (svc: any, data: string, from: string, messageId = 900) =>
   });
 
   await test('Ready puts ⏰ 15/30 buttons on the requester’s ready message', async () => {
-    const row = assignmentRow();
+    const row = assignmentRow({ driverArrivedAt: null, requesterEtaCardSentAt: new Date() });
     const { svc, calls, created, notes } = build(row);
-    await svc.notifyStage(row, 'arrived');
+    await svc.manualAck(ASSIGN, 'arrived', { userId: 'u-1', username: 'admin' });
 
     const toReq = calls.filter((c) => c.method === 'sendMessage' && String(c.chat_id) === REQ_CHAT);
     assert.strictEqual(toReq.length, 1, 'exactly one ready message (no mirror duplicate)');
@@ -373,12 +363,12 @@ const tap = (svc: any, data: string, from: string, messageId = 900) =>
   });
 
   await test('the Ready tap sends no requester card — the accepted odometer sends it once', async () => {
-    const armed = assignmentRow({ driverArrivedAt: null, startOdoKm: null, pendingOdoStage: 'READY' });
+    const armed = assignmentRow({ driverArrivedAt: null, startOdoKm: null, pendingOdoStage: 'READY', requesterEtaCardSentAt: new Date() });
     const { svc, calls } = build(armed);
-    await svc.askOdometer(ASSIGN, 'READY'); // the tap arms the capture only
+    await dispatchUpdate(svc, callbackUpdate(DRIVER_CHAT, `vehconfirm:yes:${ASSIGN}:READY`, 'cb-veh', 777)); // the tap arms the capture only
     const before = calls.filter((c) => c.method === 'sendMessage' && String(c.chat_id) === REQ_CHAT);
     assert.strictEqual(before.length, 0, 'no ready card before the start odometer is accepted');
-    await svc.notifyStage(assignmentRow(), 'arrived'); // the kilo gate completes
+    await svc.finishKiloGate(ASSIGN, 'READY'); // the kilo gate completes
     const toReq = calls.filter((c) => c.method === 'sendMessage' && String(c.chat_id) === REQ_CHAT);
     assert.strictEqual(toReq.length, 1, 'one card when the start odometer is accepted');
     const datas = toReq[0].reply_markup.inline_keyboard.flat().map((b: Row) => b.callback_data);

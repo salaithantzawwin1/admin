@@ -70,6 +70,7 @@ function makePrisma(over: { doc?: any; workflow?: any } = {}) {
       findUnique: async () => ({ id: 'pr-1', items: [{ quantity: 1, estimatedUnitPrice: 90000 }] }),
       update: async () => ({}),
     },
+    purchaseRequestItem: { findMany: async () => [] },
     approvalAction: { create: async (a: any) => { calls.actions.push(a.data); return a.data; } },
     userRole: {
       // role names of the requester (auto-sign check) vs the staff fan-out

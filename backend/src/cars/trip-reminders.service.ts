@@ -5,6 +5,7 @@ import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.module';
 import { KILO_NUDGE_AFTER_MS, ODO_FILE_NAME, ODO_FILE_TTL_MS, ODO_PENDING_DIR, ODO_REJECTED_TTL_MS, odoPath } from './odometer-files';
 import { isHeldRide, isOutOnRoad, liveRideWhere } from './overdue.util';
+import { pruneOrphanSharedGroups, renormalizeVehicleStatuses } from './janitor.util';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { resolveDriverTemplates } from '../settings/driver-templates';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -709,66 +710,11 @@ export class TripRemindersService {
    * and any other DB-status reader see the truth. Never throws.
    */
   private async renormalizeVehicleStatuses() {
-    try {
-      const now = new Date();
-      const inUse = await this.prisma.vehicle.findMany({
-        where: { status: 'IN_USE' },
-        select: {
-          id: true, vehicleNo: true,
-          carRequests: { where: { request: { status: { in: ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'] as never } } }, select: { startDate: true, endDate: true } },
-          // a held ride is live too: releasedAt/back/return are all empty and the
-          // sweep already excluded a STARTED trip, so without the ride-evidence
-          // arm this self-heal would free the held car every 30 minutes (and log
-          // a VEHICLE_AUTO_FREED for it). The predicate is imported, not copied:
-          // the armed READY capture (P1-1) has to arrive here with the rest.
-          assignments: {
-            where: liveRideWhere,
-            select: { id: true },
-          },
-        },
-      });
-      for (const v of inUse) {
-        const hasLive = v.carRequests.some((b) => new Date(b.endDate) >= now) || v.assignments.length > 0;
-        if (!hasLive) {
-          await this.prisma.vehicle.update({ where: { id: v.id }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
-          await this.prisma.auditLog.create({
-            data: { action: 'VEHICLE_AUTO_FREED', module: 'CARS', recordId: v.id, newValue: { reason: 'Status said IN_USE with no live booking/trip — renormalized by janitor cron' } },
-          }).catch(() => undefined);
-          this.logger.log(`renormalized vehicle ${v.vehicleNo} IN_USE → AVAILABLE (no live booking/trip)`);
-        }
-      }
-    } catch (e) {
-      this.logger.warn(`renormalizeVehicleStatuses failed: ${(e as Error).message}`);
-    }
+    await renormalizeVehicleStatuses(this.prisma, this.logger);
   }
 
-  /**
-   * Self-heal for shared-trip stamps: a group is a GROUP of requests riding one
-   * car+driver, so a stamp left on a single row is meaningless. CarService prunes
-   * its own groups inside the release/cancel/reassign transaction; this sweep
-   * covers what those paths (or older data) could not — every group whose member
-   * count dropped to one loses its stamp, so the panel stops badging a plain
-   * booking as shared and overlaps() stops handing it group exemptions.
-   */
   private async pruneOrphanSharedGroups() {
-    try {
-      const groups = await this.prisma.carRequest.groupBy({
-        by: ['sharedTripId'],
-        where: { sharedTripId: { not: null } },
-        _count: { _all: true },
-      });
-      const lone = groups
-        .filter((g) => g._count._all === 1 && g.sharedTripId)
-        .map((g) => g.sharedTripId as string);
-      if (lone.length === 0) return;
-      const cleared = await this.prisma.carRequest.updateMany({
-        where: { sharedTripId: { in: lone } },
-        data: { sharedTripId: null },
-      });
-      this.logger.log(`cleared ${cleared.count} orphaned shared-trip stamp(s) (group left with one member)`);
-    } catch (e) {
-      this.logger.warn(`pruneOrphanSharedGroups failed: ${(e as Error).message}`);
-    }
+    await pruneOrphanSharedGroups(this.prisma, this.logger);
   }
 
   /**

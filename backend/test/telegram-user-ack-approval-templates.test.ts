@@ -29,6 +29,7 @@ process.env.UPLOAD_PATH = require('os').tmpdir() + '/ams-user-ack-' + process.pi
 
 const { TelegramService } = require('../src/telegram/telegram.service');
 const { TelegramCarActionsService } = require('../src/cars/telegram-car-actions.service');
+const { bindTelegramApi, dispatchUpdate, withTelegramConfig } = require('./telegram-harness');
 const { DEFAULT_DRIVER_TEMPLATES, DRIVER_TEMPLATES_KEY } = require('../src/settings/driver-templates');
 
 type Row = Record<string, any>;
@@ -117,23 +118,20 @@ function buildTg(over: { userFindFirst?: (args: Row) => any; driverFindFirst?: a
     requestDocument: { findUnique: async () => over.requestDoc ?? null },
     $transaction: async (arg: any) => (typeof arg === 'function' ? arg(prisma) : Promise.all(arg)),
   };
+  withTelegramConfig(prisma);
   const svc: any = new TelegramService(
     prisma,
-    { log: async () => undefined } as any,
+    { log: async (e: Row) => audits.push(e) } as any,
     { usersWithPermissions: async () => [] } as any,
     { publish: () => undefined } as any,
   );
-  svc.audit = { log: async (e: Row) => audits.push(e) };
-  svc.call = async (method: string, payload: Row) => {
-    calls.push({ method, ...payload });
-    return method === 'sendMessage' ? { message_id: 555 } : true;
-  };
+  bindTelegramApi(svc, calls, { respond: (method: string) => (method === 'sendMessage' ? { message_id: 555 } : true) });
   svc.resendActiveAssignments = async () => undefined;
   return { svc, calls, audits };
 }
 
 const startMsg = (svc: any, text: string) =>
-  svc.handleUpdate({ update_id: 1, message: { message_id: 1, chat: { id: Number(CHAT) }, from: { id: Number(CHAT) }, text } });
+  dispatchUpdate(svc, { update_id: 1, message: { message_id: 1, chat: { id: Number(CHAT) }, from: { id: Number(CHAT) }, text } });
 
 const sentTo = (calls: Row[]) => calls.filter((c) => c.method === 'sendMessage' && String(c.chat_id) === CHAT);
 
@@ -220,7 +218,7 @@ const sentTo = (calls: Row[]) => calls.filter((c) => c.method === 'sendMessage' 
       userFindFirst: () => ({ id: 'u1', fullName: 'Daw Hla' }),
       announcement: { id: 'ann-1', code: 'ANN-1', title: 't', requiresAck: true, status: 'PUBLISHED' },
     });
-    await a.svc.handleUpdate({
+    await dispatchUpdate(a.svc, {
       update_id: 1,
       callback_query: { id: 'cb1', data: 'anack:ann-1', from: { id: Number(CHAT) }, message: { message_id: 900, chat: { id: Number(CHAT) } } },
     });
@@ -231,11 +229,11 @@ const sentTo = (calls: Row[]) => calls.filter((c) => c.method === 'sendMessage' 
 
   await test('announcement ack: unlinked / closed / already acked toasts use Admin text', async () => {
     const unlinked = buildTg({ userFindFirst: () => null });
-    await unlinked.svc.handleUpdate({ update_id: 1, callback_query: { id: 'c0', data: 'anack:a', from: { id: Number(CHAT) } } });
+    await dispatchUpdate(unlinked.svc, { update_id: 1, callback_query: { id: 'c0', data: 'anack:a', from: { id: Number(CHAT) } } });
     assert.strictEqual(unlinked.calls.find((c) => c.method === 'answerCallbackQuery')?.text, CUSTOM.ackNotLinked);
 
     const closed = buildTg({ userFindFirst: () => ({ id: 'u1', fullName: 'D' }), announcement: { id: 'a', status: 'DRAFT', requiresAck: true } });
-    await closed.svc.handleUpdate({ update_id: 1, callback_query: { id: 'c1', data: 'anack:a', from: { id: Number(CHAT) } } });
+    await dispatchUpdate(closed.svc, { update_id: 1, callback_query: { id: 'c1', data: 'anack:a', from: { id: Number(CHAT) } } });
     assert.strictEqual(closed.calls.find((c) => c.method === 'answerCallbackQuery')?.text, CUSTOM.ackClosed);
 
     const already = buildTg({
@@ -243,7 +241,7 @@ const sentTo = (calls: Row[]) => calls.filter((c) => c.method === 'sendMessage' 
       announcement: { id: 'a', status: 'PUBLISHED', requiresAck: true },
       read: { ackAt: new Date() },
     });
-    await already.svc.handleUpdate({ update_id: 1, callback_query: { id: 'c2', data: 'anack:a', from: { id: Number(CHAT) } } });
+    await dispatchUpdate(already.svc, { update_id: 1, callback_query: { id: 'c2', data: 'anack:a', from: { id: Number(CHAT) } } });
     assert.strictEqual(already.calls.find((c) => c.method === 'answerCallbackQuery')?.text, CUSTOM.ackAlready);
   });
 
@@ -286,7 +284,8 @@ const sentTo = (calls: Row[]) => calls.filter((c) => c.method === 'sendMessage' 
       telegram,
       { forUser: async () => over.perm ?? ['cars.assign'] },
     );
-    return { svc, calls, prisma };
+    svc.wire();
+    return { svc, calls, prisma, telegram };
   }
 
   await test('approval card: offer uses Admin card template and button labels', async () => {
@@ -319,13 +318,13 @@ const sentTo = (calls: Row[]) => calls.filter((c) => c.method === 'sendMessage' 
     await a.svc.handleAction('wfa:rej:req-1', 'adm-1', 'cb-rej');
     assert.strictEqual(a.calls.find((c) => c.method === 'sendRaw')?.text, 'C-REJPROMPT CAR-202612-0001');
     assert.strictEqual(a.calls.find((c) => c.method === 'answer')?.text, CUSTOM.approvalRejectPromptToast);
-    await a.svc.handleRejectText('Not needed', 'adm-1');
+    await a.telegram.rejects.handleText('Not needed', 'adm-1');
     const outcome = a.calls.filter((c) => c.method === 'sendRaw').pop();
     assert(outcome.text.startsWith('C-REJECTED CAR-202612-0001 | Not needed | admin | '), 'custom rejected card: ' + outcome.text);
 
     const b = buildCar();
     await b.svc.handleAction('wfa:rej:req-1', 'adm-1', 'cb-rej2');
-    await b.svc.handleRejectText('/cancel', 'adm-1');
+    await b.telegram.rejects.handleText('/cancel', 'adm-1');
     assert.strictEqual(b.calls.filter((c) => c.method === 'sendRaw').pop()?.text, 'C-REJCANCELLED CAR-202612-0001');
   });
 

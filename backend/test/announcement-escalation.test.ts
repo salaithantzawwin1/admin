@@ -99,12 +99,18 @@ function makeService(opts: {
     },
     announcementChatSend: { createMany: async () => ({ count: 0 }) },
     $queryRaw: async () => [],
+    announcementTarget: {
+      findMany: async () => [{ targetType: 'ALL', targetId: null }],
+    },
     user: {
       findMany: async (a: any) => {
         if (a.where.userRoles) return (opts.managers ?? [MANAGER]).map((id) => ({ id }));
         if (a.where.telegramChatId) {
           const ids: string[] = a.where.id?.in ?? [];
           return bound.filter((id) => ids.includes(id)).map((id) => ({ id, telegramChatId: `chat-${id}` }));
+        }
+        if (a.where.status === 'ACTIVE' && !a.where.id) {
+          return audience.map((id) => ({ id }));
         }
         const ids: string[] = a.where.id?.in ?? [];
         return ids.map((id) => ({ id, fullName: `Name ${id}` }));
@@ -141,7 +147,6 @@ function makeService(opts: {
   // the test double mints the same code the row helper carries.
   const numbering = { next: async () => 'ANN-202611-0007' };
   const svc: any = new AnnouncementsService(prisma, numbering as any, notifications, audit, telegram);
-  svc.audienceIds = async () => audience;
   return { svc, calls };
 }
 

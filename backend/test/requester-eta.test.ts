@@ -29,6 +29,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 process.env.UPLOAD_PATH = require('os').tmpdir() + '/ams-requester-eta-' + process.pid;
 
 const { TelegramService } = require('../src/telegram/telegram.service');
+const { bindTelegramApi, callbackUpdate, dispatchUpdate, withTelegramConfig } = require('./telegram-harness');
 
 const DRIVER_CHAT = '4242';
 const REQ_CHAT = '9191';
@@ -119,32 +120,21 @@ function build(row: Row = assignmentRow(), opts: { adminIds?: string[] } = {}) {
     driver: { findFirst: async () => null },
   };
   const permissions = { usersWithPermissions: async () => opts.adminIds ?? ['adm-1'] };
+  withTelegramConfig(prisma);
   const svc: any = new TelegramService(
     prisma,
-    { log: async () => undefined } as any,
+    { log: async (e: Row) => audits.push(e) } as any,
     permissions as any,
     { publish: () => undefined } as any,
   );
-  svc.audit = { log: async (e: Row) => audits.push(e) };
-  svc.call = async (method: string, payload: Row) => {
-    calls.push({ method, ...payload });
-    return method === 'sendMessage' ? { message_id: 555 } : true;
-  };
+  bindTelegramApi(svc, calls, { respond: (method: string) => (method === 'sendMessage' ? { message_id: 555 } : true) });
   // sendAssignment repaints the driver's card; keep it out of these assertions
   svc.sendAssignment = async () => true;
   return { svc, calls, audits, notes, created, writes, writeArgs, row };
 }
 
 const tap = (svc: any, data: string, from: string, messageId = 900) =>
-  svc.handleUpdate({
-    update_id: 1,
-    callback_query: {
-      id: `cb-${data}`,
-      data,
-      from: { id: Number(from) },
-      message: { message_id: messageId, chat: { id: Number(from) } },
-    },
-  });
+  dispatchUpdate(svc, callbackUpdate(from, data, `cb-${data}`, messageId));
 
 const OWNER = { userId: 'rq-1', username: 'dawhla' };
 
@@ -266,7 +256,11 @@ const OWNER = { userId: 'rq-1', username: 'dawhla' };
     const row = assignmentRow();
     row.carRequest.endDate = iso(10);
     const { svc, writes, writeArgs } = build(row);
-    await svc['submitRequesterEtaText'](ASSIGN, '90', REQ_CHAT);
+    await tap(svc, `retacustom:${ASSIGN}`, REQ_CHAT);
+    await dispatchUpdate(svc, {
+      update_id: 2,
+      message: { message_id: 901, chat: { id: Number(REQ_CHAT) }, from: { id: Number(REQ_CHAT) }, text: '90' },
+    });
     assert.strictEqual(writes.length, 1, 'minutes entry persisted');
     // typed minutes add onto the current ETA (planned end iso(10)) — never onto now
     const ahead = (new Date(writeArgs[0].data.estimatedReturnAt).getTime() - iso(10).getTime()) / MIN;
@@ -285,14 +279,17 @@ const OWNER = { userId: 'rq-1', username: 'dawhla' };
     row.carRequest.endDate = iso(10);
     const { svc, calls, writes } = build(row);
     await tap(svc, `retacustom:${ASSIGN}`, REQ_CHAT);
-    assert(svc.pendingRequesterEta.has(REQ_CHAT), 'entry armed');
     assert(calls.some((c) => c.method === 'sendMessage' && String(c.chat_id) === REQ_CHAT), 'prompt sent');
-    await svc.handleUpdate({
+    await dispatchUpdate(svc, {
       update_id: 2,
       message: { message_id: 901, chat: { id: Number(REQ_CHAT) }, from: { id: Number(REQ_CHAT) }, text: '120' },
     });
     assert.strictEqual(writes.length, 1, 'typed answer persisted');
-    assert(!svc.pendingRequesterEta.has(REQ_CHAT), 'entry consumed');
+    await dispatchUpdate(svc, {
+      update_id: 3,
+      message: { message_id: 902, chat: { id: Number(REQ_CHAT) }, from: { id: Number(REQ_CHAT) }, text: '240' },
+    });
+    assert.strictEqual(writes.length, 1, 'entry consumed: the next text does nothing');
   });
 
   await test('ETA card: quick + custom buttons once, silent when closed/unbound', async () => {
@@ -323,25 +320,40 @@ const OWNER = { userId: 'rq-1', username: 'dawhla' };
   });
 
   await test('ready card: ⏰ 15/30 buttons once; stamp persists across a restart', async () => {
-    const first = build(assignmentRow());
-    const sendReady = first.svc['sendRequesterReadyCard'].bind(first.svc);
-    assert.strictEqual(await sendReady(ASSIGN, first.row.assignedAt, REQ_CHAT, 'CAR-202612-0001', 'Driver is ready.'), true);
+    const readyRow = () => assignmentRow({ driverArrivedAt: null, requesterEtaCardSentAt: new Date() });
+    const arrive = (b: any) => b.svc.manualAck(ASSIGN, 'arrived', { userId: 'u-1', username: 'admin' });
+    const first = build(readyRow());
+    await arrive(first);
     const toReq = first.calls.filter((c) => c.method === 'sendMessage' && String(c.chat_id) === REQ_CHAT);
     assert.strictEqual(toReq.length, 1, 'one ready card');
     const datas = toReq[0].reply_markup.inline_keyboard.flat().map((b: Row) => b.callback_data);
     assert.deepStrictEqual(datas, [`rlate:15:${ASSIGN}`, `rlate:30:${ASSIGN}`]);
     assert(first.row.requesterReadyAt, 'ready card stamp persisted on the row');
-    assert.strictEqual(await sendReady(ASSIGN, first.row.assignedAt, REQ_CHAT, 'CAR-202612-0001', 'Driver is ready.'), false, 'not repeated in-process');
+
+    // the stage stamp is cleared but the ready stamp stays → no duplicate card in-process
+    first.row.driverArrivedAt = null;
+    await arrive(first);
+    assert.strictEqual(
+      first.calls.filter((c) => c.method === 'sendMessage' && String(c.chat_id) === REQ_CHAT).length,
+      1,
+      'not repeated in-process',
+    );
 
     // restart simulation: fresh instance, same row — the stamp must hold.
+    first.row.driverArrivedAt = null;
     const afterRestart = build(first.row);
-    const sendReady2 = afterRestart.svc['sendRequesterReadyCard'].bind(afterRestart.svc);
-    assert.strictEqual(await sendReady2(ASSIGN, first.row.assignedAt, REQ_CHAT, 'CAR-202612-0001', 'Driver is ready.'), false, 'restart does not resend the ready card');
-    assert.strictEqual(afterRestart.calls.filter((c) => c.method === 'sendMessage').length, 0, 'no Telegram send after restart');
+    await arrive(afterRestart);
+    assert.strictEqual(afterRestart.calls.filter((c) => c.method === 'sendMessage' && String(c.chat_id) === REQ_CHAT).length, 0, 'no Telegram send after restart');
 
     // a re-assigned row clears the stamp → the next cycle sends once again.
-    first.row.requesterReadyAt = null;
-    assert.strictEqual(await sendReady(ASSIGN, first.row.assignedAt, REQ_CHAT, 'CAR-202612-0001', 'Driver is ready.'), true, 'new cycle sends again');
+    const nextCycle = build(readyRow());
+    await arrive(nextCycle);
+    assert.strictEqual(
+      nextCycle.calls.filter((c) => c.method === 'sendMessage' && String(c.chat_id) === REQ_CHAT).length,
+      1,
+      'new cycle sends again',
+    );
+    assert(nextCycle.row.requesterReadyAt, 'new cycle stamp persisted');
   });
 
   const failed = failures.length;

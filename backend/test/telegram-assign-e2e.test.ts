@@ -10,6 +10,7 @@
  */
 import { TelegramService } from '../src/telegram/telegram.service';
 import { TelegramCarActionsService } from '../src/cars/telegram-car-actions.service';
+const { bindTelegramApi, dispatchUpdate } = require('./telegram-harness');
 
 // ----------------------------------------------------------------- fixtures
 const CHAT_OK = '1501493695'; // bound ACTIVE user with cars.assign
@@ -131,11 +132,7 @@ const permissions: any = {
 };
 
 const telegram = new TelegramService(prisma, audit, permissions, { publish: () => 0 } as any);
-(telegram as any).call = async (method: string, payload?: any) => {
-  apiLog.push({ method, payload });
-  // sendMessage returns a message_id (as the real API does) so sendAssignment persists it
-  return method === 'sendMessage' ? { message_id: 1000 + apiLog.length } : null;
-};
+bindTelegramApi(telegram, apiLog, { respond: (method: string) => (method === 'sendMessage' ? { message_id: 1000 + apiLog.length } : method === 'editMessageText' ? null : true) });
 
 const tgActions = new TelegramCarActionsService(prisma, audit, workflow, cars, telegram, permissions);
 tgActions.wire(); // exactly what CarsModule.onApplicationBootstrap does
@@ -152,9 +149,9 @@ const last = (method: string) => [...apiLog].reverse().find((e) => e.method === 
 const logLen = () => apiLog.length;
 
 const text = (t: string, chatId: number) =>
-  (telegram as any).handleUpdate({ update_id: apiLog.length + 1, message: { chat: { id: chatId }, text: t, from: { id: chatId, username: 'tester', first_name: 'Tester' } } });
+  dispatchUpdate(telegram, { update_id: apiLog.length + 1, message: { chat: { id: chatId }, text: t, from: { id: chatId, username: 'tester', first_name: 'Tester' } } });
 const tap = (data: string, callbackId: string, msgId: number, chatId: number = Number(CHAT_OK)) =>
-  (telegram as any).handleUpdate({ update_id: apiLog.length + 1, callback_query: { id: callbackId, data, from: { id: chatId }, message: { chat: { id: chatId }, message_id: msgId } } });
+  dispatchUpdate(telegram, { update_id: apiLog.length + 1, callback_query: { id: callbackId, data, from: { id: chatId }, message: { chat: { id: chatId }, message_id: msgId } } });
 
 (async () => {
   console.log('— Telegram /assign E2E (local, no network) —');
@@ -250,7 +247,16 @@ const tap = (data: string, callbackId: string, msgId: number, chatId: number = N
   check(!!last('answerCallbackQuery') && last('answerCallbackQuery')!.payload.text.includes('expired'), 'expired Assign-Car token → "expired" answer');
 
   // 11e. Assign-Car on an already-assigned doc → info, not a second picker
-  await (tgActions as any).offerAssignVehicle('r3', CHAT_OK);
+  const r3Doc = docs.find((d) => d.id === 'r3')!;
+  const r3Status = r3Doc.status;
+  r3Doc.status = 'PENDING_APPROVAL';
+  await (tgActions as any).offerApprovalButtons('r3');
+  r3Doc.status = r3Status;
+  const activeMirror = sent('New car request — CAR-202609-0038').pop();
+  const activeAvBtn = activeMirror?.payload?.reply_markup?.inline_keyboard?.flat()
+    .find((b: any) => String(b?.callback_data ?? '').startsWith('wfa:av:'));
+  await tap(String(activeAvBtn?.callback_data ?? ''), 'cb-av-active', 93);
+
   check(sent('already has an active assignment').length > 0, 'Assign-Car on actively-assigned doc → "already assigned" info (no duplicate picker)');
 
   // 12. FULL action flow through the real poll-loop handler (callbacks with REAL button payloads)
@@ -393,15 +399,13 @@ const tap = (data: string, callbackId: string, msgId: number, chatId: number = N
   // roster shrinks to the assigner alone (u1) — he must receive exactly one
   // mirror, not a roster copy + an assigner copy.
   const beforeDedup = sent('✓ U Kyaw noted CAR-202609-0036').length;
-  const realPerms = (telegram as any).permissions;
-  (telegram as any).permissions = {
-    ...realPerms,
-    usersWithPermissions: async (codes: string[]) => (codes.includes('cars.assign') ? ['u1'] : realPerms.usersWithPermissions(codes)),
-  };
+  const realUsersWithPermissions = permissions.usersWithPermissions;
+  permissions.usersWithPermissions = async (codes: string[]) =>
+    codes.includes('cars.assign') ? ['u1'] : realUsersWithPermissions(codes);
   await (telegram as any).manualAck('a2', 'noted', { userId: 'u9', username: 'admin1' });
   const dedupDelta = sent('✓ U Kyaw noted CAR-202609-0036').length - beforeDedup;
   check(dedupDelta === 1, 'assigner who is also Administration receives exactly ONE mirror (no duplicate)');
-  (telegram as any).permissions = realPerms;
+  permissions.usersWithPermissions = realUsersWithPermissions;
 
   // ---------------------------------------------------------- reject flow (❌ button + reason conversation)
   // approver roster for offerApprovalButtons: our bound admin chat
@@ -452,10 +456,11 @@ const tap = (data: string, callbackId: string, msgId: number, chatId: number = N
   const failToast = last('answerCallbackQuery');
   check(!!failToast && failToast.payload.text.includes('nothing to reject'), 'arming against already-final docs refused');
 
-  // 23c. defense-in-depth: an UNBOUND chat must never inject a rejection (even if state leaked to it)
-  (tgActions as any).pendingRejects.set(CHAT_STRANGER, { requestId: 'r2', docNumber: 'CAR-202609-0037', at: Date.now() });
+  // 23c. defense-in-depth: an UNBOUND chat cannot arm or inject a rejection
+  await tap('wfa:rej:r2', 'cb-rej-unbound', 75, Number(CHAT_STRANGER));
   await text('sneaky reason', Number(CHAT_STRANGER));
-  check(sent('❌ Your Telegram is not linked to an AMS account.').some((m) => m.payload.chat_id === CHAT_STRANGER), 'reason from unbound chat → not-linked error, nothing rejected');
+  check(!!last('answerCallbackQuery'), 'unbound reject tap is answered');
+  check(!(telegram as any).rejects.hasPending(CHAT_STRANGER), 'unbound chat cannot arm a reject conversation');
   check(rejectComments.every((c) => c.comment !== 'sneaky reason'), 'unbound chat cannot inject a rejection');
 
   // ---------------------------------------------------------- post-assign message matrix

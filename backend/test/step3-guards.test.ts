@@ -31,6 +31,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 }
 
 const { CarsService } = require('../src/cars/cars.service');
+const { findDriverClash } = require('../src/cars/driver-clash.util');
 const { WorkflowService } = require('../src/workflow/workflow.service');
 
 const ACTOR = { userId: 'u-admin', username: 'admin' };
@@ -162,16 +163,22 @@ async function main() {
       request: { docNumber: 'CAR-202612-0001', requesterId: 'u-req', status: 'IN_PROGRESS' },
       carRequest: { endDate: new Date(Date.now() + 3600_000), sharedTripId: 'group-9' },
     };
-    const prisma: any = { carAssignment: { findUnique: async () => assignment, update: async () => ({ estimatedReturnAt: new Date() }) } };
-    const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, {} as any, {} as any);
-    let seen: any = null;
-    svc.driverClash = async (_d: string, _w: any, opts: any) => {
-      seen = opts;
-      return null;
+    const clashQueries: any[] = [];
+    const prisma: any = {
+      carAssignment: { findUnique: async () => assignment, update: async () => ({ estimatedReturnAt: new Date() }) },
+      carRequest: {
+        findFirst: async (p: any) => {
+          clashQueries.push(p);
+          return { startDate: new Date(), endDate: new Date(), sharedTripId: 'group-9', request: { docNumber: 'CAR-2' } };
+        },
+      },
     };
+    const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, {} as any, {} as any);
 
     await svc.setEstimatedReturn('r1', { minutes: 30 }, ACTOR).catch(() => undefined);
-    assert.deepStrictEqual(seen, { excludeRequestId: 'r1', sharedTripId: 'group-9' });
+    assert.strictEqual(clashQueries.length, 1, 'ETA checks the driver for a clash');
+    assert.strictEqual(clashQueries[0].where.requestId.not, 'r1', 'own request excluded from the clash query');
+    assert.strictEqual(clashQueries[0].where.driverId, 'd1');
   });
 
   await test('driverClash treats a same-group booking as no clash at all', async () => {
@@ -183,10 +190,9 @@ async function main() {
       assignment: { estimatedReturnAt: null, requesterDelayUntil: null },
     };
     const prisma: any = { carRequest: { findFirst: async () => hit } };
-    const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, {} as any, {} as any);
-    const clash = await svc.driverClash('d1', { start: new Date(), end: new Date() }, { sharedTripId: 'group-9' });
+    const clash = await findDriverClash(prisma, 'd1', { start: new Date(), end: new Date() }, { sharedTripId: 'group-9' });
     assert.strictEqual(clash, null, 'a convoy partner is not a clash');
-    const foreign = await svc.driverClash('d1', { start: new Date(), end: new Date() }, { sharedTripId: 'other' });
+    const foreign = await findDriverClash(prisma, 'd1', { start: new Date(), end: new Date() }, { sharedTripId: 'other' });
     assert.ok(foreign, 'a booking outside the group still clashes');
   });
 

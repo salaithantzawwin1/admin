@@ -33,6 +33,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 const { TripRemindersService } = require('../src/cars/trip-reminders.service');
 const { CarsService } = require('../src/cars/cars.service');
 const { isOutOnRoad, outOnRoadWhere, liveRideWhere } = require('../src/cars/overdue.util');
+const { renormalizeVehicleStatuses } = require('../src/cars/janitor.util');
 
 const endedAgo = (mins: number) => new Date(Date.now() - mins * 60 * 1000);
 
@@ -97,7 +98,7 @@ function sweep(rowOver: Record<string, unknown> = {}, opts: { peers?: any[]; hol
     { usersWithPermissions: async () => [] } as any,
   );
   return {
-    svc, ops, audits, vehicleRows,
+    svc, prisma, ops, audits, vehicleRows,
     sweepWhere: () => sweepWhere,
     vehicleQuery: () => vehicleQuery,
   };
@@ -279,7 +280,7 @@ async function main() {
   // ------------------------------------ 5) self-heal must not free the held car
   await test('renormalizeVehicleStatuses: the query is the shared live-ride predicate', async () => {
     const t = sweep();
-    await t.svc.renormalizeVehicleStatuses();
+    await renormalizeVehicleStatuses(t.prisma);
     const q = t.vehicleQuery().select.assignments;
     // imported, not copied: a sixth hand-written copy is how the armed capture
     // got missed in the first place (P1-1)
@@ -293,7 +294,7 @@ async function main() {
   await test('renormalizeVehicleStatuses: a held IN_USE car stays IN_USE (no VEHICLE_AUTO_FREED)', async () => {
     const t = sweep();
     t.vehicleRows.push({ id: 'v1', vehicleNo: '9F1213', carRequests: [], assignments: [{ id: 'a1' }] });
-    await t.svc.renormalizeVehicleStatuses();
+    await renormalizeVehicleStatuses(t.prisma);
     assert.strictEqual(writes(t, 'vehicle').length, 0, 'the held car must survive the 30-minute self-heal');
     assert.strictEqual(auditsOf(t, 'VEHICLE_AUTO_FREED').length, 0);
   });
@@ -301,7 +302,7 @@ async function main() {
   await test('renormalizeVehicleStatuses: a genuinely idle IN_USE car is still freed', async () => {
     const t = sweep();
     t.vehicleRows.push({ id: 'v2', vehicleNo: '2P2942', carRequests: [], assignments: [] });
-    await t.svc.renormalizeVehicleStatuses();
+    await renormalizeVehicleStatuses(t.prisma);
     assert.ok(writes(t, 'vehicle').some((w: any) => w[1].status === 'AVAILABLE'), 'an orphaned flag is still repaired');
     assert.strictEqual(auditsOf(t, 'VEHICLE_AUTO_FREED').length, 1);
   });

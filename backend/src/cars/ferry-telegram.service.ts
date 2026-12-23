@@ -4,7 +4,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { PermissionsService } from '../auth/permissions.service';
 import { TelegramService } from '../telegram/telegram.service';
 import { FerryActor, FerryService } from './ferry.service';
-import { liveRideWhere } from './overdue.util';
+import { listFerryFreeCars } from './ferry-availability.util';
 import { ferryServiceableWhere } from './ferry-eligibility';
 import { yangonShort } from '../util/yangon-time';
 import { fillTemplate } from '../settings/odo-reject-templates';
@@ -292,16 +292,7 @@ export class FerryTelegramService {
    * (audit P1-2 — the picker and startForDriver share this rule).
    */
   private async freeCars() {
-    const [rides, ferries] = await Promise.all([
-      this.prisma.carAssignment.findMany({ where: liveRideWhere, select: { vehicleId: true } }),
-      this.prisma.ferryTrip.findMany({ where: { status: 'OPEN' }, select: { vehicleId: true } }),
-    ]);
-    const taken = [...new Set([...rides.map((r) => r.vehicleId), ...ferries.map((f) => f.vehicleId)])];
-    return this.prisma.vehicle.findMany({
-      where: { ...ferryServiceableWhere, ...(taken.length ? { id: { notIn: taken } } : {}) },
-      orderBy: { vehicleNo: 'asc' },
-      select: { id: true, vehicleNo: true, brandModel: true, currentMileage: true },
-    });
+    return listFerryFreeCars(this.prisma);
   }
 
   private async askNext(chatId: string, trip: { startOdoPhoto: string | null; startOdoKm: number | null }) {

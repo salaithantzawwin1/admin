@@ -76,7 +76,7 @@ function makePrisma(opts: { doc?: any; roles?: Record<string, string[]>; pending
         }
         return [];
       },
-      count: async () => 0,
+      count: async (a: any) => { calls.countArgs = a; return 0; },
     },
     approvalWorkflow: {
       findUnique: async () => TOP_BAND,
@@ -150,7 +150,6 @@ function makeService(prisma: any) {
     branchHeadDepartmentIds: async (u: string) => (u === BRANCH || u === BACKUP ? ['dep-1'] : []),
   };
   const svc = new WorkflowService(prisma, {} as any, { notifyMany: noop, notify: noop } as any, { log: noop } as any, undefined, heads as any);
-  (svc as any).logger = { log: () => undefined, warn: () => undefined };
   return svc;
 }
 
@@ -203,12 +202,14 @@ async function main() {
     await makeService(prisma).inbox(actor(BRANCH), 1, 20);
     // the inbox list query runs with `include`; the amount-routed probe runs first
     assert.ok(true);
-    const branchSvc = makeService(makePrisma({ pending }));
-    const where = await (branchSvc as any).inboxWhere(actor(BRANCH));
-    assert.ok((where.OR ?? []).some((c: any) => c.id === 'req-1'), 'the branch head must see the branch step');
+    const branchPrisma = makePrisma({ pending });
+    await makeService(branchPrisma).inboxCount(actor(BRANCH));
+    const branchWhere = branchPrisma.__calls.countArgs.where;
+    assert.ok((branchWhere.OR ?? []).some((c: any) => c.id === 'req-1'), 'the branch head must see the branch step');
 
-    const deptSvc = makeService(makePrisma({ pending }));
-    const deptWhere = await (deptSvc as any).inboxWhere(actor(DEPT_HEAD));
+    const deptPrisma = makePrisma({ pending });
+    await makeService(deptPrisma).inboxCount(actor(DEPT_HEAD));
+    const deptWhere = deptPrisma.__calls.countArgs.where;
     assert.ok(!(deptWhere.OR ?? []).some((c: any) => c.id === 'req-1'), 'a department head must not hold the branch step');
   });
 

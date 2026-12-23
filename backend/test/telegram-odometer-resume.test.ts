@@ -28,6 +28,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 }
 
 const { TelegramService } = require('../src/telegram/telegram.service');
+const { bindTelegramApi, dispatchUpdate, photoUpdate: buildPhotoUpdate, texts, withTelegramConfig } = require('./telegram-harness');
 
 const CHAT = '4242';
 const DRIVER = 'drv-1';
@@ -46,8 +47,9 @@ function build(opts: { trips?: any[]; driver?: boolean; fetchOk?: boolean } = {}
     },
     telegramInboundMessage: { findFirst: async () => null },
   };
+  withTelegramConfig(prisma);
   const svc: any = new TelegramService(prisma, {} as any, { usersWithPermissions: async () => [] } as any, {} as any);
-  const sent: string[] = [];
+  const calls: any[] = [];
   const marks: [string | null | undefined, string][] = [];
   svc.inbound = {
     capture: async () => ({ id: 'row-1', announcementId: null }),
@@ -55,27 +57,18 @@ function build(opts: { trips?: any[]; driver?: boolean; fetchOk?: boolean } = {}
       marks.push([id, by]);
     },
   };
-  svc.config = async () => ({ token: 'test-token', enabled: true });
-  svc.call = async (_m: string, p: any) => {
-    if (p?.text) sent.push(String(p.text));
-    return { file_path: 'photos/odo.jpg', message_id: 1 };
-  };
-  const realFetch = global.fetch;
-  global.fetch = (async () => ({
-    ok: opts.fetchOk !== false,
-    arrayBuffer: async () => Buffer.from('jpeg-bytes'),
-  })) as any;
+  bindTelegramApi(svc, calls, { fileOk: opts.fetchOk !== false });
   return {
     svc,
-    sent,
-    marks,
-    restore() {
-      global.fetch = realFetch;
+    get sent() {
+      return texts(calls);
     },
+    marks,
+    restore() {},
   };
 }
 
-const photoUpdate = { update_id: 1, message: { message_id: 77, chat: { id: Number(CHAT) }, photo: [{ file_id: 'file-1', file_size: 900 }] } };
+const photoUpdate = buildPhotoUpdate(CHAT, 'file-1', undefined, { message_id: 77 });
 
 async function main() {
   console.log('telegram odometer rescue');
@@ -85,9 +78,9 @@ async function main() {
       trips: [{ id: ASSIGN, startOdoKm: 341325, endOdoKm: null, driverArrivedAt: new Date(), driverBackAtOfficeAt: new Date() }],
     });
     try {
-      assert.ok(!h.svc.pendingOdo.has(CHAT), 'nothing is armed before the photo');
-      await h.svc.handleUpdate(photoUpdate);
-      const pending = h.svc.pendingOdo.get(CHAT);
+      assert.ok(!Boolean(h.svc.pendingOdoState(CHAT)), 'nothing is armed before the photo');
+      await dispatchUpdate(h.svc, photoUpdate);
+      const pending = h.svc.pendingOdoState(CHAT);
       assert.ok(pending, 'the capture is armed again');
       assert.strictEqual(pending.assignmentId, ASSIGN);
       assert.strictEqual(pending.stage, 'BACK');
@@ -104,8 +97,8 @@ async function main() {
       trips: [{ id: ASSIGN, startOdoKm: null, endOdoKm: null, driverArrivedAt: new Date(), driverBackAtOfficeAt: null }],
     });
     try {
-      await h.svc.handleUpdate(photoUpdate);
-      assert.strictEqual(h.svc.pendingOdo.get(CHAT)?.stage, 'READY');
+      await dispatchUpdate(h.svc, photoUpdate);
+      assert.strictEqual(h.svc.pendingOdoState(CHAT)?.stage, 'READY');
     } finally {
       h.restore();
     }
@@ -116,8 +109,8 @@ async function main() {
       trips: [{ id: ASSIGN, startOdoKm: 1, endOdoKm: 2, driverArrivedAt: new Date(), driverBackAtOfficeAt: new Date() }],
     });
     try {
-      await h.svc.handleUpdate(photoUpdate);
-      assert.ok(!h.svc.pendingOdo.has(CHAT), 'nothing armed');
+      await dispatchUpdate(h.svc, photoUpdate);
+      assert.ok(!Boolean(h.svc.pendingOdoState(CHAT)), 'nothing armed');
       assert.deepStrictEqual(h.marks, [], 'the photo is stored as a plain message');
       assert.deepStrictEqual(h.sent, [], 'and the bot stays quiet');
     } finally {
@@ -128,7 +121,7 @@ async function main() {
   await test('only the last day of trips is considered', async () => {
     const h = build({ trips: [] });
     try {
-      await h.svc.handleUpdate(photoUpdate);
+      await dispatchUpdate(h.svc, photoUpdate);
       const q = build.lastQuery;
       assert.strictEqual(q.where.driverId, DRIVER);
       const since = q.where.OR[0].driverBackAtOfficeAt.gte;
@@ -143,8 +136,8 @@ async function main() {
   await test('an unbound chat falls through untouched', async () => {
     const h = build({ driver: false });
     try {
-      await h.svc.handleUpdate(photoUpdate);
-      assert.ok(!h.svc.pendingOdo.has(CHAT));
+      await dispatchUpdate(h.svc, photoUpdate);
+      assert.ok(!Boolean(h.svc.pendingOdoState(CHAT)));
       assert.deepStrictEqual(h.sent, []);
     } finally {
       h.restore();

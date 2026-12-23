@@ -53,6 +53,8 @@ function test(name: string, fn: () => void | Promise<void>) {
 }
 
 const { TelegramService } = require('../src/telegram/telegram.service');
+const clock = require('./fake-clock');
+const BASE_CLOCK = clock.useFixedClock('2026-12-10T11:00:00+06:30');
 
 const USER = 'user-1';
 const CHAT = '815361868';
@@ -111,21 +113,19 @@ function build(opts: {
       },
     },
   };
-  const svc: any = new TelegramService(prisma, {} as any, {} as any, { publish: (...a: any[]) => published.push(a) } as any);
-  svc.invalidateConfig();
-
   const logs: string[] = [];
   const warns: string[] = [];
-  const origLog = svc.logger.log.bind(svc.logger);
-  const origWarn = svc.logger.warn.bind(svc.logger);
-  svc.logger.log = (msg: string) => {
-    logs.push(String(msg));
-    origLog(msg);
-  };
-  svc.logger.warn = (msg: string) => {
-    warns.push(String(msg));
-    origWarn(msg);
-  };
+  const { Logger } = require('@nestjs/common');
+  Logger.overrideLogger({
+    log: (msg: unknown) => { logs.push(String(msg)); },
+    warn: (msg: unknown) => { warns.push(String(msg)); },
+    error: (msg: unknown) => { warns.push(String(msg)); },
+    debug: () => undefined,
+    verbose: () => undefined,
+    fatal: (msg: unknown) => { warns.push(String(msg)); },
+  });
+  const svc: any = new TelegramService(prisma, {} as any, {} as any, { publish: (...a: any[]) => published.push(a) } as any);
+  svc.invalidateConfig();
 
   const realFetch = global.fetch;
   const sentPayloads: any[] = [];
@@ -170,6 +170,7 @@ function build(opts: {
     alerts: () => notifications.filter((n) => n.type === 'TELEGRAM_MIRROR_FAILURE'),
     restore: () => {
       global.fetch = realFetch;
+      Logger.overrideLogger(console);
     },
   };
 }
@@ -496,17 +497,20 @@ async function main() {
       assert.strictEqual(h.alerts().length, 0, 'nothing created');
       // 5 more failures inside the cooldown window must NOT retry the broken
       // create — the counter accumulates, the alert waits.
+      clock.setClock(BASE_CLOCK + 30 * 60_000);
       for (let i = 0; i < 5; i++) {
         await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'CANCELLED');
         await flushAlert();
       }
       assert.strictEqual(h.alerts().length, 0, 'cooldown blocks the retry after a failed create');
-      // cooldown over + one more failure → the accumulated pile-up alerts (create now succeeds)
-      h.svc.lastMirrorAlertAt = 0;
+      // cooldown over (the earlier failures are still inside the 1 h window) +
+      // one more failure → the accumulated pile-up alerts (create now succeeds)
+      clock.setClock(BASE_CLOCK + 61 * 60_000);
       await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'CANCELLED');
       await flushAlert();
       assert.ok(h.alerts().length > 0, 'alert sends once the cooldown expires');
     } finally {
+      clock.setClock(BASE_CLOCK);
       h.restore();
     }
   });
@@ -519,21 +523,22 @@ async function main() {
         await flushAlert();
       }
       assert.strictEqual(h.alerts().length, 1, 'first alert sent');
-      assert.ok(h.svc.lastMirrorAlertAt > 0, 'attempt timestamp recorded');
       // a full fresh pile-up DURING cooldown: still no second bell
+      clock.setClock(BASE_CLOCK + 30 * 60_000);
       for (let i = 0; i < 6; i++) {
         await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'CANCELLED');
         await flushAlert();
       }
       assert.strictEqual(h.alerts().length, 1, 'cooldown blocks the second alert');
       // cooldown expires → the very next failure releases the accumulated count
-      h.svc.lastMirrorAlertAt = 0;
+      clock.setClock(BASE_CLOCK + 61 * 60_000);
       await h.svc.mirrorToUser(USER, 'Title', undefined, undefined, 'CANCELLED');
       await flushAlert();
       const alerts = h.alerts();
       assert.strictEqual(alerts.length, 2, 'second alert after cooldown');
       assert.ok(alerts[1].body.includes('7 '), 'second alert counts the failures kept during cooldown');
     } finally {
+      clock.setClock(BASE_CLOCK);
       h.restore();
     }
   });

@@ -72,7 +72,6 @@ function build(
     {} as any,
     { usersWithPermissions: async () => [] } as any,
   );
-  svc.logger = { log: () => undefined, warn: () => undefined };
   return svc;
 }
 

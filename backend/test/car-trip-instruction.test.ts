@@ -26,7 +26,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 process.env.UPLOAD_PATH = require('os').tmpdir() + '/ams-trip-instruction-' + process.pid;
 
 const { CarsService } = require('../src/cars/cars.service');
-const { TelegramService } = require('../src/telegram/telegram.service');
+const { buildAssignmentBody } = require('../src/telegram/telegram.service');
 
 const ASSIGN_ID = 'a-trip';
 const REQ_CHAT = '9191';
@@ -85,16 +85,10 @@ function buildCars(assignmentOver: Row = {}, opts: { status?: string; assignment
   return { svc, updates, audits, notes, repaints, assignment };
 }
 
-function buildTelegram() {
-  const svc: any = new TelegramService({} as any, { log: async () => undefined } as any, {} as any, { publish: () => undefined } as any);
-  return svc;
-}
-
 (async () => {
   console.log('car-trip-instruction');
 
   await test('assignmentBody shows the Trip Instructions line (escaped)', () => {
-    const svc = buildTelegram();
     const a = {
       request: { docNumber: 'CAR-202612-0001', requester: { fullName: 'Daw Hla', employee: { phone: '09-1' } } },
       vehicle: { brandModel: 'Toyota Hiace', vehicleNo: 'YC-1234' },
@@ -111,12 +105,11 @@ function buildTelegram() {
       },
       tripInstruction: 'Gate 2 <pickup> & call requester',
     };
-    const body = svc.assignmentBody(a);
+    const body = buildAssignmentBody(a);
     assert(body.includes('🧭 ခရီးစဉ် ညွှန်ကြားချက်: Gate 2 &lt;pickup&gt; &amp; call requester'), 'instruction line present and escaped');
   });
 
   await test('assignmentBody omits the Trip Instructions line when empty', () => {
-    const svc = buildTelegram();
     const a = {
       request: { docNumber: 'CAR-202612-0001', requester: { fullName: 'Daw Hla' } },
       vehicle: null,
@@ -131,7 +124,7 @@ function buildTelegram() {
       },
       tripInstruction: null,
     };
-    const body = svc.assignmentBody(a);
+    const body = buildAssignmentBody(a);
     assert(!body.includes('ခရီးစဉ် ညွှန်ကြားချက်'), 'no instruction line');
   });
 

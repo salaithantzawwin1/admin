@@ -17,6 +17,8 @@ import { Actor } from '../org/org.service';
 import { FleetComplianceService } from '../fleet/compliance.service';
 import { DepartmentHeadsService } from '../org/department-heads.service';
 import { isHeldRide, isOutOnRoad, liveRideWhere, outOnRoadWhere } from './overdue.util';
+import { findDriverClash } from './driver-clash.util';
+import { pruneOrphanSharedGroups, renormalizeVehicleStatuses } from './janitor.util';
 import { OdometerCaptureService, SAME_PHOTO_REASON } from './odometer-capture.service';
 import { syncTripMirror } from './trip-mirror';
 import { fillTemplate } from '../settings/odo-reject-templates';
@@ -99,7 +101,7 @@ export class CarsService {
   /** VMS §6.5 — mandatory-document + driver-licence rules for one assignment.
    *  Throws the block reason so assign/reassign/dispatch all fail the same way;
    *  the message is surfaced verbatim by the Car panel. */
-  private async assertDispatchCompliant(vehicle: { id: string; vehicleNo: string; vehicleType: string; driverId?: string | null }, driverId: string | null | undefined, when: 'assign' | 'dispatch') {
+  async assertDispatchCompliant(vehicle: { id: string; vehicleNo: string; vehicleType: string; driverId?: string | null }, driverId: string | null | undefined, when: 'assign' | 'dispatch') {
     if (!this.compliance) return; // compliance module not wired (tests) — no block
     const violations = await this.compliance.violationsFor(vehicle, { driverId: driverId ?? null });
     if (violations.length > 0) {
@@ -639,7 +641,7 @@ export class CarsService {
    * hold). `client` is either `this.prisma` (the fast pre-check) or the
    * transaction, so the pre-check and the insert ask the very same question.
    */
-  private async assertVehicleNotHeld(
+  async assertVehicleNotHeld(
     client: { carAssignment: { findMany: (args: unknown) => PromiseLike<unknown[]> } },
     vehicleId: string,
     vehicleNo: string,
@@ -661,7 +663,7 @@ export class CarsService {
    * after its partner was gone. The last member is stamped back to a plain
    * single booking here, inside the same transaction that removed the partner.
    */
-  private async pruneSharedGroup(
+  async pruneSharedGroup(
     tx: {
       carRequest: {
         findMany: (args: unknown) => PromiseLike<Array<{ requestId: string }>>;
@@ -1126,35 +1128,8 @@ export class CarsService {
    * purpose; those callers skip the guard themselves, so this helper only
    * answers "is this driver holding another trip?".
    */
-  private async driverClash(driverId: string, window: { start: Date; end: Date }, opts: { excludeRequestId?: string; sharedTripId?: string | null } = {}) {
-    const hit = await this.prisma.carRequest.findFirst({
-      where: {
-        driverId,
-        ...(opts.excludeRequestId ? { requestId: { not: opts.excludeRequestId } } : {}),
-        status: 'IN_PROGRESS',
-        assignment: { releasedAt: null, driverBackAtOfficeAt: null },
-        startDate: { lt: window.end },
-        OR: [
-          { endDate: { gt: window.start } },
-          { assignment: { estimatedReturnAt: { gt: window.start } } },
-          { assignment: { requesterDelayUntil: { gt: window.start } } },
-          // provably still out: no return on the ride at all, so no window of it
-          // can be trusted to be free (a departed ride always starts before `end`)
-          { assignment: outOnRoadWhere },
-        ],
-      },
-      orderBy: { startDate: 'asc' },
-      select: {
-        startDate: true,
-        endDate: true,
-        sharedTripId: true,
-        request: { select: { docNumber: true } },
-        assignment: { select: { estimatedReturnAt: true, requesterDelayUntil: true } },
-      },
-    });
-    // convoy members share one driver on purpose — a same-group row is not a clash
-    if (hit && opts.sharedTripId && hit.sharedTripId === opts.sharedTripId) return null;
-    return hit;
+  async driverClash(driverId: string, window: { start: Date; end: Date }, opts: { excludeRequestId?: string; sharedTripId?: string | null } = {}) {
+    return findDriverClash(this.prisma, driverId, window, opts);
   }
 
   /**

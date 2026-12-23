@@ -265,7 +265,7 @@ async function main() {
     assert.ok(reminders.includes('ferryRejectedOdoNudge'), 'the refused-kilo nudge wording is template-driven');
     // the assignment card layout must NOT be template-driven (data shape, pinned by assign-e2e) —
     // only its two free-text sentences are (cardGuide/cardNotedPrompt, via driverTemplates()).
-    assert.ok(tg.includes('assignmentBody'), 'assignment body untouched');
+    assert.ok(tg.includes('buildAssignmentBody'), 'assignment body untouched');
     assert.ok(tg.includes('cardGuide'), 'card guide wording is template-driven');
     assert.ok(tg.includes('cardNotedPrompt'), 'card Noted prompt wording is template-driven');
     for (const k of ['btnNoted','btnReady','btnBackAtOffice','btnLate','btnRequesterArrived','btnRequesterArrivedDone','btnBothTrips','etaAskPrompt','etaMinutes30','etaMinutes60','etaMinutes180','etaCustomButton','etaCustomPrompt','etaChooseToast','etaTypeTimeToast']) {

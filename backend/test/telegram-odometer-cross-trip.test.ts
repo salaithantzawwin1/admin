@@ -55,6 +55,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 }
 
 const { TelegramService } = require('../src/telegram/telegram.service');
+const { bindTelegramApi, callbackUpdate, dispatchUpdate, flush, messageUpdate, photoUpdate: buildPhotoUpdate, withTelegramConfig } = require('./telegram-harness');
 
 const CHAT = '4242';
 const DRIVER = 'drv-1';
@@ -144,6 +145,7 @@ function build(rows: any[]) {
   // audit + events spies (optional sinks the service may write to)
   const audits: any[] = [];
   const published: any[] = [];
+  withTelegramConfig(prisma);
   const svc: any = new TelegramService(
     prisma,
     { log: async (p: any) => { audits.push(p); } } as any,
@@ -156,11 +158,7 @@ function build(rows: any[]) {
       marks.push([id, by]);
     },
   };
-  svc.config = async () => ({ token: 'test-token', enabled: true });
-  svc.call = async (method: string, payload: any) => {
-    calls.push({ method, payload });
-    return { file_path: 'photos/odo.jpg', message_id: 1 };
-  };
+  bindTelegramApi(svc, calls);
   // the executor writes the reading onto the assignment it was GIVEN
   svc.odoRef = {
     capture: async (assignmentId: string, data: any) => {
@@ -177,12 +175,6 @@ function build(rows: any[]) {
     gateCalls.push({ assignmentId, stage });
   };
 
-  const realFetch = global.fetch;
-  global.fetch = (async () => ({
-    ok: true,
-    arrayBuffer: async () => Buffer.from('jpeg-bytes'),
-  })) as any;
-
   return {
     svc,
     store,
@@ -198,22 +190,13 @@ function build(rows: any[]) {
       return lastResumeQuery;
     },
     replies: () => calls.filter((c) => c.method === 'sendMessage').map((c) => String(c.payload?.text ?? '')),
-    restore: () => {
-      global.fetch = realFetch;
-    },
+    restore: () => {},
     audits,
     published,
   };
 }
 
-const photoUpdate = {
-  update_id: 1,
-  message: { message_id: 71, chat: { id: Number(CHAT) }, photo: [{ file_id: 'file-b', file_size: 900 }] },
-};
-const textUpdate = (text: string) => ({ update_id: 2, message: { message_id: 72, chat: { id: Number(CHAT) }, text } });
-
-// armOdo() persists fire-and-forget — give the row update time to land
-const flush = () => new Promise((r) => setTimeout(r, 25));
+const photoUpdate = buildPhotoUpdate(CHAT, 'file-b', undefined, { message_id: 71 });
 const snap = (row: any) => JSON.stringify(row);
 
 async function main() {
@@ -231,8 +214,8 @@ async function main() {
       const before = snap(h.store[A]);
       h.svc.armOdo(CHAT, B, 'READY');
       await flush();
-      await h.svc.handleUpdate(photoUpdate);
-      await h.svc.handleUpdate(textUpdate('45210'));
+      await dispatchUpdate(h.svc, photoUpdate);
+      await dispatchUpdate(h.svc, messageUpdate(CHAT, '45210', { message_id: 72 }));
       await flush();
 
       assert.strictEqual(h.captures.length, 1, 'one reading recorded');
@@ -256,22 +239,17 @@ async function main() {
     const h = build([a, b]);
     try {
       const beforeA = snap(h.store[A]);
-      h.svc.pendingOdo.set(CHAT, {
-        assignmentId: B,
-        stage: 'READY',
-        at: Date.now(),
-        photo: { buffer: Buffer.from('jpeg'), size: 4 },
-        km: 45210,
-      });
+      h.svc.armOdo(CHAT, B, 'READY', { buffer: Buffer.from('jpeg'), size: 4 }, 45210);
+      await flush();
 
-      await h.svc.handleOdoCallback(`odo:ok:${A}`, CHAT, 'cb-stale');
+      await dispatchUpdate(h.svc, callbackUpdate(CHAT, `odo:ok:${A}`, 'cb-stale', 71));
 
       assert.strictEqual(h.captures.length, 0, 'nothing recorded for the stale card');
       assert.strictEqual(h.gateCalls.length, 0, 'no stage stamped');
       const answered = h.calls.find((c) => c.method === 'answerCallbackQuery' && c.payload?.callback_query_id === 'cb-stale');
       assert.ok(answered, 'the driver is answered instead of silence');
       assert.ok(/အချိန်ကုန်သွားပြီ/.test(String(answered.payload.text)), 'told the card expired');
-      assert.strictEqual(h.svc.pendingOdo.get(CHAT)?.assignmentId, B, 'B capture still armed');
+      assert.strictEqual(h.svc.pendingOdoState(CHAT)?.assignmentId, B, 'B capture still armed');
       assert.strictEqual(snap(h.store[A]), beforeA, 'trip A untouched');
       assert.strictEqual(h.store[B].startOdoKm, null, 'B not recorded through A’s card');
     } finally {
@@ -292,21 +270,18 @@ async function main() {
     const h = build([a, b]);
     try {
       const beforeA = snap(h.store[A]);
-      assert.ok(!h.svc.pendingOdo.has(CHAT), 'fresh process: nothing in memory');
+      assert.ok(!Boolean(h.svc.pendingOdoState(CHAT)), 'fresh process: nothing in memory');
 
-      const pending = await h.svc.loadPending(CHAT);
-      assert.ok(pending, 'a capture is resumed from the rows');
-      assert.strictEqual(pending.assignmentId, B, 'the newest armed row wins');
-      assert.strictEqual(pending.stage, 'READY');
-      assert.strictEqual(h.lastLoadQuery?.orderBy?.pendingOdoAt, 'desc', 'service asks for newest first');
-
-      // the driver now finishes B with a bare number (no photo yet → kept on B)
-      const consumed = await h.svc.handleOdoText(CHAT, '45210');
+      // the driver sends a bare number (no photo yet → kept on B); the capture
+      // is rebuilt from the newest armed row
+      await dispatchUpdate(h.svc, messageUpdate(CHAT, '45210', { message_id: 72 }));
       await flush();
-      assert.strictEqual(consumed, true);
+      assert.strictEqual(h.lastLoadQuery?.orderBy?.pendingOdoAt, 'desc', 'service asks for newest first');
+      assert.strictEqual(h.svc.pendingOdoState(CHAT)?.assignmentId, B, 'the newest armed row wins');
+      assert.strictEqual(h.svc.pendingOdoState(CHAT)?.stage, 'READY');
       assert.strictEqual(h.captures.length, 0, 'no photo yet → nothing recorded');
       assert.strictEqual(h.store[B].pendingOdoKm, 45210, 'the number is kept on trip B');
-      assert.strictEqual(h.svc.pendingOdo.get(CHAT)?.assignmentId, B, 'still B in memory');
+      assert.strictEqual(h.svc.pendingOdoState(CHAT)?.assignmentId, B, 'still B in memory');
       assert.strictEqual(snap(h.store[A]), beforeA, 'trip A untouched after restart resume');
     } finally {
       h.restore();
@@ -329,10 +304,10 @@ async function main() {
     const h = build([a, b]);
     try {
       const beforeA = snap(h.store[A]);
-      await h.svc.handleUpdate(photoUpdate);
+      await dispatchUpdate(h.svc, photoUpdate);
       await flush();
 
-      const pending = h.svc.pendingOdo.get(CHAT);
+      const pending = h.svc.pendingOdoState(CHAT);
       assert.ok(pending, 'the capture is armed again');
       assert.strictEqual(pending.assignmentId, B, 'armed for the newest trip');
       assert.strictEqual(pending.stage, 'READY', 'B still needs its departure reading');
@@ -369,13 +344,13 @@ async function main() {
     const h = build([b, a]);
     try {
       const beforeA = snap(h.store[A]);
-      await h.svc.handleUpdate(photoUpdate);
+      await dispatchUpdate(h.svc, photoUpdate);
       await flush();
-      const pending = h.svc.pendingOdo.get(CHAT);
+      const pending = h.svc.pendingOdoState(CHAT);
       assert.ok(pending, 'a capture is armed');
       assert.strictEqual(pending.assignmentId, B, 'armed for the trip whose capture is in its row (B), not the newest assigned (A)');
       assert.strictEqual(pending.stage, 'READY', 'B still needs its departure reading');
-      await h.svc.handleUpdate(textUpdate('341355'));
+      await dispatchUpdate(h.svc, messageUpdate(CHAT, '341355', { message_id: 72 }));
       await flush();
       assert.strictEqual(h.captures.length, 1, 'one reading recorded');
       assert.strictEqual(h.captures[0].assignmentId, B, 'recorded against B');
@@ -417,8 +392,9 @@ async function main() {
       const beforeB = snap(h.store[B]);
       h.svc.armOdo(CHAT, C, 'READY');
       await flush();
-      await h.svc.handleUpdate(photoUpdate);
-      await h.svc.handleUpdate(textUpdate('47000'));
+      await flush();
+      await dispatchUpdate(h.svc, photoUpdate);
+      await dispatchUpdate(h.svc, messageUpdate(CHAT, '47000', { message_id: 72 }));
       await flush();
 
       assert.strictEqual(h.captures.length, 1, 'one reading recorded');
@@ -462,16 +438,16 @@ async function main() {
     try {
       const beforeA = snap(h.store[A]);
       const beforeB = snap(h.store[B]);
-      await h.svc.handleUpdate(photoUpdate);
+      await dispatchUpdate(h.svc, photoUpdate);
       await flush();
 
-      const pending = h.svc.pendingOdo.get(CHAT);
+      const pending = h.svc.pendingOdoState(CHAT);
       assert.ok(pending, 'the capture is armed');
       assert.strictEqual(pending.assignmentId, C, 'armed for the newest trip, not an older READY trip');
       assert.strictEqual(pending.stage, 'BACK', 'the newest trip already came back — BACK, not READY');
       assert.strictEqual(h.captures.length, 0, 'photo alone records nothing yet');
 
-      await h.svc.handleUpdate(textUpdate('46000'));
+      await dispatchUpdate(h.svc, messageUpdate(CHAT, '46000', { message_id: 72 }));
       await flush();
 
       assert.strictEqual(h.captures.length, 1, 'one reading recorded');
@@ -510,21 +486,20 @@ async function main() {
     const h = build([a, b]);
     try {
       const beforeA = snap(h.store[A]);
-      assert.ok(!h.svc.pendingOdo.has(CHAT), 'restarted process: memory empty (window expired)');
+      assert.ok(!Boolean(h.svc.pendingOdoState(CHAT)), 'restarted process: memory empty (window expired)');
 
-      // the driver types the number first — loadPending must rebuild the capture
-      const consumed = await h.svc.handleOdoText(CHAT, '45210');
+      // the driver types the number first — the persisted row must rebuild the capture
+      await dispatchUpdate(h.svc, messageUpdate(CHAT, '45210', { message_id: 72 }));
       await flush();
-      assert.strictEqual(consumed, true, 'the resumed capture consumes the number');
-      assert.strictEqual(h.svc.pendingOdo.get(CHAT)?.assignmentId, B, 'resumed for B, the newest armed row');
-      assert.strictEqual(h.svc.pendingOdo.get(CHAT)?.stage, 'READY');
+      assert.strictEqual(h.svc.pendingOdoState(CHAT)?.assignmentId, B, 'resumed for B, the newest armed row');
+      assert.strictEqual(h.svc.pendingOdoState(CHAT)?.stage, 'READY');
       assert.strictEqual(h.store[B].pendingOdoKm, 45210, 'the number is kept on trip B');
       assert.strictEqual(h.captures.length, 0, 'no photo yet → nothing recorded');
 
       // photo arrives → confirm card → driver taps ✓ — finishes on B only
-      await h.svc.handleUpdate(photoUpdate);
+      await dispatchUpdate(h.svc, photoUpdate);
       await flush();
-      await h.svc.handleOdoCallback(`odo:ok:${B}`, CHAT, 'cb-restart');
+      await dispatchUpdate(h.svc, callbackUpdate(CHAT, `odo:ok:${B}`, 'cb-restart', 71));
       await flush();
 
       assert.strictEqual(h.captures.length, 1, 'one reading recorded after restart');
@@ -559,19 +534,18 @@ async function main() {
     try {
       const beforeA = snap(h.store[A]);
       const beforeB = snap(h.store[B]);
-      assert.ok(!h.svc.pendingOdo.has(CHAT), 'nothing in memory');
+      assert.ok(!Boolean(h.svc.pendingOdoState(CHAT)), 'nothing in memory');
 
-      const pending = await h.svc.loadPending(CHAT);
-      assert.strictEqual(pending, null, 'a pending row past the day window is not resumed');
-      assert.ok(!h.svc.pendingOdo.has(CHAT), 'the dead capture is not re-armed in memory');
+      await dispatchUpdate(h.svc, messageUpdate(CHAT, '45210', { message_id: 72 }));
+      await flush();
+      assert.ok(!Boolean(h.svc.pendingOdoState(CHAT)), 'the dead capture is not re-armed in memory');
+      assert.strictEqual(h.captures.length, 0, 'the number is not swallowed by a dead capture');
+      assert.strictEqual(h.lastLoadQuery?.where?.pendingOdoAt?.gte instanceof Date, true);
 
-      const consumed = await h.svc.handleOdoText(CHAT, '45210');
-      assert.strictEqual(consumed, false, 'the number is not swallowed by a dead capture');
-
-      const resumed = await h.svc.resumeOdometerCapture(CHAT);
-      assert.strictEqual(resumed, null, 'yesterday taps do not resurrect a capture either');
-
-      assert.strictEqual(h.captures.length, 0, 'nothing recorded');
+      await dispatchUpdate(h.svc, photoUpdate);
+      await flush();
+      assert.ok(!Boolean(h.svc.pendingOdoState(CHAT)), 'yesterday taps do not resurrect a capture either');
+      assert.strictEqual(h.gateCalls.length, 0, 'no stage stamped by yesterday taps');
       assert.strictEqual(h.gateCalls.length, 0, 'no stage stamped');
       assert.strictEqual(snap(h.store[A]), beforeA, 'trip A untouched (stale row left as-is)');
       assert.strictEqual(snap(h.store[B]), beforeB, 'trip B untouched (stale row left as-is)');
@@ -596,16 +570,14 @@ async function main() {
     const h = build([a, b]);
     try {
       const beforeA = snap(h.store[A]);
-      assert.strictEqual(await h.svc.loadPending(CHAT), null, 'the day-old pending row itself is refused');
-
-      await h.svc.handleUpdate(photoUpdate);
+      await dispatchUpdate(h.svc, photoUpdate);
       await flush();
-      const pending = h.svc.pendingOdo.get(CHAT);
+      const pending = h.svc.pendingOdoState(CHAT);
       assert.ok(pending, 'the taps re-arm a capture for the photo');
       assert.strictEqual(pending.assignmentId, B, 're-armed for the trip whose tap is fresh');
       assert.strictEqual(pending.stage, 'READY');
 
-      await h.svc.handleUpdate(textUpdate('45210'));
+      await dispatchUpdate(h.svc, messageUpdate(CHAT, '45210', { message_id: 72 }));
       await flush();
       assert.strictEqual(h.captures.length, 1, 'one reading recorded');
       assert.strictEqual(h.captures[0].assignmentId, B);
@@ -634,14 +606,14 @@ async function main() {
     const h = build([a]);
     try {
       // arm a BACK capture and send a number below the recorded start
-      await h.svc.handleUpdate(photoUpdate);
+      await dispatchUpdate(h.svc, photoUpdate);
       await flush();
-      const pending = h.svc.pendingOdo.get(CHAT);
+      const pending = h.svc.pendingOdoState(CHAT);
       assert.ok(pending && pending.stage === 'BACK', 'photo arms the BACK capture');
       const reason = 'Return reading (235,211 km) cannot be less than the departure reading (253,195 km)';
       h.svc.odoRef.capture = async () => { throw new Error(reason); };
 
-      await h.svc.handleUpdate(textUpdate('235211'));
+      await dispatchUpdate(h.svc, messageUpdate(CHAT, '235211', { message_id: 72 }));
       await flush();
 
       const rejected = h.audits.filter((x: any) => x.action === 'CAR_ODOMETER_REJECTED');
@@ -655,7 +627,7 @@ async function main() {
       assert.strictEqual(rejected[0].newValue.via, 'telegram');
       assert.ok(h.published.some((p: any) => p.topic === 'request.updated' && p.payload.requestId === 'req-0029'), 'open panels repaint at once');
       assert.ok(h.replies().some((t) => t.includes('⚠️')), 'the driver still gets his warning');
-      const rearmed = h.svc.pendingOdo.get(CHAT);
+      const rearmed = h.svc.pendingOdoState(CHAT);
       assert.ok(rearmed, 'capture re-armed so the driver can correct the number');
       assert.strictEqual(h.store[A].endOdoKm, null, 'nothing recorded for the rejected reading');
     } finally {
@@ -671,9 +643,9 @@ async function main() {
     a.requestId = 'req-ok';
     const h = build([a]);
     try {
-      await h.svc.handleUpdate(photoUpdate);
+      await dispatchUpdate(h.svc, photoUpdate);
       await flush();
-      await h.svc.handleUpdate(textUpdate('45210'));
+      await dispatchUpdate(h.svc, messageUpdate(CHAT, '45210', { message_id: 72 }));
       await flush();
       assert.strictEqual(h.captures.length, 1, 'reading recorded');
       assert.strictEqual(h.audits.filter((x: any) => x.action === 'CAR_ODOMETER_REJECTED').length, 0, 'no rejection row on success');

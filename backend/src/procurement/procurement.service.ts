@@ -12,6 +12,7 @@ import { DepartmentHeadsService } from '../org/department-heads.service';
 import { ProcurementSettingsService, ProcurementUiSettings } from './procurement-settings.service';
 
 import { fillTemplate } from '../settings/odo-reject-templates';
+import { itReviewGateFor, itReviewTriggerFor } from './it-review-gate';
 import { resolveDriverTemplates } from '../settings/driver-templates';
 /** Every WorkflowStatus value — the only statuses /procurement/requests filters by. */
 const DOC_STATUSES = [
@@ -462,10 +463,7 @@ export class ProcurementService {
    * line's category. Blank categories never trigger it (today's behaviour).
    */
   private itReviewTrigger(categories: (string | null | undefined)[]): boolean {
-    // one pattern, case-insensitive anywhere in the category: "IT
-    // Equipment", "office it supplies" and "IT-hardware" all pend the gate;
-    // "Stationery" and "Hospitality" do not (no standalone IT word).
-    return categories.some((c) => /\bit\b/i.test((c ?? '').trim()));
+    return itReviewTriggerFor(categories);
   }
 
   /**
@@ -499,19 +497,7 @@ export class ProcurementService {
     after: { category?: string | null; description?: string | null }[],
     current?: { itReviewRequired: boolean; itReviewStatus: string },
   ): { itReviewRequired: boolean; itReviewStatus: string } {
-    if (before && current?.itReviewRequired && current.itReviewStatus === 'APPROVED') {
-      const norm = (items: { category?: string | null; description?: string | null }[]) =>
-        items
-          .map((x) => `${(x.description ?? '').trim().toLowerCase()}|${(x.category ?? '').trim().toLowerCase()}`)
-          .sort();
-      const a = norm(before);
-      const b = norm(after);
-      if (a.length === b.length && a.every((v, k) => v === b[k])) {
-        return { itReviewRequired: true, itReviewStatus: current.itReviewStatus };
-      }
-    }
-    const required = this.itReviewTrigger(after.map((x) => x.category));
-    return { itReviewRequired: required, itReviewStatus: required ? 'PENDING' : 'NOT_REQUIRED' };
+    return itReviewGateFor(before, after, current);
   }
 
   /**

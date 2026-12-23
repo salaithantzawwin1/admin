@@ -9,6 +9,7 @@ import { outOnRoadWhere } from './overdue.util';
 import { yangonNow, yangonShort, yangonShortPadded, yangonClock } from '../util/yangon-time';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, DriverTemplates, resolveDriverTemplates } from '../settings/driver-templates';
+import { dayTimeSlotsStatic, weekDaysStatic, parseTimeShorthandStatic, parseCarDateStatic } from './telegram-car-form.util';
 
 /**
  * Telegram as a full administration surface (no AMS login needed):
@@ -70,7 +71,7 @@ export class TelegramCarActionsService {
         return true;
       },
       handleText: (text, chatId) => this.handleCarText(text, chatId),
-      hasPending: (chatId) => this.pendingCarRequests.has(chatId),
+      hasPending: (chatId) => this.hasPending(chatId),
     };
     // ⏰ Delay flow — the driver-reported ETA is EXECUTED BY CarsService (the same
     // one the web panel uses: guards, notifications, audit — nothing bypassed)
@@ -79,6 +80,21 @@ export class TelegramCarActionsService {
         this.reportEta(assignmentId, minutesOrText, chatId, callbackId),
     };
     this.workflow.onSubmittedTelegram = (requestId) => this.offerApprovalButtons(requestId);
+  }
+
+  /** Public view used by the poll loop and tests: is a /car form open in this chat? */
+  hasPending(chatId: string): boolean {
+    return this.pendingCarRequests.has(chatId);
+  }
+
+  /** Public snapshot of the live /car draft (undefined when none or expired). */
+  getDraft(chatId: string): Record<string, string | number | undefined> | undefined {
+    return this.liveCarDraft(chatId)?.draft;
+  }
+
+  /** Public id of the live /car card message (undefined when none is tracked). */
+  getCardMessageId(chatId: string): number | undefined {
+    return this.carCardMessages.get(chatId);
   }
 
   /**
@@ -1136,7 +1152,7 @@ export class TelegramCarActionsService {
         }
         // "1:30 PM / 3 / Fortune Office" — time (+passengers +pickup) in one line;
         // keeps the already-prefilled TODAY date — the express return-trip flow
-        const tShort = TelegramCarActionsService.parseTimeShorthandStatic(line);
+        const tShort = parseTimeShorthandStatic(line);
         if (tShort) {
           const datePart = String(entry.draft.start ?? '').split(' ')[0] || TelegramCarActionsService.todayYangonStatic();
           entry.draft.start = `${datePart} ${tShort.time}`;
@@ -1145,7 +1161,7 @@ export class TelegramCarActionsService {
           if (tShort.pickup) this.applyReturnPickup(entry.draft, tShort.pickup);
           continue;
         }
-        if (TelegramCarActionsService.parseCarDateStatic(line)) {
+        if (parseCarDateStatic(line)) {
           await this.applyBareDate(entry.draft, line);
           continue;
         }
@@ -1183,13 +1199,13 @@ export class TelegramCarActionsService {
           entry.draft.slot = bareSlot2;
           continue;
         }
-        if (TelegramCarActionsService.parseCarDateStatic(line)) {
+        if (parseCarDateStatic(line)) {
           await this.applyBareDate(entry.draft, line);
           continue;
         }
         // "1:30 PM / 3 / Fortune Office" — the colon is the TIME separator;
         // one line = time (+pax +pickup)
-        const tShort2 = TelegramCarActionsService.parseTimeShorthandStatic(line);
+        const tShort2 = parseTimeShorthandStatic(line);
         if (tShort2) {
           const datePart = String(entry.draft.start ?? '').split(' ')[0] || TelegramCarActionsService.todayYangonStatic();
           entry.draft.start = `${datePart} ${tShort2.time}`;
@@ -1249,7 +1265,7 @@ export class TelegramCarActionsService {
           delete draft[key];
           break;
         }
-        const parsed = TelegramCarActionsService.parseCarDateStatic(v);
+        const parsed = parseCarDateStatic(v);
         if (parsed) {
           draft[key] = v; // keep the human-readable value; ISO derived at submit
         } else if (/^\d{1,2}[/.]\d{1,2}([/.]\d{2,4})?$/.test(v.replace(/\s+.*$/, ''))) {
@@ -1257,7 +1273,7 @@ export class TelegramCarActionsService {
         } else {
           // "3:30 PM" (12h/24h, optional "/ pax") — rewrites only the TIME, keeps
           // the day already on the field (return trips prefill TODAY)
-          const tShort = TelegramCarActionsService.parseTimeShorthandStatic(v);
+          const tShort = parseTimeShorthandStatic(v);
           if (tShort) {
             const datePart = String(draft[key] ?? '').split(' ')[0] || TelegramCarActionsService.todayYangonStatic();
             draft[key] = `${datePart} ${tShort.time}`;
@@ -1384,9 +1400,9 @@ export class TelegramCarActionsService {
    *  on submit. A violated ETA silently moves to Start +2h. */
   private static ensureEndAfterStart(draft: Record<string, unknown>): void {
     if (draft.slot !== 'CUSTOM_HOURS') return;
-    const startIso = TelegramCarActionsService.parseCarDateStatic(String(draft.start ?? ''));
+    const startIso = parseCarDateStatic(String(draft.start ?? ''));
     if (!startIso) return;
-    const endIso = draft.end != null ? TelegramCarActionsService.parseCarDateStatic(String(draft.end)) : null;
+    const endIso = draft.end != null ? parseCarDateStatic(String(draft.end)) : null;
     if (endIso && new Date(endIso).getTime() <= new Date(startIso).getTime()) {
       // Start+2h as a Yangon wall-clock string (shortYangonStatic expects a
       // PRE-SHIFTED timestamp, so pre-shift here too)
@@ -1448,17 +1464,17 @@ export class TelegramCarActionsService {
       return;
     }
     const tpl = await this.tpl();
-    const day = TelegramCarActionsService.weekDaysStatic(Date.now(), tpl).find((d) => d.ymd === ymd);
+    const day = weekDaysStatic(Date.now(), tpl).find((d) => d.ymd === ymd);
     if (!day) {
       await this.telegram.answer(callbackId, tpl.carToastBadDay);
       return;
     }
     entry.at = Date.now();
-    const cur = typeof entry.draft.start === 'string' ? TelegramCarActionsService.parseCarDateStatic(entry.draft.start) : null;
+    const cur = typeof entry.draft.start === 'string' ? parseCarDateStatic(entry.draft.start) : null;
     const time = cur ? TelegramCarActionsService.yangonTimeLabelStatic(cur) : '09:00';
     entry.draft.start = `${day.ymd} ${time}`;
     TelegramCarActionsService.ensureEndAfterStart(entry.draft);
-    const warn = TelegramCarActionsService.startTimeWarningStatic(TelegramCarActionsService.parseCarDateStatic(entry.draft.start), Date.now(), tpl);
+    const warn = TelegramCarActionsService.startTimeWarningStatic(parseCarDateStatic(entry.draft.start), Date.now(), tpl);
     await this.telegram.answer(callbackId, warn ?? fillTemplate(tpl.carDayToast, { day: day.text }));
     await this.sendRawCard(chatId, this.renderCarCard(chatId));
   }
@@ -1499,7 +1515,7 @@ export class TelegramCarActionsService {
     const p2 = (n: number) => String(n).padStart(2, '0');
     // the form picks the day with Day buttons — a time tap keeps a day
     // the user already chose (only today / no date follows the today|tomorrow data)
-    const curIso = TelegramCarActionsService.parseCarDateStatic(String(entry.draft.start ?? ''));
+    const curIso = parseCarDateStatic(String(entry.draft.start ?? ''));
     const curDay = curIso ? TelegramCarActionsService.startDayShortStatic(entry.draft) : '';
     let label: string;
     if (/^\d{4}-\d{2}-\d{2}$/.test(when ?? '')) {
@@ -1514,7 +1530,7 @@ export class TelegramCarActionsService {
     }
     entry.draft.start = label;
     TelegramCarActionsService.ensureEndAfterStart(entry.draft);
-    const warn = TelegramCarActionsService.startTimeWarningStatic(TelegramCarActionsService.parseCarDateStatic(label), Date.now(), tpl);
+    const warn = TelegramCarActionsService.startTimeWarningStatic(parseCarDateStatic(label), Date.now(), tpl);
     await this.telegram.answer(callbackId, warn ?? fillTemplate(tpl.carToastStart, { label }));
     await this.sendRawCard(chatId, this.renderCarCard(chatId));
   }
@@ -1540,12 +1556,12 @@ export class TelegramCarActionsService {
     const destination = str('destination');
     if (!destination || destination.trim().length < 2) problems.push(tpl.carReqDestination);
     const startRaw = str('start');
-    const startIso = startRaw ? TelegramCarActionsService.parseCarDateStatic(startRaw) : null;
+    const startIso = startRaw ? parseCarDateStatic(startRaw) : null;
     if (!startIso) problems.push(tpl.carReqStart);
     let endIso: string | null = null;
     if (draft.slot === 'CUSTOM_HOURS') {
       const endRaw = str('end');
-      endIso = endRaw ? TelegramCarActionsService.parseCarDateStatic(endRaw) : null;
+      endIso = endRaw ? parseCarDateStatic(endRaw) : null;
       if (!endIso) problems.push(tpl.carReqEnd);
     } else if (startIso) {
       // Half-day slots end at the Company Time Table clock (AM→morningEnd,
@@ -1705,10 +1721,10 @@ export class TelegramCarActionsService {
     const sval = (k: string): string => (typeof draft[k] === 'string' ? (draft[k] as string) : '');
     const startRaw = sval('start');
     const endRaw = sval('end');
-    const startIso = startRaw ? TelegramCarActionsService.parseCarDateStatic(startRaw) : null;
-    const endOk = endRaw ? TelegramCarActionsService.parseCarDateStatic(endRaw) != null : false;
+    const startIso = startRaw ? parseCarDateStatic(startRaw) : null;
+    const endOk = endRaw ? parseCarDateStatic(endRaw) != null : false;
     const dayShort = TelegramCarActionsService.startDayShortStatic(draft);
-    const dayEntry = TelegramCarActionsService.weekDaysStatic(Date.now(), tpl).find((d) => d.short === dayShort);
+    const dayEntry = weekDaysStatic(Date.now(), tpl).find((d) => d.short === dayShort);
     const dayLabel = dayEntry ? dayEntry.text : dayShort;
     const timeLabel = startIso ? TelegramCarActionsService.yangonTimeLabelStatic(startIso) : '';
     const startWarn = TelegramCarActionsService.startTimeWarningStatic(startIso, Date.now(), tpl);
@@ -1758,7 +1774,7 @@ export class TelegramCarActionsService {
   private renderReturnCard(draft: Record<string, string | number | undefined>): string {
     const tpl = this.tplCache;
     const startRaw = typeof draft.start === 'string' ? draft.start : '';
-    const startIso = startRaw ? TelegramCarActionsService.parseCarDateStatic(startRaw) : null;
+    const startIso = startRaw ? parseCarDateStatic(startRaw) : null;
     const startWarn = TelegramCarActionsService.startTimeWarningStatic(startIso, Date.now(), tpl);
     const lines = [
       tpl.carReturnTitle,
@@ -1773,7 +1789,7 @@ export class TelegramCarActionsService {
       fillTemplate(tpl.carReturnPax, { pax: draft.passengers ?? 1 }),
     ];
     const endRaw = typeof draft.end === 'string' ? draft.end : '';
-    if (endRaw && TelegramCarActionsService.parseCarDateStatic(endRaw)) {
+    if (endRaw && parseCarDateStatic(endRaw)) {
       lines.push(fillTemplate(tpl.carReturnEta, { eta: escapeHtml(endRaw) }));
     }
     lines.push('────────────────', tpl.carReturnWriteHint, tpl.carCardLateHint);
@@ -1783,38 +1799,6 @@ export class TelegramCarActionsService {
   /** Time buttons for the selected Day: +15, +30, +45 minutes from the day's
    *  base (today = now, later days = 08:00), then on the full hour (:00)
    *  up to 15:30. Past times and anything after 17:30 are never shown. */
-  private static dayTimeSlotsStatic(ymd: string, nowMs: number): { hhmm: string; timeText: string; data: string }[] {
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
-    if (!m) return [];
-    const p2 = (n: number) => String(n).padStart(2, '0');
-    const y = Number(m[1]); const mo = Number(m[2]); const da = Number(m[3]);
-    const nowY = new Date(nowMs + 6.5 * 3600 * 1000);
-    const todayYmd = `${nowY.getUTCFullYear()}-${p2(nowY.getUTCMonth() + 1)}-${p2(nowY.getUTCDate())}`;
-    // base: today = now floored to 15 min, later days = 08:00
-    const baseMin = ymd === todayYmd ? Math.floor((nowY.getUTCHours() * 60 + nowY.getUTCMinutes()) / 15) * 15 : 8 * 60;
-    const capMin = 15 * 60 + 30; // last button 15:30
-    const mins: number[] = [baseMin + 15, baseMin + 30, baseMin + 45];
-    // hourly buttons sit on clock hours (:00), the first one after the +45 slot —
-    // base 11:45 → 12:00, 12:15, 12:30 then 13:00, 14:00 … (never 12:45)
-    const firstHour = Math.floor((baseMin + 45) / 60) + 1;
-    for (let h = firstHour; h * 60 <= capMin; h++) mins.push(h * 60);
-    mins.push(capMin); // always end at 15:30
-    const out: { hhmm: string; timeText: string; data: string }[] = [];
-    const seen = new Set<number>();
-    for (const minsOfDay of mins.sort((x, z) => x - z)) {
-      if (seen.has(minsOfDay)) continue;
-      seen.add(minsOfDay);
-      if (minsOfDay < baseMin || minsOfDay > capMin) continue;
-      const hh = Math.floor(minsOfDay / 60); const mm = minsOfDay % 60;
-      const isoMs = Date.UTC(y, mo - 1, da, hh, mm) - 6.5 * 3600 * 1000;
-      if (isoMs < nowMs) continue; // past time hidden
-      const ampm = hh >= 12 ? 'PM' : 'AM';
-      const h12 = hh % 12 === 0 ? 12 : hh % 12;
-      const hhmm = `${p2(hh)}:${p2(mm)}`;
-      out.push({ hhmm, timeText: `${h12}:${p2(mm)} ${ampm}`, data: `${ymd}|${hhmm}` });
-    }
-    return out;
-  }
 
   /** Keyboard for the live card — quick Start times, slot shortcuts,
    *  [➕ ထပ်ဖြည့်မယ်] toggle and Submit/Cancel. */
@@ -1833,8 +1817,8 @@ export class TelegramCarActionsService {
     }
     // simple form and return form share the Day + time buttons; the return form
     // hides the passenger row and adds the [🆕] switch button
-    const days = TelegramCarActionsService.weekDaysStatic(Date.now(), tpl);
-    const startIso = typeof draft.start === 'string' ? TelegramCarActionsService.parseCarDateStatic(draft.start) : null;
+    const days = weekDaysStatic(Date.now(), tpl);
+    const startIso = typeof draft.start === 'string' ? parseCarDateStatic(draft.start) : null;
     const startTime = startIso ? TelegramCarActionsService.yangonTimeLabelStatic(startIso) : '';
     const selectedYmd = startIso ? TelegramCarActionsService.yangonYmdStatic(startIso) : days[0].ymd;
     const dayBtn = (d: { ymd: string; short: string; text: string }) =>
@@ -1842,7 +1826,7 @@ export class TelegramCarActionsService {
     const dayRows = [days.slice(0, 4).map(dayBtn), days.slice(4).map(dayBtn)];
     // time buttons belong to the selected Day: 08:00–17:30 every 30 minutes,
     // past times hidden, ✓ on the chosen Start time
-    const slotBtns = TelegramCarActionsService.dayTimeSlotsStatic(selectedYmd, Date.now()).map((s) => {
+    const slotBtns = dayTimeSlotsStatic(selectedYmd, Date.now()).map((s) => {
       const isSel = !!startIso && startTime === s.hhmm;
       return b(`🕒 ${s.timeText}${isSel ? ' ✓' : ''}`, `wfa:carquick:${s.data}`);
     });
@@ -1941,25 +1925,11 @@ export class TelegramCarActionsService {
   }
 
   /** Seven Day buttons: today + the next 6 days, each with its date. */
-  private static weekDaysStatic(nowMs: number, tpl: DriverTemplates = DEFAULT_DRIVER_TEMPLATES): { ymd: string; short: string; text: string }[] {
-    const p2 = (n: number) => String(n).padStart(2, '0');
-    const wk = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    const today = new Date(nowMs + 6.5 * 3600 * 1000);
-    const out: { ymd: string; short: string; text: string }[] = [];
-    for (let i = 0; i < 7; i++) {
-      const d = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + i));
-      const short = `${d.getUTCDate()}/${d.getUTCMonth() + 1}`;
-      const ymd = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
-      const head = i === 0 ? tpl.dayToday : i === 1 ? tpl.dayTomorrow : wk[d.getUTCDay()];
-      out.push({ ymd, short, text: `${head} ${short}` });
-    }
-    return out;
-  }
 
   /** Short date "d/M" of the draft's Start in Yangon, or '' when unset/bad. */
   private static startDayShortStatic(draft: Record<string, unknown>): string {
     const raw = typeof draft.start === 'string' ? draft.start : '';
-    const iso = raw ? TelegramCarActionsService.parseCarDateStatic(raw) : null;
+    const iso = raw ? parseCarDateStatic(raw) : null;
     if (!iso) return '';
     const d = new Date(new Date(iso).getTime() + 6.5 * 3600 * 1000);
     return `${d.getUTCDate()}/${d.getUTCMonth() + 1}`;
@@ -2002,7 +1972,7 @@ export class TelegramCarActionsService {
     if (day === TelegramCarActionsService.todayYangonStatic()) return tpl.carDaySuffixToday;
     const tomorrow = TelegramCarActionsService.shortYangonStatic(new Date(yangonNow().getTime() + 24 * 3600 * 1000)).split(' ')[0];
     if (day === tomorrow) return tpl.carDaySuffixTomorrow;
-    const entry = TelegramCarActionsService.weekDaysStatic(Date.now(), tpl).find((d) => d.short === day);
+    const entry = weekDaysStatic(Date.now(), tpl).find((d) => d.short === day);
     return entry ? ` (${entry.text})` : '';
   }
 
@@ -2019,73 +1989,9 @@ export class TelegramCarActionsService {
    *  one line = TIME [/ PAX] [/ PICKUP], 12h or 24h. A lone number ("3") or plain
    *  words NEVER match — those stay destination/pickup answers. The date-only
    *  forms ("5/10", "5/10 09:00") also never match: they lack minutes/am-pm. */
-  private static parseTimeShorthandStatic(line: string): { time: string; pax?: number; pickup?: string } | null {
-    const m = line.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:\/(.*))?$/i);
-    if (!m) return null;
-    const [, hRaw, mRaw, half, rest] = m;
-    if (!mRaw && !half) return null; // needs minutes or am/pm — a lone "3" is not a time
-    let h = Number(hRaw);
-    const mi = mRaw ? Number(mRaw) : 0;
-    if (half?.toLowerCase() === 'pm' && h < 12) h += 12;
-    if (half?.toLowerCase() === 'am' && h === 12) h = 0;
-    if (h > 23 || mi > 59) return null;
-    const p2 = (n: number) => String(n).padStart(2, '0');
-    let pax: number | undefined;
-    let pickup: string | undefined;
-    if (rest != null) {
-      const segs = rest.split('/').map((s) => s.trim()).filter((s) => s !== '');
-      if (segs[0] && /^\d{1,2}$/.test(segs[0])) {
-        pax = Number(segs[0]);
-        if (pax < 1 || pax > 60) return null;
-        pickup = segs.slice(1).join(' / ') || undefined;
-      } else {
-        pickup = segs.join(' / ') || undefined; // "1:30 PM / Fortune Office" — no pax given
-      }
-    }
-    return { time: `${p2(h)}:${p2(mi)}`, ...(pax != null ? { pax } : {}), ...(pickup ? { pickup } : {}) };
-  }
 
   /** "YYYY-MM-DD HH:MM" / "DD/MM HH:MM" / "DD/MM/YYYY HHMM" → ISO (Yangon = +06:30, no DST).
    *  Static so field parsing (setCarField) and submit validation share ONE parser. */
-  private static parseCarDateStatic(raw: string): string | null {
-    const t = raw.trim();
-    // full form: 2026-09-28 08:30 / 2026-09-28 0830 / 2026-09-28T08:30
-    const m = t.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):?(\d{2})?$/);
-    if (m) {
-      const [, y, mo, d, h, mi] = m;
-      const hour = Number(h);
-      const minute = Number(mi ?? '0');
-      if (Number(mo) < 1 || Number(mo) > 12 || Number(d) < 1 || Number(d) > 31) return null;
-      // a clock typo must be REPORTED (the card shows "(မမှန်ပါ)"), never clamped:
-      // "2026-12-20 25:00" silently became 23:00 and filed a wrong trip.
-      // (A bad minute needs no guard — "09:75" is simply not a valid instant.)
-      if (hour > 23) return null;
-      const dt = new Date(`${y}-${mo}-${d}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00+06:30`);
-      return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
-    }
-    // short form: D/M[/YY or YYYY] [HH[:]MM] — day-first (Myanmar usage),
-    // 09:00 default when the time is omitted; year <100 → 2000+
-    const s = t.match(/^(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?(?:\s+(\d{1,2})[:.]?(\d{2})?)?$/);
-    if (s) {
-      const [, dRaw, moRaw, yRaw, hRaw, miRaw] = s;
-      let day = Number(dRaw);
-      let month = Number(moRaw);
-      // month-first speakers (9/29 = Sep 29) hit an impossible 29th month —
-      // when only one side can be a month, read the other as the day
-      if (month > 12 && day <= 12) {
-        [day, month] = [month, day];
-      }
-      if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-      let year = yRaw ? Number(yRaw) : new Date().getFullYear();
-      if (year < 100) year += 2000;
-      const hour = hRaw != null ? Number(hRaw) : 9;
-      const minute = miRaw != null ? Number(miRaw) : 0;
-      if (hour > 23) return null; // "5/10 25:30" is a typo, not 23:30
-      const dt = new Date(`${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00+06:30`);
-      return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
-    }
-    return null;
-  }
 
   /** Myanmar digits (၇ → 7 …) → ASCII digits. */
   private static toAsciiDigits(text: string): string {

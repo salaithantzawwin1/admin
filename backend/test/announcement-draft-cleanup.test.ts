@@ -90,6 +90,8 @@ async function runCase(
       for (const name of list) fs.writeFileSync(path.join(root, name), 'x');
     }
     const { prisma, deletedIds, auditRows } = makePrisma(rows, filesById);
+    const prevUpload = process.env.UPLOAD_PATH;
+    process.env.UPLOAD_PATH = root;
     const svc = new AnnouncementsService(
       prisma as never,
       {} as never,
@@ -97,8 +99,12 @@ async function runCase(
       prisma.audit as never,
       {} as never,
     );
-    (svc as unknown as { uploadRoot: string }).uploadRoot = root;
-    await svc.emptyDraftCleanupCron();
+    try {
+      await svc.emptyDraftCleanupCron();
+    } finally {
+      if (prevUpload === undefined) delete process.env.UPLOAD_PATH;
+      else process.env.UPLOAD_PATH = prevUpload;
+    }
     check(`${label}: deleted exactly the expected rows`, JSON.stringify(deletedIds) === JSON.stringify(expectDeleted), deletedIds.join(','));
     for (const name of expectFilesGone) {
       check(`${label}: file ${name} removed from disk`, !fs.existsSync(path.join(root, name)));

@@ -131,7 +131,7 @@ export class WorkflowService {
    * the module row commits atomically with the document; submit/cancel have no
    * transaction of their own and fall back to the plain client.
    */
-  private async mirrorStatus(docType: RequestDocType, requestId: string, status: WorkflowStatus, tx?: Prisma.TransactionClient) {
+  async mirrorStatus(docType: RequestDocType, requestId: string, status: WorkflowStatus, tx?: Prisma.TransactionClient) {
     const mirror = this.statusMirrors.get(docType);
     if (!mirror) return;
     try {

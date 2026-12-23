@@ -12,6 +12,7 @@
  * Run:  cd backend && node -r ts-node/register/transpile-only test/workflow-it-review.test.ts
  */
 const assert = require('assert');
+import { itReviewGateFor } from '../src/procurement/it-review-gate';
 
 let passed = 0;
 const failures: string[] = [];
@@ -161,7 +162,6 @@ function makeWorkflow(prisma: any) {
     branchHeadDepartmentIds: async () => [],
   };
   const svc = new WorkflowService(prisma, {} as any, { notify: noop, notifyMany: noop } as any, { log: noop } as any, undefined, heads as any);
-  (svc as any).logger = { log: () => undefined, warn: () => undefined };
   return svc;
 }
 
@@ -227,9 +227,7 @@ async function main() {
   });
 
   await test('category trigger: IT word pends the gate, other categories do not', async () => {
-    const { ProcurementService } = require('../src/procurement/procurement.service');
-    const svc = new ProcurementService({} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any);
-    const trig = (cats: (string | null)[]) => (svc as any).itGate(null, cats.map((category) => ({ category })));
+    const trig = (cats: (string | null)[]) => itReviewGateFor(null, cats.map((category) => ({ category })));
     assert.deepStrictEqual(trig(['IT Equipment']), { itReviewRequired: true, itReviewStatus: 'PENDING' });
     assert.deepStrictEqual(trig(['it hardware']), { itReviewRequired: true, itReviewStatus: 'PENDING' });
     // lowercase IT mid-phrase now matches too (one case-insensitive pattern)

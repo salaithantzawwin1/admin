@@ -64,7 +64,6 @@ function build(over: Record<string, any> = {}) {
   const audit: any = { log: async () => undefined };
   const events: any = { publish: () => 0 };
   const svc: any = new TelegramService(prisma, audit, {} as any, events);
-  svc.logger = { log: () => undefined, warn: () => undefined };
   return { svc, writes, doc };
 }
 

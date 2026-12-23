@@ -43,6 +43,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 }
 
 const { TelegramService } = require('../src/telegram/telegram.service');
+const { bindTelegramApi, dispatchUpdate, withTelegramConfig } = require('./telegram-harness');
 const { MeetingRoomsService } = require('../src/meeting-rooms/meeting-rooms.service');
 
 const OWNER = 'u-owner';
@@ -159,11 +160,8 @@ function makeTelegram(prisma: any, meeting: any) {
     { publish: () => undefined } as any,
   );
   svc.meetingEndRef = meeting;
-  svc.config = async () => ({ token: 'test-token', enabled: true });
-  svc.call = async (method: string, payload: any) => {
-    calls.push({ method, payload });
-    return { file_path: 'photos/x.jpg', message_id: 1 };
-  };
+  withTelegramConfig(prisma);
+  bindTelegramApi(svc, calls);
   return { svc, calls };
 }
 
@@ -269,7 +267,7 @@ async function main() {
     const prisma = makePrisma(store);
     const { svc: meeting } = makeMeetingService(prisma, {});
     const { svc, calls } = makeTelegram(prisma, meeting);
-    await svc.handleUpdate(mtgendUpdate(OWNER_CHAT, 'cb-owner'));
+    await dispatchUpdate(svc, mtgendUpdate(OWNER_CHAT, 'cb-owner'));
     assert.strictEqual(store.doc.status, 'COMPLETED', 'meeting ended by the tap');
     assert.strictEqual(store.room.status, 'AVAILABLE', 'room freed');
     const edit = calls.find((c) => c.method === 'editMessageReplyMarkup');
@@ -284,7 +282,7 @@ async function main() {
     const prisma = makePrisma(store);
     const { svc: meeting } = makeMeetingService(prisma, {});
     const { svc, calls } = makeTelegram(prisma, meeting);
-    await svc.handleUpdate(mtgendUpdate(STRANGER_CHAT, 'cb-stranger'));
+    await dispatchUpdate(svc, mtgendUpdate(STRANGER_CHAT, 'cb-stranger'));
     assert.strictEqual(store.doc.status, 'IN_PROGRESS', 'meeting still live');
     assert.strictEqual(store.room.status, 'IN_USE', 'room still busy');
     assert.ok(/Only the requester or Administration/.test(answerText(calls, 'cb-stranger')), 'told why');
@@ -295,7 +293,7 @@ async function main() {
     const prisma = makePrisma(store);
     const { svc: meeting } = makeMeetingService(prisma, { [ADMIN]: ['meeting-rooms.assign'] });
     const { svc, calls } = makeTelegram(prisma, meeting);
-    await svc.handleUpdate(mtgendUpdate(ADMIN_CHAT, 'cb-admin'));
+    await dispatchUpdate(svc, mtgendUpdate(ADMIN_CHAT, 'cb-admin'));
     assert.strictEqual(store.doc.status, 'COMPLETED', 'admin tap ended it');
     assert.strictEqual(store.room.status, 'AVAILABLE', 'room freed');
     assert.ok(/room freed/.test(answerText(calls, 'cb-admin')), 'answered ✓');
@@ -306,7 +304,7 @@ async function main() {
     const prisma = makePrisma(store);
     const { svc: meeting } = makeMeetingService(prisma, {});
     const { svc, calls } = makeTelegram(prisma, meeting);
-    await svc.handleUpdate(mtgendUpdate('9999', 'cb-unbound'));
+    await dispatchUpdate(svc, mtgendUpdate('9999', 'cb-unbound'));
     assert.strictEqual(store.doc.status, 'IN_PROGRESS', 'meeting still live');
     assert.ok(/not linked/.test(answerText(calls, 'cb-unbound')), 'told the chat is not linked');
   });
@@ -316,10 +314,10 @@ async function main() {
     const prisma = makePrisma(store);
     const { svc: meeting } = makeMeetingService(prisma, {});
     const { svc, calls } = makeTelegram(prisma, meeting);
-    await svc.handleUpdate(mtgendUpdate(OWNER_CHAT, 'cb-first'));
+    await dispatchUpdate(svc, mtgendUpdate(OWNER_CHAT, 'cb-first'));
     assert.strictEqual(store.doc.status, 'COMPLETED', 'first tap ended it');
     const writesAfterFirst = store.writes.length;
-    await svc.handleUpdate(mtgendUpdate(OWNER_CHAT, 'cb-second'));
+    await dispatchUpdate(svc, mtgendUpdate(OWNER_CHAT, 'cb-second'));
     assert.ok(/already ended/.test(answerText(calls, 'cb-second')), 'second tap answered honestly');
     assert.strictEqual(store.writes.length, writesAfterFirst, 'second tap writes nothing');
   });
@@ -329,7 +327,7 @@ async function main() {
     const prisma = makePrisma(store);
     const { svc: meeting } = makeMeetingService(prisma, {});
     const { svc, calls } = makeTelegram(prisma, meeting);
-    await svc.handleUpdate(mtgendUpdate(OWNER_CHAT, 'cb-pending'));
+    await dispatchUpdate(svc, mtgendUpdate(OWNER_CHAT, 'cb-pending'));
     assert.strictEqual(store.writes.length, 0, 'nothing written');
     assert.ok(/not live/.test(answerText(calls, 'cb-pending')), 'told it is not live');
   });

@@ -233,18 +233,19 @@ async function main() {
         },
       };
       const tg: any = new TelegramService(prisma, {} as any, {} as any, {} as any);
-      tg.pendingOdo.set('chat-1', { assignmentId: 'asg-1', stage: 'READY', at: Date.now() });
-      tg.pendingOdo.set('chat-2', { assignmentId: 'other', stage: 'READY', at: Date.now() });
+      tg.armOdo('chat-1', 'asg-1', 'READY', { buffer: Buffer.from('x'), size: 1 });
+      tg.armOdo('chat-2', 'other', 'READY', { buffer: Buffer.from('x'), size: 1 });
+      await new Promise((r) => setTimeout(r, 20)); // let the failed fire-and-forget writes settle
 
       await assert.rejects(() => tg.discardPendingOdo('asg-1'), /db write failed/);
-      assert.ok(tg.pendingOdo.has('chat-1'), 'memory kept on DB failure');
+      assert.ok(tg.pendingOdoState('chat-1'), 'memory kept on DB failure');
       assert.ok(fs.existsSync(photoFile), 'photo kept on DB failure');
       assert.strictEqual(updates.length, 0);
 
       fail = false;
       await tg.discardPendingOdo('asg-1');
-      assert.strictEqual(tg.pendingOdo.has('chat-1'), false, 'memory cleared after DB success');
-      assert.strictEqual(tg.pendingOdo.has('chat-2'), true, 'other capture untouched');
+      assert.strictEqual(tg.pendingOdoState('chat-1'), undefined, 'memory cleared after DB success');
+      assert.ok(tg.pendingOdoState('chat-2'), 'other capture untouched');
       assert.strictEqual(fs.existsSync(photoFile), false, 'photo deleted after DB success');
       assert.strictEqual(updates.length, 1);
       assert.deepStrictEqual(updates[0].data, {

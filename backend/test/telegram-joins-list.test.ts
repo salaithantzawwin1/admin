@@ -36,6 +36,16 @@ function test(name: string, fn: () => void | Promise<void>) {
 
 const { TelegramService } = require('../src/telegram/telegram.service');
 
+const realFetch = global.fetch;
+let getChatCalls = 0;
+global.fetch = (async (url: any) => {
+  if (String(url).includes('/getChat')) {
+    getChatCalls += 1;
+    return { ok: true, status: 200, json: async () => ({ ok: true, result: null }) };
+  }
+  return realFetch(url);
+}) as any;
+
 const HOUR = 3_600_000;
 /** 11 Dec 2026 09:00 UTC — every generated row steps back from here. */
 const BASE = Date.UTC(2026, 11, 11, 9, 0, 0);
@@ -99,6 +109,12 @@ function makePrisma(joins: any[], users: any[], drivers: any[]) {
     driver: {
       findMany: async (args: any = {}) => drivers.filter((d) => matchWhere(d, args.where)),
     },
+    systemSetting: {
+      findMany: async () => [
+        { key: 'telegram.bot_token', value: 'TESTTOKEN' },
+        { key: 'telegram.enabled', value: 'true' },
+      ],
+    },
   };
 }
 
@@ -151,7 +167,7 @@ function genPeople(joins: any[]) {
 function makeService(joins: any[], users: any[], drivers: any[]) {
   const svc: any = Object.create(TelegramService.prototype);
   svc.prisma = makePrisma(joins, users, drivers);
-  svc.refreshJoinProfile = async () => null; // rows already carry name+username
+  svc.invalidateConfig();
   return svc;
 }
 
@@ -239,39 +255,36 @@ const expectedPending = JOINS.filter((j) => j.status === 'PENDING').length;
   });
 
   await test('rows missing an identity return immediately and refresh in the background', async () => {
-    let calls = 0;
     const bare = genJoins(3).map((j) => ({ ...j, tgUsername: null, displayName: null }));
     const svc2: any = makeService(bare, [], []);
     const started = Date.now();
+    getChatCalls = 0;
     const pending = svc2.listJoins('ALL', { page: 1, pageSize: 50 });
     const r: any = await Promise.race([pending, new Promise((res) => setTimeout(() => res('__timeout__'), 1500))]);
     assert.notStrictEqual(r, '__timeout__', 'listJoins resolves without waiting for the profile refresh');
     assert.ok(Date.now() - started < 1500, 'listJoins returns fast');
     assert.strictEqual(r.rows.length, 3);
     assert.ok(r.rows.every((x: any) => x.tgUsername == null), 'stored (missing) identity is returned as-is');
-    svc2.refreshJoinProfile = async () => { calls++; return null; };
-    const before = calls;
     await svc2.listJoins('ALL', { page: 1, pageSize: 50 });
     await new Promise((res) => setTimeout(res, 50));
-    assert.ok(calls > before, 'the background refresh still runs');
+    assert.ok(getChatCalls > 0, 'the background refresh still runs');
   });
 
   await test('rows that already have a display name never trigger a background refresh', async () => {
-    let calls = 0;
     const named = genJoins(4).map((j) => ({ ...j, tgUsername: null, displayName: `Named ${j.chatId}` }));
     const svc3: any = makeService(named, [], []);
-    svc3.refreshJoinProfile = async () => { calls++; return null; };
+    getChatCalls = 0;
     const r: any = await svc3.listJoins('ALL', { page: 1, pageSize: 50 });
     await new Promise((res) => setTimeout(res, 50));
     assert.strictEqual(r.rows.length, 4);
-    assert.strictEqual(calls, 0, 'no getChat when displayName already exists, even if tgUsername is null');
+    assert.strictEqual(getChatCalls, 0, 'no getChat when displayName already exists, even if tgUsername is null');
     // the name-less rows still get the background refresh, and only once each
     const mixed = [...named, { ...genJoins(1)[0], id: '00000000-0000-4000-8000-000000009999', tgUsername: null, displayName: null }];
     const svc4: any = makeService(mixed, [], []);
-    svc4.refreshJoinProfile = async () => { calls++; return null; };
+    getChatCalls = 0;
     await svc4.listJoins('ALL', { page: 1, pageSize: 50 });
     await new Promise((res) => setTimeout(res, 50));
-    assert.strictEqual(calls, 1, 'only the row without a display name is refreshed');
+    assert.strictEqual(getChatCalls, 1, 'only the row without a display name is refreshed');
   });
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) process.exit(1);

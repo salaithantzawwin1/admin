@@ -48,9 +48,24 @@ export class TelegramMeetingActionsService {
         return true;
       },
       handleText: (text, chatId) => this.handleMeetingText(text, chatId),
-      hasPending: (chatId) => this.pendingMeetings.has(chatId),
+      hasPending: (chatId) => this.hasPending(chatId),
       handleCallback: (data, chatId, callbackId, messageId) => this.handleCallback(data, chatId, callbackId, messageId),
     };
+  }
+
+  /** Public view used by the poll loop and tests: is a /meeting form open in this chat? */
+  hasPending(chatId: string): boolean {
+    return this.pendingMeetings.has(chatId);
+  }
+
+  /** Public snapshot of the live /meeting draft (undefined when none). */
+  getDraft(chatId: string): Draft | undefined {
+    return this.pendingMeetings.get(chatId)?.draft;
+  }
+
+  /** Public id of the live /meeting card message (undefined when none is tracked). */
+  getMeetingCardMessageId(chatId: string): number | undefined {
+    return this.meetingCardMessages.get(chatId);
   }
 
   // ============================================================ /meeting form

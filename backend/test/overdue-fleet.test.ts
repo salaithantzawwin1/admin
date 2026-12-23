@@ -30,6 +30,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 }
 
 const { CarsService } = require('../src/cars/cars.service');
+const { findDriverClash } = require('../src/cars/driver-clash.util');
 const { FleetService } = require('../src/fleet/fleet.service');
 const { outOnRoadWhere } = require('../src/cars/overdue.util');
 
@@ -213,9 +214,8 @@ async function main() {
         },
       },
     };
-    const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, {} as any, {} as any);
     const start = new Date(Date.now() + 7 * 86400000);
-    const hit = await svc.driverClash('d-held', { start, end: new Date(start.getTime() + 3600000) });
+    const hit = await findDriverClash(prisma, 'd-held', { start, end: new Date(start.getTime() + 3600000) });
     assert.ok(hit, 'a driver still on the road cannot take next week either');
     const where = args[0].where;
     assert.ok(where.startDate.lt instanceof Date, 'the window net stays open-ended on the start side');

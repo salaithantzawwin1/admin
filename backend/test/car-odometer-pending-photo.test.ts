@@ -21,6 +21,7 @@
  *
  * Run: cd backend && node -r ts-node/register/transpile-only test/car-odometer-pending-photo.test.ts
  */
+process.env.CLAMAV_ENABLED = 'false';
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -44,6 +45,23 @@ const { CarsService } = require('../src/cars/cars.service');
 const BURMESE_START = 'Start Kilo က';
 const BURMESE_END_CHECK = 'END Kilo ကို စစ်ပြီး ပြန်ပို့ပါ';
 const PHOTO_KEPT = 'ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ';
+
+function buildCarsService(prisma: any) {
+  const { OdometerCaptureService } = require('../src/cars/odometer-capture.service');
+  const noop = async () => undefined;
+  return new CarsService(
+    prisma,
+    {} as any,
+    {} as any,
+    { notify: noop, notifyMany: noop } as any,
+    { log: noop } as any,
+    { finishKiloGate: noop, completeAfterReturn: noop } as any,
+    {} as any,
+    { publish: () => undefined } as any,
+    undefined,
+    new OdometerCaptureService(),
+  );
+}
 
 function panelSrc(rel: string): string {
   const candidates = [
@@ -167,18 +185,8 @@ function panelSrc(rel: string): string {
         vehicle: { update: async () => ({}) },
         $transaction: async (fn: any) => fn(prisma),
       };
-      const svc: any = Object.create(CarsService.prototype);
-      svc.prisma = prisma;
-      svc.odoRoot = root;
-      // the photo store writes under UPLOAD_PATH/odometer — point the real one there
-      const { OdometerCaptureService } = require('../src/cars/odometer-capture.service');
-      svc.odo = new OdometerCaptureService();
-      svc.telegram = {
-        finishKiloGate: async () => undefined,
-        completeAfterReturn: async () => undefined,
-      };
-      svc.audit = { log: async () => undefined };
-      svc.push = () => undefined;
+      // UPLOAD_PATH (set above) gives the real constructor the temp upload root
+      const svc: any = buildCarsService(prisma);
       svc.findByRequest = async () => ({});
       // avoid the trip mirror needing a real tx shape
       const { syncTripMirror } = require('../src/cars/trip-mirror');
@@ -224,12 +232,7 @@ function panelSrc(rel: string): string {
         vehicle: { update: async () => ({}) },
         $transaction: async (fn: any) => fn(prisma),
       };
-      const svc: any = Object.create(CarsService.prototype);
-      svc.prisma = prisma; svc.odoRoot = root;
-      const { OdometerCaptureService } = require('../src/cars/odometer-capture.service');
-      svc.odo = new OdometerCaptureService();
-      svc.telegram = { finishKiloGate: async () => undefined, completeAfterReturn: async () => undefined };
-      svc.audit = { log: async () => undefined }; svc.push = () => undefined;
+      const svc: any = buildCarsService(prisma);
       await assert.rejects(
         () => svc.captureOdometer(assignmentId, { stage: 'BACK', km: 150 }, undefined, { userId: 'u', username: 'a' }),
         /Attach a photo/i,

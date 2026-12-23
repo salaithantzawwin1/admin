@@ -44,32 +44,10 @@ const { FleetService } = require('../src/fleet/fleet.service');
 const { FerryRemindersService } = require('../src/cars/ferry-reminders.service');
 const { DEFAULT_DRIVER_TEMPLATES, DRIVER_TEMPLATES_KEY } = require('../src/settings/driver-templates');
 const { fillTemplate } = require('../src/settings/odo-reject-templates');
+const { bindTelegramApi, dispatchUpdate, flush, mirroredMessage, texts } = require('./telegram-harness');
 
 const DRIVER_CHAT = '4242';
 type Row = Record<string, any>;
-
-const flush = () => new Promise((r) => setTimeout(r, 20));
-const texts = (calls: Row[], method = 'sendMessage') =>
-  calls.filter((c) => c.method === method).map((c) => String(c.text ?? ''));
-const mirroredMessage = (calls: Row[], needle: string) =>
-  texts(calls).find((t) => t.includes(needle));
-
-/** Stub only the outbound HTTP boundary; services run through their public methods. */
-function installTelegramApi(calls: Row[], opts: { messageId?: number } = {}) {
-  const updates: Row[] = [];
-  (globalThis as any).fetch = async (url: any, init?: any) => {
-    const method = String(url).split('/').pop() || 'unknown';
-    const payload = init?.body ? JSON.parse(String(init.body)) : {};
-    calls.push({ method, ...payload });
-    let result: any = true;
-    if (method === 'getUpdates') result = updates.splice(0);
-    else if (method === 'sendMessage') result = { message_id: opts.messageId ?? 900 + calls.length };
-    else if (method === 'editMessageText') result = { message_id: payload?.message_id ?? 1 };
-    return { ok: true, status: 200, json: async () => ({ ok: true, result }) };
-  };
-  return { enqueue: (update: Row) => { updates.push(update); } };
-}
-const apiByService = new WeakMap<object, { enqueue(update: Row): void }>();
 
 const CUSTOM = {
   toastAlreadyDone: 'CUSTOM-ALREADY-DONE',
@@ -122,18 +100,9 @@ function build(opts: { saved?: Row; driver?: Row | null; assignment?: Row | null
     { usersWithPermissions: async () => [] } as any,
     { publish: () => undefined } as any,
   );
-  apiByService.set(svc, installTelegramApi(calls, { messageId: 555 }));
+  bindTelegramApi(svc, calls, { messageId: 555 });
   svc.resendActiveAssignments = async () => undefined;
   return { svc, calls, audits };
-}
-
-/** Drive one update through the public polling lifecycle (onModuleInit/onModuleDestroy). */
-async function dispatchUpdate(svc: any, update: Row) {
-  const api = apiByService.get(svc);
-  if (!api) throw new Error('Telegram API mock is not installed');
-  api.enqueue(update);
-  await svc.onModuleInit();
-  await svc.onModuleDestroy();
 }
 
 const sendStart = (svc: any, raw: string) =>
@@ -338,7 +307,7 @@ const sendStart = (svc: any, raw: string) =>
       { usersWithPermissions: async () => [] } as any,
       { publish: () => undefined } as any,
     );
-    apiByService.set(telegram, installTelegramApi(calls));
+    bindTelegramApi(telegram, calls);
     const notifications: any = new NotificationsService(
       prisma,
       telegram,
@@ -372,12 +341,34 @@ const sendStart = (svc: any, raw: string) =>
       findUnique: async () => ({ docNumber: 'CAR-202612-0001' }),
     };
     st.prisma.carRequest = { findUnique: async () => ({ endDate: new Date(Date.now() + 3600_000) }) };
-    st.prisma.driver = { findUnique: async () => ({ name: 'U Driver' }) };
+    st.prisma.driver = {
+      findUnique: async () => ({ name: 'U Driver' }),
+      findMany: async () => [{ id: 'd1', name: 'U Driver' }],
+    };
+    const winStart = new Date(Date.now() - 3600_000);
+    const winEnd = new Date(Date.now() + 3600_000);
+    st.prisma.requestDocument.findUnique = async () => ({
+      id: 'r1', docNumber: 'CAR-202612-0001', status: 'APPROVED',
+      requester: { fullName: 'Daw A' },
+      carRequest: { destination: 'Office', startDate: winStart, endDate: winEnd, specialRequest: null, assignment: null },
+    });
+    st.prisma.carRequest = {
+      findUnique: async () => ({ endDate: winEnd }),
+      findMany: async () => [],
+    };
+    st.prisma.vehicleUnavailability = { findMany: async () => [] };
+    st.prisma.carAssignment = { findMany: async () => [] };
+    st.prisma.driverAbsence = { findMany: async () => [] };
+    st.prisma.vehicle = {
+      findMany: async () => [{ id: 'v1', vehicleNo: 'YC-1234', brandModel: 'Hiace' }],
+      findUnique: async () => ({ vehicleNo: 'YC-1234', brandModel: 'Hiace' }),
+    };
     const permissions: any = { forUser: async () => perms };
     const cars: any = { assign: async () => { if (failAssign) throw new Error('boom'); return {}; } };
     const svc: any = new TelegramCarActionsService(
       st.prisma, { log: async () => undefined } as any, {} as any, cars, st.telegram, permissions,
     );
+    svc.wire();
 
     await svc.handleCommand('/assign', 'admin-chat');
     assert.strictEqual(texts(st.calls).pop(), 'CUSTOM-ASSIGN-NOPERM');
@@ -400,16 +391,39 @@ const sendStart = (svc: any, raw: string) =>
     await svc.handleCommand('/assign CAR-202612-0001', 'admin-chat');
     assert.strictEqual(texts(st.calls).pop(), 'CUSTOM-ASSIGN-WRONG CAR-202612-0001 PENDING_APPROVAL');
 
-    svc.pickTokens.set('tok1', { requestId: 'r1', vehicleId: 'v1', driverId: 'd1' });
-    st.telegram.callbackMessages.set('admin-chat:cb1', 777);
-    await svc.actPickDriver('tok1', 'admin-chat', 'cb1', { userId: 'u-admin', username: 'admin' });
+    const pickDriverCallback = async (seq: number): Promise<string> => {
+      findFirst = { id: 'r1', docNumber: 'CAR-202612-0001', status: 'APPROVED', carRequest: { assignment: null } };
+      await svc.handleCommand('/assign CAR-202612-0001', 'admin-chat');
+      const picker = st.calls
+        .filter((c: any) => c.method === 'sendMessage' && JSON.stringify(c.reply_markup ?? {}).includes('wfa:pv:'))
+        .pop();
+      const vehCb = picker.reply_markup.inline_keyboard.flat().find((b: any) => String(b.callback_data).startsWith('wfa:pv:')).callback_data;
+      await dispatchUpdate(st.telegram, {
+        update_id: 50 + seq * 2,
+        callback_query: { id: `cb-pv-${seq}`, data: vehCb, from: { id: 'admin-chat', username: 'admin' }, message: { chat: { id: 'admin-chat' }, message_id: 700 + seq } },
+      });
+      const driverMsg = st.calls
+        .filter((c: any) => c.method === 'sendMessage' && JSON.stringify(c.reply_markup ?? {}).includes('wfa:pd:'))
+        .pop();
+      const btn = driverMsg.reply_markup.inline_keyboard
+        .flat()
+        .find((b: any) => String(b.callback_data).startsWith('wfa:pd:') && String(b.text) === 'U Driver');
+      return String(btn.callback_data);
+    };
+    const driverCb1 = await pickDriverCallback(1);
+    await dispatchUpdate(st.telegram, {
+      update_id: 1,
+      callback_query: { id: 'cb1', data: driverCb1, from: { id: 'admin-chat', username: 'admin' }, message: { chat: { id: 'admin-chat' }, message_id: 777 } },
+    });
     assert.match(texts(st.calls, 'editMessageText').pop() ?? '', /^CUSTOM-ASSIGN-CARD CAR-202612-0001 /);
     assert.strictEqual(st.calls.filter((c) => c.method === 'answerCallbackQuery').pop()?.text, 'CUSTOM-ASSIGN-TOAST');
 
     failAssign = true;
-    svc.pickTokens.set('tok2', { requestId: 'r1', vehicleId: 'v1', driverId: 'd1' });
-    st.telegram.callbackMessages.set('admin-chat:cb2', 778);
-    await svc.actPickDriver('tok2', 'admin-chat', 'cb2', { userId: 'u-admin', username: 'admin' });
+    const driverCb2 = await pickDriverCallback(2);
+    await dispatchUpdate(st.telegram, {
+      update_id: 2,
+      callback_query: { id: 'cb2', data: driverCb2, from: { id: 'admin-chat', username: 'admin' }, message: { chat: { id: 'admin-chat' }, message_id: 778 } },
+    });
     assert.strictEqual(texts(st.calls, 'editMessageText').pop(), 'CUSTOM-ASSIGN-FAILCARD boom');
     assert.strictEqual(st.calls.filter((c) => c.method === 'answerCallbackQuery').pop()?.text, 'CUSTOM-ASSIGN-FAILTOAST');
   });

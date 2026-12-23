@@ -34,7 +34,8 @@ const ACTOR = { userId: 'u-admin', username: 'sysadmin' };
 const GROUP = '22222222-2222-4222-8222-222222222222';
 
 const { CarsService } = require('../src/cars/cars.service');
-const { TelegramService } = require('../src/telegram/telegram.service');
+const { TelegramService, freeVehicleAndDriver } = require('../src/telegram/telegram.service');
+const { bindTelegramApi, dispatchUpdate, withTelegramConfig } = require('./telegram-harness');
 const { TripRemindersService } = require('../src/cars/trip-reminders.service');
 
 function cars(prisma: any, extra: { permissions?: any; notifications?: any; telegram?: any; audit?: any; events?: any } = {}) {
@@ -234,13 +235,13 @@ async function main() {
 
   await test('Back at Office does not free a car that another live trip still uses', async () => {
     const { svc, updates } = telegramSvc([{ vehicleId: 'v1', driverId: null, carRequest: { sharedTripId: null } }]);
-    await svc.freeVehicle('a1');
+    await freeVehicleAndDriver(svc.prisma, 'a1');
     assert.ok(!updates.some((u) => u.table === 'vehicle'), 'the re-assigned car must stay IN_USE');
   });
 
   await test('Back at Office still frees a solo trip', async () => {
     const { svc, updates } = telegramSvc([]);
-    await svc.freeVehicle('a1');
+    await freeVehicleAndDriver(svc.prisma, 'a1');
     assert.ok(updates.some((u) => u.table === 'vehicle' && u.data.status === 'AVAILABLE'));
     assert.ok(updates.some((u) => u.table === 'driver' && u.data.status === 'AVAILABLE'));
   });
@@ -476,7 +477,6 @@ async function main() {
       $transaction: async (cb: any) => cb(prisma),
     };
     const svc: any = new TelegramService(prisma, { log: async () => undefined }, { usersWithPermissions: async () => [] }, { publish: () => 0 });
-    svc.call = async () => undefined; // no Telegram traffic from a unit test
     svc.mirrorToUser = async () => undefined;
     await svc.manualAck('a1', 'returned', { userId: 'u-admin', username: 'admin' });
     assert.ok(
@@ -513,24 +513,31 @@ async function main() {
       notification: { create: async () => undefined, createMany: async () => undefined },
     };
     const svc: any = new TelegramService(prisma, { log: async () => undefined }, { usersWithPermissions: async () => [] }, { publish: () => 0 });
-    svc.call = async (_m: string, payload: any) => { if (payload?.callback_query_id) answers.push(String(payload.text ?? '')); };
-    svc.editStageMessage = async () => undefined;
+    const calls: any[] = [];
+    withTelegramConfig(prisma);
+    bindTelegramApi(svc, calls);
     svc.mirrorToUser = async () => undefined;
-    svc.callbackMessages.set('chat-1:cb1', tapped);
-    return { svc, updates, answers };
+    const answerTexts = () => calls.filter((c) => c.method === 'answerCallbackQuery').map((c) => String(c.payload?.text ?? ''));
+    return { svc, updates, answers: answerTexts };
   }
 
   await test('a tap on a superseded Telegram card cannot stamp the new trip', async () => {
     const { svc, updates, answers } = staleCard(111, '999'); // old message tapped
-    await svc.handleCallback('noted:a1', 'chat-1', 'cb1');
+    await dispatchUpdate(svc, {
+      update_id: 1,
+      callback_query: { id: 'cb1', data: 'noted:a1', from: { id: 'chat-1' }, message: { chat: { id: 'chat-1' }, message_id: 111 } },
+    });
     assert.strictEqual(updates.length, 0, 'an outdated card must not write a stage stamp');
-    assert.ok(answers.some((t) => /ဟောင်း/.test(t)), 'the driver must be told the card is out of date');
+    assert.ok(answers().some((t) => /ဟောင်း/.test(t)), 'the driver must be told the card is out of date');
   });
 
   await test('a tap on the current card still stamps the stage', async () => {
     const { svc, updates } = staleCard(999, '999');
     try {
-      await svc.handleCallback('noted:a1', 'chat-1', 'cb1');
+      await dispatchUpdate(svc, {
+        update_id: 1,
+        callback_query: { id: 'cb1', data: 'noted:a1', from: { id: 'chat-1' }, message: { chat: { id: 'chat-1' }, message_id: 999 } },
+      });
     } catch {
       /* notify stubs are intentionally minimal — only the stamp matters here */
     }

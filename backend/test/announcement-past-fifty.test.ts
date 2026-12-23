@@ -16,7 +16,7 @@
  */
 const assert = require('assert');
 const { AnnouncementsService } = require('../src/announcements/announcements.service');
-const { TelegramService } = require('../src/telegram/telegram.service');
+const { isAnnouncementTargeted } = require('../src/telegram/telegram.service');
 
 let passed = 0;
 const failures: string[] = [];
@@ -191,14 +191,10 @@ async function main() {
 
   await test('telegram guard: isTargeted is true past the first 50, false when untargeted', async () => {
     const { svc } = makeService(fiftyOne());
-    const tg: any = new TelegramService({} as any, {} as any, {} as any);
-    tg.announcementsRef = svc;
-    assert.strictEqual(await tg.isTargeted('ann-51', ACTOR.userId), true, 'past-fifty targeted passes');
-    assert.strictEqual(await tg.isTargeted('ann-999', ACTOR.userId), false, 'unknown id fails');
+    assert.strictEqual(await isAnnouncementTargeted(svc, 'ann-51', ACTOR.userId), true, 'past-fifty targeted passes');
+    assert.strictEqual(await isAnnouncementTargeted(svc, 'ann-999', ACTOR.userId), false, 'unknown id fails');
     const other = makeService([row('ann-x', { targets: [{ targetType: 'EMPLOYEE', targetId: 'u-9' }] })]).svc;
-    const tg2: any = new TelegramService({} as any, {} as any, {} as any);
-    tg2.announcementsRef = other;
-    assert.strictEqual(await tg2.isTargeted('ann-x', ACTOR.userId), false, 'untargeted fails');
+    assert.strictEqual(await isAnnouncementTargeted(other, 'ann-x', ACTOR.userId), false, 'untargeted fails');
   });
 
   await test('hidden notices still fail: draft/untargeted markRead and ack reject, no read row written', async () => {

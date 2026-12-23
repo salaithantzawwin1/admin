@@ -11,6 +11,7 @@ import { resolveDriverTemplates } from '../settings/driver-templates';
 import { sniffImageType } from '../util/image-sniff';
 import { ODO_FILE_NAME } from './odometer-files';
 import { liveRideWhere } from './overdue.util';
+import { releaseFerryVehicle } from './ferry-availability.util';
 import { ferryOffRoadReason } from './ferry-eligibility';
 
 /**
@@ -1402,29 +1403,7 @@ export class FerryService {
    * with a 15:00 request would flip it to AVAILABLE and offer it again (P1-2).
    */
   private async releaseVehicle(vehicleId: string) {
-    const [ride, open, booked] = await Promise.all([
-      this.prisma.carAssignment.findFirst({ where: { vehicleId, ...liveRideWhere }, select: { id: true } }),
-      this.prisma.ferryTrip.findFirst({ where: { vehicleId, status: 'OPEN' }, select: { id: true } }),
-      this.prisma.carRequest.findFirst({
-        where: {
-          vehicleId,
-          request: { status: { in: ['APPROVED', 'IN_PROGRESS'] as never } },
-          endDate: { gte: new Date() },
-        },
-        select: { requestId: true },
-      }),
-    ]);
-    if (ride || open) return;
-    if (booked) {
-      // still committed to a later trip — keep it reserved, never "free"
-      await this.prisma.vehicle
-        .updateMany({ where: { id: vehicleId, status: 'AVAILABLE' }, data: { status: 'IN_USE' } })
-        .catch(() => undefined);
-      return;
-    }
-    await this.prisma.vehicle
-      .updateMany({ where: { id: vehicleId, status: 'IN_USE' }, data: { status: 'AVAILABLE' } })
-      .catch(() => undefined);
+    await releaseFerryVehicle(this.prisma, vehicleId);
   }
 
   private async releaseDriver(driverId: string) {

@@ -70,11 +70,18 @@ function makeService(opts: { audience?: string[]; requiresAck?: boolean } = {}) 
       findMany: async (a: any) => READS.filter((r) => a?.where?.userId ? r.userId === a.where.userId : (a?.where?.announcementId ? r.announcementId === a.where.announcementId : true)),
       groupBy: async () => [{ announcementId: ANN, _count: { _all: 1 } }],
     },
-    user: { findMany: async (a: any) => USERS.filter((u) => a.where.id.in.includes(u.id)) },
+    announcementTarget: { findMany: async () => [{ targetType: 'ALL', targetId: null }] },
+    user: {
+      findMany: async (a: any) => {
+        if (a.where.status === 'ACTIVE' && !a.where.id) {
+          return (opts.audience ?? ['u-1', 'u-2', 'u-3', 'u-4']).map((id) => ({ id }));
+        }
+        return USERS.filter((u) => a.where.id.in.includes(u.id));
+      },
+    },
     $queryRaw: async () => [],
   };
   const svc: any = new AnnouncementsService(prisma, {} as any, {} as any, {} as any, {} as any);
-  svc.audienceIds = async () => opts.audience ?? ['u-1', 'u-2', 'u-3', 'u-4'];
   return svc;
 }
 

@@ -1386,7 +1386,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     // a bound user who was never targeted is told politely (no ack is recorded)
-    const targeted = await this.isTargeted(announcementId, user.id);
+    const targeted = await isAnnouncementTargeted(this.announcementsRef, announcementId, user.id);
     if (!targeted) {
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.ackNotTargeted });
       return;
@@ -1418,20 +1418,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }).catch(() => undefined);
     }
     await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: fillTemplate(tpl.ackThanks, { name: user.fullName }) });
-  }
-
-  /** Reuse AnnouncementsService targeting logic for the Telegram ack guard. */
-  private async isTargeted(announcementId: string, userId: string): Promise<boolean> {
-    const svc = this.announcementsRef;
-    if (!svc) return true; // unwired (tests) — permissive
-    try {
-      // one notice via findOneForMe, not listMine: listMine is capped
-      // (take 50), so a targeted notice past the cap must still pass.
-      await svc.findOneForMe(announcementId, { userId, username: 'telegram' });
-      return true;
-    } catch {
-      return false;
-    }
   }
 
   private async handleCallback(data: string, fromChatId: string, callbackId: string) {
@@ -1846,7 +1832,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * kilo after their next errand, and a capture that expired in between left the
    * photo unanswered (the bot went silent) and the trip without a return reading.
    */
-  private armOdo(chatId: string, assignmentId: string, stage: 'READY' | 'BACK', photo?: { buffer: Buffer; size: number }, km?: number) {
+  armOdo(chatId: string, assignmentId: string, stage: 'READY' | 'BACK', photo?: { buffer: Buffer; size: number }, km?: number) {
     const at = Date.now();
     const entry: OdoPending = { assignmentId, stage, at };
     if (photo) entry.photo = photo;
@@ -1888,6 +1874,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const p = this.pendingOdo.get(chatId);
       if (p && p.assignmentId === assignmentId && p.at === at) this.pendingOdo.delete(chatId);
     }, TelegramService.ODO_TTL_MS).unref?.();
+  }
+
+  /** Public snapshot of the armed odometer capture for a chat (undefined when none). */
+  pendingOdoState(chatId: string): OdoPending | undefined {
+    return this.pendingOdo.get(chatId);
   }
 
   /** Where an armed capture waits for its kilo — the same folder the janitor sweeps. */
@@ -2165,7 +2156,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * Driver sent the dashboard photo: keep it until the number arrives — unless the
    * number came with it as the caption, in which case the reading is recorded now.
    */
-  private async handleOdoPhoto(
+  async handleOdoPhoto(
     chatId: string,
     photos: { file_id: string; file_size?: number }[],
     captionKm: number | null = null,
@@ -2326,7 +2317,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Driver sent text while a capture is armed: the number (or /cancel). true = consumed. */
-  private async handleOdoText(chatId: string, text: string): Promise<boolean> {
+  async handleOdoText(chatId: string, text: string): Promise<boolean> {
     // P8 — a capture survives a deploy: the row still says which trip is waiting
     const pending = this.pendingOdo.get(chatId) ?? (await this.loadPending(chatId));
     if (!pending) return false;
@@ -2653,59 +2644,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     void this.clearPending(assignmentId);
   }
 
-  /** "Back at Office": free the vehicle + driver immediately (also on re-assign paths). */
-  private async freeVehicle(assignmentId: string) {
-    const a = await this.prisma.carAssignment.findUnique({
-      where: { id: assignmentId },
-      select: {
-        vehicleId: true, driverId: true, estimatedReturnAt: true,
-        carRequest: { select: { sharedTripId: true } },
-      },
-    });
-    if (!a) return;
-    // Another LIVE assignment may still hold this car or driver — a stale driver
-    // card (its request was released and the car re-assigned to someone else)
-    // must not hand that trip's vehicle back to the pool. Convoy members of the
-    // SAME group are one ride (one Back at Office ends it for all), so they do
-    // not block. The guard is best-effort: a failed lookup keeps the old freeing
-    // behaviour rather than blocking the driver's acknowledgement.
-    const group = a.carRequest?.sharedTripId ?? null;
-    let blocking: Array<{ vehicleId: string; driverId: string | null }> = [];
-    try {
-      const others = await this.prisma.carAssignment.findMany({
-        where: {
-          id: { not: assignmentId },
-          releasedAt: null,
-          driverBackAtOfficeAt: null,
-          OR: [{ vehicleId: a.vehicleId }, ...(a.driverId ? [{ driverId: a.driverId }] : [])],
-        },
-        select: { vehicleId: true, driverId: true, carRequest: { select: { sharedTripId: true } } },
-      });
-      blocking = others
-        .filter((o) => !(group && o.carRequest?.sharedTripId === group))
-        .map((o) => ({ vehicleId: o.vehicleId, driverId: o.driverId }));
-    } catch {
-      /* guard is best-effort — never break the ack because a lookup failed */
-    }
-    if (!blocking.some((o) => o.vehicleId === a.vehicleId)) {
-      await this.prisma.vehicle.update({ where: { id: a.vehicleId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
-    }
-    if (a.driverId && !blocking.some((o) => o.driverId === a.driverId)) {
-      await this.prisma.driver.update({ where: { id: a.driverId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
-    }
-    // Back at Office is the physical truth — clear the driver's ⏰ ETA so the
-    // car's availability math falls back to the planned window immediately.
-    // The REQUESTER-delay record is kept: it is history the Car Panel reports
-    // ("waited 15 min"), not a hold — availability already stops at the release,
-    // and wiping it here is what made a closed trip forget the wait (Stage 1).
-    if (a.estimatedReturnAt != null) {
-      await this.prisma.carAssignment.update({
-        where: { id: assignmentId },
-        data: { estimatedReturnAt: null },
-      }).catch(() => undefined);
-    }
-  }
-
   /**
    * Auto-complete the request once the driver signalled "Back at Office".
    *
@@ -2719,6 +2657,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * Administration trip form (completeTrip); anything not live is untouched.
    * Best-effort — the driver's ack must never fail because of this.
    */
+  /** "Back at Office": free the vehicle + driver immediately (also on re-assign paths). */
+  private async freeVehicle(assignmentId: string) {
+    await freeVehicleAndDriver(this.prisma, assignmentId);
+  }
+
   async completeAfterReturn(requestId: string | undefined) {
     if (!requestId) return;
     try {
@@ -3111,81 +3054,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return { inline_keyboard: rows };
   }
 
-  /**
-   * Body of the driver's assignment message — the SAME full card at every stage
-   * (route, vehicle, requester, maps link); only the progress timestamp lines
-   * appear under it as the driver works through Noted → Ready → Back. The card
-   * layout is code-pinned; only its two free-text sentences (the 📌 guide and
-   * the "✓ Noted" prompt, and the button labels) come from the Driver Templates (Settings -> Driver
-   * Messages) — HTML-escaped here so a saved wording can never break the card.
-   * Callers pass `tpl`; omitted = built-in wording (tests / legacy paths).
-   */
-  private assignmentBody(
-    a: {
-      request: { docNumber: string; requester: { fullName: string; employee?: { phone: string | null } | null } };
-      vehicle?: { brandModel: string; vehicleNo: string } | null;
-      carRequest?: { destination: string; pickupLocation: string | null; startDate: Date; endDate: Date; timeSlot: string; purpose: string | null; specialRequest?: string | null; sharedTripId?: string | null; passengers?: number | null } | null;
-      tripInstruction?: string | null;
-      estimatedReturnAt?: Date | null;
-      sharedRiders?: { docNumber: string; destination: string; requester: { fullName: string } }[] | null;
-    },
-    stages?: { noted?: Date | null; arrived?: Date | null; back?: Date | null } | null,
-    sharedRiders?: { docNumber: string; destination: string; requester: { fullName: string } }[] | null,
-    tpl?: DriverTemplates | null,
-  ): string {
-    const cr = a.carRequest;
-    if (!cr) return escapeHtml(fillTemplate((tpl?.cardTitle) ?? DEFAULT_DRIVER_TEMPLATES.cardTitle, { doc: a.request.docNumber, destination: '' }));
-    // the rider list arrives as the 3rd parameter (sendAssignment / editStageMessage);
-    // a.sharedRiders is kept as a legacy fallback — the prisma row never carries it,
-    // so the section silently never rendered before this was fixed.
-    const riders = sharedRiders ?? a.sharedRiders ?? null;
-    const when = `${fmtDate(cr.startDate)} · ${fmtTime(cr.startDate)} – ${fmtTime(cr.endDate)} (${cr.timeSlot})`;
-    const pickup = cr.pickupLocation || '—';
-    const phone = a.request.requester.employee?.phone;
-    const lines = [
-      `<b>${escapeHtml(fillTemplate((tpl?.cardTitle) ?? DEFAULT_DRIVER_TEMPLATES.cardTitle, { doc: a.request.docNumber, destination: cr.destination }))}</b>`,
-      ``,
-      `📅 ${escapeHtml(when)}`,
-      `🚙 ${a.vehicle ? escapeHtml(`${a.vehicle.brandModel} · ${a.vehicle.vehicleNo}`) : '—'}`,
-      `${escapeHtml(fillTemplate((tpl?.cardPickupLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardPickupLabel, { pickup }))}`,
-      `${escapeHtml(fillTemplate((tpl?.cardDestinationLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardDestinationLabel, { destination: cr.destination }))}`,
-      fillTemplate((tpl?.cardPassengersLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardPassengersLabel, { passengers: cr.passengers ?? 1 }),
-      fillTemplate((tpl?.cardRequesterLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardRequesterLabel, { name: escapeHtml(a.request.requester.fullName), phone: phone ? ' (' + escapeHtml(phone) + ')' : '' }),
-      cr.purpose ? `📝 ${escapeHtml(cr.purpose)}` : '',
-      // Administration's optional Trip Instructions for the driver — entered at
-      // assign time or edited later in the Car Request Details panel
-      a.tripInstruction?.trim() ? fillTemplate((tpl?.cardTripInstructionLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardTripInstructionLabel, { instruction: escapeHtml(a.tripInstruction.trim()) }) : '',
-      // driver-reported ETA (⏰ Delay) — replaces the planned end on the card
-      // until Back at Office clears it
-      a.estimatedReturnAt ? fillTemplate((tpl?.cardEtaLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardEtaLabel, { eta: fmtTime(a.estimatedReturnAt), date: fmtDate(a.estimatedReturnAt) }) : '',
-      // requester's special instruction ("wait and call me", "carrying goods…")
-      // — the driver must see it BEFORE heading out
-      cr.specialRequest ? fillTemplate((tpl?.cardSpecialRequestLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardSpecialRequestLabel, { request: escapeHtml(cr.specialRequest) }) : '',
-      // shared trip — the driver sees who else is riding the same car
-      ...(riders && riders.length > 0
-        ? [``, fillTemplate((tpl?.cardSharedTripHeading) ?? DEFAULT_DRIVER_TEMPLATES.cardSharedTripHeading, {}), ...riders.map((r) => `• ${escapeHtml(r.docNumber)} — ${escapeHtml(r.destination)} · ${escapeHtml(r.requester.fullName)}`)]
-        : []),
-    ].filter((l) => l !== undefined);
-    const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${pickup} to ${cr.destination}`)}`;
-    // Burmese guidance — the #1 operational failure is a driver who never taps
-    // "🏁 Back at Office" (the car then blocks until the auto-close cron fires)
-    const guide =
-      '<i>📌 ထွက်ခွာမီ "🚦 Ready" နှိပ်ပြီး odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။ ' +
-      'ရုံးပြန်ရောက်ရင် "🏁 Back at Office" နှိပ်ပြီး ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။ ' +
-      'ဓာတ်ပုံနဲ့ ဂဏန်း နှစ်ခုလုံး ပြီးမှ အဆင့် မှတ်တမ်းတင်မည်။ ' +
-      'မနှိပ်ဘဲထားခဲ့ရင် window ကုန်ပြီး မကြာမီ အလိုအလျောက် ပိတ်သွားမည်။</i>';
-    const cardGuide = tpl ? `<i>${escapeHtml(tpl.cardGuide)}</i>` : guide;
-    if (stages) {
-      if (stages.noted) lines.push(fillTemplate((tpl?.cardStageNoted) ?? DEFAULT_DRIVER_TEMPLATES.cardStageNoted, { time: fmtTime(stages.noted) }));
-      if (stages.arrived) lines.push(fillTemplate((tpl?.cardStageReady) ?? DEFAULT_DRIVER_TEMPLATES.cardStageReady, { time: fmtTime(stages.arrived) }));
-      if (stages.back) lines.push(fillTemplate((tpl?.cardStageBack) ?? DEFAULT_DRIVER_TEMPLATES.cardStageBack, { time: fmtTime(stages.back) }));
-      lines.push('', cardGuide);
-    } else {
-      lines.push(tpl ? escapeHtml(tpl.cardNotedPrompt) : 'ခရီးစဉ်ကို လက်ခံကြောင်း သိရအောင် "✓ Noted" ကို နှိပ်ပါ။', '', cardGuide);
-    }
-    return `${lines.join('\n')}\n${fillTemplate((tpl?.cardMapLink) ?? DEFAULT_DRIVER_TEMPLATES.cardMapLink, { url: mapsUrl })}`;
-  }
-
   /** Push the assignment message (all three stage buttons) to the driver's chat.
    *  editInPlace=true repaints the already-tracked card instead of posting a duplicate. */
   async sendAssignment(assignmentId: string, editInPlace = false) {
@@ -3213,12 +3081,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
     const keyboard = this.assignmentKeyboard(a, a.id, { sharedTripId: cr.sharedTripId ?? null }, await this.driverTemplates());
     if (editInPlace && a.telegramMessageId) {
-      const edited = await this.editMessage(a.driver.telegramChatId, Number(a.telegramMessageId), this.assignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, sharedRiders, await this.driverTemplates()), keyboard).catch(() => false);
+      const edited = await this.editMessage(a.driver.telegramChatId, Number(a.telegramMessageId), buildAssignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, sharedRiders, await this.driverTemplates()), keyboard).catch(() => false);
       if (edited) return; // card repainted in place — no duplicate posted
     }
     const message = await this.call<{ message_id: number }>('sendMessage', {
       chat_id: a.driver.telegramChatId,
-      text: this.assignmentBody(a, undefined, sharedRiders, await this.driverTemplates()),
+      text: buildAssignmentBody(a, undefined, sharedRiders, await this.driverTemplates()),
       parse_mode: 'HTML',
       link_preview_options: { is_disabled: true },
       reply_markup: keyboard,
@@ -3247,7 +3115,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     await this.call('editMessageText', {
       chat_id: a.driver.telegramChatId,
       message_id: Number(a.telegramMessageId),
-      text: this.assignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, riders, await this.driverTemplates()),
+      text: buildAssignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, riders, await this.driverTemplates()),
       parse_mode: 'HTML',
       link_preview_options: { is_disabled: true },
       reply_markup: this.assignmentKeyboard(a, a.id, sharedCtx, await this.driverTemplates()),
@@ -3677,7 +3545,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const chatId = a.driver?.telegramChatId;
     if (!a.telegramMessageId || !chatId) return false;
     const tpl = await this.driverTemplates();
-    const body = this.assignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, null, tpl);
+    const body = buildAssignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, null, tpl);
     const banner =
       fillTemplate(tpl.cardCancelledBanner, { docNumber: escapeHtml(docNumber) }) + '\n' +
       fillTemplate(tpl.cardCancelledBy, { byWhom, commentPart: comment ? ` — ${escapeHtml(comment)}` : '' }) + '\n' +
@@ -4669,3 +4537,145 @@ function fmtTime(d: Date) {
   // consolidated on the shared TZ-safe Yangon formatter (src/util/yangon-time.ts)
   return yangonClock(d);
 }
+
+/** Reuse AnnouncementsService targeting logic for the Telegram ack guard. */
+export async function isAnnouncementTargeted(announcementsRef: any, announcementId: string, userId: string): Promise<boolean> {
+  const svc = announcementsRef;
+    if (!svc) return true; // unwired (tests) — permissive
+    try {
+      // one notice via findOneForMe, not listMine: listMine is capped
+      // (take 50), so a targeted notice past the cap must still pass.
+      await svc.findOneForMe(announcementId, { userId, username: 'telegram' });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+/** "Back at Office": free the vehicle + driver immediately (also on re-assign paths). */
+export async function freeVehicleAndDriver(prisma: any, assignmentId: string) {
+    const a = await prisma.carAssignment.findUnique({
+      where: { id: assignmentId },
+      select: {
+        vehicleId: true, driverId: true, estimatedReturnAt: true,
+        carRequest: { select: { sharedTripId: true } },
+      },
+    });
+    if (!a) return;
+    // Another LIVE assignment may still hold this car or driver — a stale driver
+    // card (its request was released and the car re-assigned to someone else)
+    // must not hand that trip's vehicle back to the pool. Convoy members of the
+    // SAME group are one ride (one Back at Office ends it for all), so they do
+    // not block. The guard is best-effort: a failed lookup keeps the old freeing
+    // behaviour rather than blocking the driver's acknowledgement.
+    const group = a.carRequest?.sharedTripId ?? null;
+    let blocking: Array<{ vehicleId: string; driverId: string | null }> = [];
+    try {
+      const others = await prisma.carAssignment.findMany({
+        where: {
+          id: { not: assignmentId },
+          releasedAt: null,
+          driverBackAtOfficeAt: null,
+          OR: [{ vehicleId: a.vehicleId }, ...(a.driverId ? [{ driverId: a.driverId }] : [])],
+        },
+        select: { vehicleId: true, driverId: true, carRequest: { select: { sharedTripId: true } } },
+      });
+      blocking = others
+        .filter((o) => !(group && o.carRequest?.sharedTripId === group))
+        .map((o) => ({ vehicleId: o.vehicleId, driverId: o.driverId }));
+    } catch {
+      /* guard is best-effort — never break the ack because a lookup failed */
+    }
+    if (!blocking.some((o) => o.vehicleId === a.vehicleId)) {
+      await prisma.vehicle.update({ where: { id: a.vehicleId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
+    }
+    if (a.driverId && !blocking.some((o) => o.driverId === a.driverId)) {
+      await prisma.driver.update({ where: { id: a.driverId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
+    }
+    // Back at Office is the physical truth — clear the driver's ⏰ ETA so the
+    // car's availability math falls back to the planned window immediately.
+    // The REQUESTER-delay record is kept: it is history the Car Panel reports
+    // ("waited 15 min"), not a hold — availability already stops at the release,
+    // and wiping it here is what made a closed trip forget the wait (Stage 1).
+    if (a.estimatedReturnAt != null) {
+      await prisma.carAssignment.update({
+        where: { id: assignmentId },
+        data: { estimatedReturnAt: null },
+      }).catch(() => undefined);
+    }
+  }
+
+/**
+ * Body of the driver's assignment message — the SAME full card at every stage
+ * (route, vehicle, requester, maps link); only the progress timestamp lines
+ * appear under it as the driver works through Noted → Ready → Back. The card
+ * layout is code-pinned; only its two free-text sentences (the 📌 guide and
+ * the "✓ Noted" prompt, and the button labels) come from the Driver Templates (Settings -> Driver
+ * Messages) — HTML-escaped here so a saved wording can never break the card.
+ * Callers pass `tpl`; omitted = built-in wording (tests / legacy paths).
+   */
+export function buildAssignmentBody(
+    a: {
+      request: { docNumber: string; requester: { fullName: string; employee?: { phone: string | null } | null } };
+      vehicle?: { brandModel: string; vehicleNo: string } | null;
+      carRequest?: { destination: string; pickupLocation: string | null; startDate: Date; endDate: Date; timeSlot: string; purpose: string | null; specialRequest?: string | null; sharedTripId?: string | null; passengers?: number | null } | null;
+      tripInstruction?: string | null;
+      estimatedReturnAt?: Date | null;
+      sharedRiders?: { docNumber: string; destination: string; requester: { fullName: string } }[] | null;
+    },
+    stages?: { noted?: Date | null; arrived?: Date | null; back?: Date | null } | null,
+    sharedRiders?: { docNumber: string; destination: string; requester: { fullName: string } }[] | null,
+    tpl?: DriverTemplates | null,
+  ): string {
+    const cr = a.carRequest;
+    if (!cr) return escapeHtml(fillTemplate((tpl?.cardTitle) ?? DEFAULT_DRIVER_TEMPLATES.cardTitle, { doc: a.request.docNumber, destination: '' }));
+    // the rider list arrives as the 3rd parameter (sendAssignment / editStageMessage);
+    // a.sharedRiders is kept as a legacy fallback — the prisma row never carries it,
+    // so the section silently never rendered before this was fixed.
+    const riders = sharedRiders ?? a.sharedRiders ?? null;
+    const when = `${fmtDate(cr.startDate)} · ${fmtTime(cr.startDate)} – ${fmtTime(cr.endDate)} (${cr.timeSlot})`;
+    const pickup = cr.pickupLocation || '—';
+    const phone = a.request.requester.employee?.phone;
+    const lines = [
+      `<b>${escapeHtml(fillTemplate((tpl?.cardTitle) ?? DEFAULT_DRIVER_TEMPLATES.cardTitle, { doc: a.request.docNumber, destination: cr.destination }))}</b>`,
+      ``,
+      `📅 ${escapeHtml(when)}`,
+      `🚙 ${a.vehicle ? escapeHtml(`${a.vehicle.brandModel} · ${a.vehicle.vehicleNo}`) : '—'}`,
+      `${escapeHtml(fillTemplate((tpl?.cardPickupLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardPickupLabel, { pickup }))}`,
+      `${escapeHtml(fillTemplate((tpl?.cardDestinationLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardDestinationLabel, { destination: cr.destination }))}`,
+      fillTemplate((tpl?.cardPassengersLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardPassengersLabel, { passengers: cr.passengers ?? 1 }),
+      fillTemplate((tpl?.cardRequesterLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardRequesterLabel, { name: escapeHtml(a.request.requester.fullName), phone: phone ? ' (' + escapeHtml(phone) + ')' : '' }),
+      cr.purpose ? `📝 ${escapeHtml(cr.purpose)}` : '',
+      // Administration's optional Trip Instructions for the driver — entered at
+      // assign time or edited later in the Car Request Details panel
+      a.tripInstruction?.trim() ? fillTemplate((tpl?.cardTripInstructionLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardTripInstructionLabel, { instruction: escapeHtml(a.tripInstruction.trim()) }) : '',
+      // driver-reported ETA (⏰ Delay) — replaces the planned end on the card
+      // until Back at Office clears it
+      a.estimatedReturnAt ? fillTemplate((tpl?.cardEtaLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardEtaLabel, { eta: fmtTime(a.estimatedReturnAt), date: fmtDate(a.estimatedReturnAt) }) : '',
+      // requester's special instruction ("wait and call me", "carrying goods…")
+      // — the driver must see it BEFORE heading out
+      cr.specialRequest ? fillTemplate((tpl?.cardSpecialRequestLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardSpecialRequestLabel, { request: escapeHtml(cr.specialRequest) }) : '',
+      // shared trip — the driver sees who else is riding the same car
+      ...(riders && riders.length > 0
+        ? [``, fillTemplate((tpl?.cardSharedTripHeading) ?? DEFAULT_DRIVER_TEMPLATES.cardSharedTripHeading, {}), ...riders.map((r) => `• ${escapeHtml(r.docNumber)} — ${escapeHtml(r.destination)} · ${escapeHtml(r.requester.fullName)}`)]
+        : []),
+    ].filter((l) => l !== undefined);
+    const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${pickup} to ${cr.destination}`)}`;
+    // Burmese guidance — the #1 operational failure is a driver who never taps
+    // "🏁 Back at Office" (the car then blocks until the auto-close cron fires)
+    const guide =
+      '<i>📌 ထွက်ခွာမီ "🚦 Ready" နှိပ်ပြီး odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။ ' +
+      'ရုံးပြန်ရောက်ရင် "🏁 Back at Office" နှိပ်ပြီး ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။ ' +
+      'ဓာတ်ပုံနဲ့ ဂဏန်း နှစ်ခုလုံး ပြီးမှ အဆင့် မှတ်တမ်းတင်မည်။ ' +
+      'မနှိပ်ဘဲထားခဲ့ရင် window ကုန်ပြီး မကြာမီ အလိုအလျောက် ပိတ်သွားမည်။</i>';
+    const cardGuide = tpl ? `<i>${escapeHtml(tpl.cardGuide)}</i>` : guide;
+    if (stages) {
+      if (stages.noted) lines.push(fillTemplate((tpl?.cardStageNoted) ?? DEFAULT_DRIVER_TEMPLATES.cardStageNoted, { time: fmtTime(stages.noted) }));
+      if (stages.arrived) lines.push(fillTemplate((tpl?.cardStageReady) ?? DEFAULT_DRIVER_TEMPLATES.cardStageReady, { time: fmtTime(stages.arrived) }));
+      if (stages.back) lines.push(fillTemplate((tpl?.cardStageBack) ?? DEFAULT_DRIVER_TEMPLATES.cardStageBack, { time: fmtTime(stages.back) }));
+      lines.push('', cardGuide);
+    } else {
+      lines.push(tpl ? escapeHtml(tpl.cardNotedPrompt) : 'ခရီးစဉ်ကို လက်ခံကြောင်း သိရအောင် "✓ Noted" ကို နှိပ်ပါ။', '', cardGuide);
+    }
+    return `${lines.join('\n')}\n${fillTemplate((tpl?.cardMapLink) ?? DEFAULT_DRIVER_TEMPLATES.cardMapLink, { url: mapsUrl })}`;
+  }

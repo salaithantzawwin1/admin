@@ -16,6 +16,7 @@
  */
 const assert = require('assert');
 const { TelegramService } = require('../src/telegram/telegram.service');
+const { bindTelegramApi, dispatchUpdate, texts, withTelegramConfig } = require('./telegram-harness');
 
 let passed = 0;
 const failures: string[] = [];
@@ -58,10 +59,11 @@ function makeService(opts: {
   const prisma: any = {
     systemSetting: { findMany: async () => [], findUnique: async () => null },
   };
+  withTelegramConfig(prisma);
   const svc: any = new TelegramService(prisma, {} as any, { usersWithPermissions: async () => [] } as any, {} as any);
   const captured: any[] = [];
   const marks: [string | null | undefined, string][] = [];
-  const sent: string[] = [];
+  const calls: any[] = [];
   const odometerText: string[] = [];
   const commandTexts: string[] = [];
   const formTexts: string[] = [];
@@ -75,11 +77,7 @@ function makeService(opts: {
       marks.push([id, by]);
     },
   };
-  // no real Telegram calls — record what the bot would have said
-  svc.call = async (_method: string, payload: any) => {
-    sent.push(String(payload?.text ?? ''));
-    return { message_id: 1 };
-  };
+  bindTelegramApi(svc, calls);
   svc.handleOdoText = async (_chatId: string, text: string) => {
     odometerText.push(text);
     return opts.odoConsumesText ?? false;
@@ -99,13 +97,13 @@ function makeService(opts: {
       formTexts.push(text);
     },
   };
-  if (opts.odoArmed) svc.pendingOdo.set('4242', { assignmentId: 'as-1', stage: 'READY', at: Date.now() });
+  if (opts.odoArmed) svc.armOdo('4242', 'as-1', 'READY');
 
   return {
     svc,
     captured,
     marks,
-    sent,
+    get sent() { return texts(calls); },
     odometerText,
     get odometerPhoto() {
       return svc.odoPhoto ?? 0;
@@ -122,7 +120,7 @@ async function main() {
 
   await test('a card reply is stored and returns before any armed flow (R1)', async () => {
     const h = makeService({ announcementId: 'ann-1', odoArmed: true });
-    await h.svc.handleUpdate(update({ message_id: 77, text: '22' , reply_to_message: { message_id: 900 } }));
+    await dispatchUpdate(h.svc, update({ message_id: 77, text: '22' , reply_to_message: { message_id: 900 } }));
 
     assert.strictEqual(h.captured.length, 1, 'stored first');
     assert.strictEqual(h.captured[0].replyToMessageId, 900, 'the reply target is passed through');
@@ -133,7 +131,7 @@ async function main() {
 
   await test('a photo reply to a card is stored and never becomes odometer evidence (R1/R2)', async () => {
     const h = makeService({ announcementId: 'ann-1', odoArmed: true });
-    await h.svc.handleUpdate(
+    await dispatchUpdate(h.svc, 
       update({
         message_id: 78,
         photo: [
@@ -149,7 +147,7 @@ async function main() {
 
   await test('a normal odometer photo is stored AND consumed (R2/R3)', async () => {
     const h = makeService({ odoArmed: true });
-    await h.svc.handleUpdate(update({ message_id: 79, photo: [{ file_id: 'dash', width: 800, height: 600 }] }));
+    await dispatchUpdate(h.svc, update({ message_id: 79, photo: [{ file_id: 'dash', width: 800, height: 600 }] }));
     assert.strictEqual(h.captured[0].photo.fileId, 'dash');
     assert.strictEqual(h.odometerPhoto, 1, 'the flow still runs');
     assert.deepStrictEqual(h.marks, [['row-1', 'ODOMETER']], 'and the row says who took it');
@@ -157,45 +155,45 @@ async function main() {
 
   await test('a reading consumed by the odometer is labelled ODOMETER (R3)', async () => {
     const h = makeService({ odoArmed: true, odoConsumesText: true });
-    await h.svc.handleUpdate(update({ message_id: 80, text: '123456' }));
+    await dispatchUpdate(h.svc, update({ message_id: 80, text: '123456' }));
     assert.deepStrictEqual(h.odometerText, ['123456']);
     assert.deepStrictEqual(h.marks, [['row-1', 'ODOMETER']]);
   });
 
   await test('a /car form answer is labelled CAR_FORM (R3)', async () => {
     const h = makeService({ formOpen: true });
-    await h.svc.handleUpdate(update({ message_id: 81, text: 'Yangon → Mandalay' }));
+    await dispatchUpdate(h.svc, update({ message_id: 81, text: 'Yangon → Mandalay' }));
     assert.deepStrictEqual(h.formTexts, ['Yangon → Mandalay']);
     assert.deepStrictEqual(h.marks, [['row-1', 'CAR_FORM']]);
   });
 
   await test('/msg files the message and leaves the odometer armed (R4)', async () => {
     const h = makeService({ odoArmed: true });
-    await h.svc.handleUpdate(update({ message_id: 82, text: '/msg car breakdown at 3pm' }));
+    await dispatchUpdate(h.svc, update({ message_id: 82, text: '/msg car breakdown at 3pm' }));
     assert.deepStrictEqual(h.marks, [['row-1', 'GENERAL']], 'never labelled ODOMETER');
     assert.strictEqual(h.odometerText.length, 0, 'the armed flow is untouched');
-    assert.ok(h.svc.pendingOdo.has('4242'), 'still armed for the next number');
+    assert.ok(h.svc.pendingOdoState('4242'), 'still armed for the next number');
     assert.strictEqual(h.sent.length, 1, 'answered with one confirmation line');
     assert.ok(h.sent[0].startsWith('✓'), 'confirmation text');
   });
 
   await test('a slash command still wins while a flow is armed (R7)', async () => {
     const h = makeService({ odoArmed: true });
-    await h.svc.handleUpdate(update({ message_id: 83, text: '/assign CAR-202611-0001' }));
+    await dispatchUpdate(h.svc, update({ message_id: 83, text: '/assign CAR-202611-0001' }));
     assert.deepStrictEqual(h.commandTexts, ['/assign CAR-202611-0001'], 'command precedence unchanged');
     assert.deepStrictEqual(h.marks, [['row-1', 'COMMAND']]);
   });
 
   await test('a plain text with no flow armed is logged as GENERAL', async () => {
     const h = makeService({});
-    await h.svc.handleUpdate(update({ message_id: 84, text: 'hello there' }));
+    await dispatchUpdate(h.svc, update({ message_id: 84, text: 'hello there' }));
     assert.strictEqual(h.captured[0].text, 'hello there');
     assert.deepStrictEqual(h.marks, [], 'nothing consumed it — stays GENERAL from insert');
   });
 
   await test('a caption on a photo becomes the message text', async () => {
     const h = makeService({});
-    await h.svc.handleUpdate(
+    await dispatchUpdate(h.svc, 
       update({ message_id: 85, photo: [{ file_id: 'p', width: 10, height: 10 }], caption: 'broken chair' }),
     );
     assert.strictEqual(h.captured[0].text, 'broken chair');
@@ -205,7 +203,7 @@ async function main() {
   await test('capture is optional — an unwired bot still routes normally', async () => {
     const h = makeService({ odoArmed: true, odoConsumesText: true });
     delete h.svc.inbound;
-    await h.svc.handleUpdate(update({ message_id: 86, text: '999' }));
+    await dispatchUpdate(h.svc, update({ message_id: 86, text: '999' }));
     assert.deepStrictEqual(h.odometerText, ['999'], 'flow unaffected by a missing hook');
   });
 

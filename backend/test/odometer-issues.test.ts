@@ -472,7 +472,9 @@ async function main() {
       const pendDir = path.join(tmpRoot, 'odometer', 'pending');
       fs.mkdirSync(pendDir, { recursive: true });
       fs.writeFileSync(path.join(pendDir, photoName), 'pending-photo');
-      tg.pendingOdo.set('chat-clear', { assignmentId: asgId, stage: 'READY', at: Date.now() });
+      tg.armOdo('chat-clear', asgId, 'READY', { buffer: Buffer.from('x'), size: 1 });
+      await new Promise((r) => setTimeout(r, 20));
+      await client.carAssignment.update({ where: { id: asgId }, data: { pendingOdoAt: pendingAt } });
       try {
         const res = await clearSvc.clearPendingOdometer(docId, '  Car did not leave  ', actor);
         assert.deepStrictEqual(res, { id: asgId, cleared: true });
@@ -492,7 +494,7 @@ async function main() {
         assert.strictEqual(auditRow.newValue.hasPhoto, true);
         assert.strictEqual(auditRow.newValue.comment, 'Car did not leave');
         assert.ok(String(auditRow.newValue.pendingOdoAt).startsWith('2026-12-22'));
-        assert.strictEqual(tg.pendingOdo.has('chat-clear'), false, 'in-memory capture is cleared');
+        assert.strictEqual(tg.pendingOdoState('chat-clear'), undefined, 'in-memory capture is cleared');
         assert.strictEqual(fs.existsSync(path.join(pendDir, photoName)), false, 'pending photo file is deleted');
       } finally {
         if (prevUpload === undefined) delete process.env.UPLOAD_PATH; else process.env.UPLOAD_PATH = prevUpload;

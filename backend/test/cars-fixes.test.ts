@@ -170,7 +170,7 @@ async function main() {
   });
 
   await test('overlaps(): excludeRequestId targets requestId (not CarRequest.id)', async () => {
-    await svc.overlaps('veh1', new Date('2026-09-24T08:00Z'), new Date('2026-09-24T10:00Z'), 'req-42');
+    await svc.checkAvailability('veh1', '2026-09-24T08:00Z', '2026-09-24T10:00Z', 'req-42');
     const w = captured[captured.length - 1].where;
     assert.strictEqual(w.requestId.not, 'req-42', 'own booking must be excluded by requestId');
     assert.strictEqual(w.id, undefined, 'old buggy id-filter must be gone');
@@ -186,7 +186,7 @@ async function main() {
       vehicleUnavailability: { findFirst: async () => null },
     };
     const svcBao: any = new CarsService(prismaBao, {} as any, {} as any, {} as any, {} as any, {} as any);
-    const r = await svcBao.overlaps('veh1', new Date('2026-09-24T08:00Z'), new Date('2026-09-24T10:00Z'));
+    const r = await svcBao.checkAvailability('veh1', '2026-09-24T08:00Z', '2026-09-24T10:00Z');
     assert.strictEqual(captured[captured.length - 1].where.requestId.notIn[0], 'req-bao');
     assert.strictEqual(r.available, true);
   });
@@ -205,7 +205,7 @@ async function main() {
       vehicleUnavailability: { findFirst: async () => null, findMany: async () => [] },
     };
     const svcShared: any = new CarsService(prismaShared, {} as any, {} as any, {} as any, {} as any, {} as any);
-    const r = await svcShared.overlaps('veh1', new Date('2026-09-24T08:00Z'), new Date('2026-09-24T10:00Z'), 'req-mine');
+    const r = await svcShared.checkAvailability('veh1', '2026-09-24T08:00Z', '2026-09-24T10:00Z', 'req-mine');
     assert.strictEqual(r.available, true, 'only the same-group peer overlapped → available');
     assert.strictEqual(r.conflicts.length, 0);
   });
@@ -222,7 +222,7 @@ async function main() {
       vehicleUnavailability: { findFirst: async () => null, findMany: async () => [] },
     };
     const svcShared: any = new CarsService(prismaShared, {} as any, {} as any, {} as any, {} as any, {} as any);
-    const r = await svcShared.overlaps('veh1', new Date('2026-09-24T08:00Z'), new Date('2026-09-24T10:00Z'), 'req-mine');
+    const r = await svcShared.checkAvailability('veh1', '2026-09-24T08:00Z', '2026-09-24T10:00Z', 'req-mine');
     assert.strictEqual(r.available, false, 'a foreign booking still conflicts');
     assert.strictEqual(r.conflicts[0].request.docNumber, 'CAR-2');
   });
@@ -786,6 +786,7 @@ async function main() {
 
   // ------------------------------------------------- 4) TripRemindersService escalation filters
   const { TripRemindersService } = require('../src/cars/trip-reminders.service');
+const { pruneOrphanSharedGroups, renormalizeVehicleStatuses } = require('../src/cars/janitor.util');
   const cronCaptured: any[] = [];
   const prismaCron: any = {
     carAssignment: {
@@ -896,25 +897,33 @@ async function main() {
   const tgCaptured: any[] = [];
   const CR = { startDate: new Date('2026-09-24T08:00Z'), endDate: new Date('2026-09-24T17:00Z'), destination: 'Naypyitaw' };
   const prismaTg: any = {
+    systemSetting: { findMany: async () => [], findUnique: async () => null },
     carAssignment: { findMany: async () => [] },
-    requestDocument: { findUnique: async () => ({ id: 'req-1', docNumber: 'CAR-1', requester: { fullName: 'A B' }, carRequest: CR }) },
-    carRequest: { findMany: async (args: any) => { tgCaptured.push(args); return []; } },
+    requestDocument: {
+      findFirst: async () => ({ id: 'req-1', docNumber: 'CAR-1', status: 'APPROVED', requesterId: 'u-req', requester: { fullName: 'A B' }, carRequest: CR }),
+      findUnique: async () => ({ id: 'req-1', docNumber: 'CAR-1', status: 'APPROVED', requester: { fullName: 'A B' }, carRequest: CR }),
+    },
+    carRequest: {
+      findMany: async (args: any) => { tgCaptured.push(args); return []; },
+      findUnique: async () => ({ endDate: new Date(Date.now() + 3600_000) }),
+    },
     vehicle: { findMany: async () => [{ id: 'v1', vehicleNo: 'YC-1', brandModel: 'Hiace' }] },
     driver: { findMany: async (args: any) => { tgCaptured.push(args); return []; } },
     driverAbsence: { findMany: async () => [] },
     vehicleUnavailability: { findMany: async () => [] },
+    user: { findFirst: async () => ({ id: 'u-admin', username: 'admin', fullName: 'Admin' }) },
   };
   const svcTg: any = new TelegramCarActionsService(
     prismaTg,
-    {} as any,
+    { log: async () => undefined } as any,
     {} as any,
     {} as any,
     { sendRaw: async () => ({}), answer: async () => ({}), editCallbackMessage: async () => ({}), peekCallbackMessage: () => undefined } as any,
-    {} as any,
+    { forUser: async () => ['cars.assign'] } as any,
   );
 
-  await test('offerAssignVehicle busy list filters on request.status IN_PROGRESS (mirror-safe)', async () => {
-    await svcTg.offerAssignVehicle('req-1', 'chat-1');
+  await test('assign offer busy list filters on request.status IN_PROGRESS (mirror-safe)', async () => {
+    await svcTg.handleCommand('/assign CAR-1', 'chat-1');
     // busy query args shape: { where: { ..., request: { status }, select:... }, select: { vehicleId: true } }
     const vehicleBusy = tgCaptured.find((c) => c.select?.vehicleId && c.where?.request);
     assert.ok(vehicleBusy, 'vehicle busy query must run');
@@ -1221,7 +1230,7 @@ async function main() {
       {} as any,
       {} as any,
     );
-    await (svcOrphan as any).pruneOrphanSharedGroups();
+    await pruneOrphanSharedGroups(prismaOrphan);
     assert.deepStrictEqual(ops[0]?.where?.sharedTripId?.in, ['g-lone'], 'only the one-member group is stamped out');
     assert.strictEqual(ops[0]?.data?.sharedTripId, null);
   });
@@ -1248,7 +1257,7 @@ async function main() {
       { sendRaw: async () => ({}), mirrorToUser: async () => ({}) } as any,
       { usersWithPermissions: async () => [] } as any,
     );
-    await (svcRenorm as any).renormalizeVehicleStatuses();
+    await renormalizeVehicleStatuses(prismaRenorm);
     const freed = ops.filter((o) => o[0] === 'vehicle.update' && o[1].data.status === 'AVAILABLE').map((o) => o[1].where.id);
     assert.deepStrictEqual(freed, ['v-stale'], 'only the claim-less stale flag must be freed');
     assert.ok(ops.some((o) => o[0] === 'auditLog.create' && o[1].action === 'VEHICLE_AUTO_FREED' && o[1].recordId === 'v-stale'), 'VEHICLE_AUTO_FREED audit must be written for the stale vehicle');
@@ -1545,7 +1554,7 @@ async function main() {
       vehicleUnavailability: { findFirst: async () => null },
     };
     const svcLate: any = new CarsService(prismaLate, {} as any, {} as any, {} as any, {} as any, {} as any);
-    const r = await svcLate.overlaps('veh1', new Date('2026-09-24T12:30Z'), new Date('2026-09-24T13:30Z'));
+    const r = await svcLate.checkAvailability('veh1', '2026-09-24T12:30Z', '2026-09-24T13:30Z');
     assert.strictEqual(r.available, false, 'the ETA stretches the booking to 14:00 — a 12:30 window must clash');
     assert.strictEqual(r.conflicts[0].request.docNumber, 'CAR-LATE');
   });
@@ -1558,7 +1567,7 @@ async function main() {
       vehicleUnavailability: { findFirst: async () => null },
     };
     const svcWide: any = new CarsService(prismaWide, {} as any, {} as any, {} as any, {} as any, {} as any);
-    await svcWide.overlaps('veh1', new Date('2026-09-24T12:30Z'), new Date('2026-09-24T13:30Z'));
+    await svcWide.checkAvailability('veh1', '2026-09-24T12:30Z', '2026-09-24T13:30Z');
     const or = capturedOv[0].where.OR;
     assert.ok(or.some((o: any) => o.endDate?.gt instanceof Date), 'planned-end branch present');
     assert.ok(or.some((o: any) => o.assignment?.estimatedReturnAt?.gt instanceof Date), 'ETA branch present — a booking whose planned end passed but ETA is live is still fetched');
@@ -1927,7 +1936,7 @@ async function main() {
       },
     };
     const svcBlk: any = new CarsService(prismaBlk, {} as any, {} as any, {} as any, {} as any, {} as any);
-    const r = await svcBlk.overlaps('veh1', new Date('2026-09-24T08:00Z'), new Date('2026-09-24T10:00Z'));
+    const r = await svcBlk.checkAvailability('veh1', '2026-09-24T08:00Z', '2026-09-24T10:00Z');
     assert.strictEqual(r.available, false, 'a blocked car is blocked for everyone');
     assert.ok(r.conflicts[0].request.docNumber.includes('🛠'), 'the refusal names the block, not a booking');
   });

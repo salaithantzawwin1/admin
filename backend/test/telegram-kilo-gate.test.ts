@@ -29,6 +29,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 process.env.UPLOAD_PATH = require('os').tmpdir() + '/ams-kilo-gate-' + process.pid;
 
 const { TelegramService } = require('../src/telegram/telegram.service');
+const { bindTelegramApi, callbackUpdate, dispatchUpdate, flush, messageUpdate, photoUpdate, withTelegramConfig } = require('./telegram-harness');
 
 const CHAT = '4242';
 const ASSIGN = 'a-kilo';
@@ -66,42 +67,48 @@ function build(row: Row = baseRow()) {
   const stamps: Array<{ id: string; patch: Row; action: string }> = [];
   const audits: Row[] = [];
   const calls: Row[] = [];
-  const armed: Array<{ id: string; stage: string }> = [];
   const freed: string[] = [];
   const completed: string[] = [];
   const marks: string[] = [];
   const prisma: any = {
     carAssignment: {
       findUnique: async () => row,
-      update: async (args: any) => Object.assign(row, args.data),
+      findMany: async () => [],
+      update: async (args: any) => {
+        Object.assign(row, args.data);
+        if (args.data?.driverArrivedAt || args.data?.driverBackAtOfficeAt || args.data?.driverNotedAt) {
+          stamps.push({
+            id: args.where.id,
+            patch: args.data,
+            action: args.data.driverBackAtOfficeAt ? 'returned' : args.data.driverArrivedAt ? 'arrived' : 'noted',
+          });
+        }
+        return row;
+      },
     },
-    driver: { findFirst: async () => ({ id: 'd-1' }) },
+    vehicle: { update: async (args: any) => { freed.push(args.where.id); return {}; } },
+    driver: {
+      findFirst: async () => ({ id: 'd-1' }),
+      findUnique: async () => ({ name: 'U Kyaw', telegramChatId: CHAT }),
+      update: async () => ({}),
+    },
+    user: { findUnique: async () => null },
+    notification: { create: async () => ({}), createMany: async () => ({ count: 0 }) },
     // the inbound log the bot reads back: a kilo typed in the chat, and a photo
     // sent earlier (the reopen of a caption/pre-photo capture)
     telegramInboundMessage: {
       findFirst: async (args: any) => (args?.where?.kind === 'PHOTO' ? { photoFileId: 'file-9' } : { text: '1,000' }),
     },
   };
-  const svc: any = new TelegramService(prisma, {} as any, {} as any, { log: async (e: Row) => audits.push(e) });
-  svc.audit = { log: async (e: Row) => audits.push(e) };
-  svc.call = async (method: string, payload: Row) => {
-    calls.push({ method, ...payload });
-    // getFile answers with a path so the photo download can complete
-    return { message_id: 1, file_path: 'photos/odo.jpg' };
-  };
-  svc.applyAckStage = async (id: string, patch: Row, action: string) => {
-    stamps.push({ id, patch, action });
-    return baseRow({ ...row, ...patch });
-  };
-  svc.editStageMessage = async () => undefined;
-  svc.answerCallback = async (_a: Row, callbackId: string, action: string) => {
-    calls.push({ method: 'answerCallbackQuery', callback_query_id: callbackId, action });
-  };
-  svc.freeVehicle = async (id: string) => freed.push(id);
+  withTelegramConfig(prisma);
+  const svc: any = new TelegramService(
+    prisma,
+    { log: async (e: Row) => audits.push(e) } as any,
+    { usersWithPermissions: async () => [] } as any,
+    { publish: () => undefined } as any,
+  );
+  bindTelegramApi(svc, calls, { respond: (method: string) => (method === 'sendMessage' ? { message_id: 1 } : method === 'getFile' ? { file_path: 'photos/odo.jpg' } : true) });
   svc.completeAfterReturn = async (id: string) => completed.push(id);
-      svc.askVehicleConfirm = async (id: string, stage: string) => {
-    armed.push({ id, stage });
-  };
   // the update-level tests drive the REAL photo/text handlers (download + file on disk)
   const photos: Row[] = [];
   svc.inbound = {
@@ -110,7 +117,6 @@ function build(row: Row = baseRow()) {
       marks.push(by);
     },
   };
-  svc.config = async () => ({ token: 'test-token', enabled: true });
   svc.odoRef = {
     capture: async (id: string, data: Row) => {
       photos.push({ id, ...data });
@@ -118,23 +124,23 @@ function build(row: Row = baseRow()) {
       else row.endOdoKm = data.km;
     },
   };
-  svc.combinedBackAtOffice = async () => {
-    armed.push({ id: 'combined', stage: 'B2B' });
-    return [];
-  };
   return {
     svc,
     row,
     photos,
     marks,
-    // the real askOdometer, for the "sent it before tapping" cases (the tap path
-    // itself is stubbed above so its message can be asserted without the prisma
-    // lookups it needs in production)
-    realAsk: (id: string, stage: string) => TelegramService.prototype.askOdometer.call(svc, id, stage),
     stamps,
     audits,
     calls,
-    armed,
+    get armed() {
+      return calls
+        .filter((c) => c.method === 'sendMessage' && JSON.stringify(c.reply_markup ?? {}).includes('vehconfirm:yes:'))
+        .map((c) => {
+          const btn = c.reply_markup.inline_keyboard.flat().find((b: any) => String(b.callback_data).startsWith('vehconfirm:yes:'));
+          const [, , id, stage] = String(btn.callback_data).split(':');
+          return { id, stage };
+        });
+    },
     freed,
     completed,
     toast: () => {
@@ -149,61 +155,41 @@ async function main() {
   console.log('\ntelegram kilo gate');
 
   // --- the two message shapes a driver actually uses -------------------------
-  const photoUpdate = (caption?: string) => ({
-    update_id: 1,
-    message: {
-      message_id: 71,
-      chat: { id: Number(CHAT) },
-      photo: [{ file_id: 'file-9', file_size: 900 }],
-      ...(caption ? { caption } : {}),
-    },
-  });
-  const textUpdate = (text: string) => ({ update_id: 2, message: { message_id: 72, chat: { id: Number(CHAT) }, text } });
 
   await test('a photo with the kilo as its caption records it and stamps Ready', async () => {
     const h = build(); // no reading on the row
-    const realFetch = global.fetch;
-    global.fetch = (async () => ({ ok: true, arrayBuffer: async () => Buffer.from('jpeg-bytes') })) as any;
-    try {
-      h.svc.pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'READY', at: Date.now() });
-      await h.svc.handleUpdate(photoUpdate('1,000'));
+      h.svc.armOdo(CHAT, ASSIGN, 'READY');
+      await flush();
+      await dispatchUpdate(h.svc, photoUpdate(CHAT, 'file-9', '1,000', { message_id: 71 }));
       assert.strictEqual(h.photos.length, 1, 'caption + photo is one complete reading');
       assert.deepStrictEqual(h.photos[0], { id: ASSIGN, stage: 'READY', km: 1000, photo: h.photos[0].photo });
       assert.ok(h.photos[0].photo?.buffer?.length, 'the photo is the evidence');
       assert.strictEqual(h.stamps.length, 1, 'the gate stamps the stage right after the reading');
       assert.ok(h.stamps[0].patch.driverArrivedAt instanceof Date, 'Ready is stamped');
       assert.ok(h.messages().some((t) => t.includes('Requester ဆီကို Ready ပို့လိုက်ပါပြီ')), 'driver is told the requester was notified');
-    } finally {
-      global.fetch = realFetch;
-    }
   });
 
   await test('a photo alone and then the number alone records it and stamps Back at office', async () => {
     const h = build(baseRow({ startOdoKm: 1000, driverArrivedAt: new Date() }));
-    const realFetch = global.fetch;
-    global.fetch = (async () => ({ ok: true, arrayBuffer: async () => Buffer.from('jpeg-bytes') })) as any;
-    try {
-      h.svc.pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'BACK', at: Date.now() });
-      await h.svc.handleUpdate(photoUpdate());
+      h.svc.armOdo(CHAT, ASSIGN, 'BACK');
+      await flush();
+      await dispatchUpdate(h.svc, photoUpdate(CHAT, 'file-9', undefined, { message_id: 71 }));
       assert.strictEqual(h.photos.length, 0, 'the photo alone records nothing yet');
       assert.strictEqual(h.stamps.length, 0, 'and it does not stamp the stage');
       assert.ok(h.messages().some((t) => /ဂဏန်း/.test(t)), 'the driver is asked for the number');
 
-      await h.svc.handleUpdate(textUpdate('2,000'));
+      await dispatchUpdate(h.svc, messageUpdate(CHAT, '2,000', { message_id: 72 }));
       assert.strictEqual(h.photos.length, 1, 'the follow-up number completes the reading');
       assert.strictEqual(h.photos[0].km, 2000);
       assert.ok(h.photos[0].photo?.buffer?.length, 'the earlier photo is reused, not asked for again');
       assert.strictEqual(h.stamps.length, 1, 'Back at office is stamped now');
       assert.ok(h.stamps[0].patch.driverBackAtOfficeAt instanceof Date);
-      assert.deepStrictEqual(h.freed, [ASSIGN], 'the car is freed only now');
-    } finally {
-      global.fetch = realFetch;
-    }
+      assert.deepStrictEqual(h.freed, ['v-1'], 'the car is freed only now');
   });
 
   await test('a Ready tap with no reading stamped nothing — the capture is armed instead', async () => {
     const h = build(); // startOdoKm: null
-    await h.svc.handleCallback(`arrived:${ASSIGN}`, CHAT, 'cb-1');
+    await dispatchUpdate(h.svc, callbackUpdate(CHAT, `arrived:${ASSIGN}`, 'cb-1', 777));
     assert.strictEqual(h.stamps.length, 0, 'no stage stamp on a bare tap');
     assert.deepStrictEqual(h.armed, [{ id: ASSIGN, stage: 'READY' }], 'the photo + number capture is armed');
     assert.match(h.toast(), /odometer/, 'the driver is told why nothing moved');
@@ -212,7 +198,7 @@ async function main() {
 
   await test('a Ready tap on a trip whose departure reading exists still stamps (older data)', async () => {
     const h = build(baseRow({ startOdoKm: 1000 }));
-    await h.svc.handleCallback(`arrived:${ASSIGN}`, CHAT, 'cb-2');
+    await dispatchUpdate(h.svc, callbackUpdate(CHAT, `arrived:${ASSIGN}`, 'cb-2', 777));
     assert.strictEqual(h.stamps.length, 1, 'the stage moves');
     assert.strictEqual(h.stamps[0].action, 'arrived');
     assert.ok(h.stamps[0].patch.driverArrivedAt instanceof Date, 'Ready is stamped');
@@ -221,7 +207,7 @@ async function main() {
 
   await test('a Back tap with no return reading stamped nothing — the capture is armed instead', async () => {
     const h = build(baseRow({ startOdoKm: 1000, driverArrivedAt: new Date() }));
-    await h.svc.handleCallback(`returned:${ASSIGN}`, CHAT, 'cb-3');
+    await dispatchUpdate(h.svc, callbackUpdate(CHAT, `returned:${ASSIGN}`, 'cb-3', 777));
     assert.strictEqual(h.stamps.length, 0, 'no Back stamp on a bare tap');
     assert.deepStrictEqual(h.armed, [{ id: ASSIGN, stage: 'BACK' }]);
     assert.strictEqual(h.freed.length, 0, 'the car is not handed back before the reading');
@@ -230,7 +216,7 @@ async function main() {
 
   await test('Back at Office is refused while the departure reading is still missing', async () => {
     const h = build(); // no Ready, no departure kilo
-    await h.svc.handleCallback(`returned:${ASSIGN}`, CHAT, 'cb-4');
+    await dispatchUpdate(h.svc, callbackUpdate(CHAT, `returned:${ASSIGN}`, 'cb-4', 777));
     assert.strictEqual(h.stamps.length, 0);
     assert.strictEqual(h.armed.length, 0, 'no return capture is armed on a trip that never departed');
     assert.match(h.toast(), /Ready/, 'the driver is sent back to the Ready step');
@@ -252,7 +238,7 @@ async function main() {
     await h.svc.finishKiloGate(ASSIGN, 'BACK');
     assert.strictEqual(h.stamps[0].action, 'returned');
     assert.ok(h.stamps[0].patch.driverBackAtOfficeAt instanceof Date);
-    assert.deepStrictEqual(h.freed, [ASSIGN], 'the vehicle is freed only now');
+    assert.deepStrictEqual(h.freed, ['v-1'], 'the vehicle is freed only now');
     assert.deepStrictEqual(h.completed, ['r-1'], 'the request is closed only now');
   });
 
@@ -264,7 +250,7 @@ async function main() {
 
   await test('"Back at Office — BOTH trips" also waits for the return reading', async () => {
     const h = build(baseRow({ startOdoKm: 1000, driverArrivedAt: new Date() }));
-    await h.svc.handleCallback(`b2b:${ASSIGN}`, CHAT, 'cb-5');
+    await dispatchUpdate(h.svc, callbackUpdate(CHAT, `b2b:${ASSIGN}`, 'cb-5', 777));
     assert.deepStrictEqual(h.armed, [{ id: ASSIGN, stage: 'BACK' }], 'the return capture is armed, the pair is not closed');
     assert.match(h.toast(), /odometer/);
   });
@@ -288,7 +274,7 @@ async function main() {
 
   await test('a kilo typed with no capture waiting is answered, not swallowed in silence', async () => {
     const h = build();
-    await h.svc.handleUpdate(textUpdate('45210'));
+    await dispatchUpdate(h.svc, messageUpdate(CHAT, '45210', { message_id: 72 }));
     assert.deepStrictEqual(h.marks, ['ODOMETER'], 'filed as a kilo, not a stray message');
     const reply = h.messages().join(' | ');
     assert.match(reply, /45210/, 'the number is echoed back');
@@ -298,10 +284,7 @@ async function main() {
 
   await test('a photo captioned with the kilo BEFORE the tap is confirmed, never re-asked', async () => {
     const h = build(); // no reading on the row yet
-    const realFetch = global.fetch;
-    global.fetch = (async () => ({ ok: true, arrayBuffer: async () => Buffer.from('jpeg-bytes') })) as any;
-    try {
-      await h.realAsk(ASSIGN, 'READY');
+      await dispatchUpdate(h.svc, callbackUpdate(CHAT, `vehconfirm:yes:${ASSIGN}:READY`, 'cb-veh-yes', 777));
       const sent = h.calls.filter((c) => c.method === 'sendMessage');
       assert.strictEqual(sent.length, 1, 'one message, not "send the photo" + "type the number"');
       const buttons = sent[0].reply_markup.inline_keyboard.flat().map((b: any) => b.callback_data);
@@ -309,14 +292,11 @@ async function main() {
       assert.match(String(sent[0].text), /1,000/, 'the caption number is kept');
 
       // the ✓ tap records it and the gate stamps Ready in the same breath
-      await h.svc.handleOdoCallback(`odo:ok:${ASSIGN}`, CHAT, 'cb-9');
+      await dispatchUpdate(h.svc, callbackUpdate(CHAT, `odo:ok:${ASSIGN}`, 'cb-9', 777));
       assert.strictEqual(h.photos.length, 1);
       assert.strictEqual(h.photos[0].km, 1000);
       assert.ok(h.photos[0].photo?.buffer?.length, 'the photo sent before the tap is the evidence');
       assert.strictEqual(h.stamps.length, 1, 'and Ready is stamped');
-    } finally {
-      global.fetch = realFetch;
-    }
   });
 
   await test('the gate audit names the AMS user who recorded the kilo', async () => {

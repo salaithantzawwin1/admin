@@ -107,7 +107,6 @@ function makeService(prisma: any) {
   };
   const audit = { log: async (a: any) => { prisma.__calls.audits.push(a); } };
   const svc = new WorkflowService(prisma, {} as any, notifications as any, audit as any);
-  (svc as any).logger = { log: () => undefined, warn: () => undefined };
   return svc;
 }
 
