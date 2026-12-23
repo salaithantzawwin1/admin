@@ -325,6 +325,7 @@ export class TelegramCarActionsService {
         select: { telegramChatId: true },
       });
       const cr = request.carRequest;
+      const tpl = await this.tpl();
       // TZ-safe Yangon wall clock via the shared util (pre-shift +6.5h then UTC
       // getters — toLocaleString without a timeZone option follows the server's
       // zone, which broke this card on UTC runners).
@@ -335,19 +336,24 @@ export class TelegramCarActionsService {
       // ⌛ decision-time warning: approving a dead window only makes sense for
       // rides that actually happened; otherwise the request should be rejected
       const pastWarn = TelegramCarActionsService.pastWindowWarn(cr.endDate);
-      const text = `🆕 <b>New car request — ${escapeHtml(request.docNumber)}</b>\n${escapeHtml(request.title)}\n👤 ${escapeHtml(request.requester.fullName)}${when}${pastWarn}${dest}${special}${why}`;
+      const text = fillTemplate(tpl.approvalCard, {
+        doc: escapeHtml(request.docNumber),
+        title: escapeHtml(request.title),
+        requester: escapeHtml(request.requester.fullName),
+        when, pastWarn, dest, special, why,
+      });
       for (const a of approvers) {
         if (!a.telegramChatId) continue;
         await this.telegram.sendRaw(a.telegramChatId, text, {
           reply_markup:        {
           inline_keyboard: [[
-              { text: '✅ Approve', callback_data: `wfa:approve:${requestId}` },
-              { text: '❌ Reject', callback_data: `wfa:rej:${requestId}` },
+              { text: tpl.approvalBtnApprove, callback_data: `wfa:approve:${requestId}` },
+              { text: tpl.approvalBtnReject, callback_data: `wfa:rej:${requestId}` },
             ], [
-              { text: '＋30 မိနစ်', callback_data: `wfa:ashift:${requestId}:30` },
-              { text: '＋1 နာရီ', callback_data: `wfa:ashift:${requestId}:60` },
+              { text: tpl.approvalShift30, callback_data: `wfa:ashift:${requestId}:30` },
+              { text: tpl.approvalShift60, callback_data: `wfa:ashift:${requestId}:60` },
             ], [
-              { text: '👁 Open in AMS', callback_data: `wfa:noop:${requestId}` },
+              { text: tpl.approvalBtnOpen, callback_data: `wfa:noop:${requestId}` },
             ]],
           },
         });
@@ -411,7 +417,7 @@ export class TelegramCarActionsService {
     const [prefix, action, arg1] = data.split(':');
     if (prefix !== 'wfa') return false; // defensive — poll loop already filtered
     if (action === 'noop') {
-      await this.telegram.answer(callbackId, 'Open AMS in your browser to view details');
+      await this.telegram.answer(callbackId, (await this.tpl()).approvalOpenToast);
       return true;
     }
     // One line for every inline-button tap on a bot card — approve/assign/reject
@@ -545,7 +551,7 @@ export class TelegramCarActionsService {
     // data = wfa:ashift:<requestId>:<minutes> — requestId itself has no colons (uuid)
     const minutes = Number(data.split(':')[3]);
     if (!requestId || !Number.isFinite(minutes)) {
-      await this.telegram.answer(callbackId, 'Bad shift request');
+      await this.telegram.answer(callbackId, (await this.tpl()).approvalShiftBadRequest);
       return;
     }
     const user = await this.boundUser(chatId);
@@ -561,14 +567,14 @@ export class TelegramCarActionsService {
     // window — before this check any bound chat could shift any pending request.
     const perms = await this.permissions.forUser(user.id);
     if (!perms.includes('cars.assign')) {
-      await this.telegram.answer(callbackId, '⛔ You need the car-assignment permission (cars.assign) to shift the time');
+      await this.telegram.answer(callbackId, (await this.tpl()).approvalShiftNoPerm);
       return;
     }
     const tpl = await this.tpl();
     const doc = await this.prisma.requestDocument.findUnique({ where: { id: requestId }, select: { docNumber: true, status: true } });
     if (!doc || doc.status !== 'PENDING_APPROVAL') {
       this.approveShifts.delete(`${chatId}:${requestId}`);
-      await this.telegram.answer(callbackId, 'Not pending anymore');
+      await this.telegram.answer(callbackId, tpl.approvalShiftNotPending);
       return;
     }
     const key = `${chatId}:${requestId}`;
@@ -586,7 +592,7 @@ export class TelegramCarActionsService {
     this.approveShifts.delete(key);
     const cr = await this.prisma.carRequest.findUnique({ where: { requestId }, select: { startDate: true, endDate: true } });
     if (!cr) {
-      await this.telegram.answer(callbackId, 'Car request not found');
+      await this.telegram.answer(callbackId, tpl.approvalShiftNotFound);
       return;
     }
     try {
@@ -611,31 +617,39 @@ export class TelegramCarActionsService {
         await this.telegram.editCallbackMessage(
           chatId,
           callbackId,
-          `🆕 <b>New car request — ${escapeHtml(fresh.docNumber)}</b>\n${escapeHtml(fresh.title)}\n👤 ${escapeHtml(fresh.requester.fullName)}${when}${TelegramCarActionsService.pastWindowWarn(c.endDate)}${dest}${special}${why}`,
+          fillTemplate(tpl.approvalCard, {
+            doc: escapeHtml(fresh.docNumber),
+            title: escapeHtml(fresh.title),
+            requester: escapeHtml(fresh.requester.fullName),
+            when,
+            pastWarn: TelegramCarActionsService.pastWindowWarn(c.endDate),
+            dest, special, why,
+          }),
           {
             inline_keyboard: [[
-              { text: '✅ Approve', callback_data: `wfa:approve:${requestId}` },
-              { text: '❌ Reject', callback_data: `wfa:rej:${requestId}` },
+              { text: tpl.approvalBtnApprove, callback_data: `wfa:approve:${requestId}` },
+              { text: tpl.approvalBtnReject, callback_data: `wfa:rej:${requestId}` },
             ], [
-              { text: '＋30 မိနစ်', callback_data: `wfa:ashift:${requestId}:30` },
-              { text: '＋1 နာရီ', callback_data: `wfa:ashift:${requestId}:60` },
+              { text: tpl.approvalShift30, callback_data: `wfa:ashift:${requestId}:30` },
+              { text: tpl.approvalShift60, callback_data: `wfa:ashift:${requestId}:60` },
             ], [
-              { text: '👁 Open in AMS', callback_data: `wfa:noop:${requestId}` },
+              { text: tpl.approvalBtnOpen, callback_data: `wfa:noop:${requestId}` },
             ]],
           },
         );
       }
       await this.telegram.answer(callbackId, fillTemplate(tpl.carShiftDone, { minutes }));
     } catch (e) {
-      await this.telegram.answer(callbackId, `Shift failed: ${(e as Error).message}`);
+      await this.telegram.answer(callbackId, fillTemplate(tpl.approvalShiftFailed, { error: (e as Error).message }));
     }
   }
 
   /** [✅ Approve] — full AMS checks, then paint the outcome and offer vehicles. */
   private async actApprove(requestId: string, chatId: string, callbackId: string, actor: { userId: string; username: string }) {
+    const tpl = await this.tpl();
     const request = await this.prisma.requestDocument.findUnique({ where: { id: requestId } });
     if (!request) {
-      await this.telegram.answer(callbackId, 'Request not found');
+      await this.telegram.answer(callbackId, tpl.approvalRequestNotFound);
       return;
     }
     const stamp = yangonClock(new Date());
@@ -658,33 +672,36 @@ export class TelegramCarActionsService {
       await this.telegram.editCallbackMessage(
         chatId,
         callbackId,
-        `✅ Approved — ${escapeHtml(request.docNumber)} · ${stamp} · by ${escapeHtml(actor.username)}${finalWhen}`,
+        fillTemplate(tpl.approvalApprovedCard, {
+          doc: escapeHtml(request.docNumber), time: stamp, by: escapeHtml(actor.username), when: finalWhen,
+        }),
         {
           inline_keyboard: [
-            [{ text: '🚗 Assign Car', callback_data: `wfa:av:${this.newToken({ requestId })}` }],
-            [{ text: '👁 Open in AMS', callback_data: `wfa:noop:${requestId}` }],
+            [{ text: tpl.approvalBtnAssignCar, callback_data: `wfa:av:${this.newToken({ requestId })}` }],
+            [{ text: tpl.approvalBtnOpen, callback_data: `wfa:noop:${requestId}` }],
           ],
         },
       );
-      await this.telegram.answer(callbackId, 'Approved — tap Assign Car next');
+      await this.telegram.answer(callbackId, tpl.approvalApprovedToast);
     } catch (e) {
-      await this.telegram.editCallbackMessage(chatId, callbackId, `⚠️ ${escapeHtml((e as Error).message || 'Failed')}`);
-      await this.telegram.answer(callbackId, 'Could not approve — see message');
+      await this.telegram.editCallbackMessage(chatId, callbackId, fillTemplate(tpl.approvalApproveFailedCard, { error: escapeHtml((e as Error).message || 'Failed') }));
+      await this.telegram.answer(callbackId, tpl.approvalApproveFailedToast);
     }
   }
 
   /** [❌ Reject] — arm the conversation; the reason arrives as the very next text message. */
   private async actBeginReject(requestId: string, chatId: string, callbackId: string) {
+    const tpl = await this.tpl();
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
       select: { docNumber: true, status: true },
     });
     if (!request) {
-      await this.telegram.answer(callbackId, 'Request not found');
+      await this.telegram.answer(callbackId, tpl.approvalRequestNotFound);
       return;
     }
     if (request.status !== 'PENDING_APPROVAL') {
-      await this.telegram.answer(callbackId, `Already ${request.status.toLowerCase()} — nothing to reject`);
+      await this.telegram.answer(callbackId, fillTemplate(tpl.approvalRejectNotPending, { status: request.status.toLowerCase() }));
       return;
     }
     if (this.pendingRejects.size > 200) {
@@ -700,23 +717,24 @@ export class TelegramCarActionsService {
     });
     await this.telegram.sendRaw(
       chatId,
-      `❌ Rejecting <b>${escapeHtml(request.docNumber)}</b> — please type the reason for the requester (or /cancel to abort).`,
+      fillTemplate(tpl.approvalRejectPrompt, { doc: escapeHtml(request.docNumber) }),
     );
-    await this.telegram.answer(callbackId, 'Type the rejection reason');
+    await this.telegram.answer(callbackId, tpl.approvalRejectPromptToast);
   }
 
   /** The text that follows an armed [❌ Reject]: the reason (or /cancel). */
   private async handleRejectText(text: string, chatId: string) {
     const pending = this.pendingRejects.get(chatId);
     if (!pending) return;
+    const tpl = await this.tpl();
     if (Date.now() - pending.at > TelegramCarActionsService.REJECT_TTL_MS) {
       this.pendingRejects.delete(chatId);
-      await this.telegram.sendRaw(chatId, `⌛ The rejection window for ${escapeHtml(pending.docNumber)} expired — tap ❌ Reject on the request to start again.`).catch(() => undefined);
+      await this.telegram.sendRaw(chatId, fillTemplate(tpl.approvalRejectExpired, { doc: escapeHtml(pending.docNumber) })).catch(() => undefined);
       return;
     }
     if (text.startsWith('/cancel')) {
       this.pendingRejects.delete(chatId);
-      await this.telegram.sendRaw(chatId, `↩️ Rejection of ${escapeHtml(pending.docNumber)} cancelled — the request is still waiting for approval.`);
+      await this.telegram.sendRaw(chatId, fillTemplate(tpl.approvalRejectCancelled, { doc: escapeHtml(pending.docNumber) }));
       return;
     }
     const user = await this.boundUser(chatId);
@@ -730,7 +748,7 @@ export class TelegramCarActionsService {
       // same engine as the web UI: role/step checks, comment required, requester notification + audit
       await this.workflow.reject(pending.requestId, text, { userId: user.id, username: user.username } as never);
       this.pendingRejects.delete(chatId);
-      const outcome = `❌ Rejected — ${escapeHtml(pending.docNumber)}\n📝 ${escapeHtml(text)}\n· by ${escapeHtml(user.username)} · ${stamp}`;
+      const outcome = fillTemplate(tpl.approvalRejectedCard, { doc: escapeHtml(pending.docNumber), reason: escapeHtml(text), by: escapeHtml(user.username), time: stamp });
       if (pending.messageId) {
         await this.telegram.editMessage(chatId, pending.messageId, outcome).catch(() => undefined);
       } else {
@@ -740,7 +758,7 @@ export class TelegramCarActionsService {
       this.pendingRejects.delete(chatId);
       this.logger.warn(`telegram reject failed: ${(e as Error).message}`);
       await this.telegram
-        .sendRaw(chatId, `⚠️ Reject failed: ${escapeHtml((e as Error).message || 'unknown error')}\nThe request is unchanged — tap ❌ Reject to try again.`)
+        .sendRaw(chatId, fillTemplate(tpl.approvalRejectFailed, { error: escapeHtml((e as Error).message || 'unknown error') }))
         .catch(() => undefined);
     }
   }

@@ -409,6 +409,48 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) driverBindInUse?: string;
   @IsOptional() @IsString() @MaxLength(2000) driverBindLinked?: string;
   @IsOptional() @IsString() @MaxLength(2000) meetDriverCard?: string;
+  @IsOptional() @IsString() @MaxLength(2000) bindInvalid?: string;
+  @IsOptional() @IsString() @MaxLength(2000) userBindInvalid?: string;
+  @IsOptional() @IsString() @MaxLength(2000) userBindExpired?: string;
+  @IsOptional() @IsString() @MaxLength(2000) userBindInUse?: string;
+  @IsOptional() @IsString() @MaxLength(2000) userBindLinked?: string;
+  @IsOptional() @IsString() @MaxLength(2000) joinAlreadyLinked?: string;
+  @IsOptional() @IsString() @MaxLength(2000) joinWelcome?: string;
+  @IsOptional() @IsString() @MaxLength(2000) joinApprovedUser?: string;
+  @IsOptional() @IsString() @MaxLength(2000) joinApprovedDriver?: string;
+  @IsOptional() @IsString() @MaxLength(2000) joinRejected?: string;
+  @IsOptional() @IsString() @MaxLength(2000) joinReassigned?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ackNotLinked?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ackClosed?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ackNotTargeted?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ackAlready?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ackButtonDone?: string;
+  @IsOptional() @IsString() @MaxLength(2000) ackThanks?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalCard?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalBtnApprove?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalBtnReject?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalShift30?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalShift60?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalBtnOpen?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalBtnAssignCar?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalApprovedCard?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalApprovedToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalApproveFailedCard?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalApproveFailedToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalRejectPrompt?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalRejectPromptToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalRejectExpired?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalRejectCancelled?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalRejectedCard?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalRejectFailed?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalOpenToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalShiftBadRequest?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalShiftNoPerm?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalShiftNotPending?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalShiftNotFound?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalShiftFailed?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalRequestNotFound?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalRejectNotPending?: string;
 }
 
 class TelegramConfigDto {

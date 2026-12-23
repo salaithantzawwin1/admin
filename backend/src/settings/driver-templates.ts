@@ -409,6 +409,50 @@ export interface DriverTemplates {
   driverBindInUse: string;
   driverBindLinked: string;
   meetDriverCard: string;
+  // --- user bind, join & announcement acknowledgement ---
+  bindInvalid: string;
+  userBindInvalid: string;
+  userBindExpired: string;
+  userBindInUse: string;
+  userBindLinked: string;
+  joinAlreadyLinked: string;
+  joinWelcome: string;
+  joinApprovedUser: string;
+  joinApprovedDriver: string;
+  joinRejected: string;
+  joinReassigned: string;
+  ackNotLinked: string;
+  ackClosed: string;
+  ackNotTargeted: string;
+  ackAlready: string;
+  ackButtonDone: string;
+  ackThanks: string;
+  // --- admin approval card on Telegram ---
+  approvalCard: string;
+  approvalBtnApprove: string;
+  approvalBtnReject: string;
+  approvalShift30: string;
+  approvalShift60: string;
+  approvalBtnOpen: string;
+  approvalBtnAssignCar: string;
+  approvalApprovedCard: string;
+  approvalApprovedToast: string;
+  approvalApproveFailedCard: string;
+  approvalApproveFailedToast: string;
+  approvalRejectPrompt: string;
+  approvalRejectPromptToast: string;
+  approvalRejectExpired: string;
+  approvalRejectCancelled: string;
+  approvalRejectedCard: string;
+  approvalRejectFailed: string;
+  approvalOpenToast: string;
+  approvalShiftBadRequest: string;
+  approvalShiftNoPerm: string;
+  approvalShiftNotPending: string;
+  approvalShiftNotFound: string;
+  approvalShiftFailed: string;
+  approvalRequestNotFound: string;
+  approvalRejectNotPending: string;
 }
 
 export const DRIVER_TEMPLATES_KEY = 'telegram.driver.templates';
@@ -803,6 +847,48 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   driverBindInUse: "⚠️ This driver account is already linked to another Telegram chat. Ask Administration to regenerate the code.\n⚠️ ဒီ driver အကောင့်ကို အခြား Telegram chat နဲ့ ချိတ်ထားပြီးဖြစ်နေပါတယ် — Administration ကို code အသစ် ထုတ်ပေးပါ။",
   driverBindLinked: "✅ Linked! You are now registered as driver {name}.\nYou will receive car assignments here.\n✅ ချိတ်ဆက်ပြီးပါပြီ — {name} (driver) အဖြစ် မှတ်ပုံတင်ပြီးပါပြီ။\nကားတာဝန်များကို ဒီ chat မှာ လက်ခံရပါမယ်။",
   meetDriverCard: "<b>🚘 Driver request — {title}</b>\n<b>🚘 ယာဉ်မောင်း တောင်းခံမှု — {title}</b>\n\n📅 {when}\n👥 {attendees} attendees / တက်ရောက်သူ\n👤 Requester: {name}{phone}\n\nHi {driver} — Administration will assign the trip shortly. You may receive the assignment here — tap ✓ Noted when it arrives.\n{driver} — Administration က ခရီးစဉ်ကို မကြာမီ တာဝန်ပေးပါမယ်။ တာဝန်ရောက်လာရင် ဒီ chat မှာ လက်ခံပြီး ✓ Noted ကို နှိပ်ပါ။",
+  bindInvalid: "❌ Invalid bind code. Use the code shown in AMS (Profile → Telegram or Fleet → Drivers).",
+  userBindInvalid: "❌ Invalid or expired code. Generate a new one in AMS (My Profile → Telegram).",
+  userBindExpired: "❌ This code has expired. Generate a new one in AMS (My Profile → Telegram).",
+  userBindInUse: "⚠️ This Telegram account is already linked to user “{name}”. Unbind it there first.",
+  userBindLinked: "✅ Linked! You will now receive AMS notifications (approvals, assignments, alerts) for {name}.",
+  joinAlreadyLinked: "✅ You are already linked as {name}.",
+  joinWelcome: "👋 Welcome! Your request to join AMS notifications has been recorded and is waiting for Administration approval. You will receive a confirmation here once it is approved.",
+  joinApprovedUser: "✅ Approved! You are now linked to AMS as {name}. Notifications will arrive here.",
+  joinApprovedDriver: "✅ Approved! You are now linked to AMS as driver {name}. Car assignments will arrive here.",
+  joinRejected: "❌ Your join request was not approved. Contact Administration if you believe this is a mistake — then send /start again.",
+  joinReassigned: "ℹ️ This chat is now linked to {name} (previously {prev}).",
+  ackNotLinked: "This AMS chat is not linked to a user account",
+  ackClosed: "This announcement no longer accepts acknowledgements",
+  ackNotTargeted: "This announcement was not addressed to you",
+  ackAlready: "✓ Already acknowledged",
+  ackButtonDone: "✅ Acknowledged",
+  ackThanks: "✓ Acknowledged — thank you, {name}",
+  approvalCard: "🆕 <b>New car request — {doc}</b>\n{title}\n👤 {requester}{when}{pastWarn}{dest}{special}{why}",
+  approvalBtnApprove: "✅ Approve",
+  approvalBtnReject: "❌ Reject",
+  approvalShift30: "＋30 မိနစ်",
+  approvalShift60: "＋1 နာရီ",
+  approvalBtnOpen: "👁 Open in AMS",
+  approvalBtnAssignCar: "🚗 Assign Car",
+  approvalApprovedCard: "✅ Approved — {doc} · {time} · by {by}{when}",
+  approvalApprovedToast: "Approved — tap Assign Car next",
+  approvalApproveFailedCard: "⚠️ {error}",
+  approvalApproveFailedToast: "Could not approve — see message",
+  approvalRejectPrompt: "❌ Rejecting <b>{doc}</b> — please type the reason for the requester (or /cancel to abort).",
+  approvalRejectPromptToast: "Type the rejection reason",
+  approvalRejectExpired: "⌛ The rejection window for {doc} expired — tap ❌ Reject on the request to start again.",
+  approvalRejectCancelled: "↩️ Rejection of {doc} cancelled — the request is still waiting for approval.",
+  approvalRejectedCard: "❌ Rejected — {doc}\n📝 {reason}\n· by {by} · {time}",
+  approvalRejectFailed: "⚠️ Reject failed: {error}\nThe request is unchanged — tap ❌ Reject to try again.",
+  approvalOpenToast: "Open AMS in your browser to view details",
+  approvalShiftBadRequest: "Bad shift request",
+  approvalShiftNoPerm: "⛔ You need the car-assignment permission (cars.assign) to shift the time",
+  approvalShiftNotPending: "Not pending anymore",
+  approvalShiftNotFound: "Car request not found",
+  approvalShiftFailed: "Shift failed: {error}",
+  approvalRequestNotFound: "Request not found",
+  approvalRejectNotPending: "Already {status} — nothing to reject",
 };
 
 /** One optional template field: only a non-empty string overrides the current text. */

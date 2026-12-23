@@ -1434,6 +1434,54 @@ function AdminSettingsPage() {
         { sub: 'Meeting driver request', fields: [
           ['meetDriverCard', 'Driver request card (uses {title} {when} {attendees} {name} {phone} {driver})', 6],
         ] },
+        { sub: 'Bind & join messages', fields: [
+          ['bindInvalid', 'Bind: unknown code prefix', 1],
+          ['userBindInvalid', 'User bind: invalid or expired code', 1],
+          ['userBindExpired', 'User bind: code expired', 1],
+          ['userBindInUse', 'User bind: chat already linked (uses {name})', 1],
+          ['userBindLinked', 'User bind linked (uses {name})', 2],
+          ['joinAlreadyLinked', 'Join: already linked (uses {name})', 1],
+          ['joinWelcome', 'Join: request received, waiting for approval', 3],
+          ['joinApprovedUser', 'Join approved — system user (uses {name})', 2],
+          ['joinApprovedDriver', 'Join approved — driver (uses {name})', 2],
+          ['joinRejected', 'Join rejected', 2],
+          ['joinReassigned', 'Join re-assigned (uses {name} {prev})', 2],
+        ] },
+        { sub: 'Announcement acknowledgement', fields: [
+          ['ackNotLinked', 'Ack toast: chat not linked', 1],
+          ['ackClosed', 'Ack toast: no longer accepts', 1],
+          ['ackNotTargeted', 'Ack toast: not addressed to you', 1],
+          ['ackAlready', 'Ack toast: already acknowledged', 1],
+          ['ackButtonDone', 'Ack button: done label', 1],
+          ['ackThanks', 'Ack toast: thank you (uses {name})', 1],
+        ] },
+        { sub: 'Admin approval card & actions', fields: [
+          ['approvalCard', 'Approval card (uses {doc} {title} {requester} {when} {pastWarn} {dest} {special} {why})', 6],
+          ['approvalBtnApprove', 'Button: Approve', 1],
+          ['approvalBtnReject', 'Button: Reject', 1],
+          ['approvalShift30', 'Button: shift +30 min', 1],
+          ['approvalShift60', 'Button: shift +1 hour', 1],
+          ['approvalBtnOpen', 'Button: Open in AMS', 1],
+          ['approvalBtnAssignCar', 'Button: Assign Car', 1],
+          ['approvalApprovedCard', 'Approved card (uses {doc} {time} {by} {when})', 3],
+          ['approvalApprovedToast', 'Approved toast', 1],
+          ['approvalApproveFailedCard', 'Approve failed card (uses {error})', 1],
+          ['approvalApproveFailedToast', 'Approve failed toast', 1],
+          ['approvalRejectPrompt', 'Reject: ask for reason (uses {doc})', 2],
+          ['approvalRejectPromptToast', 'Reject: ask-reason toast', 1],
+          ['approvalRejectExpired', 'Reject: window expired (uses {doc})', 2],
+          ['approvalRejectCancelled', 'Reject: cancelled (uses {doc})', 2],
+          ['approvalRejectedCard', 'Rejected card (uses {doc} {reason} {by} {time})', 3],
+          ['approvalRejectFailed', 'Reject failed (uses {error})', 2],
+          ['approvalOpenToast', 'Open in AMS toast', 1],
+          ['approvalShiftBadRequest', 'Shift toast: bad request', 1],
+          ['approvalShiftNoPerm', 'Shift toast: no permission', 1],
+          ['approvalShiftNotPending', 'Shift toast: not pending', 1],
+          ['approvalShiftNotFound', 'Shift toast: request not found', 1],
+          ['approvalShiftFailed', 'Shift toast: failed (uses {error})', 1],
+          ['approvalRequestNotFound', 'Toast: request not found', 1],
+          ['approvalRejectNotPending', 'Reject toast: already not pending (uses {status})', 1],
+        ] },
         { sub: 'Shared', fields: [
           ['notLinkedAccount', 'Not linked to AMS', 1],
           ['btnSubmit', 'Button: Submit', 1],
@@ -1452,7 +1500,7 @@ function AdminSettingsPage() {
   const [dmOpenSubs, setDmOpenSubs] = useState<Record<string, boolean>>({});
   const [dmSearch, setDmSearch] = useState('');
   const [dmPreviewKey, setDmPreviewKey] = useState<string | null>(null);
-  const DRIVERSAMPLE: Record<string, string> = { time: '14:30', byWhom: 'Administration', commentPart: ' — test', docNumber: 'CAR-202612-0036', doc: 'CAR-202612-0036', km: '342,429', stageAction: '"Ready"', reason: 'Return reading cannot be less', name: 'U Aung Kyaw', driverName: 'U Aung Kyaw', vehicleNo: 'YGN-1234', vehicleModel: 'Toyota Hiace', from: '342,423', to: '342,429', pickup: 'Office', destination: 'Airport', kmPart: ' (6 km)', timePart: '', hours: '3', stage: 'End', startKm: '342,423', lastReturnKm: '342,423', lastReturnDate: '2026-12-05', who: 'Daw Mya', minutes: '15', arrivedTime: '14:45', verdict: 'အချိန်မှန်', until: '15:00', what: 'odometer ဓာတ်ပုံနှင့် ဂဏန်း ကျန်သည်', arrivedAt: '' };
+  const DRIVERSAMPLE: Record<string, string> = { time: '14:30', byWhom: 'Administration', commentPart: ' — test', docNumber: 'CAR-202612-0036', doc: 'CAR-202612-0036', km: '342,429', stageAction: '"Ready"', reason: 'Return reading cannot be less', name: 'U Aung Kyaw', driverName: 'U Aung Kyaw', vehicleNo: 'YGN-1234', vehicleModel: 'Toyota Hiace', from: '342,423', to: '342,429', pickup: 'Office', destination: 'Airport', kmPart: ' (6 km)', timePart: '', hours: '3', stage: 'End', startKm: '342,423', lastReturnKm: '342,423', lastReturnDate: '2026-12-05', who: 'Daw Mya', minutes: '15', arrivedTime: '14:45', verdict: 'အချိန်မှန်', until: '15:00', what: 'odometer ဓာတ်ပုံနှင့် ဂဏန်း ကျန်သည်', arrivedAt: '', title: 'Airport pickup', requester: 'Daw Hla', when: '7/12 09:00 → 7/12 11:00', pastWarn: '', dest: '\n🗺 Airport', special: '', why: '', error: 'sample error', by: 'admin', prev: 'U Old', status: 'completed' };
   const previewDriver = (key: string) => {
     const raw = tgCfg?.driverTemplates?.[key] ?? '';
     let out = raw;

@@ -710,7 +710,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const alreadyDriver = await this.prisma.driver.findFirst({ where: { telegramChatId: chatId } });
     if (alreadyUser || alreadyDriver) {
       const name = alreadyUser?.fullName ?? alreadyDriver?.name;
-      await this.call('sendMessage', { chat_id: chatId, text: `✅ You are already linked as ${escapeHtml(name ?? 'a registered account')}.` });
+      await this.call('sendMessage', { chat_id: chatId, text: fillTemplate((await this.driverTemplates()).joinAlreadyLinked, { name: escapeHtml(name ?? 'a registered account') }) });
       return;
     }
     await this.prisma.telegramJoinRequest.upsert({
@@ -720,7 +720,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     });
     await this.call('sendMessage', {
       chat_id: chatId,
-      text: '👋 Welcome! Your request to join AMS notifications has been recorded and is waiting for Administration approval. You will receive a confirmation here once it is approved.',
+      text: (await this.driverTemplates()).joinWelcome,
     });
     await this.audit.log({ action: 'TELEGRAM_JOIN_REQUESTED', module: 'SETTINGS', recordId: chatId, newValue: { tgUsername, displayName } });
     // admin pings are best-effort and never block the user's /start reply
@@ -949,6 +949,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (!join) throw new Error('Join request not found');
     if (join.status !== 'APPROVED') throw new Error('Only approved joins can be re-assigned');
     if (!target.userId === !target.driverId) throw new Error('Pick exactly one system user or driver');
+    const tpl = await this.driverTemplates();
 
     const prevUser = await this.prisma.user.findFirst({ where: { telegramChatId: join.chatId } });
     const prevDriver = prevUser ? null : await this.prisma.driver.findFirst({ where: { telegramChatId: join.chatId } });
@@ -976,7 +977,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (prevUser || prevDriver) {
         await this.call('sendMessage', {
           chat_id: join.chatId,
-          text: `ℹ️ This chat is now linked to ${escapeHtml(user.fullName)} (previously ${escapeHtml(prevLabel ?? 'another account')}).`,
+          text: fillTemplate(tpl.joinReassigned, { name: escapeHtml(user.fullName), prev: escapeHtml(prevLabel ?? 'another account') }),
         }).catch(() => undefined);
       }
       await this.audit.log({
@@ -1006,7 +1007,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (prevUser || prevDriver) {
       await this.call('sendMessage', {
         chat_id: join.chatId,
-        text: `ℹ️ This chat is now linked to driver ${escapeHtml(driver.name)} (previously ${escapeHtml(prevLabel ?? 'another account')}).`,
+        text: fillTemplate(tpl.joinReassigned, { name: `driver ${escapeHtml(driver.name)}`, prev: escapeHtml(prevLabel ?? 'another account') }),
       }).catch(() => undefined);
     }
     await this.audit.log({
@@ -1026,6 +1027,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (!join) throw new Error('Join request not found');
     if (join.status !== 'PENDING') throw new Error(`Join request already ${join.status.toLowerCase()}`);
     if (!target.userId === !target.driverId) throw new Error('Pick exactly one system user or driver');
+    const tpl = await this.driverTemplates();
 
     if (target.userId) {
       const user = await this.prisma.user.findUnique({ where: { id: target.userId } });
@@ -1044,7 +1046,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       ]);
       await this.call('sendMessage', {
         chat_id: join.chatId,
-        text: `✅ Approved! You are now linked to AMS as ${escapeHtml(user.fullName)}. Notifications will arrive here.`,
+        text: fillTemplate(tpl.joinApprovedUser, { name: escapeHtml(user.fullName) }),
       });
       await this.audit.log({
         userId: actor.userId, username: actor.username,
@@ -1069,7 +1071,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }),
     ]);      await this.call('sendMessage', {
         chat_id: join.chatId,
-        text: `✅ Approved! You are now linked to AMS as driver ${escapeHtml(driver.name)}. Car assignments will arrive here.`,
+        text: fillTemplate(tpl.joinApprovedDriver, { name: escapeHtml(driver.name) }),
       });
       // deliver any trip already assigned to this driver before they were linked
       await this.resendActiveAssignments(driver.id);
@@ -1092,7 +1094,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     });
     await this.call('sendMessage', {
       chat_id: join.chatId,
-      text: '❌ Your join request was not approved. Contact Administration if you believe this is a mistake — then send /start again.',
+      text: (await this.driverTemplates()).joinRejected,
     }).catch(() => undefined);
     await this.audit.log({
       userId: actor.userId, username: actor.username,
@@ -1125,8 +1127,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private async handleBind(rawCode: string, chatId: string, tgUsername?: string, displayName?: string) {
     const norm = rawCode.toUpperCase();
     const prefix = norm.slice(0, 4);
+    const tpl = await this.driverTemplates();
     if (!CODE_PREFIXES.some((p) => prefix === p)) {
-      await this.call('sendMessage', { chat_id: chatId, text: '❌ Invalid bind code. Use the code shown in AMS (Profile → Telegram or Fleet → Drivers).' });
+      await this.call('sendMessage', { chat_id: chatId, text: tpl.bindInvalid });
       return;
     }
     if (prefix === 'USR-') {
@@ -1137,18 +1140,18 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         data: { status: 'SUPERSEDED', displayName: displayName ?? null, tgUsername: tgUsername ?? null },
       });
       if (!user || !user.telegramBindCode) {
-        await this.call('sendMessage', { chat_id: chatId, text: '❌ Invalid or expired code. Generate a new one in AMS (My Profile → Telegram).' });
+        await this.call('sendMessage', { chat_id: chatId, text: tpl.userBindInvalid });
         return;
       }
       if (Date.now() - this.codeCreatedAt(user.telegramBindCode) > BIND_CODE_TTL_MS) {
-        await this.call('sendMessage', { chat_id: chatId, text: '❌ This code has expired. Generate a new one in AMS (My Profile → Telegram).' });
+        await this.call('sendMessage', { chat_id: chatId, text: tpl.userBindExpired });
         return;
       }
       const clash = await this.prisma.user.findFirst({ where: { telegramChatId: chatId, id: { not: user.id } } });
       if (clash) {
         await this.call('sendMessage', {
           chat_id: chatId,
-          text: `⚠️ This Telegram account is already linked to user “${clash.fullName}”. Unbind it there first.`,
+          text: fillTemplate(tpl.userBindInUse, { name: clash.fullName }),
         });
         return;
       }
@@ -1158,11 +1161,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       });
       await this.call('sendMessage', {
         chat_id: chatId,
-        text: `✅ Linked! You will now receive AMS notifications (approvals, assignments, alerts) for *${escapeMarkdown(user.fullName)}*.`,
-        parse_mode: 'MarkdownV2',
-      }).catch(() =>
-        this.call('sendMessage', { chat_id: chatId, text: `✅ Linked! You will now receive AMS notifications (approvals, assignments, alerts) for ${user.fullName}.` }),
-      );
+        text: fillTemplate(tpl.userBindLinked, { name: user.fullName }),
+      });
       await this.audit.log({
         action: 'TELEGRAM_USER_BOUND', module: 'AUTH', recordId: user.id,
         username: user.username, newValue: { telegramUsername: tgUsername ?? null, chatId },
@@ -1367,27 +1367,28 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async handleAnnouncementAck(announcementId: string, fromChatId: string, callbackId: string) {
+    const tpl = await this.driverTemplates();
     const user = await this.prisma.user.findFirst({ where: { telegramChatId: fromChatId }, select: { id: true, fullName: true } });
     if (!user) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'This AMS chat is not linked to a user account' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.ackNotLinked });
       return;
     }
     const a = await this.prisma.announcement.findUnique({ where: { id: announcementId }, select: { id: true, code: true, title: true, requiresAck: true, status: true } });
     if (!a || a.status !== 'PUBLISHED' || !a.requiresAck) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'This announcement no longer accepts acknowledgements' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.ackClosed });
       return;
     }
     // a bound user who was never targeted is told politely (no ack is recorded)
     const targeted = await this.isTargeted(announcementId, user.id);
     if (!targeted) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'This announcement was not addressed to you' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.ackNotTargeted });
       return;
     }
     const read = await this.prisma.announcementRead.findUnique({
       where: { announcementId_userId: { announcementId, userId: user.id } },
     });
     if (read?.ackAt) {
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: '✓ Already acknowledged' });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.ackAlready });
       return;
     }
     await this.prisma.announcementRead.upsert({
@@ -1406,10 +1407,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.call('editMessageReplyMarkup', {
         chat_id: fromChatId,
         message_id: msgId,
-        reply_markup: { inline_keyboard: [[{ text: '✅ Acknowledged', callback_data: 'noop' }]] },
+        reply_markup: { inline_keyboard: [[{ text: tpl.ackButtonDone, callback_data: 'noop' }]] },
       }).catch(() => undefined);
     }
-    await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: `✓ Acknowledged — thank you, ${user.fullName}` });
+    await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: fillTemplate(tpl.ackThanks, { name: user.fullName }) });
   }
 
   /** Reuse AnnouncementsService targeting logic for the Telegram ack guard. */

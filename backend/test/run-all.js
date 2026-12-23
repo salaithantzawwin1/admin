@@ -100,6 +100,7 @@ const SUITES = [
   'telegram-driver-messages-templates',
   'telegram-driver-templates-wiring',
   'telegram-driver-template-history',
+  'telegram-user-ack-approval-templates',
   'telegram-joins-list',
   'invoice-attachments',
   'license-images',
