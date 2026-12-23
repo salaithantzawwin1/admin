@@ -26,6 +26,70 @@ const EXPECTED_ASK_READY =
 const EXPECTED_RECORD_BACK =
   '✅ Odometer 342,429 km မှတ်တမ်းတင်ပြီး — ကျေးဇူးတင်ပါသည်\n🏁 ရုံးပြန်ရောက် မှတ်တမ်းတင်ပြီး (Back at Office)';
 
+const NEW_EDITABLE_KEY_GROUPS: Record<string, string[]> = {
+  "Notifications — Cars": [
+    "carAdminEditedTitle", "carAssignedRequesterTitle", "carAssignedRequesterBody", "carAssignmentChangedTitle", "carAssignedDriverTitle", "carAssignedDriverBody",
+    "carTimeChangedTitle", "carTimeChangedBody", "carTripCompletedTitle", "carTripCompletedBody", "carManualCloseRequesterTitle", "carManualCloseRequesterBody",
+  ],
+  "Notifications — Trip reminders": [
+    "tripStartingSoonTitle", "tripStartingSoonBody", "tripOdometerNotCapturedTitle", "tripOdometerNotCapturedBody", "tripAutoClosedAdminTitle", "tripAutoClosedAdminBody",
+    "tripWindowEndedAdminTitle", "tripWindowEndedAdminBody", "tripStartPassedTitle", "tripNoVehicleAssignedTitle", "tripNoVehicleAssignedBody", "tripClosedUnservedTitle",
+    "tripOdometerMissingTitle", "tripOdometerMissingBody", "tripServiceDueTitle", "tripServiceDueBody", "tripOverdueTitle", "tripOverdueBody",
+    "tripReturnOverdueTitle", "tripReturnOverdueBody",
+  ],
+  "Notifications — Announcements": [
+    "announcementNotifyTitle", "announcementPriorityRaisedTitle",
+  ],
+  "Notifications — Inventory": [
+    "supplyApprovedTitle", "supplyApprovedBody", "supplyBuyingTitle", "supplyBuyingBody", "supplyReadyToCollectTitle", "supplyReadyToCollectBody",
+    "supplyOutOfStockTitle", "supplyOutOfStockBody", "supplyHandedOverTitle", "supplyHandedOverBody", "supplyPartlyIssuedTitle", "supplyPartlyIssuedBody",
+    "supplyCollectionConfirmedTitle", "supplyCollectionConfirmedBody", "supplyCancelledTitle", "supplyNotFulfilledTitle", "lowStockAlertTitle", "lowStockAlertBody",
+    "supplyStillWaitingTitle", "supplyStillWaitingBody", "supplyNotCollectedTitle", "supplyNotCollectedBody",
+  ],
+  "Notifications — Workflow": [
+    "workflowApprovalFallbackTitle", "workflowApprovalFallbackBody", "workflowApprovedIntermediateTitle", "workflowApprovedIntermediateBody", "workflowApprovedAutoAdminTitle", "workflowApprovedAutoAdminBody",
+    "workflowApprovedFinalTitle", "workflowApprovedFinalBody", "workflowRejectedTitle", "workflowReturnedTitle", "workflowWithdrawnTitle", "workflowWithdrawnBody",
+    "workflowCancelledByAdminTitle", "workflowCancelledByAdminBody", "workflowEscalatedRequesterTitle", "workflowEscalatedRequesterBody", "workflowUrgentSlaRequesterTitle", "workflowUrgentSlaRequesterBody",
+    "workflowHeadStepPassedTitle", "workflowHeadStepPassedBody",
+  ],
+  "Notifications — Procurement": [
+    "procurementPricingNeededBody", "procurementPricedTitle", "procurementPricedBody", "procurementCategoryCorrectedTitle", "procurementCategoryCorrectedBody",
+  ],
+  "Notifications — Purchase orders": [
+    "poGoodsReceivedTitle", "poItemsArrivedTitle", "poItemsArrivedBody", "poRequestCompleteTitle",
+  ],
+  "Notifications — Fleet": [
+    "fleetAbsenceTitle", "fleetAbsenceBody",
+  ],
+  "Notifications — Delegations": [
+    "delegationReceivedTitle", "delegationReceivedBody",
+  ],
+  "Trip & ferry admin digests": [
+    "digDayTitle", "digDayHeld", "digDayNoBack", "digDayMileage", "digDayFooter", "digShiftTitle",
+    "digShiftOnRoad", "digShiftDelayed", "digShiftToday", "digShiftBlocked", "digShiftDistance", "digWeeklyTitle",
+    "digWeeklyPerVehicle", "digWeeklyFlagged", "digFerryTitle", "digFerryStarted", "digFerryReturned", "digFerryOpen",
+    "digFerryCorrected", "digFerryCancelled", "digFerrySummary",
+  ],
+  "Remaining notifications & digest items": [
+    "digDayHeldItem", "digDayNoBackItem", "digDayMileageItem", "digDayLate", "digShiftOnRoadItem", "digShiftDelayedItem",
+    "digShiftTodayItem", "digShiftBlockedItem", "digShiftDistanceItem", "digWeeklyItem", "digMore", "digFerryStartedItem",
+    "digFerryReturnedItem", "digFerryOpenItem", "digFerryCorrectedItem", "digFerryCancelledItem", "digFerryOpenStatePhoto", "digFerryOpenStateMissing",
+    "digFerryOpenStateOut", "digFerryLate", "digFerryAuto", "digFerryCorrectedNoReadings", "digFerryCorrectedNoNote", "carsReadyAssignTitle",
+    "carsReadyAssignBody", "carsEtaTitleClash", "carsEtaTitle", "carsEtaBodyLate", "carsEtaBodyOnTime", "carsUpdatedItem",
+    "carsAssignChangedVehicle", "carsAssignChangedDriver", "carsAssignChangedDriverGeneric", "carsAssignChangedSchedule", "carsCancelTitleRequester", "carsCancelTitleAdmin",
+    "carsCancelBodyRequester", "carsCancelBodyAdmin", "carsAdminCloseTitle", "carsAdminCloseBody", "tripAutoCompletedBody", "tripEscalatedTitle",
+    "tripEscalatedBody", "tripEscalatedNoteReminded", "tripEscalatedNoteNoTelegram", "tripStartPassedBodyPending", "tripStartPassedBodyApproved", "tripExpiredAdminBodyAssigned",
+    "tripExpiredAdminBodyNoCar", "ferryStallTitle", "ferryStallBody", "ferryStallPhotoMissing", "ferryStallNoPhoto", "announcementFallbackTitle",
+    "procPricingTitle", "procItApprovedTitle", "procItReturnedTitle", "procItApprovedBody", "procCategoryCorrectedItem", "poCreatedTitle",
+    "poApprovedTitle", "poCreatedBody", "poApprovedBody", "poGoodsBodyCollect", "poGoodsBodyService", "poRequestCompleteBody",
+    "invCancelDefaultBody", "invNotFulfilledDefaultBody", "invReorderTitle", "invReorderBody", "invReorderItem", "wfRejectedInternalBody",
+    "wfReturnedDefaultBody", "wfApproverSubmittedTitle", "wfApproverSubmittedBody", "wfApproverNextTitle", "wfApproverNextBody", "wfApproverEscalatedTitle",
+    "wfApproverEscalatedBody", "wfApproverUrgentTitle", "wfApproverUrgentBody", "fleetExpiryDriverTitle", "fleetExpiryDocTitle", "fleetExpiryBody",
+    "fleetExpiryWhenExpired", "fleetExpiryWhenToday", "fleetExpiryWhenInDays", "licenseExpiredTitle", "licenseExpiringTitle", "licenseExpiredBody",
+    "licenseExpiringBody", "clamavStaleTitle", "clamavStaleBody", "clamavStaleAgeMore", "clamavStaleAgeHours", "clamavUnavailableTitle",
+    "clamavUnavailableBody", "clamavUnreachable", "tgMirrorAlertTitle", "tgMirrorAlertBody",
+  ],
+};
 async function main() {
   await test('defaults: askReadyHead fills {docNumber} byte-identically', () => {
     const t = fillTemplate(DEFAULT_DRIVER_TEMPLATES.askReadyHead, { docNumber: 'CAR-202612-0036' });
@@ -271,6 +335,40 @@ async function main() {
     const settings = fs.readFileSync(path.join(feSrc, 'pages', 'Settings.tsx'), 'utf8');
     assert.ok(settings.includes('carAdminEditedTitle') && settings.includes('Cars: Admin edited request'), 'Settings shows semantic key and readable label');
     assert.ok(!/\b(?:cars|tripRem|inv|wf|proc|po|fleet|deleg|ann)Ntf\d+[TB]\b/.test(settings), 'no auto-named Settings fields');
+  });
+
+  await test('new editable notification and digest keys: defaults, overrides, blank fallback, strip and UI/DTO exposure', () => {
+    const all = Object.entries(NEW_EDITABLE_KEY_GROUPS).flatMap(([sub, keys]) => {
+      assert.ok(keys.length > 0, 'group non-empty: ' + sub);
+      return keys;
+    });
+    assert.strictEqual(all.length, 210, 'new editable key count');
+    assert.strictEqual(new Set(all).size, all.length, 'no duplicate keys');
+    const defaults = DEFAULT_DRIVER_TEMPLATES as unknown as Record<string, string>;
+    const feSrc = process.env.FE_SRC || path.join(__dirname, '..', '..', 'frontend', 'src');
+    const settings = fs.readFileSync(path.join(feSrc, 'pages', 'Settings.tsx'), 'utf8');
+    const dto = fs.readFileSync(path.join(__dirname, '..', 'src', 'settings', 'settings.controller.ts'), 'utf8');
+    const groupIdx = settings.indexOf("group: 'Notifications & digests'");
+    assert.ok(groupIdx > settings.indexOf("group: 'Shared form bits'"), 'new Notifications & digests group is a top-level group after Shared form bits');
+    for (const [sub, keys] of Object.entries(NEW_EDITABLE_KEY_GROUPS)) {
+      const subIdx = Math.max(settings.indexOf('sub: "' + sub + '"', groupIdx), settings.indexOf("sub: '" + sub + "'", groupIdx));
+      assert.ok(groupIdx >= 0 && subIdx > groupIdx, 'subgroup shown under Notifications & digests: ' + sub);
+      for (const k of keys) {
+        assert.strictEqual(typeof defaults[k], 'string', 'default exists: ' + k);
+        assert.ok(defaults[k].trim().length > 0, 'default not blank: ' + k);
+        const custom = 'OVERRIDE-' + k + '-{p1}';
+        const over = normalizeDriverTemplates({ [k]: custom } as any) as any;
+        assert.strictEqual(over[k], custom, 'override wins: ' + k);
+        const blank = normalizeDriverTemplates({ [k]: '   ' } as any) as any;
+        assert.strictEqual(blank[k], defaults[k], 'blank falls back: ' + k);
+        const stripped = stripDefaultDriverTemplates({ [k]: custom } as any) as any;
+        assert.strictEqual(stripped[k], custom, 'override kept: ' + k);
+        const strippedDefault = stripDefaultDriverTemplates({ [k]: defaults[k] } as any) as any;
+        assert.strictEqual(k in strippedDefault, false, 'default stripped: ' + k);
+        assert.ok(dto.includes(k + '?:'), 'DTO field: ' + k);
+        assert.ok(settings.includes('["' + k + '",') || settings.includes("['" + k + "',"), 'Settings field: ' + k);
+      }
+    }
   });
 
   console.log(`\ntelegram-driver-messages-templates: ${passed} passed`);
