@@ -11,6 +11,13 @@ const {
   ClamavHealthService,
 } = require('../src/settings/clamav-health.service');
 
+// Pin the clock: the fake clamd builds its VERSION date from Date.now() and
+// the service reads Date.now() just before probing. On a live clock a probe
+// that crosses a second boundary makes the 72h-old stamp younger than 72h, so
+// ageSeconds lands on 71:59:59 and the stale assertion flakes.
+const clock = require('./fake-clock');
+clock.useFixedClock('2026-12-10T11:00:00+06:30');
+
 let passed = 0;
 const failures: string[] = [];
 function test(name: string, fn: () => void | Promise<void>) {
