@@ -282,6 +282,7 @@ async function main() {
 
   await test('clean mode BACK skips vehicle confirm and opens the End Odometer card directly', async () => {
     const w = createWorld({ seed: { driverNotedAt: READY_AT, driverArrivedAt: READY_AT, startOdoKm: 341799, startOdoAt: READY_AT } });
+    w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT, messageId: 7200, state: 'SAVED' });
     await dispatchUpdate(w.svc, callbackUpdate(CHAT, `returned:${ASSIGN}`, 'cb-back', 346));
     await flush(40);
     const sent = w.calls.filter((c) => c.method === 'sendMessage');
@@ -291,8 +292,23 @@ async function main() {
     const card = w.tracker.find((r) => r.role === 'LEG_CARD' && r.legStage === 'BACK');
     assert.ok(card, 'BACK leg card tracked');
     assert.strictEqual(card.state, 'ASK_PHOTO');
-    assert.strictEqual(w.tracker.filter((r) => r.role === 'LEG_CARD').length, 1);
+    assert.strictEqual(w.tracker.filter((r) => r.role === 'LEG_CARD' && r.legStage === 'BACK').length, 1);
     assert.ok(w.calls.some((c) => c.method === 'answerCallbackQuery'));
+  });
+
+  await test('old card keeps old BACK flow when flag is ON but no clean READY card exists', async () => {
+    const w = createWorld({ seed: { driverNotedAt: READY_AT, driverArrivedAt: READY_AT, startOdoKm: 341799, startOdoAt: READY_AT } });
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `returned:${ASSIGN}`, 'cb-back-legacy', 346));
+    await flush(40);
+    const sent = w.calls.filter((c) => c.method === 'sendMessage');
+    assert.strictEqual(sent.length, 1);
+    assert.ok(JSON.stringify(sent[0].payload).includes('vehconfirm:yes:'), 'old mode still asks vehicle confirm');
+    assert.strictEqual(w.tracker.filter((r) => r.role === 'LEG_CARD').length, 0, 'old card creates no leg card row');
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `vehconfirm:yes:${ASSIGN}:BACK`, 'cb-back-legacy-yes', 346));
+    await flush(40);
+    const legacyAsk = w.calls.filter((c) => c.method === 'sendMessage').at(-1);
+    assert.ok(legacyAsk && !legacyAsk.payload.reply_markup, 'old flow sends a plain ask message, not a clean leg card');
+    assert.ok(!w.tracker.some((r) => r.role === 'LEG_CARD'), 'still no clean leg card row');
   });
 
   await test('flag off keeps the old BACK vehicle-confirm message and creates no tracker row', async () => {
@@ -313,6 +329,7 @@ async function main() {
       seed: { driverNotedAt: READY_AT, driverArrivedAt: READY_AT, startOdoKm: 341799, startOdoAt: READY_AT },
       rejectKm: () => false,
     });
+    w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT, messageId: 7200, state: 'SAVED' });
     await dispatchUpdate(w.svc, callbackUpdate(CHAT, `returned:${ASSIGN}`, 'cb-back2', 346));
     await flush(40);
     const card = w.tracker.find((r) => r.role === 'LEG_CARD' && r.legStage === 'BACK');
@@ -402,6 +419,7 @@ async function main() {
         trip: { status: 'STARTED', endMileage: null },
       },
     });
+    w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT, messageId: 7200, state: 'SAVED' });
     const cardRow = w.addTracker({
       assignmentId: ASSIGN, legStage: 'BACK', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT,
       messageId: 7300, state: 'SAVED',

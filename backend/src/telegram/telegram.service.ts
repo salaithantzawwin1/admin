@@ -1649,7 +1649,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     });
     const chatId = a?.driver?.telegramChatId;
     if (!a || !chatId) return;
-    const cleanMode = await this.cleanCardsEnabled();
+    const cleanMode = await this.cleanCardsEnabledFor(stage, assignmentId);
     // Clean leg-card flow: Ready confirms the vehicle once; Back at Office goes
     // straight to the End Odometer photo prompt on the same trip (no repeat ask).
     if (cleanMode && stage === 'BACK') {
@@ -1690,7 +1690,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     } else {
       this.logger.warn(`Driver reported wrong vehicle for assignment ${assignmentId}`);
       const text = (await this.driverTemplates()).vehConfirmWrongVehicle;
-      if (await this.cleanCardsEnabled()) {
+      if (await this.cleanCardsEnabledFor(stage as 'READY' | 'BACK', assignmentId)) {
         await this.editLegCardState(chatId, assignmentId, stage as 'READY' | 'BACK', text, 'ERROR');
       } else {
         await this.call('sendMessage', {
@@ -1725,7 +1725,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const chatId = a?.driver?.telegramChatId;
     if (!a || !chatId) return;
     if (stage === 'READY' ? a.startOdoKm != null : a.endOdoKm != null) return; // already captured
-    const cleanMode = await this.cleanCardsEnabled();
+    const cleanMode = await this.cleanCardsEnabledFor(stage, assignmentId);
     // The Ready tap only arms the odometer capture. The requester's ⏰ 15/30
     // card is NOT sent here: it goes out from notifyStage('arrived') once the
     // start odometer (photo + number) is accepted and the Ready stage is
@@ -1782,7 +1782,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     actor?: { userId?: string; username: string },
   ): Promise<boolean> {
     try {
-      const cleanMode = await this.cleanCardsEnabled();
+      const cleanMode = await this.cleanCardsEnabledFor(stage, assignmentId);
       const a = await this.prisma.carAssignment.findUnique({ where: { id: assignmentId } });
       if (!a) return false;
       // a closed or dropped request has nothing left to move — an odometer entered
@@ -2134,7 +2134,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmExpiredToast });
       return;
     }
-    const cleanMode = await this.cleanCardsEnabled();
+    const cleanMode = await this.cleanCardsEnabledFor(pending.stage, assignmentId);
     if (action === 'fix') {
       this.pendingOdo.set(chatId, { ...pending, km: undefined });
       void Promise.resolve()
@@ -2306,7 +2306,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   ) {
     const pending = this.pendingOdo.get(chatId);
     if (!pending) return;
-    const cleanMode = await this.cleanCardsEnabled();
+    const cleanMode = await this.cleanCardsEnabledFor(pending.stage, pending.assignmentId);
     if (messageId != null) await this.trackDriverInput(chatId, pending.assignmentId, pending.stage, messageId);
     const best = [...photos].sort((a, b) => (b.file_size ?? 0) - (a.file_size ?? 0))[0];
     if (!best) return;
@@ -2474,7 +2474,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // P8 — a capture survives a deploy: the row still says which trip is waiting
     const pending = this.pendingOdo.get(chatId) ?? (await this.loadPending(chatId));
     if (!pending) return false;
-    const cleanMode = await this.cleanCardsEnabled();
+    const cleanMode = await this.cleanCardsEnabledFor(pending.stage, pending.assignmentId);
     if (text === '/cancel') {
       await this.clearPending(pending.assignmentId);
       const textCancel = (await this.driverTemplates()).cancelDone;
@@ -2537,6 +2537,18 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * §16 old-card gate. The flag applies to cards sent from now on: READY starts
+   * clean while the flag is on. BACK stays clean only when this assignment
+   * actually started clean (a READY LEG_CARD tracker row exists); old-flow cards
+   * such as CAR-202612-0086 keep the old Back at Office flow to the end.
+   */
+  private async cleanCardsEnabledFor(stage: 'READY' | 'BACK', assignmentId: string): Promise<boolean> {
+    if (!(await this.cleanCardsEnabled())) return false;
+    if (stage === 'READY') return true;
+    return !!(await this.getLegCardRow(assignmentId, 'READY'));
   }
 
   private driverMessagesDb(): any {
@@ -2743,7 +2755,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     photoOverride?: { buffer: Buffer; size: number },
   ): Promise<void> {
     try {
-      if (!(await this.cleanCardsEnabled())) return;
+      if (!(await this.cleanCardsEnabledFor(stage, assignmentId))) return;
       const a = await this.prisma.carAssignment.findUnique({
         where: { id: assignmentId },
         select: {
@@ -3165,7 +3177,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     photo: { buffer: Buffer; size: number },
   ) {
     this.pendingOdo.delete(chatId);
-    const cleanMode = await this.cleanCardsEnabled();
+    const cleanMode = await this.cleanCardsEnabledFor(pending.stage, pending.assignmentId);
     try {
       if (!this.odoRef) throw new Error('Odometer handler not ready');
       await this.odoRef.capture(
