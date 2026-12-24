@@ -160,6 +160,8 @@ const SUITES = [
   'shared-b2b-confirm',
   // R1 quick hotfix batch (Phase 2A/B-R5, 2B/B-R6, B-R3, B-C2, B-C1/B-C9).
   'r1-hotfixes',
+  // Plan §17.6 Phase 1A — car_trip_legs / trip_change_logs additive schema.
+  'phase1-leg-schema',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —

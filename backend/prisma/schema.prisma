@@ -86,6 +86,7 @@ model User {
   announcementReads      AnnouncementRead[]      @relation("AnnouncementReads")
   meetingParticipations  MeetingParticipant[]
   carExpenses            CarExpense[]            @relation("CarExpenseCreator")
+  assignedTripLegs       CarTripLeg[]            @relation("CarTripLegAssignedBy")
   stockTxns              StockTransaction[]      @relation("StockTransactions")
   purchaseOrdersCreated  PurchaseOrder[]         @relation("PoCreatedBy")
   goodsReceiptsReceived  GoodsReceipt[]          @relation("GrnReceivedBy")
@@ -692,6 +693,8 @@ model RequestDocument {
   attachments     Attachment[]
   carRequest      CarRequest?
   carAssignment   CarAssignment?
+  tripLegs        CarTripLeg[]             @relation("CarTripLegRequest")
+  tripChangeLogs  TripChangeLog[]          @relation("TripChangeLogRequest")
   meetingRequest  MeetingRoomRequest?
   supplyRequest   OfficeSupplyRequest?    @relation("SupplyRequest")
   supplierDrafts  SupplierPurchaseDraft[] @relation("SupplierDraftRequest")
@@ -1541,6 +1544,7 @@ model Vehicle {
 
   driver           Driver?                 @relation(fields: [driverId], references: [id])
   assignments      CarAssignment[]
+  tripLegs         CarTripLeg[]            @relation("CarTripLegVehicle")
   ferryTrips       FerryTrip[]
   expenses         CarExpense[]
   carRequests      CarRequest[]
@@ -1590,6 +1594,7 @@ model Driver {
   vehicles       Vehicle[]
   carRequests    CarRequest[]
   carAssignments CarAssignment[]
+  tripLegs       CarTripLeg[]   @relation("CarTripLegDriver")
   ferryTrips     FerryTrip[]
   employee       Employee?       @relation("DriverEmployee", fields: [employeeId], references: [id])
   employeeId     String?         @db.Uuid
@@ -1755,6 +1760,7 @@ model CarRequest {
   driver       Driver?         @relation(fields: [driverId], references: [id])
   managerAckBy User?           @relation("CarManagerAcks", fields: [managerAckById], references: [id])
   assignment   CarAssignment?
+  tripLegs     CarTripLeg[]    @relation("CarTripLegCarRequest")
 
   @@index([startDate, endDate])
   @@index([vehicleId])
@@ -1791,6 +1797,7 @@ model CarAssignment {
   id                   String    @id @default(uuid()) @db.Uuid
   requestId            String    @unique @db.Uuid
   carRequestId         String?   @unique @db.Uuid
+  activeLegId          String?   @db.Uuid
   vehicleId            String    @db.Uuid
   driverId             String?   @db.Uuid
   assignedById         String    @db.Uuid
@@ -1870,14 +1877,19 @@ model CarAssignment {
   vehicle    Vehicle         @relation(fields: [vehicleId], references: [id])
   driver     Driver?         @relation(fields: [driverId], references: [id])
   trip       CarTrip?
+  activeLeg  CarTripLeg?     @relation("CarAssignmentActiveLeg", fields: [activeLegId], references: [id], onDelete: SetNull)
+  tripLegs   CarTripLeg[]    @relation("CarTripLegAssignment")
+  tripChangeLogs TripChangeLog[] @relation("TripChangeLogAssignment")
 
   @@index([vehicleId])
+  @@index([activeLegId])
   @@map("car_assignments")
 }
 
 model CarTrip {
   id           String     @id @default(uuid()) @db.Uuid
   assignmentId String     @unique @db.Uuid
+  legId        String?    @db.Uuid
   status       TripStatus @default(NOT_STARTED)
   startMileage Int?
   endMileage   Int?
@@ -1888,8 +1900,10 @@ model CarTrip {
   updatedAt    DateTime   @updatedAt
 
   assignment CarAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  leg        CarTripLeg?   @relation("CarTripLegTrip", fields: [legId], references: [id], onDelete: SetNull)
   expenses   CarExpense[]
 
+  @@index([legId])
   @@map("car_trips")
 }
 
@@ -1898,6 +1912,7 @@ model CarExpense {
   /// NULL = a standalone vehicle fuel fill (no trip) — see VehicleFuelFill.
   /// Trip expenses keep their trip link; fuel fills are recorded per vehicle.
   tripId      String?        @db.Uuid
+  legId       String?        @db.Uuid
   vehicleId   String         @db.Uuid
   type        CarExpenseType
   description String?
@@ -1915,12 +1930,110 @@ model CarExpense {
   pettyCashId String?        @db.Uuid
 
   trip      CarTrip? @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  leg       CarTripLeg? @relation("CarTripLegExpense", fields: [legId], references: [id], onDelete: SetNull)
   vehicle   Vehicle @relation(fields: [vehicleId], references: [id])
   createdBy User    @relation("CarExpenseCreator", fields: [createdById], references: [id])
   pettyCash PettyCashTransaction? @relation("CarExpensePettyCash", fields: [pettyCashId], references: [id], onDelete: SetNull)
 
   @@index([pettyCashId])
+  @@index([legId])
   @@map("car_expenses")
+}
+
+/// Plan §17.6 Phase 1A — canonical leg history for a car trip request.
+/// `car_assignments` stays the active-leg projection and `car_trips` its mirror.
+model CarTripLeg {
+  id                     String    @id @default(uuid()) @db.Uuid
+  requestId              String    @db.Uuid
+  carRequestId           String?   @db.Uuid
+  assignmentId           String    @db.Uuid
+  seq                    Int
+  status                 String
+  vehicleId              String    @db.Uuid
+  driverId               String?   @db.Uuid
+  assignedById           String    @db.Uuid
+  assignedAt             DateTime  @default(now())
+  tripInstruction        String?
+  releasedAt             DateTime?
+  driverNotedAt          DateTime?
+  driverArrivedAt        DateTime?
+  driverBackAtOfficeAt   DateTime?
+  estimatedReturnAt      DateTime?
+  requesterDelayUntil    DateTime?
+  requesterDelayMinutes  Int?
+  requesterDelayAskedAt  DateTime?
+  requesterArrivedAt     DateTime?
+  requesterReadyAt       DateTime?
+  requesterEtaCardSentAt DateTime?
+  startOdoKm             Int?
+  startOdoPhoto          String?
+  startOdoAt             DateTime?
+  endOdoKm               Int?
+  endOdoPhoto            String?
+  endOdoAt               DateTime?
+  pendingOdoStage        String?
+  pendingOdoPhoto        String?
+  pendingOdoFileId       String?
+  pendingOdoKm           Int?
+  pendingOdoAt           DateTime?
+  odoReadKm              Int?
+  odoReadAt              DateTime?
+  odoReadSource          String?
+  odoReadConfidence      String?
+  odoCheckedAt           DateTime?
+  telegramMessageId      String?
+  replacedFromLegId      String?   @db.Uuid
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  request      RequestDocument @relation("CarTripLegRequest", fields: [requestId], references: [id], onDelete: Cascade)
+  carRequest   CarRequest?     @relation("CarTripLegCarRequest", fields: [carRequestId], references: [id], onDelete: SetNull)
+  assignment   CarAssignment   @relation("CarTripLegAssignment", fields: [assignmentId], references: [id], onDelete: Cascade)
+  vehicle      Vehicle         @relation("CarTripLegVehicle", fields: [vehicleId], references: [id])
+  driver       Driver?         @relation("CarTripLegDriver", fields: [driverId], references: [id], onDelete: SetNull)
+  assignedBy   User            @relation("CarTripLegAssignedBy", fields: [assignedById], references: [id])
+  replacedFrom CarTripLeg?     @relation("CarTripLegReplacement", fields: [replacedFromLegId], references: [id], onDelete: SetNull)
+  replacedBy   CarTripLeg[]    @relation("CarTripLegReplacement")
+  activeFor    CarAssignment[] @relation("CarAssignmentActiveLeg")
+  trips        CarTrip[]       @relation("CarTripLegTrip")
+  expenses     CarExpense[]    @relation("CarTripLegExpense")
+  changeLogs   TripChangeLog[] @relation("TripChangeLogLeg")
+  oldChangeLogs TripChangeLog[] @relation("TripChangeLogOldLeg")
+  newChangeLogs TripChangeLog[] @relation("TripChangeLogNewLeg")
+
+  @@unique([assignmentId, seq])
+  @@index([requestId, status])
+  @@index([vehicleId])
+  @@index([driverId])
+  @@map("car_trip_legs")
+}
+
+/// Plan §17.6 Phase 1A — audit row for leg/assignment changes.
+model TripChangeLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  requestId    String   @db.Uuid
+  assignmentId String?  @db.Uuid
+  legId        String?  @db.Uuid
+  oldLegId     String?  @db.Uuid
+  newLegId     String?  @db.Uuid
+  changeType   String
+  actorId      String?  @db.Uuid
+  actorName    String?
+  reason       String?
+  before       Json?
+  after        Json?
+  createdAt    DateTime @default(now())
+
+  request    RequestDocument @relation("TripChangeLogRequest", fields: [requestId], references: [id], onDelete: Cascade)
+  assignment CarAssignment?  @relation("TripChangeLogAssignment", fields: [assignmentId], references: [id], onDelete: SetNull)
+  leg        CarTripLeg?     @relation("TripChangeLogLeg", fields: [legId], references: [id], onDelete: SetNull)
+  oldLeg     CarTripLeg?     @relation("TripChangeLogOldLeg", fields: [oldLegId], references: [id], onDelete: SetNull)
+  newLeg     CarTripLeg?     @relation("TripChangeLogNewLeg", fields: [newLegId], references: [id], onDelete: SetNull)
+
+  @@index([requestId, createdAt])
+  @@index([legId])
+  @@index([changeType, createdAt])
+  @@map("trip_change_logs")
 }
 
 // ============================================================================
