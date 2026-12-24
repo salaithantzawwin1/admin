@@ -223,8 +223,13 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* System Admin only: live Ubuntu server usage */}
-      {isSysAdmin && <ServerStatusCard />}
+      {/* System Admin only: live Ubuntu server usage — one grid cell so it has
+          the same width as the queue cards (full width below 640px) */}
+      {isSysAdmin && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
+          <ServerStatusCard />
+        </div>
+      )}
 
       {/* Quick links to the two everyday actions */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

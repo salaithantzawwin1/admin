@@ -52,19 +52,19 @@ function UsageRow({
   const width = Math.max(0, Math.min(100, pct ?? 0));
   return (
     <div>
-      <div className="flex items-center justify-between text-[13px] text-gray-500">
-        <span>{label}</span>
+      <div className="flex items-center justify-between text-[12px] leading-4 text-gray-500">
+        <span className="truncate">{label}</span>
         <span className="font-semibold text-gray-800">{pct == null ? '—' : `${pct}%`}</span>
       </div>
-      <div className="mt-1.5 h-[7px] w-full rounded-full bg-[#f3f4f6] overflow-hidden">
+      <div className="mt-1 h-[7px] w-full rounded-full bg-[#f3f4f6] overflow-hidden">
         <div
           className="h-full rounded-full transition-all duration-500"
           style={{ width: `${width}%`, background: color }}
         />
       </div>
-      <div className="mt-1.5 flex items-center justify-between text-[11px] text-gray-400">
-        <span>{subLeft}</span>
-        <span>{subRight}</span>
+      <div className="mt-1 flex items-center justify-between gap-2 text-[10px] leading-3 text-gray-400">
+        <span className="truncate">{subLeft}</span>
+        <span className="truncate">{subRight}</span>
       </div>
     </div>
   );
@@ -73,7 +73,8 @@ function UsageRow({
 /**
  * Live server usage card for the Dashboard — rendered for SYSTEM_ADMIN only
  * (the caller hides it for every other role; the API itself also enforces the
- * role). Polls every 3 s and shows "Error" in the timestamp slot on failure.
+ * role). Sized as one queue-card grid cell; polls every 3 s and shows "Error"
+ * in the timestamp slot on failure.
  */
 export function ServerStatusCard() {
   const [stats, setStats] = useState<ServerStats | null>(null);
@@ -104,17 +105,21 @@ export function ServerStatusCard() {
   }, []);
 
   return (
-    <Card className="p-5 sm:px-6 mb-8">
-      <div className="flex items-center justify-between gap-3">
-        <div className="text-sm font-bold text-gray-800 flex items-center gap-1.5">
+    <Card className="p-4 h-full">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-[13px] font-bold text-gray-800 flex items-center gap-1 min-w-0">
           <span>🖥️</span>
-          <span>Ubuntu Server Status</span>
+          <span className="truncate">Ubuntu Server Status</span>
         </div>
-        <div className={`text-xs ${failed ? 'text-red-600 font-medium' : 'text-gray-400'}`}>
+        <div
+          className={`text-[10px] whitespace-nowrap ${
+            failed ? 'text-red-600 font-medium' : 'text-gray-400'
+          }`}
+        >
           {failed ? 'Error' : `Updated ${updated ?? '—'}`}
         </div>
       </div>
-      <div className="mt-4 space-y-4">
+      <div className="mt-3 space-y-2.5">
         <UsageRow
           label="CPU Usage"
           pct={stats ? stats.cpu : null}
