@@ -3203,20 +3203,26 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   ): Promise<void> {
     try {
       // An armed capture for this leg is spent, even on the old flow where there
-      // is no clean card to finalize — a stale memory entry would swallow the
-      // driver's next message.
+      // is no clean card to finalize — a stale entry would swallow the next message.
+      let pendingInMemory = false;
       for (const [chatId, p] of this.pendingOdo) {
-        if (p.assignmentId === assignmentId && p.stage === stage) this.pendingOdo.delete(chatId);
+        if (p.assignmentId === assignmentId && p.stage === stage) {
+          this.pendingOdo.delete(chatId);
+          pendingInMemory = true;
+        }
       }
-      if (!(await this.cleanCardsEnabledFor(stage, assignmentId))) return;
       const a = await this.prisma.carAssignment.findUnique({
         where: { id: assignmentId },
-        select: { driver: { select: { telegramChatId: true } } },
+        select: { pendingOdoStage: true, driver: { select: { telegramChatId: true } } },
       });
+      // Clear the DB pending columns + photo too (a sibling never goes through
+      // captureOdometer's own-row pending clear).
+      if (pendingInMemory || a?.pendingOdoStage === stage) await this.clearPending(assignmentId);
+      await this.cleanupDriverReminders(assignmentId, stage);
+      if (!(await this.cleanCardsEnabledFor(stage, assignmentId))) return;
       const chatId = a?.driver?.telegramChatId;
       if (!chatId) return;
       await this.cleanupTrackedMessages(chatId, assignmentId, stage);
-      await this.cleanupDriverReminders(assignmentId, stage);
       const row = await this.getLegCardRow(assignmentId, stage);
       // A shared-ride partner only resolves leg cards it already has: a partner
       // that never opened a clean card must not get an unsolicited final card.
@@ -3232,6 +3238,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     try {
       // An armed capture must not survive the close (memory, pending columns, photo).
       await this.clearPending(assignmentId);
+      await this.cleanupDriverReminders(assignmentId, 'ALL');
       if (!(await this.cleanCardsEnabled())) return;
       const db = this.driverMessagesDb();
       if (!db?.findMany) return;
@@ -3247,7 +3254,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         }
       }
       for (const stage of stages) await this.retractLegCard(assignmentId, stage, { skipSaved: true });
-      await this.cleanupDriverReminders(assignmentId, 'ALL');
     } catch (e) {
       this.logger.warn(`retract open leg cards failed ${assignmentId}: ${(e as Error).message}`);
     }

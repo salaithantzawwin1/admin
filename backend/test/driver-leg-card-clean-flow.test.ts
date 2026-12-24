@@ -817,12 +817,19 @@ async function main() {
     );
   });
 
-  await test('old-flow desk capture clears the armed pending capture from memory', async () => {
+  await test('old-flow desk capture clears pending capture and resolves reminders without creating a card', async () => {
     const w = createWorld({ clean: false });
+    w.row.pendingOdoStage = 'BACK';
+    w.row.pendingOdoKm = 341900;
+    w.row.pendingOdoAt = new Date();
     (w.svc as any).pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'BACK' });
+    const reminder = w.addTracker({ assignmentId: ASSIGN, legStage: 'BACK', role: 'REMINDER', kind: 'BOT', chatId: CHAT, messageId: 8660, state: 'ODO_PENDING', cleanupStatus: null });
     await w.svc.syncLegCardsAfterCapture(ASSIGN, 'BACK', 341900);
     assert.strictEqual((w.svc as any).pendingOdo.has(CHAT), false, 'stale armed capture cleared even when clean cards are off');
-    assert.strictEqual(w.tracker.length, 0, 'old flow writes no tracker rows');
+    assert.strictEqual(w.row.pendingOdoStage, null, 'DB pending stage cleared');
+    assert.strictEqual(w.row.pendingOdoKm, null, 'DB pending km cleared');
+    assert.strictEqual(reminder.cleanupStatus, 'DELETED', 'stage reminder cleaned even when clean cards are off');
+    assert.strictEqual(w.tracker.filter((r) => r.role === 'LEG_CARD').length, 0, 'old flow creates no leg card');
   });
 
   await test('auto-close clears an armed pending capture (memory + DB columns), also when clean cards are off', async () => {
@@ -841,9 +848,11 @@ async function main() {
     off.row.pendingOdoStage = 'READY';
     off.row.pendingOdoAt = new Date();
     (off.svc as any).pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'READY' });
+    const offReminder = off.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'REMINDER', kind: 'BOT', chatId: CHAT, messageId: 8661, state: 'ODO_PENDING', cleanupStatus: null });
     await off.svc.retractOpenDriverLegCards(ASSIGN);
     assert.strictEqual((off.svc as any).pendingOdo.has(CHAT), false, 'flag-off auto-close also clears memory pending');
     assert.strictEqual(off.row.pendingOdoStage, null, 'flag-off auto-close also clears DB pending');
+    assert.strictEqual(offReminder.cleanupStatus, 'DELETED', 'flag-off auto-close also cleans reminders');
   });
   await test('auto-close retracts only unfinished same-stage rows and keeps a SAVED card in that stage', async () => {
     const w = createWorld();
@@ -975,15 +984,19 @@ async function main() {
     assert.strictEqual(w.row.pendingOdoKm, null, 'DB pending km cleared');
   });
 
-  await test('sibling sync cleans inputs/reminders but never sends a fresh final card when the partner has no leg card', async () => {
+  await test('sibling sync clears a DB-only pending capture, inputs and reminders without sending a fresh final card', async () => {
     const w = createWorld();
     const input = w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'INPUT', kind: 'USER', chatId: CHAT, messageId: 8641, state: 'PENDING' });
     const reminder = w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'REMINDER', kind: 'BOT', chatId: CHAT, messageId: 8642, state: 'ODO_PENDING', cleanupStatus: null });
-    (w.svc as any).pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'READY' });
+    w.row.pendingOdoStage = 'READY';
+    w.row.pendingOdoKm = 341860;
+    w.row.pendingOdoAt = new Date();
     await w.svc.syncLegCardsAfterCapture(ASSIGN, 'READY', 341860, { requireExistingCard: true });
+    assert.strictEqual(w.row.pendingOdoStage, null, 'sibling DB pending stage cleared');
+    assert.strictEqual(w.row.pendingOdoKm, null, 'sibling DB pending km cleared');
+    assert.strictEqual(w.row.pendingOdoAt, null, 'sibling DB pending timestamp cleared');
     assert.strictEqual(input.cleanupStatus, 'DELETED', 'sibling input cleaned');
     assert.strictEqual(reminder.cleanupStatus, 'DELETED', 'sibling reminder cleaned');
-    assert.strictEqual((w.svc as any).pendingOdo.has(CHAT), false, 'sibling pending capture cleared');
     assert.strictEqual(w.tracker.filter((r) => r.role === 'LEG_CARD').length, 0, 'no leg card created for a partner without one');
     assert.ok(!w.calls.some((c) => c.method === 'sendMessage' && /Start Odometer/.test(String(c.payload.text || ''))), 'no unsolicited final card');
   });
