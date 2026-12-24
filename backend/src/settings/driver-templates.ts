@@ -624,6 +624,7 @@ export interface DriverTemplates {
   delegationReceivedTitle: string;
   delegationReceivedBody: string;
   assignNoPerm: string;
+  assignNoPermission: string;
   assignRequestNotFound: string;
   assignAlreadyActive: string;
   assignWrongStatus: string;
@@ -736,6 +737,8 @@ export interface DriverTemplates {
   approvalBtnOpen: string;
   approvalBtnAssignCar: string;
   approvalApprovedCard: string;
+  approvalIntermediateCard: string;
+  approvalIntermediateToast: string;
   approvalApprovedToast: string;
   approvalApproveFailedCard: string;
   approvalApproveFailedToast: string;
@@ -1274,6 +1277,8 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   approvalBtnOpen: "👁 Open in AMS",
   approvalBtnAssignCar: "🚗 Assign Car",
   approvalApprovedCard: "✅ Approved — {doc} · {time} · by {by}{when}",
+  approvalIntermediateCard: "✅ Approved at level {level}/{total} — forwarded to the next approver\n{doc} · {by} · {time}{when}",
+  approvalIntermediateToast: "Approved at level {level}/{total} — sent to the next approver",
   approvalApprovedToast: "Approved — tap Assign Car next",
   approvalApproveFailedCard: "⚠️ {error}",
   approvalApproveFailedToast: "Could not approve — see message",
@@ -1292,6 +1297,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   approvalRequestNotFound: "Request not found",
   approvalRejectNotPending: "Already {status} — nothing to reject",
   assignNoPerm: "⛔ You need the car-assignment permission (cars.assign) to use /assign.",
+  assignNoPermission: "⛔ You need the car-assignment permission (cars.assign) to assign a vehicle or driver.",
   assignRequestNotFound: "❌ Car request {doc} not found.",
   assignAlreadyActive: "ℹ️ {doc} already has an active assignment. Use the web UI to change it.",
   assignWrongStatus: "⚠️ {doc} is {status} — only APPROVED requests can be assigned.",

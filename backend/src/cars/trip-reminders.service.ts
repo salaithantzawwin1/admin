@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.module';
 import { KILO_NUDGE_AFTER_MS, ODO_FILE_NAME, ODO_FILE_TTL_MS, ODO_PENDING_DIR, ODO_REJECTED_TTL_MS, odoPath } from './odometer-files';
 import { isHeldRide, isOutOnRoad, liveRideWhere } from './overdue.util';
 import { pruneOrphanSharedGroups, renormalizeVehicleStatuses } from './janitor.util';
+import { hasOpenFerryTrip } from './ferry-availability.util';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { resolveDriverTemplates } from '../settings/driver-templates';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -437,12 +438,14 @@ export class TripRemindersService {
       // fleet show an in-use car as free; the janitor now only frees what nobody
       // else still holds (a shared-ride partner is the same ride, not a rival).
       const held = await this.otherLiveHolders(a);
+      // OPEN ferry trip holds the car too — never sweep it back to AVAILABLE.
+      const onOpenFerry = a.vehicleId ? await hasOpenFerryTrip(this.prisma, a.vehicleId) : false;
       // built lazily: the shared-trip branch below skips the driver release, and
       // creating the promise up-front would still run it in a mocked/test client
       const freedDriver = () => (a.driverId && !held.driver
         ? [this.prisma.driver.update({ where: { id: a.driverId }, data: { status: 'AVAILABLE' } })]
         : []);
-      const freedVehicle = () => (a.vehicleId && !held.vehicle
+      const freedVehicle = () => (a.vehicleId && !held.vehicle && !onOpenFerry
         ? [this.prisma.vehicle.update({ where: { id: a.vehicleId }, data: { status: 'AVAILABLE' } })]
         : []);
       // Plan §16.7 — auto-close: retract unfinished clean leg cards/inputs (final

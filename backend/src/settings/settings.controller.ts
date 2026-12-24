@@ -624,6 +624,7 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) delegationReceivedTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) delegationReceivedBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) assignNoPerm?: string;
+  @IsOptional() @IsString() @MaxLength(2000) assignNoPermission?: string;
   @IsOptional() @IsString() @MaxLength(2000) assignRequestNotFound?: string;
   @IsOptional() @IsString() @MaxLength(2000) assignAlreadyActive?: string;
   @IsOptional() @IsString() @MaxLength(2000) assignWrongStatus?: string;
@@ -734,6 +735,8 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) approvalBtnOpen?: string;
   @IsOptional() @IsString() @MaxLength(2000) approvalBtnAssignCar?: string;
   @IsOptional() @IsString() @MaxLength(2000) approvalApprovedCard?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalIntermediateCard?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalIntermediateToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) approvalApprovedToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) approvalApproveFailedCard?: string;
   @IsOptional() @IsString() @MaxLength(2000) approvalApproveFailedToast?: string;

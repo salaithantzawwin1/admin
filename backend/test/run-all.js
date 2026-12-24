@@ -158,6 +158,8 @@ const SUITES = [
   'driver-leg-card-clean-flow',
   // Shared-trip b2b two-tap confirm with pre-entered return reading.
   'shared-b2b-confirm',
+  // R1 quick hotfix batch (Phase 2A/B-R5, 2B/B-R6, B-R3, B-C2, B-C1/B-C9).
+  'r1-hotfixes',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —

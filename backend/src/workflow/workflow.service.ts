@@ -1324,10 +1324,16 @@ export class WorkflowService {
     const visibility = normalizeCommentVisibility(commentVisibility);
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      const r = await tx.requestDocument.update({
-        where: { id },
+      // ONE actor wins: same conditional claim as approve(). Without it a
+      // concurrent reject or a reject racing an approve could close a request
+      // twice (or close an already-approved one) and leave conflicting actions.
+      const claim = await tx.requestDocument.updateMany({
+        where: { id, status: 'PENDING_APPROVAL' },
         data: { status: 'REJECTED' },
       });
+      if (claim.count === 0) {
+        throw new ConflictException('Another approver already acted on this request — reload it');
+      }
       await tx.approvalAction.create({
         data: {
           requestId: id, level: request.currentLevel, approverId: actor.userId,
@@ -1338,7 +1344,7 @@ export class WorkflowService {
       });
       // module status mirror — same transaction as the document update
       await this.mirrorStatus(request.docType as RequestDocType, id, 'REJECTED', tx);
-      return r;
+      return (await tx.requestDocument.findUnique({ where: { id } })) ?? request;
     });
 
     await this.notifications.notify({

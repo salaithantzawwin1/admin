@@ -526,6 +526,17 @@ export class TelegramCarActionsService {
     }
     const actor = { userId: user.id, username: user.username };
 
+    // Phase 2A / B-R5: every assign-related button (Assign Car, pick vehicle,
+    // pick driver) needs the same cars.assign gate as the web endpoint. The
+    // approval card audience can include delegates without cars.assign.
+    if (['av', 'pv', 'pd'].includes(action)) {
+      const granted = await this.permissions.forUser(user.id);
+      if (!granted.includes('cars.assign')) {
+        await this.telegram.answer(callbackId, (await this.tpl()).assignNoPermission);
+        return true;
+      }
+    }
+
     if (action === 'approve') {
       await this.actApprove(arg1 ?? '', chatId, callbackId, actor);
       return true;
@@ -677,8 +688,8 @@ export class TelegramCarActionsService {
     const stamp = yangonClock(new Date());
     this.pendingRejects.delete(chatId); // approving supersedes any armed reject conversation in this chat
     try {
-      await this.workflow.approve(requestId, 'Approved via Telegram', actor as never);
-      // Paint the APPROVED card with the FRESH window read back from the DB —
+      const updated: any = await this.workflow.approve(requestId, 'Approved via Telegram', actor as never);
+      // Paint the card with the FRESH window read back from the DB —
       // Administration may have shifted the time after this card was rendered
       // (the flow: requester proposes 14:30, admin adjusts, THEN approves); the
       // stamp must show what was actually approved, not the card's stale times.
@@ -689,6 +700,27 @@ export class TelegramCarActionsService {
       const finalWhen = fresh?.carRequest
         ? `\n📅 ${yangonShort(new Date(fresh.carRequest.startDate))} → ${yangonShort(new Date(fresh.carRequest.endDate))}`
         : '';
+      // Phase 2B / B-R6: multi-step workflows stay PENDING_APPROVAL after a
+      // non-final level. Never show "Approved + Assign" until the document is
+      // really APPROVED; paint an intermediate card and send the next-level
+      // approval card to the next approvers.
+      if (updated?.status === 'PENDING_APPROVAL') {
+        const level = String(updated.currentLevel ?? '');
+        const total = String(updated.totalLevels ?? '');
+        await this.telegram.editCallbackMessage(
+          chatId,
+          callbackId,
+          fillTemplate(tpl.approvalIntermediateCard, {
+            doc: escapeHtml(request.docNumber), level, total, time: stamp, by: escapeHtml(actor.username), when: finalWhen,
+          }),
+          {
+            inline_keyboard: [[{ text: tpl.approvalBtnOpen, callback_data: `wfa:noop:${requestId}` }]],
+          },
+        );
+        await this.telegram.answer(callbackId, fillTemplate(tpl.approvalIntermediateToast, { level, total }));
+        await this.offerApprovalButtons(requestId);
+        return;
+      }
       // Staged buttons (requested UX): approve FIRST, then assign — the persistent
       // [🚗 Assign Car] button also recovers a lost/scrolled-away picker message.
       await this.telegram.editCallbackMessage(
@@ -787,6 +819,17 @@ export class TelegramCarActionsService {
 
   /** After approval (or /assign): inline list of available vehicles for this request's window. */
   private async offerAssignVehicle(requestId: string, chatId: string) {
+    // Phase 2A / B-R5: defense in depth — direct callers and stale /assign
+    // cards cannot bypass the cars.assign permission.
+    const bound = await this.boundUser(chatId);
+    if (!bound) {
+      await this.telegram.sendRaw(chatId, (await this.tpl()).assignNotAuthorizedToast);
+      return;
+    }
+    if (!(await this.permissions.forUser(bound.id)).includes('cars.assign')) {
+      await this.telegram.sendRaw(chatId, (await this.tpl()).assignNoPermission);
+      return;
+    }
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
       include: {
@@ -861,6 +904,15 @@ export class TelegramCarActionsService {
   /** Vehicle chosen (token → ids) → offer drivers. */
   private async actPickVehicle(token: string, chatId: string, callbackId: string) {
     const tpl = await this.tpl();
+    const bound = await this.boundUser(chatId);
+    if (!bound) {
+      await this.telegram.answer(callbackId, tpl.assignNotAuthorizedToast);
+      return;
+    }
+    if (!(await this.permissions.forUser(bound.id)).includes('cars.assign')) {
+      await this.telegram.answer(callbackId, tpl.assignNoPermission);
+      return;
+    }
     const payload = this.pickTokens.get(token);
     if (!payload) {
       await this.telegram.answer(callbackId, tpl.assignBtnExpired);
@@ -940,6 +992,10 @@ export class TelegramCarActionsService {
     actor: { userId: string; username: string },
   ) {
     const tpl = await this.tpl();
+    if (!actor?.userId || !(await this.permissions.forUser(actor.userId)).includes('cars.assign')) {
+      await this.telegram.answer(callbackId, tpl.assignNoPermission);
+      return;
+    }
     const payload = this.pickTokens.get(token);
     if (!payload?.vehicleId) {
       await this.telegram.answer(callbackId, tpl.assignBtnExpired);

@@ -18,6 +18,7 @@ import { FleetComplianceService } from '../fleet/compliance.service';
 import { DepartmentHeadsService } from '../org/department-heads.service';
 import { isHeldRide, isOutOnRoad, liveRideWhere, outOnRoadWhere } from './overdue.util';
 import { findDriverClash } from './driver-clash.util';
+import { hasOpenFerryTrip } from './ferry-availability.util';
 import { pruneOrphanSharedGroups, renormalizeVehicleStatuses } from './janitor.util';
 import { OdometerCaptureService, SAME_PHOTO_REASON } from './odometer-capture.service';
 import { isCarRejectedPhotoEvidence } from './odometer-files';
@@ -1215,6 +1216,14 @@ export class CarsService {
    *  (convoy mode) — the overlap/driver-busy guards deliberately step aside, but
    *  maintenance/out-of-service vehicles and planned-absent drivers still block. */
   async assign(requestId: string, data: { vehicleId: string; driverId?: string; share?: boolean; tripInstruction?: string }, actor: Actor) {
+    // Central permission check: the controller guards the web route, but the
+    // Telegram callbacks and direct service callers must pass the same gate.
+    if (actor?.userId && typeof this.permissions?.forUser === 'function') {
+      const granted = await this.permissions.forUser(actor.userId);
+      if (!granted.includes('cars.assign')) {
+        throw new ForbiddenException('You need the car-assignment permission (cars.assign) to assign a vehicle');
+      }
+    }
     const ntpl = await resolveDriverTemplates(this.notifications);
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
@@ -1268,6 +1277,10 @@ export class CarsService {
     // empty its calendar looks (Step 3 keeps it IN_USE). Deliberately not exempt
     // for shared trips: the car really is on the road somewhere.
     await this.assertVehicleNotHeld(this.prisma, data.vehicleId, vehicle.vehicleNo);
+    // B-C1: a car out on an OPEN ferry trip is not available for a car trip.
+    if (await hasOpenFerryTrip(this.prisma, data.vehicleId)) {
+      throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is out on an open ferry trip — close it before assigning`);
+    }
     // VMS §6.5 + §8.2 step 6 — a mandatory document that is expired or missing
     // (or the assigned driver's expired licence) blocks allocation. Policy is
     // configured per document type (mandatoryForDispatch), default off.
@@ -1328,6 +1341,9 @@ export class CarsService {
       // the pre-check is not race-safe — the janitor can hold this car between it
       // and this insert, so ask again inside the transaction
       await this.assertVehicleNotHeld(tx, data.vehicleId, vehicle.vehicleNo);
+      if (await hasOpenFerryTrip(tx, data.vehicleId)) {
+        throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is out on an open ferry trip — close it before assigning`);
+      }
       // shared-trip group: join the overlapping booking already riding this car+driver
       // (looked up INSIDE the tx; the stamped group makes overlaps() skip the pair)
       let sharedTripId: string | null = null;
@@ -2808,6 +2824,9 @@ export class CarsService {
     // it was moving AWAY from, so "Change vehicle" could hand a request to a car
     // that is provably still out on an overdue trip.
     await this.assertVehicleNotHeld(this.prisma, data.vehicleId, vehicle.vehicleNo);
+    if (await hasOpenFerryTrip(this.prisma, data.vehicleId)) {
+      throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is out on an open ferry trip — close it before assigning`);
+    }
     // planned-unavailability guard for the replacement vehicle (same rule as assign)
     const blockedRe = await this.prisma.vehicleUnavailability.findFirst({
       where: { vehicleId: data.vehicleId, status: 'ACTIVE', startsAt: { lt: request.carRequest.endDate }, endsAt: { gt: request.carRequest.startDate } },
@@ -2864,6 +2883,9 @@ export class CarsService {
       // block the new booking (CarAssignment.carRequestId is not reliably set,
       // so the CarRequest.assignment relation can't be joined here).
       const activeStates: WorkflowStatus[] = ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'];
+      if (await hasOpenFerryTrip(tx, data.vehicleId)) {
+        throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is out on an open ferry trip — close it before assigning`);
+      }
       const exempt = await tx.carAssignment.findMany({
         where: { vehicleId: data.vehicleId, releasedAt: null, driverBackAtOfficeAt: { not: null } },
         select: { requestId: true },
@@ -2899,7 +2921,9 @@ export class CarsService {
         const others = await tx.carRequest.count({
           where: { vehicleId: carReq.vehicleId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
         });
-        if (others === 0) await tx.vehicle.update({ where: { id: carReq.vehicleId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
+        if (others === 0 && !(await hasOpenFerryTrip(tx, carReq.vehicleId))) {
+          await tx.vehicle.update({ where: { id: carReq.vehicleId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
+        }
       }
       // free the OLD driver (only when no other live booking uses them)
       if (previousDriverId && previousDriverId !== (data.driverId ?? null)) {
@@ -3209,7 +3233,7 @@ export class CarsService {
       const othersOnVehicle = await tx.carRequest.count({
         where: { vehicleId: assignment.vehicleId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
       });
-      if (othersOnVehicle === 0) {
+      if (othersOnVehicle === 0 && !(await hasOpenFerryTrip(tx, assignment.vehicleId))) {
         await tx.vehicle.update({ where: { id: assignment.vehicleId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
       }
       if (assignment.driverId) {
@@ -3254,8 +3278,15 @@ export class CarsService {
     if (!['APPROVED', 'PENDING_APPROVAL', 'IN_PROGRESS'].includes(request.status)) {
       throw new BadRequestException(`Cannot cancel from status ${request.status}`);
     }
-    if (request.status === 'IN_PROGRESS' && request.carRequest?.assignment?.trip?.status === 'STARTED') {
+    const cancelAssignment = request.carRequest?.assignment;
+    if (cancelAssignment?.trip?.status === 'STARTED') {
       throw new BadRequestException('Trip already started — complete the trip first');
+    }
+    // B-C9: a Ready race (armed READY capture) or a ride that already left is
+    // physically out even before the trip mirror exists. Never cancel it out
+    // from under the driver; close it with the return km instead.
+    if (cancelAssignment && isOutOnRoad(cancelAssignment)) {
+      throw new BadRequestException('Ride is still out — close it with the return km instead of cancelling');
     }
 
     await this.prisma.$transaction(async (tx) => {
@@ -3265,7 +3296,7 @@ export class CarsService {
         const others = await tx.carRequest.count({
           where: { vehicleId: request.carRequest.vehicleId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
         });
-        if (others === 0) {
+        if (others === 0 && !(await hasOpenFerryTrip(tx, request.carRequest.vehicleId))) {
           await tx.vehicle.update({ where: { id: request.carRequest.vehicleId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
         }
       }
@@ -3846,9 +3877,16 @@ export class CarsService {
       const otherActive = await tx.carAssignment.count({
         where: { vehicleId: assignment.vehicleId, id: { not: assignment.id }, releasedAt: null },
       });
+      // B-C1: keep the car IN_USE while an OPEN ferry trip still holds it.
+      const onOpenFerry = await hasOpenFerryTrip(tx, assignment.vehicleId);
       await tx.vehicle.update({
         where: { id: assignment.vehicleId },
-        data: { currentMileage: data.endMileage, ...(otherActive === 0 ? { status: 'AVAILABLE' as const } : {}) },
+        data: {
+          // B-C2: never lower the fleet odometer (a stale panel form could send
+          // an older reading than the fleet already recorded).
+          currentMileage: Math.max(data.endMileage, assignment.vehicle.currentMileage ?? 0),
+          ...(otherActive === 0 && !onOpenFerry ? { status: 'AVAILABLE' as const } : {}),
+        },
       });
       // Close the assignment row in the same breath — an assignment that stays
       // releasedAt=null after the ride is over is still "live" for every reader:
@@ -3992,12 +4030,14 @@ export class CarsService {
       const otherActive = await tx.carAssignment.count({
         where: { vehicleId: assignment.vehicleId, id: { not: assignment.id }, releasedAt: null },
       });
+      // B-C1: keep the car IN_USE while an OPEN ferry trip still holds it.
+      const onOpenFerry = await hasOpenFerryTrip(tx, assignment.vehicleId);
       await tx.vehicle.update({
         where: { id: assignment.vehicleId },
         data: {
           // never lower the fleet number — the rule captureOdometer already applies
           currentMileage: Math.max(endOdoKm, assignment.vehicle.currentMileage ?? 0),
-          ...(otherActive === 0 ? { status: 'AVAILABLE' as const } : {}),
+          ...(otherActive === 0 && !onOpenFerry ? { status: 'AVAILABLE' as const } : {}),
         },
       });
       if (assignment.driverId) {

@@ -1,4 +1,5 @@
 import { liveRideWhere } from './overdue.util';
+import { hasOpenFerryTrip } from './ferry-availability.util';
 
 type LoggerLike = { log: (msg: string) => void; warn: (msg: string) => void };
 
@@ -28,7 +29,10 @@ export async function renormalizeVehicleStatuses(prisma: any, logger?: LoggerLik
     });
     for (const v of inUse) {
       const hasLive = v.carRequests.some((b: any) => new Date(b.endDate) >= now) || v.assignments.length > 0;
-      if (!hasLive) {
+      // A car out on an OPEN ferry trip is physically in use — the car-flow
+      // self-heal used to flip it AVAILABLE while the ferry still held it.
+      const onFerry = !hasLive && (await hasOpenFerryTrip(prisma, v.id));
+      if (!hasLive && !onFerry) {
         await prisma.vehicle.update({ where: { id: v.id }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
         await prisma.auditLog.create({
           data: { action: 'VEHICLE_AUTO_FREED', module: 'CARS', recordId: v.id, newValue: { reason: 'Status said IN_USE with no live booking/trip — renormalized by janitor cron' } },

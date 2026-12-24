@@ -10,6 +10,7 @@ import { yangonShort, yangonClock } from '../util/yangon-time';
 import { ODO_FILE_NAME, ODO_FILE_TTL_MS, ODO_PENDING_DIR, isCarRejectedPhotoEvidence, odoPath } from '../cars/odometer-files';
 import { SAME_PHOTO_REASON } from '../cars/odometer-capture.service';
 import { syncTripMirror } from '../cars/trip-mirror';
+import { hasOpenFerryTrip } from '../cars/ferry-availability.util';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
 import { ODO_REJECT_KEY, type OdoRejectTemplates } from '../settings/odo-reject-templates';
@@ -5767,7 +5768,11 @@ export async function freeVehicleAndDriver(prisma: any, assignmentId: string) {
       /* guard is best-effort — never break the ack because a lookup failed */
     }
     if (!blocking.some((o) => o.vehicleId === a.vehicleId)) {
-      await prisma.vehicle.update({ where: { id: a.vehicleId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
+      // B-C1: never hand a car back to the pool while an OPEN ferry trip holds it.
+      const onOpenFerry = await hasOpenFerryTrip(prisma, a.vehicleId);
+      if (!onOpenFerry) {
+        await prisma.vehicle.update({ where: { id: a.vehicleId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
+      }
     }
     if (a.driverId && !blocking.some((o) => o.driverId === a.driverId)) {
       await prisma.driver.update({ where: { id: a.driverId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);

@@ -1,6 +1,27 @@
 import { liveRideWhere } from './overdue.util';
 import { ferryServiceableWhere } from './ferry-eligibility';
 
+/**
+ * True when this car has an OPEN ferry trip (the car is out on the ferry run).
+ * The car flow must not assign the car or flip it back to AVAILABLE while a
+ * ferry trip still holds it. Missing/mocked Prisma delegates fall back to false
+ * so legacy unit harnesses keep working; a lookup error fails safe (true).
+ */
+export async function hasOpenFerryTrip(prisma: any, vehicleId: string | null | undefined): Promise<boolean> {
+  if (!vehicleId) return false;
+  const findFirst = prisma?.ferryTrip?.findFirst;
+  if (typeof findFirst !== 'function') return false;
+  try {
+    const row = await findFirst.call(prisma.ferryTrip, {
+      where: { vehicleId, status: 'OPEN' },
+      select: { id: true },
+    });
+    return !!row;
+  } catch {
+    return true; // conservative: never free a car when the ferry lookup failed
+  }
+}
+
 /** Cars the ferry picker may show: in service, no live assignment, no open ferry. */
 export async function listFerryFreeCars(prisma: any) {
   const [rides, ferries] = await Promise.all([

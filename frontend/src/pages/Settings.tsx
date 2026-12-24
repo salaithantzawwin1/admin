@@ -1470,6 +1470,8 @@ function AdminSettingsPage() {
           ['approvalBtnOpen', 'Button: Open in AMS', 1],
           ['approvalBtnAssignCar', 'Button: Assign Car', 1],
           ['approvalApprovedCard', 'Approved card (uses {doc} {time} {by} {when})', 3],
+          ['approvalIntermediateCard', 'Intermediate approve card (uses {level} {total} {doc} {by} {time} {when})', 4],
+          ['approvalIntermediateToast', 'Intermediate approve toast (uses {level} {total})', 2],
           ['approvalApprovedToast', 'Approved toast', 1],
           ['approvalApproveFailedCard', 'Approve failed card (uses {error})', 1],
           ['approvalApproveFailedToast', 'Approve failed toast', 1],
@@ -1490,6 +1492,7 @@ function AdminSettingsPage() {
         ] },
         { sub: 'Admin /assign & ETA', fields: [
           ['assignNoPerm', 'Assign: no permission', 1],
+          ['assignNoPermission', 'Assign buttons: no permission', 1],
           ['assignRequestNotFound', 'Assign: request not found (uses {doc})', 1],
           ['assignAlreadyActive', 'Assign: already assigned (uses {doc})', 1],
           ['assignWrongStatus', 'Assign: wrong status (uses {doc} {status})', 2],
