@@ -146,6 +146,61 @@ function buildCars(assignmentOver: Row = {}, opts: { status?: string; assignment
     assert.deepStrictEqual(repaints, [{ id: ASSIGN_ID, editInPlace: true }], 'driver card repainted in place');
   });
 
+  await test('destination-only edit repaints a live driver card in place', async () => {
+    const { svc, repaints } = buildCars();
+    const res = await svc.adminEditCarRequest(
+      'r-1',
+      { destination: 'New Place' },
+      { userId: 'adm-1', username: 'admin' },
+    );
+    assert.strictEqual(res.changed, 1, 'one field changed');
+    assert.deepStrictEqual(repaints, [{ id: ASSIGN_ID, editInPlace: true }], 'driver card repainted in place');
+  });
+
+  await test('purpose-only edit repaints a live driver card in place', async () => {
+    const { svc, repaints } = buildCars();
+    const res = await svc.adminEditCarRequest(
+      'r-1',
+      { purpose: 'Site inspection' },
+      { userId: 'adm-1', username: 'admin' },
+    );
+    assert.strictEqual(res.changed, 1, 'one field changed');
+    assert.deepStrictEqual(repaints, [{ id: ASSIGN_ID, editInPlace: true }], 'driver card repainted in place');
+  });
+
+  await test('passengers-only edit repaints a live driver card in place', async () => {
+    const { svc, repaints } = buildCars();
+    const res = await svc.adminEditCarRequest(
+      'r-1',
+      { passengers: 4 },
+      { userId: 'adm-1', username: 'admin' },
+    );
+    assert.strictEqual(res.changed, 1, 'one field changed');
+    assert.deepStrictEqual(repaints, [{ id: ASSIGN_ID, editInPlace: true }], 'driver card repainted in place');
+  });
+
+  await test('destination edit on a completed trip does not repaint the driver card', async () => {
+    const { svc, repaints } = buildCars({}, { status: 'COMPLETED' });
+    const res = await svc.adminEditCarRequest(
+      'r-1',
+      { destination: 'New Place' },
+      { userId: 'adm-1', username: 'admin' },
+    );
+    assert.strictEqual(res.changed, 1, 'one field changed');
+    assert.strictEqual(repaints.length, 0, 'closed trip card is not repainted');
+  });
+
+  await test('destination edit after driver returned does not repaint the driver card', async () => {
+    const { svc, repaints } = buildCars({ driverBackAtOfficeAt: new Date() });
+    const res = await svc.adminEditCarRequest(
+      'r-1',
+      { destination: 'New Place' },
+      { userId: 'adm-1', username: 'admin' },
+    );
+    assert.strictEqual(res.changed, 1, 'one field changed');
+    assert.strictEqual(repaints.length, 0, 'returned trip card is not repainted');
+  });
+
   await test('clearing Trip Instructions stores null', async () => {
     const { svc, updates, assignment } = buildCars({ tripInstruction: 'Old note' });
     const res = await svc.adminEditCarRequest(

@@ -3294,7 +3294,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       include: {
         driver: true,
         vehicle: true,
-        carRequest: { select: { destination: true, pickupLocation: true, startDate: true, endDate: true, timeSlot: true, purpose: true } },
+        carRequest: { select: { destination: true, pickupLocation: true, startDate: true, endDate: true, timeSlot: true, purpose: true, passengers: true } },
         request: {
           select: {
             id: true,
@@ -5468,7 +5468,7 @@ type PrismaCarAssignment = {
   driverBackAtOfficeAt: Date | null;
   driver: { id: string; name: string; telegramChatId: string | null } | null;
   vehicle?: { id: string; vehicleNo: string; brandModel: string } | null;
-  carRequest?: { destination: string; pickupLocation: string | null; startDate: Date; endDate: Date; timeSlot: string; purpose: string | null; specialRequest?: string | null } | null;
+  carRequest?: { destination: string; pickupLocation: string | null; startDate: Date; endDate: Date; timeSlot: string; purpose: string | null; specialRequest?: string | null; passengers?: number | null } | null;
   request: {
     id: string;
     docNumber: string;

@@ -567,9 +567,10 @@ export class CarsService {
       oldValue: { destination: car.destination, purpose: car.purpose, passengers: car.passengers, driverRequired: car.driverRequired, tripInstruction: previousInstruction },
       newValue: { destination, purpose, passengers, driverRequired, ...(tripInstruction !== undefined ? { tripInstruction } : {}), changes },
     });
-    // the driver's Telegram card carries the instructions — repaint it in place
-    // while the ride is live so the new words reach the driver without a re-send
-    if (instructionChanged && currentAssignment && request.status === 'IN_PROGRESS'
+    // the driver's Telegram card carries the trip words and instructions — repaint
+    // it in place while the ride is live so every admin edit reaches the driver
+    // without a re-send
+    if (currentAssignment && request.status === 'IN_PROGRESS'
       && !currentAssignment.releasedAt && !currentAssignment.driverBackAtOfficeAt) {
       await this.telegram.sendAssignment(currentAssignment.id, true).catch(() => undefined);
     }

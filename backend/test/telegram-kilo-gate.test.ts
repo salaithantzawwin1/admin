@@ -76,6 +76,14 @@ function build(row: Row = baseRow(), opts: { recent?: boolean } = {}) {
       findMany: async () => [],
       update: async (args: any) => {
         Object.assign(row, args.data);
+        const carSelect = args.include?.carRequest?.select;
+        if (row.carRequest && carSelect) {
+          const projected: Row = {};
+          for (const key of Object.keys(carSelect)) {
+            if (carSelect[key] && key in row.carRequest) projected[key] = row.carRequest[key];
+          }
+          row.carRequest = projected;
+        }
         if (args.data?.driverArrivedAt || args.data?.driverBackAtOfficeAt || args.data?.driverNotedAt) {
           stamps.push({
             id: args.where.id,
@@ -257,6 +265,27 @@ async function main() {
     await dispatchUpdate(h.svc, callbackUpdate(CHAT, `b2b:${ASSIGN}`, 'cb-5', 777));
     assert.deepStrictEqual(h.armed, [{ id: ASSIGN, stage: 'BACK' }], 'the return capture is armed, the pair is not closed');
     assert.match(h.toast(), /odometer/);
+  });
+
+  await test('stage repaint keeps the passenger count from the car request', async () => {
+    const row = baseRow({
+      driverNotedAt: null,
+      carRequest: {
+        destination: 'Head Office',
+        pickupLocation: 'Gate 1',
+        startDate: new Date('2026-12-24T01:00:00Z'),
+        endDate: new Date('2026-12-24T02:00:00Z'),
+        timeSlot: 'AM',
+        purpose: 'Meeting',
+        passengers: 4,
+        specialRequest: null,
+      },
+    });
+    const h = build(row);
+    await dispatchUpdate(h.svc, callbackUpdate(CHAT, `noted:${ASSIGN}`, 'cb-noted-passengers', 777));
+    const edit = h.calls.find((c) => c.method === 'editMessageText');
+    assert.ok(edit, 'Noted repaints the driver card');
+    assert.match(String(edit.payload?.text ?? ''), /လူဦးရေ: 4/, 'repainted card keeps the passenger count');
   });
 
   await test('the admin override is audit-logged as an override', async () => {
