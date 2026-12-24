@@ -50,10 +50,11 @@ function assignment(over: Record<string, unknown> = {}) {
   };
 }
 
-function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?: any[] } = {}) {
+function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?: any[]; syncError?: boolean } = {}) {
   const updates: any[] = [];
   const audits: any[] = [];
   const ackCalls: any[] = [];
+  const syncCalls: Array<{ assignmentId: string; stage: string; km: number }> = [];
   const vehicleUpdates: any[] = [];
   const findFirstCalls: any[] = [];
   const prisma: any = {
@@ -86,6 +87,11 @@ function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?
   const audit: any = { log: async (payload: any) => audits.push(payload) };
   const doneCalls: string[] = [];
   const telegram: any = {
+    syncLegCardsAfterCapture: async (assignmentId: string, stage: string, km: number) => {
+      syncCalls.push({ assignmentId, stage, km });
+      if (opts.syncError) throw new Error('telegram down');
+      return {};
+    },
     // the capture path stamps through the kilo gate (same effect as the driver's
     // confirm card: Ready starts the trip, Back frees the car and closes it)
     finishKiloGate: async (id: string, stage: string) => {
@@ -99,7 +105,7 @@ function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?
     },
   };
   const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, audit, telegram, {} as any, { publish: () => undefined } as any);
-  return { svc, updates, audits, ackCalls, doneCalls, vehicleUpdates, findFirstCalls };
+  return { svc, updates, audits, ackCalls, doneCalls, syncCalls, vehicleUpdates, findFirstCalls };
 }
 
 async function main() {
@@ -261,6 +267,43 @@ async function main() {
     await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'READY', km: 45210 }, undefined, ACTOR);
     assert.deepStrictEqual(doneCalls, []);
   });
+
+  await test('captureOdometer: desk READY capture calls the Telegram leg-card sync hook once', async () => {
+    const { svc, syncCalls } = build({ row: assignment({ startOdoPhoto: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg' }) });
+    await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'READY', km: 45210 }, undefined, ACTOR);
+    assert.deepStrictEqual(syncCalls, [{ assignmentId: ASSIGNMENT_ID, stage: 'READY', km: 45210 }]);
+  });
+
+  await test('captureOdometer: desk BACK capture calls the Telegram leg-card sync hook once', async () => {
+    const { svc, syncCalls, doneCalls } = build({
+      row: assignment({
+        startOdoKm: 45210,
+        startOdoPhoto: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg',
+        endOdoPhoto: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jpg',
+        driverArrivedAt: new Date('2026-11-02T08:00:00Z'),
+        driverBackAtOfficeAt: new Date('2026-11-02T16:00:00Z'),
+      }),
+    });
+    await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'BACK', km: 45268 }, undefined, ACTOR);
+    assert.deepStrictEqual(syncCalls, [{ assignmentId: ASSIGNMENT_ID, stage: 'BACK', km: 45268 }]);
+    assert.deepStrictEqual(doneCalls, [REQUEST_ID], 'late return close still runs');
+  });
+
+  await test('captureOdometer: Telegram driver capture does not call the desk sync hook', async () => {
+    const { svc, syncCalls } = build({ row: assignment({ startOdoPhoto: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg' }) });
+    const res = await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'READY', km: 45210 }, undefined, { username: 'driver-telegram' });
+    assert.strictEqual(res.stamped, 'READY');
+    assert.deepStrictEqual(syncCalls, []);
+  });
+
+  await test('captureOdometer: a Telegram sync failure does not undo the saved reading', async () => {
+    const { svc, syncCalls, updates } = build({ row: assignment({ startOdoPhoto: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg' }), syncError: true });
+    const res = await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'READY', km: 45210 }, undefined, ACTOR);
+    assert.strictEqual(res.stamped, 'READY');
+    assert.strictEqual(updates.length, 1);
+    assert.strictEqual(syncCalls.length, 1);
+  });
+
 
   await test('vehicleUsage: sums completed trips per vehicle and flags a trip with no return reading', async () => {
     const rows = [

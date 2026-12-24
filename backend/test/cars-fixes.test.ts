@@ -961,11 +961,11 @@ const { pruneOrphanSharedGroups, renormalizeVehicleStatuses } = require('../src/
     request: { docNumber: 'CAR-202609-0999', requesterId: 'u1', carRequest: { endDate: new Date(Date.now() - 3600 * 1000) } },
     ...over,
   });
-  const mkRelSvc = (prisma: any) =>
+  const mkRelSvc = (prisma: any, tgOverrides: Record<string, unknown> = {}) =>
     new TripRemindersService(
       prisma,
       { notify: async () => ({}), notifyMany: async () => ({}) } as any,
-      { sendRaw: async () => ({}), mirrorToUser: async () => ({}) } as any,
+      { sendRaw: async () => ({}), mirrorToUser: async () => ({}), ...tgOverrides } as any,
       { usersWithPermissions: async () => [] } as any,
     );
 
@@ -1001,6 +1001,37 @@ const { pruneOrphanSharedGroups, renormalizeVehicleStatuses } = require('../src/
     assert.ok(w.AND[2].OR.some((o: any) => o.requesterDelayUntil?.lt instanceof Date));
     const overdue = w.AND[0].OR;
     assert.ok(overdue.some((o: any) => o.request?.carRequest?.endDate?.lt instanceof Date && o.estimatedReturnAt === null), 'ended window without ETA is targeted');
+
+  await test('releaseExpired: acknowledged auto-close calls the Telegram leg-card retract hook', async () => {
+    const t = mkReleasePrisma([mkRow({ id: 'a-close' })]);
+    const retractCalls: string[] = [];
+    await mkRelSvc(t.prisma, { retractOpenDriverLegCards: async (id: string) => { retractCalls.push(id); } }).releaseExpired();
+    assert.deepStrictEqual(retractCalls, ['a-close']);
+    assert.ok(t.ops.some((o) => o[0] === 'requestDocument.update' && o[1].status === 'COMPLETED'));
+  });
+
+  await test('releaseExpired: unacknowledged auto-close calls the Telegram leg-card retract hook', async () => {
+    const t = mkReleasePrisma([mkRow({ id: 'a-release', driverNotedAt: null })]);
+    const retractCalls: string[] = [];
+    await mkRelSvc(t.prisma, { retractOpenDriverLegCards: async (id: string) => { retractCalls.push(id); } }).releaseExpired();
+    assert.deepStrictEqual(retractCalls, ['a-release']);
+    assert.ok(t.ops.some((o) => o[0] === 'requestDocument.update' && o[1].status === 'APPROVED'));
+  });
+
+  await test('releaseExpired: held on-road trip does not call the leg-card retract hook', async () => {
+    const t = mkReleasePrisma([mkRow({ id: 'a-held', driverArrivedAt: new Date() })]);
+    const retractCalls: string[] = [];
+    await mkRelSvc(t.prisma, { retractOpenDriverLegCards: async (id: string) => { retractCalls.push(id); } }).releaseExpired();
+    assert.deepStrictEqual(retractCalls, []);
+    assert.ok(!t.ops.some((o) => o[0] === 'requestDocument.update'), 'held trip is not closed');
+  });
+
+  await test('releaseExpired: a Telegram retract failure does not block the auto-close', async () => {
+    const t = mkReleasePrisma([mkRow({ id: 'a-fail' })]);
+    await mkRelSvc(t.prisma, { retractOpenDriverLegCards: async () => { throw new Error('telegram down'); } }).releaseExpired();
+    assert.ok(t.ops.some((o) => o[0] === 'requestDocument.update' && o[1].status === 'COMPLETED'));
+  });
+
     assert.ok(overdue.some((o: any) => o.estimatedReturnAt?.lt instanceof Date), 'an expired ETA is targeted');
   });
 
