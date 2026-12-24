@@ -50,10 +50,11 @@ function assignment(over: Record<string, unknown> = {}) {
   };
 }
 
-function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?: any[]; syncError?: boolean; siblings?: any[] } = {}) {
+function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?: any[]; syncError?: boolean; siblings?: any[]; gateErrorFor?: string } = {}) {
   const updates: any[] = [];
   const audits: any[] = [];
   const ackCalls: any[] = [];
+  const gateCalls: Array<{ id: string; stage: string; actor?: any }> = [];
   const syncCalls: Array<{ assignmentId: string; stage: string; km: number; opts?: any }> = [];
   const vehicleUpdates: any[] = [];
   const findFirstCalls: any[] = [];
@@ -94,8 +95,10 @@ function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?
     },
     // the capture path stamps through the kilo gate (same effect as the driver's
     // confirm card: Ready starts the trip, Back frees the car and closes it)
-    finishKiloGate: async (id: string, stage: string) => {
+    finishKiloGate: async (id: string, stage: string, actor?: any) => {
       ackCalls.push({ id, action: stage === 'READY' ? 'arrived' : 'returned' });
+      gateCalls.push({ id, stage, ...(actor ? { actor } : {}) });
+      if (opts.gateErrorFor && id === opts.gateErrorFor) throw new Error('gate down');
       return {};
     },
     // the return reading can arrive after the tap — the same close must run
@@ -105,7 +108,7 @@ function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?
     },
   };
   const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, audit, telegram, {} as any, { publish: () => undefined } as any);
-  return { svc, updates, audits, ackCalls, doneCalls, syncCalls, vehicleUpdates, findFirstCalls };
+  return { svc, updates, audits, ackCalls, gateCalls, doneCalls, syncCalls, vehicleUpdates, findFirstCalls };
 }
 
 async function main() {
@@ -304,8 +307,8 @@ async function main() {
     assert.strictEqual(syncCalls.length, 1);
   });
 
-  await test('captureOdometer: a shared ride syncs the partner booking leg cards too', async () => {
-    const { svc, syncCalls } = build({
+  await test('captureOdometer: a shared ride stamps the partner stage, closes it and syncs its leg cards', async () => {
+    const { svc, syncCalls, gateCalls } = build({
       row: assignment({
         carRequest: { sharedTripId: 'g1' },
         endOdoPhoto: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jpg',
@@ -313,14 +316,18 @@ async function main() {
       siblings: [{ id: 'sibling-1', requestId: 'req-2', driverBackAtOfficeAt: null }],
     });
     await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'BACK', km: 45268 }, undefined, ACTOR);
+    assert.deepStrictEqual(gateCalls, [
+      { id: 'sibling-1', stage: 'BACK', actor: { username: ACTOR.username } },
+      { id: ASSIGNMENT_ID, stage: 'BACK', actor: { userId: ACTOR.userId, username: ACTOR.username } },
+    ], 'partner is stamped without the desk userId; own row keeps it');
     assert.deepStrictEqual(syncCalls, [
       { assignmentId: 'sibling-1', stage: 'BACK', km: 45268, opts: { requireExistingCard: true } },
       { assignmentId: ASSIGNMENT_ID, stage: 'BACK', km: 45268 },
     ]);
   });
 
-  await test('captureOdometer: a Telegram driver capture on a shared ride syncs only the partner booking', async () => {
-    const { svc, syncCalls } = build({
+  await test('captureOdometer: a Telegram driver capture on a shared ride stamps and syncs the partner booking', async () => {
+    const { svc, syncCalls, gateCalls } = build({
       row: assignment({
         carRequest: { sharedTripId: 'g1' },
         startOdoPhoto: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg',
@@ -329,9 +336,35 @@ async function main() {
     });
     const res = await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'READY', km: 45210 }, undefined, { username: 'driver-telegram' });
     assert.strictEqual(res.stamped, 'READY');
+    assert.deepStrictEqual(gateCalls, [
+      { id: 'sibling-1', stage: 'READY', actor: { username: 'driver-telegram' } },
+      { id: ASSIGNMENT_ID, stage: 'READY', actor: { username: 'driver-telegram' } },
+    ]);
     assert.deepStrictEqual(syncCalls, [
       { assignmentId: 'sibling-1', stage: 'READY', km: 45210, opts: { requireExistingCard: true } },
     ]);
+  });
+
+  await test('captureOdometer: desk READY capture stamps a shared sibling without a desk userId', async () => {
+    const { svc, gateCalls } = build({
+      row: assignment({ carRequest: { sharedTripId: 'g1' }, startOdoPhoto: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg' }),
+      siblings: [{ id: 'sibling-1', requestId: 'req-2', driverBackAtOfficeAt: null }],
+    });
+    await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'READY', km: 45210 }, undefined, ACTOR);
+    const sib = gateCalls.find((g) => g.id === 'sibling-1');
+    assert.deepStrictEqual(sib, { id: 'sibling-1', stage: 'READY', actor: { username: ACTOR.username } });
+    assert.strictEqual(sib && sib.actor.userId, undefined, 'no desk userId -> no unsolicited final card');
+  });
+
+  await test('captureOdometer: a shared sibling with Back already tapped still closes after the late reading', async () => {
+    const { svc, gateCalls, doneCalls, syncCalls } = build({
+      row: assignment({ carRequest: { sharedTripId: 'g1' }, endOdoPhoto: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jpg' }),
+      siblings: [{ id: 'sibling-1', requestId: 'req-2', driverBackAtOfficeAt: new Date('2026-11-02T16:00:00Z') }],
+    });
+    await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'BACK', km: 45268 }, undefined, ACTOR);
+    assert.ok(gateCalls.some((g) => g.id === 'sibling-1' && g.stage === 'BACK'), 'sibling gate attempted');
+    assert.deepStrictEqual(doneCalls, ['req-2'], 'late-return close runs for the sibling');
+    assert.strictEqual(syncCalls[0].assignmentId, 'sibling-1');
   });
 
   await test('captureOdometer: a sibling sync failure does not undo the saved reading', async () => {
@@ -344,6 +377,18 @@ async function main() {
     assert.strictEqual(res.stamped, 'BACK');
     assert.strictEqual(syncCalls.length, 2, 'sibling sync and own hook both attempted');
     assert.ok(updates.some((u) => u.where.id === 'sibling-1'), 'partner reading still saved');
+  });
+
+  await test('captureOdometer: a sibling stage-gate failure does not undo the copied reading', async () => {
+    const { svc, syncCalls, updates } = build({
+      row: assignment({ carRequest: { sharedTripId: 'g1' }, endOdoPhoto: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jpg' }),
+      siblings: [{ id: 'sibling-1', requestId: 'req-2', driverBackAtOfficeAt: null }],
+      gateErrorFor: 'sibling-1',
+    });
+    const res = await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'BACK', km: 45268 }, undefined, ACTOR);
+    assert.strictEqual(res.stamped, 'BACK');
+    assert.ok(updates.some((u) => u.where.id === 'sibling-1'), 'partner reading still saved');
+    assert.ok(syncCalls.some((s) => s.assignmentId === 'sibling-1' && s.stage === 'BACK'), 'partner leg-card sync still attempted');
   });
 
 

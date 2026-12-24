@@ -1765,6 +1765,15 @@ export class CarsService {
         // option (b): every member keeps its own car_trips row (assignmentId is
         // unique) so no convoy partner is left looking "not started"
         await syncTripMirror(this.prisma, s.id, stage).catch(() => undefined);
+        // The copied reading is proof the shared ride started / came back, so
+        // stamp this partner's stage too: its assignment card and requesters must
+        // match the saved leg card below. Never pass a desk userId here — the
+        // desk finishKiloGate path finalizes cards without requireExistingCard and
+        // would send an unsolicited final card to a partner that has none.
+        const tgAny: any = this.telegram;
+        if (typeof tgAny?.finishKiloGate === 'function') {
+          await tgAny.finishKiloGate(s.id, stage, { username: actor.username }).catch(() => undefined);
+        }
         // a partner whose Back-at-Office already stamped but whose reading came
         // late needs the same close as the own row (see below)
         if (stage === 'BACK' && s.driverBackAtOfficeAt) {
@@ -1772,7 +1781,6 @@ export class CarsService {
         }
         // Plan §16.7 — the partner got the same reading, so resolve its clean leg
         // card/inputs/reminders too (only cards it already has; never a new card).
-        const tgAny: any = this.telegram;
         if (typeof tgAny?.syncLegCardsAfterCapture === 'function') {
           await tgAny.syncLegCardsAfterCapture(s.id, stage, km, { requireExistingCard: true }).catch(() => undefined);
         }

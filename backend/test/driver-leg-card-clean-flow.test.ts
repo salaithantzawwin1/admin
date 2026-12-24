@@ -1023,6 +1023,7 @@ async function main() {
     assert.ok(cars.includes('actor?.userId && typeof (this.telegram as any)?.syncLegCardsAfterCapture'), 'captureOdometer guards desk actor before sync');
     assert.ok(cars.includes('syncLegCardsAfterCapture(assignmentId, stage, km)'), 'captureOdometer calls syncLegCardsAfterCapture for desk actors');
     assert.ok(cars.includes('syncLegCardsAfterCapture(s.id, stage, km, { requireExistingCard: true })'), 'captureOdometer syncs shared-ride sibling assignments');
+    assert.ok(cars.includes('finishKiloGate(s.id, stage, { username: actor.username })'), 'captureOdometer stamps shared-ride sibling stage without desk userId');
     const rem = fs.readFileSync(path.join(dir, 'cars', 'trip-reminders.service.ts'), 'utf8');
     assert.ok(rem.includes('retractOpenDriverLegCards'), 'releaseExpired calls retractOpenDriverLegCards');
     assert.ok(rem.includes('sweepFailedDriverCleanups'), 'cron calls sweepFailedDriverCleanups');
