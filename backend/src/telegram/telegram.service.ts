@@ -9,6 +9,7 @@ import { EventsService } from '../events/events.service';
 import { yangonShort, yangonClock } from '../util/yangon-time';
 import { ODO_FILE_NAME, ODO_FILE_TTL_MS, ODO_PENDING_DIR, isCarRejectedPhotoEvidence, odoPath } from '../cars/odometer-files';
 import { SAME_PHOTO_REASON } from '../cars/odometer-capture.service';
+import { syncTripMirror } from '../cars/trip-mirror';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
 import { ODO_REJECT_KEY, type OdoRejectTemplates } from '../settings/odo-reject-templates';
@@ -4295,16 +4296,70 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const ids = [...new Set(members.map((m) => m.carAssignment?.id).filter((v): v is string => !!v))];
     if (!ids.includes(assignmentId)) ids.push(assignmentId);
 
-    // mileage safety: if ANY member's trip was STARTED (odometer open), keep the
-    // car+driver reserved — Administration must close the mileage via the trip
-    // form first (same guard as the single Back-at-Office auto-complete)
+    // Shared ride — one return reading covers the whole convoy. If the confirmed
+    // card already carries a return km, copy it to any partner still missing it
+    // (same as captureOdometer's sibling sync) so every member's trip mirror can
+    // close with the same end mileage and its card/pending can be resolved.
+    const canonicalEndKm = first.endOdoKm ?? null;
+    if (canonicalEndKm != null) {
+      const endPhoto = first.endOdoPhoto ?? null;
+      const endAt = first.endOdoAt ?? new Date();
+      for (const id of ids) {
+        if (id === assignmentId) continue;
+        const s = await this.prisma.carAssignment.findUnique({
+          where: { id },
+          select: { endOdoKm: true, endOdoPhoto: true, endOdoAt: true },
+        }).catch(() => null);
+        if (!s || s.endOdoKm != null) continue;
+        await this.prisma.carAssignment.update({
+          where: { id },
+          data: { endOdoKm: canonicalEndKm, endOdoPhoto: endPhoto, endOdoAt: endAt },
+        }).catch(() => undefined);
+      }
+    }
+
+    // Close each member's trip mirror from its return reading BEFORE completion:
+    // completeAfterReturn refuses a STARTED trip with no endMileage, so a
+    // pre-entered reading used to stamp Back yet leave the request IN_PROGRESS
+    // and the car/driver reserved for ever.
+    for (const id of ids) {
+      const r = await this.prisma.carAssignment.findUnique({
+        where: { id },
+        select: { startOdoKm: true, endOdoKm: true },
+      }).catch(() => null);
+      if (!r || r.endOdoKm == null) continue;
+      await syncTripMirror(this.prisma, id, 'BACK').catch(() => undefined);
+    }
+
+    // mileage safety: if ANY member's trip is still STARTED (odometer open — no
+    // return reading could be mirrored), keep the car+driver reserved like the
+    // single Back-at-Office path. A pre-entered return reading no longer blocks.
     let anyStarted = false;
     for (const id of ids) {
-      const t = await this.prisma.carAssignment.findUnique({ where: { id }, select: { trip: { select: { status: true } } } }).catch(() => null);
-      if ((t as { trip?: { status?: string } } | null)?.trip?.status === 'STARTED') anyStarted = true;
+      const t = await this.prisma.carAssignment.findUnique({ where: { id }, select: { trip: { select: { status: true, endMileage: true } } } }).catch(() => null);
+      const trip = (t as { trip?: { status?: string; endMileage?: number | null } } | null)?.trip;
+      if (trip?.status === 'STARTED') anyStarted = true;
     }
     if (!anyStarted) {
       await this.freeVehicle(assignmentId); // one car, one driver — freeing once is enough
+    }
+    // Closing with a known return reading keeps the fleet odometer at least at
+    // that reading (never lower) — same rule captureOdometer/completeTrip apply.
+    if (canonicalEndKm != null) {
+      const veh = await this.prisma.carAssignment.findUnique({
+        where: { id: assignmentId },
+        select: { vehicleId: true, vehicle: { select: { currentMileage: true } } },
+      }).catch(() => null);
+      if (veh?.vehicleId) {
+        const currentKm = veh.vehicle?.currentMileage ?? 0;
+        const nextKm = Math.max(canonicalEndKm, currentKm);
+        if (nextKm !== currentKm) {
+          await this.prisma.vehicle.update({
+            where: { id: veh.vehicleId },
+            data: { currentMileage: nextKm },
+          }).catch(() => undefined);
+        }
+      }
     }
     const now = new Date();
     const results: Array<{ requestId: string; done: boolean }> = [];
@@ -4314,20 +4369,31 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         if (a) results.push({ requestId: a.requestId, done: false }); // already closed — skip
         continue;
       }
-      await this.applyAckStage(id, {
+      const updated = await this.applyAckStage(id, {
         driverBackAtOfficeAt: now,
         ...(a.driverNotedAt ? {} : { driverNotedAt: now }),
         ...(a.driverArrivedAt ? {} : { driverArrivedAt: now }),
       }, 'returned');
+      // Repaint this member's assignment card now (before the doc leaves
+      // IN_PROGRESS, so the shared rider list still renders). editStageMessage
+      // skips a member with no tracked card — no unsolicited card.
+      await this.editStageMessage(updated).catch(() => undefined);
       await this.completeAfterReturn(a.requestId);
       await this.audit.log({
         ...(actor.userId ? { userId: actor.userId } : {}), username: actor.username,
         action: 'DRIVER_RETURNED', module: 'CARS', recordId: a.requestId,
         newValue: { combinedBack: true, groupId: group ?? null, ...actor },
       });
+      // Resolve an existing clean leg card / pending photo / reminders / tracked
+      // inputs once the return reading is on the row. Only when the reading
+      // exists — an admin combined-back with no km still arms the capture below.
+      if (a.endOdoKm != null) {
+        await this.syncLegCardsAfterCapture(id, 'BACK', a.endOdoKm, { requireExistingCard: true }).catch(() => undefined);
+      }
       results.push({ requestId: a.requestId, done: true });
     }
-    await this.repaintDriverCards(assignmentId);
+    // Fallback group repaint for any member whose doc was completed before this call.
+    await this.repaintDriverCards(assignmentId).catch(() => undefined);
     // 🛣️ the car came back: ask for the return odometer (photo → kilo)
     await this.askVehicleConfirm(assignmentId, 'BACK').catch(() => undefined);
     return results;

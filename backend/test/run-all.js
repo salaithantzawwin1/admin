@@ -156,6 +156,8 @@ const SUITES = [
   'driver-message-cleanup',
   // Plan §16 — leg-card clean flow, DB tracker/restart cleanup, reminders, undo retraction.
   'driver-leg-card-clean-flow',
+  // Shared-trip b2b two-tap confirm with pre-entered return reading.
+  'shared-b2b-confirm',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —
