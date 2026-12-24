@@ -186,7 +186,11 @@ function createWorld(opts = {}) {
       },
     },
   };
-  withTelegramConfig(prisma, [{ key: 'driver.clean_cards', value: opts.clean === false ? '0' : '1' }]);
+  const settings = [{ key: 'driver.clean_cards', value: opts.clean === false ? '0' : '1' }];
+  if (opts.templates) {
+    settings.push({ key: 'telegram.driver.templates', value: JSON.stringify(opts.templates) });
+  }
+  withTelegramConfig(prisma, settings);
 
   function makeService() {
     const permissions = {
@@ -245,7 +249,11 @@ async function main() {
   console.log('§16 leg-card clean flow + tracker + reminders + undo');
 
   await test('Start leg card edits one message through ASK_VEHICLE → ASK_PHOTO → ASK_NUMBER → ERROR → SAVED, and deletes inputs', async () => {
-    const w = createWorld({ rejectKm: (km) => km < 341800 });
+    const w = createWorld({
+      rejectKm: (km) => km < 341800,
+      adminIds: ['adm-bound'],
+      userChats: { 'adm-bound': '9001', 'assigner-1': null },
+    });
     await dispatchUpdate(w.svc, callbackUpdate(CHAT, `arrived:${ASSIGN}`, 'cb-ready', 346));
     await flush(40);
 
@@ -261,6 +269,10 @@ async function main() {
     assert.strictEqual(card.state, 'ASK_PHOTO', 'vehicle yes edits the same card to photo prompt');
     assert.ok(w.calls.some((c) => c.method === 'editMessageText' && c.payload.message_id === cardMsg));
     assert.strictEqual(w.calls.filter((c) => c.method === 'sendMessage').length, 1, 'no second ask message');
+    assert.ok(
+      !w.calls.some((c) => c.method === 'sendMessage' && String(c.chat_id) === '9001'),
+      'vehicle Yes sends no admin notification',
+    );
 
     await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-9', undefined, { message_id: 7001 }));
     await flush(40);
@@ -323,6 +335,39 @@ async function main() {
     }
     assert.ok(adminText.includes('wrong vehicle'), 'admin notification states wrong vehicle');
     assert.ok(!w.captures.some((c) => c.stage === 'READY'), 'No does not start odometer capture');
+  });
+
+  await test('old flow Ready No also notifies Administration and uses editable admin wording', async () => {
+    const w = createWorld({
+      clean: false,
+      adminIds: ['adm-bound'],
+      userChats: { 'adm-bound': '9001', 'assigner-1': null },
+      templates: {
+        carWrongVehicleAdminTitle: 'CUSTOM WRONG {doc}',
+        carWrongVehicleAdminBody: 'CUSTOM BODY {vehicleNo} {vehicleModel}',
+      },
+    });
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `arrived:${ASSIGN}`, 'cb-ready-old-no', 346));
+    await flush(40);
+    assert.strictEqual(w.tracker.length, 0, 'flag-off Ready uses old flow (no tracker row)');
+    const before = w.calls.length;
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `vehconfirm:no:${ASSIGN}:READY`, 'cb-old-no', 346));
+    await flush(60);
+    const plain = w.calls
+      .slice(before)
+      .find((c) => c.method === 'sendMessage' && String(c.chat_id) === CHAT);
+    assert.ok(
+      plain && !plain.payload.reply_markup && String(plain.payload.text).includes('contact Administration'),
+      'old flow sends a plain wrong-vehicle message',
+    );
+    const admin = w.calls
+      .slice(before)
+      .find((c) => c.method === 'sendMessage' && String(c.chat_id) === '9001');
+    assert.ok(admin, 'admin gets Telegram notification in old flow');
+    const text = String(admin.payload.text);
+    assert.ok(text.includes('CUSTOM WRONG ' + DOC), 'custom admin title used');
+    assert.ok(text.includes('CUSTOM BODY YGN-1234 Toyota Corolla'), 'custom admin body used');
+    assert.strictEqual(w.tracker.length, 0, 'still no tracker row in old flow');
   });
 
   await test('clean mode BACK skips vehicle confirm and opens the End Odometer card directly', async () => {

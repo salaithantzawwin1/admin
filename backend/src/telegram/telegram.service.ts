@@ -1722,23 +1722,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         },
       });
       if (!a?.request) return;
-      const permissions = this.permissions as any;
-      const adminIds: string[] =
-        typeof permissions?.usersWithPermissions === 'function'
-          ? await permissions.usersWithPermissions(['cars.assign'])
-          : [];
+      const adminIds = await this.permissions.usersWithPermissions(['cars.assign']);
       const recipients = new Set<string>(Array.isArray(adminIds) ? adminIds : []);
-      if (a.assignedById) {
-        try {
-          const assigner = await this.prisma.user.findUnique({
-            where: { id: a.assignedById },
-            select: { telegramChatId: true },
-          });
-          if (assigner?.telegramChatId) recipients.add(a.assignedById);
-        } catch {
-          /* keep the broadcast */
-        }
-      }
+      // The dispatcher also watches their own trip; mirrorToUser skips a user without a chat.
+      if (a.assignedById) recipients.add(a.assignedById);
       if (!recipients.size) return;
       const tpl = await this.driverTemplates();
       const driverName = a.driver?.name ?? 'Driver';
