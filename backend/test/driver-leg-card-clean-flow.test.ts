@@ -587,6 +587,126 @@ async function main() {
     assert.strictEqual(w.calls.filter((c) => c.method === 'sendMessage').length, sendsBefore + 1, 'fresh card sent once');
   });
 
+  await test('edit failure sends a replacement leg card, cleans the old card, and capture still succeeds', async () => {
+    let cardId = null;
+    const w = createWorld({
+      rejectKm: () => false,
+      apiOpts: {
+        fail: (method, payload) => {
+          if (method === 'editMessageText' && cardId != null && Number(payload?.message_id) === Number(cardId)) {
+            return 'Bad Request: message to edit not found';
+          }
+          return undefined;
+        },
+      },
+    });
+    const warns = [];
+    const logger = (w.svc as any).logger;
+    logger.warn = (...args) => { warns.push(args.map(String).join(' ')); };
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `arrived:${ASSIGN}`, 'cb-ready-edit-fail', 346));
+    await flush(40);
+    let card = w.tracker.find((r) => r.role === 'LEG_CARD' && r.legStage === 'READY');
+    assert.ok(card && card.state === 'ASK_VEHICLE', 'initial ask card created');
+    cardId = card.messageId;
+    const sendsBefore = w.calls.filter((c) => c.method === 'sendMessage' && Number(c.chat_id) === Number(CHAT)).length;
+
+    // vehicle Yes edits the card to ASK_PHOTO; the edit fails -> replacement card
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `vehconfirm:yes:${ASSIGN}:READY`, 'cb-yes-edit-fail', cardId));
+    await flush(60);
+    card = w.tracker.find((r) => r.id === card.id);
+    assert.strictEqual(card.state, 'ASK_PHOTO', 'state advances after the failed edit');
+    assert.notStrictEqual(card.messageId, cardId, 'tracked row now points at the replacement card');
+    assert.strictEqual(w.tracker.filter((r) => r.role === 'LEG_CARD' && r.legStage === 'READY').length, 1, 'still one tracked leg card row');
+    const sendsAfter = w.calls.filter((c) => c.method === 'sendMessage' && Number(c.chat_id) === Number(CHAT));
+    assert.strictEqual(sendsAfter.length, sendsBefore + 1, 'replacement ask card sent as one new message');
+    const replacement = sendsAfter[sendsAfter.length - 1];
+    assert.ok(replacement && String(replacement.payload?.text || '').length > 0, 'replacement has ask text');
+    assert.ok(w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === Number(cardId)), 'old card cleaned');
+    assert.ok(warns.some((m) => /editMessageText failed/.test(m)), 'edit failure logged');
+
+    // capture still completes on the replacement card
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-9', undefined, { message_id: 7001 }));
+    await flush(40);
+    assert.strictEqual(w.tracker.find((r) => r.id === card.id).state, 'ASK_NUMBER', 'photo continues on the replacement card');
+    await dispatchUpdate(w.svc, messageUpdate(CHAT, '341860', { message_id: 7002 }));
+    await flush(70);
+    card = w.tracker.find((r) => r.id === card.id);
+    assert.strictEqual(card.state, 'SAVED', 'capture succeeds after the edit failure');
+    assert.strictEqual(w.row.startOdoKm, 341860);
+    assert.ok(
+      w.calls.some((c) => c.method === 'editMessageMedia' && Number(c.payload.message_id) === Number(card.messageId)),
+      'final photo edits the replacement card',
+    );
+    const inputs = w.tracker.filter((r) => r.role === 'INPUT');
+    assert.deepStrictEqual(inputs.map((r) => r.messageId).sort((a, b) => a - b), [7001, 7002]);
+    assert.ok(inputs.every((r) => r.cleanupStatus === 'DELETED'), 'inputs still deleted after the failure');
+  });
+
+  await test('final photo edit/delete failure sends a replacement photo card, cleans best-effort, and still marks SAVED', async () => {
+    let cardId = null;
+    const w = createWorld({
+      rejectKm: () => false,
+      apiOpts: {
+        fail: (method, payload) => {
+          if (method === 'editMessageMedia' && cardId != null && Number(payload?.message_id) === Number(cardId)) {
+            return 'Bad Request: message to edit not found';
+          }
+          if (method === 'deleteMessage' && cardId != null && Number(payload?.message_id) === Number(cardId)) {
+            return 'Bad Request: message to delete not found';
+          }
+          return undefined;
+        },
+      },
+    });
+    const warns = [];
+    const logger = (w.svc as any).logger;
+    logger.warn = (...args) => { warns.push(args.map(String).join(' ')); };
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `arrived:${ASSIGN}`, 'cb-ready-final-fail', 346));
+    await flush(40);
+    let card = w.tracker.find((r) => r.role === 'LEG_CARD' && r.legStage === 'READY');
+    assert.ok(card && card.state === 'ASK_VEHICLE');
+    cardId = card.messageId;
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `vehconfirm:yes:${ASSIGN}:READY`, 'cb-yes-final-fail', cardId));
+    await flush(40);
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-9', undefined, { message_id: 7101 }));
+    await flush(50);
+    await dispatchUpdate(w.svc, messageUpdate(CHAT, '341860', { message_id: 7102 }));
+    await flush(90);
+    card = w.tracker.find((r) => r.id === card.id);
+    assert.strictEqual(card.state, 'SAVED', 'capture succeeds and row is SAVED');
+    assert.strictEqual(w.row.startOdoKm, 341860, 'odometer captured');
+    assert.notStrictEqual(card.messageId, cardId, 'row points at the replacement photo card');
+    const photoMsg = w.calls.find((c) => c.method === 'sendPhoto' && Number(c.chat_id) === Number(CHAT));
+    assert.ok(photoMsg, 'replacement photo card sent');
+    assert.ok(/Start Odometer/.test(String(photoMsg.payload?.caption || '')), 'replacement photo carries the Start caption');
+    assert.ok(w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === Number(cardId)), 'old card delete attempted');
+    assert.ok(warns.some((m) => /editMessageMedia failed/.test(m)), 'media edit failure logged');
+    const inputs = w.tracker.filter((r) => r.role === 'INPUT');
+    assert.deepStrictEqual(inputs.map((r) => r.messageId).sort((a, b) => a - b), [7101, 7102]);
+    assert.ok(inputs.every((r) => r.cleanupStatus === 'DELETED'), 'inputs cleaned');
+  });
+
+  await test('final Start card caption comes from the legStartCaption template', async () => {
+    const w = createWorld({
+      rejectKm: () => false,
+      templates: { legStartCaption: 'START {km} · {docNumber} · {vehicleNo} · {time}' },
+    });
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `arrived:${ASSIGN}`, 'cb-ready-tpl', 346));
+    await flush(40);
+    const card = w.tracker.find((r) => r.role === 'LEG_CARD' && r.legStage === 'READY');
+    assert.ok(card && card.state === 'ASK_VEHICLE');
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `vehconfirm:yes:${ASSIGN}:READY`, 'cb-yes-tpl', card.messageId));
+    await flush(40);
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-9', undefined, { message_id: 7201 }));
+    await flush(50);
+    await dispatchUpdate(w.svc, messageUpdate(CHAT, '341860', { message_id: 7202 }));
+    await flush(80);
+    const mediaCall = w.calls.find((c) => c.method === 'editMessageMedia' && Number(c.payload.message_id) === Number(card.messageId));
+    assert.ok(mediaCall, 'final photo edited in place');
+    const mediaText = String(mediaCall.payload?.media || '');
+    assert.ok(/START 341,860 · CAR-202612-0082 · YGN-1234 · /.test(mediaText), 'custom legStartCaption used with filled placeholders: ' + mediaText.slice(0, 180));
+  });
+
   console.log(`\ndriver-leg-card-clean-flow: ${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     console.error('Failures:\n' + failures.map((f) => ' - ' + f).join('\n'));

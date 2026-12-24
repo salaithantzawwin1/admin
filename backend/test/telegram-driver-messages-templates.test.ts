@@ -224,6 +224,36 @@ async function main() {
     assert.strictEqual(normalizeDriverTemplates({}).btnBothTrips, DEFAULT_DRIVER_TEMPLATES.btnBothTrips);
   });
 
+  await test('defaults: legStartCaption/legEndCaption fill {km}/{docNumber}/{vehicleNo}/{time}', () => {
+    const start = fillTemplate(DEFAULT_DRIVER_TEMPLATES.legStartCaption, { km: '341,860', docNumber: 'CAR-202612-0036', vehicleNo: 'YGN-1234', time: '13:15' });
+    assert.strictEqual(start, '🟢 Start Odometer — 341,860 km\n🚗 CAR-202612-0036 · YGN-1234\n🕒 13:15');
+    const end = fillTemplate(DEFAULT_DRIVER_TEMPLATES.legEndCaption, { km: '342,010', docNumber: 'CAR-202612-0036', vehicleNo: 'YGN-1234', time: '16:40' });
+    assert.strictEqual(end, '🔴 End Odometer — 342,010 km\n🚗 CAR-202612-0036 · YGN-1234\n🕒 16:40');
+  });
+
+  await test('normalize/strip: leg captions override wins, blank falls back, default is stripped', () => {
+    assert.strictEqual(normalizeDriverTemplates({ legStartCaption: 'CUSTOM-START {km}', legEndCaption: 'CUSTOM-END {km}' }).legStartCaption, 'CUSTOM-START {km}');
+    assert.strictEqual(normalizeDriverTemplates({ legStartCaption: 'CUSTOM-START {km}', legEndCaption: 'CUSTOM-END {km}' }).legEndCaption, 'CUSTOM-END {km}');
+    assert.strictEqual(normalizeDriverTemplates({ legStartCaption: '   ' }).legStartCaption, DEFAULT_DRIVER_TEMPLATES.legStartCaption);
+    assert.strictEqual(normalizeDriverTemplates({}).legEndCaption, DEFAULT_DRIVER_TEMPLATES.legEndCaption);
+    const stripped = stripDefaultDriverTemplates({ legStartCaption: 'CUSTOM-START {km}', legEndCaption: DEFAULT_DRIVER_TEMPLATES.legEndCaption } as any);
+    assert.strictEqual(stripped.legStartCaption, 'CUSTOM-START {km}');
+    assert.strictEqual('legEndCaption' in stripped, false, 'unchanged default caption is not persisted');
+  });
+
+  await test('wiring: legStartCaption/legEndCaption in DTO, Settings editor and finalizeLegCard', () => {
+    const dir = path.join(__dirname, '..', 'src');
+    const feSrc = process.env.FE_SRC || path.join(__dirname, '..', '..', 'frontend', 'src');
+    const dto = fs.readFileSync(path.join(dir, 'settings', 'settings.controller.ts'), 'utf8');
+    assert.ok(dto.includes('legStartCaption?:'), 'DTO exposes legStartCaption');
+    assert.ok(dto.includes('legEndCaption?:'), 'DTO exposes legEndCaption');
+    const settings = fs.readFileSync(path.join(feSrc, 'pages', 'Settings.tsx'), 'utf8');
+    assert.ok(settings.includes('legStartCaption') && /Start Odometer final card caption/.test(settings), 'Settings editor shows legStartCaption');
+    assert.ok(settings.includes('legEndCaption') && /End Odometer final card caption/.test(settings), 'Settings editor shows legEndCaption');
+    const tg = fs.readFileSync(path.join(dir, 'telegram', 'telegram.service.ts'), 'utf8');
+    assert.ok(tg.includes('tpl.legStartCaption') && tg.includes('tpl.legEndCaption'), 'finalizeLegCard reads both captions from templates');
+  });
+
   await test('defaults: error toasts, cancel banner, /msg ack and ferry cancel are byte-identical', () => {
     assert.strictEqual(DEFAULT_DRIVER_TEMPLATES.toastNoPermission.replace('‌', ''), DEFAULT_DRIVER_TEMPLATES.toastNoPermission);
     assert.strictEqual(DEFAULT_DRIVER_TEMPLATES.msgReceivedAck, '✓ မှတ်တမ်းတင်ပြီး');

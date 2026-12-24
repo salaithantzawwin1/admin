@@ -2883,7 +2883,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       if (row) {
-        const edited = await this.editMessageMediaPhoto(chatId, Number(row.messageId), photo.buffer, caption);
+        const oldCardMessageId = Number(row.messageId);
+        const edited = await this.editMessageMediaPhoto(chatId, oldCardMessageId, photo.buffer, caption);
         if (edited) {
           await saveRow({ state: 'SAVED', cleanupStatus: null, lastError: null });
           this.logger.log(`leg card ${stage} SAVED msg=${row.messageId}`);
@@ -2892,7 +2893,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         const sent = await this.sendPhotoBuffer(chatId, photo.buffer, caption);
         if (sent?.message_id) {
           await saveRow({ messageId: sent.message_id, state: 'SAVED', cleanupStatus: null, lastError: null });
-          await this.cleanupDriverChatMessages(chatId, [{ messageId: Number(row.messageId), kind: 'BOT' }], { maxAttempts: 1 }).catch(() => []);
+          await this.cleanupDriverChatMessages(chatId, [{ messageId: oldCardMessageId, kind: 'BOT' }], { maxAttempts: 1 }).catch(() => []);
           this.logger.log(`leg card ${stage} SAVED replacement msg=${sent.message_id}`);
         }
         return;

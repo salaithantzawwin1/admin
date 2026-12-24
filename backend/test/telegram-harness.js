@@ -86,6 +86,13 @@ function installTelegramApi(calls, opts = {}) {
     if (method !== 'getUpdates' && method !== 'deleteWebhook') {
       calls.push({ method, ...payload, payload });
     }
+    // Optional failure injection for tests: opts.fail(method, payload) -> description string
+    if (opts.fail) {
+      const description = await opts.fail(method, payload);
+      if (description) {
+        return { ok: true, status: 200, json: async () => ({ ok: false, description: String(description) }) };
+      }
+    }
     if (method === 'deleteWebhook') {
       return { ok: true, status: 200, json: async () => ({ ok: true, result: true }) };
     }
