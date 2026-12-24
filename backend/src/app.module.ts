@@ -39,6 +39,7 @@ import { ReportsModule } from './reports/reports.module';
 import { SettingsModule } from './settings/settings.module';
 import { HealthController } from './health/health.controller';
 import { BuildController } from './health/build.controller';
+import { ServerStatsController } from './health/server-stats.controller';
 
 @Module({
   imports: [
@@ -78,7 +79,7 @@ import { BuildController } from './health/build.controller';
     ReportsModule,
     TelegramModule,
   ],
-  controllers: [HealthController, BuildController],
+  controllers: [HealthController, BuildController, ServerStatsController],
   providers: [
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },

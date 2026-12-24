@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, getUser, hasPermission } from '../api';
+import { api, getUser, hasPermission, hasRole } from '../api';
 import { Badge, Card } from '../components/ui';
+import { ServerStatusCard } from '../components/ServerStatusCard';
 import { NavGlyph } from '../components/NavIcons';
 import { fmtDate } from '../util/yangonTime';
 import { useLatestRequest } from '../util/latestRequest';
@@ -117,6 +118,8 @@ export default function Dashboard() {
   const canSeeFleet = hasPermission('fleet.read');
   const canSeeFerry = hasPermission('ferry.manage');
   const canSeeLicenses = hasPermission('licenses.read');
+  // server usage card is for the System Admin only
+  const isSysAdmin = hasRole(user, 'SYSTEM_ADMIN');
 
   return (
     <div>
@@ -219,6 +222,9 @@ export default function Dashboard() {
           )}
         </div>
       )}
+
+      {/* System Admin only: live Ubuntu server usage */}
+      {isSysAdmin && <ServerStatusCard />}
 
       {/* Quick links to the two everyday actions */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
