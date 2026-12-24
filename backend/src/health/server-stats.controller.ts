@@ -1,11 +1,23 @@
 import { Controller, Get, HttpException, HttpStatus } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { RoleName } from '@prisma/client';
 import * as fs from 'fs';
 import * as os from 'os';
-import { Roles } from '../auth/roles.decorator';
 
 const GB = 1024 ** 3;
+/** Repeated requests within this window reuse the last sample (no new 0.5 s CPU read). */
+const CACHE_TTL_MS = 5000;
+
+export interface ServerStats {
+  cpu: number;
+  cores: number;
+  load: string;
+  mem: number;
+  memUsed: string;
+  memTotal: number;
+  disk: number;
+  diskUsed: number;
+  diskTotal: number;
+}
 
 /** Integer percentage of part/whole, clamped to 0–100 (0 when whole is empty). */
 function percent(part: number, whole: number): number {
@@ -38,49 +50,69 @@ function memUsedBytes(total: number): number {
   return total - os.freemem();
 }
 
+/** Take one fresh sample (CPU over a 0.5 s window). */
+async function sampleServerStats(): Promise<ServerStats> {
+  const first = cpuSnapshot();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const second = cpuSnapshot();
+  const cpu = percent(
+    second.total - first.total - (second.idle - first.idle),
+    second.total - first.total,
+  );
+
+  // Memory
+  const memTotalB = os.totalmem();
+  const memUsedB = Math.max(0, memUsedBytes(memTotalB));
+
+  // Disk "/" — statfs of the filesystem the backend process sees.
+  // (Inside Docker this is the container's overlay on the host disk.)
+  const st = fs.statfsSync('/');
+  const diskTotalB = st.blocks * st.bsize;
+  const diskUsedB = (st.blocks - st.bfree) * st.bsize;
+  const diskAvailB = st.bavail * st.bsize;
+
+  return {
+    cpu,
+    cores: os.cpus().length,
+    load: os.loadavg()[0].toFixed(2),
+    mem: percent(memUsedB, memTotalB),
+    memUsed: (memUsedB / GB).toFixed(1),
+    memTotal: Math.round(memTotalB / GB),
+    disk: percent(diskUsedB, diskUsedB + diskAvailB),
+    diskUsed: Math.round(diskUsedB / GB),
+    diskTotal: Math.round(diskTotalB / GB),
+  };
+}
+
+// In-memory 5 s cache. `inflight` makes concurrent callers share one sample, so
+// many clients polling the topbar never stack up 0.5 s CPU reads.
+let cache: { at: number; stats: ServerStats } | null = null;
+let inflight: Promise<ServerStats> | null = null;
+
 /**
- * Live Ubuntu server usage for the Dashboard card.
- * SYSTEM_ADMIN only — the global JwtAuthGuard still requires a session, and the
- * global RolesGuard enforces the @Roles() restriction (other roles get 403).
+ * Live Ubuntu server usage for the topbar pills and the Dashboard card.
+ * Any signed-in user may read it; anonymous requests are rejected by the
+ * global JwtAuthGuard (401). The Dashboard card itself is hidden from
+ * non-sysadmins in the UI only.
  */
 @ApiTags('server-stats')
 @Controller('server-stats')
 export class ServerStatsController {
-  @Roles(RoleName.SYSTEM_ADMIN)
   @Get()
-  async stats() {
+  async stats(): Promise<ServerStats> {
     try {
-      // CPU usage over a 0.5 s window
-      const first = cpuSnapshot();
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      const second = cpuSnapshot();
-      const cpu = percent(
-        second.total - first.total - (second.idle - first.idle),
-        second.total - first.total,
-      );
-
-      // Memory
-      const memTotalB = os.totalmem();
-      const memUsedB = Math.max(0, memUsedBytes(memTotalB));
-
-      // Disk "/" — statfs of the filesystem the backend process sees.
-      // (Inside Docker this is the container's overlay on the host disk.)
-      const st = fs.statfsSync('/');
-      const diskTotalB = st.blocks * st.bsize;
-      const diskUsedB = (st.blocks - st.bfree) * st.bsize;
-      const diskAvailB = st.bavail * st.bsize;
-
-      return {
-        cpu,
-        cores: os.cpus().length,
-        load: os.loadavg()[0].toFixed(2),
-        mem: percent(memUsedB, memTotalB),
-        memUsed: (memUsedB / GB).toFixed(1),
-        memTotal: Math.round(memTotalB / GB),
-        disk: percent(diskUsedB, diskUsedB + diskAvailB),
-        diskUsed: Math.round(diskUsedB / GB),
-        diskTotal: Math.round(diskTotalB / GB),
-      };
+      if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.stats;
+      if (!inflight) {
+        inflight = sampleServerStats()
+          .then((stats) => {
+            cache = { at: Date.now(), stats };
+            return stats;
+          })
+          .finally(() => {
+            inflight = null;
+          });
+      }
+      return await inflight;
     } catch (err) {
       throw new HttpException(
         { error: (err as Error).message || 'Failed to read server stats' },

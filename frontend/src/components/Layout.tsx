@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Link, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { api, getUser, hasPermission, hasRole, clearSession, AuthUser } from '../api';
 import { NotificationBell } from './NotificationBell';
+import { TopbarServerStats } from './TopbarServerStats';
 import { PageLoader } from './ui';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import { ToastHost } from './Toast';
@@ -527,6 +528,7 @@ export function Layout() {
           </div>
           <div className="flex items-center gap-2 sm:gap-4 shrink-0">
             <NotificationBell />
+            <TopbarServerStats />
             <div className="relative" ref={menuRef}>
               <button
                 onClick={() => setMenuOpen(!menuOpen)}
