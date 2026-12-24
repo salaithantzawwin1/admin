@@ -59,6 +59,8 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) bareNumberKept?: string;
   @IsOptional() @IsString() @MaxLength(2000) recordSuccessReady?: string;
   @IsOptional() @IsString() @MaxLength(2000) recordSuccessBack?: string;
+  @IsOptional() @IsString() @MaxLength(2000) legStartCaption?: string;
+  @IsOptional() @IsString() @MaxLength(2000) legEndCaption?: string;
   @IsOptional() @IsString() @MaxLength(2000) confirmRecorded?: string;
   @IsOptional() @IsString() @MaxLength(2000) cancelDone?: string;
   @IsOptional() @IsString() @MaxLength(2000) photoTooBig?: string;

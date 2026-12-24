@@ -913,6 +913,10 @@ function AdminSettingsPage() {
           ['photoTooBig', 'Photo too large', 1],
           ['photoGetFailed', 'Photo could not be fetched', 1],
         ] },
+        { sub: 'Saved leg-card captions (clean cards)', fields: [
+          ['legStartCaption', 'Start Odometer final card caption (uses {km} {docNumber} {vehicleNo} {time})', 3],
+          ['legEndCaption', 'End Odometer final card caption (uses {km} {docNumber} {vehicleNo} {time})', 3],
+        ] },
       ],
     },
     {
