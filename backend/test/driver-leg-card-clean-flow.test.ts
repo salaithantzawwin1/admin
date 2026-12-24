@@ -298,6 +298,11 @@ async function main() {
 
   await test('old card keeps old BACK flow when flag is ON but no clean READY card exists', async () => {
     const w = createWorld({ seed: { driverNotedAt: READY_AT, driverArrivedAt: READY_AT, startOdoKm: 341799, startOdoAt: READY_AT } });
+    // CAR-202612-0086 shape: an old-flow READY input row exists (already deleted), but no READY LEG_CARD row.
+    w.addTracker({
+      assignmentId: ASSIGN, legStage: 'READY', role: 'INPUT', kind: 'USER', chatId: CHAT,
+      messageId: 7201, state: 'PENDING', cleanupStatus: 'DELETED',
+    });
     await dispatchUpdate(w.svc, callbackUpdate(CHAT, `returned:${ASSIGN}`, 'cb-back-legacy', 346));
     await flush(40);
     const sent = w.calls.filter((c) => c.method === 'sendMessage');
@@ -309,6 +314,21 @@ async function main() {
     const legacyAsk = w.calls.filter((c) => c.method === 'sendMessage').at(-1);
     assert.ok(legacyAsk && !legacyAsk.payload.reply_markup, 'old flow sends a plain ask message, not a clean leg card');
     assert.ok(!w.tracker.some((r) => r.role === 'LEG_CARD'), 'still no clean leg card row');
+
+    // Finish the old BACK flow through photo + number: it must stay plain-message old mode.
+    await dispatchUpdate(w.svc, photoUpdate(CHAT, 'file-legacy', undefined, { message_id: 7401 }));
+    await flush(50);
+    const photoAsk = w.calls.filter((c) => c.method === 'sendMessage').at(-1);
+    assert.ok(photoAsk && !photoAsk.payload.reply_markup, 'old flow asks for the number with a plain message');
+    await dispatchUpdate(w.svc, messageUpdate(CHAT, '341800', { message_id: 7402 }));
+    await flush(70);
+    assert.strictEqual(w.captures.length, 1);
+    assert.strictEqual(w.captures[0].stage, 'BACK');
+    assert.strictEqual(w.captures[0].km, 341800);
+    assert.ok(!w.tracker.some((r) => r.role === 'LEG_CARD'), 'old card never creates a clean leg card row');
+    assert.ok(!w.calls.some((c) => c.method === 'editMessageMedia'), 'old card never edits a clean leg card');
+    const success = w.calls.filter((c) => c.method === 'sendMessage').at(-1);
+    assert.ok(success && /341,800/.test(String(success.payload.text)), 'old success message is sent');
   });
 
   await test('flag off keeps the old BACK vehicle-confirm message and creates no tracker row', async () => {
