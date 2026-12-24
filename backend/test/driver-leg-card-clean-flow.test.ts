@@ -46,16 +46,13 @@ const READY_AT = new Date('2026-12-23T06:41:00.000Z');
 function matches(row, where) {
   if (!where) return true;
   for (const [k, v] of Object.entries(where)) {
-    if (k === 'role' && v && typeof v === 'object' && Array.isArray(v.in)) {
-      if (!v.in.includes(row.role)) return false;
+    if (v && typeof v === 'object' && Array.isArray(v.in)) {
+      if (!v.in.includes(row[k])) return false;
       continue;
     }
-    if (k === 'cleanupStatus' && v === null) {
-      if (row.cleanupStatus != null) return false;
-      continue;
-    }
-    if (k === 'createdAt' && v && typeof v === 'object' && v.lt) {
-      if (!(new Date(row.createdAt).getTime() < new Date(v.lt).getTime())) return false;
+    if (v && typeof v === 'object' && v.lt) {
+      const rv = row[k] instanceof Date ? row[k] : new Date(row[k] ?? 0);
+      if (!(rv.getTime() < new Date(v.lt).getTime())) return false;
       continue;
     }
     if (row[k] !== v) return false;
@@ -705,6 +702,91 @@ async function main() {
     assert.ok(mediaCall, 'final photo edited in place');
     const mediaText = String(mediaCall.payload?.media || '');
     assert.ok(/START 341,860 · CAR-202612-0082 · YGN-1234 · /.test(mediaText), 'custom legStartCaption used with filled placeholders: ' + mediaText.slice(0, 180));
+  });
+
+  await test('sweepFailedDriverCleanups retries only old FAILED rows and records the outcome', async () => {
+    const w = createWorld({
+      apiOpts: {
+        fail: (method, payload) => {
+          if (method === 'deleteMessage' && Number(payload?.message_id) === 8303) return 'Too Many Requests: retry after 5';
+          return undefined;
+        },
+      },
+    });
+    const old = new Date(Date.now() - 30 * 60_000);
+    const fresh = new Date(Date.now() - 60_000);
+    const okRow = w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'INPUT', kind: 'USER', chatId: CHAT, messageId: 8301, state: 'PENDING', cleanupStatus: 'FAILED', cleanupAttemptedAt: old, lastError: 'network' });
+    const stuckRow = w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'REMINDER', kind: 'BOT', chatId: CHAT, messageId: 8303, state: 'ODO_PENDING', cleanupStatus: 'FAILED', cleanupAttemptedAt: old, lastError: 'network' });
+    const recentRow = w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'INPUT', kind: 'USER', chatId: CHAT, messageId: 8302, state: 'PENDING', cleanupStatus: 'FAILED', cleanupAttemptedAt: fresh, lastError: 'network' });
+    const doneRow = w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'INPUT', kind: 'USER', chatId: CHAT, messageId: 8304, state: 'PENDING', cleanupStatus: 'DELETED', cleanupAttemptedAt: old });
+    const resolved = await w.svc.sweepFailedDriverCleanups();
+    assert.strictEqual(resolved, 1, 'one old FAILED row resolved');
+    assert.strictEqual(okRow.cleanupStatus, 'DELETED', 'old FAILED row retried to DELETED');
+    assert.ok(okRow.deletedAt, 'deletedAt recorded');
+    assert.ok(w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === 8301), 'message delete retried');
+    assert.strictEqual(stuckRow.cleanupStatus, 'FAILED', 'persistent failure stays FAILED');
+    assert.ok(/Too Many Requests/.test(String(stuckRow.lastError || '')), 'lastError updated');
+    assert.ok(new Date(stuckRow.cleanupAttemptedAt).getTime() > old.getTime(), 'cleanupAttemptedAt advanced for next retry');
+    assert.strictEqual(recentRow.cleanupStatus, 'FAILED', 'recent FAILED row skipped');
+    assert.strictEqual(recentRow.cleanupAttemptedAt, fresh, 'recent row untouched');
+    assert.ok(!w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === 8302), 'recent row not retried yet');
+    assert.ok(!w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === 8304), 'already clean row untouched');
+  });
+
+  await test('admin capture sync finalizes the active leg card and clears inputs/reminders', async () => {
+    const w = createWorld({ rejectKm: () => false });
+    w.row.startOdoKm = 341860;
+    w.row.startOdoPhoto = 'saved.jpg';
+    w.row.driverArrivedAt = READY_AT;
+    const card = w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT, messageId: 8400, state: 'ASK_NUMBER' });
+    const input = w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'INPUT', kind: 'USER', chatId: CHAT, messageId: 8401, state: 'PENDING' });
+    const reminder = w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'REMINDER', kind: 'BOT', chatId: CHAT, messageId: 8402, state: 'ODO_PENDING', cleanupStatus: null });
+    (w.svc as any).pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'READY' });
+    await w.svc.syncLegCardsAfterCapture(ASSIGN, 'READY', 341860);
+    assert.strictEqual(card.state, 'SAVED', 'active card finalized in place');
+    assert.strictEqual(card.cleanupStatus, null, 'final card stays visible');
+    assert.ok(
+      w.calls.some((c) => c.method === 'editMessageText' && Number(c.payload.message_id) === 8400 && /Start Odometer/.test(String(c.payload.text))),
+      'final Start caption edits the same card',
+    );
+    assert.strictEqual(input.cleanupStatus, 'DELETED', 'pending input deleted');
+    assert.ok(w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === 8401));
+    assert.strictEqual(reminder.cleanupStatus, 'DELETED', 'stage reminder cleaned');
+    assert.strictEqual((w.svc as any).pendingOdo.has(CHAT), false, 'in-memory pending capture cleared');
+    const before = w.calls.length;
+    await w.svc.syncLegCardsAfterCapture(ASSIGN, 'READY', 341860);
+    assert.ok(!w.calls.slice(before).some((c) => c.method === 'editMessageText' || c.method === 'sendMessage'), 'already SAVED card is not touched again');
+  });
+
+  await test('auto-close retracts unfinished leg cards, keeps SAVED final cards, and cleans inputs/reminders', async () => {
+    const w = createWorld();
+    const startCard = w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT, messageId: 8500, state: 'SAVED' });
+    const backCard = w.addTracker({ assignmentId: ASSIGN, legStage: 'BACK', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT, messageId: 8510, state: 'ASK_PHOTO' });
+    const backInput = w.addTracker({ assignmentId: ASSIGN, legStage: 'BACK', role: 'INPUT', kind: 'USER', chatId: CHAT, messageId: 8511, state: 'PENDING' });
+    const reminder = w.addTracker({ assignmentId: ASSIGN, legStage: 'BACK', role: 'REMINDER', kind: 'BOT', chatId: CHAT, messageId: 8512, state: 'ODO_PENDING', cleanupStatus: null });
+    await w.svc.retractOpenDriverLegCards(ASSIGN);
+    assert.strictEqual(startCard.state, 'SAVED', 'final Start card untouched');
+    assert.strictEqual(startCard.cleanupStatus, null, 'final Start card stays visible');
+    assert.ok(!w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === 8500), 'final card not deleted');
+    assert.strictEqual(backCard.state, 'UNDONE', 'unfinished BACK card retracted');
+    assert.strictEqual(backCard.cleanupStatus, 'DELETED');
+    assert.ok(w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === 8510));
+    assert.strictEqual(backInput.cleanupStatus, 'DELETED', 'tracked input deleted');
+    assert.ok(w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === 8511));
+    assert.strictEqual(reminder.cleanupStatus, 'DELETED', 'reminder cleaned');
+  });
+
+  await test('wiring: desk capture, auto-close and failed-cleanup cron call the new hooks', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const dir = path.join(__dirname, '..', 'src');
+    const cars = fs.readFileSync(path.join(dir, 'cars', 'cars.service.ts'), 'utf8');
+    assert.ok(cars.includes('actor?.userId && typeof (this.telegram as any)?.syncLegCardsAfterCapture'), 'captureOdometer guards desk actor before sync');
+    assert.ok(cars.includes('syncLegCardsAfterCapture(assignmentId, stage, km)'), 'captureOdometer calls syncLegCardsAfterCapture for desk actors');
+    const rem = fs.readFileSync(path.join(dir, 'cars', 'trip-reminders.service.ts'), 'utf8');
+    assert.ok(rem.includes('retractOpenDriverLegCards'), 'releaseExpired calls retractOpenDriverLegCards');
+    assert.ok(rem.includes('sweepFailedDriverCleanups'), 'cron calls sweepFailedDriverCleanups');
+    assert.ok(/@Cron\('0 \*\/15 \* \* \* \*'\)[\s\S]{0,200}retryFailedDriverCleanups/.test(rem), 'failed-cleanup retry has a 15-minute cron');
   });
 
   console.log(`\ndriver-leg-card-clean-flow: ${passed} passed, ${failures.length} failed`);

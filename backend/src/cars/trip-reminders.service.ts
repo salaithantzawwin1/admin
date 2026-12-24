@@ -445,6 +445,14 @@ export class TripRemindersService {
       const freedVehicle = () => (a.vehicleId && !held.vehicle
         ? [this.prisma.vehicle.update({ where: { id: a.vehicleId }, data: { status: 'AVAILABLE' } })]
         : []);
+      // Plan §16.7 — auto-close: retract unfinished clean leg cards/inputs (final
+      // SAVED Start/End cards stay); best-effort, never blocks the close.
+      const syncDriverLegCards = async () => {
+        const tg: any = this.telegram;
+        if (typeof tg?.retractOpenDriverLegCards === 'function') {
+          await tg.retractOpenDriverLegCards(a.id).catch(() => undefined);
+        }
+      };
       if (a.driverBackAtOfficeAt) {
         // Driver DID tap "🏁 Back at Office" — the car was freed and the request
         // completed at that moment; this sweep only closes the assignment row.
@@ -466,6 +474,7 @@ export class TripRemindersService {
           })
           .catch(() => undefined);
         console.log(`[cars] finalised back-at-office assignment ${a.request.docNumber} (no notice — driver did tap)`);
+        await syncDriverLegCards();
         continue;
       }
       // SHARED ride (one car+driver serving several requests, sharedTripId): the
@@ -510,6 +519,7 @@ export class TripRemindersService {
             })
             .catch(() => undefined);
           console.log(`[cars] shared-trip member ${a.request.docNumber} closed COMPLETED with its group`);
+          await syncDriverLegCards();
           continue;
         }
       }
@@ -577,6 +587,7 @@ export class TripRemindersService {
           });
         } catch { /* best-effort */ }
         console.log(`[cars] auto-COMPLETED ${a.request.docNumber} (driver acknowledged, window over)`);
+        await syncDriverLegCards();
       } else {
         // mirror the release on the car row and the base document (back to APPROVED,
         // awaiting a new assignment)
@@ -613,6 +624,7 @@ export class TripRemindersService {
           });
         } catch { /* best-effort — the release itself already succeeded */ }
         console.log(`[cars] released ${a.request.docNumber} at window end (no driver confirmation)`);
+        await syncDriverLegCards();
       }
     }
     await this.freeOrphanedDrivers();
@@ -626,6 +638,16 @@ export class TripRemindersService {
    * sweep cannot flood the audit trail with the same hold. Never throws: the
    * hold itself is the status write above, this is only the trail.
    */
+  /** Plan §16.7 — retry FAILED driver-chat cleanup rows (oldest first, bounded batch). */
+  @Cron('0 */15 * * * *')
+  async retryFailedDriverCleanups(): Promise<number> {
+    const tgAny: any = this.telegram;
+    if (typeof tgAny?.sweepFailedDriverCleanups !== 'function') return 0;
+    const n = await tgAny.sweepFailedDriverCleanups().catch(() => 0);
+    if (n > 0) this.logger.log(`[cars] failed driver cleanup sweep resolved ${n} row(s)`);
+    return n;
+  }
+
   private async auditHeldOnce(a: {
     requestId: string;
     vehicleId: string | null;

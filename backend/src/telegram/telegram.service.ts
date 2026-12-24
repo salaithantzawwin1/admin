@@ -3116,6 +3116,94 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Plan §16.7 — retry FAILED driver-chat cleanup rows (oldest first, bounded batch). */
+  async sweepFailedDriverCleanups(opts: { limit?: number; minAgeMs?: number } = {}): Promise<number> {
+    try {
+      const db = this.driverMessagesDb();
+      if (!db?.findMany) return 0;
+      const limit = Math.max(1, Math.min(200, Number(opts.limit) || 50));
+      const minAgeMs = Math.max(0, Number(opts.minAgeMs ?? 10 * 60_000));
+      const cutoff = new Date(Date.now() - minAgeMs);
+      const rows = await db.findMany({
+        where: { cleanupStatus: 'FAILED', cleanupAttemptedAt: { lt: cutoff } },
+        orderBy: { cleanupAttemptedAt: 'asc' },
+        take: limit,
+      });
+      if (!Array.isArray(rows) || rows.length === 0) return 0;
+      let resolved = 0;
+      for (const row of rows) {
+        const kind = row.kind === 'USER' ? ('USER' as const) : ('BOT' as const);
+        const outcomes = await this.cleanupDriverChatMessages(
+          String(row.chatId),
+          [{ messageId: Number(row.messageId), kind }],
+          { maxAttempts: 2, retryDelayMs: 250 },
+        );
+        const outcome = outcomes[0];
+        if (!outcome) continue;
+        const now = new Date();
+        await db.update({
+          where: { id: row.id },
+          data: {
+            cleanupStatus: outcome.status,
+            cleanupAttemptedAt: now,
+            lastError: outcome.error ?? null,
+            deletedAt: ['DELETED', 'NOT_FOUND', 'ARCHIVED'].includes(outcome.status) ? now : row.deletedAt ?? null,
+          },
+        }).catch(() => undefined);
+        if (outcome.status !== 'FAILED') resolved++;
+        this.logger.log(`failed cleanup retry ${row.assignmentId ?? ''} ${row.role}:${row.messageId}:${outcome.status}`);
+      }
+      return resolved;
+    } catch (e) {
+      this.logger.warn(`sweep failed driver cleanups failed: ${(e as Error).message}`);
+      return 0;
+    }
+  }
+
+  /** Plan §16.7 — desk/admin odometer capture: keep only the final Start/End card. */
+  async syncLegCardsAfterCapture(assignmentId: string, stage: 'READY' | 'BACK', km?: number): Promise<void> {
+    try {
+      if (!(await this.cleanCardsEnabledFor(stage, assignmentId))) return;
+      const a = await this.prisma.carAssignment.findUnique({
+        where: { id: assignmentId },
+        select: { driver: { select: { telegramChatId: true } } },
+      });
+      const chatId = a?.driver?.telegramChatId;
+      if (!chatId) return;
+      const pending = this.pendingOdo.get(chatId);
+      if (pending && pending.assignmentId === assignmentId && pending.stage === stage) this.pendingOdo.delete(chatId);
+      await this.cleanupTrackedMessages(chatId, assignmentId, stage);
+      await this.cleanupDriverReminders(assignmentId, stage);
+      const row = await this.getLegCardRow(assignmentId, stage);
+      if (!row || row.state !== 'SAVED') await this.finalizeLegCard(assignmentId, stage, km);
+    } catch (e) {
+      this.logger.warn(`sync leg cards after capture failed ${assignmentId} ${stage}: ${(e as Error).message}`);
+    }
+  }
+
+  /** Plan §16.7 — auto-close: retract unfinished leg cards/inputs; final SAVED cards stay. */
+  async retractOpenDriverLegCards(assignmentId: string): Promise<void> {
+    try {
+      if (!(await this.cleanCardsEnabled())) return;
+      const db = this.driverMessagesDb();
+      if (!db?.findMany) return;
+      const rows = await db.findMany({
+        where: { assignmentId, role: 'LEG_CARD', cleanupStatus: null },
+        orderBy: { createdAt: 'asc' },
+      });
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
+          if (row.state === 'SAVED') continue;
+          await this.retractLegCard(assignmentId, row.legStage === 'BACK' ? 'BACK' : 'READY');
+        }
+      }
+      await this.cleanupDriverReminders(assignmentId, 'ALL');
+    } catch (e) {
+      this.logger.warn(`retract open leg cards failed ${assignmentId}: ${(e as Error).message}`);
+    }
+  }
+
+
   /** §16.5 — undo Back at Office retracts the End Odometer card and tracked inputs. */
   private async retractLegCard(assignmentId: string, stage: 'READY' | 'BACK'): Promise<void> {
     try {

@@ -1811,6 +1811,13 @@ export class CarsService {
       }
     }
 
+    // Plan §16.7 — an Administration desk capture finalizes the driver's clean
+    // leg card (final Start/End card only, tracked inputs/reminders cleaned).
+    // The Telegram driver path runs its own finalize after captureOdometer().
+    if (actor?.userId && typeof (this.telegram as any)?.syncLegCardsAfterCapture === 'function') {
+      await (this.telegram as any).syncLegCardsAfterCapture(assignmentId, stage, km).catch(() => undefined);
+    }
+
     const who = actor.userId ? { userId: actor.userId, username: actor.username } : { username: actor.username };
     await this.audit.log({
       ...who,
