@@ -46,7 +46,7 @@ const BURMESE_START = 'Start Kilo က';
 const BURMESE_END_CHECK = 'END Kilo ကို စစ်ပြီး ပြန်ပို့ပါ';
 const PHOTO_KEPT = 'ဓာတ်ပုံက သိမ်းထားပြီးပါပြီ';
 
-function buildCarsService(prisma: any) {
+function buildCarsService(prisma: any, audit?: any) {
   const { OdometerCaptureService } = require('../src/cars/odometer-capture.service');
   const noop = async () => undefined;
   return new CarsService(
@@ -54,7 +54,7 @@ function buildCarsService(prisma: any) {
     {} as any,
     {} as any,
     { notify: noop, notifyMany: noop } as any,
-    { log: noop } as any,
+    audit ?? ({ log: noop } as any),
     { finishKiloGate: noop, completeAfterReturn: noop } as any,
     {} as any,
     { publish: () => undefined } as any,
@@ -237,6 +237,19 @@ function panelSrc(rel: string): string {
         request: { id: requestId, docNumber: 'CAR-202612-0036' },
         carRequest: { sharedTripId: null },
       };
+      const audits: any[] = [];
+      let auditSeq = 0;
+      const audit = {
+        log: async (entry: any) => {
+          const saved = {
+            id: `00000000-0000-4000-8000-${String(++auditSeq).padStart(12, '0')}`,
+            createdAt: new Date(),
+            ...entry,
+          };
+          audits.push(saved);
+          return saved;
+        },
+      };
       const prisma: any = {
         carAssignment: {
           findUnique: async ({ where }: any) => (where.id === assignmentId ? { ...row } : null),
@@ -247,9 +260,20 @@ function panelSrc(rel: string): string {
         },
         carTrip: { upsert: async () => ({}), findUnique: async () => null },
         vehicle: { update: async () => ({}) },
+        auditLog: {
+          findFirst: async ({ where }: any) =>
+            audits.find((a) =>
+              (!where.id || a.id === where.id) &&
+              (!where.action || a.action === where.action) &&
+              (!where.module || a.module === where.module) &&
+              (!where.recordId || a.recordId === where.recordId) &&
+              (!where.newValue?.path || a.newValue?.[where.newValue.path[0]] === where.newValue.equals) &&
+              (!where.createdAt?.gte || new Date(a.createdAt).getTime() >= new Date(where.createdAt.gte).getTime()),
+            ) ?? null,
+        },
         $transaction: async (fn: any) => fn(prisma),
       };
-      const svc: any = buildCarsService(prisma);
+      const svc: any = buildCarsService(prisma, audit);
       svc.findByRequest = async () => ({});
       const validJpeg = fakeJpeg();
 
@@ -260,6 +284,9 @@ function panelSrc(rel: string): string {
       );
       assert.strictEqual(row.pendingOdoStage, 'BACK');
       assert.match(row.pendingOdoPhoto, /^[0-9a-f-]{36}\.jpg$/);
+      const rejectedAudit = audits.find((a) => a.action === 'CAR_ODOMETER_REJECTED');
+      assert.ok(rejectedAudit, 'web refusal writes CAR_ODOMETER_REJECTED');
+      assert.strictEqual(rejectedAudit.newValue.photoName, row.pendingOdoPhoto, 'audit keeps the kept photo name');
       const pendingPath = path.join(root, 'odometer', 'pending', row.pendingOdoPhoto);
       assert.ok(fs.existsSync(pendingPath), 'rejected photo is in odometer/pending/ (the PENDING route folder)');
       assert.strictEqual(fs.existsSync(path.join(root, 'odometer', row.pendingOdoPhoto)), false, 'not in the saved-reading root');
@@ -276,7 +303,86 @@ function panelSrc(rel: string): string {
       assert.strictEqual(row.pendingOdoStage, null, 'pending stage cleared after save');
       assert.strictEqual(row.pendingOdoPhoto, null, 'pending photo cleared after save');
       assert.strictEqual(row.pendingOdoKm, null, 'pending km cleared after save');
-      assert.strictEqual(fs.existsSync(pendingPath), false, 'pending file removed after save');
+      assert.strictEqual(fs.existsSync(pendingPath), true, 'rejected photo kept after save for the 14-day audit history');
+
+      // the trip log opens that refusal's kept photo through its audit row id
+      const hist = await svc.odometerPhoto(assignmentId, `REJECTED_${rejectedAudit.id}`, { userId: 'u1', username: 'admin' });
+      assert.strictEqual(hist.filePath, pendingPath);
+      assert.strictEqual(hist.mime, 'image/jpeg');
+    } finally {
+      if (prevUpload === undefined) delete process.env.UPLOAD_PATH; else process.env.UPLOAD_PATH = prevUpload;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await test('a new rejection keeps the earlier rejected photo viewable through its own audit', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-odo-rej-history-'));
+    const prevUpload = process.env.UPLOAD_PATH;
+    process.env.UPLOAD_PATH = root;
+    try {
+      const assignmentId = 'd7fe4305-e9fe-49d8-9af5-a01d473197d8';
+      const requestId = '67470b05-3d42-4b89-8dd0-4c843d116743';
+      const row: any = {
+        id: assignmentId, requestId, vehicleId: 'veh-1',
+        startOdoKm: 342423, endOdoKm: null, startOdoPhoto: null, endOdoPhoto: null,
+        pendingOdoStage: null, pendingOdoPhoto: null, pendingOdoFileId: null, pendingOdoKm: null, pendingOdoAt: null,
+        driverArrivedAt: new Date(), driverBackAtOfficeAt: null, releasedAt: null,
+        vehicle: { id: 'veh-1', vehicleNo: 'YGN-0036', currentMileage: 342423 },
+        request: { id: requestId, docNumber: 'CAR-202612-0036' },
+        carRequest: { sharedTripId: null },
+      };
+      const audits: any[] = [];
+      let auditSeq = 0;
+      const audit = {
+        log: async (entry: any) => {
+          const saved = { id: `10000000-0000-4000-8000-${String(++auditSeq).padStart(12, '0')}`, createdAt: new Date(), ...entry };
+          audits.push(saved);
+          return saved;
+        },
+      };
+      const prisma: any = {
+        carAssignment: {
+          findUnique: async ({ where }: any) => (where.id === assignmentId ? { ...row } : null),
+          findFirst: async () => null, findMany: async () => [], count: async () => 0,
+          update: async ({ data }: any) => { Object.assign(row, data); return row; },
+        },
+        carTrip: { upsert: async () => ({}), findUnique: async () => null },
+        vehicle: { update: async () => ({}) },
+        auditLog: {
+          findFirst: async ({ where }: any) =>
+            audits.find((a) =>
+              (!where.id || a.id === where.id) &&
+              (!where.action || a.action === where.action) &&
+              (!where.recordId || a.recordId === where.recordId) &&
+              (!where.newValue?.path || a.newValue?.[where.newValue.path[0]] === where.newValue.equals),
+            ) ?? null,
+        },
+        $transaction: async (fn: any) => fn(prisma),
+      };
+      const svc: any = buildCarsService(prisma, audit);
+      svc.findByRequest = async () => ({});
+      const actor = { userId: 'u1', username: 'admin1' };
+      const jpeg1 = fakeJpeg(1280, 720);
+      const jpeg2 = fakeJpeg(1280, 800);
+
+      await assert.rejects(() => svc.captureOdometer(assignmentId, { stage: 'BACK', km: 342329 }, { buffer: jpeg1, size: jpeg1.length }, actor), /cannot be less than/);
+      const first = audits.find((a) => a.action === 'CAR_ODOMETER_REJECTED');
+      const firstPhoto = first.newValue.photoName;
+      const firstPath = path.join(root, 'odometer', 'pending', firstPhoto);
+      assert.ok(fs.existsSync(firstPath));
+
+      await assert.rejects(() => svc.captureOdometer(assignmentId, { stage: 'BACK', km: 342400 }, { buffer: jpeg2, size: jpeg2.length }, actor), /cannot be less than/);
+      const rejectedAudits = audits.filter((a) => a.action === 'CAR_ODOMETER_REJECTED');
+      assert.strictEqual(rejectedAudits.length, 2);
+      const secondPhoto = rejectedAudits[1].newValue.photoName;
+      assert.notStrictEqual(secondPhoto, firstPhoto, 'new rejection gets its own kept file');
+      assert.strictEqual(row.pendingOdoPhoto, secondPhoto, 'pending route points at the newest rejection');
+      assert.ok(fs.existsSync(firstPath), 'earlier rejected photo is still kept after a newer rejection arrives');
+
+      const oldGot = await svc.odometerPhoto(assignmentId, `REJECTED_${first.id}`, { userId: 'u1', username: 'admin' });
+      assert.strictEqual(oldGot.filePath, firstPath, 'trip log opens the earlier refusal with its own audit id');
+      const newGot = await svc.odometerPhoto(assignmentId, `REJECTED_${rejectedAudits[1].id}`, { userId: 'u1', username: 'admin' });
+      assert.strictEqual(newGot.filePath, path.join(root, 'odometer', 'pending', secondPhoto));
     } finally {
       if (prevUpload === undefined) delete process.env.UPLOAD_PATH; else process.env.UPLOAD_PATH = prevUpload;
       fs.rmSync(root, { recursive: true, force: true });
@@ -370,6 +476,11 @@ function panelSrc(rel: string): string {
     assert.ok(svcSrc.includes("stage === 'PENDING'"), 'service PENDING branch');
     assert.ok(svcSrc.includes('odometer\', \'pending\''), 'service pending dir');
     assert.ok(svcSrc.includes('photo: photo ?? pendingPhoto'), 'capture reuses pending photo');
+    assert.ok(svcSrc.includes('REJECTED_'), 'service serves rejection audit photo');
+    assert.ok(svcSrc.includes('photoName'), 'rejection audit carries photoName');
+    const panel = panelSrc('components/CarPanel.tsx');
+    assert.ok(panel.includes('REJECTED_${auditId}/photo'), 'trip log loads the rejected photo by audit id');
+    assert.ok(panel.includes('RejectedCarPhoto'), 'trip log renders the rejected photo');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

@@ -41,26 +41,35 @@ const NOT_OURS = 'notes.txt';
 const HOUR = 3600 * 1000;
 
 function build(
-  rows: Partial<Record<'pendingOdoPhoto' | 'startOdoPhoto' | 'endOdoPhoto' | 'pendingOdoAt', any>>[] = [],
+  rows: Partial<Record<'id' | 'pendingOdoStage' | 'pendingOdoPhoto' | 'pendingOdoFileId' | 'pendingOdoKm' | 'startOdoPhoto' | 'endOdoPhoto' | 'pendingOdoAt', any>>[] = [],
   rowsThrow = false,
   ferryRows: Partial<Record<'startOdoPhoto' | 'endOdoPhoto' | 'rejectedOdoPhoto', string>>[] = [],
-  auditRows: Array<{ newValue: any; createdAt: Date }> = [],
+  auditRows: Array<{ action?: string; newValue: any; createdAt: Date }> = [],
 ) {
+  const updates: any[] = [];
   const prisma: any = {
     carAssignment: {
       findMany: async () => {
         if (rowsThrow) throw new Error('db down');
         return rows;
       },
+      update: async ({ where, data }: any) => {
+        updates.push({ where, data });
+        const row = rows.find((r: any) => r.id === where.id);
+        if (row) Object.assign(row, data);
+        return row ?? {};
+      },
     },
     ferryTrip: { findMany: async () => ferryRows },
     auditLog: {
       findMany: async ({ where, orderBy, take }: any) => {
-        let out = auditRows.filter(
-          (r) =>
-            where.action.in.includes('FERRY_END_REJECTED') &&
-            (!where.createdAt || r.createdAt.getTime() >= new Date(where.createdAt.gte).getTime()),
-        );
+        let out = auditRows.filter((r) => {
+          const action = r.action ?? 'FERRY_END_REJECTED';
+          return (
+            where.action.in.includes(action) &&
+            (!where.createdAt || r.createdAt.getTime() >= new Date(where.createdAt.gte).getTime())
+          );
+        });
         const asc = orderBy && orderBy.createdAt === 'asc';
         out = [...out].sort((a, b) => (asc ? a.createdAt.getTime() - b.createdAt.getTime() : b.createdAt.getTime() - a.createdAt.getTime()));
         return typeof take === 'number' ? out.slice(0, take) : out;
@@ -73,6 +82,7 @@ function build(
     {} as any,
     { usersWithPermissions: async () => [] } as any,
   );
+  svc.__updates = updates;
   return svc;
 }
 
@@ -214,18 +224,59 @@ async function main() {
     });
   });
 
-  await test('a refused pending photo past 14 days is reclaimed even though the row names it', async () => {
+  await test('a refused pending photo past 14 days is reclaimed and its row pending fields are cleared', async () => {
     await withVolume(async ({ pending }) => {
       const old = write(pending, OLD_CAPTURE, 15 * 24 * HOUR);
       const fresh = write(pending, OLD_SAVED, 13 * 24 * HOUR);
+      const oldId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+      const echo = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg';
+      const cloned = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc.jpg';
       const rows: any = [
-        { pendingOdoPhoto: OLD_CAPTURE, pendingOdoAt: new Date(Date.now() - 15 * 24 * HOUR) },
-        { pendingOdoPhoto: OLD_SAVED, pendingOdoAt: new Date(Date.now() - 13 * 24 * HOUR) },
+        {
+          id: oldId,
+          pendingOdoStage: 'BACK',
+          pendingOdoPhoto: OLD_CAPTURE,
+          pendingOdoFileId: echo,
+          pendingOdoKm: 342329,
+          pendingOdoAt: new Date(Date.now() - 15 * 24 * HOUR),
+        },
+        { id: cloned, pendingOdoPhoto: OLD_SAVED, pendingOdoAt: new Date(Date.now() - 13 * 24 * HOUR) },
       ];
-      const removed = await build(rows).sweepOrphanedOdoPhotos();
+      const svc = build(rows);
+      const removed = await svc.sweepOrphanedOdoPhotos();
       assert.strictEqual(removed, 1, 'only the past-window refused photo goes');
       assert.strictEqual(fs.existsSync(old), false);
       assert.strictEqual(fs.existsSync(fresh), true, 'inside 14 days it is still panel evidence');
+      assert.strictEqual(svc.__updates.length, 1, 'only the expired row is cleared');
+      assert.deepStrictEqual(svc.__updates[0], {
+        where: { id: oldId },
+        data: {
+          pendingOdoStage: null,
+          pendingOdoPhoto: null,
+          pendingOdoFileId: null,
+          pendingOdoKm: null,
+          pendingOdoAt: null,
+        },
+      });
+      assert.strictEqual(rows[1].pendingOdoPhoto, OLD_SAVED, 'fresh pending row untouched');
+    });
+  });
+
+  await test('a car rejection audit photo stays 14 days after its row stopped naming it (aged by refusal time)', async () => {
+    await withVolume(async ({ pending }) => {
+      const keptName = '44444444-4444-4444-4444-444444444444.jpg';
+      const expiredName = '55555555-5555-5555-5555-555555555555.jpg';
+      const kept = write(pending, keptName, 20 * 24 * HOUR);
+      const expired = write(pending, expiredName, 20 * 24 * HOUR);
+      const now = Date.now();
+      const auditRows = [
+        { action: 'CAR_ODOMETER_REJECTED', newValue: { photoName: keptName }, createdAt: new Date(now - 2 * 24 * HOUR) },
+        { action: 'CAR_ODOMETER_REJECTED', newValue: { photoName: expiredName }, createdAt: new Date(now - 15 * 24 * HOUR) },
+      ];
+      const removed = await build([], false, [], auditRows).sweepOrphanedOdoPhotos();
+      assert.strictEqual(fs.existsSync(kept), true, 'a refusal 2 days ago keeps its photo even after a corrected reading cleared the row');
+      assert.strictEqual(fs.existsSync(expired), false, 'a refusal 15 days ago is reclaimed even when the file mtime is fresh');
+      assert.strictEqual(removed, 1);
     });
   });
 

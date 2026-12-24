@@ -636,6 +636,7 @@ async function main() {
       assert.strictEqual(rejected[0].newValue.km, 235211);
       assert.strictEqual(rejected[0].newValue.reason, reason);
       assert.strictEqual(rejected[0].newValue.via, 'telegram');
+      assert.strictEqual(rejected[0].newValue.photoName, h.store[A].pendingOdoPhoto, 'the refusal audit keeps the photo name for the trip log');
       assert.ok(h.published.some((p: any) => p.topic === 'request.updated' && p.payload.requestId === 'req-0029'), 'open panels repaint at once');
       assert.ok(h.replies().some((t) => t.includes('⚠️')), 'the driver still gets his warning');
       const rearmed = h.svc.pendingOdoState(CHAT);
@@ -681,6 +682,7 @@ async function main() {
       assert.strictEqual(rejected[0].newValue.km, 235211);
       assert.strictEqual(rejected[0].newValue.reason, reason);
       assert.strictEqual(rejected[0].newValue.via, 'telegram');
+      assert.strictEqual(rejected[0].newValue.photoName, h.store[A].pendingOdoPhoto, 'the confirm-card refusal also keeps the photo name');
       assert.ok(h.published.some((p: any) => p.topic === 'request.updated' && p.payload.requestId === 'req-ok-reject'), 'open panels repaint at once');
       assert.ok(h.replies().some((t) => t.includes(reason)), 'the driver gets the same retry prompt');
       assert.ok(h.svc.pendingOdoState(CHAT), 'capture stays armed for a retry');

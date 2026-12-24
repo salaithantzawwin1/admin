@@ -2048,6 +2048,8 @@ const { pruneOrphanSharedGroups, renormalizeVehicleStatuses } = require('../src/
     // successfully the rejection flips to resolved.
     const at = new Date('2026-12-10T07:50:36Z');
     const reason = 'Return reading (235,211 km) cannot be less than the departure reading (253,195 km)';
+    const auditId = '12345678-1234-4123-8123-123456789012';
+    const photoName = '377b2789-b4ba-4e90-8228-fce86731ad98.jpg';
     const prismaRej: any = {
       carRequest: { findUnique: async () => ({ requestId: 'r1', sharedTripId: null, vehicle: null, driver: { name: 'U Test Driver' }, assignment: null }) },
       userRole: { findFirst: async () => null },
@@ -2056,8 +2058,8 @@ const { pruneOrphanSharedGroups, renormalizeVehicleStatuses } = require('../src/
         findMany: async (args: any) => {
           assert.ok(args.where.action.in.includes('CAR_ODOMETER_REJECTED'), 'rejections are queried');
           return [
-            { action: 'CAR_ODOMETER_RECORDED', username: 'driver-telegram', createdAt: at, newValue: { stage: 'READY', km: 253195 } },
-            { action: 'CAR_ODOMETER_REJECTED', username: 'driver-telegram', createdAt: at, newValue: { stage: 'BACK', km: 235211, reason, via: 'telegram' } },
+            { id: '22345678-1234-4123-8123-123456789012', action: 'CAR_ODOMETER_RECORDED', username: 'driver-telegram', createdAt: at, newValue: { stage: 'READY', km: 253195 } },
+            { id: auditId, action: 'CAR_ODOMETER_REJECTED', username: 'driver-telegram', createdAt: at, newValue: { stage: 'BACK', km: 235211, reason, via: 'telegram', photoName } },
           ];
         },
       },
@@ -2071,6 +2073,8 @@ const { pruneOrphanSharedGroups, renormalizeVehicleStatuses } = require('../src/
     assert.strictEqual(rej.stage, 'BACK');
     assert.strictEqual(rej.km, 235211);
     assert.strictEqual(rej.reason, reason, 'the ⚠️ text is carried for the panel');
+    assert.strictEqual(rej.auditId, auditId, 'the audit row id is carried so the panel can open the kept photo');
+    assert.strictEqual(rej.photoName, photoName, 'the kept photo name is carried so the trip log can show it');
     assert.strictEqual(rej.resolved, false, 'unresolved until the BACK reading records');
     assert.strictEqual(rej.by, 'U Test Driver (Telegram)', 'the bot actor name is replaced by the trip driver — never shown raw as driver-telegram');
   });

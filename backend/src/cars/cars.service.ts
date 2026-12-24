@@ -20,6 +20,7 @@ import { isHeldRide, isOutOnRoad, liveRideWhere, outOnRoadWhere } from './overdu
 import { findDriverClash } from './driver-clash.util';
 import { pruneOrphanSharedGroups, renormalizeVehicleStatuses } from './janitor.util';
 import { OdometerCaptureService, SAME_PHOTO_REASON } from './odometer-capture.service';
+import { isCarRejectedPhotoEvidence } from './odometer-files';
 import { syncTripMirror } from './trip-mirror';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { resolveDriverTemplates } from '../settings/driver-templates';
@@ -292,7 +293,7 @@ export class CarsService {
     // so the panel names the person next to the stage instead of forcing the desk
     // to leave for the audit screen. A driver's own Telegram tap carries no
     // username, so only rows WITH a username describe an Administration edit.
-    let manualLog: Array<{ action: string; username: string | null; createdAt: Date; newValue: unknown; oldValue: unknown }> = [];
+    let manualLog: Array<{ id?: string; action: string; username: string | null; createdAt: Date; newValue: unknown; oldValue: unknown }> = [];
     try {
       manualLog = await this.prisma.auditLog.findMany({
         where: {
@@ -307,7 +308,7 @@ export class CarsService {
           },
         },
         orderBy: { createdAt: 'asc' },
-        select: { action: true, username: true, createdAt: true, newValue: true, oldValue: true },
+        select: { id: true, action: true, username: true, createdAt: true, newValue: true, oldValue: true },
       });
     } catch {
       // the panel must still open when the audit read fails — the log is extra
@@ -325,6 +326,10 @@ export class CarsService {
       superseded?: boolean;
       /** CAR_ODOMETER_REJECTED: why the driver's reading was refused (the ⚠️ he saw) */
       reason?: string;
+      /** CAR_ODOMETER_REJECTED: that audit row's id — the panel opens its kept photo */
+      auditId?: string | null;
+      /** CAR_ODOMETER_REJECTED: the kept photo name written on that audit row */
+      photoName?: string;
       /** CAR_ODOMETER_REJECTED: the rejected reading still recorded later (driver re-sent after a fix) */
       resolved?: boolean;
       /** CAR_ETA_SET: the promised return and the plan it was measured against */
@@ -346,7 +351,7 @@ export class CarsService {
       .map((r) => {
         const v = (r.newValue ?? {}) as {
           km?: unknown; stage?: unknown; previousKm?: unknown; reason?: unknown;
-          estimatedReturnAt?: unknown; changes?: unknown;
+          estimatedReturnAt?: unknown; changes?: unknown; photoName?: unknown;
         };
         const old = (r.oldValue ?? {}) as { plannedEnd?: unknown };
         const km = typeof v.km === 'number' ? v.km : null;
@@ -373,6 +378,11 @@ export class CarsService {
           km,
           previousKm: previousKm != null && previousKm !== km ? previousKm : null,
           stage,
+          auditId: r.id ?? null,
+          photoName:
+            typeof v.photoName === 'string' && CarsService.ODO_NAME.test(v.photoName)
+              ? v.photoName
+              : undefined,
           eta: asDate(v.estimatedReturnAt),
           plannedEnd: asDate(old.plannedEnd),
           changes,
@@ -1708,10 +1718,13 @@ export class CarsService {
     });
 
     // the pending photo file is no longer named by the row once the reading is
-    // saved — drop it after the row commits (legacy root files are left to sweep)
+    // saved — drop it after the row commits (legacy root files are left to sweep),
+    // except a refused reading's kept photo: its audit row still shows it for 14 days
     if (pendingMatchesStage && pendingName) {
       try {
-        fs.unlinkSync(path.join(this.odoRoot, 'odometer', 'pending', pendingName));
+        if (!(await isCarRejectedPhotoEvidence(this.prisma, pendingName))) {
+          fs.unlinkSync(path.join(this.odoRoot, 'odometer', 'pending', pendingName));
+        }
       } catch {
         /* already gone or legacy root file — nothing to drop here */
       }
@@ -1853,7 +1866,7 @@ export class CarsService {
    * Best-effort: evidence must never mask the refusal itself.
    */
   private async recordRejectedCar(
-    a: { id: string; requestId: string },
+    a: { id: string; requestId: string; pendingOdoStage?: string | null; pendingOdoPhoto?: string | null },
     stage: 'READY' | 'BACK',
     km: number,
     reason: string,
@@ -1861,6 +1874,10 @@ export class CarsService {
     photo: { buffer: Buffer; size?: number } | undefined,
   ) {
     try {
+      const existingPending =
+        a.pendingOdoStage === stage && a.pendingOdoPhoto && CarsService.ODO_NAME.test(a.pendingOdoPhoto)
+          ? a.pendingOdoPhoto
+          : null;
       // the PENDING route/reuse read odometer/pending/ — store the refused
       // photo in the same folder the Telegram pending capture uses
       const name = photo?.buffer?.length ? await this.odo.storeRejectedPhoto('assignment', photo, true) : null;
@@ -1870,6 +1887,7 @@ export class CarsService {
           data: { pendingOdoStage: stage, pendingOdoPhoto: name, pendingOdoKm: km, pendingOdoAt: new Date() },
         }).catch(() => undefined);
       }
+      const photoName = name ?? existingPending;
       // the Telegram driver's own refusal is audited in recordOdoReading (with
       // his Burmese reply) — a second row here would double the trip-log warning
       if (actor.username !== 'driver-telegram') {
@@ -1880,7 +1898,7 @@ export class CarsService {
           module: 'CARS',
           recordId: a.requestId,
           severity: 'WARNING',
-          newValue: { stage, km, reason, via: 'web' },
+          newValue: { stage, km, reason, via: 'web', ...(photoName ? { photoName } : {}) },
         } as never).catch(() => undefined);
       }
     } catch {
@@ -1899,9 +1917,26 @@ export class CarsService {
     await this.findByRequest(a.requestId, actor);
     // PENDING: the driver's sent-but-not-saved photo (his number was rejected, or
     // he has not typed it yet) — Administration reads the true number off it.
+    // REJECTED_<auditId>: one refusal's kept photo from the audit row (stable even
+    // after a newer rejection replaces the pending photo).
     let name: string | null = null;
     let filePath: string | null = null;
-    if (stage === 'PENDING') {
+    const rejectedMatch = /^REJECTED_([0-9a-fA-F-]{36})$/.exec(stage);
+    if (rejectedMatch) {
+      const row = await this.prisma.auditLog.findFirst({
+        where: {
+          id: rejectedMatch[1],
+          recordId: a.requestId,
+          action: 'CAR_ODOMETER_REJECTED',
+        },
+        select: { newValue: true },
+      });
+      const v = (row?.newValue ?? {}) as { photoName?: unknown };
+      name = typeof v.photoName === 'string' && CarsService.ODO_NAME.test(v.photoName) ? v.photoName : null;
+      if (!name) throw new NotFoundException('No photo for that stage');
+      const pendingPath = path.join(this.odoRoot, 'odometer', 'pending', name);
+      filePath = fs.existsSync(pendingPath) ? pendingPath : path.join(this.odoRoot, 'odometer', name);
+    } else if (stage === 'PENDING') {
       const row = await this.prisma.carAssignment.findUnique({
         where: { id: assignmentId },
         select: { pendingOdoPhoto: true },

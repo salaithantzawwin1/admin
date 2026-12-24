@@ -1688,9 +1688,19 @@ export class TripRemindersService {
   @Cron('0 15 */6 * * *')
   async sweepOrphanedOdoPhotos(): Promise<number> {
     try {
+      const now = Date.now();
       const [rows, ferryRows] = await Promise.all([
         this.prisma.carAssignment.findMany({
-          select: { pendingOdoPhoto: true, startOdoPhoto: true, endOdoPhoto: true, pendingOdoAt: true },
+          select: {
+            id: true,
+            pendingOdoStage: true,
+            pendingOdoPhoto: true,
+            pendingOdoFileId: true,
+            pendingOdoKm: true,
+            pendingOdoAt: true,
+            startOdoPhoto: true,
+            endOdoPhoto: true,
+          },
         }),
         this.prisma.ferryTrip.findMany({ select: { startOdoPhoto: true, endOdoPhoto: true, rejectedOdoPhoto: true } }),
       ]);
@@ -1700,11 +1710,15 @@ export class TripRemindersService {
       }
       // a pending photo whose capture is past the 14-day evidence window is a
       // refused reading's kept evidence (see ODO_REJECTED_TTL_MS) — reclaim it
-      // through the rejected path even though the row still names it
+      // through the rejected path even though the row still names it. Its row
+      // fields are cleared too, so the UI stops showing a stale pending photo or
+      // "unavailable" placeholder after the file is gone.
       const REJECTED_WINDOW_MS = ODO_REJECTED_TTL_MS;
+      const expiredPendingRows: typeof rows = [];
       for (const r of rows) {
-        if (r.pendingOdoPhoto && r.pendingOdoAt && Date.now() - new Date(r.pendingOdoAt).getTime() > REJECTED_WINDOW_MS) {
-          referenced.delete(r.pendingOdoPhoto);
+        if (r.pendingOdoAt && now - new Date(r.pendingOdoAt).getTime() > REJECTED_WINDOW_MS) {
+          if (r.pendingOdoPhoto) referenced.delete(r.pendingOdoPhoto);
+          expiredPendingRows.push(r);
         }
       }
       // a ferry photo is evidence too — never mistake it for an orphan
@@ -1715,18 +1729,23 @@ export class TripRemindersService {
       }
       // history photos live only in the audit rows' photoName — aged by the
       // refusal time on the row, not the file mtime (a re-served copy must not
-      // restart the 14-day evidence window)
+      // restart the 14-day evidence window). Car rejections use the same audit
+      // shape (CAR_ODOMETER_REJECTED.photoName) and their files live in
+      // odometer/pending/ (new) or odometer/ (legacy root).
       const historyPhotoAged = new Map<string, number>();
+      const carHistoryPhotoAged = new Map<string, number>();
+      const recentRejectedPhotos = new Set<string>();
       try {
-        const histCutoff = new Date(Date.now() - ODO_REJECTED_TTL_MS);
+        const histCutoffMs = now - ODO_REJECTED_TTL_MS;
+        const histCutoff = new Date(histCutoffMs);
         const histRows = await this.prisma.auditLog.findMany({
           where: {
-            action: { in: ['FERRY_END_REJECTED', 'FERRY_START_REJECTED'] },
+            action: { in: ['FERRY_END_REJECTED', 'FERRY_START_REJECTED', 'CAR_ODOMETER_REJECTED'] },
             // only refusals inside the evidence window pin a photo; older
             // rows cannot keep a file alive, so the sweep never reads them
             createdAt: { gte: histCutoff },
           },
-          select: { newValue: true, createdAt: true },
+          select: { action: true, newValue: true, createdAt: true },
           // bounded read, NEWEST first: with asc + take the sweep would pin
           // only the oldest 5000 refusals and could delete a newer kept photo
           // it never read — the keep-set must always cover the newest rows
@@ -1738,20 +1757,46 @@ export class TripRemindersService {
           if (typeof v.photoName === 'string' && ODO_FILE_NAME.test(v.photoName)) {
             rejectedPhotos.add(v.photoName);
             const t = new Date(r.createdAt as unknown as string).getTime();
-            if (Number.isFinite(t)) historyPhotoAged.set(v.photoName, t);
+            if (!Number.isFinite(t)) continue;
+            if (r.action === 'CAR_ODOMETER_REJECTED') {
+              carHistoryPhotoAged.set(v.photoName, Math.max(carHistoryPhotoAged.get(v.photoName) ?? 0, t));
+            } else {
+              historyPhotoAged.set(v.photoName, Math.max(historyPhotoAged.get(v.photoName) ?? 0, t));
+            }
+            if (t > histCutoffMs) recentRejectedPhotos.add(v.photoName);
           }
         }
       } catch {
         /* the sweep must never stop on a history read failure */
       }
-      const removedHistory = this.reclaimHistoryPhotos(historyPhotoAged, referenced);
+      const removedHistory =
+        this.reclaimHistoryPhotos(historyPhotoAged, referenced, [this.ferryPhotoDir()]) +
+        this.reclaimHistoryPhotos(carHistoryPhotoAged, referenced, [odoPath(ODO_PENDING_DIR), odoPath()]);
       // a refused reading's photo (car pending + ferry rejectedOdo) is shown in
       // the panel for two weeks (14 days), then reclaimed even though the row names it
       const removed =
         removedHistory +
-        this.reclaimOdoFiles(odoPath(ODO_PENDING_DIR), referenced, rejectedPhotos) +
-        this.reclaimOdoFiles(odoPath(), referenced, rejectedPhotos) +
-        this.reclaimOdoFiles(this.ferryPhotoDir(), referenced, rejectedPhotos);
+        this.reclaimOdoFiles(odoPath(ODO_PENDING_DIR), referenced, rejectedPhotos, recentRejectedPhotos) +
+        this.reclaimOdoFiles(odoPath(), referenced, rejectedPhotos, recentRejectedPhotos) +
+        this.reclaimOdoFiles(this.ferryPhotoDir(), referenced, rejectedPhotos, recentRejectedPhotos);
+      // the file is gone (or past its window) — clear the stale pending fields so
+      // the panel never shows a pending photo/unavailable placeholder for it
+      for (const r of expiredPendingRows) {
+        try {
+          await this.prisma.carAssignment.update({
+            where: { id: r.id },
+            data: {
+              pendingOdoStage: null,
+              pendingOdoPhoto: null,
+              pendingOdoFileId: null,
+              pendingOdoKm: null,
+              pendingOdoAt: null,
+            },
+          });
+        } catch (e) {
+          this.logger.warn(`could not clear expired pending odometer fields for assignment ${r.id}: ${(e as Error).message}`);
+        }
+      }
       if (removed > 0) this.logger.log(`reclaimed ${removed} orphaned odometer photo(s)`);
       return removed;
     } catch (e) {
@@ -1765,9 +1810,9 @@ export class TripRemindersService {
     return path.join(process.env.UPLOAD_PATH || '/app/uploads', 'ferry');
   }
 
-  /** Delete ferry history photos whose refusal time is past the 14-day
-   *  evidence window — file mtime must not reset the clock. */
-  private reclaimHistoryPhotos(aged: Map<string, number>, referenced: Set<string>): number {
+  /** Delete history photos whose refusal time is past the 14-day evidence
+   *  window — file mtime must not reset the clock. */
+  private reclaimHistoryPhotos(aged: Map<string, number>, referenced: Set<string>, dirs: string[]): number {
     let removed = 0;
     const cutoff = Date.now() - ODO_REJECTED_TTL_MS;
     for (const [name, refusalAt] of aged) {
@@ -1775,12 +1820,14 @@ export class TripRemindersService {
       // a name the trip row still legitimately uses (start/end/snapshot) is
       // kept by the ordinary rules below; only history-only names go here
       if (referenced.has(name)) continue;
-      const full = path.join(this.ferryPhotoDir(), name);
-      try {
-        fs.unlinkSync(full);
-        removed++;
-      } catch {
-        /* already gone — nothing to reclaim */
+      for (const dir of dirs) {
+        const full = path.join(dir, name);
+        try {
+          fs.unlinkSync(full);
+          removed++;
+        } catch {
+          /* already gone — nothing to reclaim */
+        }
       }
     }
     return removed;
@@ -1788,8 +1835,10 @@ export class TripRemindersService {
 
   /** Unlink the capture-named files in `dir` that no row names and that are past the TTL.
    *  A name in `rejected` is a refused reading's kept photo: the panel shows it
-   *  for two weeks (ODO_REJECTED_TTL_MS), then it goes even though a row names it. */
-  private reclaimOdoFiles(dir: string, referenced: Set<string>, rejected?: Set<string>): number {
+   *  for two weeks (ODO_REJECTED_TTL_MS), then it goes even though a row names it.
+   *  A name in `keepRecent` has a refusal audit inside the window — never delete it,
+   *  even when the file mtime is older than the window. */
+  private reclaimOdoFiles(dir: string, referenced: Set<string>, rejected?: Set<string>, keepRecent?: Set<string>): number {
     let names: string[];
     try {
       names = fs.readdirSync(dir);
@@ -1801,6 +1850,7 @@ export class TripRemindersService {
     let removed = 0;
     for (const name of names) {
       if (!ODO_FILE_NAME.test(name)) continue;
+      if (keepRecent?.has(name)) continue;
       const isRejected = !!rejected?.has(name);
       if (!isRejected && referenced.has(name)) continue;
       const full = path.join(dir, name);

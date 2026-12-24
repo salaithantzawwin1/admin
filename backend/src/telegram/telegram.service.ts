@@ -7,7 +7,7 @@ import { AuditService } from '../audit/audit.service';
 import { PermissionsService } from '../auth/permissions.service';
 import { EventsService } from '../events/events.service';
 import { yangonShort, yangonClock } from '../util/yangon-time';
-import { ODO_FILE_TTL_MS, ODO_PENDING_DIR, odoPath } from '../cars/odometer-files';
+import { ODO_FILE_NAME, ODO_FILE_TTL_MS, ODO_PENDING_DIR, isCarRejectedPhotoEvidence, odoPath } from '../cars/odometer-files';
 import { SAME_PHOTO_REASON } from '../cars/odometer-capture.service';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
@@ -2001,7 +2001,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
               .catch(() => null))?.pendingOdoPhoto ?? null)
           : null;
         await this.prisma.carAssignment.update({ where: { id: assignmentId }, data });
-        if (old && /^[0-9a-f-]{36}\.jpe?g$/i.test(old)) {
+        if (old && ODO_FILE_NAME.test(old) && !(await isCarRejectedPhotoEvidence(this.prisma, old))) {
           try {
             fs.unlinkSync(path.join(this.pendingOdoDir(), old));
           } catch {
@@ -2047,7 +2047,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         where: { id: assignmentId },
         data: { pendingOdoPhoto: name, pendingOdoFileId: fileId ?? null, pendingOdoAt: new Date() },
       });
-      if (old?.pendingOdoPhoto && old.pendingOdoPhoto !== name) {
+      if (
+        old?.pendingOdoPhoto &&
+        old.pendingOdoPhoto !== name &&
+        !(await isCarRejectedPhotoEvidence(this.prisma, old.pendingOdoPhoto))
+      ) {
         try {
           fs.unlinkSync(path.join(this.pendingOdoDir(), old.pendingOdoPhoto));
         } catch {
@@ -2122,7 +2126,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         where: { id: assignmentId },
         data: { pendingOdoStage: null, pendingOdoPhoto: null, pendingOdoFileId: null, pendingOdoKm: null, pendingOdoAt: null },
       });
-      if (photoName) {
+      if (photoName && !(await isCarRejectedPhotoEvidence(this.prisma, photoName))) {
         try {
           fs.unlinkSync(path.join(this.pendingOdoDir(), photoName));
         } catch {
@@ -2149,16 +2153,20 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   ) {
     try {
       const row = await this.prisma.carAssignment
-        .findUnique({ where: { id: assignmentId }, select: { requestId: true } })
+        .findUnique({ where: { id: assignmentId }, select: { requestId: true, pendingOdoPhoto: true } })
         .catch(() => null);
       if (!row?.requestId) return;
+      const photoName =
+        typeof row.pendingOdoPhoto === 'string' && ODO_FILE_NAME.test(row.pendingOdoPhoto)
+          ? row.pendingOdoPhoto
+          : null;
       await this.audit.log({
         username: 'driver-telegram',
         action: 'CAR_ODOMETER_REJECTED',
         module: 'CARS',
         recordId: row.requestId,
         severity: 'WARNING',
-        newValue: { stage, km, reason, via: 'telegram' } as never,
+        newValue: { stage, km, reason, via: 'telegram', ...(photoName ? { photoName } : {}) } as never,
       });
       // repaint open panels at once — the desk sees the rejection without a reload
       try {
@@ -3536,7 +3544,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     for (const [chatId, p] of this.pendingOdo) {
       if (p.assignmentId === assignmentId) this.pendingOdo.delete(chatId);
     }
-    if (photoName) {
+    if (photoName && !(await isCarRejectedPhotoEvidence(this.prisma, photoName))) {
       try {
         fs.unlinkSync(path.join(this.pendingOdoDir(), photoName));
       } catch {

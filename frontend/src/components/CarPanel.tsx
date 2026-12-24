@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ApiError, api, getUser, hasPermission, hasRole } from '../api';
+import { ApiError, api, getToken, getUser, hasPermission, hasRole } from '../api';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Disclosure } from './Disclosure';
 import { CloseTripModal } from './CloseTripModal';
@@ -7,6 +7,7 @@ import { ClearPendingReadyButton, OdometerBox } from './OdometerBox';
 import { Badge, Button, Card, Empty, Input, SearchPicker, Select } from './ui';
 import { toast } from './Toast';
 import { useLiveReload } from '../hooks/useLiveReload';
+import { ZoomableImage } from './ZoomableImage';
 import { useLatestRequest } from '../util/latestRequest';
 import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
 
@@ -49,6 +50,9 @@ interface CarRequest {
     superseded?: boolean;
     /** a rejected driver reading: why it was refused (the ⚠️ he saw in Telegram) */
     reason?: string;
+    /** that rejection's audit row id + kept photo name (served via REJECTED_<auditId>) */
+    auditId?: string | null;
+    photoName?: string | null;
     /** the rejected reading recorded successfully later — the driver re-sent after the fix */
     resolved?: boolean;
     /** the delay the desk recorded: promised return + the plan it beat */
@@ -462,6 +466,74 @@ function byLabel(by: string, driverName?: string | null, requesterName?: string 
   if (by !== 'driver-telegram') return by;
   const name = driverName?.trim();
   return name ? `${name} (Telegram)` : 'the driver (Telegram)';
+}
+
+/** One refused-reading photo from the trip log (REJECTED_<auditId> route). */
+function useRejectedCarPhoto(assignmentId: string | null, auditId: string | null | undefined, name: string | null | undefined) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let created: string | null = null;
+    let cancelled = false;
+    setUrl(null);
+    setFailed(false);
+    if (assignmentId && auditId && name) {
+      void (async () => {
+        try {
+          const res = await fetch(`/api/cars/assignments/${assignmentId}/odometer/REJECTED_${auditId}/photo`, {
+            headers: { Authorization: `Bearer ${getToken() ?? ''}` },
+          });
+          if (!res.ok) {
+            if (!cancelled) setFailed(true);
+            return;
+          }
+          created = URL.createObjectURL(await res.blob());
+          if (!cancelled) setUrl(created);
+        } catch {
+          if (!cancelled) setFailed(true);
+        }
+      })();
+    }
+    return () => {
+      cancelled = true;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [assignmentId, auditId, name]);
+  return { url, failed };
+}
+
+function RejectedCarPhoto({ assignmentId, auditId, name }: { assignmentId: string; auditId: string; name: string }) {
+  const { url, failed } = useRejectedCarPhoto(assignmentId, auditId, name);
+  const [zoom, setZoom] = useState(false);
+  return (
+    <div className="mt-2 max-w-[220px]">
+      {url ? (
+        <button type="button" onClick={() => setZoom(true)} className="block w-full text-left">
+          <img
+            src={url}
+            alt="Rejected driver photo"
+            className="rounded-lg border border-rose-200 max-h-40 w-full object-contain bg-gray-50"
+          />
+          <span className="text-[10px] text-blue-600">click to enlarge</span>
+        </button>
+      ) : (
+        <div className="h-28 rounded-lg border border-dashed border-rose-200 bg-gray-50 flex items-center justify-center text-[11px] text-gray-400">
+          {failed ? 'photo unavailable' : 'loading…'}
+        </div>
+      )}
+      {zoom && url && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/85 p-3 backdrop-blur-sm sm:p-6" onClick={() => setZoom(false)}>
+          <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-slate-900 shadow-2xl ring-1 ring-white/10" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-2.5 text-xs font-medium text-white/90">
+              <span>Rejected driver photo</span>
+              <button type="button" onClick={() => setZoom(false)} aria-label="Close preview" className="grid h-8 w-8 place-items-center rounded-full text-lg leading-none text-white/80 hover:bg-white/10 hover:text-white">×</button>
+            </div>
+            <ZoomableImage src={url} alt="Rejected driver photo" resetKey={url} className="h-[76vh] w-full" />
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** Start / end kilo that were corrected: old → new, by whom, when. Null when the
@@ -1060,7 +1132,7 @@ export function CarPanel({
                   <span className="w-4 shrink-0 text-center" aria-hidden>
                     {entry.icon}
                   </span>
-                  <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                  <div className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
                     <span className={entry.superseded ? 'text-gray-400 line-through' : entry.rejected ? 'text-red-700' : 'text-gray-700'}>
                       {entry.text}
                     </span>
@@ -1089,7 +1161,10 @@ export function CarPanel({
                         {entry.note}
                       </span>
                     )}
-                  </span>
+                    {e.action === 'CAR_ODOMETER_REJECTED' && e.photoName && e.auditId && assignment?.id && (
+                      <RejectedCarPhoto assignmentId={assignment.id} auditId={e.auditId} name={e.photoName} />
+                    )}
+                  </div>
                   <span
                     className="ml-auto w-full text-right text-[11px] tabular-nums text-gray-500 sm:w-auto sm:whitespace-nowrap"
                     title={fmtDateTime(e.at)}
