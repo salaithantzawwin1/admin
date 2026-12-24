@@ -267,7 +267,7 @@ async function main() {
     assert.match(h.toast(), /odometer/);
   });
 
-  await test('stage repaint keeps the passenger count from the car request', async () => {
+  await test('stage repaint keeps passengers and special request from the car request', async () => {
     const row = baseRow({
       driverNotedAt: null,
       carRequest: {
@@ -278,7 +278,7 @@ async function main() {
         timeSlot: 'AM',
         purpose: 'Meeting',
         passengers: 4,
-        specialRequest: null,
+        specialRequest: 'Wait and call requester',
       },
     });
     const h = build(row);
@@ -286,6 +286,7 @@ async function main() {
     const edit = h.calls.find((c) => c.method === 'editMessageText');
     assert.ok(edit, 'Noted repaints the driver card');
     assert.match(String(edit.payload?.text ?? ''), /လူဦးရေ: 4/, 'repainted card keeps the passenger count');
+    assert.match(String(edit.payload?.text ?? ''), /အထူး ညွှန်ကြားချက်: Wait and call requester/, 'repainted card keeps the special request');
   });
 
   await test('the admin override is audit-logged as an override', async () => {
