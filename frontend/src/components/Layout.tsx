@@ -527,8 +527,8 @@ export function Layout() {
             </div>
           </div>
           <div className="flex items-center gap-2 sm:gap-4 shrink-0">
-            <NotificationBell />
             <TopbarServerStats />
+            <NotificationBell />
             <div className="relative" ref={menuRef}>
               <button
                 onClick={() => setMenuOpen(!menuOpen)}
