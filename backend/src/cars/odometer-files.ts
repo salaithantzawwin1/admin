@@ -24,8 +24,8 @@ export const ODO_FILE_TTL_MS = 24 * 3600 * 1000;
  *  count and list can differ for one request briefly. */
 export const KILO_NUDGE_AFTER_MS = 15 * 60 * 1000;
 
-/** A refused reading's photo the panel still shows — kept for seven days. */
-export const ODO_REJECTED_TTL_MS = 7 * 24 * 3600 * 1000;
+/** A refused reading's photo the panel still shows — kept for two weeks (14 days). */
+export const ODO_REJECTED_TTL_MS = 14 * 24 * 3600 * 1000;
 
 /** Only names this service writes: a uuid plus an image extension. */
 export const ODO_FILE_NAME = /^[0-9a-f-]{36}\.(jpg|png|webp)$/;

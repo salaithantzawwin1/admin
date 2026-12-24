@@ -1646,9 +1646,17 @@ export class CarsService {
       stage === a.pendingOdoStage && a.pendingOdoPhoto && CarsService.ODO_NAME.test(a.pendingOdoPhoto)
         ? a.pendingOdoPhoto
         : null;
-    const pendingFile = pendingName ? path.join(this.odoRoot, 'odometer', 'pending', pendingName) : null;
+    const pendingDirFile = pendingName ? path.join(this.odoRoot, 'odometer', 'pending', pendingName) : null;
+    const legacyPendingFile = pendingName ? path.join(this.odoRoot, 'odometer', pendingName) : null;
+    // legacy rows stored a rejected web photo in the root odometer/ folder
+    const pendingFile =
+      pendingDirFile && fs.existsSync(pendingDirFile)
+        ? pendingDirFile
+        : legacyPendingFile && fs.existsSync(legacyPendingFile)
+          ? legacyPendingFile
+          : null;
     const pendingPhoto =
-      pendingFile && fs.existsSync(pendingFile)
+      pendingFile
         ? { buffer: fs.readFileSync(pendingFile) }
         : undefined;
     // the number guard and the evidence photo on disk are the half a ferry leg
@@ -1680,10 +1688,17 @@ export class CarsService {
     }
 
     const now = new Date();
-    const fields =
-      stage === 'READY'
+    // a successful reading for this stage replaces the armed/rejected capture —
+    // clear the pending columns in the same write so the panel stops showing it
+    const pendingMatchesStage = a.pendingOdoStage === stage;
+    const fields = {
+      ...(stage === 'READY'
         ? { startOdoKm: km, startOdoPhoto: stored, startOdoAt: now }
-        : { endOdoKm: km, endOdoPhoto: stored, endOdoAt: now };
+        : { endOdoKm: km, endOdoPhoto: stored, endOdoAt: now }),
+      ...(pendingMatchesStage
+        ? { pendingOdoStage: null, pendingOdoPhoto: null, pendingOdoFileId: null, pendingOdoKm: null, pendingOdoAt: null }
+        : {}),
+    };
     // Option (b): the reading and its car_trips mirror commit together, so the
     // trip table never lags the odometer columns. syncTripMirror is idempotent
     // and never invents a reading or re-opens a COMPLETED trip (correction path).
@@ -1691,6 +1706,16 @@ export class CarsService {
       await tx.carAssignment.update({ where: { id: assignmentId }, data: fields });
       await syncTripMirror(tx, assignmentId, stage);
     });
+
+    // the pending photo file is no longer named by the row once the reading is
+    // saved — drop it after the row commits (legacy root files are left to sweep)
+    if (pendingMatchesStage && pendingName) {
+      try {
+        fs.unlinkSync(path.join(this.odoRoot, 'odometer', 'pending', pendingName));
+      } catch {
+        /* already gone or legacy root file — nothing to drop here */
+      }
+    }
 
     // The car's own odometer is what the usage card's "since service" position
     // and the dispatch guard (startMileage >= current odometer) read — and it was
@@ -1823,7 +1848,7 @@ export class CarsService {
   /**
    * A reading the guards refused is kept like the driver's Telegram refusal
    * already is: the CAR_ODOMETER_REJECTED audit row Car Trip Details reads,
-   * plus the refused photo as the armed pending photo (seven days) so
+   * plus the refused photo as the armed pending photo (14 days) so
    * Administration can read the true number off it and record that instead.
    * Best-effort: evidence must never mask the refusal itself.
    */
@@ -1836,7 +1861,9 @@ export class CarsService {
     photo: { buffer: Buffer; size?: number } | undefined,
   ) {
     try {
-      const name = photo?.buffer?.length ? await this.odo.storeRejectedPhoto('assignment', photo) : null;
+      // the PENDING route/reuse read odometer/pending/ — store the refused
+      // photo in the same folder the Telegram pending capture uses
+      const name = photo?.buffer?.length ? await this.odo.storeRejectedPhoto('assignment', photo, true) : null;
       if (name) {
         await this.prisma.carAssignment.update({
           where: { id: a.id },
@@ -1881,7 +1908,9 @@ export class CarsService {
       });
       name = row?.pendingOdoPhoto ?? null;
       if (!name || !CarsService.ODO_NAME.test(name)) throw new NotFoundException('No pending photo for that stage');
-      filePath = path.join(this.odoRoot, 'odometer', 'pending', name);
+      const pendingPath = path.join(this.odoRoot, 'odometer', 'pending', name);
+      // legacy rows stored the rejected web photo in odometer/ itself
+      filePath = fs.existsSync(pendingPath) ? pendingPath : path.join(this.odoRoot, 'odometer', name);
     } else {
       name = stage === 'READY' ? a.startOdoPhoto : stage === 'BACK' ? a.endOdoPhoto : null;
       if (!name || !CarsService.ODO_NAME.test(name)) throw new NotFoundException('No photo for that stage');

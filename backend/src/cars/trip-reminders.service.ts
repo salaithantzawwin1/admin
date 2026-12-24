@@ -1698,7 +1698,7 @@ export class TripRemindersService {
       for (const r of rows) {
         for (const name of [r.pendingOdoPhoto, r.startOdoPhoto, r.endOdoPhoto]) if (name) referenced.add(name);
       }
-      // a pending photo whose capture is past the 7-day evidence window is a
+      // a pending photo whose capture is past the 14-day evidence window is a
       // refused reading's kept evidence (see ODO_REJECTED_TTL_MS) — reclaim it
       // through the rejected path even though the row still names it
       const REJECTED_WINDOW_MS = ODO_REJECTED_TTL_MS;
@@ -1715,7 +1715,7 @@ export class TripRemindersService {
       }
       // history photos live only in the audit rows' photoName — aged by the
       // refusal time on the row, not the file mtime (a re-served copy must not
-      // restart the 7-day evidence window)
+      // restart the 14-day evidence window)
       const historyPhotoAged = new Map<string, number>();
       try {
         const histCutoff = new Date(Date.now() - ODO_REJECTED_TTL_MS);
@@ -1746,7 +1746,7 @@ export class TripRemindersService {
       }
       const removedHistory = this.reclaimHistoryPhotos(historyPhotoAged, referenced);
       // a refused reading's photo (car pending + ferry rejectedOdo) is shown in
-      // the panel for seven days, then reclaimed even though the row names it
+      // the panel for two weeks (14 days), then reclaimed even though the row names it
       const removed =
         removedHistory +
         this.reclaimOdoFiles(odoPath(ODO_PENDING_DIR), referenced, rejectedPhotos) +
@@ -1765,7 +1765,7 @@ export class TripRemindersService {
     return path.join(process.env.UPLOAD_PATH || '/app/uploads', 'ferry');
   }
 
-  /** Delete ferry history photos whose refusal time is past the 7-day
+  /** Delete ferry history photos whose refusal time is past the 14-day
    *  evidence window — file mtime must not reset the clock. */
   private reclaimHistoryPhotos(aged: Map<string, number>, referenced: Set<string>): number {
     let removed = 0;
@@ -1788,7 +1788,7 @@ export class TripRemindersService {
 
   /** Unlink the capture-named files in `dir` that no row names and that are past the TTL.
    *  A name in `rejected` is a refused reading's kept photo: the panel shows it
-   *  for seven days (ODO_REJECTED_TTL_MS), then it goes even though a row names it. */
+   *  for two weeks (ODO_REJECTED_TTL_MS), then it goes even though a row names it. */
   private reclaimOdoFiles(dir: string, referenced: Set<string>, rejected?: Set<string>): number {
     let names: string[];
     try {

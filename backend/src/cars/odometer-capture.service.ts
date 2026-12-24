@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { imageSize, sniffImageType } from '../util/image-sniff';
 import { stripPhotoMetadata } from '../assets/photo-metadata';
-import { ODO_FILE_NAME } from './odometer-files';
+import { ODO_FILE_NAME, ODO_PENDING_DIR } from './odometer-files';
 import { AuditService } from '../audit/audit.service';
 import { assertSafeUpload } from '../util/upload-security';
 
@@ -227,13 +227,15 @@ export class OdometerCaptureService {
   }
 
   /**
-   * Keep a REFUSED photo as evidence (the car panel's pattern). The photo is
-   * stripped of metadata and written under the same name rules a saved
-   * reading uses, so the panel fetch needs no change. Returns the name a row
-   * can point at, or null when the upload is not a real photo to keep — a
-   * non-photo refusal must never fail because the evidence could not be kept.
+   * Keep a REFUSED photo as evidence. The photo is stripped of metadata and
+   * written under the same name rules a saved reading uses. With `pending`
+   * true it goes into `odometer/pending/` (where the car PENDING photo route
+   * and capture reuse read); otherwise it goes in the entity's photo folder
+   * (ferry rejected evidence). Returns the name a row can point at, or null
+   * when the upload is not a real photo to keep — a non-photo refusal must
+   * never fail because the evidence could not be kept.
    */
-  async storeRejectedPhoto(entity: OdoEntity, photo: OdoPhoto | undefined): Promise<string | null> {
+  async storeRejectedPhoto(entity: OdoEntity, photo: OdoPhoto | undefined, pending = false): Promise<string | null> {
     const buffer = photo?.buffer;
     if (!buffer?.length || buffer.length > MAX_BYTES) return null;
     try {
@@ -242,7 +244,9 @@ export class OdometerCaptureService {
       assertRealPhoto(buffer);
       await assertSafeUpload(buffer, type.mime, { audit: this.audit, module: 'ODOMETER' });
       const name = `${crypto.randomUUID()}.${type.ext}`;
-      fs.writeFileSync(path.join(this.dir(entity), name), stripPhotoMetadata(buffer, type.mime), { mode: 0o600 });
+      const dir = pending ? path.join(this.dir(entity), ODO_PENDING_DIR) : this.dir(entity);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o750 });
+      fs.writeFileSync(path.join(dir, name), stripPhotoMetadata(buffer, type.mime), { mode: 0o600 });
       return name;
     } catch {
       return null;

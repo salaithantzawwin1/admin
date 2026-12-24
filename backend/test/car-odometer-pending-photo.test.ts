@@ -63,6 +63,29 @@ function buildCarsService(prisma: any) {
   );
 }
 
+/** A JPEG the evidence guard accepts: SOI + APP0 + SOF0 (1280x720) + a COM
+ *  segment padding past the 10 KB floor + EOI. imageSize reads the SOF;
+ *  the metadata stripper walks segments and keeps the frame intact. */
+function fakeJpeg(width = 1280, height = 720, padTo = 16 * 1024): Buffer {
+  const seg = (marker: number, payload: Buffer) => {
+    const len = payload.length + 2;
+    const head = Buffer.from([0xff, marker, (len >> 8) & 0xff, len & 0xff]);
+    return Buffer.concat([head, payload]);
+  };
+  const app0 = seg(0xe0, Buffer.from('JFIF\0\x01\x01\x00\x01\x00\x01\x00\x00', 'binary'));
+  const sofPayload = Buffer.alloc(15);
+  sofPayload[0] = 8; // precision
+  sofPayload.writeUInt16BE(height, 1);
+  sofPayload.writeUInt16BE(width, 3);
+  sofPayload[5] = 3; // components
+  Buffer.from([1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]).copy(sofPayload, 6);
+  const sof0 = seg(0xc0, sofPayload);
+  const base = Buffer.concat([Buffer.from([0xff, 0xd8]), app0, sof0]);
+  const room = padTo - base.length - 4;
+  const com = room > 4 ? seg(0xfe, Buffer.alloc(room - 4, 0x61)) : Buffer.alloc(0);
+  return Buffer.concat([base, com, Buffer.from([0xff, 0xd9])]);
+}
+
 function panelSrc(rel: string): string {
   const candidates = [
     process.env.FRONTEND_SRC,
@@ -127,28 +150,6 @@ function panelSrc(rel: string): string {
       const pendDir = path.join(root, 'odometer', 'pending');
       fs.mkdirSync(pendDir, { recursive: true });
       const pendName = '377b2789-b4ba-4e90-8228-fce86731ad98.jpg';
-      // A JPEG the evidence guard accepts: SOI + APP0 + SOF0 (1280x720) + a COM
-      // segment padding past the 10 KB floor + EOI. imageSize reads the SOF;
-      // the metadata stripper walks segments and keeps the frame intact.
-      function fakeJpeg(width = 1280, height = 720, padTo = 16 * 1024): Buffer {
-        const seg = (marker: number, payload: Buffer) => {
-          const len = payload.length + 2;
-          const head = Buffer.from([0xff, marker, (len >> 8) & 0xff, len & 0xff]);
-          return Buffer.concat([head, payload]);
-        };
-        const app0 = seg(0xe0, Buffer.from('JFIF\0\x01\x01\x00\x01\x00\x01\x00\x00', 'binary'));
-        const sofPayload = Buffer.alloc(15);
-        sofPayload[0] = 8; // precision
-        sofPayload.writeUInt16BE(height, 1);
-        sofPayload.writeUInt16BE(width, 3);
-        sofPayload[5] = 3; // components
-        Buffer.from([1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]).copy(sofPayload, 6);
-        const sof0 = seg(0xc0, sofPayload);
-        const base = Buffer.concat([Buffer.from([0xff, 0xd8]), app0, sof0]);
-        const room = padTo - base.length - 4;
-        const com = room > 4 ? seg(0xfe, Buffer.alloc(room - 4, 0x61)) : Buffer.alloc(0);
-        return Buffer.concat([base, com, Buffer.from([0xff, 0xd9])]);
-      }
       const png = fakeJpeg();
       assert.ok(png.length >= 10 * 1024, 'fake jpeg passes the size floor');
       fs.writeFileSync(path.join(pendDir, pendName), png);
@@ -202,6 +203,123 @@ function panelSrc(rel: string): string {
       assert.strictEqual(res.km, 342512);
       assert.ok(row.endOdoPhoto && row.endOdoPhoto !== pendName, 'a stored copy of the pending photo');
       assert.ok(fs.existsSync(path.join(root, 'odometer', row.endOdoPhoto)), 'stored photo on disk');
+    } finally {
+      if (prevUpload === undefined) delete process.env.UPLOAD_PATH; else process.env.UPLOAD_PATH = prevUpload;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await test('web refusal with a valid photo stores it in odometer/pending, serves it, and reuse clears it', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-odo-reject-'));
+    const prevUpload = process.env.UPLOAD_PATH;
+    process.env.UPLOAD_PATH = root;
+    try {
+      const assignmentId = 'b7fe4305-e9fe-49d8-9af5-a01d473197d6';
+      const requestId = '57470b05-3d42-4b89-8dd0-4c843d116742';
+      const startPhoto = '5b8e27c0-29a0-45e7-b114-533de7b2ddaf.jpg';
+      const row: any = {
+        id: assignmentId,
+        requestId,
+        vehicleId: 'veh-1',
+        startOdoKm: 342423,
+        endOdoKm: null,
+        startOdoPhoto: startPhoto,
+        endOdoPhoto: null,
+        pendingOdoStage: null,
+        pendingOdoPhoto: null,
+        pendingOdoFileId: null,
+        pendingOdoKm: null,
+        pendingOdoAt: null,
+        driverArrivedAt: new Date(),
+        driverBackAtOfficeAt: null,
+        releasedAt: null,
+        vehicle: { id: 'veh-1', vehicleNo: 'YGN-0036', currentMileage: 342423 },
+        request: { id: requestId, docNumber: 'CAR-202612-0036' },
+        carRequest: { sharedTripId: null },
+      };
+      const prisma: any = {
+        carAssignment: {
+          findUnique: async ({ where }: any) => (where.id === assignmentId ? { ...row } : null),
+          findFirst: async () => null,
+          findMany: async () => [],
+          count: async () => 0,
+          update: async ({ data }: any) => { Object.assign(row, data); return row; },
+        },
+        carTrip: { upsert: async () => ({}), findUnique: async () => null },
+        vehicle: { update: async () => ({}) },
+        $transaction: async (fn: any) => fn(prisma),
+      };
+      const svc: any = buildCarsService(prisma);
+      svc.findByRequest = async () => ({});
+      const validJpeg = fakeJpeg();
+
+      // below-departure refusal keeps the valid photo in odometer/pending/
+      await assert.rejects(
+        () => svc.captureOdometer(assignmentId, { stage: 'BACK', km: 342329 }, { buffer: validJpeg, size: validJpeg.length }, { userId: 'u1', username: 'admin1' }),
+        /cannot be less than the departure/,
+      );
+      assert.strictEqual(row.pendingOdoStage, 'BACK');
+      assert.match(row.pendingOdoPhoto, /^[0-9a-f-]{36}\.jpg$/);
+      const pendingPath = path.join(root, 'odometer', 'pending', row.pendingOdoPhoto);
+      assert.ok(fs.existsSync(pendingPath), 'rejected photo is in odometer/pending/ (the PENDING route folder)');
+      assert.strictEqual(fs.existsSync(path.join(root, 'odometer', row.pendingOdoPhoto)), false, 'not in the saved-reading root');
+
+      // Administration can view it through the same PENDING endpoint the panel uses
+      const got = await svc.odometerPhoto(assignmentId, 'PENDING', { userId: 'u1', username: 'admin' });
+      assert.strictEqual(got.filePath, pendingPath);
+      assert.strictEqual(got.mime, 'image/jpeg');
+
+      // recording the true number without uploading reuses it and clears the pending state
+      const res = await svc.captureOdometer(assignmentId, { stage: 'BACK', km: 342512 }, undefined, { userId: 'u1', username: 'admin1' });
+      assert.strictEqual(res.km, 342512);
+      assert.ok(row.endOdoPhoto && fs.existsSync(path.join(root, 'odometer', row.endOdoPhoto)));
+      assert.strictEqual(row.pendingOdoStage, null, 'pending stage cleared after save');
+      assert.strictEqual(row.pendingOdoPhoto, null, 'pending photo cleared after save');
+      assert.strictEqual(row.pendingOdoKm, null, 'pending km cleared after save');
+      assert.strictEqual(fs.existsSync(pendingPath), false, 'pending file removed after save');
+    } finally {
+      if (prevUpload === undefined) delete process.env.UPLOAD_PATH; else process.env.UPLOAD_PATH = prevUpload;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await test('legacy rejected photo in odometer root is still served and reusable', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ams-odo-legacy-'));
+    const prevUpload = process.env.UPLOAD_PATH;
+    process.env.UPLOAD_PATH = root;
+    try {
+      const assignmentId = 'c7fe4305-e9fe-49d8-9af5-a01d473197d7';
+      const name = '6b8e27c0-29a0-45e7-b114-533de7b2ddaf.jpg';
+      fs.mkdirSync(path.join(root, 'odometer'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'odometer', name), fakeJpeg());
+      const row: any = {
+        id: assignmentId, requestId: 'r-1', vehicleId: 'v-1',
+        startOdoKm: 100, endOdoKm: null, startOdoPhoto: null, endOdoPhoto: null,
+        pendingOdoStage: 'BACK', pendingOdoPhoto: name, pendingOdoKm: 90, pendingOdoAt: new Date(),
+        driverArrivedAt: new Date(), driverBackAtOfficeAt: null, releasedAt: null,
+        vehicle: { id: 'v-1', vehicleNo: 'T', currentMileage: 100 },
+        request: { id: 'r-1', docNumber: 'X' }, carRequest: { sharedTripId: null },
+      };
+      const prisma: any = {
+        carAssignment: {
+          findUnique: async () => ({ ...row }),
+          findFirst: async () => null, findMany: async () => [], count: async () => 0,
+          update: async ({ data }: any) => { Object.assign(row, data); return row; },
+        },
+        carTrip: { upsert: async () => ({}), findUnique: async () => null },
+        vehicle: { update: async () => ({}) },
+        $transaction: async (fn: any) => fn(prisma),
+      };
+      const svc: any = buildCarsService(prisma);
+      svc.findByRequest = async () => ({});
+      const got = await svc.odometerPhoto(assignmentId, 'PENDING', { userId: 'u1', username: 'admin' });
+      assert.strictEqual(got.filePath, path.join(root, 'odometer', name));
+
+      const res = await svc.captureOdometer(assignmentId, { stage: 'BACK', km: 150 }, undefined, { userId: 'u1', username: 'admin1' });
+      assert.strictEqual(res.km, 150);
+      assert.ok(row.endOdoPhoto && fs.existsSync(path.join(root, 'odometer', row.endOdoPhoto)), 'legacy pending photo reused');
+      assert.strictEqual(row.pendingOdoStage, null, 'pending stage cleared after save');
+      assert.strictEqual(row.pendingOdoPhoto, null, 'pending photo cleared after save');
     } finally {
       if (prevUpload === undefined) delete process.env.UPLOAD_PATH; else process.env.UPLOAD_PATH = prevUpload;
       fs.rmSync(root, { recursive: true, force: true });
