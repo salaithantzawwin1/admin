@@ -147,7 +147,7 @@ function buildCars(assignmentOver: Row = {}, opts: { status?: string; assignment
   });
 
   await test('destination-only edit repaints a live driver card in place', async () => {
-    const { svc, repaints } = buildCars();
+    const { svc, updates, repaints } = buildCars();
     const res = await svc.adminEditCarRequest(
       'r-1',
       { destination: 'New Place' },
@@ -155,6 +155,36 @@ function buildCars(assignmentOver: Row = {}, opts: { status?: string; assignment
     );
     assert.strictEqual(res.changed, 1, 'one field changed');
     assert.deepStrictEqual(repaints, [{ id: ASSIGN_ID, editInPlace: true }], 'driver card repainted in place');
+    assert.strictEqual(updates.length, 0, 'assignment stage/odometer fields are not touched');
+  });
+
+  await test('admin edit leaves driver stage and odometer fields untouched', async () => {
+    const noted = new Date('2026-12-24T00:45:00Z');
+    const arrived = new Date('2026-12-24T01:05:00Z');
+    const pendingAt = new Date('2026-12-24T01:10:00Z');
+    const { svc, updates, assignment } = buildCars({
+      driverNotedAt: noted,
+      driverArrivedAt: arrived,
+      startOdoKm: 30150,
+      startOdoPhoto: 'start.jpg',
+      pendingOdoStage: 'READY',
+      pendingOdoKm: 30150,
+      pendingOdoAt: pendingAt,
+    });
+    await svc.adminEditCarRequest(
+      'r-1',
+      { destination: 'New Place', purpose: 'New Purpose', passengers: 4, tripInstruction: 'New instruction' },
+      { userId: 'adm-1', username: 'admin' },
+    );
+    assert.strictEqual(updates.length, 1);
+    assert.deepStrictEqual(Object.keys(updates[0].data), ['tripInstruction'], 'only the instruction is written to the assignment');
+    assert.strictEqual(assignment.driverNotedAt, noted, 'Noted stamp stays');
+    assert.strictEqual(assignment.driverArrivedAt, arrived, 'Ready stamp stays');
+    assert.strictEqual(assignment.startOdoKm, 30150, 'start odometer stays');
+    assert.strictEqual(assignment.startOdoPhoto, 'start.jpg', 'start photo stays');
+    assert.strictEqual(assignment.pendingOdoStage, 'READY', 'pending odometer stage stays');
+    assert.strictEqual(assignment.pendingOdoKm, 30150, 'pending odometer number stays');
+    assert.strictEqual(assignment.pendingOdoAt, pendingAt, 'pending odometer timestamp stays');
   });
 
   await test('purpose-only edit repaints a live driver card in place', async () => {

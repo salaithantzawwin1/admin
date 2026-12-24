@@ -63,27 +63,46 @@ function baseRow(over: Row = {}): Row {
   };
 }
 
+function project(value: any, select: any): any {
+  if (value == null || !select || select === true) return value;
+  const out: Row = {};
+  for (const key of Object.keys(select)) {
+    const rule = select[key];
+    if (!rule) continue;
+    if (rule === true) out[key] = value[key];
+    else if (rule && typeof rule === 'object' && rule.select) out[key] = project(value[key], rule.select);
+    else out[key] = value[key];
+  }
+  return out;
+}
+
 function build(row: Row = baseRow(), opts: { recent?: boolean } = {}) {
   const stamps: Array<{ id: string; patch: Row; action: string }> = [];
+  const sharedTripId = row.carRequest?.sharedTripId ?? null;
   const audits: Row[] = [];
   const calls: Row[] = [];
   const freed: string[] = [];
   const completed: string[] = [];
   const marks: string[] = [];
   const prisma: any = {
+    requestDocument: { findMany: async () => row.sharedRiderRows ?? [] },
     carAssignment: {
-      findUnique: async () => row,
+      findUnique: async (args: any) => {
+        if (args?.include?.carRequest?.select) {
+          return {
+            ...row,
+            carRequest: project(row.carRequest, args.include.carRequest.select),
+            request: project(row.request, args.include.request?.select),
+          };
+        }
+        if (args?.select?.carRequest?.select?.sharedTripId) {
+          return { ...row, carRequest: { ...(row.carRequest ?? {}), sharedTripId } };
+        }
+        return row;
+      },
       findMany: async () => [],
       update: async (args: any) => {
         Object.assign(row, args.data);
-        const carSelect = args.include?.carRequest?.select;
-        if (row.carRequest && carSelect) {
-          const projected: Row = {};
-          for (const key of Object.keys(carSelect)) {
-            if (carSelect[key] && key in row.carRequest) projected[key] = row.carRequest[key];
-          }
-          row.carRequest = projected;
-        }
         if (args.data?.driverArrivedAt || args.data?.driverBackAtOfficeAt || args.data?.driverNotedAt) {
           stamps.push({
             id: args.where.id,
@@ -91,7 +110,8 @@ function build(row: Row = baseRow(), opts: { recent?: boolean } = {}) {
             action: args.data.driverBackAtOfficeAt ? 'returned' : args.data.driverArrivedAt ? 'arrived' : 'noted',
           });
         }
-        return row;
+        const carSelect = args.include?.carRequest?.select;
+        return row.carRequest && carSelect ? { ...row, carRequest: project(row.carRequest, carSelect) } : row;
       },
     },
     vehicle: { update: async (args: any) => { freed.push(args.where.id); return {}; } },
@@ -267,26 +287,112 @@ async function main() {
     assert.match(h.toast(), /odometer/);
   });
 
-  await test('stage repaint keeps passengers and special request from the car request', async () => {
-    const row = baseRow({
-      driverNotedAt: null,
-      carRequest: {
-        destination: 'Head Office',
-        pickupLocation: 'Gate 1',
-        startDate: new Date('2026-12-24T01:00:00Z'),
-        endDate: new Date('2026-12-24T02:00:00Z'),
-        timeSlot: 'AM',
-        purpose: 'Meeting',
-        passengers: 4,
-        specialRequest: 'Wait and call requester',
-      },
-    });
-    const h = build(row);
-    await dispatchUpdate(h.svc, callbackUpdate(CHAT, `noted:${ASSIGN}`, 'cb-noted-passengers', 777));
+  const fullCardRow = (over: Row = {}): Row => baseRow({
+    telegramMessageId: '555',
+    tripInstruction: 'Audit Trip Instruction',
+    estimatedReturnAt: new Date('2026-12-24T04:30:00Z'),
+    vehicle: { id: 'v-1', vehicleNo: 'YGN-9012', brandModel: 'Toyota Hiace' },
+    carRequest: {
+      destination: 'Audit Destination',
+      pickupLocation: 'Audit Pickup',
+      startDate: new Date('2026-12-24T01:00:00Z'),
+      endDate: new Date('2026-12-24T03:00:00Z'),
+      timeSlot: 'CUSTOM_HOURS',
+      purpose: 'Audit Purpose',
+      passengers: 4,
+      specialRequest: 'Wait and call requester',
+      sharedTripId: '00000000-0000-4000-8000-000000000001',
+    },
+    request: {
+      id: 'r-1',
+      docNumber: 'CAR-202612-AUDIT',
+      requesterId: 'rq-1',
+      requester: { fullName: 'Daw Requester', telegramChatId: null, employee: { phone: '09-123456789' } },
+    },
+    sharedRiderRows: [{ docNumber: 'CAR-202612-PEER', carRequest: { destination: 'Peer Place' }, requester: { fullName: 'Peer Rider' } }],
+    ...over,
+  });
+
+  const assertAllCardFields = (text: string, label: string, exclude: string[] = []) => {
+    const fields: Array<[string, string]> = [
+      ['CAR-202612-AUDIT', 'doc number'],
+      ['Toyota Hiace · YGN-9012', 'vehicle'],
+      ['07:30 – 09:30', 'trip window'],
+      ['(CUSTOM_HOURS)', 'time slot'],
+      ['📍 ကားထွက်မည့်နေရာ: Audit Pickup', 'pickup'],
+      ['🗺 သွားရမည့်နေရာ: Audit Destination', 'destination'],
+      ['👥 လူဦးရေ: 4', 'passengers'],
+      ['👤 တောင်းခံသူ: Daw Requester (09-123456789)', 'requester + phone'],
+      ['📝 Audit Purpose', 'purpose'],
+      ['🧭 ခရီးစဉ် ညွှန်ကြားချက်: Audit Trip Instruction', 'trip instruction'],
+      ['⏰ ခန့်မှန်း ပြန်ရောက်ချိန်: 11:00 (24 Dec 2026)', 'ETA'],
+      ['⭐ အထူး ညွှန်ကြားချက်: Wait and call requester', 'special request'],
+      ['🧑‍🤝‍🧑 ခရီးစဉ် မျှဝေ', 'shared rider heading'],
+      ['• CAR-202612-PEER — Peer Place · Peer Rider', 'shared rider'],
+      ['📌', 'guide'],
+      ['မြေပုံတွင် ကြည့်ရန်', 'map link label'],
+      ['Audit%20Pickup%20to%20Audit%20Destination', 'map link'],
+    ];
+    for (const [needle, name] of fields) {
+      if (exclude.includes(name)) continue;
+      assert.ok(text.includes(needle), `${label} keeps ${name}`);
+    }
+  };
+
+  await test('admin edit repaint keeps every card field and the Noted prompt before Noted', async () => {
+    const h = build(fullCardRow());
+    await h.svc.sendAssignment(ASSIGN, true);
+    const edit = h.calls.find((c) => c.method === 'editMessageText');
+    assert.ok(edit, 'admin edit repaints the driver card in place');
+    const text = String(edit.payload?.text ?? '');
+    assertAllCardFields(text, 'admin edit repaint');
+    assert.match(text, /"✓ Noted" ကို နှိပ်ပါ။/, 'admin edit repaint keeps the Noted prompt before Noted');
+    const kb = JSON.stringify(edit.payload?.reply_markup ?? {});
+    assert.ok(kb.includes(`noted:${ASSIGN}`) && kb.includes(`arrived:${ASSIGN}`) && kb.includes(`returned:${ASSIGN}`), 'all three stage buttons stay active');
+  });
+
+  await test('stage repaint keeps every card field and stage state after Noted', async () => {
+    const h = build(fullCardRow({ driverNotedAt: null }));
+    await dispatchUpdate(h.svc, callbackUpdate(CHAT, `noted:${ASSIGN}`, 'cb-noted-audit', 555));
     const edit = h.calls.find((c) => c.method === 'editMessageText');
     assert.ok(edit, 'Noted repaints the driver card');
-    assert.match(String(edit.payload?.text ?? ''), /လူဦးရေ: 4/, 'repainted card keeps the passenger count');
-    assert.match(String(edit.payload?.text ?? ''), /အထူး ညွှန်ကြားချက်: Wait and call requester/, 'repainted card keeps the special request');
+    const text = String(edit.payload?.text ?? '');
+    assertAllCardFields(text, 'stage repaint');
+    assert.ok(text.includes('လက်ခံပြီး'), 'stage repaint keeps the Noted stage line');
+    assert.ok(!text.includes('"✓ Noted" ကို နှိပ်ပါ။'), 'Noted prompt is replaced by the stage line');
+    const buttons = (edit.payload?.reply_markup?.inline_keyboard ?? []).flat();
+    const notedBtn: any = buttons.find((b: any) => String(b?.text ?? '').includes('Noted'));
+    const readyBtn: any = buttons.find((b: any) => String(b?.text ?? '').includes('Ready'));
+    const backBtn: any = buttons.find((b: any) => String(b?.text ?? '').includes('Back at Office'));
+    assert.ok(notedBtn && notedBtn.callback_data === 'noop', 'Noted button is marked done');
+    assert.ok(readyBtn && readyBtn.callback_data === `arrived:${ASSIGN}`, 'Ready button stays active');
+    assert.ok(backBtn && backBtn.callback_data === `returned:${ASSIGN}`, 'Back at Office button stays active');
+  });
+
+  await test('admin edit repaint after Noted shows the stage line, not the Noted prompt', async () => {
+    const h = build(fullCardRow({ driverNotedAt: new Date('2026-12-24T00:45:00Z') }));
+    await h.svc.sendAssignment(ASSIGN, true);
+    const edit = h.calls.find((c) => c.method === 'editMessageText');
+    assert.ok(edit, 'admin edit repaints the driver card in place');
+    const text = String(edit.payload?.text ?? '');
+    assertAllCardFields(text, 'admin edit repaint after Noted');
+    assert.ok(text.includes('လက်ခံပြီး'), 'the Noted stage line is shown');
+    assert.ok(!text.includes('"✓ Noted" ကို နှိပ်ပါ။'), 'the Noted prompt is not shown after Noted');
+    const buttons = (edit.payload?.reply_markup?.inline_keyboard ?? []).flat();
+    const notedBtn: any = buttons.find((b: any) => String(b?.text ?? '').includes('Noted'));
+    assert.ok(notedBtn && notedBtn.callback_data === 'noop', 'Noted button is marked done');
+  });
+
+  await test('a cancelled card before Noted keeps every field and does not ask for Noted', async () => {
+    const h = build(fullCardRow({ driverNotedAt: null }));
+    const ok = await h.svc.closeCancelledCard(h.row, 'CAR-202612-AUDIT', 'Administration');
+    assert.strictEqual(ok, true, 'cancelled card edited in place');
+    const edit = h.calls.find((c) => c.method === 'editMessageText');
+    assert.ok(edit, 'cancelled card is edited');
+    const text = String(edit.payload?.text ?? '');
+    assertAllCardFields(text, 'cancelled card', ['shared rider heading', 'shared rider']);
+    assert.ok(!text.includes('"✓ Noted" ကို နှိပ်ပါ။'), 'cancelled card does not ask for Noted');
+    assert.deepStrictEqual(edit.payload?.reply_markup, { inline_keyboard: [] }, 'buttons removed');
   });
 
   await test('the admin override is audit-logged as an override', async () => {

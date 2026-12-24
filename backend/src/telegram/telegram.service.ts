@@ -4464,7 +4464,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const chatId = a.driver?.telegramChatId;
     if (!a.telegramMessageId || !chatId) return false;
     const tpl = await this.driverTemplates();
-    const body = buildAssignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, null, tpl);
+    const body = buildAssignmentBody(a, { noted: a.driverNotedAt, arrived: a.driverArrivedAt, back: a.driverBackAtOfficeAt }, null, tpl, { hideNotedPrompt: true });
     const banner =
       fillTemplate(tpl.cardCancelledBanner, { docNumber: escapeHtml(docNumber) }) + '\n' +
       fillTemplate(tpl.cardCancelledBy, { byWhom, commentPart: comment ? ` — ${escapeHtml(comment)}` : '' }) + '\n' +
@@ -5583,6 +5583,7 @@ export function buildAssignmentBody(
     stages?: { noted?: Date | null; arrived?: Date | null; back?: Date | null } | null,
     sharedRiders?: { docNumber: string; destination: string; requester: { fullName: string } }[] | null,
     tpl?: DriverTemplates | null,
+    opts?: { hideNotedPrompt?: boolean },
   ): string {
     const cr = a.carRequest;
     if (!cr) return escapeHtml(fillTemplate((tpl?.cardTitle) ?? DEFAULT_DRIVER_TEMPLATES.cardTitle, { doc: a.request.docNumber, destination: '' }));
@@ -5626,11 +5627,13 @@ export function buildAssignmentBody(
       'ဓာတ်ပုံနဲ့ ဂဏန်း နှစ်ခုလုံး ပြီးမှ အဆင့် မှတ်တမ်းတင်မည်။ ' +
       'မနှိပ်ဘဲထားခဲ့ရင် window ကုန်ပြီး မကြာမီ အလိုအလျောက် ပိတ်သွားမည်။</i>';
     const cardGuide = tpl ? `<i>${escapeHtml(tpl.cardGuide)}</i>` : guide;
-    if (stages) {
+    if (stages && (stages.noted || stages.arrived || stages.back)) {
       if (stages.noted) lines.push(fillTemplate((tpl?.cardStageNoted) ?? DEFAULT_DRIVER_TEMPLATES.cardStageNoted, { time: fmtTime(stages.noted) }));
       if (stages.arrived) lines.push(fillTemplate((tpl?.cardStageReady) ?? DEFAULT_DRIVER_TEMPLATES.cardStageReady, { time: fmtTime(stages.arrived) }));
       if (stages.back) lines.push(fillTemplate((tpl?.cardStageBack) ?? DEFAULT_DRIVER_TEMPLATES.cardStageBack, { time: fmtTime(stages.back) }));
       lines.push('', cardGuide);
+    } else if (opts?.hideNotedPrompt) {
+      lines.push(cardGuide);
     } else {
       lines.push(tpl ? escapeHtml(tpl.cardNotedPrompt) : 'ခရီးစဉ်ကို လက်ခံကြောင်း သိရအောင် "✓ Noted" ကို နှိပ်ပါ။', '', cardGuide);
     }
