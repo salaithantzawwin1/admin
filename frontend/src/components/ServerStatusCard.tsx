@@ -15,24 +15,15 @@ interface ServerStats {
   diskTotal: number;
 }
 
-/** CPU: green below 65%, amber 65–84%, red 85%+. */
-function cpuColor(pct: number): string {
+/**
+ * Bar colours: amber from 65%, red from 85%; below 65% CPU is green,
+ * memory is indigo and disk stays red (its low-usage default).
+ */
+function barColor(pct: number, kind: 'cpu' | 'mem' | 'disk'): string {
   if (pct >= 85) return '#ef4444';
   if (pct >= 65) return '#f59e0b';
-  return '#10b981';
-}
-
-/** RAM: indigo below 65%, amber 65–84%, red 85%+. */
-function ramColor(pct: number): string {
-  if (pct >= 85) return '#ef4444';
-  if (pct >= 65) return '#f59e0b';
-  return '#6366f1';
-}
-
-/** Disk: red by default, amber from 65%, red again at 85%+. */
-function diskColor(pct: number): string {
-  if (pct >= 85) return '#ef4444';
-  if (pct >= 65) return '#f59e0b';
+  if (kind === 'cpu') return '#10b981';
+  if (kind === 'mem') return '#6366f1';
   return '#ef4444';
 }
 
@@ -105,7 +96,7 @@ export function ServerStatusCard() {
   }, []);
 
   return (
-    <Card className="p-4 h-full">
+    <Card className="p-4">
       <div className="flex items-center justify-between gap-2">
         <div className="text-[13px] font-bold text-gray-800 flex items-center gap-1 min-w-0">
           <span>🖥️</span>
@@ -122,22 +113,22 @@ export function ServerStatusCard() {
       <div className="mt-3 space-y-2.5">
         <UsageRow
           label="CPU Usage"
-          pct={stats ? stats.cpu : null}
-          color={cpuColor(stats?.cpu ?? 0)}
+          pct={stats?.cpu ?? null}
+          color={barColor(stats?.cpu ?? 0, 'cpu')}
           subLeft={stats ? `${stats.cores} cores` : '—'}
           subRight={stats ? `load ${stats.load}` : '—'}
         />
         <UsageRow
           label="Memory Usage"
-          pct={stats ? stats.mem : null}
-          color={ramColor(stats?.mem ?? 0)}
+          pct={stats?.mem ?? null}
+          color={barColor(stats?.mem ?? 0, 'mem')}
           subLeft={stats ? `${stats.memUsed} GB used` : '—'}
           subRight={stats ? `${stats.memTotal} GB total` : '—'}
         />
         <UsageRow
           label="Disk Usage (/)"
-          pct={stats ? stats.disk : null}
-          color={diskColor(stats?.disk ?? 0)}
+          pct={stats?.disk ?? null}
+          color={barColor(stats?.disk ?? 0, 'disk')}
           subLeft={stats ? `${stats.diskUsed} GB used` : '—'}
           subRight={stats ? `${stats.diskTotal} GB total` : '—'}
         />

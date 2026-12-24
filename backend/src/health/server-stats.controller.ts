@@ -7,6 +7,12 @@ import { Roles } from '../auth/roles.decorator';
 
 const GB = 1024 ** 3;
 
+/** Integer percentage of part/whole, clamped to 0–100 (0 when whole is empty). */
+function percent(part: number, whole: number): number {
+  if (!(whole > 0)) return 0;
+  return Math.max(0, Math.min(100, Math.round((part / whole) * 100)));
+}
+
 /** Aggregate CPU tick counters across every logical core. */
 function cpuSnapshot(): { idle: number; total: number } {
   let idle = 0;
@@ -19,7 +25,7 @@ function cpuSnapshot(): { idle: number; total: number } {
 }
 
 /**
- * "Used" RAM the way `free`/psutil count it: total minus MemAvailable on Linux
+ * "Used" RAM the way `free` counts it: total minus MemAvailable on Linux
  * (buffers/cache are reclaimable), falling back to free memory elsewhere.
  */
 function memUsedBytes(total: number): number {
@@ -44,41 +50,36 @@ export class ServerStatsController {
   @Get()
   async stats() {
     try {
-      // CPU usage sampled over 0.5 s (same window as psutil.cpu_percent(interval=0.5))
+      // CPU usage over a 0.5 s window
       const first = cpuSnapshot();
       await new Promise((resolve) => setTimeout(resolve, 500));
       const second = cpuSnapshot();
-      const deltaTotal = second.total - first.total;
-      const deltaIdle = second.idle - first.idle;
-      const cpu = deltaTotal > 0
-        ? Math.max(0, Math.min(100, Math.round((1 - deltaIdle / deltaTotal) * 100)))
-        : 0;
+      const cpu = percent(
+        second.total - first.total - (second.idle - first.idle),
+        second.total - first.total,
+      );
 
       // Memory
-      const memTotalBytes = os.totalmem();
-      const memUsed = Math.max(0, memUsedBytes(memTotalBytes));
-      const mem = Math.max(0, Math.min(100, Math.round((memUsed / memTotalBytes) * 100)));
+      const memTotalB = os.totalmem();
+      const memUsedB = Math.max(0, memUsedBytes(memTotalB));
 
       // Disk "/" — statfs of the filesystem the backend process sees.
       // (Inside Docker this is the container's overlay on the host disk.)
       const st = fs.statfsSync('/');
-      const diskTotalBytes = st.blocks * st.bsize;
-      const diskUsedBytes = (st.blocks - st.bfree) * st.bsize;
-      const diskAvailBytes = st.bavail * st.bsize;
-      const disk = diskUsedBytes + diskAvailBytes > 0
-        ? Math.max(0, Math.min(100, Math.round((diskUsedBytes / (diskUsedBytes + diskAvailBytes)) * 100)))
-        : 0;
+      const diskTotalB = st.blocks * st.bsize;
+      const diskUsedB = (st.blocks - st.bfree) * st.bsize;
+      const diskAvailB = st.bavail * st.bsize;
 
       return {
         cpu,
         cores: os.cpus().length,
         load: os.loadavg()[0].toFixed(2),
-        mem,
-        memUsed: (memUsed / GB).toFixed(1),
-        memTotal: Math.round(memTotalBytes / GB),
-        disk,
-        diskUsed: Math.round(diskUsedBytes / GB),
-        diskTotal: Math.round(diskTotalBytes / GB),
+        mem: percent(memUsedB, memTotalB),
+        memUsed: (memUsedB / GB).toFixed(1),
+        memTotal: Math.round(memTotalB / GB),
+        disk: percent(diskUsedB, diskUsedB + diskAvailB),
+        diskUsed: Math.round(diskUsedB / GB),
+        diskTotal: Math.round(diskTotalB / GB),
       };
     } catch (err) {
       throw new HttpException(
