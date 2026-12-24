@@ -931,7 +931,7 @@ const { pruneOrphanSharedGroups, renormalizeVehicleStatuses } = require('../src/
   });
 
   // ------------------------------------------------- 7) releaseExpired auto-close rules (729dc02)
-  const mkReleasePrisma = (rows: any[]) => {
+  const mkReleasePrisma = (rows: any[], peers: any[] = []) => {
     const ops: Array<[string, any]> = [];
     let capturedWhere: any = null;
     const prisma: any = {
@@ -939,6 +939,7 @@ const { pruneOrphanSharedGroups, renormalizeVehicleStatuses } = require('../src/
         findMany: async ({ where }: any) => {
           // the janitor's "who else holds this car?" query filters by id: { not }
           if (where?.id) return rows.filter((r) => r.id !== where.id.not && r.releasedAt === null && r.driverBackAtOfficeAt === null);
+          if (where?.requestId?.not) return peers.filter((r) => r.requestId !== where.requestId.not);
           capturedWhere = where;
           return rows;
         },
@@ -1030,6 +1031,32 @@ const { pruneOrphanSharedGroups, renormalizeVehicleStatuses } = require('../src/
     const t = mkReleasePrisma([mkRow({ id: 'a-fail' })]);
     await mkRelSvc(t.prisma, { retractOpenDriverLegCards: async () => { throw new Error('telegram down'); } }).releaseExpired();
     assert.ok(t.ops.some((o) => o[0] === 'requestDocument.update' && o[1].status === 'COMPLETED'));
+  });
+
+  await test('releaseExpired: shared-trip member closed with its group retracts its leg cards', async () => {
+    const row = mkRow({
+      id: 'a-shared',
+      request: { docNumber: 'CAR-202609-0999', requesterId: 'u1', carRequest: { endDate: new Date(Date.now() - 3600 * 1000), sharedTripId: 'g1' } },
+    });
+    const peer = { id: 'a-peer', requestId: 'r-peer', releasedAt: new Date(), driverBackAtOfficeAt: new Date(), driverNotedAt: new Date(), driverArrivedAt: null, request: { docNumber: 'CAR-202609-0998' } };
+    const t = mkReleasePrisma([row], [peer]);
+    const retractCalls: string[] = [];
+    await mkRelSvc(t.prisma, { retractOpenDriverLegCards: async (id: string) => { retractCalls.push(id); } }).releaseExpired();
+    assert.deepStrictEqual(retractCalls, ['a-shared']);
+    assert.ok(t.ops.some((o) => o[0] === 'requestDocument.update' && o[1].status === 'COMPLETED'));
+  });
+
+  await test('releaseExpired: shared-trip member with a partner still riding keeps its cards', async () => {
+    const row = mkRow({
+      id: 'a-shared-live',
+      request: { docNumber: 'CAR-202609-0999', requesterId: 'u1', carRequest: { endDate: new Date(Date.now() - 3600 * 1000), sharedTripId: 'g1' } },
+    });
+    const peer = { id: 'a-peer', requestId: 'r-peer', releasedAt: null, driverBackAtOfficeAt: null, driverNotedAt: null, driverArrivedAt: null, request: { docNumber: 'CAR-202609-0998' } };
+    const t = mkReleasePrisma([row], [peer]);
+    const retractCalls: string[] = [];
+    await mkRelSvc(t.prisma, { retractOpenDriverLegCards: async (id: string) => { retractCalls.push(id); } }).releaseExpired();
+    assert.deepStrictEqual(retractCalls, [], 'partner still riding: no retract');
+    assert.ok(!t.ops.some((o) => o[0] === 'requestDocument.update'), 'partner still riding: member stays live');
   });
 
     assert.ok(overdue.some((o: any) => o.estimatedReturnAt?.lt instanceof Date), 'an expired ETA is targeted');

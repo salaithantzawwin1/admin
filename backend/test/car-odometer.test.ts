@@ -50,11 +50,11 @@ function assignment(over: Record<string, unknown> = {}) {
   };
 }
 
-function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?: any[]; syncError?: boolean } = {}) {
+function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?: any[]; syncError?: boolean; siblings?: any[] } = {}) {
   const updates: any[] = [];
   const audits: any[] = [];
   const ackCalls: any[] = [];
-  const syncCalls: Array<{ assignmentId: string; stage: string; km: number }> = [];
+  const syncCalls: Array<{ assignmentId: string; stage: string; km: number; opts?: any }> = [];
   const vehicleUpdates: any[] = [];
   const findFirstCalls: any[] = [];
   const prisma: any = {
@@ -68,7 +68,7 @@ function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?
         updates.push(args);
         return { ...(opts.row ?? assignment()), ...args.data };
       },
-      findMany: async () => opts.usageRows ?? [],
+      findMany: async (args?: any) => (args?.where?.id?.not ? (opts.siblings ?? []) : (opts.usageRows ?? [])),
     },
     carExpense: { findMany: async () => opts.fuelRows ?? [] },
     // option (b): captureOdometer() mirrors the reading onto the trip row
@@ -87,8 +87,8 @@ function build(opts: { row?: any; lastReturn?: any; usageRows?: any[]; fuelRows?
   const audit: any = { log: async (payload: any) => audits.push(payload) };
   const doneCalls: string[] = [];
   const telegram: any = {
-    syncLegCardsAfterCapture: async (assignmentId: string, stage: string, km: number) => {
-      syncCalls.push({ assignmentId, stage, km });
+    syncLegCardsAfterCapture: async (assignmentId: string, stage: string, km: number, callOpts?: any) => {
+      syncCalls.push({ assignmentId, stage, km, ...(callOpts ? { opts: callOpts } : {}) });
       if (opts.syncError) throw new Error('telegram down');
       return {};
     },
@@ -302,6 +302,48 @@ async function main() {
     assert.strictEqual(res.stamped, 'READY');
     assert.strictEqual(updates.length, 1);
     assert.strictEqual(syncCalls.length, 1);
+  });
+
+  await test('captureOdometer: a shared ride syncs the partner booking leg cards too', async () => {
+    const { svc, syncCalls } = build({
+      row: assignment({
+        carRequest: { sharedTripId: 'g1' },
+        endOdoPhoto: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jpg',
+      }),
+      siblings: [{ id: 'sibling-1', requestId: 'req-2', driverBackAtOfficeAt: null }],
+    });
+    await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'BACK', km: 45268 }, undefined, ACTOR);
+    assert.deepStrictEqual(syncCalls, [
+      { assignmentId: 'sibling-1', stage: 'BACK', km: 45268, opts: { requireExistingCard: true } },
+      { assignmentId: ASSIGNMENT_ID, stage: 'BACK', km: 45268 },
+    ]);
+  });
+
+  await test('captureOdometer: a Telegram driver capture on a shared ride syncs only the partner booking', async () => {
+    const { svc, syncCalls } = build({
+      row: assignment({
+        carRequest: { sharedTripId: 'g1' },
+        startOdoPhoto: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg',
+      }),
+      siblings: [{ id: 'sibling-1', requestId: 'req-2', driverBackAtOfficeAt: null }],
+    });
+    const res = await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'READY', km: 45210 }, undefined, { username: 'driver-telegram' });
+    assert.strictEqual(res.stamped, 'READY');
+    assert.deepStrictEqual(syncCalls, [
+      { assignmentId: 'sibling-1', stage: 'READY', km: 45210, opts: { requireExistingCard: true } },
+    ]);
+  });
+
+  await test('captureOdometer: a sibling sync failure does not undo the saved reading', async () => {
+    const { svc, syncCalls, updates } = build({
+      row: assignment({ carRequest: { sharedTripId: 'g1' }, endOdoPhoto: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jpg' }),
+      siblings: [{ id: 'sibling-1', requestId: 'req-2', driverBackAtOfficeAt: null }],
+      syncError: true,
+    });
+    const res = await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'BACK', km: 45268 }, undefined, ACTOR);
+    assert.strictEqual(res.stamped, 'BACK');
+    assert.strictEqual(syncCalls.length, 2, 'sibling sync and own hook both attempted');
+    assert.ok(updates.some((u) => u.where.id === 'sibling-1'), 'partner reading still saved');
   });
 
 

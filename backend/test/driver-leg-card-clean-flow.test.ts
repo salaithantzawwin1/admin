@@ -942,6 +942,66 @@ async function main() {
     assert.strictEqual(w.calls.filter((c) => c.method === 'deleteMessage').length, before, 'terminal row not retried');
   });
 
+  await test('auto-close before READY is saved retracts READY + BACK unsaved cards, inputs, reminders and pending capture; SAVED rows stay', async () => {
+    const w = createWorld();
+    const savedReady = w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT, messageId: 8630, state: 'SAVED' });
+    const openReady = w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT, messageId: 8631, state: 'ASK_VEHICLE' });
+    const savedBack = w.addTracker({ assignmentId: ASSIGN, legStage: 'BACK', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT, messageId: 8632, state: 'SAVED' });
+    const openBack = w.addTracker({ assignmentId: ASSIGN, legStage: 'BACK', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT, messageId: 8633, state: 'ASK_PHOTO' });
+    const readyInput = w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'INPUT', kind: 'USER', chatId: CHAT, messageId: 8634, state: 'PENDING' });
+    const backInput = w.addTracker({ assignmentId: ASSIGN, legStage: 'BACK', role: 'INPUT', kind: 'USER', chatId: CHAT, messageId: 8635, state: 'PENDING' });
+    const reminder = w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'REMINDER', kind: 'BOT', chatId: CHAT, messageId: 8636, state: 'ODO_PENDING', cleanupStatus: null });
+    w.row.pendingOdoStage = 'READY';
+    w.row.pendingOdoKm = 341860;
+    w.row.pendingOdoAt = new Date();
+    (w.svc as any).pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'READY' });
+    await w.svc.retractOpenDriverLegCards(ASSIGN);
+    for (const saved of [savedReady, savedBack]) {
+      assert.strictEqual(saved.state, 'SAVED', 'SAVED card keeps its state');
+      assert.strictEqual(saved.cleanupStatus, null, 'SAVED card stays visible');
+    }
+    assert.ok(!w.calls.some((c) => c.method === 'deleteMessage' && [8630, 8632].includes(Number(c.payload.message_id))), 'SAVED cards not deleted');
+    assert.strictEqual(openReady.state, 'UNDONE', 'unsaved READY card retracted');
+    assert.strictEqual(openReady.cleanupStatus, 'DELETED');
+    assert.strictEqual(openBack.state, 'UNDONE', 'unsaved BACK card retracted');
+    assert.strictEqual(openBack.cleanupStatus, 'DELETED');
+    assert.ok(w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === 8631), 'READY card message deleted');
+    assert.ok(w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === 8633), 'BACK card message deleted');
+    assert.strictEqual(readyInput.cleanupStatus, 'DELETED', 'READY input cleaned');
+    assert.strictEqual(backInput.cleanupStatus, 'DELETED', 'BACK input cleaned');
+    assert.strictEqual(reminder.cleanupStatus, 'DELETED', 'reminder cleaned');
+    assert.strictEqual((w.svc as any).pendingOdo.has(CHAT), false, 'pending capture cleared');
+    assert.strictEqual(w.row.pendingOdoStage, null, 'DB pending stage cleared');
+    assert.strictEqual(w.row.pendingOdoKm, null, 'DB pending km cleared');
+  });
+
+  await test('sibling sync cleans inputs/reminders but never sends a fresh final card when the partner has no leg card', async () => {
+    const w = createWorld();
+    const input = w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'INPUT', kind: 'USER', chatId: CHAT, messageId: 8641, state: 'PENDING' });
+    const reminder = w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'REMINDER', kind: 'BOT', chatId: CHAT, messageId: 8642, state: 'ODO_PENDING', cleanupStatus: null });
+    (w.svc as any).pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'READY' });
+    await w.svc.syncLegCardsAfterCapture(ASSIGN, 'READY', 341860, { requireExistingCard: true });
+    assert.strictEqual(input.cleanupStatus, 'DELETED', 'sibling input cleaned');
+    assert.strictEqual(reminder.cleanupStatus, 'DELETED', 'sibling reminder cleaned');
+    assert.strictEqual((w.svc as any).pendingOdo.has(CHAT), false, 'sibling pending capture cleared');
+    assert.strictEqual(w.tracker.filter((r) => r.role === 'LEG_CARD').length, 0, 'no leg card created for a partner without one');
+    assert.ok(!w.calls.some((c) => c.method === 'sendMessage' && /Start Odometer/.test(String(c.payload.text || ''))), 'no unsolicited final card');
+  });
+
+  await test('sibling sync finalizes an existing partner leg card after the shared reading is copied', async () => {
+    const w = createWorld();
+    w.row.startOdoKm = 341860;
+    w.row.startOdoPhoto = 'saved.jpg';
+    w.row.driverArrivedAt = READY_AT;
+    const card = w.addTracker({ assignmentId: ASSIGN, legStage: 'READY', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT, messageId: 8650, state: 'ASK_NUMBER' });
+    await w.svc.syncLegCardsAfterCapture(ASSIGN, 'READY', 341860, { requireExistingCard: true });
+    assert.strictEqual(card.state, 'SAVED', 'existing partner card finalized');
+    assert.ok(
+      w.calls.some((c) => c.method === 'editMessageText' && Number(c.payload.message_id) === 8650 && /Start Odometer/.test(String(c.payload.text))),
+      'partner final Start card edited in place',
+    );
+  });
+
   await test('wiring: desk capture, auto-close and failed-cleanup cron call the new hooks', () => {
     const fs = require('fs');
     const path = require('path');
@@ -949,6 +1009,7 @@ async function main() {
     const cars = fs.readFileSync(path.join(dir, 'cars', 'cars.service.ts'), 'utf8');
     assert.ok(cars.includes('actor?.userId && typeof (this.telegram as any)?.syncLegCardsAfterCapture'), 'captureOdometer guards desk actor before sync');
     assert.ok(cars.includes('syncLegCardsAfterCapture(assignmentId, stage, km)'), 'captureOdometer calls syncLegCardsAfterCapture for desk actors');
+    assert.ok(cars.includes('syncLegCardsAfterCapture(s.id, stage, km, { requireExistingCard: true })'), 'captureOdometer syncs shared-ride sibling assignments');
     const rem = fs.readFileSync(path.join(dir, 'cars', 'trip-reminders.service.ts'), 'utf8');
     assert.ok(rem.includes('retractOpenDriverLegCards'), 'releaseExpired calls retractOpenDriverLegCards');
     assert.ok(rem.includes('sweepFailedDriverCleanups'), 'cron calls sweepFailedDriverCleanups');

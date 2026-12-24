@@ -1770,6 +1770,12 @@ export class CarsService {
         if (stage === 'BACK' && s.driverBackAtOfficeAt) {
           await this.telegram.completeAfterReturn(s.requestId).catch(() => undefined);
         }
+        // Plan §16.7 — the partner got the same reading, so resolve its clean leg
+        // card/inputs/reminders too (only cards it already has; never a new card).
+        const tgAny: any = this.telegram;
+        if (typeof tgAny?.syncLegCardsAfterCapture === 'function') {
+          await tgAny.syncLegCardsAfterCapture(s.id, stage, km, { requireExistingCard: true }).catch(() => undefined);
+        }
         this.push(s.requestId); // a convoy member's panel shows the same reading
       }
     }

@@ -2616,16 +2616,20 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * cards never write a READY LEG_CARD row.
    */
   private async assignmentStartedClean(assignmentId: string): Promise<boolean> {
+    return !!(await this.anyLegCardRow(assignmentId, 'READY'));
+  }
+
+  /** Any LEG_CARD row for a stage, including a retracted one (any cleanupStatus). */
+  private async anyLegCardRow(assignmentId: string, stage: 'READY' | 'BACK'): Promise<any | null> {
     try {
       const db = this.driverMessagesDb();
-      if (!db?.findFirst) return false;
-      const row = await db.findFirst({
-        where: { assignmentId, legStage: 'READY', role: 'LEG_CARD' },
+      if (!db?.findFirst) return null;
+      return await db.findFirst({
+        where: { assignmentId, legStage: stage, role: 'LEG_CARD' },
         orderBy: { createdAt: 'desc' },
       });
-      return !!row;
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -3191,7 +3195,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Plan §16.7 — desk/admin odometer capture: keep only the final Start/End card. */
-  async syncLegCardsAfterCapture(assignmentId: string, stage: 'READY' | 'BACK', km?: number): Promise<void> {
+  async syncLegCardsAfterCapture(
+    assignmentId: string,
+    stage: 'READY' | 'BACK',
+    km?: number,
+    opts: { requireExistingCard?: boolean } = {},
+  ): Promise<void> {
     try {
       // An armed capture for this leg is spent, even on the old flow where there
       // is no clean card to finalize — a stale memory entry would swallow the
@@ -3209,6 +3218,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.cleanupTrackedMessages(chatId, assignmentId, stage);
       await this.cleanupDriverReminders(assignmentId, stage);
       const row = await this.getLegCardRow(assignmentId, stage);
+      // A shared-ride partner only resolves leg cards it already has: a partner
+      // that never opened a clean card must not get an unsolicited final card.
+      if (opts.requireExistingCard && !row && !(await this.anyLegCardRow(assignmentId, stage))) return;
       if (!row || row.state !== 'SAVED') await this.finalizeLegCard(assignmentId, stage, km);
     } catch (e) {
       this.logger.warn(`sync leg cards after capture failed ${assignmentId} ${stage}: ${(e as Error).message}`);
