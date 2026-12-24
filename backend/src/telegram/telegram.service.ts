@@ -2607,7 +2607,31 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private async cleanCardsEnabledFor(stage: 'READY' | 'BACK', assignmentId: string): Promise<boolean> {
     if (!(await this.cleanCardsEnabled())) return false;
     if (stage === 'READY') return true;
-    return !!(await this.getLegCardRow(assignmentId, 'READY'));
+    return this.assignmentStartedClean(assignmentId);
+  }
+
+  /**
+   * §16 old-card gate for BACK: true when this assignment ever opened a clean
+   * READY card, even after that card was retracted (cleanupStatus set). Old-flow
+   * cards never write a READY LEG_CARD row.
+   */
+  private async assignmentStartedClean(assignmentId: string): Promise<boolean> {
+    try {
+      const db = this.driverMessagesDb();
+      if (!db?.findFirst) return false;
+      const row = await db.findFirst({
+        where: { assignmentId, legStage: 'READY', role: 'LEG_CARD' },
+        orderBy: { createdAt: 'desc' },
+      });
+      return !!row;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Terminal status for a permanent (non-retryable) Telegram cleanup failure. */
+  private cleanupStatusFor(outcome: DriverMessageCleanupOutcome): string {
+    return outcome.status === 'FAILED' && outcome.retryable === false ? 'FAILED_PERMANENT' : outcome.status;
   }
 
   private driverMessagesDb(): any {
@@ -2936,7 +2960,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           await db.update({
             where: { id: row.id },
             data: {
-              cleanupStatus: outcome.status,
+              cleanupStatus: this.cleanupStatusFor(outcome),
               cleanupAttemptedAt: now,
               deletedAt: ['DELETED', 'NOT_FOUND', 'ARCHIVED'].includes(outcome.status) ? now : null,
               lastError: outcome.error ?? null,
@@ -3059,7 +3083,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         await db.update({
           where: { id: row.id },
           data: {
-            cleanupStatus: outcome.status,
+            cleanupStatus: this.cleanupStatusFor(outcome),
             cleanupAttemptedAt: now,
             deletedAt: ['DELETED', 'NOT_FOUND', 'ARCHIVED'].includes(outcome.status) ? now : null,
             lastError: outcome.error ?? null,
@@ -3125,7 +3149,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const minAgeMs = Math.max(0, Number(opts.minAgeMs ?? 10 * 60_000));
       const cutoff = new Date(Date.now() - minAgeMs);
       const rows = await db.findMany({
-        where: { cleanupStatus: 'FAILED', cleanupAttemptedAt: { lt: cutoff } },
+        // legacy rows may have no attempt stamp — treat them as due; permanent
+        // failures are terminal (FAILED_PERMANENT) and never selected again
+        where: {
+          cleanupStatus: 'FAILED',
+          OR: [{ cleanupAttemptedAt: { lt: cutoff } }, { cleanupAttemptedAt: null }],
+        },
         orderBy: { cleanupAttemptedAt: 'asc' },
         take: limit,
       });
@@ -3141,17 +3170,18 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         const outcome = outcomes[0];
         if (!outcome) continue;
         const now = new Date();
+        const status = this.cleanupStatusFor(outcome);
         await db.update({
           where: { id: row.id },
           data: {
-            cleanupStatus: outcome.status,
+            cleanupStatus: status,
             cleanupAttemptedAt: now,
             lastError: outcome.error ?? null,
-            deletedAt: ['DELETED', 'NOT_FOUND', 'ARCHIVED'].includes(outcome.status) ? now : row.deletedAt ?? null,
+            deletedAt: ['DELETED', 'NOT_FOUND', 'ARCHIVED'].includes(status) ? now : row.deletedAt ?? null,
           },
         }).catch(() => undefined);
-        if (outcome.status !== 'FAILED') resolved++;
-        this.logger.log(`failed cleanup retry ${row.assignmentId ?? ''} ${row.role}:${row.messageId}:${outcome.status}`);
+        if (status !== 'FAILED' && status !== 'FAILED_PERMANENT') resolved++;
+        this.logger.log(`failed cleanup retry ${row.assignmentId ?? ''} ${row.role}:${row.messageId}:${status}`);
       }
       return resolved;
     } catch (e) {
@@ -3163,6 +3193,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   /** Plan §16.7 — desk/admin odometer capture: keep only the final Start/End card. */
   async syncLegCardsAfterCapture(assignmentId: string, stage: 'READY' | 'BACK', km?: number): Promise<void> {
     try {
+      // An armed capture for this leg is spent, even on the old flow where there
+      // is no clean card to finalize — a stale memory entry would swallow the
+      // driver's next message.
+      for (const [chatId, p] of this.pendingOdo) {
+        if (p.assignmentId === assignmentId && p.stage === stage) this.pendingOdo.delete(chatId);
+      }
       if (!(await this.cleanCardsEnabledFor(stage, assignmentId))) return;
       const a = await this.prisma.carAssignment.findUnique({
         where: { id: assignmentId },
@@ -3170,8 +3206,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       });
       const chatId = a?.driver?.telegramChatId;
       if (!chatId) return;
-      const pending = this.pendingOdo.get(chatId);
-      if (pending && pending.assignmentId === assignmentId && pending.stage === stage) this.pendingOdo.delete(chatId);
       await this.cleanupTrackedMessages(chatId, assignmentId, stage);
       await this.cleanupDriverReminders(assignmentId, stage);
       const row = await this.getLegCardRow(assignmentId, stage);
@@ -3184,6 +3218,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   /** Plan §16.7 — auto-close: retract unfinished leg cards/inputs; final SAVED cards stay. */
   async retractOpenDriverLegCards(assignmentId: string): Promise<void> {
     try {
+      // An armed capture must not survive the close (memory, pending columns, photo).
+      await this.clearPending(assignmentId);
       if (!(await this.cleanCardsEnabled())) return;
       const db = this.driverMessagesDb();
       if (!db?.findMany) return;
@@ -3191,12 +3227,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         where: { assignmentId, role: 'LEG_CARD', cleanupStatus: null },
         orderBy: { createdAt: 'asc' },
       });
+      const stages = new Set<'READY' | 'BACK'>();
       if (Array.isArray(rows)) {
         for (const row of rows) {
           if (row.state === 'SAVED') continue;
-          await this.retractLegCard(assignmentId, row.legStage === 'BACK' ? 'BACK' : 'READY');
+          stages.add(row.legStage === 'BACK' ? 'BACK' : 'READY');
         }
       }
+      for (const stage of stages) await this.retractLegCard(assignmentId, stage, { skipSaved: true });
       await this.cleanupDriverReminders(assignmentId, 'ALL');
     } catch (e) {
       this.logger.warn(`retract open leg cards failed ${assignmentId}: ${(e as Error).message}`);
@@ -3204,8 +3242,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
 
-  /** §16.5 — undo Back at Office retracts the End Odometer card and tracked inputs. */
-  private async retractLegCard(assignmentId: string, stage: 'READY' | 'BACK'): Promise<void> {
+  /**
+   * §16.5 — undo Back at Office retracts the End Odometer card and tracked inputs.
+   * `skipSaved` keeps a finalized SAVED card of the same stage when only an
+   * unfinished duplicate card is being retracted (auto-close).
+   */
+  private async retractLegCard(
+    assignmentId: string,
+    stage: 'READY' | 'BACK',
+    opts: { skipSaved?: boolean } = {},
+  ): Promise<void> {
     try {
       const db = this.driverMessagesDb();
       if (!db?.findMany || !db?.update) return;
@@ -3218,8 +3264,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         },
         orderBy: { createdAt: 'asc' },
       });
-      if (!Array.isArray(rows) || rows.length === 0) return;
-      for (const row of rows) {
+      const selected = opts.skipSaved && Array.isArray(rows)
+        ? rows.filter((row: any) => !(row.role === 'LEG_CARD' && row.state === 'SAVED'))
+        : rows;
+      if (!Array.isArray(selected) || selected.length === 0) return;
+      for (const row of selected) {
         const chatId = String(row.chatId);
         const kind = row.kind === 'USER' ? ('USER' as const) : ('BOT' as const);
         const outcomes = await this.cleanupDriverChatMessages(
@@ -3234,7 +3283,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           where: { id: row.id },
           data: {
             state: row.role === 'LEG_CARD' ? 'UNDONE' : row.state,
-            cleanupStatus: outcome.status,
+            cleanupStatus: this.cleanupStatusFor(outcome),
             cleanupAttemptedAt: now,
             deletedAt: ['DELETED', 'NOT_FOUND', 'ARCHIVED'].includes(outcome.status) ? now : null,
             lastError: outcome.error ?? null,
@@ -5301,7 +5350,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         messageId: it.messageId,
         kind: it.kind,
         status: 'FAILED' as const,
-        retryable: false,
+        // disabled is a temporary config state — retry once the bot is enabled
+        retryable: true,
         error: 'Telegram integration is disabled',
       }));
     }

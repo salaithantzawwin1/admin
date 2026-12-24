@@ -50,8 +50,13 @@ function matches(row, where) {
       if (!v.in.includes(row[k])) return false;
       continue;
     }
+    if (k === 'OR') {
+      if (!Array.isArray(v) || !v.some((sub) => matches(row, sub))) return false;
+      continue;
+    }
     if (v && typeof v === 'object' && v.lt) {
-      const rv = row[k] instanceof Date ? row[k] : new Date(row[k] ?? 0);
+      if (row[k] == null) return false;
+      const rv = row[k] instanceof Date ? row[k] : new Date(row[k]);
       if (!(rv.getTime() < new Date(v.lt).getTime())) return false;
       continue;
     }
@@ -158,7 +163,7 @@ function createWorld(opts = {}) {
     $transaction: async (fn) => fn(prisma),
     carDriverMessage: {
       findFirst: async (args) => sorted(tracker.filter((r) => matches(r, args && args.where)), args && args.orderBy)[0] ?? null,
-      findMany: async (args) => sorted(tracker.filter((r) => matches(r, args && args.where)), args && args.orderBy),
+      findMany: async (args) => sorted(tracker.filter((r) => matches(r, args && args.where)), args && args.orderBy).slice(0, args && args.take ? args.take : undefined),
       create: async (args) => {
         const r = { id: `cm-${seq++}`, createdAt: new Date(), updatedAt: new Date(), cleanupStatus: null, lastError: null, ...args.data };
         tracker.push(r);
@@ -774,6 +779,167 @@ async function main() {
     assert.strictEqual(backInput.cleanupStatus, 'DELETED', 'tracked input deleted');
     assert.ok(w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === 8511));
     assert.strictEqual(reminder.cleanupStatus, 'DELETED', 'reminder cleaned');
+  });
+
+  await test('admin BACK capture still finalizes and cleans after the READY card was retracted', async () => {
+    const w = createWorld({ rejectKm: () => false });
+    w.row.startOdoKm = 341799;
+    w.row.endOdoKm = 341900;
+    w.row.endOdoAt = BACK_AT;
+    w.row.driverBackAtOfficeAt = BACK_AT;
+    const retractedReady = w.addTracker({
+      assignmentId: ASSIGN, legStage: 'READY', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT,
+      messageId: 8600, state: 'UNDONE', cleanupStatus: 'DELETED',
+    });
+    const input = w.addTracker({
+      assignmentId: ASSIGN, legStage: 'BACK', role: 'INPUT', kind: 'USER', chatId: CHAT,
+      messageId: 8601, state: 'PENDING',
+    });
+    const reminder = w.addTracker({
+      assignmentId: ASSIGN, legStage: 'BACK', role: 'REMINDER', kind: 'BOT', chatId: CHAT,
+      messageId: 8602, state: 'ODO_PENDING', cleanupStatus: null,
+    });
+    w.row.pendingOdoStage = 'BACK';
+    w.row.pendingOdoAt = new Date();
+    (w.svc as any).pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'BACK' });
+    await w.svc.syncLegCardsAfterCapture(ASSIGN, 'BACK', 341900);
+    assert.strictEqual(retractedReady.cleanupStatus, 'DELETED', 'retracted READY card untouched');
+    assert.strictEqual(input.cleanupStatus, 'DELETED', 'BACK input cleaned after READY retraction');
+    assert.ok(w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === 8601));
+    assert.strictEqual(reminder.cleanupStatus, 'DELETED', 'BACK reminder cleaned after READY retraction');
+    assert.strictEqual((w.svc as any).pendingOdo.has(CHAT), false, 'pending capture cleared');
+    const endCard = w.tracker.find((r) => r.role === 'LEG_CARD' && r.legStage === 'BACK' && r.cleanupStatus == null);
+    assert.ok(endCard, 'final End card row created');
+    assert.strictEqual(endCard.state, 'SAVED');
+    assert.ok(
+      w.calls.some((c) => c.method === 'sendMessage' && Number(c.chat_id) === Number(CHAT) && /End Odometer/.test(String(c.payload.text))),
+      'final End card sent',
+    );
+  });
+
+  await test('old-flow desk capture clears the armed pending capture from memory', async () => {
+    const w = createWorld({ clean: false });
+    (w.svc as any).pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'BACK' });
+    await w.svc.syncLegCardsAfterCapture(ASSIGN, 'BACK', 341900);
+    assert.strictEqual((w.svc as any).pendingOdo.has(CHAT), false, 'stale armed capture cleared even when clean cards are off');
+    assert.strictEqual(w.tracker.length, 0, 'old flow writes no tracker rows');
+  });
+
+  await test('auto-close clears an armed pending capture (memory + DB columns), also when clean cards are off', async () => {
+    const w = createWorld();
+    w.row.pendingOdoStage = 'BACK';
+    w.row.pendingOdoKm = 341900;
+    w.row.pendingOdoAt = new Date();
+    (w.svc as any).pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'BACK' });
+    await w.svc.retractOpenDriverLegCards(ASSIGN);
+    assert.strictEqual((w.svc as any).pendingOdo.has(CHAT), false, 'memory pending cleared on auto-close');
+    assert.strictEqual(w.row.pendingOdoStage, null, 'DB pending stage cleared');
+    assert.strictEqual(w.row.pendingOdoKm, null, 'DB pending km cleared');
+    assert.strictEqual(w.row.pendingOdoAt, null, 'DB pending timestamp cleared');
+
+    const off = createWorld({ clean: false });
+    off.row.pendingOdoStage = 'READY';
+    off.row.pendingOdoAt = new Date();
+    (off.svc as any).pendingOdo.set(CHAT, { assignmentId: ASSIGN, stage: 'READY' });
+    await off.svc.retractOpenDriverLegCards(ASSIGN);
+    assert.strictEqual((off.svc as any).pendingOdo.has(CHAT), false, 'flag-off auto-close also clears memory pending');
+    assert.strictEqual(off.row.pendingOdoStage, null, 'flag-off auto-close also clears DB pending');
+  });
+  await test('auto-close retracts only unfinished same-stage rows and keeps a SAVED card in that stage', async () => {
+    const w = createWorld();
+    const savedBack = w.addTracker({
+      assignmentId: ASSIGN, legStage: 'BACK', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT,
+      messageId: 8610, state: 'SAVED',
+    });
+    const openBack = w.addTracker({
+      assignmentId: ASSIGN, legStage: 'BACK', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT,
+      messageId: 8611, state: 'ASK_PHOTO',
+    });
+    const input = w.addTracker({
+      assignmentId: ASSIGN, legStage: 'BACK', role: 'INPUT', kind: 'USER', chatId: CHAT,
+      messageId: 8612, state: 'PENDING',
+    });
+    await w.svc.retractOpenDriverLegCards(ASSIGN);
+    assert.strictEqual(savedBack.state, 'SAVED', 'SAVED card keeps its state');
+    assert.strictEqual(savedBack.cleanupStatus, null, 'SAVED card stays visible');
+    assert.ok(!w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === 8610), 'SAVED card message not deleted');
+    assert.strictEqual(openBack.state, 'UNDONE', 'unfinished duplicate card retracted');
+    assert.strictEqual(openBack.cleanupStatus, 'DELETED');
+    assert.ok(w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === 8611));
+    assert.strictEqual(input.cleanupStatus, 'DELETED', 'same-stage input still cleaned');
+  });
+
+  await test('sweepFailedDriverCleanups retries FAILED rows with null cleanupAttemptedAt', async () => {
+    const w = createWorld();
+    const legacy = w.addTracker({
+      assignmentId: ASSIGN, legStage: 'READY', role: 'INPUT', kind: 'USER', chatId: CHAT,
+      messageId: 8710, state: 'PENDING', cleanupStatus: 'FAILED', cleanupAttemptedAt: null, lastError: 'legacy',
+    });
+    const resolved = await w.svc.sweepFailedDriverCleanups();
+    assert.strictEqual(resolved, 1, 'null-attempted row picked up');
+    assert.strictEqual(legacy.cleanupStatus, 'DELETED');
+    assert.ok(legacy.deletedAt);
+    assert.ok(legacy.cleanupAttemptedAt instanceof Date, 'attempt time stamped after retry');
+  });
+
+  await test('sweepFailedDriverCleanups: permanent failures become terminal and do not block later rows', async () => {
+    const blocked = new Set([8701, 8702, 8703]);
+    const w = createWorld({
+      apiOpts: {
+        fail: (method, payload) => {
+          const id = Number(payload?.message_id);
+          if (method === 'deleteMessage' && blocked.has(id)) return 'Bad Request: chat not found';
+          return undefined;
+        },
+      },
+    });
+    const old = new Date(Date.now() - 30 * 60_000);
+    const mk = (id, at) => w.addTracker({
+      assignmentId: ASSIGN, legStage: 'READY', role: 'INPUT', kind: 'USER', chatId: CHAT,
+      messageId: id, state: 'PENDING', cleanupStatus: 'FAILED', cleanupAttemptedAt: at, lastError: 'old',
+    });
+    const perm1 = mk(8701, old);
+    const perm2 = mk(8702, old);
+    const perm3 = mk(8703, old);
+    const newer = mk(8704, new Date(Date.now() - 20 * 60_000));
+
+    const first = await w.svc.sweepFailedDriverCleanups({ limit: 2, minAgeMs: 0 });
+    assert.strictEqual(first, 0, 'permanent failures are not counted as resolved');
+    assert.strictEqual(perm1.cleanupStatus, 'FAILED_PERMANENT', 'non-retryable failure marked terminal');
+    assert.strictEqual(perm2.cleanupStatus, 'FAILED_PERMANENT', 'non-retryable failure marked terminal');
+    assert.strictEqual(perm3.cleanupStatus, 'FAILED', 'batch limit leaves the next row for later');
+    assert.strictEqual(newer.cleanupStatus, 'FAILED', 'newer row not in first batch');
+
+    const callsBefore = w.calls.filter((c) => c.method === 'deleteMessage').length;
+    const second = await w.svc.sweepFailedDriverCleanups({ limit: 2, minAgeMs: 0 });
+    assert.strictEqual(second, 1, 'next batch reaches the remaining rows and resolves the retryable one');
+    assert.strictEqual(perm3.cleanupStatus, 'FAILED_PERMANENT', 'remaining permanent row terminal');
+    assert.strictEqual(newer.cleanupStatus, 'DELETED', 'newer retryable row is resolved');
+    assert.ok(w.calls.some((c) => c.method === 'deleteMessage' && Number(c.payload.message_id) === 8704), 'newer row deleted');
+
+    const third = await w.svc.sweepFailedDriverCleanups({ limit: 2, minAgeMs: 0 });
+    assert.strictEqual(third, 0, 'no rows left to retry');
+    const afterThird = w.calls.filter((c) => c.method === 'deleteMessage').length;
+    assert.strictEqual(afterThird, callsBefore + 2, 'terminal rows are never retried again');
+  });
+
+  await test('a permanent Telegram cleanup failure is stored terminal, not as retryable FAILED', async () => {
+    const w = createWorld({
+      apiOpts: {
+        fail: (method, payload) =>
+          method === 'deleteMessage' && Number(payload?.message_id) === 8620 ? 'Bad Request: chat not found' : undefined,
+      },
+    });
+    const backCard = w.addTracker({
+      assignmentId: ASSIGN, legStage: 'BACK', role: 'LEG_CARD', kind: 'BOT', chatId: CHAT,
+      messageId: 8620, state: 'ASK_PHOTO',
+    });
+    await w.svc.retractOpenDriverLegCards(ASSIGN);
+    assert.strictEqual(backCard.cleanupStatus, 'FAILED_PERMANENT');
+    const before = w.calls.filter((c) => c.method === 'deleteMessage').length;
+    const n = await w.svc.sweepFailedDriverCleanups({ limit: 50, minAgeMs: 0 });
+    assert.strictEqual(n, 0, 'terminal row not selected by the sweep');
+    assert.strictEqual(w.calls.filter((c) => c.method === 'deleteMessage').length, before, 'terminal row not retried');
   });
 
   await test('wiring: desk capture, auto-close and failed-cleanup cron call the new hooks', () => {
