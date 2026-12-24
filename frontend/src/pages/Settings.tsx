@@ -1085,6 +1085,8 @@ function AdminSettingsPage() {
           ['carReadyRequesterBody', 'Requester body', 4],
           ['carReadyAdminTitle', 'Admin title', 1],
           ['carReadyAdminBody', 'Admin body', 1],
+          ['carWrongVehicleAdminTitle', 'Wrong vehicle admin title', 1],
+          ['carWrongVehicleAdminBody', 'Wrong vehicle admin body', 4],
         ] },
         { sub: 'Car available', fields: [
           ['carAvailableTitle', 'Title', 1],

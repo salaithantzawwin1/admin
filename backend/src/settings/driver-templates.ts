@@ -154,6 +154,8 @@ export interface DriverTemplates {
   carReadyRequesterBody: string;
   carReadyAdminTitle: string;
   carReadyAdminBody: string;
+  carWrongVehicleAdminTitle: string;
+  carWrongVehicleAdminBody: string;
   carAvailableTitle: string;
   carAvailableBody: string;
   requesterArrivedTitle: string;
@@ -993,6 +995,8 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   carReadyRequesterBody: "Driver {driverName} ({vehicleModel} · {vehicleNo}) is ready. Pickup: {pickup} → {destination}.",
   carReadyAdminTitle: "🚦 {driverName} ready — {doc}",
   carReadyAdminBody: "Driver reports the car is ready — the requester has been notified.",
+  carWrongVehicleAdminTitle: "⚠️ {driverName} reported wrong vehicle — {doc}",
+  carWrongVehicleAdminBody: "Driver tapped No at the Ready vehicle confirm for {vehicleNo} ({vehicleModel}). Reassign the correct vehicle before recording odometer.",
   carAvailableTitle: "🏁 Car available — {doc}",
   carAvailableBody: "{driverName} is back at office — {vehicleNo} is available for the next trip.",
   requesterArrivedTitle: "✅ Requester ရောက်ပြီ — {doc}",

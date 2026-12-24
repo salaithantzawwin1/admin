@@ -1698,6 +1698,70 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           text,
         });
       }
+      if (stage === 'READY') {
+        await this.notifyAdminsWrongVehicle(assignmentId).catch(() => undefined);
+      }
+    }
+  }
+
+  /**
+   * Driver tapped No at the Ready vehicle confirm — tell Administration on
+   * Telegram (RBAC cars.assign holders, plus the dispatcher who assigned this
+   * trip when their chat is bound). Best-effort: the driver's card must never
+   * fail because an admin notification could not be sent.
+   */
+  private async notifyAdminsWrongVehicle(assignmentId: string) {
+    try {
+      const a = await this.prisma.carAssignment.findUnique({
+        where: { id: assignmentId },
+        select: {
+          assignedById: true,
+          driver: { select: { name: true } },
+          vehicle: { select: { vehicleNo: true, brandModel: true } },
+          request: { select: { id: true, docNumber: true } },
+        },
+      });
+      if (!a?.request) return;
+      const permissions = this.permissions as any;
+      const adminIds: string[] =
+        typeof permissions?.usersWithPermissions === 'function'
+          ? await permissions.usersWithPermissions(['cars.assign'])
+          : [];
+      const recipients = new Set<string>(Array.isArray(adminIds) ? adminIds : []);
+      if (a.assignedById) {
+        try {
+          const assigner = await this.prisma.user.findUnique({
+            where: { id: a.assignedById },
+            select: { telegramChatId: true },
+          });
+          if (assigner?.telegramChatId) recipients.add(a.assignedById);
+        } catch {
+          /* keep the broadcast */
+        }
+      }
+      if (!recipients.size) return;
+      const tpl = await this.driverTemplates();
+      const driverName = a.driver?.name ?? 'Driver';
+      const vehicleNo = a.vehicle?.vehicleNo ?? '-';
+      const vehicleModel = a.vehicle?.brandModel ?? tpl.fallbackVehicleWord;
+      const title = fillTemplate(tpl.carWrongVehicleAdminTitle, {
+        driverName,
+        doc: a.request.docNumber,
+        vehicleNo,
+        vehicleModel,
+      });
+      const body = fillTemplate(tpl.carWrongVehicleAdminBody, {
+        driverName,
+        doc: a.request.docNumber,
+        vehicleNo,
+        vehicleModel,
+      });
+      const link = `/requests/${a.request.id}`;
+      for (const userId of recipients) {
+        await this.mirrorToUser(userId, title, body, link, 'CAR_WRONG_VEHICLE').catch(() => undefined);
+      }
+    } catch (e) {
+      this.logger.warn(`wrong-vehicle admin notification failed: ${(e as Error).message}`);
     }
   }
 

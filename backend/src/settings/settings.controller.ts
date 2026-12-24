@@ -162,6 +162,8 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) carReadyRequesterBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) carReadyAdminTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) carReadyAdminBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carWrongVehicleAdminTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carWrongVehicleAdminBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) carAvailableTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) carAvailableBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) requesterArrivedTitle?: string;

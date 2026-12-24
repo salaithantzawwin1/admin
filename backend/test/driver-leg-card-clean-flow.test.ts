@@ -86,6 +86,7 @@ function createWorld(opts = {}) {
     requestId: REQ,
     vehicleId: 'veh-1',
     driverId: 'drv-1',
+    assignedById: 'assigner-1',
     assignedAt: new Date(Date.now() - 3600_000),
     releasedAt: null,
     driverNotedAt: null,
@@ -149,6 +150,13 @@ function createWorld(opts = {}) {
     requestDocument: { findUnique: async () => ({ status: 'IN_PROGRESS' }) },
     vehicle: { update: async () => ({}) },
     driver: { update: async () => ({}) },
+    user: {
+      findUnique: async (args) => {
+        const chats = opts.userChats || {};
+        const id = args?.where?.id;
+        return Object.prototype.hasOwnProperty.call(chats, id) ? { telegramChatId: chats[id] } : null;
+      },
+    },
     auditLog: { findFirst: async () => null, create: async () => ({}), findMany: async () => [] },
     $transaction: async (fn) => fn(prisma),
     carDriverMessage: {
@@ -181,7 +189,11 @@ function createWorld(opts = {}) {
   withTelegramConfig(prisma, [{ key: 'driver.clean_cards', value: opts.clean === false ? '0' : '1' }]);
 
   function makeService() {
-    const svc = new TelegramService(prisma, { log: async (entry) => audit.push(entry) }, {}, {});
+    const permissions = {
+      usersWithPermissions: async (codes) =>
+        Array.isArray(codes) && codes.includes('cars.assign') ? opts.adminIds || [] : [],
+    };
+    const svc = new TelegramService(prisma, { log: async (entry) => audit.push(entry) }, permissions, {});
     svc.invalidateConfig();
     svc.inbound = {
       capture: async () => ({ id: 'in-1', announcementId: null }),
@@ -278,6 +290,39 @@ async function main() {
     assert.ok(inputs.every((r) => r.cleanupStatus === 'DELETED' && r.deletedAt), 'all driver inputs marked DELETED with deletedAt');
     const deleted = w.calls.filter((c) => c.method === 'deleteMessage').map((c) => c.payload.message_id).sort((a, b) => a - b);
     assert.deepStrictEqual(deleted, [7001, 7002, 7003]);
+  });
+
+  await test('Ready vehicle No notifies bound Administration on Telegram and leaves the card in ERROR', async () => {
+    const w = createWorld({
+      adminIds: ['adm-bound', 'adm-unbound'],
+      userChats: { 'adm-bound': '9001', 'adm-unbound': null, 'assigner-1': '9002' },
+    });
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `arrived:${ASSIGN}`, 'cb-ready-no', 346));
+    await flush(40);
+    const card = w.tracker.find((r) => r.role === 'LEG_CARD' && r.legStage === 'READY');
+    assert.ok(card, 'READY leg card created');
+    assert.strictEqual(card.state, 'ASK_VEHICLE');
+    const before = w.calls.length;
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `vehconfirm:no:${ASSIGN}:READY`, 'cb-no', card.messageId));
+    await flush(60);
+    assert.strictEqual(w.tracker.find((r) => r.id === card.id).state, 'ERROR', 'READY card becomes ERROR');
+    const driverCard = w.calls.find(
+      (c) => c.method === 'editMessageText' && Number(c.payload.message_id) === Number(card.messageId),
+    );
+    assert.ok(driverCard && String(driverCard.payload.text).includes('contact Administration'), 'driver sees wrong-vehicle message');
+    const adminSends = w.calls.slice(before).filter((c) => c.method === 'sendMessage');
+    assert.deepStrictEqual(
+      adminSends.map((c) => String(c.chat_id)).sort(),
+      ['9001', '9002'],
+      'only bound admins/assigner get Telegram notification',
+    );
+    const adminMsg = adminSends.find((c) => String(c.chat_id) === '9001');
+    const adminText = String(adminMsg?.payload?.text || '');
+    for (const part of [DOC, 'U Aung Kyaw', 'YGN-1234', 'Toyota Corolla']) {
+      assert.ok(adminText.includes(part), 'admin notification names ' + part);
+    }
+    assert.ok(adminText.includes('wrong vehicle'), 'admin notification states wrong vehicle');
+    assert.ok(!w.captures.some((c) => c.stage === 'READY'), 'No does not start odometer capture');
   });
 
   await test('clean mode BACK skips vehicle confirm and opens the End Odometer card directly', async () => {
