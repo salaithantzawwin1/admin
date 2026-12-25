@@ -162,6 +162,8 @@ const SUITES = [
   'r1-hotfixes',
   // Plan §17.6 Phase 1A — car_trip_legs / trip_change_logs additive schema.
   'phase1-leg-schema',
+  // Plan §17.6 Phase 1B — idempotent Leg 1 backfill (dry-run/apply/verify).
+  'phase1-leg-backfill',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —
