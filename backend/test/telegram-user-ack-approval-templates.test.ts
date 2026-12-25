@@ -334,7 +334,14 @@ const sentTo = (calls: Row[]) => calls.filter((c) => c.method === 'sendMessage' 
     assert.strictEqual(a.calls.find((c) => c.method === 'answer')?.text, CUSTOM.approvalOpenToast);
 
     const b = buildCar({ perm: [] });
-    await b.svc.handleAction('wfa:ashift:req-1:30', 'adm-1', 'cb-s');
+    // B-R4: shift buttons carry a token from the offered card
+    await b.svc.offerApprovalButtons('req-1');
+    const shiftBtn = b.calls
+      .filter((c) => c.method === 'sendRaw')
+      .flatMap((c) => c.opts?.reply_markup?.inline_keyboard?.flat() ?? [])
+      .find((x: Row) => String(x.callback_data ?? '').startsWith('wfa:ashift:'));
+    assert(shiftBtn, 'shift button is on the card');
+    await b.svc.handleAction(shiftBtn.callback_data, 'adm-1', 'cb-s');
     assert.strictEqual(b.calls.find((c) => c.method === 'answer')?.text, CUSTOM.approvalShiftNoPerm);
 
     const c = buildCar({ request: null });

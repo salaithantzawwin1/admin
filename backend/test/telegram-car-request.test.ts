@@ -1141,10 +1141,21 @@ async function approvalCardTests() {
   };
   apiLog.length = 0;
   const baseStart = new Date(carRows['req-appr-shift'].startDate).getTime();
-  await tap('wfa:ashift:req-appr-shift:30', 'cb-as-1');
+  // restore the bound-approver roster after the future-card check
+  prisma.user.findMany = async ({ where }: any) =>
+    (where?.id?.in ?? Object.keys(boundRoster)).map((id: string) => boundRoster[id]).filter(Boolean);
+  // B-R4: the shift button carries a short-lived token (pins the painted window)
+  await svc.offerApprovalButtons('req-appr-shift');
+  const shiftBtn = apiLog
+    .filter((l) => l.method === 'sendMessage')
+    .flatMap((l) => l.payload?.reply_markup?.inline_keyboard?.flat() ?? [])
+    .find((b: any) => String(b.callback_data ?? '').startsWith('wfa:ashift:'));
+  check(!!shiftBtn, 'shift button is on the approval card');
+  const shiftData = String(shiftBtn.callback_data);
+  await tap(shiftData, 'cb-as-1');
   check(shifted.length === 0, 'first shift tap asks for confirmation only');
   check(apiLog.some((l) => l.method === 'answerCallbackQuery' && String(l.payload?.text ?? '').includes('ထပ်နှိပ်ပါ')), 'shift toast asks to confirm');
-  await tap('wfa:ashift:req-appr-shift:30', 'cb-as-2');
+  await tap(shiftData, 'cb-as-2');
   const expectedStart = baseStart + 30 * 60000;
   check(shifted.length === 1 && Math.abs(new Date(shifted[0].data.startDate).getTime() - expectedStart) < 1500, 'confirmed tap shifts the window +30 min');
   const asCard = apiLog.filter((l) => l.method === 'editMessageText').map((l) => String(l.payload?.text ?? '')).join('\n');
@@ -1157,8 +1168,8 @@ async function approvalCardTests() {
   const realFindFirst = prisma.user.findFirst;
   prisma.user.findFirst = async () => ({ id: 'u-noperm', username: 'noperm', fullName: 'No Perm' });
   apiLog.length = 0;
-  await tap('wfa:ashift:req-appr-shift:30', 'cb-as-np-1');
-  await tap('wfa:ashift:req-appr-shift:30', 'cb-as-np-2');
+  await tap(shiftData, 'cb-as-np-1');
+  await tap(shiftData, 'cb-as-np-2');
   check(shifted.length === 1, 'chat without cars.assign never reaches adminShiftTime');
   check(apiLog.some((l) => l.method === 'answerCallbackQuery' && String(l.payload?.text ?? '').includes('car-assignment permission')), 'shift tap without cars.assign → permission toast');
   prisma.user.findFirst = realFindFirst;
