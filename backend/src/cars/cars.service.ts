@@ -1792,9 +1792,6 @@ export class CarsService {
         // option (b): every member keeps its own car_trips row (assignmentId is
         // unique) so no convoy partner is left looking "not started"
         await syncTripMirror(this.prisma, s.id, stage).catch(() => undefined);
-        await syncLegForAssignment(this.prisma, s.id, {
-          actorId: actor.userId, actorName: actor.username, changeType: 'ODO_SHARED',
-        }).catch(() => undefined);
         // The copied reading is proof the shared ride started / came back, so
         // stamp this partner's stage too: its assignment card and requesters must
         // match the saved leg card below. Never pass a desk userId here — the

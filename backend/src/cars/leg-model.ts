@@ -207,7 +207,6 @@ async function syncLegTx(tx: any, assignmentId: string, opts: LegSyncOpts): Prom
   const status = mapLegStatus(a, a.trip);
   const copy = copyDataFromAssignment(a);
   const oldLeg = a.activeLeg ?? null;
-  const changeType = opts.changeType ?? 'LEG_SYNC';
 
   let leg: any;
   let action: 'created' | 'replaced' | 'updated';
@@ -215,9 +214,7 @@ async function syncLegTx(tx: any, assignmentId: string, opts: LegSyncOpts): Prom
   let beforeSnap: any = null;
   let oldLegId: string | null = null;
 
-  const oldActive = oldLeg ? isActiveLegStatus(oldLeg.status) : false;
-  const mappedActive = isActiveLegStatus(status);
-  const newCycle = opts.newCycle === true || (oldActive && mappedActive && !!legCycleReset(a, oldLeg));
+  const newCycle = opts.newCycle === true;
 
   if (oldLeg && !newCycle) {
     // Update the current leg in place (any normal status/field transition).
@@ -277,21 +274,14 @@ async function syncLegTx(tx: any, assignmentId: string, opts: LegSyncOpts): Prom
       where: { tripId: a.trip.id },
       data: { legId: leg.id },
     });
-  } else {
-    // Link pointer stays current even when no trip row exists yet.
-    if (!oldLeg || action !== 'updated') {
-      await tx.carAssignment.update({ where: { id: a.id }, data: { activeLegId: leg.id } });
-    }
   }
 
-  const statusChanged = action !== 'updated'
-    || (beforeSnap && beforeSnap.status !== status)
-    || changedFields.includes('status');
-  const odoChanged = changedFields.includes('startOdoKm') || changedFields.includes('endOdoKm');
-  const vehicleChanged = changedFields.includes('vehicleId') || changedFields.includes('driverId');
-  const shouldLog = action !== 'updated' || statusChanged || odoChanged || vehicleChanged;
+  // Log lifecycle changes only: creation, replacement, or a status change.
+  // Field-only updates (ETA, instruction, late odometer) already have their
+  // own audit logs and must not add noise here.
+  const statusChanged = action !== 'updated' || (beforeSnap && beforeSnap.status !== status);
   let logId: string | null = null;
-  if (shouldLog) {
+  if (statusChanged) {
     const afterSnap = snapshotOf(leg);
     const log = await tx.tripChangeLog.create({
       data: {
@@ -304,7 +294,7 @@ async function syncLegTx(tx: any, assignmentId: string, opts: LegSyncOpts): Prom
           ? 'LEG_CREATED'
           : action === 'replaced'
             ? 'LEG_REPLACED'
-            : changeType,
+            : (opts.changeType ?? 'LEG_STATUS_CHANGED'),
         actorId: opts.actorId ?? null,
         actorName: opts.actorName ?? null,
         reason: opts.reason ?? null,
@@ -325,19 +315,6 @@ async function syncLegTx(tx: any, assignmentId: string, opts: LegSyncOpts): Prom
     oldLegId,
     logId,
   };
-}
-
-/** True when a fresh assignment cycle (cleared timestamps/odometer) reuses a row. */
-function legCycleReset(a: any, leg: any): boolean {
-  // A reused assignment row has been reset by assign()/reassign() so its cycle
-  // fields are null/new while the linked leg is still active from the old cycle.
-  if (a.assignedAt && leg.assignedAt) {
-    const aAt = new Date(a.assignedAt).getTime();
-    const lAt = new Date(leg.assignedAt).getTime();
-    if (aAt !== lAt) return true;
-  }
-  if (a.startOdoKm == null && leg.startOdoKm != null) return true;
-  return false;
 }
 
 export async function syncLegForAssignment(

@@ -297,9 +297,16 @@ async function main() {
     assert.strictEqual(leg.endOdoKm, 4050);
     const logs = await q(
       `SELECT "changeType" FROM "trip_change_logs" WHERE "assignmentId" = '${A(2)}' ORDER BY "createdAt"`);
-    assert.ok(logs.length >= 5, 'creation + status change logs expected');
+    assert.strictEqual(logs.length, 5, 'creation + 4 status change logs only');
     assert.ok(logs.some((l: any) => l.changeType === 'LEG_CREATED'));
-    assert.ok(logs.filter((l: any) => l.changeType === 'TEST_STAGE').length >= 4);
+    assert.strictEqual(logs.filter((l: any) => l.changeType === 'TEST_STAGE').length, 4);
+    // field-only update with no status change adds leg field but no log
+    await client.carAssignment.update({ where: { id: A(2) }, data: { tripInstruction: 'edited only' } });
+    const resField = await bf.syncLegForAssignment(client, A(2), { changeType: 'INSTRUCTION_EDIT' });
+    assert.strictEqual(resField.action, 'updated');
+    assert.strictEqual(resField.logId, null, 'field-only sync must not log');
+    assert.strictEqual(await countOf(
+      `SELECT count(*)::int AS n FROM "trip_change_logs" WHERE "assignmentId" = '${A(2)}'`), 5);
   });
 
   await test('syncTripMirror + sync keeps leg and trip odometer parity (READY)', async () => {
@@ -348,6 +355,8 @@ async function main() {
     const trip = await one(`SELECT "startMileage", "endMileage" FROM "car_trips" WHERE "assignmentId" = '${A(7)}'`);
     assert.strictEqual(trip.startMileage, 5000);
     assert.strictEqual(trip.endMileage, 5050);
+    assert.strictEqual(await countOf(
+      `SELECT count(*)::int AS n FROM "trip_change_logs" WHERE "assignmentId" = '${A(7)}' AND "changeType" = 'ODO_RESYNC'`), 0, 'odometer-only resync must not log');
   });
 
   await test('released assignment keeps same terminal leg; reassign cycle creates Leg 2', async () => {

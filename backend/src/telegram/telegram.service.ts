@@ -4327,7 +4327,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           where: { id },
           data: { endOdoKm: canonicalEndKm, endOdoPhoto: endPhoto, endOdoAt: endAt },
         }).catch(() => undefined);
-        await syncLegForAssignment(this.prisma, id, { changeType: 'BACK_CONVOY' }).catch(() => undefined);
       }
     }
 
