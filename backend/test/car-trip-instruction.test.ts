@@ -47,6 +47,7 @@ function buildCars(assignmentOver: Row = {}, opts: { status?: string; assignment
   const audits: Row[] = [];
   const notes: Row[] = [];
   const repaints: Row[] = [];
+  const notices: Row[] = [];
   const tx = {
     carRequest: { update: async () => ({}) },
     requestDocument: { update: async () => ({}) },
@@ -79,10 +80,13 @@ function buildCars(assignmentOver: Row = {}, opts: { status?: string; assignment
   };
   const notifications = { notify: async (n: Row) => { notes.push(n); } };
   const audit = { log: async (e: Row) => { audits.push(e); } };
-  const telegram = { sendAssignment: async (id: string, editInPlace?: boolean) => { repaints.push({ id, editInPlace }); } };
+  const telegram = {
+    sendAssignment: async (id: string, editInPlace?: boolean) => { repaints.push({ id, editInPlace }); },
+    sendTripChangeNotice: async (id: string, changes: Row[]) => { notices.push({ id, changes }); },
+  };
   const events = { publish: () => undefined };
   const svc: any = new CarsService(prisma, {} as any, {} as any, notifications as any, audit as any, telegram as any, {} as any, events as any);
-  return { svc, updates, audits, notes, repaints, assignment };
+  return { svc, updates, audits, notes, repaints, notices, assignment };
 }
 
 (async () => {
@@ -245,8 +249,31 @@ function buildCars(assignmentOver: Row = {}, opts: { status?: string; assignment
     assert.strictEqual(assignment.tripInstruction, null);
   });
 
-  await test('a completed trip saves the text but does not repaint the driver card', async () => {
-    const { svc, updates, repaints } = buildCars({}, { status: 'COMPLETED' });
+  await test('driver change notice carries only the driver-facing changed fields', async () => {
+    const { svc, notices } = buildCars();
+    const res = await svc.adminEditCarRequest(
+      'r-1',
+      { destination: 'New Place', purpose: 'Site inspection', passengers: 4, tripInstruction: 'Gate 2' },
+      { userId: 'adm-1', username: 'admin' },
+    );
+    assert.strictEqual(res.changed, 4);
+    assert.strictEqual(notices.length, 1, 'one driver change notice sent');
+    assert.strictEqual(notices[0].id, ASSIGN_ID);
+    assert.deepStrictEqual(notices[0].changes.map((c: Row) => c.field), ['Destination', 'Purpose', 'Passengers', 'Trip instructions']);
+    assert.strictEqual(notices[0].changes[0].from, 'Head Office');
+    assert.strictEqual(notices[0].changes[0].to, 'New Place');
+    assert.strictEqual(notices[0].changes[3].to, 'Gate 2');
+  });
+
+  await test('driverRequired-only edit does not send a driver change notice', async () => {
+    const { svc, notices } = buildCars();
+    const res = await svc.adminEditCarRequest('r-1', { driverRequired: false }, { userId: 'adm-1', username: 'admin' });
+    assert.strictEqual(res.changed, 1);
+    assert.strictEqual(notices.length, 0);
+  });
+
+  await test('a completed trip saves the text but does not repaint or notify the driver', async () => {
+    const { svc, updates, repaints, notices } = buildCars({}, { status: 'COMPLETED' });
     const res = await svc.adminEditCarRequest(
       'r-1',
       { destination: 'Head Office', purpose: 'Meeting', passengers: 2, tripInstruction: 'Archive note' },
@@ -255,6 +282,16 @@ function buildCars(assignmentOver: Row = {}, opts: { status?: string; assignment
     assert.strictEqual(res.changed, 1);
     assert.strictEqual(updates.length, 1);
     assert.strictEqual(repaints.length, 0, 'closed trip card is not repainted');
+    assert.strictEqual(notices.length, 0, 'closed trip gets no driver change notice');
+  });
+
+  await test('released/released-back assignment gets no driver change notice', async () => {
+    const released = buildCars({ releasedAt: new Date() });
+    await released.svc.adminEditCarRequest('r-1', { destination: 'New Place' }, { userId: 'adm-1', username: 'admin' });
+    assert.strictEqual(released.notices.length, 0);
+    const back = buildCars({ driverBackAtOfficeAt: new Date() });
+    await back.svc.adminEditCarRequest('r-1', { destination: 'New Place' }, { userId: 'adm-1', username: 'admin' });
+    assert.strictEqual(back.notices.length, 0);
   });
 
   await test('Trip Instructions are refused when no assignment exists', async () => {

@@ -178,6 +178,8 @@ const SUITES = [
   'car-requester-noshow-actions',
   // Driver stage order — Noted before Ready, Depart before Back.
   'telegram-stage-order',
+  // Edit Trip Details driver notice + Acknowledge cleanup and audit record.
+  'telegram-trip-change-ack',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —

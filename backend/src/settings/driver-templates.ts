@@ -70,6 +70,9 @@ export interface DriverTemplates {
   gateNotedFirstToast: string;
   gateReadyFirstToast: string;
   gateDepartFirstToast: string;
+  tripChangeNotice: string;
+  tripChangeAckButton: string;
+  tripChangeAckToast: string;
   departDoneToast: string;
   gateReadyToast: string;
   odoAutoReadyPrompt: string;
@@ -933,6 +936,9 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   gateNotedFirstToast: "📝 Ready မလုပ်မီ \"✓ Noted\" ကို အရင်နှိပ်ပါ",
   gateReadyFirstToast: "🛣️ မထွက်ခွာမီ odometer ဓာတ်ပုံ + ဂဏန်း (Ready) ကို auto-accept ဖြင့် အရင်ပြီးပါ — ပြီးမှ Depart / Back at Office",
   gateDepartFirstToast: "🚗 Ready ပြီးရင် Depart ကို အရင်နှိပ်ပါ — ပြီးမှ Back at Office",
+  tripChangeNotice: "✏️ <b>ခရီးစဉ် အချက်အလက် ပြောင်းလဲထားပါသည် — {doc}</b>\nAdministration က အောက်ပါအချက်အလက်များကို ပြောင်းလဲထားပါသည်။\n{changes}\n\nပြောင်းလဲမှုကို သိရှိကြောင်း အတည်ပြုရန် အောက်က ခလုတ်ကို နှိပ်ပါ။",
+  tripChangeAckButton: "✅ သိပါပြီ (Acknowledge)",
+  tripChangeAckToast: "✅ သိရှိကြောင်း မှတ်တမ်းတင်ပြီးပါပြီ",
   departDoneToast: "🚗 ထွက်ခွာပြီ — Requester ရဲ့ ETA card ပို့ပြီးပါပြီ",
   gateReadyToast: "🛣️ Ready မမှတ်ရသေးပါ — Requester ဆီကို Ready မပို့သေးပါ။ odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ",
   gateBackToast: "🏁 မပြီးသေးပါ — ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ",

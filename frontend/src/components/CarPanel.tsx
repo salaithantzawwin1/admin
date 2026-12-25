@@ -449,6 +449,9 @@ function tripLogEntry(e: {
       badge: late ? 'late' : undefined,
     };
   }
+  if (e.action === 'CAR_TRIP_CHANGE_ACKNOWLEDGED') {
+    return { icon: '✅', text: 'Driver acknowledged trip details changes' };
+  }
   if (e.action === 'CAR_REQUEST_ADMIN_EDITED' && e.changes && e.changes.length > 0) {
     return {
       icon: '✏️',

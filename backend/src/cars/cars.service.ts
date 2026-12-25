@@ -318,7 +318,7 @@ export class CarsService {
               'DRIVER_NOTED', 'DRIVER_ARRIVED_OVERRIDE', 'DRIVER_RETURNED_OVERRIDE', 'CAR_ODOMETER_RECORDED', 'CAR_ODOMETER_REJECTED', 'CAR_BACK_AT_OFFICE_UNDONE',
               // the desk's other edits belong on the trip too: a delay it recorded and
               // a destination/purpose/passenger fix it made after the trip closed
-              'CAR_ETA_SET', 'CAR_REQUEST_ADMIN_EDITED',
+              'CAR_ETA_SET', 'CAR_REQUEST_ADMIN_EDITED', 'CAR_TRIP_CHANGE_ACKNOWLEDGED',
             ],
           },
         },
@@ -409,7 +409,7 @@ export class CarsService {
     // — except a rejected driver reading: the desk must see what the driver was
     // told (CAR-202612-0029), so CAR_ODOMETER_REJECTED rows pass through too.
     const rows = walked.filter(
-      (r) => (r.by && r.by !== 'driver-telegram') || r.action === 'CAR_ODOMETER_REJECTED',
+      (r) => (r.by && r.by !== 'driver-telegram') || r.action === 'CAR_ODOMETER_REJECTED' || r.action === 'CAR_TRIP_CHANGE_ACKNOWLEDGED',
     );
     // 'requester-telegram' rows stay visible below: the requester is a system
     // user reporting their own delay/ETA, so the desk must see the row —
@@ -425,7 +425,7 @@ export class CarsService {
       (car as { sharedRide?: { driverName?: string | null } }).sharedRide?.driverName?.trim() ||
       null;
     rows.forEach((row) => {
-      if (row.action === 'CAR_ODOMETER_REJECTED' && row.by === 'driver-telegram') {
+      if ((row.action === 'CAR_ODOMETER_REJECTED' || row.action === 'CAR_TRIP_CHANGE_ACKNOWLEDGED') && row.by === 'driver-telegram') {
         row.by = tripDriverName ? `${tripDriverName} (Telegram)` : 'the driver (Telegram)';
       }
       if (row.by === 'requester-telegram') {
@@ -590,14 +590,20 @@ export class CarsService {
     const updTpl = await resolveDriverTemplates(this.notifications);
     const empty = updTpl.fallbackDash;
     const changes: { field: string; from: string; to: string }[] = [];
+    const driverChanges: { field: string; from: string; to: string }[] = [];
+    const pushDriverChange = (field: string, from: string, to: string) => {
+      const change = { field, from, to };
+      changes.push(change);
+      driverChanges.push(change);
+    };
     if (destination !== car.destination) {
-      changes.push({ field: updTpl.carsUpdatedFieldDestination, from: car.destination, to: destination });
+      pushDriverChange(updTpl.carsUpdatedFieldDestination, car.destination, destination);
     }
     if ((purpose ?? '') !== (car.purpose ?? '')) {
-      changes.push({ field: updTpl.carsUpdatedFieldPurpose, from: car.purpose ?? empty, to: purpose ?? empty });
+      pushDriverChange(updTpl.carsUpdatedFieldPurpose, car.purpose ?? empty, purpose ?? empty);
     }
     if (passengers !== car.passengers) {
-      changes.push({ field: updTpl.carsUpdatedFieldPassengers, from: String(car.passengers), to: String(passengers) });
+      pushDriverChange(updTpl.carsUpdatedFieldPassengers, String(car.passengers), String(passengers));
     }
     // self-drive: the desk may correct a request that never carried the choice
     const driverRequired = data.driverRequired ?? car.driverRequired;
@@ -606,7 +612,7 @@ export class CarsService {
       changes.push({ field: updTpl.carsUpdatedFieldDriver, from: yesNo(car.driverRequired), to: yesNo(driverRequired) });
     }
     if (instructionChanged) {
-      changes.push({ field: updTpl.carsUpdatedFieldInstructions, from: previousInstruction ?? empty, to: tripInstruction ?? empty });
+      pushDriverChange(updTpl.carsUpdatedFieldInstructions, previousInstruction ?? empty, tripInstruction ?? empty);
     }
     if (changes.length === 0) return { success: true, changed: 0 };
 
@@ -637,6 +643,11 @@ export class CarsService {
     if (currentAssignment && request.status === 'IN_PROGRESS'
       && !currentAssignment.releasedAt && !currentAssignment.driverBackAtOfficeAt) {
       await this.telegram.sendAssignment(currentAssignment.id, true).catch(() => undefined);
+      // a separate driver message with Acknowledge gives a visible record that
+      // the driver was told; the flat card repaint alone left the change silent
+      if (driverChanges.length > 0) {
+        await this.telegram.sendTripChangeNotice(currentAssignment.id, driverChanges).catch(() => undefined);
+      }
     }
     // a finished trip needs no bell and no Telegram card: the requester reads the
     // change in the trip's Administration changes list, which keeps who, when and

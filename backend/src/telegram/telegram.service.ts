@@ -427,6 +427,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         ).catch((err) => this.logger.warn(`requester arrival failed: ${(err as Error).message}`));
         return;
       }
+      // ✏️ driver acknowledges Administration's Edit Trip Details notice
+      if (u.callback_query.data.startsWith('tchg:')) {
+        await this.handleTripChangeAck(
+          u.callback_query.data.slice('tchg:'.length),
+          String(u.callback_query.from.id),
+          u.callback_query.id,
+        ).catch((err) => this.logger.warn(`trip change ack failed: ${(err as Error).message}`));
+        return;
+      }
       // ⏰ the requester's return-ETA taps on their own trip card (reta:* /
       // retacustom:*) — the chat must be the requester's, checked in the handler
       if (
@@ -1511,6 +1520,94 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     } catch (e) {
       this.logger.warn(`odometer next-trip guard failed: ${(e as Error).message}`);
       return null;
+    }
+  }
+
+  /** Driver acknowledged Administration's Edit Trip Details notice: record it and clean the message. */
+  private async handleTripChangeAck(
+    assignmentId: string,
+    fromChatId: string,
+    callbackId: string,
+  ): Promise<void> {
+    const tpl = await this.driverTemplates();
+    if (!assignmentId) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastInvalidRequest });
+      return;
+    }
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { id: assignmentId },
+      select: {
+        id: true,
+        requestId: true,
+        driver: { select: { name: true, telegramChatId: true } },
+        request: { select: { docNumber: true } },
+      },
+    }).catch(() => null);
+    if (!a) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastAssignmentNotFound });
+      return;
+    }
+    if (!a.driver?.telegramChatId || a.driver.telegramChatId !== fromChatId) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastNoPermission });
+      return;
+    }
+    const db = this.driverMessagesDb();
+    let rows: any[] = [];
+    if (typeof db?.findMany === 'function') {
+      rows = await db.findMany({
+        where: { assignmentId, role: 'TRIP_CHANGE', cleanupStatus: null },
+        orderBy: { createdAt: 'asc' },
+      }).catch(() => []);
+    }
+    const active = Array.isArray(rows) ? rows.filter((r) => String(r.chatId ?? '') === fromChatId) : [];
+    if (!active.length) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastAlreadyRecorded });
+      return;
+    }
+    const messageIds = active.map((r) => Number(r.messageId)).filter((n) => Number.isFinite(n) && n > 0);
+    const driverName = a.driver?.name?.trim() || 'driver-telegram';
+    try {
+      await this.audit.log({
+        username: driverName,
+        action: 'CAR_TRIP_CHANGE_ACKNOWLEDGED',
+        module: 'CARS',
+        recordId: a.requestId,
+        newValue: {
+          assignmentId,
+          messageIds,
+          ...(a.request?.docNumber ? { docNumber: a.request.docNumber } : {}),
+        },
+      });
+    } catch (e) {
+      this.logger.warn(`trip change ack audit failed on ${assignmentId}: ${(e as Error).message}`);
+    }
+    await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.tripChangeAckToast });
+    const outcomes = await this.cleanupDriverChatMessages(
+      fromChatId,
+      active.map((r) => ({ messageId: Number(r.messageId), kind: 'BOT' as const })),
+      { maxAttempts: 2, retryDelayMs: 250 },
+    ).catch(() => [] as DriverMessageCleanupOutcome[]);
+    const byId = new Map(outcomes.map((o) => [Number(o.messageId), o]));
+    const now = new Date();
+    for (const row of active) {
+      const outcome = byId.get(Number(row.messageId));
+      if (!db?.update) continue;
+      await db.update({
+        where: { id: row.id },
+        data: {
+          state: 'ACKED',
+          cleanupStatus: outcome ? this.cleanupStatusFor(outcome) : 'FAILED',
+          cleanupAttemptedAt: now,
+          deletedAt: outcome && ['DELETED', 'NOT_FOUND', 'ARCHIVED'].includes(outcome.status) ? now : row.deletedAt ?? null,
+          lastError: outcome?.error ?? null,
+        },
+      }).catch(() => undefined);
+    }
+    try {
+      this.events.publish('assignment.updated', { requestId: a.requestId });
+      this.events.publish('request.updated', { requestId: a.requestId });
+    } catch {
+      /* SSE push is best-effort */
     }
   }
 
@@ -3051,6 +3148,38 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       });
     } catch (e) {
       this.logger.warn(`track driver notice failed: ${(e as Error).message}`);
+    }
+  }
+
+  /** Track an Edit Trip Details notice so Acknowledge can clean it after restart too. */
+  private async trackTripChangeNotice(
+    chatId: string,
+    assignmentId: string,
+    messageId: number,
+  ): Promise<void> {
+    if (typeof messageId !== 'number' || !Number.isFinite(messageId) || messageId <= 0) return;
+    try {
+      const db = this.driverMessagesDb();
+      if (!db?.upsert) return;
+      await db.upsert({
+        where: { chatId_messageId_role: { chatId, messageId, role: 'TRIP_CHANGE' } },
+        update: { assignmentId, kind: 'BOT', state: 'PENDING', cleanupStatus: null, cleanupAttemptedAt: null, deletedAt: null, lastError: null },
+        create: {
+          assignmentId,
+          legStage: null,
+          role: 'TRIP_CHANGE',
+          kind: 'BOT',
+          chatId,
+          messageId,
+          state: 'PENDING',
+          cleanupStatus: null,
+          cleanupAttemptedAt: null,
+          deletedAt: null,
+          lastError: null,
+        },
+      });
+    } catch (e) {
+      this.logger.warn(`track trip change notice failed: ${(e as Error).message}`);
     }
   }
 
@@ -4620,6 +4749,49 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // NOTE: no automatic group fan-out here — sendAssignment is called per-card BY
     // repaintDriverCards(); fanning out from inside would recurse forever. Entry
     // points (share-assign, combined Back) call repaintDriverCards() explicitly.
+  }
+
+  /**
+   * Separate driver notice for Administration's Edit Trip Details change.
+   * The assignment card is repainted in place too; this notice carries an
+   * Acknowledge button so the driver's awareness is recorded and the message can
+   * be cleaned up after the tap.
+   */
+  async sendTripChangeNotice(
+    assignmentId: string,
+    changes: Array<{ field: string; from: string; to: string }>,
+  ): Promise<boolean> {
+    if (!assignmentId || !changes?.length) return false;
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { id: assignmentId },
+      select: {
+        id: true,
+        releasedAt: true,
+        driverBackAtOfficeAt: true,
+        driver: { select: { telegramChatId: true } },
+        request: { select: { docNumber: true, status: true } },
+      },
+    }).catch(() => null);
+    const chatId = a?.driver?.telegramChatId;
+    if (!a || !chatId || a.releasedAt || a.driverBackAtOfficeAt) return false;
+    if (a.request?.status && a.request.status !== 'IN_PROGRESS') return false;
+    const tpl = await this.driverTemplates();
+    const doc = a.request?.docNumber ?? '—';
+    const changeLines = changes
+      .map((c) => `• ${escapeHtml(fillTemplate(tpl.carsUpdatedItem, { field: c.field, from: c.from, to: c.to }))}`)
+      .join('\n');
+    const sent = await this.call<{ message_id?: number }>('sendMessage', {
+      chat_id: chatId,
+      text: fillTemplate(tpl.tripChangeNotice, { doc: escapeHtml(doc), changes: changeLines }),
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+      reply_markup: {
+        inline_keyboard: [[{ text: tpl.tripChangeAckButton, callback_data: `tchg:${a.id}` }]],
+      },
+    }).catch(() => null);
+    if (!sent?.message_id) return false;
+    await this.trackTripChangeNotice(chatId, a.id, sent.message_id);
+    return true;
   }
 
   /** Repaint the driver's message for the current stage — same card, progress lines + grayed buttons. */
