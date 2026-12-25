@@ -226,6 +226,7 @@ async function main() {
       const rows: Record<string, any> = {
         'asg-1': {
           id: 'asg-1', pendingOdoPhoto: photoName, startOdoKm: null, endOdoKm: null,
+          driverNotedAt: new Date(), driverArrivedAt: null,
           driver: { name: 'U Kyaw', telegramChatId: 'chat-1' },
           vehicle: { brandModel: 'Toyota Hiace', vehicleNo: 'YC-1234' },
           carRequest: { pickupLocation: 'Office', destination: 'Site' },
@@ -233,6 +234,7 @@ async function main() {
         },
         other: {
           id: 'other', pendingOdoPhoto: null, startOdoKm: null, endOdoKm: null,
+          driverNotedAt: new Date(), driverArrivedAt: null,
           driver: { name: 'U Kyaw', telegramChatId: 'chat-2' },
           vehicle: { brandModel: 'Toyota Hiace', vehicleNo: 'YC-1234' },
           carRequest: { pickupLocation: 'Office', destination: 'Site' },

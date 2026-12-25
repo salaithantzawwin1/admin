@@ -119,6 +119,12 @@ class RequesterEtaDto {
   @IsOptional() @IsDateString() eta?: string;
 }
 
+/** Web Car Panel resolution of a driver-reported requester no-show. */
+class NoShowActionDto {
+  @IsIn(['WAIT', 'END']) action!: 'WAIT' | 'END';
+  @IsOptional() @IsString() @MaxLength(500) comment?: string;
+}
+
 @ApiTags('cars')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
@@ -332,6 +338,22 @@ export class CarsController {
   @Post('requests/:requestId/admin-cancel')
   adminCancel(@Req() req, @Param('requestId') requestId: string, @Body() body: { comment?: string }) {
     return this.cars.adminCancelApproved(requestId, body.comment, this.actor(req));
+  }
+
+  /** Web Car Panel — resolve a requester no-show: WAIT (+15 min, tell driver) or END (cancel before Depart). */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Post('requests/:requestId/no-show')
+  resolveNoShow(@Req() req, @Param('requestId') requestId: string, @Body() dto: NoShowActionDto) {
+    return dto.action === 'END'
+      ? this.cars.endRequesterNoShow(requestId, this.actor(req), dto.comment)
+      : this.telegram.applyRequesterNoShowWait(requestId, this.actor(req));
+  }
+
+  /** Web Car Panel — Administration records "Requester arrived" (same write as the driver's reqin tap). */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Post('requests/:requestId/requester-arrived')
+  requesterArrivedAdmin(@Req() req, @Param('requestId') requestId: string) {
+    return this.telegram.applyRequesterArrivedByAdmin(requestId, this.actor(req));
   }
 
   /** Administration may correct destination / purpose / passengers of a trip that

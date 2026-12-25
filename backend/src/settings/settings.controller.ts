@@ -79,6 +79,7 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) rejectGeneric?: string;
   @IsOptional() @IsString() @MaxLength(2000) rejectSamePhotoCar?: string;
   @IsOptional() @IsString() @MaxLength(2000) rejectSamePhotoFerry?: string;
+  @IsOptional() @IsString() @MaxLength(2000) gateNotedFirstToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) gateReadyFirstToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) gateDepartFirstToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) departDoneToast?: string;
@@ -218,6 +219,8 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) noShowAdminSuffix?: string;
   @IsOptional() @IsString() @MaxLength(2000) noShowDriverTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) noShowDriverNote?: string;
+  @IsOptional() @IsString() @MaxLength(2000) noShowWaitDriverTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) noShowWaitDriverBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) noShowToastAlready?: string;
   @IsOptional() @IsString() @MaxLength(2000) noShowToastSent?: string;
   @IsOptional() @IsString() @MaxLength(2000) delayErrReleased?: string;

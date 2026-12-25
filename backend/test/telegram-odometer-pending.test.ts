@@ -48,6 +48,8 @@ function build(seed: Record<string, unknown> = {}) {
     pendingOdoAt: null,
     startOdoKm: null,
     endOdoKm: null,
+    driverNotedAt: new Date(Date.now() - 3600_000),
+    driverArrivedAt: null,
     driver: { name: 'U Kyaw', telegramChatId: CHAT },
     vehicle: { brandModel: 'Toyota Hiace', vehicleNo: 'YC-1234' },
     carRequest: { pickupLocation: 'Office', destination: 'Site' },

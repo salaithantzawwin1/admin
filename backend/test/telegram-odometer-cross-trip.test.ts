@@ -73,6 +73,7 @@ function tripRow(id: string, seed: Record<string, unknown> = {}) {
     assignedAt: new Date(now - 3 * HOUR),
     startOdoKm: null,
     endOdoKm: null,
+    driverNotedAt: new Date(now - 4 * HOUR),
     driverArrivedAt: null,
     departedAt: null,
     driverBackAtOfficeAt: null,

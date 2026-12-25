@@ -62,6 +62,9 @@ function makeService(opts: {
   const row: any = {
     id: 'as-1',
     assignedAt: new Date(Date.now() - 3600_000),
+    driverNotedAt: new Date(Date.now() - 55 * 60_000),
+    driverArrivedAt: null,
+    driverBackAtOfficeAt: null,
     startOdoKm: null,
     endOdoKm: null,
     pendingOdoStage: null,

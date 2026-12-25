@@ -33,6 +33,8 @@ interface CarRequest {
   canManagerAck?: boolean;
   /** server verdict: an accidental Override Back can still be undone (open, no endOdo) */
   canUndoBackAtOffice?: boolean;
+  /** driver-reported requester no-show history; active = open for Web UI actions */
+  requesterNoShow?: { flaggedAt: string; waitExtendedAt?: string | null; active: boolean } | null;
   vehicle?: { id: string; vehicleNo: string; brandModel: string } | null;
   driver?: { id: string; name: string } | null;
   sharedTripId?: string | null;
@@ -71,6 +73,7 @@ interface CarRequest {
     driverName: string | null;
     notedAt?: string | null;
     arrivedAt?: string | null;
+    departedAt?: string | null;
     backAtOfficeAt?: string | null;
   } | null;
   assignment?: {
@@ -82,6 +85,8 @@ interface CarRequest {
     releasedAt?: string | null;
     driverNotedAt?: string | null;
     driverArrivedAt?: string | null;
+    /** Phase 3A: driver tapped Depart — the car actually left */
+    departedAt?: string | null;
     driverBackAtOfficeAt?: string | null;
     /** requester asked the driver to wait N minutes — kept on the row after the
      *  trip closes, so the panel can still show what was waited */
@@ -619,6 +624,9 @@ export function CarPanel({
   const [confirmKiloOverride, setConfirmKiloOverride] = useState<'arrived' | 'returned' | null>(null);
   const [confirmUndoBack, setConfirmUndoBack] = useState(false);
   const [confirmManagerAck, setConfirmManagerAck] = useState(false);
+  // requester no-show resolution (Wait +15 / Requester arrived / End trip)
+  const [confirmNoShowEnd, setConfirmNoShowEnd] = useState(false);
+  const [noShowBusy, setNoShowBusy] = useState(false);
   // Administration manual close of an overdue ride (departure recorded, return
   // missing) — the only way out of the hold: release/reassign are refused.
   const [closeOpen, setCloseOpen] = useState(false);
@@ -739,10 +747,33 @@ export function CarPanel({
     setDelayBusy(false);
   };
 
+  const resolveNoShow = async (action: 'WAIT' | 'END', note?: string): Promise<boolean> => {
+    setNoShowBusy(true);
+    const ok = await act(() =>
+      api(`/cars/requests/${requestId}/no-show`, {
+        method: 'POST',
+        body: { action, ...(note ? { comment: note } : {}) },
+      }),
+    );
+    if (ok) toast(action === 'WAIT' ? 'Driver told to wait 15 more minutes' : 'Trip ended — vehicle and driver released');
+    setNoShowBusy(false);
+    return ok;
+  };
+
+  const markRequesterArrived = async (): Promise<void> => {
+    setNoShowBusy(true);
+    const ok = await act(() =>
+      api(`/cars/requests/${requestId}/requester-arrived`, { method: 'POST', body: {} }),
+    );
+    if (ok) toast('Requester arrival recorded');
+    setNoShowBusy(false);
+  };
+
   if (!car) return null;
 
   const assignment = car.assignment;
   const trip = assignment?.trip;
+  const driverName = assignment?.driver?.name ?? car.driver?.name ?? car.sharedRide?.driverName;
   // A RELEASED assignment row is history, not a live booking: release() and the
   // auto-release janitor put the request back into the APPROVED unassigned queue
   // with vehicleId cleared while the row keeps releasedAt set. Keying these flags
@@ -1425,7 +1456,7 @@ export function CarPanel({
       {/* the requester's wait outlives the trip (releasedAt set), so it keeps this
           block — and its ⏰/✓ line — open on a COMPLETED request too */}
       {(liveAssignment || car.managerAckAt || assignment?.requesterDelayUntil || canRecordManagerAck
-        || assignment?.driverNotedAt || assignment?.driverArrivedAt || assignment?.driverBackAtOfficeAt) && (
+        || assignment?.driverNotedAt || assignment?.driverArrivedAt || assignment?.driverBackAtOfficeAt || assignment?.departedAt || car.sharedRide?.departedAt || car.requesterNoShow) && (
         <div className="border-t border-gray-100 pt-4 mt-4">
           <div className="text-xs font-semibold text-gray-500 uppercase mb-2">Acknowledgements</div>
           <div className="space-y-1.5 text-sm">
@@ -1447,6 +1478,23 @@ export function CarPanel({
                 action={canOverrideReady ? { label: '🚦 Override Ready', onClick: () => setConfirmKiloOverride('arrived') } : null}
               />
             )}
+            {!selfDrive && (
+              <AckLine
+                label="Driver Depart"
+                at={assignment?.departedAt ?? car.sharedRide?.departedAt}
+                by={assignment?.driver?.name ?? car.driver?.name ?? car.sharedRide?.driverName}
+              />
+            )}
+            {car.requesterNoShow && (
+              <div className="flex flex-wrap items-center gap-2 text-amber-700">
+                <span>
+                  ⚠️ Driver reported requester no-show —{' '}
+                  {driverName ? `${driverName} · ` : ''}
+                  {fmtDateTime(car.requesterNoShow.flaggedAt)}
+                  {car.requesterNoShow.waitExtendedAt ? ` · Wait extended ${fmtTime(car.requesterNoShow.waitExtendedAt)}` : ''}
+                </span>
+              </div>
+            )}
             <RequesterDelayLine
               until={assignment?.requesterDelayUntil}
               minutes={assignment?.requesterDelayMinutes}
@@ -1455,6 +1503,31 @@ export function CarPanel({
               arrivedAt={assignment?.requesterArrivedAt}
               backAtOfficeAt={assignment?.driverBackAtOfficeAt}
             />
+            {car.requesterNoShow?.active && canAssign && liveAssignment && status === 'IN_PROGRESS' && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+                <div className="font-semibold">⚠️ Requester no-show — Administration decision needed</div>
+                <div className="mt-0.5 text-xs text-red-700">
+                  Administration was notified; the driver is waiting. Decide now.
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {!assignment?.departedAt ? (
+                    <>
+                      <Button variant="ghost" disabled={noShowBusy} onClick={() => void resolveNoShow('WAIT')}>
+                        ⏳ Wait +15 min &amp; tell driver
+                      </Button>
+                      <Button variant="danger" disabled={noShowBusy} onClick={() => setConfirmNoShowEnd(true)}>
+                        ⛔ End trip
+                      </Button>
+                    </>
+                  ) : (
+                    <span className="text-xs text-red-700">Car already departed — close the trip with the return km.</span>
+                  )}
+                  <Button variant="ghost" disabled={noShowBusy} onClick={() => void markRequesterArrived()}>
+                    ✅ Requester arrived
+                  </Button>
+                </div>
+              </div>
+            )}
             <AckLine
               label={selfDrive ? 'Back at office (kilo)' : 'Driver Back at office (kilo)'}
               at={assignment?.driverBackAtOfficeAt ?? car.sharedRide?.backAtOfficeAt}
@@ -1561,6 +1634,21 @@ export function CarPanel({
             if (ok) setConfirmShift(false);
           }}
           onClose={() => setConfirmShift(false)}
+        />
+      )}
+
+      {confirmNoShowEnd && (
+        <ConfirmDialog
+          title="End trip — requester no-show?"
+          description="The vehicle and driver will be released, the request will be cancelled, and the driver and requester will be notified."
+          confirmLabel="End trip"
+          variant="danger"
+          withNote
+          onConfirm={async (note) => {
+            const ok = await resolveNoShow('END', note);
+            if (ok) setConfirmNoShowEnd(false);
+          }}
+          onClose={() => setConfirmNoShowEnd(false)}
         />
       )}
 
@@ -2139,6 +2227,7 @@ export function TripProgress({
             {/* self-drive: no driver Notes or Readies the ride — only the return counts */}
             {!selfDrive && chip(a?.driverNotedAt || car.sharedRide?.notedAt ? 'done' : never, 'Noted', a?.driverNotedAt ?? car.sharedRide?.notedAt)}
             {!selfDrive && chip(a?.driverArrivedAt || car.sharedRide?.arrivedAt ? 'done' : never, 'Ready', a?.driverArrivedAt ?? car.sharedRide?.arrivedAt)}
+            {!selfDrive && chip(a?.departedAt || car.sharedRide?.departedAt ? 'done' : never, 'Depart', a?.departedAt ?? car.sharedRide?.departedAt)}
             {chip(a?.driverBackAtOfficeAt || car.sharedRide?.backAtOfficeAt ? 'done' : never, 'Back at office', a?.driverBackAtOfficeAt ?? car.sharedRide?.backAtOfficeAt)}
           </>
         ) : (
@@ -2155,6 +2244,7 @@ function missingTaps(a?: CarRequest['assignment']): string[] {
   const stages: Array<[string, string | null | undefined]> = [
     ['Noted', a.driverNotedAt],
     ['Ready', a.driverArrivedAt],
+    ['Depart', a.departedAt],
     ['Back at office', a.driverBackAtOfficeAt],
   ];
   return stages.filter(([, at]) => !at).map(([name]) => name);
@@ -2171,17 +2261,18 @@ export function DriverAckStages({
   sharedRide,
 }: {
   a?: NonNullable<CarRequest['assignment']> | null;
-  sharedRide?: { docNumber?: string; notedAt?: string | null; arrivedAt?: string | null; backAtOfficeAt?: string | null } | null;
+  sharedRide?: { docNumber?: string; notedAt?: string | null; arrivedAt?: string | null; departedAt?: string | null; backAtOfficeAt?: string | null } | null;
 }) {
   const fmt = (iso?: string | null) => (iso ? fmtTime(iso) : '');
-  const ownTaps = !!(a?.driverNotedAt || a?.driverArrivedAt || a?.driverBackAtOfficeAt);
+  const ownTaps = !!(a?.driverNotedAt || a?.driverArrivedAt || a?.departedAt || a?.driverBackAtOfficeAt);
   // own taps always win; the group's only stand in when this row has none
-  const groupTaps = !!(sharedRide?.notedAt || sharedRide?.arrivedAt || sharedRide?.backAtOfficeAt);
+  const groupTaps = !!(sharedRide?.notedAt || sharedRide?.arrivedAt || sharedRide?.departedAt || sharedRide?.backAtOfficeAt);
   const fromShared = !ownTaps && groupTaps;
   const via = fromShared && sharedRide?.docNumber ? ` (shared · ${sharedRide.docNumber})` : '';
   const stages = [
     { key: 'noted', label: 'Noted', at: a?.driverNotedAt ?? (fromShared ? sharedRide?.notedAt : null), icon: '✓' },
     { key: 'arrived', label: 'Ready', at: a?.driverArrivedAt ?? (fromShared ? sharedRide?.arrivedAt : null), icon: '🚦' },
+    { key: 'departed', label: 'Depart', at: a?.departedAt ?? (fromShared ? sharedRide?.departedAt : null), icon: '🚗' },
     { key: 'returned', label: 'Back at office', at: a?.driverBackAtOfficeAt ?? (fromShared ? sharedRide?.backAtOfficeAt : null), icon: '🏁' },
   ];
   return (

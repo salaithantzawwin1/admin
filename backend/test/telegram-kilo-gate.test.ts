@@ -44,7 +44,7 @@ function baseRow(over: Row = {}): Row {
     vehicleId: 'v-1',
     assignedById: 'u-1',
     telegramMessageId: '777',
-    driverNotedAt: null,
+    driverNotedAt: new Date('2026-12-24T00:45:00Z'),
     driverArrivedAt: null,
     driverBackAtOfficeAt: null,
     startOdoKm: null,
@@ -266,7 +266,7 @@ async function main() {
     assert.strictEqual(h.stamps.length, 1);
     assert.strictEqual(h.stamps[0].action, 'arrived');
     assert.ok(h.stamps[0].patch.driverArrivedAt instanceof Date, 'the stage is stamped');
-    assert.ok(h.stamps[0].patch.driverNotedAt instanceof Date, 'Noted is backfilled when it was skipped');
+    assert.strictEqual(h.stamps[0].patch.driverNotedAt, undefined, 'the Noted stamp is left as it was');
     assert.strictEqual(h.freed.length, 0, 'Ready does not free the car');
     assert.ok(h.audits.some((a) => a.action === 'DRIVER_ARRIVED' && a.newValue?.kiloGated === true), 'the gate is visible in the audit trail');
   });
@@ -346,7 +346,7 @@ async function main() {
   };
 
   await test('admin edit repaint keeps every card field and the Noted prompt before Noted', async () => {
-    const h = build(fullCardRow());
+    const h = build(fullCardRow({ driverNotedAt: null }));
     await h.svc.sendAssignment(ASSIGN, true);
     const edit = h.calls.find((c) => c.method === 'editMessageText');
     assert.ok(edit, 'admin edit repaints the driver card in place');

@@ -91,7 +91,7 @@ function createWorld(opts = {}) {
     assignedById: 'assigner-1',
     assignedAt: new Date(Date.now() - 3600_000),
     releasedAt: null,
-    driverNotedAt: null,
+    driverNotedAt: READY_AT,
     driverArrivedAt: null,
     driverBackAtOfficeAt: null,
     startOdoKm: null,
@@ -253,6 +253,17 @@ function createWorld(opts = {}) {
 
 async function main() {
   console.log('§16 leg-card clean flow + tracker + reminders + undo');
+
+  await test('Ready before Noted does not open a READY leg card', async () => {
+    const w = createWorld({ seed: { driverNotedAt: null, driverArrivedAt: null } });
+    await dispatchUpdate(w.svc, callbackUpdate(CHAT, `arrived:${ASSIGN}`, 'cb-ready-before-noted', 346));
+    await flush(40);
+    assert.strictEqual(w.tracker.length, 0, 'no READY leg card opened');
+    assert.ok(
+      w.calls.some((c) => c.method === 'answerCallbackQuery' && /Noted/.test(String(c.payload?.text || ''))),
+      'driver is told to tap Noted first',
+    );
+  });
 
   await test('Start leg card edits one message through ASK_VEHICLE → ASK_PHOTO → ASK_NUMBER → ERROR → SAVED, and deletes inputs', async () => {
     const w = createWorld({

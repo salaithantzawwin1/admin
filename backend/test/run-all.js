@@ -174,6 +174,10 @@ const SUITES = [
   'car-next-trip-guard',
   // Plan §14 Phase 3A–3D — Depart/ETA move, Ready/Back auto-accept, runtime guard.
   'telegram-odo-auto-accept',
+  // Requester delay/no-show follow-up — notice cleanup, Web UI actions, Depart acknowledgement.
+  'car-requester-noshow-actions',
+  // Driver stage order — Noted before Ready, Depart before Back.
+  'telegram-stage-order',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —

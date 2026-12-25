@@ -67,6 +67,7 @@ export interface DriverTemplates {
   rejectGeneric: string;
   rejectSamePhotoCar: string;
   rejectSamePhotoFerry: string;
+  gateNotedFirstToast: string;
   gateReadyFirstToast: string;
   gateDepartFirstToast: string;
   departDoneToast: string;
@@ -212,6 +213,8 @@ export interface DriverTemplates {
   noShowAdminSuffix: string;
   noShowDriverTitle: string;
   noShowDriverNote: string;
+  noShowWaitDriverTitle: string;
+  noShowWaitDriverBody: string;
   noShowToastAlready: string;
   noShowToastSent: string;
   delayErrReleased: string;
@@ -927,6 +930,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   rejectRetryPrompt: "⚠️ {reason} — ဂဏန်း ပြန်ရိုက်ပါ သို့မဟုတ် /cancel",
   rejectSamePhotoCar: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ\nပို့လိုက်တဲ့ ဓာတ်ပုံက အခြားတစ်ဖက်က ဖတ်ထားတဲ့ ပုံနှင့် တူနေပါတယ် — ပုံအသစ် ပြန်ရိုက်ပို့ပါ။\n({reason})",
   rejectSamePhotoFerry: "⚠️ {stage} — ပို့လိုက်တဲ့ ဓာတ်ပုံက အခြားတစ်ဖက်က ဖတ်ထားတဲ့ ပုံနှင့် တူနေပါတယ်\nစထွက်ချိန် (Start) ဆိုရင် ပုံအသစ် ပြန်ရိုက်ပို့ပါ။ ပြန်ရောက်ချိန် (End) ဆိုရင် ဂဏန်းကို ရိုက်ထည့်ပါ — ဂဏန်းနဲ့တင် ပိတ်လိုက်ပါမယ်၊ ပုံကို Administration က နောက်မှ စစ်ပါမယ်။\n({reason})",
+  gateNotedFirstToast: "📝 Ready မလုပ်မီ \"✓ Noted\" ကို အရင်နှိပ်ပါ",
   gateReadyFirstToast: "🛣️ မထွက်ခွာမီ odometer ဓာတ်ပုံ + ဂဏန်း (Ready) ကို auto-accept ဖြင့် အရင်ပြီးပါ — ပြီးမှ Depart / Back at Office",
   gateDepartFirstToast: "🚗 Ready ပြီးရင် Depart ကို အရင်နှိပ်ပါ — ပြီးမှ Back at Office",
   departDoneToast: "🚗 ထွက်ခွာပြီ — Requester ရဲ့ ETA card ပို့ပြီးပါပြီ",
@@ -1063,6 +1067,8 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   noShowDriverNote: "<i>ဒီနေရာမှာ စောင့်နေပါ — ဆက်လုပ်မလား ဆုံးဖြတ်ချက် Administration ဆီက လာပါမယ်။</i>",
   noShowToastAlready: "⚠️ မှတ်တမ်းတင်ပြီးသား",
   noShowToastSent: "⚠️ Administration ကို အသိပေးလိုက်ပြီ",
+  noShowWaitDriverTitle: "⏳ <b>Administration က ဆက်စောင့်ပါ — {doc}</b>",
+  noShowWaitDriverBody: "Requester ရောက်လာမလား နောက်ထပ် <b>{minutes} မိနစ်</b> ({until} အထိ) စောင့်ပါ။\n<i>Requester ရောက်လာရင် အောက်က ခလုတ် နှိပ်ပါ။</i>",
   delayErrReleased: "ကား ပြန်လွှတ်ပြီးပါပြီ — ခရီးစဉ် ပြန်တာဝန်ပေးမှသာ delay မှတ်နိုင်ပါသည်",
   delayErrNotArrived: "ကား မ‌ရောက်သေးပါ — ဒရိုင်ဘာ ရောက်ပြီးမှ စောင့်ခိုင်းနိုင်ပါသည်",
   delayErrInvalid: "မမှန်ကန်သော delay တောင်းခံမှု — ၁၅ သို့မဟုတ် ၃၀ မိနစ်သာ ရွေးနိုင်ပါသည်",

@@ -325,19 +325,24 @@ const tap = (data: string, callbackId: string, msgId: number, chatId: number = N
     const ids: string[] = where?.id?.in ?? [];
     return USERS.filter((u) => ids.includes(u.id) && u.status === 'ACTIVE' && u.telegramChatId);
   };
-  const mkAssignment = (id: string) => ({
+  const ackStore: Record<string, any> = {};
+  const mkAssignment = (id: string) => (ackStore[id] ??= {
     id, requestId: 'r1', vehicleId: 'v1', driverId: 'd1', assignedById: 'u1', // assigned via Telegram by u1
     driverNotedAt: null, driverArrivedAt: null, driverBackAtOfficeAt: null, telegramMessageId: '555',
   });
   (prisma as any).carAssignment = {
     findUnique: async ({ where }: any) => mkAssignment(where.id),
-    update: async ({ data }: any) => ({
-      ...mkAssignment('a1'), ...data,
-      driver: { id: 'd1', name: 'U Kyaw', telegramChatId: null },
-      vehicle: { id: 'v1', vehicleNo: 'YC-1234', brandModel: 'Toyota Hiace' },
-      carRequest: { destination: 'Testing Place', pickupLocation: 'Head Office', startDate: new Date(), endDate: new Date(), timeSlot: 'AM', purpose: null },
-      request: { id: 'r1', docNumber: 'CAR-202609-0036', requesterId: 'rq', requester: { fullName: 'Salai Thant Zaw Win', employee: null } },
-    }),
+    update: async ({ where, data }: any) => {
+      const row = mkAssignment(where.id);
+      Object.assign(row, data);
+      return {
+        ...row,
+        driver: { id: 'd1', name: 'U Kyaw', telegramChatId: null },
+        vehicle: { id: 'v1', vehicleNo: 'YC-1234', brandModel: 'Toyota Hiace' },
+        carRequest: { destination: 'Testing Place', pickupLocation: 'Head Office', startDate: new Date(), endDate: new Date(), timeSlot: 'AM', purpose: null },
+        request: { id: 'r1', docNumber: 'CAR-202609-0036', requesterId: 'rq', requester: { fullName: 'Salai Thant Zaw Win', employee: null } },
+      };
+    },
   };
   (prisma.vehicle as any).update = async () => undefined; // freeVehicle
   (prisma.driver as any).update = async () => undefined;

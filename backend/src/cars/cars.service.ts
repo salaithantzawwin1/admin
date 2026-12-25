@@ -19,6 +19,7 @@ import { DepartmentHeadsService } from '../org/department-heads.service';
 import { isHeldRide, isOutOnRoad, liveRideWhere, outOnRoadWhere } from './overdue.util';
 import { findDriverClash } from './driver-clash.util';
 import { driverLiveAssignment } from './driver-live.util';
+import { getRequesterNoShowInfo } from './requester-noshow.util';
 import { hasOpenFerryTrip } from './ferry-availability.util';
 import { pruneOrphanSharedGroups, renormalizeVehicleStatuses } from './janitor.util';
 import { OdometerCaptureService, SAME_PHOTO_REASON } from './odometer-capture.service';
@@ -273,7 +274,7 @@ export class CarsService {
             driver: { select: { name: true } },
             request: { select: { docNumber: true } },
             // one driver, one ride: the group's ack taps ARE this member's taps
-            assignment: { select: { driverNotedAt: true, driverArrivedAt: true, driverBackAtOfficeAt: true } },
+            assignment: { select: { driverNotedAt: true, driverArrivedAt: true, departedAt: true, driverBackAtOfficeAt: true } },
           },
         });
         (car as typeof car & {
@@ -284,6 +285,7 @@ export class CarsService {
             driverName: string | null;
             notedAt?: Date | null;
             arrivedAt?: Date | null;
+            departedAt?: Date | null;
             backAtOfficeAt?: Date | null;
           } | null;
         }).sharedRide = partner
@@ -294,6 +296,7 @@ export class CarsService {
               driverName: partner.driver?.name ?? null,
               notedAt: partner.assignment?.driverNotedAt ?? null,
               arrivedAt: partner.assignment?.driverArrivedAt ?? null,
+              departedAt: partner.assignment?.departedAt ?? null,
               backAtOfficeAt: partner.assignment?.driverBackAtOfficeAt ?? null,
             }
           : null;
@@ -478,7 +481,53 @@ export class CarsService {
       lastReturnAudit?.action === 'DRIVER_RETURNED_OVERRIDE';
     (car as typeof car & { canUndoBackAtOffice?: boolean }).canUndoBackAtOffice = undoable;
 
+    // Driver-reported no-show history + open state for the Car Panel actions.
+    const noShow = await getRequesterNoShowInfo(this.prisma, requestId, car.assignment, car.request?.status);
+    (car as typeof car & { requesterNoShow?: { flaggedAt: string; waitExtendedAt: string | null; active: boolean } | null }).requesterNoShow =
+      noShow
+        ? {
+            flaggedAt: noShow.flaggedAt.toISOString(),
+            waitExtendedAt: noShow.waitExtendedAt?.toISOString() ?? null,
+            active: noShow.active,
+          }
+        : null;
+
     return car;
+  }
+
+  /**
+   * Car Panel no-show action: "End trip" while the driver is still waiting
+   * before Depart. The car has not left yet (Ready only captured the start
+   * odometer), so the trip is cancelled, the vehicle/driver are freed and the
+   * car_trips mirror + leg are closed as CANCELLED.
+   */
+  async endRequesterNoShow(requestId: string, actor: Actor, comment?: string) {
+    const request = await this.prisma.requestDocument.findUnique({
+      where: { id: requestId },
+      include: { carRequest: { include: { assignment: { include: { trip: true } } } } },
+    });
+    if (!request || request.docType !== 'CAR_REQUEST') throw new NotFoundException('Car request not found');
+    const assignment = request.carRequest?.assignment;
+    if (!assignment) throw new BadRequestException('This request has no car assignment');
+    if (request.status !== 'IN_PROGRESS' || assignment.releasedAt || assignment.driverBackAtOfficeAt) {
+      throw new BadRequestException('The trip is already closed');
+    }
+    if (assignment.departedAt) {
+      throw new BadRequestException('The car has already departed — close the trip with the return km instead');
+    }
+    const noShow = await getRequesterNoShowInfo(this.prisma, requestId, assignment, request.status);
+    if (!noShow?.active) throw new BadRequestException('No requester no-show is open on this trip');
+    const docNumber = request.docNumber;
+    const cancelComment = comment?.trim() || 'Requester no-show — Administration ended the trip';
+    await this.adminCancelApproved(requestId, cancelComment, actor, 'administration', { allowBeforeDeparture: true });
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'CAR_NO_SHOW_CANCELLED', module: 'CARS', recordId: requestId,
+      newValue: { assignmentId: assignment.id, docNumber, source: 'web-admin', comment: cancelComment },
+    });
+    await this.telegram.cleanupRequesterDelayNotices(assignment.id).catch(() => undefined);
+    this.push(requestId);
+    return { success: true, action: 'END', docNumber };
   }
 
   /**
@@ -3354,6 +3403,7 @@ export class CarsService {
     comment: string | undefined,
     actor: Actor,
     origin: 'administration' | 'requester' = 'administration',
+    opts: { allowBeforeDeparture?: boolean } = {},
   ) {
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
@@ -3364,14 +3414,24 @@ export class CarsService {
       throw new BadRequestException(`Cannot cancel from status ${request.status}`);
     }
     const cancelAssignment = request.carRequest?.assignment;
-    if (cancelAssignment?.trip?.status === 'STARTED') {
-      throw new BadRequestException('Trip already started — complete the trip first');
-    }
-    // B-C9: a Ready race (armed READY capture) or a ride that already left is
-    // physically out even before the trip mirror exists. Never cancel it out
-    // from under the driver; close it with the return km instead.
-    if (cancelAssignment && isOutOnRoad(cancelAssignment)) {
-      throw new BadRequestException('Ride is still out — close it with the return km instead of cancelling');
+    // A no-show End trip happens before Depart: Ready may have started the
+    // trip mirror and recorded a start odometer, but the car is still at pickup.
+    const beforeDeparture = opts.allowBeforeDeparture === true
+      && !!cancelAssignment
+      && !cancelAssignment.departedAt
+      && !cancelAssignment.driverBackAtOfficeAt
+      && cancelAssignment.endOdoAt == null
+      && cancelAssignment.endOdoKm == null;
+    if (!beforeDeparture) {
+      if (cancelAssignment?.trip?.status === 'STARTED') {
+        throw new BadRequestException('Trip already started — complete the trip first');
+      }
+      // B-C9: a Ready race (armed READY capture) or a ride that already left is
+      // physically out even before the trip mirror exists. Never cancel it out
+      // from under the driver; close it with the return km instead.
+      if (cancelAssignment && isOutOnRoad(cancelAssignment)) {
+        throw new BadRequestException('Ride is still out — close it with the return km instead of cancelling');
+      }
     }
 
     await this.prisma.$transaction(async (tx) => {
@@ -3398,6 +3458,13 @@ export class CarsService {
       }
       // release the assignment row (if any) so its booking window no longer blocks others
       if (request.carRequest?.assignment && request.carRequest.assignment.releasedAt === null) {
+        if (beforeDeparture && request.carRequest.assignment.trip
+          && request.carRequest.assignment.trip.status !== 'CANCELLED') {
+          await tx.carTrip.update({
+            where: { assignmentId: request.carRequest.assignment.id },
+            data: { status: 'CANCELLED' },
+          });
+        }
         await tx.carAssignment.update({
           where: { id: request.carRequest.assignment.id },
           // the requester's wait stays on the row: CANCELLED is read by no

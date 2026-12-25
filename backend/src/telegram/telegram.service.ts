@@ -13,6 +13,7 @@ import { syncTripMirror } from '../cars/trip-mirror';
 import { syncLegForAssignment, withoutLegReadOverlay } from '../cars/leg-model';
 import { hasOpenFerryTrip } from '../cars/ferry-availability.util';
 import { driverLiveAssignment } from '../cars/driver-live.util';
+import { getRequesterNoShowInfo } from '../cars/requester-noshow.util';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
 import { ODO_REJECT_KEY, type OdoRejectTemplates } from '../settings/odo-reject-templates';
@@ -539,7 +540,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const auto = await this.resolveAutoOdoTrip(chatId).catch(() => null);
       if (auto && 'blocked' in auto) {
         const tpl = await this.driverTemplates();
-        const msg = auto.blocked === 'DEPART_FIRST' ? tpl.gateDepartFirstToast : fillTemplate(tpl.odoOtherTripActive, { doc: auto.doc ?? '—' });
+        const msg = this.autoBlockedMessage(tpl, auto);
         await this.markInbound(rec?.id, 'ODOMETER');
         await this.call('sendMessage', { chat_id: chatId, text: msg });
         return;
@@ -617,7 +618,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         const auto = await this.resolveAutoOdoTrip(chatId).catch(() => null);
         if (auto && 'blocked' in auto) {
           await this.markInbound(rec?.id, 'ODOMETER');
-          const msg = auto.blocked === 'DEPART_FIRST' ? tpl.gateDepartFirstToast : fillTemplate(tpl.odoOtherTripActive, { doc: auto.doc ?? '—' });
+          const msg = this.autoBlockedMessage(tpl, auto);
           await this.call('sendMessage', { chat_id: chatId, text: msg });
           return;
         }
@@ -1688,6 +1689,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const stage: 'READY' | 'BACK' = action === 'arrived' ? 'READY' : 'BACK';
       const stampDone = stage === 'READY' ? !!assignment.driverArrivedAt : !!assignment.driverBackAtOfficeAt;
       const captured = stage === 'READY' ? assignment.startOdoKm != null : assignment.endOdoKm != null;
+      // Stage order: Ready needs the driver's own ✓ Noted first.
+      if (!stampDone && stage === 'READY' && !assignment.driverNotedAt) {
+        await this.call('answerCallbackQuery', {
+          callback_query_id: callbackId,
+          text: (await this.driverTemplates()).gateNotedFirstToast,
+        });
+        return;
+      }
       // Closing a trip whose DEPARTURE reading was never recorded would leave a
       // return number with nothing to subtract it from — finish Ready first.
       if (!stampDone && stage === 'BACK' && assignment.startOdoKm == null && !assignment.driverArrivedAt) {
@@ -1723,7 +1732,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (action === 'noted' && !assignment.driverNotedAt) patch.driverNotedAt = now;
     else if (action === 'arrived' && !assignment.driverArrivedAt) {
       patch.driverArrivedAt = now;
-      if (!assignment.driverNotedAt) patch.driverNotedAt = now;
     } else if (action === 'returned' && !assignment.driverBackAtOfficeAt) {
       patch.driverBackAtOfficeAt = now;
       if (!assignment.driverNotedAt) patch.driverNotedAt = now;
@@ -1900,6 +1908,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         startOdoAt: true,
         endOdoAt: true,
         assignedAt: true,
+        driverNotedAt: true,
+        driverArrivedAt: true,
         driver: { select: { name: true, telegramChatId: true } },
         vehicle: { select: { brandModel: true, vehicleNo: true } },
         carRequest: { select: { pickupLocation: true, destination: true } },
@@ -1914,6 +1924,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     });
     const chatId = a?.driver?.telegramChatId;
     if (!a || !chatId) return;
+    if (stage === 'READY' && !a.driverNotedAt && !a.driverArrivedAt) {
+      const tpl = await this.driverTemplates();
+      await this.call('sendMessage', { chat_id: chatId, text: tpl.gateNotedFirstToast });
+      return;
+    }
     if (stage === 'READY' ? a.startOdoKm != null : a.endOdoKm != null) return; // already captured
     // Phase 3A: Back requires the Depart tap once a start reading exists.
     if (stage === 'BACK' && a.startOdoKm != null && !a.departedAt) {
@@ -1975,6 +1990,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const cleanMode = await this.cleanCardsEnabledFor(stage, assignmentId);
       const a = await this.prisma.carAssignment.findUnique({ where: { id: assignmentId } });
       if (!a) return false;
+      // Stage order: no Ready stamp without the driver's ✓ Noted (late auto-close included).
+      if (stage === 'READY' && !a.driverArrivedAt && !a.driverNotedAt) {
+        this.logger.warn(`kilo gate refused READY on ${assignmentId}: Noted not tapped`);
+        return false;
+      }
       // a closed or dropped request has nothing left to move — an odometer entered
       // later is a correction, not a stage
       let docStatus: string | null = null;
@@ -2001,7 +2021,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         const patch: Record<string, Date> = {};
         if (stage === 'READY') {
           patch.driverArrivedAt = now;
-          if (!a.driverNotedAt) patch.driverNotedAt = now;
         } else {
           patch.driverBackAtOfficeAt = now;
           if (!a.driverNotedAt) patch.driverNotedAt = now;
@@ -2053,7 +2072,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const patch: Record<string, Date> = {};
       if (stage === 'READY') {
         patch.driverArrivedAt = now;
-        if (!a.driverNotedAt) patch.driverNotedAt = now;
       } else {
         patch.driverBackAtOfficeAt = now;
         if (!a.driverNotedAt) patch.driverNotedAt = now;
@@ -2300,9 +2318,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * + departed + no end reading). Shared/convoy and multiple live trips never
    * guess.
    */
+  private autoBlockedMessage(tpl: DriverTemplates, auto: { blocked: string; doc?: string }): string {
+    if (auto.blocked === 'DEPART_FIRST') return tpl.gateDepartFirstToast;
+    if (auto.blocked === 'NOTED_FIRST') return tpl.gateNotedFirstToast;
+    return fillTemplate(tpl.odoOtherTripActive, { doc: auto.doc ?? '—' });
+  }
+
   private async resolveAutoOdoTrip(
     chatId: string,
-  ): Promise<{ assignment: any; stage: 'READY' | 'BACK' } | { blocked: 'MULTIPLE' | 'SHARED' | 'DEPART_FIRST'; doc?: string } | null> {
+  ): Promise<{ assignment: any; stage: 'READY' | 'BACK' } | { blocked: 'MULTIPLE' | 'SHARED' | 'DEPART_FIRST' | 'NOTED_FIRST'; doc?: string } | null> {
     if (process.env.CAR_PHASE3_AUTO === '0') return null;
     const OPEN = ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'];
     const driver = await this.prisma.driver
@@ -2324,6 +2348,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           requestId: true,
           releasedAt: true,
           driverBackAtOfficeAt: true,
+          driverNotedAt: true,
           driverArrivedAt: true,
           departedAt: true,
           startOdoKm: true,
@@ -2356,7 +2381,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const t = live[0];
       const doc = t.request?.docNumber ?? '—';
       if (t.request?.carRequest?.sharedTripId) return { blocked: 'SHARED', doc };
-      if (t.startOdoKm == null) return { assignment: t, stage: 'READY' };
+      if (t.startOdoKm == null) return t.driverNotedAt ? { assignment: t, stage: 'READY' } : { blocked: 'NOTED_FIRST', doc };
       if (!t.departedAt) {
         if (windowOver(t)) return { blocked: 'DEPART_FIRST', doc };
         return null; // started/Ready but not departed yet and window open: no auto BACK
@@ -2993,6 +3018,88 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       });
     } catch (e) {
       this.logger.warn(`track driver input failed: ${(e as Error).message}`);
+    }
+  }
+
+  /** Track a requester delay/no-show notice so it can be removed when the requester arrives. */
+  private async trackDriverNotice(
+    chatId: string,
+    assignmentId: string,
+    messageId: number,
+    state: 'DELAY' | 'WAIT',
+  ): Promise<void> {
+    if (typeof messageId !== 'number' || !Number.isFinite(messageId) || messageId <= 0) return;
+    try {
+      const db = this.driverMessagesDb();
+      if (!db?.upsert) return;
+      await db.upsert({
+        where: { chatId_messageId_role: { chatId, messageId, role: 'DELAY_NOTICE' } },
+        update: { assignmentId, kind: 'BOT', state, cleanupStatus: null, cleanupAttemptedAt: null, deletedAt: null, lastError: null },
+        create: {
+          assignmentId,
+          legStage: null,
+          role: 'DELAY_NOTICE',
+          kind: 'BOT',
+          chatId,
+          messageId,
+          state,
+          cleanupStatus: null,
+          cleanupAttemptedAt: null,
+          deletedAt: null,
+          lastError: null,
+        },
+      });
+    } catch (e) {
+      this.logger.warn(`track driver notice failed: ${(e as Error).message}`);
+    }
+  }
+
+  /** Public hook for CarsService: clear delay/no-show notices on a closed trip. */
+  async cleanupRequesterDelayNotices(assignmentId: string): Promise<void> {
+    await this.cleanupRequesterNotices(assignmentId);
+  }
+
+  /** Delete (or archive >48h) tracked requester delay/no-show notices for an assignment. */
+  private async cleanupRequesterNotices(assignmentId: string): Promise<void> {
+    try {
+      const db = this.driverMessagesDb();
+      if (!db?.findMany) return;
+      const rows = await db.findMany({
+        where: { assignmentId, role: 'DELAY_NOTICE', cleanupStatus: null },
+      });
+      if (!Array.isArray(rows) || rows.length === 0) return;
+      const byChat = new Map<string, any[]>();
+      for (const row of rows) {
+        const chat = String(row.chatId ?? '');
+        if (!chat) continue;
+        const list = byChat.get(chat) ?? [];
+        list.push(row);
+        byChat.set(chat, list);
+      }
+      for (const [chat, list] of byChat) {
+        const outcomes = await this.cleanupDriverChatMessages(
+          chat,
+          list.map((r) => ({ messageId: Number(r.messageId), kind: 'BOT' as const })),
+          { maxAttempts: 2, retryDelayMs: 250 },
+        ).catch(() => [] as DriverMessageCleanupOutcome[]);
+        const byId = new Map(outcomes.map((o) => [o.messageId, o]));
+        for (const row of list) {
+          const outcome = byId.get(Number(row.messageId));
+          if (!outcome) continue;
+          await db.update({
+            where: { id: row.id },
+            data: {
+              cleanupStatus: this.cleanupStatusFor(outcome),
+              cleanupAttemptedAt: new Date(),
+              deletedAt: outcome.status === 'DELETED' ? new Date() : row.deletedAt ?? null,
+              lastError: outcome.error ?? null,
+            },
+          }).catch(() => undefined);
+        }
+      }
+      this.logger.log(`requester notice cleanup ${assignmentId}: ${rows.length} row(s)`);
+    } catch (e) {
+      this.logger.warn(`requester notice cleanup failed ${assignmentId}: ${(e as Error).message}`);
     }
   }
 
@@ -3826,8 +3933,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const patch: Record<string, Date> = {};
     if (action === 'noted' && !assignment.driverNotedAt) patch.driverNotedAt = now;
     else if (action === 'arrived' && !assignment.driverArrivedAt) {
+      if (!assignment.driverNotedAt) {
+        throw new BadRequestException('The driver has not tapped Noted yet — record Noted first');
+      }
       patch.driverArrivedAt = now;
-      if (!assignment.driverNotedAt) patch.driverNotedAt = now;
     } else if (action === 'returned' && !assignment.driverBackAtOfficeAt) {
       patch.driverBackAtOfficeAt = now;
       if (!assignment.driverNotedAt) patch.driverNotedAt = now;
@@ -5158,8 +5267,36 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastAlreadyRecorded });
       return;
     }
+    const { verdict } = await this.stampRequesterArrived(a, tpl, { username: 'driver-telegram' }, 'telegram-driver', {
+      chatId: fromChatId,
+      repaintCard: !!tappedMessageId,
+    });
+    await this.call('answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: fillTemplate(tpl.requesterArrivedToast, { verdict }),
+    });
+  }
+
+  /**
+   * Shared requester-arrival stamp + delay/no-show notice cleanup. Both the
+   * driver's Telegram `reqin:` tap and Administration's Car Panel action use
+   * this path, so the audit, bell, repaint and notice cleanup cannot drift.
+   */
+  private async stampRequesterArrived(
+    a: {
+      id: string;
+      requesterDelayUntil: Date | null;
+      requesterDelayMinutes: number | null;
+      driver?: { telegramChatId?: string | null } | null;
+      request: { id: string; docNumber: string; requester: { fullName: string } };
+    },
+    tpl: DriverTemplates,
+    actor: { username: string; userId?: string },
+    source: 'telegram-driver' | 'web-admin',
+    opts: { chatId?: string; repaintCard: boolean },
+  ): Promise<{ arrivedAt: Date; verdict: string; lateMin: number; minutes: number | null; doc: string }> {
     const arrivedAt = new Date();
-    const until = a.requesterDelayUntil;
+    const until = a.requesterDelayUntil!;
     const doc = a.request.docNumber;
     const who = a.request.requester.fullName;
     const minutes = a.requesterDelayMinutes;
@@ -5204,7 +5341,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       action: 'CAR_REQUESTER_ARRIVED',
       module: 'CARS',
       recordId: a.request.id,
-      username: 'driver-telegram',
+      username: actor.username,
+      ...(actor.userId ? { userId: actor.userId } : {}),
       newValue: {
         assignmentId: a.id,
         docNumber: doc,
@@ -5212,22 +5350,148 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         until: until.toISOString(),
         arrivedAt: arrivedAt.toISOString(),
         lateMin,
-        chatId: fromChatId,
-        source: 'telegram-driver',
+        ...(opts.chatId ? { chatId: opts.chatId } : {}),
+        ...(actor.userId ? { actorId: actor.userId } : {}),
+        source,
       },
     });
+    // The driver's delay/no-show notice must not keep an active button after
+    // the requester arrived, whether the driver or Administration recorded it.
+    await this.cleanupRequesterNotices(a.id).catch(() => undefined);
     // the card becomes the ✅ record (button drops, label takes its place)
-    if (tappedMessageId) await this.sendAssignment(a.id, true).catch(() => undefined);
+    if (opts.repaintCard) await this.sendAssignment(a.id, true).catch(() => undefined);
     try {
       this.events?.publish?.('assignment.updated', { requestId: a.request.id });
       this.events?.publish?.('request.updated', { requestId: a.request.id });
     } catch {
       /* SSE push is best-effort */
     }
-    await this.call('answerCallbackQuery', {
-      callback_query_id: callbackId,
-      text: fillTemplate(tpl.requesterArrivedToast, { verdict }),
+    return { arrivedAt, verdict, lateMin, minutes, doc };
+  }
+
+  /** Car Panel: Administration records that the requester arrived. */
+  async applyRequesterArrivedByAdmin(
+    requestId: string,
+    actor: { userId?: string; username: string },
+  ): Promise<{ success: true; alreadyRecorded: boolean; arrivedAt: Date; docNumber: string; verdict?: string }> {
+    const tpl = await this.driverTemplates();
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { requestId },
+      include: {
+        driver: true,
+        request: {
+          select: {
+            id: true,
+            docNumber: true,
+            status: true,
+            requesterId: true,
+            requester: { select: { fullName: true } },
+          },
+        },
+      },
     });
+    if (!a) throw new NotFoundException('This request has no car assignment');
+    if (a.releasedAt || a.driverBackAtOfficeAt || a.request.status !== 'IN_PROGRESS') {
+      throw new BadRequestException('The trip is already closed — requester arrival can no longer be recorded');
+    }
+    if (!a.requesterDelayUntil) {
+      throw new BadRequestException('No requester wait is active on this trip');
+    }
+    if (a.requesterArrivedAt) {
+      return { success: true, alreadyRecorded: true, arrivedAt: a.requesterArrivedAt, docNumber: a.request.docNumber };
+    }
+    const res = await this.stampRequesterArrived(a, tpl, actor, 'web-admin', { repaintCard: true });
+    return { success: true, alreadyRecorded: false, arrivedAt: res.arrivedAt, verdict: res.verdict, docNumber: res.doc };
+  }
+
+  /** Car Panel: "စောင့်လိုက်ပါအုံး" — Administration extends the wait by 15 minutes and tells the driver. */
+  async applyRequesterNoShowWait(
+    requestId: string,
+    actor: { userId?: string; username: string },
+  ): Promise<{ success: true; until: Date; minutes: number; docNumber: string }> {
+    const minutes = 15;
+    const tpl = await this.driverTemplates();
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { requestId },
+      include: {
+        driver: true,
+        request: {
+          select: {
+            id: true,
+            docNumber: true,
+            status: true,
+            requesterId: true,
+            requester: { select: { fullName: true } },
+          },
+        },
+      },
+    });
+    if (!a) throw new NotFoundException('This request has no car assignment');
+    if (a.releasedAt || a.driverBackAtOfficeAt || a.request.status !== 'IN_PROGRESS') {
+      throw new BadRequestException('The trip is already closed');
+    }
+    if (a.requesterArrivedAt) throw new BadRequestException('The requester has already arrived');
+    if (a.departedAt) throw new BadRequestException('The car has already departed — waiting longer is no longer possible');
+    if (!a.requesterDelayUntil) throw new BadRequestException('No requester wait is active on this trip');
+    const noShow = await getRequesterNoShowInfo(this.prisma, a.request.id, a, a.request.status);
+    if (!noShow?.active) throw new BadRequestException('No requester no-show is open on this trip');
+    const now = new Date();
+    const prevUntil = a.requesterDelayUntil ? new Date(a.requesterDelayUntil) : null;
+    const base = prevUntil && prevUntil > now ? prevUntil : now;
+    const until = new Date(base.getTime() + minutes * 60_000);
+    await this.prisma.carAssignment.update({
+      where: { id: a.id },
+      data: { requesterDelayUntil: until },
+    });
+    await syncLegForAssignment(this.prisma, a.id, {
+      changeType: 'REQUESTER_DELAY',
+      actorId: actor.userId ?? null,
+      actorName: actor.username,
+      reason: 'no-show wait extended by Administration',
+    }).catch(() => undefined);
+    // replace the stale no-show prompt with a fresh "keep waiting" notice
+    await this.cleanupRequesterNotices(a.id).catch(() => undefined);
+    const doc = a.request.docNumber;
+    if (a.driver?.telegramChatId) {
+      const sent = await this.call<{ message_id?: number }>('sendMessage', {
+        chat_id: a.driver.telegramChatId,
+        text:
+          fillTemplate(tpl.noShowWaitDriverTitle, { doc: escapeHtml(doc) }) + '\n' +
+          fillTemplate(tpl.noShowWaitDriverBody, { minutes, until: fmtTime(until) }),
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[{ text: tpl.btnRequesterArrived, callback_data: `reqin:${a.id}` }]],
+        },
+      }).catch(() => undefined);
+      if (sent?.message_id) {
+        await this.trackDriverNotice(a.driver.telegramChatId, a.id, sent.message_id, 'WAIT');
+      }
+      await this.sendAssignment(a.id, true).catch(() => undefined);
+    }
+    await this.audit.log({
+      action: 'CAR_NO_SHOW_WAIT_EXTENDED',
+      module: 'CARS',
+      recordId: a.request.id,
+      username: actor.username,
+      ...(actor.userId ? { userId: actor.userId } : {}),
+      oldValue: { requesterDelayUntil: prevUntil ? prevUntil.toISOString() : null },
+      newValue: {
+        assignmentId: a.id,
+        docNumber: doc,
+        minutes,
+        previousUntil: prevUntil ? prevUntil.toISOString() : null,
+        until: until.toISOString(),
+        source: 'web-admin',
+        ...(actor.userId ? { actorId: actor.userId } : {}),
+      },
+    });
+    try {
+      this.events?.publish?.('assignment.updated', { requestId: a.request.id });
+      this.events?.publish?.('request.updated', { requestId: a.request.id });
+    } catch {
+      /* SSE push is best-effort */
+    }
+    return { success: true, until, minutes, docNumber: doc };
   }
 
   /**
@@ -5277,6 +5541,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // a no-show only means something while somebody is actually being waited for
     if (!a.requesterDelayUntil) {
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastNoDelayAsk });
+      return;
+    }
+    if (a.requesterArrivedAt) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastAlreadyRecorded });
       return;
     }
     const until = a.requesterDelayUntil;
@@ -5345,6 +5613,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         parse_mode: 'HTML',
         reply_markup: { inline_keyboard: [] },
       }).catch(() => undefined);
+    }
+    // live Car Panels must open the no-show actions as soon as the driver flags it
+    try {
+      this.events?.publish?.('assignment.updated', { requestId: a.request.id });
+      this.events?.publish?.('request.updated', { requestId: a.request.id });
+    } catch {
+      /* SSE push is best-effort */
     }
     await this.call('answerCallbackQuery', {
       callback_query_id: callbackId,
@@ -5577,7 +5852,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const who = a.request.requester.fullName;
     // the driver is the one waiting in the car — tell them first
     if (a.driver?.telegramChatId) {
-      await this.call('sendMessage', {
+      const sent = await this.call<{ message_id?: number }>('sendMessage', {
         chat_id: a.driver.telegramChatId,
         text:
           fillTemplate(tpl.delayDriverTitle, { minutes, doc: escapeHtml(doc) }) + '\n' +
@@ -5589,6 +5864,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           inline_keyboard: [[{ text: tpl.btnRequesterNoShow, callback_data: `drvnoshow:${a.id}` }]],
         },
       }).catch(() => undefined);
+      if (sent?.message_id) {
+        await this.trackDriverNotice(a.driver.telegramChatId, a.id, sent.message_id, 'DELAY');
+      }
       // …and the trip card itself gains the ✅ Requester ရောက်ပြီ row — the wait
       // is the only state that offers it (assignmentKeyboard), so the card has
       // to be repainted the moment the ask lands, not at the next stage tap.

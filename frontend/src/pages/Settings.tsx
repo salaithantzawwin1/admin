@@ -1005,6 +1005,7 @@ function AdminSettingsPage() {
       hint: 'Short pop-up toasts when a tap is blocked, and button acknowledgements.',
       subs: [
         { sub: 'Stage gates', fields: [
+          ['gateNotedFirstToast', 'Noted before Ready', 1],
           ['gateReadyFirstToast', 'Finish Ready first', 1],
           ['gateDepartFirstToast', 'Depart before Back', 1],
           ['departDoneToast', 'Toast: Depart recorded', 1],
@@ -1181,6 +1182,8 @@ function AdminSettingsPage() {
           ['requesterArrivedToast', 'Arrived toast', 1],
           ['noShowDriverTitle', 'No-show title', 1],
           ['noShowDriverNote', 'No-show note', 2],
+          ['noShowWaitDriverTitle', 'No-show wait: title', 1],
+          ['noShowWaitDriverBody', 'No-show wait: body', 2],
           ['noShowToastAlready', 'No-show toast: already', 1],
           ['noShowToastSent', 'No-show toast: sent', 1],
           ['noShowAdminSuffix', 'No-show admin suffix', 2],
