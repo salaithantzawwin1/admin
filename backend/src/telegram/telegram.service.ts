@@ -10,6 +10,7 @@ import { yangonShort, yangonClock } from '../util/yangon-time';
 import { ODO_FILE_NAME, ODO_FILE_TTL_MS, ODO_PENDING_DIR, isCarRejectedPhotoEvidence, odoPath } from '../cars/odometer-files';
 import { SAME_PHOTO_REASON } from '../cars/odometer-capture.service';
 import { syncTripMirror } from '../cars/trip-mirror';
+import { syncLegForAssignment } from '../cars/leg-model';
 import { hasOpenFerryTrip } from '../cars/ferry-availability.util';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
@@ -1871,6 +1872,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           if (!a.driverArrivedAt) patch.driverArrivedAt = now;
         }
         await this.prisma.carAssignment.update({ where: { id: assignmentId }, data: patch });
+        await syncLegForAssignment(this.prisma, assignmentId, {
+          actorId: actor?.userId ?? null, actorName: actor?.username ?? 'driver-telegram', changeType: 'LATE_ODO',
+        }).catch(() => undefined);
         try {
           this.events?.publish('assignment.updated', { requestId: a.requestId });
           this.events?.publish('request.updated', { requestId: a.requestId });
@@ -3463,6 +3467,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         },
       },
     })) as PrismaCarAssignment;
+    await syncLegForAssignment(this.prisma, assignmentId, {
+      actorName: 'driver-telegram', changeType: 'ACK_' + String(action || 'STAGE').toUpperCase(),
+    }).catch(() => undefined);
     await this.notifyStage(updated, action as 'noted' | 'arrived' | 'returned');
     // R7 — a stamped stage resolves its driver reminders: remove the transient
     // reminder bubbles from the driver chat (best-effort; never blocks a stage).
@@ -3620,6 +3627,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         throw new ConflictException('Vehicle or driver is now assigned to another live trip — Back at Office cannot be undone');
       }
       await tx.carAssignment.update({ where: { id: a.id }, data: clears });
+      await syncLegForAssignment(tx, a.id, {
+        actorId: actor.userId, actorName: actor.username, changeType: 'UNDO_BACK',
+      });
       if (a.vehicleId) await tx.vehicle.update({ where: { id: a.vehicleId }, data: { status: 'IN_USE' } });
       if (a.driverId) await tx.driver.update({ where: { id: a.driverId }, data: { status: 'ON_TRIP' } });
     });
@@ -3799,6 +3809,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             where: { id: r.carAssignment.id },
             data: { releasedAt: new Date(), estimatedReturnAt: null },
           });
+          await syncLegForAssignment(tx, r.carAssignment.id, { changeType: 'AUTO_COMPLETE' });
         }
         return r;
       });
@@ -4316,6 +4327,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           where: { id },
           data: { endOdoKm: canonicalEndKm, endOdoPhoto: endPhoto, endOdoAt: endAt },
         }).catch(() => undefined);
+        await syncLegForAssignment(this.prisma, id, { changeType: 'BACK_CONVOY' }).catch(() => undefined);
       }
     }
 
@@ -4330,6 +4342,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }).catch(() => null);
       if (!r || r.endOdoKm == null) continue;
       await syncTripMirror(this.prisma, id, 'BACK').catch(() => undefined);
+      await syncLegForAssignment(this.prisma, id, { changeType: 'BACK_CONVOY' }).catch(() => undefined);
     }
 
     // mileage safety: if ANY member's trip is still STARTED (odometer open — no
@@ -4821,6 +4834,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       where: { id: a.id },
       data: { requesterArrivedAt: arrivedAt },
     });
+    await syncLegForAssignment(this.prisma, a.id, { changeType: 'REQUESTER_ARRIVED' }).catch(() => undefined);
     const verdict = lateMin > 0
       ? fillTemplate(tpl.verdictLate, { min: lateMin })
       : lateMin < 0
@@ -5224,6 +5238,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       where: { id: a.id },
       data: { requesterDelayUntil: until, requesterDelayMinutes: minutes, requesterDelayAskedAt: askedAt },
     });
+    await syncLegForAssignment(this.prisma, a.id, { changeType: 'REQUESTER_DELAY' }).catch(() => undefined);
     const who = a.request.requester.fullName;
     // the driver is the one waiting in the car — tell them first
     if (a.driver?.telegramChatId) {
@@ -5361,6 +5376,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const cap = new Date(now.getTime() + 72 * 3600_000);
     if (eta > cap) throw new BadRequestException('ETA cannot be more than 72 hours ahead');
     await this.prisma.carAssignment.update({ where: { id: a.id }, data: { estimatedReturnAt: eta } });
+    await syncLegForAssignment(this.prisma, a.id, { changeType: 'REQUESTER_ETA' }).catch(() => undefined);
     const doc = a.request.docNumber;
     const who = a.request.requester.fullName;
     const until = eta;

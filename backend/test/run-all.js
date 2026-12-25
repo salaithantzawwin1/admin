@@ -164,6 +164,8 @@ const SUITES = [
   'phase1-leg-schema',
   // Plan §17.6 Phase 1B — idempotent Leg 1 backfill (dry-run/apply/verify).
   'phase1-leg-backfill',
+  // Plan §17.6 Phase 1C — compat leg resolver + dual-write sync behind car.leg_model.
+  'phase1-leg-dualwrite',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —

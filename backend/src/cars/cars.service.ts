@@ -23,6 +23,7 @@ import { pruneOrphanSharedGroups, renormalizeVehicleStatuses } from './janitor.u
 import { OdometerCaptureService, SAME_PHOTO_REASON } from './odometer-capture.service';
 import { isCarRejectedPhotoEvidence } from './odometer-files';
 import { syncTripMirror } from './trip-mirror';
+import { syncLegForAssignment } from './leg-model';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { resolveDriverTemplates } from '../settings/driver-templates';
 
@@ -559,6 +560,9 @@ export class CarsService {
       }
       if (instructionChanged && currentAssignment) {
         await tx.carAssignment.update({ where: { id: currentAssignment.id }, data: { tripInstruction: tripInstruction ?? null } });
+        await syncLegForAssignment(tx, currentAssignment.id, {
+          actorId: actor.userId, actorName: actor.username, changeType: 'INSTRUCTION_EDIT',
+        });
       }
     });
 
@@ -1499,6 +1503,9 @@ export class CarsService {
       if (data.driverId) {
         await tx.driver.update({ where: { id: data.driverId }, data: { status: 'ON_TRIP' } }).catch(() => undefined);
       }
+      await syncLegForAssignment(tx, a.id, {
+        actorId: actor.userId, actorName: actor.username, changeType: 'ASSIGN', newCycle: true,
+      });
       return a;
     });
 
@@ -1732,6 +1739,10 @@ export class CarsService {
     await this.prisma.$transaction(async (tx) => {
       await tx.carAssignment.update({ where: { id: assignmentId }, data: fields });
       await syncTripMirror(tx, assignmentId, stage);
+      await syncLegForAssignment(tx, assignmentId, {
+        actorId: actor.userId, actorName: actor.username,
+        changeType: stage === 'READY' ? 'ODO_READY' : 'ODO_BACK',
+      });
     });
 
     // the pending photo file is no longer named by the row once the reading is
@@ -1781,6 +1792,9 @@ export class CarsService {
         // option (b): every member keeps its own car_trips row (assignmentId is
         // unique) so no convoy partner is left looking "not started"
         await syncTripMirror(this.prisma, s.id, stage).catch(() => undefined);
+        await syncLegForAssignment(this.prisma, s.id, {
+          actorId: actor.userId, actorName: actor.username, changeType: 'ODO_SHARED',
+        }).catch(() => undefined);
         // The copied reading is proof the shared ride started / came back, so
         // stamp this partner's stage too: its assignment card and requesters must
         // match the saved leg card below. Never pass a desk userId here — the
@@ -2996,6 +3010,9 @@ export class CarsService {
       if (data.driverId) {
         await tx.driver.update({ where: { id: data.driverId }, data: { status: 'ON_TRIP' } }).catch(() => undefined);
       }
+      await syncLegForAssignment(tx, assignment.id, {
+        actorId: actor.userId, actorName: actor.username, changeType: 'REASSIGN', newCycle: true,
+      });
     });
 
     // notify: previous driver (Telegram direct — job is off), new driver (route message), requester
@@ -3244,6 +3261,9 @@ export class CarsService {
           await tx.driver.update({ where: { id: assignment.driverId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
         }
       }
+      await syncLegForAssignment(tx, assignment.id, {
+        actorId: actor.userId, actorName: actor.username, changeType: 'RELEASE',
+      });
     });
 
     await this.audit.log({
@@ -3318,6 +3338,9 @@ export class CarsService {
           // the requester's wait stays on the row: CANCELLED is read by no
           // conflict/availability query — nothing has to be cleared for it
           data: { releasedAt: new Date(), estimatedReturnAt: null },
+        });
+        await syncLegForAssignment(tx, request.carRequest.assignment.id, {
+          actorId: actor.userId, actorName: actor.username, changeType: 'CANCEL',
         });
       }
       // clear vehicle links + mirror the new status on the CarRequest row so
@@ -3505,6 +3528,9 @@ export class CarsService {
       where: { requestId },
       data: { estimatedReturnAt: eta },
     });
+    await syncLegForAssignment(this.prisma, assignment.id, {
+      actorId: actor?.userId ?? null, actorName: actor?.username ?? 'system', changeType: 'ETA_SET',
+    }).catch(() => undefined);
     await this.audit.log({
       ...(actor ? { userId: actor.userId, username: actor.username } : {}),
       action: 'CAR_ETA_SET',
@@ -3836,6 +3862,9 @@ export class CarsService {
         where: { id: assignment.vehicleId },
         data: { currentMileage: data.startMileage },
       });
+      await syncLegForAssignment(tx, assignment.id, {
+        actorId: actor.userId, actorName: actor.username, changeType: 'START_TRIP',
+      });
       return t;
     });
 
@@ -3912,6 +3941,9 @@ export class CarsService {
           await tx.driver.update({ where: { id: assignment.driverId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
         }
       }
+      await syncLegForAssignment(tx, assignment.id, {
+        actorId: actor.userId, actorName: actor.username, changeType: 'COMPLETE_TRIP',
+      });
       return t;
     });
 
@@ -4050,6 +4082,9 @@ export class CarsService {
       }
       await tx.carRequest.update({ where: { requestId }, data: { status: 'COMPLETED' } });
       await tx.requestDocument.update({ where: { id: requestId }, data: { status: 'COMPLETED' } });
+      await syncLegForAssignment(tx, assignment.id, {
+        actorId: actor.userId, actorName: actor.username, changeType: 'MANUAL_CLOSE',
+      });
     });
 
     const who = { ...(actor.userId ? { userId: actor.userId } : {}), username: actor.username };
