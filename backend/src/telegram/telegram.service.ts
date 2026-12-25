@@ -4184,6 +4184,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         where: { id: a.id },
         data: { telegramMessageId: String(message.message_id) },
       });
+      await syncLegForAssignment(this.prisma, a.id, {}).catch(() => undefined);
     }
     // NOTE: no automatic group fan-out here — sendAssignment is called per-card BY
     // repaintDriverCards(); fanning out from inside would recurse forever. Entry
