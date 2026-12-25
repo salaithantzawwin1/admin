@@ -4350,8 +4350,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         select: { startOdoKm: true, endOdoKm: true },
       }).catch(() => null);
       if (!r || r.endOdoKm == null) continue;
-      await syncTripMirror(this.prisma, id, 'BACK').catch(() => undefined);
-      await syncLegForAssignment(this.prisma, id, { changeType: 'BACK_CONVOY' }).catch(() => undefined);
+      await syncTripMirror(this.prisma, id, 'BACK', { changeType: 'BACK_CONVOY' }).catch(() => undefined);
     }
 
     // mileage safety: if ANY member's trip is still STARTED (odometer open — no

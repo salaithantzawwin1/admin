@@ -166,6 +166,8 @@ const SUITES = [
   'phase1-leg-backfill',
   // Plan §17.6 Phase 1C — compat leg resolver + dual-write sync behind car.leg_model.
   'phase1-leg-dualwrite',
+  // Plan §17.6.4 A11 — consolidated trip-mirror + leg sync helper & Prisma clearPending tx.
+  'phase1-leg-sync-consolidation',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —

@@ -165,6 +165,11 @@ export async function resolveLegId(
 
 
 const legReadDepth = new AsyncLocalStorage<boolean>();
+
+/** Run a callback with the leg read overlay disabled (sync reads the source row). */
+export function withoutLegReadOverlay<T>(fn: () => Promise<T>): Promise<T> {
+  return legReadDepth.run(true, fn);
+}
 const legReadInstalled = new WeakSet<object>();
 const legFlagCache = new WeakMap<object, { at: number; value: boolean }>();
 

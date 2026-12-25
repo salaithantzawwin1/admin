@@ -88,7 +88,9 @@ function buildClear(opts: {
   let txCalls = 0;
   const tx: any = {
     $queryRaw: async () => [row],
-    $executeRaw: async () => (opts.executeRaw ? opts.executeRaw(row) : 1),
+    carAssignment: {
+      updateMany: async () => ({ count: opts.executeRaw ? await opts.executeRaw(row) : 1 }),
+    },
   };
   const prisma: any = {
     $transaction: async (fn: any) => {

@@ -1738,8 +1738,8 @@ export class CarsService {
     // and never invents a reading or re-opens a COMPLETED trip (correction path).
     await this.prisma.$transaction(async (tx) => {
       await tx.carAssignment.update({ where: { id: assignmentId }, data: fields });
-      await syncTripMirror(tx, assignmentId, stage);
-      await syncLegForAssignment(tx, assignmentId, {
+      // A11 — one helper keeps car_trips and the canonical leg in step.
+      await syncTripMirror(tx, assignmentId, stage, {
         actorId: actor.userId, actorName: actor.username,
         changeType: stage === 'READY' ? 'ODO_READY' : 'ODO_BACK',
       });
@@ -3149,27 +3149,30 @@ export class CarsService {
             message: 'A departure or return reading is already recorded — close the trip with the return km instead',
           });
         }
-        const updated = await tx.$executeRaw`
-          UPDATE car_assignments
-          SET "pendingOdoStage" = NULL,
-              "pendingOdoPhoto" = NULL,
-              "pendingOdoFileId" = NULL,
-              "pendingOdoKm" = NULL,
-              "pendingOdoAt" = NULL
-          WHERE id = ${row.assignmentId}::uuid
-            AND "releasedAt" IS NULL
-            AND "pendingOdoStage" = 'READY'
-            AND "startOdoKm" IS NULL
-            AND "startOdoAt" IS NULL
-            AND "startOdoPhoto" IS NULL
-            AND "driverArrivedAt" IS NULL
-            AND "endOdoKm" IS NULL
-            AND "endOdoAt" IS NULL
-            AND "driverBackAtOfficeAt" IS NULL
-            AND NOT EXISTS (SELECT 1 FROM car_trips t WHERE t."assignmentId" = ${row.assignmentId}::uuid)
-            AND EXISTS (SELECT 1 FROM request_documents r WHERE r.id = ${requestId}::uuid AND r.status = 'IN_PROGRESS')
-        `;
-        if (Number(updated) !== 1) {
+        const updated = await tx.carAssignment.updateMany({
+          where: {
+            id: row.assignmentId,
+            releasedAt: null,
+            pendingOdoStage: 'READY',
+            startOdoKm: null,
+            startOdoAt: null,
+            startOdoPhoto: null,
+            driverArrivedAt: null,
+            endOdoKm: null,
+            endOdoAt: null,
+            driverBackAtOfficeAt: null,
+            trip: { is: null },
+            request: { status: 'IN_PROGRESS' },
+          },
+          data: {
+            pendingOdoStage: null,
+            pendingOdoPhoto: null,
+            pendingOdoFileId: null,
+            pendingOdoKm: null,
+            pendingOdoAt: null,
+          },
+        });
+        if (updated.count !== 1) {
           throw new ConflictException({
             code: 'ODO_READING_ALREADY_EXISTS',
             message: 'Odometer state changed — reload the request and try again',
