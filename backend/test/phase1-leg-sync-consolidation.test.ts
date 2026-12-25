@@ -172,7 +172,7 @@ async function main() {
   });
 
   await addCar(1, {
-    a: { startOdoKm: 45000, startOdoAt: new Date('2026-12-20T02:00:00Z'), driverNotedAt: new Date('2026-12-20T01:30:00Z') },
+    a: { startOdoKm: 45000, startOdoAt: new Date('2026-12-20T02:00:00Z'), departedAt: new Date('2026-12-20T02:05:00Z'), driverNotedAt: new Date('2026-12-20T01:30:00Z') },
   });
   await addCar(2, {
     a: { startOdoKm: 45210, startOdoAt: new Date('2026-12-20T02:10:00Z') },

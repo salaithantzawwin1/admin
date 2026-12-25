@@ -279,7 +279,8 @@ async function main() {
     const steps: Array<[Record<string, any>, string]> = [
       [{ driverNotedAt: new Date('2026-12-20 02:00:00') }, 'NOTED'],
       [{ driverArrivedAt: new Date('2026-12-20 03:00:00') }, 'READY'],
-      [{ startOdoKm: 4000, startOdoAt: new Date('2026-12-20 03:30:00') }, 'DEPARTED'],
+      [{ startOdoKm: 4000, startOdoAt: new Date('2026-12-20 03:30:00') }, 'READY'],
+      [{ departedAt: new Date('2026-12-20 03:35:00') }, 'DEPARTED'],
       [{ driverBackAtOfficeAt: new Date('2026-12-20 05:00:00'), endOdoKm: 4050, endOdoAt: new Date('2026-12-20 04:50:00') }, 'BACK_AT_OFFICE'],
     ];
     for (const [data, expected] of steps) {
@@ -297,9 +298,9 @@ async function main() {
     assert.strictEqual(leg.endOdoKm, 4050);
     const logs = await q(
       `SELECT "changeType" FROM "trip_change_logs" WHERE "assignmentId" = '${A(2)}' ORDER BY "createdAt"`);
-    assert.strictEqual(logs.length, 5, 'creation + 4 status change logs only');
+    assert.strictEqual(logs.length, 5, 'creation + 4 status change logs only (start reading alone stays READY)');
     assert.ok(logs.some((l: any) => l.changeType === 'LEG_CREATED'));
-    assert.strictEqual(logs.filter((l: any) => l.changeType === 'TEST_STAGE').length, 4);
+    assert.strictEqual(logs.filter((l: any) => l.changeType === 'TEST_STAGE').length, 3);
     // field-only update with no status change adds leg field but no log
     await client.carAssignment.update({ where: { id: A(2) }, data: { tripInstruction: 'edited only' } });
     const resField = await bf.syncLegForAssignment(client, A(2), { changeType: 'INSTRUCTION_EDIT' });
@@ -313,7 +314,7 @@ async function main() {
     await addCar(7, {});
     await client.carAssignment.update({
       where: { id: A(7) },
-      data: { driverNotedAt: new Date(), driverArrivedAt: new Date(), startOdoKm: 5000, startOdoAt: new Date() },
+      data: { driverNotedAt: new Date(), driverArrivedAt: new Date(), startOdoKm: 5000, startOdoAt: new Date(), departedAt: new Date() },
     });
     await bf.syncLegForAssignment(client, A(7), { changeType: 'ASSIGN' });
     await client.$transaction(async (tx: any) => {

@@ -475,7 +475,7 @@ const tap = (data: string, callbackId: string, msgId: number, chatId: number = N
   ];
   const fullAssignment = (id: string, driver = { id: 'd1', name: 'U Kyaw', telegramChatId: DRIVER_CHAT }) => ({
     id, requestId: 'r1', vehicleId: 'v1', driverId: driver.id, assignedById: 'u1',
-    driverNotedAt: null, driverArrivedAt: null, driverBackAtOfficeAt: null, telegramMessageId: '555',
+    driverNotedAt: null, driverArrivedAt: null, departedAt: null, driverBackAtOfficeAt: null, telegramMessageId: '555',
     // readings already on the row: the taps below test the STAGE MACHINE, not the
     // kilo gate (that lives in telegram-kilo-gate.test.ts) — a captured reading
     // keeps the one-tap path
@@ -485,12 +485,18 @@ const tap = (data: string, callbackId: string, msgId: number, chatId: number = N
     carRequest: { destination: 'Testing Place', pickupLocation: 'Head Office', startDate: new Date(), endDate: new Date(), timeSlot: 'AM', purpose: null },
     request: { id: 'r1', docNumber: 'CAR-202609-0036', requesterId: 'rq', requester: { fullName: 'Salai Thant Zaw Win', employee: { phone: '0977000111' } } },
   });
-  (prisma as any).carAssignment = {
-    findUnique: async ({ where }: any) =>
-      where.id === 'a4'
+  const assignmentStore: Record<string, any> = {};
+  const assignmentRow = (id: string) => {
+    if (!assignmentStore[id]) {
+      assignmentStore[id] = id === 'a4'
         ? fullAssignment('a4', { id: 'd9', name: 'Bound Driver', telegramChatId: DRIVER_CHAT })
-        : fullAssignment(where.id),
-    update: async ({ data }: any) => ({ ...fullAssignment('a4', { id: 'd9', name: 'Bound Driver', telegramChatId: DRIVER_CHAT }), ...data }),
+        : fullAssignment(id);
+    }
+    return assignmentStore[id];
+  };
+  (prisma as any).carAssignment = {
+    findUnique: async ({ where }: any) => assignmentRow(where.id),
+    update: async ({ where, data }: any) => Object.assign(assignmentRow(where.id), data),
   };
   const assignedMsgCount = () => sent('ကား တာဝန်ပေးအပ်ပြီး — CAR-202609-0036').length;
   apiLog.length = 0; // isolate the matrix
@@ -504,7 +510,7 @@ const tap = (data: string, callbackId: string, msgId: number, chatId: number = N
   check(!!driverCard && String(driverCard.payload.text).includes('👤 တောင်းခံသူ: Salai Thant Zaw Win'), 'driver card carries requester + vehicle info');
   check(!!driverCard && String(driverCard.payload.text).includes('မြေပုံတွင် ကြည့်ရန်'), 'driver card carries a Maps link');
   const dkb2 = driverCard?.payload?.reply_markup?.inline_keyboard?.[0] ?? [];
-  check(dkb2.length === 3 && dkb2.every((b: any) => !String(b.text).startsWith('✅')), 'driver card shows all 3 stage buttons (none done yet)');
+  check(dkb2.length === 4 && dkb2.every((b: any) => !String(b.text).startsWith('✅')), 'driver card shows all 4 stage buttons (Noted/Ready/Depart/Back, none done yet)');
   check(assignedMsgCount() === 1, 'exactly ONE assignment card was sent overall (requester/admin chats get none of it)');
 
   // 17. driver taps Noted → stage machine + mirrors (assigner + Administration)
@@ -523,6 +529,11 @@ const tap = (data: string, callbackId: string, msgId: number, chatId: number = N
   check(reqReady.length === 1 && reqReady[0].payload.chat_id === REQUESTER_CHAT, 'Ready → REQUESTER (only) gets the rich car-ready message');
   check(String(reqReady[0]?.payload?.text ?? '').includes('is ready. Pickup: Head Office'), 'requester message names the driver + vehicle + route');
   check(sent('🚦 Bound Driver ready — CAR-202609-0036').length === 2, 'Ready mirrors = 2 (assigner + Administration)');
+
+  // 18b. driver taps Depart → departedAt + DRIVER_DEPARTED audit (Phase 3A)
+  await tap('depart:a4', 'cb-depart', 555, Number(DRIVER_CHAT));
+  check(auditCalls.includes('DRIVER_DEPARTED'), 'driver Depart tap → DRIVER_DEPARTED audit entry');
+  check(assignmentRow('a4').departedAt instanceof Date, 'Depart stamps departedAt');
 
   // 19. driver taps Back → vehicle freed + mirrors + AUTO-COMPLETE (IN_PROGRESS → COMPLETED)
   await tap('returned:a4', 'cb-back', 555, Number(DRIVER_CHAT));
