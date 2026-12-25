@@ -4345,6 +4345,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    // Make every member's leg reflect the assignment projection (including the
+    // return reading just copied above) before the reads below. Under flag-on
+    // the read overlay prefers the leg; without this sync a partner whose leg
+    // still has no end reading reads back null and is skipped by the mirror.
+    for (const id of ids) {
+      await syncLegForAssignment(this.prisma, id, { changeType: 'BACK_CONVOY' }).catch(() => undefined);
+    }
+
     // Close each member's trip mirror from its return reading BEFORE completion:
     // completeAfterReturn refuses a STARTED trip with no endMileage, so a
     // pre-entered reading used to stamp Back yet leave the request IN_PROGRESS

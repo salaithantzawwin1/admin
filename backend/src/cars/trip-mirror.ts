@@ -85,8 +85,12 @@ export async function syncTripMirror(
   };
 
   if (typeof db?.$transaction === 'function') {
-    await db.$transaction((tx: any) => run(tx), { timeout: 30000 });
+    // The overlay bypass must wrap the transaction call itself: Prisma runs
+    // transaction queries through the middleware with the async context that
+    // existed when $transaction was called, not one created inside the callback.
+    await withoutLegReadOverlay(() =>
+      db.$transaction((tx: any) => run(tx), { timeout: 30000 }));
   } else {
-    await run(db);
+    await withoutLegReadOverlay(() => run(db));
   }
 }

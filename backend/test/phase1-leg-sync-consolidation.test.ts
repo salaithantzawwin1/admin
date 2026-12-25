@@ -32,7 +32,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 }
 
 const DB_REQUIRED = process.env.MINE_DB_REQUIRED === '1';
-const EXPECTED_TESTS = 7;
+const EXPECTED_TESTS = 8;
 function skipOrFail(reason: string): void {
   if (DB_REQUIRED) {
     console.error('  FAIL real database required but unavailable: ' + reason);
@@ -266,6 +266,28 @@ async function main() {
       assert.strictEqual(leg.startOdoKm, 45090, 'leg synced from assignment source value');
       assert.strictEqual(leg.endOdoKm, 45080);
       assert.strictEqual(trip.status, 'COMPLETED', 'correction did not reopen the completed trip');
+    } finally {
+      await fresh.$disconnect();
+    }
+  });
+
+  await test('root client with read middleware: BACK reads the fresh assignment reading, not the stale leg', async () => {
+    // Reproduces the combined-back refresh: assignment got a newer return reading
+    // while the active leg still carries the old one; the helper must close the
+    // trip mirror and update the leg from the assignment source row.
+    await client.$executeRawUnsafe(
+      `UPDATE "car_assignments" SET "endOdoKm" = 45100, "endOdoAt" = '2026-12-20T06:00:00Z' WHERE id = '${A(1)}'`);
+    const legId = (await one(`SELECT "activeLegId" FROM "car_assignments" WHERE id = '${A(1)}'`)).activeLegId;
+    const fresh = new PrismaClient({ datasources: { db: { url: dbUrl } } });
+    try {
+      bf.installLegReadMiddleware(fresh, { cacheMs: 0 });
+      await syncTripMirror(fresh, A(1), 'BACK', { changeType: 'BACK_CONVOY' });
+      const trip = await one(`SELECT * FROM "car_trips" WHERE "assignmentId" = '${A(1)}'`);
+      assert.strictEqual(trip.status, 'COMPLETED');
+      assert.strictEqual(trip.endMileage, 45100, 'trip mirror uses assignment source end reading');
+      assert.strictEqual(trip.startMileage, 45090);
+      const leg = await one(`SELECT * FROM "car_trip_legs" WHERE id = '${legId}'`);
+      assert.strictEqual(leg.endOdoKm, 45100, 'leg synced from assignment source end reading');
     } finally {
       await fresh.$disconnect();
     }
