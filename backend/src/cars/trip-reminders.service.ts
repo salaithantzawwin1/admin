@@ -978,12 +978,19 @@ export class TripRemindersService {
     try {
       const now = new Date();
       const soon = new Date(now.getTime() + 15 * 60 * 1000);
+      // B-C3: a started trip is still live — the trip mirror must not hide it.
+      // The effective end is the latest of the planned window, the driver's ⏰ ETA
+      // and the requester's short delay, so a reported-late ride stays covered.
       const ending = await this.prisma.carAssignment.findMany({
         where: {
           releasedAt: null,
           driverBackAtOfficeAt: null,
-          trip: null, // never started the mileage form
-          request: { status: 'IN_PROGRESS', carRequest: { endDate: { gt: now, lte: soon } } },
+          request: { status: 'IN_PROGRESS' },
+          OR: [
+            { request: { carRequest: { endDate: { lte: soon } } } },
+            { estimatedReturnAt: { lte: soon } },
+            { requesterDelayUntil: { lte: soon } },
+          ],
         },
         include: {
           driver: { select: { id: true, name: true, telegramChatId: true } },
@@ -994,8 +1001,13 @@ export class TripRemindersService {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       for (const a of ending) {
         const endAt = await this.prisma.carRequest.findUnique({ where: { requestId: a.request.id }, select: { endDate: true } });
-        const end = endAt?.endDate ? new Date(endAt.endDate) : null;
-        const when = end ? yangonClock(end) : '—';
+        let end = endAt?.endDate ? new Date(endAt.endDate) : null;
+        for (const extra of [a.estimatedReturnAt, a.requesterDelayUntil]) {
+          const t = extra ? new Date(extra) : null;
+          if (t && (!end || t > end)) end = t;
+        }
+        if (!end || end.getTime() <= now.getTime() || end.getTime() > soon.getTime()) continue;
+        const when = yangonClock(end);
         // idempotency: one WINDOW_ENDING bell per assignment ever
         const already = await this.prisma.notification.findFirst({
           where: { type: 'WINDOW_ENDING' as never, requestId: a.request.id },
@@ -1032,8 +1044,8 @@ export class TripRemindersService {
               data: {
                 userId: uid,
                 type: 'WINDOW_ENDING' as never,
-                title: fillTemplate(ntpl.reminderWindowEndingAdminTitle, { doc: a.request.docNumber }),
-                body: fillTemplate(ntpl.reminderWindowEndingAdminBody, { when }),
+                title: fillTemplate(ntpl.reminderWindowEndingDriverTitle, { doc: a.request.docNumber }),
+                body: fillTemplate(ntpl.reminderWindowEndingDriverBody, { when }),
                 link: `/requests/${a.request.id}`,
                 requestId: a.request.id,
               },

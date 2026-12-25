@@ -77,7 +77,8 @@ async function main() {
     assert.strictEqual(notes[0].p.link, '/car-requests');
     assert.ok(notes[0].p.title.includes('CAR-202611-0100'), 'names the document');
     assert.ok(notes[0].p.body.includes('Mandalay') && notes[0].p.body.includes('SUV'), 'carries what the dispatcher needs');
-    assert.strictEqual(mirrored.length, 2, 'each dispatcher also gets the Telegram mirror');
+    assert.strictEqual(notes[0].p.skipTelegram, true, 'B-R1: notifyMany skips its own Telegram mirror — one copy only');
+    assert.strictEqual(mirrored.length, 2, 'each dispatcher also gets the Telegram mirror once');
   });
 
   await test('approval hand-off is silent for a non-car document', async () => {

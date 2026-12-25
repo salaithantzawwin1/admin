@@ -168,6 +168,10 @@ const SUITES = [
   'phase1-leg-dualwrite',
   // Plan §17.6.4 A11 — consolidated trip-mirror + leg sync helper & Prisma clearPending tx.
   'phase1-leg-sync-consolidation',
+  // §11/§12 remaining bug batch (B-C3/B-C10/B-R1/B-R4/B-R8/B-R9; B-F1 in ferry-reminders).
+  'car-remaining-bugs',
+  // Phase 2C / Q18 — next-trip guard (assign + picker + tx race check).
+  'car-next-trip-guard',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —

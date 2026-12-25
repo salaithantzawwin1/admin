@@ -76,6 +76,9 @@ export class CarsModule implements OnModuleInit, OnApplicationBootstrap {
     this.telegram.odoPhotoRef = {
       afterStore: (assignmentId, photo) => void this.ocr.readAndRecord(assignmentId, photo),
     };
+    // B-R4: a requester edit while the request is still pending refreshes the
+    // approver cards, so nobody acts on a stale window/destination.
+    this.cars.onCarRequestEdited = (requestId) => this.tgActions.offerApprovalButtons(requestId);
   }
 
   /** Requester-initiated cancel of an approved car request → module cleanup + notifications. */

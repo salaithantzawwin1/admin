@@ -254,10 +254,26 @@ async function main() {
   });
 
   await test('a completed start is never a stall', async () => {
-    const w = world({ trips: [{ driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000 }] });
+    const w = world({ trips: [{ driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, startOdoPhoto: 's.jpg' }] });
     await w.service.ferryStallGuard();
     assert.strictEqual(w.notifications.length, 0);
     assert.strictEqual(w.sent.length, 0);
+  });
+
+  await test('B-F1: a number-only start is an unfinished start — stalled, auto-cancelled at 24 h, no return nudge', async () => {
+    const fresh = world({ trips: [{ driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, startOdoPhoto: null }] });
+    await fresh.service.ferryStallGuard();
+    assert.strictEqual(fresh.notifications.length, 1, 'incomplete start gets the stall card');
+    assert.strictEqual(fresh.sent.length, 1, 'and the driver reminder');
+
+    const old = world({ trips: [{ driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, startOdoPhoto: null, startedAt: ago(25 * HOUR), lastActivityAt: ago(25 * HOUR) }] });
+    await old.service.ferryStallGuard();
+    assert.strictEqual(old.cancels.length, 1, 'a number-only 24 h start is auto-cancelled');
+
+    const out12 = world({ trips: [{ driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, startOdoPhoto: null, startedAt: ago(13 * HOUR), lastActivityAt: ago(13 * HOUR) }] });
+    await out12.service.ferryStallGuard();
+    assert.strictEqual(out12.trips[0].returnNudgeAt, null, 'no return nudge before the departure photo exists');
+    assert.ok(!out12.sent.some((m) => m.text.includes('13 နာရီ')), 'the 12 h return nudge is skipped');
   });
 
   await test('the card waits for 07:00–19:00 Yangon; the driver reminder does not', async () => {
@@ -315,7 +331,7 @@ async function main() {
 
   await test('a trip out 12 h with its departure reading gets one return nudge', async () => {
     const w = world({
-      trips: [{ driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, startedAt: ago(13 * HOUR), lastActivityAt: ago(13 * HOUR) }],
+      trips: [{ driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, startOdoPhoto: 's.jpg', startedAt: ago(13 * HOUR), lastActivityAt: ago(13 * HOUR) }],
     });
     await w.service.ferryStallGuard();
     assert.strictEqual(w.sent.length, 1, 'nudged once — with nothing stalled, which used to return early');
@@ -329,8 +345,8 @@ async function main() {
   await test('under 12 h, or already closed, is not nudged', async () => {
     const w = world({
       trips: [
-        { driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, startedAt: ago(5 * HOUR), lastActivityAt: ago(5 * HOUR) },
-        { driverId: 'd2', vehicleId: 'v2', status: 'CLOSED', startOdoKm: 1000, endOdoKm: 1010, startedAt: ago(20 * HOUR), endedAt: ago(19 * HOUR), lastActivityAt: ago(19 * HOUR) },
+        { driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, startOdoPhoto: 's.jpg', startedAt: ago(5 * HOUR), lastActivityAt: ago(5 * HOUR) },
+        { driverId: 'd2', vehicleId: 'v2', status: 'CLOSED', startOdoKm: 1000, startOdoPhoto: 's.jpg', endOdoKm: 1010, startedAt: ago(20 * HOUR), endedAt: ago(19 * HOUR), lastActivityAt: ago(19 * HOUR) },
       ],
     });
     await w.service.ferryStallGuard();
@@ -339,7 +355,7 @@ async function main() {
 
   await test('a return nudge that did not leave retries on the next tick', async () => {
     const w = world({
-      trips: [{ driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, startedAt: ago(13 * HOUR), lastActivityAt: ago(13 * HOUR) }],
+      trips: [{ driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, startOdoPhoto: 's.jpg', startedAt: ago(13 * HOUR), lastActivityAt: ago(13 * HOUR) }],
     });
     w.state.sendOk = false;
     await w.service.ferryStallGuard();
@@ -355,10 +371,10 @@ async function main() {
   await test('the digest lists what happened today, section by section', async () => {
     const w = world({
       trips: [
-        { driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, startedAt: ago(3 * HOUR), lastActivityAt: ago(3 * HOUR) },
-        { driverId: 'd2', vehicleId: 'v2', status: 'CLOSED', startOdoKm: 1000, endOdoKm: 1060, startedAt: ago(4 * HOUR), endedAt: ago(2 * HOUR), lastActivityAt: ago(2 * HOUR) },
-        { driverId: 'd2', vehicleId: 'v2', startOdoKm: 1200, startedAt: ago(50 * MIN), lastActivityAt: ago(50 * MIN), correctedAt: ago(10 * MIN), correctionNote: 'wrong car' },
-        { driverId: 'd1', vehicleId: 'v1', status: 'CANCELLED', startOdoKm: 900, startedAt: ago(5 * HOUR), lastActivityAt: ago(5 * HOUR), correctedAt: ago(HOUR), correctionNote: 'auto: start never completed (24 h)', updatedAt: ago(HOUR) },
+        { driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, startOdoPhoto: 's.jpg', startedAt: ago(3 * HOUR), lastActivityAt: ago(3 * HOUR) },
+        { driverId: 'd2', vehicleId: 'v2', status: 'CLOSED', startOdoKm: 1000, startOdoPhoto: 's.jpg', endOdoKm: 1060, startedAt: ago(4 * HOUR), endedAt: ago(2 * HOUR), lastActivityAt: ago(2 * HOUR) },
+        { driverId: 'd2', vehicleId: 'v2', startOdoKm: 1200, startOdoPhoto: 's.jpg', startedAt: ago(50 * MIN), lastActivityAt: ago(50 * MIN), correctedAt: ago(10 * MIN), correctionNote: 'wrong car' },
+        { driverId: 'd1', vehicleId: 'v1', status: 'CANCELLED', startOdoKm: 900, startOdoPhoto: 's.jpg', startedAt: ago(5 * HOUR), lastActivityAt: ago(5 * HOUR), correctedAt: ago(HOUR), correctionNote: 'auto: start never completed (24 h)', updatedAt: ago(HOUR) },
       ],
     });
     await w.service.ferryDailyDigest();
@@ -380,7 +396,7 @@ async function main() {
 
   await test('a cancelled trip is listed once — ✖️, never also ✏️', async () => {
     const w = world({
-      trips: [{ driverId: 'd1', vehicleId: 'v1', status: 'CANCELLED', startOdoKm: 900, correctedAt: ago(HOUR), correctionNote: 'auto: start never completed (24 h)', updatedAt: ago(HOUR) }],
+      trips: [{ driverId: 'd1', vehicleId: 'v1', status: 'CANCELLED', startOdoKm: 900, startOdoPhoto: 's.jpg', correctedAt: ago(HOUR), correctionNote: 'auto: start never completed (24 h)', updatedAt: ago(HOUR) }],
     });
     await w.service.ferryDailyDigest();
     const text = w.sent[0].text;
@@ -391,7 +407,7 @@ async function main() {
   await test('a trip that started and returned today is listed once — 🏁 Returned, never also 🚀 Started', async () => {
     const w = world({
       trips: [
-        { driverId: 'd2', vehicleId: 'v2', status: 'CLOSED', startOdoKm: 1000, endOdoKm: 1060, startedAt: ago(4 * HOUR), endedAt: ago(2 * HOUR), lastActivityAt: ago(2 * HOUR) },
+        { driverId: 'd2', vehicleId: 'v2', status: 'CLOSED', startOdoKm: 1000, startOdoPhoto: 's.jpg', endOdoKm: 1060, startedAt: ago(4 * HOUR), endedAt: ago(2 * HOUR), lastActivityAt: ago(2 * HOUR) },
       ],
     });
     await w.service.ferryDailyDigest();
@@ -414,7 +430,7 @@ async function main() {
         { id: 'u2', telegramChatId: 'chat-b' },
         { id: 'u3', telegramChatId: null },
       ],
-      trips: [{ driverId: 'd1', vehicleId: 'v1', status: 'CLOSED', startOdoKm: 1000, endOdoKm: 1010, startedAt: ago(3 * HOUR), endedAt: ago(2 * HOUR) }],
+      trips: [{ driverId: 'd1', vehicleId: 'v1', status: 'CLOSED', startOdoKm: 1000, startOdoPhoto: 's.jpg', endOdoKm: 1010, startedAt: ago(3 * HOUR), endedAt: ago(2 * HOUR) }],
     });
     w.state.throwingChats.add('chat-a');
     await w.service.ferryDailyDigest();
@@ -452,9 +468,9 @@ async function main() {
   await test('only an OPEN trip is nudged about a refused kilo — cancelled and closed trips are not', async () => {
     const w = world({
       trips: [
-        { driverId: 'd1', vehicleId: 'v1', status: 'CANCELLED', startOdoKm: 1000, rejectedOdoKm: 900, rejectedOdoReason: 'bad number', rejectedOdoAt: ago(2 * HOUR), correctedAt: ago(HOUR), correctionNote: 'cancelled by admin' },
-        { driverId: 'd2', vehicleId: 'v2', status: 'CLOSED', startOdoKm: 1000, endOdoKm: 1100, rejectedOdoKm: 900, rejectedOdoReason: 'bad number', rejectedOdoAt: ago(2 * HOUR) },
-        { driverId: 'd1', vehicleId: 'v1', status: 'OPEN', startOdoKm: 1000, rejectedOdoKm: 950, rejectedOdoReason: 'bad number', rejectedOdoAt: ago(2 * HOUR) },
+        { driverId: 'd1', vehicleId: 'v1', status: 'CANCELLED', startOdoKm: 1000, startOdoPhoto: 's.jpg', rejectedOdoKm: 900, rejectedOdoReason: 'bad number', rejectedOdoAt: ago(2 * HOUR), correctedAt: ago(HOUR), correctionNote: 'cancelled by admin' },
+        { driverId: 'd2', vehicleId: 'v2', status: 'CLOSED', startOdoKm: 1000, startOdoPhoto: 's.jpg', endOdoKm: 1100, rejectedOdoKm: 900, rejectedOdoReason: 'bad number', rejectedOdoAt: ago(2 * HOUR) },
+        { driverId: 'd1', vehicleId: 'v1', status: 'OPEN', startOdoKm: 1000, startOdoPhoto: 's.jpg', rejectedOdoKm: 950, rejectedOdoReason: 'bad number', rejectedOdoAt: ago(2 * HOUR) },
       ],
     });
     await w.service.ferryStallGuard();
@@ -470,8 +486,8 @@ async function main() {
   await test('a fresh refusal waits, and a resolved one is never nudged', async () => {
     const w = world({
       trips: [
-        { driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, rejectedOdoKm: 900, rejectedOdoAt: ago(10 * MIN) },
-        { driverId: 'd2', vehicleId: 'v2', startOdoKm: 1000, rejectedOdoKm: 900, rejectedOdoAt: ago(5 * HOUR), rejectedOdoResolvedAt: ago(4 * HOUR) },
+        { driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, startOdoPhoto: 's.jpg', rejectedOdoKm: 900, rejectedOdoAt: ago(10 * MIN) },
+        { driverId: 'd2', vehicleId: 'v2', startOdoKm: 1000, startOdoPhoto: 's.jpg', rejectedOdoKm: 900, rejectedOdoAt: ago(5 * HOUR), rejectedOdoResolvedAt: ago(4 * HOUR) },
       ],
     });
     await w.service.ferryStallGuard();
@@ -485,7 +501,7 @@ async function main() {
     const custom = '🚦 <b>TEST-NUDGE {vehicleNo}</b>\nRefused {km} km — {reason} — re-send please';
     const w = world({
       driverTemplates: JSON.stringify({ ferryRejectedOdoNudge: custom }),
-      trips: [{ driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, rejectedOdoKm: 9950, rejectedOdoReason: 'bad & <number>', rejectedOdoAt: ago(2 * HOUR) }],
+      trips: [{ driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, startOdoPhoto: 's.jpg', rejectedOdoKm: 9950, rejectedOdoReason: 'bad & <number>', rejectedOdoAt: ago(2 * HOUR) }],
     });
     await w.service.ferryStallGuard();
     assert.strictEqual(w.sent.length, 1, 'one message sent');
@@ -495,7 +511,7 @@ async function main() {
 
   await test('a failed send leaves the marker empty so the next tick retries', async () => {
     const w = world({
-      trips: [{ driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, rejectedOdoKm: 900, rejectedOdoAt: ago(2 * HOUR) }],
+      trips: [{ driverId: 'd1', vehicleId: 'v1', startOdoKm: 1000, startOdoPhoto: 's.jpg', rejectedOdoKm: 900, rejectedOdoAt: ago(2 * HOUR) }],
     });
     w.state.sendOk = false;
     await w.service.ferryStallGuard();

@@ -237,6 +237,8 @@ export interface DriverTemplates {
   windowEndingRequesterTitle: string;
   windowEndingRequesterBody: string;
   reminderWindowEndingDriver: string;
+  reminderWindowEndingDriverTitle: string;
+  reminderWindowEndingDriverBody: string;
   reminderWindowEndingAdminTitle: string;
   reminderWindowEndingAdminBody: string;
   etaFooterNote: string;
@@ -625,6 +627,7 @@ export interface DriverTemplates {
   delegationReceivedBody: string;
   assignNoPerm: string;
   assignNoPermission: string;
+  assignDriverHasLiveTrip: string;
   assignRequestNotFound: string;
   assignAlreadyActive: string;
   assignWrongStatus: string;
@@ -752,6 +755,7 @@ export interface DriverTemplates {
   approvalShiftBadRequest: string;
   approvalShiftNoPerm: string;
   approvalShiftNotPending: string;
+  approvalShiftStale: string;
   approvalShiftNotFound: string;
   approvalShiftFailed: string;
   approvalRequestNotFound: string;
@@ -1078,6 +1082,8 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   windowEndingRequesterTitle: "⏳ Trip ending soon — {doc}",
   windowEndingRequesterBody: "The vehicle window ends at {when}. The driver was asked to confirm the return time.",
   reminderWindowEndingDriver: "⏳ <b>အချိန်ကုန်တော့မည် — {doc}</b>\nခရီးစဉ်အတွက် ယူထားသော အချိန် (booking window) သည် {when} မှာ ကုန်ဆုံးပါမယ်။\n\nအချိန်မီ ပြန်ရောက်နိုင်မှာလား?\n• ရောက်နိုင်တယ် — ပြန်ရောက်တာနဲ့ သင့်အတွက် သတ်မှတ်ထားတဲ့ ခရီးစဉ်ပေါ်က <b>\"🏁 Back at Office\"</b> ကို နှိပ်ပြီး ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။\n• နောက်ကျမယ် — <b>\"⏰ နောက်ကျ\"</b> ကို နှိပ်ပြီး ပြန်ရောက်နိုင်မယ့် အချိန်အသစ်ကို အသိပေးပါ၊ ဒါမှ Administration က ကား အပြင်မှာ ရှိနေတုန်းဆိုတာ သိပါမယ်။",
+  reminderWindowEndingDriverTitle: "⏳ ခရီးစဉ် အချိန်ကုန်တော့မည် — {doc}",
+  reminderWindowEndingDriverBody: "ခရီးစဉ်အတွက် ယူထားသော အချိန် (booking window) သည် {when} မှာ ကုန်ဆုံးပါမယ်။ အချိန်မီ ပြန်ရောက်နိုင်မှာလား? နောက်ကျမယ်ဆိုရင် ⏰ နောက်ကျ ကို နှိပ်ပြီး အသိပေးပါ။",
   reminderWindowEndingAdminTitle: "⏳ ခရီးစဉ် အချိန်ကုန်တော့မည် — {doc}",
   reminderWindowEndingAdminBody: "ခရီးစဉ်အတွက် ယူထားသော အချိန် (booking window) သည် {when} မှာ ကုန်ဆုံးပါမယ်။ နောက်ကျမည်ဆိုရင် Administration ကို အသိပေးပါ။",
   etaFooterNote: "<i>⏰ ETA သည် ကား ပြန်ရောက်မည့် ခန့်မှန်းချိန် — Back at Office နှိပ်ပါက အလိုအလျောက် ပျက်ပြယ်မည်။</i>",
@@ -1292,12 +1298,14 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   approvalShiftBadRequest: "Bad shift request",
   approvalShiftNoPerm: "⛔ You need the car-assignment permission (cars.assign) to shift the time",
   approvalShiftNotPending: "Not pending anymore",
+  approvalShiftStale: "⌛ This card is out of date — the request changed. Showing the current window.",
   approvalShiftNotFound: "Car request not found",
   approvalShiftFailed: "Shift failed: {error}",
   approvalRequestNotFound: "Request not found",
   approvalRejectNotPending: "Already {status} — nothing to reject",
   assignNoPerm: "⛔ You need the car-assignment permission (cars.assign) to use /assign.",
   assignNoPermission: "⛔ You need the car-assignment permission (cars.assign) to assign a vehicle or driver.",
+  assignDriverHasLiveTrip: "⚠️ This driver is still on an open trip ({doc}). Ask them to tap 🏁 Back at Office first — then assign.",
   assignRequestNotFound: "❌ Car request {doc} not found.",
   assignAlreadyActive: "ℹ️ {doc} already has an active assignment. Use the web UI to change it.",
   assignWrongStatus: "⚠️ {doc} is {status} — only APPROVED requests can be assigned.",

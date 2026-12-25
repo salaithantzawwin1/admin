@@ -922,12 +922,13 @@ const { pruneOrphanSharedGroups, renormalizeVehicleStatuses } = require('../src/
     { forUser: async () => ['cars.assign'] } as any,
   );
 
-  await test('assign offer busy list filters on request.status IN_PROGRESS (mirror-safe)', async () => {
+  await test('assign offer busy list filters on request.status APPROVED+IN_PROGRESS (B-R8, mirror-safe)', async () => {
     await svcTg.handleCommand('/assign CAR-1', 'chat-1');
-    // busy query args shape: { where: { ..., request: { status }, select:... }, select: { vehicleId: true } }
+    // busy query args shape: { where: { ..., request: { status }, OR: [...] }, select:... }
     const vehicleBusy = tgCaptured.find((c) => c.select?.vehicleId && c.where?.request);
     assert.ok(vehicleBusy, 'vehicle busy query must run');
-    assert.strictEqual(vehicleBusy.where.request.status, 'IN_PROGRESS');
+    assert.deepStrictEqual(vehicleBusy.where.request.status, { in: ['APPROVED', 'IN_PROGRESS'] });
+    assert.ok(Array.isArray(vehicleBusy.where.OR), 'ETA/delay stretch is part of the busy check');
   });
 
   // ------------------------------------------------- 7) releaseExpired auto-close rules (729dc02)

@@ -242,6 +242,8 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) windowEndingRequesterTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) windowEndingRequesterBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) reminderWindowEndingDriver?: string;
+  @IsOptional() @IsString() @MaxLength(2000) reminderWindowEndingDriverTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) reminderWindowEndingDriverBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) reminderWindowEndingAdminTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) reminderWindowEndingAdminBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) etaFooterNote?: string;
@@ -625,6 +627,7 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) delegationReceivedBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) assignNoPerm?: string;
   @IsOptional() @IsString() @MaxLength(2000) assignNoPermission?: string;
+  @IsOptional() @IsString() @MaxLength(2000) assignDriverHasLiveTrip?: string;
   @IsOptional() @IsString() @MaxLength(2000) assignRequestNotFound?: string;
   @IsOptional() @IsString() @MaxLength(2000) assignAlreadyActive?: string;
   @IsOptional() @IsString() @MaxLength(2000) assignWrongStatus?: string;
@@ -750,6 +753,7 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) approvalShiftBadRequest?: string;
   @IsOptional() @IsString() @MaxLength(2000) approvalShiftNoPerm?: string;
   @IsOptional() @IsString() @MaxLength(2000) approvalShiftNotPending?: string;
+  @IsOptional() @IsString() @MaxLength(2000) approvalShiftStale?: string;
   @IsOptional() @IsString() @MaxLength(2000) approvalShiftNotFound?: string;
   @IsOptional() @IsString() @MaxLength(2000) approvalShiftFailed?: string;
   @IsOptional() @IsString() @MaxLength(2000) approvalRequestNotFound?: string;

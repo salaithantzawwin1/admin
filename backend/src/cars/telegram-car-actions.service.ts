@@ -324,7 +324,7 @@ export class TelegramCarActionsService {
    * Mirror of a pending CAR request gains [✅ Approve] — sent to every bound
    * ADMINISTRATION user. Called by WorkflowService after each submit.
    */
-  async offerApprovalButtons(requestId: string) {
+  async offerApprovalButtons(requestId: string, opts: { excludeChatId?: string } = {}) {
     try {
       const request = await this.prisma.requestDocument.findUnique({
         where: { id: requestId },
@@ -363,16 +363,20 @@ export class TelegramCarActionsService {
         requester: escapeHtml(request.requester.fullName),
         when, pastWarn, dest, special, why,
       });
+      const startMs = new Date(cr.startDate).getTime();
+      const endMs = new Date(cr.endDate).getTime();
       for (const a of approvers) {
-        if (!a.telegramChatId) continue;
+        if (!a.telegramChatId || a.telegramChatId === opts.excludeChatId) continue;
+        const shift30 = this.newShiftToken({ requestId, minutes: 30, expectStart: startMs, expectEnd: endMs });
+        const shift60 = this.newShiftToken({ requestId, minutes: 60, expectStart: startMs, expectEnd: endMs });
         await this.telegram.sendRaw(a.telegramChatId, text, {
           reply_markup:        {
           inline_keyboard: [[
               { text: tpl.approvalBtnApprove, callback_data: `wfa:approve:${requestId}` },
               { text: tpl.approvalBtnReject, callback_data: `wfa:rej:${requestId}` },
             ], [
-              { text: tpl.approvalShift30, callback_data: `wfa:ashift:${requestId}:30` },
-              { text: tpl.approvalShift60, callback_data: `wfa:ashift:${requestId}:60` },
+              { text: tpl.approvalShift30, callback_data: `wfa:ashift:${shift30}` },
+              { text: tpl.approvalShift60, callback_data: `wfa:ashift:${shift60}` },
             ], [
               { text: tpl.approvalBtnOpen, callback_data: `wfa:noop:${requestId}` },
             ]],
@@ -405,8 +409,9 @@ export class TelegramCarActionsService {
   /** The request a card button acts on: the uuid itself, or the pick token's payload. */
   private requestIdOf(action: string, arg1?: string): string | undefined {
     if (action === 'av' || action === 'pv' || action === 'pd') return this.pickTokens.get(arg1 ?? '')?.requestId;
-    // approve / ashift / rej / noop carry the request id as their argument
-    if (action === 'approve' || action === 'ashift' || action === 'rej' || action === 'noop') return arg1 || undefined;
+    if (action === 'ashift') return this.shiftTokens.get(arg1 ?? '')?.requestId;
+    // approve / rej / noop carry the request id as their argument
+    if (action === 'approve' || action === 'rej' || action === 'noop') return arg1 || undefined;
     return undefined;
   }
 
@@ -575,18 +580,29 @@ export class TelegramCarActionsService {
   // pending time-shifts on approval cards — [＋30 မိနစ်] arms, second tap confirms
   private approveShifts = new Map<string, { requestId: string; minutes: number; at: number }>();
   private static readonly SHIFT_TTL_MS = 10 * 60 * 1000;
+  /** B-R4: shift button tokens pin the window each card was painted with. */
+  private shiftTokens = new Map<string, { requestId: string; minutes: number; expectStart: number; expectEnd: number }>();
+  private newShiftToken(payload: { requestId: string; minutes: number; expectStart: number; expectEnd: number }): string {
+    if (this.shiftTokens.size > 1000) this.shiftTokens.clear();
+    const token = Math.random().toString(16).slice(2, 10) + Date.now().toString(36).slice(-3);
+    this.shiftTokens.set(token, payload);
+    return token;
+  }
 
   /** [＋30 မိနစ်]/[＋1 နာရီ] on the approval card — move the trip window forward
    *  BEFORE approving (the adjust-then-approve flow, no AMS detour). First tap
    *  arms (asks to confirm), second tap shifts and re-paints the card. */
   private async actApproveShift(arg1: string, data: string, chatId: string, callbackId: string): Promise<void> {
-    const requestId = arg1 ?? '';
-    // data = wfa:ashift:<requestId>:<minutes> — requestId itself has no colons (uuid)
-    const minutes = Number(data.split(':')[3]);
-    if (!requestId || !Number.isFinite(minutes)) {
-      await this.telegram.answer(callbackId, (await this.tpl()).approvalShiftBadRequest);
+    // B-R4: the button carries a short shift token; its payload pins the window
+    // the card was painted with, so a stale card cannot stack another shift.
+    const payload = this.shiftTokens.get(arg1 ?? '');
+    const requestId = payload?.requestId ?? '';
+    const minutes = Number(payload?.minutes);
+    if (!payload || !requestId || !Number.isFinite(minutes)) {
+      await this.telegram.answer(callbackId, (await this.tpl()).approvalShiftStale);
       return;
     }
+    const { expectStart, expectEnd } = payload;
     const user = await this.boundUser(chatId);
     if (!user) {
       await this.telegram.answer(callbackId, (await this.tpl()).toastNotAuthorized);
@@ -608,6 +624,18 @@ export class TelegramCarActionsService {
     if (!doc || doc.status !== 'PENDING_APPROVAL') {
       this.approveShifts.delete(`${chatId}:${requestId}`);
       await this.telegram.answer(callbackId, tpl.approvalShiftNotPending);
+      return;
+    }
+    const currentWindow = await this.prisma.carRequest.findUnique({ where: { requestId }, select: { startDate: true, endDate: true } });
+    if (!currentWindow) {
+      await this.telegram.answer(callbackId, tpl.approvalShiftNotFound);
+      return;
+    }
+    if (new Date(currentWindow.startDate).getTime() !== expectStart || new Date(currentWindow.endDate).getTime() !== expectEnd) {
+      this.approveShifts.delete(`${chatId}:${requestId}`);
+      // stale card: refuse the tap and send fresh cards so nobody acts on old times
+      await this.telegram.answer(callbackId, tpl.approvalShiftStale);
+      await this.offerApprovalButtons(requestId).catch(() => undefined);
       return;
     }
     const key = `${chatId}:${requestId}`;
@@ -641,6 +669,10 @@ export class TelegramCarActionsService {
       });
       if (fresh?.carRequest) {
         const c = fresh.carRequest;
+        const startMs = new Date(c.startDate).getTime();
+        const endMs = new Date(c.endDate).getTime();
+        const shift30 = this.newShiftToken({ requestId, minutes: 30, expectStart: startMs, expectEnd: endMs });
+        const shift60 = this.newShiftToken({ requestId, minutes: 60, expectStart: startMs, expectEnd: endMs });
         const when = `\n📅 ${yangonShort(new Date(c.startDate))} → ${yangonShort(new Date(c.endDate))} (✏️ +${minutes} min)`;
         const dest = `\n🗺 ${escapeHtml(c.destination)}${c.pickupLocation ? ` (Pickup: ${escapeHtml(c.pickupLocation)})` : ''}${c.passengers ? ` · 👥 ${c.passengers}` : ''}`;
         const special = c.specialRequest ? `\n⭐ Special: ${escapeHtml(c.specialRequest)}` : '';
@@ -663,14 +695,16 @@ export class TelegramCarActionsService {
               { text: tpl.approvalBtnApprove, callback_data: `wfa:approve:${requestId}` },
               { text: tpl.approvalBtnReject, callback_data: `wfa:rej:${requestId}` },
             ], [
-              { text: tpl.approvalShift30, callback_data: `wfa:ashift:${requestId}:30` },
-              { text: tpl.approvalShift60, callback_data: `wfa:ashift:${requestId}:60` },
+              { text: tpl.approvalShift30, callback_data: `wfa:ashift:${shift30}` },
+              { text: tpl.approvalShift60, callback_data: `wfa:ashift:${shift60}` },
             ], [
               { text: tpl.approvalBtnOpen, callback_data: `wfa:noop:${requestId}` },
             ]],
           },
         );
       }
+      // B-R4: other approvers get a fresh card with the new window too
+      await this.offerApprovalButtons(requestId, { excludeChatId: chatId }).catch(() => undefined);
       await this.telegram.answer(callbackId, fillTemplate(tpl.carShiftDone, { minutes }));
     } catch (e) {
       await this.telegram.answer(callbackId, fillTemplate(tpl.approvalShiftFailed, { error: (e as Error).message }));
@@ -844,12 +878,27 @@ export class TelegramCarActionsService {
       return;
     }
     const cr = request.carRequest;
+    // B-R8: APPROVED bookings overlap too, and an ⏰ ETA / requester delay
+    // stretches a booking past its planned end — count both, same as assign().
     const busy = await this.prisma.carRequest.findMany({
       // base document status — CarRequest.status is only a mirror
-      where: { requestId: { not: requestId }, request: { status: 'IN_PROGRESS' }, startDate: { lt: cr.endDate }, endDate: { gt: cr.startDate } },
+      where: {
+        requestId: { not: requestId },
+        request: { status: { in: ['APPROVED', 'IN_PROGRESS'] } },
+        startDate: { lt: cr.endDate },
+        OR: [
+          { endDate: { gt: cr.startDate } },
+          { assignment: { estimatedReturnAt: { gt: cr.startDate } } },
+          { assignment: { requesterDelayUntil: { gt: cr.startDate } } },
+        ],
+      },
       select: { vehicleId: true },
     });
-    const busyIds = busy.map((b) => b.vehicleId).filter(Boolean) as string[];
+    // B-R8: a car out on an OPEN ferry trip is not offered either.
+    const ferryHeld = (this.prisma as any).ferryTrip?.findMany
+      ? await (this.prisma as any).ferryTrip.findMany({ where: { status: 'OPEN' }, select: { vehicleId: true } })
+      : [];
+    const busyIds = [...busy.map((b) => b.vehicleId), ...ferryHeld.map((f: any) => f.vehicleId)].filter(Boolean) as string[];
     // Administration-blocked windows (service / inspection / repair) overlapping
     // the trip window exclude the car exactly like a live booking would.
     const blocked = await this.prisma.vehicleUnavailability.findMany({
@@ -872,6 +921,7 @@ export class TelegramCarActionsService {
       // physically free now; the busyIds window-overlap filter is the real gate.
       // UNDER_MAINTENANCE / OUT_OF_SERVICE stay excluded.
       where: { status: { in: ['AVAILABLE', 'IN_USE'] }, ...(exclude.length ? { id: { notIn: exclude } } : {}) },
+      orderBy: { vehicleNo: 'asc' },
       take: 8,
       select: { id: true, vehicleNo: true, brandModel: true },
     });
@@ -937,7 +987,23 @@ export class TelegramCarActionsService {
     // AVAILABLE and not on planned absence during this trip's window
     const cr = await this.prisma.requestDocument.findUnique({
       where: { id: payload.requestId },
-      select: { carRequest: { select: { startDate: true, endDate: true } } },
+      select: { carRequest: { select: { startDate: true, endDate: true, sharedTripId: true } } },
+    });
+    const sharedGroup = cr?.carRequest?.sharedTripId ?? null;
+    // B-R8 + Phase 2C: busy = absence, overlapping APPROVED/IN_PROGRESS booking
+    // (ETA/delay stretch included), any other live trip (even non-overlapping),
+    // or a ride still out. Same shared/convoy group is exempt from the live rule.
+    const liveAssignments = await this.prisma.carAssignment.findMany({
+      where: {
+        driverId: { not: null },
+        releasedAt: null,
+        driverBackAtOfficeAt: null,
+        request: {
+          status: { in: ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'] },
+          id: { not: payload.requestId },
+        },
+      },
+      select: { driverId: true, request: { select: { carRequest: { select: { sharedTripId: true } } } } },
     });
     const busyDriverIds = cr?.carRequest
       ? [
@@ -946,18 +1012,26 @@ export class TelegramCarActionsService {
             where: { status: 'ACTIVE', startsAt: { lt: cr.carRequest.endDate }, endsAt: { gt: cr.carRequest.startDate } },
             select: { driverId: true },
           })).map((x) => x.driverId),
-          // already driving an overlapping IN_PROGRESS trip (not yet Back at Office)
+          // already driving an overlapping APPROVED/IN_PROGRESS trip (not yet Back at Office)
           ...(await this.prisma.carRequest.findMany({
             where: {
-              request: { status: 'IN_PROGRESS' }, // base document status — mirror-safe
+              request: { status: { in: ['APPROVED', 'IN_PROGRESS'] } }, // base document status — mirror-safe
               driverId: { not: null },
               requestId: { not: payload.requestId },
               startDate: { lt: cr.carRequest.endDate },
-              endDate: { gt: cr.carRequest.startDate },
+              OR: [
+                { endDate: { gt: cr.carRequest.startDate } },
+                { assignment: { estimatedReturnAt: { gt: cr.carRequest.startDate } } },
+                { assignment: { requesterDelayUntil: { gt: cr.carRequest.startDate } } },
+              ],
               assignment: { releasedAt: null, driverBackAtOfficeAt: null },
             },
             select: { driverId: true },
           })).map((x) => x.driverId),
+          // Phase 2C: any other live trip of this driver (same group exempt)
+          ...liveAssignments
+            .filter((x: any) => !(sharedGroup && x.request?.carRequest?.sharedTripId === sharedGroup))
+            .map((x: any) => x.driverId),
           // still out on a ride nobody closed — its window is in the past, so the
           // overlap query above cannot see it
           ...(await this.prisma.carAssignment.findMany({
@@ -970,6 +1044,7 @@ export class TelegramCarActionsService {
       // same future-booking rule as vehicles: ON_TRIP includes drivers booked for a
       // LATER window; busyDriverIds excludes only genuine window overlaps. ON_LEAVE / INACTIVE stay excluded.
       where: { status: { in: ['AVAILABLE', 'ON_TRIP'] }, ...(busyDriverIds.length ? { id: { notIn: busyDriverIds as string[] } } : {}) },
+      orderBy: { name: 'asc' },
       take: 8,
       select: { id: true, name: true },
     });

@@ -78,6 +78,9 @@ export class CarsService {
     return (this.odoCapture ??= new OdometerCaptureService());
   }
 
+  /** B-R4: optional hook set by CarsModule — a pending request edit repaints the approver cards. */
+  onCarRequestEdited?: (requestId: string) => Promise<void>;
+
   /** Requester usage rows are reused across page flips and CSV for this long. */
   private static readonly REQUESTER_USAGE_TTL_MS = 45_000;
   private requesterUsageCache: { at: number; version: string; rows: RequesterUsageRow[] } | null = null;
@@ -152,6 +155,12 @@ export class CarsService {
     // Telegram /car submit; this is the net both of them land in.
     if (endDate.getTime() <= Date.now()) {
       throw new BadRequestException('This trip window has already ended — pick a start time from now on');
+    }
+    // B-R9: the Telegram form and the web picker already refuse a past start
+    // time; the API net applies the same rule (5 min grace for a form that was
+    // open while the minute ticked over).
+    if (startDate.getTime() < Date.now() - 5 * 60_000) {
+      throw new BadRequestException('This start time is in the past — pick a start time from now on');
     }
 
     // base workflow request
@@ -633,6 +642,10 @@ export class CarsService {
     if ((data.startDate || data.endDate) && endDate.getTime() <= Date.now()) {
       throw new BadRequestException('This trip window has already ended — pick a start time from now on');
     }
+    // B-R9: same past-start net as createCarRequest / the Telegram form.
+    if ((data.startDate || data.endDate) && startDate.getTime() < Date.now() - 5 * 60_000) {
+      throw new BadRequestException('This start time is in the past — pick a start time from now on');
+    }
 
     const updated = await this.prisma.carRequest.update({
       where: { requestId },
@@ -659,6 +672,10 @@ export class CarsService {
       oldValue: { destination: car.destination, purpose: car.purpose, passengers: car.passengers, pickupLocation: car.pickupLocation },
       newValue: { destination: updated.destination, purpose: updated.purpose, passengers: updated.passengers, pickupLocation: updated.pickupLocation },
     });
+    // B-R4: approver cards are stale after a requester edit while pending.
+    if (car.request.status === 'PENDING_APPROVAL') {
+      await this.onCarRequestEdited?.(requestId).catch(() => undefined);
+    }
     return updated;
   }
 
@@ -1173,6 +1190,37 @@ export class CarsService {
   }
 
   /**
+   * Phase 2C / Q18 — one driver, one live trip, even when the windows do not
+   * overlap. A live trip = an unreleased assignment without Back at Office on a
+   * request that is still open (Noted / Ready / Departed / active). Same
+   * shared/convoy group is exempt; a different group still blocks.
+   */
+  private async driverLiveAssignment(
+    client: any,
+    driverId: string,
+    opts: { excludeRequestId?: string; sharedTripId?: string | null } = {},
+  ): Promise<{ request?: { docNumber?: string | null } | null } | null> {
+    if (!client?.carAssignment?.findMany) return null; // minimal test doubles
+    const rows = await client.carAssignment.findMany({
+      where: {
+        driverId,
+        releasedAt: null,
+        driverBackAtOfficeAt: null,
+        request: {
+          status: { in: ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'] as WorkflowStatus[] },
+          ...(opts.excludeRequestId ? { id: { not: opts.excludeRequestId } } : {}),
+        },
+      },
+      select: {
+        id: true,
+        request: { select: { docNumber: true, carRequest: { select: { sharedTripId: true } } } },
+      },
+      take: 10,
+    });
+    return rows.find((r: any) => !(opts.sharedTripId && r.request?.carRequest?.sharedTripId === opts.sharedTripId)) ?? null;
+  }
+
+  /**
    * Final approval → tell Administration NOW that this trip is waiting for a
    * vehicle. Only the requester used to get a bell on approval, so an approved
    * car request could sit untouched in the assign queue until the "start time
@@ -1201,14 +1249,17 @@ export class CarsService {
       pax: fillTemplate(readyTpl.carsReadyPax, { count: c.passengers ?? 1 }),
       type: c.vehicleTypeRequired ? fillTemplate(readyTpl.carsReadyTypeNote, { type: c.vehicleTypeRequired }) : '',
     });
+    // B-R1: notifyMany follows with its own Telegram mirror — skip that mirror
+    // here so the explicit loop below is the ONE Telegram copy per dispatcher.
     await this.notifications.notifyMany(admins, {
       type: 'APPROVED',
       title,
       body,
       link: '/car-requests',
       requestId,
+      skipTelegram: true,
     });
-    // dispatchers also live in Telegram — mirror the same line there
+    // dispatchers also live in Telegram — mirror the same line there (once)
     for (const userId of admins) {
       await this.telegram.mirrorToUser(userId, title, body, '/car-requests', 'APPROVED').catch(() => undefined);
     }
@@ -1324,6 +1375,21 @@ export class CarsService {
       }
     }
 
+    // Phase 2C / Q18 next-trip guard: a driver with ANY live trip (even a
+    // non-overlapping future one) cannot take a second ride until Back at Office.
+    // Shared/convoy groups stay exempt (same sharedTripId group).
+    if (data.driverId && !share) {
+      const live = await this.driverLiveAssignment(this.prisma, data.driverId, {
+        excludeRequestId: requestId,
+        sharedTripId: carReq.sharedTripId ?? null,
+      });
+      if (live) {
+        throw new ConflictException(
+          fillTemplate(ntpl.assignDriverHasLiveTrip, { doc: live.request?.docNumber ?? '—' }),
+        );
+      }
+    }
+
     // driver double-booking guard: the web and Telegram pickers grey out a driver
     // who already holds an overlapping trip (fleet.busyDriverIds), but assign()
     // itself never checked it — a direct API call could put one driver on two cars.
@@ -1389,6 +1455,19 @@ export class CarsService {
         if (!group.sharedTripId) {
           // first member of a new group gets its stamp here (B carries the same id below)
           await tx.carRequest.update({ where: { requestId: group.requestId }, data: { sharedTripId } });
+        }
+      }
+      // Phase 2C race re-check: two concurrent assigns of the same driver must
+      // leave only one winner — ask again inside the transaction.
+      if (data.driverId && !share) {
+        const liveInTx = await this.driverLiveAssignment(tx, data.driverId, {
+          excludeRequestId: requestId,
+          sharedTripId: carReq.sharedTripId ?? null,
+        });
+        if (liveInTx) {
+          throw new ConflictException(
+            fillTemplate(ntpl.assignDriverHasLiveTrip, { doc: liveInTx.request?.docNumber ?? '—' }),
+          );
         }
       }
       // re-check overlap inside the transaction for race safety

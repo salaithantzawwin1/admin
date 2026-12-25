@@ -87,8 +87,15 @@ export class FerryRemindersService {
 
       // (a) 24 h without a completed start: the pick never became a trip.
       // Cancelled, never deleted (D5), so the driver's one-OPEN slot is free again.
+      // B-F1: a start is complete only when BOTH the kilo and the photo arrived.
+      // A number without a photo used to match none of the sweeps and stayed OPEN
+      // forever — it is an unfinished start like an empty one.
       const abandoned = await this.prisma.ferryTrip.findMany({
-        where: { status: 'OPEN', startOdoKm: null, startedAt: { lt: new Date(now.getTime() - ABANDON_AFTER_MS) } },
+        where: {
+          status: 'OPEN',
+          startedAt: { lt: new Date(now.getTime() - ABANDON_AFTER_MS) },
+          OR: [{ startOdoKm: null }, { startOdoPhoto: null }],
+        },
         select: { id: true },
       });
       for (const trip of abandoned) {
@@ -104,9 +111,9 @@ export class FerryRemindersService {
       const stalled = await this.prisma.ferryTrip.findMany({
         where: {
           status: 'OPEN',
-          startOdoKm: null,
           startedAt: { gt: new Date(now.getTime() - ABANDON_AFTER_MS) },
           lastActivityAt: { lte: new Date(now.getTime() - STALL_AFTER_MS) },
+          OR: [{ startOdoKm: null }, { startOdoPhoto: null }],
         },
         include: {
           vehicle: { select: { vehicleNo: true, brandModel: true } },
@@ -163,7 +170,9 @@ export class FerryRemindersService {
     const stuck = await this.prisma.ferryTrip.findMany({
       where: {
         status: 'OPEN',
+        // B-F1: only a COMPLETE departure reading starts the 12 h return clock
         startOdoKm: { not: null },
+        startOdoPhoto: { not: null },
         returnNudgeAt: null,
         startedAt: { lte: new Date(now.getTime() - RETURN_NUDGE_AFTER_MS) },
       },
@@ -235,7 +244,8 @@ export class FerryRemindersService {
     now: Date,
   ) {
     const claimed = await this.prisma.ferryTrip.updateMany({
-      where: { id: trip.id, adminStallAt: null, startOdoKm: null, status: 'OPEN' },
+      // B-F1: same unfinished-start rule as the query above (number without photo included)
+      where: { id: trip.id, adminStallAt: null, status: 'OPEN', OR: [{ startOdoKm: null }, { startOdoPhoto: null }] },
       data: { adminStallAt: now },
     });
     if (claimed.count === 0) return; // already told, or it completed meanwhile
