@@ -23,7 +23,7 @@ import { pruneOrphanSharedGroups, renormalizeVehicleStatuses } from './janitor.u
 import { OdometerCaptureService, SAME_PHOTO_REASON } from './odometer-capture.service';
 import { isCarRejectedPhotoEvidence } from './odometer-files';
 import { syncTripMirror } from './trip-mirror';
-import { syncLegForAssignment } from './leg-model';
+import { legModelEnabled, syncLegForAssignment } from './leg-model';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { resolveDriverTemplates } from '../settings/driver-templates';
 
@@ -1935,6 +1935,7 @@ export class CarsService {
           where: { id: a.id },
           data: { pendingOdoStage: stage, pendingOdoPhoto: name, pendingOdoKm: km, pendingOdoAt: new Date() },
         }).catch(() => undefined);
+        await syncLegForAssignment(this.prisma, a.id, {}).catch(() => undefined);
       }
       const photoName = name ?? existingPending;
       // the Telegram driver's own refusal is audited in recordOdoReading (with
@@ -3076,6 +3077,7 @@ export class CarsService {
       throw new BadRequestException('comment must be 2–500 characters after trimming');
     }
     let cleared: { assignmentId: string; photoName: string | null };
+    const useLeg = await legModelEnabled(this.prisma);
     try {
       cleared = await this.prisma.$transaction(async (tx) => {
         const rows = await tx.$queryRaw<Array<{
@@ -3105,7 +3107,12 @@ export class CarsService {
                  a."endOdoKm",
                  a."endOdoAt",
                  a."driverBackAtOfficeAt",
-                 EXISTS (SELECT 1 FROM car_trips t WHERE t."assignmentId" = a.id) AS "tripExists"
+                 (EXISTS (SELECT 1 FROM car_trips t WHERE t."assignmentId" = a.id)
+                  OR (${useLeg} AND EXISTS (
+                    SELECT 1 FROM car_trip_legs lg
+                    WHERE lg.id = a."activeLegId"
+                      AND (lg.status IN ('DEPARTED', 'BACK_AT_OFFICE', 'COMPLETED') OR lg."startOdoKm" IS NOT NULL)
+                  ))) AS "tripExists"
           FROM car_assignments a
           JOIN request_documents r ON r.id = a."requestId"
           WHERE a."requestId" = ${requestId}::uuid
@@ -3186,6 +3193,9 @@ export class CarsService {
           tx,
           { rethrow: true },
         );
+        await syncLegForAssignment(tx, row.assignmentId, {
+          actorId: actor.userId, actorName: actor.username,
+        });
         return { assignmentId: row.assignmentId, photoName: row.pendingOdoPhoto ?? null };
       });
     } catch (e) {

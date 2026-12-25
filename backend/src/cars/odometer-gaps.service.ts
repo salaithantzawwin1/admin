@@ -5,6 +5,7 @@ import { AuditService } from '../audit/audit.service';
 import { Actor } from '../org/org.service';
 import { OdoGap, OdoReading, computeOdoGaps, gapKey, gapsStartingFrom, yangonDateString, yangonDayStart } from './odometer-gaps.logic';
 import { TimetableService } from '../settings/timetable.service';
+import { legModelEnabled } from './leg-model';
 
 export interface GapNoteInput {
   vehicleId: string;
@@ -171,6 +172,8 @@ export class OdometerGapsService {
   private async boundaryReadings(vehicleIds: string[], from: Date): Promise<OdoReading[]> {
     if (!vehicleIds.length) return [];
     const ids = Prisma.join(vehicleIds.map((id) => Prisma.sql`${id}::uuid`));
+    const useLeg = await legModelEnabled(this.prisma);
+    const cAt = (col: string) => Prisma.sql`CASE WHEN ${useLeg} THEN lg.${Prisma.raw('"' + col + '"')} ELSE c.${Prisma.raw('"' + col + '"')} END`;
     const rows = await this.prisma.$queryRaw<
       Array<{ vehicleId: string; vehicleNo: string; at: Date; km: number; source: string; kind: string; tripId: string; label: string }>
     >`
@@ -191,21 +194,23 @@ export class OdometerGapsService {
         LEFT JOIN drivers d ON d.id = f."driverId"
         WHERE f."endOdoKm" IS NOT NULL AND f.status <> 'CANCELLED' AND f."endedAt" IS NOT NULL AND f."endedAt" < ${from}
         UNION ALL
-        SELECT v.id, v."vehicleNo", c."startOdoAt", c."startOdoKm",
+        SELECT v.id, v."vehicleNo", ${cAt('startOdoAt')}, ${cAt('startOdoKm')},
                'CAR_START', 'CAR', c.id,
                COALESCE('Car ' || rd."docNumber", 'Car request')
         FROM car_assignments c
+        LEFT JOIN car_trip_legs lg ON lg.id = c."activeLegId"
         JOIN vehicles v ON v.id = c."vehicleId"
         LEFT JOIN request_documents rd ON rd.id = c."requestId"
-        WHERE c."startOdoKm" IS NOT NULL AND c."startOdoAt" IS NOT NULL AND c."startOdoAt" < ${from}
+        WHERE ${cAt('startOdoKm')} IS NOT NULL AND ${cAt('startOdoAt')} IS NOT NULL AND ${cAt('startOdoAt')} < ${from}
         UNION ALL
-        SELECT v.id, v."vehicleNo", c."endOdoAt", c."endOdoKm",
+        SELECT v.id, v."vehicleNo", ${cAt('endOdoAt')}, ${cAt('endOdoKm')},
                'CAR_END', 'CAR', c.id,
                COALESCE('Car ' || rd."docNumber", 'Car request')
         FROM car_assignments c
+        LEFT JOIN car_trip_legs lg ON lg.id = c."activeLegId"
         JOIN vehicles v ON v.id = c."vehicleId"
         LEFT JOIN request_documents rd ON rd.id = c."requestId"
-        WHERE c."endOdoKm" IS NOT NULL AND c."endOdoAt" IS NOT NULL AND c."endOdoAt" < ${from}
+        WHERE ${cAt('endOdoKm')} IS NOT NULL AND ${cAt('endOdoAt')} IS NOT NULL AND ${cAt('endOdoAt')} < ${from}
       )
       SELECT DISTINCT ON ("vehicleId") "vehicleId", "vehicleNo", at, km, source, kind, "tripId", label
       FROM r
@@ -232,6 +237,8 @@ export class OdometerGapsService {
   private async edgeReadings(vehicleIds: string[], from: Date, to: Date): Promise<OdoReading[]> {
     if (!vehicleIds.length) return [];
     const ids = Prisma.join(vehicleIds.map((id) => Prisma.sql`${id}::uuid`));
+    const useLeg = await legModelEnabled(this.prisma);
+    const cAt = (col: string) => Prisma.sql`CASE WHEN ${useLeg} THEN lg.${Prisma.raw('"' + col + '"')} ELSE c.${Prisma.raw('"' + col + '"')} END`;
     const rows = await this.prisma.$queryRaw<
       Array<{ vehicleId: string; vehicleNo: string; at: Date; km: number; source: string; kind: string; tripId: string; label: string }>
     >`
@@ -258,27 +265,29 @@ export class OdometerGapsService {
           AND (f."endedAt" < ${from} OR f."endedAt" > ${to})
           AND COALESCE(f."startOdoAt", f."startedAt") >= ${from} AND COALESCE(f."startOdoAt", f."startedAt") <= ${to}
         UNION ALL
-        SELECT v.id, v."vehicleNo", c."startOdoAt", c."startOdoKm",
+        SELECT v.id, v."vehicleNo", ${cAt('startOdoAt')}, ${cAt('startOdoKm')},
                'CAR_START', 'CAR', c.id,
                COALESCE('Car ' || rd."docNumber", 'Car request'),
-               c."endOdoAt"
+               ${cAt('endOdoAt')}
         FROM car_assignments c
+        LEFT JOIN car_trip_legs lg ON lg.id = c."activeLegId"
         JOIN vehicles v ON v.id = c."vehicleId"
         LEFT JOIN request_documents rd ON rd.id = c."requestId"
-        WHERE c."startOdoKm" IS NOT NULL AND c."startOdoAt" IS NOT NULL
-          AND (c."startOdoAt" < ${from} OR c."startOdoAt" > ${to})
-          AND c."endOdoAt" >= ${from} AND c."endOdoAt" <= ${to}
+        WHERE ${cAt('startOdoKm')} IS NOT NULL AND ${cAt('startOdoAt')} IS NOT NULL
+          AND (${cAt('startOdoAt')} < ${from} OR ${cAt('startOdoAt')} > ${to})
+          AND ${cAt('endOdoAt')} >= ${from} AND ${cAt('endOdoAt')} <= ${to}
         UNION ALL
-        SELECT v.id, v."vehicleNo", c."endOdoAt", c."endOdoKm",
+        SELECT v.id, v."vehicleNo", ${cAt('endOdoAt')}, ${cAt('endOdoKm')},
                'CAR_END', 'CAR', c.id,
                COALESCE('Car ' || rd."docNumber", 'Car request'),
-               c."startOdoAt"
+               ${cAt('startOdoAt')}
         FROM car_assignments c
+        LEFT JOIN car_trip_legs lg ON lg.id = c."activeLegId"
         JOIN vehicles v ON v.id = c."vehicleId"
         LEFT JOIN request_documents rd ON rd.id = c."requestId"
-        WHERE c."endOdoKm" IS NOT NULL AND c."endOdoAt" IS NOT NULL
-          AND (c."endOdoAt" < ${from} OR c."endOdoAt" > ${to})
-          AND c."startOdoAt" >= ${from} AND c."startOdoAt" <= ${to}
+        WHERE ${cAt('endOdoKm')} IS NOT NULL AND ${cAt('endOdoAt')} IS NOT NULL
+          AND (${cAt('endOdoAt')} < ${from} OR ${cAt('endOdoAt')} > ${to})
+          AND ${cAt('startOdoAt')} >= ${from} AND ${cAt('startOdoAt')} <= ${to}
       )
       SELECT DISTINCT ON ("vehicleId", "tripId", source) "vehicleId", "vehicleNo", at, km, source, kind, "tripId", label
       FROM r

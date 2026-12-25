@@ -32,7 +32,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 
 // The deploy gate sets MINE_DB_REQUIRED=1 on full runs: a skip is a failure.
 const DB_REQUIRED = process.env.MINE_DB_REQUIRED === '1';
-const EXPECTED_TESTS = 16;
+const EXPECTED_TESTS = 19;
 function skipOrFail(reason: string): void {
   if (DB_REQUIRED) {
     console.error('  FAIL real database required but unavailable: ' + reason);
@@ -503,6 +503,96 @@ async function main() {
          WHERE status IN ('ASSIGNED','NOTED','READY','DEPARTED','BACK_AT_OFFICE')
          GROUP BY "requestId" HAVING count(*) > 1
        ) x`), 0);
+  });
+
+  await test('field-only pending/requester/OCR sync copies fields without logs', async () => {
+    await addCar(9, {});
+    const r0 = await bf.syncLegForAssignment(client, A(9), { changeType: 'ASSIGN' });
+    assert.strictEqual(r0.action, 'created');
+    const log0 = await countOf(`SELECT count(*)::int AS n FROM "trip_change_logs" WHERE "assignmentId" = '${A(9)}'`);
+    const ts = new Date('2026-12-20 07:15:00');
+    // requester stamps + OCR fields do not change status: sync copies them silently
+    await client.carAssignment.update({
+      where: { id: A(9) },
+      data: {
+        pendingOdoKm: 4321,
+        requesterReadyAt: ts, requesterEtaCardSentAt: ts, requesterArrivedAt: ts,
+        odoReadKm: 4300, odoReadAt: ts, odoReadSource: 'ocr', odoReadConfidence: 'high',
+      },
+    });
+    const r1 = await bf.syncLegForAssignment(client, A(9), {});
+    assert.strictEqual(r1.action, 'updated');
+    assert.strictEqual(r1.logId, null);
+    assert.strictEqual(await countOf(
+      `SELECT count(*)::int AS n FROM "trip_change_logs" WHERE "assignmentId" = '${A(9)}'`), log0, 'field-only sync must not log');
+    // arming a pending capture changes the derived status: fields copy + lifecycle log
+    await client.carAssignment.update({
+      where: { id: A(9) },
+      data: {
+        pendingOdoStage: 'READY', pendingOdoPhoto: 'phase1c-pending.jpg', pendingOdoFileId: 'file-9',
+        pendingOdoKm: 4321, pendingOdoAt: ts,
+      },
+    });
+    const r2 = await bf.syncLegForAssignment(client, A(9), { changeType: 'PENDING_ODO' });
+    assert.strictEqual(r2.status, 'READY');
+    const leg = await one(`SELECT * FROM "car_trip_legs" WHERE id = '${r2.legId}'`);
+    assert.strictEqual(leg.pendingOdoStage, 'READY');
+    assert.strictEqual(leg.pendingOdoPhoto, 'phase1c-pending.jpg');
+    assert.strictEqual(leg.pendingOdoFileId, 'file-9');
+    assert.strictEqual(leg.pendingOdoKm, 4321);
+    assert.strictEqual(new Date(leg.pendingOdoAt).toISOString(), ts.toISOString());
+    assert.strictEqual(new Date(leg.requesterReadyAt).toISOString(), ts.toISOString());
+    assert.strictEqual(new Date(leg.requesterEtaCardSentAt).toISOString(), ts.toISOString());
+    assert.strictEqual(new Date(leg.requesterArrivedAt).toISOString(), ts.toISOString());
+    assert.strictEqual(leg.odoReadKm, 4300);
+    assert.strictEqual(leg.odoReadSource, 'ocr');
+    assert.strictEqual(leg.odoReadConfidence, 'high');
+    assert.strictEqual(await countOf(
+      `SELECT count(*)::int AS n FROM "trip_change_logs" WHERE "assignmentId" = '${A(9)}'`), log0 + 1, 'status change logs once');
+  });
+
+  await test('janitor release fields sync status RELEASED and log once', async () => {
+    const ts = new Date('2026-12-20 08:00:00');
+    await client.carAssignment.update({
+      where: { id: A(9) },
+      data: { releasedAt: ts, estimatedReturnAt: null },
+    });
+    const res = await bf.syncLegForAssignment(client, A(9), { changeType: 'AUTO_RELEASE' });
+    assert.strictEqual(res.action, 'updated');
+    assert.strictEqual(res.status, 'RELEASED');
+    const leg = await one(`SELECT * FROM "car_trip_legs" WHERE id = '${res.legId}'`);
+    assert.strictEqual(leg.status, 'RELEASED');
+    assert.strictEqual(leg.estimatedReturnAt, null);
+    assert.strictEqual(new Date(leg.releasedAt).toISOString(), ts.toISOString());
+    const rows = await q(`SELECT "changeType" FROM "trip_change_logs" WHERE "assignmentId" = '${A(9)}' ORDER BY "createdAt"`);
+    assert.deepStrictEqual(rows.map((r: any) => r.changeType), ['LEG_CREATED', 'PENDING_ODO', 'AUTO_RELEASE']);
+  });
+
+  await test('read middleware overlays linked leg fields (incl. nested include) and falls back when flag off', async () => {
+    await client.$executeRawUnsafe(
+      `UPDATE "car_assignments" SET "odoReadKm" = 999, "tripInstruction" = 'stale-assignment', "pendingOdoStage" = 'BACK' WHERE id = '${A(9)}'`);
+    const c = new PrismaClient({ datasources: { db: { url: dbUrl } } });
+    try {
+      bf.installLegReadMiddleware(c);
+      const row = await c.carAssignment.findUnique({ where: { id: A(9) } });
+      assert.strictEqual(row.odoReadKm, 4300, 'top-level read prefers leg');
+      assert.strictEqual(row.tripInstruction, null, 'top-level read prefers leg');
+      assert.strictEqual(row.pendingOdoStage, 'READY', 'top-level read prefers leg');
+      const nested = await c.requestDocument.findUnique({
+        where: { id: R(9) },
+        include: { carRequest: { include: { assignment: true } } },
+      });
+      assert.strictEqual(nested.carRequest.assignment.odoReadKm, 4300, 'nested include prefers leg');
+      assert.strictEqual(nested.carRequest.assignment.pendingOdoStage, 'READY', 'nested include prefers leg');
+      // flag off: old projection row is returned unchanged (rollback path)
+      await client.systemSetting.update({ where: { key: bf.LEG_FLAG_KEY }, data: { value: '0' } });
+      const off = await c.carAssignment.findUnique({ where: { id: A(9) } });
+      assert.strictEqual(off.odoReadKm, 999, 'flag off falls back to assignment projection');
+      assert.strictEqual(off.pendingOdoStage, 'BACK', 'flag off falls back to assignment projection');
+      await client.systemSetting.update({ where: { key: bf.LEG_FLAG_KEY }, data: { value: '1' } });
+    } finally {
+      await c.$disconnect();
+    }
   });
 
   // cleanup

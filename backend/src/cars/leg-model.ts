@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 /**
  * Plan §17.6 Phase 1C — compatibility leg resolver + dual-write sync.
  *
@@ -159,6 +161,155 @@ export async function resolveLegId(
 ): Promise<string | null> {
   const view = await resolveActiveLeg(db, ref);
   return view?.legId ?? null;
+}
+
+
+const legReadDepth = new AsyncLocalStorage<boolean>();
+const legReadInstalled = new WeakSet<object>();
+const legFlagCache = new WeakMap<object, { at: number; value: boolean }>();
+
+function isDateLike(v: any): boolean {
+  return v instanceof Date;
+}
+
+function collectLegIds(value: any, out: Set<string>, seen: WeakSet<object>): void {
+  if (!value || typeof value !== 'object' || isDateLike(value)) return;
+  if (seen.has(value)) return;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) collectLegIds(item, out, seen);
+    return;
+  }
+  const o = value as Record<string, any>;
+  if (typeof o.activeLegId === 'string' && o.activeLegId) out.add(o.activeLegId);
+  if (typeof o.legId === 'string' && o.legId && typeof o.assignmentId === 'string') out.add(o.legId);
+  if (o.trip && typeof o.trip === 'object' && typeof o.trip.legId === 'string' && o.trip.legId) out.add(o.trip.legId);
+  for (const key of Object.keys(o)) {
+    const v = o[key];
+    if (v && typeof v === 'object') collectLegIds(v, out, seen);
+  }
+}
+
+function applyLegOverlay<T>(value: T, legs: Map<string, any>, seen: WeakSet<object>): T {
+  if (!value || typeof value !== 'object' || isDateLike(value)) return value;
+  if (seen.has(value)) return value;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    const arr = value as any[];
+    for (let i = 0; i < arr.length; i++) arr[i] = applyLegOverlay(arr[i], legs, seen);
+    return value;
+  }
+  const o = value as Record<string, any>;
+  const leg = typeof o.activeLegId === 'string' ? legs.get(o.activeLegId) : null;
+  if (leg) {
+    // Prefer the linked leg for every copied scalar the query returned.
+    for (const key of LEG_COPY_FIELDS) {
+      if (key === 'requestId') continue;
+      if (Object.prototype.hasOwnProperty.call(o, key)) {
+        const lv = leg[key] ?? null;
+        (o as any)[key] = lv;
+      }
+    }
+    // Keep an included trip mirror in step with the leg's id + odometer.
+    if (o.trip && typeof o.trip === 'object' && !Array.isArray(o.trip)) {
+      const t = o.trip as Record<string, any>;
+      if (Object.prototype.hasOwnProperty.call(t, 'legId')) t.legId = leg.id;
+      if (Object.prototype.hasOwnProperty.call(t, 'startMileage') && leg.startOdoKm != null) t.startMileage = leg.startOdoKm;
+      if (Object.prototype.hasOwnProperty.call(t, 'endMileage') && leg.endOdoKm != null) t.endMileage = leg.endOdoKm;
+    }
+  } else if (typeof o.legId === 'string' && typeof o.assignmentId === 'string' && legs.has(o.legId)) {
+    // Direct car_trips read: mileage is authoritative on the linked leg (Q14).
+    const tl = legs.get(o.legId);
+    if (Object.prototype.hasOwnProperty.call(o, 'startMileage') && tl.startOdoKm != null) o.startMileage = tl.startOdoKm;
+    if (Object.prototype.hasOwnProperty.call(o, 'endMileage') && tl.endOdoKm != null) o.endMileage = tl.endOdoKm;
+  }
+  for (const key of Object.keys(o)) {
+    const v = o[key];
+    if (v && typeof v === 'object') applyLegOverlay(v, legs, seen);
+  }
+  return value;
+}
+
+/**
+ * Overlay linked leg values onto assignment/trip-shaped read results (direct
+ * rows and nested includes). When the flag is on and `activeLegId` is linked,
+ * copied fields and trip mileage prefer the leg; when the flag is off or no
+ * leg is linked, the result is unchanged (projection fallback).
+ */
+export async function overlayLegReadResult<T>(db: any, result: T): Promise<T> {
+  if (!result || typeof result !== 'object') return result;
+  const ids = new Set<string>();
+  collectLegIds(result, ids, new WeakSet<object>());
+  if (ids.size === 0) return result;
+  let legs: any[] = [];
+  try {
+    legs = await legReadDepth.run(true, () =>
+      db.carTripLeg.findMany({ where: { id: { in: [...ids] } } }));
+  } catch {
+    return result;
+  }
+  if (!legs || !legs.length) return result;
+  const map = new Map<string, any>(legs.map((l: any) => [l.id, l]));
+  return applyLegOverlay(result, map, new WeakSet<object>());
+}
+
+/** Count/aggregate/raw actions do not return assignable rows to overlay. */
+const LEG_READ_ACTIONS = new Set([
+  'findMany', 'findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow',
+  'count', 'aggregate', 'groupBy',
+]);
+
+async function legFlagEnabled(db: any, cacheMs: number): Promise<boolean> {
+  const env = process.env.CAR_LEG_MODEL;
+  if (env === '1' || env === 'true') return true;
+  if (env === '0' || env === 'false') return false;
+  if (cacheMs > 0) {
+    const hit = legFlagCache.get(db);
+    if (hit && Date.now() - hit.at < cacheMs) return hit.value;
+  }
+  const value = await legReadDepth.run(true, () => legModelEnabled(db));
+  if (cacheMs > 0) legFlagCache.set(db, { at: Date.now(), value });
+  return value;
+}
+
+/**
+ * Central read adoption for the compatibility window: install on the Prisma
+ * client so every assignment/trip Prisma read prefers the linked leg when
+ * `car.leg_model` is on. Writes are not touched; the sync helpers stay in
+ * charge of dual-write and logs.
+ */
+export function installLegReadMiddleware(db: any, opts: { cacheMs?: number } = {}): void {
+  if (!db || typeof db.$use !== 'function' || legReadInstalled.has(db)) return;
+  legReadInstalled.add(db);
+  const cacheMs = opts.cacheMs ?? 0;
+  db.$use(async (params: any, next: any) => {
+    if (legReadDepth.getStore()) return next(params);
+    if (!LEG_READ_ACTIONS.has(params.action)) return next(params);
+    let injected = false;
+    if (params.model === 'CarAssignment' && params.args?.select && typeof params.args.select === 'object'
+      && !Object.prototype.hasOwnProperty.call(params.args.select, 'activeLegId')) {
+      params.args.select = { ...params.args.select, activeLegId: true };
+      injected = true;
+    }
+    const result = await next(params);
+    if (!result || typeof result !== 'object') return result;
+    const ids = new Set<string>();
+    collectLegIds(result, ids, new WeakSet<object>());
+    if (ids.size === 0) return result;
+    try {
+      if (!(await legFlagEnabled(db, cacheMs))) return result;
+      const overlaid = await overlayLegReadResult(db, result);
+      if (injected) {
+        const rows = Array.isArray(overlaid) ? overlaid : [overlaid];
+        for (const row of rows as any[]) {
+          if (row && typeof row === 'object') delete row.activeLegId;
+        }
+      }
+      return overlaid;
+    } catch {
+      return result;
+    }
+  });
 }
 
 function sameValue(a: any, b: any): boolean {

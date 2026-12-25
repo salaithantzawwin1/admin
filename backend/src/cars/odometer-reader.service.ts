@@ -2,6 +2,7 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { OdometerSevenSegService } from './odometer-7seg/seven-seg.service';
+import { syncLegForAssignment } from './leg-model';
 
 /**
  * Odometer OCR — shadow mode (plan: docs/ODOMETER_OCR_PLAN.md).
@@ -155,6 +156,7 @@ export class OdometerReaderService {
           odoReadConfidence: confidence,
         },
       });
+      await syncLegForAssignment(this.prisma, assignmentId, {}).catch(() => undefined);
       await this.audit
         .log({
           username: 'odometer-ocr',

@@ -2007,6 +2007,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
               .catch(() => null))?.pendingOdoPhoto ?? null)
           : null;
         await this.prisma.carAssignment.update({ where: { id: assignmentId }, data });
+        await syncLegForAssignment(this.prisma, assignmentId, {}).catch(() => undefined);
         if (old && ODO_FILE_NAME.test(old) && !(await isCarRejectedPhotoEvidence(this.prisma, old))) {
           try {
             fs.unlinkSync(path.join(this.pendingOdoDir(), old));
@@ -2053,6 +2054,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         where: { id: assignmentId },
         data: { pendingOdoPhoto: name, pendingOdoFileId: fileId ?? null, pendingOdoAt: new Date() },
       });
+      await syncLegForAssignment(this.prisma, assignmentId, {}).catch(() => undefined);
       if (
         old?.pendingOdoPhoto &&
         old.pendingOdoPhoto !== name &&
@@ -2132,6 +2134,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         where: { id: assignmentId },
         data: { pendingOdoStage: null, pendingOdoPhoto: null, pendingOdoFileId: null, pendingOdoKm: null, pendingOdoAt: null },
       });
+      await syncLegForAssignment(this.prisma, assignmentId, {}).catch(() => undefined);
       if (photoName && !(await isCarRejectedPhotoEvidence(this.prisma, photoName))) {
         try {
           fs.unlinkSync(path.join(this.pendingOdoDir(), photoName));
@@ -2203,7 +2206,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (action === 'fix') {
       this.pendingOdo.set(chatId, { ...pending, km: undefined });
       void Promise.resolve()
-        .then(() => this.prisma.carAssignment.update({ where: { id: assignmentId }, data: { pendingOdoKm: null } }))
+        .then(async () => {
+          await this.prisma.carAssignment.update({ where: { id: assignmentId }, data: { pendingOdoKm: null } });
+          await syncLegForAssignment(this.prisma, assignmentId, {}).catch(() => undefined);
+        })
         .catch(() => undefined);
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).fixNumberToast });
       const fixText = (await this.driverTemplates()).fixNumberPrompt;
@@ -3708,6 +3714,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           pendingOdoAt: null,
         },
       });
+      await syncLegForAssignment(this.prisma, assignmentId, {}).catch(() => undefined);
     }
     for (const [chatId, p] of this.pendingOdo) {
       if (p.assignmentId === assignmentId) this.pendingOdo.delete(chatId);
@@ -3902,6 +3909,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           where: { id: assignmentId },
           data: { requesterReadyAt: new Date() },
         });
+        await syncLegForAssignment(this.prisma, assignmentId, {}).catch(() => undefined);
       } catch {
         /* stamp write failed — card already sent; a retry may duplicate once */
       }
@@ -3974,6 +3982,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
               where: { id: assignmentId },
               data: { requesterEtaCardSentAt: new Date() },
             });
+            await syncLegForAssignment(this.prisma, assignmentId, {}).catch(() => undefined);
           } catch {
             /* card sent; stamp may retry on next call */
           }
@@ -5803,6 +5812,7 @@ export async function freeVehicleAndDriver(prisma: any, assignmentId: string) {
         where: { id: assignmentId },
         data: { estimatedReturnAt: null },
       }).catch(() => undefined);
+      await syncLegForAssignment(prisma, assignmentId, {}).catch(() => undefined);
     }
   }
 

@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { Actor } from '../org/org.service';
 import { PrismaService } from '../prisma/prisma.module';
+import { legModelEnabled } from './leg-model';
 import {
   CAR_ISSUE_CLOSED_STATUSES,
   CAR_ISSUE_REASON_LABELS,
@@ -88,15 +89,17 @@ export class OdometerIssuesService {
     // Keep the WHERE branches in sync with carOdometerIssueRequestIds() in
     // backend/src/workflow/workflow.service.ts (dashboard count = list filter).
     // Both use the shared SQL in odometer-issues.sql.ts.
+    const useLeg = await legModelEnabled(this.prisma);
     const rows = await this.prisma.$queryRaw<Array<{ count: number; olderCount: number }>>`
       WITH issues AS (
         SELECT DISTINCT a.id,
-          ${carIssueTripDateSql} AS trip_date
+          ${carIssueTripDateSql(useLeg)} AS trip_date
         FROM car_assignments a
         JOIN request_documents r ON r.id = a."requestId"
         LEFT JOIN car_requests cr ON cr."requestId" = a."requestId"
+        LEFT JOIN car_trip_legs lg ON lg.id = a."activeLegId"
         WHERE r."docType" = 'CAR_REQUEST'
-          AND ${carIssueBaseSql()}
+          AND ${carIssueBaseSql(useLeg)}
           AND ${carIssueNotClosedSql()}
       )
       SELECT
@@ -145,10 +148,11 @@ export class OdometerIssuesService {
     ).slice(0, 100);
     if (ids.length === 0) return { items: [] };
     const idList = Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`));
+    const useLeg = await legModelEnabled(this.prisma);
     const rows = await this.prisma.$queryRaw<Array<any>>`
       SELECT DISTINCT ON (a."requestId")
         a."requestId"::text AS "requestId",
-        ${carIssueReasonSql()} AS "issueReason",
+        ${carIssueReasonSql(useLeg)} AS "issueReason",
         COALESCE(s.status, 'OPEN') AS status,
         s."ownerId"::text AS "ownerId",
         u."fullName" AS "ownerName",
@@ -159,13 +163,14 @@ export class OdometerIssuesService {
       FROM car_assignments a
       JOIN request_documents r ON r.id = a."requestId"
       LEFT JOIN car_requests cr ON cr."requestId" = a."requestId"
+      LEFT JOIN car_trip_legs lg ON lg.id = a."activeLegId"
       LEFT JOIN odometer_issue_states s
         ON s."issueType" = 'CAR' AND s."issueKey" = a."requestId"
       LEFT JOIN users u ON u.id = s."ownerId"
       WHERE r."docType" = 'CAR_REQUEST'
         AND a."requestId" IN (${idList})
-        AND ${carIssueBaseSql()}
-      ORDER BY a."requestId", ${carIssueTripDateSql} DESC
+        AND ${carIssueBaseSql(useLeg)}
+      ORDER BY a."requestId", ${carIssueTripDateSql(useLeg)} DESC
     `;
     return { items: rows.map(normalizeMeta) };
   }
@@ -180,19 +185,21 @@ export class OdometerIssuesService {
     if (!UUID_RE.test(requestUuid)) {
       throw issueError(HttpStatus.NOT_FOUND, 'ODO_ISSUE_NOT_FOUND', 'No odometer issue matches this request');
     }
+    const useLeg = await legModelEnabled(this.prisma);
     try {
       return await this.prisma.$transaction(async (tx) => {
         // Serialize concurrent edits of one issue so the audit trail sees each change.
         await tx.$queryRaw`SELECT id FROM request_documents WHERE id = ${requestUuid}::uuid FOR UPDATE`;
 
         const issueRows = await tx.$queryRaw<Array<{ issueReason: string }>>`
-          SELECT ${carIssueReasonSql()} AS "issueReason"
+          SELECT ${carIssueReasonSql(useLeg)} AS "issueReason"
           FROM car_assignments a
           JOIN request_documents r ON r.id = a."requestId"
           LEFT JOIN car_requests cr ON cr."requestId" = a."requestId"
+          LEFT JOIN car_trip_legs lg ON lg.id = a."activeLegId"
           WHERE a."requestId" = ${requestUuid}::uuid
             AND r."docType" = 'CAR_REQUEST'
-            AND ${carIssueBaseSql()}
+            AND ${carIssueBaseSql(useLeg)}
           LIMIT 1
         `;
         if (issueRows.length === 0) {

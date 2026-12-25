@@ -5,6 +5,7 @@ import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.module';
 import { KILO_NUDGE_AFTER_MS, ODO_FILE_NAME, ODO_FILE_TTL_MS, ODO_PENDING_DIR, ODO_REJECTED_TTL_MS, odoPath } from './odometer-files';
 import { isHeldRide, isOutOnRoad, liveRideWhere } from './overdue.util';
+import { syncLegForAssignment } from './leg-model';
 import { pruneOrphanSharedGroups, renormalizeVehicleStatuses } from './janitor.util';
 import { hasOpenFerryTrip } from './ferry-availability.util';
 import { fillTemplate } from '../settings/odo-reject-templates';
@@ -468,6 +469,7 @@ export class TripRemindersService {
           this.prisma.carRequest.update({ where: { requestId: a.requestId }, data: { status: 'COMPLETED' } }),
           this.prisma.requestDocument.update({ where: { id: a.requestId }, data: { status: 'COMPLETED' } }),
         ]);
+        await syncLegForAssignment(this.prisma, a.id, { changeType: 'AUTO_RELEASE' }).catch(() => undefined);
         await this.prisma.auditLog
           .create({
             data: {
@@ -509,6 +511,7 @@ export class TripRemindersService {
             this.prisma.carRequest.update({ where: { requestId: a.requestId }, data: { status: 'COMPLETED' } }),
             this.prisma.requestDocument.update({ where: { id: a.requestId }, data: { status: 'COMPLETED' } }),
           ]);
+          await syncLegForAssignment(this.prisma, a.id, { changeType: 'AUTO_RELEASE' }).catch(() => undefined);
           await this.prisma.auditLog
             .create({
               data: {
@@ -553,6 +556,7 @@ export class TripRemindersService {
           this.prisma.carRequest.update({ where: { requestId: a.requestId }, data: { status: 'COMPLETED' } }),
           this.prisma.requestDocument.update({ where: { id: a.requestId }, data: { status: 'COMPLETED' } }),
         ]);
+        await syncLegForAssignment(this.prisma, a.id, { changeType: 'AUTO_RELEASE' }).catch(() => undefined);
         // same audit + requester notice the Back-at-Office path writes
         await this.prisma.auditLog.create({
           data: {
@@ -601,6 +605,7 @@ export class TripRemindersService {
           this.prisma.carRequest.update({ where: { requestId: a.requestId }, data: { vehicleId: null, driverId: null, status: 'APPROVED' } }),
           this.prisma.requestDocument.update({ where: { id: a.requestId }, data: { status: 'APPROVED' } }),
         ]);
+        await syncLegForAssignment(this.prisma, a.id, { changeType: 'AUTO_RELEASE' }).catch(() => undefined);
         // Unlinking the car is right (it goes back to the pool) but silent: the
         // row then reads "vehicle not assigned" even though Administration did
         // assign one, so a dispatch that did happen looked like one that never
@@ -1818,6 +1823,7 @@ export class TripRemindersService {
               pendingOdoAt: null,
             },
           });
+          await syncLegForAssignment(this.prisma, r.id, {}).catch(() => undefined);
         } catch (e) {
           this.logger.warn(`could not clear expired pending odometer fields for assignment ${r.id}: ${(e as Error).message}`);
         }

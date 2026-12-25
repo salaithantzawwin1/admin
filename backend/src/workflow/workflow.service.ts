@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ApprovalActionType, Prisma, RequestDocType, WorkflowStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.module';
+import { legModelEnabled } from '../cars/leg-model';
 import {
   carIssueBaseSql,
   carIssueNotClosedSql,
@@ -577,17 +578,19 @@ export class WorkflowService {
     // Shared rule with carSummary() in backend/src/cars/odometer-issues.service.ts
     // (list filter = dashboard count). Closed issues stay out of the open list
     // unless the caller explicitly asks for the "Show closed" view.
+    const useLeg = await legModelEnabled(this.prisma);
     const dateFilter = bucket === 'older'
-      ? Prisma.sql`AND ${carIssueTripDateSql} < NOW() - INTERVAL '30 days'`
-      : Prisma.sql`AND ${carIssueTripDateSql} >= NOW() - INTERVAL '30 days'`;
+      ? Prisma.sql`AND ${carIssueTripDateSql(useLeg)} < NOW() - INTERVAL '30 days'`
+      : Prisma.sql`AND ${carIssueTripDateSql(useLeg)} >= NOW() - INTERVAL '30 days'`;
     const closedFilter = includeClosed ? Prisma.sql`` : Prisma.sql`AND ${carIssueNotClosedSql()}`;
     const rows = await this.prisma.$queryRaw<Array<{ requestId: string }>>`
       SELECT DISTINCT a."requestId"::text AS "requestId"
       FROM car_assignments a
       JOIN request_documents r ON r.id = a."requestId"
       LEFT JOIN car_requests cr ON cr."requestId" = a."requestId"
+      LEFT JOIN car_trip_legs lg ON lg.id = a."activeLegId"
       WHERE r."docType" = 'CAR_REQUEST'
-        AND ${carIssueBaseSql()}
+        AND ${carIssueBaseSql(useLeg)}
         ${closedFilter}
         ${dateFilter}
     `;
