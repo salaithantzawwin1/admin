@@ -300,7 +300,7 @@ async function main() {
       `SELECT "changeType" FROM "trip_change_logs" WHERE "assignmentId" = '${A(2)}' ORDER BY "createdAt"`);
     assert.strictEqual(logs.length, 5, 'creation + 4 status change logs only (start reading alone stays READY)');
     assert.ok(logs.some((l: any) => l.changeType === 'LEG_CREATED'));
-    assert.strictEqual(logs.filter((l: any) => l.changeType === 'TEST_STAGE').length, 3);
+    assert.strictEqual(logs.filter((l: any) => l.changeType === 'TEST_STAGE').length, 4);
     // field-only update with no status change adds leg field but no log
     await client.carAssignment.update({ where: { id: A(2) }, data: { tripInstruction: 'edited only' } });
     const resField = await bf.syncLegForAssignment(client, A(2), { changeType: 'INSTRUCTION_EDIT' });
