@@ -40,6 +40,12 @@ const YANGON_OFFSET_MS = 6.5 * 3_600_000;
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
+/** Car reading field from the linked leg under the flag (or the projection). */
+function carField(useLeg: boolean, col: string): Prisma.Sql {
+  const q = Prisma.raw(`"${col}"`);
+  return Prisma.sql`CASE WHEN ${useLeg} AND c."activeLegId" IS NOT NULL THEN lg.${q} ELSE c.${q} END`;
+}
+
 /**
  * A vehicleId that is not a UUID can never match a row — Prisma throws on it
  * (HTTP 500 live). Treat it as a filter that matches nothing on read, and as
@@ -173,7 +179,7 @@ export class OdometerGapsService {
     if (!vehicleIds.length) return [];
     const ids = Prisma.join(vehicleIds.map((id) => Prisma.sql`${id}::uuid`));
     const useLeg = await legModelEnabled(this.prisma);
-    const cAt = (col: string) => Prisma.sql`CASE WHEN ${useLeg} THEN lg.${Prisma.raw('"' + col + '"')} ELSE c.${Prisma.raw('"' + col + '"')} END`;
+    const cAt = (col: string) => carField(useLeg, col);
     const rows = await this.prisma.$queryRaw<
       Array<{ vehicleId: string; vehicleNo: string; at: Date; km: number; source: string; kind: string; tripId: string; label: string }>
     >`
@@ -238,7 +244,7 @@ export class OdometerGapsService {
     if (!vehicleIds.length) return [];
     const ids = Prisma.join(vehicleIds.map((id) => Prisma.sql`${id}::uuid`));
     const useLeg = await legModelEnabled(this.prisma);
-    const cAt = (col: string) => Prisma.sql`CASE WHEN ${useLeg} THEN lg.${Prisma.raw('"' + col + '"')} ELSE c.${Prisma.raw('"' + col + '"')} END`;
+    const cAt = (col: string) => carField(useLeg, col);
     const rows = await this.prisma.$queryRaw<
       Array<{ vehicleId: string; vehicleNo: string; at: Date; km: number; source: string; kind: string; tripId: string; label: string }>
     >`

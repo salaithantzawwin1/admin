@@ -21,61 +21,77 @@ export const CAR_ISSUE_REASON_LABELS: Record<string, string> = {
 };
 
 
-/** Prefer the linked leg under the flag; fall back to the assignment projection. */
-function legOr(useLeg: boolean, col: string): Prisma.Sql {
-  const q = '"' + col + '"';
-  return Prisma.sql`CASE WHEN ${useLeg} THEN lg.${Prisma.raw(q)} ELSE a.${Prisma.raw(q)} END`;
+/** True only when the flag is on AND the row is linked to a leg. */
+function legActive(useLeg: boolean): Prisma.Sql {
+  return Prisma.sql`(${useLeg} AND a."activeLegId" IS NOT NULL)`;
 }
 
-/** Missing departure/return reading check, leg-aware when the flag is on. */
-function missingReadingSql(useLeg: boolean, col: 'startOdoKm' | 'endOdoKm'): Prisma.Sql {
-  const legCol = col === 'startOdoKm' ? 'startOdoKm' : 'endOdoKm';
-  const tripCol = col === 'startOdoKm' ? 'startMileage' : 'endMileage';
-  return Prisma.sql`(
-    (${useLeg} AND NOT EXISTS (
-      SELECT 1 FROM car_trip_legs lgm WHERE lgm.id = a."activeLegId" AND lgm.${Prisma.raw('"' + legCol + '"')} IS NOT NULL
-    ))
-    OR (NOT ${useLeg} AND NOT EXISTS (
-      SELECT 1 FROM car_trips tm WHERE tm."assignmentId" = a.id AND tm.${Prisma.raw('"' + tripCol + '"')} IS NOT NULL
-    ))
+/** Prefer the linked leg under the flag; fall back to the assignment projection. */
+function legOr(useLeg: boolean, col: string): Prisma.Sql {
+  const q = Prisma.raw(`"${col}"`);
+  return Prisma.sql`CASE WHEN ${legActive(useLeg)} THEN lg.${q} ELSE a.${q} END`;
+}
+
+/** A manual trip start/end mileage still counts as a recorded reading. */
+function missingReadingSql(tripCol: 'startMileage' | 'endMileage'): Prisma.Sql {
+  return Prisma.sql`NOT EXISTS (
+    SELECT 1 FROM car_trips tm WHERE tm."assignmentId" = a.id AND tm.${Prisma.raw(`"${tripCol}"`)} IS NOT NULL
   )`;
+}
+
+function pendingReadySql(useLeg: boolean): Prisma.Sql {
+  return Prisma.sql`(${legOr(useLeg, 'pendingOdoStage')} = 'READY' AND ${legOr(useLeg, 'startOdoKm')} IS NULL)`;
+}
+
+function pendingBackSql(useLeg: boolean): Prisma.Sql {
+  return Prisma.sql`(${legOr(useLeg, 'pendingOdoStage')} = 'BACK' AND ${legOr(useLeg, 'endOdoKm')} IS NULL)`;
+}
+
+function rejectedUncorrectedSql(useLeg: boolean): Prisma.Sql {
+  return Prisma.sql`EXISTS (
+    SELECT 1 FROM audit_logs l
+    WHERE l.action = 'CAR_ODOMETER_REJECTED'
+      AND l."recordId" = a."requestId"::text
+      AND ((l."newValue"->>'stage' = 'READY' AND ${legOr(useLeg, 'startOdoKm')} IS NULL)
+        OR (l."newValue"->>'stage' = 'BACK' AND ${legOr(useLeg, 'endOdoKm')} IS NULL))
+      AND NOT EXISTS (
+        SELECT 1 FROM audit_logs l2
+        WHERE l2."recordId" = l."recordId"
+          AND l2.action IN ('CAR_ODOMETER_RECORDED', 'CAR_ODOMETER_CORRECTED')
+          AND (l2."newValue"->>'stage') = (l."newValue"->>'stage')
+          AND l2."createdAt" > l."createdAt"
+      )
+  )`;
+}
+
+function completedMissingSql(useLeg: boolean): Prisma.Sql {
+  return Prisma.sql`(r.status = 'COMPLETED' AND (
+    (${legOr(useLeg, 'startOdoKm')} IS NULL AND ${missingReadingSql('startMileage')})
+    OR (${legOr(useLeg, 'endOdoKm')} IS NULL AND ${missingReadingSql('endMileage')})
+  ))`;
+}
+
+function inProgressMissingSql(useLeg: boolean): Prisma.Sql {
+  return Prisma.sql`(r.status = 'IN_PROGRESS'
+    AND ${legOr(useLeg, 'releasedAt')} IS NULL
+    AND ${legOr(useLeg, 'startOdoKm')} IS NULL
+    AND ${legOr(useLeg, 'pendingOdoStage')} IS NULL)`;
 }
 
 /** The unresolved car-trip odometer issue rule (aliases a / r / cr). */
 export function carIssueBaseSql(useLeg = false): Prisma.Sql {
   return Prisma.sql`(
-    (r.status = 'COMPLETED' AND (
-      (${legOr(useLeg, 'startOdoKm')} IS NULL AND ${missingReadingSql(useLeg, 'startOdoKm')})
-      OR (${legOr(useLeg, 'endOdoKm')} IS NULL AND ${missingReadingSql(useLeg, 'endOdoKm')})
-    ))
-    OR (${legOr(useLeg, 'pendingOdoStage')} = 'READY' AND ${legOr(useLeg, 'startOdoKm')} IS NULL)
-    OR (${legOr(useLeg, 'pendingOdoStage')} = 'BACK' AND ${legOr(useLeg, 'endOdoKm')} IS NULL)
-    OR (
-      r.status = 'IN_PROGRESS'
-      AND ${legOr(useLeg, 'releasedAt')} IS NULL
-      AND ${legOr(useLeg, 'startOdoKm')} IS NULL
-      AND ${legOr(useLeg, 'pendingOdoStage')} IS NULL
+    ${completedMissingSql(useLeg)}
+    OR ${pendingReadySql(useLeg)}
+    OR ${pendingBackSql(useLeg)}
+    OR (${inProgressMissingSql(useLeg)}
       AND cr."startDate" <= NOW() - (${KILO_NUDGE_AFTER_MS} * INTERVAL '1 millisecond')
       AND NOT EXISTS (
         SELECT 1 FROM car_trips t
         WHERE t."assignmentId" = a.id
           AND (t.status = 'STARTED' OR t."startMileage" IS NOT NULL)
-      )
-    )
-    OR EXISTS (
-      SELECT 1 FROM audit_logs l
-      WHERE l.action = 'CAR_ODOMETER_REJECTED'
-        AND l."recordId" = a."requestId"::text
-        AND ((l."newValue"->>'stage' = 'READY' AND ${legOr(useLeg, 'startOdoKm')} IS NULL)
-          OR (l."newValue"->>'stage' = 'BACK' AND ${legOr(useLeg, 'endOdoKm')} IS NULL))
-        AND NOT EXISTS (
-          SELECT 1 FROM audit_logs l2
-          WHERE l2."recordId" = l."recordId"
-            AND l2.action IN ('CAR_ODOMETER_RECORDED', 'CAR_ODOMETER_CORRECTED')
-            AND (l2."newValue"->>'stage') = (l."newValue"->>'stage')
-            AND l2."createdAt" > l."createdAt"
-        )
-    )
+      ))
+    OR ${rejectedUncorrectedSql(useLeg)}
   )`;
 }
 
@@ -96,27 +112,11 @@ export function carIssueTripDateSql(useLeg = false): Prisma.Sql {
 /** Why this trip is flagged — one catalog code per issue row. */
 export function carIssueReasonSql(useLeg = false): Prisma.Sql {
   return Prisma.sql`CASE
-    WHEN ${legOr(useLeg, 'pendingOdoStage')} = 'READY' AND ${legOr(useLeg, 'startOdoKm')} IS NULL THEN 'CAR_PENDING_READY_MISSING_START'
-    WHEN ${legOr(useLeg, 'pendingOdoStage')} = 'BACK' AND ${legOr(useLeg, 'endOdoKm')} IS NULL THEN 'CAR_PENDING_BACK_MISSING_END'
-    WHEN EXISTS (
-      SELECT 1 FROM audit_logs l
-      WHERE l.action = 'CAR_ODOMETER_REJECTED'
-        AND l."recordId" = a."requestId"::text
-        AND ((l."newValue"->>'stage' = 'READY' AND ${legOr(useLeg, 'startOdoKm')} IS NULL)
-          OR (l."newValue"->>'stage' = 'BACK' AND ${legOr(useLeg, 'endOdoKm')} IS NULL))
-        AND NOT EXISTS (
-          SELECT 1 FROM audit_logs l2
-          WHERE l2."recordId" = l."recordId"
-            AND l2.action IN ('CAR_ODOMETER_RECORDED', 'CAR_ODOMETER_CORRECTED')
-            AND (l2."newValue"->>'stage') = (l."newValue"->>'stage')
-            AND l2."createdAt" > l."createdAt"
-        )
-    ) THEN 'CAR_REJECTED_NOT_CORRECTED'
-    WHEN r.status = 'COMPLETED' AND (
-      (${legOr(useLeg, 'startOdoKm')} IS NULL AND ${missingReadingSql(useLeg, 'startOdoKm')})
-      OR (${legOr(useLeg, 'endOdoKm')} IS NULL AND ${missingReadingSql(useLeg, 'endOdoKm')})
-    ) THEN 'CAR_COMPLETED_MISSING_READING'
-    WHEN r.status = 'IN_PROGRESS' AND ${legOr(useLeg, 'startOdoKm')} IS NULL AND ${legOr(useLeg, 'pendingOdoStage')} IS NULL THEN 'CAR_IN_PROGRESS_MISSING_DEPARTURE'
+    WHEN ${pendingReadySql(useLeg)} THEN 'CAR_PENDING_READY_MISSING_START'
+    WHEN ${pendingBackSql(useLeg)} THEN 'CAR_PENDING_BACK_MISSING_END'
+    WHEN ${rejectedUncorrectedSql(useLeg)} THEN 'CAR_REJECTED_NOT_CORRECTED'
+    WHEN ${completedMissingSql(useLeg)} THEN 'CAR_COMPLETED_MISSING_READING'
+    WHEN ${inProgressMissingSql(useLeg)} THEN 'CAR_IN_PROGRESS_MISSING_DEPARTURE'
     ELSE 'CAR_ODOMETER_ISSUE'
   END`;
 }

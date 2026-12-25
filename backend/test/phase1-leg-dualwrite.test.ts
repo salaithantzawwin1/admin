@@ -32,7 +32,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 
 // The deploy gate sets MINE_DB_REQUIRED=1 on full runs: a skip is a failure.
 const DB_REQUIRED = process.env.MINE_DB_REQUIRED === '1';
-const EXPECTED_TESTS = 19;
+const EXPECTED_TESTS = 20;
 function skipOrFail(reason: string): void {
   if (DB_REQUIRED) {
     console.error('  FAIL real database required but unavailable: ' + reason);
@@ -600,6 +600,43 @@ async function main() {
     } finally {
       await c.$disconnect();
     }
+  });
+
+  await test('raw SQL leg joins fall back to projection when flag is on but activeLegId is null', async () => {
+    await client.$executeRawUnsafe(`DELETE FROM "car_trip_legs" WHERE "assignmentId" = '${A(2)}'`);
+    await client.$executeRawUnsafe(
+      `UPDATE "car_assignments" SET "activeLegId" = NULL, "vehicleId" = '${V2}', "startOdoKm" = 500, "startOdoAt" = '2026-12-20 02:00:00', "endOdoKm" = 600, "endOdoAt" = '2026-12-20 03:00:00', "pendingOdoStage" = NULL, "pendingOdoAt" = NULL WHERE id = '${A(2)}'`);
+    await client.$executeRawUnsafe(
+      `UPDATE "request_documents" SET "docType" = 'CAR_REQUEST', status = 'COMPLETED' WHERE id = '${R(2)}'`);
+    const issueSql = require('../src/cars/odometer-issues.sql');
+    const rows = await client.$queryRaw`
+      SELECT a.id FROM car_assignments a
+      JOIN request_documents r ON r.id = a."requestId"
+      LEFT JOIN car_requests cr ON cr."requestId" = a."requestId"
+      LEFT JOIN car_trip_legs lg ON lg.id = a."activeLegId"
+      WHERE a.id = ${A(2)}::uuid AND ${issueSql.carIssueBaseSql(true)}`;
+    assert.strictEqual(rows.length, 0, 'flag on + activeLegId null must use the assignment projection');
+    const { OdometerGapsService } = require('../src/cars/odometer-gaps.service');
+    const gaps = new OdometerGapsService(client as any, null as any, null as any);
+    const readings = await (gaps as any).boundaryReadings([V2], new Date('2026-12-25T00:00:00Z'));
+    const r2 = readings.find((x: any) => x.vehicleId === V2);
+    assert.ok(r2 && r2.km === 600, 'gap boundary must use projection when activeLegId is null');
+    // A manual trip mileage still counts even when a linked leg has no odometer value.
+    await client.$executeRawUnsafe(
+      `UPDATE "car_assignments" SET "startOdoKm" = NULL, "startOdoAt" = NULL, "endOdoKm" = NULL, "endOdoAt" = NULL WHERE id = '${A(2)}'`);
+    await client.$executeRawUnsafe(
+      `INSERT INTO "car_trip_legs" (id, "requestId", "assignmentId", seq, status, "vehicleId", "assignedById", "startOdoKm", "endOdoKm") VALUES ('00000000-0000-4000-8000-000000003902', '${R(2)}', '${A(2)}', 1, 'COMPLETED', '${V2}', '${U}', NULL, NULL)`);
+    await client.$executeRawUnsafe(
+      `UPDATE "car_assignments" SET "activeLegId" = '00000000-0000-4000-8000-000000003902' WHERE id = '${A(2)}'`);
+    await client.$executeRawUnsafe(
+      `INSERT INTO "car_trips" (id, "assignmentId", status, "startMileage", "endMileage", "updatedAt") VALUES ('${T(2)}', '${A(2)}', 'COMPLETED', 500, 600, '${TS}')`);
+    const stillNoIssue = await client.$queryRaw`
+      SELECT a.id FROM car_assignments a
+      JOIN request_documents r ON r.id = a."requestId"
+      LEFT JOIN car_requests cr ON cr."requestId" = a."requestId"
+      LEFT JOIN car_trip_legs lg ON lg.id = a."activeLegId"
+      WHERE a.id = ${A(2)}::uuid AND ${issueSql.carIssueBaseSql(true)}`;
+    assert.strictEqual(stillNoIssue.length, 0, 'manual trip mileage must still clear a missing-reading issue');
   });
 
   // cleanup

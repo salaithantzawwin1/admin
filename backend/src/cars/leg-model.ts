@@ -168,17 +168,12 @@ const legReadDepth = new AsyncLocalStorage<boolean>();
 const legReadInstalled = new WeakSet<object>();
 const legFlagCache = new WeakMap<object, { at: number; value: boolean }>();
 
-function isDateLike(v: any): boolean {
-  return v instanceof Date;
-}
-
-function collectLegIds(value: any, out: Set<string>, seen: WeakSet<object>): void {
-  if (!value || typeof value !== 'object' || isDateLike(value)) return;
-  if (seen.has(value)) return;
+function collectLegIds(value: any, out = new Set<string>(), seen = new WeakSet<object>()): Set<string> {
+  if (!value || typeof value !== 'object' || value instanceof Date || seen.has(value)) return out;
   seen.add(value);
   if (Array.isArray(value)) {
     for (const item of value) collectLegIds(item, out, seen);
-    return;
+    return out;
   }
   const o = value as Record<string, any>;
   if (typeof o.activeLegId === 'string' && o.activeLegId) out.add(o.activeLegId);
@@ -188,10 +183,11 @@ function collectLegIds(value: any, out: Set<string>, seen: WeakSet<object>): voi
     const v = o[key];
     if (v && typeof v === 'object') collectLegIds(v, out, seen);
   }
+  return out;
 }
 
 function applyLegOverlay<T>(value: T, legs: Map<string, any>, seen: WeakSet<object>): T {
-  if (!value || typeof value !== 'object' || isDateLike(value)) return value;
+  if (!value || typeof value !== 'object' || value instanceof Date) return value;
   if (seen.has(value)) return value;
   seen.add(value);
   if (Array.isArray(value)) {
@@ -236,15 +232,14 @@ function applyLegOverlay<T>(value: T, legs: Map<string, any>, seen: WeakSet<obje
  * copied fields and trip mileage prefer the leg; when the flag is off or no
  * leg is linked, the result is unchanged (projection fallback).
  */
-export async function overlayLegReadResult<T>(db: any, result: T): Promise<T> {
+export async function overlayLegReadResult<T>(db: any, result: T, ids?: Set<string>): Promise<T> {
   if (!result || typeof result !== 'object') return result;
-  const ids = new Set<string>();
-  collectLegIds(result, ids, new WeakSet<object>());
-  if (ids.size === 0) return result;
+  const legIds = ids ?? collectLegIds(result);
+  if (legIds.size === 0) return result;
   let legs: any[] = [];
   try {
     legs = await legReadDepth.run(true, () =>
-      db.carTripLeg.findMany({ where: { id: { in: [...ids] } } }));
+      db.carTripLeg.findMany({ where: { id: { in: [...legIds] } } }));
   } catch {
     return result;
   }
@@ -253,16 +248,14 @@ export async function overlayLegReadResult<T>(db: any, result: T): Promise<T> {
   return applyLegOverlay(result, map, new WeakSet<object>());
 }
 
-/** Count/aggregate/raw actions do not return assignable rows to overlay. */
+/** Only delegate actions that return rows can contain a linked assignment/trip. */
 const LEG_READ_ACTIONS = new Set([
   'findMany', 'findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow',
-  'count', 'aggregate', 'groupBy',
 ]);
 
 async function legFlagEnabled(db: any, cacheMs: number): Promise<boolean> {
-  const env = process.env.CAR_LEG_MODEL;
-  if (env === '1' || env === 'true') return true;
-  if (env === '0' || env === 'false') return false;
+  const env = isLegModelEnvSet();
+  if (env !== null) return env;
   if (cacheMs > 0) {
     const hit = legFlagCache.get(db);
     if (hit && Date.now() - hit.at < cacheMs) return hit.value;
@@ -293,12 +286,11 @@ export function installLegReadMiddleware(db: any, opts: { cacheMs?: number } = {
     }
     const result = await next(params);
     if (!result || typeof result !== 'object') return result;
-    const ids = new Set<string>();
-    collectLegIds(result, ids, new WeakSet<object>());
+    const ids = collectLegIds(result);
     if (ids.size === 0) return result;
     try {
       if (!(await legFlagEnabled(db, cacheMs))) return result;
-      const overlaid = await overlayLegReadResult(db, result);
+      const overlaid = await overlayLegReadResult(db, result, ids);
       if (injected) {
         const rows = Array.isArray(overlaid) ? overlaid : [overlaid];
         for (const row of rows as any[]) {
