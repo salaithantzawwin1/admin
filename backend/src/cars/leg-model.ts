@@ -473,11 +473,15 @@ export async function syncLegForAssignment(
   assignmentId: string,
   opts: LegSyncOpts = {},
 ): Promise<any> {
-  if (!(await legModelEnabled(db))) {
-    return { skipped: true, reason: 'flag_off' };
-  }
-  if (typeof db.$transaction === 'function') {
-    return db.$transaction((tx: any) => syncLegTx(tx, assignmentId, opts), { timeout: 30000 });
-  }
-  return syncLegTx(db, assignmentId, opts);
+  // Read the assignment projection itself, never the overlay: the sync source
+  // of truth is the row the write path just updated.
+  return legReadDepth.run(true, async () => {
+    if (!(await legModelEnabled(db))) {
+      return { skipped: true, reason: 'flag_off' };
+    }
+    if (typeof db.$transaction === 'function') {
+      return db.$transaction((tx: any) => syncLegTx(tx, assignmentId, opts), { timeout: 30000 });
+    }
+    return syncLegTx(db, assignmentId, opts);
+  });
 }

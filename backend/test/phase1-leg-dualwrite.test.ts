@@ -569,14 +569,21 @@ async function main() {
   });
 
   await test('read middleware overlays linked leg fields (incl. nested include) and falls back when flag off', async () => {
-    await client.$executeRawUnsafe(
-      `UPDATE "car_assignments" SET "odoReadKm" = 999, "tripInstruction" = 'stale-assignment', "pendingOdoStage" = 'BACK' WHERE id = '${A(9)}'`);
     const c = new PrismaClient({ datasources: { db: { url: dbUrl } } });
     try {
       bf.installLegReadMiddleware(c);
+      // sync must read the assignment projection itself, not the overlay
+      await client.carAssignment.update({ where: { id: A(9) }, data: { tripInstruction: 'sync-through-middleware' } });
+      const sr = await bf.syncLegForAssignment(c, A(9), {});
+      assert.strictEqual(sr.action, 'updated');
+      const syncedLeg = await one(`SELECT "tripInstruction" FROM "car_trip_legs" WHERE id = '${sr.legId}'`);
+      assert.strictEqual(syncedLeg.tripInstruction, 'sync-through-middleware', 'sync bypasses read overlay');
+      // drift only the projection: the leg stays authoritative while flag is on
+      await client.$executeRawUnsafe(
+        `UPDATE "car_assignments" SET "odoReadKm" = 999, "tripInstruction" = 'stale-assignment', "pendingOdoStage" = 'BACK' WHERE id = '${A(9)}'`);
       const row = await c.carAssignment.findUnique({ where: { id: A(9) } });
       assert.strictEqual(row.odoReadKm, 4300, 'top-level read prefers leg');
-      assert.strictEqual(row.tripInstruction, null, 'top-level read prefers leg');
+      assert.strictEqual(row.tripInstruction, 'sync-through-middleware', 'top-level read prefers leg');
       assert.strictEqual(row.pendingOdoStage, 'READY', 'top-level read prefers leg');
       const nested = await c.requestDocument.findUnique({
         where: { id: R(9) },
