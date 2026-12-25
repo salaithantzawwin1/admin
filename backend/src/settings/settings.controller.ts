@@ -80,6 +80,13 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) rejectSamePhotoCar?: string;
   @IsOptional() @IsString() @MaxLength(2000) rejectSamePhotoFerry?: string;
   @IsOptional() @IsString() @MaxLength(2000) gateReadyFirstToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) gateDepartFirstToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) departDoneToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) odoAutoReadyPrompt?: string;
+  @IsOptional() @IsString() @MaxLength(2000) odoAutoNoTrip?: string;
+  @IsOptional() @IsString() @MaxLength(2000) odoDepartNext?: string;
+  @IsOptional() @IsString() @MaxLength(2000) nextTripBlockedToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) odoOtherTripActive?: string;
   @IsOptional() @IsString() @MaxLength(2000) gateReadyToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) gateBackToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) bothNeedOdoToast?: string;
@@ -95,6 +102,7 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) cardDestinationLabel?: string;
   @IsOptional() @IsString() @MaxLength(2000) btnNoted?: string;
   @IsOptional() @IsString() @MaxLength(2000) btnReady?: string;
+  @IsOptional() @IsString() @MaxLength(2000) btnDepart?: string;
   @IsOptional() @IsString() @MaxLength(2000) btnBackAtOffice?: string;
   @IsOptional() @IsString() @MaxLength(2000) btnLate?: string;
   @IsOptional() @IsString() @MaxLength(2000) btnRequesterArrived?: string;

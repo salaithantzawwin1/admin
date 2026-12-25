@@ -1809,6 +1809,7 @@ model CarAssignment {
   releasedAt           DateTime?
   driverNotedAt        DateTime? // driver acknowledged the assignment (Telegram "Noted")
   driverArrivedAt      DateTime? // driver signalled car is ready for the requester
+  departedAt           DateTime? // Phase 3A: driver tapped Depart — trip actually left
   driverBackAtOfficeAt DateTime? // driver back at office — vehicle free again
   /// Driver-reported Delay (Telegram ⏰): when the car is actually expected
   /// back. ETA lives here (assignment-level, cleared on Back at Office / release)
@@ -1957,6 +1958,7 @@ model CarTripLeg {
   releasedAt             DateTime?
   driverNotedAt          DateTime?
   driverArrivedAt        DateTime?
+  departedAt             DateTime?
   driverBackAtOfficeAt   DateTime?
   estimatedReturnAt      DateTime?
   requesterDelayUntil    DateTime?

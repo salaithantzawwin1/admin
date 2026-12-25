@@ -300,9 +300,9 @@ async function main() {
     assert.strictEqual(sends.length, 1, 'vehicle picker rendered');
   });
 
-  await test('B-R8: driver picker counts APPROVED overlaps + live trips and orders by name', async () => {
+  await test('B-R8: driver picker counts live trips (APPROVED/IN_PROGRESS) and orders by name', async () => {
     const sends: any[] = [];
-    let carReqWhere: any = null;
+    let liveWhere: any = null;
     let driverArgs: any = null;
     let assignmentCalls = 0;
     const prisma: any = {
@@ -315,14 +315,15 @@ async function main() {
       },
       vehicle: { findUnique: async () => ({ vehicleNo: '1A-1111', brandModel: 'A' }) },
       driverAbsence: { findMany: async () => [] },
-      carRequest: {
-        findMany: async (args: any) => { carReqWhere = args.where; return [{ driverId: 'd-overlap' }]; },
-      },
       carAssignment: {
-        findMany: async () => {
+        findMany: async (args: any) => {
+          if (!liveWhere && args?.where?.request?.status?.in) liveWhere = args.where;
           assignmentCalls++;
           return assignmentCalls === 1
-            ? [{ driverId: 'd-live', request: { carRequest: { sharedTripId: null } } }]
+            ? [
+                { driverId: 'd-overlap', request: { carRequest: { sharedTripId: null } } },
+                { driverId: 'd-live', request: { carRequest: { sharedTripId: null } } },
+              ]
             : [];
         },
       },
@@ -340,8 +341,8 @@ async function main() {
     );
     (svc as any).pickTokens.set('tok1', { requestId: 'r1', vehicleId: 'v1' });
     await svc.handleAction('wfa:pv:tok1', 'chat-1', 'cb-1');
-    assert.ok(carReqWhere.request.status.in.includes('APPROVED'), 'APPROVED driver bookings count as busy');
-    assert.ok(Array.isArray(carReqWhere.OR), 'ETA/delay stretch is included');
+    assert.ok(liveWhere.request.status.in.includes('APPROVED'), 'APPROVED driver bookings count as busy');
+    assert.ok(liveWhere.request.status.in.includes('IN_PROGRESS'), 'IN_PROGRESS driver bookings count as busy');
     assert.ok(driverArgs.where.id.notIn.includes('d-overlap'), 'overlapping driver excluded');
     assert.ok(driverArgs.where.id.notIn.includes('d-live'), 'driver with another live trip excluded');
     assert.strictEqual(driverArgs.orderBy.name, 'asc', 'deterministic driver order');

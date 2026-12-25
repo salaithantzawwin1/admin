@@ -172,6 +172,8 @@ const SUITES = [
   'car-remaining-bugs',
   // Phase 2C / Q18 — next-trip guard (assign + picker + tx race check).
   'car-next-trip-guard',
+  // Plan §14 Phase 3A–3D — Depart/ETA move, Ready/Back auto-accept, runtime guard.
+  'telegram-odo-auto-accept',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —

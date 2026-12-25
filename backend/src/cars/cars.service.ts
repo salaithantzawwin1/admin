@@ -18,6 +18,7 @@ import { FleetComplianceService } from '../fleet/compliance.service';
 import { DepartmentHeadsService } from '../org/department-heads.service';
 import { isHeldRide, isOutOnRoad, liveRideWhere, outOnRoadWhere } from './overdue.util';
 import { findDriverClash } from './driver-clash.util';
+import { driverLiveAssignment } from './driver-live.util';
 import { hasOpenFerryTrip } from './ferry-availability.util';
 import { pruneOrphanSharedGroups, renormalizeVehicleStatuses } from './janitor.util';
 import { OdometerCaptureService, SAME_PHOTO_REASON } from './odometer-capture.service';
@@ -1195,31 +1196,6 @@ export class CarsService {
    * request that is still open (Noted / Ready / Departed / active). Same
    * shared/convoy group is exempt; a different group still blocks.
    */
-  private async driverLiveAssignment(
-    client: any,
-    driverId: string,
-    opts: { excludeRequestId?: string; sharedTripId?: string | null } = {},
-  ): Promise<{ request?: { docNumber?: string | null } | null } | null> {
-    if (!client?.carAssignment?.findMany) return null; // minimal test doubles
-    const rows = await client.carAssignment.findMany({
-      where: {
-        driverId,
-        releasedAt: null,
-        driverBackAtOfficeAt: null,
-        request: {
-          status: { in: ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'] as WorkflowStatus[] },
-          ...(opts.excludeRequestId ? { id: { not: opts.excludeRequestId } } : {}),
-        },
-      },
-      select: {
-        id: true,
-        request: { select: { docNumber: true, carRequest: { select: { sharedTripId: true } } } },
-      },
-      take: 10,
-    });
-    return rows.find((r: any) => !(opts.sharedTripId && r.request?.carRequest?.sharedTripId === opts.sharedTripId)) ?? null;
-  }
-
   /**
    * Final approval → tell Administration NOW that this trip is waiting for a
    * vehicle. Only the requester used to get a bell on approval, so an approved
@@ -1379,7 +1355,7 @@ export class CarsService {
     // non-overlapping future one) cannot take a second ride until Back at Office.
     // Shared/convoy groups stay exempt (same sharedTripId group).
     if (data.driverId && !share) {
-      const live = await this.driverLiveAssignment(this.prisma, data.driverId, {
+      const live = await driverLiveAssignment(this.prisma, data.driverId, {
         excludeRequestId: requestId,
         sharedTripId: carReq.sharedTripId ?? null,
       });
@@ -1460,7 +1436,7 @@ export class CarsService {
       // Phase 2C race re-check: two concurrent assigns of the same driver must
       // leave only one winner — ask again inside the transaction.
       if (data.driverId && !share) {
-        const liveInTx = await this.driverLiveAssignment(tx, data.driverId, {
+        const liveInTx = await driverLiveAssignment(tx, data.driverId, {
           excludeRequestId: requestId,
           sharedTripId: carReq.sharedTripId ?? null,
         });

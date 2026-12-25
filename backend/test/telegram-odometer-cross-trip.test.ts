@@ -66,7 +66,7 @@ const now = Date.now();
 const HOUR = 3600_000;
 
 function tripRow(id: string, seed: Record<string, unknown> = {}) {
-  return {
+  const row = {
     id,
     driverId: DRIVER,
     vehicleId: 'veh-1',
@@ -74,6 +74,7 @@ function tripRow(id: string, seed: Record<string, unknown> = {}) {
     startOdoKm: null,
     endOdoKm: null,
     driverArrivedAt: null,
+    departedAt: null,
     driverBackAtOfficeAt: null,
     releasedAt: null,
     pendingOdoStage: null,
@@ -92,6 +93,10 @@ function tripRow(id: string, seed: Record<string, unknown> = {}) {
     },
     ...seed,
   } as any;
+  if (seed.departedAt === undefined && (seed.startOdoKm as any) != null) {
+    (row as any).departedAt = new Date(now - 2 * HOUR);
+  }
+  return row;
 }
 
 function build(rows: any[]) {
@@ -129,6 +134,8 @@ function build(rows: any[]) {
       },
       // resumeOdometerCapture(): today's trips, newest assignment first.
       findMany: async (args: any) => {
+        // Phase 3D guard queries have no OR tap-window filter — answer empty.
+        if (!args?.where?.OR) return [];
         lastResumeQuery = args;
         const since: Date = args.where.OR[0].driverBackAtOfficeAt.gte;
         const list = Object.values(store)

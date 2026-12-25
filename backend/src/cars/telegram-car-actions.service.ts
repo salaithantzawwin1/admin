@@ -577,11 +577,10 @@ export class TelegramCarActionsService {
     return true;
   }
 
-  // pending time-shifts on approval cards — [＋30 မိနစ်] arms, second tap confirms
-  private approveShifts = new Map<string, { requestId: string; minutes: number; at: number }>();
   private static readonly SHIFT_TTL_MS = 10 * 60 * 1000;
-  /** B-R4: shift button tokens pin the window each card was painted with. */
-  private shiftTokens = new Map<string, { requestId: string; minutes: number; expectStart: number; expectEnd: number }>();
+  /** B-R4: shift button tokens pin the window each card was painted with.
+   *  `armed` carries the first-tap confirm state (one map, no parallel map). */
+  private shiftTokens = new Map<string, { requestId: string; minutes: number; expectStart: number; expectEnd: number; armed?: { chatId: string; at: number } }>();
   private newShiftToken(payload: { requestId: string; minutes: number; expectStart: number; expectEnd: number }): string {
     if (this.shiftTokens.size > 1000) this.shiftTokens.clear();
     const token = Math.random().toString(16).slice(2, 10) + Date.now().toString(36).slice(-3);
@@ -622,7 +621,6 @@ export class TelegramCarActionsService {
     const tpl = await this.tpl();
     const doc = await this.prisma.requestDocument.findUnique({ where: { id: requestId }, select: { docNumber: true, status: true } });
     if (!doc || doc.status !== 'PENDING_APPROVAL') {
-      this.approveShifts.delete(`${chatId}:${requestId}`);
       await this.telegram.answer(callbackId, tpl.approvalShiftNotPending);
       return;
     }
@@ -632,25 +630,19 @@ export class TelegramCarActionsService {
       return;
     }
     if (new Date(currentWindow.startDate).getTime() !== expectStart || new Date(currentWindow.endDate).getTime() !== expectEnd) {
-      this.approveShifts.delete(`${chatId}:${requestId}`);
+      payload.armed = undefined;
       // stale card: refuse the tap and send fresh cards so nobody acts on old times
       await this.telegram.answer(callbackId, tpl.approvalShiftStale);
       await this.offerApprovalButtons(requestId).catch(() => undefined);
       return;
     }
-    const key = `${chatId}:${requestId}`;
-    const armed = this.approveShifts.get(key);
-    if (!armed || armed.minutes !== minutes || Date.now() - armed.at > TelegramCarActionsService.SHIFT_TTL_MS) {
-      if (this.approveShifts.size > 200) {
-        for (const [k, v] of this.approveShifts) {
-          if (Date.now() - v.at > TelegramCarActionsService.SHIFT_TTL_MS) this.approveShifts.delete(k);
-        }
-      }
-      this.approveShifts.set(key, { requestId, minutes, at: Date.now() });
+    const armed = payload.armed;
+    if (!armed || armed.chatId !== chatId || Date.now() - armed.at > TelegramCarActionsService.SHIFT_TTL_MS) {
+      payload.armed = { chatId, at: Date.now() };
       await this.telegram.answer(callbackId, fillTemplate(tpl.carShiftConfirm, { doc: doc.docNumber, minutes }));
       return;
     }
-    this.approveShifts.delete(key);
+    payload.armed = undefined;
     const cr = await this.prisma.carRequest.findUnique({ where: { requestId }, select: { startDate: true, endDate: true } });
     if (!cr) {
       await this.telegram.answer(callbackId, tpl.approvalShiftNotFound);
@@ -1012,23 +1004,9 @@ export class TelegramCarActionsService {
             where: { status: 'ACTIVE', startsAt: { lt: cr.carRequest.endDate }, endsAt: { gt: cr.carRequest.startDate } },
             select: { driverId: true },
           })).map((x) => x.driverId),
-          // already driving an overlapping APPROVED/IN_PROGRESS trip (not yet Back at Office)
-          ...(await this.prisma.carRequest.findMany({
-            where: {
-              request: { status: { in: ['APPROVED', 'IN_PROGRESS'] } }, // base document status — mirror-safe
-              driverId: { not: null },
-              requestId: { not: payload.requestId },
-              startDate: { lt: cr.carRequest.endDate },
-              OR: [
-                { endDate: { gt: cr.carRequest.startDate } },
-                { assignment: { estimatedReturnAt: { gt: cr.carRequest.startDate } } },
-                { assignment: { requesterDelayUntil: { gt: cr.carRequest.startDate } } },
-              ],
-              assignment: { releasedAt: null, driverBackAtOfficeAt: null },
-            },
-            select: { driverId: true },
-          })).map((x) => x.driverId),
-          // Phase 2C: any other live trip of this driver (same group exempt)
+          // Phase 2C: any other live trip of this driver — subsumes the old
+          // window-overlap query because a live trip blocks even when future
+          // (same shared/convoy group exempt)
           ...liveAssignments
             .filter((x: any) => !(sharedGroup && x.request?.carRequest?.sharedTripId === sharedGroup))
             .map((x: any) => x.driverId),

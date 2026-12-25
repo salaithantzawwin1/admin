@@ -12,6 +12,7 @@ import { SAME_PHOTO_REASON } from '../cars/odometer-capture.service';
 import { syncTripMirror } from '../cars/trip-mirror';
 import { syncLegForAssignment, withoutLegReadOverlay } from '../cars/leg-model';
 import { hasOpenFerryTrip } from '../cars/ferry-availability.util';
+import { driverLiveAssignment } from '../cars/driver-live.util';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
 import { ODO_REJECT_KEY, type OdoRejectTemplates } from '../settings/odo-reject-templates';
@@ -52,6 +53,8 @@ interface OdoPending {
   photo?: { buffer: Buffer; size: number };
   /** a number the driver typed BEFORE the photo — kept, never discarded */
   km?: number;
+  /** Phase 3: armed by auto-accept (no Ready/Back tap) — number-after-photo needs confirm */
+  auto?: boolean;
 }
 
 interface CardKeyboard {
@@ -531,6 +534,24 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // tap. Storing it silently left the bot mute and the trip without its kilo, so
     // re-arm from the taps that already happened and take this photo as evidence.
     if (u.message?.photo?.length) {
+      // Phase 3B: Ready Photo+Text auto-accept — no Ready tap needed for one
+      // clear live trip. The photo still needs the odo:ok confirm before any write.
+      const auto = await this.resolveAutoOdoTrip(chatId).catch(() => null);
+      if (auto && 'blocked' in auto) {
+        const tpl = await this.driverTemplates();
+        const msg = auto.blocked === 'DEPART_FIRST' ? tpl.gateDepartFirstToast : fillTemplate(tpl.odoOtherTripActive, { doc: auto.doc ?? '—' });
+        await this.markInbound(rec?.id, 'ODOMETER');
+        await this.call('sendMessage', { chat_id: chatId, text: msg });
+        return;
+      }
+      if (auto && 'stage' in auto) {
+        this.armOdo(chatId, auto.assignment.id, auto.stage, undefined, captionKm ?? undefined, true);
+        await this.markInbound(rec?.id, 'ODOMETER');
+        await this.handleOdoPhoto(chatId, u.message.photo, captionKm, u.message.message_id).catch((err) =>
+          this.logger.warn(`odometer photo failed: ${(err as Error).message}`),
+        );
+        return;
+      }
       const resumed = await this.resumeOdometerCapture(chatId).catch(() => null);
       if (resumed) {
         // keep a persisted pending number/photo across a restart (armOdo without
@@ -592,10 +613,28 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         .findFirst({ where: { telegramChatId: chatId }, select: { id: true } })
         .catch(() => null);
       if (driver) {
+        const tpl = await this.driverTemplates();
+        const auto = await this.resolveAutoOdoTrip(chatId).catch(() => null);
+        if (auto && 'blocked' in auto) {
+          await this.markInbound(rec?.id, 'ODOMETER');
+          const msg = auto.blocked === 'DEPART_FIRST' ? tpl.gateDepartFirstToast : fillTemplate(tpl.odoOtherTripActive, { doc: auto.doc ?? '—' });
+          await this.call('sendMessage', { chat_id: chatId, text: msg });
+          return;
+        }
+        if (auto && 'stage' in auto) {
+          const km = Number(text.replace(/[,\s]/g, ''));
+          this.armOdo(chatId, auto.assignment.id, auto.stage, undefined, km, true);
+          await this.markInbound(rec?.id, 'ODOMETER');
+          await this.call('sendMessage', {
+            chat_id: chatId,
+            text: fillTemplate(tpl.bareNumberKept, { km: km.toLocaleString() }),
+          });
+          return;
+        }
         await this.markInbound(rec?.id, 'ODOMETER');
         await this.call('sendMessage', {
           chat_id: chatId,
-          text: fillTemplate((await this.driverTemplates()).bareNumberKept, { km: text.replace(/[,\s]/g, '') }),
+          text: fillTemplate(tpl.odoAutoNoTrip, { km: text.replace(/[,\s]/g, '') }),
         });
         return;
       }
@@ -1437,6 +1476,43 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: fillTemplate(tpl.ackThanks, { name: user.fullName }) });
   }
 
+  /** Phase 2C/3D helper: another live trip of this driver (same group exempt). */
+  private async otherLiveTripFor(a: any): Promise<{ request?: { docNumber?: string | null } | null } | null> {
+    const driverId = a?.driverId ?? a?.driver?.id;
+    if (!driverId) return null;
+    try {
+      return await driverLiveAssignment(this.prisma, driverId, {
+        excludeRequestId: a?.requestId ?? undefined,
+        sharedTripId: a?.carRequest?.sharedTripId ?? null,
+      });
+    } catch (e) {
+      this.logger.warn(`next-trip guard check failed: ${(e as Error).message}`);
+      return null;
+    }
+  }
+
+  /** Phase 3D guard for odometer paths that only carry an assignment id. */
+  private async checkOdoGuard(assignmentId: string): Promise<{ doc: string } | null> {
+    try {
+      const row = await (this.prisma as any).carAssignment.findUnique({
+        where: { id: assignmentId },
+        select: {
+          driverId: true,
+          requestId: true,
+          carRequest: { select: { sharedTripId: true } },
+          request: { select: { docNumber: true } },
+        },
+      });
+      if (!row?.driverId) return null;
+      const other = await this.otherLiveTripFor(row);
+      if (!other) return null;
+      return { doc: other.request?.docNumber ?? row.request?.docNumber ?? '—' };
+    } catch (e) {
+      this.logger.warn(`odometer next-trip guard failed: ${(e as Error).message}`);
+      return null;
+    }
+  }
+
   private async handleCallback(data: string, fromChatId: string, callbackId: string) {
     const [action, assignmentId] = data.split(':');
     if (!assignmentId) return;
@@ -1487,7 +1563,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       include: {
         driver: true,
         vehicle: true,
-        carRequest: { select: { destination: true, pickupLocation: true, startDate: true, endDate: true, timeSlot: true, purpose: true } },
+        carRequest: { select: { destination: true, pickupLocation: true, startDate: true, endDate: true, timeSlot: true, purpose: true, sharedTripId: true } },
         request: { select: { id: true, docNumber: true, requesterId: true, requester: { select: { fullName: true, employee: { select: { phone: true } } } } } },
       },
     });
@@ -1515,6 +1591,48 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         callback_query_id: callbackId,
         text: (await this.driverTemplates()).toastStaleMessage,
       });
+      return;
+    }
+    // Phase 3D runtime next-trip guard: Ready/Back/Depart (including old or
+    // stale card taps) must not move a driver who still has ANOTHER live trip.
+    // Shared/convoy group is exempt (driverLiveAssignment handles it).
+    if (action === 'arrived' || action === 'returned' || action === 'depart' || action === 'b2b') {
+      const blocked = await this.otherLiveTripFor(assignment);
+      if (blocked) {
+        const doc = blocked.request?.docNumber ?? '—';
+        this.logger.warn(`next-trip guard blocked ${action} on ${assignmentId}: driver still has live trip ${doc}`);
+        await this.call('answerCallbackQuery', {
+          callback_query_id: callbackId,
+          text: fillTemplate((await this.driverTemplates()).nextTripBlockedToast, { doc }),
+        });
+        return;
+      }
+    }
+    // Phase 3A — Depart is its own tap after Ready/start odo and before Back.
+    // It writes departedAt (leg → DEPARTED), sends the requester ETA card once,
+    // and moves the requester-ETA trigger off Ready.
+    if (action === 'depart') {
+      const { toastAlreadyDone, gateReadyFirstToast, departDoneToast } = await this.driverTemplates();
+      if (assignment.driverBackAtOfficeAt || (assignment as any).departedAt) {
+        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: toastAlreadyDone });
+        return;
+      }
+      if (!assignment.driverArrivedAt || assignment.startOdoKm == null) {
+        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: gateReadyFirstToast });
+        return;
+      }
+      const now = new Date();
+      const updated = await this.applyAckStage(assignment.id, { departedAt: now } as any, 'depart');
+      await this.sendRequesterEtaCard(assignment.id).catch(() => undefined);
+      await this.editStageMessage(updated);
+      await this.audit.log({
+        action: 'DRIVER_DEPARTED',
+        module: 'CARS',
+        recordId: updated.request.id,
+        username: updated.driver?.name ?? 'driver',
+        newValue: { departedAt: now, startOdoKm: assignment.startOdoKm, driverArrivedAt: assignment.driverArrivedAt },
+      });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: departDoneToast });
       return;
     }
     // "🏁 Back at Office — BOTH trips": two-tap confirm (arm → confirm within 30s)
@@ -1579,6 +1697,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         });
         return;
       }
+      // Phase 3A: Back requires the Depart tap once the start odometer exists.
+      if (!stampDone && stage === 'BACK' && assignment.startOdoKm != null && !(assignment as any).departedAt) {
+        await this.call('answerCallbackQuery', {
+          callback_query_id: callbackId,
+          text: (await this.driverTemplates()).gateDepartFirstToast,
+        });
+        return;
+      }
       if (!stampDone && !captured) {
         await this.askVehicleConfirm(assignment.id, stage).catch(() => undefined);
         await this.call('answerCallbackQuery', {
@@ -1612,9 +1738,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // was still missing at that moment, so the request stayed APPROVED and the list
     // kept calling it "not assigned".
     const updated = await this.applyAckStage(assignment.id, patch, action);
-    if (action === 'arrived') {
-      await this.sendRequesterEtaCard(assignment.id).catch(() => undefined);
-    }
+    // Phase 3A: requester ETA card is sent from the Depart handler only — not here.
     if (action === 'returned') {
       await this.freeVehicle(assignment.id);
       await this.completeAfterReturn(assignment.requestId);
@@ -1687,6 +1811,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   private async handleVehicleConfirm(data: string, chatId: string, callbackId: string) {
     const [, action, assignmentId, stage] = data.split(':');
+    if (action === 'yes') {
+      const blocked = await this.checkOdoGuard(assignmentId);
+      if (blocked) {
+        this.logger.warn(`next-trip guard blocked vehicle confirm ${stage} on ${assignmentId}: ${blocked.doc}`);
+        await this.call('answerCallbackQuery', {
+          callback_query_id: callbackId,
+          text: fillTemplate((await this.driverTemplates()).nextTripBlockedToast, { doc: blocked.doc }),
+        });
+        return;
+      }
+    }
     await this.call('answerCallbackQuery', { callback_query_id: callbackId });
     if (action === 'yes') {
       await this.askOdometer(assignmentId, stage as 'READY' | 'BACK');
@@ -1756,10 +1891,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async askOdometer(assignmentId: string, stage: 'READY' | 'BACK') {
-    const a = await this.prisma.carAssignment.findUnique({
+    const a = await (this.prisma as any).carAssignment.findUnique({
       where: { id: assignmentId },
       select: {
         startOdoKm: true,
+        departedAt: true,
         endOdoKm: true,
         startOdoAt: true,
         endOdoAt: true,
@@ -1779,6 +1915,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const chatId = a?.driver?.telegramChatId;
     if (!a || !chatId) return;
     if (stage === 'READY' ? a.startOdoKm != null : a.endOdoKm != null) return; // already captured
+    // Phase 3A: Back requires the Depart tap once a start reading exists.
+    if (stage === 'BACK' && a.startOdoKm != null && !a.departedAt) {
+      const tpl = await this.driverTemplates();
+      await this.call('sendMessage', { chat_id: chatId, text: tpl.gateDepartFirstToast });
+      return;
+    }
     const cleanMode = await this.cleanCardsEnabledFor(stage, assignmentId);
     // The Ready tap only arms the odometer capture. The requester's ⏰ 15/30
     // card is NOT sent here: it goes out from notifyStage('arrived') once the
@@ -1797,15 +1939,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (recentPhoto) {
         this.armOdo(chatId, assignmentId, stage, recentPhoto, recentKm);
         const tpl = await this.driverTemplates();
-        const text = fillTemplate(tpl.askConfirmPhotoNumber, { docNumber: a.request.docNumber, km: recentKm.toLocaleString(), stageAction: stage === 'READY' ? '"Ready"' : '"Back at Office"' });
-        const keyboard: CardKeyboard = {
-          inline_keyboard: [
-            [
-              { text: tpl.askConfirmButtonOk, callback_data: `odo:ok:${assignmentId}` },
-              { text: tpl.askConfirmButtonFix, callback_data: `odo:fix:${assignmentId}` },
-            ],
-          ],
-        };
+        const baseText = fillTemplate(tpl.askConfirmPhotoNumber, { docNumber: a.request.docNumber, km: recentKm.toLocaleString(), stageAction: stage === 'READY' ? '"Ready"' : '"Back at Office"' });
+        const text = stage === 'READY' ? `${baseText}\n${tpl.odoDepartNext}` : baseText;
+        const keyboard = this.odoConfirmKeyboard(assignmentId, tpl);
         if (cleanMode) await this.showLegCard(chatId, assignmentId, stage, text, 'CONFIRM', keyboard);
         else await this.call('sendMessage', { chat_id: chatId, text, reply_markup: keyboard });
         return;
@@ -1900,6 +2036,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         if (cleanMode && actor?.userId) await this.finalizeLegCard(assignmentId, stage);
         return true;
       }
+      // Phase 3D runtime guard re-check: no stamp while another live trip exists.
+      const blockedBy = await this.checkOdoGuard(assignmentId);
+      if (blockedBy) {
+        this.logger.warn(`kilo gate blocked ${stage} on ${assignmentId}: driver still has live trip ${blockedBy.doc}`);
+        return false;
+      }
+      // Phase 3A: Back cannot stamp before Depart (start reading + departedAt).
+      if (stage === 'BACK' && a.startOdoKm != null && !(a as any).departedAt) {
+        this.logger.warn(`kilo gate refused BACK on ${assignmentId}: Depart not tapped`);
+        return false;
+      }
       // already moved (a second confirm tap, or an admin override landed first)
       if (stage === 'READY' ? !!a.driverArrivedAt : !!a.driverBackAtOfficeAt) return true;
       const now = new Date();
@@ -1913,12 +2060,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         if (!a.driverArrivedAt) patch.driverArrivedAt = now;
       }
       const updated = await this.applyAckStage(assignmentId, patch, action);
-      // Ready means the car is on the road — the requester gets their return-ETA
-      // card here (not on the Ready tap: with the kilo gate open the trip row
-      // does not exist yet and applyRequesterEta() must refuse). Best-effort.
-      if (action === 'arrived') {
-        await this.sendRequesterEtaCard(assignmentId).catch(() => undefined);
-      }
+      // Phase 3A: requester ETA card moved to the Depart handler (not Ready).
       if (action === 'returned') {
         await this.freeVehicle(assignmentId);
         await this.completeAfterReturn(a.requestId);
@@ -1978,9 +2120,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     stage: 'READY' | 'BACK',
     photo?: { buffer: Buffer; size: number },
     km?: number,
+    auto = false,
   ) {
     const at = Date.now();
-    const entry: OdoPending = { assignmentId, stage, at };
+    const entry: OdoPending = { assignmentId, stage, at, ...(auto ? { auto: true } : {}) };
     if (photo) entry.photo = photo;
     if (km != null) entry.km = km;
     this.pendingOdo.set(chatId, entry);
@@ -2148,6 +2291,115 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Phase 3B/3C active-trip resolver.
+   *
+   * Returns null when auto-accept does not apply (feature off / no row / legacy
+   * fixture without request status) so the tap-based flow and old resume path
+   * keep working. A blocked result names the reason; a candidate is the single
+   * live assignment for READY (no start reading) or BACK (window over + started
+   * + departed + no end reading). Shared/convoy and multiple live trips never
+   * guess.
+   */
+  private async resolveAutoOdoTrip(
+    chatId: string,
+  ): Promise<{ assignment: any; stage: 'READY' | 'BACK' } | { blocked: 'MULTIPLE' | 'SHARED' | 'DEPART_FIRST'; doc?: string } | null> {
+    if (process.env.CAR_PHASE3_AUTO === '0') return null;
+    const OPEN = ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'];
+    const driver = await this.prisma.driver
+      .findFirst({ where: { telegramChatId: chatId }, select: { id: true } })
+      .catch(() => null);
+    if (!driver?.id) return null;
+    const rows: any[] = await (this.prisma as any).carAssignment
+      .findMany({
+        where: {
+          driverId: driver.id,
+          driverBackAtOfficeAt: null,
+          request: { status: { in: OPEN } },
+        },
+        orderBy: { assignedAt: 'desc' },
+        take: 10,
+        select: {
+          id: true,
+          driverId: true,
+          requestId: true,
+          releasedAt: true,
+          driverBackAtOfficeAt: true,
+          driverArrivedAt: true,
+          departedAt: true,
+          startOdoKm: true,
+          endOdoKm: true,
+          assignedAt: true,
+          request: {
+            select: {
+              docNumber: true,
+              status: true,
+              carRequest: { select: { endDate: true, sharedTripId: true } },
+            },
+          },
+        },
+      })
+      .catch(() => []);
+    if (!Array.isArray(rows) || !rows.length) return null;
+    // legacy unit fixtures carry no request.status — leave them to the old flow
+    if (!rows.some((r) => r.request?.status && OPEN.includes(r.request.status))) return null;
+    const live = rows.filter((r) => r.releasedAt == null && r.request?.status && OPEN.includes(r.request.status));
+    if (live.length > 1) {
+      const shared = live.every((r) => r.request?.carRequest?.sharedTripId && r.request.carRequest.sharedTripId === live[0].request?.carRequest?.sharedTripId);
+      return { blocked: shared ? 'SHARED' : 'MULTIPLE', doc: live.map((r) => r.request?.docNumber ?? '—').join(', ') };
+    }
+    const now = Date.now();
+    const windowOver = (r: any) => {
+      const endAt = r.request?.carRequest?.endDate ? new Date(r.request.carRequest.endDate).getTime() : null;
+      return r.releasedAt != null || (endAt != null && endAt <= now);
+    };
+    if (live.length === 1) {
+      const t = live[0];
+      const doc = t.request?.docNumber ?? '—';
+      if (t.request?.carRequest?.sharedTripId) return { blocked: 'SHARED', doc };
+      if (t.startOdoKm == null) return { assignment: t, stage: 'READY' };
+      if (!t.departedAt) {
+        if (windowOver(t)) return { blocked: 'DEPART_FIRST', doc };
+        return null; // started/Ready but not departed yet and window open: no auto BACK
+      }
+      if (windowOver(t) && t.endOdoKm == null) return { assignment: t, stage: 'BACK' };
+      return null;
+    }
+    // no unreleased live row: window-over gap on a released booking still open
+    const gap = rows.filter(
+      (r) => r.releasedAt != null && r.request?.status === 'IN_PROGRESS' && r.startOdoKm != null && r.endOdoKm == null,
+    );
+    if (gap.length > 1) return { blocked: 'MULTIPLE', doc: gap.map((r) => r.request?.docNumber ?? '—').join(', ') };
+    if (gap.length === 1) {
+      const t = gap[0];
+      const doc = t.request?.docNumber ?? '—';
+      if (t.request?.carRequest?.sharedTripId) return { blocked: 'SHARED', doc };
+      if (!t.departedAt) return { blocked: 'DEPART_FIRST', doc };
+      return { assignment: t, stage: 'BACK' };
+    }
+    return null;
+  }
+
+  /** Auto-accept confirm card text — READY always tells the driver Depart is next. */
+  private autoConfirmText(tpl: DriverTemplates, stage: 'READY' | 'BACK', km: number): string {
+    const lines: string[] = [];
+    if (stage === 'READY') lines.push(tpl.odoAutoReadyPrompt);
+    lines.push(fillTemplate(tpl.photoConfirmText, { km: km.toLocaleString() }));
+    if (stage === 'READY') lines.push(tpl.odoDepartNext);
+    return lines.join('\n');
+  }
+
+  private odoConfirmKeyboard(assignmentId: string, tpl: DriverTemplates): CardKeyboard {
+    return {
+      inline_keyboard: [
+        [
+          { text: tpl.askConfirmButtonOk, callback_data: `odo:ok:${assignmentId}` },
+          { text: tpl.askConfirmButtonFix, callback_data: `odo:fix:${assignmentId}` },
+        ],
+      ],
+    };
+  }
+
+  /**
    * One audit trail for every refused Telegram odometer reading, whichever path
    * carried it: the number typed after a photo (`recordOdoReading`) and the
    * confirm-card tap `odo:ok` (`handleOdoCallback`). Car Trip Details reads
@@ -2200,6 +2452,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const pending = this.pendingOdo.get(chatId) ?? (await this.loadPending(chatId));
     if (!pending || pending.assignmentId !== assignmentId) {
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).confirmExpiredToast });
+      return;
+    }
+    // Phase 3D guard: no odometer write/stamp while another live trip exists.
+    const blocked = await this.checkOdoGuard(assignmentId);
+    if (blocked) {
+      this.logger.warn(`next-trip guard blocked odo:${action} on ${assignmentId}: ${blocked.doc}`);
+      await this.call('answerCallbackQuery', {
+        callback_query_id: callbackId,
+        text: fillTemplate((await this.driverTemplates()).nextTripBlockedToast, { doc: blocked.doc }),
+      });
       return;
     }
     const cleanMode = await this.cleanCardsEnabledFor(pending.stage, assignmentId);
@@ -2377,6 +2639,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   ) {
     const pending = this.pendingOdo.get(chatId);
     if (!pending) return;
+    // Phase 3D guard: reject before fetching/storing/tracking when another trip is live.
+    const blocked = await this.checkOdoGuard(pending.assignmentId);
+    if (blocked) {
+      this.logger.warn(`next-trip guard blocked odometer photo on ${pending.assignmentId}: ${blocked.doc}`);
+      await this.call('sendMessage', {
+        chat_id: chatId,
+        text: fillTemplate((await this.driverTemplates()).nextTripBlockedToast, { doc: blocked.doc }),
+      });
+      return;
+    }
     const cleanMode = await this.cleanCardsEnabledFor(pending.stage, pending.assignmentId);
     if (messageId != null) await this.trackDriverInput(chatId, pending.assignmentId, pending.stage, messageId);
     const best = [...photos].sort((a, b) => (b.file_size ?? 0) - (a.file_size ?? 0))[0];
@@ -2402,23 +2674,30 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       /* the reader is an observer — it must never break the capture */
     }
     if (pending.km == null && captionKm != null) {
+      // Phase 3B: auto-armed capture keeps the confirm card even when the
+      // number arrives as the photo caption — no stamp on the photo alone.
+      if (pending.auto) {
+        const tpl = await this.driverTemplates();
+        const km = captionKm;
+        this.armOdo(chatId, pending.assignmentId, pending.stage, photo, km, true);
+        const text = this.autoConfirmText(tpl, pending.stage, km);
+        const keyboard = this.odoConfirmKeyboard(pending.assignmentId, tpl);
+        if (cleanMode) await this.showLegCard(chatId, pending.assignmentId, pending.stage, text, 'CONFIRM', keyboard);
+        else await this.call('sendMessage', { chat_id: chatId, text, reply_markup: keyboard });
+        return;
+      }
       await this.recordOdoReading(chatId, pending, captionKm, photo);
       return;
     }
-    this.armOdo(chatId, pending.assignmentId, pending.stage, photo, pending.km);
+    this.armOdo(chatId, pending.assignmentId, pending.stage, photo, pending.km, !!pending.auto);
     const tpl = await this.driverTemplates();
     if (pending.km != null) {
       // P7 — the number came first, so the photo is offered as evidence and the
       // driver confirms the pairing (a receipt must never become the odometer)
-      const text = fillTemplate(tpl.photoConfirmText, { km: pending.km.toLocaleString() });
-      const keyboard: CardKeyboard = {
-        inline_keyboard: [
-          [
-            { text: tpl.askConfirmButtonOk, callback_data: `odo:ok:${pending.assignmentId}` },
-            { text: tpl.askConfirmButtonFix, callback_data: `odo:fix:${pending.assignmentId}` },
-          ],
-        ],
-      };
+      const text = pending.auto
+        ? this.autoConfirmText(tpl, pending.stage, pending.km)
+        : [fillTemplate(tpl.photoConfirmText, { km: pending.km.toLocaleString() }), ...(pending.stage === 'READY' ? [tpl.odoDepartNext] : [])].join('\n');
+      const keyboard = this.odoConfirmKeyboard(pending.assignmentId, tpl);
       if (cleanMode) {
         await this.showLegCard(chatId, pending.assignmentId, pending.stage, text, 'CONFIRM', keyboard);
         return;
@@ -2558,6 +2837,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       this.pendingOdo.delete(chatId);
       return false;
     }
+    // Phase 3D guard: no number accepted/recorded while another trip is live.
+    const blocked = await this.checkOdoGuard(pending.assignmentId);
+    if (blocked) {
+      this.logger.warn(`next-trip guard blocked odometer number on ${pending.assignmentId}: ${blocked.doc}`);
+      await this.call('sendMessage', {
+        chat_id: chatId,
+        text: fillTemplate((await this.driverTemplates()).nextTripBlockedToast, { doc: blocked.doc }),
+      });
+      return true;
+    }
     // the photo may have arrived BEFORE the tap armed this capture (or before a
     // re-arm) — it is already in the inbound log, so use it rather than nagging
     let photo: { buffer: Buffer; size: number } | undefined = pending.photo;
@@ -2578,7 +2867,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }
       const num = Number(digits);
       if (messageId != null) await this.trackDriverInput(chatId, pending.assignmentId, pending.stage, messageId);
-      this.armOdo(chatId, pending.assignmentId, pending.stage, undefined, num);
+      this.armOdo(chatId, pending.assignmentId, pending.stage, undefined, num, !!pending.auto);
       const textKept = fillTemplate((await this.driverTemplates()).askNumberKept, { km: num.toLocaleString() });
       if (cleanMode) await this.showLegCard(chatId, pending.assignmentId, pending.stage, textKept, 'ASK_PHOTO');
       else await this.call('sendMessage', { chat_id: chatId, text: textKept });
@@ -2592,6 +2881,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       return true;
     }
     if (messageId != null) await this.trackDriverInput(chatId, pending.assignmentId, pending.stage, messageId);
+    if (pending.auto) {
+      // Phase 3B: auto capture always shows the photo–number confirm card first.
+      const km = Number(cleanNum);
+      const tpl = await this.driverTemplates();
+      this.armOdo(chatId, pending.assignmentId, pending.stage, photo, km, true);
+      const text = this.autoConfirmText(tpl, pending.stage, km);
+      const keyboard = this.odoConfirmKeyboard(pending.assignmentId, tpl);
+      if (cleanMode) await this.showLegCard(chatId, pending.assignmentId, pending.stage, text, 'CONFIRM', keyboard);
+      else await this.call('sendMessage', { chat_id: chatId, text, reply_markup: keyboard });
+      return true;
+    }
     await this.recordOdoReading(chatId, pending, Number(cleanNum), photo);
     return true;
   }
@@ -3403,6 +3703,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     km: number,
     photo: { buffer: Buffer; size: number },
   ) {
+    // Phase 3D: last check before the odometer write/stamp (race safety).
+    const blocked = await this.checkOdoGuard(pending.assignmentId);
+    if (blocked) {
+      this.logger.warn(`next-trip guard blocked odometer write on ${pending.assignmentId}: ${blocked.doc}`);
+      this.pendingOdo.delete(chatId);
+      await this.call('sendMessage', {
+        chat_id: chatId,
+        text: fillTemplate((await this.driverTemplates()).nextTripBlockedToast, { doc: blocked.doc }),
+      });
+      return;
+    }
     this.pendingOdo.delete(chatId);
     const cleanMode = await this.cleanCardsEnabledFor(pending.stage, pending.assignmentId);
     try {
@@ -3476,13 +3787,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     await syncLegForAssignment(this.prisma, assignmentId, {
       actorName: 'driver-telegram', changeType: 'ACK_' + String(action || 'STAGE').toUpperCase(),
     }).catch(() => undefined);
-    await this.notifyStage(updated, action as 'noted' | 'arrived' | 'returned');
-    // R7 — a stamped stage resolves its driver reminders: remove the transient
-    // reminder bubbles from the driver chat (best-effort; never blocks a stage).
-    await this.cleanupDriverReminders(
-      assignmentId,
-      action === 'noted' ? 'NOTED' : action === 'arrived' ? 'READY' : 'BACK',
-    );
+    if (action !== 'depart') {
+      await this.notifyStage(updated, action as 'noted' | 'arrived' | 'returned');
+      // R7 — a stamped stage resolves its driver reminders: remove the transient
+      // reminder bubbles from the driver chat (best-effort; never blocks a stage).
+      await this.cleanupDriverReminders(
+        assignmentId,
+        action === 'noted' ? 'NOTED' : action === 'arrived' ? 'READY' : 'BACK',
+      );
+    }
     // live push — open Car Panels / dashboards refetch immediately (best-effort).
     // A stage moves the DOCUMENT too (Ready starts the trip, Back at Office can
     // close it), so the header badge and the lists hear the same signal.
@@ -3522,9 +3835,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     } else return null; // already done
     // same order as the Telegram callback: stamp first, then complete
     const updated = await this.applyAckStage(assignmentId, patch, action);
-    if (action === 'arrived') {
-      await this.sendRequesterEtaCard(assignmentId).catch(() => undefined);
-    }
+    // Phase 3A: ETA card is sent only from the Depart handler.
     if (action === 'returned') {
       await this.freeVehicle(assignmentId);
       await this.completeAfterReturn(assignment.requestId);
@@ -4109,6 +4420,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     a: {
       driverNotedAt?: Date | null;
       driverArrivedAt?: Date | null;
+      departedAt?: Date | null;
       driverBackAtOfficeAt?: Date | null;
       requesterDelayUntil?: Date | null;
       requesterArrivedAt?: Date | null;
@@ -4125,6 +4437,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const rows = [[
       btn(!!a.driverNotedAt, t.btnNoted, 'noted'),
       btn(!!a.driverArrivedAt, t.btnReady, 'arrived'),
+      btn(!!a.departedAt, t.btnDepart, 'depart'),
       btn(!!a.driverBackAtOfficeAt, t.btnBackAtOffice, 'returned'),
     ]];
     // ⏰ Delay — running late? report the new expected return time. Quick options

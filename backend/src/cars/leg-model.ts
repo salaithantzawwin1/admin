@@ -26,7 +26,7 @@ export const TERMINAL_LEG_STATUSES: LegStatus[] = ['COMPLETED', 'RELEASED', 'CAN
 
 export const LEG_COPY_FIELDS = [
   'requestId', 'carRequestId', 'vehicleId', 'driverId', 'assignedById', 'assignedAt',
-  'tripInstruction', 'releasedAt', 'driverNotedAt', 'driverArrivedAt', 'driverBackAtOfficeAt',
+  'tripInstruction', 'releasedAt', 'driverNotedAt', 'driverArrivedAt', 'departedAt', 'driverBackAtOfficeAt',
   'estimatedReturnAt', 'requesterDelayUntil', 'requesterDelayMinutes', 'requesterDelayAskedAt',
   'requesterArrivedAt', 'requesterReadyAt', 'requesterEtaCardSentAt',
   'startOdoKm', 'startOdoPhoto', 'startOdoAt', 'endOdoKm', 'endOdoPhoto', 'endOdoAt',
@@ -71,8 +71,13 @@ export function mapLegStatus(a: any, trip: any): LegStatus {
   if (trip?.status === 'CANCELLED') return 'CANCELLED';
   if (a?.releasedAt != null) return 'RELEASED';
   if (a?.driverBackAtOfficeAt != null) return 'BACK_AT_OFFICE';
-  if (trip?.status === 'STARTED' || a?.startOdoAt != null || a?.startOdoKm != null) return 'DEPARTED';
+  // Phase 3A: Depart is its own tap. Rows read from the DB always carry
+  // departedAt (null or a date); legacy/bare fixture objects omit the key and
+  // keep the Phase 1 start-reading fallback.
+  if (a?.departedAt != null) return 'DEPARTED';
+  if (a?.departedAt === undefined && (trip?.status === 'STARTED' || a?.startOdoAt != null || a?.startOdoKm != null)) return 'DEPARTED';
   if (a?.pendingOdoStage === 'READY' || a?.driverArrivedAt != null) return 'READY';
+  if (a?.startOdoKm != null || a?.startOdoAt != null) return 'READY';
   if (a?.driverNotedAt != null) return 'NOTED';
   return 'ASSIGNED';
 }

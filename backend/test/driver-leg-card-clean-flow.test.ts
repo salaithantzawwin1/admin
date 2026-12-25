@@ -129,6 +129,10 @@ function createWorld(opts = {}) {
     },
     ...(opts.seed || {}),
   };
+  // Phase 3A: old-flow fixtures that already recorded start + Ready have left.
+  if (row.startOdoKm != null && row.departedAt == null && !(opts.seed && Object.prototype.hasOwnProperty.call(opts.seed, 'departedAt'))) {
+    row.departedAt = row.startOdoAt || READY_AT;
+  }
 
   const prisma = {
     systemSetting: { findMany: async () => [], findUnique: async () => null },

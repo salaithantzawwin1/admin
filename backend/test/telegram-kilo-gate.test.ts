@@ -37,7 +37,7 @@ const ASSIGN = 'a-kilo';
 type Row = Record<string, any>;
 
 function baseRow(over: Row = {}): Row {
-  return {
+  const row = {
     id: ASSIGN,
     requestId: 'r-1',
     driverId: 'd-1',
@@ -61,6 +61,12 @@ function baseRow(over: Row = {}): Row {
     },
     ...over,
   };
+  // Phase 3A fixtures: a row that already recorded its departure reading and
+  // left the office has departedAt unless the case explicitly tests the gate.
+  if (over.departedAt === undefined && row.startOdoKm != null && row.driverArrivedAt != null) {
+    row.departedAt = new Date();
+  }
+  return row;
 }
 
 function project(value: any, select: any): any {

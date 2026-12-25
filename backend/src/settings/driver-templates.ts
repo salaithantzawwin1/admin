@@ -68,7 +68,14 @@ export interface DriverTemplates {
   rejectSamePhotoCar: string;
   rejectSamePhotoFerry: string;
   gateReadyFirstToast: string;
+  gateDepartFirstToast: string;
+  departDoneToast: string;
   gateReadyToast: string;
+  odoAutoReadyPrompt: string;
+  odoAutoNoTrip: string;
+  odoDepartNext: string;
+  nextTripBlockedToast: string;
+  odoOtherTripActive: string;
   gateBackToast: string;
   bothNeedOdoToast: string;
   bothDoneToast: string;
@@ -84,6 +91,7 @@ export interface DriverTemplates {
   cardDestinationLabel: string;
   btnNoted: string;
   btnReady: string;
+  btnDepart: string;
   btnBackAtOffice: string;
   btnLate: string;
   btnRequesterArrived: string;
@@ -896,7 +904,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   askNumberKept: "🔢 ဂဏန်း {km} ကို မှတ်ထားပါတယ် — ယခု odometer ဓာတ်ပုံကို ပို့ပါ 📷\n(ဓာတ်ပုံ မပို့နိုင်ရင် Administration က နောက်မှ ဖြည့်နိုင်သည် — ဂဏန်း မပျောက်ပါ)",
   askSendNumberOnly: "🔢 ဂဏန်းသက်သက် ရိုက်ထည့်ပါ သို့မဟုတ် odometer ဓာတ်ပုံကို ပို့ပါ (/cancel ဖြင့် ပယ်ဖျက်)",
   askNumberOnlyWithPhoto: "🔢 ဂဏန်းသက်သက် ရိုက်ထည့်ပါ (ဥပမာ: 45210)",
-  bareNumberKept: "🔢 ဂဏန်း {km} ကို မှတ်ထားပါတယ် — ဒါပေမယ့် odometer မှတ်တမ်းတင်ဖို့ \"🚦 Ready\" သို့မဟုတ် \"🏁 Back at Office\" ကို အရင်နှိပ်ပါ။\nပြီးရင် ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷 (ဂဏန်း ပြန်ရိုက်စရာ မလိုပါ)",
+  bareNumberKept: "🔢 ဂဏန်း {km} ကို မှတ်ထားပါတယ် — live trip တစ်ခုတည်းသာဆိုရင် Ready ကို နှိပ်ရန် မလိုပါ။\nယခု odometer ဓာတ်ပုံကို ဒီ chat ထဲ ပို့ပါ 📷 (ဂဏန်း ပြန်ရိုက်စရာ မလိုပါ)",
   recordSuccessReady: "✅ Odometer {km} km မှတ်တမ်းတင်ပြီး — ကျေးဇူးတင်ပါသည်\n🚦 ခရီးစဉ် စတင်ပြီး (Ready)\n📨 Requester ဆီကို Ready ပို့လိုက်ပါပြီ။",
   recordSuccessBack: "✅ Odometer {km} km မှတ်တမ်းတင်ပြီး — ကျေးဇူးတင်ပါသည်\n🏁 ရုံးပြန်ရောက် မှတ်တမ်းတင်ပြီး (Back at Office)",
   legStartCaption: "🟢 Start Odometer — {km} km\n🚗 {docNumber} · {vehicleNo}\n🕒 {time}",
@@ -919,7 +927,9 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   rejectRetryPrompt: "⚠️ {reason} — ဂဏန်း ပြန်ရိုက်ပါ သို့မဟုတ် /cancel",
   rejectSamePhotoCar: "⚠️ {stage} Kilo {km} km ကို မှတ်တမ်းတင် မရပါ\nပို့လိုက်တဲ့ ဓာတ်ပုံက အခြားတစ်ဖက်က ဖတ်ထားတဲ့ ပုံနှင့် တူနေပါတယ် — ပုံအသစ် ပြန်ရိုက်ပို့ပါ။\n({reason})",
   rejectSamePhotoFerry: "⚠️ {stage} — ပို့လိုက်တဲ့ ဓာတ်ပုံက အခြားတစ်ဖက်က ဖတ်ထားတဲ့ ပုံနှင့် တူနေပါတယ်\nစထွက်ချိန် (Start) ဆိုရင် ပုံအသစ် ပြန်ရိုက်ပို့ပါ။ ပြန်ရောက်ချိန် (End) ဆိုရင် ဂဏန်းကို ရိုက်ထည့်ပါ — ဂဏန်းနဲ့တင် ပိတ်လိုက်ပါမယ်၊ ပုံကို Administration က နောက်မှ စစ်ပါမယ်။\n({reason})",
-  gateReadyFirstToast: "🛣️ မထွက်ခွာမီ odometer ဓာတ်ပုံ + ဂဏန်း (Ready) အရင်ပြီးပါ — ပြီးမှ Back at Office",
+  gateReadyFirstToast: "🛣️ မထွက်ခွာမီ odometer ဓာတ်ပုံ + ဂဏန်း (Ready) ကို auto-accept ဖြင့် အရင်ပြီးပါ — ပြီးမှ Depart / Back at Office",
+  gateDepartFirstToast: "🚗 Ready ပြီးရင် Depart ကို အရင်နှိပ်ပါ — ပြီးမှ Back at Office",
+  departDoneToast: "🚗 ထွက်ခွာပြီ — Requester ရဲ့ ETA card ပို့ပြီးပါပြီ",
   gateReadyToast: "🛣️ Ready မမှတ်ရသေးပါ — Requester ဆီကို Ready မပို့သေးပါ။ odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ",
   gateBackToast: "🏁 မပြီးသေးပါ — ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ",
   bothNeedOdoToast: "🛣️ ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ — ပြီးမှ BOTH နှိပ်ပါ",
@@ -935,6 +945,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   cardDestinationLabel: "🗺 သွားရမည့်နေရာ: {destination}",
   btnNoted: "✓ Noted",
   btnReady: "🚦 Ready",
+  btnDepart: "🚗 Depart",
   btnBackAtOffice: "🏁 Back at Office",
   btnLate: "⏰ နောက်ကျ",
   btnRequesterArrived: "✅ Requester ရောက်ပြီ",
@@ -1299,6 +1310,11 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   approvalShiftNoPerm: "⛔ You need the car-assignment permission (cars.assign) to shift the time",
   approvalShiftNotPending: "Not pending anymore",
   approvalShiftStale: "⌛ This card is out of date — the request changed. Showing the current window.",
+  odoAutoReadyPrompt: "🚦 Ready အလိုအလျောက် — ဓာတ်ပုံ + ဂဏန်း ရပါပြီ။ အတည်ပြုပြီးရင် Depart နှိပ်ပါ",
+  odoAutoNoTrip: "🔢 ဂဏန်း {km} ကို မှတ်ထားပါတယ် — live trip တစ်ခုတည်း မတွေ့ပါ။ Ready/Back ကို နှိပ်ပြီး odometer ဓာတ်ပုံ ပို့ပါ 📷",
+  odoDepartNext: "🚗 အတည်ပြုပြီးရင် Depart ကို နှိပ်ပါ — ထွက်ခွာမှု/ETA စတင်မည်",
+  nextTripBlockedToast: "⛔ {doc} ခရီးစဉ် မပြီးသေးပါ — Back at Office အရင်လုပ်ပါ",
+  odoOtherTripActive: "⛔ Live trip နှစ်ခု သို့မဟုတ် shared/convoy ဖြစ်နေလို့ အလိုအလျောက် မရွေးပါ — {doc} ကို အရင်ပြီးအောင်လုပ်ပါ",
   approvalShiftNotFound: "Car request not found",
   approvalShiftFailed: "Shift failed: {error}",
   approvalRequestNotFound: "Request not found",

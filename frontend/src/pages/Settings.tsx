@@ -925,6 +925,10 @@ function AdminSettingsPage() {
       subs: [
         { sub: 'Recorded', fields: [
           ['recordSuccessReady', 'Recorded: Ready', 3],
+          ['odoAutoReadyPrompt', 'Auto Ready prompt', 2],
+          ['odoAutoNoTrip', 'Auto odometer: no single live trip', 2],
+          ['odoDepartNext', 'Next: press Depart', 2],
+          ['odoOtherTripActive', 'Odometer blocked by another live trip (uses {doc})', 2],
           ['recordSuccessBack', 'Recorded: Back at Office', 3],
           ['confirmRecorded', 'Confirm card after record', 1],
         ] },
@@ -972,6 +976,7 @@ function AdminSettingsPage() {
         { sub: 'Button labels', fields: [
           ['btnNoted', 'Button: Noted', 1],
           ['btnReady', 'Button: Ready', 1],
+          ['btnDepart', 'Button: Depart', 1],
           ['btnBackAtOffice', 'Button: Back at Office', 1],
           ['btnLate', 'Button: Late (ETA delay)', 1],
           ['btnRequesterArrived', 'Button: Requester arrived', 1],
@@ -1001,6 +1006,9 @@ function AdminSettingsPage() {
       subs: [
         { sub: 'Stage gates', fields: [
           ['gateReadyFirstToast', 'Finish Ready first', 1],
+          ['gateDepartFirstToast', 'Depart before Back', 1],
+          ['departDoneToast', 'Toast: Depart recorded', 1],
+          ['nextTripBlockedToast', 'Next-trip guard blocked (uses {doc})', 1],
           ['gateReadyToast', 'Ready — send photo + number', 1],
           ['gateBackToast', 'Back — send photo + number', 1],
           ['bothNeedOdoToast', 'BOTH trips need the reading', 1],
