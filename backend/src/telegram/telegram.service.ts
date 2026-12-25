@@ -10,7 +10,7 @@ import { yangonShort, yangonClock } from '../util/yangon-time';
 import { ODO_FILE_NAME, ODO_FILE_TTL_MS, ODO_PENDING_DIR, isCarRejectedPhotoEvidence, odoPath } from '../cars/odometer-files';
 import { SAME_PHOTO_REASON } from '../cars/odometer-capture.service';
 import { syncTripMirror } from '../cars/trip-mirror';
-import { syncLegForAssignment } from '../cars/leg-model';
+import { syncLegForAssignment, withoutLegReadOverlay } from '../cars/leg-model';
 import { hasOpenFerryTrip } from '../cars/ferry-availability.util';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
@@ -4301,7 +4301,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * Returns the per-trip outcomes for the audit log.
    */
   async combinedBackAtOffice(assignmentId: string, actor: { userId?: string; username: string }) {
-    const first = await this.prisma.carAssignment.findUnique({ where: { id: assignmentId } });
+    // Source-row reads: the copy/mirror logic below writes the assignment
+    // projection and then re-reads it; the leg read overlay would return the
+    // not-yet-synced leg value and skip the partner's mirror/leg sync.
+    const first = await withoutLegReadOverlay(() =>
+      this.prisma.carAssignment.findUnique({ where: { id: assignmentId } }));
     if (!first) return [];
     const row = await this.prisma.carAssignment.findUnique({
       where: { id: assignmentId },
@@ -4328,10 +4332,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       const endAt = first.endOdoAt ?? new Date();
       for (const id of ids) {
         if (id === assignmentId) continue;
-        const s = await this.prisma.carAssignment.findUnique({
-          where: { id },
-          select: { endOdoKm: true, endOdoPhoto: true, endOdoAt: true },
-        }).catch(() => null);
+        const s = await withoutLegReadOverlay(() =>
+          this.prisma.carAssignment.findUnique({
+            where: { id },
+            select: { endOdoKm: true, endOdoPhoto: true, endOdoAt: true },
+          })).catch(() => null);
         if (!s || s.endOdoKm != null) continue;
         await this.prisma.carAssignment.update({
           where: { id },
@@ -4345,10 +4350,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // pre-entered reading used to stamp Back yet leave the request IN_PROGRESS
     // and the car/driver reserved for ever.
     for (const id of ids) {
-      const r = await this.prisma.carAssignment.findUnique({
-        where: { id },
-        select: { startOdoKm: true, endOdoKm: true },
-      }).catch(() => null);
+      const r = await withoutLegReadOverlay(() =>
+        this.prisma.carAssignment.findUnique({
+          where: { id },
+          select: { startOdoKm: true, endOdoKm: true },
+        })).catch(() => null);
       if (!r || r.endOdoKm == null) continue;
       await syncTripMirror(this.prisma, id, 'BACK', { changeType: 'BACK_CONVOY' }).catch(() => undefined);
     }
