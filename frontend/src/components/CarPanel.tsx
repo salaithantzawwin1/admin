@@ -2004,6 +2004,7 @@ export function CarPanel({
           notePlaceholder="What happened? (required)"
           onConfirm={async (note) => {
             const endOdoText = issueForm.endOdoKm.trim();
+            const locationText = issueForm.location.trim();
             const hasPhoto = !!issueForm.file;
             if (endOdoText && !hasPhoto) throw new Error('Attach the odometer photo for the end odometer.');
             if (!endOdoText && hasPhoto) throw new Error('Enter the car A end odometer with its photo.');
@@ -2013,8 +2014,8 @@ export function CarPanel({
             }
             const fd = new FormData();
             fd.append('reason', note.trim());
-            if (issueForm.location.trim()) fd.append('location', issueForm.location.trim());
-            if (issueForm.endOdoKm.trim()) fd.append('endOdoKm', issueForm.endOdoKm.trim());
+            if (locationText) fd.append('location', locationText);
+            if (endOdoText) fd.append('endOdoKm', endOdoText);
             if (issueForm.file) fd.append('file', issueForm.file);
             const res = await fetch(`/api/cars/requests/${requestId}/report-issue`, {
               method: 'POST',
@@ -2062,7 +2063,7 @@ export function CarPanel({
                 onChange={(e) => setIssueForm({ ...issueForm, file: e.target.files?.[0] ?? null })}
                 className="block w-full text-xs text-gray-600 file:mr-2 file:rounded file:border-0 file:bg-gray-100 file:px-2 file:py-1 file:text-xs file:text-gray-700"
               />
-              <p className="mt-1 text-[11px] text-gray-400">Location is optional. If you enter the end odometer, the odometer photo is required (enter them together).</p>
+              <p className="mt-1 text-[11px] text-gray-400">Location is optional. If you enter the end odometer, the odometer photo is required.</p>
             </div>
           </div>
         </ConfirmDialog>
