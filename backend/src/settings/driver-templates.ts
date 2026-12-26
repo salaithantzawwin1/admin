@@ -284,6 +284,16 @@ export interface DriverTemplates {
   tripExpiredMirrorBody: string;
   windowEndingRequesterTitle: string;
   windowEndingRequesterBody: string;
+  requestT30Title: string;
+  requestT30Body: string;
+  requesterOverdueTitle: string;
+  requesterOverdueBody: string;
+  waitCapReachedText: string;
+  adminWaitCapTitle: string;
+  adminWaitCapBody: string;
+  adminWaitCapButton: string;
+  adminWaitReasonPrompt: string;
+  adminWaitExtendedText: string;
   reminderWindowEndingDriver: string;
   reminderWindowEndingDriverTitle: string;
   reminderWindowEndingDriverBody: string;
@@ -1170,6 +1180,16 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   tripExpiredMirrorBody: "The trip window passed without the request being used, so it was closed automatically. /car နဲ့ အသစ်ပြန်တောင်းနိုင်ပါတယ်။",
   windowEndingRequesterTitle: "⏳ Trip ending soon — {doc}",
   windowEndingRequesterBody: "The vehicle window ends at {when}. The driver was asked to confirm the return time.",
+  requestT30Title: "⏳ <b>ခရီးစဉ် ၃၀ မိနစ် အတွင်း ပြီးဆုံးမည် — {doc}</b>",
+  requestT30Body: "🕒 ခန့်မှန်း ပြန်ရောက်ချိန်: <b>{eta}</b>\n⏰ နောက်ကျမည်ဆိုရင် အောက်က ခလုတ် နှိပ်ပြီး အချိန်ရွှေ့ပါ။",
+  requesterOverdueTitle: "🚨 <b>ကား ပြန်ရောက်ချိန် ကျော်နေပြီ — {doc}</b>",
+  requesterOverdueBody: "🕒 ခန့်မှန်း ပြန်ရောက်ချိန်: <b>{eta}</b>\n⏱ {mins} မိနစ် ကျော်နေပါပြီ။\n⏰ နောက်ကျမည်ဆိုရင် အောက်က ခလုတ် နှိပ်ပါ။",
+  waitCapReachedText: "⏰ စောင့်ချိန် စုစုပေါင်း ၁၂၀ မိနစ် ပြည့်သွားပါပြီ — ထပ်တိုးရန် Administration ထံ ခွင့်ပြုချက် တောင်းပါ။",
+  adminWaitCapTitle: "🚨 <b>Requester wait cap ပြည့်သွားပြီ — {doc}</b>",
+  adminWaitCapBody: "Requester က ၁၂၀ မိနစ် cap ကျော် နောက်ထပ် {minutes} မိနစ် စောင့်ခိုင်းပါတယ်။\nခွင့်ပြုရန် reason ထည့်ပြီး အတည်ပြုပါ (audit မှတ်မည်)။",
+  adminWaitCapButton: "✅ +{minutes} မိနစ်",
+  adminWaitReasonPrompt: "✏️ {doc} — {minutes} မိနစ် ထပ်တိုးရန် reason ကို ရေးပါ (မလုပ်တော့ရင် /cancel):",
+  adminWaitExtendedText: "✅ <b>Requester wait ထပ်တိုးပြီး — {doc}</b>\n⏰ +{minutes} မိနစ် · {until} အထိ\n📝 {reason}",
   reminderWindowEndingDriver: "⏳ <b>အချိန်ကုန်တော့မည် — {doc}</b>\nခရီးစဉ်အတွက် ယူထားသော အချိန် (booking window) သည် {when} မှာ ကုန်ဆုံးပါမယ်။\n\nအချိန်မီ ပြန်ရောက်နိုင်မှာလား?\n• ရောက်နိုင်တယ် — ပြန်ရောက်တာနဲ့ သင့်အတွက် သတ်မှတ်ထားတဲ့ ခရီးစဉ်ပေါ်က <b>\"🏁 Back at Office\"</b> ကို နှိပ်ပြီး ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။\n• နောက်ကျမယ် — <b>\"⏰ နောက်ကျ\"</b> ကို နှိပ်ပြီး ပြန်ရောက်နိုင်မယ့် အချိန်အသစ်ကို အသိပေးပါ၊ ဒါမှ Administration က ကား အပြင်မှာ ရှိနေတုန်းဆိုတာ သိပါမယ်။",
   reminderWindowEndingDriverTitle: "⏳ ခရီးစဉ် အချိန်ကုန်တော့မည် — {doc}",
   reminderWindowEndingDriverBody: "ခရီးစဉ်အတွက် ယူထားသော အချိန် (booking window) သည် {when} မှာ ကုန်ဆုံးပါမယ်။ အချိန်မီ ပြန်ရောက်နိုင်မှာလား? နောက်ကျမယ်ဆိုရင် ⏰ နောက်ကျ ကို နှိပ်ပြီး အသိပေးပါ။",

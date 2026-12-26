@@ -412,6 +412,34 @@ export class CarsController {
     return this.telegram.applyRequesterEta(requestId, { minutes: dto.minutes, eta: dto.eta }, this.actor(req), 'web');
   }
 
+  /** Phase 6 — Administration confirms a requester ETA extension that clashes with another trip. */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Post('requests/:requestId/requester-eta/confirm-clash')
+  confirmRequesterEtaClash(
+    @Req() req,
+    @Param('requestId') requestId: string,
+    @Body() body: { minutes?: number; eta?: string; reason?: string },
+  ) {
+    return this.telegram.applyRequesterEta(
+      requestId,
+      { minutes: body?.minutes, eta: body?.eta },
+      this.actor(req),
+      'web',
+      { adminConfirm: true, reason: body?.reason },
+    );
+  }
+
+  /** Phase 6 — Administration extends the requester wait past the 120-minute cap with a mandatory reason. */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Post('requests/:requestId/requester-wait/extend')
+  extendRequesterWait(
+    @Req() req,
+    @Param('requestId') requestId: string,
+    @Body() body: { minutes?: number; reason?: string },
+  ) {
+    return this.telegram.extendRequesterWaitByAdmin(requestId, Number(body?.minutes), body?.reason ?? '', this.actor(req));
+  }
+
   @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
   @Post('requests/:requestId/reassign')
   reassign(@Req() req, @Param('requestId') requestId: string, @Body() body: { vehicleId?: string; driverId?: string; reason?: string; confirmSharedSplit?: boolean }) {

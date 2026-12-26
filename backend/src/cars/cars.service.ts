@@ -2924,6 +2924,9 @@ export class CarsService {
     const vehicleChanged = data.vehicleId !== assignment.vehicleId;
     const oldMessageId = assignment.telegramMessageId;
     const oldLeg = (assignment as any).activeLeg ?? null;
+    // Phase 6: preserve ETA/wait across Change vehicle/driver; the requester card
+    // is refreshed after the change (new card only when the ETA changed).
+    const previousEta = assignment.estimatedReturnAt ?? null;
     if ((assignment as any).issueReportedAt) {
       throw new ConflictException('An issue is reported on this trip — assign a replacement car or mark the request INCOMPLETE');
     }
@@ -3146,18 +3149,12 @@ export class CarsService {
         assignmentData.driverNotedAt = null;
         assignmentData.driverArrivedAt = null;
       } else {
-        // Fresh booking: no leftover taps, odometer or wait from the old cycle.
+        // Fresh booking: clear leftover taps and odometer evidence. Phase 6 keeps
+        // the requester ETA/wait (and its card stamps) across the change.
         Object.assign(assignmentData, {
-          estimatedReturnAt: null,
-          requesterDelayUntil: null,
-          requesterDelayMinutes: null,
-          requesterDelayAskedAt: null,
-          requesterArrivedAt: null,
           driverNotedAt: null,
           driverArrivedAt: null,
           departedAt: null,
-          requesterReadyAt: null,
-          requesterEtaCardSentAt: null,
           startOdoKm: null,
           startOdoPhoto: null,
           startOdoAt: null,
@@ -3250,6 +3247,12 @@ export class CarsService {
       }
     }
     await this.telegram.sendAssignment(assignment.id).catch(() => undefined);
+    // Phase 6: requester card with the new vehicle/driver info — new message only
+    // when the ETA changed, otherwise any tracked card is edited in place.
+    const tgRefresh: any = this.telegram;
+    if (typeof tgRefresh.refreshRequesterAfterChange === 'function') {
+      await tgRefresh.refreshRequesterAfterChange(assignment.id, previousEta).catch(() => undefined);
+    }
     const prevVehicleLabel = `${carReq.vehicle?.vehicleNo ?? ''}${carReq.vehicle?.brandModel ? ` (${carReq.vehicle.brandModel})` : ''}`.trim() || 'previous vehicle';
     // name the new driver in the requester's notification; the same row also
     // feeds the AMS-account bell mirror below (one lookup instead of two)

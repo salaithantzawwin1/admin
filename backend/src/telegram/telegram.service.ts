@@ -195,6 +195,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   etaRef?: {
     reportEta(assignmentId: string, minutesOrText: number | string, chatId: string, callbackId?: string): Promise<void>;
   };
+  /** Phase 6: CarsService.checkWindowConflicts for requester ETA extensions. */
+  windowConflictRef?: {
+    checkWindowConflicts(startDate: string, endDate: string): Promise<{ conflicts?: any[] }>;
+  };
   /** 🔧 Breakdown report executor (wired by CarsModule → CarsService.reportIssue). */
   issueRef?: {
     report(
@@ -503,6 +507,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         ).catch((err) => this.logger.warn(`requester delay failed: ${(err as Error).message}`));
         return;
       }
+      // Phase 6: Administration approves a wait beyond the 120-minute cap (+ reason)
+      if (u.callback_query.data.startsWith('rwcap:')) {
+        await this.handleAdminWaitCap(
+          u.callback_query.data,
+          String(u.callback_query.from.id),
+          u.callback_query.id,
+        ).catch((err) => this.logger.warn(`admin wait cap failed: ${(err as Error).message}`));
+        return;
+      }
       // 📅 /meeting form buttons (mtgf:*) — quick times / toggles / Submit; the
       // wired service owns the draft, and only the newest card may drive it
       if (u.callback_query.data.startsWith('mtgf:')) {
@@ -803,6 +816,41 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       this.pendingEtaCustom.delete(chatId); // any other slash command aborts the ETA entry
+    }
+    // Phase 6: an Administration wait-cap approval reason — next text IS the reason
+    if (this.pendingAdminWait.has(chatId)) {
+      const armed = this.pendingAdminWait.get(chatId)!;
+      if (text === '/cancel' || !text.startsWith('/')) {
+        this.pendingAdminWait.delete(chatId);
+        if (text !== '/cancel') {
+          await this.markInbound(rec?.id, 'REJECT_REASON');
+          const tpl = await this.driverTemplates();
+          try {
+            const res = await this.extendRequesterWaitByAdmin(
+              armed.assignmentId,
+              armed.minutes,
+              text,
+              { userId: armed.actorId, username: armed.username },
+            );
+            await this.call('sendMessage', {
+              chat_id: chatId,
+              text: fillTemplate(tpl.adminWaitExtendedText, {
+                doc: escapeHtml(res.docNumber),
+                minutes: armed.minutes,
+                until: fmtTime(res.until),
+                reason: escapeHtml(text),
+              }),
+              parse_mode: 'HTML',
+            }).catch(() => undefined);
+          } catch {
+            await this.call('sendMessage', { chat_id: chatId, text: tpl.errGeneric }).catch(() => undefined);
+          }
+        } else {
+          await this.markInbound(rec?.id, 'COMMAND');
+        }
+        return;
+      }
+      this.pendingAdminWait.delete(chatId); // another slash command aborts it
     }
     // an armed requester return-ETA entry — the next text IS the new return time
     if (this.pendingRequesterEta.has(chatId)) {
@@ -4944,46 +4992,205 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const plannedEnd = a.request.carRequest ? new Date(a.request.carRequest.endDate) : null;
     const eta = a.estimatedReturnAt ? new Date(a.estimatedReturnAt) : plannedEnd;
     const tpl = await this.driverTemplates();
-    return this.call('sendMessage', {
+    const sent = await this.call<{ message_id?: number }>('sendMessage', {
       chat_id: chatId,
-      text: [
-        fillTemplate(tpl.retaCardTitle, { doc: escapeHtml(a.request.docNumber) }),
-        a.request.carRequest?.destination ? `📍 ${escapeHtml(a.request.carRequest.destination)}` : '',
-        eta ? fillTemplate(tpl.retaCardEtaLine, { eta: fmtTime(eta) }) : '',
-        '',
-        fillTemplate(tpl.retaCardPrompt, {}),
-      ]
-        .filter(Boolean)
-        .join('\n'),
+      text: this.requesterCardText(tpl, a.request.docNumber, a.request.carRequest?.destination, eta, null, null),
       parse_mode: 'HTML',
       link_preview_options: { is_disabled: true },
-      reply_markup: {
-        inline_keyboard: [
-          [
-            { text: tpl.retaMinutes30, callback_data: `reta:30:${a.id}` },
-            { text: tpl.retaMinutes60, callback_data: `reta:60:${a.id}` },
-            { text: tpl.retaMinutes120, callback_data: `reta:120:${a.id}` },
-          ],
-          [{ text: tpl.etaCustomButton, callback_data: `retacustom:${a.id}` }],
-        ],
+      reply_markup: { inline_keyboard: this.requesterCardKeyboard(tpl, a.id) },
+    }).catch(() => null);
+    if (!sent) return false;
+    try {
+      await this.prisma.carAssignment.update({
+        where: { id: assignmentId },
+        data: {
+          requesterEtaCardSentAt: new Date(),
+          ...(sent.message_id ? { requesterCardMessageId: sent.message_id } : {}),
+        },
+      });
+      await syncLegForAssignment(this.prisma, assignmentId, {}).catch(() => undefined);
+    } catch {
+      /* card sent; stamp may retry on next call */
+    }
+    return true;
+  }
+
+  private requesterCardText(
+    tpl: DriverTemplates,
+    doc: string,
+    destination: string | null | undefined,
+    eta: Date | null,
+    vehicleNo: string | null,
+    driverName: string | null,
+  ): string {
+    return [
+      fillTemplate(tpl.retaCardTitle, { doc: escapeHtml(doc) }),
+      destination ? `📍 ${escapeHtml(destination)}` : '',
+      vehicleNo ? `🚗 ${escapeHtml(vehicleNo)}` : '',
+      driverName ? `👤 ${escapeHtml(driverName)}` : '',
+      eta ? fillTemplate(tpl.retaCardEtaLine, { eta: fmtTime(eta) }) : '',
+      '',
+      fillTemplate(tpl.retaCardPrompt, {}),
+    ].filter(Boolean).join('\n');
+  }
+
+  private requesterCardKeyboard(tpl: DriverTemplates, assignmentId: string, includeTwoHour = true): any[] {
+    return [
+      [
+        { text: tpl.retaMinutes30, callback_data: `reta:30:${assignmentId}` },
+        { text: tpl.retaMinutes60, callback_data: `reta:60:${assignmentId}` },
+        ...(includeTwoHour ? [{ text: tpl.retaMinutes120, callback_data: `reta:120:${assignmentId}` }] : []),
+      ],
+      [{ text: tpl.etaCustomButton, callback_data: `retacustom:${assignmentId}` }],
+    ];
+  }
+
+  /** Phase 6 (Q11): T-30 requester-only card (+30 / +1h / pick time). */
+  async sendRequesterT30Card(assignmentId: string): Promise<boolean> {
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { id: assignmentId },
+      select: {
+        id: true,
+        releasedAt: true,
+        driverBackAtOfficeAt: true,
+        estimatedReturnAt: true,
+        request: {
+          select: {
+            docNumber: true,
+            requester: { select: { telegramChatId: true } },
+            carRequest: { select: { destination: true, endDate: true } },
+          },
+        },
       },
-    })
-      .then((sent) => !!sent)
-      .then(async (ok) => {
-        if (ok) {
-          try {
-            await this.prisma.carAssignment.update({
-              where: { id: assignmentId },
-              data: { requesterEtaCardSentAt: new Date() },
-            });
-            await syncLegForAssignment(this.prisma, assignmentId, {}).catch(() => undefined);
-          } catch {
-            /* card sent; stamp may retry on next call */
-          }
-        }
-        return ok;
-      })
-      .catch(() => false);
+    });
+    const chatId = a?.request?.requester?.telegramChatId;
+    if (!a || !chatId || a.releasedAt || a.driverBackAtOfficeAt) return false;
+    const plannedEnd = a.request.carRequest ? new Date(a.request.carRequest.endDate) : null;
+    const eta = a.estimatedReturnAt ? new Date(a.estimatedReturnAt) : plannedEnd;
+    const tpl = await this.driverTemplates();
+    const sent = await this.call<{ message_id?: number }>('sendMessage', {
+      chat_id: chatId,
+      text: [
+        fillTemplate(tpl.requestT30Title, { doc: escapeHtml(a.request.docNumber) }),
+        a.request.carRequest?.destination ? `📍 ${escapeHtml(a.request.carRequest.destination)}` : '',
+        eta ? fillTemplate(tpl.requestT30Body, { eta: fmtTime(eta) }) : '',
+      ].filter(Boolean).join('\n'),
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+      reply_markup: { inline_keyboard: this.requesterCardKeyboard(tpl, a.id, false) },
+    }).catch(() => null);
+    if (!sent) return false;
+    if (sent.message_id) await this.rememberRequesterCard(assignmentId, sent.message_id);
+    return true;
+  }
+
+  /** Phase 6 (Q11): requester overdue card — doc, current ETA, extend buttons. */
+  async sendRequesterOverdueCard(assignmentId: string, etaInput?: Date | string | null): Promise<boolean> {
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { id: assignmentId },
+      select: {
+        id: true,
+        releasedAt: true,
+        driverBackAtOfficeAt: true,
+        estimatedReturnAt: true,
+        requesterDelayUntil: true,
+        request: {
+          select: {
+            docNumber: true,
+            requester: { select: { telegramChatId: true } },
+            carRequest: { select: { destination: true, endDate: true } },
+          },
+        },
+      },
+    });
+    const chatId = a?.request?.requester?.telegramChatId;
+    if (!a || !chatId || a.releasedAt || a.driverBackAtOfficeAt) return false;
+    const plannedEnd = a.request.carRequest ? new Date(a.request.carRequest.endDate) : null;
+    const eta = etaInput
+      ? new Date(etaInput)
+      : a.estimatedReturnAt ? new Date(a.estimatedReturnAt)
+        : a.requesterDelayUntil ? new Date(a.requesterDelayUntil)
+          : plannedEnd;
+    const mins = eta ? Math.max(0, Math.round((Date.now() - eta.getTime()) / 60_000)) : 0;
+    const tpl = await this.driverTemplates();
+    const sent = await this.call<{ message_id?: number }>('sendMessage', {
+      chat_id: chatId,
+      text: [
+        fillTemplate(tpl.requesterOverdueTitle, { doc: escapeHtml(a.request.docNumber) }),
+        a.request.carRequest?.destination ? `📍 ${escapeHtml(a.request.carRequest.destination)}` : '',
+        eta ? fillTemplate(tpl.requesterOverdueBody, { eta: fmtTime(eta), mins }) : '',
+      ].filter(Boolean).join('\n'),
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+      reply_markup: { inline_keyboard: this.requesterCardKeyboard(tpl, a.id) },
+    }).catch(() => null);
+    if (!sent) return false;
+    if (sent.message_id) await this.rememberRequesterCard(assignmentId, sent.message_id);
+    return true;
+  }
+
+  private async rememberRequesterCard(assignmentId: string, messageId: number): Promise<void> {
+    await this.prisma.carAssignment.update({
+      where: { id: assignmentId },
+      data: { requesterCardMessageId: messageId },
+    }).catch(() => undefined);
+  }
+
+  /**
+   * Phase 6: after Change vehicle/driver the ETA/wait is preserved. Send a fresh
+   * requester card when the ETA changed; when it did not change, refresh any
+   * tracked card in place instead of sending another message.
+   */
+  async refreshRequesterAfterChange(assignmentId: string, previousEta?: Date | string | null): Promise<boolean> {
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { id: assignmentId },
+      select: {
+        id: true,
+        releasedAt: true,
+        driverBackAtOfficeAt: true,
+        estimatedReturnAt: true,
+        requesterCardMessageId: true,
+        vehicle: { select: { vehicleNo: true } },
+        driver: { select: { name: true } },
+        request: {
+          select: {
+            docNumber: true,
+            requester: { select: { telegramChatId: true } },
+            carRequest: { select: { destination: true, endDate: true } },
+          },
+        },
+      },
+    });
+    const chatId = a?.request?.requester?.telegramChatId;
+    if (!a || !chatId || a.releasedAt || a.driverBackAtOfficeAt) return false;
+    const plannedEnd = a.request.carRequest ? new Date(a.request.carRequest.endDate) : null;
+    const eta = a.estimatedReturnAt ? new Date(a.estimatedReturnAt) : plannedEnd;
+    const prev = previousEta ? new Date(previousEta) : null;
+    const sameEta = (prev?.getTime() ?? null) === (a.estimatedReturnAt ? new Date(a.estimatedReturnAt).getTime() : null);
+    const tpl = await this.driverTemplates();
+    const text = this.requesterCardText(tpl, a.request.docNumber, a.request.carRequest?.destination, eta, a.vehicle?.vehicleNo ?? null, a.driver?.name ?? null);
+    const tracked = a.requesterCardMessageId ? { chatId, messageId: a.requesterCardMessageId } : null;
+    if (sameEta) {
+      if (!tracked) return false;
+      const ok = await this.call('editMessageText', {
+        chat_id: tracked.chatId,
+        message_id: tracked.messageId,
+        text,
+        parse_mode: 'HTML',
+        reply_markup: { inline_keyboard: this.requesterCardKeyboard(tpl, a.id) },
+      }).catch(() => null);
+      return !!ok;
+    }
+    const sent = await this.call<{ message_id?: number }>('sendMessage', {
+      chat_id: chatId,
+      text,
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+      reply_markup: { inline_keyboard: this.requesterCardKeyboard(tpl, a.id) },
+    }).catch(() => null);
+    if (!sent) return false;
+    if (sent.message_id) await this.rememberRequesterCard(assignmentId, sent.message_id);
+    return true;
   }
 
   private async notifyStage(
@@ -6277,6 +6484,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (msg.includes('released')) return tpl.delayErrReleased;
       if (msg.includes('closed')) return tpl.toastTripFinishedDelay;
       if (msg.includes('not arrived')) return tpl.delayErrNotArrived;
+      if (msg.includes('120 minutes') || msg.includes('administration')) return tpl.waitCapReachedText;
       return tpl.delayErrInvalid;
     }
     return tpl.errGeneric;
@@ -6480,6 +6688,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // pending until still ahead) resets the ask to now.
     const prevAsked = (a as { requesterDelayAskedAt?: Date | string | null }).requesterDelayAskedAt;
     const askedAt = stacking && prevAsked ? new Date(prevAsked) : now;
+    // Phase 6 (Q5): total wait across stacked taps is capped at 120 minutes.
+    // Refuse further requester taps; Administration can approve more with a reason.
+    const totalWaitMinutes = Math.round((until.getTime() - askedAt.getTime()) / 60_000);
+    if (totalWaitMinutes > 120) {
+      await this.notifyAdminWaitCap(a.id, a.request.id, a.request.docNumber, minutes).catch(() => undefined);
+      throw new BadRequestException(
+        'Total requester wait cannot exceed 120 minutes — Administration approval with a reason is required',
+      );
+    }
     const doc = a.request.docNumber;
     // PERSIST the wait — a chat message alone is forgettable: the Car Panel kept
     // showing the car free and the next trip could be dispatched into the
@@ -6554,6 +6771,193 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return { until, docNumber: doc, requesterName: who };
   }
 
+  /** Phase 6: notify Administration (bell + Telegram card with +15/+30/+60 approve buttons) when a requester tap hits the cap. */
+  private async notifyAdminWaitCap(assignmentId: string, requestId: string, docNumber: string, requestedMinutes: number): Promise<void> {
+    const tpl = await this.driverTemplates();
+    const adminIds = await this.permissions.usersWithPermissions(['cars.assign']).catch(() => [] as string[]);
+    if (!adminIds.length) return;
+    const title = fillTemplate(tpl.adminWaitCapTitle, { doc: docNumber });
+    const body = fillTemplate(tpl.adminWaitCapBody, { minutes: requestedMinutes, doc: docNumber });
+    await this.prisma.notification.createMany({
+      data: adminIds.map((userId) => ({
+        userId,
+        type: 'CAR_ETA_SET' as const,
+        title,
+        body,
+        link: `/requests/${requestId}`,
+        requestId,
+      })),
+    }).catch(() => undefined);
+    const findMany = (this.prisma.user as any)?.findMany;
+    const users: any[] = typeof findMany === 'function'
+      ? await findMany.call(this.prisma.user, {
+          where: { id: { in: adminIds } },
+          select: { id: true, telegramChatId: true },
+        }).catch(() => [])
+      : [];
+    for (const u of users) {
+      if (!u.telegramChatId) continue;
+      await this.call('sendMessage', {
+        chat_id: u.telegramChatId,
+        text: title + '\n' + body,
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[15, 30, 60].map((m) => ({
+            text: fillTemplate(tpl.adminWaitCapButton, { minutes: m }),
+            callback_data: `rwcap:${m}:${assignmentId}`,
+          }))],
+        },
+      }).catch(() => undefined);
+    }
+  }
+
+  /** Phase 6: Admin tapped an approval button — arm the next text as the mandatory reason. */
+  private async handleAdminWaitCap(data: string, fromChatId: string, callbackId: string): Promise<void> {
+    const tpl = await this.driverTemplates();
+    const [, minutesRaw, assignmentId] = data.split(':');
+    const minutes = Number(minutesRaw);
+    if (!assignmentId || !Number.isFinite(minutes) || minutes <= 0) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastInvalidRequest });
+      return;
+    }
+    const user = await this.prisma.user.findFirst({
+      where: { telegramChatId: fromChatId },
+      select: { id: true, username: true, fullName: true },
+    }).catch(() => null);
+    const adminIds = await this.permissions.usersWithPermissions(['cars.assign']).catch(() => [] as string[]);
+    if (!user || !adminIds.includes(user.id)) {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastNoPermission });
+      return;
+    }
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { id: assignmentId },
+      select: {
+        id: true,
+        releasedAt: true,
+        driverBackAtOfficeAt: true,
+        request: { select: { id: true, docNumber: true, status: true } },
+      },
+    }).catch(() => null);
+    if (!a || a.releasedAt || a.driverBackAtOfficeAt || a.request?.status !== 'IN_PROGRESS') {
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastTripFinishedDelay });
+      return;
+    }
+    this.pendingAdminWait.set(fromChatId, {
+      assignmentId,
+      minutes,
+      actorId: user.id,
+      username: user.username ?? user.fullName ?? 'admin',
+      at: Date.now(),
+    });
+    setTimeout(() => this.pendingAdminWait.delete(fromChatId), 10 * 60_000).unref?.();
+    await this.call('sendMessage', {
+      chat_id: fromChatId,
+      text: fillTemplate(tpl.adminWaitReasonPrompt, { doc: a.request.docNumber, minutes }),
+      parse_mode: 'HTML',
+    }).catch(() => undefined);
+    await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: tpl.toastEnterTime });
+  }
+
+  /**
+   * Phase 6 (Q5): Administration approval path for the 120-minute requester wait
+   * cap. Mandatory reason + audit; extends the pending wait beyond the cap and
+   * tells the driver, requester and Administration.
+   */
+  async extendRequesterWaitByAdmin(
+    requestId: string,
+    minutes: number,
+    reason: string,
+    actor: { userId: string; username: string },
+  ): Promise<{ until: Date; docNumber: string; minutes: number }> {
+    const tpl = await this.driverTemplates();
+    const note = typeof reason === 'string' ? reason.trim() : '';
+    if (!note) throw new BadRequestException('reason is required to extend the requester wait');
+    if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 480) {
+      throw new BadRequestException('An Administration wait extension must be between 1 and 480 minutes');
+    }
+    const a = await this.prisma.carAssignment.findUnique({
+      where: { requestId },
+      include: {
+        driver: { select: { id: true, name: true, telegramChatId: true } },
+        request: {
+          select: {
+            id: true,
+            docNumber: true,
+            status: true,
+            requesterId: true,
+            requester: { select: { fullName: true, telegramChatId: true } },
+          },
+        },
+      },
+    });
+    if (!a) throw new NotFoundException('This request has no car assignment');
+    if (a.releasedAt || a.driverBackAtOfficeAt || a.request.status !== 'IN_PROGRESS') {
+      throw new BadRequestException('The trip is already closed — the requester wait can no longer be extended');
+    }
+    if (!a.driverArrivedAt) {
+      throw new BadRequestException('The car has not arrived yet — a wait can only be extended once the driver is there');
+    }
+    const now = new Date();
+    const currentWait = a.requesterDelayUntil ? new Date(a.requesterDelayUntil) : null;
+    const base = currentWait && currentWait > now ? currentWait : now;
+    const until = new Date(base.getTime() + minutes * 60_000);
+    const prevAsked = (a as { requesterDelayAskedAt?: Date | string | null }).requesterDelayAskedAt;
+    const askedAt = prevAsked ? new Date(prevAsked) : now;
+    const previousUntil = currentWait;
+    await this.prisma.carAssignment.update({
+      where: { id: a.id },
+      data: { requesterDelayUntil: until, requesterDelayMinutes: Math.round((until.getTime() - askedAt.getTime()) / 60_000), requesterDelayAskedAt: askedAt },
+    });
+    await syncLegForAssignment(this.prisma, a.id, { changeType: 'REQUESTER_DELAY_ADMIN_EXTEND' }).catch(() => undefined);
+    const doc = a.request.docNumber;
+    const who = a.request.requester.fullName;
+    if (a.driver?.telegramChatId) {
+      await this.call('sendMessage', {
+        chat_id: a.driver.telegramChatId,
+        text:
+          fillTemplate(tpl.delayDriverTitle, { minutes, doc: escapeHtml(doc) }) + '\n' +
+          fillTemplate(tpl.delayDriverBody, { who: escapeHtml(who), until: fmtTime(until) }),
+        parse_mode: 'HTML',
+      }).catch(() => undefined);
+      await this.sendAssignment(a.id, true).catch(() => undefined);
+    }
+    if (a.request.requester?.telegramChatId) {
+      await this.call('sendMessage', {
+        chat_id: a.request.requester.telegramChatId,
+        text: fillTemplate(tpl.requesterDelayConfirmText, { doc: escapeHtml(doc), minutes, until: fmtTime(until) }),
+        parse_mode: 'HTML',
+      }).catch(() => undefined);
+    }
+    const adminIds = await this.permissions.usersWithPermissions(['cars.assign']).catch(() => [] as string[]);
+    if (adminIds.length) {
+      await this.prisma.notification.createMany({
+        data: adminIds.map((userId) => ({
+          userId,
+          type: 'CAR_ETA_SET' as const,
+          title: fillTemplate(tpl.etaLateTitle, { minutes, doc }),
+          body: `${note} (until ${fmtTime(until)}).`,
+          link: `/requests/${a.request.id}`,
+          requestId: a.request.id,
+        })),
+      }).catch(() => undefined);
+    }
+    await this.audit.log({
+      action: 'CAR_REQUESTER_WAIT_ADMIN_EXTENDED',
+      module: 'CARS',
+      recordId: a.request.id,
+      username: actor.username,
+      oldValue: { requesterDelayUntil: previousUntil },
+      newValue: { minutes, until: until.toISOString(), reason: note, docNumber: doc },
+    });
+    try {
+      this.events?.publish?.('assignment.updated', { requestId: a.request.id });
+      this.events?.publish?.('request.updated', { requestId: a.request.id });
+    } catch {
+      /* SSE push is best-effort */
+    }
+    return { until, docNumber: doc, minutes };
+  }
+
   /**
    * ⏰ "The car will come back later" — the REQUESTER's own return ETA, from the
    * web (POST /cars/requests/:id/requester-eta) and from their Telegram trip card
@@ -6571,8 +6975,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     data: { minutes?: number; eta?: string },
     actor: { userId: string; username: string },
     source: 'web' | 'telegram',
+    opts?: { adminConfirm?: boolean; reason?: string },
   ): Promise<{ estimatedReturnAt: Date; docNumber: string; requesterName: string }> {
     const tpl = await this.driverTemplates();
+    const adminReason = typeof opts?.reason === 'string' ? opts.reason.trim() : '';
+    if (opts?.adminConfirm && !adminReason) {
+      throw new BadRequestException('reason is required to confirm a clashing return ETA');
+    }
     const a = await this.prisma.carAssignment.findUnique({
       where: { requestId },
       include: {
@@ -6592,8 +7001,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     });
     if (!a || !a.request) throw new NotFoundException('This request has no car assignment');
     // who may speak for the trip: the requester, and nobody else (an admin edit
-    // of the ETA goes through the cars.assign endpoint, not this one)
-    if (a.request.requesterId !== actor.userId) {
+    // of the ETA goes through the cars.assign endpoint, or the guarded clash-confirm
+    // endpoint which passes adminConfirm: true)
+    if (!opts?.adminConfirm && a.request.requesterId !== actor.userId) {
       throw new ForbiddenException('Only the requester can change this trip’s return ETA');
     }
     if (a.releasedAt || a.driverBackAtOfficeAt || a.request.status !== 'IN_PROGRESS') {
@@ -6665,7 +7075,23 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         }
       }
     }
-    if (nextClash) {
+    // Phase 6 (Q5/Q11): also run the shared checkWindowConflicts preview so a
+    // booking-window clash (even without a matching active assignment row) is
+    // caught; the requester cannot bypass it, Administration must confirm.
+    if (this.windowConflictRef?.checkWindowConflicts) {
+      const conflicts = await this.windowConflictRef
+        .checkWindowConflicts(now.toISOString(), eta.toISOString())
+        .then((r) => r?.conflicts ?? [])
+        .catch(() => [] as any[]);
+      const ownDoc = a.request.docNumber;
+      for (const c of conflicts) {
+        const doc = c?.request?.docNumber ?? c?.requestId ?? null;
+        if (!doc || doc === ownDoc || String(c?.requestId ?? '').startsWith('BLOCKED')) continue;
+        nextClash = nextClash ?? String(doc);
+        break;
+      }
+    }
+    if (nextClash && !opts?.adminConfirm) {
       const adminIds = await this.permissions.usersWithPermissions(['cars.assign']).catch(() => [] as string[]);
       if (adminIds.length) {
         await this.prisma.notification
@@ -6674,7 +7100,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
               userId,
               type: 'CAR_ETA_SET' as const,
               title: fillTemplate(tpl.etaMovedTitle, { doc: a.request!.docNumber }),
-              body: `Requester asked to extend until ${fmtTime(eta)}, but the car/driver is booked next (${nextClash}). Adjust the next trip first.`,
+              body: `Requester asked to extend until ${fmtTime(eta)}, but it clashes with (${nextClash}). Administration must confirm (POST requester-eta/confirm-clash) with a reason.`,
               link: `/requests/${a.request!.id}`,
               requestId: a.request!.id,
             })),
@@ -6682,7 +7108,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           .catch(() => undefined);
       }
       throw new ConflictException(
-        `The return ETA would overlap the next trip (${nextClash}) — Administration must adjust it first`,
+        `The return ETA would overlap the next trip (${nextClash}) — Administration must confirm it first`,
       );
     }
     await this.prisma.carAssignment.update({ where: { id: a.id }, data: { estimatedReturnAt: eta } });
@@ -6732,7 +7158,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       recordId: a.request.id,
       username: actor.username,
       oldValue: { estimatedReturnAt: previous, plan: planned },
-      newValue: { estimatedReturnAt: until.toISOString(), minutes: data.minutes ?? null, source, docNumber: doc },
+      newValue: {
+        estimatedReturnAt: until.toISOString(),
+        minutes: data.minutes ?? null,
+        source,
+        docNumber: doc,
+        ...(nextClash && opts?.adminConfirm ? { adminConfirmedClash: nextClash, reason: adminReason } : {}),
+      },
     });
     try {
       this.events?.publish?.('assignment.updated', { requestId: a.request.id });
@@ -7012,6 +7444,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private pendingHandover = new Map<string, HandoverDraft>();
   /** chats waiting to type a new return ETA for their own trip (reta custom) */
   private pendingRequesterEta = new Map<string, { assignmentId: string; at: number }>();
+  /** Admin wait-cap approval: next text from this admin chat is the reason. */
+  private pendingAdminWait = new Map<string, { assignmentId: string; minutes: number; actorId: string; username: string; at: number }>();
   /** How long an armed odometer capture waits for the kilo (see armOdo). */
   private static readonly ODO_TTL_MS = 3 * 60 * 60_000;
   /** 🛣️ odometer capture armed for this chat: waiting for the photo, then the kilo. */

@@ -1079,6 +1079,81 @@ export class TripRemindersService {
   }
 
   /**
+   * Phase 6 (Q11): T-30 requester-only card. The requester gets a Telegram card
+   * with +30 / +1h / pick-time buttons 30 minutes before the effective end;
+   * the driver keeps the existing T-15 reminder only. Idempotent per assignment
+   * + effective end (so an extended ETA earns a fresh T-30 card once).
+   */
+  @Cron('0 */15 * * * *')
+  async requesterT30Nudge() {
+    const ntpl = await resolveDriverTemplates(this.telegram);
+    try {
+      const now = new Date();
+      const soon = new Date(now.getTime() + 30 * 60 * 1000);
+      const ending = await this.prisma.carAssignment.findMany({
+        where: {
+          releasedAt: null,
+          driverBackAtOfficeAt: null,
+          request: { status: 'IN_PROGRESS' },
+          OR: [
+            { request: { carRequest: { endDate: { lte: soon } } } },
+            { estimatedReturnAt: { lte: soon } },
+            { requesterDelayUntil: { lte: soon } },
+          ],
+        },
+        include: {
+          request: {
+            select: {
+              id: true,
+              docNumber: true,
+              requesterId: true,
+              carRequest: { select: { endDate: true } },
+              requester: { select: { fullName: true, telegramChatId: true } },
+            },
+          },
+        },
+      });
+      let sent = 0;
+      for (const a of ending) {
+        let end: Date | null = a.request.carRequest?.endDate ? new Date(a.request.carRequest.endDate) : null;
+        for (const extra of [a.estimatedReturnAt, a.requesterDelayUntil]) {
+          const t = extra ? new Date(extra) : null;
+          if (t && (!end || t > end)) end = t;
+        }
+        if (!end || end.getTime() <= now.getTime() || end.getTime() > soon.getTime()) continue;
+        const key = `REQUESTER_T30:${a.request.id}:${end.toISOString()}`;
+        const findFirst = (this.prisma.notification as any)?.findFirst;
+        const already = typeof findFirst === 'function'
+          ? await findFirst.call(this.prisma.notification, {
+              where: { type: 'WINDOW_ENDING' as never, requestId: a.request.id, dedupeKey: key },
+              select: { id: true },
+            }).catch(() => null)
+          : null;
+        if (already) continue;
+        const tg: any = this.telegram;
+        if (a.request.requester?.telegramChatId && typeof tg.sendRequesterT30Card === 'function') {
+          await tg.sendRequesterT30Card(a.id).catch(() => false);
+        }
+        await this.prisma.notification.create({
+          data: {
+            userId: a.request.requesterId,
+            type: 'WINDOW_ENDING' as never,
+            title: fillTemplate(ntpl.requestT30Title, { doc: a.request.docNumber }),
+            body: fillTemplate(ntpl.requestT30Body, { eta: yangonClock(end) }),
+            link: `/requests/${a.request.id}`,
+            requestId: a.request.id,
+            dedupeKey: key,
+          },
+        }).catch(() => undefined);
+        sent++;
+      }
+      if (sent > 0) this.logger.log(`requester T-30 card sent for ${sent} assignment(s)`);
+    } catch (e) {
+      this.logger.warn(`requesterT30Nudge failed: ${(e as Error).message}`);
+    }
+  }
+
+  /**
    * Odometer follow-up: a trip whose stage was tapped but whose car kilo was
    * never recorded has no distance, so the month's total silently loses it.
    * Nudge Administration (cars.assign holders) at most once a day per
@@ -1638,7 +1713,15 @@ export class TripRemindersService {
         include: {
           driver: { select: { name: true, telegramChatId: true } },
           vehicle: { select: { vehicleNo: true } },
-          request: { select: { docNumber: true, carRequest: { select: { endDate: true } } } },
+          request: {
+            select: {
+              id: true,
+              docNumber: true,
+              requesterId: true,
+              carRequest: { select: { endDate: true } },
+              requester: { select: { fullName: true, telegramChatId: true } },
+            },
+          },
           // held rows carry no trip (or NOT_STARTED); a STARTED trip keeps the
           // original immediate alert and must not also get the manual-close one
           trip: { select: { status: true } },
@@ -1655,6 +1738,40 @@ export class TripRemindersService {
         if (!ended) continue; // the query always yields one; nothing to measure without it
         const overMins = Math.round((now.getTime() - ended.getTime()) / 60000);
         const when = yangonShort(ended);
+
+        // 0) Phase 6 (Q11): requester overdue cadence — first at ETA+15, then
+        //    every 60 min until Back/complete. Driver/Admin cadence below is
+        //    unchanged. Keyed by assignment + effective ETA + slot, so an
+        //    extended ETA starts a fresh cadence and the same slot never repeats.
+        const requesterId = (a.request as any).requesterId as string | undefined;
+        if (overMins >= 15 && requesterId) {
+          const slot = overMins < 75 ? 0 : Math.floor((overMins - 15) / 60);
+          const key = `REQUESTER_OVERDUE:${a.requestId}:${ended.toISOString()}:${slot}`;
+          const findFirst = (this.prisma.notification as any)?.findFirst;
+          const already = typeof findFirst === 'function'
+            ? await findFirst.call(this.prisma.notification, {
+                where: { type: 'WINDOW_ENDING' as never, requestId: a.requestId, dedupeKey: key },
+                select: { id: true },
+              }).catch(() => null)
+            : null;
+          if (!already) {
+            const tg: any = this.telegram;
+            if ((a.request as any).requester?.telegramChatId && typeof tg.sendRequesterOverdueCard === 'function') {
+              await tg.sendRequesterOverdueCard(a.id, ended).catch(() => false);
+            }
+            await this.prisma.notification.create({
+              data: {
+                userId: requesterId,
+                type: 'WINDOW_ENDING' as never,
+                title: fillTemplate(ntpl.requesterOverdueTitle, { doc: a.request.docNumber }),
+                body: fillTemplate(ntpl.requesterOverdueBody, { eta: when, mins: overMins }),
+                link: `/requests/${a.requestId}`,
+                requestId: a.requestId,
+                dedupeKey: key,
+              },
+            }).catch(() => undefined);
+          }
+        }
 
         // 1) driver nudge on Telegram — the first 24 h only; past that the ride is
         //    an Administration problem (manual close), and hourly pings only teach

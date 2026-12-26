@@ -70,6 +70,10 @@ export class CarsModule implements OnModuleInit, OnApplicationBootstrap {
     this.telegram.odoRef = {
       capture: (assignmentId, data, actor) => this.cars.captureOdometer(assignmentId, data, data.photo, actor),
     };
+    // Phase 6: requester ETA extensions run the shared window-clash check.
+    this.telegram.windowConflictRef = {
+      checkWindowConflicts: (startDate, endDate) => this.cars.checkWindowConflicts(startDate, endDate),
+    };
     // 🔧 driver's Report Issue button on the Telegram card → waiting replacement
     this.telegram.issueRef = {
       report: (requestId, reason, actor, details) => this.cars.reportIssue(requestId, { reason, ...(details ?? {}) }, actor),

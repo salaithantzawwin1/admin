@@ -680,6 +680,10 @@ export function CarPanel({
   // ⏰ requester's own return-ETA move (web twin of the Telegram reta buttons)
   const [reqEtaBusy, setReqEtaBusy] = useState(false);
   const [reqEtaMinutes, setReqEtaMinutes] = useState('30');
+  // Phase 6: Administration extends the requester wait past the 120-min cap (reason required, audited)
+  const [adminWaitBusy, setAdminWaitBusy] = useState(false);
+  const [adminWaitMinutes, setAdminWaitMinutes] = useState('30');
+  const [adminWaitReason, setAdminWaitReason] = useState('');
   // requester corrections (destination / passengers / pickup …) while the request
   // is still awaiting approval — the create flow submits immediately, so this is
   // the only moment a request can actually be corrected
@@ -786,6 +790,25 @@ export function CarPanel({
     if (ok) toast(`Driver & Administration told — waiting ${minutes} more minutes`);
     setDelayBusy(false);
   };
+  const extendRequesterWait = async () => {
+    const reason = adminWaitReason.trim();
+    const minutes = Number(adminWaitMinutes);
+    if (!reason) { toast('Reason is required'); return; }
+    if (!Number.isFinite(minutes) || minutes <= 0) { toast('Minutes must be greater than 0'); return; }
+    setAdminWaitBusy(true);
+    const ok = await act(() =>
+      api(`/cars/requests/${requestId}/requester-wait/extend`, {
+        method: 'POST',
+        body: { minutes, reason },
+      }),
+    );
+    if (ok) {
+      toast('Requester wait extended — driver & requester notified');
+      setAdminWaitReason('');
+      load();
+    }
+    setAdminWaitBusy(false);
+  };
 
   const resolveNoShow = async (action: 'WAIT' | 'END', note?: string): Promise<boolean> => {
     setNoShowBusy(true);
@@ -879,6 +902,8 @@ export function CarPanel({
   // (car on the road) — the server re-checks owner, IN_PROGRESS, STARTED and
   // extend-only in applyRequesterEta(). The current ETA shown is the row's own.
   const canReportReturnEta = isOwner && status === 'IN_PROGRESS' && trip?.status === 'STARTED' && !!liveAssignment && !assignment?.driverBackAtOfficeAt;
+  // Phase 6 — Administration can extend the requester wait past the 120-minute cap with a reason.
+  const canExtendRequesterWait = canAssign && status === 'IN_PROGRESS' && !!liveAssignment?.driverArrivedAt && !liveAssignment?.driverBackAtOfficeAt;
   const reportReturnEta = async (minutes: number) => {
     setReqEtaBusy(true);
     const ok = await act(() =>
@@ -1269,6 +1294,45 @@ export function CarPanel({
             The driver is told to wait and Administration is notified. Only you (the requester) can report this while the
             trip runs; choosing again replaces the previous wait.
           </p>
+        </div>
+      )}
+
+      {/* Phase 6 — Administration approval path for the 120-minute requester wait cap */}
+      {canExtendRequesterWait && (
+        <div className="mb-4 rounded-lg border border-red-200 bg-red-50/60 px-3 py-2 text-sm">
+          <div className="font-medium text-red-900">⏰ Requester wait — Administration approval</div>
+          <p className="mt-1 text-[11px] text-red-700/80">
+            Requester taps above the 120-minute total cap are refused. Add more wait time here with a reason;
+            every extension is written to the audit trail and notifies the driver and requester.
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <Input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={480}
+              value={adminWaitMinutes}
+              onChange={(e) => setAdminWaitMinutes(e.target.value)}
+              className="!h-9 !w-24 !py-1.5 !text-[13px]"
+              aria-label="Extra requester wait minutes"
+            />
+            <span className="text-xs text-gray-500">min</span>
+            <Input
+              value={adminWaitReason}
+              onChange={(e) => setAdminWaitReason(e.target.value)}
+              className="!h-9 !w-64 !py-1.5 !text-[13px]"
+              placeholder="Reason (required)"
+              aria-label="Reason for extending the requester wait"
+            />
+            <Button
+              variant="ghost"
+              className="!h-9 shrink-0 whitespace-nowrap px-3.5 !text-[13px] font-medium"
+              disabled={adminWaitBusy || !adminWaitReason.trim()}
+              onClick={() => void extendRequesterWait()}
+            >
+              Extend wait
+            </Button>
+          </div>
         </div>
       )}
 

@@ -1875,6 +1875,9 @@ model CarAssignment {
   requesterReadyAt      DateTime?
   /// When the requester's return-ETA card was sent (persisted for the same reason).
   requesterEtaCardSentAt DateTime?
+  /// Last requester card message id — persisted so a no-ETA-change refresh can
+  /// edit the card in place after a deploy/restart (not only in one process).
+  requesterCardMessageId Int?
   /// Odometer captured at the driver's "Ready" tap (car leaving the office):
   /// the photo of the dashboard is the evidence, the number is what the
   /// per-trip usage (endOdoKm - startOdoKm) and the monthly vehicle total are

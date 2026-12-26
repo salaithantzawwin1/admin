@@ -287,6 +287,16 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) tripExpiredMirrorBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) windowEndingRequesterTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) windowEndingRequesterBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) requestT30Title?: string;
+  @IsOptional() @IsString() @MaxLength(2000) requestT30Body?: string;
+  @IsOptional() @IsString() @MaxLength(2000) requesterOverdueTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) requesterOverdueBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) waitCapReachedText?: string;
+  @IsOptional() @IsString() @MaxLength(2000) adminWaitCapTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) adminWaitCapBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) adminWaitCapButton?: string;
+  @IsOptional() @IsString() @MaxLength(2000) adminWaitReasonPrompt?: string;
+  @IsOptional() @IsString() @MaxLength(2000) adminWaitExtendedText?: string;
   @IsOptional() @IsString() @MaxLength(2000) reminderWindowEndingDriver?: string;
   @IsOptional() @IsString() @MaxLength(2000) reminderWindowEndingDriverTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) reminderWindowEndingDriverBody?: string;

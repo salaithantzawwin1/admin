@@ -188,6 +188,9 @@ const SUITES = [
   'phase45-replacement',
   // Plan §15 Phase 4–5 H5 — janitor exemption for WAITING_HANDOVER / WAITING_REPLACEMENT.
   'phase45-janitor-exemption',
+  // Plan Phase 6 — T-30 requester card, requester overdue cadence, 120-min wait cap,
+  // post-change ETA card, extend clash check / Admin confirm (fake clock).
+  'phase6-reminders-eta',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —
