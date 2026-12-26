@@ -175,10 +175,12 @@ function telegramHarness(row: Row = assignmentRow(), opts: { adminIds?: string[]
   const audits: Row[] = [];
   const notes: Row[] = [];
   const writes: Row[] = [];
+  const findUniqueWheres: Row[] = [];
   const prisma: any = {
     carAssignment: {
       findFirst: async () => row,
       findUnique: async ({ where }: any) => {
+        findUniqueWheres.push(where ?? {});
         if (where?.id && where.id !== row.id) return null;
         if (where?.requestId && where.requestId !== row.requestId) return null;
         return row;
@@ -215,7 +217,7 @@ function telegramHarness(row: Row = assignmentRow(), opts: { adminIds?: string[]
   svc.windowConflictRef = {
     checkWindowConflicts: async () => ({ conflicts: opts.conflicts ?? [] }),
   };
-  return { svc, calls, audits, notes, writes, row, prisma };
+  return { svc, calls, audits, notes, writes, findUniqueWheres, row, prisma };
 }
 
 const OWNER = { userId: 'rq-1', username: 'dawhla' };
@@ -405,6 +407,55 @@ const OWNER = { userId: 'rq-1', username: 'dawhla' };
     });
     const audit = h.audits.find((a) => a.action === 'CAR_REQUESTER_WAIT_ADMIN_EXTENDED');
     assert(audit && audit.newValue.reason === 'Traffic jam' && audit.username === 'admin', 'reason audited');
+    assert.strictEqual(new Date(row.requesterDelayUntil).getTime(), nowMs + 150 * MIN, 'wait extended by 30');
+  });
+
+  await test('regression: Admin wait-cap callback resolves assignment id to request id (no ID mismatch)', async () => {
+    setClock(RealDate.parse('2026-12-27T03:00:00Z'));
+    const row = assignmentRow({
+      driverArrivedAt: at(-10),
+      requesterDelayUntil: at(120),
+      requesterDelayAskedAt: new Date(nowMs),
+      requesterDelayMinutes: 120,
+    });
+    assert.notStrictEqual(ASSIGN, row.requestId, 'fixture keeps assignment id and request document id distinct');
+    const h = telegramHarness(row, { adminIds: ['adm-1'] });
+    await assert.rejects(
+      () => h.svc.applyRequesterDelay('r-p6', 15, OWNER, 'web'),
+      /120 minutes|Administration/i,
+    );
+    const adminCard = h.calls.find((c) => c.method === 'sendMessage' && String(c.chat_id) === '7777');
+    const datas = adminCard.reply_markup.inline_keyboard.flat().map((b: Row) => b.callback_data);
+    assert(datas.includes(`rwcap:30:${ASSIGN}`), 'callback data carries assignment id');
+    h.findUniqueWheres.length = 0; // inspect only the callback lookup + reason extension
+    await dispatchUpdate(h.svc, {
+      update_id: 101,
+      callback_query: {
+        id: 'cb-rwcap-regression',
+        data: `rwcap:30:${ASSIGN}`,
+        from: { id: 7777 },
+        message: { message_id: 900, chat: { id: 7777 } },
+      },
+    });
+    assert(
+      h.findUniqueWheres.some((w) => w.id === ASSIGN && !w.requestId),
+      'callback lookup reads the assignment by id (assignment id is a real assignment id)',
+    );
+    h.findUniqueWheres.length = 0;
+    await dispatchUpdate(h.svc, {
+      update_id: 102,
+      message: { message_id: 904, chat: { id: 7777 }, from: { id: 7777 }, text: 'Collision on road' },
+    });
+    assert(
+      h.findUniqueWheres.some((w) => w.requestId === 'r-p6' && !w.id),
+      'reason extension resolves the request document id (r-p6), not the assignment id',
+    );
+    assert(
+      !h.findUniqueWheres.some((w) => w.requestId === ASSIGN),
+      'assignment id is never passed as requestId (mock does not hide the ID mismatch)',
+    );
+    const audit = h.audits.find((a) => a.action === 'CAR_REQUESTER_WAIT_ADMIN_EXTENDED');
+    assert(audit && audit.newValue.reason === 'Collision on road', 'extension succeeded and audited with the reason');
     assert.strictEqual(new Date(row.requesterDelayUntil).getTime(), nowMs + 150 * MIN, 'wait extended by 30');
   });
 
