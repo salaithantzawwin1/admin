@@ -2947,7 +2947,9 @@ export class CarsService {
         throw new BadRequestException('After departure only the driver can change — keep the same vehicle and pick a new driver for the handover');
       }
       handoverMode = 'WAITING_HANDOVER';
-    } else if (hasStartOdo || (assignment as any).driverArrivedAt != null || assignment.trip?.status === 'STARTED') {
+    } else if (hasStartOdo && assignment.trip) {
+      // C3 only applies to a mirrored trip with its start odometer; a legacy
+      // held ride without a trip row stays on the return-km close path.
       if (vehicleChanged || !driverChanged || !data.driverId) {
         throw new BadRequestException('Start odometer is recorded — only a new driver can take over the same vehicle');
       }

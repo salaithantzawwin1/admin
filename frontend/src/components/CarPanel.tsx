@@ -1949,7 +1949,7 @@ export function CarPanel({
           )}
           {!pendingReadyCanClear && rideOutNeedsReturnKm && (
             <p className="text-xs text-amber-700 mt-2">
-              Ride is still out — only the same vehicle + a new driver can change (Take Over / Hand Over); otherwise close it with the return km.
+              Ride is still out — only the same vehicle + a new driver can change (Take Over / Hand Over); otherwise close it with the return km instead of changing the car or driver.
             </p>
           )}
           <p className="text-xs text-gray-400 mt-1.5">
