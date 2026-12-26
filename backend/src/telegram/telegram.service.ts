@@ -175,6 +175,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   etaRef?: {
     reportEta(assignmentId: string, minutesOrText: number | string, chatId: string, callbackId?: string): Promise<void>;
   };
+  /** 🔧 Breakdown report executor (wired by CarsModule → CarsService.reportIssue). */
+  issueRef?: {
+    report(
+      requestId: string,
+      reason: string,
+      location: string | null,
+      actor: { userId: string; username: string },
+    ): Promise<{ assignmentId?: string }>;
+  };
   /** 🛣️ Odometer capture executor (wired by CarsModule → CarsService.captureOdometer). */
   odoRef?: {
     capture(
@@ -1707,6 +1716,30 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         callback_query_id: callbackId,
         text: (await this.driverTemplates()).toastStaleMessage,
       });
+      return;
+    }
+    // Phase 5 — driver reports a breakdown after departure → WAITING_REPLACEMENT.
+    if (action === 'issue') {
+      if ((assignment as any).issueReportedAt) {
+        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastAlreadyDone });
+        return;
+      }
+      if (!this.issueRef) {
+        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'Issue handler not ready' });
+        return;
+      }
+      try {
+        const res = await this.issueRef.report(
+          assignment.requestId,
+          'Reported by driver on Telegram',
+          null,
+          { userId: assignment.driver?.id ?? '', username: assignment.driver?.name ?? 'driver' },
+        );
+        if (res?.assignmentId) await this.sendAssignment(res.assignmentId, true).catch(() => undefined);
+        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: '🔧 Issue reported — Administration will assign a replacement' });
+      } catch (e) {
+        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (e as Error).message || 'Could not report issue' });
+      }
       return;
     }
     // Phase 3D runtime next-trip guard: Ready/Back/Depart (including old or
@@ -4698,6 +4731,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       driverBackAtOfficeAt?: Date | null;
       requesterDelayUntil?: Date | null;
       requesterArrivedAt?: Date | null;
+      issueReportedAt?: Date | null;
     },
     assignmentId: string,
     sharedCtx?: { sharedTripId: string | null },
@@ -4714,6 +4748,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       btn(!!a.departedAt, t.btnDepart, 'depart'),
       btn(!!a.driverBackAtOfficeAt, t.btnBackAtOffice, 'returned'),
     ]];
+    // 🔧 Report Issue — offered once the car has departed and before Back at Office.
+    if (a.departedAt && !a.driverBackAtOfficeAt && !a.issueReportedAt) {
+      rows.push([{ text: '🔧 Report Issue', callback_data: `issue:${assignmentId}` }]);
+    }
     // ⏰ Delay — running late? report the new expected return time. Quick options
     // (+30 မိနစ် / +1 နာရီ / +3 နာရီ) arm a one-tap report; AMS + the requester
     // are notified and the car stays blocked until the ETA (or Back at Office).

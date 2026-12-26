@@ -70,6 +70,10 @@ export class CarsModule implements OnModuleInit, OnApplicationBootstrap {
     this.telegram.odoRef = {
       capture: (assignmentId, data, actor) => this.cars.captureOdometer(assignmentId, data, data.photo, actor),
     };
+    // 🔧 driver's Report Issue button on the Telegram card → waiting replacement
+    this.telegram.issueRef = {
+      report: (requestId, reason, location, actor) => this.cars.reportIssue(requestId, { reason, location: location ?? undefined }, actor),
+    };
     // 🛣️ OCR shadow read (docs/ODOMETER_OCR_PLAN.md): every photo the bot keeps is
     // handed to the reader, which only stores what it saw. Nothing downstream
     // depends on it — no key, no internet or a provider outage changes nothing.

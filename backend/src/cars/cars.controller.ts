@@ -431,6 +431,25 @@ export class CarsController {
     return this.cars.changeImpact(requestId, { vehicleId: vehicleId || undefined, driverId });
   }
 
+  /** Phase 5 — driver reports a breakdown after departure (waiting replacement). */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Post('requests/:requestId/report-issue')
+  reportIssue(@Req() req, @Param('requestId') requestId: string, @Body() body: { reason?: string; location?: string }) {
+    return this.cars.reportIssue(requestId, { reason: body?.reason, location: body?.location }, this.actor(req));
+  }
+
+  /** Phase 5 — Administration assigns a replacement car after a reported issue. */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Post('requests/:requestId/assign-replacement')
+  assignReplacement(@Req() req, @Param('requestId') requestId: string, @Body() body: { vehicleId?: string; driverId?: string; reason?: string }) {
+    if (!body?.vehicleId) throw new BadRequestException('vehicleId is required');
+    return this.cars.assignReplacement(requestId, {
+      vehicleId: body.vehicleId,
+      driverId: body.driverId || undefined,
+      reason: body.reason,
+    }, this.actor(req));
+  }
+
   /** Q7 — Administration closes a request with no replacement car as INCOMPLETE. */
   @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
   @Post('requests/:requestId/incomplete')

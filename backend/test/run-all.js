@@ -185,6 +185,7 @@ const SUITES = [
   'car-change-reason',
   // Plan §15 Phase 4–5 start (Q7/Q9/Q12) — shared-split confirm, INCOMPLETE close, cancel-after-depart, change impact.
   'phase45-handover',
+  'phase45-replacement',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —

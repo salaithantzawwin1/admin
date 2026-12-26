@@ -196,14 +196,6 @@ function buildImpactMock() {
     clashCalls.push({ driverId, window, opts });
     return { request: { docNumber: 'CAR-202612-0201' }, startDate: new Date('2026-12-28T07:00:00Z'), endDate: new Date('2026-12-28T10:00:00Z') };
   };
-  svc.checkWindowConflicts = async () => ({
-    conflicts: [
-      { request: { docNumber: 'CAR-202612-0200' }, startDate: new Date('2026-12-28T02:00:00Z'), endDate: new Date('2026-12-28T08:00:00Z') },
-      { request: { docNumber: 'CAR-202612-0201' }, startDate: new Date('2026-12-28T09:00:00Z'), endDate: new Date('2026-12-28T12:00:00Z') },
-    ],
-    blockedWindows: [],
-    bufferMinutes: 15,
-  });
   return { svc, clashCalls };
 }
 
@@ -316,7 +308,6 @@ function buildImpactMock() {
     assert.deepStrictEqual(t3.affects.sort(), ['driver', 'vehicle']);
     assert.ok(t2.startDate instanceof Date && t2.endDate instanceof Date);
     assert.strictEqual(impact.driverConflict.docNumber, 'CAR-202612-0201');
-    assert.deepStrictEqual(impact.windowConflicts.map((c: any) => c.request.docNumber), ['CAR-202612-0201'], 'own trip is filtered out');
     assert.strictEqual(clashCalls.length, 1);
     assert.strictEqual(clashCalls[0].driverId, 'd1');
     assert.strictEqual(clashCalls[0].opts.excludeRequestId, 'r1');

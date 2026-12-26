@@ -3495,27 +3495,7 @@ export class CarsService {
     }
 
     await this.prisma.$transaction(async (tx) => {
-      // free the vehicle/driver — but only when no OTHER live booking still uses them
-      const activeStates: WorkflowStatus[] = ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'];
-      if (request.carRequest?.vehicleId) {
-        const others = await tx.carRequest.count({
-          where: { vehicleId: request.carRequest.vehicleId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
-        });
-        if (others === 0 && !(await hasOpenFerryTrip(tx, request.carRequest.vehicleId))) {
-          await tx.vehicle.update({ where: { id: request.carRequest.vehicleId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
-        }
-      }
-      // the driver is freed by DRIVER demand, not vehicle demand — nesting this
-      // inside the vehicle branch left drivers ON_TRIP forever when the vehicle
-      // still had other bookings (Lay Win / Naing Naing Tun stuck since 25/28 Sep)
-      if (request.carRequest?.driverId) {
-        const otherTrips = await tx.carRequest.count({
-          where: { driverId: request.carRequest.driverId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
-        });
-        if (otherTrips === 0) {
-          await tx.driver.update({ where: { id: request.carRequest.driverId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
-        }
-      }
+      await this.releaseResourcesIfFree(tx, requestId, request.carRequest?.vehicleId, request.carRequest?.driverId);
       // release the assignment row (if any) so its booking window no longer blocks others
       if (request.carRequest?.assignment && request.carRequest.assignment.releasedAt === null) {
         if (beforeDeparture && request.carRequest.assignment.trip
@@ -3576,7 +3556,7 @@ export class CarsService {
    * Q12 — preview the trips affected by changing this request's car/driver or by
    * a breakdown. Read-only: nothing is reassigned automatically; Administration
    * decides. Returns other live bookings for the target vehicle/driver, the
-   * driver clash (if any), overlapping window conflicts and shared-group members.
+   * driver clash (if any) and shared-group members.
    */
   async changeImpact(requestId: string, opts: { vehicleId?: string; driverId?: string } = {}) {
     const request = await this.prisma.requestDocument.findUnique({
@@ -3627,7 +3607,6 @@ export class CarsService {
     const clash: any = targetDriverId
       ? await this.driverClash(targetDriverId, { start: cr.startDate, end: cr.endDate }, { excludeRequestId: requestId, sharedTripId }).catch(() => null)
       : null;
-    const window: any = await this.checkWindowConflicts(cr.startDate.toISOString(), cr.endDate.toISOString()).catch(() => ({ conflicts: [], blockedWindows: [], bufferMinutes: 0 }));
     return {
       requestId,
       docNumber: request.docNumber,
@@ -3637,10 +3616,227 @@ export class CarsService {
       sharedWith,
       affectedTrips,
       driverConflict: clash ? { docNumber: clash.request?.docNumber ?? null, startDate: clash.startDate, endDate: clash.endDate } : null,
-      windowConflicts: (window.conflicts ?? []).filter((c: any) => c.request?.docNumber !== request.docNumber),
-      blockedWindows: window.blockedWindows ?? [],
-      bufferMinutes: window.bufferMinutes ?? 0,
     };
+  }
+
+  /** Free a vehicle/driver only when no other live booking still uses them. */
+  private async releaseResourcesIfFree(
+    tx: any,
+    requestId: string,
+    vehicleId: string | null | undefined,
+    driverId: string | null | undefined,
+    vehicleStatus: 'AVAILABLE' | 'UNDER_MAINTENANCE' = 'AVAILABLE',
+  ) {
+    const activeStates: WorkflowStatus[] = ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'];
+    if (vehicleId) {
+      const others = await tx.carRequest.count({
+        where: { vehicleId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
+      });
+      if (others === 0 && !(await hasOpenFerryTrip(tx, vehicleId))) {
+        await tx.vehicle.update({ where: { id: vehicleId }, data: { status: vehicleStatus } }).catch(() => undefined);
+      }
+    }
+    if (driverId) {
+      const otherTrips = await tx.carRequest.count({
+        where: { driverId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
+      });
+      if (otherTrips === 0) {
+        await tx.driver.update({ where: { id: driverId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
+      }
+    }
+  }
+
+  /**
+   * Phase 5 — driver reports a breakdown after departure. The active leg stays
+   * on the same request and the trip moves to WAITING_REPLACEMENT until
+   * Administration assigns another car or closes the request INCOMPLETE.
+   */
+  async reportIssue(requestId: string, data: { reason?: string; location?: string }, actor: Actor) {
+    const reason = typeof data.reason === 'string' ? data.reason.trim() : '';
+    const location = typeof data.location === 'string' ? data.location.trim() : '';
+    if (!reason) throw new BadRequestException('reason is required to report an issue');
+    const request = await this.prisma.requestDocument.findUnique({
+      where: { id: requestId },
+      include: { carRequest: { include: { assignment: { include: { trip: true } } } } },
+    });
+    if (!request || request.docType !== 'CAR_REQUEST' || !request.carRequest) throw new NotFoundException('Car request not found');
+    if (request.status !== 'IN_PROGRESS') {
+      throw new BadRequestException(`Only IN_PROGRESS requests can report an issue (current: ${request.status})`);
+    }
+    const assignment = request.carRequest.assignment;
+    if (!assignment || assignment.releasedAt !== null) throw new BadRequestException('No active assignment to report an issue for');
+    if ((assignment as any).issueReportedAt) throw new ConflictException('An issue is already reported — waiting for replacement');
+    if ((assignment as any).departedAt == null) {
+      throw new BadRequestException('Report issue after departure — before departure use Release or cancel');
+    }
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.carAssignment.update({
+        where: { id: assignment.id },
+        data: { issueReportedAt: now, issueReason: reason, issueLocation: location || null } as any,
+      });
+      if (assignment.trip) {
+        await tx.carTrip.update({ where: { assignmentId: assignment.id }, data: { status: 'WAITING_REPLACEMENT' as any } });
+      }
+      const legSync = await syncLegForAssignment(tx, assignment.id, {
+        actorId: actor.userId, actorName: actor.username, reason, changeType: 'ISSUE_REPORTED',
+      });
+      if (legSync?.skipped && legSync.reason === 'flag_off') {
+        await tx.tripChangeLog.create({
+          data: {
+            requestId, assignmentId: assignment.id, changeType: 'ISSUE_REPORTED',
+            actorId: actor.userId, actorName: actor.username, reason,
+            before: { status: mapLegStatus(assignment, assignment.trip) },
+            after: { status: 'WAITING_REPLACEMENT' },
+          },
+        });
+      }
+    });
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'CAR_ISSUE_REPORTED', module: 'CARS', recordId: requestId,
+      newValue: { reason, location: location || null },
+    });
+    this.push(requestId);
+    return { success: true, status: 'WAITING_REPLACEMENT', assignmentId: assignment.id };
+  }
+
+  /**
+   * Phase 5 — Administration assigns a replacement car after a reported issue.
+   * The old car goes UNDER_MAINTENANCE, the request gets a fresh leg/driver
+   * cycle, and the started trip mirror restarts at NOT_STARTED.
+   */
+  async assignReplacement(
+    requestId: string,
+    data: { vehicleId?: string; driverId?: string; reason?: string },
+    actor: Actor,
+  ) {
+    const vehicleId = data.vehicleId;
+    if (!vehicleId) throw new BadRequestException('vehicleId is required for a replacement car');
+    const reason = typeof data.reason === 'string' && data.reason.trim() ? data.reason.trim() : 'Replacement for reported issue';
+    const request = await this.prisma.requestDocument.findUnique({
+      where: { id: requestId },
+      include: { carRequest: { include: { assignment: { include: { trip: true } } } } },
+    });
+    if (!request || request.docType !== 'CAR_REQUEST' || !request.carRequest) throw new NotFoundException('Car request not found');
+    if (request.status !== 'IN_PROGRESS') {
+      throw new BadRequestException(`Only IN_PROGRESS requests can get a replacement (current: ${request.status})`);
+    }
+    const cr = request.carRequest;
+    const assignment = cr.assignment;
+    if (!assignment || assignment.releasedAt !== null) throw new BadRequestException('No active assignment to replace');
+    if (!(assignment as any).issueReportedAt) throw new BadRequestException('No issue is reported on this assignment');
+    const oldVehicleId = cr.vehicleId ?? assignment.vehicleId;
+    if (vehicleId === oldVehicleId) throw new BadRequestException('Pick a different vehicle as the replacement');
+    if (cr.driverRequired === false && data.driverId) {
+      throw new BadRequestException('This request is self-drive — a car only');
+    }
+    const newDriverId = data.driverId ?? null;
+    const vehicle = await this.prisma.vehicle.findUnique({ where: { id: vehicleId } });
+    if (!vehicle) throw new NotFoundException('Vehicle not found');
+    if (vehicle.status === 'OUT_OF_SERVICE' || vehicle.status === 'UNDER_MAINTENANCE') {
+      throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is ${vehicle.status}`);
+    }
+    await this.assertDispatchCompliant(vehicle, newDriverId ?? assignment.driverId, 'assign');
+    await this.assertVehicleNotHeld(this.prisma, vehicleId, vehicle.vehicleNo);
+    if (await hasOpenFerryTrip(this.prisma, vehicleId)) {
+      throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is out on an open ferry trip — close it before assigning`);
+    }
+    const blocked = await this.prisma.vehicleUnavailability.findFirst({
+      where: { vehicleId, status: 'ACTIVE', startsAt: { lt: cr.endDate }, endsAt: { gt: cr.startDate } },
+      select: { startsAt: true, endsAt: true, reason: true },
+    });
+    if (blocked) {
+      throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is unavailable over this trip window`);
+    }
+    if (newDriverId && newDriverId !== assignment.driverId) {
+      const clash = await this.driverClash(newDriverId, { start: cr.startDate, end: cr.endDate }, { excludeRequestId: requestId });
+      if (clash) {
+        throw new ConflictException(`Driver is already assigned to ${clash.request.docNumber} over this trip window — pick another driver`);
+      }
+    }
+    const oldDriverId = assignment.driverId;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.vehicle.update({ where: { id: oldVehicleId }, data: { status: 'UNDER_MAINTENANCE' } });
+      await tx.vehicle.update({ where: { id: vehicleId }, data: { status: 'IN_USE' } });
+      if (oldDriverId && oldDriverId !== newDriverId) {
+        await this.releaseResourcesIfFree(tx, requestId, null, oldDriverId);
+      }
+      if (newDriverId) {
+        await tx.driver.update({ where: { id: newDriverId }, data: { status: 'ON_TRIP' } }).catch(() => undefined);
+      }
+      await tx.carAssignment.update({
+        where: { id: assignment.id },
+        data: {
+          carRequestId: cr.id,
+          vehicleId,
+          driverId: newDriverId,
+          assignedById: actor.userId,
+          assignedAt: new Date(),
+          releasedAt: null,
+          estimatedReturnAt: null,
+          requesterDelayUntil: null,
+          requesterDelayMinutes: null,
+          requesterDelayAskedAt: null,
+          requesterArrivedAt: null,
+          driverNotedAt: null,
+          driverArrivedAt: null,
+          departedAt: null,
+          requesterReadyAt: null,
+          requesterEtaCardSentAt: null,
+          driverBackAtOfficeAt: null,
+          telegramMessageId: null,
+          startOdoKm: null,
+          startOdoPhoto: null,
+          startOdoAt: null,
+          endOdoKm: null,
+          endOdoPhoto: null,
+          endOdoAt: null,
+          odoNudgeAt: null,
+          odoReadKm: null,
+          odoReadAt: null,
+          odoReadSource: null,
+          odoReadConfidence: null,
+          odoCheckedAt: null,
+          issueReportedAt: null,
+          issueReason: null,
+          issueLocation: null,
+        } as any,
+      });
+      if (assignment.trip) {
+        await tx.carTrip.update({
+          where: { assignmentId: assignment.id },
+          data: { status: 'NOT_STARTED', startMileage: null, endMileage: null, startedAt: null, completedAt: null, remarks: null },
+        });
+      }
+      await tx.carRequest.update({
+        where: { requestId },
+        data: { vehicleId, driverId: newDriverId, sharedTripId: null },
+      });
+      await this.pruneSharedGroup(tx, cr.sharedTripId);
+      const legSync = await syncLegForAssignment(tx, assignment.id, {
+        actorId: actor.userId, actorName: actor.username, reason, changeType: 'REPLACEMENT', newCycle: true,
+      });
+      if (legSync?.skipped && legSync.reason === 'flag_off') {
+        await tx.tripChangeLog.create({
+          data: {
+            requestId, assignmentId: assignment.id, changeType: 'REPLACEMENT',
+            actorId: actor.userId, actorName: actor.username, reason,
+            before: { vehicleId: oldVehicleId, driverId: oldDriverId ?? null, status: 'WAITING_REPLACEMENT' },
+            after: { vehicleId, driverId: newDriverId, status: 'ASSIGNED' },
+          },
+        });
+      }
+    });
+    await this.telegram.sendAssignment(assignment.id).catch(() => undefined);
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'CAR_REPLACEMENT_ASSIGNED', module: 'CARS', recordId: requestId,
+      oldValue: { vehicleId: oldVehicleId, driverId: oldDriverId ?? null },
+      newValue: { vehicleId, driverId: newDriverId, reason, oldVehicleStatus: 'UNDER_MAINTENANCE' },
+    });
+    this.push(requestId);
+    return this.prisma.carAssignment.findUnique({ where: { requestId }, include: { vehicle: true, driver: true } });
   }
 
   /**
@@ -3660,24 +3856,9 @@ export class CarsService {
       throw new BadRequestException(`Only IN_PROGRESS requests can be marked INCOMPLETE (current: ${request.status})`);
     }
     const cr = request.carRequest;
-    const activeStates: WorkflowStatus[] = ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'];
+    const broken = !!(cr?.assignment as any)?.issueReportedAt;
     await this.prisma.$transaction(async (tx) => {
-      if (cr?.vehicleId) {
-        const others = await tx.carRequest.count({
-          where: { vehicleId: cr.vehicleId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
-        });
-        if (others === 0 && !(await hasOpenFerryTrip(tx, cr.vehicleId))) {
-          await tx.vehicle.update({ where: { id: cr.vehicleId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
-        }
-      }
-      if (cr?.driverId) {
-        const otherTrips = await tx.carRequest.count({
-          where: { driverId: cr.driverId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
-        });
-        if (otherTrips === 0) {
-          await tx.driver.update({ where: { id: cr.driverId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
-        }
-      }
+      await this.releaseResourcesIfFree(tx, requestId, cr?.vehicleId, cr?.driverId, broken ? 'UNDER_MAINTENANCE' : 'AVAILABLE');
       if (cr?.assignment && cr.assignment.releasedAt === null) {
         if (cr.assignment.trip && cr.assignment.trip.status !== 'COMPLETED' && cr.assignment.trip.status !== 'CANCELLED') {
           await tx.carTrip.update({ where: { assignmentId: cr.assignment.id }, data: { status: 'CANCELLED' } });

@@ -23,7 +23,6 @@ interface ReassignImpact {
     affects: string[];
   }[];
   driverConflict?: { docNumber: string | null; startDate: string; endDate: string } | null;
-  windowConflicts?: { request?: { docNumber?: string | null }; startDate: string; endDate: string }[];
 }
 
 interface CarRequest {
@@ -103,6 +102,10 @@ interface CarRequest {
     /** Phase 3A: driver tapped Depart — the car actually left */
     departedAt?: string | null;
     driverBackAtOfficeAt?: string | null;
+    /** Phase 5: breakdown reported — waiting for a replacement car */
+    issueReportedAt?: string | null;
+    issueReason?: string | null;
+    issueLocation?: string | null;
     /** requester asked the driver to wait N minutes — kept on the row after the
      *  trip closes, so the panel can still show what was waited */
     requesterDelayUntil?: string | null;
@@ -632,6 +635,9 @@ export function CarPanel({
   const [reassignForm, setReassignForm] = useState({ vehicleId: '', driverId: '' });
   const [confirmReassign, setConfirmReassign] = useState(false);
   const [reassignImpact, setReassignImpact] = useState<ReassignImpact | null>(null);
+  const [replacementForm, setReplacementForm] = useState({ vehicleId: '', driverId: '' });
+  const [confirmReplacement, setConfirmReplacement] = useState(false);
+  const [confirmReportIssue, setConfirmReportIssue] = useState(false);
   const [confirmIncomplete, setConfirmIncomplete] = useState(false);
   const openReassignConfirm = async () => {
     setConfirmReassign(true);
@@ -856,6 +862,9 @@ export function CarPanel({
   // it on their behalf (managerAck() allows a SYSTEM_ADMIN).
   const canRecordManagerAck = !car.managerAckAt && (car.canManagerAck === true || canManagerAck || (canAssign && sysAdmin));
   const canComplete = canAssign && trip?.status === 'STARTED';
+  // Phase 5 — driver reported a breakdown: wait for replacement or close INCOMPLETE.
+  const waitingReplacement = canAssign && status === 'IN_PROGRESS' && !!liveAssignment && !!liveAssignment.issueReportedAt;
+  const canReportIssue = canAssign && status === 'IN_PROGRESS' && !!liveAssignment && !liveAssignment.releasedAt && !!liveAssignment.departedAt && !liveAssignment.issueReportedAt;
   // ⏰ owner-only: ask the already-waiting driver to hold longer. The driver must
   // have arrived (a wait before that means nothing) and the ride must be live —
   // the server re-checks ownership and trip state in applyRequesterDelay().
@@ -1827,6 +1836,48 @@ export function CarPanel({
         />
       )}
 
+      {waitingReplacement && liveAssignment && (
+        <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-3">
+          <div className="text-sm font-semibold text-red-700">Waiting replacement</div>
+          <p className="text-xs text-red-700 mt-0.5">
+            {liveAssignment.issueReason || 'Issue reported'}
+            {liveAssignment.issueLocation ? ` — ${liveAssignment.issueLocation}` : ''}
+            {car.vehicle?.vehicleNo ? ` · ${car.vehicle.vehicleNo} goes under maintenance when a replacement is assigned.` : ''}
+            {' '}Assign a replacement car or mark the request INCOMPLETE below.
+          </p>
+          {canAssign && canSeeFleet && (
+            <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+              <Select
+                className="!w-full sm:!w-56"
+                value={replacementForm.vehicleId}
+                onChange={(e) => setReplacementForm({ ...replacementForm, vehicleId: e.target.value, driverId: replacementForm.driverId || car.driver?.id || '' })}
+              >
+                <option value="">— Replacement vehicle —</option>
+                {vehicles
+                  .filter((v) => (v.status === 'AVAILABLE' || v.status === 'IN_USE') && !v.overdueReturn && v.id !== car.vehicle?.id)
+                  .map((v) => (
+                    <option key={v.id} value={v.id}>{v.vehicleNo} — {v.brandModel}</option>
+                  ))}
+              </Select>
+              <div className="w-full sm:w-56">
+                <SearchPicker
+                  items={drivers.filter((d) => d.status === 'AVAILABLE' || d.id === car.driver?.id)}
+                  value={replacementForm.driverId}
+                  onChange={(id) => setReplacementForm({ ...replacementForm, driverId: id })}
+                  keyOf={(d) => d.id}
+                  label={(d) => d.name}
+                  placeholder="Replacement driver…"
+                  notFound="No driver matches."
+                />
+              </div>
+              <Button disabled={!replacementForm.vehicleId} onClick={() => setConfirmReplacement(true)}>
+                Assign replacement
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
       {canManageAssignment && canSeeFleet && (() => {
         // tripStart/tripEnd/busyDrivers come from the unconditional top-level hook call
         return (
@@ -1904,11 +1955,75 @@ export function CarPanel({
       )}
 
       {canAssign && status === 'IN_PROGRESS' && (
-        <div className="border-t border-gray-100 pt-4 mt-4">
+        <div className="border-t border-gray-100 pt-4 mt-4 flex flex-wrap gap-2">
+          {canReportIssue && (
+            <Button variant="danger" onClick={() => setConfirmReportIssue(true)}>
+              Report issue
+            </Button>
+          )}
           <Button variant="danger" onClick={() => setConfirmIncomplete(true)}>
             Mark INCOMPLETE (no replacement car)
           </Button>
         </div>
+      )}
+
+      {confirmReportIssue && (
+        <ConfirmDialog
+          title="Report a breakdown / issue?"
+          description={
+            <>
+              Moves this trip to <b>Waiting replacement</b> and stops the current driver's card. Administration can then
+              assign a replacement car or mark the request INCOMPLETE. Use this when the driver phoned in a breakdown.
+            </>
+          }
+          confirmLabel="Report issue"
+          noteRequired
+          notePlaceholder="What happened? (required)"
+          onConfirm={async (note) => {
+            try {
+              await api(`/cars/requests/${requestId}/report-issue`, { method: 'POST', body: { reason: note.trim() } });
+            } catch (e) {
+              throw dialogError(e);
+            }
+            setConfirmReportIssue(false);
+            load();
+            toast('Issue reported — waiting for replacement');
+          }}
+          onClose={() => setConfirmReportIssue(false)}
+        />
+      )}
+
+      {confirmReplacement && (
+        <ConfirmDialog
+          title="Assign replacement car?"
+          description={
+            <>
+              <b>{car.vehicle?.vehicleNo ?? 'The old car'}</b> goes <b>UNDER_MAINTENANCE</b>.
+              {' '}<b>{vehicles.find((v) => v.id === replacementForm.vehicleId)?.vehicleNo}</b> takes this trip with a fresh
+              driver card and odometer cycle. The previous leg stays in the request history.
+            </>
+          }
+          confirmLabel="Assign replacement"
+          onConfirm={async () => {
+            try {
+              await api(`/cars/requests/${requestId}/assign-replacement`, {
+                method: 'POST',
+                body: {
+                  vehicleId: replacementForm.vehicleId,
+                  driverId: replacementForm.driverId || undefined,
+                  reason: 'Replacement for reported issue',
+                },
+              });
+            } catch (e) {
+              throw dialogError(e);
+            }
+            setConfirmReplacement(false);
+            setReplacementForm({ vehicleId: '', driverId: '' });
+            load();
+            toast('Replacement car assigned');
+          }}
+          onClose={() => setConfirmReplacement(false)}
+        />
       )}
 
       {confirmRelease && (
@@ -2300,6 +2415,9 @@ export function TripProgress({
           : refused
             ? chip('off', status === 'REJECTED' ? 'Rejected' : status === 'INCOMPLETE' ? 'Incomplete' : 'Cancelled')
             : chip('pending', 'Awaiting approval')}
+        {a?.issueReportedAt && !a?.releasedAt
+          ? chip('pending', 'Waiting replacement')
+          : null}
         {assigned
           ? chip('done', 'Car assigned')
           : a?.releasedAt
