@@ -1168,6 +1168,112 @@ async function main() {
     assert.ok(vehCsv.includes('"\'\t=SUM(1,2)"'), 'tab then = with a comma is quoted and escaped');
   });
 
+  await test('Phase 7 vehicleUsage + trend (leg mode): reads ACTIVE leg odometer and skips released/cancelled legs', async () => {
+    const prev = process.env.CAR_LEG_MODEL;
+    process.env.CAR_LEG_MODEL = '1';
+    try {
+      const req = (id: string, doc: string, sharedTripId: string | null) => ({
+        id, docNumber: doc, destination: 'Bago', startDate: new Date('2026-11-02T01:00:00Z'), sharedTripId,
+      });
+      const leg = (id: string, requestId: string, doc: string, s: number, e: number, opts: any = {}) => ({
+        id, assignmentId: 'asg-1', requestId, vehicleId: 'v1', status: 'COMPLETED',
+        startOdoKm: s, endOdoKm: e,
+        startOdoAt: new Date('2026-11-02T01:00:00Z'), endOdoAt: new Date('2026-11-02T09:00:00Z'),
+        startOdoPhoto: 'p1.jpg', endOdoPhoto: 'p2.jpg', driver: { name: 'U Aung' },
+        vehicle: { vehicleNo: 'YGN-1234', brandModel: 'Hilux', currentMileage: 1100 },
+        request: { id: requestId, docNumber: doc },
+        carRequest: req(requestId, doc, opts.sharedTripId ?? null),
+      });
+      const legs = [
+        leg('l1', 'r1', 'CAR-1', 1000, 1040, { sharedTripId: 'g1' }),
+        leg('l2', 'r1', 'CAR-1', 1040, 1100, { sharedTripId: 'g1' }),
+        leg('l3', 'r2', 'CAR-2', 1000, 1100, { sharedTripId: 'g1' }),
+      ];
+      const calls: any[] = [];
+      const prisma: any = {
+        carTripLeg: {
+          findMany: async (args: any) => {
+            calls.push(args);
+            return legs;
+          },
+          aggregate: async () => ({ _count: { _all: 3 }, _max: { startOdoAt: null, endOdoAt: null, updatedAt: null }, _sum: { startOdoKm: 3040, endOdoKm: 3240 } }),
+        },
+        carAssignment: { findMany: async () => { throw new Error('leg mode must not read car_assignments'); } },
+        carExpense: { findMany: async () => [] },
+        ferryTrip: { findMany: async () => [] },
+      };
+      const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, { log: async () => undefined }, {} as any, {} as any, { publish: () => undefined } as any);
+      const usage = await svc.vehicleUsage('2026-11');
+      assert.ok(calls[0]?.where?.status?.notIn?.includes('RELEASED') && calls[0].where.status.notIn.includes('CANCELLED'), 'leg query skips released/cancelled legs');
+      assert.strictEqual(usage.grandTotalKm, 100, 'both sequential legs of the owning booking count; shared partner is skipped');
+      assert.strictEqual(usage.tripCount, 2, 'two legs counted as two trips');
+      assert.strictEqual(usage.pendingCount, 0);
+      const v = usage.vehicles[0];
+      assert.strictEqual(v.trips.length, 3, 'all active legs are listed');
+      assert.strictEqual(v.trips[0].assignmentId, 'asg-1');
+      const trend = await svc.vehicleUsageTrend('2026-11', 3);
+      const tv = trend.vehicles.find((x: any) => x.vehicleId === 'v1');
+      assert.strictEqual(tv.series[2].totalKm, 100, 'trend reads the same active leg odometer');
+    } finally {
+      if (prev === undefined) delete process.env.CAR_LEG_MODEL; else process.env.CAR_LEG_MODEL = prev;
+    }
+  });
+
+  await test('Phase 7 requesterUsage (leg mode): sums active legs per booking, shared partner counted once', async () => {
+    const prev = process.env.CAR_LEG_MODEL;
+    process.env.CAR_LEG_MODEL = '1';
+    try {
+      const rows = [
+        {
+          id: 'r1', status: 'COMPLETED', startDate: new Date('2026-01-02T01:00:00Z'), sharedTripId: 'g1',
+          request: { requesterId: 'u1', requester: { fullName: 'U Aung', username: 'aung' }, department: { name: 'Sales' } },
+          tripLegs: [
+            { vehicleId: 'v1', startOdoKm: 100, endOdoKm: 140 },
+            { vehicleId: 'v2', startOdoKm: 140, endOdoKm: 180 },
+          ],
+        },
+        {
+          id: 'r2', status: 'APPROVED', startDate: new Date('2026-01-03T01:00:00Z'), sharedTripId: 'g1',
+          request: { requesterId: 'u2', requester: { fullName: 'Daw Mya', username: 'mya' }, department: null },
+          tripLegs: [{ vehicleId: 'v1', startOdoKm: 100, endOdoKm: 180 }],
+        },
+        {
+          id: 'r3', status: 'CLOSED', startDate: new Date('2026-02-01T01:00:00Z'), sharedTripId: null,
+          request: { requesterId: 'u1', requester: { fullName: 'U Aung', username: 'aung' }, department: { name: 'Sales' } },
+          tripLegs: [{ vehicleId: 'v3', startOdoKm: 500, endOdoKm: 560 }],
+        },
+      ];
+      const selects: any[] = [];
+      const prisma: any = {
+        carRequest: {
+          findMany: async (args: any) => {
+            selects.push(args?.select);
+            return rows;
+          },
+          aggregate: async () => ({ _count: { _all: rows.length }, _max: { updatedAt: null } }),
+        },
+        carTripLeg: {
+          aggregate: async () => ({ _count: { _all: 4 }, _max: { startOdoAt: null, endOdoAt: null, updatedAt: null }, _sum: { startOdoKm: 840, endOdoKm: 1040 } }),
+        },
+        carAssignment: { aggregate: async () => { throw new Error('leg mode must not read car_assignments'); } },
+      };
+      const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, { log: async () => undefined }, {} as any, {} as any, { publish: () => undefined } as any);
+      const all = await svc.requesterUsage(1, 10);
+      assert.ok(selects[0]?.tripLegs && !selects[0]?.assignment, 'leg mode selects tripLegs, not the assignment projection');
+      const aung = all.requesters.find((r: any) => r.requesterId === 'u1');
+      assert.strictEqual(aung.km, 140, '80 km from two sequential legs + 60 km own trip');
+      assert.strictEqual(aung.trips, 3, 'each active leg is a trip');
+      assert.strictEqual(aung.vehicles, 3, 'three distinct vehicles');
+      const mya = all.requesters.find((r: any) => r.requesterId === 'u2');
+      assert.strictEqual(mya.requested, 1);
+      assert.strictEqual(mya.km, 0, 'shared partner adds no distance');
+      assert.strictEqual(mya.trips, 0);
+      assert.strictEqual(all.totals.km, 140);
+    } finally {
+      if (prev === undefined) delete process.env.CAR_LEG_MODEL; else process.env.CAR_LEG_MODEL = prev;
+    }
+  });
+
   console.log(`\n${passed} passed, ${failures.length} failed`);
   if (failures.length) {
     failures.forEach((f) => console.error(` - ${f}`));

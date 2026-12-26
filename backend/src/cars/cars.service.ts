@@ -2178,35 +2178,47 @@ export class CarsService {
    */
   async vehicleUsage(month?: string) {
     const { start, end, label } = this.monthWindow(month);
-    const rows = await this.prisma.carAssignment.findMany({
-      where: {
-        OR: [
-          // Bucket by the DAY THE TRIP RAN, not the day the number was keyed: a
-          // reading entered later (the driver typed it at night, Administration
-          // backfilled it a week on) belongs to its own month, not to the month
-          // of the keying — which silently moved distance between months.
-          { carRequest: { startDate: { gte: start, lt: end } } },
-          // rows with no booking link fall back to the reading's own timestamp
-          { carRequest: { is: null }, startOdoAt: { gte: start, lt: end } },
-          { carRequest: { is: null }, endOdoAt: { gte: start, lt: end } },
-        ],
-      },
-      select: {
-        id: true,
-        vehicleId: true,
-        startOdoKm: true,
-        endOdoKm: true,
-        startOdoAt: true,
-        endOdoAt: true,
-        startOdoPhoto: true,
-        endOdoPhoto: true,
-        driver: { select: { name: true } },
-        vehicle: { select: { vehicleNo: true, brandModel: true, currentMileage: true, serviceIntervalKm: true, lastServiceKm: true } },
-        request: { select: { id: true, docNumber: true } },
-        carRequest: { select: { destination: true, startDate: true, sharedTripId: true } },
-      },
-      orderBy: [{ endOdoAt: 'asc' }, { startOdoAt: 'asc' }],
-    });
+    // Phase 7 (Q4/Q8/Q14): when the leg model is on, read the leg odometer
+    // directly and skip RELEASED/CANCELLED (superseded) legs. Flag off keeps
+    // the assignment projection path unchanged.
+    const useLeg = await legModelEnabled(this.prisma);
+    const usageWhere = {
+      OR: [
+        // Bucket by the DAY THE TRIP RAN, not the day the number was keyed: a
+        // reading entered later (the driver typed it at night, Administration
+        // backfilled it a week on) belongs to its own month, not to the month
+        // of the keying — which silently moved distance between months.
+        { carRequest: { startDate: { gte: start, lt: end } } },
+        // rows with no booking link fall back to the reading's own timestamp
+        { carRequest: { is: null }, startOdoAt: { gte: start, lt: end } },
+        { carRequest: { is: null }, endOdoAt: { gte: start, lt: end } },
+      ],
+    };
+    const usageSelect = {
+      id: true,
+      vehicleId: true,
+      startOdoKm: true,
+      endOdoKm: true,
+      startOdoAt: true,
+      endOdoAt: true,
+      startOdoPhoto: true,
+      endOdoPhoto: true,
+      driver: { select: { name: true } },
+      vehicle: { select: { vehicleNo: true, brandModel: true, currentMileage: true, serviceIntervalKm: true, lastServiceKm: true } },
+      request: { select: { id: true, docNumber: true } },
+      carRequest: { select: { destination: true, startDate: true, sharedTripId: true } },
+    };
+    const rows: any[] = useLeg
+      ? await this.prisma.carTripLeg.findMany({
+          where: { ...usageWhere, status: { notIn: ['RELEASED', 'CANCELLED'] } },
+          select: { ...usageSelect, requestId: true, assignmentId: true },
+          orderBy: [{ endOdoAt: 'asc' }, { startOdoAt: 'asc' }],
+        })
+      : await this.prisma.carAssignment.findMany({
+          where: usageWhere,
+          select: usageSelect,
+          orderBy: [{ endOdoAt: 'asc' }, { startOdoAt: 'asc' }],
+        });
     // Fuel bought for the vehicle in the same month — a distance is only useful
     // next to what it cost, so the report carries both and their ratio.
     const vehicleIds = [...new Set(rows.map((r) => r.vehicleId).filter((v): v is string => !!v))];
@@ -2268,16 +2280,22 @@ export class CarsService {
       lastServiceKm: number | null;
       currentMileage: number;
     }>();
-    const countedShared = new Set<string>();
+    // Shared-ride dedupe is per booking request, not per leg: a replaced or
+    // handed-over request can have several sequential legs (each leg's own
+    // distance counts), while the partner booking of the same shared drive is
+    // skipped.
+    const countedShared = new Map<string, string>();
     for (const r of rows) {
       if (!r.vehicleId) continue;
       if (r.startOdoKm == null && r.endOdoKm == null) continue;
       const complete = r.startOdoKm != null && r.endOdoKm != null;
       const sharedTripId = r.carRequest?.sharedTripId ?? null;
+      const owner = countedShared.get(sharedTripId ?? '');
+      const rowOwner = r.requestId ?? r.id;
       // two bookings, one car, one physical drive: counting both would double the
-      // month's distance, so the first member of a shared group owns the number
-      const duplicate = sharedTripId ? countedShared.has(sharedTripId) : false;
-      if (sharedTripId && !duplicate) countedShared.add(sharedTripId);
+      // month's distance, so the first booking of a shared group owns the number
+      const duplicate = sharedTripId ? !!owner && owner !== rowOwner : false;
+      if (sharedTripId && !owner) countedShared.set(sharedTripId, rowOwner);
       const usageKm = complete && !duplicate ? (r.endOdoKm as number) - (r.startOdoKm as number) : null;
       const g = byVehicle.get(r.vehicleId) ?? {
         vehicleNo: r.vehicle?.vehicleNo ?? '—',
@@ -2285,16 +2303,16 @@ export class CarsService {
         totalKm: 0,
         tripCount: 0,
         pendingCount: 0,
-        trips: [],
+        trips: [] as Trip[],
         ferryKm: 0,
         ferryTripCount: 0,
-        ferryTrips: [],
+        ferryTrips: [] as FerryRow[],
         serviceIntervalKm: r.vehicle?.serviceIntervalKm ?? null,
         lastServiceKm: r.vehicle?.lastServiceKm ?? null,
         currentMileage: r.vehicle?.currentMileage ?? 0,
       };
       g.trips.push({
-        assignmentId: r.id,
+        assignmentId: String(r.assignmentId ?? r.id),
         requestId: r.request.id,
         docNumber: r.request.docNumber,
         destination: r.carRequest?.destination ?? null,
@@ -2351,10 +2369,10 @@ export class CarsService {
         totalKm: 0,
         tripCount: 0,
         pendingCount: 0,
-        trips: [],
+        trips: [] as Trip[],
         ferryKm: 0,
         ferryTripCount: 0,
-        ferryTrips: [],
+        ferryTrips: [] as FerryRow[],
         serviceIntervalKm: f.vehicle?.serviceIntervalKm ?? null,
         lastServiceKm: f.vehicle?.lastServiceKm ?? null,
         currentMileage: f.vehicle?.currentMileage ?? 0,
@@ -2481,7 +2499,10 @@ export class CarsService {
     }
     const APPROVED = new Set(['APPROVED', 'IN_PROGRESS', 'COMPLETED', 'CLOSED']);
     const COMPLETED = new Set(['COMPLETED', 'CLOSED']);
-    const rows = await this.prisma.carRequest.findMany({
+    // Phase 7 (Q4/Q8/Q14): in leg mode read every non-released/cancelled leg
+    // of the booking (each leg holds its own ACTIVE odometer).
+    const useLeg = await legModelEnabled(this.prisma);
+    const rows: any[] = await this.prisma.carRequest.findMany({
       select: {
         id: true,
         status: true,
@@ -2494,7 +2515,15 @@ export class CarsService {
             department: { select: { name: true } },
           },
         },
-        assignment: { select: { vehicleId: true, startOdoKm: true, endOdoKm: true } },
+        ...(useLeg
+          ? {
+              tripLegs: {
+                where: { status: { notIn: ['RELEASED', 'CANCELLED'] } },
+                select: { vehicleId: true, startOdoKm: true, endOdoKm: true },
+                orderBy: [{ seq: 'asc' }],
+              },
+            }
+          : { assignment: { select: { vehicleId: true, startOdoKm: true, endOdoKm: true } } }),
       },
       orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
     });
@@ -2503,7 +2532,7 @@ export class CarsService {
       requested: number; approved: number; completed: number;
       trips: number; km: number; vehicleIds: Set<string>;
     }>();
-    const countedShared = new Set<string>();
+    const countedShared = new Map<string, string>();
     for (const r of rows) {
       const uid = r.request?.requesterId;
       if (!uid) continue;
@@ -2517,16 +2546,21 @@ export class CarsService {
       g.requested += 1;
       if (APPROVED.has(String(r.status))) g.approved += 1;
       if (COMPLETED.has(String(r.status))) g.completed += 1;
-      const a = r.assignment;
+      const legs: any[] = useLeg
+        ? (r.tripLegs ?? [])
+        : (r.assignment ? [r.assignment] : []);
       const shared = r.sharedTripId ?? null;
-      if (a && a.startOdoKm != null && a.endOdoKm != null) {
-        const duplicate = shared ? countedShared.has(shared) : false;
-        if (!duplicate) {
-          if (shared) countedShared.add(shared);
-          g.km += a.endOdoKm - a.startOdoKm;
-          g.trips += 1;
-          if (a.vehicleId) g.vehicleIds.add(a.vehicleId);
-        }
+      for (const a of legs) {
+        if (!a || a.startOdoKm == null || a.endOdoKm == null) continue;
+        const owner = countedShared.get(shared ?? '');
+        // one physical shared drive: the first booking with readings owns it,
+        // but every sequential leg of that booking still adds its own distance
+        const duplicate = shared ? !!owner && owner !== r.id : false;
+        if (duplicate) continue;
+        if (shared && !owner) countedShared.set(shared, r.id);
+        g.km += a.endOdoKm - a.startOdoKm;
+        g.trips += 1;
+        if (a.vehicleId) g.vehicleIds.add(a.vehicleId);
       }
       byRequester.set(uid, g);
     }
@@ -2544,19 +2578,28 @@ export class CarsService {
    * name or department edits are not covered; the 45 s TTL bounds that.
    */
   private async requesterUsageVersion() {
+    const useLeg = await legModelEnabled(this.prisma);
+    const odoSource = useLeg
+      ? this.prisma.carTripLeg.aggregate({
+          _count: { _all: true },
+          _max: { startOdoAt: true, endOdoAt: true, updatedAt: true },
+          _sum: { startOdoKm: true, endOdoKm: true },
+        })
+      : this.prisma.carAssignment.aggregate({
+          _count: { _all: true },
+          _max: { startOdoAt: true, endOdoAt: true },
+          _sum: { startOdoKm: true, endOdoKm: true },
+        });
     const [req, asg] = await Promise.all([
       this.prisma.carRequest.aggregate({ _count: { _all: true }, _max: { updatedAt: true } }),
-      this.prisma.carAssignment.aggregate({
-        _count: { _all: true },
-        _max: { startOdoAt: true, endOdoAt: true },
-        _sum: { startOdoKm: true, endOdoKm: true },
-      }),
+      odoSource,
     ]);
     const ms = (d: Date | null | undefined) => (d ? new Date(d).getTime() : 0);
     return [
       req._count._all, ms(req._max.updatedAt),
       asg._count._all, ms(asg._max.startOdoAt), ms(asg._max.endOdoAt),
       asg._sum.startOdoKm ?? 0, asg._sum.endOdoKm ?? 0,
+      ms((asg._max as any).updatedAt),
     ].join(':');
   }
 
@@ -2624,26 +2667,36 @@ export class CarsService {
     const from = windows[0].start;
     const to = windows[windows.length - 1].end;
 
-    const rows = await this.prisma.carAssignment.findMany({
-      where: {
-        startOdoKm: { not: null },
-        endOdoKm: { not: null },
-        // same month rule as the report: the month the trip ran, not the month
-        // the number was keyed in
-        OR: [
-          { carRequest: { startDate: { gte: from, lt: to } } },
-          { carRequest: { is: null }, endOdoAt: { gte: from, lt: to } },
-        ],
-      },
-      select: {
-        vehicleId: true,
-        startOdoKm: true,
-        endOdoKm: true,
-        endOdoAt: true,
-        vehicle: { select: { vehicleNo: true, brandModel: true } },
-        carRequest: { select: { sharedTripId: true, startDate: true } },
-      },
-    });
+    // Phase 7 (Q4/Q8/Q14): leg mode reads each non-released/cancelled leg's
+    // ACTIVE odometer; flag off keeps the assignment projection path.
+    const useLeg = await legModelEnabled(this.prisma);
+    const trendWhere = {
+      startOdoKm: { not: null },
+      endOdoKm: { not: null },
+      // same month rule as the report: the month the trip ran, not the month
+      // the number was keyed in
+      OR: [
+        { carRequest: { startDate: { gte: from, lt: to } } },
+        { carRequest: { is: null }, endOdoAt: { gte: from, lt: to } },
+      ],
+    };
+    const trendSelect = {
+      vehicleId: true,
+      startOdoKm: true,
+      endOdoKm: true,
+      endOdoAt: true,
+      vehicle: { select: { vehicleNo: true, brandModel: true } },
+      carRequest: { select: { sharedTripId: true, startDate: true } },
+    };
+    const rows: any[] = useLeg
+      ? await this.prisma.carTripLeg.findMany({
+          where: { ...trendWhere, status: { notIn: ['RELEASED', 'CANCELLED'] } },
+          select: { ...trendSelect, requestId: true },
+        })
+      : await this.prisma.carAssignment.findMany({
+          where: trendWhere,
+          select: { ...trendSelect, requestId: true },
+        });
     // P7 — CLOSED ferry runs belong in the trend too, bucketed by the day the
     // trip ran (startedAt), the same rule as the monthly report, so the trend
     // line and the month's total show the same kilometres.
@@ -2684,7 +2737,7 @@ export class CarsService {
     const km = new Map<string, Map<string, number>>();
     const fuel = new Map<string, Map<string, number>>();
     const meta = new Map<string, { vehicleNo: string; brandModel: string | null }>();
-    const sharedSeen = new Set<string>();
+    const sharedSeen = new Map<string, string>();
     const bump = (store: Map<string, Map<string, number>>, vehicleId: string, key: string, value: number) => {
       const m = store.get(vehicleId) ?? new Map<string, number>();
       m.set(key, (m.get(key) ?? 0) + value);
@@ -2697,8 +2750,12 @@ export class CarsService {
       const group = r.carRequest?.sharedTripId ?? null;
       if (group) {
         const gk = `${group}:${key}`;
-        if (sharedSeen.has(gk)) continue;
-        sharedSeen.add(gk);
+        const owner = sharedSeen.get(gk);
+        const rowOwner = r.requestId ?? r.id;
+        // skip only the partner booking; several sequential legs of the owning
+        // booking each count their own distance
+        if (owner && owner !== rowOwner) continue;
+        if (!owner) sharedSeen.set(gk, rowOwner);
       }
       const distance = (r.endOdoKm as number) - (r.startOdoKm as number);
       if (!Number.isFinite(distance) || distance < 0) continue;
