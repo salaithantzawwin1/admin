@@ -334,7 +334,7 @@ async function main() {
     };
     const svcRe: any = new CarsService(prismaRe, {} as any, {} as any, {} as any, { log: async () => {} } as any, {} as any);
     let msg = '';
-    try { await svcRe.reassign('r1', { vehicleId: 'v2', driverId: 'd-naing' }, { userId: 'u9', username: 'admin' }); } catch (e: any) { msg = e.message; }
+    try { await svcRe.reassign('r1', { vehicleId: 'v2', driverId: 'd-naing', reason: 'Replacement driver' }, { userId: 'u9', username: 'admin' }); } catch (e: any) { msg = e.message; }
     assert.ok(msg.includes('CAR-202610-0081'), `reassign must name the clashing trip, got: ${msg}`);
     assert.strictEqual(wrote, false, 'nothing is written when the driver is busy');
   });
@@ -437,7 +437,7 @@ async function main() {
     };
     const svcHeld: any = new CarsService(prismaHeld, {} as any, {} as any, {} as any, { log: async () => {} } as any, {} as any);
     let msg = '';
-    try { await svcHeld.reassign('r1', { vehicleId: 'v2' }, { userId: 'u9', username: 'admin' }); } catch (e: any) { msg = e.message; }
+    try { await svcHeld.reassign('r1', { vehicleId: 'v2', reason: 'Vehicle is held' }, { userId: 'u9', username: 'admin' }); } catch (e: any) { msg = e.message; }
     assert.ok(msg.includes('6P5997'), `must name the held car, got: ${msg}`);
     assert.ok(/out on an overdue trip/i.test(msg), 'reason must be the Step-1 hold');
     assert.strictEqual(wrote, false, 'nothing is written onto a held car');
@@ -531,7 +531,7 @@ async function main() {
       } as any,
       {} as any, { publish: () => undefined } as any,
     );
-    await svcReOcr.reassign('r1', { vehicleId: 'v2', driverId: 'd2' }, { userId: 'u9', username: 'admin' });
+    await svcReOcr.reassign('r1', { vehicleId: 'v2', driverId: 'd2', reason: 'New car and driver' }, { userId: 'u9', username: 'admin' });
     const data = captured[0].data;
     for (const field of ['odoReadKm', 'odoReadAt', 'odoReadSource', 'odoReadConfidence', 'odoCheckedAt', 'startOdoKm', 'endOdoKm']) {
       assert.strictEqual(data[field], null, `${field} must be cleared — the reading belongs to the car just swapped out`);

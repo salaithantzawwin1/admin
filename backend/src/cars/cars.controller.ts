@@ -414,9 +414,9 @@ export class CarsController {
 
   @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
   @Post('requests/:requestId/reassign')
-  reassign(@Req() req, @Param('requestId') requestId: string, @Body() body: { vehicleId?: string; driverId?: string }) {
+  reassign(@Req() req, @Param('requestId') requestId: string, @Body() body: { vehicleId?: string; driverId?: string; reason?: string }) {
     if (!body?.vehicleId) throw new BadRequestException('vehicleId is required');
-    return this.cars.reassign(requestId, { vehicleId: body.vehicleId, driverId: body.driverId || undefined }, this.actor(req));
+    return this.cars.reassign(requestId, { vehicleId: body.vehicleId, driverId: body.driverId || undefined, reason: body.reason }, this.actor(req));
   }
 
   @RequirePermissions(PERMISSIONS.CARS_ASSIGN)

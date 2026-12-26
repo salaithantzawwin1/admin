@@ -622,7 +622,7 @@ async function main() {
       await client.carRequest.update({ where: { requestId: docId }, data: { vehicleId: V } });
       await assign(asgId, docId, { pending: 'READY' });
       await client.carAssignment.update({ where: { id: asgId }, data: { carRequestId: idOf('c522'), pendingOdoPhoto: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.jpg', pendingOdoKm: 600 } });
-      const got = await codeOf(() => clearSvc.reassign(docId, { vehicleId: V2 }, actor));
+      const got = await codeOf(() => clearSvc.reassign(docId, { vehicleId: V2, reason: 'Vehicle replacement' }, actor));
       assert.ok(got, 'reassign must refuse while READY pending');
       assert.ok(String(got.message).includes('return km'), 'reassign names the return-km close');
       const row = await client.carAssignment.findUnique({ where: { id: asgId } });
@@ -641,7 +641,7 @@ async function main() {
       await client.carAssignment.update({ where: { id: asgId }, data: { carRequestId: idOf('c521') } });
       const cleared = await clearSvc.clearPendingOdometer(docId, 'Car did not leave', actor);
       assert.strictEqual(cleared.cleared, true);
-      const updated = await clearSvc.reassign(docId, { vehicleId: V2 }, actor);
+      const updated = await clearSvc.reassign(docId, { vehicleId: V2, reason: 'Vehicle replacement' }, actor);
       assert.strictEqual(updated.vehicleId, V2, 'reassign moved to the new vehicle');
       const row = await client.carAssignment.findUnique({ where: { id: asgId } });
       assert.strictEqual(row.vehicleId, V2);

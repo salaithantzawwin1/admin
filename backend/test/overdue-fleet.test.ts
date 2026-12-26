@@ -307,7 +307,7 @@ async function main() {
     };
     const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, {} as any, {} as any);
     let msg = '';
-    try { await svc.reassign('r1', { vehicleId: 'v2' }, { userId: 'u9', username: 'admin' }); } catch (e: any) { msg = e.message; }
+    try { await svc.reassign('r1', { vehicleId: 'v2', reason: 'Vehicle replacement' }, { userId: 'u9', username: 'admin' }); } catch (e: any) { msg = e.message; }
     assert.ok(msg.includes('return km'), `reassign must route to the manual close, got: ${msg}`);
   });
 

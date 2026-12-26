@@ -2902,7 +2902,12 @@ export class CarsService {
    * notice (their job is off), the NEW driver gets the full route message, and the
    * requester is told who is coming instead. A started trip blocks the change.
    */
-  async reassign(requestId: string, data: { vehicleId: string; driverId?: string }, actor: Actor) {
+  async reassign(requestId: string, data: { vehicleId: string; driverId?: string; reason?: string }, actor: Actor) {
+    // Q6 — every vehicle/driver change needs a reason so the change log and
+    // audit trail explain why the trip moved to another car or driver.
+    const reason = typeof data.reason === 'string' ? data.reason.trim() : '';
+    if (!reason) throw new BadRequestException('reason is required to change the vehicle or driver');
+    if (reason.length > 500) throw new BadRequestException('reason must be 1–500 characters after trimming');
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
       include: {
@@ -3122,7 +3127,7 @@ export class CarsService {
         await tx.driver.update({ where: { id: data.driverId }, data: { status: 'ON_TRIP' } }).catch(() => undefined);
       }
       await syncLegForAssignment(tx, assignment.id, {
-        actorId: actor.userId, actorName: actor.username, changeType: 'REASSIGN', newCycle: true,
+        actorId: actor.userId, actorName: actor.username, reason, changeType: 'REASSIGN', newCycle: true,
       });
     });
 
@@ -3170,7 +3175,7 @@ export class CarsService {
       userId: actor.userId, username: actor.username,
       action: 'CAR_REASSIGNED', module: 'CARS', recordId: requestId,
       oldValue: { vehicleId: assignment.vehicleId, driverId: assignment.driverId },
-      newValue: { vehicleId: data.vehicleId, driverId: data.driverId ?? null },
+      newValue: { vehicleId: data.vehicleId, driverId: data.driverId ?? null, reason },
     });
 
     // a re-assign of a released booking re-opens it (APPROVED → IN_PROGRESS)
