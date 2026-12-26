@@ -424,6 +424,13 @@ export class CarsController {
     }, this.actor(req));
   }
 
+  /** Phase 4 — Administration confirms a pending driver handover when the previous driver cannot tap Hand Over. */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Post('requests/:requestId/confirm-handover')
+  confirmHandover(@Req() req, @Param('requestId') requestId: string, @Body() body: { reason?: string }) {
+    return this.cars.confirmHandover(requestId, body?.reason, this.actor(req));
+  }
+
   /** Q12 — trips affected if this request moves to another car/driver or breaks down. */
   @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
   @Get('requests/:requestId/change-impact')

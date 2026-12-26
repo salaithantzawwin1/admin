@@ -74,6 +74,11 @@ export class CarsModule implements OnModuleInit, OnApplicationBootstrap {
     this.telegram.issueRef = {
       report: (requestId, reason, actor, details) => this.cars.reportIssue(requestId, { reason, ...(details ?? {}) }, actor),
     };
+    // 🤝 driver handover cards: new driver Take Over, previous driver Hand Over
+    this.telegram.handoverRef = {
+      takeOver: (legId, actor, data) => this.cars.takeOver(legId, actor, data),
+      acknowledge: (legId, actor) => this.cars.acknowledgeHandover(legId, actor),
+    };
     // 🛣️ OCR shadow read (docs/ODOMETER_OCR_PLAN.md): every photo the bot keeps is
     // handed to the reader, which only stores what it saw. Nothing downstream
     // depends on it — no key, no internet or a provider outage changes nothing.

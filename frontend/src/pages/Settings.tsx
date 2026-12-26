@@ -1024,6 +1024,35 @@ function AdminSettingsPage() {
       ],
     },
     {
+      group: 'Driver handover — Take Over / Hand Over',
+      hint: 'Cards and prompts for changing the driver after Ready or departure: the new driver taps Take Over and sends the handover odometer; the previous driver taps Hand Over.',
+      subs: [
+        { sub: 'Buttons & cards', fields: [
+          ['btnTakeOver', 'Take Over button', 1],
+          ['btnHandOver', 'Hand Over button', 1],
+          ['handoverRequestText', 'Hand Over card (uses {doc}, {driver}, {vehicle})', 3],
+          ['handoverCardWaiting', 'Hand Over recorded card (uses {doc}, {time})', 2],
+          ['handoverCardDone', 'Handover complete card (uses {doc}, {time})', 2],
+        ] },
+        { sub: 'Take Over prompts, status & errors', fields: [
+          ['takeoverAskPhoto', 'Ask dashboard photo', 2],
+          ['takeoverAskOdo', 'Ask handover odometer km', 2],
+          ['takeoverOdoNeedsPhoto', 'Odometer needs photo', 1],
+          ['takeoverOdoInvalid', 'Invalid odometer number', 1],
+          ['takeoverPhotoTooBig', 'Photo too large', 1],
+          ['takeoverPhotoGetFailed', 'Photo fetch failed', 1],
+          ['takeoverCancelled', 'Cancelled', 1],
+          ['takeoverDone', 'Take Over complete', 1],
+          ['takeoverWaitingHandover', 'Odometer recorded — waiting Hand Over', 2],
+          ['takeoverStartToast', 'Start toast', 1],
+          ['takeoverDoneToast', 'Take Over done toast', 1],
+          ['takeoverWaitingHandoverToast', 'Waiting Hand Over toast', 1],
+          ['handoverRecordedToast', 'Hand Over recorded toast', 1],
+          ['handoverDoneToast', 'Handover complete toast', 1],
+        ] },
+      ],
+    },
+    {
       group: 'Stage Gates & Button Acks',
       hint: 'Short pop-up toasts when a tap is blocked, and button acknowledgements.',
       subs: [

@@ -2910,7 +2910,7 @@ export class CarsService {
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
       include: {
-        carRequest: { include: { assignment: { include: { trip: true, driver: true, vehicle: true } }, vehicle: true } },
+        carRequest: { include: { assignment: { include: { trip: true, driver: true, vehicle: true, activeLeg: true } }, vehicle: true } },
       },
     });
     if (!request || !request.carRequest) throw new NotFoundException('Car request not found');
@@ -2920,17 +2920,40 @@ export class CarsService {
     if (request.status !== 'IN_PROGRESS') {
       throw new BadRequestException(`Only IN_PROGRESS assignments can be changed (current: ${request.status})`);
     }
-    if (assignment.trip && assignment.trip.status === 'STARTED') {
-      throw new BadRequestException('Trip already started — complete or cancel the trip first');
+    const driverChanged = (data.driverId ?? null) !== (assignment.driverId ?? null);
+    const vehicleChanged = data.vehicleId !== assignment.vehicleId;
+    const oldMessageId = assignment.telegramMessageId;
+    const oldLeg = (assignment as any).activeLeg ?? null;
+    if ((assignment as any).issueReportedAt) {
+      throw new ConflictException('An issue is reported on this trip — assign a replacement car or mark the request INCOMPLETE');
     }
-    // "Change vehicle / driver" rewrites this row and nulls every tap and both
-    // odometer readings — the exact evidence an overdue return is judged on.
-    // A ride that left and never came back must be closed with its return km.
-    if (isOutOnRoad(assignment)) {
-      throw new BadRequestException('Ride is still out — close it with the return km instead of changing the car or driver');
+    if (assignment.driverBackAtOfficeAt != null || assignment.endOdoKm != null || assignment.trip?.status === 'COMPLETED' || assignment.trip?.status === 'CANCELLED') {
+      throw new BadRequestException('Trip is already back at office — the driver cannot be changed (C5)');
     }
-    if (data.vehicleId === assignment.vehicleId && (data.driverId ?? null) === (assignment.driverId ?? null)) {
+    if (assignment.trip?.status === 'WAITING_HANDOVER') {
+      throw new ConflictException('A driver handover is already waiting for Take Over / Hand Over');
+    }
+    if (data.vehicleId === assignment.vehicleId && !driverChanged) {
       throw new ConflictException('Pick a different vehicle or driver');
+    }
+    // Condition 3: start odometer recorded, not departed → new driver takes over.
+    // Condition 4: departed → waiting handover; previous driver Hand Over, new
+    // driver Take Over with the handover odometer. Same vehicle only.
+    const hasStartOdo = (assignment as any).startOdoKm != null;
+    const departed = (assignment as any).departedAt != null || (assignment.trip?.status === 'STARTED' && !hasStartOdo);
+    let handoverMode: 'NONE' | 'TAKEOVER' | 'WAITING_HANDOVER' = 'NONE';
+    if (departed) {
+      if (vehicleChanged || !driverChanged || !data.driverId) {
+        throw new BadRequestException('After departure only the driver can change — keep the same vehicle and pick a new driver for the handover');
+      }
+      handoverMode = 'WAITING_HANDOVER';
+    } else if (hasStartOdo || (assignment as any).driverArrivedAt != null || assignment.trip?.status === 'STARTED') {
+      if (vehicleChanged || !driverChanged || !data.driverId) {
+        throw new BadRequestException('Start odometer is recorded — only a new driver can take over the same vehicle');
+      }
+      handoverMode = 'TAKEOVER';
+    } else if (isOutOnRoad(assignment)) {
+      throw new BadRequestException('Ride is still out — close it with the return km instead of changing the car or driver');
     }
     // Q9 — moving one member out of a shared group must be a deliberate
     // Administration decision. The other members stay on the original leg.
@@ -2970,19 +2993,21 @@ export class CarsService {
     // SAME Step-1 hold assign() enforces. reassign() only looked at the vehicle
     // it was moving AWAY from, so "Change vehicle" could hand a request to a car
     // that is provably still out on an overdue trip.
-    await this.assertVehicleNotHeld(this.prisma, data.vehicleId, vehicle.vehicleNo);
-    if (await hasOpenFerryTrip(this.prisma, data.vehicleId)) {
-      throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is out on an open ferry trip — close it before assigning`);
-    }
-    // planned-unavailability guard for the replacement vehicle (same rule as assign)
-    const blockedRe = await this.prisma.vehicleUnavailability.findFirst({
-      where: { vehicleId: data.vehicleId, status: 'ACTIVE', startsAt: { lt: request.carRequest.endDate }, endsAt: { gt: request.carRequest.startDate } },
-      select: { startsAt: true, endsAt: true, reason: true },
-    });
-    if (blockedRe) {
-      throw new ConflictException(
-        `Vehicle ${vehicle.vehicleNo} is unavailable ${blockedRe.startsAt.toISOString()} → ${blockedRe.endsAt.toISOString()}${blockedRe.reason ? ` (${blockedRe.reason})` : ''} — overlaps this trip`,
-      );
+    if (handoverMode === 'NONE') {
+      await this.assertVehicleNotHeld(this.prisma, data.vehicleId, vehicle.vehicleNo);
+      if (await hasOpenFerryTrip(this.prisma, data.vehicleId)) {
+        throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is out on an open ferry trip — close it before assigning`);
+      }
+      // planned-unavailability guard for the replacement vehicle (same rule as assign)
+      const blockedRe = await this.prisma.vehicleUnavailability.findFirst({
+        where: { vehicleId: data.vehicleId, status: 'ACTIVE', startsAt: { lt: request.carRequest.endDate }, endsAt: { gt: request.carRequest.startDate } },
+        select: { startsAt: true, endsAt: true, reason: true },
+      });
+      if (blockedRe) {
+        throw new ConflictException(
+          `Vehicle ${vehicle.vehicleNo} is unavailable ${blockedRe.startsAt.toISOString()} → ${blockedRe.endsAt.toISOString()}${blockedRe.reason ? ` (${blockedRe.reason})` : ''} — overlaps this trip`,
+        );
+      }
     }
     // planned-absence guard for the replacement driver (same rule as assign)
     if (data.driverId && data.driverId !== assignment.driverId) {
@@ -3023,53 +3048,56 @@ export class CarsService {
       }
     }
 
+    let handoverOldLegId: string | null = null;
     await this.prisma.$transaction(async (tx) => {
-      // overlap re-check for the NEW vehicle (excluding this request's own booking).
-      // Same "Back at Office" exemption as assign()/overlaps(): a vehicle whose
-      // driver already signalled "Back at Office" is free again and must not
-      // block the new booking (CarAssignment.carRequestId is not reliably set,
-      // so the CarRequest.assignment relation can't be joined here).
       const activeStates: WorkflowStatus[] = ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'];
-      if (await hasOpenFerryTrip(tx, data.vehicleId)) {
-        throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is out on an open ferry trip — close it before assigning`);
-      }
-      const exempt = await tx.carAssignment.findMany({
-        where: { vehicleId: data.vehicleId, releasedAt: null, driverBackAtOfficeAt: { not: null } },
-        select: { requestId: true },
-      });
-      const conflicts = await tx.carRequest.findMany({
-        where: {
-          vehicleId: data.vehicleId,
-          requestId: { not: requestId, ...(exempt.length ? { notIn: exempt.map((b) => b.requestId) } : {}) },
-          // base document status (single source of truth) — CarRequest.status is a mirror
-          request: { status: { in: activeStates } },
-          startDate: { lt: carReq.endDate },
-          // ⏰ Delay / requester wait — same window rule as assign()/overlaps()
-          OR: [
-            { endDate: { gt: carReq.startDate } },
-            { assignment: { estimatedReturnAt: { gt: carReq.startDate } } },
-            { assignment: { requesterDelayUntil: { gt: carReq.startDate } } },
-          ],
-        },
-        select: {
-          requestId: true, endDate: true,
-          assignment: { select: { estimatedReturnAt: true, requesterDelayUntil: true } },
-        },
-      });
-      const stillRiding = conflicts.filter(
-        (c) => this.effectiveEnd(c.endDate, c.assignment?.estimatedReturnAt, c.assignment?.requesterDelayUntil) > carReq.startDate,
-      );
-      if (stillRiding.length > 0) {
-        throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is already booked in this window — pick another`);
-      }
-
-      // free the OLD vehicle (only when no other live booking uses it)
-      if (carReq.vehicleId && carReq.vehicleId !== data.vehicleId) {
-        const others = await tx.carRequest.count({
-          where: { vehicleId: carReq.vehicleId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
+      if (handoverMode === 'NONE') {
+        // overlap re-check for the NEW vehicle (excluding this request's own booking).
+        // Same "Back at Office" exemption as assign()/overlaps(): a vehicle whose
+        // driver already signalled "Back at Office" is free again and must not
+        // block the new booking (CarAssignment.carRequestId is not reliably set,
+        // so the CarRequest.assignment relation can't be joined here).
+        if (await hasOpenFerryTrip(tx, data.vehicleId)) {
+          throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is out on an open ferry trip — close it before assigning`);
+        }
+        const exempt = await tx.carAssignment.findMany({
+          where: { vehicleId: data.vehicleId, releasedAt: null, driverBackAtOfficeAt: { not: null } },
+          select: { requestId: true },
         });
-        if (others === 0 && !(await hasOpenFerryTrip(tx, carReq.vehicleId))) {
-          await tx.vehicle.update({ where: { id: carReq.vehicleId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
+        const conflicts = await tx.carRequest.findMany({
+          where: {
+            vehicleId: data.vehicleId,
+            requestId: { not: requestId, ...(exempt.length ? { notIn: exempt.map((b) => b.requestId) } : {}) },
+            // base document status (single source of truth) — CarRequest.status is a mirror
+            request: { status: { in: activeStates } },
+            startDate: { lt: carReq.endDate },
+            // ⏰ Delay / requester wait — same window rule as assign()/overlaps()
+            OR: [
+              { endDate: { gt: carReq.startDate } },
+              { assignment: { estimatedReturnAt: { gt: carReq.startDate } } },
+              { assignment: { requesterDelayUntil: { gt: carReq.startDate } } },
+            ],
+          },
+          select: {
+            requestId: true, endDate: true,
+            assignment: { select: { estimatedReturnAt: true, requesterDelayUntil: true } },
+          },
+        });
+        const stillRiding = conflicts.filter(
+          (c) => this.effectiveEnd(c.endDate, c.assignment?.estimatedReturnAt, c.assignment?.requesterDelayUntil) > carReq.startDate,
+        );
+        if (stillRiding.length > 0) {
+          throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is already booked in this window — pick another`);
+        }
+
+        // free the OLD vehicle (only when no other live booking uses it)
+        if (carReq.vehicleId && carReq.vehicleId !== data.vehicleId) {
+          const others = await tx.carRequest.count({
+            where: { vehicleId: carReq.vehicleId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
+          });
+          if (others === 0 && !(await hasOpenFerryTrip(tx, carReq.vehicleId))) {
+            await tx.vehicle.update({ where: { id: carReq.vehicleId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
+          }
         }
       }
       // free the OLD driver (only when no other live booking uses them)
@@ -3080,56 +3108,60 @@ export class CarsService {
         if (otherTrips === 0) await tx.driver.update({ where: { id: previousDriverId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
       }
 
-      // rewrite the same assignment row to the new vehicle/driver — fresh ack cycle
-      await tx.carAssignment.update({
-        where: { id: assignment.id },
-        data: {
-          carRequestId: carReq.id,
-          vehicleId: data.vehicleId,
-          driverId: data.driverId ?? null,
-          assignedById: actor.userId,
-          assignedAt: new Date(),
-          // a changed car/driver is a fresh booking: no leftover release flag and
-          // no ⏰ ETA from the previous one (a stale future ETA kept the janitor
-          // away past the new window and stretched the conflict window)
-          releasedAt: null,
+      // Rewrite the same assignment row to the new driver/vehicle.
+      const assignmentData: any = {
+        carRequestId: carReq.id,
+        vehicleId: data.vehicleId,
+        driverId: data.driverId ?? null,
+        assignedById: actor.userId,
+        assignedAt: new Date(),
+        releasedAt: null,
+        driverBackAtOfficeAt: null,
+        telegramMessageId: null,
+        endOdoKm: null,
+        endOdoPhoto: null,
+        endOdoAt: null,
+        odoNudgeAt: null,
+        pendingOdoStage: null,
+        pendingOdoPhoto: null,
+        pendingOdoFileId: null,
+        pendingOdoKm: null,
+        pendingOdoAt: null,
+        odoReadKm: null,
+        odoReadAt: null,
+        odoReadSource: null,
+        odoReadConfidence: null,
+        odoCheckedAt: null,
+        issueReportedAt: null,
+        issueReason: null,
+        issueLocation: null,
+      };
+      if (handoverMode === 'TAKEOVER') {
+        // C3: keep the start odometer + Ready stamps so the new driver takes over.
+        assignmentData.departedAt = null;
+      } else if (handoverMode === 'WAITING_HANDOVER') {
+        // C4: the new driver starts from Take Over + handover odometer.
+        assignmentData.driverNotedAt = null;
+        assignmentData.driverArrivedAt = null;
+      } else {
+        // Fresh booking: no leftover taps, odometer or wait from the old cycle.
+        Object.assign(assignmentData, {
           estimatedReturnAt: null,
-          // a requester wait belonged to the OLD car+driver — the waiting driver is
-          // not on this row any more, so the stretch must not follow the new one
           requesterDelayUntil: null,
           requesterDelayMinutes: null,
           requesterDelayAskedAt: null,
-          // …and the arrival stamped against that ask: a different car/driver
-          // has not observed this requester turn up
           requesterArrivedAt: null,
           driverNotedAt: null,
           driverArrivedAt: null,
-          // requester cards belong to the old cycle: a fresh assignment may
-          // send the ⏰ ready/ETA cards again (stamps also gate re-sends after
-          // a backend restart — see TelegramService)
+          departedAt: null,
           requesterReadyAt: null,
           requesterEtaCardSentAt: null,
-          driverBackAtOfficeAt: null,
-          telegramMessageId: null,
-          // a different car starts its own kilo history — keeping the old
-          // readings would credit this trip's distance to the wrong vehicle
           startOdoKm: null,
           startOdoPhoto: null,
           startOdoAt: null,
-          endOdoKm: null,
-          endOdoPhoto: null,
-          endOdoAt: null,
-          odoNudgeAt: null,
-          // ...and the OCR shadow reading belonged to that car's dashboard too:
-          // kept, the next typed kilo was compared against the OLD photo (a false
-          // "matched" audit line) and odoCheckedAt claimed this row was verified
-          odoReadKm: null,
-          odoReadAt: null,
-          odoReadSource: null,
-          odoReadConfidence: null,
-          odoCheckedAt: null,
-        },
-      });
+        });
+      }
+      await tx.carAssignment.update({ where: { id: assignment.id }, data: assignmentData });
       await tx.carRequest.update({
         where: { requestId },
         // moving off the shared car+driver clears the group stamp — this ride
@@ -3143,43 +3175,80 @@ export class CarsService {
       if (data.driverId) {
         await tx.driver.update({ where: { id: data.driverId }, data: { status: 'ON_TRIP' } }).catch(() => undefined);
       }
-      const legSync = await syncLegForAssignment(tx, assignment.id, {
-        actorId: actor.userId, actorName: actor.username, reason, changeType: 'REASSIGN', newCycle: true,
-      });
-      if (legSync?.skipped && legSync.reason === 'flag_off') {
-        // Q6 must not depend on the leg-model flag: log the change (with reason)
-        // directly while the flag is off; the leg sync writes it when on.
-        await tx.tripChangeLog.create({
-          data: {
-            requestId,
-            assignmentId: assignment.id,
-            changeType: 'REASSIGN',
-            actorId: actor.userId,
-            actorName: actor.username,
-            reason,
-            before: {
-              vehicleId: assignment.vehicleId,
-              driverId: assignment.driverId ?? null,
-              status: mapLegStatus(assignment, assignment.trip),
-            },
-            after: {
-              vehicleId: data.vehicleId,
-              driverId: data.driverId ?? null,
-              status: 'ASSIGNED',
-            },
-          },
+      if (handoverMode !== 'NONE' && !oldLeg) {
+        throw new ConflictException('This trip has no leg history — driver handover is unavailable');
+      }
+      if (handoverMode === 'WAITING_HANDOVER' && !assignment.trip) {
+        throw new BadRequestException('Trip row is missing — cannot start a driver handover');
+      }
+      if (handoverMode === 'WAITING_HANDOVER') {
+        await tx.carTrip.update({ where: { id: assignment.trip!.id }, data: { status: 'WAITING_HANDOVER' as any } });
+        const legSync = await syncLegForAssignment(tx, assignment.id, {
+          actorId: actor.userId, actorName: actor.username, reason,
+          changeType: 'DRIVER_HANDOVER', newCycle: true, keepOldLeg: true,
         });
+        if (legSync?.skipped) throw new BadRequestException('Driver handover requires the car leg model to be enabled');
+        if (legSync?.legId && legSync?.oldLegId) {
+          await tx.carTripLeg.update({
+            where: { id: legSync.legId },
+            data: { handoverFromLegId: legSync.oldLegId, takeoverAt: null, handoverConfirmedAt: null } as any,
+          });
+        }
+        handoverOldLegId = legSync?.oldLegId ?? oldLeg?.id ?? null;
+      } else if (handoverMode === 'TAKEOVER') {
+        const legSync = await syncLegForAssignment(tx, assignment.id, {
+          actorId: actor.userId, actorName: actor.username, reason,
+          changeType: 'DRIVER_TAKEOVER', newCycle: true,
+        });
+        if (legSync?.skipped) throw new BadRequestException('Driver handover requires the car leg model to be enabled');
+        if (legSync?.legId && legSync?.oldLegId) {
+          await tx.carTripLeg.update({
+            where: { id: legSync.legId },
+            data: { handoverFromLegId: legSync.oldLegId, takeoverAt: null } as any,
+          });
+        }
+      } else {
+        const legSync = await syncLegForAssignment(tx, assignment.id, {
+          actorId: actor.userId, actorName: actor.username, reason, changeType: 'REASSIGN', newCycle: true,
+        });
+        if (legSync?.skipped && legSync.reason === 'flag_off') {
+          // Q6 must not depend on the leg-model flag: log the change (with reason)
+          // directly while the flag is off; the leg sync writes it when on.
+          await tx.tripChangeLog.create({
+            data: {
+              requestId,
+              assignmentId: assignment.id,
+              changeType: 'REASSIGN',
+              actorId: actor.userId,
+              actorName: actor.username,
+              reason,
+              before: {
+                vehicleId: assignment.vehicleId,
+                driverId: assignment.driverId ?? null,
+                status: mapLegStatus(assignment, assignment.trip),
+              },
+              after: {
+                vehicleId: data.vehicleId,
+                driverId: data.driverId ?? null,
+                status: 'ASSIGNED',
+              },
+            },
+          });
+        }
       }
     });
 
-    // notify: previous driver (Telegram direct — job is off), new driver (route message), requester
+    // notify: previous driver (Telegram direct — job is off or Hand Over card), new driver (route message), requester
     if (previousDriverId && previousDriverId !== (data.driverId ?? null)) {
-      await this.telegram.notifyDriverOfReassign(requestId, request.docNumber, previousDriverId, `${vehicle.vehicleNo} (${vehicle.brandModel})`).catch(() => undefined);
+      if (handoverMode === 'WAITING_HANDOVER' && handoverOldLegId) {
+        await this.callTelegram('sendHandoverRequest', handoverOldLegId);
+      } else {
+        await this.callTelegram('retireDriverCard', previousDriverId, oldMessageId);
+        await this.telegram.notifyDriverOfReassign(requestId, request.docNumber, previousDriverId, `${vehicle.vehicleNo} (${vehicle.brandModel})`).catch(() => undefined);
+      }
     }
     await this.telegram.sendAssignment(assignment.id).catch(() => undefined);
     const prevVehicleLabel = `${carReq.vehicle?.vehicleNo ?? ''}${carReq.vehicle?.brandModel ? ` (${carReq.vehicle.brandModel})` : ''}`.trim() || 'previous vehicle';
-    const vehicleChanged = data.vehicleId !== assignment.vehicleId;
-    const driverChanged = (data.driverId ?? null) !== (assignment.driverId ?? null);
     // name the new driver in the requester's notification; the same row also
     // feeds the AMS-account bell mirror below (one lookup instead of two)
     const newDriver = (driverChanged && data.driverId)
@@ -3216,7 +3285,11 @@ export class CarsService {
       userId: actor.userId, username: actor.username,
       action: 'CAR_REASSIGNED', module: 'CARS', recordId: requestId,
       oldValue: { vehicleId: assignment.vehicleId, driverId: assignment.driverId },
-      newValue: { vehicleId: data.vehicleId, driverId: data.driverId ?? null, reason, ...(sharedSplit ? { sharedSplit: true } : {}) },
+      newValue: {
+        vehicleId: data.vehicleId, driverId: data.driverId ?? null, reason,
+        ...(sharedSplit ? { sharedSplit: true } : {}),
+        ...(handoverMode !== 'NONE' ? { handover: handoverMode } : {}),
+      },
     });
 
     // a re-assign of a released booking re-opens it (APPROVED → IN_PROGRESS)
@@ -3625,7 +3698,6 @@ export class CarsService {
     requestId: string,
     vehicleId: string | null | undefined,
     driverId: string | null | undefined,
-    vehicleStatus: 'AVAILABLE' | 'UNDER_MAINTENANCE' = 'AVAILABLE',
   ) {
     const activeStates: WorkflowStatus[] = ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'];
     if (vehicleId) {
@@ -3633,7 +3705,7 @@ export class CarsService {
         where: { vehicleId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
       });
       if (others === 0 && !(await hasOpenFerryTrip(tx, vehicleId))) {
-        await tx.vehicle.update({ where: { id: vehicleId }, data: { status: vehicleStatus } }).catch(() => undefined);
+        await tx.vehicle.update({ where: { id: vehicleId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
       }
     }
     if (driverId) {
@@ -3644,6 +3716,51 @@ export class CarsService {
         await tx.driver.update({ where: { id: driverId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
       }
     }
+  }
+
+  /** One maintenance asset per vehicle + an OPEN CORRECTIVE record for a broken car. */
+  private async openVehicleMaintenance(
+    tx: any,
+    opts: {
+      vehicleId: string;
+      vehicle?: { vehicleNo?: string | null; brandModel?: string | null } | null;
+      maintenanceCode: string;
+      now: Date;
+      problem: string;
+      note: string;
+      createdById: string;
+    },
+  ): Promise<{ assetCode: string; maintenanceCode: string }> {
+    const vehicleNo = opts.vehicle?.vehicleNo ?? opts.vehicleId;
+    const assetCode = `VEH-${vehicleNo}`;
+    let asset = await tx.asset.findUnique({ where: { assetCode } });
+    if (!asset) {
+      asset = await tx.asset.create({
+        data: {
+          assetCode,
+          vehicleId: opts.vehicleId,
+          name: `Fleet vehicle ${vehicleNo}${opts.vehicle?.brandModel ? ` — ${opts.vehicle.brandModel}` : ''}`,
+          brand: opts.vehicle?.brandModel ?? null,
+          status: 'MAINTENANCE',
+          description: 'Fleet vehicle maintenance history (auto-created from car trip)',
+        },
+      });
+    } else {
+      await tx.asset.update({ where: { id: asset.id }, data: { status: 'MAINTENANCE', vehicleId: opts.vehicleId } });
+    }
+    await tx.maintenanceRecord.create({
+      data: {
+        code: opts.maintenanceCode,
+        assetId: asset.id,
+        type: 'CORRECTIVE',
+        status: 'OPEN',
+        date: opts.now,
+        problem: opts.problem,
+        note: opts.note,
+        createdById: opts.createdById,
+      },
+    });
+    return { assetCode: asset.assetCode, maintenanceCode: opts.maintenanceCode };
   }
 
   /**
@@ -3670,6 +3787,9 @@ export class CarsService {
     const assignment = request.carRequest.assignment;
     if (!assignment || assignment.releasedAt !== null) throw new BadRequestException('No active assignment to report an issue for');
     if ((assignment as any).issueReportedAt) throw new ConflictException('An issue is already reported — waiting for replacement');
+    if ((assignment as any).trip?.status === 'WAITING_HANDOVER') {
+      throw new BadRequestException('Handover in progress — finish Take Over / Hand Over before reporting an issue');
+    }
     if ((assignment as any).departedAt == null) {
       throw new BadRequestException('Report issue after departure — before departure use Release or cancel');
     }
@@ -3773,6 +3893,9 @@ export class CarsService {
     const assignment = cr.assignment;
     if (!assignment || assignment.releasedAt !== null) throw new BadRequestException('No active assignment to replace');
     if (!(assignment as any).issueReportedAt) throw new BadRequestException('No issue is reported on this assignment');
+    if (assignment.trip?.status === 'WAITING_HANDOVER') {
+      throw new ConflictException('A driver handover is in progress — finish it before assigning a replacement');
+    }
     const oldVehicleId = cr.vehicleId ?? assignment.vehicleId;
     if (vehicleId === oldVehicleId) throw new BadRequestException('Pick a different vehicle as the replacement');
     if (cr.driverRequired === false && data.driverId) {
@@ -3803,7 +3926,7 @@ export class CarsService {
       }
     }
     const oldDriverId = assignment.driverId;
-    const oldVehicle: any = (cr as any).vehicle ?? null;
+    const oldVehicle = cr.vehicle ?? null;
     const oldVehicleNo = oldVehicle?.vehicleNo ?? oldVehicleId;
     const issueReason = (assignment as any).issueReason ?? 'Reported issue';
     const issueLocation = (assignment as any).issueLocation ?? null;
@@ -3811,35 +3934,16 @@ export class CarsService {
     const maintenanceCode = await this.numbering.next('MRC', now, 2);
     let maintenanceAssetCode = '';
     await this.prisma.$transaction(async (tx) => {
-      const assetCode = `VEH-${oldVehicleNo}`;
-      let asset = await tx.asset.findUnique({ where: { assetCode } });
-      if (!asset) {
-        asset = await tx.asset.create({
-          data: {
-            assetCode,
-            vehicleId: oldVehicleId,
-            name: `Fleet vehicle ${oldVehicleNo}${oldVehicle?.brandModel ? ` — ${oldVehicle.brandModel}` : ''}`,
-            brand: oldVehicle?.brandModel ?? null,
-            status: 'MAINTENANCE',
-            description: 'Fleet vehicle maintenance history (auto-created on replacement)',
-          },
-        });
-      } else {
-        await tx.asset.update({ where: { id: asset.id }, data: { status: 'MAINTENANCE', vehicleId: oldVehicleId } });
-      }
-      maintenanceAssetCode = asset.assetCode;
-      await tx.maintenanceRecord.create({
-        data: {
-          code: maintenanceCode,
-          assetId: asset.id,
-          type: 'CORRECTIVE',
-          status: 'OPEN',
-          date: now,
-          problem: issueReason,
-          note: `Replacement assigned for ${request.docNumber}: ${issueReason}${issueLocation ? ` at ${issueLocation}` : ''}`,
-          createdById: actor.userId,
-        },
+      const maintenance = await this.openVehicleMaintenance(tx, {
+        vehicleId: oldVehicleId,
+        vehicle: oldVehicle,
+        maintenanceCode,
+        now,
+        problem: issueReason,
+        note: `Replacement assigned for ${request.docNumber}: ${issueReason}${issueLocation ? ` at ${issueLocation}` : ''}`,
+        createdById: actor.userId,
       });
+      maintenanceAssetCode = maintenance.assetCode;
       await tx.vehicle.update({ where: { id: oldVehicleId }, data: { status: 'UNDER_MAINTENANCE' } });
       await tx.vehicle.update({ where: { id: vehicleId }, data: { status: 'IN_USE' } });
       if (oldDriverId && oldDriverId !== newDriverId) {
@@ -3946,16 +4050,38 @@ export class CarsService {
     if (!note) throw new BadRequestException('reason is required to mark a request INCOMPLETE');
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
-      include: { carRequest: { include: { assignment: { include: { trip: true } } } } },
+      include: { carRequest: { include: { assignment: { include: { trip: true } }, vehicle: true } } },
     });
     if (!request || request.docType !== 'CAR_REQUEST') throw new NotFoundException('Car request not found');
     if (request.status !== 'IN_PROGRESS') {
       throw new BadRequestException(`Only IN_PROGRESS requests can be marked INCOMPLETE (current: ${request.status})`);
     }
     const cr = request.carRequest;
-    const broken = !!(cr?.assignment as any)?.issueReportedAt;
+    const assignment = cr?.assignment as any;
+    const broken = !!assignment?.issueReportedAt;
+    const brokenVehicleId = broken ? cr?.vehicleId ?? assignment?.vehicleId ?? null : null;
+    const now = new Date();
+    const maintenanceCode = brokenVehicleId ? await this.numbering.next('MRC', now, 2) : '';
+    let maintenanceAssetCode = '';
     await this.prisma.$transaction(async (tx) => {
-      await this.releaseResourcesIfFree(tx, requestId, cr?.vehicleId, cr?.driverId, broken ? 'UNDER_MAINTENANCE' : 'AVAILABLE');
+      if (brokenVehicleId) {
+        const issueReason = assignment?.issueReason ?? 'Reported issue';
+        const issueLocation = assignment?.issueLocation ?? null;
+        const maintenance = await this.openVehicleMaintenance(tx, {
+          vehicleId: brokenVehicleId,
+          vehicle: cr?.vehicle ?? null,
+          maintenanceCode,
+          now,
+          problem: issueReason,
+          note: `Request marked INCOMPLETE: ${note}${issueLocation ? ` · Reported at ${issueLocation}` : ''}`,
+          createdById: actor.userId,
+        });
+        maintenanceAssetCode = maintenance.assetCode;
+        await tx.vehicle.update({ where: { id: brokenVehicleId }, data: { status: 'UNDER_MAINTENANCE' } });
+        await this.releaseResourcesIfFree(tx, requestId, null, cr?.driverId);
+      } else {
+        await this.releaseResourcesIfFree(tx, requestId, cr?.vehicleId, cr?.driverId);
+      }
       if (cr?.assignment && cr.assignment.releasedAt === null) {
         if (cr.assignment.trip && cr.assignment.trip.status !== 'COMPLETED' && cr.assignment.trip.status !== 'CANCELLED') {
           await tx.carTrip.update({ where: { assignmentId: cr.assignment.id }, data: { status: 'CANCELLED' } });
@@ -3976,7 +4102,10 @@ export class CarsService {
       userId: actor.userId, username: actor.username,
       action: 'CAR_REQUEST_INCOMPLETE', module: 'CARS', recordId: requestId,
       oldValue: { status: request.status },
-      newValue: { status: 'INCOMPLETE', reason: note },
+      newValue: {
+        status: 'INCOMPLETE', reason: note,
+        ...(maintenanceCode ? { maintenanceCode, maintenanceAssetCode, vehicleStatus: 'UNDER_MAINTENANCE' } : {}),
+      },
     });
     await this.notifications.notify({
       userId: request.requesterId,
@@ -3986,7 +4115,285 @@ export class CarsService {
       link: `/requests/${requestId}`, requestId,
     });
     this.push(requestId);
-    return { success: true, status: 'INCOMPLETE' };
+    return {
+      success: true, status: 'INCOMPLETE',
+      ...(maintenanceCode ? { maintenanceCode, maintenanceAssetCode } : {}),
+    };
+  }
+
+  /** Best-effort Telegram card refresh from a service transition. */
+  private async callTelegram(method: string, ...args: any[]) {
+    const fn = (this.telegram as any)?.[method];
+    if (typeof fn !== 'function') return;
+    try {
+      await fn.apply(this.telegram, args);
+    } catch {
+      /* card refresh must never break the state change */
+    }
+  }
+
+  /**
+   * Phase 4 — new driver taps Take Over on a handover leg.
+   * C3 (READY): confirms takeover and keeps the start odometer.
+   * C4 (WAITING_HANDOVER): stores the handover odometer + photo and completes
+   * the handover when the previous driver has already tapped Hand Over.
+   */
+  async takeOver(
+    legId: string,
+    actor: { username: string },
+    data?: { km?: number; photo?: { buffer: Buffer; size: number } },
+  ) {
+    const leg: any = await this.prisma.carTripLeg.findUnique({
+      where: { id: legId },
+      include: {
+        driver: true,
+        assignment: { include: { trip: true } },
+        request: { select: { id: true, status: true } },
+      },
+    });
+    if (!leg) throw new NotFoundException('Handover leg not found');
+    const a = leg.assignment;
+    if (!a || a.activeLegId !== legId) {
+      throw new ConflictException('This trip was already changed — use the newest card');
+    }
+    if (a.releasedAt !== null || leg.request?.status !== 'IN_PROGRESS') {
+      throw new BadRequestException('This trip is no longer live');
+    }
+    const oldLegId: string | null = leg.handoverFromLegId ?? null;
+    if (leg.status === 'READY' && oldLegId && a.trip?.status !== 'WAITING_HANDOVER') {
+      if (leg.takeoverAt) {
+        return { completed: true, alreadyDone: true, assignmentId: a.id, requestId: a.requestId, status: 'READY' };
+      }
+      const upd = await this.prisma.carTripLeg.updateMany({
+        where: { id: legId, takeoverAt: null },
+        data: { takeoverAt: new Date() } as any,
+      });
+      if (!upd.count) {
+        return { completed: true, alreadyDone: true, assignmentId: a.id, requestId: a.requestId, status: 'READY' };
+      }
+      await this.audit.log({
+        username: actor.username,
+        action: 'DRIVER_TOOK_OVER', module: 'CARS', recordId: a.requestId,
+        newValue: { legId, handoverFromLegId: oldLegId, condition: 'C3' },
+      });
+      await this.callTelegram('onHandoverCompleted', a.id);
+      return { completed: true, assignmentId: a.id, requestId: a.requestId, status: 'READY' };
+    }
+    if (leg.handoverOdoAt != null && leg.status !== 'WAITING_HANDOVER') {
+      return { completed: true, alreadyDone: true, assignmentId: a.id, requestId: a.requestId, status: leg.status };
+    }
+    if (leg.status !== 'WAITING_HANDOVER' && a.trip?.status !== 'WAITING_HANDOVER') {
+      throw new BadRequestException('No handover is waiting on this leg');
+    }
+    if (!oldLegId) throw new ConflictException('This handover has no previous leg');
+    if (leg.handoverOdoAt != null) {
+      return { completed: false, alreadyDone: true, assignmentId: a.id, requestId: a.requestId, status: 'WAITING_HANDOVER' };
+    }
+    const rawKm = data?.km;
+    if (rawKm == null || !data?.photo) {
+      throw new BadRequestException('Take over with the handover odometer reading and its photo');
+    }
+    const km = Number(rawKm);
+    if (!Number.isInteger(km) || km < 0 || km > 9_999_999) {
+      throw new BadRequestException('Enter the handover odometer as whole kilometres');
+    }
+    if (a.startOdoKm != null && km < a.startOdoKm) {
+      throw new BadRequestException(`Handover reading (${km.toLocaleString()} km) cannot be less than the departure reading (${a.startOdoKm.toLocaleString()} km)`);
+    }
+    if (a.startOdoKm != null && km > a.startOdoKm + CarsService.MAX_TRIP_KM) {
+      throw new BadRequestException(`Handover reading (${km.toLocaleString()} km) is more than ${CarsService.MAX_TRIP_KM} km above the departure reading (${a.startOdoKm.toLocaleString()} km) — check the number`);
+    }
+    const stored = await this.odo.storePhoto(
+      'assignment', data.photo, leg.handoverOdoPhoto ?? null, undefined, a.startOdoPhoto ?? null,
+    );
+    const now = new Date();
+    let result: any = { completed: false, assignmentId: a.id, requestId: a.requestId, oldLegId, status: 'WAITING_HANDOVER' };
+    await this.prisma.$transaction(async (tx) => {
+      const upd = await tx.carTripLeg.updateMany({
+        where: { id: legId, handoverOdoAt: null },
+        data: { handoverOdoKm: km, handoverOdoPhoto: stored.stored, handoverOdoAt: now, takeoverAt: now } as any,
+      });
+      if (!upd.count) {
+        result = { ...result, alreadyDone: true };
+        return;
+      }
+      const completed = await this.finalizeHandover(tx, legId, oldLegId, { actorName: actor.username });
+      if (completed) result = completed;
+    });
+    await this.audit.log({
+      username: actor.username,
+      action: 'CAR_HANDOVER_ODOMETER_RECORDED', module: 'CARS', recordId: a.requestId,
+      newValue: { legId, oldLegId, handoverOdoKm: km, completed: !!result.completed },
+    });
+    if (result.completed) {
+      await this.audit.log({
+        username: actor.username,
+        action: 'CAR_HANDOVER_COMPLETED', module: 'CARS', recordId: a.requestId,
+        newValue: { legId, oldLegId, handoverOdoKm: km, condition: 'C4' },
+      });
+      await this.callTelegram('onHandoverCompleted', a.id, oldLegId);
+    }
+    return result;
+  }
+
+  /**
+   * Phase 4 — previous driver taps Hand Over on the old leg. Records the
+   * confirmation and completes the handover if the new driver's Take Over
+   * odometer is already in.
+   */
+  async acknowledgeHandover(oldLegId: string, actor: { username: string }) {
+    const oldLeg: any = await this.prisma.carTripLeg.findUnique({
+      where: { id: oldLegId },
+      include: { assignment: true },
+    });
+    if (!oldLeg) throw new NotFoundException('Handover leg not found');
+    const a = oldLeg.assignment;
+    if (!a) throw new NotFoundException('No active assignment for this handover');
+    if (oldLeg.status === 'COMPLETED' && oldLeg.handoverConfirmedAt) {
+      return { completed: true, alreadyDone: true, assignmentId: a.id, requestId: a.requestId };
+    }
+    if (oldLeg.status !== 'DEPARTED') {
+      throw new ConflictException('No handover is pending for this leg');
+    }
+    const newLegId = a.activeLegId;
+    if (!newLegId || newLegId === oldLegId) throw new ConflictException('No handover is pending for this leg');
+    let alreadyDone = false;
+    if (oldLeg.handoverConfirmedAt) {
+      alreadyDone = true;
+    } else {
+      const upd = await this.prisma.carTripLeg.updateMany({
+        where: { id: oldLegId, handoverConfirmedAt: null },
+        data: { handoverConfirmedAt: new Date() } as any,
+      });
+      if (upd.count) {
+        await this.audit.log({
+          username: actor.username,
+          action: 'DRIVER_HANDED_OVER', module: 'CARS', recordId: a.requestId,
+          newValue: { oldLegId, newLegId },
+        });
+      } else {
+        alreadyDone = true;
+      }
+    }
+    let completed: any = null;
+    await this.prisma.$transaction(async (tx) => {
+      completed = await this.finalizeHandover(tx, newLegId, oldLegId, { actorName: actor.username });
+    });
+    if (completed) {
+      await this.audit.log({
+        username: actor.username,
+        action: 'CAR_HANDOVER_COMPLETED', module: 'CARS', recordId: a.requestId,
+        newValue: { oldLegId, newLegId, handoverOdoKm: completed.handoverKm, condition: 'C4' },
+      });
+      await this.callTelegram('onHandoverCompleted', a.id, oldLegId);
+      return { ...completed, alreadyDone };
+    }
+    return { completed: false, alreadyDone, assignmentId: a.id, requestId: a.requestId, oldLegId, newLegId, status: 'WAITING_HANDOVER' };
+  }
+
+  /** Phase 4 — Administration confirms a handover when the previous driver cannot tap Hand Over. */
+  async confirmHandover(requestId: string, reason: string | undefined, actor: Actor) {
+    const note = typeof reason === 'string' ? reason.trim() : '';
+    const request = await this.prisma.requestDocument.findUnique({
+      where: { id: requestId },
+      include: { carRequest: { include: { assignment: { include: { trip: true, activeLeg: true } } } } },
+    });
+    if (!request || request.docType !== 'CAR_REQUEST' || !request.carRequest) throw new NotFoundException('Car request not found');
+    if (request.status !== 'IN_PROGRESS') {
+      throw new BadRequestException(`Only IN_PROGRESS requests can confirm a handover (current: ${request.status})`);
+    }
+    const a = request.carRequest.assignment;
+    if (!a || a.releasedAt !== null) throw new BadRequestException('No active assignment for this request');
+    if (a.trip?.status !== 'WAITING_HANDOVER') {
+      throw new BadRequestException('No driver handover is waiting on this request');
+    }
+    const activeLeg: any = (a as any).activeLeg;
+    if (!activeLeg || activeLeg.id !== a.activeLegId || activeLeg.status !== 'WAITING_HANDOVER' || !activeLeg.handoverFromLegId) {
+      throw new BadRequestException('No driver handover is waiting on this request');
+    }
+    if (activeLeg.handoverOdoKm == null || activeLeg.handoverOdoAt == null) {
+      throw new BadRequestException('The new driver must take over with the handover odometer first');
+    }
+    let completed: any = null;
+    await this.prisma.$transaction(async (tx) => {
+      completed = await this.finalizeHandover(tx, activeLeg.id, activeLeg.handoverFromLegId, {
+        actorId: actor.userId, actorName: actor.username,
+        reason: note || 'Administration confirmed handover', confirmOldLeg: true,
+      });
+    });
+    if (!completed) throw new ConflictException('Handover could not be completed — check the handover odometer');
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'CAR_HANDOVER_ADMIN_CONFIRMED', module: 'CARS', recordId: requestId,
+      oldValue: { status: 'WAITING_HANDOVER' },
+      newValue: { status: 'STARTED', oldLegId: activeLeg.handoverFromLegId, newLegId: activeLeg.id, reason: note || null },
+    });
+    await this.callTelegram('onHandoverCompleted', a.id, activeLeg.handoverFromLegId);
+    this.push(requestId);
+    return { success: true, status: 'STARTED', assignmentId: a.id, oldLegId: activeLeg.handoverFromLegId };
+  }
+
+  /** Close the old leg and make the new leg DEPARTED once Hand Over + Take Over odometer are both in. */
+  private async finalizeHandover(
+    tx: any,
+    newLegId: string,
+    oldLegId: string,
+    opts: {
+      actorId?: string | null; actorName?: string | null; reason?: string | null;
+      confirmOldLeg?: boolean;
+    },
+  ) {
+    const newLeg = await tx.carTripLeg.findUnique({ where: { id: newLegId } });
+    const oldLeg = await tx.carTripLeg.findUnique({ where: { id: oldLegId } });
+    if (!newLeg || !oldLeg) return null;
+    if (newLeg.status !== 'WAITING_HANDOVER' || oldLeg.status === 'COMPLETED') return null;
+    if (newLeg.handoverOdoKm == null || newLeg.handoverOdoAt == null) return null;
+    if (!opts.confirmOldLeg && oldLeg.handoverConfirmedAt == null) return null;
+    const km = newLeg.handoverOdoKm;
+    const photo = newLeg.handoverOdoPhoto ?? null;
+    const handoverAt: Date = newLeg.handoverOdoAt;
+    const confirmedAt: Date = oldLeg.handoverConfirmedAt ?? handoverAt;
+    await tx.carTripLeg.update({
+      where: { id: oldLegId },
+      data: { status: 'COMPLETED', endOdoKm: km, endOdoPhoto: photo, endOdoAt: handoverAt, handoverConfirmedAt: confirmedAt } as any,
+    });
+    await tx.carTripLeg.update({
+      where: { id: newLegId },
+      data: {
+        status: 'DEPARTED', startOdoKm: km, startOdoPhoto: photo, startOdoAt: handoverAt,
+        handoverOdoKm: km, handoverOdoPhoto: photo, handoverOdoAt: handoverAt,
+        takeoverAt: newLeg.takeoverAt ?? handoverAt,
+        driverNotedAt: newLeg.driverNotedAt ?? handoverAt,
+        driverArrivedAt: newLeg.driverArrivedAt ?? handoverAt,
+        departedAt: handoverAt,
+      } as any,
+    });
+    const a: any = await tx.carAssignment.findUnique({ where: { id: newLeg.assignmentId } });
+    if (!a) return null;
+    await tx.carAssignment.update({
+      where: { id: a.id },
+      data: {
+        startOdoKm: km, startOdoPhoto: photo, startOdoAt: handoverAt,
+        driverNotedAt: a.driverNotedAt ?? handoverAt,
+        driverArrivedAt: a.driverArrivedAt ?? handoverAt,
+        departedAt: handoverAt,
+        driverBackAtOfficeAt: null,
+        endOdoKm: null, endOdoPhoto: null, endOdoAt: null,
+        issueReportedAt: null, issueReason: null, issueLocation: null,
+      } as any,
+    });
+    await tx.carTrip.update({
+      where: { assignmentId: a.id },
+      data: { status: 'STARTED' as any, legId: newLegId, startMileage: km, endMileage: null },
+    });
+    await syncLegForAssignment(tx, a.id, {
+      actorId: opts.actorId ?? null, actorName: opts.actorName ?? null,
+      reason: opts.reason ?? null, changeType: 'HANDOVER_COMPLETED',
+    });
+    return {
+      completed: true, assignmentId: a.id, requestId: a.requestId,
+      oldLegId, newLegId, handoverKm: km,
+    };
   }
 
   async adminShiftTime(requestId: string, data: { startDate: string; endDate?: string; comment?: string }, actor: Actor) {

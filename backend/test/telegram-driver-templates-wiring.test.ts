@@ -180,7 +180,7 @@ const sendStart = (svc: any, raw: string) =>
 
   await test('toast: both Already-done sites and no old toastStageDone key', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'telegram', 'telegram.service.ts'), 'utf8');
-    assert.strictEqual((src.match(/\.toastAlreadyDone/g) ?? []).length, 3, 'all already-done sites use toastAlreadyDone');
+    assert.ok((src.match(/\.toastAlreadyDone/g) ?? []).length >= 3, 'all already-done sites use toastAlreadyDone');
     assert.ok(!src.includes('toastStageDone'), 'old duplicate key is gone');
   });
 

@@ -259,7 +259,7 @@ function buildReplacementMock() {
     assert.deepStrictEqual(updates.asset[0], {
       data: {
         assetCode: 'VEH-V1', vehicleId: 'v1', name: 'Fleet vehicle V1 — Probox', brand: 'Probox', status: 'MAINTENANCE',
-        description: 'Fleet vehicle maintenance history (auto-created on replacement)',
+        description: 'Fleet vehicle maintenance history (auto-created from car trip)',
       },
     });
     assert.strictEqual(updates.maintenanceRecord.length, 1);
@@ -294,10 +294,17 @@ function buildReplacementMock() {
     assert.ok(/V2 \(Starex\)/.test(notified[0].body) && /MRC-2612-0001/.test(notified[0].body));
   });
 
-  await test('markIncomplete(): closing a waiting-replacement request keeps the broken car UNDER_MAINTENANCE', async () => {
+  await test('markIncomplete(): closing a waiting-replacement request creates a maintenance record and keeps the broken car UNDER_MAINTENANCE', async () => {
     process.env.CAR_LEG_MODEL = '0';
-    const updates: any = { vehicle: [], driver: [], carRequest: [], carAssignment: [], carTrip: [], requestDocument: [] };
+    const updates: any = { vehicle: [], driver: [], carRequest: [], carAssignment: [], carTrip: [], requestDocument: [], asset: [], maintenanceRecord: [] };
     const tx: any = {
+      asset: {
+        findUnique: async () => null,
+        create: async (args: any) => { updates.asset.push(args); return { id: 'ast1', assetCode: args.data.assetCode }; },
+      },
+      maintenanceRecord: {
+        create: async (args: any) => { updates.maintenanceRecord.push(args); return { id: 'mr1', code: args.data.code }; },
+      },
       carRequest: {
         count: async () => 0,
         update: async (args: any) => { updates.carRequest.push(args); return {}; },
@@ -316,17 +323,36 @@ function buildReplacementMock() {
           id: 'r1', docNumber: 'CAR-202612-0210', docType: 'CAR_REQUEST', status: 'IN_PROGRESS', requesterId: 'u1',
           carRequest: {
             id: 'cr1', vehicleId: 'v1', driverId: 'd1', sharedTripId: null,
-            assignment: { id: 'a1', releasedAt: null, issueReportedAt: new Date(), trip: { status: 'WAITING_REPLACEMENT' } },
+            vehicle: { vehicleNo: 'V1', brandModel: 'Probox' },
+            assignment: {
+              id: 'a1', releasedAt: null, issueReportedAt: new Date(), issueReason: 'Flat tyre', issueLocation: 'Highway',
+              trip: { status: 'WAITING_REPLACEMENT' },
+            },
           },
         }),
       },
       $transaction: async (fn: any) => fn(tx),
     };
-    const svc: any = new CarsService(prisma, {} as any, {} as any, { notify: async () => {} } as any, { log: async () => {} } as any, {} as any, {} as any, { publish: () => undefined } as any);
-    await svc.markIncomplete('r1', 'No replacement car', ACTOR);
+    const svc: any = new CarsService(
+      prisma, {} as any, { next: async () => 'MRC-2612-0002' } as any,
+      { notify: async () => {} } as any, { log: async () => {} } as any, {} as any, {} as any, { publish: () => undefined } as any,
+    );
+    const res = await svc.markIncomplete('r1', 'No replacement car', ACTOR);
+    assert.strictEqual(updates.maintenanceRecord.length, 1);
+    assert.strictEqual(updates.maintenanceRecord[0].data.code, 'MRC-2612-0002');
+    assert.strictEqual(updates.maintenanceRecord[0].data.assetId, 'ast1');
+    assert.strictEqual(updates.maintenanceRecord[0].data.type, 'CORRECTIVE');
+    assert.strictEqual(updates.maintenanceRecord[0].data.status, 'OPEN');
+    assert.strictEqual(updates.maintenanceRecord[0].data.problem, 'Flat tyre');
+    assert.ok(/INCOMPLETE/.test(updates.maintenanceRecord[0].data.note));
+    assert.deepStrictEqual(updates.asset[0].data, {
+      assetCode: 'VEH-V1', vehicleId: 'v1', name: 'Fleet vehicle V1 — Probox', brand: 'Probox', status: 'MAINTENANCE',
+      description: 'Fleet vehicle maintenance history (auto-created from car trip)',
+    });
     assert.strictEqual(updates.vehicle[0].data.status, 'UNDER_MAINTENANCE');
     assert.strictEqual(updates.driver[0].data.status, 'AVAILABLE');
     assert.strictEqual(updates.requestDocument[0].data.status, 'INCOMPLETE');
+    assert.deepStrictEqual(res, { success: true, status: 'INCOMPLETE', maintenanceCode: 'MRC-2612-0002', maintenanceAssetCode: 'VEH-V1' });
   });
 
   await test('controller forwards report-issue and assign-replacement', async () => {

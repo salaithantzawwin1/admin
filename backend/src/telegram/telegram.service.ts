@@ -70,6 +70,16 @@ interface IssueDraft {
   at: number;
 }
 
+interface HandoverDraft {
+  legId: string;
+  assignmentId: string;
+  requestId: string;
+  driverName: string;
+  step: 'PHOTO' | 'ODO';
+  photo?: { buffer: Buffer; size: number };
+  at: number;
+}
+
 interface CardKeyboard {
   inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>>;
 }
@@ -193,6 +203,18 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       actor: { userId?: string; username: string },
       details?: { location?: string; endOdoKm?: number; photo?: { buffer: Buffer; size: number } },
     ): Promise<{ assignmentId?: string }>;
+  };
+  /** 🤝 Driver handover executor (wired by CarsModule → CarsService.takeOver / acknowledgeHandover). */
+  handoverRef?: {
+    takeOver(
+      legId: string,
+      actor: { username: string },
+      data?: { km?: number; photo?: { buffer: Buffer; size: number } },
+    ): Promise<{ completed?: boolean; alreadyDone?: boolean; assignmentId?: string; requestId?: string; status?: string }>;
+    acknowledge(
+      legId: string,
+      actor: { username: string },
+    ): Promise<{ completed?: boolean; alreadyDone?: boolean; assignmentId?: string; requestId?: string; status?: string }>;
   };
   /** 🛣️ Odometer capture executor (wired by CarsModule → CarsService.captureOdometer). */
   odoRef?: {
@@ -566,6 +588,43 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       this.seenMediaGroups.set(key, nowMs);
+    }
+    // 🤝 Driver handover Take Over chat flow — dashboard photo → handover odometer.
+    const handoverDraft = this.pendingHandover.get(chatId);
+    if (handoverDraft) {
+      if (Date.now() - handoverDraft.at > 10 * 60 * 1000) {
+        this.pendingHandover.delete(chatId);
+        await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).takeoverCancelled });
+        return;
+      }
+      if (u.message?.photo?.length) {
+        await this.markInbound(rec?.id, 'GENERAL');
+        await this.handleHandoverPhoto(chatId, handoverDraft, u.message.photo).catch((err) =>
+          this.logger.warn(`handover photo failed: ${(err as Error).message}`),
+        );
+        return;
+      }
+      if (text) {
+        if (text === '/cancel') {
+          this.pendingHandover.delete(chatId);
+          await this.markInbound(rec?.id, 'COMMAND');
+          await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).takeoverCancelled });
+          return;
+        }
+        if (text.startsWith('/')) {
+          this.pendingHandover.delete(chatId);
+        } else {
+          await this.markInbound(rec?.id, 'GENERAL');
+          await this.handleHandoverText(chatId, handoverDraft, text).catch((err) =>
+            this.logger.warn(`handover text failed: ${(err as Error).message}`),
+          );
+          return;
+        }
+      } else {
+        await this.markInbound(rec?.id, 'GENERAL');
+        await this.call('sendMessage', { chat_id: chatId, text: handoverDraft.step === 'PHOTO' ? (await this.driverTemplates()).takeoverAskPhoto : (await this.driverTemplates()).takeoverAskOdo });
+        return;
+      }
     }
     // 🔧 Report Issue chat flow — location text → dashboard photo → end odometer.
     const issueDraft = this.pendingIssue.get(chatId);
@@ -1686,6 +1745,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // ✅-labelled (grayed) buttons on a finished stage — acknowledge politely, change nothing
     if (action === 'noop') {
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastAlreadyDone });
+      return;
+    }
+    // 🤝 Driver handover: callback data is takeover:<newLegId> or handover:<oldLegId>.
+    if (action === 'takeover' || action === 'handover') {
+      await this.handleHandoverCallback(action, assignmentId, fromChatId, callbackId);
       return;
     }
     // ⏰ Delay (driver-reported ETA): data = eta:<minutes>:<assignmentId>, minutes=0
@@ -3009,6 +3073,192 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     draft.photo = photo;
     draft.step = 'ODO';
     await this.call('sendMessage', { chat_id: chatId, text: this.issuePrompt(tpl, 'ODO') });
+  }
+
+  // ------------------------------------------------------------- driver handover
+
+  /** Remove the previous driver's old assignment buttons before/after a driver change. */
+  async retireDriverCard(driverId: string, messageId?: string | number | null) {
+    if (!messageId) return;
+    const driver = await this.prisma.driver.findUnique({ where: { id: driverId }, select: { telegramChatId: true } }).catch(() => null);
+    if (!driver?.telegramChatId) return;
+    await this.call('editMessageReplyMarkup', {
+      chat_id: driver.telegramChatId,
+      message_id: Number(messageId),
+      reply_markup: { inline_keyboard: [] },
+    }).catch(() => undefined);
+  }
+
+  /** C4: turn the previous driver's card into a Hand Over card. */
+  async sendHandoverRequest(oldLegId: string) {
+    const leg: any = await this.prisma.carTripLeg.findUnique({
+      where: { id: oldLegId },
+      include: {
+        driver: true,
+        vehicle: true,
+        request: { select: { docNumber: true } },
+        assignment: { include: { driver: { select: { name: true } } } },
+      },
+    });
+    if (!leg?.driver?.telegramChatId) return;
+    const t = await this.driverTemplates();
+    const text = fillTemplate(t.handoverRequestText, {
+      doc: escapeHtml(leg.request?.docNumber ?? ''),
+      driver: escapeHtml(leg.assignment?.driver?.name ?? '—'),
+      vehicle: escapeHtml(`${leg.vehicle?.vehicleNo ?? ''}${leg.vehicle?.brandModel ? ` (${leg.vehicle.brandModel})` : ''}`.trim()),
+    });
+    const keyboard = { inline_keyboard: [[{ text: t.btnHandOver, callback_data: `handover:${oldLegId}` }]] };
+    if (leg.telegramMessageId) {
+      const ok = await this.editMessage(leg.driver.telegramChatId, Number(leg.telegramMessageId), text, keyboard).catch(() => false);
+      if (ok) return;
+    }
+    const msg = await this.call<{ message_id?: number }>('sendMessage', {
+      chat_id: leg.driver.telegramChatId, text, parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true }, reply_markup: keyboard,
+    }).catch(() => null);
+    if (msg?.message_id) {
+      await this.prisma.carTripLeg.update({ where: { id: oldLegId }, data: { telegramMessageId: String(msg.message_id) } as any }).catch(() => undefined);
+    }
+  }
+
+  /** Repaint the new driver's card after Take Over / handover completion and stamp the old card. */
+  async onHandoverCompleted(assignmentId: string, oldLegId?: string | null) {
+    await this.sendAssignment(assignmentId, true).catch(() => undefined);
+    if (!oldLegId) return;
+    const oldLeg: any = await this.prisma.carTripLeg.findUnique({
+      where: { id: oldLegId },
+      include: { driver: true, request: { select: { docNumber: true } } },
+    }).catch(() => null);
+    if (oldLeg) await this.stampHandoverCard(oldLeg, 'DONE');
+  }
+
+  /** Close the old driver's Hand Over card with a waiting or done text and no buttons. */
+  private async stampHandoverCard(oldLeg: any, state: 'WAITING' | 'DONE') {
+    if (!oldLeg?.driver?.telegramChatId || !oldLeg.telegramMessageId) return;
+    const t = await this.driverTemplates();
+    const text = fillTemplate(state === 'DONE' ? t.handoverCardDone : t.handoverCardWaiting, {
+      doc: escapeHtml(oldLeg.request?.docNumber ?? ''),
+      time: fmtTime(oldLeg.handoverConfirmedAt ?? new Date()),
+    });
+    await this.editMessage(oldLeg.driver.telegramChatId, Number(oldLeg.telegramMessageId), text, { inline_keyboard: [] }).catch(() => undefined);
+  }
+
+  /** 🤝 Take Over / Hand Over callback. */
+  private async handleHandoverCallback(action: 'takeover' | 'handover', legId: string, chatId: string, callbackId: string) {
+    const t = await this.driverTemplates();
+    const answer = (text: string) => this.call('answerCallbackQuery', { callback_query_id: callbackId, text });
+    if (!this.handoverRef) {
+      await answer(t.issueReportFailed);
+      return;
+    }
+    try {
+      if (action === 'takeover') {
+        const leg: any = await this.prisma.carTripLeg.findUnique({
+          where: { id: legId },
+          include: {
+            driver: true,
+            assignment: { include: { trip: true } },
+            request: { select: { id: true, status: true } },
+          },
+        });
+        const a = leg?.assignment;
+        if (!leg || !a || a.activeLegId !== legId) { await answer(t.toastAlreadyDone); return; }
+        if (!leg.driver?.telegramChatId || leg.driver.telegramChatId !== chatId) { await answer(t.carCancelNotYours); return; }
+        if (a.releasedAt !== null || leg.request?.status !== 'IN_PROGRESS') { await answer(t.toastAlreadyDone); return; }
+        const readyTakeover = leg.status === 'READY' && leg.handoverFromLegId && a.trip?.status !== 'WAITING_HANDOVER';
+        if (readyTakeover) {
+          const res = await this.handoverRef.takeOver(legId, { username: leg.driver.name || 'driver' });
+          await answer(res?.alreadyDone ? t.toastAlreadyDone : t.takeoverDoneToast);
+          return;
+        }
+        if (leg.status !== 'WAITING_HANDOVER' && a.trip?.status !== 'WAITING_HANDOVER') { await answer(t.toastAlreadyDone); return; }
+        if (leg.takeoverAt || leg.handoverOdoAt) { await answer(t.takeoverWaitingHandoverToast); return; }
+        this.pendingIssue.delete(chatId);
+        this.pendingHandover.set(chatId, {
+          legId, assignmentId: a.id, requestId: a.requestId,
+          driverName: leg.driver.name || 'driver', step: 'PHOTO', at: Date.now(),
+        });
+        await answer(t.takeoverStartToast);
+        await this.call('sendMessage', { chat_id: chatId, text: t.takeoverAskPhoto });
+        return;
+      }
+      const oldLeg: any = await this.prisma.carTripLeg.findUnique({
+        where: { id: legId },
+        include: { driver: true, assignment: true, request: { select: { docNumber: true } } },
+      });
+      if (!oldLeg || !oldLeg.driver?.telegramChatId || oldLeg.driver.telegramChatId !== chatId) {
+        await answer(t.carCancelNotYours); return;
+      }
+      if (oldLeg.status === 'COMPLETED' && oldLeg.handoverConfirmedAt) {
+        await this.stampHandoverCard(oldLeg, 'DONE');
+        await answer(t.toastAlreadyDone); return;
+      }
+      if (oldLeg.status !== 'DEPARTED') { await answer(t.toastAlreadyDone); return; }
+      const res = await this.handoverRef.acknowledge(legId, { username: oldLeg.driver.name || 'driver' });
+      if (res?.assignmentId) await this.sendAssignment(res.assignmentId, true).catch(() => undefined);
+      if (res?.completed) {
+        await this.stampHandoverCard(oldLeg, 'DONE');
+        await answer(res.alreadyDone ? t.toastAlreadyDone : t.handoverDoneToast);
+      } else {
+        await this.stampHandoverCard(oldLeg, 'WAITING');
+        await answer(t.handoverRecordedToast);
+      }
+    } catch (e) {
+      await answer((e as Error).message || t.issueReportFailed);
+    }
+  }
+
+  private async handleHandoverPhoto(chatId: string, draft: HandoverDraft, photos: { file_id: string; file_size?: number }[]) {
+    const t = await this.driverTemplates();
+    if (draft.step !== 'PHOTO') {
+      await this.call('sendMessage', { chat_id: chatId, text: t.takeoverAskOdo });
+      return;
+    }
+    const best = [...photos].sort((a, b) => (b.file_size ?? 0) - (a.file_size ?? 0))[0];
+    if (!best) return;
+    if ((best.file_size ?? 0) > 5 * 1024 * 1024) {
+      await this.call('sendMessage', { chat_id: chatId, text: t.takeoverPhotoTooBig });
+      return;
+    }
+    const photo = await this.fetchPhoto(best.file_id).catch(() => null);
+    if (!photo) {
+      await this.call('sendMessage', { chat_id: chatId, text: t.takeoverPhotoGetFailed });
+      return;
+    }
+    draft.photo = photo;
+    draft.step = 'ODO';
+    draft.at = Date.now();
+    await this.call('sendMessage', { chat_id: chatId, text: t.takeoverAskOdo });
+  }
+
+  private async handleHandoverText(chatId: string, draft: HandoverDraft, text: string) {
+    const t = await this.driverTemplates();
+    if (draft.step !== 'ODO') {
+      await this.call('sendMessage', { chat_id: chatId, text: t.takeoverAskPhoto });
+      return;
+    }
+    if (!draft.photo) {
+      await this.call('sendMessage', { chat_id: chatId, text: t.takeoverOdoNeedsPhoto });
+      return;
+    }
+    const km = Number(text.trim().replace(/[,\s]/g, ''));
+    if (!Number.isInteger(km) || km < 0 || km > 9_999_999) {
+      await this.call('sendMessage', { chat_id: chatId, text: t.takeoverOdoInvalid });
+      return;
+    }
+    if (Date.now() - draft.at > 10 * 60 * 1000) {
+      this.pendingHandover.delete(chatId);
+      await this.call('sendMessage', { chat_id: chatId, text: t.takeoverCancelled });
+      return;
+    }
+    try {
+      const res = await this.handoverRef!.takeOver(draft.legId, { username: draft.driverName }, { km, photo: draft.photo });
+      this.pendingHandover.delete(chatId);
+      if (res?.assignmentId) await this.sendAssignment(res.assignmentId, true).catch(() => undefined);
+      await this.call('sendMessage', { chat_id: chatId, text: res?.completed ? t.takeoverDone : t.takeoverWaitingHandover });
+    } catch (e) {
+      await this.call('sendMessage', { chat_id: chatId, text: (e as Error).message || t.issueReportFailed });
+    }
   }
 
   /** One photo from the bot's file API, size-checked. null = retry / too big / no token. */
@@ -4858,6 +5108,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       requesterDelayUntil?: Date | null;
       requesterArrivedAt?: Date | null;
       issueReportedAt?: Date | null;
+      trip?: { status?: string | null } | null;
+      activeLeg?: {
+        id: string;
+        status?: string | null;
+        handoverFromLegId?: string | null;
+        takeoverAt?: Date | null;
+        handoverOdoAt?: Date | null;
+      } | null;
     },
     assignmentId: string,
     sharedCtx?: { sharedTripId: string | null },
@@ -4868,6 +5126,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       text: done ? `✅ ${label}` : label,
       callback_data: done ? 'noop' : `${action}:${assignmentId}`,
     });
+    // C3/C4: new driver must Take Over before the normal stage buttons return.
+    const leg = a.activeLeg ?? null;
+    const waitingHandover = a.trip?.status === 'WAITING_HANDOVER' || leg?.status === 'WAITING_HANDOVER';
+    if (leg?.handoverFromLegId && !leg.takeoverAt && (leg.status === 'READY' || waitingHandover)) {
+      return { inline_keyboard: [[{ text: t.btnTakeOver, callback_data: `takeover:${leg.id}` }]] };
+    }
+    if (waitingHandover) {
+      return { inline_keyboard: [[{ text: `⏳ ${t.btnTakeOver}`, callback_data: `noop:${assignmentId}` }]] };
+    }
     const rows = [[
       btn(!!a.driverNotedAt, t.btnNoted, 'noted'),
       btn(!!a.driverArrivedAt, t.btnReady, 'arrived'),
@@ -4910,6 +5177,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       include: {
         driver: true,
         vehicle: true,
+        activeLeg: true,
+        trip: { select: { status: true } },
         carRequest: { select: { destination: true, pickupLocation: true, startDate: true, endDate: true, timeSlot: true, purpose: true, specialRequest: true, sharedTripId: true, passengers: true } },
         request: {
           select: {
@@ -6739,6 +7008,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private pendingEtaCustom = new Map<string, { assignmentId: string; at: number }>();
   /** chat → Report Issue draft (location → photo → end odometer; 10 min TTL). */
   private pendingIssue = new Map<string, IssueDraft>();
+  /** chat → Take Over draft (dashboard photo → handover odometer; 10 min TTL). */
+  private pendingHandover = new Map<string, HandoverDraft>();
   /** chats waiting to type a new return ETA for their own trip (reta custom) */
   private pendingRequesterEta = new Map<string, { assignmentId: string; at: number }>();
   /** How long an armed odometer capture waits for the kilo (see armOdo). */

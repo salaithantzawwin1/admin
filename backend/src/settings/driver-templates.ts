@@ -147,6 +147,26 @@ export interface DriverTemplates {
   issueReportFailed: string;
   issueCancelled: string;
   issueStartToast: string;
+  // --- Driver handover (Take Over / Hand Over) ---
+  btnTakeOver: string;
+  btnHandOver: string;
+  handoverRequestText: string;
+  handoverCardWaiting: string;
+  handoverCardDone: string;
+  takeoverAskPhoto: string;
+  takeoverAskOdo: string;
+  takeoverOdoNeedsPhoto: string;
+  takeoverOdoInvalid: string;
+  takeoverPhotoTooBig: string;
+  takeoverPhotoGetFailed: string;
+  takeoverCancelled: string;
+  takeoverDone: string;
+  takeoverWaitingHandover: string;
+  takeoverStartToast: string;
+  takeoverDoneToast: string;
+  takeoverWaitingHandoverToast: string;
+  handoverRecordedToast: string;
+  handoverDoneToast: string;
   ferryCancelButton: string;
   ferryCommandWhileOdoPending: string;
   ferryNotDriver: string;
@@ -1019,6 +1039,25 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   issueReportFailed: "Could not report issue",
   issueCancelled: "Report Issue cancelled.",
   issueStartToast: "Send the location…",
+  btnTakeOver: "🤝 Take Over",
+  btnHandOver: "🤝 Hand Over",
+  handoverRequestText: "🤝 <b>Driver handover — {doc}</b>\n{driver} will take over {vehicle}. Hand over the car and tap Hand Over.",
+  handoverCardWaiting: "✅ <b>Hand over recorded — {doc}</b>\nWaiting for the new driver to take over with the handover odometer.\n{time}",
+  handoverCardDone: "✅ <b>Handover complete — {doc}</b>\nThe new driver has taken over.\n{time}",
+  takeoverAskPhoto: "🤝 Take Over — send a photo of the dashboard odometer.",
+  takeoverAskOdo: "🔢 Send the handover odometer reading in km.",
+  takeoverOdoNeedsPhoto: "Send the dashboard odometer photo first.",
+  takeoverOdoInvalid: "Enter the handover odometer as whole kilometres.",
+  takeoverPhotoTooBig: "Photo too large (max 5 MB). Send a smaller photo.",
+  takeoverPhotoGetFailed: "Could not get the photo — send it again.",
+  takeoverCancelled: "Take Over cancelled.",
+  takeoverDone: "✅ Take Over complete — the trip continues with you.",
+  takeoverWaitingHandover: "✅ Handover odometer recorded — waiting for the previous driver to tap Hand Over (Administration can confirm).",
+  takeoverStartToast: "Send the dashboard odometer photo…",
+  takeoverDoneToast: "✅ Take Over confirmed",
+  takeoverWaitingHandoverToast: "Odometer already received — waiting for Hand Over.",
+  handoverRecordedToast: "✅ Hand Over recorded — waiting for the new driver to take over.",
+  handoverDoneToast: "✅ Handover complete — the trip is now with the new driver.",
   ferryCancelButton: "✖️ ပယ်ဖျက်",
   ferryCommandWhileOdoPending: "⚠️ Odometer မှတ်တမ်း မပြီးသေးပါ — ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (ပြီးမှ /ferry)၊ ဒါမှမဟုတ် /cancel",
   ferryNotDriver: "⛔ /ferry ကို ယာဉ်မောင်း အကောင့်သာ အသုံးပြုနိုင်သည်",

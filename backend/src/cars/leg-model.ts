@@ -17,11 +17,11 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  * new reads/writes on legs without any schema change.
  */
 export type LegStatus =
-  | 'ASSIGNED' | 'NOTED' | 'READY' | 'DEPARTED' | 'BACK_AT_OFFICE' | 'WAITING_REPLACEMENT'
+  | 'ASSIGNED' | 'NOTED' | 'READY' | 'DEPARTED' | 'BACK_AT_OFFICE' | 'WAITING_REPLACEMENT' | 'WAITING_HANDOVER'
   | 'COMPLETED' | 'RELEASED' | 'CANCELLED';
 
 export const LEG_FLAG_KEY = 'car.leg_model';
-export const ACTIVE_LEG_STATUSES: LegStatus[] = ['ASSIGNED', 'NOTED', 'READY', 'DEPARTED', 'BACK_AT_OFFICE', 'WAITING_REPLACEMENT'];
+export const ACTIVE_LEG_STATUSES: LegStatus[] = ['ASSIGNED', 'NOTED', 'READY', 'DEPARTED', 'BACK_AT_OFFICE', 'WAITING_REPLACEMENT', 'WAITING_HANDOVER'];
 export const TERMINAL_LEG_STATUSES: LegStatus[] = ['COMPLETED', 'RELEASED', 'CANCELLED'];
 
 export const LEG_COPY_FIELDS = [
@@ -42,6 +42,8 @@ export type LegSyncOpts = {
   changeType?: string;
   /** Force a new leg cycle (assign/reassign): close the old active leg first. */
   newCycle?: boolean;
+  /** Handover: keep the old leg as-is (still DEPARTED) until Hand Over completes. */
+  keepOldLeg?: boolean;
 };
 
 function isLegModelEnvSet(): boolean | null {
@@ -69,6 +71,7 @@ export async function legModelEnabled(db: any): Promise<boolean> {
 export function mapLegStatus(a: any, trip: any): LegStatus {
   if (trip?.status === 'COMPLETED') return 'COMPLETED';
   if (trip?.status === 'CANCELLED') return 'CANCELLED';
+  if (trip?.status === 'WAITING_HANDOVER') return 'WAITING_HANDOVER';
   if (trip?.status === 'WAITING_REPLACEMENT' || a?.issueReportedAt != null) return 'WAITING_REPLACEMENT';
   if (a?.releasedAt != null) return 'RELEASED';
   if (a?.driverBackAtOfficeAt != null) return 'BACK_AT_OFFICE';
@@ -369,6 +372,7 @@ async function syncLegTx(tx: any, assignmentId: string, opts: LegSyncOpts): Prom
   let oldLegId: string | null = null;
 
   const newCycle = opts.newCycle === true;
+  const closeOldLeg = !opts.keepOldLeg;
 
   if (oldLeg && !newCycle) {
     // Update the current leg in place (any normal status/field transition).
@@ -387,7 +391,7 @@ async function syncLegTx(tx: any, assignmentId: string, opts: LegSyncOpts): Prom
     // unique index on one ACTIVE leg per request), then insert the new leg.
     if (oldLeg) {
       oldLegId = oldLeg.id;
-      if (isActiveLegStatus(oldLeg.status)) {
+      if (closeOldLeg && isActiveLegStatus(oldLeg.status)) {
         await tx.carTripLeg.update({
           where: { id: oldLeg.id },
           data: { status: 'RELEASED', releasedAt: oldLeg.releasedAt ?? new Date() },

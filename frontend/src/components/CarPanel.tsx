@@ -640,6 +640,7 @@ export function CarPanel({
   const [confirmReportIssue, setConfirmReportIssue] = useState(false);
   const [issueForm, setIssueForm] = useState<{ location: string; endOdoKm: string; file: File | null }>({ location: '', endOdoKm: '', file: null });
   const [confirmIncomplete, setConfirmIncomplete] = useState(false);
+  const [confirmHandover, setConfirmHandover] = useState(false);
   const openReassignConfirm = async () => {
     setConfirmReassign(true);
     setReassignImpact(null);
@@ -840,7 +841,11 @@ export function CarPanel({
   // Ready pending with no departure reading: the only safe way out is Clear pending
   // Ready first; a recorded departure/return reading needs the return-km close.
   const pendingReadyCanClear = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && liveAssignment.pendingOdoStage === 'READY' && liveAssignment.startOdoKm == null;
-  const rideOutNeedsReturnKm = !!liveAssignment && status === 'IN_PROGRESS' && (liveAssignment.pendingOdoStage === 'BACK' || liveAssignment.startOdoKm != null);
+  // Phase 4 — driver handover: after departure only the same vehicle + a new
+  // driver can change (old driver Hand Over, new driver Take Over).
+  const waitingHandover = status === 'IN_PROGRESS' && !!liveAssignment && trip?.status === 'WAITING_HANDOVER';
+  const canChangeDriverHandover = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && !liveAssignment.driverBackAtOfficeAt && !liveAssignment.issueReportedAt && !waitingHandover;
+  const rideOutNeedsReturnKm = !!liveAssignment && status === 'IN_PROGRESS' && !waitingHandover && (liveAssignment.pendingOdoStage === 'BACK' || liveAssignment.startOdoKm != null);
   // Noted is the driver's own tap; Administration records it when the driver
   // phoned instead — only while the stamp is still missing.
   const canRecordNoted = canManageAssignment && !assignment?.driverNotedAt && !selfDrive;
@@ -855,7 +860,7 @@ export function CarPanel({
   // Back at Office stays available on a self-drive ride: there is no driver to
   // tap it, and the desk's return is what frees the car (Fleet → AVAILABLE) and
   // closes the request. A late return is handled best by ⏰ Set ETA first.
-  const canOverrideBack = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && !assignment?.driverBackAtOfficeAt && assignment?.endOdoKm == null;
+  const canOverrideBack = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && !waitingHandover && !assignment?.driverBackAtOfficeAt && assignment?.endOdoKm == null;
   // Undo only an accidental Override Back the server still allows (open request,
   // no return odometer, latest return audit = override).
   const canUndoBack = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && car?.canUndoBackAtOffice === true;
@@ -865,7 +870,7 @@ export function CarPanel({
   const canComplete = canAssign && trip?.status === 'STARTED';
   // Phase 5 — driver reported a breakdown: wait for replacement or close INCOMPLETE.
   const waitingReplacement = status === 'IN_PROGRESS' && !!liveAssignment && !!liveAssignment.issueReportedAt;
-  const canReportIssue = canAssign && status === 'IN_PROGRESS' && !!liveAssignment && !liveAssignment.releasedAt && !!liveAssignment.departedAt && !liveAssignment.issueReportedAt;
+  const canReportIssue = canAssign && status === 'IN_PROGRESS' && !!liveAssignment && !liveAssignment.releasedAt && !!liveAssignment.departedAt && !liveAssignment.issueReportedAt && !waitingHandover;
   // ⏰ owner-only: ask the already-waiting driver to hold longer. The driver must
   // have arrived (a wait before that means nothing) and the ride must be live —
   // the server re-checks ownership and trip state in applyRequesterDelay().
@@ -1880,7 +1885,23 @@ export function CarPanel({
         </div>
       )}
 
-      {canManageAssignment && canSeeFleet && (() => {
+      {waitingHandover && liveAssignment && (
+        <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3">
+          <div className="text-sm font-semibold text-amber-800">Waiting handover</div>
+          <p className="text-xs text-amber-800 mt-0.5">
+            {car.driver?.name ? `${car.driver.name} → ` : ''}{liveAssignment.driver?.name ?? 'new driver'}.
+            {' '}The previous driver taps <b>Hand Over</b> on Telegram; the new driver taps <b>Take Over</b> and sends the handover odometer + photo.
+            {' '}If the previous driver cannot tap Hand Over, Administration can confirm once the handover odometer is recorded.
+          </p>
+          {canAssign && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button onClick={() => setConfirmHandover(true)}>Confirm handover (Admin)</Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {(canManageAssignment || canChangeDriverHandover) && canSeeFleet && (() => {
         // tripStart/tripEnd/busyDrivers come from the unconditional top-level hook call
         return (
         <Disclosure title="Change vehicle / driver">
@@ -1928,7 +1949,7 @@ export function CarPanel({
           )}
           {!pendingReadyCanClear && rideOutNeedsReturnKm && (
             <p className="text-xs text-amber-700 mt-2">
-              Ride is still out — close it with the return km instead of changing the car or driver.
+              Ride is still out — only the same vehicle + a new driver can change (Take Over / Hand Over); otherwise close it with the return km.
             </p>
           )}
           <p className="text-xs text-gray-400 mt-1.5">
@@ -2301,6 +2322,32 @@ export function CarPanel({
         />
       )}
 
+      {confirmHandover && (
+        <ConfirmDialog
+          title="Confirm driver handover?"
+          description={
+            <>
+              Confirms the handover for Administration when the previous driver could not tap Hand Over. The trip is handed to{' '}
+              <b>{liveAssignment?.driver?.name ?? 'the new driver'}</b> and returns to <b>STARTED</b> from the handover odometer.
+            </>
+          }
+          confirmLabel="Confirm handover"
+          noteRequired
+          notePlaceholder="Reason (required) — why Administration is confirming the handover"
+          onConfirm={async (note) => {
+            try {
+              await api(`/cars/requests/${requestId}/confirm-handover`, { method: 'POST', body: { reason: note.trim() } });
+            } catch (e) {
+              throw dialogError(e);
+            }
+            setConfirmHandover(false);
+            load();
+            toast('Handover confirmed — trip continues with the new driver');
+          }}
+          onClose={() => setConfirmHandover(false)}
+        />
+      )}
+
       {confirmSelfDrive && (
         <ConfirmDialog
           title="Mark this trip self-drive?"
@@ -2471,6 +2518,9 @@ export function TripProgress({
             : chip('pending', 'Awaiting approval')}
         {a?.issueReportedAt && !a?.releasedAt
           ? chip('pending', 'Waiting replacement')
+          : null}
+        {status === 'IN_PROGRESS' && a?.trip?.status === 'WAITING_HANDOVER'
+          ? chip('pending', 'Waiting handover')
           : null}
         {assigned
           ? chip('done', 'Car assigned')

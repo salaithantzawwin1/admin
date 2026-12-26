@@ -1214,6 +1214,7 @@ enum CarRequestTimeSlot {
 enum TripStatus {
   NOT_STARTED
   STARTED
+  WAITING_HANDOVER
   WAITING_REPLACEMENT
   COMPLETED
   CANCELLED
@@ -2019,6 +2020,12 @@ model CarTripLeg {
   odoCheckedAt           DateTime?
   telegramMessageId      String?
   replacedFromLegId      String?   @db.Uuid
+  handoverFromLegId      String?   @db.Uuid
+  handoverOdoKm          Int?
+  handoverOdoPhoto       String?
+  handoverOdoAt          DateTime?
+  takeoverAt             DateTime?
+  handoverConfirmedAt    DateTime?
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
 
@@ -2030,6 +2037,8 @@ model CarTripLeg {
   assignedBy   User            @relation("CarTripLegAssignedBy", fields: [assignedById], references: [id])
   replacedFrom CarTripLeg?     @relation("CarTripLegReplacement", fields: [replacedFromLegId], references: [id], onDelete: SetNull)
   replacedBy   CarTripLeg[]    @relation("CarTripLegReplacement")
+  handoverFrom CarTripLeg?     @relation("CarTripLegHandover", fields: [handoverFromLegId], references: [id], onDelete: SetNull)
+  handoverFor  CarTripLeg[]    @relation("CarTripLegHandover")
   activeFor    CarAssignment[] @relation("CarAssignmentActiveLeg")
   trips        CarTrip[]       @relation("CarTripLegTrip")
   expenses     CarExpense[]    @relation("CarTripLegExpense")
@@ -2041,6 +2050,7 @@ model CarTripLeg {
   @@index([requestId, status])
   @@index([vehicleId])
   @@index([driverId])
+  @@index([handoverFromLegId])
   @@map("car_trip_legs")
 }
 
