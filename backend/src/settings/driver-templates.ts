@@ -133,6 +133,21 @@ export interface DriverTemplates {
   cardCancelledBy: string;
   cardCancelledButtonsDead: string;
   msgReceivedAck: string;
+  // --- Report Issue chat flow (location → photo → End Odometer) ---
+  issueAskLocation: string;
+  issueAskPhoto: string;
+  issueAskEndOdo: string;
+  issueAskLocationFirst: string;
+  issueAskEndOdoNumber: string;
+  issuePhotoTooBig: string;
+  issuePhotoGetFailed: string;
+  issueEndOdoNeedsPhoto: string;
+  issueEndOdoInvalid: string;
+  issueReported: string;
+  issueReportFailed: string;
+  issueCancelled: string;
+  issueHandlerNotReady: string;
+  issueStartToast: string;
   ferryCancelButton: string;
   ferryCommandWhileOdoPending: string;
   ferryNotDriver: string;
@@ -992,6 +1007,20 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   cardCancelledBy: "<i>{byWhom} ပယ်ဖျက်လိုက်သည်{commentPart}</i>",
   cardCancelledButtonsDead: "<i>ဒီ card ရဲ့ ခလုတ်တွေ အသုံးမပြုတော့ပါ — ကား ပြန်လွှတ်ပြီးပါပြီ။</i>",
   msgReceivedAck: "✓ မှတ်တမ်းတင်ပြီး",
+  issueAskLocation: "🔧 Report Issue — send the location where the car broke down (or type Skip). Type /cancel to stop.",
+  issueAskPhoto: "📸 Send a photo of the dashboard or breakdown (or type Skip).",
+  issueAskEndOdo: "🔢 Send the car A end odometer reading in km (or type Skip).",
+  issueAskLocationFirst: "Send the location first (text), or type Skip.",
+  issueAskEndOdoNumber: "Send the end odometer number (km), or type Skip.",
+  issuePhotoTooBig: "Photo too large (max 5 MB). Send a smaller photo or type Skip.",
+  issuePhotoGetFailed: "Could not get the photo — send it again or type Skip.",
+  issueEndOdoNeedsPhoto: "A photo is needed for the end odometer — type Skip to report without it, or /cancel and tap Report Issue again to send a photo.",
+  issueEndOdoInvalid: "Enter the car A end odometer as whole kilometres (or type Skip).",
+  issueReported: "✅ Issue reported — waiting for Administration to assign a replacement car.",
+  issueReportFailed: "Could not report issue",
+  issueCancelled: "Report Issue cancelled.",
+  issueHandlerNotReady: "Issue handler not ready",
+  issueStartToast: "Send the location…",
   ferryCancelButton: "✖️ ပယ်ဖျက်",
   ferryCommandWhileOdoPending: "⚠️ Odometer မှတ်တမ်း မပြီးသေးပါ — ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (ပြီးမှ /ferry)၊ ဒါမှမဟုတ် /cancel",
   ferryNotDriver: "⛔ /ferry ကို ယာဉ်မောင်း အကောင့်သာ အသုံးပြုနိုင်သည်",

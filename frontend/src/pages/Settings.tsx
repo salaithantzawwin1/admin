@@ -1001,6 +1001,30 @@ function AdminSettingsPage() {
       ],
     },
     {
+      group: 'Report Issue — driver chat',
+      hint: 'Prompts for the Telegram Report Issue flow: location → dashboard photo → car A end odometer.',
+      subs: [
+        { sub: 'Prompts', fields: [
+          ['issueAskLocation', 'Ask location (first prompt)', 2],
+          ['issueAskPhoto', 'Ask photo', 2],
+          ['issueAskEndOdo', 'Ask End Odometer km', 2],
+          ['issueAskLocationFirst', 'Photo sent before location', 1],
+          ['issueAskEndOdoNumber', 'Photo sent at End Odometer step', 1],
+          ['issueEndOdoNeedsPhoto', 'End Odometer needs a photo', 2],
+          ['issueEndOdoInvalid', 'Invalid End Odometer number', 1],
+        ] },
+        { sub: 'Status, errors & cancel', fields: [
+          ['issueReported', 'Issue reported — success', 1],
+          ['issueCancelled', 'Cancelled', 1],
+          ['issuePhotoTooBig', 'Photo too large', 1],
+          ['issuePhotoGetFailed', 'Photo fetch failed', 1],
+          ['issueReportFailed', 'Report failed — fallback error', 1],
+          ['issueHandlerNotReady', 'Handler not ready toast', 1],
+          ['issueStartToast', 'Start toast', 1],
+        ] },
+      ],
+    },
+    {
       group: 'Stage Gates & Button Acks',
       hint: 'Short pop-up toasts when a tap is blocked, and button acknowledgements.',
       subs: [

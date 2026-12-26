@@ -44,7 +44,7 @@ const { FleetService } = require('../src/fleet/fleet.service');
 const { FerryRemindersService } = require('../src/cars/ferry-reminders.service');
 const { DEFAULT_DRIVER_TEMPLATES, DRIVER_TEMPLATES_KEY } = require('../src/settings/driver-templates');
 const { fillTemplate } = require('../src/settings/odo-reject-templates');
-const { bindTelegramApi, dispatchUpdate, flush, mirroredMessage, texts } = require('./telegram-harness');
+const { bindTelegramApi, callbackUpdate, dispatchUpdate, flush, messageUpdate, mirroredMessage, photoUpdate, texts } = require('./telegram-harness');
 
 const DRIVER_CHAT = '4242';
 type Row = Record<string, any>;
@@ -66,7 +66,7 @@ function code(ageMs: number): string {
   return `DRV-${ts}-TEST`;
 }
 
-function build(opts: { saved?: Row; driver?: Row | null; assignment?: Row | null } = {}) {
+function build(opts: { saved?: Row; driver?: Row | null; assignment?: Row | null; fileOk?: boolean } = {}) {
   const calls: Row[] = [];
   const audits: Row[] = [];
   const saved = opts.saved ?? CUSTOM;
@@ -100,7 +100,7 @@ function build(opts: { saved?: Row; driver?: Row | null; assignment?: Row | null
     { usersWithPermissions: async () => [] } as any,
     { publish: () => undefined } as any,
   );
-  bindTelegramApi(svc, calls, { messageId: 555 });
+  bindTelegramApi(svc, calls, { messageId: 555, ...(opts.fileOk === false ? { fileOk: false } : {}) });
   svc.resendActiveAssignments = async () => undefined;
   return { svc, calls, audits };
 }
@@ -180,7 +180,7 @@ const sendStart = (svc: any, raw: string) =>
 
   await test('toast: both Already-done sites and no old toastStageDone key', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'telegram', 'telegram.service.ts'), 'utf8');
-    assert.strictEqual((src.match(/\.toastAlreadyDone/g) ?? []).length, 2, 'both sites use toastAlreadyDone');
+    assert.strictEqual((src.match(/\.toastAlreadyDone/g) ?? []).length, 3, 'all already-done sites use toastAlreadyDone');
     assert.ok(!src.includes('toastStageDone'), 'old duplicate key is gone');
   });
 
@@ -998,6 +998,105 @@ const sendStart = (svc: any, raw: string) =>
     assert(msg.includes('CORR FERRY-2 READ 200->260 fixed'), 'corrected readings + item override');
     assert(msg.includes('SUMMARY 1 ONE-TRIP 50 km TOP FERRY-1 x1'), 'trip word + top override');
     assert(msg.includes('CUSTOM-FOOTER'), 'ferry digest footer override');
+  });
+
+  const ISSUE_CUSTOM = {
+    issueAskLocation: 'CUSTOM-ISSUE-LOC',
+    issueAskPhoto: 'CUSTOM-ISSUE-PHOTO',
+    issueAskEndOdo: 'CUSTOM-ISSUE-ODO',
+    issueAskLocationFirst: 'CUSTOM-ISSUE-LOC-FIRST',
+    issueAskEndOdoNumber: 'CUSTOM-ISSUE-ODO-NUMBER',
+    issuePhotoTooBig: 'CUSTOM-ISSUE-TOO-BIG',
+    issuePhotoGetFailed: 'CUSTOM-ISSUE-GET-FAIL',
+    issueEndOdoNeedsPhoto: 'CUSTOM-ISSUE-NEED-PHOTO',
+    issueEndOdoInvalid: 'CUSTOM-ISSUE-BAD-KM',
+    issueReported: 'CUSTOM-ISSUE-REPORTED',
+    issueReportFailed: 'CUSTOM-ISSUE-REPORT-FAIL',
+    issueCancelled: 'CUSTOM-ISSUE-CANCELLED',
+    issueHandlerNotReady: 'CUSTOM-ISSUE-NOT-READY',
+    issueStartToast: 'CUSTOM-ISSUE-START-TOAST',
+  };
+  const issueAssignment = {
+    id: 'a-issue', requestId: 'r-issue', driverId: 'd1', vehicleId: 'v1',
+    telegramMessageId: '777', departedAt: new Date(), issueReportedAt: null,
+    driver: { id: 'd1', name: 'U Kyaw', telegramChatId: DRIVER_CHAT },
+  };
+  const lastSent = (calls: Row[]) => texts(calls).slice(-1)[0];
+  const lastToast = (calls: Row[]) => String(calls.filter((c) => c.method === 'answerCallbackQuery').slice(-1)[0]?.text ?? '');
+
+  await test('Report Issue flow: Admin prompts, validation and success text reach the driver', async () => {
+    const b = build({ saved: ISSUE_CUSTOM, assignment: issueAssignment });
+    const issueCalls: Row[] = [];
+    b.svc.issueRef = { report: async (...args: Row[]) => { issueCalls.push(args); return { assignmentId: 'a-issue' }; } };
+    b.svc.sendAssignment = async () => undefined;
+    await dispatchUpdate(b.svc, callbackUpdate(DRIVER_CHAT, 'issue:a-issue', 'cb-issue', 777));
+    assert.strictEqual(lastToast(b.calls), ISSUE_CUSTOM.issueStartToast, 'start toast override');
+    assert.strictEqual(lastSent(b.calls), ISSUE_CUSTOM.issueAskLocation, 'location prompt override');
+
+    await dispatchUpdate(b.svc, photoUpdate(DRIVER_CHAT, 'file-early'));
+    assert.strictEqual(lastSent(b.calls), ISSUE_CUSTOM.issueAskLocationFirst, 'photo-before-location override');
+
+    await dispatchUpdate(b.svc, messageUpdate(DRIVER_CHAT, 'Highway 2'));
+    assert.strictEqual(lastSent(b.calls), ISSUE_CUSTOM.issueAskPhoto, 'photo prompt override');
+
+    await dispatchUpdate(b.svc, photoUpdate(DRIVER_CHAT, 'file-9'));
+    assert.strictEqual(lastSent(b.calls), ISSUE_CUSTOM.issueAskEndOdo, 'end odometer prompt override');
+
+    await dispatchUpdate(b.svc, photoUpdate(DRIVER_CHAT, 'file-extra'));
+    assert.strictEqual(lastSent(b.calls), ISSUE_CUSTOM.issueAskEndOdoNumber, 'photo-at-end-odo override');
+
+    await dispatchUpdate(b.svc, messageUpdate(DRIVER_CHAT, 'abc'));
+    assert.strictEqual(lastSent(b.calls), ISSUE_CUSTOM.issueEndOdoInvalid, 'invalid km override');
+
+    await dispatchUpdate(b.svc, messageUpdate(DRIVER_CHAT, '45,210'));
+    assert.strictEqual(issueCalls.length, 1, 'issueRef called once');
+    assert.strictEqual(issueCalls[0][1], 'Reported by driver on Telegram', 'default reason kept');
+    assert.strictEqual(issueCalls[0][3].location, 'Highway 2');
+    assert.strictEqual(issueCalls[0][3].endOdoKm, 45210);
+    assert.strictEqual(lastSent(b.calls), ISSUE_CUSTOM.issueReported, 'success text override');
+  });
+
+  await test('Report Issue flow: Admin limit/error/needs-photo/cancel/not-ready texts reach the driver', async () => {
+    const big = build({ saved: ISSUE_CUSTOM, assignment: issueAssignment });
+    big.svc.issueRef = { report: async () => ({}) };
+    await dispatchUpdate(big.svc, callbackUpdate(DRIVER_CHAT, 'issue:a-issue', 'cb-big', 777));
+    await dispatchUpdate(big.svc, messageUpdate(DRIVER_CHAT, 'Somewhere'));
+    await dispatchUpdate(big.svc, photoUpdate(DRIVER_CHAT, 'file-big', undefined, { photo: [{ file_id: 'file-big', file_size: 6 * 1024 * 1024 }] }));
+    assert.strictEqual(lastSent(big.calls), ISSUE_CUSTOM.issuePhotoTooBig, 'photo-too-big override');
+
+    const fail = build({ saved: ISSUE_CUSTOM, assignment: issueAssignment, fileOk: false });
+    fail.svc.issueRef = { report: async () => ({}) };
+    await dispatchUpdate(fail.svc, callbackUpdate(DRIVER_CHAT, 'issue:a-issue', 'cb-fail', 777));
+    await dispatchUpdate(fail.svc, messageUpdate(DRIVER_CHAT, 'Somewhere'));
+    await dispatchUpdate(fail.svc, photoUpdate(DRIVER_CHAT, 'file-fail'));
+    assert.strictEqual(lastSent(fail.calls), ISSUE_CUSTOM.issuePhotoGetFailed, 'photo fetch fail override');
+
+    const need = build({ saved: ISSUE_CUSTOM, assignment: issueAssignment });
+    need.svc.issueRef = { report: async () => ({}) };
+    await dispatchUpdate(need.svc, callbackUpdate(DRIVER_CHAT, 'issue:a-issue', 'cb-need', 777));
+    await dispatchUpdate(need.svc, messageUpdate(DRIVER_CHAT, 'Skip'));
+    await dispatchUpdate(need.svc, messageUpdate(DRIVER_CHAT, 'Skip'));
+    assert.strictEqual(lastSent(need.calls), ISSUE_CUSTOM.issueAskEndOdo, 'skip photo asks end odo');
+    await dispatchUpdate(need.svc, messageUpdate(DRIVER_CHAT, '1234'));
+    assert.strictEqual(lastSent(need.calls), ISSUE_CUSTOM.issueEndOdoNeedsPhoto, 'end-odo-needs-photo override');
+
+    const cancel = build({ saved: ISSUE_CUSTOM, assignment: issueAssignment });
+    cancel.svc.issueRef = { report: async () => ({}) };
+    await dispatchUpdate(cancel.svc, callbackUpdate(DRIVER_CHAT, 'issue:a-issue', 'cb-cancel', 777));
+    await dispatchUpdate(cancel.svc, messageUpdate(DRIVER_CHAT, '/cancel'));
+    assert.strictEqual(lastSent(cancel.calls), ISSUE_CUSTOM.issueCancelled, 'cancel text override');
+
+    const nr = build({ saved: ISSUE_CUSTOM, assignment: issueAssignment });
+    await dispatchUpdate(nr.svc, callbackUpdate(DRIVER_CHAT, 'issue:a-issue', 'cb-nr', 777));
+    assert.strictEqual(lastToast(nr.calls), ISSUE_CUSTOM.issueHandlerNotReady, 'handler-not-ready override');
+
+    const err = build({ saved: ISSUE_CUSTOM, assignment: issueAssignment });
+    err.svc.issueRef = { report: async () => { throw new Error(''); } };
+    await dispatchUpdate(err.svc, callbackUpdate(DRIVER_CHAT, 'issue:a-issue', 'cb-err', 777));
+    await dispatchUpdate(err.svc, messageUpdate(DRIVER_CHAT, 'Skip'));
+    await dispatchUpdate(err.svc, messageUpdate(DRIVER_CHAT, 'Skip'));
+    await dispatchUpdate(err.svc, messageUpdate(DRIVER_CHAT, 'Skip'));
+    assert.strictEqual(lastSent(err.calls), ISSUE_CUSTOM.issueReportFailed, 'report-failed fallback override');
   });
 
   const failed = failures.length;

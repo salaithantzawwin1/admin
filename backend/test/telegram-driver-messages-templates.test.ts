@@ -418,6 +418,56 @@ async function main() {
     for (const k of NEW_CONDITIONAL_KEYS) assert.ok(src.includes(k), 'service uses key: ' + k);
   });
 
+  await test('Report Issue chat flow templates: defaults, normalize, strip, DTO, Settings and service wiring', () => {
+    const expected: Record<string, string> = {
+      issueAskLocation: '🔧 Report Issue — send the location where the car broke down (or type Skip). Type /cancel to stop.',
+      issueAskPhoto: '📸 Send a photo of the dashboard or breakdown (or type Skip).',
+      issueAskEndOdo: '🔢 Send the car A end odometer reading in km (or type Skip).',
+      issueAskLocationFirst: 'Send the location first (text), or type Skip.',
+      issueAskEndOdoNumber: 'Send the end odometer number (km), or type Skip.',
+      issuePhotoTooBig: 'Photo too large (max 5 MB). Send a smaller photo or type Skip.',
+      issuePhotoGetFailed: 'Could not get the photo — send it again or type Skip.',
+      issueEndOdoNeedsPhoto: 'A photo is needed for the end odometer — type Skip to report without it, or /cancel and tap Report Issue again to send a photo.',
+      issueEndOdoInvalid: 'Enter the car A end odometer as whole kilometres (or type Skip).',
+      issueReported: '✅ Issue reported — waiting for Administration to assign a replacement car.',
+      issueReportFailed: 'Could not report issue',
+      issueCancelled: 'Report Issue cancelled.',
+      issueHandlerNotReady: 'Issue handler not ready',
+      issueStartToast: 'Send the location…',
+    };
+    const feBase = process.env.FE_SRC || path.join(__dirname, '..', '..', 'frontend', 'src');
+    const settings = fs.readFileSync(path.join(feBase, 'pages', 'Settings.tsx'), 'utf8');
+    const dto = fs.readFileSync(path.join(__dirname, '..', 'src', 'settings', 'settings.controller.ts'), 'utf8');
+    const tg = fs.readFileSync(path.join(__dirname, '..', 'src', 'telegram', 'telegram.service.ts'), 'utf8');
+    for (const [k, text] of Object.entries(expected)) {
+      assert.strictEqual((DEFAULT_DRIVER_TEMPLATES as any)[k], text, 'default exact: ' + k);
+      assert.strictEqual((normalizeDriverTemplates({ [k]: '   ' } as any) as any)[k], text, 'blank falls back: ' + k);
+      assert.strictEqual((normalizeDriverTemplates({ [k]: 'OVERRIDE-' + k } as any) as any)[k], 'OVERRIDE-' + k, 'override wins: ' + k);
+      assert.strictEqual(k in (stripDefaultDriverTemplates({ [k]: text } as any) as any), false, 'default stripped: ' + k);
+      assert.ok(dto.includes(k + '?:'), 'DTO field: ' + k);
+      assert.ok(settings.includes("['" + k + "',"), 'Settings field: ' + k);
+      assert.ok(tg.includes(k), 'telegram service uses: ' + k);
+    }
+    for (const hardcoded of [
+      'send the location where the car broke down',
+      'Send a photo of the dashboard or breakdown',
+      'Send the car A end odometer reading',
+      'Send the location first (text)',
+      'Send the end odometer number (km)',
+      'Photo too large (max 5 MB)',
+      'Could not get the photo',
+      'A photo is needed for the end odometer',
+      'Enter the car A end odometer as whole kilometres',
+      'Issue reported — waiting for Administration',
+      'Could not report issue',
+      'Report Issue cancelled.',
+      'Issue handler not ready',
+      'Send the location…',
+    ]) {
+      assert.ok(!tg.includes(hardcoded), 'no hard-coded Report Issue prompt left: ' + hardcoded);
+    }
+  });
+
   console.log(`\ntelegram-driver-messages-templates: ${passed} passed`);
   if (process.exitCode) throw new Error('failures above');
 }

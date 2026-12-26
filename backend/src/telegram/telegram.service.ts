@@ -581,7 +581,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         if (text === '/cancel') {
           this.pendingIssue.delete(chatId);
           await this.markInbound(rec?.id, 'COMMAND');
-          await this.call('sendMessage', { chat_id: chatId, text: 'Report Issue cancelled.' });
+          await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).issueCancelled });
           return;
         }
         if (text.startsWith('/')) {
@@ -595,7 +595,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         }
       } else {
         await this.markInbound(rec?.id, 'GENERAL');
-        await this.call('sendMessage', { chat_id: chatId, text: this.issuePrompt(issueDraft.step) });
+        await this.call('sendMessage', { chat_id: chatId, text: this.issuePrompt(await this.driverTemplates(), issueDraft.step) });
         return;
       }
     }
@@ -1766,8 +1766,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastAlreadyDone });
         return;
       }
+      const issueTpl = await this.driverTemplates();
       if (!this.issueRef) {
-        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'Issue handler not ready' });
+        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: issueTpl.issueHandlerNotReady });
         return;
       }
       const armedAt = Date.now();
@@ -1782,8 +1783,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         const cur = this.pendingIssue.get(fromChatId);
         if (cur?.at === armedAt) this.pendingIssue.delete(fromChatId);
       }, 10 * 60_000).unref?.();
-      await this.call('sendMessage', { chat_id: fromChatId, text: this.issuePrompt('LOCATION') });
-      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'Send the location…' });
+      await this.call('sendMessage', { chat_id: fromChatId, text: this.issuePrompt(issueTpl, 'LOCATION') });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: issueTpl.issueStartToast });
       return;
     }
     // Phase 3D runtime next-trip guard: Ready/Back/Depart (including old or
@@ -2929,39 +2930,40 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     await this.call('sendMessage', { chat_id: chatId, text: tpl.photoReceivedAskNumber });
   }
 
-  private issuePrompt(step: 'LOCATION' | 'PHOTO' | 'ODO'): string {
-    if (step === 'LOCATION') return '🔧 Report Issue — send the location where the car broke down (or type Skip). Type /cancel to stop.';
-    if (step === 'PHOTO') return '📸 Send a photo of the dashboard or breakdown (or type Skip).';
-    return '🔢 Send the car A end odometer reading in km (or type Skip).';
+  private issuePrompt(tpl: DriverTemplates, step: 'LOCATION' | 'PHOTO' | 'ODO'): string {
+    if (step === 'LOCATION') return tpl.issueAskLocation;
+    if (step === 'PHOTO') return tpl.issueAskPhoto;
+    return tpl.issueAskEndOdo;
   }
 
   private async handleIssueText(chatId: string, draft: IssueDraft, text: string) {
+    const tpl = await this.driverTemplates();
     const value = text.trim();
     const skip = /^skip$/i.test(value);
     if (draft.step === 'LOCATION') {
       draft.location = skip ? undefined : value.slice(0, 500);
       draft.step = 'PHOTO';
-      await this.call('sendMessage', { chat_id: chatId, text: this.issuePrompt('PHOTO') });
+      await this.call('sendMessage', { chat_id: chatId, text: this.issuePrompt(tpl, 'PHOTO') });
       return;
     }
     if (draft.step === 'PHOTO') {
       if (!skip) {
-        await this.call('sendMessage', { chat_id: chatId, text: this.issuePrompt('PHOTO') });
+        await this.call('sendMessage', { chat_id: chatId, text: this.issuePrompt(tpl, 'PHOTO') });
         return;
       }
       draft.step = 'ODO';
-      await this.call('sendMessage', { chat_id: chatId, text: this.issuePrompt('ODO') });
+      await this.call('sendMessage', { chat_id: chatId, text: this.issuePrompt(tpl, 'ODO') });
       return;
     }
     let km: number | undefined;
     if (!skip) {
       if (!draft.photo) {
-        await this.call('sendMessage', { chat_id: chatId, text: 'A photo is needed for the end odometer — type Skip to report without it, or /cancel and tap Report Issue again to send a photo.' });
+        await this.call('sendMessage', { chat_id: chatId, text: tpl.issueEndOdoNeedsPhoto });
         return;
       }
       const n = Number(value.replace(/[,\s]/g, ''));
       if (!Number.isInteger(n) || n < 0 || n > 9_999_999) {
-        await this.call('sendMessage', { chat_id: chatId, text: 'Enter the car A end odometer as whole kilometres (or type Skip).' });
+        await this.call('sendMessage', { chat_id: chatId, text: tpl.issueEndOdoInvalid });
         return;
       }
       km = n;
@@ -2978,36 +2980,35 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         },
       );
       if (res?.assignmentId) await this.sendAssignment(res.assignmentId, true).catch(() => undefined);
-      await this.call('sendMessage', { chat_id: chatId, text: '✅ Issue reported — waiting for Administration to assign a replacement car.' });
+      await this.call('sendMessage', { chat_id: chatId, text: tpl.issueReported });
     } catch (e) {
-      await this.call('sendMessage', { chat_id: chatId, text: (e as Error).message || 'Could not report issue' });
+      await this.call('sendMessage', { chat_id: chatId, text: (e as Error).message || tpl.issueReportFailed });
     }
   }
 
   private async handleIssuePhoto(chatId: string, draft: IssueDraft, photos: { file_id: string; file_size?: number }[]) {
+    const tpl = await this.driverTemplates();
     if (draft.step !== 'PHOTO') {
       await this.call('sendMessage', {
         chat_id: chatId,
-        text: draft.step === 'LOCATION'
-          ? 'Send the location first (text), or type Skip.'
-          : 'Send the end odometer number (km), or type Skip.',
+        text: draft.step === 'LOCATION' ? tpl.issueAskLocationFirst : tpl.issueAskEndOdoNumber,
       });
       return;
     }
     const best = [...photos].sort((a, b) => (b.file_size ?? 0) - (a.file_size ?? 0))[0];
     if (!best) return;
     if ((best.file_size ?? 0) > 5 * 1024 * 1024) {
-      await this.call('sendMessage', { chat_id: chatId, text: 'Photo too large (max 5 MB). Send a smaller photo or type Skip.' });
+      await this.call('sendMessage', { chat_id: chatId, text: tpl.issuePhotoTooBig });
       return;
     }
     const photo = await this.fetchPhoto(best.file_id).catch(() => null);
     if (!photo) {
-      await this.call('sendMessage', { chat_id: chatId, text: 'Could not get the photo — send it again or type Skip.' });
+      await this.call('sendMessage', { chat_id: chatId, text: tpl.issuePhotoGetFailed });
       return;
     }
     draft.photo = photo;
     draft.step = 'ODO';
-    await this.call('sendMessage', { chat_id: chatId, text: this.issuePrompt('ODO') });
+    await this.call('sendMessage', { chat_id: chatId, text: this.issuePrompt(tpl, 'ODO') });
   }
 
   /** One photo from the bot's file API, size-checked. null = retry / too big / no token. */
