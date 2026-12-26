@@ -14,6 +14,7 @@ import { NavGlyph } from '../components/NavIcons';
 import { ZoomableImage } from '../components/ZoomableImage';
 import { CustodianPicker, type DirectoryUser, type DirectoryDepartment } from '../components/CustodianPicker';
 import { useLatestRequest } from '../util/latestRequest';
+import { vehicleStatusColor } from '../util/vehicleStatus';
 
 interface AssetRow {
   id: string;
@@ -196,9 +197,6 @@ const STATUS_COLORS: Record<string, 'green' | 'gray' | 'yellow' | 'red' | 'blue'
   // set by "fit component": the part is physically inside a machine right now
   IN_USE: 'blue',
 };
-const vehicleStatusColor = (status: string): 'green' | 'yellow' | 'blue' | 'gray' =>
-  status === 'AVAILABLE' ? 'green' : status === 'UNDER_MAINTENANCE' ? 'yellow' : status === 'IN_USE' ? 'blue' : 'gray';
-
 /** Printable asset sticker: the SVG QR encodes this asset's own page on the AMS origin. */
 function QrLabel({ assetId, assetCode, name }: { assetId: string; assetCode: string; name: string }) {
   const [svg, setSvg] = useState('');

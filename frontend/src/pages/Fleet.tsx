@@ -7,6 +7,7 @@ import { toast } from '../components/Toast';
 import { Badge, Button, Card, Empty, Input, NumberField, PageHeader, RowMenu, SearchPicker, Select } from '../components/ui';
 import { useLiveReload } from '../hooks/useLiveReload';
 import { useLatestRequest } from '../util/latestRequest';
+import { vehicleStatusColor } from '../util/vehicleStatus';
 import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
 import { FleetDocumentsModal, FleetDocType } from '../components/FleetDocumentsModal';
 import { VehicleFuelModal } from '../components/VehicleFuelModal';
@@ -116,12 +117,6 @@ interface Vehicle {
   photos?: VehiclePhotoMeta[] | null;
 }
 
-const VEHICLE_STATUS: Record<string, 'green' | 'blue' | 'yellow' | 'red'> = {
-  AVAILABLE: 'green',
-  IN_USE: 'blue',
-  UNDER_MAINTENANCE: 'yellow',
-  OUT_OF_SERVICE: 'red',
-};
 const DRIVER_STATUS: Record<string, 'green' | 'blue' | 'yellow' | 'red' | 'gray'> = {
   AVAILABLE: 'green',
   ON_TRIP: 'blue',
@@ -1500,7 +1495,7 @@ export default function Fleet() {
                   <ExpiryPill label="Insurance" date={v.insuranceExpiry} status={v.insuranceExpiryStatus} />
                 </td>
                 <td className="px-4 py-3 text-center">
-                  <Badge color={VEHICLE_STATUS[v.status] ?? 'gray'}>{v.status}</Badge>
+                  <Badge color={vehicleStatusColor(v.status)}>{v.status}</Badge>
                   {v.overdueReturn && (
                     <div className="mt-1" title="Departure recorded, no return yet — close the trip to free the car">
                       <Badge color="red" className="inline-flex items-center gap-1">

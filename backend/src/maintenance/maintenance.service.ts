@@ -17,6 +17,12 @@ export const MAINTENANCE_STATUSES = ['OPEN', 'IN_PROGRESS', 'COMPLETED', 'CANCEL
 /** Anything due inside this window counts as "due soon" on the dashboard. */
 const DUE_SOON_DAYS = 30;
 
+/** Asset summary with its linked fleet vehicle (records + preventive schedules). */
+const ASSET_VEHICLE_SELECT = {
+  id: true, assetCode: true, name: true,
+  vehicle: { select: { id: true, vehicleNo: true, status: true } },
+} as const;
+
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
@@ -76,7 +82,7 @@ export class MaintenanceService {
       where,
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
       include: {
-        asset: { select: { id: true, assetCode: true, name: true, vehicle: { select: { id: true, vehicleNo: true, status: true } } } },
+        asset: { select: ASSET_VEHICLE_SELECT },
         vendor: { select: { id: true, name: true } },
         createdBy: { select: { username: true } },
       },
@@ -89,7 +95,7 @@ export class MaintenanceService {
     const row = await this.prisma.maintenanceRecord.findUnique({
       where: { id },
       include: {
-        asset: { select: { id: true, assetCode: true, name: true, vehicle: { select: { id: true, vehicleNo: true, status: true } } } },
+        asset: { select: ASSET_VEHICLE_SELECT },
         vendor: { select: { id: true, name: true } },
         createdBy: { select: { username: true } },
       },
@@ -375,7 +381,7 @@ export class MaintenanceService {
     const rows = await this.prisma.maintenanceSchedule.findMany({
       where,
       orderBy: { nextDueAt: 'asc' },
-      include: { asset: { select: { id: true, assetCode: true, name: true, vehicle: { select: { id: true, vehicleNo: true, status: true } } } } },
+      include: { asset: { select: ASSET_VEHICLE_SELECT } },
     });
     const now = Date.now();
     const soon = now + DUE_SOON_DAYS * 24 * 3600 * 1000;
