@@ -1170,6 +1170,20 @@ function AdminSettingsPage() {
           ['etaMovedTitle', 'Moved ETA title', 1],
           ['etaMovedBody', 'Moved ETA body', 1],
         ] },
+        { sub: 'Requester reminders', fields: [
+          ['requestT30Title', 'T-30 title', 1],
+          ['requestT30Body', 'T-30 body', 2],
+          ['requesterOverdueTitle', 'Overdue title', 1],
+          ['requesterOverdueBody', 'Overdue body', 2],
+        ] },
+        { sub: 'Requester wait cap', fields: [
+          ['waitCapReachedText', 'Cap reached text', 2],
+          ['adminWaitCapTitle', 'Admin wait-cap card title', 1],
+          ['adminWaitCapBody', 'Admin wait-cap card body', 2],
+          ['adminWaitCapButton', 'Admin wait-cap button', 1],
+          ['adminWaitReasonPrompt', 'Admin wait reason prompt', 2],
+          ['adminWaitExtendedText', 'Admin wait extended confirmation', 2],
+        ] },
       ],
     },
     {

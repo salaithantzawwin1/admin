@@ -30,7 +30,7 @@ process.env.UPLOAD_PATH = require('os').tmpdir() + '/ams-user-ack-' + process.pi
 const { TelegramService } = require('../src/telegram/telegram.service');
 const { TelegramCarActionsService } = require('../src/cars/telegram-car-actions.service');
 const { bindTelegramApi, dispatchUpdate, withTelegramConfig } = require('./telegram-harness');
-const { DEFAULT_DRIVER_TEMPLATES, DRIVER_TEMPLATES_KEY } = require('../src/settings/driver-templates');
+const { DEFAULT_DRIVER_TEMPLATES, DRIVER_TEMPLATES_KEY, normalizeDriverTemplates, stripDefaultDriverTemplates } = require('../src/settings/driver-templates');
 
 type Row = Record<string, any>;
 const CHAT = '4242';
@@ -347,6 +347,38 @@ const sentTo = (calls: Row[]) => calls.filter((c) => c.method === 'sendMessage' 
     const c = buildCar({ request: null });
     await c.svc.handleAction('wfa:approve:req-1', 'adm-1', 'cb-nf');
     assert.strictEqual(c.calls.find((c) => c.method === 'answer')?.text, CUSTOM.approvalRequestNotFound);
+  });
+
+  await test('Phase 6 requester reminder & Admin wait-cap keys: override, normalize, strip, DTO, Settings and service wiring', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const keys = [
+      'requestT30Title', 'requestT30Body',
+      'requesterOverdueTitle', 'requesterOverdueBody',
+      'waitCapReachedText',
+      'adminWaitCapTitle', 'adminWaitCapBody', 'adminWaitCapButton',
+      'adminWaitReasonPrompt', 'adminWaitExtendedText',
+    ];
+    const defaults = DEFAULT_DRIVER_TEMPLATES as Row;
+    const dto = fs.readFileSync(path.join(__dirname, '..', 'src', 'settings', 'settings.controller.ts'), 'utf8');
+    const tg = fs.readFileSync(path.join(__dirname, '..', 'src', 'telegram', 'telegram.service.ts'), 'utf8');
+    const reminders = fs.readFileSync(path.join(__dirname, '..', 'src', 'cars', 'trip-reminders.service.ts'), 'utf8');
+    const feSrc = process.env.FE_SRC || path.join(__dirname, '..', '..', 'frontend', 'src');
+    const settings = fs.readFileSync(path.join(feSrc, 'pages', 'Settings.tsx'), 'utf8');
+    for (const k of keys) {
+      const custom = 'C-P6-' + k;
+      assert.strictEqual(typeof defaults[k], 'string', 'default exists: ' + k);
+      assert.strictEqual((normalizeDriverTemplates({ [k]: custom } as Row) as Row)[k], custom, 'override wins: ' + k);
+      assert.strictEqual((normalizeDriverTemplates({ [k]: '   ' } as Row) as Row)[k], defaults[k], 'blank falls back: ' + k);
+      assert.strictEqual((stripDefaultDriverTemplates({ [k]: custom } as Row) as Row)[k], custom, 'override kept: ' + k);
+      assert.strictEqual(k in (stripDefaultDriverTemplates({ [k]: defaults[k] } as Row) as Row), false, 'default stripped: ' + k);
+      assert.ok(dto.includes(k + '?:'), 'DTO field: ' + k);
+      assert.ok(settings.includes("['" + k + "',"), 'Settings field: ' + k);
+      assert.ok(tg.includes(k) || reminders.includes(k), 'service uses: ' + k);
+    }
+    for (const k of ['waitCapReachedText', 'adminWaitCapTitle', 'adminWaitCapBody', 'adminWaitCapButton', 'adminWaitReasonPrompt', 'adminWaitExtendedText']) {
+      assert.ok(tg.includes('tpl.' + k), 'TelegramService reads ' + k);
+    }
   });
 
   const failed = failures.length;

@@ -1094,6 +1094,79 @@ const sendStart = (svc: any, raw: string) =>
     assert.strictEqual(lastSent(err.calls), ISSUE_CUSTOM.issueReportFailed, 'report-failed fallback override');
   });
 
+  await test('Phase 6 requester reminder & Admin wait-cap overrides reach the real Telegram calls', async () => {
+    const O = {
+      requestT30Title: 'P6-T30-TITLE {doc}',
+      requestT30Body: 'P6-T30-BODY {eta}',
+      requesterOverdueTitle: 'P6-OVER-TITLE {doc}',
+      requesterOverdueBody: 'P6-OVER-BODY {eta} {mins}',
+      waitCapReachedText: 'P6-CAP-REACHED',
+      adminWaitCapTitle: 'P6-ADMIN-TITLE {doc}',
+      adminWaitCapBody: 'P6-ADMIN-BODY {minutes}',
+      adminWaitCapButton: 'P6-BTN {minutes}',
+      adminWaitReasonPrompt: 'P6-REASON-PROMPT {doc} {minutes}',
+      adminWaitExtendedText: 'P6-EXTENDED {doc} | {minutes} | {until} | {reason}',
+    };
+    const st = stack(O);
+    const now = Date.now();
+    const waitRow = {
+      id: 'a-p6',
+      requestId: 'r-p6',
+      releasedAt: null,
+      driverBackAtOfficeAt: null,
+      driverArrivedAt: new Date(now - 10 * 60_000),
+      estimatedReturnAt: new Date(now + 60 * 60_000),
+      requesterDelayUntil: new Date(now + 120 * 60_000),
+      requesterDelayAskedAt: new Date(now),
+      requesterDelayMinutes: 120,
+      requesterCardMessageId: null,
+      driver: { id: 'd1', name: 'U Driver', telegramChatId: null },
+      request: {
+        id: 'r-p6',
+        docNumber: 'CAR-P6-1',
+        status: 'IN_PROGRESS',
+        requesterId: 'rq1',
+        requester: { fullName: 'Daw Hla', telegramChatId: '9191' },
+        carRequest: { destination: 'Site', endDate: new Date(now + 60 * 60_000) },
+      },
+    };
+    st.prisma.carAssignment = {
+      findUnique: async () => waitRow,
+      update: async () => ({}),
+    };
+    st.prisma.user.findFirst = async () => ({ id: 'u-admin', username: 'admin', fullName: 'Admin' });
+    st.prisma.user.findMany = async () => [{ id: 'u-admin', telegramChatId: '7777' }];
+    (st.telegram as any).permissions = { usersWithPermissions: async () => ['u-admin'] };
+
+    // T-30 requester card override (title + body + placeholders).
+    assert.strictEqual(await st.telegram.sendRequesterT30Card('a-p6'), true);
+    const t30 = texts(st.calls, 'sendMessage').find((t) => t.includes('P6-T30-TITLE'));
+    assert.ok(t30 && t30.includes('P6-T30-TITLE CAR-P6-1') && t30.includes('P6-T30-BODY'), 'T-30 title/body override: ' + t30);
+
+    // requester overdue card override (title + body + eta/mins).
+    assert.strictEqual(await st.telegram.sendRequesterOverdueCard('a-p6', new Date(now - 30 * 60_000)), true);
+    const over = texts(st.calls, 'sendMessage').find((t) => t.includes('P6-OVER-TITLE'));
+    assert.ok(over && over.includes('P6-OVER-TITLE CAR-P6-1') && over.includes('P6-OVER-BODY'), 'overdue title/body override: ' + over);
+
+    // Requester delay tap over the 120-min cap: toast override + Admin card overrides.
+    await dispatchUpdate(st.telegram, callbackUpdate('9191', 'rlate:15:a-p6', 'cb-rlate-p6', 555));
+    const toast = st.calls.filter((c) => c.method === 'answerCallbackQuery').slice(-1)[0];
+    assert.strictEqual(toast?.text, O.waitCapReachedText, 'waitCapReachedText toast override');
+    const adminCard = st.calls.find((c) => c.method === 'sendMessage' && String(c.chat_id) === '7777' && String(c.text).includes('P6-ADMIN-TITLE'));
+    assert.ok(adminCard && String(adminCard.text).includes('P6-ADMIN-TITLE CAR-P6-1') && String(adminCard.text).includes('P6-ADMIN-BODY 15'), 'Admin card title/body override');
+    const btns = adminCard.reply_markup.inline_keyboard.flat();
+    assert.deepStrictEqual(btns.map((b: Row) => b.text), ['P6-BTN 15', 'P6-BTN 30', 'P6-BTN 60'], 'Admin card button override');
+    assert.deepStrictEqual(btns.map((b: Row) => b.callback_data), ['rwcap:15:a-p6', 'rwcap:30:a-p6', 'rwcap:60:a-p6'], 'Admin card callbacks kept');
+
+    // Admin taps +30, then types the reason: prompt + extended confirmation overrides.
+    await dispatchUpdate(st.telegram, callbackUpdate('7777', 'rwcap:30:a-p6', 'cb-rwcap-p6', 900));
+    const prompt = texts(st.calls, 'sendMessage').slice(-1)[0];
+    assert.strictEqual(prompt, 'P6-REASON-PROMPT CAR-P6-1 30', 'adminWaitReasonPrompt override');
+    await dispatchUpdate(st.telegram, messageUpdate('7777', 'Bridge closed'));
+    const confirm = texts(st.calls, 'sendMessage').filter((t) => t.includes('P6-EXTENDED')).slice(-1)[0];
+    assert.ok(confirm && confirm.startsWith('P6-EXTENDED CAR-P6-1 | 30 | ') && confirm.endsWith(' | Bridge closed'), 'adminWaitExtendedText override: ' + confirm);
+  });
+
   const failed = failures.length;
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) {

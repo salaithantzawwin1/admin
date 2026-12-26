@@ -418,6 +418,46 @@ async function main() {
     for (const k of NEW_CONDITIONAL_KEYS) assert.ok(src.includes(k), 'service uses key: ' + k);
   });
 
+  await test('Phase 6 requester reminder & Admin wait-cap templates: defaults, override, normalize, strip, DTO, Settings and service wiring', () => {
+    const keys = [
+      'requestT30Title', 'requestT30Body',
+      'requesterOverdueTitle', 'requesterOverdueBody',
+      'waitCapReachedText',
+      'adminWaitCapTitle', 'adminWaitCapBody', 'adminWaitCapButton',
+      'adminWaitReasonPrompt', 'adminWaitExtendedText',
+    ];
+    const defaults = DEFAULT_DRIVER_TEMPLATES as unknown as Record<string, string>;
+    const feSrc = process.env.FE_SRC || path.join(__dirname, '..', '..', 'frontend', 'src');
+    const settings = fs.readFileSync(path.join(feSrc, 'pages', 'Settings.tsx'), 'utf8');
+    const dto = fs.readFileSync(path.join(__dirname, '..', 'src', 'settings', 'settings.controller.ts'), 'utf8');
+    const tg = fs.readFileSync(path.join(__dirname, '..', 'src', 'telegram', 'telegram.service.ts'), 'utf8');
+    const reminders = fs.readFileSync(path.join(__dirname, '..', 'src', 'cars', 'trip-reminders.service.ts'), 'utf8');
+    const groupIdx = settings.indexOf("group: 'Requester & trip notifications'");
+    assert.ok(groupIdx >= 0, 'Requester & trip notifications group exists');
+    for (const k of keys) {
+      assert.strictEqual(typeof defaults[k], 'string', 'default exists: ' + k);
+      assert.ok(defaults[k].trim().length > 0, 'default not blank: ' + k);
+      const custom = 'P6-' + k + '-{doc}';
+      const over = normalizeDriverTemplates({ [k]: custom } as any) as any;
+      assert.strictEqual(over[k], custom, 'override wins: ' + k);
+      const blank = normalizeDriverTemplates({ [k]: '   ' } as any) as any;
+      assert.strictEqual(blank[k], defaults[k], 'blank falls back: ' + k);
+      const stripped = stripDefaultDriverTemplates({ [k]: custom } as any) as any;
+      assert.strictEqual(stripped[k], custom, 'override kept: ' + k);
+      const strippedDefault = stripDefaultDriverTemplates({ [k]: defaults[k] } as any) as any;
+      assert.strictEqual(k in strippedDefault, false, 'default stripped: ' + k);
+      assert.ok(dto.includes(k + '?:'), 'DTO field: ' + k);
+      const field = settings.indexOf("['" + k + "',");
+      assert.ok(field > groupIdx, 'Settings field under Requester & trip notifications: ' + k);
+      assert.ok(tg.includes(k) || reminders.includes(k), 'service uses key: ' + k);
+    }
+    for (const k of ['requestT30Title', 'requestT30Body']) assert.ok(tg.includes('tpl.' + k), 'TelegramService reads ' + k);
+    for (const k of ['requesterOverdueTitle', 'requesterOverdueBody']) assert.ok(reminders.includes(k) && tg.includes('tpl.' + k), 'reminder wiring uses ' + k);
+    for (const k of ['waitCapReachedText', 'adminWaitCapTitle', 'adminWaitCapBody', 'adminWaitCapButton', 'adminWaitReasonPrompt', 'adminWaitExtendedText']) {
+      assert.ok(tg.includes('tpl.' + k), 'TelegramService reads ' + k);
+    }
+  });
+
   await test('Report Issue chat flow templates: defaults, normalize, strip, DTO, Settings and service wiring', () => {
     const expected: Record<string, string> = {
       issueAskLocation: '🔧 Report Issue — send the location where the car broke down (or type Skip). Type /cancel to stop.',
