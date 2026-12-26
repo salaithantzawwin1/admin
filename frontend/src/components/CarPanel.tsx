@@ -1968,6 +1968,8 @@ export function CarPanel({
           }
           confirmLabel="Undo Back at Office"
           withNote
+          noteRequired
+          notePlaceholder="Reason (required) — logged in the audit trail"
           onConfirm={async (note) => {
             if (!note || !note.trim()) throw new Error('A reason is required to undo Back at Office');
             try {

@@ -138,12 +138,12 @@ const check = (ok, label, extra) => {
   );
   const bellRows = async (requestId) => prisma.$queryRawUnsafe(
     `SELECT id, type, title, body, "dedupeKey", "requestId", "userId"
-     FROM notifications WHERE "requestId"=$1::uuid AND type='WINDOW_ENDING' ORDER BY "createdAt" ASC`,
+     FROM notifications WHERE "requestId"=$1 AND type='WINDOW_ENDING' ORDER BY "createdAt" ASC`,
     requestId,
   );
   const auditRows = async (requestId) => prisma.$queryRawUnsafe(
     `SELECT action, module, "newValue" FROM audit_logs
-     WHERE "recordId"=$1::uuid AND action='WINDOW_ENDING_NUDGE' ORDER BY "createdAt" ASC`,
+     WHERE "recordId"=$1 AND action='WINDOW_ENDING_NUDGE' ORDER BY "createdAt" ASC`,
     requestId,
   );
 
@@ -189,7 +189,7 @@ const check = (ok, label, extra) => {
 
     // 1) One sweep: live driver reminder + requester bell + audit + tracker row.
     resetCalls();
-    const firstFound = await reminders.endingSoonNudge();
+    await reminders.endingSoonNudge();
     await settle(600);
     const sentCalls = callsOf('sendMessage').filter((c) => String(c.payload.chat_id) === String(CHAT)
       && String(c.payload.text || '').includes(docNumber));
@@ -197,7 +197,7 @@ const check = (ok, label, extra) => {
     const reminderId = lastMsgIdOf(reminderCall);
     check(!!reminderCall && reminderCall.ok === true && reminderId != null,
       'live: T-15 driver reminder sent to real Telegram chat',
-      reminderId ? `message_id=${reminderId} (sweep found ${firstFound})` : JSON.stringify(reminderCall && { ok: reminderCall.ok, description: reminderCall.description }));
+      reminderId ? `message_id=${reminderId}` : JSON.stringify(reminderCall && { ok: reminderCall.ok, description: reminderCall.description }));
     check(!!reminderCall && String(reminderCall.payload.parse_mode || '') === 'HTML'
       && String(reminderCall.payload.text || '').includes(docNumber),
       'reminder text is HTML and names the car request document', reminderCall && String(reminderCall.payload.text || '').replace(/\n/g, ' | ').slice(0, 180));
@@ -263,7 +263,7 @@ const check = (ok, label, extra) => {
       ['delete messages', `DELETE FROM car_driver_messages WHERE "assignmentId"=$1::uuid`, [assignmentIds[0]]],
       ['delete archive', `DELETE FROM car_bot_prompt_archive WHERE "assignmentId"=$1::uuid`, [assignmentIds[0]]],
       ['delete assignment', `DELETE FROM car_assignments WHERE id=$1::uuid`, [assignmentIds[0]]],
-      ['delete notifications', `DELETE FROM notifications WHERE "requestId"=$1::uuid`, [docIds[0]]],
+      ['delete notifications', `DELETE FROM notifications WHERE "requestId"=$1`, [docIds[0]]],
       ['delete audit', `DELETE FROM audit_logs WHERE "recordId"::text = ANY($1::text[])`, [allTempIds.map(String)]],
       ['delete carRequest', `DELETE FROM car_requests WHERE id=$1::uuid`, [crIds[0]]],
       ['delete doc', `DELETE FROM request_documents WHERE id=$1::uuid`, [docIds[0]]],
@@ -284,7 +284,7 @@ const check = (ok, label, extra) => {
         vehicles: await q(`vehicles WHERE id=$1::uuid`, [vehicleIds[0]]),
         drivers: await q(`drivers WHERE id=$1::uuid`, [driverIds[0]]),
         messages: await q(`car_driver_messages WHERE "assignmentId"=$1::uuid`, [assignmentIds[0]]),
-        notifications: await q(`notifications WHERE "requestId"=$1::uuid`, [docIds[0]]),
+        notifications: await q(`notifications WHERE "requestId"=$1`, [docIds[0]]),
         audit: await q(`audit_logs WHERE "recordId"::text = ANY($1::text[])`, [allTempIds.map(String)]),
       };
       cleanup.noTempLeftovers = Object.values(cleanup.leftovers).every((n) => n === 0);
