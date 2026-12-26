@@ -2033,7 +2033,7 @@ export function CarPanel({
                 onChange={(e) => setIssueForm({ ...issueForm, file: e.target.files?.[0] ?? null })}
                 className="block w-full text-xs text-gray-600 file:mr-2 file:rounded file:border-0 file:bg-gray-100 file:px-2 file:py-1 file:text-xs file:text-gray-700"
               />
-              <p className="mt-1 text-[11px] text-gray-400">Location, end odometer and dashboard photo are optional but recommended for evidence.</p>
+              <p className="mt-1 text-[11px] text-gray-400">Location is optional. The end odometer and odometer photo must be entered together.</p>
             </div>
           </div>
         </ConfirmDialog>
