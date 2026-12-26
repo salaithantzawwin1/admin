@@ -46,7 +46,7 @@ function buildReassignMock() {
   const row: any = {
     id: 'a1', requestId: 'r1', vehicleId: 'v1', driverId: 'd1', releasedAt: null,
     trip: null, driver: { name: 'Old Driver' }, vehicle: { vehicleNo: '2P2942' },
-    driverNotedAt: null, driverArrivedAt: null, driverBackAtOfficeAt: null,
+    driverNotedAt: new Date('2026-12-26T12:00:00Z'), driverArrivedAt: null, driverBackAtOfficeAt: null,
     estimatedReturnAt: null, telegramMessageId: null,
     startOdoKm: null, startOdoPhoto: null, startOdoAt: null,
     endOdoKm: null, endOdoPhoto: null, endOdoAt: null,
@@ -177,6 +177,35 @@ function buildReassignMock() {
     assert.strictEqual(audit.newValue.reason, 'Replacement driver assigned');
   });
 
+  await test('reassign(): saves trip_change_logs.reason even when car.leg_model is off', async () => {
+    process.env.CAR_LEG_MODEL = '0';
+    const { svc, audits, changeLogs } = buildReassignMock();
+    try {
+      await svc.reassign('r1', {
+        vehicleId: 'v2', driverId: 'd2', reason: '  Flag-off replacement  ',
+      }, ACTOR);
+    } finally {
+      process.env.CAR_LEG_MODEL = '1';
+    }
+    assert.strictEqual(changeLogs.length, 1, 'one change log is written with the leg model off');
+    const log = changeLogs[0];
+    assert.strictEqual(log.reason, 'Flag-off replacement');
+    assert.strictEqual(log.changeType, 'REASSIGN');
+    assert.strictEqual(log.requestId, 'r1');
+    assert.strictEqual(log.assignmentId, 'a1');
+    assert.strictEqual(log.legId, undefined);
+    assert.strictEqual(log.actorId, 'u9');
+    assert.strictEqual(log.actorName, 'admin');
+    assert.strictEqual(log.before.vehicleId, 'v1');
+    assert.strictEqual(log.before.driverId, 'd1');
+    assert.strictEqual(log.before.status, 'NOTED');
+    assert.strictEqual(log.after.vehicleId, 'v2');
+    assert.strictEqual(log.after.driverId, 'd2');
+    assert.strictEqual(log.after.status, 'ASSIGNED');
+    const audit = audits.find((a) => a.action === 'CAR_REASSIGNED');
+    assert.ok(audit && audit.newValue.reason === 'Flag-off replacement', 'audit also carries the reason with the flag off');
+  });
+
   await test('POST /cars/requests/:id/reassign forwards body.reason to reassign()', async () => {
     let got: any = null;
     const fakeThis = {
@@ -198,10 +227,10 @@ function buildReassignMock() {
     assert.ok(changeStart > 0 && selfStart > changeStart, 'both dialogs exist');
     const changeBlock = src.slice(changeStart, selfStart);
     assert.ok(changeBlock.includes('noteRequired'), 'change dialog requires the note/reason');
-    assert.ok(/reason\s*[,}]/.test(changeBlock) && !changeBlock.includes('comment: note'), 'change dialog posts reason, not comment');
+    assert.ok(changeBlock.includes('reason: note.trim()') && !changeBlock.includes('comment: note'), 'change dialog posts reason, not comment');
     const selfBlock = src.slice(selfStart, src.indexOf('{closeOpen && (', selfStart));
     assert.ok(selfBlock.includes('noteRequired'), 'self-drive dialog requires the reason');
-    assert.ok(/reason\s*[,}]/.test(selfBlock) && !selfBlock.includes('comment'), 'self-drive dialog posts reason');
+    assert.ok(selfBlock.includes('reason: note.trim()') && !selfBlock.includes('comment'), 'self-drive dialog posts reason');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

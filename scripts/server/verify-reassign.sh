@@ -37,7 +37,7 @@ echo "1. assigned V1=YGN-1234 + D1=U Zaw Zaw → TG msg $M1"
 
 # reassign to V2 + D2
 RESP=$(curl -s -X POST -H "Authorization: Bearer $TTOKEN" -H 'Content-Type: application/json' \
-  -d "{\"vehicleId\":\"$V2\",\"driverId\":\"$D2\"}" "$BASE/cars/requests/$RID/reassign")
+  -d "{\"vehicleId\":\"$V2\",\"driverId\":\"$D2\",\"reason\":\"Reassign E2E\"}" "$BASE/cars/requests/$RID/reassign")
 echo "2. reassign → $(printf '%s' "$RESP" | head -c 120)"
 sleep 4
 
@@ -46,7 +46,7 @@ echo "4. new driver $D2NAME status: $(q "SELECT status FROM drivers WHERE id='$D
 echo "5. TG messages: old-driver notice=$(q "SELECT count(*) FROM audit_logs WHERE action='TELEGRAM_DRIVER_REASSIGN_NOTIFIED' AND \"recordId\"::text='$RID'") · new-driver msg=$(q "SELECT COALESCE(\"telegramMessageId\",'-') FROM car_assignments WHERE \"requestId\"='$RID'")"
 echo "6. requester notification: $(q "SELECT count(*) FROM notifications WHERE \"requestId\"::text='$RID' AND title LIKE 'Vehicle changed%'")"
 echo "7. audit CAR_REASSIGNED: $(q "SELECT count(*) FROM audit_logs WHERE action='CAR_REASSIGNED' AND \"recordId\"::text='$RID'")"
-echo "8. guards: same-pick → $(curl -s -X POST -H "Authorization: Bearer $TTOKEN" -H 'Content-Type: application/json' -d "{\"vehicleId\":\"$V2\",\"driverId\":\"$D2\"}" "$BASE/cars/requests/$RID/reassign" | head -c 80)"
+echo "8. guards: same-pick → $(curl -s -X POST -H "Authorization: Bearer $TTOKEN" -H 'Content-Type: application/json' -d "{\"vehicleId\":\"$V2\",\"driverId\":\"$D2\",\"reason\":\"Reassign E2E\"}" "$BASE/cars/requests/$RID/reassign" | head -c 80)"
 echo "=== cleanup ==="
 curl -s -X POST -H "Authorization: Bearer $TTOKEN" -H 'Content-Type: application/json' -d '{"reason":"reassign e2e cleanup"}' "$BASE/requests/$RID/cancel-approved" >/dev/null
 q "DELETE FROM notifications WHERE \"requestId\"::text='$RID'" >/dev/null

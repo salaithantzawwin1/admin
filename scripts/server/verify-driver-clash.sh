@@ -59,7 +59,7 @@ ETA=$(curl -s -X POST -H "Authorization: Bearer $TTOKEN" -H 'Content-Type: appli
 echo "4. ⏰ ETA +120m on $D1DOC → clash flagged: $(printf '%s' "$ETA" | J "j.driverClash?j.driverClash.docNumber:'none'") (expect $D2DOC)"
 
 echo "5. assign $D4DOC to $DRVNAME (overlaps $D2DOC) → $(assign "$R4" "$V3" "$DRV" | J "j.message||'ASSIGNED (guard missing!)'")"
-echo "6. reassign $D3DOC to $DRVNAME → $(curl -s -X POST -H "Authorization: Bearer $TTOKEN" -H 'Content-Type: application/json' -d "{\"vehicleId\":\"$V3\",\"driverId\":\"$DRV\"}" "$BASE/cars/requests/$R3/reassign" | J "j.message||'REASSIGNED (guard missing!)'")"
+echo "6. reassign $D3DOC to $DRVNAME → $(curl -s -X POST -H "Authorization: Bearer $TTOKEN" -H 'Content-Type: application/json' -d "{\"vehicleId\":\"$V3\",\"driverId\":\"$DRV\",\"reason\":\"Reassign guard check\"}" "$BASE/cars/requests/$R3/reassign" | J "j.message||'REASSIGNED (guard missing!)'")"
 echo "7. start $D2DOC while $D1DOC is still STARTED → $(curl -s -X POST -H "Authorization: Bearer $TTOKEN" -H 'Content-Type: application/json' -d "{\"startMileage\":$MI2}" "$BASE/cars/requests/$R2/trip/start" | J "j.message||'DISPATCHED (re-check missing!)'")"
 echo "8. audit flags: $(q "SELECT count(*) FROM audit_logs WHERE action='CAR_ETA_SET' AND \"recordId\"::text='$R1' AND \"newValue\"::text LIKE '%$D2DOC%'") ETA-row(s) naming $D2DOC"
 

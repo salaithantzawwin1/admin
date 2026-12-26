@@ -2021,12 +2021,10 @@ export function CarPanel({
           noteRequired
           notePlaceholder="Reason for changing the vehicle or driver (required)"
           onConfirm={async (note) => {
-            const reason = note.trim();
-            if (!reason) throw new Error('A reason is required to change the vehicle or driver');
             try {
               await api(`/cars/requests/${requestId}/reassign`, {
                 method: 'POST',
-                body: { vehicleId: reassignForm.vehicleId, driverId: reassignForm.driverId || undefined, reason },
+                body: { vehicleId: reassignForm.vehicleId, driverId: reassignForm.driverId || undefined, reason: note.trim() },
               });
             } catch (e) {
               throw dialogError(e);
@@ -2054,11 +2052,9 @@ export function CarPanel({
           noteRequired
           notePlaceholder="Reason for switching to self-drive (required)"
           onConfirm={async (note) => {
-            const reason = note.trim();
-            if (!reason) throw new Error('A reason is required to switch to self-drive');
             const ok = await act(() => api(`/cars/requests/${requestId}/reassign`, {
               method: 'POST',
-              body: { vehicleId: car.vehicle?.id, driverId: undefined, reason },
+              body: { vehicleId: car.vehicle?.id, driverId: undefined, reason: note.trim() },
             }));
             if (ok) await act(() => api(`/cars/requests/${requestId}/admin-edit`, { method: 'PATCH', body: { driverRequired: false } }));
             setConfirmSelfDrive(false);

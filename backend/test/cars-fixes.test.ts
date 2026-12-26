@@ -500,6 +500,7 @@ async function main() {
       carRequest: { update: async () => {}, findMany: async () => [], count: async () => 0 },
       vehicle: { update: async () => {} },
       driver: { update: async () => {} },
+      tripChangeLog: { create: async () => ({ id: 'log-1' }) },
     };
     const prismaReOcr: any = {
       requestDocument: {

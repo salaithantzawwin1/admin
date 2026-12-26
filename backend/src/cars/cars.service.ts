@@ -26,7 +26,7 @@ import { pruneOrphanSharedGroups, renormalizeVehicleStatuses } from './janitor.u
 import { OdometerCaptureService, SAME_PHOTO_REASON } from './odometer-capture.service';
 import { isCarRejectedPhotoEvidence } from './odometer-files';
 import { syncTripMirror } from './trip-mirror';
-import { legModelEnabled, syncLegForAssignment } from './leg-model';
+import { legModelEnabled, mapLegStatus, syncLegForAssignment } from './leg-model';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { resolveDriverTemplates } from '../settings/driver-templates';
 
@@ -2907,7 +2907,6 @@ export class CarsService {
     // audit trail explain why the trip moved to another car or driver.
     const reason = typeof data.reason === 'string' ? data.reason.trim() : '';
     if (!reason) throw new BadRequestException('reason is required to change the vehicle or driver');
-    if (reason.length > 500) throw new BadRequestException('reason must be 1–500 characters after trimming');
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
       include: {
@@ -3126,9 +3125,33 @@ export class CarsService {
       if (data.driverId) {
         await tx.driver.update({ where: { id: data.driverId }, data: { status: 'ON_TRIP' } }).catch(() => undefined);
       }
-      await syncLegForAssignment(tx, assignment.id, {
+      const legSync = await syncLegForAssignment(tx, assignment.id, {
         actorId: actor.userId, actorName: actor.username, reason, changeType: 'REASSIGN', newCycle: true,
       });
+      if (legSync?.skipped && legSync.reason === 'flag_off') {
+        // Q6 must not depend on the leg-model flag: log the change (with reason)
+        // directly while the flag is off; the leg sync writes it when on.
+        await tx.tripChangeLog.create({
+          data: {
+            requestId,
+            assignmentId: assignment.id,
+            changeType: 'REASSIGN',
+            actorId: actor.userId,
+            actorName: actor.username,
+            reason,
+            before: {
+              vehicleId: assignment.vehicleId,
+              driverId: assignment.driverId ?? null,
+              status: mapLegStatus(assignment, assignment.trip),
+            },
+            after: {
+              vehicleId: data.vehicleId,
+              driverId: data.driverId ?? null,
+              status: 'ASSIGNED',
+            },
+          },
+        });
+      }
     });
 
     // notify: previous driver (Telegram direct — job is off), new driver (route message), requester
