@@ -186,6 +186,8 @@ const SUITES = [
   // Plan §15 Phase 4–5 start (Q7/Q9/Q12) — shared-split confirm, INCOMPLETE close, cancel-after-depart, change impact.
   'phase45-handover',
   'phase45-replacement',
+  // Plan §15 Phase 4–5 H5 — janitor exemption for WAITING_HANDOVER / WAITING_REPLACEMENT.
+  'phase45-janitor-exemption',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —
