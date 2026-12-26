@@ -5350,7 +5350,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     ]];
     // 🔧 Report Issue — offered once the car has departed and before Back at Office.
     if (a.departedAt && !a.driverBackAtOfficeAt && !a.issueReportedAt) {
-      rows.push([{ text: '🔧 Report Issue', callback_data: `issue:${assignmentId}` }]);
+      rows.push([{ text: t.btnReportIssue, callback_data: `issue:${assignmentId}` }]);
     }
     // ⏰ Delay — running late? report the new expected return time. Quick options
     // (+30 မိနစ် / +1 နာရီ / +3 နာရီ) arm a one-tap report; AMS + the requester

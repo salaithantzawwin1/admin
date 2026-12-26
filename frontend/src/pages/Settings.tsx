@@ -1004,6 +1004,9 @@ function AdminSettingsPage() {
       group: 'Report Issue — driver chat',
       hint: 'Prompts for the Telegram Report Issue flow: location → dashboard photo → car A end odometer.',
       subs: [
+        { sub: 'Driver card button', fields: [
+          ['btnReportIssue', 'Report Issue button label', 1],
+        ] },
         { sub: 'Prompts', fields: [
           ['issueAskLocation', 'Ask location (first prompt)', 2],
           ['issueAskPhoto', 'Ask photo', 2],

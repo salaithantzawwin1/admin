@@ -92,6 +92,7 @@ function build(opts: { saved?: Row; driver?: Row | null; assignment?: Row | null
     carAssignment: {
       findFirst: async () => opts.assignment ?? null,
       findUnique: async () => opts.assignment ?? null,
+      update: async () => ({}),
     },
   };
   const svc: any = new TelegramService(
@@ -1001,6 +1002,7 @@ const sendStart = (svc: any, raw: string) =>
   });
 
   const ISSUE_CUSTOM = {
+    btnReportIssue: 'CUSTOM-ISSUE-BUTTON',
     issueAskLocation: 'CUSTOM-ISSUE-LOC',
     issueAskPhoto: 'CUSTOM-ISSUE-PHOTO',
     issueAskEndOdo: 'CUSTOM-ISSUE-ODO',
@@ -1022,6 +1024,32 @@ const sendStart = (svc: any, raw: string) =>
   };
   const lastSent = (calls: Row[]) => texts(calls).slice(-1)[0];
   const lastToast = (calls: Row[]) => String(calls.filter((c) => c.method === 'answerCallbackQuery').slice(-1)[0]?.text ?? '');
+
+  await test('Report Issue driver card: Report Issue button label override', async () => {
+    const cardAssignment = {
+      id: 'a-issue', requestId: 'r-issue', driverId: 'd1', vehicleId: 'v1',
+      telegramMessageId: null,
+      driverNotedAt: new Date(), driverArrivedAt: new Date(), departedAt: new Date(),
+      driverBackAtOfficeAt: null, requesterDelayUntil: null, requesterArrivedAt: null,
+      issueReportedAt: null, activeLeg: null, trip: { status: 'STARTED' },
+      driver: { id: 'd1', name: 'U Kyaw', telegramChatId: DRIVER_CHAT },
+      vehicle: { vehicleNo: 'YC-1234', brandModel: 'Toyota' },
+      request: { docNumber: 'CAR-202612-0001', requester: { fullName: 'Daw Hla', employee: { phone: '09-1' } } },
+      carRequest: {
+        destination: 'Site', pickupLocation: 'Office',
+        startDate: new Date(), endDate: new Date(),
+        timeSlot: 'AM', purpose: 'Work', specialRequest: null,
+        sharedTripId: null, passengers: 0,
+      },
+    };
+    const card = build({ saved: ISSUE_CUSTOM, assignment: cardAssignment });
+    await card.svc.sendAssignment('a-issue');
+    const msg = card.calls.find((c) => c.method === 'sendMessage' && String(c.chat_id) === DRIVER_CHAT);
+    assert(msg, 'driver assignment card sent');
+    const buttons = msg.reply_markup.inline_keyboard.flat();
+    const issueBtn = buttons.find((x: Row) => x?.callback_data === 'issue:a-issue');
+    assert.strictEqual(issueBtn?.text, ISSUE_CUSTOM.btnReportIssue, 'Report Issue button label override');
+  });
 
   await test('Report Issue flow: Admin prompts, validation and success text reach the driver', async () => {
     const b = build({ saved: ISSUE_CUSTOM, assignment: issueAssignment });

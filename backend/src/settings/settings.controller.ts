@@ -112,6 +112,7 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) btnRequesterArrived?: string;
   @IsOptional() @IsString() @MaxLength(2000) btnRequesterArrivedDone?: string;
   @IsOptional() @IsString() @MaxLength(2000) btnBothTrips?: string;
+  @IsOptional() @IsString() @MaxLength(2000) btnReportIssue?: string;
   @IsOptional() @IsString() @MaxLength(2000) etaAskPrompt?: string;
   @IsOptional() @IsString() @MaxLength(2000) etaMinutes30?: string;
   @IsOptional() @IsString() @MaxLength(2000) etaMinutes60?: string;

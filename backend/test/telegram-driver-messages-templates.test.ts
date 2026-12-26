@@ -460,6 +460,7 @@ async function main() {
 
   await test('Report Issue chat flow templates: defaults, normalize, strip, DTO, Settings and service wiring', () => {
     const expected: Record<string, string> = {
+      btnReportIssue: '🔧 Report Issue',
       issueAskLocation: '🔧 Report Issue — send the location where the car broke down (or type Skip). Type /cancel to stop.',
       issueAskPhoto: '📸 Send a photo of the dashboard or breakdown (or type Skip).',
       issueAskEndOdo: '🔢 Send the car A end odometer reading in km (or type Skip).',
@@ -488,6 +489,7 @@ async function main() {
       assert.ok(tg.includes(k), 'telegram service uses: ' + k);
     }
     for (const hardcoded of [
+      "text: '🔧 Report Issue'",
       'send the location where the car broke down',
       'Send a photo of the dashboard or breakdown',
       'Send the car A end odometer reading',

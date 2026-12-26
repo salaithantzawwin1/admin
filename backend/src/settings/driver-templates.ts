@@ -101,6 +101,7 @@ export interface DriverTemplates {
   btnRequesterArrived: string;
   btnRequesterArrivedDone: string;
   btnBothTrips: string;
+  btnReportIssue: string;
   etaAskPrompt: string;
   etaMinutes30: string;
   etaMinutes60: string;
@@ -1005,6 +1006,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   btnRequesterArrived: "✅ Requester ရောက်ပြီ",
   btnRequesterArrivedDone: "✅ Requester ရောက်ပြီ · {time}",
   btnBothTrips: "🏁 Back at Office — BOTH trips",
+  btnReportIssue: "🔧 Report Issue",
   etaAskPrompt: "⏰ ဘယ်လောက်နောက်ကျမလဲ? — ကား ပြန်ရောက်မယ့် ခန့်မှန်းချိန် (ETA) ကို Administration နှင့် တောင်းခံသူ သိရမည်။",
   etaMinutes30: "+30 မိနစ်",
   etaMinutes60: "+1 နာရီ",
