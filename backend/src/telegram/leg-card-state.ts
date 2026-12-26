@@ -15,7 +15,7 @@ export type LegCardState =
   | 'SAVED'
   | 'UNDONE';
 
-export const LEG_CARD_STATES: LegCardState[] = [
+const LEG_CARD_STATES: LegCardState[] = [
   'ASK_VEHICLE',
   'ASK_PHOTO',
   'WAIT_PHOTO',
@@ -23,9 +23,10 @@ export const LEG_CARD_STATES: LegCardState[] = [
   'CONFIRM',
   'ERROR',
   'SAVED',
+  'UNDONE',
 ];
 
-export const LEG_CARD_TRANSITIONS: Record<LegCardState, LegCardState[]> = {
+const LEG_CARD_TRANSITIONS: Record<LegCardState, LegCardState[]> = {
   ASK_VEHICLE: ['ASK_VEHICLE', 'ASK_PHOTO', 'WAIT_PHOTO', 'ASK_NUMBER', 'CONFIRM', 'ERROR', 'SAVED'],
   ASK_PHOTO: ['ASK_PHOTO', 'WAIT_PHOTO', 'ASK_NUMBER', 'CONFIRM', 'ERROR', 'SAVED'],
   WAIT_PHOTO: ['WAIT_PHOTO', 'ASK_PHOTO', 'ASK_NUMBER', 'CONFIRM', 'ERROR', 'SAVED'],
@@ -42,7 +43,6 @@ export function isLegCardState(value: unknown): value is LegCardState {
 
 export function canTransitionLegCard(from: string | null | undefined, to: string): boolean {
   if (!isLegCardState(to)) return false;
-  if (!from) return true;
-  if (!isLegCardState(from)) return true;
+  if (!from || !isLegCardState(from)) return true;
   return LEG_CARD_TRANSITIONS[from].includes(to);
 }

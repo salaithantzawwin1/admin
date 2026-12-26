@@ -10,20 +10,44 @@ export interface CarBookingWindowRow {
   } | null;
 }
 
-export function carBookingOverlaps(
-  row: CarBookingWindowRow,
-  from: Date,
-  to: Date,
-): boolean {
+export function carBookingWindow(row: CarBookingWindowRow): { start: Date; end: Date } | null {
   const status = row.request?.status ?? null;
-  if (!status || ['CANCELLED', 'REJECTED', 'DRAFT', 'PENDING_APPROVAL'].includes(status)) return false;
+  if (!status || ['CANCELLED', 'REJECTED', 'DRAFT', 'PENDING_APPROVAL'].includes(status)) return null;
   const planned = row.request?.carRequest;
-  if (!planned?.startDate || !planned?.endDate) return false;
+  if (!planned?.startDate || !planned?.endDate) return null;
   const start = new Date(planned.startDate);
   let end = new Date(planned.endDate);
   for (const extra of [row.estimatedReturnAt, row.requesterDelayUntil]) {
     const t = extra ? new Date(extra) : null;
     if (t && !Number.isNaN(t.getTime()) && t > end) end = t;
   }
-  return start < to && end > from;
+  return { start, end };
+}
+
+export function carBookingOverlaps(row: CarBookingWindowRow, from: Date, to: Date): boolean {
+  const win = carBookingWindow(row);
+  return !!win && win.start < to && win.end > from;
+}
+
+export async function hasCarBookingOverlap(
+  prisma: any,
+  field: 'vehicleId' | 'driverId',
+  id: string,
+  from: Date,
+  to: Date,
+): Promise<boolean> {
+  const model = prisma?.carAssignment;
+  if (typeof model?.findMany !== 'function') return false;
+  const rows = await model
+    .findMany({
+      where: { [field]: id },
+      select: {
+        id: true,
+        estimatedReturnAt: true,
+        requesterDelayUntil: true,
+        request: { select: { status: true, carRequest: { select: { startDate: true, endDate: true } } } },
+      },
+    })
+    .catch(() => []);
+  return Array.isArray(rows) && rows.some((r: CarBookingWindowRow) => carBookingOverlaps(r, from, to));
 }

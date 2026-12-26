@@ -14,6 +14,7 @@ import { syncLegForAssignment, withoutLegReadOverlay } from '../cars/leg-model';
 import { hasOpenFerryTrip } from '../cars/ferry-availability.util';
 import { driverLiveAssignment } from '../cars/driver-live.util';
 import { canTransitionLegCard } from './leg-card-state';
+import { carBookingWindow } from '../cars/ferry-availability-read.util';
 import { getRequesterNoShowInfo } from '../cars/requester-noshow.util';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
@@ -3544,17 +3545,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             },
           });
         } catch { /* best-effort */ }
-        if (outcome.status === 'ARCHIVED') {
-          await this.archiveBotPrompt({
-            chatId,
-            messageId: row.messageId,
-            assignmentId: row.assignmentId ?? assignmentId,
-            legStage: row.legStage ?? stage,
-            role: row.role,
-            state: row.state,
-            archivedVia: outcome.archivedVia,
-          });
-        }
+        await this.archiveIfArchived(row, outcome, { chatId, assignmentId, legStage: stage });
       }
       const summary = outcomes.map((o) => `${o.kind}:${o.messageId}:${o.status}`).join(', ');
       this.logger.log(`tracked cleanup ${assignmentId} ${stage}: ${summary}`);
@@ -3677,17 +3668,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             lastError: outcome.error ?? null,
           },
         });
-        if (outcome.status === 'ARCHIVED') {
-          await this.archiveBotPrompt({
-            chatId: String(row.chatId),
-            messageId: row.messageId,
-            assignmentId: row.assignmentId ?? null,
-            legStage: row.legStage ?? null,
-            role: row.role,
-            state: row.state,
-            archivedVia: outcome.archivedVia,
-          });
-        }
+        await this.archiveIfArchived(row, outcome);
         this.logger.log(
           `reminder cleanup ${row.assignmentId ?? ''} ${row.state ?? ''}: BOT:${row.messageId}:${outcome.status}`,
         );
@@ -3779,17 +3760,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             deletedAt: ['DELETED', 'NOT_FOUND', 'ARCHIVED'].includes(status) ? now : row.deletedAt ?? null,
           },
         }).catch(() => undefined);
-        if (outcome.status === 'ARCHIVED') {
-          await this.archiveBotPrompt({
-            chatId: String(row.chatId),
-            messageId: row.messageId,
-            assignmentId: row.assignmentId ?? null,
-            legStage: row.legStage ?? null,
-            role: row.role,
-            state: row.state,
-            archivedVia: outcome.archivedVia,
-          });
-        }
+        await this.archiveIfArchived(row, outcome);
         if (status !== 'FAILED' && status !== 'FAILED_PERMANENT') resolved++;
         this.logger.log(`failed cleanup retry ${row.assignmentId ?? ''} ${row.role}:${row.messageId}:${status}`);
       }
@@ -3913,17 +3884,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             lastError: outcome.error ?? null,
           },
         });
-        if (outcome.status === 'ARCHIVED') {
-          await this.archiveBotPrompt({
-            chatId,
-            messageId: row.messageId,
-            assignmentId,
-            legStage: stage,
-            role: row.role,
-            state: row.state,
-            archivedVia: outcome.archivedVia,
-          });
-        }
+        await this.archiveIfArchived(row, outcome, { assignmentId, legStage: stage });
         this.logger.log(`leg card retract ${assignmentId} ${stage} ${row.role}:${row.messageId}:${outcome.status}`);
       }
     } catch (e) {
@@ -4274,7 +4235,6 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         ...('driverNotedAt' in clears ? { driverNotedAt: a.driverNotedAt } : {}),
         overrideBy: lastReturn.username ?? null,
         overrideAt: lastReturn.createdAt ?? null,
-        returnedBy: lastReturn.username ?? null,
         returnedAction: lastReturn.action,
       },
       newValue: {
@@ -6237,8 +6197,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const cap = new Date(now.getTime() + 72 * 3600_000);
     if (eta > cap) throw new BadRequestException('ETA cannot be more than 72 hours ahead');
     // B-C4: extending the ETA must not collide with the car/driver's next trip.
-    type NextClash = { id: string; docNumber: string; start: Date; end: Date };
-    let nextClash: NextClash | null = null;
+    let nextClash: string | null = null;
     if (typeof (this.prisma.carAssignment as { findMany?: unknown })?.findMany === 'function') {
       const others = await this.prisma.carAssignment
         .findMany({
@@ -6253,11 +6212,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             request: { status: 'IN_PROGRESS' },
           },
           select: {
-            id: true,
             estimatedReturnAt: true,
             requesterDelayUntil: true,
             request: {
               select: {
+                status: true,
                 docNumber: true,
                 carRequest: { select: { startDate: true, endDate: true } },
               },
@@ -6266,16 +6225,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         })
         .catch(() => [] as any[]);
       for (const c of others) {
-        const cr = c.request?.carRequest;
-        if (!cr?.startDate || !cr?.endDate) continue;
-        const start = new Date(cr.startDate);
-        let end = new Date(cr.endDate);
-        for (const extra of [c.estimatedReturnAt, c.requesterDelayUntil]) {
-          const t = extra ? new Date(extra) : null;
-          if (t && !Number.isNaN(t.getTime()) && t > end) end = t;
-        }
-        if (start < eta && (end > now || start >= now)) {
-          nextClash = { id: c.id, docNumber: c.request?.docNumber ?? 'the next trip', start, end };
+        const win = carBookingWindow(c);
+        if (win && win.start < eta && win.end > now) {
+          nextClash = c.request?.docNumber ?? 'the next trip';
           break;
         }
       }
@@ -6289,7 +6241,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
               userId,
               type: 'CAR_ETA_SET' as const,
               title: fillTemplate(tpl.etaMovedTitle, { doc: a.request!.docNumber }),
-              body: `Requester asked to extend until ${fmtTime(eta)}, but the car/driver is booked next (${nextClash!.docNumber}). Adjust the next trip first.`,
+              body: `Requester asked to extend until ${fmtTime(eta)}, but the car/driver is booked next (${nextClash}). Adjust the next trip first.`,
               link: `/requests/${a.request!.id}`,
               requestId: a.request!.id,
             })),
@@ -6297,7 +6249,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           .catch(() => undefined);
       }
       throw new ConflictException(
-        `The return ETA would overlap the next trip (${nextClash.docNumber}) — Administration must adjust it first`,
+        `The return ETA would overlap the next trip (${nextClash}) — Administration must adjust it first`,
       );
     }
     await this.prisma.carAssignment.update({ where: { id: a.id }, data: { estimatedReturnAt: eta } });
@@ -6382,6 +6334,24 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }));
     }
     return cleanupDriverMessages(api, chatId, items, opts);
+  }
+
+  /** §16.4 — archive a row recorded only when the cleanup outcome was ARCHIVED. */
+  private async archiveIfArchived(
+    row: any,
+    outcome: { status: string; archivedVia?: string | null },
+    fallback: { chatId?: string; assignmentId?: string | null; legStage?: string | null } = {},
+  ): Promise<void> {
+    if (outcome.status !== 'ARCHIVED') return;
+    await this.archiveBotPrompt({
+      chatId: String(row.chatId ?? fallback.chatId ?? ''),
+      messageId: row.messageId,
+      assignmentId: row.assignmentId ?? fallback.assignmentId ?? null,
+      legStage: row.legStage ?? fallback.legStage ?? null,
+      role: row.role,
+      state: row.state,
+      archivedVia: outcome.archivedVia,
+    });
   }
 
   /** §16.4 — persist a record when an old bot prompt is archived in place. */

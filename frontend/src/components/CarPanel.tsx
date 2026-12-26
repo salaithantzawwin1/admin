@@ -1967,7 +1967,6 @@ export function CarPanel({
             </>
           }
           confirmLabel="Undo Back at Office"
-          withNote
           noteRequired
           notePlaceholder="Reason (required) — logged in the audit trail"
           onConfirm={async (note) => {

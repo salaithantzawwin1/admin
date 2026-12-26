@@ -6,8 +6,7 @@
  */
 export interface VehicleReading {
   km: number;
-  at: Date;
-  source: 'assignment' | 'ferry' | 'car_trip';
+  at: Date | null;
 }
 
 export async function lastVehicleReading(
@@ -57,15 +56,11 @@ export async function lastVehicleReading(
     }),
   ]);
   const rows: VehicleReading[] = [];
-  if (assignment?.endOdoKm != null) {
-    rows.push({ km: assignment.endOdoKm, at: assignment.endOdoAt ?? new Date(0), source: 'assignment' });
-  }
-  if (ferry?.endOdoKm != null) {
-    rows.push({ km: ferry.endOdoKm, at: ferry.endedAt ?? new Date(0), source: 'ferry' });
-  }
+  if (assignment?.endOdoKm != null) rows.push({ km: assignment.endOdoKm, at: assignment.endOdoAt ?? null });
+  if (ferry?.endOdoKm != null) rows.push({ km: ferry.endOdoKm, at: ferry.endedAt ?? null });
   if (carTrip?.endMileage != null) {
-    rows.push({ km: carTrip.endMileage, at: carTrip.completedAt ?? carTrip.startedAt ?? new Date(0), source: 'car_trip' });
+    rows.push({ km: carTrip.endMileage, at: carTrip.completedAt ?? carTrip.startedAt ?? null });
   }
   if (!rows.length) return null;
-  return rows.sort((a, b) => b.at.getTime() - a.at.getTime())[0];
+  return rows.sort((a, b) => (b.at?.getTime() ?? 0) - (a.at?.getTime() ?? 0))[0];
 }

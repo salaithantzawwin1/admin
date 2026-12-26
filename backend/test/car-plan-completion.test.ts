@@ -42,6 +42,7 @@ async function main() {
     assert.strictEqual(canTransitionLegCard('SAVED', 'ERROR'), false, 'SAVED cannot be edited');
     assert.strictEqual(canTransitionLegCard('SAVED', 'ASK_NUMBER'), false);
     assert.strictEqual(isLegCardState('WAIT_PHOTO'), true);
+    assert.strictEqual(isLegCardState('UNDONE'), true, 'stored UNDO state is a real state');
     assert.strictEqual(isLegCardState('NOPE'), false);
   });
 
@@ -55,13 +56,14 @@ async function main() {
       carTrip: { findFirst: async () => (tripAt ? { endMileage: 3000, completedAt: tripAt, startedAt: tripAt } : null) },
     };
     let r = await lastVehicleReading(prisma, 'v1');
-    assert.deepStrictEqual([r.km, r.source], [2000, 'ferry']);
+    assert.strictEqual(r?.km, 2000);
     tripAt = T('2026-12-22T08:00:00Z');
     r = await lastVehicleReading(prisma, 'v1');
-    assert.deepStrictEqual([r.km, r.source], [3000, 'car_trip'], 'car_trips.endMileage is included');
+    assert.strictEqual(r?.km, 3000, 'car_trips.endMileage is included');
     ferryAt = null; tripAt = null;
     r = await lastVehicleReading(prisma, 'v1');
-    assert.deepStrictEqual([r.km, r.source], [1000, 'assignment']);
+    assert.strictEqual(r?.km, 1000);
+    assert.strictEqual(r?.at?.toISOString(), '2026-12-20T08:00:00.000Z');
     assignmentAt = null;
     r = await lastVehicleReading(prisma, 'v1');
     assert.strictEqual(r, null);

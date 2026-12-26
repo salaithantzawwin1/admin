@@ -162,7 +162,7 @@ async function main() {
     assert.strictEqual(a.newValue.comment, 'clicked Override Back by mistake');
     assert.strictEqual(a.newValue.reason, 'clicked Override Back by mistake');
     assert.strictEqual(a.newValue.returnedAction, 'DRIVER_RETURNED_OVERRIDE');
-    assert.ok(a.oldValue.returnedBy, 'audit names who recorded Back at Office');
+    assert.strictEqual(a.oldValue.overrideBy, 'admin1', 'audit names who recorded Back at Office');
 
     assert.ok(h.published.some((p) => p.topic === 'assignment.updated' && p.payload.requestId === REQ));
     assert.ok(h.published.some((p) => p.topic === 'request.updated' && p.payload.requestId === REQ));
@@ -283,7 +283,7 @@ async function main() {
     assert.strictEqual(res.success, true);
     assert.strictEqual(h.audits.length, 1);
     assert.strictEqual(h.audits[0].oldValue.returnedAction, 'DRIVER_RETURNED');
-    assert.strictEqual(h.audits[0].oldValue.returnedBy, 'U Kyaw');
+    assert.strictEqual(h.audits[0].oldValue.overrideBy, 'U Kyaw');
     assert.strictEqual(h.audits[0].newValue.reason, 'driver tapped Back by mistake');
   });
 

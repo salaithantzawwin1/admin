@@ -1769,9 +1769,7 @@ export class CarsService {
         excludeAssignmentId: assignmentId,
         before: tripStart,
       });
-      const lastReturn = reading
-        ? { endOdoKm: reading.km, endOdoAt: reading.at.getTime() === 0 ? null : reading.at }
-        : null;
+      const lastReturn = reading ? { endOdoKm: reading.km, endOdoAt: reading.at } : null;
       if (lastReturn?.endOdoKm != null && km < lastReturn.endOdoKm) {
         const on = lastReturn.endOdoAt ? lastReturn.endOdoAt.toISOString().slice(0, 10) : 'an earlier trip';
         const reason = `Departure reading (${km.toLocaleString()} km) is below the last recorded return of ${a.vehicle.vehicleNo} (${lastReturn.endOdoKm.toLocaleString()} km on ${on}) — check the number, or correct that earlier entry first`;

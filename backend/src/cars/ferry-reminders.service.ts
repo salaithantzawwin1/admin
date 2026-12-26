@@ -323,8 +323,8 @@ export class FerryRemindersService {
       ]);
 
       const carriedOver = open.filter((t) => t.startedAt < dayStart).length;
-      // B-F2: an OPEN trip opened today with no reading yet is still something to report.
-      if (!started.length && !returned.length && !open.length && !corrected.length && !cancelled.length) {
+      // B-F2: open covers started and carried-over trips, including a trip with no reading yet.
+      if (!open.length && !returned.length && !corrected.length && !cancelled.length) {
         this.logger.log('ferry digest: nothing to report — skipped');
         return;
       }
