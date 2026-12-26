@@ -146,7 +146,6 @@ export interface DriverTemplates {
   issueReported: string;
   issueReportFailed: string;
   issueCancelled: string;
-  issueHandlerNotReady: string;
   issueStartToast: string;
   ferryCancelButton: string;
   ferryCommandWhileOdoPending: string;
@@ -1019,7 +1018,6 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   issueReported: "✅ Issue reported — waiting for Administration to assign a replacement car.",
   issueReportFailed: "Could not report issue",
   issueCancelled: "Report Issue cancelled.",
-  issueHandlerNotReady: "Issue handler not ready",
   issueStartToast: "Send the location…",
   ferryCancelButton: "✖️ ပယ်ဖျက်",
   ferryCommandWhileOdoPending: "⚠️ Odometer မှတ်တမ်း မပြီးသေးပါ — ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (ပြီးမှ /ferry)၊ ဒါမှမဟုတ် /cancel",

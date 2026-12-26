@@ -1013,7 +1013,6 @@ const sendStart = (svc: any, raw: string) =>
     issueReported: 'CUSTOM-ISSUE-REPORTED',
     issueReportFailed: 'CUSTOM-ISSUE-REPORT-FAIL',
     issueCancelled: 'CUSTOM-ISSUE-CANCELLED',
-    issueHandlerNotReady: 'CUSTOM-ISSUE-NOT-READY',
     issueStartToast: 'CUSTOM-ISSUE-START-TOAST',
   };
   const issueAssignment = {
@@ -1056,7 +1055,7 @@ const sendStart = (svc: any, raw: string) =>
     assert.strictEqual(lastSent(b.calls), ISSUE_CUSTOM.issueReported, 'success text override');
   });
 
-  await test('Report Issue flow: Admin limit/error/needs-photo/cancel/not-ready texts reach the driver', async () => {
+  await test('Report Issue flow: Admin limit/error/needs-photo/cancel texts reach the driver', async () => {
     const big = build({ saved: ISSUE_CUSTOM, assignment: issueAssignment });
     big.svc.issueRef = { report: async () => ({}) };
     await dispatchUpdate(big.svc, callbackUpdate(DRIVER_CHAT, 'issue:a-issue', 'cb-big', 777));
@@ -1085,10 +1084,6 @@ const sendStart = (svc: any, raw: string) =>
     await dispatchUpdate(cancel.svc, callbackUpdate(DRIVER_CHAT, 'issue:a-issue', 'cb-cancel', 777));
     await dispatchUpdate(cancel.svc, messageUpdate(DRIVER_CHAT, '/cancel'));
     assert.strictEqual(lastSent(cancel.calls), ISSUE_CUSTOM.issueCancelled, 'cancel text override');
-
-    const nr = build({ saved: ISSUE_CUSTOM, assignment: issueAssignment });
-    await dispatchUpdate(nr.svc, callbackUpdate(DRIVER_CHAT, 'issue:a-issue', 'cb-nr', 777));
-    assert.strictEqual(lastToast(nr.calls), ISSUE_CUSTOM.issueHandlerNotReady, 'handler-not-ready override');
 
     const err = build({ saved: ISSUE_CUSTOM, assignment: issueAssignment });
     err.svc.issueRef = { report: async () => { throw new Error(''); } };

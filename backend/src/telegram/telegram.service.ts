@@ -1766,11 +1766,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastAlreadyDone });
         return;
       }
-      const issueTpl = await this.driverTemplates();
       if (!this.issueRef) {
-        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: issueTpl.issueHandlerNotReady });
+        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'Issue handler not ready' });
         return;
       }
+      const issueTpl = await this.driverTemplates();
       const armedAt = Date.now();
       this.pendingIssue.set(fromChatId, {
         assignmentId: assignment.id,

@@ -1019,7 +1019,6 @@ function AdminSettingsPage() {
           ['issuePhotoTooBig', 'Photo too large', 1],
           ['issuePhotoGetFailed', 'Photo fetch failed', 1],
           ['issueReportFailed', 'Report failed — fallback error', 1],
-          ['issueHandlerNotReady', 'Handler not ready toast', 1],
           ['issueStartToast', 'Start toast', 1],
         ] },
       ],

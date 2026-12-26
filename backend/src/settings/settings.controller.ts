@@ -155,7 +155,6 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) issueReported?: string;
   @IsOptional() @IsString() @MaxLength(2000) issueReportFailed?: string;
   @IsOptional() @IsString() @MaxLength(2000) issueCancelled?: string;
-  @IsOptional() @IsString() @MaxLength(2000) issueHandlerNotReady?: string;
   @IsOptional() @IsString() @MaxLength(2000) issueStartToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryCancelButton?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryCommandWhileOdoPending?: string;

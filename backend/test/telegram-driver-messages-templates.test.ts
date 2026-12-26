@@ -432,7 +432,6 @@ async function main() {
       issueReported: '✅ Issue reported — waiting for Administration to assign a replacement car.',
       issueReportFailed: 'Could not report issue',
       issueCancelled: 'Report Issue cancelled.',
-      issueHandlerNotReady: 'Issue handler not ready',
       issueStartToast: 'Send the location…',
     };
     const feBase = process.env.FE_SRC || path.join(__dirname, '..', '..', 'frontend', 'src');
@@ -461,7 +460,6 @@ async function main() {
       'Issue reported — waiting for Administration',
       'Could not report issue',
       'Report Issue cancelled.',
-      'Issue handler not ready',
       'Send the location…',
     ]) {
       assert.ok(!tg.includes(hardcoded), 'no hard-coded Report Issue prompt left: ' + hardcoded);
