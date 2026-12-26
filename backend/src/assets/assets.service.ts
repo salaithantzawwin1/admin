@@ -259,6 +259,11 @@ export class AssetsService {
       include: {
         category: true,
         location: true,
+        vehicle: { select: { id: true, vehicleNo: true, status: true, brandModel: true } },
+        maintenanceRecords: {
+          orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+          select: { id: true, code: true, status: true },
+        },
         custodianUser: { select: { id: true, username: true, fullName: true } },
         department: { select: { id: true, name: true } },
         movements: {

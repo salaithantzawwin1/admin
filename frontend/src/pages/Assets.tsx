@@ -139,6 +139,8 @@ interface CostSummary {
 
 interface AssetDetail extends AssetRow {
   custodianUser?: { id: string; username: string; fullName: string } | null;
+  vehicle?: { id: string; vehicleNo: string; status: string; brandModel?: string | null } | null;
+  maintenanceRecords?: { id: string; code: string; status: string }[];
   movements: MovementRow[];
   costs: CostRow[];
   costSummary: CostSummary;
@@ -194,6 +196,8 @@ const STATUS_COLORS: Record<string, 'green' | 'gray' | 'yellow' | 'red' | 'blue'
   // set by "fit component": the part is physically inside a machine right now
   IN_USE: 'blue',
 };
+const vehicleStatusColor = (status: string): 'green' | 'yellow' | 'blue' | 'gray' =>
+  status === 'AVAILABLE' ? 'green' : status === 'UNDER_MAINTENANCE' ? 'yellow' : status === 'IN_USE' ? 'blue' : 'gray';
 
 /** Printable asset sticker: the SVG QR encodes this asset's own page on the AMS origin. */
 function QrLabel({ assetId, assetCode, name }: { assetId: string; assetCode: string; name: string }) {
@@ -1051,6 +1055,9 @@ export default function Assets() {
   // the movement history
   const detailParts = detail?.installedParts ?? [];
   const detailAccessories = detail?.attachedAccessories ?? [];
+  const detailMaintenance = detail?.maintenanceRecords ?? [];
+  const openMaintenance = detailMaintenance.filter((r) => r.status === 'OPEN' || r.status === 'IN_PROGRESS');
+  const latestMaintenance = detailMaintenance[0];
   const partsPageCount = Math.max(1, Math.ceil(detailParts.length / DETAIL_PAGE_SIZE));
   const safePartsPage = Math.min(partsPage, partsPageCount - 1);
   const detailCosts = detail?.costs ?? [];
@@ -1831,6 +1838,31 @@ export default function Assets() {
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm mb-4">
             <div><span className="text-gray-400 text-xs block">Status</span>{statusBadge(detail.status)}</div>
+            <div>
+              <span className="text-gray-400 text-xs block">Linked vehicle</span>
+              {detail.vehicle ? (
+                <span className="inline-flex flex-wrap items-center gap-1.5">
+                  <Link to="/fleet" className="font-mono text-blue-700 hover:underline">{detail.vehicle.vehicleNo}</Link>
+                  <Badge color={vehicleStatusColor(detail.vehicle.status)}>{detail.vehicle.status}</Badge>
+                </span>
+              ) : '—'}
+            </div>
+            <div>
+              <span className="text-gray-400 text-xs block">Maintenance</span>
+              {openMaintenance.length ? (
+                <span className="inline-flex flex-wrap items-center gap-1.5">
+                  <Badge color="yellow">UNDER MAINTENANCE</Badge>
+                  <span className="text-xs text-gray-500">{openMaintenance.map((r) => r.code).join(', ')}</span>
+                </span>
+              ) : latestMaintenance ? (
+                <span className="inline-flex flex-wrap items-center gap-1.5">
+                  <Badge color={latestMaintenance.status === 'COMPLETED' ? 'green' : latestMaintenance.status === 'CANCELLED' ? 'red' : 'yellow'}>
+                    {latestMaintenance.status}
+                  </Badge>
+                  <span className="text-xs text-gray-500">{latestMaintenance.code}</span>
+                </span>
+              ) : <span className="text-gray-400">No service records</span>}
+            </div>
             <div><span className="text-gray-400 text-xs block">Category</span>{detail.category?.name ?? '—'}</div>
             <div><span className="text-gray-400 text-xs block">Location</span>{detail.location?.name ?? '—'}</div>
             <div><span className="text-gray-400 text-xs block">Owning department</span>{detail.department?.name ?? '—'}</div>

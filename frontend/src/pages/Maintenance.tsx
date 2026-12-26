@@ -52,7 +52,10 @@ interface RecordRow {
   warrantyEndDate?: string | null;
   nextDueDate?: string | null;
   note?: string | null;
-  asset?: { id: string; assetCode: string; name: string } | null;
+  asset?: {
+    id: string; assetCode: string; name: string;
+    vehicle?: { id: string; vehicleNo: string; status: string } | null;
+  } | null;
   vendor?: { id: string; name: string } | null;
   createdBy?: { username: string } | null;
 }
@@ -66,7 +69,10 @@ interface ScheduleRow {
   nextDueAt: string;
   active: boolean;
   note?: string | null;
-  asset?: { id: string; assetCode: string; name: string } | null;
+  asset?: {
+    id: string; assetCode: string; name: string;
+    vehicle?: { id: string; vehicleNo: string; status: string } | null;
+  } | null;
   dueState: 'OVERDUE' | 'DUE_SOON' | 'OK';
   daysLeft: number;
 }
@@ -80,6 +86,8 @@ const DUE_COLORS: Record<string, 'red' | 'yellow' | 'green'> = {
 const DUE_LABEL: Record<string, string> = {
   OVERDUE: 'Overdue', DUE_SOON: 'Due soon', OK: 'OK',
 };
+const vehicleBadge = (status: string): 'green' | 'yellow' | 'blue' | 'gray' =>
+  status === 'AVAILABLE' ? 'green' : status === 'UNDER_MAINTENANCE' ? 'yellow' : status === 'IN_USE' ? 'blue' : 'gray';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const money = (v: unknown) => Number(v ?? 0).toLocaleString();
@@ -409,8 +417,20 @@ export default function Maintenance() {
               <tr key={r.id} className="hover:bg-gray-50/60">
                 <td className="px-4 py-2.5 font-mono text-xs text-gray-500">{r.code}</td>
                 <td className="px-4 py-2.5">
-                  <div className="font-medium text-gray-900">{r.asset?.name ?? '—'}</div>
+                  <div className="font-medium text-gray-900">
+                    {r.asset ? (
+                      <Link to={`/asset-register?asset=${encodeURIComponent(r.asset.assetCode)}`} className="hover:text-blue-700 hover:underline">
+                        {r.asset.name}
+                      </Link>
+                    ) : '—'}
+                  </div>
                   <div className="text-xs text-gray-400 font-mono">{r.asset?.assetCode ?? ''}</div>
+                  {r.asset?.vehicle && (
+                    <div className="mt-1 text-xs text-gray-500">
+                      Vehicle <span className="font-mono">{r.asset.vehicle.vehicleNo}</span>{' '}
+                      <Badge color={vehicleBadge(r.asset.vehicle.status)}>{r.asset.vehicle.status}</Badge>
+                    </div>
+                  )}
                 </td>
                 <td className="px-4 py-2.5 text-xs">{r.type.replace('_', ' ')}</td>
                 <td className="px-4 py-2.5">
@@ -444,8 +464,20 @@ export default function Maintenance() {
             ) : schedules.map((s) => (
               <tr key={s.id} className="hover:bg-gray-50/60">
                 <td className="px-4 py-2.5">
-                  <div className="font-medium text-gray-900">{s.asset?.name ?? '—'}</div>
+                  <div className="font-medium text-gray-900">
+                    {s.asset ? (
+                      <Link to={`/asset-register?asset=${encodeURIComponent(s.asset.assetCode)}`} className="hover:text-blue-700 hover:underline">
+                        {s.asset.name}
+                      </Link>
+                    ) : '—'}
+                  </div>
                   <div className="text-xs text-gray-400 font-mono">{s.asset?.assetCode ?? ''}</div>
+                  {s.asset?.vehicle && (
+                    <div className="mt-1 text-xs text-gray-500">
+                      Vehicle <span className="font-mono">{s.asset.vehicle.vehicleNo}</span>{' '}
+                      <Badge color={vehicleBadge(s.asset.vehicle.status)}>{s.asset.vehicle.status}</Badge>
+                    </div>
+                  )}
                 </td>
                 <td className="px-4 py-2.5 text-gray-800">{s.title}</td>
                 <td className="px-4 py-2.5 text-gray-600">{s.intervalMonths} mo</td>

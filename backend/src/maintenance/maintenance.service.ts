@@ -76,7 +76,7 @@ export class MaintenanceService {
       where,
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
       include: {
-        asset: { select: { id: true, assetCode: true, name: true } },
+        asset: { select: { id: true, assetCode: true, name: true, vehicle: { select: { id: true, vehicleNo: true, status: true } } } },
         vendor: { select: { id: true, name: true } },
         createdBy: { select: { username: true } },
       },
@@ -89,7 +89,7 @@ export class MaintenanceService {
     const row = await this.prisma.maintenanceRecord.findUnique({
       where: { id },
       include: {
-        asset: { select: { id: true, assetCode: true, name: true } },
+        asset: { select: { id: true, assetCode: true, name: true, vehicle: { select: { id: true, vehicleNo: true, status: true } } } },
         vendor: { select: { id: true, name: true } },
         createdBy: { select: { username: true } },
       },
@@ -375,7 +375,7 @@ export class MaintenanceService {
     const rows = await this.prisma.maintenanceSchedule.findMany({
       where,
       orderBy: { nextDueAt: 'asc' },
-      include: { asset: { select: { id: true, assetCode: true, name: true } } },
+      include: { asset: { select: { id: true, assetCode: true, name: true, vehicle: { select: { id: true, vehicleNo: true, status: true } } } } },
     });
     const now = Date.now();
     const soon = now + DUE_SOON_DAYS * 24 * 3600 * 1000;
