@@ -60,6 +60,16 @@ interface OdoPending {
   auto?: boolean;
 }
 
+interface IssueDraft {
+  assignmentId: string;
+  requestId: string;
+  driverName: string;
+  step: 'LOCATION' | 'PHOTO' | 'ODO';
+  location?: string;
+  photo?: { buffer: Buffer; size: number };
+  at: number;
+}
+
 interface CardKeyboard {
   inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>>;
 }
@@ -181,6 +191,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       requestId: string,
       reason: string,
       actor: { userId?: string; username: string },
+      details?: { location?: string; endOdoKm?: number; photo?: { buffer: Buffer; size: number } },
     ): Promise<{ assignmentId?: string }>;
   };
   /** 🛣️ Odometer capture executor (wired by CarsModule → CarsService.captureOdometer). */
@@ -555,6 +566,38 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       this.seenMediaGroups.set(key, nowMs);
+    }
+    // 🔧 Report Issue chat flow — location text → dashboard photo → end odometer.
+    const issueDraft = this.pendingIssue.get(chatId);
+    if (issueDraft) {
+      if (u.message?.photo?.length) {
+        await this.markInbound(rec?.id, 'GENERAL');
+        await this.handleIssuePhoto(chatId, issueDraft, u.message.photo).catch((err) =>
+          this.logger.warn(`issue photo failed: ${(err as Error).message}`),
+        );
+        return;
+      }
+      if (text) {
+        if (text === '/cancel') {
+          this.pendingIssue.delete(chatId);
+          await this.markInbound(rec?.id, 'COMMAND');
+          await this.call('sendMessage', { chat_id: chatId, text: 'Report Issue cancelled.' });
+          return;
+        }
+        if (text.startsWith('/')) {
+          this.pendingIssue.delete(chatId); // another slash command aborts the draft
+        } else {
+          await this.markInbound(rec?.id, 'GENERAL');
+          await this.handleIssueText(chatId, issueDraft, text).catch((err) =>
+            this.logger.warn(`issue text failed: ${(err as Error).message}`),
+          );
+          return;
+        }
+      } else {
+        await this.markInbound(rec?.id, 'GENERAL');
+        await this.call('sendMessage', { chat_id: chatId, text: this.issuePrompt(issueDraft.step) });
+        return;
+      }
     }
     // 🛣️ dashboard photo for an armed Ready / Back-at-office capture
     // (the photo was just stored too — R2: consumed ≠ lost)
@@ -1717,7 +1760,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       });
       return;
     }
-    // Phase 5 — driver reports a breakdown after departure → WAITING_REPLACEMENT.
+    // Phase 5 — driver reports a breakdown after departure → location/photo/End Odometer → WAITING_REPLACEMENT.
     if (action === 'issue') {
       if ((assignment as any).issueReportedAt) {
         await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).toastAlreadyDone });
@@ -1727,17 +1770,20 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'Issue handler not ready' });
         return;
       }
-      try {
-        const res = await this.issueRef.report(
-          assignment.requestId,
-          'Reported by driver on Telegram',
-          { username: assignment.driver?.name ?? 'driver' },
-        );
-        if (res?.assignmentId) await this.sendAssignment(res.assignmentId, true).catch(() => undefined);
-        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: '🔧 Issue reported — Administration will assign a replacement' });
-      } catch (e) {
-        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (e as Error).message || 'Could not report issue' });
-      }
+      const armedAt = Date.now();
+      this.pendingIssue.set(fromChatId, {
+        assignmentId: assignment.id,
+        requestId: assignment.requestId,
+        driverName: assignment.driver?.name ?? 'driver',
+        step: 'LOCATION',
+        at: armedAt,
+      });
+      setTimeout(() => {
+        const cur = this.pendingIssue.get(fromChatId);
+        if (cur?.at === armedAt) this.pendingIssue.delete(fromChatId);
+      }, 10 * 60_000).unref?.();
+      await this.call('sendMessage', { chat_id: fromChatId, text: this.issuePrompt('LOCATION') });
+      await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'Send the location…' });
       return;
     }
     // Phase 3D runtime next-trip guard: Ready/Back/Depart (including old or
@@ -2881,6 +2927,87 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     await this.call('sendMessage', { chat_id: chatId, text: tpl.photoReceivedAskNumber });
+  }
+
+  private issuePrompt(step: 'LOCATION' | 'PHOTO' | 'ODO'): string {
+    if (step === 'LOCATION') return '🔧 Report Issue — send the location where the car broke down (or type Skip). Type /cancel to stop.';
+    if (step === 'PHOTO') return '📸 Send a photo of the dashboard or breakdown (or type Skip).';
+    return '🔢 Send the car A end odometer reading in km (or type Skip).';
+  }
+
+  private async handleIssueText(chatId: string, draft: IssueDraft, text: string) {
+    const value = text.trim();
+    const skip = /^skip$/i.test(value);
+    if (draft.step === 'LOCATION') {
+      draft.location = skip ? undefined : value.slice(0, 500);
+      draft.step = 'PHOTO';
+      await this.call('sendMessage', { chat_id: chatId, text: this.issuePrompt('PHOTO') });
+      return;
+    }
+    if (draft.step === 'PHOTO') {
+      if (!skip) {
+        await this.call('sendMessage', { chat_id: chatId, text: this.issuePrompt('PHOTO') });
+        return;
+      }
+      draft.step = 'ODO';
+      await this.call('sendMessage', { chat_id: chatId, text: this.issuePrompt('ODO') });
+      return;
+    }
+    let km: number | undefined;
+    if (!skip) {
+      if (!draft.photo) {
+        await this.call('sendMessage', { chat_id: chatId, text: 'A photo is needed for the end odometer — type Skip to report without it, or /cancel and tap Report Issue again to send a photo.' });
+        return;
+      }
+      const n = Number(value.replace(/[,\s]/g, ''));
+      if (!Number.isInteger(n) || n < 0 || n > 9_999_999) {
+        await this.call('sendMessage', { chat_id: chatId, text: 'Enter the car A end odometer as whole kilometres (or type Skip).' });
+        return;
+      }
+      km = n;
+    }
+    this.pendingIssue.delete(chatId);
+    try {
+      const res = await this.issueRef!.report(
+        draft.requestId,
+        'Reported by driver on Telegram',
+        { username: draft.driverName },
+        {
+          ...(draft.location ? { location: draft.location } : {}),
+          ...(km != null ? { endOdoKm: km, photo: draft.photo } : {}),
+        },
+      );
+      if (res?.assignmentId) await this.sendAssignment(res.assignmentId, true).catch(() => undefined);
+      await this.call('sendMessage', { chat_id: chatId, text: '✅ Issue reported — waiting for Administration to assign a replacement car.' });
+    } catch (e) {
+      await this.call('sendMessage', { chat_id: chatId, text: (e as Error).message || 'Could not report issue' });
+    }
+  }
+
+  private async handleIssuePhoto(chatId: string, draft: IssueDraft, photos: { file_id: string; file_size?: number }[]) {
+    if (draft.step !== 'PHOTO') {
+      await this.call('sendMessage', {
+        chat_id: chatId,
+        text: draft.step === 'LOCATION'
+          ? 'Send the location first (text), or type Skip.'
+          : 'Send the end odometer number (km), or type Skip.',
+      });
+      return;
+    }
+    const best = [...photos].sort((a, b) => (b.file_size ?? 0) - (a.file_size ?? 0))[0];
+    if (!best) return;
+    if ((best.file_size ?? 0) > 5 * 1024 * 1024) {
+      await this.call('sendMessage', { chat_id: chatId, text: 'Photo too large (max 5 MB). Send a smaller photo or type Skip.' });
+      return;
+    }
+    const photo = await this.fetchPhoto(best.file_id).catch(() => null);
+    if (!photo) {
+      await this.call('sendMessage', { chat_id: chatId, text: 'Could not get the photo — send it again or type Skip.' });
+      return;
+    }
+    draft.photo = photo;
+    draft.step = 'ODO';
+    await this.call('sendMessage', { chat_id: chatId, text: this.issuePrompt('ODO') });
   }
 
   /** One photo from the bot's file API, size-checked. null = retry / too big / no token. */
@@ -6609,6 +6736,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private pendingCombinedBack = new Map<string, string>();
   /** chatId → assignment armed for the ⏰ custom-ETA text entry (10 min TTL). */
   private pendingEtaCustom = new Map<string, { assignmentId: string; at: number }>();
+  /** chat → Report Issue draft (location → photo → end odometer; 10 min TTL). */
+  private pendingIssue = new Map<string, IssueDraft>();
   /** chats waiting to type a new return ETA for their own trip (reta custom) */
   private pendingRequesterEta = new Map<string, { assignmentId: string; at: number }>();
   /** How long an armed odometer capture waits for the kilo (see armOdo). */

@@ -3977,15 +3977,13 @@ export class CarsService {
       oldValue: { status: request.status },
       newValue: { status: 'INCOMPLETE', reason: note },
     });
-    if (typeof (this.notifications as any)?.notify === 'function') {
-      await this.notifications.notify({
-        userId: request.requesterId,
-        type: 'CAR_REQUEST_INCOMPLETE' as any,
-        title: `Request marked INCOMPLETE — ${request.docNumber}`,
-        body: `No replacement car was available. Reason: ${note}`,
-        link: `/requests/${requestId}`, requestId,
-      });
-    }
+    await this.notifications.notify({
+      userId: request.requesterId,
+      type: 'CAR_REQUEST_INCOMPLETE' as any,
+      title: `Request marked INCOMPLETE — ${request.docNumber}`,
+      body: `No replacement car was available. Reason: ${note}`,
+      link: `/requests/${requestId}`, requestId,
+    });
     this.push(requestId);
     return { success: true, status: 'INCOMPLETE' };
   }

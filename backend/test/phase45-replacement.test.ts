@@ -27,6 +27,10 @@ const { CarsService } = require('../src/cars/cars.service');
 const { CarsController } = require('../src/cars/cars.controller');
 const { PERMISSIONS_KEY } = require('../src/auth/permissions.guard');
 const { PERMISSIONS } = require('../src/auth/permissions');
+const { TelegramService } = require('../src/telegram/telegram.service');
+const {
+  bindTelegramApi, callbackUpdate, dispatchUpdate, messageUpdate, photoUpdate, withTelegramConfig,
+} = require('./telegram-harness');
 
 const ACTOR = { userId: 'u9', username: 'admin' };
 const START = new Date('2026-12-28T02:00:00Z');
@@ -343,6 +347,109 @@ function buildReplacementMock() {
     assert.ok(err && err.status === 400);
   });
 
+  function buildTelegramIssue() {
+    const calls: any[] = [];
+    const issueCalls: any[] = [];
+    const audits: any[] = [];
+    const row: any = {
+      id: 'a1', requestId: 'r1', driverId: 'd1', vehicleId: 'v1', assignedById: 'u9',
+      telegramMessageId: '777', assignedAt: new Date(), releasedAt: null,
+      driverNotedAt: new Date(), driverArrivedAt: new Date(), departedAt: new Date(), driverBackAtOfficeAt: null,
+      startOdoKm: 1000, endOdoKm: null, pendingOdoStage: null, pendingOdoPhoto: null,
+      pendingOdoFileId: null, pendingOdoKm: null, pendingOdoAt: null, issueReportedAt: null,
+      driver: { id: 'd1', name: 'Driver One', telegramChatId: '4242' },
+      vehicle: { id: 'v1', vehicleNo: 'YC-1234', brandModel: 'Probox' },
+      carRequest: {
+        pickupLocation: 'Office', destination: 'Site', startDate: START, endDate: END,
+        timeSlot: 'FULL_DAY', purpose: 'Site visit', sharedTripId: null, passengers: 1,
+      },
+      request: {
+        id: 'r1', docNumber: 'CAR-202612-0210', status: 'IN_PROGRESS', requesterId: 'u1',
+        requester: { fullName: 'Requester', telegramChatId: null, employee: { phone: '09' } },
+      },
+      trip: { id: 't1', status: 'STARTED' },
+    };
+    const prisma: any = {
+      systemSetting: { findMany: async () => [], findUnique: async () => null },
+      permission: { findMany: async () => [] },
+      requestDocument: { findUnique: async () => ({ status: 'IN_PROGRESS' }), update: async () => ({}) },
+      telegramInboundMessage: { findFirst: async () => null },
+      notification: { create: async () => ({}), createMany: async () => ({ count: 0 }) },
+      driver: { findFirst: async () => ({ id: 'd1' }), findUnique: async () => ({ name: 'Driver One', telegramChatId: '4242' }), update: async () => ({}) },
+      vehicle: { update: async () => ({}) },
+      user: { findUnique: async () => null },
+      carAssignment: {
+        findUnique: async () => row,
+        findFirst: async () => null,
+        findMany: async () => [],
+        update: async (args: any) => { Object.assign(row, args.data ?? {}); return row; },
+      },
+    };
+    withTelegramConfig(prisma);
+    const svc: any = new TelegramService(
+      prisma,
+      { log: async (e: any) => audits.push(e) } as any,
+      { usersWithPermissions: async () => [] } as any,
+      { publish: () => undefined } as any,
+    );
+    bindTelegramApi(svc, calls, { fileBytes: Buffer.from('jpeg-bytes') });
+    svc.inbound = { capture: async () => ({ id: 'in-1', announcementId: null }), markHandled: async () => undefined };
+    svc.odoRef = { capture: async () => ({}) };
+    svc.sendAssignment = async () => undefined;
+    svc.issueRef = {
+      report: async (...args: any[]) => { issueCalls.push(args); return { assignmentId: 'a1' }; },
+    };
+    const messages = () => calls.filter((c) => c.method === 'sendMessage').map((c) => String(c.payload?.text ?? c.text ?? ''));
+    return {
+      svc, calls, issueCalls, row,
+      last: () => messages().slice(-1)[0] ?? '',
+      toast: () => String(calls.filter((c) => c.method === 'answerCallbackQuery').slice(-1)[0]?.payload?.text ?? ''),
+    };
+  }
+
+  await test('Telegram Report Issue collects location, photo and End Odometer', async () => {
+    const h = buildTelegramIssue();
+    await dispatchUpdate(h.svc, callbackUpdate('4242', 'issue:a1', 'cb-issue', 777));
+    assert.match(h.toast(), /Send the location/);
+    assert.match(h.last(), /location where the car broke down/);
+
+    await dispatchUpdate(h.svc, messageUpdate('4242', 'Highway 2, near mile 5'));
+    assert.match(h.last(), /Send a photo/);
+
+    await dispatchUpdate(h.svc, photoUpdate('4242', 'file-9'));
+    assert.match(h.last(), /end odometer/);
+
+    await dispatchUpdate(h.svc, messageUpdate('4242', '45,210'));
+    assert.strictEqual(h.issueCalls.length, 1, 'issueRef called once');
+    const [requestId, reason, actor, details] = h.issueCalls[0];
+    assert.strictEqual(requestId, 'r1');
+    assert.strictEqual(reason, 'Reported by driver on Telegram');
+    assert.deepStrictEqual(actor, { username: 'Driver One' });
+    assert.strictEqual(details.location, 'Highway 2, near mile 5');
+    assert.strictEqual(details.endOdoKm, 45210);
+    assert.strictEqual(details.photo.buffer.toString(), 'jpeg-bytes');
+    assert.match(h.last(), /Issue reported/);
+  });
+
+  await test('Telegram Report Issue skip path and /cancel', async () => {
+    const h = buildTelegramIssue();
+    await dispatchUpdate(h.svc, callbackUpdate('4242', 'issue:a1', 'cb-issue', 777));
+    await dispatchUpdate(h.svc, messageUpdate('4242', 'Skip'));
+    assert.match(h.last(), /Send a photo/);
+    await dispatchUpdate(h.svc, messageUpdate('4242', 'Skip'));
+    assert.match(h.last(), /end odometer/);
+    await dispatchUpdate(h.svc, messageUpdate('4242', 'Skip'));
+    assert.strictEqual(h.issueCalls.length, 1);
+    assert.deepStrictEqual(h.issueCalls[0][3], {}, 'no details when all skipped');
+    assert.match(h.last(), /Issue reported/);
+
+    const c = buildTelegramIssue();
+    await dispatchUpdate(c.svc, callbackUpdate('4242', 'issue:a1', 'cb-issue2', 777));
+    await dispatchUpdate(c.svc, messageUpdate('4242', '/cancel'));
+    assert.match(c.last(), /cancelled/);
+    assert.strictEqual(c.issueCalls.length, 0, '/cancel clears draft without reporting');
+  });
+
   await test('CarPanel + Telegram + CarsModule wire the Report Issue → Waiting Replacement → Assign Replacement flow', async () => {
     const beBase = path.join(__dirname, '..');
     const feBase = process.env.FE_SRC || path.join(__dirname, '..', '..', 'frontend', 'src');
@@ -351,6 +458,7 @@ function buildReplacementMock() {
     assert.ok(panel.includes('car-issue-location') && panel.includes('car-issue-end-odo') && panel.includes('car-issue-photo') && panel.includes('FormData'), 'CarPanel issue location/photo/end odometer form wired');
     const tg = fs.readFileSync(path.join(beBase, 'src', 'telegram', 'telegram.service.ts'), 'utf8');
     assert.ok(tg.includes("action === 'issue'") && tg.includes('callback_data: `issue:${assignmentId}`') && tg.includes('issueRef'), 'Telegram Report Issue button/callback wired');
+    assert.ok(tg.includes('pendingIssue') && tg.includes('handleIssuePhoto') && tg.includes('handleIssueText') && tg.includes('endOdoKm'), 'Telegram Report Issue location/photo/End Odometer flow wired');
     const mod = fs.readFileSync(path.join(beBase, 'src', 'cars', 'cars.module.ts'), 'utf8');
     assert.ok(mod.includes('issueRef') && mod.includes('reportIssue'), 'CarsModule wires issueRef');
     const leg = fs.readFileSync(path.join(beBase, 'src', 'cars', 'leg-model.ts'), 'utf8');

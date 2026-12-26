@@ -72,7 +72,7 @@ export class CarsModule implements OnModuleInit, OnApplicationBootstrap {
     };
     // 🔧 driver's Report Issue button on the Telegram card → waiting replacement
     this.telegram.issueRef = {
-      report: (requestId, reason, actor) => this.cars.reportIssue(requestId, { reason }, actor),
+      report: (requestId, reason, actor, details) => this.cars.reportIssue(requestId, { reason, ...(details ?? {}) }, actor),
     };
     // 🛣️ OCR shadow read (docs/ODOMETER_OCR_PLAN.md): every photo the bot keeps is
     // handed to the reader, which only stores what it saw. Nothing downstream
