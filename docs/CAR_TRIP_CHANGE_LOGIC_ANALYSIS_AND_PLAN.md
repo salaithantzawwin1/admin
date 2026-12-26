@@ -2,7 +2,7 @@
 
 - Date: 2026-12-23 (updated 2026-12-26)
 - Status: Proposed; **2026-12-26 latest — server main `17dfa9d`: Edit Trip Details driver notice + Acknowledge deployed on :8030 (rows 64–66) and its repeatable live Telegram script committed `504c686` (28/28 PASS, baseline restored; not pushed; row 67); production :80 `d1535ca` untouched.** **Earlier 2026-12-25 — server main `17dfa9d`: Edit Trip Details driver notice + Acknowledge committed and deployed on :8030 (rows 64–66; deploy gate 145/145 at 03:00 Yangon; provenance backend/frontend `17dfa9d`; health/uploads OK; SSE PASS); repeatable stage-order live Telegram script committed `c284660` (not pushed); production :80 `d1535ca` untouched.** **Earlier 2026-12-25 — :8030 testing `91ce44c`: fresh-eyes simplification + Phase 3A–3D built/tested/deployed (rows 57–58, deploy gate 142/142 at 03:00 Yangon) + Phase 3A–3D live Telegram chat test 40/40 PASS with fixtures and baseline restore (row 59); production :80 `d1535ca` untouched; Plan rows 54–59 committed/pushed to server main (no deploy).** **2026-12-25 update — Phase 1C :8030 testing `5f02f85` (A11 trip-mirror/leg-sync helper consolidation + clearPendingOdometer Prisma tx + combined-back overlay fix); Phase 1C exit gate PASS on :8030 (flag-on soak 3 rounds F1–F7, flag-off full-flow rollback pass, dbcheck/backfill verify/HTTP parity 0 violation); :8030 deploy gate 139/139; production :80 `d1535ca` untouched; §19 recommendations recorded and plan-vs-code recheck at `5f02f85` (row 53).** **2026-12-25 later update — :8030 testing `3558610`: §11/§12 remaining bugs B-C3, B-C10, B-F1, B-R1, B-R4, B-R8, B-R9 fixed/tested (row 54); Phase 2C next-trip guard built/tested/deployed/parity 0 (row 55; only Phase 2C in this release); §16.7 manual live checks 3/3 PASS (row 56); deploy gate 141/141 at 03:00 Yangon; production :80 `d1535ca` untouched.** **2026-12-24 update — §18 Production Deploy Readiness: :8030 testing `d1535ca`, production `05c59bc`; 7 commits since prod, no new migrations; all live Telegram tests pass; production deploy COMPLETED 2026-12-24 ~10:46 UTC (build `d1535ca` health 200, night gate 134/134, backups verified; no rollback needed); AD-1/AD-2/AD-3 decisions recorded 2026-12-24 (§17.4).** Original status: Proposed. §9 Q1–Q18 ဆုံးဖြတ်ချက် မှတ်တမ်းတင် (Q1–Q14 = 2026-12-23 တွင် အကြံပြုရွေးချယ်မှုအတိုင်း); §14 Q15–Q18 implementation checklist နှင့် §15 Q1–Q14 implementation checklist ထည့်; §13 ReadOnly findings (2026-12-23); §16 Driver Telegram message noise reduction Plan ထည့် (2026-12-24, 8030-first testing); §16.6 :8030 Telegram API probe ပြီးပြီ (2026-12-24); **§16.8 >48h fallback Plan + helper implemented/tested on :8030 + wired into real driver odometer flow (fresh-eyes trimmed + both e2e paths photo+caption and number→photo→`odo:ok` confirm) (2026-12-24)**; **§17 Deep Check / Feasibility Review ထည့် (2026-12-24)**. Phase 1C code/DB/flag changes are on :8030 only; production :80 untouched.
-- Current state (2026-12-26 latest): server main HEAD `504c686` (live trip-change script; code `17dfa9d`; Plan docs `89f8e7e`); repeatable live scripts: trip-change `504c686` (28/28 PASS, baseline restored, row 67) and stage-order `c284660`; origin/main `e0fce70` (not pushed) · testing :8030 build `17dfa9d` health 200 (deploy gate 145/145 at 03:00 Yangon, provenance backend/frontend `17dfa9d`, uploads 120 ok, SSE PASS; container restarted 2026-12-25T17:46 UTC) · production :80 build `d1535ca` health 200 (untouched, container up since 2026-12-24T10:46 UTC) · test flags `driver.clean_cards=1`, `car.leg_model=1`, `telegram.enabled=true` restored; baseline assignments 18 / trips 5 / legs 18 / logs 0 / docs 72 / car_driver_messages 27 / audit 2,688 / notifications 776 / uploads 112 (hash unchanged) · parity checkers 0 violations · Phase 3A–D live Telegram chat 40/40 PASS (row 59) — see rows 51–59; production deploy state §18; §19 recommendations. AD-1/AD-2/AD-3 ဆုံးဖြတ်ပြီး — see §17.4.
+- Current state (2026-12-26 latest): server main HEAD `08eb15a` (Plan docs; live script `504c686`; code `17dfa9d`; earlier Plan docs `89f8e7e`); repeatable live scripts: trip-change `504c686` (28/28 PASS, baseline restored, row 67) and stage-order `c284660`; origin/main `e0fce70` (not pushed) · testing :8030 build `17dfa9d` health 200 (deploy gate 145/145 at 03:00 Yangon, provenance backend/frontend `17dfa9d`, uploads 120 ok, SSE PASS; container restarted 2026-12-25T17:46 UTC) · production :80 build `d1535ca` health 200 (untouched, container up since 2026-12-24T10:46 UTC) · test flags `driver.clean_cards=1`, `car.leg_model=1`, `telegram.enabled=true` restored; baseline assignments 18 / trips 5 / legs 18 / logs 0 / docs 72 / car_driver_messages 27 / audit 2,688 / notifications 776 / uploads 112 (hash unchanged) · parity checkers 0 violations · Phase 3A–D live Telegram chat 40/40 PASS (row 59) — see rows 51–59; production deploy state §18; §19 recommendations. AD-1/AD-2/AD-3 ဆုံးဖြတ်ပြီး — see §17.4.
 - Server: 192.168.100.117 · repo `/opt/admin` · code HEAD `91ce44c` (2026-12-25) + Plan docs commit (rows 54–59 pushed to origin/main; earlier `55fc62f` 2026-12-23; line ref အားလုံးကို `408fe7f` တွင် ပြန်စစ်ပြီး — `313d06d..55fc62f` diff က test ၂ ခု + `Settings.tsx` သာ ဖြစ်၍ referenced code files မပြောင်း; repo က ဆက်ပြောင်းလဲနေသဖြင့် coding မလုပ်မီ line ref များ ပြန်စစ်ပါ) · **§16 ကို HEAD `0564431` (2026-12-24) တွင် စစ်ပြီး; §16.6 :8030 probe (2026-12-24) ပြီးပြီ** · stack `ams-backend-1` (prod), `ams-test-backend-1` (:8030)
 - Input: "AMS Car Trip Change Logic (Driver & Vehicle)" (Dec 23, 2026)
 - Output: this file, `/opt/admin/docs/CAR_TRIP_CHANGE_LOGIC_ANALYSIS_AND_PLAN.md`
@@ -496,7 +496,7 @@ Timezone: `compose.yaml:63` တွင် `TZ: Asia/Yangon`။ Container `date` �
 ## 14. Implementation Checklist — §9 Q15–Q18 Decisions (2026-12-23, Plan only)
 
 - အခြေခံ: §9 Q15 (delegate assign `cars.assign`), Q16 (multi-step Telegram approval), Q17 (Photo+Text auto-accept), Q18 (next-trip guard).
-- ဤစာရင်းသည် **Plan သာ**; checkbox အားလုံး မစတင်ရသေး။ Code/data/config မထိပါ။
+- ဤစာရင်းသည် **Plan သာ**; checkbox များကို 2026-12-26 :8030 ပြီးစီးမှုအတိုင်း update ထားသည်။ Code/data/config ပြောင်းလဲမှုများသည် :8030 တွင်သာ; production :80 `d1535ca` မထိ။
 - Phase 2 (hotfix) နှစ်ခု (Q15, Q16) သည် Phase 1 မမူတည်ဘဲ လုပ်နိုင်သည်; Q18 assign guard နှင့် Phase 3 (Q17, Q18 runtime guard) သည် Phase 1 (leg model) ပြီးမှ လုပ်ရမည်။
 - DB migration အသစ် မလို (template keys များသည် settings JSON); Phase 3 `departedAt`/leg migration သည် §8 Phase 1/3 ၏ အစိတ်အပိုင်းဖြစ်သည်။
 
@@ -509,19 +509,23 @@ Timezone: `compose.yaml:63` တွင် `TZ: Asia/Yangon`။ Container `date` �
 
 ### Phase 2A — Q15: Telegram assign permission (B-R5)
 
-- [ ] `backend/src/cars/telegram-car-actions.service.ts`: `handleAction` ၏ `av` နှင့် `offerAssignVehicle()`, `actPickVehicle()` (`pv`), `actPickDriver()` (`pd`) တွင် bound user အတွက် `permissions.forUser(user.id)` စစ်ပြီး `cars.assign` မရှိလျှင် ငြင်း။ `ashift` ၏ `approvalShiftNoPerm` ပုံစံအတိုင်း toast/answer ပြီး picker/card မပြဘဲ token/state မပြောင်းရ။
-- [ ] `backend/src/cars/cars.service.ts`: `assign()` အစတွင် `actor.userId` ၏ `cars.assign` ကို central check လုပ်ပါ (controller နှင့် Telegram နှစ်ခုလုံးအတွက်); permission မရှိလျှင် `ForbiddenException` ဖြင့် ငြင်းပါ။ လက်ရှိ caller = `cars.controller.ts` နှင့် `telegram-car-actions.service.ts` နှစ်ခုသာ ဖြစ်ကြောင်း စစ်ပါ။
-- [ ] Template: `assignNoPermission` (သို့ `approvalShiftNoPerm` ပြန်သုံး) ကို `settings/driver-templates.ts` default + `normalizeDriverTemplates` + Settings → Driver Messages editor တွင် ထည့်; `telegram-driver-templates-wiring.test.ts` တွင် key အသုံးပြုကြောင်း စစ်ပါ။
-- [ ] Tests: `telegram-assign-e2e.test.ts` (သို့ new `telegram-assign-permission.test.ts`) — `approvals.act` ရှိသော်လည်း `cars.assign` မရှိသော bound delegate က `av`/`pv`/`pd` နှိပ်လျှင် ငြင်း, assignment/driver message မဖြစ်; `cars.assign` ရှိသူ အောင်မြင်; `CarsService.assign()` ကို no-perm actor ဖြင့် တိုက်ရိုက်ခေါ်လျှင် `ForbiddenException`; picker ဖွင့်ပြီးနောက် permission ပြုတ်သွားလျှင် `pd` ငြင်း။
+- [x] `backend/src/cars/telegram-car-actions.service.ts`: `handleAction` ၏ `av` နှင့် `offerAssignVehicle()`, `actPickVehicle()` (`pv`), `actPickDriver()` (`pd`) တွင် bound user အတွက် `permissions.forUser(user.id)` စစ်ပြီး `cars.assign` မရှိလျှင် ငြင်း။ `ashift` ၏ `approvalShiftNoPerm` ပုံစံအတိုင်း toast/answer ပြီး picker/card မပြဘဲ token/state မပြောင်းရ။
+- [x] `backend/src/cars/cars.service.ts`: `assign()` အစတွင် `actor.userId` ၏ `cars.assign` ကို central check လုပ်ပါ (controller နှင့် Telegram နှစ်ခုလုံးအတွက်); permission မရှိလျှင် `ForbiddenException` ဖြင့် ငြင်းပါ။ လက်ရှိ caller = `cars.controller.ts` နှင့် `telegram-car-actions.service.ts` နှစ်ခုသာ ဖြစ်ကြောင်း စစ်ပါ။
+- [x] Template: `assignNoPermission` (သို့ `approvalShiftNoPerm` ပြန်သုံး) ကို `settings/driver-templates.ts` default + `normalizeDriverTemplates` + Settings → Driver Messages editor တွင် ထည့်; `telegram-driver-templates-wiring.test.ts` တွင် key အသုံးပြုကြောင်း စစ်ပါ။
+- [x] Tests: `telegram-assign-e2e.test.ts` (သို့ new `telegram-assign-permission.test.ts`) — `approvals.act` ရှိသော်လည်း `cars.assign` မရှိသော bound delegate က `av`/`pv`/`pd` နှိပ်လျှင် ငြင်း, assignment/driver message မဖြစ်; `cars.assign` ရှိသူ အောင်မြင်; `CarsService.assign()` ကို no-perm actor ဖြင့် တိုက်ရိုက်ခေါ်လျှင် `ForbiddenException`; picker ဖွင့်ပြီးနောက် permission ပြုတ်သွားလျှင် `pd` ငြင်း။
+
+**Phase 2A result (2026-12-24, :8030 `b0f8734`, row 41):** DONE — hidden `av`/`pv`/`pd` permission checks for `cars.assign` added to Telegram actions and `CarsService.assign()`; templates + tests added.
 
 ### Phase 2B — Q16: Multi-step Telegram approval (B-R6)
 
-- [ ] `telegram-car-actions.service.ts` `actApprove()`: `const updated = await this.workflow.approve(requestId, 'Approved via Telegram', actor)` ၏ return ကို စစ်ပါ။ `updated.status === 'APPROVED'` မှသာ `approvalApprovedCard` + `Assign Car` button ပြပါ; `updated.status === 'PENDING_APPROVAL'` ဖြစ်လျှင် intermediate card ပြပြီး `Assign Car` button မပါစေရ။
-- [ ] `workflow.approve()` က Administration auto-sign လုပ်ပြီး final `APPROVED` ဖြစ်သွားလျှင် final အတိုင်း Approved + Assign ပြပါ; auto-sign ပြီးနောက် `PENDING_APPROVAL` ကျန်လျှင် နောက် level approver များထံ Telegram approval card ပို့ပါ။
-- [ ] Intermediate approve တိုင်း နောက် level approver များထံ card ပို့ရန် ယနေ့ submit-only ဖြစ်သော `workflow.onSubmittedTelegram` hook ကို non-final approve တွင်လည်း ခေါ်ပါ (သို့ `actApprove` မှ `offerApprovalButtons(requestId)` ကို ခေါ်); `approverUserIds()` (role + SYSTEM_ADMIN + active delegates − requester) ကိုသာ ပို့ပါ; ပြီးသား approver ထံ ထပ်မပို့ပါ။
-- [ ] `actApprove` ၏ approve card edit/toast ကို final/intermediate ခွဲပါ; stale/race tap (`ConflictException`) ကို ဖမ်းပြီး card refresh/answer ပြပါ (B-R3 guard နှင့် တွဲ)။
-- [ ] Template: `approvalIntermediateCard` (နှင့် လိုအပ်လျှင် `approvalNextLevelToast`) ကို default + normalize + Settings editor တွင် ထည့်; `approvalApprovedToast` ကို final-only wording ဖြစ်အောင် ပြန်; wiring test ထည့်ပါ။
-- [ ] Tests: `telegram-car-request.test.ts` / new `telegram-approval-multilevel.test.ts` — 2-level workflow: level 1 tap → `PENDING_APPROVAL`, intermediate card, `av` မပါ, level 2 approver ထံ card ရောက်; level 2 final tap → `APPROVED`, `av` ပါ, `notifyReadyToAssign` ၁ ကြိမ်; 3-level workflow တွင် level 1/2 မှာ Assign မပါ; Administration auto-sign ပြီး final ဖြစ်လျှင် Approved + Assign; level တစ်ခုတည်းကို ပြိုင်တူနှိပ်လျှင် တစ်ခုသာ အောင်; stale card tap ငြင်း။
+- [x] `telegram-car-actions.service.ts` `actApprove()`: `const updated = await this.workflow.approve(requestId, 'Approved via Telegram', actor)` ၏ return ကို စစ်ပါ။ `updated.status === 'APPROVED'` မှသာ `approvalApprovedCard` + `Assign Car` button ပြပါ; `updated.status === 'PENDING_APPROVAL'` ဖြစ်လျှင် intermediate card ပြပြီး `Assign Car` button မပါစေရ။
+- [x] `workflow.approve()` က Administration auto-sign လုပ်ပြီး final `APPROVED` ဖြစ်သွားလျှင် final အတိုင်း Approved + Assign ပြပါ; auto-sign ပြီးနောက် `PENDING_APPROVAL` ကျန်လျှင် နောက် level approver များထံ Telegram approval card ပို့ပါ။
+- [x] Intermediate approve တိုင်း နောက် level approver များထံ card ပို့ရန် ယနေ့ submit-only ဖြစ်သော `workflow.onSubmittedTelegram` hook ကို non-final approve တွင်လည်း ခေါ်ပါ (သို့ `actApprove` မှ `offerApprovalButtons(requestId)` ကို ခေါ်); `approverUserIds()` (role + SYSTEM_ADMIN + active delegates − requester) ကိုသာ ပို့ပါ; ပြီးသား approver ထံ ထပ်မပို့ပါ။
+- [x] `actApprove` ၏ approve card edit/toast ကို final/intermediate ခွဲပါ; stale/race tap (`ConflictException`) ကို ဖမ်းပြီး card refresh/answer ပြပါ (B-R3 guard နှင့် တွဲ)။
+- [x] Template: `approvalIntermediateCard` (နှင့် လိုအပ်လျှင် `approvalNextLevelToast`) ကို default + normalize + Settings editor တွင် ထည့်; `approvalApprovedToast` ကို final-only wording ဖြစ်အောင် ပြန်; wiring test ထည့်ပါ။
+- [x] Tests: `telegram-car-request.test.ts` / new `telegram-approval-multilevel.test.ts` — 2-level workflow: level 1 tap → `PENDING_APPROVAL`, intermediate card, `av` မပါ, level 2 approver ထံ card ရောက်; level 2 final tap → `APPROVED`, `av` ပါ, `notifyReadyToAssign` ၁ ကြိမ်; 3-level workflow တွင် level 1/2 မှာ Assign မပါ; Administration auto-sign ပြီး final ဖြစ်လျှင် Approved + Assign; level တစ်ခုတည်းကို ပြိုင်တူနှိပ်လျှင် တစ်ခုသာ အောင်; stale card tap ငြင်း။
+
+**Phase 2B result (2026-12-24, :8030 `b0f8734`, row 41):** DONE — multi-level approvals show an intermediate card (no Assign button), notify the next level, and show Assign only after final `APPROVED`; templates + tests added.
 
 ### Phase 2C — Q18 (အပိုင်း ၁): `assign()` နှင့် picker next-trip guard
 
@@ -571,6 +575,8 @@ Timezone: `compose.yaml:63` တွင် `TZ: Asia/Yangon`။ Container `date` �
 - [x] ငြင်းလျှင် ပိတ်ဆဲ trip ၏ doc ပါသော toast/message ပြပါ; stamp/odo write/driver message မဖြစ်ရ; warn log ထည့်ပါ။ Template `nextTripBlockedToast`/`odoOtherTripActive` ကို default + normalize + Settings + wiring test ထည့်ပါ။
 - [x] Tests: `car-next-trip-guard.test.ts` / `telegram-kilo-gate.test.ts` / `telegram-odometer-cross-trip.test.ts` — trip A live + trip B card Ready/Back → ငြင်း; photo+text တွင် live ၂ ခု → auto capture မလုပ်/stamp မရ; shared/convoy group တူ → ခွင့်; group မတူ → ငြင်း; concurrent Ready/photo/assign → live transition တစ်ခုသာ; old callback/forged id → ငြင်း; Back/release ပြီးနောက် ခွင့်။
 
+**Status (2026-12-26, :8030 `17dfa9d`; production `d1535ca` untouched):** items below remain NOT done (Phase 6–7 integration). Phase 3A–3D runtime/template work was done and tested on :8030 (rows 58, 62–67).
+
 ### Phase 6–7 — Integration check နှင့် စစ်ဆေးမှု
 
 - [ ] Phase 6 reminder/ETA tests: Depart trigger ရွှေ့ပြီးနောက် T-30/T-15/overdue/ending-soon/requester ETA သည် Ready auto-accept နှင့် ကိုက်; ETA card ထပ်မပို့; auto-close ပြီး `COMPLETED` ကို ပြန်မဖွင့်။
@@ -581,7 +587,7 @@ Timezone: `compose.yaml:63` တွင် `TZ: Asia/Yangon`။ Container `date` �
 ## 15. Implementation Checklist — §9 Q1–Q14 Decisions (2026-12-23, Plan only)
 
 - အခြေခံ: §9 Q1–Q14 (2026-12-23 ဆုံးဖြတ်ချက်များ)။
-- ဤစာရင်းသည် **Plan သာ**; checkbox အားလုံး မစတင်ရသေး။ Code/data/config မထိပါ။
+- ဤစာရင်းသည် **Plan သာ**; checkbox များကို 2026-12-26 :8030 ပြီးစီးမှုအတိုင်း update ထားသည်။ Code/data/config ပြောင်းလဲမှုများသည် :8030 တွင်သာ; production :80 `d1535ca` မထိ။
 - Q1–Q14 သည် Phase 1, 2, 3, 4–5, 6, 7 တွင် ဖြန့်ထားသည်; Phase 1 (leg data model + backfill) ကို အရင်လုပ်ရမည်။ Q1/Q17/Q18/Q10 တို့သည် Phase 3 တွင် တွဲလုပ်မည်။
 - Migration လိုအပ်ချက်: `car_trip_legs`, `odoStatus`, `CarExpense.legId`, `trip_change_logs.reason`, `NotificationType` အသစ်; backfill + :8030 dry-run + prod backup အရင်။
 
@@ -604,15 +610,17 @@ Timezone: `compose.yaml:63` တွင် `TZ: Asia/Yangon`။ Container `date` �
 
 ### Phase 1 — Leg data model, status split, backfill (Q1 အခြေခံ, Q2, Q4, Q5 အပိုင်း ၁, Q8, Q9 အခြေခံ, Q14)
 
-- [ ] `schema.prisma` + migration: `car_trip_legs` ထည့်ပါ; leg `status` တွင် `RELEASED` ပါရမည်; odometer အတွက် `odoStatus` (`ACTIVE | SUPERSEDED | RELEASED`) ကို သီးခြားထားပါ (Q4)။ Leg status နှင့် odometer status ကို မရောပါ။
-- [ ] Leg odometer ကို source of truth သတ်မှတ်ပါ; `car_trips.startMileage/endMileage` ကို mirror သာ ထားပါ; ကွဲလျှင် leg ကိုယူပြီး warning log မှတ်ပါ (Q14)။ Assignment odometer fields ကို leg ပေါ်ရွှေ့ရန်/ဆက်ထားရန် §7.10 အတိုင်း ဆုံးဖြတ်ပါ။
-- [ ] Backfill script: assignment အားလုံးကို Leg 1 အဖြစ် ဖန်တီးပါ; `startOdoKm` ရှိလျှင် `DEPARTED`, မရှိဘဲ Ready ရှိလျှင် `READY`, Noted သာ ရှိလျှင် `NOTED` (L2)။ `CAR-202612-0079` = `DEPARTED` (start odo 235661); `0080`/`0081` = `NOTED` (Q2)။
-- [ ] Auto-closed `COMPLETED` trip (ဥပမာ `0081` ပုံစံ) ကို backfill က ပြန်မဖွင့်ရ; deploy မတိုင်မီ live row ၃ ခုကို ပြန်စစ်ပါ; :8030 dry-run + prod backup ဦးစွာ (Q2)။
-- [ ] `CarExpense` တွင် `legId` (nullable FK) ထည့်ပါ; ရှိပြီး expense အားလုံးကို Leg 1 သို့ backfill လုပ်ပါ; trip/request စုစုပေါင်းကို leg များ၏ စုစုပေါင်းအဖြစ် တွက်ပါ (Q8)။
+- [ ] **Partial (:8030):** `schema.prisma` + migration: `car_trip_legs` ထည့်ပါ; leg `status` တွင် `RELEASED` ပါရမည်; odometer အတွက် `odoStatus` (`ACTIVE | SUPERSEDED | RELEASED`) ကို သီးခြားထားပါ (Q4)။ Leg status နှင့် odometer status ကို မရောပါ။
+- [x] Leg odometer ကို source of truth သတ်မှတ်ပါ; `car_trips.startMileage/endMileage` ကို mirror သာ ထားပါ; ကွဲလျှင် leg ကိုယူပြီး warning log မှတ်ပါ (Q14)။ Assignment odometer fields ကို leg ပေါ်ရွှေ့ရန်/ဆက်ထားရန် §7.10 အတိုင်း ဆုံးဖြတ်ပါ။
+- [x] Backfill script: assignment အားလုံးကို Leg 1 အဖြစ် ဖန်တီးပါ; `startOdoKm` ရှိလျှင် `DEPARTED`, မရှိဘဲ Ready ရှိလျှင် `READY`, Noted သာ ရှိလျှင် `NOTED` (L2)။ `CAR-202612-0079` = `DEPARTED` (start odo 235661); `0080`/`0081` = `NOTED` (Q2)။
+- [x] Auto-closed `COMPLETED` trip (ဥပမာ `0081` ပုံစံ) ကို backfill က ပြန်မဖွင့်ရ; deploy မတိုင်မီ live row ၃ ခုကို ပြန်စစ်ပါ; :8030 dry-run + prod backup ဦးစွာ (Q2)။
+- [x] `CarExpense` တွင် `legId` (nullable FK) ထည့်ပါ; ရှိပြီး expense အားလုံးကို Leg 1 သို့ backfill လုပ်ပါ; trip/request စုစုပေါင်းကို leg များ၏ စုစုပေါင်းအဖြစ် တွက်ပါ (Q8)။
 - [ ] ETA/wait fields (`estimatedReturnAt`, `requesterDelay*`, `requesterArrivedAt`, `requesterEtaCardSentAt`) ကို trip-level တွင် ထားပါ; leg change/reassign တွင် မရှင်းပါ; စုစုပေါင်း cap field/constant (120 မိနစ်) ထည့်ပါ (Q5 အပိုင်း ၁)။
 - [ ] Shared group: `sharedTripId` ကို leg/trip တွင် ဆက်ထားပါ; request တစ်ခုကို change လုပ်လျှင် ရွေးထားသော request ၏ leg သာ ရွှေ့ပါ; group ခွဲလျှင် Admin confirm + notice လိုကြောင်း flag ထည့်ပါ (Q9 အခြေခံ; runtime ကို Phase 4/5 တွင်)။
 - [ ] Read helper: report/usage query များက leg odometer/expense ကိုဖတ်ပြီး `odoStatus = ACTIVE` ကိုသာ ပေါင်းပါ (Q4/Q8/Q14)။
 - [ ] Tests: backfill dry-run; live 3 row မှန်; `COMPLETED` row မပြောင်း; report/usage စုစုပေါင်း before/after တူ; expense sum တူ; RELEASED/SUPERSEDED odometer မပေါင်း။
+
+**Phase 1 status (2026-12-26, :8030 `17dfa9d`; production `d1535ca` untouched):** Phase 1A schema + 1B backfill + 1C dual-write/read adoption/exit gate DONE on :8030 (rows 43–53; migrations `20261224120000_phase1a_car_trip_legs` and `20261225160000_phase3a_departed_at`; flag `car.leg_model=1` on test DB only). Checked items are done on :8030. Still open: separate `odoStatus` column (item 1), 120-min delay cap constant (item 6), group-split confirm (item 7), report/usage leg sums and legacy-odoStatus tests (items 8–9; Phase 7). Production 1C not deployed.
 
 ### Phase 2 — Change reason + Change Log (Q6; Q15/Q16 ကို §14 Phase 2A/2B တွင်)
 
@@ -621,14 +629,18 @@ Timezone: `compose.yaml:63` တွင် `TZ: Asia/Yangon`။ Container `date` �
 - [ ] `CarPanel.tsx` change dialog: reason field/select ကို မဖြစ်မနေ လုပ်ပါ; API သို့ `comment` မဟုတ်ဘဲ `reason` ပို့ပါ; မပါလျှင် error ပြပါ (Q6)။
 - [ ] Tests: reason မပါဘဲ driver change/vehicle change/both change → ငြင်း; reason ပါလျှင် သိမ်း; change log UI/API တွင် ပြ; Telegram/controller caller နှစ်ခုလုံး reason ပို့ကြောင်း စစ်။
 
+**Phase 2 status (2026-12-26):** NOT started — `reassign()` does not require `reason` (Q6), the reason is not saved to `trip_change_logs.reason`, and the CarPanel reason field is not added. Only the §14 Phase 2A/2B hotfixes are done on :8030 (row 41).
+
 ### Phase 3 — Depart + arrived stamp + Undo Back at Office (Q1, Q3, Q10; Q17 နှင့် တွဲ)
 
-- [ ] §14 Phase 3A အတိုင်း Ready (start odo) ပြီးမှ Depart ခလုတ် (`depart:<legId>`) ပေါ်ပါ; `departedAt` သိမ်း; Depart မနှိပ်ရသေးလျှင် Back ငြင်း (Q1)။
-- [ ] Driver card အစီအစဉ်: Ready → (စောင့်ချိန်/Requester arrived ရှိလျှင်) → Depart → Back at Office; ETA/departure card trigger ကို Depart သို့ ရွှေ့ပါ (Q1; §14 Phase 3A)။
-- [ ] "Requester ကားပေါ်ရောက်ပြီ" (`reqin`): စောင့်ချိန် (`requesterDelayUntil`) ရှိမှသာ ခလုတ်ပြပါ; optional stamp သာ ဖြစ်စေပြီး Depart ကို မတားဆီးပါ; stamp + time သိမ်းပါ (Q3)။
+- [x] §14 Phase 3A အတိုင်း Ready (start odo) ပြီးမှ Depart ခလုတ် (`depart:<legId>`) ပေါ်ပါ; `departedAt` သိမ်း; Depart မနှိပ်ရသေးလျှင် Back ငြင်း (Q1)။
+- [x] Driver card အစီအစဉ်: Ready → (စောင့်ချိန်/Requester arrived ရှိလျှင်) → Depart → Back at Office; ETA/departure card trigger ကို Depart သို့ ရွှေ့ပါ (Q1; §14 Phase 3A)။
+- [x] "Requester ကားပေါ်ရောက်ပြီ" (`reqin`): စောင့်ချိန် (`requesterDelayUntil`) ရှိမှသာ ခလုတ်ပြပါ; optional stamp သာ ဖြစ်စေပြီး Depart ကို မတားဆီးပါ; stamp + time သိမ်းပါ (Q3)။
 - [ ] Admin Undo Back at Office: endpoint အသစ် (`POST /cars/trips/:legId/reopen` သို့ တူညီသော route) — `cars.assign` permission စစ်; end odometer မရသေးမီနှင့် `COMPLETED` မဖြစ်သေးမီသာ ခွင့်ပြု; `reason` မဖြစ်မနေ; leg/request ကို `DEPARTED` ပြန်ထား; Back stamp ရှင်း; audit `DRIVER_BACK_UNDO` မှတ် (Q10)။
 - [ ] `CarPanel.tsx`: Undo Back at Office ခလုတ် (ခွင့်ပြုချိန်တွင်သာ) + reason dialog; undo ပြီးနောက် driver card/Back button အခြေအနေ ပြန်မှန်အောင် ပြ (Q10)။
 - [ ] Tests: Ready → Depart → Back; Depart မရှိဘဲ Back → ငြင်း; arrived မနှိပ်ဘဲ Depart → အောင်; arrived stamp သိမ်း; end odo မရသေးမီ undo → `DEPARTED` ပြန်; end odo/`COMPLETED` ပြီးနောက် undo → ငြင်း; `cars.assign` မရှိသူ → ငြင်း; reason မပါ → ငြင်း; audit မှန်။
+
+**Phase 3 status (2026-12-26, :8030 `17dfa9d`):** Depart + ETA move + `departedAt` DONE (Phase 3A, row 58); `reqin` button shows only while a requester delay is active and writes an optional stamp (code checked). Partial: Admin `undoBackAtOffice` exists (CarPanel button + dialog) but only undoes an Administration Override Back, `comment` is optional, audit is `CAR_BACK_AT_OFFICE_UNDONE`; Q10 requires Admin undo with mandatory reason and AD-3 is not started. Full Phase 3 undo tests not added.
 
 ### Phase 4–5 — Handover/Replacement, shared group, INCOMPLETE, next-trip impact (Q9, Q12, Q7 အပိုင်း)
 
@@ -639,6 +651,8 @@ Timezone: `compose.yaml:63` တွင် `TZ: Asia/Yangon`။ Container `date` �
 - [ ] Next-trip impact: change/breakdown/replacement လုပ်ချိန်တွင် `checkWindowConflicts` (နှင့် driver clash) ကိုခေါ်ပြီး ထိခိုက်မည့် trip စာရင်း (doc, driver, vehicle, time) ကို Admin card/panel တွင် ပြပါ; auto reassign မလုပ်ပါ; ဆက်လုပ်မလုပ် Admin က ရွေးပါ (Q12)။
 - [ ] Tests: shared request ၂ ခုရှိစဉ် တစ်ခုကို replace → ရွေးထားသော request သာ leg အသစ်; confirm မပါ → ငြင်း; ကျန်တစ်ခု မူလ leg; `INCOMPLETE` ကို non-admin ပိတ်လျှင် ငြင်း; ထွက်ပြီး requester cancel → ငြင်း; impact list မှန်; auto reassign မဖြစ်။
 
+**Phase 4–5 status (2026-12-26):** NOT started. Only the Q18 shared-group exemption from §14 Phase 2C/3D is done on :8030 (rows 55, 58); handover/replacement, `INCOMPLETE`, shared-split confirm and next-trip impact remain open.
+
 ### Phase 6 — Reminder/ETA/Overdue runtime rules (Q5 အပိုင်း ၂, Q11)
 
 - [ ] T-30 card ကို Requester သာ ပို့ပါ (+30/+1h/အချိန်ရွေး ခလုတ်များ); Driver ကို T-30 မပို့ပါ (Driver reminder လက်ရှိအတိုင်း) (Q11)။
@@ -648,6 +662,8 @@ Timezone: `compose.yaml:63` တွင် `TZ: Asia/Yangon`။ Container `date` �
 - [ ] Extend တွင် `checkWindowConflicts` စစ်ပြီး clash ရှိလျှင် Admin confirm; extend ပြီးနောက် T-15/ending-soon/requester overdue ကို ETA အသစ်အတိုင်း ရွှေ့ပါ; idempotent ဖြစ်စေပါ (Q5/Q11)။
 - [ ] Tests (fake clock): T-30 requester သာ; overdue ETA+15 မှစ 60 မိနစ်တစ်ခါ; Back ပြီးနောက် ရပ်; cap 120 အတိအကျ/ကျော်; change လျှင် card အသစ်၊ ETA မပျောက်; extend clash; ထပ်မပို့ (idempotent)။
 
+**Phase 6 status (2026-12-26):** NOT started. §11/§12 reminder/approval bugs B-C3, B-C10, B-F1, B-R1, B-R4, B-R8, B-R9 were fixed on :8030 (row 54), but the T-30 requester card, requester overdue cadence, 120-min cap, extend clash check and change-card rules below remain open.
+
 ### Phase 7 — Reports, templates/notifications, UI, deploy (Q4, Q8, Q13, Q14)
 
 - [ ] Reports/usage အားလုံး (monthly vehicle usage, per-driver, trip totals) က leg odometer/expense ကိုသာ ဖတ်ပြီး `ACTIVE` leg များကိုသာ ပေါင်းပါ; `RELEASED`/`SUPERSEDED` odometer မပါ (Q4/Q8/Q14)။
@@ -656,6 +672,8 @@ Timezone: `compose.yaml:63` တွင် `TZ: Asia/Yangon`။ Container `date` �
 - [ ] `CarPanel.tsx`/`CarRequests.tsx`: change reason (မဖြစ်မနေ), Undo Back button, affected-trips preview, `INCOMPLETE` label/Admin-only close, leg timeline, shared-split confirm dialog တို့ မှန်အောင် ပြ (Q6/Q7/Q9/Q10/Q12)။
 - [ ] Regression tests: `cd backend && npm run build`; targeted tests (`node -r ts-node/register/transpile-only test/<file>.test.ts`); ထို့နောက် `node test/run-all.js`; migration + backfill ကို :8030 dry-run/smoke; prod deploy မတိုင်မီ DB dump (Q2/Q14)။
 - [ ] Rollback: migration အားလုံး additive; Depart/auto-accept/next-trip guard/wait cap ကို env feature flag ဖြင့် ခွဲ; flag off = old behavior; deploy မတိုင်မီ DB backup (Q5/Q1)။
+
+**Phase 7 status (2026-12-26):** NOT started; reports leg totals, new notification types, leg timeline UI, regression tests and production deploy remain open. Production :80 is still `d1535ca`; all :8030 work since then is not in production.
 
 ## 16. Driver Telegram Message Minimization (Noise Reduction) — Plan (2026-12-24)
 
@@ -770,15 +788,15 @@ Notes: (a) the first raw `curl` batch hit transient connection resets on 3 calls
 - [x] `run-all.js` all pass + new state-machine tests; backend `tsc --noEmit` pass — :8030 gate 133/133 suites; frontend build ran in deploy gate.
 - [x] Real :8030 e2e pass (proof: Telegram chat + DB rows); prod data untouched during testing; prod deploy only after :8030 sign-off with backup — recorded in progress rows 30–34 (CAR-202612-0082 READY/BACK edit-in-place, `LEG_CARD SAVED` + `INPUT DELETED`, cleanup log `USER:387:DELETED`, older messages `SKIPPED_AGE`; prod data untouched). Production :80 deploy `d1535ca` verified by log/DB/health checks (2026-12-24); live Telegram chat was not re-checked after production deploy.
 
-**§16.7 ကျန်သေးသော အချက်များ (update 2026-12-24, HEAD `d1535ca`):**
+**§16.7 ကျန်သေးသော အချက်များ (update 2026-12-26, :8030 `17dfa9d`; production `d1535ca` မထိ):**
 
-1. **Driver-initiated Back undo (AD-3)** — decision = (ခ) Admin-only undo for Driver Back with reason + audit (§17.4); implementation not started.
+1. **Driver-initiated Back undo (AD-3)** — decision = (ခ) Admin-only undo for Driver Back with reason + audit (§17.4); implementation NOT started as of 2026-12-26 (existing `undoBackAtOffice` undoes only an Administration Override Back, comment optional).
 2. **Full card state machine / bot prompt archive / media-group** — `car_driver_messages` tracker with `state`/`cleanupStatus` and restart reuse exists; `pendingOdo` stays in memory backed by DB `pendingOdo*` fields; no bot prompt archive table; media-group/OCR remains future scope.
-3. **Separate reminder-only live Telegram e2e** — reminder dedupe/stage/24h cleanup automated; combined :8030 live flows recorded in §18, but no separate reminder-only live run recorded.
+3. **Separate reminder-only live Telegram e2e** — reminder dedupe/stage/24h cleanup automated; combined :8030 live flows recorded in §18, but no separate reminder-only live run recorded as of 2026-12-26. Repeatable live scripts exist only for stage order (`c284660`) and Edit Trip Details notice + Acknowledge (`504c686`).
 4. **Manual live verifications** — **DONE on :8030 (`3558610`, row 56, 2026-12-25):** CAR-202612-0086 Back tap on the old-flow gate PASS (old-flow vehicle confirm msg `850`, no READY LEG_CARD, no stamp); driver No tap at Ready vehicle confirm PASS (clean card `851` edited in place to `ERROR`, no stamp); live Admin Telegram delivery PASS (mirror msg `852` to test chat, doc/driver/vehicle); callbacks injected as synthetic updates for the bound chat through the live bot API (not a human tap); fixtures/messages cleaned, DB baseline restored.
-5. **Phase 1–7 leg model/reminders/reports/UI** — not started; AD-1/AD-2/AD-3 decided (§17.4), AD-1 inventory + runbook §17.5.
+5. **Phase 1–7 leg model/reminders/reports/UI** — Phase 0, Phase 1A–1C, Phase 2A–2C, Phase 3A–3D DONE on :8030 only (rows 41–59; build `17dfa9d`); Phase 4–7 NOT started; AD-1/AD-2 decided (§17.4), AD-3 not implemented; production 1C not deployed.
 
-**2026-12-25 code check (`5f02f85`):** item 1 AD-3 not implemented (only Admin `undoBackAtOffice` in `telegram.service.ts:3556`); item 4 manual live checks still not recorded; items 2–3 unchanged; Phase 1A–1C done on :8030 only (Phase 1C exit gate PASS, rows 51–52); production 1C deploy and Phase 2–7 not started. Close list: §19 #5.
+**2026-12-26 code check (`17dfa9d`, :8030; production `d1535ca` untouched):** item 1 AD-3 still not implemented (only Admin `undoBackAtOffice` for Override Back); item 3 reminder-only live e2e still not recorded; item 4 manual live checks DONE on :8030 (row 56, `3558610`), plus stage-order live 22/22 (row 63, script `c284660`) and Edit Trip Details notice + Acknowledge live 28/28 (row 67, script `504c686`); items 2 and 5 (Phase 4–7) still open. Done on :8030 only: Phase 1A–1C, 2A–2C, 3A–3D, stage-order gate (`e0fce70`), Edit Trip Details notice + Acknowledge (`17dfa9d`). Production 1C deploy and Phase 4–7 not started. Close list: §19 #5.
 
 Closed by `05c59bc` + `e204c84..d1535ca` (production `d1535ca` deployed 2026-12-24; §18): admin capture/auto-close/late-odometer cleanup + failed-cleanup retry sweep, shared sibling clean leg-card sync/stamp, b2b photo+number and two-tap paths, edit/delete fallback test, `legStartCaption`/`legEndCaption` template test, and reminder cleanup/undo card retraction/restart tests. See row 36–38 and §18.
 
@@ -1361,9 +1379,24 @@ Counts by file (`d5cff86`): `telegram.service.ts` 36 · `cars.service.ts` 35 · 
   4. Rollback target if needed: `ROLLBACK_COMMIT=05c59bc NO_PULL=1 bash scripts/server/deploy-prod.sh`.
 - **Deployment executed (2026-12-24 ~10:46 UTC):** backup DB `backups/ams-prod_2026-12-24_104348.sql.gz` + uploads `backups/ams-uploads_2026-12-24_104354.tgz` (both verified); live row `CAR-202612-0092` (Lay Win / 6P5997, `IN_PROGRESS`/`STARTED`, Ready 09:45:52, startOdo 180591) checked before and unchanged after; `ROLLBACK_COMMIT=05c59bc NO_PULL=1 bash scripts/server/deploy-prod.sh` **RC=0**; night gate **134/134 suites passed**; provenance backend/frontend **`d1535ca`**; SSE auth PASS; uploads mount OK; health production 200; prod and testing `/api/build` both `d1535ca`; UI :80 HTTP 200; backend startup logs clean. **Rollback to `05c59bc` was not needed.**
 
+### 18.3 Production deploy state — 2026-12-26 (docs-only check)
+
+- **Production :80 untouched:** build `d1535ca`, health 200, `ams-backend-1` StartedAt `2026-12-24T10:46:39Z`; last production deploy was 2026-12-24 (§18.2). No production deploy since.
+- **Testing :8030:** build `17dfa9d` (health 200; container restarted `2026-12-25T17:47Z`; deploy gate 145/145 at 03:00 Yangon; provenance backend/frontend `17dfa9d`). Code is unchanged since; later commits are docs/tests only.
+- **25 commits on `origin/main` since `d1535ca` (server main `08eb15a`, pushed 2026-12-26)** — all tested/deployed on :8030 only:
+  - Phase 1A–1C leg model (`7b2c498`, `9524b23`, `dc339fb`…`5f02f85`; migrations `20261224120000_phase1a_car_trip_legs` and `20261225160000_phase3a_departed_at`; flag `car.leg_model=1` on test DB only)
+  - Hotfix batch (`b0f8734`: B-R5, B-R6, B-R3, B-C2, B-C1, B-C9)
+  - Bug batch + Phase 2C (`4ccb4b5`, `3558610`)
+  - Phase 3A–3D (`862e229`, `8dd4f35`, `91ce44c`)
+  - Stage-order gate + repeatable live script (`e0fce70`, `c284660`)
+  - Edit Trip Details driver notice + Acknowledge + repeatable live script (`17dfa9d`, `504c686`)
+  - Plan docs commits (`a934fe0`, `263b3aa`, `89f8e7e`, `08eb15a`)
+- **Live tests on :8030:** stage-order 22/22 PASS + baseline restored (row 63); Edit Trip Details notice + Acknowledge 28/28 PASS + baseline restored (row 67); Phase 3A–3D chat test 40/40 (row 59).
+- **Not in production:** all changes above. **Production redeploy still needs:** backup prod DB + uploads, re-check live rows, run `ROLLBACK_COMMIT=d1535ca NO_PULL=1 bash scripts/server/deploy-prod.sh` with flag default off (migrations additive; watch logs); rollback target `d1535ca`. Plan Phase 4–7 still not started.
+
 ## 19. အကြံပြုချက်များ (Recommendations) — 2026-12-25 (docs-only)
 
-- Recorded from the 2026-12-25 recommendation list (၅ ချက်); status checked against `/opt/admin` HEAD `5f02f85` and :8030. No code/data/config change; production `:80` `d1535ca` untouched.
+- Recorded from the 2026-12-25 recommendation list (၅ ချက်); originally checked against `/opt/admin` HEAD `5f02f85`. **Status refreshed 2026-12-26 against server main `08eb15a` and :8030 build `17dfa9d`; production `:80` `d1535ca` untouched.**
 
 | # | အကြံပြုချက် | အခြေအနေ (2026-12-25, `5f02f85`) | နောက်လုပ်ရန် |
 | --- | --- | --- | --- |
@@ -1373,16 +1406,23 @@ Counts by file (`d5cff86`): `telegram.service.ts` 36 · `cars.service.ts` 35 · 
 | R4 | အာန္တရာယ်မြင့်သည့်အပိုင်းကို ဆက်လုပ် — Phase 2C next-trip guard → Phase 3 Depart/AD-3 → Phase 4/5 handover/replacement/INCOMPLETE → Phase 6 reminders → Phase 7 reports/UI; release ငယ်များခွဲ၍ :8030 တွင် အရင်စမ်း | Phase 2C + Phase 3A–3D :8030 ပြီးပြီ (rows 55, 57–58; :8030 `91ce44c`, gate 142/142, parity 0; production မထိ); Phase 4–7 မစရသေး | Phase 3A–3D ဤ release တွင် ပြီး; နောက် release = Phase 4/5 (:8030 အရင်) |
 | R5 | §16.7 manual checks နှင့် §11/§12 ကျန် bug များကို စာရင်းပိတ်ပါ | ကျန် bug ၇ ခု + manual checks ၃ ခု ပြီးပြီ (:8030; rows 54–56); AD-3/reminder-only live e2e ကျန် | စာရင်းရှင်းပြီး တစ်ခုစီ fix/test/row မှတ်တမ်း (rows 54–56) |
 
+**Status update (2026-12-26 — :8030 `17dfa9d`, server main `08eb15a`; production `d1535ca` untouched):**
+- **R1 DONE** — header/current state/progress rows updated through row 67; Plan docs commits `89f8e7e`, `08eb15a` pushed to origin/main.
+- **R2 still open on production side** — Phase 1C exit gate PASS on :8030 (row 52); production 1C deploy NOT done; production still `d1535ca`; next step = backup prod DB/uploads, live-row check, `deploy-prod.sh` with flag default off (rollback target `d1535ca`).
+- **R3 done for Phase 1C** — A11 helper + `clearPendingOdometer` tx sync; parity 0 violations (row 52); running the parity checker in every deploy gate is not added yet.
+- **R4 partly done** — Phase 2C + Phase 3A–3D done on :8030 (rows 55, 58); stage-order gate and Edit Trip Details notice + Acknowledge done on :8030 (rows 62–67); Phase 4–7 NOT started; next release = Phase 4/5 on :8030 first.
+- **R5 partly done** — 7 remaining §11/§12 bugs fixed (row 54) and manual checks 3/3 done (row 56); AD-3 not implemented; reminder-only live e2e not recorded; full card state machine/bot prompt archive/media-group still future scope; B-C4–B-C8, B-F2–B-F7 not rechecked.
+
 **Close list — §11/§12 remaining bugs (code-checked 2026-12-25, `5f02f85`):**
 
 - **Fixed (code-verified):** §11 B-C1, B-C2 (`completeTrip` `Math.max`), B-C9; §12 B-R2 (`escapeHtml`), B-R3, B-R5, B-R6, B-R7 (`updateCarRequest` title update).
-- **Open (code-verified):** §11 B-C3 (`endingSoonNudge` still `trip: null` + `endDate` only, `trip-reminders.service.ts:985`), B-C10 (driver bell still uses `reminderWindowEndingAdminTitle/Body`), B-F1 (ferry abandoned/stalled still `startOdoKm: null` only, `ferry-reminders.service.ts:91,108`); §12 B-R1 (`notifyReadyToAssign` calls `notifyMany` + per-user `mirrorToUser` loop → duplicate Telegram mirror), B-R4 (`actApproveShift` repaints clicker card only), B-R8 (picker busy query `IN_PROGRESS` only + `take: 8`); partial B-R9 (Telegram + web form block past; API `createCarRequest` only ended window).
-- **Not rechecked this round (Phase 6/2 scope):** §11 B-C4–B-C8, B-F2–B-F7; §12 B-R4/B-R8 tests.
-- **§16.7 manual checks still not recorded:** CAR-202612-0086 Back tap on old-flow gate; real driver No tap at Ready vehicle confirm; live Admin Telegram delivery. AD-3 not implemented; separate reminder-only live e2e not recorded; full card state machine/bot prompt archive/media-group remain future scope.
+- **Open at `5f02f85` → FIXED on :8030 `3558610` (row 54; confirmed 2026-12-26):** §11 B-C3, B-C10, B-F1; §12 B-R1, B-R4, B-R8, B-R9 (B-R9 API now rejects past start on create/date-carrying update). These fixes are on :8030 only, not in production `d1535ca`.
+- **Still not rechecked (as of 2026-12-26):** §11 B-C4–B-C8, B-F2–B-F7.
+- **Updated 2026-12-26:** §16.7 manual checks 3/3 DONE on :8030 (row 56: CAR-202612-0086 Back tap on old-flow gate, driver No tap at Ready vehicle confirm, live Admin Telegram delivery). AD-3 (Admin-only Back undo) still not implemented; separate reminder-only live e2e still not recorded; full card state machine/bot prompt archive/media-group remain future scope.
 
-**Plan-vs-code recheck (2026-12-25, `5f02f85`) — confirmed:** A11 helper + `clearPendingOdometer` Prisma tx sync; Wave A field-only syncs A1–A8 (Telegram pending/requester stamps/freeVehicle ETA, recordRejectedCar, janitor release/pending clear, OCR); Wave B `installLegReadMiddleware` + raw SQL leg joins (R2–R5); §17.6.4 status block added; §11.3/§12.4/§16.7 status blocks added. Plan phases: Phase 0, 1A–1C done on :8030; production 1C and Phase 2–7 pending.
+**Plan-vs-code recheck (2026-12-25, `5f02f85`) — confirmed:** A11 helper + `clearPendingOdometer` Prisma tx sync; Wave A field-only syncs A1–A8 (Telegram pending/requester stamps/freeVehicle ETA, recordRejectedCar, janitor release/pending clear, OCR); Wave B `installLegReadMiddleware` + raw SQL leg joins (R2–R5); §17.6.4 status block added; §11.3/§12.4/§16.7 status blocks added. Plan phases (updated 2026-12-26, :8030 `17dfa9d`): Phase 0, 1A–1C, 2A–2C, 3A–3D done on :8030; production 1C not deployed; Phase 4–7 pending.
 
-**Latest update (2026-12-26, :8030 `17dfa9d`; production `d1535ca` untouched):** Edit Trip Details driver notice + Acknowledge is implemented, fresh-eyes trimmed, tested, committed `17dfa9d`, and deployed on :8030 (gate 145/145 at 03:00 Yangon; rows 64–66). Its live Telegram test is saved as repeatable script `scripts/server/verify-trip-change-live-telegram.{sh,js}` and committed `504c686` (28/28 PASS, baseline restored; not pushed; row 67). Repeatable stage-order live Telegram script is committed `c284660` (22/22 PASS, baseline restored; not pushed). No deploy after the `17dfa9d` deploy. Production :80 untouched.
+**Latest update (2026-12-26, :8030 `17dfa9d`; production `d1535ca` untouched):** Edit Trip Details driver notice + Acknowledge is implemented, fresh-eyes trimmed, tested, committed `17dfa9d`, and deployed on :8030 (gate 145/145 at 03:00 Yangon; rows 64–66). Its live Telegram test is saved as repeatable script `scripts/server/verify-trip-change-live-telegram.{sh,js}` and committed `504c686` (28/28 PASS, baseline restored; not pushed; row 67). Repeatable stage-order live Telegram script is committed `c284660` (22/22 PASS, baseline restored; not pushed). No deploy after the `17dfa9d` deploy. Production :80 untouched. **Plan status refresh (2026-12-26, docs-only):** §14/§15 checkboxes, §16.7, §18.3 and §19 statuses updated to :8030 `17dfa9d` (server main `08eb15a`); deploy not run.
 
 **Close list update (2026-12-25 later, :8030 `3558610`; production `d1535ca` untouched):**
 - **§11/§12 remaining bugs — FIXED/TESTED (:8030; row 54, commit `4ccb4b5`):** B-C3, B-C10, B-F1, B-R1, B-R4, B-R8, B-R9. New `car-remaining-bugs` 9/9 + `car-next-trip-guard` 7/7; updated `ferry-reminders` 22/22, `car-lifecycle` 24/24, `cars-fixes` 104/104; deploy gate 141/141 at 03:00 Yangon, provenance `3558610`; production `:80` `d1535ca` untouched. B-C4–B-C8, B-F2–B-F7 not rechecked (Phase 6/2 scope).
