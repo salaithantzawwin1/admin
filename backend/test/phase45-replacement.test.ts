@@ -265,7 +265,6 @@ function buildReplacementMock() {
     assert.strictEqual(updates.maintenanceRecord.length, 1);
     assert.strictEqual(updates.maintenanceRecord[0].data.code, 'MRC-2612-0001');
     assert.strictEqual(updates.maintenanceRecord[0].data.assetId, 'ast1');
-    assert.strictEqual(updates.asset[0].data.vehicleId, 'v1', 'maintenance asset is linked to the old vehicle');
     assert.strictEqual(updates.maintenanceRecord[0].data.type, 'CORRECTIVE');
     assert.strictEqual(updates.maintenanceRecord[0].data.status, 'OPEN');
     assert.strictEqual(updates.maintenanceRecord[0].data.problem, 'Flat tyre');

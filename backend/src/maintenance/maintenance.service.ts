@@ -318,16 +318,9 @@ export class MaintenanceService {
       where: { assetId, status: { in: ['OPEN', 'IN_PROGRESS'] } },
       select: { id: true },
     });
-    // P5: the maintenance asset is linked to its fleet vehicle (Vehicle.maintenanceAsset).
-    // Fall back to the VEH-<vehicleNo> code for legacy assets created before the link.
-    let vehicleId: string | null = asset.vehicleId ?? null;
-    if (!vehicleId && asset.assetCode?.startsWith('VEH-')) {
-      const legacy = await this.prisma.vehicle.findUnique({
-        where: { vehicleNo: asset.assetCode.slice(4) },
-        select: { id: true },
-      });
-      vehicleId = legacy?.id ?? null;
-    }
+    const vehicle = asset.vehicleId
+      ? await this.prisma.vehicle.findUnique({ where: { id: asset.vehicleId }, select: { id: true, status: true } })
+      : null;
     if (open.length > 0) {
       if (asset.status === 'ACTIVE' || asset.status === 'IN_STORAGE') {
         await this.prisma.asset.update({ where: { id: assetId }, data: { status: 'MAINTENANCE' } });
@@ -339,17 +332,14 @@ export class MaintenanceService {
           },
         });
       }
-      if (vehicleId) {
-        const vehicle = await this.prisma.vehicle.findUnique({ where: { id: vehicleId }, select: { id: true, status: true } });
-        if (vehicle?.status === 'AVAILABLE') {
-          await this.prisma.vehicle.update({ where: { id: vehicleId }, data: { status: 'UNDER_MAINTENANCE' } });
-          await this.audit.log({
-            userId: actor.userId, username: actor.username,
-            action: 'VEHICLE_MAINTENANCE_LINKED', module: 'MAINTENANCE', recordId: vehicleId,
-            oldValue: { status: 'AVAILABLE' },
-            newValue: { status: 'UNDER_MAINTENANCE', assetCode: asset.assetCode, maintenanceCode: recordCode },
-          });
-        }
+      if (vehicle?.status === 'AVAILABLE') {
+        await this.prisma.vehicle.update({ where: { id: vehicle.id }, data: { status: 'UNDER_MAINTENANCE' } });
+        await this.audit.log({
+          userId: actor.userId, username: actor.username,
+          action: 'VEHICLE_MAINTENANCE_LINKED', module: 'MAINTENANCE', recordId: vehicle.id,
+          oldValue: { status: 'AVAILABLE' },
+          newValue: { status: 'UNDER_MAINTENANCE', assetCode: asset.assetCode, maintenanceCode: recordCode },
+        });
       }
       return;
     }
@@ -364,17 +354,14 @@ export class MaintenanceService {
       });
     }
     // P5: no open job remains — release the linked vehicle from UNDER_MAINTENANCE.
-    if (vehicleId) {
-      const vehicle = await this.prisma.vehicle.findUnique({ where: { id: vehicleId }, select: { id: true, status: true } });
-      if (vehicle?.status === 'UNDER_MAINTENANCE') {
-        await this.prisma.vehicle.update({ where: { id: vehicleId }, data: { status: 'AVAILABLE' } });
-        await this.audit.log({
-          userId: actor.userId, username: actor.username,
-          action: 'VEHICLE_RELEASED_FROM_MAINTENANCE', module: 'MAINTENANCE', recordId: vehicleId,
-          oldValue: { status: 'UNDER_MAINTENANCE' },
-          newValue: { status: 'AVAILABLE', assetCode: asset.assetCode, maintenanceCode: recordCode },
-        });
-      }
+    if (vehicle?.status === 'UNDER_MAINTENANCE') {
+      await this.prisma.vehicle.update({ where: { id: vehicle.id }, data: { status: 'AVAILABLE' } });
+      await this.audit.log({
+        userId: actor.userId, username: actor.username,
+        action: 'VEHICLE_RELEASED_FROM_MAINTENANCE', module: 'MAINTENANCE', recordId: vehicle.id,
+        oldValue: { status: 'UNDER_MAINTENANCE' },
+        newValue: { status: 'AVAILABLE', assetCode: asset.assetCode, maintenanceCode: recordCode },
+      });
     }
   }
 

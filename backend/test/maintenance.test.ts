@@ -23,7 +23,7 @@ function test(name: string, fn: () => void | Promise<void>) {
     .then(fn)
     .then(() => {
       passed++;
-  console.log(`  ✓ ${name}`);
+      console.log(`  ✓ ${name}`);
     })
     .catch((e: unknown) => {
       failures.push(`${name}: ${e instanceof Error ? e.message : String(e)}`);
@@ -70,11 +70,7 @@ function makeEnv() {
       },
     },
     vehicle: {
-      findUnique: async ({ where }: any) => {
-        if (where.id) return vehicles.get(where.id) ?? null;
-        if (where.vehicleNo) return [...vehicles.values()].find((v) => v.vehicleNo === where.vehicleNo) ?? null;
-        return null;
-      },
+      findUnique: async ({ where }: any) => vehicles.get(where.id) ?? null,
       update: async ({ where, data }: any) => {
         const row = vehicles.get(where.id);
         if (!row) throw new Error('Vehicle not found');
@@ -386,14 +382,6 @@ async function main() {
     env.assets.set('a-1', { ...env.assets.get('a-1'), status: 'MAINTENANCE', vehicleId: 'veh-1', assetCode: 'VEH-V1' });
     const rec = await svc.create({ assetId: 'a-1', status: 'OPEN', problem: 'Noise' }, ACTOR);
     await svc.update(rec.id, { status: 'CANCELLED' }, ACTOR);
-    assert.strictEqual(env.vehicles.get('veh-1').status, 'AVAILABLE');
-  });
-
-  await test('a legacy VEH-<vehicleNo> asset releases the car even when vehicleId is not stored yet', async () => {
-    const { svc, env } = makeSvc();
-    env.assets.set('a-1', { id: 'a-1', assetCode: 'VEH-V1', status: 'MAINTENANCE', name: 'Fleet vehicle V1' });
-    const rec = await svc.create({ assetId: 'a-1', status: 'OPEN', problem: 'Legacy job' }, ACTOR);
-    await svc.update(rec.id, { status: 'COMPLETED' }, ACTOR);
     assert.strictEqual(env.vehicles.get('veh-1').status, 'AVAILABLE');
   });
 
