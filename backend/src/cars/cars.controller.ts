@@ -414,9 +414,28 @@ export class CarsController {
 
   @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
   @Post('requests/:requestId/reassign')
-  reassign(@Req() req, @Param('requestId') requestId: string, @Body() body: { vehicleId?: string; driverId?: string; reason?: string }) {
+  reassign(@Req() req, @Param('requestId') requestId: string, @Body() body: { vehicleId?: string; driverId?: string; reason?: string; confirmSharedSplit?: boolean }) {
     if (!body?.vehicleId) throw new BadRequestException('vehicleId is required');
-    return this.cars.reassign(requestId, { vehicleId: body.vehicleId, driverId: body.driverId || undefined, reason: body.reason }, this.actor(req));
+    return this.cars.reassign(requestId, {
+      vehicleId: body.vehicleId,
+      driverId: body.driverId || undefined,
+      reason: body.reason,
+      ...(body.confirmSharedSplit === true ? { confirmSharedSplit: true } : {}),
+    }, this.actor(req));
+  }
+
+  /** Q12 — trips affected if this request moves to another car/driver or breaks down. */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Get('requests/:requestId/change-impact')
+  changeImpact(@Param('requestId') requestId: string, @Query('vehicleId') vehicleId?: string, @Query('driverId') driverId?: string) {
+    return this.cars.changeImpact(requestId, { vehicleId: vehicleId || undefined, driverId });
+  }
+
+  /** Q7 — Administration closes a request with no replacement car as INCOMPLETE. */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Post('requests/:requestId/incomplete')
+  markIncomplete(@Req() req, @Param('requestId') requestId: string, @Body() body: { reason?: string }) {
+    return this.cars.markIncomplete(requestId, body?.reason, this.actor(req));
   }
 
   @RequirePermissions(PERMISSIONS.CARS_ASSIGN)

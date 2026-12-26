@@ -362,6 +362,7 @@ enum WorkflowStatus {
   CANCELLED
   ON_HOLD
   IN_PROGRESS
+  INCOMPLETE
   COMPLETED
   CLOSED
 }

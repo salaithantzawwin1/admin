@@ -2902,7 +2902,7 @@ export class CarsService {
    * notice (their job is off), the NEW driver gets the full route message, and the
    * requester is told who is coming instead. A started trip blocks the change.
    */
-  async reassign(requestId: string, data: { vehicleId: string; driverId?: string; reason?: string }, actor: Actor) {
+  async reassign(requestId: string, data: { vehicleId: string; driverId?: string; reason?: string; confirmSharedSplit?: boolean }, actor: Actor) {
     // Q6 — every vehicle/driver change needs a reason so the change log and
     // audit trail explain why the trip moved to another car or driver.
     const reason = typeof data.reason === 'string' ? data.reason.trim() : '';
@@ -2931,6 +2931,24 @@ export class CarsService {
     }
     if (data.vehicleId === assignment.vehicleId && (data.driverId ?? null) === (assignment.driverId ?? null)) {
       throw new ConflictException('Pick a different vehicle or driver');
+    }
+    // Q9 — moving one member out of a shared group must be a deliberate
+    // Administration decision. The other members stay on the original leg.
+    const sharedGroup = carReq.sharedTripId ?? null;
+    let sharedSplit = false;
+    if (sharedGroup) {
+      const others = await this.prisma.carRequest.findMany({
+        where: { sharedTripId: sharedGroup, requestId: { not: requestId } },
+        select: { requestId: true, request: { select: { docNumber: true } } },
+      });
+      if (others.length > 0) {
+        if (data.confirmSharedSplit !== true) {
+          throw new ConflictException(
+            `This trip is shared with ${others.map((o: any) => o.request?.docNumber ?? o.requestId).join(', ')} — confirm the shared-group split to continue; the other request(s) stay on the original leg`,
+          );
+        }
+        sharedSplit = true;
+      }
     }
     // Same rule as assign(): a self-drive request takes a car and no driver.
     if (carReq.driverRequired === false && data.driverId) {
@@ -3198,7 +3216,7 @@ export class CarsService {
       userId: actor.userId, username: actor.username,
       action: 'CAR_REASSIGNED', module: 'CARS', recordId: requestId,
       oldValue: { vehicleId: assignment.vehicleId, driverId: assignment.driverId },
-      newValue: { vehicleId: data.vehicleId, driverId: data.driverId ?? null, reason },
+      newValue: { vehicleId: data.vehicleId, driverId: data.driverId ?? null, reason, ...(sharedSplit ? { sharedSplit: true } : {}) },
     });
 
     // a re-assign of a released booking re-opens it (APPROVED → IN_PROGRESS)
@@ -3451,6 +3469,11 @@ export class CarsService {
       throw new BadRequestException(`Cannot cancel from status ${request.status}`);
     }
     const cancelAssignment = request.carRequest?.assignment;
+    // Q7 — the requester may cancel only before the car leaves. Once Depart is
+    // recorded (even after Back at Office) only Administration may close/cancel.
+    if (origin === 'requester' && cancelAssignment?.departedAt != null) {
+      throw new BadRequestException('Requester cannot cancel after departure — ask Administration');
+    }
     // A no-show End trip happens before Depart: Ready may have started the
     // trip mirror and recorded a start odometer, but the car is still at pickup.
     const beforeDeparture = opts.allowBeforeDeparture === true
@@ -3547,6 +3570,138 @@ export class CarsService {
     await this.telegram.notifyDriverOfCancellation(requestId, request.docNumber, comment, origin);
     this.push(requestId); // status + freed car repaint everywhere
     return { success: true };
+  }
+
+  /**
+   * Q12 — preview the trips affected by changing this request's car/driver or by
+   * a breakdown. Read-only: nothing is reassigned automatically; Administration
+   * decides. Returns other live bookings for the target vehicle/driver, the
+   * driver clash (if any), overlapping window conflicts and shared-group members.
+   */
+  async changeImpact(requestId: string, opts: { vehicleId?: string; driverId?: string } = {}) {
+    const request = await this.prisma.requestDocument.findUnique({
+      where: { id: requestId },
+      include: { carRequest: { include: { assignment: { include: { trip: true } }, vehicle: true, driver: true } } },
+    });
+    if (!request || request.docType !== 'CAR_REQUEST' || !request.carRequest) throw new NotFoundException('Car request not found');
+    const cr = request.carRequest;
+    const targetVehicleId = opts.vehicleId || cr.vehicleId || cr.assignment?.vehicleId || null;
+    const targetDriverId = opts.driverId !== undefined ? (opts.driverId || null) : (cr.driverId ?? cr.assignment?.driverId ?? null);
+    const sharedTripId = cr.sharedTripId ?? null;
+    const activeStates: WorkflowStatus[] = ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'];
+
+    const sharedWith: Array<{ requestId: string; docNumber: string | null }> = sharedTripId
+      ? (await this.prisma.carRequest.findMany({
+          where: { sharedTripId, requestId: { not: requestId } },
+          select: { requestId: true, request: { select: { docNumber: true } } },
+        })).map((r: any) => ({ requestId: r.requestId, docNumber: r.request?.docNumber ?? null }))
+      : [];
+
+    const or: any[] = [];
+    if (targetVehicleId) or.push({ vehicleId: targetVehicleId });
+    if (targetDriverId) or.push({ driverId: targetDriverId });
+    const related: any[] = or.length ? await this.prisma.carRequest.findMany({
+      where: { requestId: { not: requestId }, request: { status: { in: activeStates } }, OR: or },
+      select: {
+        requestId: true, startDate: true, endDate: true, destination: true, vehicleId: true, driverId: true,
+        request: { select: { docNumber: true } },
+        vehicle: { select: { vehicleNo: true } },
+        driver: { select: { name: true } },
+      },
+      orderBy: { startDate: 'asc' },
+      take: 20,
+    }) : [];
+    const affectedTrips = related.map((r: any) => ({
+      requestId: r.requestId,
+      docNumber: r.request?.docNumber ?? null,
+      destination: r.destination,
+      startDate: r.startDate,
+      endDate: r.endDate,
+      vehicleId: r.vehicleId,
+      vehicleNo: r.vehicle?.vehicleNo ?? null,
+      driverId: r.driverId,
+      driverName: r.driver?.name ?? null,
+      affects: [r.vehicleId === targetVehicleId ? 'vehicle' : null, r.driverId === targetDriverId ? 'driver' : null].filter(Boolean),
+    }));
+
+    const clash: any = targetDriverId
+      ? await this.driverClash(targetDriverId, { start: cr.startDate, end: cr.endDate }, { excludeRequestId: requestId, sharedTripId }).catch(() => null)
+      : null;
+    const window: any = await this.checkWindowConflicts(cr.startDate.toISOString(), cr.endDate.toISOString()).catch(() => ({ conflicts: [], blockedWindows: [], bufferMinutes: 0 }));
+    return {
+      requestId,
+      docNumber: request.docNumber,
+      vehicleId: targetVehicleId,
+      driverId: targetDriverId,
+      sharedTripId,
+      sharedWith,
+      affectedTrips,
+      driverConflict: clash ? { docNumber: clash.request?.docNumber ?? null, startDate: clash.startDate, endDate: clash.endDate } : null,
+      windowConflicts: (window.conflicts ?? []).filter((c: any) => c.request?.docNumber !== request.docNumber),
+      blockedWindows: window.blockedWindows ?? [],
+      bufferMinutes: window.bufferMinutes ?? 0,
+    };
+  }
+
+  /**
+   * Q7 — Administration-only close when no replacement car is available.
+   * Requires a reason, releases the car/driver without faking a return reading,
+   * marks request + car request INCOMPLETE and records the audit trail.
+   */
+  async markIncomplete(requestId: string, reason: string | undefined, actor: Actor) {
+    const note = typeof reason === 'string' ? reason.trim() : '';
+    if (!note) throw new BadRequestException('reason is required to mark a request INCOMPLETE');
+    const request = await this.prisma.requestDocument.findUnique({
+      where: { id: requestId },
+      include: { carRequest: { include: { assignment: { include: { trip: true } } } } },
+    });
+    if (!request || request.docType !== 'CAR_REQUEST') throw new NotFoundException('Car request not found');
+    if (request.status !== 'IN_PROGRESS') {
+      throw new BadRequestException(`Only IN_PROGRESS requests can be marked INCOMPLETE (current: ${request.status})`);
+    }
+    const cr = request.carRequest;
+    const activeStates: WorkflowStatus[] = ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'];
+    await this.prisma.$transaction(async (tx) => {
+      if (cr?.vehicleId) {
+        const others = await tx.carRequest.count({
+          where: { vehicleId: cr.vehicleId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
+        });
+        if (others === 0 && !(await hasOpenFerryTrip(tx, cr.vehicleId))) {
+          await tx.vehicle.update({ where: { id: cr.vehicleId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
+        }
+      }
+      if (cr?.driverId) {
+        const otherTrips = await tx.carRequest.count({
+          where: { driverId: cr.driverId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
+        });
+        if (otherTrips === 0) {
+          await tx.driver.update({ where: { id: cr.driverId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
+        }
+      }
+      if (cr?.assignment && cr.assignment.releasedAt === null) {
+        if (cr.assignment.trip && cr.assignment.trip.status !== 'COMPLETED' && cr.assignment.trip.status !== 'CANCELLED') {
+          await tx.carTrip.update({ where: { assignmentId: cr.assignment.id }, data: { status: 'CANCELLED' } });
+        }
+        await tx.carAssignment.update({ where: { id: cr.assignment.id }, data: { releasedAt: new Date(), estimatedReturnAt: null } });
+        await syncLegForAssignment(tx, cr.assignment.id, {
+          actorId: actor.userId, actorName: actor.username, reason: note, changeType: 'INCOMPLETE',
+        });
+      }
+      await tx.carRequest.update({
+        where: { requestId },
+        data: { vehicleId: null, driverId: null, sharedTripId: null, status: 'INCOMPLETE' as any },
+      });
+      await this.pruneSharedGroup(tx, cr?.sharedTripId ?? null);
+      await tx.requestDocument.update({ where: { id: requestId }, data: { status: 'INCOMPLETE' as any } });
+    });
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'CAR_REQUEST_INCOMPLETE', module: 'CARS', recordId: requestId,
+      oldValue: { status: request.status },
+      newValue: { status: 'INCOMPLETE', reason: note },
+    });
+    this.push(requestId);
+    return { success: true, status: 'INCOMPLETE' };
   }
 
   async adminShiftTime(requestId: string, data: { startDate: string; endDate?: string; comment?: string }, actor: Actor) {

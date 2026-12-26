@@ -11,6 +11,21 @@ import { ZoomableImage } from './ZoomableImage';
 import { useLatestRequest } from '../util/latestRequest';
 import { fmtDate, fmtDateTime, fmtTime } from '../util/yangonTime';
 
+interface ReassignImpact {
+  sharedWith: { requestId: string; docNumber: string | null }[];
+  affectedTrips: {
+    requestId: string;
+    docNumber: string | null;
+    driverName: string | null;
+    vehicleNo: string | null;
+    startDate: string;
+    endDate: string;
+    affects: string[];
+  }[];
+  driverConflict?: { docNumber: string | null; startDate: string; endDate: string } | null;
+  windowConflicts?: { request?: { docNumber?: string | null }; startDate: string; endDate: string }[];
+}
+
 interface CarRequest {
   id: string;
   destination: string;
@@ -616,6 +631,20 @@ export function CarPanel({
   // change vehicle/driver of a live assignment (fleet plan change)
   const [reassignForm, setReassignForm] = useState({ vehicleId: '', driverId: '' });
   const [confirmReassign, setConfirmReassign] = useState(false);
+  const [reassignImpact, setReassignImpact] = useState<ReassignImpact | null>(null);
+  const [confirmIncomplete, setConfirmIncomplete] = useState(false);
+  const openReassignConfirm = async () => {
+    setConfirmReassign(true);
+    setReassignImpact(null);
+    try {
+      const qs = new URLSearchParams();
+      if (reassignForm.vehicleId) qs.set('vehicleId', reassignForm.vehicleId);
+      qs.set('driverId', reassignForm.driverId || '');
+      setReassignImpact(await api<ReassignImpact>(`/cars/requests/${requestId}/change-impact?${qs.toString()}`));
+    } catch {
+      // The server still guards the change; keep the dialog usable if preview fails.
+    }
+  };
   // self-drive chosen while a driver is still on the trip (removes the driver)
   const [confirmSelfDrive, setConfirmSelfDrive] = useState(false);
   // Administration records the driver's phone confirmation and can hand the car
@@ -1830,7 +1859,7 @@ export function CarPanel({
             <Button
               variant="ghost"
               disabled={!reassignForm.vehicleId || (reassignForm.vehicleId === car.vehicle?.id && (reassignForm.driverId || '') === (car.driver?.id || ''))}
-              onClick={() => setConfirmReassign(true)}
+              onClick={() => void openReassignConfirm()}
             >
               Change assignment
             </Button>
@@ -1870,6 +1899,14 @@ export function CarPanel({
         <div className="border-t border-gray-100 pt-4 mt-4">
           <Button variant="danger" onClick={() => setConfirmRelease(true)}>
             Release assignment
+          </Button>
+        </div>
+      )}
+
+      {canAssign && status === 'IN_PROGRESS' && (
+        <div className="border-t border-gray-100 pt-4 mt-4">
+          <Button variant="danger" onClick={() => setConfirmIncomplete(true)}>
+            Mark INCOMPLETE (no replacement car)
           </Button>
         </div>
       )}
@@ -2015,6 +2052,30 @@ export function CarPanel({
               Switch this trip to <b>{vehicles.find((v) => v.id === reassignForm.vehicleId)?.vehicleNo}</b>
               {reassignForm.driverId && <> with driver <b>{drivers.find((d) => d.id === reassignForm.driverId)?.name}</b></>}.
               The current driver{car.driver?.name ? ` (${car.driver.name})` : ''} will be notified on Telegram that the trip is no longer theirs, and the requester will be told about the change.
+              {reassignImpact && reassignImpact.sharedWith.length > 0 && (
+                <div className="mt-2 rounded-md border border-purple-200 bg-purple-50 px-2.5 py-2 text-xs text-purple-800">
+                  <b>Shared group split:</b> this trip shares a car/driver with{' '}
+                  {reassignImpact.sharedWith.map((r) => r.docNumber ?? r.requestId).join(', ')}. Changing this request splits the group; the other request(s) stay on the original leg.
+                </div>
+              )}
+              {reassignImpact && reassignImpact.affectedTrips.length > 0 && (
+                <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-xs text-amber-800">
+                  <b>Affected trips:</b> no automatic reassignment — Administration decides:
+                  <ul className="mt-1 list-disc pl-4">
+                    {reassignImpact.affectedTrips.map((t) => (
+                      <li key={t.requestId}>
+                        {t.docNumber ?? t.requestId}
+                        {t.driverName ? ` · ${t.driverName}` : ''}{t.vehicleNo ? ` · ${t.vehicleNo}` : ''} · {fmtDateTime(t.startDate)} → {fmtDateTime(t.endDate)}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {reassignImpact?.driverConflict && (
+                <div className="mt-2 text-xs text-amber-800">
+                  Driver clash: {reassignImpact.driverConflict.docNumber ?? 'another trip'} ({fmtDateTime(reassignImpact.driverConflict.startDate)} → {fmtDateTime(reassignImpact.driverConflict.endDate)}).
+                </div>
+              )}
             </>
           }
           confirmLabel="Change assignment"
@@ -2024,17 +2085,50 @@ export function CarPanel({
             try {
               await api(`/cars/requests/${requestId}/reassign`, {
                 method: 'POST',
-                body: { vehicleId: reassignForm.vehicleId, driverId: reassignForm.driverId || undefined, reason: note.trim() },
+                body: {
+                  vehicleId: reassignForm.vehicleId,
+                  driverId: reassignForm.driverId || undefined,
+                  reason: note.trim(),
+                  ...(reassignImpact && reassignImpact.sharedWith.length > 0 ? { confirmSharedSplit: true } : {}),
+                },
               });
             } catch (e) {
               throw dialogError(e);
             }
             setConfirmReassign(false);
+            setReassignImpact(null);
             setReassignForm({ vehicleId: '', driverId: '' });
             load();
             toast('Assignment changed');
           }}
           onClose={() => setConfirmReassign(false)}
+        />
+      )}
+
+      {confirmIncomplete && (
+        <ConfirmDialog
+          title="Mark this request INCOMPLETE?"
+          description={
+            <>
+              Use this when no replacement car is available. The request closes as <b>INCOMPLETE</b>, the assigned
+              car/driver are released, and the reason is written to the audit trail. Only Administration can close it.
+            </>
+          }
+          confirmLabel="Mark INCOMPLETE"
+          variant="danger"
+          noteRequired
+          notePlaceholder="Reason (required) — why no replacement car is available"
+          onConfirm={async (note) => {
+            try {
+              await api(`/cars/requests/${requestId}/incomplete`, { method: 'POST', body: { reason: note.trim() } });
+            } catch (e) {
+              throw dialogError(e);
+            }
+            setConfirmIncomplete(false);
+            load();
+            toast('Request marked INCOMPLETE');
+          }}
+          onClose={() => setConfirmIncomplete(false)}
         />
       )}
 
@@ -2176,7 +2270,7 @@ export function TripProgress({
   // not a pending step the driver is still expected to press
   const never: 'off' | 'pending' = a?.releasedAt ? 'off' : 'pending';
   const approved = ['APPROVED', 'IN_PROGRESS', 'COMPLETED'].includes(status);
-  const refused = ['REJECTED', 'CANCELLED', 'RETURNED'].includes(status);
+  const refused = ['REJECTED', 'CANCELLED', 'RETURNED', 'INCOMPLETE'].includes(status);
   // a RELEASED row is history, not a car: the request is back in the assign queue
   // (CAR-202610-0083 showed "✓ Car assigned" next to "No vehicle picked yet")
   const assigned = !!(car.vehicle || car.sharedRide?.vehicleNo || (a && (!a.releasedAt || status === 'COMPLETED')));
@@ -2204,7 +2298,7 @@ export function TripProgress({
         {approved
           ? chip('done', 'Approved')
           : refused
-            ? chip('off', status === 'REJECTED' ? 'Rejected' : 'Cancelled')
+            ? chip('off', status === 'REJECTED' ? 'Rejected' : status === 'INCOMPLETE' ? 'Incomplete' : 'Cancelled')
             : chip('pending', 'Awaiting approval')}
         {assigned
           ? chip('done', 'Car assigned')

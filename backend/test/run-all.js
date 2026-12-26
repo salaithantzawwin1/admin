@@ -183,6 +183,8 @@ const SUITES = [
   'telegram-trip-change-ack',
   // Plan §15 Phase 2 (Q6) — mandatory change reason saved to trip_change_logs + audit.
   'car-change-reason',
+  // Plan §15 Phase 4–5 start (Q7/Q9/Q12) — shared-split confirm, INCOMPLETE close, cancel-after-depart, change impact.
+  'phase45-handover',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —
