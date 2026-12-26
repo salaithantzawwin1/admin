@@ -827,7 +827,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           const tpl = await this.driverTemplates();
           try {
             const res = await this.extendRequesterWaitByAdmin(
-              armed.assignmentId,
+              armed.requestId,
               armed.minutes,
               text,
               { userId: armed.actorId, username: armed.username },
@@ -6843,7 +6843,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     this.pendingAdminWait.set(fromChatId, {
-      assignmentId,
+      requestId: a.request.id,
       minutes,
       actorId: user.id,
       username: user.username ?? user.fullName ?? 'admin',
@@ -7445,7 +7445,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   /** chats waiting to type a new return ETA for their own trip (reta custom) */
   private pendingRequesterEta = new Map<string, { assignmentId: string; at: number }>();
   /** Admin wait-cap approval: next text from this admin chat is the reason. */
-  private pendingAdminWait = new Map<string, { assignmentId: string; minutes: number; actorId: string; username: string; at: number }>();
+  private pendingAdminWait = new Map<string, { requestId: string; minutes: number; actorId: string; username: string; at: number }>();
   /** How long an armed odometer capture waits for the kilo (see armOdo). */
   private static readonly ODO_TTL_MS = 3 * 60 * 60_000;
   /** 🛣️ odometer capture armed for this chat: waiting for the photo, then the kilo. */

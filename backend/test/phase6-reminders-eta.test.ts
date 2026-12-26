@@ -178,7 +178,11 @@ function telegramHarness(row: Row = assignmentRow(), opts: { adminIds?: string[]
   const prisma: any = {
     carAssignment: {
       findFirst: async () => row,
-      findUnique: async () => row,
+      findUnique: async ({ where }: any) => {
+        if (where?.id && where.id !== row.id) return null;
+        if (where?.requestId && where.requestId !== row.requestId) return null;
+        return row;
+      },
       update: async (args: Row) => {
         writes.push(args);
         Object.assign(row, args.data ?? {});
