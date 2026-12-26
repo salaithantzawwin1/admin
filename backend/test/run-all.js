@@ -151,6 +151,7 @@ const SUITES = [
   'workflow-submit-guard',
   // New suites for the Undo Back / late-odometer fixes.
   'car-undo-back',
+  'car-plan-completion',
   'late-odometer',
   // Plan §16.8 — >48h driver-message cleanup fallback.
   'driver-message-cleanup',

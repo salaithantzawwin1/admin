@@ -12,6 +12,8 @@ import { sniffImageType } from '../util/image-sniff';
 import { ODO_FILE_NAME } from './odometer-files';
 import { liveRideWhere } from './overdue.util';
 import { releaseFerryVehicle } from './ferry-availability.util';
+import { lastVehicleReading } from './vehicle-reading.util';
+import { carBookingOverlaps } from './ferry-availability-read.util';
 import { ferryOffRoadReason } from './ferry-eligibility';
 
 /**
@@ -224,7 +226,7 @@ export class FerryService {
         [
           stamp(t.startedAt), stamp(t.endedAt), t.driver?.name ?? '', t.vehicle?.vehicleNo ?? '',
           km(t.startOdoKm), km(t.endOdoKm), km(distanceOf(t)), t.status, t.note ?? '',
-          stamp(t.correctedAt), t.correctionNote ?? '', isManualNote(t.correctionNote) ? 'Manual' : '',
+          stamp(t.correctedAt), t.correctionNote ?? '', (t.isManual || isManualNote(t.correctionNote)) ? 'Manual' : '',
         ].map(esc).join(','),
       );
     }
@@ -824,15 +826,22 @@ export class FerryService {
     // one car, one driver, one window: a backfill sits in the past, so "no live
     // trip right now" is not the rule — the run's own window must be free.
     const windowTo = endStamp ?? startedAt;
-    const [carRide, carTrip, driverTrip, driverRide] = await Promise.all([
-      this.prisma.carAssignment.findFirst({
-        where: {
-          vehicleId,
-          assignedAt: { lt: windowTo },
-          OR: [{ releasedAt: null }, { releasedAt: { gt: startedAt } }],
+    const carWindowRows = async (field: 'vehicleId' | 'driverId', id: string) => {
+      if (typeof (this.prisma.carAssignment as { findMany?: unknown })?.findMany !== 'function') return [];
+      const rows = await this.prisma.carAssignment.findMany({
+        where: { [field]: id },
+        select: {
+          id: true,
+          estimatedReturnAt: true,
+          requesterDelayUntil: true,
+          request: { select: { status: true, carRequest: { select: { startDate: true, endDate: true } } } },
         },
-        select: { id: true },
-      }),
+      }).catch(() => [] as any[]);
+      return rows.filter((r: any) => carBookingOverlaps(r, startedAt, windowTo));
+    };
+    const [vehicleCarRides, driverCarRides, carTrip, driverTrip] = await Promise.all([
+      carWindowRows('vehicleId', vehicleId),
+      carWindowRows('driverId', driverId),
       this.prisma.ferryTrip.findFirst({
         where: {
           vehicleId,
@@ -850,16 +859,10 @@ export class FerryService {
           OR: [{ endedAt: null }, { endedAt: { gt: startedAt } }],
         },
         select: { id: true, startedAt: true },
-      }),
-      this.prisma.carAssignment.findFirst({
-        where: {
-          driverId,
-          assignedAt: { lt: windowTo },
-          OR: [{ releasedAt: null }, { releasedAt: { gt: startedAt } }],
-        },
-        select: { id: true },
       }),
     ]);
+    const carRide = vehicleCarRides[0] ?? null;
+    const driverRide = driverCarRides[0] ?? null;
     if (carRide) throw new ConflictException(vehicle.vehicleNo + ' was out on an assignment in that window — pick another car or time');
     if (carTrip) {
       throw new ConflictException(
@@ -911,6 +914,7 @@ export class FerryService {
         correctedById: actor.userId ?? null,
         correctedAt: now,
         correctionNote: stampNote,
+        isManual: true,
         note: stampNote,
       },
     });
@@ -1143,15 +1147,18 @@ export class FerryService {
       // run's evidence onto the car that actually drove it, so any overlap —
       // another ferry or an office assignment — is a contradiction, not a warning.
       const window = { from: trip.startedAt, to: trip.endedAt ?? new Date() };
-      const [ride, other] = await Promise.all([
-        this.prisma.carAssignment.findFirst({
-          where: {
-            vehicleId: newVehicleId,
-            assignedAt: { lt: window.to },
-            OR: [{ releasedAt: null }, { releasedAt: { gt: window.from } }],
-          },
-          select: { id: true, assignedAt: true, releasedAt: true },
-        }),
+      const windowRides = typeof (this.prisma.carAssignment as { findMany?: unknown })?.findMany === 'function'
+        ? (await this.prisma.carAssignment.findMany({
+            where: { vehicleId: newVehicleId },
+            select: {
+              id: true,
+              estimatedReturnAt: true,
+              requesterDelayUntil: true,
+              request: { select: { status: true, carRequest: { select: { startDate: true, endDate: true } } } },
+            },
+          }).catch(() => [] as any[])).filter((r: any) => carBookingOverlaps(r, window.from, window.to))
+        : [];
+      const [other] = await Promise.all([
         this.prisma.ferryTrip.findFirst({
           where: {
             vehicleId: newVehicleId,
@@ -1163,6 +1170,7 @@ export class FerryService {
           select: { id: true, startedAt: true, endedAt: true },
         }),
       ]);
+      const ride = windowRides[0] ?? null;
       if (ride) throw new ConflictException(vehicle.vehicleNo + ' was out on an assignment in that window — pick another car');
       if (other) throw new ConflictException(vehicle.vehicleNo + ' already has a ferry trip in that window — pick another car');
       target = vehicle;
@@ -1378,38 +1386,10 @@ export class FerryService {
     return trip;
   }
 
-  /** The newest reading the car already had before `before` (default: any time) — one rule for both flows (R26). */
+  /** The newest reading the car already had before `before` (default: any time) — one rule for both flows (R26, B-C6). */
   private async lastReading(vehicleId: string, excludeTripId?: string, before?: Date): Promise<{ km: number; at: Date } | null> {
-    const [assignment, ferry] = await Promise.all([
-      this.prisma.carAssignment.findFirst({
-        where: {
-          vehicleId,
-          endOdoKm: { not: null },
-          ...(before
-            ? { OR: [{ endOdoAt: { lt: before } }, { endOdoAt: null, releasedAt: { lt: before } }] }
-            : {}),
-        },
-        orderBy: { endOdoAt: 'desc' },
-        select: { endOdoKm: true, endOdoAt: true },
-      }),
-      this.prisma.ferryTrip.findFirst({
-        where: {
-          vehicleId,
-          ...(excludeTripId ? { id: { not: excludeTripId } } : {}),
-          status: 'CLOSED',
-          endOdoKm: { not: null },
-          ...(before ? { endedAt: { lt: before } } : {}),
-        },
-        orderBy: { endedAt: 'desc' },
-        select: { endOdoKm: true, endedAt: true },
-      }),
-    ]);
-    const rows = [
-      assignment?.endOdoKm != null ? { km: assignment.endOdoKm, at: assignment.endOdoAt ?? new Date(0) } : null,
-      ferry?.endOdoKm != null ? { km: ferry.endOdoKm, at: ferry.endedAt ?? new Date(0) } : null,
-    ].filter((r): r is { km: number; at: Date } => !!r);
-    if (!rows.length) return null;
-    return rows.sort((a, b) => b.at.getTime() - a.at.getTime())[0];
+    const reading = await lastVehicleReading(this.prisma, vehicleId, { excludeTripId, before });
+    return reading ? { km: reading.km, at: reading.at } : null;
   }
 
   /**

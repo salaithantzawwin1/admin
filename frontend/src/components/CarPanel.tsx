@@ -437,7 +437,7 @@ function tripLogEntry(e: {
     };
   }
   if (e.action === 'DRIVER_RETURNED_OVERRIDE') return { icon: '🏁', text: 'Back at Office recorded (driver did not tap)' };
-  if (e.action === 'CAR_BACK_AT_OFFICE_UNDONE') return { icon: '↩️', text: 'Back at Office override undone — trip reopened' };
+  if (e.action === 'CAR_BACK_AT_OFFICE_UNDONE') return { icon: '↩️', text: 'Back at Office undone — trip reopened' };
   if (e.action === 'DRIVER_ARRIVED_OVERRIDE') return { icon: '🚗', text: 'Ready recorded (driver did not tap)' };
   if (e.action === 'DRIVER_NOTED') return { icon: '📝', text: '“Driver Noted” recorded' };
   if (e.action === 'CAR_ETA_SET') {
@@ -1961,18 +1961,19 @@ export function CarPanel({
           title="Undo Back at Office?"
           description={
             <>
-              Clears the <b>Back at Office</b> stamp recorded by Administration override and puts the
+              Clears the <b>Back at Office</b> stamp (driver tap or Administration override) and puts the
               vehicle and driver back on this trip. The request stays open and the return odometer is still required.
-              This is logged in the audit trail.
+              A reason is required; this is logged in the audit trail.
             </>
           }
           confirmLabel="Undo Back at Office"
           withNote
           onConfirm={async (note) => {
+            if (!note || !note.trim()) throw new Error('A reason is required to undo Back at Office');
             try {
               await api(`/cars/requests/${requestId}/undo-back`, {
                 method: 'POST',
-                body: { comment: note || undefined },
+                body: { reason: note.trim() },
               });
             } catch (e) {
               throw dialogError(e);

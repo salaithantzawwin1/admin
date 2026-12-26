@@ -140,6 +140,7 @@ function makeWorld() {
       count: async () => 0,
     },
     carAssignment: {
+      findMany: async ({ where }: any = {}) => world.assignments.filter((a: any) => matches(a, where)),
       findFirst: async ({ where, orderBy }: any = {}) => {
         let rows = world.assignments.filter((a: any) => matches(a, where));
         if (orderBy?.endOdoAt === 'desc') rows = newest(rows, 'endOdoAt');
@@ -225,7 +226,7 @@ async function main() {
   // ---------------------------------------------------------------- window overlap
   await test('a car out on an office assignment in that window cannot be the corrected car', async () => {
     const w = world();
-    w.assignments.push({ id: 'asg-1', vehicleId: 'b', assignedAt: ago(4), releasedAt: ago(1), endOdoKm: 500, endOdoAt: ago(1) });
+    w.assignments.push({ id: 'asg-1', vehicleId: 'b', assignedAt: ago(4), releasedAt: ago(1), endOdoKm: 500, endOdoAt: ago(1), request: { status: 'IN_PROGRESS', carRequest: { startDate: ago(4), endDate: ago(1) } } });
 
     await assert.rejects(
       () => w.svc.correct(w.trip0.id, { vehicleId: 'b', note: 'wrong car' }, ACTOR),

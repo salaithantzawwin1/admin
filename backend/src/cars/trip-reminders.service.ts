@@ -1008,9 +1008,11 @@ export class TripRemindersService {
         }
         if (!end || end.getTime() <= now.getTime() || end.getTime() > soon.getTime()) continue;
         const when = yangonClock(end);
-        // idempotency: one WINDOW_ENDING bell per assignment ever
+        // B-C7: idempotent per assignment + effective window end, so a shifted
+        // window gets one fresh T-15 nudge, while the same window never repeats.
+        const windowKey = `WINDOW_ENDING:${a.request.id}:${end.toISOString()}`;
         const already = await this.prisma.notification.findFirst({
-          where: { type: 'WINDOW_ENDING' as never, requestId: a.request.id },
+          where: { type: 'WINDOW_ENDING' as never, requestId: a.request.id, dedupeKey: windowKey },
           select: { id: true },
         });
         if (already) continue;
@@ -1022,6 +1024,7 @@ export class TripRemindersService {
             body: fillTemplate(ntpl.windowEndingRequesterBody, { when }),
             link: `/requests/${a.request.id}`,
             requestId: a.request.id,
+            dedupeKey: windowKey,
           },
         }).catch(() => undefined);
         const driverMsg = fillTemplate(ntpl.reminderWindowEndingDriver, {
@@ -1048,6 +1051,7 @@ export class TripRemindersService {
                 body: fillTemplate(ntpl.reminderWindowEndingDriverBody, { when }),
                 link: `/requests/${a.request.id}`,
                 requestId: a.request.id,
+                dedupeKey: `${windowKey}:driver`,
               },
             }).catch(() => undefined);
           }
@@ -1607,12 +1611,12 @@ export class TripRemindersService {
         where: {
           releasedAt: null,
           driverBackAtOfficeAt: null,
-          // a ⏰ ETA past the planned end is the deadline that counts — an ETA
-          // still in the future is not overdue (same rule as releaseExpired, so
-          // the hold and the escalation always agree on when "late" starts)
+          // B-C5: effective end = latest of planned end, driver ⏰ ETA and the
+          // requester's short delay — any of them still in the future is not overdue.
           OR: [
-            { request: { carRequest: { endDate: { lt: now } } }, estimatedReturnAt: null },
+            { request: { carRequest: { endDate: { lt: now } } }, estimatedReturnAt: null, requesterDelayUntil: null },
             { estimatedReturnAt: { lt: now } },
+            { requesterDelayUntil: { lt: now } },
           ],
         },
         include: {
@@ -1626,9 +1630,12 @@ export class TripRemindersService {
       });
 
       for (const a of overdue) {
-        // effective end: the planned end, stretched by a driver-reported ⏰ ETA
-        const planned = a.request.carRequest?.endDate ?? null;
-        const ended = a.estimatedReturnAt && (!planned || a.estimatedReturnAt > planned) ? a.estimatedReturnAt : planned;
+        // effective end: planned end stretched by driver ETA and requester delay
+        let ended: Date | null = a.request.carRequest?.endDate ?? null;
+        for (const extra of [a.estimatedReturnAt, a.requesterDelayUntil]) {
+          const t = extra ? new Date(extra) : null;
+          if (t && (!ended || t > ended)) ended = t;
+        }
         if (!ended) continue; // the query always yields one; nothing to measure without it
         const overMins = Math.round((now.getTime() - ended.getTime()) / 60000);
         const when = yangonShort(ended);

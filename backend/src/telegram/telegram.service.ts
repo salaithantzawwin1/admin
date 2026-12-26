@@ -13,6 +13,7 @@ import { syncTripMirror } from '../cars/trip-mirror';
 import { syncLegForAssignment, withoutLegReadOverlay } from '../cars/leg-model';
 import { hasOpenFerryTrip } from '../cars/ferry-availability.util';
 import { driverLiveAssignment } from '../cars/driver-live.util';
+import { canTransitionLegCard } from './leg-card-state';
 import { getRequesterNoShowInfo } from '../cars/requester-noshow.util';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, normalizeDriverTemplates, mergeLegacyRefusal, DRIVER_TEMPLATES_KEY, type DriverTemplates } from '../settings/driver-templates';
@@ -504,6 +505,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }
       // 🚐 ferry car picker (ferry:pick:<vehicleId>)
       if (u.callback_query.data.startsWith('ferry:')) {
+        // B-F7: stop the Telegram button spinner even when the handler has no toast
+        await this.call('answerCallbackQuery', { callback_query_id: u.callback_query.id }).catch(() => undefined);
         await this.ferryRef
           ?.handleCallback(u.callback_query.data, chatId)
           .catch((err) => this.logger.warn(`ferry callback failed: ${(err as Error).message}`));
@@ -529,6 +532,20 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.markInbound(rec?.id, 'GENERAL');
       await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).msgReceivedAck });
       return;
+    }
+    // 📸 media album: only the first photo of one media_group_id drives a flow;
+    // the rest are stored in the inbound log and ignored (no duplicate captures).
+    if (u.message?.media_group_id && u.message?.photo?.length) {
+      const key = `${chatId}:${u.message.media_group_id}`;
+      const nowMs = Date.now();
+      for (const [k, at] of this.seenMediaGroups) {
+        if (nowMs - at > 10 * 60_000) this.seenMediaGroups.delete(k);
+      }
+      if (this.seenMediaGroups.has(key)) {
+        await this.markInbound(rec?.id, 'GENERAL');
+        return;
+      }
+      this.seenMediaGroups.set(key, nowMs);
     }
     // 🛣️ dashboard photo for an armed Ready / Back-at-office capture
     // (the photo was just stored too — R2: consumed ≠ lost)
@@ -3301,6 +3318,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const row = await this.getLegCardRow(assignmentId, stage);
     if (row && row.cleanupStatus == null) {
       if (row.state === 'SAVED') return row;
+      if (!canTransitionLegCard(row.state, state)) {
+        this.logger.warn(`leg card ${stage} transition refused ${row.state} -> ${state} msg=${row.messageId}`);
+        return row;
+      }
       const ok = await this.editMessage(
         chatId,
         Number(row.messageId),
@@ -3366,6 +3387,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const row = await this.getLegCardRow(assignmentId, stage);
     if (row && row.cleanupStatus == null) {
       if (row.state === 'SAVED') return;
+      if (!canTransitionLegCard(row.state, state)) {
+        this.logger.warn(`leg card ${stage} transition refused ${row.state} -> ${state} msg=${row.messageId}`);
+        return;
+      }
       const ok = await this.editMessage(
         chatId,
         Number(row.messageId),
@@ -3519,6 +3544,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             },
           });
         } catch { /* best-effort */ }
+        if (outcome.status === 'ARCHIVED') {
+          await this.archiveBotPrompt({
+            chatId,
+            messageId: row.messageId,
+            assignmentId: row.assignmentId ?? assignmentId,
+            legStage: row.legStage ?? stage,
+            role: row.role,
+            state: row.state,
+            archivedVia: outcome.archivedVia,
+          });
+        }
       }
       const summary = outcomes.map((o) => `${o.kind}:${o.messageId}:${o.status}`).join(', ');
       this.logger.log(`tracked cleanup ${assignmentId} ${stage}: ${summary}`);
@@ -3641,6 +3677,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             lastError: outcome.error ?? null,
           },
         });
+        if (outcome.status === 'ARCHIVED') {
+          await this.archiveBotPrompt({
+            chatId: String(row.chatId),
+            messageId: row.messageId,
+            assignmentId: row.assignmentId ?? null,
+            legStage: row.legStage ?? null,
+            role: row.role,
+            state: row.state,
+            archivedVia: outcome.archivedVia,
+          });
+        }
         this.logger.log(
           `reminder cleanup ${row.assignmentId ?? ''} ${row.state ?? ''}: BOT:${row.messageId}:${outcome.status}`,
         );
@@ -3732,6 +3779,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             deletedAt: ['DELETED', 'NOT_FOUND', 'ARCHIVED'].includes(status) ? now : row.deletedAt ?? null,
           },
         }).catch(() => undefined);
+        if (outcome.status === 'ARCHIVED') {
+          await this.archiveBotPrompt({
+            chatId: String(row.chatId),
+            messageId: row.messageId,
+            assignmentId: row.assignmentId ?? null,
+            legStage: row.legStage ?? null,
+            role: row.role,
+            state: row.state,
+            archivedVia: outcome.archivedVia,
+          });
+        }
         if (status !== 'FAILED' && status !== 'FAILED_PERMANENT') resolved++;
         this.logger.log(`failed cleanup retry ${row.assignmentId ?? ''} ${row.role}:${row.messageId}:${status}`);
       }
@@ -3855,6 +3913,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
             lastError: outcome.error ?? null,
           },
         });
+        if (outcome.status === 'ARCHIVED') {
+          await this.archiveBotPrompt({
+            chatId,
+            messageId: row.messageId,
+            assignmentId,
+            legStage: stage,
+            role: row.role,
+            state: row.state,
+            archivedVia: outcome.archivedVia,
+          });
+        }
         this.logger.log(`leg card retract ${assignmentId} ${stage} ${row.role}:${row.messageId}:${outcome.status}`);
       }
     } catch (e) {
@@ -4102,7 +4171,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * driver go back to IN_USE / ON_TRIP, and the request keeps IN_PROGRESS. Every
    * undo writes CAR_BACK_AT_OFFICE_UNDONE with the old stamps and restored state.
    */
-  async undoBackAtOffice(requestId: string, actor: { userId: string; username: string }, comment?: string) {
+  async undoBackAtOffice(requestId: string, actor: { userId: string; username: string }, reasonInput?: string) {
+    // AD-3 / Q10: every undo needs a mandatory reason (driver Back or override).
+    const reason = typeof reasonInput === 'string' ? reasonInput.trim().slice(0, 500) : '';
+    if (!reason) throw new BadRequestException('A reason is required to undo Back at Office');
     const doc = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
       select: {
@@ -4149,8 +4221,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       orderBy: { createdAt: 'desc' },
       select: { action: true, username: true, createdAt: true, newValue: true },
     });
-    if (lastReturn?.action !== 'DRIVER_RETURNED_OVERRIDE') {
-      throw new BadRequestException('Only an Administration Override Back at Office can be undone');
+    if (!lastReturn || !['DRIVER_RETURNED', 'DRIVER_RETURNED_OVERRIDE'].includes(lastReturn.action)) {
+      throw new BadRequestException('No driver Back at Office record found to undo');
     }
     const overridePatch = (lastReturn.newValue ?? {}) as Record<string, unknown>;
     const sameTime = (v: unknown, at: Date | null) => {
@@ -4189,7 +4261,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (a.driverId) await tx.driver.update({ where: { id: a.driverId }, data: { status: 'ON_TRIP' } });
     });
     const clearedStages = Object.keys(clears);
-    const note = typeof comment === 'string' ? comment.trim().slice(0, 500) : '';
+    const note = reason;
     await this.audit.log({
       userId: actor.userId,
       username: actor.username,
@@ -4202,16 +4274,20 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         ...('driverNotedAt' in clears ? { driverNotedAt: a.driverNotedAt } : {}),
         overrideBy: lastReturn.username ?? null,
         overrideAt: lastReturn.createdAt ?? null,
+        returnedBy: lastReturn.username ?? null,
+        returnedAction: lastReturn.action,
       },
       newValue: {
         action: 'returned',
+        returnedAction: lastReturn.action,
         clearedStages,
         vehicleId: a.vehicleId ?? null,
         driverId: a.driverId ?? null,
         vehicleStatus: a.vehicleId ? 'IN_USE' : null,
         driverStatus: a.driverId ? 'ON_TRIP' : null,
         requestStatus: doc.status,
-        ...(note ? { comment: note } : {}),
+        reason: note,
+        comment: note,
       },
     });
     // §16.5 — remove the End Odometer card / tracked inputs so a stale End card
@@ -5956,7 +6032,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   ): Promise<{ until: Date; docNumber: string; requesterName: string }> {
     const tpl = await this.driverTemplates();
     if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 120) {
-      throw new BadRequestException('A requester wait must be 15 or 30 minutes');
+      throw new BadRequestException('A requester wait must be between 1 and 120 minutes');
     }
     const a = await this.prisma.carAssignment.findUnique({
       where: { requestId },
@@ -6160,6 +6236,70 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
     const cap = new Date(now.getTime() + 72 * 3600_000);
     if (eta > cap) throw new BadRequestException('ETA cannot be more than 72 hours ahead');
+    // B-C4: extending the ETA must not collide with the car/driver's next trip.
+    type NextClash = { id: string; docNumber: string; start: Date; end: Date };
+    let nextClash: NextClash | null = null;
+    if (typeof (this.prisma.carAssignment as { findMany?: unknown })?.findMany === 'function') {
+      const others = await this.prisma.carAssignment
+        .findMany({
+          where: {
+            id: { not: a.id },
+            releasedAt: null,
+            driverBackAtOfficeAt: null,
+            OR: [
+              { vehicleId: a.vehicleId },
+              ...(a.driverId ? [{ driverId: a.driverId }] : []),
+            ],
+            request: { status: 'IN_PROGRESS' },
+          },
+          select: {
+            id: true,
+            estimatedReturnAt: true,
+            requesterDelayUntil: true,
+            request: {
+              select: {
+                docNumber: true,
+                carRequest: { select: { startDate: true, endDate: true } },
+              },
+            },
+          },
+        })
+        .catch(() => [] as any[]);
+      for (const c of others) {
+        const cr = c.request?.carRequest;
+        if (!cr?.startDate || !cr?.endDate) continue;
+        const start = new Date(cr.startDate);
+        let end = new Date(cr.endDate);
+        for (const extra of [c.estimatedReturnAt, c.requesterDelayUntil]) {
+          const t = extra ? new Date(extra) : null;
+          if (t && !Number.isNaN(t.getTime()) && t > end) end = t;
+        }
+        if (start < eta && (end > now || start >= now)) {
+          nextClash = { id: c.id, docNumber: c.request?.docNumber ?? 'the next trip', start, end };
+          break;
+        }
+      }
+    }
+    if (nextClash) {
+      const adminIds = await this.permissions.usersWithPermissions(['cars.assign']).catch(() => [] as string[]);
+      if (adminIds.length) {
+        await this.prisma.notification
+          .createMany({
+            data: adminIds.map((userId) => ({
+              userId,
+              type: 'CAR_ETA_SET' as const,
+              title: fillTemplate(tpl.etaMovedTitle, { doc: a.request!.docNumber }),
+              body: `Requester asked to extend until ${fmtTime(eta)}, but the car/driver is booked next (${nextClash!.docNumber}). Adjust the next trip first.`,
+              link: `/requests/${a.request!.id}`,
+              requestId: a.request!.id,
+            })),
+          })
+          .catch(() => undefined);
+      }
+      throw new ConflictException(
+        `The return ETA would overlap the next trip (${nextClash.docNumber}) — Administration must adjust it first`,
+      );
+    }
     await this.prisma.carAssignment.update({ where: { id: a.id }, data: { estimatedReturnAt: eta } });
     await syncLegForAssignment(this.prisma, a.id, { changeType: 'REQUESTER_ETA' }).catch(() => undefined);
     const doc = a.request.docNumber;
@@ -6242,6 +6382,44 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }));
     }
     return cleanupDriverMessages(api, chatId, items, opts);
+  }
+
+  /** §16.4 — persist a record when an old bot prompt is archived in place. */
+  private async archiveBotPrompt(input: {
+    chatId: string;
+    messageId: number | string;
+    assignmentId?: string | null;
+    legStage?: string | null;
+    role?: string | null;
+    state?: string | null;
+    archivedVia?: string | null;
+  }): Promise<void> {
+    try {
+      const db = (this.prisma as any).carBotPromptArchive;
+      if (!db?.upsert) return;
+      const chatId = String(input.chatId);
+      const messageId = Number(input.messageId);
+      const role = String(input.role || 'BOT');
+      if (!chatId || !Number.isFinite(messageId)) return;
+      await db.upsert({
+        where: { chatId_messageId_role: { chatId, messageId, role } },
+        create: {
+          chatId,
+          messageId,
+          assignmentId: input.assignmentId ?? null,
+          legStage: input.legStage ?? null,
+          role,
+          state: input.state ?? null,
+          archivedVia: input.archivedVia ?? null,
+          note: 'old bot prompt archived in place (>48h)',
+        },
+        update: {
+          archivedVia: input.archivedVia ?? null,
+          state: input.state ?? null,
+          archivedAt: new Date(),
+        },
+      });
+    } catch { /* archive record is best-effort */ }
   }
 
   private async driverCleanupApi(): Promise<TelegramApiCall | null> {
@@ -6431,6 +6609,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private static readonly ODO_TTL_MS = 3 * 60 * 60_000;
   /** 🛣️ odometer capture armed for this chat: waiting for the photo, then the kilo. */
   private pendingOdo = new Map<string, OdoPending>();
+  /** 📸 one media album (media_group_id) is handled once per chat for 10 minutes. */
+  private seenMediaGroups = new Map<string, number>();
   /**
    * Hook wired by CarsModule: hand a photo that was just kept to the OCR reader.
    * Pure observer (shadow mode) — it never changes what gets recorded, and a

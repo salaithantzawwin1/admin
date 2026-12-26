@@ -1668,6 +1668,9 @@ model FerryTrip {
   correctedById  String?   @db.Uuid
   correctedAt    DateTime?
   correctionNote String?
+  /// B-F5: true when Administration created this row as a manual backfill
+  /// (survives later corrections; digest + CSV read this column).
+  isManual       Boolean   @default(false)
 
   /// the Administration card in the chat, when one was sent
   telegramMessageId String?
@@ -1791,6 +1794,25 @@ model CarDriverMessage {
   @@index([assignmentId, legStage, role])
   @@index([cleanupStatus, cleanupAttemptedAt])
   @@map("car_driver_messages")
+}
+
+/// Plan §16.4 — archived old bot prompts (>48h, edited in place to "—").
+model CarBotPromptArchive {
+  id           String   @id @default(uuid()) @db.Uuid
+  chatId       String
+  messageId    Int
+  assignmentId String?  @db.Uuid
+  legStage     String?
+  role         String
+  state        String?
+  archivedVia  String?
+  note         String?
+  archivedAt   DateTime @default(now())
+  createdAt    DateTime @default(now())
+
+  @@unique([chatId, messageId, role])
+  @@index([assignmentId, legStage])
+  @@map("car_bot_prompt_archive")
 }
 
 model CarAssignment {

@@ -123,7 +123,8 @@ export class FerryRemindersService {
       if (stalled.length) {
         // the card is held outside 07:00–19:00 Yangon; the driver reminder is not
         const hour = yangonNow().getUTCHours();
-        const quietHours = hour < 7 || hour > 18;
+        // B-F6: quiet hours 19:00–07:00 Yangon (18:00–18:59 is NOT quiet).
+        const quietHours = hour < 7 || hour >= 19;
 
         for (const trip of stalled) {
           if (!trip.driverNudgeAt) await this.nudgeDriver(trip);
@@ -291,7 +292,8 @@ export class FerryRemindersService {
         this.prisma.ferryTrip.findMany({
           // P3-4: a trip that started and returned today belongs to 🏁 Returned
           // only — listing it here as well made one trip read twice
-          where: { startedAt: { gte: dayStart, lte: now }, startOdoKm: { not: null }, status: { not: 'CLOSED' } },
+          // B-F3: only OPEN trips belong to Started; CLOSED is Returned, CANCELLED is Cancelled.
+          where: { startedAt: { gte: dayStart, lte: now }, startOdoKm: { not: null }, status: 'OPEN' },
           orderBy: { startedAt: 'asc' },
           include: { driver: { select: { name: true } }, vehicle: { select: { vehicleNo: true } } },
         }),
@@ -308,7 +310,8 @@ export class FerryRemindersService {
         this.prisma.ferryTrip.findMany({
           // a cancellation also stamps correctedAt/correctionNote — it belongs to
           // the ✖️ section only, never twice in the same digest
-          where: { correctedAt: { gte: dayStart, lte: now }, status: { not: 'CANCELLED' } },
+          // B-F5: manual backfills are not corrections (isManual survives edits).
+          where: { correctedAt: { gte: dayStart, lte: now }, status: { not: 'CANCELLED' }, isManual: false },
           orderBy: { correctedAt: 'asc' },
           include: { vehicle: { select: { vehicleNo: true } } },
         }),
@@ -320,7 +323,8 @@ export class FerryRemindersService {
       ]);
 
       const carriedOver = open.filter((t) => t.startedAt < dayStart).length;
-      if (!started.length && !returned.length && !carriedOver && !corrected.length && !cancelled.length) {
+      // B-F2: an OPEN trip opened today with no reading yet is still something to report.
+      if (!started.length && !returned.length && !open.length && !corrected.length && !cancelled.length) {
         this.logger.log('ferry digest: nothing to report — skipped');
         return;
       }

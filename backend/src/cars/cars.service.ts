@@ -21,6 +21,7 @@ import { findDriverClash } from './driver-clash.util';
 import { driverLiveAssignment } from './driver-live.util';
 import { getRequesterNoShowInfo } from './requester-noshow.util';
 import { hasOpenFerryTrip } from './ferry-availability.util';
+import { lastVehicleReading } from './vehicle-reading.util';
 import { pruneOrphanSharedGroups, renormalizeVehicleStatuses } from './janitor.util';
 import { OdometerCaptureService, SAME_PHOTO_REASON } from './odometer-capture.service';
 import { isCarRejectedPhotoEvidence } from './odometer-files';
@@ -457,8 +458,8 @@ export class CarsService {
     (car as typeof car & { canManagerAck?: boolean }).canManagerAck =
       !car.managerAckAt && (isSystemAdmin || ackByPermission || ackManagers.includes(actor.userId));
 
-    // Server verdict for the accidental "Override Back" undo button: only an
-    // Administration override, still-open request, no return odometer, live row.
+    // Server verdict for the Undo Back at Office button (AD-3): a driver Back
+    // or an Administration override, still-open request, no return odometer, live row.
     let lastReturnAudit: { action: string } | null = null;
     try {
       if (typeof (this.prisma.auditLog as { findFirst?: unknown })?.findFirst === 'function') {
@@ -478,7 +479,7 @@ export class CarsService {
       !!car.assignment.driverBackAtOfficeAt &&
       car.assignment.endOdoKm == null &&
       car.assignment.endOdoAt == null &&
-      lastReturnAudit?.action === 'DRIVER_RETURNED_OVERRIDE';
+      (lastReturnAudit?.action === 'DRIVER_RETURNED' || lastReturnAudit?.action === 'DRIVER_RETURNED_OVERRIDE');
     (car as typeof car & { canUndoBackAtOffice?: boolean }).canUndoBackAtOffice = undoable;
 
     // Driver-reported no-show history + open state for the Car Panel actions.
@@ -1762,16 +1763,15 @@ export class CarsService {
       // return that happened AFTER this trip. Anchor = this trip's planned start,
       // falling back to when it was assigned.
       const tripStart = a.carRequest?.startDate ?? a.assignedAt ?? new Date();
-      const lastReturn = await this.prisma.carAssignment.findFirst({
-        where: {
-          vehicleId: a.vehicleId,
-          id: { not: assignmentId },
-          endOdoKm: { not: null },
-          endOdoAt: { lt: tripStart },
-        },
-        orderBy: { endOdoAt: 'desc' },
-        select: { endOdoKm: true, endOdoAt: true },
+      // B-C6: one rule for the previous reading — assignment returns, closed
+      // ferry trips and panel car_trips all count.
+      const reading = await lastVehicleReading(this.prisma, a.vehicleId, {
+        excludeAssignmentId: assignmentId,
+        before: tripStart,
       });
+      const lastReturn = reading
+        ? { endOdoKm: reading.km, endOdoAt: reading.at.getTime() === 0 ? null : reading.at }
+        : null;
       if (lastReturn?.endOdoKm != null && km < lastReturn.endOdoKm) {
         const on = lastReturn.endOdoAt ? lastReturn.endOdoAt.toISOString().slice(0, 10) : 'an earlier trip';
         const reason = `Departure reading (${km.toLocaleString()} km) is below the last recorded return of ${a.vehicle.vehicleNo} (${lastReturn.endOdoKm.toLocaleString()} km on ${on}) — check the number, or correct that earlier entry first`;

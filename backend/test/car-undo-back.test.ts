@@ -1,5 +1,6 @@
 /**
- * Undo an accidental Administration "Override Back at Office" (CAR-202612-0082).
+ * AD-3 / Q10: Admin undo of Driver Back at Office (and override Back), with a
+ * mandatory reason + audit.
  *
  * Mock Prisma, REAL TelegramService.undoBackAtOffice + controller metadata.
  *
@@ -159,6 +160,9 @@ async function main() {
     assert.strictEqual(a.newValue.vehicleStatus, 'IN_USE');
     assert.strictEqual(a.newValue.driverStatus, 'ON_TRIP');
     assert.strictEqual(a.newValue.comment, 'clicked Override Back by mistake');
+    assert.strictEqual(a.newValue.reason, 'clicked Override Back by mistake');
+    assert.strictEqual(a.newValue.returnedAction, 'DRIVER_RETURNED_OVERRIDE');
+    assert.ok(a.oldValue.returnedBy, 'audit names who recorded Back at Office');
 
     assert.ok(h.published.some((p) => p.topic === 'assignment.updated' && p.payload.requestId === REQ));
     assert.ok(h.published.some((p) => p.topic === 'request.updated' && p.payload.requestId === REQ));
@@ -185,8 +189,9 @@ async function main() {
         },
       },
     });
-    const res = await h.svc.undoBackAtOffice(REQ, ACTOR);
+    const res = await h.svc.undoBackAtOffice(REQ, ACTOR, 'driver Back tapped by mistake');
     assert.deepStrictEqual(res.clearedStages.sort(), ['driverArrivedAt', 'driverBackAtOfficeAt', 'driverNotedAt']);
+    assert.strictEqual(h.audits[0].newValue.reason, 'driver Back tapped by mistake');
     const assignmentWrite = h.writes.find((w) => w.table === 'carAssignment');
     assert.deepStrictEqual(assignmentWrite!.args.data, {
       driverBackAtOfficeAt: null,
@@ -248,16 +253,10 @@ async function main() {
         match: /trip is already closed/,
       },
       {
-        name: 'normal driver Back tap (not an override)',
-        built: () => build({ lastReturn: { action: 'DRIVER_RETURNED', username: 'U Kyaw', createdAt: BACK_AT, newValue: {} } }),
-        status: 400,
-        match: /Only an Administration Override Back at Office can be undone/,
-      },
-      {
         name: 'no return audit row',
         built: () => build({ lastReturn: null }),
         status: 400,
-        match: /Only an Administration Override Back at Office can be undone/,
+        match: /No driver Back at Office record found to undo/,
       },
       {
         name: 'vehicle or driver now on another live trip',
@@ -268,13 +267,36 @@ async function main() {
     ];
     for (const c of cases) {
       const h = c.built();
-      const got = await codeOf(() => h.svc.undoBackAtOffice(REQ, ACTOR));
+      const got = await codeOf(() => h.svc.undoBackAtOffice(REQ, ACTOR, 'admin reason'));
       assert.ok(got, `${c.name}: must be refused`);
       assert.strictEqual(got!.status, c.status, `${c.name}: status`);
       assert.match(String(got!.message), c.match, `${c.name}: message`);
       assert.strictEqual(h.writes.length, 0, `${c.name}: no writes`);
       assert.strictEqual(h.audits.length, 0, `${c.name}: no audit`);
       assert.strictEqual(h.published.length, 0, `${c.name}: no events`);
+    }
+  });
+
+  await test('driver Back at Office (not an override) can be undone by Admin with a reason', async () => {
+    const h = build({ lastReturn: { action: 'DRIVER_RETURNED', username: 'U Kyaw', createdAt: BACK_AT, newValue: {} } });
+    const res = await h.svc.undoBackAtOffice(REQ, ACTOR, '  driver tapped Back by mistake  ');
+    assert.strictEqual(res.success, true);
+    assert.strictEqual(h.audits.length, 1);
+    assert.strictEqual(h.audits[0].oldValue.returnedAction, 'DRIVER_RETURNED');
+    assert.strictEqual(h.audits[0].oldValue.returnedBy, 'U Kyaw');
+    assert.strictEqual(h.audits[0].newValue.reason, 'driver tapped Back by mistake');
+  });
+
+  await test('a reason is mandatory (missing/blank refused, no writes, no audit)', async () => {
+    for (const reason of [undefined, '', '   ']) {
+      const h = build();
+      const got = await codeOf(() => h.svc.undoBackAtOffice(REQ, ACTOR, reason as any));
+      assert.ok(got);
+      assert.strictEqual(got!.status, 400);
+      assert.match(String(got!.message), /reason is required/);
+      assert.strictEqual(h.writes.length, 0);
+      assert.strictEqual(h.audits.length, 0);
+      assert.strictEqual(h.published.length, 0);
     }
   });
 
@@ -290,7 +312,9 @@ async function main() {
     assert.ok(panel.includes('canUndoBackAtOffice'), 'panel reads the server verdict');
     assert.ok(panel.includes('Undo Back at Office'), 'button + confirmation label exist');
     assert.ok(panel.includes('/undo-back'), 'calls the undo endpoint');
-    assert.ok(panel.includes('Back at Office override undone'), 'trip log renders the undo audit row');
+    assert.ok(panel.includes('Back at Office undone'), 'trip log renders the undo audit row');
+    assert.ok(panel.includes('reason: note.trim()'), 'panel sends the mandatory reason');
+    assert.ok(panel.includes('A reason is required'), 'panel blocks an empty reason');
     assert.ok(panel.includes('{action && (') && !panel.includes('{!at && action && ('), 'an action button stays visible next to an existing stamp (Undo Back)');
   });
 

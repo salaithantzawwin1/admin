@@ -135,6 +135,7 @@ function world(overrides: { trips?: Record<string, any>[]; users?: any[]; driver
     correctedAt: null,
     correctionNote: null,
     updatedAt: ago(MIN),
+    isManual: false,
     ...t,
   }));
 
