@@ -163,8 +163,9 @@ async function main() {
     const res = await svc.captureOdometer(ASSIGNMENT_ID, { stage: 'READY', km: 235554 }, undefined, ACTOR);
     assert.strictEqual(res.startOdoKm, 235554);
     const where = findFirstCalls[0]?.where;
-    assert.ok(where?.endOdoAt?.lt instanceof Date, 'guard filters earlier returns only');
-    assert.strictEqual(where.endOdoAt.lt.toISOString(), tripStart.toISOString());
+    const beforeBranch = (where?.OR || []).find((b: any) => b.endOdoAt?.lt) ?? where;
+    assert.ok(beforeBranch?.endOdoAt?.lt instanceof Date, 'guard filters earlier returns only');
+    assert.strictEqual(beforeBranch.endOdoAt.lt.toISOString(), tripStart.toISOString());
   });
 
   await test('captureOdometer: saving READY in AMS stamps Ready (no separate override)', async () => {

@@ -1612,11 +1612,13 @@ export class TripRemindersService {
           releasedAt: null,
           driverBackAtOfficeAt: null,
           // B-C5: effective end = latest of planned end, driver ⏰ ETA and the
-          // requester's short delay — any of them still in the future is not overdue.
-          OR: [
-            { request: { carRequest: { endDate: { lt: now } } }, estimatedReturnAt: null, requesterDelayUntil: null },
-            { estimatedReturnAt: { lt: now } },
-            { requesterDelayUntil: { lt: now } },
+          // requester's short delay. Overdue only when ALL three are past (or
+          // absent), so a future ETA/delay can never be reported as overdue with
+          // a negative duration.
+          request: { carRequest: { endDate: { lt: now } } },
+          AND: [
+            { OR: [{ estimatedReturnAt: null }, { estimatedReturnAt: { lt: now } }] },
+            { OR: [{ requesterDelayUntil: null }, { requesterDelayUntil: { lt: now } }] },
           ],
         },
         include: {

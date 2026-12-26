@@ -358,10 +358,12 @@ async function main() {
     const t = escalation([]);
     await t.svc.escalateOverdueRunning();
     const { where, include } = t.args();
-    assert.strictEqual(where.OR.length, 2);
-    assert.ok(where.OR[0].request.carRequest.endDate.lt instanceof Date, 'planned end in the past');
-    assert.strictEqual(where.OR[0].estimatedReturnAt, null, 'no ETA reported');
-    assert.ok(where.OR[1].estimatedReturnAt.lt instanceof Date, 'an expired ETA is overdue too');
+    assert.ok(where.request.carRequest.endDate.lt instanceof Date, 'planned end in the past');
+    assert.strictEqual(where.AND.length, 2, 'ETA and requester delay are separate effective-end checks');
+    assert.ok(where.AND[0].OR.some((w: any) => w.estimatedReturnAt === null), 'no ETA reported');
+    assert.ok(where.AND[0].OR.some((w: any) => w.estimatedReturnAt?.lt instanceof Date), 'an expired ETA is overdue too');
+    assert.ok(where.AND[1].OR.some((w: any) => w.requesterDelayUntil === null), 'no requester delay');
+    assert.ok(where.AND[1].OR.some((w: any) => w.requesterDelayUntil?.lt instanceof Date), 'an expired requester delay counts too');
     assert.deepStrictEqual(include.trip, { select: { status: true } },
       'held rows must be distinguishable from STARTED');
   });

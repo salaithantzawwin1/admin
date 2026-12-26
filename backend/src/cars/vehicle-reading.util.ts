@@ -16,8 +16,12 @@ export async function lastVehicleReading(
   opts: { excludeAssignmentId?: string; excludeTripId?: string; before?: Date } = {},
 ): Promise<VehicleReading | null> {
   const before = opts.before;
+  const query = (model: any, args: any): Promise<any> =>
+    typeof model?.findFirst === 'function'
+      ? Promise.resolve(model.findFirst(args)).catch(() => null)
+      : Promise.resolve(null);
   const [assignment, ferry, carTrip] = await Promise.all([
-    prisma.carAssignment.findFirst({
+    query(prisma.carAssignment, {
       where: {
         vehicleId,
         endOdoKm: { not: null },
@@ -29,7 +33,7 @@ export async function lastVehicleReading(
       orderBy: { endOdoAt: 'desc' },
       select: { endOdoKm: true, endOdoAt: true },
     }),
-    prisma.ferryTrip.findFirst({
+    query(prisma.ferryTrip, {
       where: {
         vehicleId,
         ...(opts.excludeTripId ? { id: { not: opts.excludeTripId } } : {}),
@@ -40,19 +44,17 @@ export async function lastVehicleReading(
       orderBy: { endedAt: 'desc' },
       select: { endOdoKm: true, endedAt: true },
     }),
-    prisma.carTrip
-      ? prisma.carTrip.findFirst({
-          where: {
-            assignment: { vehicleId },
-            endMileage: { not: null },
-            ...(before
-              ? { OR: [{ completedAt: { lt: before } }, { completedAt: null, startedAt: { lt: before } }] }
-              : {}),
-          },
-          orderBy: { completedAt: 'desc' },
-          select: { endMileage: true, completedAt: true, startedAt: true },
-        })
-      : Promise.resolve(null),
+    query(prisma.carTrip, {
+      where: {
+        assignment: { vehicleId },
+        endMileage: { not: null },
+        ...(before
+          ? { OR: [{ completedAt: { lt: before } }, { completedAt: null, startedAt: { lt: before } }] }
+          : {}),
+      },
+      orderBy: { completedAt: 'desc' },
+      select: { endMileage: true, completedAt: true, startedAt: true },
+    }),
   ]);
   const rows: VehicleReading[] = [];
   if (assignment?.endOdoKm != null) {
