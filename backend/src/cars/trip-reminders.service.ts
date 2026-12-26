@@ -24,7 +24,7 @@ const REMINDER_TYPE = 'REMINDER' as never; // existing NotificationType enum val
 const STALE_AFTER_MS = 2 * 3600 * 1000;
 
 /** H5 — waiting handover/replacement are Administration decisions; the janitor must not touch them. */
-const WAITING_JANITOR_SKIP = new Set<string>(['WAITING_HANDOVER', 'WAITING_REPLACEMENT']);
+const isWaitingJanitorStatus = (status?: string | null) => status === 'WAITING_HANDOVER' || status === 'WAITING_REPLACEMENT';
 
 /** An armed Ready capture that never completes waits this long before Admin is told. */
 const KILO_STALL_AFTER_MS = 60 * 60 * 1000;
@@ -432,19 +432,15 @@ export class TripRemindersService {
       },        include: {
         vehicle: { select: { vehicleNo: true } },
         driver: { select: { name: true } },
-        trip: { select: { status: true } },
         activeLeg: { select: { status: true } },
         request: { select: { docNumber: true, requesterId: true, carRequest: { select: { endDate: true, sharedTripId: true } } } },
       },
     });
 
     for (const a of stuck) {
-      // H5 — never release/complete a waiting handover or replacement row. The
-      // query already excludes non-NOT_STARTED trips; the active leg check closes
-      // the gap for a waiting leg whose mirror row is missing or stale.
-      if (WAITING_JANITOR_SKIP.has(String(a.trip?.status ?? '')) || WAITING_JANITOR_SKIP.has(String(a.activeLeg?.status ?? ''))) {
-        continue;
-      }
+      // H5 — a waiting leg is an Administration decision, even when its trip
+      // mirror is missing or still NOT_STARTED (the query excludes waiting trips).
+      if (isWaitingJanitorStatus(a.activeLeg?.status)) continue;
       // The sweep can be looking at a dead row while the SAME car or driver has
       // already been handed to the next trip. Writing AVAILABLE there made the
       // fleet show an in-use car as free; the janitor now only frees what nobody
@@ -917,9 +913,8 @@ export class TripRemindersService {
       for (const r of stale) {
         // H5 — a request waiting for handover/replacement is an Administration
         // decision, even if its document status was moved back to APPROVED.
-        const waitingTrip = r.carRequest?.assignment?.trip?.status;
-        const waitingLeg = r.carRequest?.assignment?.activeLeg?.status;
-        if (WAITING_JANITOR_SKIP.has(String(waitingTrip ?? '')) || WAITING_JANITOR_SKIP.has(String(waitingLeg ?? ''))) continue;
+        const assignment = r.carRequest?.assignment;
+        if (isWaitingJanitorStatus(assignment?.trip?.status) || isWaitingJanitorStatus(assignment?.activeLeg?.status)) continue;
         // an APPROVED request with a LIVE assignment belongs to the Back-at-Office
         // flow, not this one — skip it (defensive re-check inside the loop)
         if (r.status === 'APPROVED') {

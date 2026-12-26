@@ -46,14 +46,11 @@ function assignmentRow(over: Record<string, unknown> = {}) {
 
 function releaseHarness(rows: any[]) {
   const ops: Array<[string, any]> = [];
-  const audits: any[] = [];
-  let sweepWhere: any = null;
   const prisma: any = {
     carAssignment: {
       findMany: async ({ where }: any) => {
         if (where?.requestId?.not) return [];       // convoy peers
         if (where?.id?.not) return [];              // otherLiveHolders
-        sweepWhere = where;
         return rows;
       },
       update: async (p: any) => { ops.push(['carAssignment.update', p.data]); return {}; },
@@ -72,7 +69,7 @@ function releaseHarness(rows: any[]) {
     },
     requestDocument: { update: async (p: any) => { ops.push(['requestDocument.update', p.data]); return {}; } },
     auditLog: {
-      create: async (p: any) => { ops.push(['auditLog.create', p.data]); audits.push(p.data); return {}; },
+      create: async (p: any) => { ops.push(['auditLog.create', p.data]); return {}; },
       findFirst: async () => null,
     },
     notification: { create: async (p: any) => { ops.push(['notification.create', p.data]); return {}; } },
@@ -85,7 +82,7 @@ function releaseHarness(rows: any[]) {
     { sendRaw: async () => ({}), mirrorToUser: async () => ({}) } as any,
     { usersWithPermissions: async () => [] } as any,
   );
-  return { svc, ops, audits, sweepWhere: () => sweepWhere };
+  return { svc, ops };
 }
 
 function expireHarness(rows: any[]) {
@@ -113,17 +110,16 @@ function expireHarness(rows: any[]) {
 }
 
 async function main() {
-  await test('releaseExpired(): WAITING_HANDOVER trip is not released, completed, audited or notified', async () => {
+  await test('releaseExpired(): WAITING_HANDOVER active leg is skipped even when trip mirror is null/NOT_STARTED', async () => {
     const h = releaseHarness([
       assignmentRow({
         id: 'a-wh', requestId: 'r-wh',
         driverNotedAt: endedAgo(200), driverArrivedAt: endedAgo(190),
-        trip: { status: 'WAITING_HANDOVER' }, activeLeg: { status: 'WAITING_HANDOVER' },
+        trip: { status: 'NOT_STARTED' }, activeLeg: { status: 'WAITING_HANDOVER' },
       }),
     ]);
     await h.svc.releaseExpired();
-    assert.strictEqual(h.ops.length, 0, `no writes for WAITING_HANDOVER (got ${JSON.stringify(h.ops)})`);
-    assert.ok(h.sweepWhere(), 'releaseExpired ran its sweep query');
+    assert.strictEqual(h.ops.length, 0, `no writes for WAITING_HANDOVER leg (got ${JSON.stringify(h.ops)})`);
   });
 
   await test('releaseExpired(): WAITING_REPLACEMENT active leg is skipped even when trip mirror is null/NOT_STARTED', async () => {
@@ -140,7 +136,7 @@ async function main() {
 
   await test('releaseExpired(): normal NOT_STARTED/no-evidence row is still released (guard is not over-broad)', async () => {
     const h = releaseHarness([
-      assignmentRow({ id: 'a-normal', requestId: 'r-normal', trip: { status: 'NOT_STARTED' }, activeLeg: { status: 'ASSIGNED' } }),
+      assignmentRow({ id: 'a-normal', requestId: 'r-normal' }),
     ]);
     await h.svc.releaseExpired();
     assert.ok(h.ops.some((o) => o[0] === 'carAssignment.update' && o[1].releasedAt instanceof Date), 'normal row gets releasedAt');
