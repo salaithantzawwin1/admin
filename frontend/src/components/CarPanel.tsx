@@ -1982,6 +1982,14 @@ export function CarPanel({
           noteRequired
           notePlaceholder="What happened? (required)"
           onConfirm={async (note) => {
+            const endOdoText = issueForm.endOdoKm.trim();
+            const hasPhoto = !!issueForm.file;
+            if (endOdoText && !hasPhoto) throw new Error('Attach the odometer photo for the end odometer.');
+            if (!endOdoText && hasPhoto) throw new Error('Enter the car A end odometer with its photo.');
+            if (endOdoText) {
+              const km = Number(endOdoText);
+              if (!Number.isInteger(km) || km < 0) throw new Error('Enter the car A end odometer as whole kilometres.');
+            }
             const fd = new FormData();
             fd.append('reason', note.trim());
             if (issueForm.location.trim()) fd.append('location', issueForm.location.trim());
@@ -2033,7 +2041,7 @@ export function CarPanel({
                 onChange={(e) => setIssueForm({ ...issueForm, file: e.target.files?.[0] ?? null })}
                 className="block w-full text-xs text-gray-600 file:mr-2 file:rounded file:border-0 file:bg-gray-100 file:px-2 file:py-1 file:text-xs file:text-gray-700"
               />
-              <p className="mt-1 text-[11px] text-gray-400">Location is optional. The end odometer and odometer photo must be entered together.</p>
+              <p className="mt-1 text-[11px] text-gray-400">Location is optional. If you enter the end odometer, the odometer photo is required (enter them together).</p>
             </div>
           </div>
         </ConfirmDialog>

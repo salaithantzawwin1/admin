@@ -457,6 +457,8 @@ function buildReplacementMock() {
     const panel = fs.readFileSync(path.join(feBase, 'components', 'CarPanel.tsx'), 'utf8');
     assert.ok(panel.includes('Waiting replacement') && panel.includes('/report-issue') && panel.includes('/assign-replacement') && panel.includes('Assign replacement') && panel.includes('Report issue'), 'CarPanel flow controls wired');
     assert.ok(panel.includes('car-issue-location') && panel.includes('car-issue-end-odo') && panel.includes('car-issue-photo') && panel.includes('FormData'), 'CarPanel issue location/photo/end odometer form wired');
+    assert.ok(panel.includes('If you enter the end odometer, the odometer photo is required'), 'CarPanel hint states photo is required with end odometer');
+    assert.ok(panel.includes('Attach the odometer photo for the end odometer') && panel.includes('Enter the car A end odometer with its photo') && panel.includes('whole kilometres'), 'CarPanel client validation matches server end odometer/photo rules');
     const tg = fs.readFileSync(path.join(beBase, 'src', 'telegram', 'telegram.service.ts'), 'utf8');
     assert.ok(tg.includes("action === 'issue'") && tg.includes('callback_data: `issue:${assignmentId}`') && tg.includes('issueRef'), 'Telegram Report Issue button/callback wired');
     assert.ok(tg.includes('pendingIssue') && tg.includes('handleIssuePhoto') && tg.includes('handleIssueText') && tg.includes('endOdoKm'), 'Telegram Report Issue location/photo/End Odometer flow wired');
