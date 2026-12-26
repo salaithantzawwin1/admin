@@ -449,12 +449,12 @@ async function main() {
       assert.ok(dto.includes(k + '?:'), 'DTO field: ' + k);
       const field = settings.indexOf("['" + k + "',");
       assert.ok(field > groupIdx, 'Settings field under Requester & trip notifications: ' + k);
-      assert.ok(tg.includes(k) || reminders.includes(k), 'service uses key: ' + k);
     }
-    for (const k of ['requestT30Title', 'requestT30Body']) assert.ok(tg.includes('tpl.' + k), 'TelegramService reads ' + k);
-    for (const k of ['requesterOverdueTitle', 'requesterOverdueBody']) assert.ok(reminders.includes(k) && tg.includes('tpl.' + k), 'reminder wiring uses ' + k);
-    for (const k of ['waitCapReachedText', 'adminWaitCapTitle', 'adminWaitCapBody', 'adminWaitCapButton', 'adminWaitReasonPrompt', 'adminWaitExtendedText']) {
+    for (const k of keys) {
       assert.ok(tg.includes('tpl.' + k), 'TelegramService reads ' + k);
+      if (k.startsWith('requestT30') || k.startsWith('requesterOverdue')) {
+        assert.ok(reminders.includes('ntpl.' + k), 'trip-reminders reads ' + k);
+      }
     }
   });
 

@@ -374,10 +374,10 @@ const sentTo = (calls: Row[]) => calls.filter((c) => c.method === 'sendMessage' 
       assert.strictEqual(k in (stripDefaultDriverTemplates({ [k]: defaults[k] } as Row) as Row), false, 'default stripped: ' + k);
       assert.ok(dto.includes(k + '?:'), 'DTO field: ' + k);
       assert.ok(settings.includes("['" + k + "',"), 'Settings field: ' + k);
-      assert.ok(tg.includes(k) || reminders.includes(k), 'service uses: ' + k);
+      assert.ok(tg.includes('tpl.' + k), 'TelegramService reads: ' + k);
     }
-    for (const k of ['waitCapReachedText', 'adminWaitCapTitle', 'adminWaitCapBody', 'adminWaitCapButton', 'adminWaitReasonPrompt', 'adminWaitExtendedText']) {
-      assert.ok(tg.includes('tpl.' + k), 'TelegramService reads ' + k);
+    for (const k of ['requestT30Title', 'requestT30Body', 'requesterOverdueTitle', 'requesterOverdueBody']) {
+      assert.ok(reminders.includes('ntpl.' + k), 'trip-reminders reads: ' + k);
     }
   });
 
