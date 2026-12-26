@@ -1560,6 +1560,7 @@ model Vehicle {
   documents        VehicleDocument[]
   photos           VehiclePhoto[]
   odometerGapNotes OdometerGapNote[]
+  maintenanceAsset Asset?                   @relation("VehicleMaintenanceAsset")
 
   @@map("vehicles")
 }
@@ -2156,6 +2157,8 @@ model Custodian {
 model Asset {
   id           String    @id @default(uuid()) @db.Uuid
   assetCode    String    @unique // e.g. AST-COP-001
+  /// P5 fleet link: the vehicle this asset is the maintenance history for (VEH-<vehicleNo>)
+  vehicleId    String?   @unique @db.Uuid
   name         String
   categoryId   String?   @db.Uuid
   brand        String?
@@ -2221,6 +2224,7 @@ model Asset {
   location     Location?             @relation(fields: [locationId], references: [id])
   supplier     Supplier?             @relation("AssetSupplier", fields: [supplierId], references: [id], onDelete: SetNull)
   purchaseOrderItem PurchaseOrderItem? @relation("AssetPoItem", fields: [purchaseOrderItemId], references: [id], onDelete: SetNull)
+  vehicle      Vehicle?              @relation("VehicleMaintenanceAsset", fields: [vehicleId], references: [id], onDelete: SetNull)
 
   @@index([supplierId])
   @@index([purchaseOrderItemId])

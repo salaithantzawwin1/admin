@@ -3817,6 +3817,7 @@ export class CarsService {
         asset = await tx.asset.create({
           data: {
             assetCode,
+            vehicleId: oldVehicleId,
             name: `Fleet vehicle ${oldVehicleNo}${oldVehicle?.brandModel ? ` — ${oldVehicle.brandModel}` : ''}`,
             brand: oldVehicle?.brandModel ?? null,
             status: 'MAINTENANCE',
@@ -3824,7 +3825,7 @@ export class CarsService {
           },
         });
       } else {
-        await tx.asset.update({ where: { id: asset.id }, data: { status: 'MAINTENANCE' } });
+        await tx.asset.update({ where: { id: asset.id }, data: { status: 'MAINTENANCE', vehicleId: oldVehicleId } });
       }
       maintenanceAssetCode = asset.assetCode;
       await tx.maintenanceRecord.create({

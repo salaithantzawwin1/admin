@@ -23,7 +23,7 @@ function test(name: string, fn: () => void | Promise<void>) {
     .then(fn)
     .then(() => {
       passed++;
-      console.log(`  ✓ ${name}`);
+  console.log(`  ✓ ${name}`);
     })
     .catch((e: unknown) => {
       failures.push(`${name}: ${e instanceof Error ? e.message : String(e)}`);
@@ -36,9 +36,13 @@ const ACTOR = { userId: 'u-1', username: 'admin1' };
 /** In-memory spy: one asset, one vendor, records, schedules and the ledger. */
 function makeEnv() {
   const assets = new Map<string, any>([
-    ['a-1', { id: 'a-1', assetCode: 'AST-AC-2611-0001', name: 'Aircon — Meeting room' }],
+    ['a-1', { id: 'a-1', assetCode: 'AST-AC-2611-0001', name: 'Aircon — Meeting room', status: 'ACTIVE' }],
   ]);
   const vendors = new Map<string, any>([['v-1', { id: 'v-1', name: 'Cool Air Services' }]]);
+  const vehicles = new Map<string, any>([
+    ['veh-1', { id: 'veh-1', vehicleNo: 'V1', status: 'UNDER_MAINTENANCE' }],
+  ]);
+  const assetMovements: any[] = [];
   const records = new Map<string, any>();
   const schedules = new Map<string, any>();
   const costs: any[] = [];
@@ -49,7 +53,35 @@ function makeEnv() {
   let nseq = 0;
 
   const prisma: any = {
-    asset: { findUnique: async ({ where }: any) => assets.get(where.id) ?? null },
+    asset: {
+      findUnique: async ({ where }: any) => assets.get(where.id) ?? null,
+      update: async ({ where, data }: any) => {
+        const row = assets.get(where.id);
+        if (!row) throw new Error('Asset not found');
+        for (const [k, v] of Object.entries(data)) if (v !== undefined) row[k] = v;
+        return { ...row };
+      },
+    },
+    assetMovement: {
+      create: async ({ data }: any) => {
+        const row = { id: `am-${assetMovements.length + 1}`, ...data };
+        assetMovements.push(row);
+        return row;
+      },
+    },
+    vehicle: {
+      findUnique: async ({ where }: any) => {
+        if (where.id) return vehicles.get(where.id) ?? null;
+        if (where.vehicleNo) return [...vehicles.values()].find((v) => v.vehicleNo === where.vehicleNo) ?? null;
+        return null;
+      },
+      update: async ({ where, data }: any) => {
+        const row = vehicles.get(where.id);
+        if (!row) throw new Error('Vehicle not found');
+        for (const [k, v] of Object.entries(data)) if (v !== undefined) row[k] = v;
+        return { ...row };
+      },
+    },
     supplier: { findUnique: async ({ where }: any) => vendors.get(where.id) ?? null },
     maintenanceRecord: {
       create: async ({ data }: any) => {
@@ -71,7 +103,11 @@ function makeEnv() {
         let list = [...records.values()];
         if (where?.assetId) list = list.filter((r) => r.assetId === where.assetId);
         if (where?.type) list = list.filter((r) => r.type === where.type);
-        if (where?.status) list = list.filter((r) => r.status === where.status);
+        if (where?.status) {
+          const st = where.status;
+          if (typeof st === 'string') list = list.filter((r) => r.status === st);
+          else if (Array.isArray(st?.in)) list = list.filter((r) => st.in.includes(r.status));
+        }
         if (where?.date?.gte && where?.date?.lt) list = list.filter((r) => r.date >= where.date.gte && r.date < where.date.lt);
         if (where?.costParts != null) list = list.filter((r) => Number(r.costParts) === Number(where.costParts));
         if (where?.costLabor != null) list = list.filter((r) => Number(r.costLabor) === Number(where.costLabor));
@@ -145,7 +181,7 @@ function makeEnv() {
 
   const audit = { log: async (e: any) => { audits.push(e); } };
   const numbering = { next: async (prefix: string) => `${prefix}-2611-${String(++nseq).padStart(4, '0')}` };
-  return { prisma, audit, numbering, assets, vendors, records, schedules, costs, audits };
+  return { prisma, audit, numbering, assets, vendors, vehicles, assetMovements, records, schedules, costs, audits };
 }
 
 const { MaintenanceService } = require('../src/maintenance/maintenance.service');
@@ -307,6 +343,75 @@ async function main() {
     await assert.rejects(() => svc.createSchedule({ assetId: 'a-1', title: 'x' }, ACTOR), /Interval/);
     await assert.rejects(() => svc.createSchedule({ assetId: 'a-1', title: 'x', intervalMonths: 0 }, ACTOR), /Interval/);
     await assert.rejects(() => svc.createSchedule({ assetId: 'nope', title: 'x', intervalMonths: 6 }, ACTOR), /Unknown asset/);
+  });
+
+  console.log('\n== P5 vehicle ↔ maintenance asset link ==');
+
+  await test('completing the last open maintenance record releases the linked vehicle to AVAILABLE', async () => {
+    const { svc, env } = makeSvc();
+    env.assets.set('a-1', { ...env.assets.get('a-1'), status: 'ACTIVE', vehicleId: 'veh-1', assetCode: 'VEH-V1' });
+    env.vehicles.get('veh-1').status = 'AVAILABLE';
+    const rec = await svc.create({ assetId: 'a-1', type: 'CORRECTIVE', status: 'OPEN', problem: 'Brake fault', workDone: 'Inspect brake' }, ACTOR);
+    assert.strictEqual(env.vehicles.get('veh-1').status, 'UNDER_MAINTENANCE', 'open record marks linked vehicle under maintenance');
+    assert.strictEqual(env.assets.get('a-1').status, 'MAINTENANCE');
+
+    await svc.update(rec.id, { status: 'COMPLETED', note: 'Brake fixed' }, ACTOR);
+    assert.strictEqual(env.vehicles.get('veh-1').status, 'AVAILABLE', 'completed record releases the car');
+    assert.strictEqual(env.assets.get('a-1').status, 'ACTIVE');
+    assert.ok(env.assetMovements.some((m) => m.type === 'RESTORE' && /completed/.test(m.note)));
+    const audit = env.audits.find((a) => a.action === 'VEHICLE_RELEASED_FROM_MAINTENANCE');
+    assert.ok(audit, 'release is audited');
+    assert.strictEqual(audit.recordId, 'veh-1');
+    assert.deepStrictEqual(audit.oldValue, { status: 'UNDER_MAINTENANCE' });
+    assert.strictEqual(audit.newValue.status, 'AVAILABLE');
+    assert.strictEqual(audit.newValue.assetCode, 'VEH-V1');
+    assert.strictEqual(audit.newValue.maintenanceCode, rec.code);
+  });
+
+  await test('another open record on the same asset keeps the vehicle UNDER_MAINTENANCE', async () => {
+    const { svc, env } = makeSvc();
+    env.assets.set('a-1', { ...env.assets.get('a-1'), status: 'MAINTENANCE', vehicleId: 'veh-1', assetCode: 'VEH-V1' });
+    const first = await svc.create({ assetId: 'a-1', status: 'OPEN', problem: 'Tyre' }, ACTOR);
+    const second = await svc.create({ assetId: 'a-1', status: 'OPEN', problem: 'Clutch' }, ACTOR);
+    await svc.update(first.id, { status: 'COMPLETED' }, ACTOR);
+    assert.strictEqual(env.vehicles.get('veh-1').status, 'UNDER_MAINTENANCE', 'second open job still holds the car');
+    assert.strictEqual(env.assets.get('a-1').status, 'MAINTENANCE');
+    await svc.update(second.id, { status: 'CANCELLED' }, ACTOR);
+    assert.strictEqual(env.vehicles.get('veh-1').status, 'AVAILABLE', 'cancelling the last open job releases the car');
+    assert.strictEqual(env.assets.get('a-1').status, 'ACTIVE');
+  });
+
+  await test('cancelling the only open record also releases the linked vehicle', async () => {
+    const { svc, env } = makeSvc();
+    env.assets.set('a-1', { ...env.assets.get('a-1'), status: 'MAINTENANCE', vehicleId: 'veh-1', assetCode: 'VEH-V1' });
+    const rec = await svc.create({ assetId: 'a-1', status: 'OPEN', problem: 'Noise' }, ACTOR);
+    await svc.update(rec.id, { status: 'CANCELLED' }, ACTOR);
+    assert.strictEqual(env.vehicles.get('veh-1').status, 'AVAILABLE');
+  });
+
+  await test('a legacy VEH-<vehicleNo> asset releases the car even when vehicleId is not stored yet', async () => {
+    const { svc, env } = makeSvc();
+    env.assets.set('a-1', { id: 'a-1', assetCode: 'VEH-V1', status: 'MAINTENANCE', name: 'Fleet vehicle V1' });
+    const rec = await svc.create({ assetId: 'a-1', status: 'OPEN', problem: 'Legacy job' }, ACTOR);
+    await svc.update(rec.id, { status: 'COMPLETED' }, ACTOR);
+    assert.strictEqual(env.vehicles.get('veh-1').status, 'AVAILABLE');
+  });
+
+  await test('an unlinked non-vehicle asset completion leaves vehicles untouched', async () => {
+    const { svc, env } = makeSvc();
+    env.assets.get('a-1').status = 'MAINTENANCE';
+    const rec = await svc.create({ assetId: 'a-1', status: 'OPEN', problem: 'Aircon' }, ACTOR);
+    await svc.update(rec.id, { status: 'COMPLETED' }, ACTOR);
+    assert.strictEqual(env.assets.get('a-1').status, 'ACTIVE');
+    assert.strictEqual(env.vehicles.get('veh-1').status, 'UNDER_MAINTENANCE');
+  });
+
+  await test('deleting the last open record also releases the linked vehicle', async () => {
+    const { svc, env } = makeSvc();
+    env.assets.set('a-1', { ...env.assets.get('a-1'), status: 'MAINTENANCE', vehicleId: 'veh-1', assetCode: 'VEH-V1' });
+    const rec = await svc.create({ assetId: 'a-1', status: 'OPEN', problem: 'Delete me' }, ACTOR);
+    await svc.remove(rec.id, ACTOR);
+    assert.strictEqual(env.vehicles.get('veh-1').status, 'AVAILABLE');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);
