@@ -638,6 +638,7 @@ export function CarPanel({
   const [replacementForm, setReplacementForm] = useState({ vehicleId: '', driverId: '' });
   const [confirmReplacement, setConfirmReplacement] = useState(false);
   const [confirmReportIssue, setConfirmReportIssue] = useState(false);
+  const [issueForm, setIssueForm] = useState<{ location: string; endOdoKm: string; file: File | null }>({ location: '', endOdoKm: '', file: null });
   const [confirmIncomplete, setConfirmIncomplete] = useState(false);
   const openReassignConfirm = async () => {
     setConfirmReassign(true);
@@ -863,7 +864,7 @@ export function CarPanel({
   const canRecordManagerAck = !car.managerAckAt && (car.canManagerAck === true || canManagerAck || (canAssign && sysAdmin));
   const canComplete = canAssign && trip?.status === 'STARTED';
   // Phase 5 — driver reported a breakdown: wait for replacement or close INCOMPLETE.
-  const waitingReplacement = canAssign && status === 'IN_PROGRESS' && !!liveAssignment && !!liveAssignment.issueReportedAt;
+  const waitingReplacement = status === 'IN_PROGRESS' && !!liveAssignment && !!liveAssignment.issueReportedAt;
   const canReportIssue = canAssign && status === 'IN_PROGRESS' && !!liveAssignment && !liveAssignment.releasedAt && !!liveAssignment.departedAt && !liveAssignment.issueReportedAt;
   // ⏰ owner-only: ask the already-waiting driver to hold longer. The driver must
   // have arrived (a wait before that means nothing) and the ride must be live —
@@ -1842,6 +1843,7 @@ export function CarPanel({
           <p className="text-xs text-red-700 mt-0.5">
             {liveAssignment.issueReason || 'Issue reported'}
             {liveAssignment.issueLocation ? ` — ${liveAssignment.issueLocation}` : ''}
+            {liveAssignment.endOdoKm != null ? ` · End odometer: ${liveAssignment.endOdoKm.toLocaleString()} km` : ''}
             {car.vehicle?.vehicleNo ? ` · ${car.vehicle.vehicleNo} goes under maintenance when a replacement is assigned.` : ''}
             {' '}Assign a replacement car or mark the request INCOMPLETE below.
           </p>
@@ -1957,7 +1959,7 @@ export function CarPanel({
       {canAssign && status === 'IN_PROGRESS' && (
         <div className="border-t border-gray-100 pt-4 mt-4 flex flex-wrap gap-2">
           {canReportIssue && (
-            <Button variant="danger" onClick={() => setConfirmReportIssue(true)}>
+            <Button variant="danger" onClick={() => { setIssueForm({ location: '', endOdoKm: '', file: null }); setConfirmReportIssue(true); }}>
               Report issue
             </Button>
           )}
@@ -1980,17 +1982,61 @@ export function CarPanel({
           noteRequired
           notePlaceholder="What happened? (required)"
           onConfirm={async (note) => {
-            try {
-              await api(`/cars/requests/${requestId}/report-issue`, { method: 'POST', body: { reason: note.trim() } });
-            } catch (e) {
-              throw dialogError(e);
+            const fd = new FormData();
+            fd.append('reason', note.trim());
+            if (issueForm.location.trim()) fd.append('location', issueForm.location.trim());
+            if (issueForm.endOdoKm.trim()) fd.append('endOdoKm', issueForm.endOdoKm.trim());
+            if (issueForm.file) fd.append('file', issueForm.file);
+            const res = await fetch(`/api/cars/requests/${requestId}/report-issue`, {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${getToken() ?? ''}` },
+              body: fd,
+            });
+            if (!res.ok) {
+              const body = await res.json().catch(() => ({}));
+              const msg = Array.isArray(body?.message) ? body.message.join(', ') : body?.message;
+              throw new Error(msg || `Could not report issue (${res.status})`);
             }
             setConfirmReportIssue(false);
             load();
             toast('Issue reported — waiting for replacement');
           }}
           onClose={() => setConfirmReportIssue(false)}
-        />
+        >
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div>
+              <label htmlFor="car-issue-location" className="block text-xs text-gray-500 mb-1">Location</label>
+              <Input
+                id="car-issue-location"
+                value={issueForm.location}
+                onChange={(e) => setIssueForm({ ...issueForm, location: e.target.value })}
+                placeholder="Where did it break down?"
+              />
+            </div>
+            <div>
+              <label htmlFor="car-issue-end-odo" className="block text-xs text-gray-500 mb-1">Car A end odometer (km)</label>
+              <Input
+                id="car-issue-end-odo"
+                type="number"
+                min={0}
+                value={issueForm.endOdoKm}
+                onChange={(e) => setIssueForm({ ...issueForm, endOdoKm: e.target.value })}
+                placeholder="End odometer"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="car-issue-photo" className="block text-xs text-gray-500 mb-1">Odometer photo</label>
+              <input
+                id="car-issue-photo"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={(e) => setIssueForm({ ...issueForm, file: e.target.files?.[0] ?? null })}
+                className="block w-full text-xs text-gray-600 file:mr-2 file:rounded file:border-0 file:bg-gray-100 file:px-2 file:py-1 file:text-xs file:text-gray-700"
+              />
+              <p className="mt-1 text-[11px] text-gray-400">Location, end odometer and dashboard photo are optional but recommended for evidence.</p>
+            </div>
+          </div>
+        </ConfirmDialog>
       )}
 
       {confirmReplacement && (

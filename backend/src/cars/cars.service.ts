@@ -3651,7 +3651,11 @@ export class CarsService {
    * on the same request and the trip moves to WAITING_REPLACEMENT until
    * Administration assigns another car or closes the request INCOMPLETE.
    */
-  async reportIssue(requestId: string, data: { reason?: string; location?: string }, actor: Actor) {
+  async reportIssue(
+    requestId: string,
+    data: { reason?: string; location?: string; endOdoKm?: number | string; photo?: { buffer: Buffer; size?: number } },
+    actor: { userId?: string; username: string },
+  ) {
     const reason = typeof data.reason === 'string' ? data.reason.trim() : '';
     const location = typeof data.location === 'string' ? data.location.trim() : '';
     if (!reason) throw new BadRequestException('reason is required to report an issue');
@@ -3669,34 +3673,77 @@ export class CarsService {
     if ((assignment as any).departedAt == null) {
       throw new BadRequestException('Report issue after departure — before departure use Release or cancel');
     }
+    const rawKm = data.endOdoKm === undefined || data.endOdoKm === null ? '' : String(data.endOdoKm).trim();
+    const km = rawKm === '' ? null : Number(rawKm);
+    if (km != null && (!Number.isInteger(km) || km < 0)) {
+      throw new BadRequestException('Enter the car A end odometer as whole kilometres');
+    }
+    if (data.photo && km == null) throw new BadRequestException('Enter the car A end odometer with its photo');
+    if (km != null && !data.photo && !(assignment as any).endOdoPhoto) {
+      throw new BadRequestException('Attach the odometer photo for the end odometer');
+    }
     const now = new Date();
+    const actorId = actor.userId || undefined;
+    let storedPhoto: string | null = (assignment as any).endOdoPhoto ?? null;
+    if (data.photo) {
+      const stored = await this.odo.storePhoto(
+        'assignment', data.photo, storedPhoto, undefined, (assignment as any).startOdoPhoto ?? null,
+      );
+      storedPhoto = stored.stored;
+    }
     await this.prisma.$transaction(async (tx) => {
       await tx.carAssignment.update({
         where: { id: assignment.id },
-        data: { issueReportedAt: now, issueReason: reason, issueLocation: location || null } as any,
+        data: {
+          issueReportedAt: now,
+          issueReason: reason,
+          issueLocation: location || null,
+          ...(km != null ? { endOdoKm: km, endOdoPhoto: storedPhoto, endOdoAt: now } : {}),
+        } as any,
       });
       if (assignment.trip) {
         await tx.carTrip.update({ where: { assignmentId: assignment.id }, data: { status: 'WAITING_REPLACEMENT' as any } });
       }
       const legSync = await syncLegForAssignment(tx, assignment.id, {
-        actorId: actor.userId, actorName: actor.username, reason, changeType: 'ISSUE_REPORTED',
+        actorId, actorName: actor.username, reason, changeType: 'ISSUE_REPORTED',
       });
       if (legSync?.skipped && legSync.reason === 'flag_off') {
         await tx.tripChangeLog.create({
           data: {
             requestId, assignmentId: assignment.id, changeType: 'ISSUE_REPORTED',
-            actorId: actor.userId, actorName: actor.username, reason,
-            before: { status: mapLegStatus(assignment, assignment.trip) },
-            after: { status: 'WAITING_REPLACEMENT' },
+            actorId, actorName: actor.username, reason,
+            before: { status: mapLegStatus(assignment, assignment.trip), endOdoKm: assignment.endOdoKm ?? null },
+            after: { status: 'WAITING_REPLACEMENT', ...(km != null ? { endOdoKm: km } : {}) },
           },
         });
       }
     });
     await this.audit.log({
-      userId: actor.userId, username: actor.username,
+      userId: actorId, username: actor.username,
       action: 'CAR_ISSUE_REPORTED', module: 'CARS', recordId: requestId,
-      newValue: { reason, location: location || null },
+      newValue: { reason, location: location || null, endOdoKm: km, hasPhoto: !!storedPhoto },
     });
+    const issueType = 'CAR_ISSUE_REPORTED' as any;
+    const details = `${reason}${location ? ` · Location: ${location}` : ''}${km != null ? ` · End odometer: ${km} km` : ''}`;
+    await this.notifications.notify({
+      userId: request.requesterId,
+      type: issueType,
+      title: `Issue reported — ${request.docNumber}`,
+      body: `Your trip is paused while Administration arranges a replacement car. Reason: ${details}`,
+      link: `/requests/${requestId}`, requestId,
+    });
+    const admins = typeof (this.permissions as any)?.usersWithPermissions === 'function'
+      ? await this.permissions.usersWithPermissions(['cars.assign'])
+      : [];
+    const adminRecipients = admins.filter((id: string) => id !== request.requesterId && id !== actor.userId);
+    if (adminRecipients.length > 0 && typeof (this.notifications as any).notifyMany === 'function') {
+      await this.notifications.notifyMany(adminRecipients, {
+        type: issueType,
+        title: `Driver reported issue — ${request.docNumber}`,
+        body: details,
+        link: `/requests/${requestId}`, requestId,
+      });
+    }
     this.push(requestId);
     return { success: true, status: 'WAITING_REPLACEMENT', assignmentId: assignment.id };
   }
@@ -3716,7 +3763,7 @@ export class CarsService {
     const reason = typeof data.reason === 'string' && data.reason.trim() ? data.reason.trim() : 'Replacement for reported issue';
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
-      include: { carRequest: { include: { assignment: { include: { trip: true } } } } },
+      include: { carRequest: { include: { assignment: { include: { trip: true } }, vehicle: true } } },
     });
     if (!request || request.docType !== 'CAR_REQUEST' || !request.carRequest) throw new NotFoundException('Car request not found');
     if (request.status !== 'IN_PROGRESS') {
@@ -3756,7 +3803,42 @@ export class CarsService {
       }
     }
     const oldDriverId = assignment.driverId;
+    const oldVehicle: any = (cr as any).vehicle ?? null;
+    const oldVehicleNo = oldVehicle?.vehicleNo ?? oldVehicleId;
+    const issueReason = (assignment as any).issueReason ?? 'Reported issue';
+    const issueLocation = (assignment as any).issueLocation ?? null;
+    const now = new Date();
+    const maintenanceCode = await this.numbering.next('MRC', now, 2);
+    let maintenanceAssetCode = '';
     await this.prisma.$transaction(async (tx) => {
+      const assetCode = `VEH-${oldVehicleNo}`;
+      let asset = await tx.asset.findUnique({ where: { assetCode } });
+      if (!asset) {
+        asset = await tx.asset.create({
+          data: {
+            assetCode,
+            name: `Fleet vehicle ${oldVehicleNo}${oldVehicle?.brandModel ? ` — ${oldVehicle.brandModel}` : ''}`,
+            brand: oldVehicle?.brandModel ?? null,
+            status: 'MAINTENANCE',
+            description: 'Fleet vehicle maintenance history (auto-created on replacement)',
+          },
+        });
+      } else {
+        await tx.asset.update({ where: { id: asset.id }, data: { status: 'MAINTENANCE' } });
+      }
+      maintenanceAssetCode = asset.assetCode;
+      await tx.maintenanceRecord.create({
+        data: {
+          code: maintenanceCode,
+          assetId: asset.id,
+          type: 'CORRECTIVE',
+          status: 'OPEN',
+          date: now,
+          problem: issueReason,
+          note: `Replacement assigned for ${request.docNumber}: ${issueReason}${issueLocation ? ` at ${issueLocation}` : ''}`,
+          createdById: actor.userId,
+        },
+      });
       await tx.vehicle.update({ where: { id: oldVehicleId }, data: { status: 'UNDER_MAINTENANCE' } });
       await tx.vehicle.update({ where: { id: vehicleId }, data: { status: 'IN_USE' } });
       if (oldDriverId && oldDriverId !== newDriverId) {
@@ -3833,7 +3915,21 @@ export class CarsService {
       userId: actor.userId, username: actor.username,
       action: 'CAR_REPLACEMENT_ASSIGNED', module: 'CARS', recordId: requestId,
       oldValue: { vehicleId: oldVehicleId, driverId: oldDriverId ?? null },
-      newValue: { vehicleId, driverId: newDriverId, reason, oldVehicleStatus: 'UNDER_MAINTENANCE' },
+      newValue: {
+        vehicleId, driverId: newDriverId, reason,
+        oldVehicleStatus: 'UNDER_MAINTENANCE',
+        maintenanceCode, maintenanceAssetCode,
+      },
+    });
+    const newDriver = newDriverId && typeof (this.prisma as any).driver?.findUnique === 'function'
+      ? await this.prisma.driver.findUnique({ where: { id: newDriverId }, select: { name: true } }).catch(() => null)
+      : null;
+    await this.notifications.notify({
+      userId: request.requesterId,
+      type: 'CAR_REPLACEMENT_ASSIGNED' as any,
+      title: `Replacement car assigned — ${request.docNumber}`,
+      body: `${vehicle.vehicleNo} (${vehicle.brandModel}) is the replacement${newDriver?.name ? ` with driver ${newDriver.name}` : ''}. ${oldVehicleNo} is under maintenance (${maintenanceCode}). A new trip card starts from Noted → Ready → Depart.`,
+      link: `/requests/${requestId}`, requestId,
     });
     this.push(requestId);
     return this.prisma.carAssignment.findUnique({ where: { requestId }, include: { vehicle: true, driver: true } });
@@ -3881,6 +3977,15 @@ export class CarsService {
       oldValue: { status: request.status },
       newValue: { status: 'INCOMPLETE', reason: note },
     });
+    if (typeof (this.notifications as any)?.notify === 'function') {
+      await this.notifications.notify({
+        userId: request.requesterId,
+        type: 'CAR_REQUEST_INCOMPLETE' as any,
+        title: `Request marked INCOMPLETE — ${request.docNumber}`,
+        body: `No replacement car was available. Reason: ${note}`,
+        link: `/requests/${requestId}`, requestId,
+      });
+    }
     this.push(requestId);
     return { success: true, status: 'INCOMPLETE' };
   }

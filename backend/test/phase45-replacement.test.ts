@@ -35,6 +35,8 @@ const END = new Date('2026-12-28T08:00:00Z');
 function buildIssueMock() {
   const audits: any[] = [];
   const changeLogs: any[] = [];
+  const notified: any[] = [];
+  const notifiedMany: any[] = [];
   const updates: any = { carAssignment: [], carTrip: [] };
   const assignment: any = {
     id: 'a1', requestId: 'r1', vehicleId: 'v1', driverId: 'd1', releasedAt: null,
@@ -59,17 +61,22 @@ function buildIssueMock() {
     $transaction: async (fn: any) => fn(tx),
   };
   const svc: any = new CarsService(
-    prisma, {} as any, {} as any, { notify: async () => {} } as any,
+    prisma, { usersWithPermissions: async () => ['u2', 'u9'] } as any, {} as any,
+    {
+      notify: async (n: any) => { notified.push(n); return n; },
+      notifyMany: async (userIds: string[], n: any) => { notifiedMany.push({ userIds, ...n }); },
+    } as any,
     { log: async (entry: any) => { audits.push(entry); } } as any, {} as any, {} as any,
     { publish: () => undefined } as any,
   );
-  return { svc, audits, changeLogs, updates };
+  return { svc, audits, changeLogs, updates, notified, notifiedMany };
 }
 
 function buildReplacementMock() {
   const audits: any[] = [];
   const changeLogs: any[] = [];
-  const updates: any = { vehicle: [], driver: [], carAssignment: [], carTrip: [], carRequest: [] };
+  const notified: any[] = [];
+  const updates: any = { vehicle: [], driver: [], carAssignment: [], carTrip: [], carRequest: [], asset: [], maintenanceRecord: [] };
   const assignment: any = {
     id: 'a1', requestId: 'r1', carRequestId: null, vehicleId: 'v1', driverId: 'd1', releasedAt: null,
     departedAt: new Date('2026-12-28T02:30:00Z'), issueReportedAt: new Date('2026-12-28T03:00:00Z'),
@@ -82,9 +89,17 @@ function buildReplacementMock() {
   const cr: any = {
     id: 'cr1', requestId: 'r1', vehicleId: 'v1', driverId: 'd1', sharedTripId: null,
     driverRequired: true, startDate: START, endDate: END, destination: 'Site', pickupLocation: 'Office',
-    vehicle: { vehicleNo: 'V1' }, assignment,
+    vehicle: { vehicleNo: 'V1', brandModel: 'Probox' }, assignment,
   };
   const tx: any = {
+    asset: {
+      findUnique: async () => null,
+      create: async (args: any) => { updates.asset.push(args); return { id: 'ast1', assetCode: args.data.assetCode }; },
+      update: async (args: any) => { updates.asset.push(args); return {}; },
+    },
+    maintenanceRecord: {
+      create: async (args: any) => { updates.maintenanceRecord.push(args); return { id: 'mr1', code: args.data.code }; },
+    },
     vehicle: { update: async (args: any) => { updates.vehicle.push(args); return {}; } },
     driver: { update: async (args: any) => { updates.driver.push(args); return {}; } },
     carAssignment: { update: async (args: any) => { updates.carAssignment.push(args); return {}; } },
@@ -115,13 +130,14 @@ function buildReplacementMock() {
   };
   const sends: any[] = [];
   const svc: any = new CarsService(
-    prisma, {} as any, {} as any, { notify: async () => {} } as any,
+    prisma, {} as any, { next: async () => 'MRC-2612-0001' } as any,
+    { notify: async (n: any) => { notified.push(n); return n; } } as any,
     { log: async (entry: any) => { audits.push(entry); } } as any,
     { sendAssignment: async (id: string) => { sends.push(id); } } as any, {} as any,
     { publish: () => undefined } as any,
   );
   svc.driverClash = async () => null;
-  return { svc, audits, changeLogs, updates, sends };
+  return { svc, audits, changeLogs, updates, sends, notified };
 }
 
 (async () => {
@@ -150,8 +166,8 @@ function buildReplacementMock() {
     assert.deepStrictEqual(Reflect.getMetadata(PERMISSIONS_KEY, CarsController.prototype.assignReplacement), [PERMISSIONS.CARS_ASSIGN]);
   });
 
-  await test('reportIssue(): moves started trip to WAITING_REPLACEMENT, stores reason/location and audits', async () => {
-    const { svc, audits, changeLogs, updates } = buildIssueMock();
+  await test('reportIssue(): moves started trip to WAITING_REPLACEMENT, stores reason/location and notifies requester+admins', async () => {
+    const { svc, audits, changeLogs, updates, notified, notifiedMany } = buildIssueMock();
     const res = await svc.reportIssue('r1', { reason: '  Flat tyre  ', location: 'Highway' }, ACTOR);
     assert.strictEqual(res.status, 'WAITING_REPLACEMENT');
     assert.strictEqual(res.assignmentId, 'a1');
@@ -166,6 +182,42 @@ function buildReplacementMock() {
     assert.ok(audit);
     assert.strictEqual(audit.newValue.reason, 'Flat tyre');
     assert.strictEqual(audit.newValue.location, 'Highway');
+    assert.strictEqual(notified.length, 1);
+    assert.strictEqual(notified[0].userId, 'u1');
+    assert.strictEqual(notified[0].type, 'CAR_ISSUE_REPORTED');
+    assert.ok(/Flat tyre/.test(notified[0].body) && /Highway/.test(notified[0].body));
+    assert.strictEqual(notifiedMany.length, 1);
+    assert.deepStrictEqual(notifiedMany[0].userIds, ['u2'], 'admins except actor/requester notified');
+    assert.strictEqual(notifiedMany[0].type, 'CAR_ISSUE_REPORTED');
+  });
+
+  await test('reportIssue(): validates and stores car A end odometer + photo evidence', async () => {
+    const { svc, audits, updates, notified } = buildIssueMock();
+    svc.odoCapture = { storePhoto: async () => ({ stored: 'issue-odo.jpg', replaced: null }) };
+    const res = await svc.reportIssue('r1', {
+      reason: 'Flat tyre', location: 'Highway', endOdoKm: '12345',
+      photo: { buffer: Buffer.from('fake-image'), size: 10 },
+    }, ACTOR);
+    assert.strictEqual(res.status, 'WAITING_REPLACEMENT');
+    assert.strictEqual(updates.carAssignment[0].data.endOdoKm, 12345);
+    assert.strictEqual(updates.carAssignment[0].data.endOdoPhoto, 'issue-odo.jpg');
+    assert.ok(updates.carAssignment[0].data.endOdoAt instanceof Date);
+    assert.strictEqual(audits.find((a) => a.action === 'CAR_ISSUE_REPORTED').newValue.endOdoKm, 12345);
+    assert.ok(/End odometer: 12345 km/.test(notified[0].body));
+
+    const noPhoto = buildIssueMock();
+    let err: any = null;
+    try { await noPhoto.svc.reportIssue('r1', { reason: 'Flat tyre', endOdoKm: '120' }, ACTOR); } catch (e) { err = e; }
+    assert.ok(err && err.status === 400 && /Attach the odometer photo/i.test(err.message), err?.message);
+    const photoOnly = buildIssueMock();
+    photoOnly.svc.odoCapture = { storePhoto: async () => ({ stored: 'x.jpg', replaced: null }) };
+    err = null;
+    try { await photoOnly.svc.reportIssue('r1', { reason: 'Flat tyre', photo: { buffer: Buffer.from('x') } }, ACTOR); } catch (e) { err = e; }
+    assert.ok(err && err.status === 400 && /with its photo/i.test(err.message), err?.message);
+    const badKm = buildIssueMock();
+    err = null;
+    try { await badKm.svc.reportIssue('r1', { reason: 'Flat tyre', endOdoKm: '12.5', photo: { buffer: Buffer.from('x') } }, ACTOR); } catch (e) { err = e; }
+    assert.ok(err && err.status === 400 && /whole kilometres/i.test(err.message), err?.message);
   });
 
   await test('reportIssue(): duplicate report is refused', async () => {
@@ -196,10 +248,23 @@ function buildReplacementMock() {
     assert.ok(err && err.status === 400 && /No issue is reported/i.test(err.message), err?.message);
   });
 
-  await test('assignReplacement(): old car goes UNDER_MAINTENANCE, fresh assignment cycle, audit + Telegram card', async () => {
-    const { svc, audits, changeLogs, updates, sends } = buildReplacementMock();
+  await test('assignReplacement(): old car goes UNDER_MAINTENANCE, maintenance record created, fresh cycle, audit + notifications + Telegram card', async () => {
+    const { svc, audits, changeLogs, updates, sends, notified } = buildReplacementMock();
     const res = await svc.assignReplacement('r1', { vehicleId: 'v2', driverId: 'd1', reason: 'Swap car' }, ACTOR);
     assert.strictEqual(res.vehicleId, 'v2');
+    assert.deepStrictEqual(updates.asset[0], {
+      data: {
+        assetCode: 'VEH-V1', name: 'Fleet vehicle V1 — Probox', brand: 'Probox', status: 'MAINTENANCE',
+        description: 'Fleet vehicle maintenance history (auto-created on replacement)',
+      },
+    });
+    assert.strictEqual(updates.maintenanceRecord.length, 1);
+    assert.strictEqual(updates.maintenanceRecord[0].data.code, 'MRC-2612-0001');
+    assert.strictEqual(updates.maintenanceRecord[0].data.assetId, 'ast1');
+    assert.strictEqual(updates.maintenanceRecord[0].data.type, 'CORRECTIVE');
+    assert.strictEqual(updates.maintenanceRecord[0].data.status, 'OPEN');
+    assert.strictEqual(updates.maintenanceRecord[0].data.problem, 'Flat tyre');
+    assert.ok(/Replacement assigned for CAR-202612-0210/.test(updates.maintenanceRecord[0].data.note));
     assert.deepStrictEqual(updates.vehicle[0], { where: { id: 'v1' }, data: { status: 'UNDER_MAINTENANCE' } });
     assert.deepStrictEqual(updates.vehicle[1], { where: { id: 'v2' }, data: { status: 'IN_USE' } });
     assert.strictEqual(updates.carAssignment[0].data.vehicleId, 'v2');
@@ -216,7 +281,13 @@ function buildReplacementMock() {
     const audit = audits.find((a) => a.action === 'CAR_REPLACEMENT_ASSIGNED');
     assert.ok(audit);
     assert.strictEqual(audit.newValue.oldVehicleStatus, 'UNDER_MAINTENANCE');
+    assert.strictEqual(audit.newValue.maintenanceCode, 'MRC-2612-0001');
+    assert.strictEqual(audit.newValue.maintenanceAssetCode, 'VEH-V1');
     assert.deepStrictEqual(sends, ['a1']);
+    assert.strictEqual(notified.length, 1);
+    assert.strictEqual(notified[0].userId, 'u1');
+    assert.strictEqual(notified[0].type, 'CAR_REPLACEMENT_ASSIGNED');
+    assert.ok(/V2 \(Starex\)/.test(notified[0].body) && /MRC-2612-0001/.test(notified[0].body));
   });
 
   await test('markIncomplete(): closing a waiting-replacement request keeps the broken car UNDER_MAINTENANCE', async () => {
@@ -276,7 +347,8 @@ function buildReplacementMock() {
     const beBase = path.join(__dirname, '..');
     const feBase = process.env.FE_SRC || path.join(__dirname, '..', '..', 'frontend', 'src');
     const panel = fs.readFileSync(path.join(feBase, 'components', 'CarPanel.tsx'), 'utf8');
-    assert.ok(panel.includes('Waiting replacement') && panel.includes('Waiting replacement') && panel.includes('/report-issue') && panel.includes('/assign-replacement') && panel.includes('Assign replacement') && panel.includes('Report issue'), 'CarPanel flow controls wired');
+    assert.ok(panel.includes('Waiting replacement') && panel.includes('/report-issue') && panel.includes('/assign-replacement') && panel.includes('Assign replacement') && panel.includes('Report issue'), 'CarPanel flow controls wired');
+    assert.ok(panel.includes('car-issue-location') && panel.includes('car-issue-end-odo') && panel.includes('car-issue-photo') && panel.includes('FormData'), 'CarPanel issue location/photo/end odometer form wired');
     const tg = fs.readFileSync(path.join(beBase, 'src', 'telegram', 'telegram.service.ts'), 'utf8');
     assert.ok(tg.includes("action === 'issue'") && tg.includes('callback_data: `issue:${assignmentId}`') && tg.includes('issueRef'), 'Telegram Report Issue button/callback wired');
     const mod = fs.readFileSync(path.join(beBase, 'src', 'cars', 'cars.module.ts'), 'utf8');

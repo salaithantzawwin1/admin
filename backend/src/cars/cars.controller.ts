@@ -434,8 +434,19 @@ export class CarsController {
   /** Phase 5 — driver reports a breakdown after departure (waiting replacement). */
   @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
   @Post('requests/:requestId/report-issue')
-  reportIssue(@Req() req, @Param('requestId') requestId: string, @Body() body: { reason?: string; location?: string }) {
-    return this.cars.reportIssue(requestId, { reason: body?.reason, location: body?.location }, this.actor(req));
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
+  reportIssue(
+    @Req() req,
+    @Param('requestId') requestId: string,
+    @Body() body: { reason?: string; location?: string; endOdoKm?: string },
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    return this.cars.reportIssue(requestId, {
+      reason: body?.reason,
+      location: body?.location,
+      ...(body?.endOdoKm !== undefined && body.endOdoKm !== '' ? { endOdoKm: body.endOdoKm } : {}),
+      ...(file ? { photo: { buffer: file.buffer, size: file.size } } : {}),
+    }, this.actor(req));
   }
 
   /** Phase 5 — Administration assigns a replacement car after a reported issue. */

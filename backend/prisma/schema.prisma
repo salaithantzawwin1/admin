@@ -406,6 +406,12 @@ enum NotificationType {
   CAR_NO_SHOW
   /// the requester who asked for a wait actually turned up (driver stamp)
   CAR_REQUESTER_ARRIVED
+  /// driver reported a breakdown — waiting for a replacement car
+  CAR_ISSUE_REPORTED
+  /// Administration assigned a replacement car after a reported issue
+  CAR_REPLACEMENT_ASSIGNED
+  /// request closed by Administration with no replacement car
+  CAR_REQUEST_INCOMPLETE
   WINDOW_ENDING
   START_PASSED
   TELEGRAM_JOIN_REQUESTED

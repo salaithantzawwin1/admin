@@ -180,8 +180,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     report(
       requestId: string,
       reason: string,
-      location: string | null,
-      actor: { userId: string; username: string },
+      actor: { userId?: string; username: string },
     ): Promise<{ assignmentId?: string }>;
   };
   /** 🛣️ Odometer capture executor (wired by CarsModule → CarsService.captureOdometer). */
@@ -1732,8 +1731,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         const res = await this.issueRef.report(
           assignment.requestId,
           'Reported by driver on Telegram',
-          null,
-          { userId: assignment.driver?.id ?? '', username: assignment.driver?.name ?? 'driver' },
+          { username: assignment.driver?.name ?? 'driver' },
         );
         if (res?.assignmentId) await this.sendAssignment(res.assignmentId, true).catch(() => undefined);
         await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: '🔧 Issue reported — Administration will assign a replacement' });
