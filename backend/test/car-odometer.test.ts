@@ -27,6 +27,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 
 const { CarsService, csvEsc } = require('../src/cars/cars.service');
 const { TripRemindersService } = require('../src/cars/trip-reminders.service');
+const { FleetService } = require('../src/fleet/fleet.service');
 
 const ACTOR = { userId: '11111111-1111-1111-1111-111111111111', username: 'admin' };
 const ASSIGNMENT_ID = '22222222-2222-2222-2222-222222222222';
@@ -1269,6 +1270,93 @@ async function main() {
       assert.strictEqual(mya.km, 0, 'shared partner adds no distance');
       assert.strictEqual(mya.trips, 0);
       assert.strictEqual(all.totals.km, 140);
+    } finally {
+      if (prev === undefined) delete process.env.CAR_LEG_MODEL; else process.env.CAR_LEG_MODEL = prev;
+    }
+  });
+
+  await test('Phase 7 weeklyUsageDigest (leg mode): sums active legs per booking, shared partner skipped', async () => {
+    const prev = process.env.CAR_LEG_MODEL;
+    process.env.CAR_LEG_MODEL = '1';
+    try {
+      const calls: any[] = [];
+      const legs = [
+        { id: 'l1', requestId: 'r1', startOdoKm: 1000, endOdoKm: 1050, vehicle: { id: 'v1', vehicleNo: 'YGN-1234' }, carRequest: { sharedTripId: 'g1' } },
+        { id: 'l2', requestId: 'r1', startOdoKm: 1050, endOdoKm: 1080, vehicle: { id: 'v1', vehicleNo: 'YGN-1234' }, carRequest: { sharedTripId: 'g1' } },
+        { id: 'l3', requestId: 'r2', startOdoKm: 1000, endOdoKm: 1080, vehicle: { id: 'v1', vehicleNo: 'YGN-1234' }, carRequest: { sharedTripId: 'g1' } },
+      ];
+      const prisma: any = {
+        carTripLeg: { findMany: async (args: any) => { calls.push(args); return legs; } },
+        carAssignment: { findMany: async () => { throw new Error('leg mode must not read car_assignments'); } },
+        carExpense: { findMany: async () => [] },
+        ferryTrip: { findMany: async () => [] },
+        user: { findMany: async () => [{ telegramChatId: '777' }] },
+      };
+      const sent: string[] = [];
+      const svc: any = new TripRemindersService(prisma, { notifyMany: async () => undefined } as any, { sendRaw: async (_c: string, text: string) => { sent.push(text); } } as any, { usersWithPermissions: async () => ['a1'] } as any);
+      const res = await svc.weeklyUsageDigest();
+      assert.ok(calls[0]?.where?.status?.notIn?.includes('RELEASED') && calls[0].where.status.notIn.includes('CANCELLED'), 'leg query skips released/cancelled legs');
+      assert.strictEqual(res.totalKm, 80, 'both sequential legs of the owning booking count; shared partner is skipped');
+      assert.strictEqual(sent.length, 1);
+      assert.ok(sent[0].includes('80 km'));
+    } finally {
+      if (prev === undefined) delete process.env.CAR_LEG_MODEL; else process.env.CAR_LEG_MODEL = prev;
+    }
+  });
+
+  await test('Phase 7 shiftHandoverDigest (leg mode): today\'s distance sums active legs, shared partner skipped', async () => {
+    const prev = process.env.CAR_LEG_MODEL;
+    process.env.CAR_LEG_MODEL = '1';
+    try {
+      const calls: any[] = [];
+      const legs = [
+        { id: 'l1', requestId: 'r1', startOdoKm: 1000, endOdoKm: 1040, vehicle: { vehicleNo: 'YGN-1234' }, carRequest: { sharedTripId: 'g1' } },
+        { id: 'l2', requestId: 'r1', startOdoKm: 1040, endOdoKm: 1060, vehicle: { vehicleNo: 'YGN-1234' }, carRequest: { sharedTripId: 'g1' } },
+        { id: 'l3', requestId: 'r2', startOdoKm: 1000, endOdoKm: 1060, vehicle: { vehicleNo: 'YGN-1234' }, carRequest: { sharedTripId: 'g1' } },
+      ];
+      const prisma: any = {
+        carAssignment: { findMany: async (args: any) => { if (args?.where?.endOdoAt) throw new Error('leg mode must not read car_assignments for distance'); return []; } },
+        carTripLeg: { findMany: async (args: any) => { calls.push(args); return legs; } },
+        carRequest: { findMany: async () => [] },
+        vehicleUnavailability: { findMany: async () => [] },
+        user: { findMany: async () => [{ telegramChatId: '777' }] },
+      };
+      const sent: string[] = [];
+      const svc: any = new TripRemindersService(prisma, { notifyMany: async () => undefined } as any, { sendRaw: async (_c: string, text: string) => { sent.push(text); } } as any, { usersWithPermissions: async () => ['a1'] } as any);
+      await svc.shiftHandoverDigest();
+      assert.ok(calls[0]?.where?.status?.notIn?.includes('RELEASED') && calls[0].where.status.notIn.includes('CANCELLED'), 'leg query skips released/cancelled legs');
+      assert.strictEqual(sent.length, 1);
+      assert.ok(sent[0].includes('60 km'), '40 + 20 sequential legs; shared partner skipped');
+    } finally {
+      if (prev === undefined) delete process.env.CAR_LEG_MODEL; else process.env.CAR_LEG_MODEL = prev;
+    }
+  });
+
+  await test('Phase 7 driverMisses (leg mode): counts each active leg with its own stamps and odometer', async () => {
+    const prev = process.env.CAR_LEG_MODEL;
+    process.env.CAR_LEG_MODEL = '1';
+    try {
+      const calls: any[] = [];
+      const legs = [
+        { driverId: 'd1', driver: { id: 'd1', name: 'U Aung', department: { name: 'Ops' } }, driverNotedAt: new Date(), driverArrivedAt: null, driverBackAtOfficeAt: null, startOdoKm: 100, startOdoPhoto: 'p.jpg', endOdoKm: null, endOdoPhoto: null },
+        { driverId: 'd1', driver: { id: 'd1', name: 'U Aung', department: { name: 'Ops' } }, driverNotedAt: new Date(), driverArrivedAt: new Date(), driverBackAtOfficeAt: new Date(), startOdoKm: 100, startOdoPhoto: 'p.jpg', endOdoKm: 160, endOdoPhoto: 'q.jpg' },
+      ];
+      const prisma: any = {
+        carTripLeg: { findMany: async (args: any) => { calls.push(args); return legs; } },
+        carAssignment: {
+          findFirst: async () => ({ driverNotedAt: new Date('2026-01-01T00:00:00Z'), driverArrivedAt: null, driverBackAtOfficeAt: null }),
+          findMany: async () => { throw new Error('leg mode must not read car_assignments'); },
+        },
+      };
+      const svc: any = new FleetService(prisma, {} as any, {} as any, {} as any, { notify: async () => ({}) } as any, { usersWithPermissions: async () => [] } as any, {} as any);
+      const res = await svc.driverMisses('week');
+      assert.ok(calls[0]?.where?.status?.notIn?.includes('RELEASED') && calls[0].where.status.notIn.includes('CANCELLED'), 'leg query skips released/cancelled legs');
+      assert.ok(calls[0]?.where?.OR?.some((c: any) => c?.status === 'COMPLETED'), 'leg mode counts completed legs');
+      assert.strictEqual(res.totals.trips, 2, 'both legs of the driver count');
+      assert.strictEqual(res.totals.missedReady, 1, 'only the open leg missed the Ready stamp');
+      assert.strictEqual(res.totals.missedBack, 1);
+      assert.strictEqual(res.totals.missedOdoEnd, 1);
+      assert.strictEqual(res.drivers[0].missed, 3);
     } finally {
       if (prev === undefined) delete process.env.CAR_LEG_MODEL; else process.env.CAR_LEG_MODEL = prev;
     }

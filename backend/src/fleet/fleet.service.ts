@@ -13,6 +13,7 @@ import { Actor } from '../org/org.service';
 import { FleetComplianceService, ComplianceViolation } from './compliance.service';
 import { VehiclePhotosService } from './vehicle-photos.service';
 import { NumberingService } from '../numbering/numbering.service';
+import { legModelEnabled } from '../cars/leg-model';
 import { isHeldRide, liveRideWhere, outOnRoadWhere } from '../cars/overdue.util';
 
 /**
@@ -1033,35 +1034,57 @@ export class FleetService {
     const stampSince = await this.telegramStampSince();
     const periodStart = this.yangonPeriodStart(range, now);
     const from = stampSince && stampSince > periodStart ? stampSince : periodStart;
-    const rows = await this.prisma.carAssignment.findMany({
-      where: {
-        assignedAt: { gte: from },
-        // A cancelled or rejected request never happened, whatever its trip row
-        // says — 5 cancelled rides on this lot even carry a stray stamp. Excluded
-        // outright, not only by the positive test below.
-        request: { is: { status: { notIn: ['CANCELLED', 'REJECTED'] } } },
-        // A trip that actually ran: its request completed, or the trip itself was
-        // started and closed. releasedAt is NOT the test — cancelled and rejected
-        // requests carry it too, and a ride that never happened has no stamps to
-        // miss.
-        OR: [
-          { request: { status: 'COMPLETED' } },
-          { trip: { status: 'COMPLETED' } },
-          { trip: { completedAt: { not: null } } },
-        ],
-      },
-      select: {
-        driverId: true,
-        driver: { select: { id: true, name: true, department: { select: { name: true } } } },
-        driverNotedAt: true,
-        driverArrivedAt: true,
-        driverBackAtOfficeAt: true,
-        startOdoKm: true,
-        startOdoPhoto: true,
-        endOdoKm: true,
-        endOdoPhoto: true,
-      },
-    });
+    // Phase 7 (Q4/Q8/Q14): leg mode counts each non-released/cancelled leg with
+    // its own driver stamps and ACTIVE odometer; flag off keeps the assignment
+    // projection path.
+    const useLeg = await legModelEnabled(this.prisma);
+    const missesSelect = {
+      driverId: true,
+      driver: { select: { id: true, name: true, department: { select: { name: true } } } },
+      driverNotedAt: true,
+      driverArrivedAt: true,
+      driverBackAtOfficeAt: true,
+      startOdoKm: true,
+      startOdoPhoto: true,
+      endOdoKm: true,
+      endOdoPhoto: true,
+    };
+    const rows: any[] = await (useLeg
+      ? this.prisma.carTripLeg.findMany({
+          where: {
+            assignedAt: { gte: from },
+            status: { notIn: ['RELEASED', 'CANCELLED'] },
+            // A cancelled or rejected request never happened, whatever its leg
+            // row says — excluded outright, not only by the positive test below.
+            request: { is: { status: { notIn: ['CANCELLED', 'REJECTED'] } } },
+            // A trip that actually ran: its request completed, or the leg itself
+            // was started and closed.
+            OR: [
+              { request: { status: 'COMPLETED' } },
+              { status: 'COMPLETED' },
+            ],
+          },
+          select: missesSelect,
+        })
+      : this.prisma.carAssignment.findMany({
+          where: {
+            assignedAt: { gte: from },
+            // A cancelled or rejected request never happened, whatever its trip row
+            // says — 5 cancelled rides on this lot even carry a stray stamp. Excluded
+            // outright, not only by the positive test below.
+            request: { is: { status: { notIn: ['CANCELLED', 'REJECTED'] } } },
+            // A trip that actually ran: its request completed, or the trip itself was
+            // started and closed. releasedAt is NOT the test — cancelled and rejected
+            // requests carry it too, and a ride that never happened has no stamps to
+            // miss.
+            OR: [
+              { request: { status: 'COMPLETED' } },
+              { trip: { status: 'COMPLETED' } },
+              { trip: { completedAt: { not: null } } },
+            ],
+          },
+          select: missesSelect,
+        }));
 
     type Bucket = {
       id: string; name: string; department: string | null; trips: number;
