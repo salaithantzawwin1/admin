@@ -346,7 +346,7 @@ export class CarsService {
               'DRIVER_NOTED', 'DRIVER_ARRIVED_OVERRIDE', 'DRIVER_RETURNED_OVERRIDE', 'CAR_ODOMETER_RECORDED', 'CAR_ODOMETER_REJECTED', 'CAR_BACK_AT_OFFICE_UNDONE',
               // the desk's other edits belong on the trip too: a delay it recorded and
               // a destination/purpose/passenger fix it made after the trip closed
-              'CAR_ETA_SET', 'CAR_REQUEST_ADMIN_EDITED', 'CAR_TRIP_CHANGE_ACKNOWLEDGED',
+              'CAR_ETA_SET', 'CAR_REQUEST_ADMIN_EDITED', 'CAR_TRIP_CHANGE_ACKNOWLEDGED', 'CAR_SHARED_LIVE_TRIP_ACKNOWLEDGED',
             ],
           },
         },
@@ -437,7 +437,7 @@ export class CarsService {
     // — except a rejected driver reading: the desk must see what the driver was
     // told (CAR-202612-0029), so CAR_ODOMETER_REJECTED rows pass through too.
     const rows = walked.filter(
-      (r) => (r.by && r.by !== 'driver-telegram') || r.action === 'CAR_ODOMETER_REJECTED' || r.action === 'CAR_TRIP_CHANGE_ACKNOWLEDGED',
+      (r) => (r.by && r.by !== 'driver-telegram') || r.action === 'CAR_ODOMETER_REJECTED' || r.action === 'CAR_TRIP_CHANGE_ACKNOWLEDGED' || r.action === 'CAR_SHARED_LIVE_TRIP_ACKNOWLEDGED',
     );
     // 'requester-telegram' rows stay visible below: the requester is a system
     // user reporting their own delay/ETA, so the desk must see the row —
@@ -453,7 +453,7 @@ export class CarsService {
       (car as { sharedRide?: { driverName?: string | null } }).sharedRide?.driverName?.trim() ||
       null;
     rows.forEach((row) => {
-      if ((row.action === 'CAR_ODOMETER_REJECTED' || row.action === 'CAR_TRIP_CHANGE_ACKNOWLEDGED') && row.by === 'driver-telegram') {
+      if ((row.action === 'CAR_ODOMETER_REJECTED' || row.action === 'CAR_TRIP_CHANGE_ACKNOWLEDGED' || row.action === 'CAR_SHARED_LIVE_TRIP_ACKNOWLEDGED') && row.by === 'driver-telegram') {
         row.by = tripDriverName ? `${tripDriverName} (Telegram)` : 'the driver (Telegram)';
       }
       if (row.by === 'requester-telegram') {

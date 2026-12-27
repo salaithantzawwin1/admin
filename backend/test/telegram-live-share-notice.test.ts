@@ -33,7 +33,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 process.env.UPLOAD_PATH = require('os').tmpdir() + '/ams-live-share-notice-' + process.pid;
 process.env.CLAMAV_ENABLED = 'false';
 
-const { TelegramService } = require('../src/telegram/telegram.service');
+const { TelegramService, buildAssignmentBody } = require('../src/telegram/telegram.service');
 const { DEFAULT_DRIVER_TEMPLATES } = require('../src/settings/driver-templates');
 const { bindTelegramApi, callbackUpdate, dispatchUpdate, flush, withTelegramConfig } = require('./telegram-harness');
 
@@ -216,6 +216,30 @@ async function main() {
     assert.ok(!noChat.calls.some((c) => c.method === 'sendMessage'));
   });
 
+  await test('shared rider line includes the partner pickup location (HTML-escaped)', async () => {
+    const body = buildAssignmentBody({
+      request: { docNumber: 'CAR-A', requester: { fullName: 'First Rider' } },
+      vehicle: { brandModel: 'Van', vehicleNo: 'V1' },
+      carRequest: {
+        destination: 'Main Dest', pickupLocation: 'Main Gate', startDate: new Date(), endDate: new Date(),
+        timeSlot: 'FULL_DAY', purpose: null,
+      },
+    }, undefined, [{
+      docNumber: 'CAR-B', destination: 'Site', pickupLocation: 'Gate & <2>', requester: { fullName: 'Daw & <B>' },
+    }], DEFAULT_DRIVER_TEMPLATES);
+    assert.ok(body.includes('• CAR-B — Site · Daw &amp; &lt;B&gt; · 📍 ကားထွက်မည့်နေရာ: Gate &amp; &lt;2&gt;'),
+      'shared rider line carries the pickup label + escaped pickup');
+    const noPickup = buildAssignmentBody({
+      request: { docNumber: 'CAR-A', requester: { fullName: 'First Rider' } },
+      vehicle: { brandModel: 'Van', vehicleNo: 'V1' },
+      carRequest: {
+        destination: 'Main Dest', pickupLocation: null, startDate: new Date(), endDate: new Date(),
+        timeSlot: 'FULL_DAY', purpose: null,
+      },
+    }, undefined, [{ docNumber: 'CAR-C', destination: 'Town', pickupLocation: null, requester: { fullName: 'No Pickup' } }], DEFAULT_DRIVER_TEMPLATES);
+    assert.ok(noPickup.includes('• CAR-C — Town · No Pickup · 📍 ကားထွက်မည့်နေရာ: —'), 'missing pickup falls back to dash');
+  });
+
   await test('templates, DTO, Settings and service wiring carry the share notice and both requester notices', async () => {
     for (const k of ['liveShareNotice', 'carSharedLiveRequesterTitle', 'carSharedLiveRequesterBody']) {
       assert.ok(String(DEFAULT_DRIVER_TEMPLATES[k]).trim().length > 0, 'default exists: ' + k);
@@ -241,9 +265,11 @@ async function main() {
     assert.ok(tg.includes("startsWith('shareack:')"), 'shareack callback routed');
     assert.ok(tg.includes('sendLiveShareNotice('), 'public sendLiveShareNotice method present');
     assert.ok(tg.includes("status: { in: ['APPROVED', 'IN_PROGRESS', 'COMPLETED'] }"), 'shared rider lookup keeps COMPLETED members');
+    assert.ok(tg.includes('pickupLocation: true'), 'shared rider lookup reads the partner pickup location');
     const svc = fs.readFileSync(path.join(srcDir, 'cars', 'cars.service.ts'), 'utf8');
     assert.ok(svc.includes('sendLiveShareNotice'), 'assign() sends the driver share notice');
     assert.ok(svc.includes('carSharedLiveRequesterTitle') && svc.includes('carSharedLiveRequesterBody'), 'assign() notifies existing requester A');
+    assert.ok(svc.includes("'CAR_SHARED_LIVE_TRIP_ACKNOWLEDGED'"), 'CarPanel tripLog allowlist exposes the Share Ack audit');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

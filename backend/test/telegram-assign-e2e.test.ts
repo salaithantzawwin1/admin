@@ -613,7 +613,9 @@ const tap = (data: string, callbackId: string, msgId: number, chatId: number = N
   const firstCard = sharedCards.find((m) => String(m.payload.text).includes('ကား တာဝန်ပေးအပ်ပြီး — CAR-202609-0050'));
   const secondCard = sharedCards.find((m) => String(m.payload.text).includes('ကား တာဝန်ပေးအပ်ပြီး — CAR-202609-0051'));
   check(!!firstCard && String(firstCard.payload.text).includes('CAR-202609-0051 — Office Run · Second Rider'), 'first-trip card now lists the joining peer (regression fixed)');
+  check(!!firstCard && String(firstCard.payload.text).includes('• CAR-202609-0051 — Office Run · Second Rider · 📍 ကားထွက်မည့်နေရာ: Fortune'), 'first-trip card still shows the joining peer pickup location');
   check(!!secondCard && String(secondCard.payload.text).includes('CAR-202609-0050 — Taunggyi · First Rider'), 'joining card lists the first rider too');
+  check(!!secondCard && String(secondCard.payload.text).includes('• CAR-202609-0050 — Taunggyi · First Rider · 📍 ကားထွက်မည့်နေရာ: Head Office'), 'joining card still shows the first rider pickup location');
   const b2bRow = (msg: any) => (msg?.payload?.reply_markup?.inline_keyboard ?? []).flat().find((b: any) => b?.text === '🏁 Back at Office — BOTH trips');
   check(!!b2bRow(firstCard) && b2bRow(firstCard).callback_data === 'b2b:aA', 'first card carries the combined Back button (b2b:aA)');
   check(!!b2bRow(secondCard) && b2bRow(secondCard).callback_data === 'b2b:aB', 'second card carries the combined Back button (b2b:aB)');
@@ -697,6 +699,7 @@ const tap = (data: string, callbackId: string, msgId: number, chatId: number = N
   const oneDoneCards = apiLog.filter((e) => e.method === 'editMessageText');
   const oneDoneText = oneDoneCards.map((e) => String(e.payload?.text ?? '')).join('\n');
   check(oneDoneText.includes('CAR-202609-0050 — Taunggyi · First Rider'), 'first rider completed: still listed on active partner card after repaint');
+  check(oneDoneText.includes('📍 ကားထွက်မည့်နေရာ: Head Office'), 'first rider completed: pickup location still listed on active partner card');
   sharedDocs[0].status = 'COMPLETED';
   sharedDocs[1].status = 'COMPLETED';
   apiLog.length = 0;
@@ -704,7 +707,9 @@ const tap = (data: string, callbackId: string, msgId: number, chatId: number = N
   await (telegram as any).editStageMessage(sharedAssignments.aB);
   const allDoneText = apiLog.filter((e) => e.method === 'editMessageText').map((e) => String(e.payload?.text ?? '')).join('\n');
   check(allDoneText.includes('CAR-202609-0051 — Office Run · Second Rider'), 'all completed: A final card still lists B in Shared trip section');
+  check(allDoneText.includes('📍 ကားထွက်မည့်နေရာ: Fortune'), 'all completed: A final card still lists B pickup location');
   check(allDoneText.includes('CAR-202609-0050 — Taunggyi · First Rider'), 'all completed: B final card still lists A in Shared trip section');
+  check(allDoneText.includes('📍 ကားထွက်မည့်နေရာ: Head Office'), 'all completed: B final card still lists A pickup location');
 
   // 27. stray chat cannot trigger the combined back (driver-binding enforced)
   const strayBefore = statuses().join(',');

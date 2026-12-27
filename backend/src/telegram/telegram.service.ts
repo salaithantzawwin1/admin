@@ -5717,7 +5717,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private async sharedRidersFor(
     ownDocNumber: string,
     group: string | null | undefined,
-  ): Promise<Array<{ docNumber: string; destination: string; requester: { fullName: string } }> | null> {
+  ): Promise<Array<{ docNumber: string; destination: string; pickupLocation: string | null; requester: { fullName: string } }> | null> {
     if (!group) return null;
     const riders = await this.prisma.requestDocument.findMany({
       where: {
@@ -5727,12 +5727,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         status: { in: ['APPROVED', 'IN_PROGRESS', 'COMPLETED'] },
         carRequest: { sharedTripId: group },
       },
-      select: { docNumber: true, requester: { select: { fullName: true } }, carRequest: { select: { destination: true } } },
+      select: { docNumber: true, requester: { select: { fullName: true } }, carRequest: { select: { destination: true, pickupLocation: true } } },
       orderBy: { docNumber: 'asc' },
     });
     return riders
       .filter((r) => r.docNumber !== ownDocNumber)
-      .map((r) => ({ docNumber: r.docNumber, destination: r.carRequest?.destination ?? '—', requester: { fullName: r.requester.fullName } }));
+      .map((r) => ({ docNumber: r.docNumber, destination: r.carRequest?.destination ?? '—', pickupLocation: r.carRequest?.pickupLocation ?? null, requester: { fullName: r.requester.fullName } }));
   }
 
   /**
@@ -7841,10 +7841,10 @@ export function buildAssignmentBody(
       carRequest?: { destination: string; pickupLocation: string | null; startDate: Date; endDate: Date; timeSlot: string; purpose: string | null; specialRequest?: string | null; sharedTripId?: string | null; passengers?: number | null } | null;
       tripInstruction?: string | null;
       estimatedReturnAt?: Date | null;
-      sharedRiders?: { docNumber: string; destination: string; requester: { fullName: string } }[] | null;
+      sharedRiders?: { docNumber: string; destination: string; pickupLocation?: string | null; requester: { fullName: string } }[] | null;
     },
     stages?: { noted?: Date | null; arrived?: Date | null; back?: Date | null } | null,
-    sharedRiders?: { docNumber: string; destination: string; requester: { fullName: string } }[] | null,
+    sharedRiders?: { docNumber: string; destination: string; pickupLocation?: string | null; requester: { fullName: string } }[] | null,
     tpl?: DriverTemplates | null,
     opts?: { hideNotedPrompt?: boolean },
   ): string {
@@ -7878,7 +7878,7 @@ export function buildAssignmentBody(
       cr.specialRequest ? fillTemplate((tpl?.cardSpecialRequestLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardSpecialRequestLabel, { request: escapeHtml(cr.specialRequest) }) : '',
       // shared trip — the driver sees who else is riding the same car
       ...(riders && riders.length > 0
-        ? [``, fillTemplate((tpl?.cardSharedTripHeading) ?? DEFAULT_DRIVER_TEMPLATES.cardSharedTripHeading, {}), ...riders.map((r) => `• ${escapeHtml(r.docNumber)} — ${escapeHtml(r.destination)} · ${escapeHtml(r.requester.fullName)}`)]
+        ? [``, fillTemplate((tpl?.cardSharedTripHeading) ?? DEFAULT_DRIVER_TEMPLATES.cardSharedTripHeading, {}), ...riders.map((r) => `• ${escapeHtml(r.docNumber)} — ${escapeHtml(r.destination)} · ${escapeHtml(r.requester.fullName)} · ${escapeHtml(fillTemplate((tpl?.cardPickupLabel) ?? DEFAULT_DRIVER_TEMPLATES.cardPickupLabel, { pickup: r.pickupLocation || '—' }))}`)]
         : []),
     ].filter((l) => l !== undefined);
     const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${pickup} to ${cr.destination}`)}`;
