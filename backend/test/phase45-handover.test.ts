@@ -35,12 +35,16 @@ const {
 
 const ACTOR = { userId: 'u9', username: 'admin' };
 
-function buildHandoverMock(kind: 'C3' | 'C4') {
+function buildHandoverMock(
+  kind: 'C3' | 'C4',
+  opts: { sharedTripId?: string; partnerRequestId?: string; partnerDoc?: string } = {},
+) {
   const audits: any[] = [];
   const changeLogs: any[] = [];
   const tgCalls: any[] = [];
   const notified: any[] = [];
   const notifiedMany: any[] = [];
+  const requestUpdates: any[] = [];
   const t0 = new Date('2026-12-28T02:00:00Z');
   const departedAt = new Date('2026-12-28T02:30:00Z');
   const drivers: any = {
@@ -86,7 +90,7 @@ function buildHandoverMock(kind: 'C3' | 'C4') {
     driver: drivers[a.driverId] ?? null, vehicle: vehicles[a.vehicleId] ?? null,
   });
   const cr: any = {
-    id: 'cr1', requestId: 'r1', sharedTripId: null, driverRequired: true,
+    id: 'cr1', requestId: 'r1', sharedTripId: opts.sharedTripId ?? null, driverRequired: true,
     startDate: new Date('2026-12-28T02:00:00Z'), endDate: new Date('2026-12-28T08:00:00Z'),
     destination: 'Site', pickupLocation: 'Office',
   };
@@ -110,9 +114,12 @@ function buildHandoverMock(kind: 'C3' | 'C4') {
       },
     },
     carRequest: {
-      findMany: async () => [],
+      findMany: async (args: any) => {
+        if (args?.where?.sharedTripId && opts.sharedTripId) return [{ requestId: opts.partnerRequestId ?? 'rA' }];
+        return [];
+      },
       count: async () => 0,
-      update: async (args: any) => { Object.assign(cr, args?.data ?? {}); return {}; },
+      update: async (args: any) => { requestUpdates.push(args); Object.assign(cr, args?.data ?? {}); return {}; },
     },
     vehicle: { update: async () => ({}) },
     driver: { update: async () => ({}) },
@@ -171,7 +178,16 @@ function buildHandoverMock(kind: 'C3' | 'C4') {
     vehicleUnavailability: { findFirst: async () => null },
     driverAbsence: { findFirst: async () => null },
     driver: { findUnique: async (args: any) => drivers[args.where.id] ?? null },
-    carRequest: { findFirst: async () => null, findMany: async () => [], count: async () => 0 },
+    carRequest: {
+      findFirst: async () => null,
+      findMany: async (args: any) => {
+        if (args?.where?.sharedTripId && opts.sharedTripId) {
+          return [{ requestId: opts.partnerRequestId ?? 'rA', request: { docNumber: opts.partnerDoc ?? 'CAR-202612-0199' } }];
+        }
+        return [];
+      },
+      count: async () => 0,
+    },
     carAssignment: { findUnique: async () => overlay(), findMany: async () => [] },
     carTripLeg: {
       findUnique: async (args: any) => enhanceLeg(legs[args.where.id] ?? null, args.include),
@@ -200,7 +216,7 @@ function buildHandoverMock(kind: 'C3' | 'C4') {
   svc.driverClash = async () => null;
   svc.push = () => undefined;
   svc.odoCapture = { storePhoto: async () => ({ stored: 'handover.jpg', replaced: null }) };
-  return { svc, prisma, requestDoc, audits, changeLogs, tgCalls, notified, notifiedMany, a, legs, trip, drivers, vehicles };
+  return { svc, prisma, requestDoc, audits, changeLogs, tgCalls, notified, notifiedMany, requestUpdates, a, legs, trip, drivers, vehicles };
 }
 
 function buildSharedReassignMock() {
@@ -545,6 +561,36 @@ function buildImpactMock() {
     assert.strictEqual(h.legs[h.a.activeLegId].startOdoKm, 1000);
     assert.ok(h.audits.some((x) => x.action === 'DRIVER_TOOK_OVER'));
     assert.ok(h.tgCalls.some((c) => c[0] === 'onHandoverCompleted' && c[1] === 'a1' && c[2] === undefined));
+  });
+
+  await test('live-joined B with STARTED car_trips mirror: same-car new-driver split needs confirmSharedSplit and succeeds with it', async () => {
+    const h = buildHandoverMock('C4', { sharedTripId: 'g-live', partnerRequestId: 'rA', partnerDoc: 'CAR-202612-0199' });
+    let err: any = null;
+    try {
+      await h.svc.reassign('r1', { vehicleId: 'v1', driverId: 'd2', reason: 'Split live shared ride' }, ACTOR);
+    } catch (e) { err = e; }
+    assert.ok(err && err.status === 409, 'shared split without confirm is refused');
+    assert.ok(/CAR-202612-0199/.test(err.message) && /shared-group split/i.test(err.message), err.message);
+    assert.strictEqual(h.trip.status, 'STARTED', 'refused split leaves the trip mirror untouched');
+    assert.strictEqual(h.a.driverId, 'd1', 'refused split leaves the driver untouched');
+
+    const res = await h.svc.reassign('r1', {
+      vehicleId: 'v1', driverId: 'd2', reason: 'Split live shared ride', confirmSharedSplit: true,
+    }, ACTOR);
+    assert.ok(res && res.id === 'a1', 'reassign returns the updated assignment');
+    assert.strictEqual(h.a.driverId, 'd2', 'selected B moved to the new driver on the same car');
+    assert.strictEqual(h.a.vehicleId, 'v1', 'same car kept');
+    assert.strictEqual(h.trip.id, 't1', 'existing STARTED trip mirror used (no missing-trip 400)');
+    assert.strictEqual(h.trip.status, 'WAITING_HANDOVER', 'trip waits for the driver handover');
+    const newLeg = h.legs[h.a.activeLegId];
+    assert.strictEqual(newLeg.status, 'WAITING_HANDOVER');
+    assert.strictEqual(newLeg.handoverFromLegId, 'leg1', 'new leg points at the old departed leg');
+    assert.strictEqual(h.legs.leg1.status, 'DEPARTED', 'old leg stays DEPARTED');
+    assert.ok(h.requestUpdates.some((u: any) => u.where.requestId === 'r1' && u.data.sharedTripId === null), 'selected B clears its shared group');
+    assert.ok(h.requestUpdates.some((u: any) => u.where.requestId === 'rA' && u.data.sharedTripId === null), 'solo survivor A is pruned to solo');
+    const audit = h.audits.find((x: any) => x.action === 'CAR_REASSIGNED');
+    assert.strictEqual(audit?.newValue?.sharedSplit, true, 'audit records the shared split');
+    assert.strictEqual(audit?.newValue?.handover, 'WAITING_HANDOVER');
   });
 
   await test('C4 reassign(): departed trip waits handover, old leg stays DEPARTED; Take Over + Hand Over closes the handover', async () => {

@@ -1856,9 +1856,20 @@ export class CarsService {
       if (data.driverId) {
         await tx.driver.update({ where: { id: data.driverId }, data: { status: 'ON_TRIP' } }).catch(() => undefined);
       }
-      await syncLegForAssignment(tx, a.id, {
-        actorId: actor.userId, actorName: actor.username, changeType: txPartner ? 'SHARE_JOIN' : 'ASSIGN', newCycle: true,
-      });
+      if (txPartner) {
+        // live join (Q19): B inherits the one ride's stamps + start reading.
+        // Create/sync B's `car_trips` mirror in step with the leg (STARTED,
+        // startMileage = inherited startOdoKm) so a later handover/reassign on
+        // the shared ride has a real trip row instead of failing with
+        // "Trip row is missing — cannot start a driver handover".
+        await syncTripMirror(tx, a.id, 'READY', {
+          actorId: actor.userId, actorName: actor.username, changeType: 'SHARE_JOIN', newCycle: true,
+        });
+      } else {
+        await syncLegForAssignment(tx, a.id, {
+          actorId: actor.userId, actorName: actor.username, changeType: 'ASSIGN', newCycle: true,
+        });
+      }
       return a;
     });
 

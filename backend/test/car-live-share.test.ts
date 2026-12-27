@@ -123,6 +123,7 @@ function world(opts: Record<string, any> = {}) {
     groupQueries: [],
     locks: [],
     published: [],
+    trips: [],
     tg: { sentAssignments: [] as string[], repaints: [] as string[], etaCards: [] as string[] },
   };
   const partnerValue = opts.partner === undefined ? partnerDefaults() : opts.partner;
@@ -147,6 +148,17 @@ function world(opts: Record<string, any> = {}) {
       upsert: async (args: any) => {
         state.upserts.push(args);
         return { id: 'aB', requestId: 'rB', vehicleId: 'v1', driverId: 'd1', ...args.create };
+      },
+      // syncTripMirror reads the just-written assignment row inside the tx
+      findUnique: async (args: any) => {
+        const create = state.upserts[state.upserts.length - 1]?.create ?? {};
+        return { id: args.where.id, ...create };
+      },
+    },
+    carTrip: {
+      upsert: async (args: any) => {
+        state.trips.push(args);
+        return { id: 'tripB', ...args.create };
       },
     },
     carRequest: {
@@ -261,6 +273,15 @@ async function main() {
     assert.strictEqual(state.vehicleUpdates[0].data.status, 'IN_USE');
     assert.ok(state.driverUpdates.some((u: any) => u.data.status === 'ON_TRIP'), 'driver stays ON_TRIP');
 
+    // live join also creates B's car_trips mirror: STARTED with the inherited start km
+    assert.strictEqual(state.trips.length, 1, 'B car_trips mirror upserted in the same tx');
+    const tripRow = state.trips[0];
+    assert.strictEqual(tripRow.where.assignmentId, 'aB', 'mirror keyed by B assignment');
+    assert.strictEqual(tripRow.create.status, 'STARTED', 'mirror starts STARTED');
+    assert.strictEqual(tripRow.create.startMileage, 341890, 'startMileage inherits A start odometer');
+    assert.ok(tripRow.create.startedAt instanceof Date, 'startedAt inherits A start odometer time');
+    assert.strictEqual(tripRow.update.startMileage, 341890, 'update keeps inherited start mileage');
+
     // audit: CAR_ASSIGNED flags the live share; CAR_SHARED_LIVE_TRIP records the join
     const assignedAudit = state.audits.find((a: any) => a.action === 'CAR_ASSIGNED');
     assert.ok(assignedAudit.newValue.liveShare === true, 'assignment audit flags liveShare');
@@ -323,6 +344,7 @@ async function main() {
     const ok = world({ partner: notedPartner({ startDate: minsAhead(30), endDate: minsAhead(180) }) });
     await ok.svc.assign('rB', liveJoinArgs(), ACTOR);
     assert.strictEqual(ok.state.upserts.length, 1, 'overlapping Noted-only trip can be joined');
+    assert.strictEqual(ok.state.trips.length, 0, 'no start reading → no car_trips row invented');
 
     // non-overlapping planned window → refused
     const bad = world({ partner: notedPartner({ startDate: minsAhead(240), endDate: minsAhead(300) }) });
