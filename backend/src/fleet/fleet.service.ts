@@ -1182,6 +1182,13 @@ export class FleetService {
         request: {
           select: { docNumber: true, status: true, requester: { select: { fullName: true } } },
         },
+        tripLegs: {
+          orderBy: { seq: 'asc' },
+          include: {
+            vehicle: { select: { vehicleNo: true, brandModel: true } },
+            driver: { select: { id: true, name: true } },
+          },
+        },
       },
     });
     return {
@@ -1204,6 +1211,23 @@ export class FleetService {
         endKm: a.endOdoKm,
         /** true when this row exists because of the employee link, not the driver */
         viaEmployee: a.driverId !== id,
+        /** every leg of this request (vehicle/driver change, handover) in seq order */
+        legs: (a.tripLegs ?? []).map((l: any) => ({
+          id: l.id,
+          seq: l.seq,
+          status: l.status,
+          odoStatus: l.odoStatus,
+          vehicle: l.vehicle?.vehicleNo ?? null,
+          brandModel: l.vehicle?.brandModel ?? null,
+          driver: l.driver?.name ?? null,
+          assignedAt: l.assignedAt,
+          driverNotedAt: l.driverNotedAt,
+          driverArrivedAt: l.driverArrivedAt,
+          departedAt: l.departedAt,
+          driverBackAtOfficeAt: l.driverBackAtOfficeAt,
+          startKm: l.startOdoKm,
+          endKm: l.endOdoKm,
+        })),
       })),
     };
   }
@@ -1793,7 +1817,7 @@ export class FleetService {
     });
     if (!vehicle) throw new NotFoundException('Vehicle not found');
 
-    const [assignments, trips, expenses, upcoming] = await Promise.all([
+    const [assignments, trips, expenses, upcoming, legs] = await Promise.all([
       this.prisma.carAssignment.findMany({
         where: { vehicleId: id },
         orderBy: { assignedAt: 'desc' },
@@ -1825,9 +1849,40 @@ export class FleetService {
         take: 10,
         include: { request: { select: { docNumber: true } } },
       }),
+      // every leg driven by this vehicle (incl. superseded/released legs) so the
+      // vehicle 360 shows full leg history, not only the active-leg projection.
+      this.prisma.carTripLeg.findMany({
+        where: { vehicleId: id },
+        orderBy: { assignedAt: 'desc' },
+        take: 50,
+        include: {
+          request: { select: { docNumber: true } },
+          driver: { select: { id: true, name: true } },
+        },
+      }).then((rows) => rows.map((l) => ({
+        id: l.id,
+        seq: l.seq,
+        status: l.status,
+        odoStatus: l.odoStatus,
+        assignmentId: l.assignmentId,
+        requestId: l.requestId,
+        docNumber: l.request.docNumber,
+        driverId: l.driverId,
+        driver: l.driver?.name ?? null,
+        assignedAt: l.assignedAt,
+        releasedAt: l.releasedAt,
+        driverNotedAt: l.driverNotedAt,
+        driverArrivedAt: l.driverArrivedAt,
+        departedAt: l.departedAt,
+        driverBackAtOfficeAt: l.driverBackAtOfficeAt,
+        startKm: l.startOdoKm,
+        endKm: l.endOdoKm,
+        startOdoAt: l.startOdoAt,
+        endOdoAt: l.endOdoAt,
+      }))),
     ]);
 
-    return { vehicle, assignments, trips, expenses, upcoming };
+    return { vehicle, assignments, legs, trips, expenses, upcoming };
   }
 
   // ---------- driver absences (planned non-availability) ----------

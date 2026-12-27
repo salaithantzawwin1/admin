@@ -23,7 +23,29 @@ export interface TripRow {
   startKm: number | null;
   endKm: number | null;
   viaEmployee: boolean;
+  /** all legs of this request (seq order); absent on legacy responses */
+  legs?: LegRow[];
 }
+
+/** One leg of a request (vehicle/driver change or handover). */
+export interface LegRow {
+  id: string;
+  seq: number;
+  status: string;
+  odoStatus: string;
+  vehicle: string | null;
+  brandModel: string | null;
+  driver: string | null;
+  assignedAt: string;
+  driverNotedAt: string | null;
+  driverArrivedAt: string | null;
+  departedAt: string | null;
+  driverBackAtOfficeAt: string | null;
+  startKm: number | null;
+  endKm: number | null;
+}
+
+type DisplayRow = TripRow & { rowKey: string; legSeq: number | null; odoStatus: string | null };
 
 interface History {
   driver: { id: string; name: string };
@@ -45,9 +67,13 @@ const STATUS_DOT: Record<string, string> = {
 /** CSV cell — quoted, inner quotes doubled; the writer adds an Excel BOM. */
 const cell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 
-/** Distance driven on one trip: the return reading minus the departure one. */
-const distanceOf = (r: TripRow) =>
+type OdoRow = { startKm: number | null; endKm: number | null; odoStatus?: string | null };
+/** Raw distance of one leg from its readings (shown for every leg). */
+const rawDistanceOf = (r: OdoRow) =>
   r.startKm != null && r.endKm != null && r.endKm >= r.startKm ? r.endKm - r.startKm : null;
+/** Only ACTIVE-odometer legs (and legacy rows without a status) count in totals. */
+const countsInTotal = (r: OdoRow) => !r.odoStatus || r.odoStatus === 'ACTIVE';
+const distanceOf = (r: OdoRow) => (countsInTotal(r) ? rawDistanceOf(r) : null);
 
 /**
  * Timestamp for a spreadsheet: Yangon wall-clock (what the table shows) in
@@ -97,7 +123,26 @@ export function DriverTripHistoryModal({
     };
   }, [driver.id, reloadKey]);
 
-  const rows = data?.assignments ?? [];
+  const rows: DisplayRow[] = (data?.assignments ?? []).flatMap((a): DisplayRow[] => {
+    const legs = a.legs ?? [];
+    if (!legs.length) return [{ ...a, rowKey: a.id, legSeq: null, odoStatus: null }];
+    return [...legs].reverse().map((l) => ({
+      ...a,
+      rowKey: l.id,
+      legSeq: l.seq,
+      odoStatus: l.odoStatus,
+      vehicle: l.vehicle ?? a.vehicle,
+      brandModel: l.brandModel ?? a.brandModel,
+      driver: l.driver ?? a.driver,
+      status: l.status,
+      assignedAt: l.assignedAt,
+      driverNotedAt: l.driverNotedAt,
+      driverArrivedAt: l.driverArrivedAt,
+      driverBackAtOfficeAt: l.driverBackAtOfficeAt,
+      startKm: l.startKm,
+      endKm: l.endKm,
+    }));
+  });
   const pages = Math.max(1, Math.ceil(rows.length / PAGE));
   const current = Math.min(page, pages - 1);
   const from = current * PAGE;
@@ -112,6 +157,8 @@ export function DriverTripHistoryModal({
     const header = [
       'Request',
       'Status',
+      'Leg',
+      'Odo status',
       'Vehicle',
       'Brand / model',
       'Requester',
@@ -123,10 +170,12 @@ export function DriverTripHistoryModal({
       'Distance (km)',
       'Via employee link',
     ];
-    const line = (r: TripRow) =>
+    const line = (r: DisplayRow) =>
       [
         r.docNumber,
         r.status,
+        r.legSeq ?? '',
+        r.odoStatus ?? '',
         r.vehicle,
         r.brandModel,
         r.requester,
@@ -154,8 +203,10 @@ export function DriverTripHistoryModal({
       '',
       '',
       '',
+      '',
+      '',
       measured ? totalKm : '',
-      `${measured} of ${rows.length} trips measured`,
+      `${measured} of ${rows.length} legs measured`,
     ]
       .map(cell)
       .join(',');
@@ -175,7 +226,7 @@ export function DriverTripHistoryModal({
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast(`${rows.length} trip${rows.length === 1 ? '' : 's'} exported to CSV`);
+    toast(`${rows.length} leg${rows.length === 1 ? '' : 's'} exported to CSV`);
   };
 
   return (
@@ -211,7 +262,7 @@ export function DriverTripHistoryModal({
             )}
             <span className="ml-auto flex items-center gap-3">
               <span>
-                {rows.length} trip{rows.length === 1 ? '' : 's'}
+                {rows.length} leg{rows.length === 1 ? '' : 's'}
                 {completed > 0 && <span className="text-gray-400"> · {completed} completed</span>}
                 {measured > 0 && (
                   <span className="font-medium text-gray-700" title={`${measured} of ${rows.length} trips have both odometer readings`}>
@@ -253,7 +304,7 @@ export function DriverTripHistoryModal({
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {shown.map((r) => (
-                      <tr key={r.id} className={r.viaEmployee ? 'bg-blue-50/40' : 'hover:bg-gray-50/60'}>
+                      <tr key={r.rowKey} className={r.viaEmployee ? 'bg-blue-50/40' : 'hover:bg-gray-50/60'}>
                         <td className="whitespace-nowrap px-3 py-2">
                           <span className="inline-flex items-center gap-1.5">
                             <span
@@ -269,6 +320,11 @@ export function DriverTripHistoryModal({
                             >
                               {r.docNumber}
                             </Link>
+                            {r.legSeq != null && (
+                              <span className="text-[10px] text-gray-500" title={`Leg ${r.legSeq}${r.odoStatus ? ` · odometer ${r.odoStatus}` : ''}`}>
+                                L{r.legSeq}
+                              </span>
+                            )}
                           </span>
                           {r.viaEmployee && (
                             <span
@@ -315,9 +371,12 @@ export function DriverTripHistoryModal({
                               : 'Odometer reading missing on one end'
                           }
                         >
-                          {distanceOf(r) != null ? (
-                            <span className="font-medium text-gray-800">
-                              {distanceOf(r)!.toLocaleString()} km
+                          {rawDistanceOf(r) != null ? (
+                            <span
+                              className={countsInTotal(r) ? 'font-medium text-gray-800' : 'text-gray-400'}
+                              title={countsInTotal(r) ? undefined : `Not counted in total (odometer ${r.odoStatus})`}
+                            >
+                              {rawDistanceOf(r)!.toLocaleString()} km
                             </span>
                           ) : (
                             <span className="text-gray-300">—</span>
@@ -329,11 +388,11 @@ export function DriverTripHistoryModal({
                   <tfoot>
                     <tr className="border-t border-gray-200 bg-gray-50 text-xs">
                       <td colSpan={8} className="px-3 py-2 font-medium text-gray-600">
-                        Total · {rows.length} trip{rows.length === 1 ? '' : 's'}
+                        Total · {rows.length} leg{rows.length === 1 ? '' : 's'}
                         {measured < rows.length && (
                           <span className="font-normal text-gray-400">
                             {' '}
-                            ({measured} measured — the rest have no odometer reading)
+                            ({measured} counted — the rest have no reading or are released/superseded)
                           </span>
                         )}
                       </td>
