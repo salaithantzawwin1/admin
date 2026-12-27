@@ -191,6 +191,10 @@ const SUITES = [
   // Plan Phase 6 — T-30 requester card, requester overdue cadence, 120-min wait cap,
   // post-change ETA card, extend clash check / Admin confirm (fake clock).
   'phase6-reminders-eta',
+  // Plan Phase 7 (a4) — correlated driver history + vehicle 360 list all legs.
+  'phase7-history-legs',
+  // Plan Phase 7 (b1/b2) — remaining NotificationType enum + NotificationBell metadata.
+  'phase7-notification-bell',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —
