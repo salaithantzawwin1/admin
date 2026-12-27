@@ -1708,3 +1708,234 @@ Counts by file (`d5cff86`): `telegram.service.ts` 36 · `cars.service.ts` 35 · 
 | Trip cancel | Departed leg End Odo → `CANCELLED` | Requester cancel blocked after departure; Admin `INCOMPLETE`/manual close |
 
 **Deploy statement (2026-12-27):** this is a docs-only record; :8030 testing remains build `8f9cf29`; production :80 `d1535ca` untouched; no deploy run.
+## 23. Post-Departure Vehicle + Driver Change (Different Vehicle AND Different Driver) — Plan (2026-12-27, docs-only, no deploy)
+
+- **Goal:** Admin can change **both** vehicle and driver after departure (example: `CAR-202612-0183`, `YGN-1234` / `U Zaw Zaw` → `YGN-5678` / `U Aung Kyaw`) without deleting the existing **Hand Over / Take Over** flow or the **Report Issue → Replacement** flow.
+- **New flow (target):**
+  1. Change: old driver (`U Zaw Zaw`, `YGN-1234`) gets a change notice + **Back at Office** card (End Odometer Photo + Text). New driver (`U Aung Kyaw`, `YGN-5678`) gets a fresh Details Card. Requester gets a change message naming both old and new driver/vehicle.
+  2. New driver: `Noted → Ready (Start Odometer Photo + Text) → Depart`. On Depart the requester gets "new driver departed with new vehicle" message. Then `Back at Office (End Odometer Photo + Text)`.
+  3. Old driver: `Back at Office (End Odometer Photo + Text)` closes the old leg. Only then `YGN-1234` is free again and `U Zaw Zaw` can take the next trip.
+  4. New vehicle and new driver do **not** wait for the old vehicle to return (two different cars). The request closes only after **both** legs are closed.
+  5. Fallback: Admin can record the old leg's Back at Office (reason) when the old driver cannot tap.
+- **Status:** plan only. No code, DB, config, or deploy change. `:8030` remains `8f9cf29`; production `:80` remains `d1535ca` untouched.
+
+### 23.1 Feasibility answers (checked against current code and test DB schema)
+
+**Q1: Can two legs be open at the same time?**
+- **Currently: no, not as-is.**
+  - `car_trip_legs` has partial unique index `car_trip_legs_one_active_per_request` on `("requestId") WHERE status IN ('ASSIGNED','NOTED','READY','DEPARTED','BACK_AT_OFFICE')` (migration `20261224120000_phase1a_car_trip_legs`). Only one active leg per request is allowed.
+  - `CarAssignment` is 1:1 with request (`requestId @unique`) and holds one `activeLegId`; `CarTrip` is 1:1 with assignment (`assignmentId @unique`); `CarRequest` has one `vehicleId` and one `driverId`.
+  - Existing `WAITING_HANDOVER` works around this by making the new leg `WAITING_HANDOVER` (outside the active-status list) while the old leg stays `DEPARTED`.
+- **Proposed: yes, with one small schema change that keeps the index.**
+  - Add a new leg status **`RETURNING`** (old leg: car and driver on the way back to office). `RETURNING` is **not** in the active list, so the index still allows exactly **one active leg** (the new vehicle/driver) plus **one open `RETURNING` leg** (the old vehicle/driver).
+  - `activeLegId` and the `CarAssignment`/`CarTrip` projection always point to the **new** leg, so all existing new-driver flows (Details Card, Noted, Ready, Depart, Back, odometer, requester ETA/depart cards) keep working unchanged.
+  - Old leg keeps its own `vehicleId`, `driverId`, `startOdoKm`, `departedAt`, and later `endOdo*` + `driverBackAtOfficeAt`; it is closed directly by the old driver's Back at Office, not by `syncLegForAssignment` (which would otherwise mark it `RELEASED` and free the old car).
+  - `TripStatus` enum does not need a new value: the request stays `IN_PROGRESS`; the new leg's `CarTrip` mirror is reset to `NOT_STARTED` (same field reset as `assignReplacement()`), and the old leg's open state lives in `car_trip_legs`.
+
+**Q2: How is `YGN-5678` held for this request before `YGN-1234` comes back?**
+- The reservation is the **new active leg + the existing assignment projection** — no new reservation table is needed.
+- In **one transaction** at change time:
+  1. Pre-checks (outside + inside tx): `YGN-5678` not `OUT_OF_SERVICE`/`UNDER_MAINTENANCE`, not held by `outOnRoadWhere`, no open ferry trip, no active `VehicleUnavailability` overlapping the request window, no overlapping active request on that vehicle; `U Aung Kyaw` passes `driverClash()` and `driverLiveAssignment()`; `assertDispatchCompliant()` passes; reason is required; shared-trip split confirmation if the request is in a shared group.
+  2. `CarRequest.vehicleId/driverId` → `YGN-5678` / `U Aung Kyaw`; `CarAssignment.vehicleId/driverId` → same; fresh tap/odometer fields cleared; `CarTrip` mirror reset to `NOT_STARTED` (start/end mileage, startedAt/completedAt cleared).
+  3. Create **new leg** (`seq = last + 1`, status `ASSIGNED`, `changeFromLegId = oldLeg.id`, `vehicleId = YGN-5678`, `driverId = U Aung Kyaw`); `CarAssignment.activeLegId = newLeg.id`.
+  4. `Vehicle YGN-5678.status = IN_USE`; `Driver U Aung Kyaw.status = ON_TRIP`.
+  5. Old leg `status = RETURNING`; `YGN-1234` stays `IN_USE`; `U Zaw Zaw` stays `ON_TRIP`. Do **not** create a maintenance record and do **not** set `UNDER_MAINTENANCE` (that stays the Report Issue replacement path only).
+  6. Write `TripChangeLog` (`changeType: 'VEHICLE_DRIVER_CHANGE'`, `oldLegId`, `newLegId`, `reason`) and audit `CAR_VEHICLE_DRIVER_CHANGED`.
+- **Holding `YGN-5678`:** from that transaction until the new leg closes, `CarRequest.vehicleId = YGN-5678` + `CarAssignment`/new leg on an `IN_PROGRESS` request mean every existing booking/overlap/busy query already treats `YGN-5678` as taken by this request. No other request can be assigned it.
+- **Holding `YGN-1234` / `U Zaw Zaw`:** they are no longer on the assignment projection, so every vehicle/driver busy/out/overlap guard must also read open `RETURNING` legs (see §23.3). Without that, the old car and old driver would leak as "free".
+
+### 23.2 Schema and shared-model changes
+
+| File | Change |
+|---|---|
+| `backend/prisma/schema.prisma` | `CarTripLeg`: add `changeFromLegId String? @db.Uuid` + self-relation `changeFrom/changeFor` + index. Migration: extend `car_trip_legs_status_check` to include `RETURNING`; keep `car_trip_legs_one_active_per_request` unchanged (RETURNING is excluded by design). No change to `CarAssignment`, `CarTrip`, `CarRequest`. |
+| `backend/src/cars/leg-model.ts` | Add `RETURNING` to `LegStatus` type. `mapLegStatus()` never produces it (leg is old, not the projection). `syncLegTx()`: new option for the swap path (for example `oldLegMode: 'RETURNING'`) that sets the old leg `status: 'RETURNING'`, keeps `odoStatus: 'ACTIVE'`, sets `releasedAt` untouched, links the new leg with `changeFromLegId`, then creates the new leg and points `activeLegId` at it. `ACTIVE_LEG_STATUSES` stays the same (RETURNING not included). |
+| `backend/src/cars/overdue.util.ts` (or new `leg-liveness.util.ts`) | Add one definition for open legs: `openLegWhere = { status: { in: ['RETURNING'] }, driverBackAtOfficeAt: null }` (and helpers `vehicleHasOpenReturnLeg`, `driverHasOpenReturnLeg`, `requestHasOpenReturnLeg`). Every busy/out/conflict reader must import these so rules cannot drift (same idea as `outOnRoadWhere`). |
+| Templates | `backend/src/settings/driver-templates.ts` + `backend/src/settings/settings.controller.ts`: new strings for old-driver change/return card, old-leg done card, requester change-after-depart message, requester new-driver-departed message, Admin override labels, toast texts. Follow existing field/default/validator pattern (for example `driverReassignNotice`, `carWaitingHandoverAdminTitle`). |
+
+### 23.3 Backend code locations
+
+**A. `backend/src/cars/cars.service.ts`**
+- `reassign()` (~3284): currently rejects post-departure vehicle change at ~3326-3332 (`After departure only the driver can change — keep the same vehicle and pick a new driver for the handover`). Add a **new branch** when `departed && vehicleChanged && driverChanged && data.driverId`: run the swap (new leg) instead of rejecting. Keep the same-vehicle handover branch (`WAITING_HANDOVER`) exactly as is.
+- New internal method (for example `changeVehicleAndDriverAfterDeparture()` called from `reassign()` or a new `changeAfterDeparture()`): runs the §23.1 Q2 transaction, reuses the guard block and field-reset block from `assignReplacement()` (~4315-4460) for the new assignment projection, then `syncLegForAssignment` (swap mode) and notifications.
+- `assertVehicleNotHeld()` (~790), `overlaps()` (~1260) / `checkAvailability()`, `assign()` pre-check and tx re-check (~1513-1780): also block when the vehicle has an open `RETURNING` leg.
+- `driverClash()` (~1381), `assign()` driver checks, and `backend/src/cars/driver-clash.util.ts` + `backend/src/cars/driver-live.util.ts`: also treat a driver holding an open `RETURNING` leg as busy/live until Back at Office.
+- `changeImpact()` (~4067): include swap preview (new vehicle/driver conflicts, old leg returning, shared split) for the CarPanel dialog.
+- Old leg return (new method, mirror of `takeOver()` ~4613): `returnOldLeg(legId, { km, photo }, actor)`:
+  - guard: leg exists, `status === 'RETURNING'`, actor is the leg's driver (Telegram) or Admin override with reason, driver binding check;
+  - validate `endOdoKm` whole number ≥ leg `startOdoKm`, photo required (reuse `this.odo.capture/storePhoto` pattern from `captureOdometer`);
+  - write on the old leg only: `endOdoKm/Photo/At`, `driverBackAtOfficeAt`, `status = 'COMPLETED'`, keep `odoStatus = 'ACTIVE'`; clear pending fields;
+  - release `YGN-1234` to `AVAILABLE` only if no live assignment **and** no other open leg holds it (`releaseResourcesIfFree` ~4129 updated for legs); release `U Zaw Zaw` likewise;
+  - `TripChangeLog` `OLD_LEG_RETURNED` + audit `CAR_RETURNING_LEG_BACK`;
+  - close request **only** when no active/returning leg remains (see `completeAfterReturn` below).
+- `completeAfterReturn()` (~4967) and `completeTrip()` (~5360-5445): before setting `CarRequest`/`RequestDocument` `COMPLETED`, check `requestHasOpenReturnLeg()` (and any other active leg). If the new leg closes first while the old leg is still `RETURNING`, keep request `IN_PROGRESS`; if the old leg closes first, keep `IN_PROGRESS`. The last leg to close calls the completion path.
+- `captureOdometer()` / BACK stamping (~2050-2350) and `markIncomplete()` (~4540+): do not complete/mark the request while a returning leg is open. `markIncomplete()` must either reject while a `RETURNING` leg exists or close both legs with the reason (decide before Phase B).
+- Notifications after the swap transaction (~3619-3690 area): old driver → new leg-scoped return card (do **not** call `retireDriverCard`/`notifyDriverOfReassign` only; old driver keeps a card to tap); new driver → `sendAssignment(assignment.id)`; requester → `CAR_ASSIGNED` change notice with explicit old/new wording + existing requester card refresh.
+
+**B. `backend/src/cars/cars.controller.ts`**
+- `POST requests/:requestId/reassign` (~453): accept the swap case (or add `POST requests/:requestId/change-after-depart`) with `vehicleId`, `driverId`, `reason`, `confirmSharedSplit`.
+- New `POST legs/:legId/return` (Admin override/record: km, photo, reason) or `POST requests/:requestId/returning-leg/back`.
+- Keep `report-issue` (~480), `assign-replacement` (~498), `confirm-handover` (~466) unchanged.
+
+**C. `backend/src/cars/trip-reminders.service.ts`**
+- `escalateOverdueRunning`, `escalateUnacknowledged`, `nudgePendingKilo`, `releaseExpired`, `dayEndDigest`, `shiftHandoverDigest`: add open `RETURNING` leg to overdue/nudge lists (old driver: tap Back at Office with End Odometer Photo + Text) and make sure the janitor never releases the old vehicle/driver while the leg is open.
+
+**D. `backend/src/fleet/fleet.service.ts`**
+- `listVehicles()` (~545-565), `listDrivers()` (~796-813), `busyDriverIds()` (~745): include vehicles/drivers held by an open `RETURNING` leg so CarPanel and Telegram pickers show them busy until old leg Back at Office.
+
+**E. Telegram — `backend/src/telegram/telegram.service.ts`**
+- New old-driver card: `sendReturnAtOfficeRequest(oldLegId)` (pattern of `sendHandoverRequest()` ~3260): text = trip changed, return `YGN-1234` to office, button `legback:<oldLegId>`.
+- `handleCallback()` (~1909-1920): route `legback:<legId>` **before** the assignment lookup (the old driver no longer matches `assignment.driverId`). It must run a leg-scoped odometer capture (photo + number) and call `returnOldLeg()`; store pending photo/number against the leg (CarTripLeg already has `pendingOdo*`, `startOdo*`, `endOdo*`, `odoRead*` columns). Existing odometer confirm callbacks (`odo:ok:<assignmentId>`, `vehconfirm:...`) are assignment-scoped — add leg-scoped equivalents or a legId-aware variant for the old driver.
+- Stamp old driver's card done after return; repaint new driver's card via `sendAssignment(assignment.id, true)`.
+- New driver flow (Noted / Ready / Depart / Back) unchanged because the assignment points to the new leg.
+- Requester: on the new driver's Depart (`action === 'depart'` ~2037-2060) send a distinct "new driver + new vehicle departed" message when the request has a returning/changed leg (new template, dedupe per leg). On change, existing `refreshRequesterAfterChange()` (~5310) + `CAR_ASSIGNED` body with clear "old driver returning, new driver starts separately" wording.
+- `completeAfterReturn()` (~4967): leg-aware (see §23.3 A).
+- `backend/src/cars/telegram-car-actions.service.ts`: if any Admin Telegram action closes/assigns, apply the same open-leg guard.
+
+### 23.4 Frontend code locations
+
+**`frontend/src/components/CarPanel.tsx`**
+- Guards ~921-955: `canChangeDriverHandover`, `rideOutNeedsReturnKm`, `waitingReplacement`, `canReportIssue`. Add `canSwapVehicleDriver` (IN_PROGRESS, departed, not back at office, no issue, no handover, canAssign). Keep the existing same-vehicle handover option and Report Issue button.
+- `Change vehicle / driver` disclosure ~2105-2160 and confirm dialog ~2465-2520: when departed and both vehicle and driver differ, label the action as "Change vehicle + driver" with a note: old car/driver returns to office; new car/driver starts fresh; requester is notified. Show change-impact preview (`/cars/requests/:id/change-impact`).
+- New "Returning old leg" block: old vehicle, old driver, `Noted/Ready/Depart` history, Back at Office state, End Odometer + photo, Admin "Override old leg Back at Office" button (reason required); and "New leg" progress from the existing assignment fields.
+- Trip log labels ~474: add `VEHICLE_DRIVER_CHANGED`, `OLD_LEG_RETURNED`, `EARLY` etc. to the change-log formatter.
+- After both legs close, request shows `COMPLETED` normally.
+
+### 23.5 Phased implementation order (no deploy)
+
+1. **Phase A — Schema/leg model:** `changeFromLegId`, `RETURNING` status check, `LegStatus` type, open-leg helper, unit tests for index (one active + one RETURNING allowed).
+2. **Phase B — Backend swap transaction and old-leg return:** guards, reservation, old-leg `returnOldLeg`, request-close rule (`both legs`), fleet/reminder/guard readers, controller endpoints, audit/change-log. Tests: two legs open; `YGN-5678` reserved; `YGN-1234`/`U Zaw Zaw` stay busy until old leg return; either leg returning first; conflict blocks; existing Hand Over/Take Over and Report Issue tests unchanged.
+3. **Phase C — Telegram:** old-driver leg return card + leg-scoped photo/number capture, new-driver details card, requester change + departed messages, templates/settings.
+4. **Phase D — CarPanel UI:** swap action, returning-leg panel, Admin override, labels.
+5. **Phase E — Testing only:** run on test DB / `:8030` after approval. **No deploy and no production `:80` change in this plan.**
+
+### 23.6 Risks and open decisions
+
+- **Reservation leak risk:** the old leg is not on the assignment projection. Any busy/out/conflict reader that is missed will free `YGN-1234` or `U Zaw Zaw` too early. Mitigate with one shared open-leg helper and a grep-level checklist of all `outOnRoadWhere`/`liveRideWhere`/`driverLiveAssignment`/`findDriverClash`/`busyDriverIds` call sites.
+- **CarTrip mirror:** `CarTrip` mirrors the active leg only. Old leg distance lives on the old leg row (`startOdoKm`–`endOdoKm` on `YGN-1234`); usage reports must count legs, not only the trip mirror. Check `usage`/`usage.csv`/monthly vehicle totals.
+- **Sync conflict:** `syncLegForAssignment()` currently marks a previous active leg `RELEASED` on `newCycle`. The swap must use the `RETURNING` mode so the old leg is never released by later syncs on the assignment.
+- **Deadline/janitor:** reminders and `releaseExpired` must not auto-release a request while a `RETURNING` leg is open.
+- **Shared trips / self-drive:** decide whether swap is allowed on a shared group (split confirmation) and on self-drive requests (no driver change).
+- **Old leg issue reporting:** plan keeps `Report issue` on the active/new leg only; old leg has Back at Office only. Decide before Phase B.
+- **Open naming decisions:** status name `RETURNING`; endpoint shape (extend `reassign` vs new `change-after-depart`); whether old-leg return also accepts a photo through the panel (Admin override with pending photo).
+
+**Deploy statement (2026-12-27):** this section is a plan only. No code, schema, DB, config, or deploy change was made. `:8030` testing remains `8f9cf29`; production `:80` `d1535ca` untouched.
+### 23.7 RETURNING Leg — full busy/out checklist (audited 2026-12-27, read-only, docs-only)
+
+- **Why this list is needed:** after the swap, `CarRequest.vehicleId/driverId`, `CarAssignment.vehicleId/driverId` and `activeLegId` point to the **new** leg (`YGN-5678` / `U Aung Kyaw`). The old leg (`YGN-1234` / `U Zaw Zaw`, status `RETURNING`) is no longer on the assignment projection. Every reader below currently decides "busy / out / free" from `car_assignments`, `car_requests` or `liveRideWhere` only, so each one must also read open `RETURNING` legs, or it will treat the old car/driver as free.
+- **Priority key:** **MUST** = reservation leak or wrong free/assign if missed; **SHOULD** = Admin visibility/reminder; **DISPLAY** = history/report only.
+- **One shared predicate (add first, import everywhere):** `openReturnLegWhere = { status: 'RETURNING', driverBackAtOfficeAt: null }` (plus helpers `vehicleHasOpenReturnLeg`, `driverHasOpenReturnLeg`, `requestHasOpenReturnLeg`) in `backend/src/cars/overdue.util.ts` (or new `leg-liveness.util.ts`). Do not add leg fields into `outOnRoadWhere`/`liveRideWhere` — they are assignment-shaped and used inside `carAssignment` queries.
+
+#### 23.7.1 Core helpers (change once, fixes every caller below)
+
+| # | File:Line | Function | Current | Required change | Priority |
+|---|---|---|---|---|---|
+| C1 | `backend/src/cars/overdue.util.ts` (new) | — | no leg-liveness predicate | Add `openReturnLegWhere` + helpers above | MUST |
+| C2 | `backend/src/cars/driver-clash.util.ts:13-26` | `findDriverClash()` | `carRequest.driverId` + `assignment: outOnRoadWhere` | Add query: `carTripLeg` where `driverId`, `...openReturnLegWhere` → return clash shape (docNumber from leg request) | MUST |
+| C3 | `backend/src/cars/driver-live.util.ts:16-37` | `driverLiveAssignment()` | `carAssignment` only | Add open returning leg query (same return shape `{ request: { docNumber } }`) | MUST |
+
+#### 23.7.2 `backend/src/cars/cars.service.ts`
+
+| # | Line | Function / site | Current check | Required change | Priority |
+|---|---|---|---|---|---|
+| B1 | 790-812 | `assertVehicleNotHeld()` | `carAssignment ... outOnRoadWhere` | Also check open return leg for `vehicleId` (callers: 1587 `assign`, 3378 `reassign`, 4364 `assignReplacement`) | MUST |
+| B2 | 1249-1366 | `checkAvailability()` / `overlaps()` | `carRequest.vehicleId` conflicts + excluded `exempt` assignments + `outOnRoadWhere` (1330) | Add open returning leg for the vehicle → `available:false` with conflict row (e.g. "still returning") | MUST |
+| B3 | 1381-1382 | `driverClash()` | delegates to `findDriverClash` | Covered by C2 | MUST |
+| B4 | 1513-1665 | `assign()` pre-checks | `assertVehicleNotHeld` (1587), `driverLiveAssignment` (1634), `driverClash` | Covered by C1-C3; verify no direct query bypasses them | MUST |
+| B5 | 1693-1780 | `assign()` tx re-checks | `driverLiveAssignment(tx)` (1731), `exempt` assignments (1744), `carRequest` overlap (1747) | Add open returning leg query inside tx for vehicle and driver (race safety) | MUST |
+| B6 | 3284-3612 | `reassign()` | 3339 `isOutOnRoad(assignment)`; 3378 hold check; 3451 tx overlap; 3479 old-vehicle `others` count; 3490 old-driver count | Swap branch: never free old vehicle/driver (keep `IN_USE`/`ON_TRIP`); other modes: keep old vehicle/driver if an open return leg holds them; tx overlap must reject a target vehicle on a returning leg | MUST |
+| B7 | 3884-3955 | `release()` | 3908 `isOutOnRoad(assignment)`; 3925/3932 other booking counts; 3929/3936 status → `AVAILABLE` | Block release while a returning leg exists; add leg check before freeing vehicle/driver | MUST |
+| B8 | 3962-4050 | `adminCancelApproved()` | 3998 `isOutOnRoad` guard; cancel path sets request CANCELLED and frees via `releaseResourcesIfFree` | Block cancel (or close both legs with reason) while returning leg open; leg-aware free | MUST |
+| B9 | 4129-4150 | `releaseResourcesIfFree()` | `carRequest` counts only | Also require `!vehicleHasOpenReturnLeg` / `!driverHasOpenReturnLeg` | MUST |
+| B10 | 4067-4110 | `changeImpact()` | related trips via `carRequest.vehicleId/driverId`; `driverClash` | Add returning-leg vehicle/driver to preview (currently invisible because old vehicle/driver left `carRequest`) | MUST |
+| B11 | 4204-4313 | `reportIssue()` | active assignment only | Block/decide when a returning leg exists (issue belongs to the active/new leg only) | SHOULD |
+| B12 | 4315-4500 | `assignReplacement()` | 4364 hold check; 4386 old vehicle → `UNDER_MAINTENANCE`; 4391 release old driver | Block replacement while returning leg open (or close both legs); never touch the returning leg's vehicle | MUST |
+| B13 | 4519-4595 | `markIncomplete()` | closes active assignment/request; frees resources | Block or close returning leg too; leg-aware freeing | MUST |
+| B14 | 2024-2350 | `captureOdometer()` / BACK path | stamps assignment, calls free + `completeAfterReturn` | Defer request completion until returning leg is closed (see B22) | MUST |
+| B15 | 5092-5210 | `handover()` shift summary | `carAssignment` live list only | Add open returning legs to the on-road/shift list (Admin chase) | SHOULD |
+| B16 | 5264-5365 | `startTrip()` | 5295-5335 driver next-trip guard reads `carAssignment` | Add open returning leg for the driver (and vehicle) before dispatch | MUST |
+| B17 | 5368-5450 | `completeTrip()` | 5408-5430 `otherActive`/`otherTrips` assignment counts; sets request `COMPLETED` | Add leg checks; do not complete request while returning leg open | MUST |
+| B18 | 5480-5650 | `closeTripManually()` | 5570-5577 assignment counts; sets request `COMPLETED` | Same as B17 | MUST |
+| B19 | 969-1160 | `requesterFleetOverview()` | 978 `exempt`; 987 bookings from `carRequest`; 1041/1057 `liveRideWhere`/`heldNow`; 1073 `outOnRoadWhere` | Add returning-leg vehicles to `IN_USE`/held set (old vehicle left `carRequest`) | MUST |
+| B20 | 1167-1245 | `checkWindowConflicts()` | `carRequest` window conflicts only | Add returning-leg vehicle as conflict (open-ended hold) | SHOULD |
+| B21 | 5249-5262 | `listAssignments(activeOnly)` | assignment projection only | Returning old leg is not listed; add leg list/endpoint for Admin views | DISPLAY |
+
+#### 23.7.3 `backend/src/fleet/fleet.service.ts`
+
+| # | Line | Function / site | Current check | Required change | Priority |
+|---|---|---|---|---|---|
+| F1 | 524-580 | `listVehicles()` | 534 live windows from `carRequest`; 553-559 `liveRideWhere` / `overdueReturn`; 564 status `IN_USE` | Add open returning-leg vehicles: status `IN_USE` and a flag (`returningLeg: true`, or include in `overdueReturn`; pick one and update UI filters §23.7.8) | MUST |
+| F2 | 745-762 | `busyDriverIds()` (`GET /fleet/drivers/busy`) | 747 `carRequest` windows; 759 `outOnRoadWhere` | Add open returning-leg `driverId` | MUST |
+| F3 | 772-830 | `listDrivers()` | 787 live `carRequest`; 799-803 `liveRideWhere`/`onRide`; 813 `ON_TRIP` | Add open returning-leg drivers → `ON_TRIP` | MUST |
+| F4 | 1965-1985 | `createDriverAbsence()` clash warning | `carRequest.driverId` only | Add returning-leg driver warning (still on road) | SHOULD |
+| F5 | 2203-2215 | `createVehicleUnavailability()` clash notice | `carRequest.vehicleId` only | Add returning-leg vehicle clash | SHOULD |
+| F6 | 1821 | `vehicleDetail()` history | `carAssignment.findMany({ vehicleId })` | Old vehicle's returning leg missing from history | DISPLAY |
+| F7 | 1175-1260 | `correlatedHistory()` | assignment only | Old driver's returning leg missing from history | DISPLAY |
+
+#### 23.7.4 Janitor, reminders, self-heal
+
+| # | File:Line | Function / site | Current check | Required change | Priority |
+|---|---|---|---|---|---|
+| J1 | `backend/src/cars/janitor.util.ts:11-47` | `renormalizeVehicleStatuses()` | live `carRequests` windows + `assignments: liveRideWhere` (25) | Add open returning leg → otherwise cron flips `YGN-1234` `IN_USE → AVAILABLE` after 30 min and pickers offer it | MUST |
+| J2 | `backend/src/cars/trip-reminders.service.ts:401-657` | `releaseExpired()` | 426 `activeLeg` select; 437 `otherLiveHolders`; 443-463 `freedDriver/freedVehicle`; 545 `isOutOnRoad(a)` | Skip release when the request has an open returning leg; leg-aware free guard; do not send request back to `APPROVED` | MUST |
+| J3 | `backend/src/cars/trip-reminders.service.ts:709-745` | `otherLiveHolders()` | `carAssignment` only | Add open returning leg for vehicle/driver | MUST |
+| J4 | `backend/src/cars/trip-reminders.service.ts:746-775` | `freeOrphanedDrivers()` | `carAssignments` IN_PROGRESS only | Do not free a driver holding an open returning leg | MUST |
+| J5 | `backend/src/cars/trip-reminders.service.ts:1246-1339` | `dayEndDigest()` | 1250-1260 assignments/`liveRideWhere`; 1283 `isOutOnRoad` | Add returning legs to the "held / not back" digest | SHOULD |
+| J6 | `backend/src/cars/trip-reminders.service.ts:1340-1509` | `shiftHandoverDigest()` | 1347-1360 live assignments | Add returning legs to shift handover | SHOULD |
+| J7 | `backend/src/cars/trip-reminders.service.ts:1748-1925` | `escalateOverdueRunning()` | assignments only | Add overdue returning leg escalation (old driver Back at Office chase) | SHOULD |
+| J8 | `backend/src/cars/trip-reminders.service.ts:129-208` | `nudgePendingKilo()` | assignment `pendingOdo*` | Old-leg capture is leg-scoped; add leg sweep when Phase C adds leg capture | SHOULD |
+| J9 | `backend/src/cars/trip-reminders.service.ts:209-286` | `escalateStalledCapture()` | assignment `pendingOdoStage` | Same as J8 | SHOULD |
+
+Checked, no busy change: `runOnce()` 65-110, `escalateUnacknowledged()` 287-370, `startPassedNudge()` 800-894, `expireStaleRequests()` 895-989, `endingSoonNudge()` 990-1162, `odometerMissingNudge()` 1163-1230 (they read the active/new assignment; the returning leg is not a new-assignment reminder).
+
+#### 23.7.5 Ferry flow (must not take the returning car or driver)
+
+| # | File:Line | Function / site | Current check | Required change | Priority |
+|---|---|---|---|---|---|
+| R1 | `backend/src/cars/ferry-availability.util.ts:26-36` | `listFerryFreeCars()` | `carAssignment` `liveRideWhere` + open ferry | Exclude vehicles with open returning leg | MUST |
+| R2 | `backend/src/cars/ferry-availability.util.ts:40-68` | `releaseFerryVehicle()` | live assignment + open ferry + booked `carRequest` | Add open returning leg check before setting vehicle `AVAILABLE` | MUST |
+| R3 | `backend/src/cars/ferry.service.ts:455-495` | ferry assign/start guards (458, 459, 481; status writes 488-489) | `carAssignment` `liveRideWhere` | Block ferry for vehicle/driver with open returning leg | MUST |
+| R4 | `backend/src/cars/ferry.service.ts:1400-1425` | ferry return/release (1417, 1422) | live assignment check, driver → `AVAILABLE` | Add open returning leg check | MUST |
+
+#### 23.7.6 Telegram backend
+
+| # | File:Line | Function / site | Current check | Required change | Priority |
+|---|---|---|---|---|---|
+| T1 | `backend/src/cars/telegram-car-actions.service.ts:875-930` | `offerAssignVehicle()` | 875 `carRequest` busy windows; 904 `outOnRoadWhere` held list; ferry; unavailability | Add open returning-leg vehicles to `exclude` + held names | MUST |
+| T2 | `backend/src/cars/telegram-car-actions.service.ts:985-1035` | `actPickDriver()` | 990 live assignments; 1016 `outOnRoadWhere` | Add open returning-leg drivers to `busyDriverIds` (keep shared-group exemption) | MUST |
+| T3 | `backend/src/telegram/telegram.service.ts:7771-7815` | `freeVehicleAndDriver()` (called from 2175, 2507, 4729, 4963-4965, 5862) | other `carAssignment` rows only | Add open returning leg to the "blocking" check so Back/close never frees a car or driver still on a returning leg | MUST |
+| T4 | `backend/src/telegram/telegram.service.ts:1679-1685` | `otherLiveTripFor()` | `driverLiveAssignment` | Covered by C3 (old driver blocked from next-trip taps on another trip) | MUST |
+| T5 | `backend/src/telegram/telegram.service.ts:4758-4900` | `undoBackAtOffice()` | assignment only; 4825 other assignments | Block undo while a returning leg exists (do not reopen/free the wrong leg) | MUST |
+| T6 | `backend/src/telegram/telegram.service.ts:5785-5905` | `combinedBackAtOffice()` | shared-group members via assignment | Block/handle when a member has a returning leg (shared-trip swap edge) | MUST |
+| T7 | `backend/src/telegram/telegram.service.ts:4967-5035` | `completeAfterReturn()` | completes request after assignment closes | Do not set request `COMPLETED` while a returning leg is open; keep `IN_PROGRESS` and old statuses | MUST |
+| T8 | `backend/src/telegram/telegram.service.ts:1910-1920, 1959-1990` | `handleCallback()` routing + driver-binding check | resolves `carAssignment` by id and checks `assignment.driver` chat | New `legback:<legId>` route must run **before** the assignment lookup and verify the **leg's** driver chat (old driver no longer matches `assignment.driver`) | MUST (Phase C) |
+| T9 | `backend/src/telegram/telegram.service.ts:2995-3030` | pending odo target lookup | `carAssignment` only | Old-leg photo/number capture is leg-scoped; add leg pending lookup | SHOULD (Phase C) |
+| T10 | `backend/src/telegram/telegram.service.ts:1544-1556` | `resendActiveAssignments()` | assignment cards only | Old driver who binds later needs the returning-leg card too | SHOULD (Phase C) |
+| T11 | `backend/src/telegram/telegram.service.ts:3260-3310` | `sendHandoverRequest()` / `handleHandoverCallback()` | active leg handover | No change; add guard that a `RETURNING` leg cannot be handover/takeover target | SHOULD |
+
+#### 23.7.7 Other checked files (no busy change)
+
+- `backend/src/messages/messages.service.ts:709-735` — links driver chat messages to assignments for display only; not a busy check.
+- `backend/src/maintenance/maintenance.service.ts:314-370` — maintenance status writer; optional guard: do not start/close maintenance on a vehicle with an open returning leg.
+- `backend/src/cars/cars.service.ts:817-883` `resolveLiveSharePartner()` and `1447-1505` `shareCandidates()` — read the active assignment only; the old returning car/driver is not on the projection, so it is not offered; verify with a swap test.
+- `backend/src/cars/cars.service.ts:2500+` `vehicleUsage()` / `vehicleUsageCsv()` / `requesterUsage()` — report readers; checked legs (`odoStatus: 'ACTIVE'`) already; no busy change.
+- `backend/src/fleet/fleet.service.ts:1040-1110` `driverMisses()` — uses `carTripLeg` when leg model is on; no busy change.
+- `backend/src/workflow/workflow.service.ts:723` — shared request members; not a busy check.
+- `backend/src/cars/ferry-eligibility.ts` — comment reference only.
+
+#### 23.7.8 Frontend dependencies (render/disable pickers)
+
+- `frontend/src/components/CarPanel.tsx:182` — `busyDrivers` comes from `GET /fleet/drivers/busy`; F2 makes `U Zaw Zaw` stay busy in the driver picker (L2130-2136 disable/hint).
+- `frontend/src/components/CarPanel.tsx:1873, 2065, 2113` — vehicle `<Select>` filters allow `IN_USE` vehicles and exclude only `v.overdueReturn`. Backend F1 must return the returning vehicle as `IN_USE` **and** set the chosen flag; update these three filters to also exclude `v.returningLeg` (or include returning legs in `overdueReturn`). Otherwise `YGN-1234` can still be picked for another assignment/replacement.
+- `frontend/src/components/CarPanel.tsx:978-990` — `overdueReturn` is derived from the active assignment only (new leg). No change for old leg; returning-leg banner/panel is the new UI in §23.4.
+- `frontend/src/pages/Fleet.tsx:1499` and `frontend/src/pages/CarRequests.tsx:742` — `v.overdueReturn` badge; add returning-leg badge if a new flag is exposed (DISPLAY).
+
+#### 23.7.9 Re-check gate before coding Phase B/C
+
+1. Re-run and confirm every hit is either updated or listed in §23.7.7:
+   - `grep -rn -E 'outOnRoadWhere|liveRideWhere|isOutOnRoad|isHeldRide' backend/src --include='*.ts' | grep -v spec`
+   - `grep -rn -E 'driverLiveAssignment|findDriverClash' backend/src --include='*.ts' | grep -v spec`
+   - `grep -rn -E 'carAssignment\.(findMany|findFirst|count|aggregate)' backend/src --include='*.ts' | grep -v spec`
+   - `grep -rn -E 'OTHER.*carAssignment|status: .AVAILABLE.|status: .ON_TRIP.' backend/src --include='*.ts' | grep -v spec`
+2. Required tests: open returning leg blocks assign/reassign/replacement/ferry; `busyDriverIds`, `listVehicles`, `listDrivers`, `availability`, `checkWindowConflicts`, `fleet-overview` show old car/driver busy; janitor `releaseExpired` / `renormalizeVehicleStatuses` / `freeOrphanedDrivers` keep them; Back/new-leg completion does not free them; old-leg Back frees them only when no other holder; Telegram assign pickers exclude them.
+3. Deploy statement unchanged: docs-only; no code/DB/config/deploy change. `:8030` stays `8f9cf29`; production `:80` stays `d1535ca`.
