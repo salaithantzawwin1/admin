@@ -157,6 +157,18 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) issueReportFailed?: string;
   @IsOptional() @IsString() @MaxLength(2000) issueCancelled?: string;
   @IsOptional() @IsString() @MaxLength(2000) issueStartToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) issueHandlerNotReady?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carIssueRequesterTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carIssueRequesterBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carIssueAdminTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carIssueAdminBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carIssueLocationPart?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carIssueEndOdoPart?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carReplacementAssignedTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carReplacementAssignedBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carReplacementDriverNote?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carRequestIncompleteTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carRequestIncompleteBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) btnTakeOver?: string;
   @IsOptional() @IsString() @MaxLength(2000) btnHandOver?: string;
   @IsOptional() @IsString() @MaxLength(2000) handoverRequestText?: string;
@@ -298,6 +310,8 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) adminWaitCapButton?: string;
   @IsOptional() @IsString() @MaxLength(2000) adminWaitReasonPrompt?: string;
   @IsOptional() @IsString() @MaxLength(2000) adminWaitExtendedText?: string;
+  @IsOptional() @IsString() @MaxLength(2000) adminWaitExtendedBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) etaClashAdminBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) reminderWindowEndingDriver?: string;
   @IsOptional() @IsString() @MaxLength(2000) reminderWindowEndingDriverTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) reminderWindowEndingDriverBody?: string;

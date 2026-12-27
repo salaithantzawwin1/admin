@@ -1879,7 +1879,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       if (!this.issueRef) {
-        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: 'Issue handler not ready' });
+        await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: (await this.driverTemplates()).issueHandlerNotReady });
         return;
       }
       const issueTpl = await this.driverTemplates();
@@ -6935,7 +6935,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           userId,
           type: 'CAR_ETA_SET' as const,
           title: fillTemplate(tpl.etaLateTitle, { minutes, doc }),
-          body: `${note} (until ${fmtTime(until)}).`,
+          body: fillTemplate(tpl.adminWaitExtendedBody, { reason: note, until: fmtTime(until) }),
           link: `/requests/${a.request.id}`,
           requestId: a.request.id,
         })),
@@ -7100,7 +7100,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
               userId,
               type: 'CAR_ETA_SET' as const,
               title: fillTemplate(tpl.etaMovedTitle, { doc: a.request!.docNumber }),
-              body: `Requester asked to extend until ${fmtTime(eta)}, but it clashes with (${nextClash}). Administration must confirm (POST requester-eta/confirm-clash) with a reason.`,
+              body: fillTemplate(tpl.etaClashAdminBody, { eta: fmtTime(eta), doc: nextClash }),
               link: `/requests/${a.request!.id}`,
               requestId: a.request!.id,
             })),

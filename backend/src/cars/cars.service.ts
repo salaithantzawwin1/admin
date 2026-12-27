@@ -3907,12 +3907,15 @@ export class CarsService {
       newValue: { reason, location: location || null, endOdoKm: km, hasPhoto: !!storedPhoto },
     });
     const issueType = 'CAR_ISSUE_REPORTED' as any;
-    const details = `${reason}${location ? ` · Location: ${location}` : ''}${km != null ? ` · End odometer: ${km} km` : ''}`;
+    const issueTpl = await resolveDriverTemplates(this.notifications);
+    const details =
+      (location ? fillTemplate(issueTpl.carIssueLocationPart, { location }) : '') +
+      (km != null ? fillTemplate(issueTpl.carIssueEndOdoPart, { km }) : '');
     await this.notifications.notify({
       userId: request.requesterId,
       type: issueType,
-      title: `Issue reported — ${request.docNumber}`,
-      body: `Your trip is paused while Administration arranges a replacement car. Reason: ${details}`,
+      title: fillTemplate(issueTpl.carIssueRequesterTitle, { doc: request.docNumber }),
+      body: fillTemplate(issueTpl.carIssueRequesterBody, { reason, details }),
       link: `/requests/${requestId}`, requestId,
     });
     const admins = typeof (this.permissions as any)?.usersWithPermissions === 'function'
@@ -3922,8 +3925,8 @@ export class CarsService {
     if (adminRecipients.length > 0 && typeof (this.notifications as any).notifyMany === 'function') {
       await this.notifications.notifyMany(adminRecipients, {
         type: issueType,
-        title: `Driver reported issue — ${request.docNumber}`,
-        body: details,
+        title: fillTemplate(issueTpl.carIssueAdminTitle, { doc: request.docNumber }),
+        body: fillTemplate(issueTpl.carIssueAdminBody, { reason, details }),
         link: `/requests/${requestId}`, requestId,
       });
     }
@@ -4092,11 +4095,18 @@ export class CarsService {
     const newDriver = newDriverId && typeof (this.prisma as any).driver?.findUnique === 'function'
       ? await this.prisma.driver.findUnique({ where: { id: newDriverId }, select: { name: true } }).catch(() => null)
       : null;
+    const replTpl = await resolveDriverTemplates(this.notifications);
     await this.notifications.notify({
       userId: request.requesterId,
       type: 'CAR_REPLACEMENT_ASSIGNED' as any,
-      title: `Replacement car assigned — ${request.docNumber}`,
-      body: `${vehicle.vehicleNo} (${vehicle.brandModel}) is the replacement${newDriver?.name ? ` with driver ${newDriver.name}` : ''}. ${oldVehicleNo} is under maintenance (${maintenanceCode}). A new trip card starts from Noted → Ready → Depart.`,
+      title: fillTemplate(replTpl.carReplacementAssignedTitle, { doc: request.docNumber }),
+      body: fillTemplate(replTpl.carReplacementAssignedBody, {
+        vehicle: vehicle.vehicleNo,
+        model: vehicle.brandModel ?? '',
+        driverNote: newDriver?.name ? fillTemplate(replTpl.carReplacementDriverNote, { driver: newDriver.name }) : '',
+        oldVehicle: oldVehicleNo,
+        code: maintenanceCode,
+      }),
       link: `/requests/${requestId}`, requestId,
     });
     this.push(requestId);
@@ -4170,11 +4180,12 @@ export class CarsService {
         ...(maintenanceCode ? { maintenanceCode, maintenanceAssetCode, vehicleStatus: 'UNDER_MAINTENANCE' } : {}),
       },
     });
+    const incompleteTpl = await resolveDriverTemplates(this.notifications);
     await this.notifications.notify({
       userId: request.requesterId,
       type: 'CAR_REQUEST_INCOMPLETE' as any,
-      title: `Request marked INCOMPLETE — ${request.docNumber}`,
-      body: `No replacement car was available. Reason: ${note}`,
+      title: fillTemplate(incompleteTpl.carRequestIncompleteTitle, { doc: request.docNumber }),
+      body: fillTemplate(incompleteTpl.carRequestIncompleteBody, { reason: note }),
       link: `/requests/${requestId}`, requestId,
     });
     this.push(requestId);

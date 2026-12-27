@@ -508,6 +508,62 @@ async function main() {
     }
   });
 
+  await test('Phase 5/6 issue, replacement, INCOMPLETE & wait-extend/clash templates: defaults, normalize, strip, DTO, Settings and service wiring', () => {
+    const expected: Record<string, string> = {
+      issueHandlerNotReady: 'Issue handler not ready',
+      carIssueRequesterTitle: 'Issue reported — {doc}',
+      carIssueRequesterBody: 'Your trip is paused while Administration arranges a replacement car. Reason: {reason}{details}',
+      carIssueAdminTitle: 'Driver reported issue — {doc}',
+      carIssueAdminBody: '{reason}{details}',
+      carIssueLocationPart: ' · Location: {location}',
+      carIssueEndOdoPart: ' · End odometer: {km} km',
+      carReplacementAssignedTitle: 'Replacement car assigned — {doc}',
+      carReplacementAssignedBody: '{vehicle} ({model}) is the replacement{driverNote}. {oldVehicle} is under maintenance ({code}). A new trip card starts from Noted → Ready → Depart.',
+      carReplacementDriverNote: ' with driver {driver}',
+      carRequestIncompleteTitle: 'Request marked INCOMPLETE — {doc}',
+      carRequestIncompleteBody: 'No replacement car was available. Reason: {reason}',
+      adminWaitExtendedBody: '{reason} (until {until}).',
+      etaClashAdminBody: 'Requester asked to extend until {eta}, but it clashes with ({doc}). Administration must confirm (POST requester-eta/confirm-clash) with a reason.',
+    };
+    const feBase = process.env.FE_SRC || path.join(__dirname, '..', '..', 'frontend', 'src');
+    const settings = fs.readFileSync(path.join(feBase, 'pages', 'Settings.tsx'), 'utf8');
+    const dto = fs.readFileSync(path.join(__dirname, '..', 'src', 'settings', 'settings.controller.ts'), 'utf8');
+    const tg = fs.readFileSync(path.join(__dirname, '..', 'src', 'telegram', 'telegram.service.ts'), 'utf8');
+    const cars = fs.readFileSync(path.join(__dirname, '..', 'src', 'cars', 'cars.service.ts'), 'utf8');
+    for (const [k, text] of Object.entries(expected)) {
+      assert.strictEqual((DEFAULT_DRIVER_TEMPLATES as any)[k], text, 'default exact: ' + k);
+      assert.strictEqual((normalizeDriverTemplates({ [k]: '   ' } as any) as any)[k], text, 'blank falls back: ' + k);
+      assert.strictEqual((normalizeDriverTemplates({ [k]: 'OVERRIDE-' + k } as any) as any)[k], 'OVERRIDE-' + k, 'override wins: ' + k);
+      assert.strictEqual(k in (stripDefaultDriverTemplates({ [k]: text } as any) as any), false, 'default stripped: ' + k);
+      assert.ok(dto.includes(k + '?:'), 'DTO field: ' + k);
+      assert.ok(settings.includes("['" + k + "',"), 'Settings field: ' + k);
+      assert.ok(tg.includes(k) || cars.includes(k), 'service uses: ' + k);
+    }
+    for (const k of ['carIssueRequesterTitle', 'carIssueRequesterBody', 'carIssueAdminTitle', 'carIssueAdminBody', 'carIssueLocationPart', 'carIssueEndOdoPart', 'carReplacementAssignedTitle', 'carReplacementAssignedBody', 'carReplacementDriverNote', 'carRequestIncompleteTitle', 'carRequestIncompleteBody']) {
+      assert.ok(cars.includes('issueTpl.' + k) || cars.includes('replTpl.' + k) || cars.includes('incompleteTpl.' + k), 'cars service reads ' + k);
+    }
+    for (const k of ['issueHandlerNotReady', 'adminWaitExtendedBody', 'etaClashAdminBody']) {
+      assert.ok(tg.includes('.' + k), 'telegram service reads ' + k);
+    }
+    assert.strictEqual(fillTemplate(expected.carIssueRequesterBody, { reason: 'Flat tyre', details: ' · Location: Hledan' }), 'Your trip is paused while Administration arranges a replacement car. Reason: Flat tyre · Location: Hledan');
+    assert.strictEqual(fillTemplate(expected.carReplacementAssignedBody, { vehicle: 'YGN-1234', model: 'Toyota', driverNote: ' with driver U Aung', oldVehicle: 'YGN-5678', code: 'MNT-1' }), 'YGN-1234 (Toyota) is the replacement with driver U Aung. YGN-5678 is under maintenance (MNT-1). A new trip card starts from Noted → Ready → Depart.');
+    assert.ok(!tg.includes("text: 'Issue handler not ready'"), 'no hard-coded issue handler toast left');
+    assert.ok(!tg.includes('Requester asked to extend until ${fmtTime(eta)}, but it clashes with'), 'no hard-coded ETA clash notice left');
+    assert.ok(!tg.includes('${note} (until ${fmtTime(until)}).'), 'no hard-coded wait-extended bell body left');
+    for (const hardcoded of [
+      'Issue reported — ${request.docNumber}',
+      'Your trip is paused while Administration arranges a replacement car',
+      'Driver reported issue — ${request.docNumber}',
+      'Replacement car assigned — ${request.docNumber}',
+      'Request marked INCOMPLETE — ${request.docNumber}',
+      'No replacement car was available. Reason:',
+      ' · Location: ${location}',
+      ' · End odometer: ${km} km',
+    ]) {
+      assert.ok(!cars.includes(hardcoded), 'no hard-coded cars notice left: ' + hardcoded);
+    }
+  });
+
   console.log(`\ntelegram-driver-messages-templates: ${passed} passed`);
   if (process.exitCode) throw new Error('failures above');
 }

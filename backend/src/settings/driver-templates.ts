@@ -148,6 +148,19 @@ export interface DriverTemplates {
   issueReportFailed: string;
   issueCancelled: string;
   issueStartToast: string;
+  issueHandlerNotReady: string;
+  // --- phase 5: issue / replacement / INCOMPLETE notices (in-app + Telegram mirror) ---
+  carIssueRequesterTitle: string;
+  carIssueRequesterBody: string;
+  carIssueAdminTitle: string;
+  carIssueAdminBody: string;
+  carIssueLocationPart: string;
+  carIssueEndOdoPart: string;
+  carReplacementAssignedTitle: string;
+  carReplacementAssignedBody: string;
+  carReplacementDriverNote: string;
+  carRequestIncompleteTitle: string;
+  carRequestIncompleteBody: string;
   // --- Driver handover (Take Over / Hand Over) ---
   btnTakeOver: string;
   btnHandOver: string;
@@ -295,6 +308,8 @@ export interface DriverTemplates {
   adminWaitCapButton: string;
   adminWaitReasonPrompt: string;
   adminWaitExtendedText: string;
+  adminWaitExtendedBody: string;
+  etaClashAdminBody: string;
   reminderWindowEndingDriver: string;
   reminderWindowEndingDriverTitle: string;
   reminderWindowEndingDriverBody: string;
@@ -1051,6 +1066,18 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   issueReportFailed: "Could not report issue",
   issueCancelled: "Report Issue cancelled.",
   issueStartToast: "Send the location…",
+  issueHandlerNotReady: "Issue handler not ready",
+  carIssueRequesterTitle: "Issue reported — {doc}",
+  carIssueRequesterBody: "Your trip is paused while Administration arranges a replacement car. Reason: {reason}{details}",
+  carIssueAdminTitle: "Driver reported issue — {doc}",
+  carIssueAdminBody: "{reason}{details}",
+  carIssueLocationPart: " · Location: {location}",
+  carIssueEndOdoPart: " · End odometer: {km} km",
+  carReplacementAssignedTitle: "Replacement car assigned — {doc}",
+  carReplacementAssignedBody: "{vehicle} ({model}) is the replacement{driverNote}. {oldVehicle} is under maintenance ({code}). A new trip card starts from Noted → Ready → Depart.",
+  carReplacementDriverNote: " with driver {driver}",
+  carRequestIncompleteTitle: "Request marked INCOMPLETE — {doc}",
+  carRequestIncompleteBody: "No replacement car was available. Reason: {reason}",
   btnTakeOver: "🤝 Take Over",
   btnHandOver: "🤝 Hand Over",
   handoverRequestText: "🤝 <b>Driver handover — {doc}</b>\n{driver} will take over {vehicle}. Hand over the car and tap Hand Over.",
@@ -1192,6 +1219,8 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   adminWaitCapButton: "✅ +{minutes} မိနစ်",
   adminWaitReasonPrompt: "✏️ {doc} — {minutes} မိနစ် ထပ်တိုးရန် reason ကို ရေးပါ (မလုပ်တော့ရင် /cancel):",
   adminWaitExtendedText: "✅ <b>Requester wait ထပ်တိုးပြီး — {doc}</b>\n⏰ +{minutes} မိနစ် · {until} အထိ\n📝 {reason}",
+  adminWaitExtendedBody: "{reason} (until {until}).",
+  etaClashAdminBody: "Requester asked to extend until {eta}, but it clashes with ({doc}). Administration must confirm (POST requester-eta/confirm-clash) with a reason.",
   reminderWindowEndingDriver: "⏳ <b>အချိန်ကုန်တော့မည် — {doc}</b>\nခရီးစဉ်အတွက် ယူထားသော အချိန် (booking window) သည် {when} မှာ ကုန်ဆုံးပါမယ်။\n\nအချိန်မီ ပြန်ရောက်နိုင်မှာလား?\n• ရောက်နိုင်တယ် — ပြန်ရောက်တာနဲ့ သင့်အတွက် သတ်မှတ်ထားတဲ့ ခရီးစဉ်ပေါ်က <b>\"🏁 Back at Office\"</b> ကို နှိပ်ပြီး ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း ပို့ပါ။\n• နောက်ကျမယ် — <b>\"⏰ နောက်ကျ\"</b> ကို နှိပ်ပြီး ပြန်ရောက်နိုင်မယ့် အချိန်အသစ်ကို အသိပေးပါ၊ ဒါမှ Administration က ကား အပြင်မှာ ရှိနေတုန်းဆိုတာ သိပါမယ်။",
   reminderWindowEndingDriverTitle: "⏳ ခရီးစဉ် အချိန်ကုန်တော့မည် — {doc}",
   reminderWindowEndingDriverBody: "ခရီးစဉ်အတွက် ယူထားသော အချိန် (booking window) သည် {when} မှာ ကုန်ဆုံးပါမယ်။ အချိန်မီ ပြန်ရောက်နိုင်မှာလား? နောက်ကျမယ်ဆိုရင် ⏰ နောက်ကျ ကို နှိပ်ပြီး အသိပေးပါ။",
