@@ -133,7 +133,7 @@ function buildCars(assignmentOver: Row = {}, opts: { status?: string; assignment
   });
 
   await test('admin edit saves Trip Instructions on the assignment and repaints the driver card', async () => {
-    const { svc, updates, audits, repaints, assignment } = buildCars();
+    const { svc, updates, audits, repaints, assignment, notes } = buildCars();
     const res = await svc.adminEditCarRequest(
       'r-1',
       { destination: 'Head Office', purpose: 'Meeting', passengers: 2, tripInstruction: '  Take the north gate  ' },
@@ -147,6 +147,8 @@ function buildCars(assignmentOver: Row = {}, opts: { status?: string; assignment
     assert.strictEqual(assignment.tripInstruction, 'Take the north gate', 'row carries the trimmed text');
     assert.strictEqual(audits.length, 1, 'audit logged');
     assert.strictEqual(audits[0].newValue.tripInstruction, 'Take the north gate');
+    assert.strictEqual(notes.length, 1, 'one requester notice (no duplicate)');
+    assert.strictEqual(notes[0].type, 'CAR_TRIP_CHANGED', 'admin edit uses CAR_TRIP_CHANGED');
     assert.deepStrictEqual(repaints, [{ id: ASSIGN_ID, editInPlace: true }], 'driver card repainted in place');
   });
 

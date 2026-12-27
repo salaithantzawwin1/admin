@@ -195,6 +195,8 @@ const SUITES = [
   'phase7-history-legs',
   // Plan Phase 7 (b1/b2) — remaining NotificationType enum + NotificationBell metadata.
   'phase7-notification-bell',
+  // Plan Phase 7 (b3/b4) — new notification types wired at call sites + no duplicates.
+  'phase7-notification-callsites',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —

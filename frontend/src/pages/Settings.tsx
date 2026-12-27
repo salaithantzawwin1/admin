@@ -1047,6 +1047,12 @@ function AdminSettingsPage() {
           ['carRequestIncompleteTitle', 'Title (uses {doc})', 1],
           ['carRequestIncompleteBody', 'Body (uses {reason})', 1],
         ] },
+        { sub: 'Waiting handover & odometer superseded notices', fields: [
+          ['carWaitingHandoverAdminTitle', 'Admin title (uses {doc})', 1],
+          ['carWaitingHandoverAdminBody', 'Admin body (uses {vehicle}, {oldDriver}, {driver})', 3],
+          ['carOdoSupersededTitle', 'Title (uses {doc})', 1],
+          ['carOdoSupersededBody', 'Body (uses {km}, {vehicle})', 2],
+        ] },
       ],
     },
     {

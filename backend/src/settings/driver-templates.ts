@@ -160,6 +160,11 @@ export interface DriverTemplates {
   carReplacementDriverNote: string;
   carRequestIncompleteTitle: string;
   carRequestIncompleteBody: string;
+  // --- phase 7: waiting handover + superseded odometer notices (in-app + Telegram mirror) ---
+  carWaitingHandoverAdminTitle: string;
+  carWaitingHandoverAdminBody: string;
+  carOdoSupersededTitle: string;
+  carOdoSupersededBody: string;
   // --- Driver handover (Take Over / Hand Over) ---
   btnTakeOver: string;
   btnHandOver: string;
@@ -1076,6 +1081,10 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   carReplacementDriverNote: " with driver {driver}",
   carRequestIncompleteTitle: "Request marked INCOMPLETE — {doc}",
   carRequestIncompleteBody: "No replacement car was available. Reason: {reason}",
+  carWaitingHandoverAdminTitle: "Driver handover waiting — {doc}",
+  carWaitingHandoverAdminBody: "{vehicle}: {oldDriver} → {driver}. Waiting for Hand Over and Take Over with the handover odometer.",
+  carOdoSupersededTitle: "Start odometer superseded — {doc}",
+  carOdoSupersededBody: "The earlier start odometer {km} km on {vehicle} is no longer used after the driver/car change.",
   btnTakeOver: "🤝 Take Over",
   btnHandOver: "🤝 Hand Over",
   handoverRequestText: "🤝 <b>Driver handover — {doc}</b>\n{driver} will take over {vehicle}. Hand over the car and tap Hand Over.",

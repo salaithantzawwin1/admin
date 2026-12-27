@@ -656,7 +656,7 @@ export class CarsService {
     // the old place.
     if (request.status !== 'COMPLETED') {
       await this.notifications.notify({
-        userId: request.requesterId, type: 'CAR_ADMIN_EDITED' as never,
+        userId: request.requesterId, type: 'CAR_TRIP_CHANGED' as never,
         title:  fillTemplate(updTpl.carAdminEditedTitle, { p1: request.docNumber }) ,
         body: changes.map((c) => fillTemplate(updTpl.carsUpdatedItem, { field: c.field, from: c.from, to: c.to })).join(' · '),
         link: `/requests/${requestId}`, requestId,
@@ -3343,6 +3343,55 @@ export class CarsService {
       }
     }
 
+    // Phase 7 (b3): waiting-handover bell to the other Administrators. The
+    // actor made the change, the requester already gets CAR_ASSIGNED above, and
+    // the drivers get the Telegram Hand Over / Take Over cards — no duplicate.
+    if (handoverMode === 'WAITING_HANDOVER') {
+      const hoAdmins = typeof (this.permissions as any)?.usersWithPermissions === 'function'
+        ? await this.permissions.usersWithPermissions(['cars.assign'])
+        : [];
+      const hoRecipients = hoAdmins.filter((id: string) => id !== request.requesterId && id !== actor.userId);
+      if (hoRecipients.length > 0 && typeof (this.notifications as any).notifyMany === 'function') {
+        await this.notifications.notifyMany(hoRecipients, {
+          type: 'CAR_WAITING_HANDOVER' as any,
+          title: fillTemplate(assignTpl.carWaitingHandoverAdminTitle, { doc: request.docNumber }),
+          body: fillTemplate(assignTpl.carWaitingHandoverAdminBody, {
+            vehicle: vehicle.vehicleNo,
+            oldDriver: (assignment as any).driver?.name ?? assignTpl.fallbackDash,
+            driver: newDriver?.name ?? assignTpl.fallbackDash,
+          }),
+          link: `/requests/${requestId}`, requestId,
+        });
+      }
+    }
+    // Phase 7 (b3): an old leg closed before it ran (start reading present) has
+    // its odometer SUPERSEDED by the change. Tell the old driver's linked AMS
+    // account only; the requester notice is already sent above (no duplicate).
+    const odoSuperseded = !!oldLeg && handoverMode !== 'WAITING_HANDOVER'
+      && (oldLeg as any).startOdoKm != null && (oldLeg as any).endOdoKm == null
+      && (oldLeg as any).departedAt == null && (oldLeg as any).driverBackAtOfficeAt == null;
+    if (odoSuperseded && previousDriverId) {
+      const oldDriverUser = typeof (this.prisma as any).driver?.findUnique === 'function'
+        ? await this.prisma.driver.findUnique({
+            where: { id: previousDriverId },
+            select: { employee: { select: { user: { select: { id: true } } } } },
+          }).catch(() => null)
+        : null;
+      const oldDriverUserId = (oldDriverUser as any)?.employee?.user?.id;
+      if (oldDriverUserId) {
+        await this.notifications.notify({
+          userId: oldDriverUserId,
+          type: 'CAR_ODO_SUPERSEDED' as any,
+          title: fillTemplate(assignTpl.carOdoSupersededTitle, { doc: request.docNumber }),
+          body: fillTemplate(assignTpl.carOdoSupersededBody, {
+            km: (oldLeg as any).startOdoKm,
+            vehicle: (assignment as any).vehicle?.vehicleNo ?? vehicle.vehicleNo,
+          }),
+          link: `/requests/${requestId}`, requestId,
+        });
+      }
+    }
+
     this.telegram.forgetOdometer?.(assignment.id);
     await this.audit.log({
       userId: actor.userId, username: actor.username,
@@ -3906,7 +3955,10 @@ export class CarsService {
       action: 'CAR_ISSUE_REPORTED', module: 'CARS', recordId: requestId,
       newValue: { reason, location: location || null, endOdoKm: km, hasPhoto: !!storedPhoto },
     });
-    const issueType = 'CAR_ISSUE_REPORTED' as any;
+    // Phase 7 (b3): the issue puts the request in WAITING_REPLACEMENT; the
+    // existing requester+admin notices keep their call sites and only switch
+    // to the new type (no second/duplicate notice). Audit action stays CAR_ISSUE_REPORTED.
+    const issueType = 'CAR_WAITING_REPLACEMENT' as any;
     const issueTpl = await resolveDriverTemplates(this.notifications);
     const details =
       (location ? fillTemplate(issueTpl.carIssueLocationPart, { location }) : '') +
@@ -3949,7 +4001,7 @@ export class CarsService {
     const reason = typeof data.reason === 'string' && data.reason.trim() ? data.reason.trim() : 'Replacement for reported issue';
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
-      include: { carRequest: { include: { assignment: { include: { trip: true } }, vehicle: true } } },
+      include: { carRequest: { include: { assignment: { include: { trip: true, activeLeg: true } }, vehicle: true } } },
     });
     if (!request || request.docType !== 'CAR_REQUEST' || !request.carRequest) throw new NotFoundException('Car request not found');
     if (request.status !== 'IN_PROGRESS') {
@@ -4109,6 +4161,31 @@ export class CarsService {
       }),
       link: `/requests/${requestId}`, requestId,
     });
+    // Phase 7 (b3): if the replaced leg held only a start reading, that reading
+    // is SUPERSEDED — notify the old driver's linked account only, no duplicate.
+    const oldLegForOdo = (assignment as any).activeLeg ?? null;
+    if (oldLegForOdo && oldLegForOdo.startOdoKm != null && oldLegForOdo.endOdoKm == null
+      && oldLegForOdo.departedAt == null && oldLegForOdo.driverBackAtOfficeAt == null && oldDriverId) {
+      const oldDriverUser = typeof (this.prisma as any).driver?.findUnique === 'function'
+        ? await this.prisma.driver.findUnique({
+            where: { id: oldDriverId },
+            select: { employee: { select: { user: { select: { id: true } } } } },
+          }).catch(() => null)
+        : null;
+      const oldDriverUserId = (oldDriverUser as any)?.employee?.user?.id;
+      if (oldDriverUserId) {
+        await this.notifications.notify({
+          userId: oldDriverUserId,
+          type: 'CAR_ODO_SUPERSEDED' as any,
+          title: fillTemplate(replTpl.carOdoSupersededTitle, { doc: request.docNumber }),
+          body: fillTemplate(replTpl.carOdoSupersededBody, {
+            km: oldLegForOdo.startOdoKm,
+            vehicle: oldVehicleNo ?? vehicle.vehicleNo,
+          }),
+          link: `/requests/${requestId}`, requestId,
+        });
+      }
+    }
     this.push(requestId);
     return this.prisma.carAssignment.findUnique({ where: { requestId }, include: { vehicle: true, driver: true } });
   }
@@ -4542,7 +4619,7 @@ export class CarsService {
       newValue: { start, end },
     });
     await this.notifications.notify({
-      userId: request.requesterId, type: 'CAR_ADMIN_EDITED' as never,
+      userId: request.requesterId, type: 'CAR_TRIP_CHANGED' as never,
       title:  fillTemplate(ntpl.carTimeChangedTitle, { p1: request.docNumber }) ,
       body:  fillTemplate(ntpl.carTimeChangedBody, { p1: yangonShort(start), p2: yangonShort(end), p3: data.comment ? fillTemplate(ntpl.carTimeChangeNote, { note: data.comment }) : '' }) ,
       link: `/requests/${requestId}`, requestId,

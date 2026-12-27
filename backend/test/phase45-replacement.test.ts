@@ -188,11 +188,11 @@ function buildReplacementMock() {
     assert.strictEqual(audit.newValue.location, 'Highway');
     assert.strictEqual(notified.length, 1);
     assert.strictEqual(notified[0].userId, 'u1');
-    assert.strictEqual(notified[0].type, 'CAR_ISSUE_REPORTED');
+    assert.strictEqual(notified[0].type, 'CAR_WAITING_REPLACEMENT');
     assert.ok(/Flat tyre/.test(notified[0].body) && /Highway/.test(notified[0].body));
     assert.strictEqual(notifiedMany.length, 1);
     assert.deepStrictEqual(notifiedMany[0].userIds, ['u2'], 'admins except actor/requester notified');
-    assert.strictEqual(notifiedMany[0].type, 'CAR_ISSUE_REPORTED');
+    assert.strictEqual(notifiedMany[0].type, 'CAR_WAITING_REPLACEMENT');
   });
 
   await test('reportIssue(): validates and stores car A end odometer + photo evidence', async () => {

@@ -1803,7 +1803,7 @@ export class TripRemindersService {
           const findFirst = (this.prisma.notification as any)?.findFirst;
           const already = typeof findFirst === 'function'
             ? await findFirst.call(this.prisma.notification, {
-                where: { type: 'WINDOW_ENDING' as never, requestId: a.requestId, dedupeKey: key },
+                where: { type: 'CAR_REQUESTER_OVERDUE' as never, requestId: a.requestId, dedupeKey: key },
                 select: { id: true },
               }).catch(() => null)
             : null;
@@ -1815,7 +1815,9 @@ export class TripRemindersService {
             await this.prisma.notification.create({
               data: {
                 userId: requesterId,
-                type: 'WINDOW_ENDING' as never,
+                // Phase 7 (b3): own type (was generic WINDOW_ENDING); the rich
+                // Telegram overdue card above already carries the mirror — no duplicate.
+                type: 'CAR_REQUESTER_OVERDUE' as never,
                 title: fillTemplate(ntpl.requesterOverdueTitle, { doc: a.request.docNumber }),
                 body: fillTemplate(ntpl.requesterOverdueBody, { eta: when, mins: overMins }),
                 link: `/requests/${a.requestId}`,

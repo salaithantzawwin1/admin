@@ -40,6 +40,7 @@ function buildHandoverMock(kind: 'C3' | 'C4') {
   const changeLogs: any[] = [];
   const tgCalls: any[] = [];
   const notified: any[] = [];
+  const notifiedMany: any[] = [];
   const t0 = new Date('2026-12-28T02:00:00Z');
   const departedAt = new Date('2026-12-28T02:30:00Z');
   const drivers: any = {
@@ -191,15 +192,15 @@ function buildHandoverMock(kind: 'C3' | 'C4') {
     onHandoverCompleted: async (id: string, oldLegId?: string | null) => { tgCalls.push(['onHandoverCompleted', id, oldLegId]); },
   };
   const svc: any = new CarsService(
-    prisma, { usersWithPermissions: async () => [] } as any, {} as any,
-    { notify: async (n: any) => { notified.push(n); return n; }, notifyMany: async () => {}, findMany: async () => [] } as any,
+    prisma, { usersWithPermissions: async () => ['u2', 'u9'] } as any, {} as any,
+    { notify: async (n: any) => { notified.push(n); return n; }, notifyMany: async (userIds: string[], n: any) => { notifiedMany.push({ userIds, ...n }); }, findMany: async () => [] } as any,
     { log: async (entry: any) => { audits.push(entry); } } as any,
     telegram, {} as any, { publish: () => undefined } as any,
   );
   svc.driverClash = async () => null;
   svc.push = () => undefined;
   svc.odoCapture = { storePhoto: async () => ({ stored: 'handover.jpg', replaced: null }) };
-  return { svc, prisma, requestDoc, audits, changeLogs, tgCalls, notified, a, legs, trip, drivers, vehicles };
+  return { svc, prisma, requestDoc, audits, changeLogs, tgCalls, notified, notifiedMany, a, legs, trip, drivers, vehicles };
 }
 
 function buildSharedReassignMock() {
@@ -513,6 +514,7 @@ function buildImpactMock() {
 
   await test('C3 reassign(): same vehicle + new driver serves a Take Over card; Take Over keeps start odometer', async () => {
     const h = buildHandoverMock('C3');
+    h.drivers.d1.employee = { user: { id: 'u-old' } };
     const res = await h.svc.reassign('r1', { vehicleId: 'v1', driverId: 'd2', reason: 'Driver change before departure' }, ACTOR);
     assert.strictEqual(res.driverId, 'd2');
     assert.strictEqual(h.a.vehicleId, 'v1');
@@ -531,6 +533,10 @@ function buildImpactMock() {
     assert.strictEqual(h.tgCalls.some((c) => c[0] === 'sendHandoverRequest'), false);
     const audit = h.audits.find((x) => x.action === 'CAR_REASSIGNED');
     assert.strictEqual(audit?.newValue?.handover, 'TAKEOVER');
+    const odoNote = h.notified.find((n: any) => n.type === 'CAR_ODO_SUPERSEDED');
+    assert.ok(odoNote && odoNote.userId === 'u-old', 'superseded start odometer notifies the old driver account');
+    assert.strictEqual(h.notified.filter((n: any) => n.type === 'CAR_ODO_SUPERSEDED').length, 1, 'no duplicate superseded notice');
+    assert.strictEqual(h.notifiedMany.length, 0, 'Take Over is not a waiting-handover notice');
 
     const taken = await h.svc.takeOver(h.a.activeLegId, { username: 'New Driver' });
     assert.strictEqual(taken.completed, true);
@@ -560,6 +566,12 @@ function buildImpactMock() {
     assert.ok(h.tgCalls.some((c) => c[0] === 'sendHandoverRequest' && c[1] === 'leg1'), 'old driver gets Hand Over card');
     assert.strictEqual(h.tgCalls.some((c) => c[0] === 'retireDriverCard'), false);
     assert.strictEqual(h.audits.find((x) => x.action === 'CAR_REASSIGNED')?.newValue?.handover, 'WAITING_HANDOVER');
+    const waitNote = h.notifiedMany.find((n: any) => n.type === 'CAR_WAITING_HANDOVER');
+    assert.ok(waitNote, 'other admins get the waiting-handover bell');
+    assert.deepStrictEqual(waitNote.userIds, ['u2'], 'actor and requester excluded');
+    assert.ok(/CAR-202612-0200/.test(waitNote.title) && /V1/.test(waitNote.body) && /Old Driver/.test(waitNote.body) && /New Driver/.test(waitNote.body), 'waiting-handover text uses doc, vehicle and both drivers');
+    assert.ok(!h.notified.some((n: any) => n.type === 'CAR_WAITING_HANDOVER'), 'no duplicate waiting-handover bell to requester');
+    assert.ok(!h.notified.some((n: any) => n.type === 'CAR_ODO_SUPERSEDED'), 'DEPARTED leg kept for handover is not superseded');
 
     // New driver Take Over with handover odometer BEFORE the old driver taps Hand Over.
     const first = await h.svc.takeOver(newId, { username: 'New Driver' }, { km: 1100, photo: { buffer: Buffer.from('x'), size: 1 } });

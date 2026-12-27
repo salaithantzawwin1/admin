@@ -168,6 +168,10 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) carReplacementDriverNote?: string;
   @IsOptional() @IsString() @MaxLength(2000) carRequestIncompleteTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) carRequestIncompleteBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carWaitingHandoverAdminTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carWaitingHandoverAdminBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carOdoSupersededTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carOdoSupersededBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) btnTakeOver?: string;
   @IsOptional() @IsString() @MaxLength(2000) btnHandOver?: string;
   @IsOptional() @IsString() @MaxLength(2000) handoverRequestText?: string;

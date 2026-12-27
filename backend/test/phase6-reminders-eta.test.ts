@@ -281,6 +281,8 @@ const OWNER = { userId: 'rq-1', username: 'dawhla' };
     assert.strictEqual(overdueCount(), 1, 'same slot does not repeat');
     const firstNote = h.notifications.find((n) => String(n.dedupeKey).startsWith('REQUESTER_OVERDUE:'));
     assert(firstNote && firstNote.userId === 'rq-1', 'requester overdue bell/notification recorded');
+    assert.strictEqual(firstNote.type, 'CAR_REQUESTER_OVERDUE', 'overdue bell uses its own type');
+    assert.ok(!h.notifications.some((n: any) => String(n.dedupeKey).startsWith('REQUESTER_OVERDUE:') && n.type === 'WINDOW_ENDING'), 'no generic WINDOW_ENDING duplicate for requester overdue');
 
     setClock(eta.getTime() + 74 * MIN);
     await h.svc.escalateOverdueRunning();
