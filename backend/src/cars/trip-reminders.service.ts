@@ -188,6 +188,42 @@ export class TripRemindersService {
         this.logger.log(`[cars] kilo nudge sent — ${row.request?.docNumber ?? row.id} (${stage})`);
       }
     }
+    // §23 J8 — old RETURNING leg pending Back-at-Office capture. The capture is
+    // leg-scoped (the assignment row points at the new leg), so sweep the leg
+    // table too and use a leg key so its nudge never collides with the new leg.
+    const legRows = await openReturnLegs(this.prisma, {
+      pendingOdoStage: 'BACK',
+      pendingOdoAt: { lte: new Date(now - KILO_NUDGE_AFTER_MS), gte: new Date(now - 24 * 3600_000) },
+      driver: { telegramChatId: { not: null } },
+    }, {
+      id: true,
+      assignmentId: true,
+      pendingOdoAt: true,
+      driver: { select: { telegramChatId: true } },
+      request: { select: { docNumber: true, status: true } },
+    });
+    for (const leg of legRows) {
+      const chatId: string | null = leg.driver?.telegramChatId ?? null;
+      const status: string = leg.request?.status ?? '';
+      if (!chatId || !leg.pendingOdoAt) continue;
+      if (['COMPLETED', 'CANCELLED', 'REJECTED'].includes(status)) continue;
+      const key = `leg:${leg.id}:${new Date(leg.pendingOdoAt).toISOString()}`;
+      if (this.kiloNudged.has(key)) continue;
+      const doc = escapeHtml(leg.request?.docNumber ?? '');
+      const tpl = await resolveDriverTemplates(this.telegram);
+      const ok = await this.sendTrackedReminder({
+        assignmentId: leg.assignmentId ?? leg.id,
+        legStage: 'BACK',
+        type: 'ODO_PENDING_LEG',
+        chatId,
+        text: fillTemplate(tpl.reminderOdoBack, { doc }),
+      });
+      if (ok) {
+        this.kiloNudged.set(key, now);
+        sent++;
+        this.logger.log(`[cars] old-leg kilo nudge sent — ${leg.request?.docNumber ?? leg.id} (BACK)`);
+      }
+    }
     return sent;
   }
 
@@ -272,6 +308,57 @@ export class TripRemindersService {
         .catch(() => undefined);
       sent++;
       this.logger.log(`[cars] stalled capture escalated — ${doc} (${waited} min)`);
+    }
+    // §23 J9 — old RETURNING leg whose Back-at-Office capture stalled. Tell
+    // Administration once per 12h (same guard key as the assignment sweep).
+    const legRows = await openReturnLegs(this.prisma, {
+      pendingOdoStage: 'BACK',
+      pendingOdoAt: { lte: new Date(Date.now() - KILO_STALL_AFTER_MS) },
+    }, {
+      id: true,
+      assignmentId: true,
+      requestId: true,
+      pendingOdoAt: true,
+      driver: { select: { name: true } },
+      vehicle: { select: { vehicleNo: true } },
+      request: { select: { docNumber: true, status: true } },
+    });
+    for (const leg of legRows) {
+      if (leg.request?.status !== 'IN_PROGRESS' || !leg.pendingOdoAt) continue;
+      const recent = await this.prisma.auditLog.findFirst({
+        where: {
+          action: 'CAR_CAPTURE_STALLED',
+          recordId: leg.requestId,
+          createdAt: { gte: new Date(now.getTime() - 12 * 3600 * 1000) },
+        },
+        select: { id: true },
+      }).catch(() => null);
+      if (recent) continue;
+      const adminIds = await this.permissions.usersWithPermissions(['cars.assign']).catch(() => [] as string[]);
+      if (!adminIds.length) continue;
+      const waited = Math.round((now.getTime() - new Date(leg.pendingOdoAt).getTime()) / 60000);
+      const doc = leg.request.docNumber;
+      await this.notifications.notifyMany(adminIds, {
+        type: 'ESCALATED' as never,
+        title: fillTemplate(ntpl.tripOdometerNotCapturedTitle, { p1: doc }),
+        body: fillTemplate(ntpl.tripOdometerNotCapturedBody, {
+          p1: leg.driver?.name ?? ntpl.fallbackDriver,
+          p2: waited,
+          p3: leg.vehicle?.vehicleNo ?? ntpl.fallbackCar,
+        }),
+        link: `/requests/${leg.requestId}`,
+        requestId: leg.requestId,
+      });
+      await this.prisma.auditLog.create({
+        data: {
+          action: 'CAR_CAPTURE_STALLED',
+          module: 'CARS',
+          recordId: leg.requestId,
+          newValue: { legId: leg.id, assignmentId: leg.assignmentId, minutesWaiting: waited, auto: true, returningLeg: true },
+        },
+      }).catch(() => undefined);
+      sent++;
+      this.logger.log(`[cars] old-leg stalled capture escalated — ${doc} (${waited} min)`);
     }
     return sent;
   }
@@ -1378,6 +1465,13 @@ export class TripRemindersService {
       });
       const onRoad = liveAssignments.filter((a) => a.request?.carRequest);
       const delayed = onRoad.filter((a) => a.estimatedReturnAt && new Date(a.estimatedReturnAt) > new Date(a.request.carRequest!.endDate));
+      // §23 J6 — old RETURNING legs are still on the road (old car + driver).
+      const returningLegs = await openReturnLegs(this.prisma, {}, {
+        requestId: true, departedAt: true, assignedAt: true,
+        vehicle: { select: { vehicleNo: true } },
+        driver: { select: { name: true } },
+        request: { select: { docNumber: true, carRequest: { select: { endDate: true } } } },
+      });
 
       const today = await this.prisma.carRequest.findMany({
         where: {
@@ -1458,21 +1552,29 @@ export class TripRemindersService {
         kmByVehicle.set(plate, (kmByVehicle.get(plate) ?? 0) + km);
       }
 
-      if (onRoad.length === 0 && today.length === 0 && blocked.length === 0 && todayKm === 0) {
+      if (onRoad.length === 0 && returningLegs.length === 0 && today.length === 0 && blocked.length === 0 && todayKm === 0) {
         this.logger.log('shift-handover digest: nothing to report — skipped');
         return;
       }
 
       const tpl = await resolveDriverTemplates(this.telegram);
       const lines: string[] = [fillTemplate(tpl.digShiftTitle, { time: escapeHtml(yangonClock(now)) })];
-      if (onRoad.length > 0) {
-        lines.push('', fillTemplate(tpl.digShiftOnRoad, { n: onRoad.length }));
+      if (onRoad.length > 0 || returningLegs.length > 0) {
+        lines.push('', fillTemplate(tpl.digShiftOnRoad, { n: onRoad.length + returningLegs.length }));
         for (const a of onRoad) {
           const planned = a.request.carRequest ? yangonClock(new Date(a.request.carRequest.endDate)) : '—';
           const eta = a.estimatedReturnAt ? fillTemplate(tpl.digShiftEtaSuffix, { eta: yangonClock(new Date(a.estimatedReturnAt)) }) : '';
           lines.push(fillTemplate(tpl.digShiftOnRoadItem, {
             doc: escapeHtml(a.request.docNumber), vehicle: escapeHtml(a.vehicle?.vehicleNo ?? '—'),
             driver: escapeHtml(a.driver?.name ?? tpl.fallbackNoDriver), planned, eta,
+          }));
+        }
+        for (const l of returningLegs) {
+          const planned = l.request?.carRequest ? yangonClock(new Date(l.request.carRequest.endDate)) : '—';
+          lines.push(fillTemplate(tpl.digShiftOnRoadItem, {
+            doc: `↩ ${escapeHtml(l.request?.docNumber ?? '—')}`,
+            vehicle: escapeHtml(l.vehicle?.vehicleNo ?? '—'),
+            driver: escapeHtml(l.driver?.name ?? tpl.fallbackNoDriver), planned, eta: '',
           }));
         }
       }
@@ -1518,7 +1620,7 @@ export class TripRemindersService {
       for (const a of admins) {
         if (a.telegramChatId) await this.telegram.sendRaw(a.telegramChatId, text).catch(() => undefined);
       }
-      this.logger.log(`shift-handover digest sent to ${admins.length} admin(s): ${onRoad.length} on-road, ${delayed.length} delayed, ${today.length} upcoming, ${blocked.length} blocked`);
+      this.logger.log(`shift-handover digest sent to ${admins.length} admin(s): ${onRoad.length} on-road, ${returningLegs.length} returning, ${delayed.length} delayed, ${today.length} upcoming, ${blocked.length} blocked`);
     } catch (e) {
       this.logger.warn(`shiftHandoverDigest failed: ${(e as Error).message}`);
     }
@@ -1925,6 +2027,75 @@ export class TripRemindersService {
           requestId: a.requestId,
         });
         this.logger.log(`overdue close required for ${a.request.docNumber} (+${overMins} min)`);
+      }
+      // §23 J7 — old RETURNING leg overdue: chase the old driver hourly for the
+      // first 24 h, then tell Administration to use the old-leg Back override.
+      const returningLegs = await openReturnLegs(this.prisma, {
+        request: { carRequest: { endDate: { lt: now } } },
+      }, {
+        id: true, assignmentId: true, requestId: true, vehicleId: true, driverId: true,
+        departedAt: true, assignedAt: true,
+        driver: { select: { name: true, telegramChatId: true } },
+        vehicle: { select: { vehicleNo: true } },
+        request: {
+          select: {
+            id: true,
+            docNumber: true,
+            requesterId: true,
+            carRequest: { select: { endDate: true } },
+          },
+        },
+      });
+      for (const leg of returningLegs) {
+        const ended = leg.request?.carRequest?.endDate ? new Date(leg.request.carRequest.endDate) : null;
+        if (!ended) continue;
+        const overMins = Math.round((now.getTime() - ended.getTime()) / 60000);
+        if (overMins <= 0) continue;
+        const when = yangonShort(ended);
+        const driverChat: string | null = leg.driver?.telegramChatId ?? null;
+        const nudgeDriver = !!driverChat && overMins < 24 * 60;
+        if (nudgeDriver && driverChat) {
+          await this.sendTrackedReminder({
+            assignmentId: leg.assignmentId ?? leg.id,
+            legStage: 'BACK',
+            type: 'OVERDUE_LEG',
+            chatId: driverChat,
+            text: fillTemplate(ntpl.reminderOverdueDriver, {
+              doc: escapeHtml(leg.request?.docNumber ?? ''),
+              when: escapeHtml(when),
+              mins: overMins,
+              vehicleNo: escapeHtml(leg.vehicle?.vehicleNo ?? '—'),
+            }),
+          });
+        }
+        if (overMins < 120) continue;
+        const recent = await this.prisma.auditLog.findFirst({
+          where: {
+            action: 'CAR_RETURNING_LEG_OVERDUE',
+            recordId: leg.requestId,
+            createdAt: { gte: new Date(now.getTime() - (overMins >= 25 * 60 ? 24 : 12) * 3600 * 1000) },
+          },
+          select: { id: true },
+        }).catch(() => null);
+        if (recent) continue;
+        const admins = await this.permissions.usersWithPermissions(['cars.assign']).catch(() => [] as string[]);
+        if (!admins.length) continue;
+        await this.prisma.auditLog.create({
+          data: {
+            action: 'CAR_RETURNING_LEG_OVERDUE',
+            module: 'CARS',
+            recordId: leg.requestId,
+            newValue: { legId: leg.id, assignmentId: leg.assignmentId, vehicleId: leg.vehicleId, driverId: leg.driverId, minutesOver: overMins, auto: true },
+          },
+        }).catch(() => undefined);
+        await this.notifications.notifyMany(admins, {
+          type: 'ESCALATED' as never,
+          title: fillTemplate(ntpl.tripReturnOverdueTitle, { p1: leg.request?.docNumber ?? '', p2: Math.floor(overMins / 60), p3: overMins % 60 }),
+          body: fillTemplate(ntpl.tripReturnOverdueBody, { p1: leg.driver?.name ?? ntpl.fallbackDriver, p2: leg.vehicle?.vehicleNo ?? ntpl.fallbackVehicle }),
+          link: `/requests/${leg.requestId}`,
+          requestId: leg.requestId,
+        });
+        this.logger.log(`overdue returning leg ${leg.request?.docNumber ?? leg.requestId} (+${overMins} min)`);
       }
     } catch (e) {
       this.logger.warn(`escalateOverdueRunning failed: ${(e as Error).message}`);

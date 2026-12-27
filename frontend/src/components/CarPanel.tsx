@@ -132,7 +132,25 @@ interface CarRequest {
     vehicle?: { vehicleNo?: string; brandModel?: string | null } | null;
     driver?: { name?: string } | null;
     trip?: { id: string; status: string; startMileage?: number; endMileage?: number } | null;
+    /** the current/new leg — old RETURNING legs have a different id */
+    activeLegId?: string | null;
   } | null;
+  /** §23 Phase B — leg history (old returning vehicle/driver block) */
+  legs?: CarTripLeg[];
+}
+
+interface CarTripLeg {
+  id: string;
+  status: string;
+  driverNotedAt?: string | null;
+  driverArrivedAt?: string | null;
+  departedAt?: string | null;
+  driverBackAtOfficeAt?: string | null;
+  startOdoKm?: number | null;
+  endOdoKm?: number | null;
+  endOdoPhoto?: string | null;
+  vehicle?: { vehicleNo?: string; brandModel?: string | null } | null;
+  driver?: { name?: string } | null;
 }
 
 interface Vehicle {
@@ -497,6 +515,16 @@ function tripLogEntry(e: {
     };
   }
   if (e.action === 'CAR_REQUEST_ADMIN_EDITED') return { icon: '✏️', text: 'Request details edited' };
+  if (e.action === 'VEHICLE_DRIVER_CHANGE') {
+    return { icon: '🔄', text: 'Vehicle and driver changed after departure', note: e.reason || undefined };
+  }
+  if (e.action === 'OLD_LEG_RETURNED') {
+    return {
+      icon: '↩️',
+      text: `Old vehicle returned to office${e.km != null ? ` · ${fmtKm(e.km)}` : ''}`,
+      note: e.reason || undefined,
+    };
+  }
   return { icon: '•', text: e.action };
 }
 
@@ -579,6 +607,44 @@ function RejectedCarPhoto({ assignmentId, auditId, name }: { assignmentId: strin
         </div>
       )}
     </div>
+  );
+}
+
+/** §23 — closed old leg's Back at Office odometer photo, authenticated fetch. */
+function LegEndOdoPhoto({ legId }: { legId: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let created: string | null = null;
+    let cancelled = false;
+    setUrl(null);
+    setFailed(false);
+    void (async () => {
+      try {
+        const res = await fetch(`/api/cars/legs/${legId}/odometer/BACK/photo`, {
+          headers: { Authorization: `Bearer ${getToken() ?? ''}` },
+        });
+        if (!res.ok) {
+          if (!cancelled) setFailed(true);
+          return;
+        }
+        created = URL.createObjectURL(await res.blob());
+        if (!cancelled) setUrl(created);
+      } catch {
+        if (!cancelled) setFailed(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [legId]);
+  if (failed) return <span className="text-[11px] text-gray-400">End odometer photo unavailable</span>;
+  if (!url) return <span className="text-[11px] text-gray-400">Loading end odometer photo…</span>;
+  return (
+    <a href={url} target="_blank" rel="noreferrer" className="mt-1 inline-block" title="Open end odometer photo">
+      <img src={url} alt="End odometer photo" className="max-h-28 rounded-lg border border-amber-200 bg-white object-contain" />
+    </a>
   );
 }
 
@@ -665,6 +731,10 @@ export function CarPanel({
   const [issueForm, setIssueForm] = useState<{ location: string; endOdoKm: string; file: File | null }>({ location: '', endOdoKm: '', file: null });
   const [confirmIncomplete, setConfirmIncomplete] = useState(false);
   const [confirmHandover, setConfirmHandover] = useState(false);
+  // §23 Phase D — Administration override of an old RETURNING leg's Back at Office
+  const [overrideLegId, setOverrideLegId] = useState<string | null>(null);
+  const [overrideKm, setOverrideKm] = useState('');
+  const [overrideFile, setOverrideFile] = useState<File | null>(null);
   const openReassignConfirm = async () => {
     setConfirmReassign(true);
     setReassignImpact(null);
@@ -891,6 +961,12 @@ export function CarPanel({
   // request is expired (the queue still lists it — vehicleId is null) and showed
   // Start trip / Change assignment for a car that is already back in the pool.
   const liveAssignment = assignment && !assignment.releasedAt ? assignment : null;
+  // §23 Phase D — old leg block: open RETURNING leg, or a completed old leg
+  // that is no longer the assignment's active leg (after both legs closed).
+  const oldLegs = (car?.legs ?? []).filter((l) =>
+    l.status === 'RETURNING' ||
+    (l.status === 'COMPLETED' && l.driverBackAtOfficeAt != null && !!assignment?.activeLegId && l.id !== assignment.activeLegId),
+  );
   // A RELEASED row still owns the trip's kilo history: the usage report needs the
   // missing return reading and the departure photo is the evidence for it. Hiding
   // the block with the live booking left those trips unfixable and photo-less in
@@ -904,7 +980,7 @@ export function CarPanel({
   const assignBody = () => ({
     ...assignForm,
     share,
-    ...(liveShareCandidate ? { shareWithRequestId: liveShareCandidate.requestId } : {}),
+    ...(liveShareCandidate ? { shareWithRequestId: liveShareCandidate.requestId, routeConfirmed: true } : {}),
     driverId: selfDrive ? undefined : assignForm.driverId || undefined,
   });
   // A COMPLETED (or cancelled) request keeps an unreleased assignment row, so
@@ -922,6 +998,11 @@ export function CarPanel({
   // driver can change (old driver Hand Over, new driver Take Over).
   const waitingHandover = status === 'IN_PROGRESS' && !!liveAssignment && trip?.status === 'WAITING_HANDOVER';
   const canChangeDriverHandover = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && !liveAssignment.driverBackAtOfficeAt && !liveAssignment.issueReportedAt && !waitingHandover;
+  // After departure both vehicle and driver can change (old leg RETURNING).
+  const canSwapVehicleDriver = canChangeDriverHandover && (!!liveAssignment?.departedAt || (trip?.status === 'STARTED' && liveAssignment?.startOdoKm == null));
+  const reassignVehicleChanged = !!reassignForm.vehicleId && reassignForm.vehicleId !== (car?.vehicle?.id ?? '');
+  const reassignDriverChanged = !!reassignForm.driverId && reassignForm.driverId !== (car?.driver?.id ?? '');
+  const isVehicleDriverSwap = canSwapVehicleDriver && reassignVehicleChanged && reassignDriverChanged;
   const rideOutNeedsReturnKm = !!liveAssignment && status === 'IN_PROGRESS' && !waitingHandover && (liveAssignment.pendingOdoStage === 'BACK' || liveAssignment.startOdoKm != null);
   // Noted is the driver's own tap; Administration records it when the driver
   // phoned instead — only while the stamp is still missing.
@@ -2102,10 +2183,63 @@ export function CarPanel({
         </div>
       )}
 
+      {oldLegs.length > 0 && (
+        <div className="mb-3 space-y-2">
+          {oldLegs.map((leg) => (
+            <div key={leg.id} className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-sm font-semibold text-amber-900">↩ Old leg returning</div>
+                <span className="rounded-full border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                  {leg.status === 'RETURNING' ? 'Returning to office' : 'Back at office'}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-amber-900">
+                Old vehicle: <b>{leg.vehicle?.vehicleNo ?? '—'}</b>
+                {leg.vehicle?.brandModel ? ` (${leg.vehicle.brandModel})` : ''}
+                {' · '}Old driver: <b>{leg.driver?.name ?? '—'}</b>
+              </p>
+              <div className="mt-1 grid grid-cols-1 gap-x-4 gap-y-0.5 text-[11px] text-amber-800 sm:grid-cols-2">
+                <span>Noted: {leg.driverNotedAt ? fmtDateTime(leg.driverNotedAt) : '—'}</span>
+                <span>Ready: {leg.driverArrivedAt ? fmtDateTime(leg.driverArrivedAt) : '—'}</span>
+                <span>Depart: {leg.departedAt ? fmtDateTime(leg.departedAt) : '—'}</span>
+                <span>Back at Office: {leg.driverBackAtOfficeAt ? fmtDateTime(leg.driverBackAtOfficeAt) : '—'}</span>
+              </div>
+              {leg.startOdoKm != null && (
+                <div className="mt-1 text-[11px] text-amber-800">Start odometer: {leg.startOdoKm.toLocaleString()} km</div>
+              )}
+              {(leg.endOdoKm != null || leg.endOdoPhoto) && (
+                <div className="mt-2 text-xs text-amber-900">
+                  {leg.endOdoKm != null ? <>End odometer: <b>{leg.endOdoKm.toLocaleString()} km</b></> : null}
+                  {leg.endOdoPhoto && (
+                    <div>
+                      <LegEndOdoPhoto legId={leg.id} />
+                    </div>
+                  )}
+                </div>
+              )}
+              {leg.status === 'RETURNING' && canAssign && (
+                <div className="mt-2">
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      setOverrideLegId(leg.id);
+                      setOverrideKm(leg.startOdoKm != null ? String(leg.startOdoKm) : '');
+                      setOverrideFile(null);
+                    }}
+                  >
+                    Override old leg Back at Office
+                  </Button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       {(canManageAssignment || canChangeDriverHandover) && canSeeFleet && (() => {
         // tripStart/tripEnd/busyDrivers come from the unconditional top-level hook call
         return (
-        <Disclosure title="Change vehicle / driver">
+        <Disclosure title={isVehicleDriverSwap ? 'Change vehicle + driver (after departure)' : canSwapVehicleDriver ? 'Change vehicle / driver (swap or handover)' : 'Change vehicle / driver'}>
           <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
             <Select className="!w-full sm:!w-56" value={reassignForm.vehicleId} onChange={(e) => setReassignForm({ ...reassignForm, vehicleId: e.target.value, driverId: e.target.value === reassignForm.driverId ? '' : reassignForm.driverId })}>
               <option value="">— Vehicle —</option>
@@ -2150,7 +2284,9 @@ export function CarPanel({
           )}
           {!pendingReadyCanClear && rideOutNeedsReturnKm && (
             <p className="text-xs text-amber-700 mt-2">
-              Ride is still out — only the same vehicle + a new driver can change (Take Over / Hand Over); otherwise close it with the return km instead of changing the car or driver.
+              {canSwapVehicleDriver
+                ? 'Ride is still out — you can change both vehicle and driver: the old car and old driver return to office, and the new car and new driver start fresh. You can also change only the driver with the same vehicle (Hand Over / Take Over). Otherwise close it with the return km.'
+                : 'Start odometer is recorded — only a new driver can take over the same vehicle (Take Over). Otherwise close it with the return km instead of changing the car or driver.'}
             </p>
           )}
           <p className="text-xs text-gray-400 mt-1.5">
@@ -2462,12 +2598,27 @@ export function CarPanel({
 
       {confirmReassign && (
         <ConfirmDialog
-          title="Change vehicle / driver?"
+          title={isVehicleDriverSwap ? 'Change vehicle + driver?' : 'Change vehicle / driver?'}
           description={
             <>
-              Switch this trip to <b>{vehicles.find((v) => v.id === reassignForm.vehicleId)?.vehicleNo}</b>
-              {reassignForm.driverId && <> with driver <b>{drivers.find((d) => d.id === reassignForm.driverId)?.name}</b></>}.
-              The current driver{car.driver?.name ? ` (${car.driver.name})` : ''} will be notified on Telegram that the trip is no longer theirs, and the requester will be told about the change.
+              {isVehicleDriverSwap ? (
+                <>
+                  Change after departure: the old car <b>{car.vehicle?.vehicleNo ?? '—'}</b>
+                  {car.driver?.name ? <> and old driver <b>{car.driver.name}</b></> : null} return to office on the old leg.
+                  The new car <b>{vehicles.find((v) => v.id === reassignForm.vehicleId)?.vehicleNo ?? '—'}</b>
+                  {reassignForm.driverId && <> and new driver <b>{drivers.find((d) => d.id === reassignForm.driverId)?.name ?? '—'}</b></>} start fresh (Noted → Ready → Depart → Back at Office).
+                  Both old and new legs must close before the request is complete.
+                  <div className="mt-2 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-xs text-emerald-800">
+                    Old car/driver returns to office; new car/driver starts fresh. The requester is told about the change.
+                  </div>
+                </>
+              ) : (
+                <>
+                  Switch this trip to <b>{vehicles.find((v) => v.id === reassignForm.vehicleId)?.vehicleNo}</b>
+                  {reassignForm.driverId && <> with driver <b>{drivers.find((d) => d.id === reassignForm.driverId)?.name}</b></>}.
+                  The current driver{car.driver?.name ? ` (${car.driver.name})` : ''} will be notified on Telegram that the trip is no longer theirs, and the requester will be told about the change.
+                </>
+              )}
               {reassignImpact && reassignImpact.sharedWith.length > 0 && (
                 <div className="mt-2 rounded-md border border-purple-200 bg-purple-50 px-2.5 py-2 text-xs text-purple-800">
                   <b>Shared group split:</b> this trip shares a car/driver with{' '}
@@ -2494,9 +2645,9 @@ export function CarPanel({
               )}
             </>
           }
-          confirmLabel="Change assignment"
+          confirmLabel={isVehicleDriverSwap ? 'Change vehicle + driver' : 'Change assignment'}
           noteRequired
-          notePlaceholder="Reason for changing the vehicle or driver (required)"
+          notePlaceholder={isVehicleDriverSwap ? 'Reason for changing the vehicle and driver (required)' : 'Reason for changing the vehicle or driver (required)'}
           onConfirm={async (note) => {
             try {
               await api(`/cars/requests/${requestId}/reassign`, {
@@ -2515,10 +2666,77 @@ export function CarPanel({
             setReassignImpact(null);
             setReassignForm({ vehicleId: '', driverId: '' });
             load();
-            toast('Assignment changed');
+            toast(isVehicleDriverSwap ? 'Vehicle and driver changed' : 'Assignment changed');
           }}
           onClose={() => setConfirmReassign(false)}
         />
+      )}
+
+      {overrideLegId && (
+        <ConfirmDialog
+          title="Override old leg Back at Office?"
+          description={
+            <>
+              Close the old returning leg manually. Enter the old car’s return odometer and a reason. The old car and driver become free only after this is recorded.
+            </>
+          }
+          confirmLabel="Record old leg return"
+          noteRequired
+          notePlaceholder="Reason for Administration override (required)"
+          onConfirm={async (note) => {
+            const kmText = overrideKm.trim();
+            if (!/^\d+$/.test(kmText)) throw new Error('Enter the old car return odometer as whole kilometres');
+            const reason = note.trim();
+            if (!reason) throw new Error('A reason is required for the old-leg override');
+            const fd = new FormData();
+            fd.append('endOdoKm', kmText);
+            fd.append('reason', reason);
+            if (overrideFile) fd.append('file', overrideFile);
+            const res = await fetch(`/api/cars/legs/${overrideLegId}/return`, {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${getToken() ?? ''}` },
+              body: fd,
+            });
+            if (!res.ok) {
+              const body = await res.json().catch(() => ({}));
+              const msg = Array.isArray(body?.message) ? body.message.join(', ') : body?.message;
+              throw new Error(msg || `Could not record old leg return (${res.status})`);
+            }
+            setOverrideLegId(null);
+            setOverrideFile(null);
+            setOverrideKm('');
+            load();
+            toast('Old leg Back at Office recorded');
+          }}
+          onClose={() => {
+            setOverrideLegId(null);
+            setOverrideFile(null);
+            setOverrideKm('');
+          }}
+        >
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div>
+              <label htmlFor="car-old-leg-end-odo" className="block text-xs text-gray-500 mb-1">End odometer (km) *</label>
+              <Input
+                id="car-old-leg-end-odo"
+                type="number"
+                min={0}
+                value={overrideKm}
+                onChange={(e) => setOverrideKm(e.target.value)}
+              />
+            </div>
+            <div>
+              <label htmlFor="car-old-leg-photo" className="block text-xs text-gray-500 mb-1">Odometer photo (optional)</label>
+              <input
+                id="car-old-leg-photo"
+                type="file"
+                accept="image/*"
+                onChange={(e) => setOverrideFile(e.target.files?.[0] ?? null)}
+                className="block w-full text-xs text-gray-600 file:mr-2 file:rounded-md file:border-0 file:bg-gray-100 file:px-2 file:py-1 file:text-xs file:text-gray-700"
+              />
+            </div>
+          </div>
+        </ConfirmDialog>
       )}
 
       {confirmIncomplete && (

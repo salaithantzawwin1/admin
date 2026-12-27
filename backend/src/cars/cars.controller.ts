@@ -68,6 +68,8 @@ class AssignDto {
   @IsOptional() @IsBoolean() share?: boolean;
   /** Q19 (Plan §21): explicit live trip to join as a shared ride (same car + driver). */
   @IsOptional() @IsString() @MaxLength(100) shareWithRequestId?: string;
+  /** BR-6: Administration confirmed in the dialog that B's pickup is on the live trip's route. */
+  @IsOptional() @IsBoolean() routeConfirmed?: boolean;
   /** Optional Trip Instructions for the driver — stored on the assignment */
   @IsOptional() @IsString() @MaxLength(1000) tripInstruction?: string;
 }
@@ -254,6 +256,15 @@ export class CarsController {
   @Get('assignments/:assignmentId/odometer/:stage/photo')
   async odometerPhoto(@Req() req, @Param('assignmentId') assignmentId: string, @Param('stage') stage: string, @Res() res: Response) {
     const { filePath, mime } = await this.cars.odometerPhoto(assignmentId, stage, this.actor(req));
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.sendFile(filePath);
+  }
+
+  /** Plan §23 — old returning leg's odometer photo (READY | BACK), request-access checked. */
+  @Get('legs/:legId/odometer/:stage/photo')
+  async legOdometerPhoto(@Req() req, @Param('legId') legId: string, @Param('stage') stage: string, @Res() res: Response) {
+    const { filePath, mime } = await this.cars.legOdometerPhoto(legId, stage, this.actor(req));
     res.setHeader('Content-Type', mime);
     res.setHeader('Cache-Control', 'private, max-age=60');
     res.sendFile(filePath);
@@ -464,11 +475,18 @@ export class CarsController {
   /** Plan §23 Phase B — Administration records the old vehicle's Back at Office after a swap (override). */
   @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
   @Post('legs/:legId/return')
-  returnOldLeg(@Req() req, @Param('legId') legId: string, @Body() body: { endOdoKm?: number | string; reason?: string }) {
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
+  returnOldLeg(
+    @Req() req,
+    @Param('legId') legId: string,
+    @Body() body: { endOdoKm?: number | string; reason?: string },
+    @UploadedFile() file?: any,
+  ) {
     return this.cars.returnOldLeg(legId, {
       endOdoKm: body?.endOdoKm,
       reason: body?.reason,
       adminOverride: true,
+      ...(file ? { photo: { buffer: file.buffer, size: file.size } } : {}),
     }, this.actor(req));
   }
 

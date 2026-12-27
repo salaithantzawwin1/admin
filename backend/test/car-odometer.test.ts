@@ -1325,7 +1325,7 @@ async function main() {
       const sent: string[] = [];
       const svc: any = new TripRemindersService(prisma, { notifyMany: async () => undefined } as any, { sendRaw: async (_c: string, text: string) => { sent.push(text); } } as any, { usersWithPermissions: async () => ['a1'] } as any);
       await svc.shiftHandoverDigest();
-      assert.strictEqual(calls[0]?.where?.odoStatus, 'ACTIVE', 'leg query counts only ACTIVE odometer legs');
+      assert.ok(calls.some((c: any) => c?.where?.odoStatus === 'ACTIVE'), 'leg query counts only ACTIVE odometer legs');
       assert.strictEqual(sent.length, 1);
       assert.ok(sent[0].includes('60 km'), '40 + 20 sequential legs; shared partner skipped');
     } finally {

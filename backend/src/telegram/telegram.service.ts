@@ -634,6 +634,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (legBackDraft) {
       if (Date.now() - legBackDraft.at > 10 * 60 * 1000) {
         this.pendingLegBack.delete(chatId);
+        await this.clearLegPending(legBackDraft.legId);
         await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).legReturnCancelled });
         return;
       }
@@ -647,12 +648,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (text) {
         if (text === '/cancel') {
           this.pendingLegBack.delete(chatId);
+          await this.clearLegPending(legBackDraft.legId);
           await this.markInbound(rec?.id, 'COMMAND');
           await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).legReturnCancelled });
           return;
         }
         if (text.startsWith('/')) {
           this.pendingLegBack.delete(chatId);
+          await this.clearLegPending(legBackDraft.legId);
         } else {
           await this.markInbound(rec?.id, 'GENERAL');
           await this.handleLegBackText(chatId, legBackDraft, text).catch((err) =>
@@ -1606,6 +1609,20 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       });
       for (const a of assignments) {
         await this.sendAssignment(a.id);
+      }
+      // §23 T10 — a driver who binds after the swap also needs the Old Car
+      // Return card for their old RETURNING leg (the assignment projection
+      // now points at the new driver/vehicle).
+      const legTable: any = this.prisma.carTripLeg;
+      if (typeof legTable?.findMany === 'function') {
+        const returning = await legTable.findMany({
+          where: { driverId, status: 'RETURNING', driverBackAtOfficeAt: null },
+          select: { id: true },
+          take: 3,
+        });
+        for (const leg of returning ?? []) {
+          await this.sendLegReturnCard(leg.id);
+        }
       }
     } catch (e) {
       this.logger.warn(`resendActiveAssignments failed: ${(e as Error).message}`);
@@ -3442,6 +3459,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     this.pendingLegBack.set(chatId, {
       legId, driverName: leg.driver.name || 'driver', step: 'PHOTO', at: Date.now(),
     });
+    // §23 J8/J9 — persist the pending old-leg capture so the kilo nudge and
+    // stalled-capture sweep can find it (the assignment row already points at
+    // the new leg, so it cannot carry this old leg's capture state).
+    if (leg.pendingOdoAt == null) {
+      await this.prisma.carTripLeg.update({
+        where: { id: legId },
+        data: { pendingOdoStage: 'BACK', pendingOdoAt: new Date() } as any,
+      }).catch(() => undefined);
+    }
     await answer(t.legReturnStartToast);
     await this.call('sendMessage', { chat_id: chatId, text: t.legReturnAskPhoto });
   }
@@ -3497,6 +3523,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     } catch (e) {
       await this.call('sendMessage', { chat_id: chatId, text: (e as Error).message || t.legReturnFailed });
     }
+  }
+
+  /** §23 J8/J9 — clear the old leg's persisted pending capture on cancel/timeout. */
+  private async clearLegPending(legId: string | null | undefined) {
+    if (!legId) return;
+    await (this.prisma.carTripLeg as any)?.update?.({
+      where: { id: legId },
+      data: { pendingOdoStage: null, pendingOdoAt: null },
+    }).catch(() => undefined);
   }
 
   /** Close the old driver's Hand Over card with a waiting or done text and no buttons. */

@@ -479,7 +479,34 @@ export class CarsService {
       if (row.km == null || !row.stage) return;
       if (rows.some((later, j) => j > i && later.km != null && later.stage === row.stage)) row.superseded = true;
     });
-    (car as typeof car & { tripLog?: TripLogRow[] }).tripLog = rows;
+    // §23 Phase B — trip_change_logs rows (vehicle+driver swap, old leg return)
+    // are shown on the same Administration changes strip as audit events.
+    let changeRows: TripLogRow[] = [];
+    try {
+      if (typeof (this.prisma as any).tripChangeLog?.findMany === 'function') {
+        const logs = await this.prisma.tripChangeLog.findMany({
+          where: { requestId, changeType: { in: ['VEHICLE_DRIVER_CHANGE', 'OLD_LEG_RETURNED'] } },
+          orderBy: { createdAt: 'asc' },
+          select: { changeType: true, actorName: true, reason: true, after: true, createdAt: true },
+        });
+        changeRows = (logs ?? []).map((r: any) => {
+          const after = (r.after ?? {}) as { endOdoKm?: unknown };
+          return {
+            action: r.changeType,
+            by: r.actorName ?? 'Administration',
+            at: r.createdAt,
+            km: typeof after.endOdoKm === 'number' ? after.endOdoKm : null,
+            previousKm: null,
+            stage: null,
+            reason: typeof r.reason === 'string' && r.reason ? r.reason : undefined,
+          };
+        });
+      }
+    } catch {
+      // the panel must still open when the change-log read fails
+    }
+    (car as typeof car & { tripLog?: TripLogRow[] }).tripLog = [...rows, ...changeRows]
+      .sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
 
     // the panel paints the ack button from this — one answer from the server, so
     // the button can never appear for someone the POST would refuse
@@ -520,6 +547,27 @@ export class CarsService {
             active: noShow.active,
           }
         : null;
+
+    // §23 Phase B — leg history for the returning old leg block (old vehicle/driver,
+    // Noted/Ready/Depart history, Back at Office state, end odometer/photo).
+    let legs: any[] = [];
+    try {
+      if (typeof (this.prisma as any).carTripLeg?.findMany === 'function') {
+        legs = await this.prisma.carTripLeg.findMany({
+          where: { requestId },
+          orderBy: { seq: 'asc' },
+          select: {
+            id: true, status: true, driverNotedAt: true, driverArrivedAt: true, departedAt: true,
+            driverBackAtOfficeAt: true, startOdoKm: true, endOdoKm: true, endOdoPhoto: true,
+            vehicle: { select: { vehicleNo: true, brandModel: true } },
+            driver: { select: { name: true } },
+          },
+        });
+      }
+    } catch {
+      // the panel must still open when the leg read fails
+    }
+    (car as typeof car & { legs?: any[] }).legs = legs;
 
     return car;
   }
@@ -1533,7 +1581,7 @@ export class CarsService {
     return out;
   }
 
-  async assign(requestId: string, data: { vehicleId: string; driverId?: string; share?: boolean; shareWithRequestId?: string; tripInstruction?: string }, actor: Actor) {
+  async assign(requestId: string, data: { vehicleId: string; driverId?: string; share?: boolean; shareWithRequestId?: string; routeConfirmed?: boolean; tripInstruction?: string }, actor: Actor) {
     // Central permission check: the controller guards the web route, but the
     // Telegram callbacks and direct service callers must pass the same gate.
     if (actor?.userId && typeof this.permissions?.forUser === 'function') {
@@ -1997,11 +2045,16 @@ export class CarsService {
         ...(warnings.length ? { warnings } : {}),
       },
     });
+    const livePartnerStage = livePartner
+      ? (() => {
+          const pa = livePartner.assignment;
+          return pa?.departedAt != null
+            ? 'DEPARTED'
+            : (pa && isOutOnRoad(pa as any) ? 'READY' : (pa?.driverNotedAt != null ? 'NOTED' : 'ASSIGNED'));
+        })()
+      : null;
     if (livePartner) {
       const pa = livePartner.assignment;
-      const partnerStage = pa?.departedAt != null
-        ? 'DEPARTED'
-        : (pa && isOutOnRoad(pa as any) ? 'READY' : (pa?.driverNotedAt != null ? 'NOTED' : 'ASSIGNED'));
       await this.audit.log({
         userId: actor.userId, username: actor.username,
         action: 'CAR_SHARED_LIVE_TRIP', module: 'CARS', recordId: requestId,
@@ -2011,8 +2064,9 @@ export class CarsService {
           vehicleId: data.vehicleId,
           driverId: data.driverId,
           sharedTripId: joinedSharedTripId,
-          partnerStage,
+          partnerStage: livePartnerStage,
           inheritedStartOdoKm: pa?.startOdoKm ?? null,
+          routeConfirmed: data.routeConfirmed === true,
         },
       });
     }
@@ -2023,8 +2077,18 @@ export class CarsService {
     this.push(requestId);
     // live share: A's open panel/list also shows the joining rider now
     if (livePartner) this.push(livePartner.requestId);
-    // warnings ride along (the panel shows them) but never block the assignment
-    return { ...assignment, warnings };
+    // warnings ride along (the panel shows them) but never block the assignment;
+    // BR-11 live-share response fields name the joined trip and inherited stage.
+    return {
+      ...assignment,
+      warnings,
+      ...(livePartner ? {
+        sharedWithRequestId: livePartner.requestId,
+        partnerDocNumber: livePartner.request?.docNumber ?? null,
+        sharedTripId: joinedSharedTripId,
+        inheritedStage: livePartnerStage,
+      } : {}),
+    };
   }
 
   // ------------------------------------------------------------------
@@ -2464,6 +2528,22 @@ export class CarsService {
       if (!name || !CarsService.ODO_NAME.test(name)) throw new NotFoundException('No photo for that stage');
       filePath = path.join(this.odoRoot, 'odometer', name);
     }
+    if (!fs.existsSync(filePath)) throw new NotFoundException('The photo file is missing');
+    const mime = name.endsWith('.png') ? 'image/png' : name.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
+    return { filePath, mime };
+  }
+
+  /** Plan §23 — old returning leg's odometer photo; same request access rule as the panel. */
+  async legOdometerPhoto(legId: string, stage: string, actor: Actor) {
+    const leg = await this.prisma.carTripLeg.findUnique({
+      where: { id: legId },
+      select: { requestId: true, startOdoPhoto: true, endOdoPhoto: true },
+    });
+    if (!leg) throw new NotFoundException('Old leg not found');
+    await this.findByRequest(leg.requestId, actor);
+    const name = stage === 'READY' ? leg.startOdoPhoto : stage === 'BACK' ? leg.endOdoPhoto : null;
+    if (!name || !CarsService.ODO_NAME.test(name)) throw new NotFoundException('No photo for that stage');
+    const filePath = path.join(this.odoRoot, 'odometer', name);
     if (!fs.existsSync(filePath)) throw new NotFoundException('The photo file is missing');
     const mime = name.endsWith('.png') ? 'image/png' : name.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
     return { filePath, mime };

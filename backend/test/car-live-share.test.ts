@@ -233,7 +233,7 @@ function world(opts: Record<string, any> = {}) {
 }
 
 function liveJoinArgs(over: Record<string, any> = {}) {
-  return { vehicleId: 'v1', driverId: 'd1', share: true, shareWithRequestId: 'rA', ...over };
+  return { vehicleId: 'v1', driverId: 'd1', share: true, shareWithRequestId: 'rA', routeConfirmed: true, ...over };
 }
 
 async function rejects(fn: () => Promise<unknown>, re: RegExp): Promise<string> {
@@ -254,6 +254,10 @@ async function main() {
     const { svc, state } = world();
     const result = await svc.assign('rB', liveJoinArgs(), ACTOR);
     assert.ok(result && result.id === 'aB', 'assignment row is returned');
+    assert.strictEqual(result.sharedWithRequestId, 'rA', 'response names the joined trip');
+    assert.strictEqual(result.partnerDocNumber, 'CAR-A', 'response carries the partner doc number');
+    assert.match(String(result.sharedTripId), /^[0-9a-f-]{36}$/, 'response carries the shared group id');
+    assert.strictEqual(result.inheritedStage, 'DEPARTED', 'response carries the inherited stage');
 
     // upsert carries the ONE ride's stamps and start reading
     assert.strictEqual(state.upserts.length, 1, 'one assignment upsert');
@@ -296,6 +300,7 @@ async function main() {
     assert.strictEqual(joinAudit.newValue.partnerStage, 'DEPARTED');
     assert.strictEqual(joinAudit.newValue.inheritedStartOdoKm, 341890);
     assert.strictEqual(joinAudit.newValue.sharedTripId, group);
+    assert.strictEqual(joinAudit.newValue.routeConfirmed, true, 'route confirmation is audited');
     assert.ok(state.locks.includes('rA'), 'the chosen trip assignment row is locked in the tx');
 
     // requester notice uses the live shared-trip wording
