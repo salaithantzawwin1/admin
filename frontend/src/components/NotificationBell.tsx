@@ -44,6 +44,15 @@ const TYPE_META: Record<string, { icon: NavIconName; cls: string }> = {
   CAR_ETA_SET: { icon: 'clock', cls: 'bg-amber-100 text-amber-700' },
   // ✏️ Administration changed the trip's own words on a live trip
   CAR_ADMIN_EDITED: { icon: 'pencil', cls: 'bg-amber-100 text-amber-700' },
+  // Phase 7 — issue, replacement, incomplete, handover, trip change, superseded odo, overdue
+  CAR_ISSUE_REPORTED: { icon: 'wrench', cls: 'bg-orange-100 text-orange-700' },
+  CAR_REPLACEMENT_ASSIGNED: { icon: 'car', cls: 'bg-blue-100 text-blue-600' },
+  CAR_REQUEST_INCOMPLETE: { icon: 'ban', cls: 'bg-gray-100 text-gray-600' },
+  CAR_WAITING_HANDOVER: { icon: 'transfer', cls: 'bg-indigo-100 text-indigo-600' },
+  CAR_WAITING_REPLACEMENT: { icon: 'wrench', cls: 'bg-amber-100 text-amber-700' },
+  CAR_TRIP_CHANGED: { icon: 'pencil', cls: 'bg-amber-100 text-amber-700' },
+  CAR_ODO_SUPERSEDED: { icon: 'refresh', cls: 'bg-purple-100 text-purple-600' },
+  CAR_REQUESTER_OVERDUE: { icon: 'clock', cls: 'bg-red-100 text-red-600' },
   // scheduled start arrived with approval still outstanding (or no car assigned)
   START_PASSED: { icon: 'clock', cls: 'bg-amber-100 text-amber-700' },
   // meetings

@@ -412,6 +412,16 @@ enum NotificationType {
   CAR_REPLACEMENT_ASSIGNED
   /// request closed by Administration with no replacement car
   CAR_REQUEST_INCOMPLETE
+  /// Phase 7 — driver handover started / waiting for handover
+  CAR_WAITING_HANDOVER
+  /// Phase 7 — issue reported, waiting for a replacement car
+  CAR_WAITING_REPLACEMENT
+  /// Phase 7 — Administration changed the trip (destination/time/vehicle/driver)
+  CAR_TRIP_CHANGED
+  /// Phase 7 — an old leg odometer reading was superseded by a vehicle/driver change
+  CAR_ODO_SUPERSEDED
+  /// Phase 7 — requester return time overdue
+  CAR_REQUESTER_OVERDUE
   WINDOW_ENDING
   START_PASSED
   TELEGRAM_JOIN_REQUESTED
