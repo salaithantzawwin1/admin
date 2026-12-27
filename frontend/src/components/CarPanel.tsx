@@ -152,6 +152,23 @@ interface Driver {
   status: string;
   absences?: { startsAt: string; endsAt: string; reason?: string | null }[];
 }
+/** §21 live-share picker: an IN_PROGRESS trip whose car+driver this request can join. */
+interface ShareCandidate {
+  requestId: string;
+  docNumber: string;
+  destination: string;
+  vehicleId: string;
+  vehicleNo?: string | null;
+  driverId: string;
+  driverName?: string | null;
+  stage: 'ASSIGNED' | 'NOTED' | 'READY' | 'DEPARTED';
+}
+const LIVE_STAGE_LABEL: Record<ShareCandidate['stage'], string> = {
+  ASSIGNED: 'assigned',
+  NOTED: 'noted',
+  READY: 'ready',
+  DEPARTED: 'on the road',
+};
 
 /** Driver ids on an overlapping IN_PROGRESS trip (server truth, not just status label).
  *  Rules of Hooks: call this ONCE, unconditionally, from the component top level —
@@ -623,6 +640,10 @@ export function CarPanel({
   };
   // shared-trip opt-in: allow assigning the same car+driver as an overlapping request
   const [share, setShare] = useState(false);
+  // live-share picker (§21): explicit join target; selecting it fills vehicle+driver
+  const [shareWithRequestId, setShareWithRequestId] = useState('');
+  const [shareCandidates, setShareCandidates] = useState<ShareCandidate[]>([]);
+  const [confirmLiveShare, setConfirmLiveShare] = useState(false);
   const [shiftForm, setShiftForm] = useState({ startDate: '', endDate: '' });
   const [tripForm, setTripForm] = useState({ startMileage: '', endMileage: '', remarks: '' });
   // in-app dialogs (replace browser confirm/prompt)
@@ -751,7 +772,29 @@ export function CarPanel({
   // Rules of Hooks: must live ABOVE the early returns — a hook after `if (!car)
   // return null` fired "fewer hooks than the previous render" (React #310)
   // the moment the car data loaded/disappeared.
-  useEffect(() => { setShare(false); }, [status, car?.assignment?.id]);
+  useEffect(() => {
+    setShare(false);
+    setShareWithRequestId('');
+    setConfirmLiveShare(false);
+  }, [status, car?.assignment?.id]);
+
+  // live-share candidates: fetched only while the shared-ride tick is on
+  useEffect(() => {
+    if (!share || !canAssign || !car || car.status !== 'APPROVED' || selfDrive) {
+      setShareCandidates([]);
+      return;
+    }
+    let active = true;
+    api<ShareCandidate[]>(`/cars/requests/${requestId}/share-candidates`)
+      .then((rows) => {
+        if (!active) return;
+        setShareCandidates(rows);
+        // a trip that closed/was joined elsewhere drops out of the list
+        setShareWithRequestId((prev) => (prev && !rows.some((r) => r.requestId === prev) ? '' : prev));
+      })
+      .catch(() => { if (active) setShareCandidates([]); });
+    return () => { active = false; };
+  }, [share, requestId, canAssign, car?.status, selfDrive]);
 
   // trip window of the current request (fallbacks keep the hook call stable while loading)
   const tripStart = car ? new Date(car.startDate) : new Date(0);
@@ -853,6 +896,13 @@ export function CarPanel({
     ? assignment
     : null);
   const showAssign = canPickCarOrDriver && status === 'APPROVED' && !liveAssignment;
+  const liveShareCandidate = shareCandidates.find((c) => c.requestId === shareWithRequestId) ?? null;
+  const assignBody = () => ({
+    ...assignForm,
+    share,
+    ...(liveShareCandidate ? { shareWithRequestId: liveShareCandidate.requestId } : {}),
+    driverId: selfDrive ? undefined : assignForm.driverId || undefined,
+  });
   // A COMPLETED (or cancelled) request keeps an unreleased assignment row, so
   // gating on the row alone offered Start trip / Change assignment on a trip that
   // is already closed — the click then failed with "Only IN_PROGRESS assignments
@@ -1781,6 +1831,11 @@ export function CarPanel({
       {showAssign && (() => {
         // tripStart/tripEnd/busyDrivers come from the unconditional top-level hook call
         const picked = vehicles.find((v) => v.id === assignForm.vehicleId);
+        const pickLiveTrip = (id: string) => {
+          setShareWithRequestId(id);
+          const c = shareCandidates.find((x) => x.requestId === id);
+          setAssignForm((f) => ({ ...f, vehicleId: c?.vehicleId ?? '', driverId: c?.driverId ?? '' }));
+        };
         // Warnings mirror the server's assign() rule: a substitute type or more
         // passengers than the car seats is allowed, but must be seen first.
         const typeWarning = picked && car.vehicleTypeRequired && car.vehicleTypeRequired !== 'Any'
@@ -1796,42 +1851,57 @@ export function CarPanel({
           {/* phones: each control takes the full row, so a 224px box never sits
               half outside a 390px screen */}
           <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
-            <Select className="!w-full sm:!w-56" value={assignForm.vehicleId} onChange={(e) => setAssignForm({ ...assignForm, vehicleId: e.target.value })}>
-              <option value="">— Vehicle —</option>
-              {vehicles.filter((v) => (v.status === 'AVAILABLE' || v.status === 'IN_USE') && !v.overdueReturn).map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.vehicleNo} — {v.brandModel} ({v.status}){v.capacity != null ? ` · ${v.capacity} seats` : ''}
-                </option>
-              ))}
-            </Select>
-            {!selfDrive && (
-            <div className="w-full sm:w-56">
-              <SearchPicker
-                items={drivers}
-                value={assignForm.driverId}
-                onChange={(id) => setAssignForm({ ...assignForm, driverId: id })}
-                keyOf={(d) => d.id}
-                label={(d) => d.name}
-                placeholder="Type a driver name…"
-                notFound="No driver matches."
-                isDisabled={(d) =>
-                  !!d.absences?.some((a) => new Date(a.startsAt) < tripEnd && new Date(a.endsAt) > tripStart)
-                  || (!share && busyDrivers.includes(d.id))
-                }
-                hint={(d) => (busyDrivers.includes(d.id) ? '· on the way (busy)' : d.absences?.some((a) => new Date(a.startsAt) < tripEnd && new Date(a.endsAt) > tripStart) ? '· on planned absence' : undefined)}
-              />
-            </div>
+            {liveShareCandidate ? (
+              <div className="flex w-full flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 sm:w-auto">
+                <span>
+                  🤝 Joining <b>{liveShareCandidate.docNumber}</b> · {liveShareCandidate.vehicleNo ?? 'vehicle'} · {liveShareCandidate.driverName ?? 'driver'} · {LIVE_STAGE_LABEL[liveShareCandidate.stage]}
+                </span>
+                <button type="button" className="text-emerald-700 underline" onClick={() => pickLiveTrip('')}>Change</button>
+              </div>
+            ) : (
+              <>
+                <Select className="!w-full sm:!w-56" value={assignForm.vehicleId} onChange={(e) => setAssignForm({ ...assignForm, vehicleId: e.target.value })}>
+                  <option value="">— Vehicle —</option>
+                  {vehicles.filter((v) => (v.status === 'AVAILABLE' || v.status === 'IN_USE') && !v.overdueReturn).map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.vehicleNo} — {v.brandModel} ({v.status}){v.capacity != null ? ` · ${v.capacity} seats` : ''}
+                    </option>
+                  ))}
+                </Select>
+                {!selfDrive && (
+                <div className="w-full sm:w-56">
+                  <SearchPicker
+                    items={drivers}
+                    value={assignForm.driverId}
+                    onChange={(id) => setAssignForm({ ...assignForm, driverId: id })}
+                    keyOf={(d) => d.id}
+                    label={(d) => d.name}
+                    placeholder="Type a driver name…"
+                    notFound="No driver matches."
+                    isDisabled={(d) =>
+                      !!d.absences?.some((a) => new Date(a.startsAt) < tripEnd && new Date(a.endsAt) > tripStart)
+                      || (!share && busyDrivers.includes(d.id))
+                    }
+                    hint={(d) => (busyDrivers.includes(d.id) ? '· on the way (busy)' : d.absences?.some((a) => new Date(a.startsAt) < tripEnd && new Date(a.endsAt) > tripStart) ? '· on planned absence' : undefined)}
+                  />
+                </div>
+                )}
+              </>
             )}
             <Button
-              disabled={!assignForm.vehicleId}
+              disabled={!liveShareCandidate && !assignForm.vehicleId}
               onClick={() => {
+                if (liveShareCandidate) {
+                  setConfirmLiveShare(true);
+                  return;
+                }
                 // ⌛ window already ended → warn first (the ride must have happened,
                 // otherwise the request should be cancelled/expired, not assigned)
                 if (tripEnd.getTime() < Date.now()) {
                   setConfirmAssign(true);
                   return;
                 }
-                void act(() => api(`/cars/requests/${requestId}/assign`, { method: 'POST', body: { ...assignForm, share, driverId: selfDrive ? undefined : assignForm.driverId || undefined } }));
+                void act(() => api(`/cars/requests/${requestId}/assign`, { method: 'POST', body: assignBody() }));
               }}
             >
               Assign
@@ -1878,11 +1948,46 @@ export function CarPanel({
             <input
               type="checkbox"
               checked={share}
-              onChange={(e) => setShare(e.target.checked)}
+              onChange={(e) => {
+                setShare(e.target.checked);
+                if (!e.target.checked) setShareWithRequestId('');
+              }}
               className="h-3.5 w-3.5 rounded border-gray-300 text-gold focus:ring-gold/50"
             />
             Same car &amp; driver as another trip (shared ride — pick the vehicle and the driver of the trip you are joining)
           </label>
+          {share && !selfDrive && car.status === 'APPROVED' && (
+            <div className="mt-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2">
+              <label htmlFor="car-live-share-trip" className="block text-xs font-medium text-gray-600 mb-1">
+                Join a live trip (on the road or ready — optional)
+              </label>
+              {shareCandidates.length === 0 ? (
+                <p className="text-[11px] text-gray-500">
+                  No live trip is open to join now. Pick a vehicle and driver for an ordinary shared trip.
+                </p>
+              ) : (
+                <>
+                  <Select
+                    id="car-live-share-trip"
+                    className="!w-full sm:!w-96"
+                    value={shareWithRequestId}
+                    onChange={(e) => pickLiveTrip(e.target.value)}
+                  >
+                    <option value="">— Pick a live trip to join —</option>
+                    {shareCandidates.map((c) => (
+                      <option key={c.requestId} value={c.requestId}>
+                        {c.docNumber} — {c.destination} · {c.vehicleNo ?? '—'} · {c.driverName ?? '—'} ({LIVE_STAGE_LABEL[c.stage]})
+                      </option>
+                    ))}
+                  </Select>
+                  <p className="mt-1 text-[11px] text-gray-500">
+                    Joining uses this trip’s car and driver, inherits its Noted / Ready / Depart stamps and start odometer,
+                    and both trips close together with “Back at Office — BOTH trips”.
+                  </p>
+                </>
+              )}
+            </div>
+          )}
         </div>
         );
       })()}
@@ -1899,10 +2004,34 @@ export function CarPanel({
           }
           confirmLabel="Assign anyway"
           onConfirm={async () => {
-            const ok = await act(() => api(`/cars/requests/${requestId}/assign`, { method: 'POST', body: { ...assignForm, share, driverId: selfDrive ? undefined : assignForm.driverId || undefined } }));
+            const ok = await act(() => api(`/cars/requests/${requestId}/assign`, { method: 'POST', body: assignBody() }));
             if (ok) setConfirmAssign(false);
           }}
           onClose={() => setConfirmAssign(false)}
+        />
+      )}
+
+      {confirmLiveShare && liveShareCandidate && (
+        <ConfirmDialog
+          title="Share this live trip?"
+          description={
+            <>
+              Join <b>{liveShareCandidate.docNumber}</b> ({liveShareCandidate.vehicleNo ?? 'vehicle'} · {liveShareCandidate.driverName ?? 'driver'}).
+              This request will use the same car and driver, inherit the trip’s Noted / Ready / Depart stamps and start
+              odometer, and both trips will close together with “Back at Office — BOTH trips”.
+              Confirm this request’s pickup is on the trip’s route.
+            </>
+          }
+          confirmLabel="Share live trip"
+          onConfirm={async () => {
+            const ok = await act(() => api(`/cars/requests/${requestId}/assign`, { method: 'POST', body: assignBody() }));
+            if (ok) {
+              setConfirmLiveShare(false);
+              setShare(false);
+              setShareWithRequestId('');
+            }
+          }}
+          onClose={() => setConfirmLiveShare(false)}
         />
       )}
 

@@ -185,7 +185,11 @@ function world(opts: Record<string, any> = {}) {
     vehicleUnavailability: { findFirst: async () => null },
     driverAbsence: { findFirst: async () => null },
     driver: { findUnique: async () => ({ name: 'Driver A' }) },
-    carRequest: { findUnique: findCarRequest, update: async () => ({}) },
+    carRequest: {
+      findUnique: findCarRequest,
+      findMany: async () => (opts.candidates ? opts.candidates() : []),
+      update: async () => ({}),
+    },
     carAssignment: { findMany: findCarAssignments, findFirst: async () => null },
     auditLog: { create: async () => ({}) },
     $transaction: async (fn: any) => {
@@ -390,6 +394,35 @@ async function main() {
     assert.strictEqual(state.txStarted, true, 'the check ran again inside the transaction');
     assert.strictEqual(state.upserts.length, 0, 'no assignment written for a returned partner');
     assert.strictEqual(state.stamps.length, 0, 'no shared group stamped');
+  });
+
+  await test('shareCandidates returns only live trips overlapping B and maps the stage', async () => {
+    const row = (over: Record<string, any> = {}) => ({
+      requestId: 'rA', destination: 'Taunggyi',
+      vehicleId: 'v1', driverId: 'd1', startDate: minsAgo(60), endDate: minsAgo(10),
+      request: { docNumber: 'CAR-A' },
+      vehicle: { vehicleNo: '1A-1234' }, driver: { name: 'Driver A' },
+      assignment: {
+        driverNotedAt: minsAgo(55), driverArrivedAt: minsAgo(50), departedAt: minsAgo(45),
+        startOdoKm: 341890, startOdoAt: minsAgo(51), pendingOdoStage: null,
+        estimatedReturnAt: null, requesterDelayUntil: null,
+      },
+      ...over,
+    });
+    const live = world({ candidates: () => [
+      row(),
+      row({ requestId: 'rOld', startDate: minsAhead(300), endDate: minsAhead(400), assignment: { ...row().assignment, departedAt: null, driverArrivedAt: null, startOdoKm: null, startOdoAt: null, pendingOdoStage: null } }),
+      row({ requestId: 'rReady', startDate: minsAhead(30), endDate: minsAhead(90), assignment: { ...row().assignment, departedAt: null, driverArrivedAt: minsAgo(10) } }),
+    ] });
+    const candidates = await live.svc.shareCandidates('rB');
+    assert.deepStrictEqual(candidates.map((c: any) => c.requestId), ['rA', 'rReady']);
+    assert.strictEqual(candidates[0].stage, 'DEPARTED');
+    assert.strictEqual(candidates[0].vehicleNo, '1A-1234');
+    assert.strictEqual(candidates[0].driverName, 'Driver A');
+    assert.strictEqual(candidates[1].stage, 'READY');
+
+    const ended = world({ bDoc: { carRequest: { startDate: minsAgo(180), endDate: minsAgo(10) } }, candidates: () => [row()] });
+    assert.deepStrictEqual(await ended.svc.shareCandidates('rB'), [], 'ended B window gets no candidates');
   });
 
   await test('refuses self-drive B, non-APPROVED B, a self-share and a driver-less share', async () => {

@@ -184,6 +184,13 @@ export class CarsController {
     return this.cars.requesterFleetOverview();
   }
 
+  /** §21 live-share picker: live trips this APPROVED request can join (same car + driver rules). */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Get('requests/:requestId/share-candidates')
+  shareCandidates(@Param('requestId') requestId: string) {
+    return this.cars.shareCandidates(requestId);
+  }
+
   @Get('requests/:requestId')
   byRequest(@Req() req, @Param('requestId') requestId: string) {
     return this.cars.findByRequest(requestId, this.actor(req));

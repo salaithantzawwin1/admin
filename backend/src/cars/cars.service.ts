@@ -1436,6 +1436,78 @@ export class CarsService {
    *  `share=true` explicitly joins an overlapping request onto the same car+driver
    *  (convoy mode) — the overlap/driver-busy guards deliberately step aside, but
    *  maintenance/out-of-service vehicles and planned-absent drivers still block. */
+  /**
+   * §21 live-share picker — live trips an APPROVED request (B) may join.
+   * Same BR-2..BR-5 rules as assign(): A live, same overlap/window rules
+   * (open-ended once the car is out on the road), B not self-drive and window
+   * still open. The admin must still pick the trip explicitly.
+   */
+  async shareCandidates(requestId: string) {
+    const own = await this.prisma.requestDocument.findUnique({
+      where: { id: requestId },
+      select: { status: true, carRequest: { select: { startDate: true, endDate: true, driverRequired: true } } },
+    });
+    if (!own) throw new NotFoundException('Car request not found');
+    const cr = own.carRequest;
+    if (!cr || own.status !== 'APPROVED' || cr.driverRequired === false || cr.endDate.getTime() <= Date.now()) return [];
+    const rows = await this.prisma.carRequest.findMany({
+      where: {
+        requestId: { not: requestId },
+        request: { status: 'IN_PROGRESS' },
+        vehicleId: { not: null },
+        driverId: { not: null },
+        assignment: { releasedAt: null, driverBackAtOfficeAt: null, endOdoAt: null },
+      },
+      select: {
+        requestId: true,
+        destination: true,
+        vehicleId: true,
+        driverId: true,
+        startDate: true,
+        endDate: true,
+        request: { select: { docNumber: true } },
+        vehicle: { select: { vehicleNo: true } },
+        driver: { select: { name: true } },
+        assignment: {
+          select: {
+            driverNotedAt: true, driverArrivedAt: true, departedAt: true,
+            startOdoKm: true, startOdoAt: true, pendingOdoStage: true,
+            estimatedReturnAt: true, requesterDelayUntil: true,
+          },
+        },
+      },
+      orderBy: { startDate: 'desc' },
+    });
+    type Candidate = {
+      requestId: string; docNumber: string; destination: string;
+      vehicleId: string; vehicleNo: string | null;
+      driverId: string; driverName: string | null;
+      stage: 'ASSIGNED' | 'NOTED' | 'READY' | 'DEPARTED';
+    };
+    const out: Candidate[] = [];
+    for (const row of rows) {
+      const pa = row.assignment;
+      if (!pa || !row.vehicleId || !row.driverId) continue;
+      if (row.startDate.getTime() >= cr.endDate.getTime()) continue;
+      const onRoad = isOutOnRoad(pa as any) || pa.departedAt != null;
+      const end = onRoad ? null : this.effectiveEnd(row.endDate, pa.estimatedReturnAt, pa.requesterDelayUntil);
+      if (end && cr.startDate.getTime() >= end.getTime()) continue;
+      out.push({
+        requestId: row.requestId,
+        docNumber: row.request?.docNumber ?? '—',
+        destination: row.destination,
+        vehicleId: row.vehicleId,
+        vehicleNo: row.vehicle?.vehicleNo ?? null,
+        driverId: row.driverId,
+        driverName: row.driver?.name ?? null,
+        stage: pa.departedAt != null
+          ? 'DEPARTED'
+          : onRoad ? 'READY' : pa.driverNotedAt != null ? 'NOTED' : 'ASSIGNED',
+      });
+    }
+    return out;
+  }
+
   async assign(requestId: string, data: { vehicleId: string; driverId?: string; share?: boolean; shareWithRequestId?: string; tripInstruction?: string }, actor: Actor) {
     // Central permission check: the controller guards the web route, but the
     // Telegram callbacks and direct service callers must pass the same gate.
