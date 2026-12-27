@@ -510,7 +510,6 @@ async function main() {
 
   await test('Phase 5/6 issue, replacement, INCOMPLETE & wait-extend/clash templates: defaults, normalize, strip, DTO, Settings and service wiring', () => {
     const expected: Record<string, string> = {
-      issueHandlerNotReady: 'Issue handler not ready',
       carIssueRequesterTitle: 'Issue reported — {doc}',
       carIssueRequesterBody: 'Your trip is paused while Administration arranges a replacement car. Reason: {reason}{details}',
       carIssueAdminTitle: 'Driver reported issue — {doc}',
@@ -542,12 +541,12 @@ async function main() {
     for (const k of ['carIssueRequesterTitle', 'carIssueRequesterBody', 'carIssueAdminTitle', 'carIssueAdminBody', 'carIssueLocationPart', 'carIssueEndOdoPart', 'carReplacementAssignedTitle', 'carReplacementAssignedBody', 'carReplacementDriverNote', 'carRequestIncompleteTitle', 'carRequestIncompleteBody']) {
       assert.ok(cars.includes('issueTpl.' + k) || cars.includes('replTpl.' + k) || cars.includes('incompleteTpl.' + k), 'cars service reads ' + k);
     }
-    for (const k of ['issueHandlerNotReady', 'adminWaitExtendedBody', 'etaClashAdminBody']) {
+    for (const k of ['adminWaitExtendedBody', 'etaClashAdminBody']) {
       assert.ok(tg.includes('.' + k), 'telegram service reads ' + k);
     }
     assert.strictEqual(fillTemplate(expected.carIssueRequesterBody, { reason: 'Flat tyre', details: ' · Location: Hledan' }), 'Your trip is paused while Administration arranges a replacement car. Reason: Flat tyre · Location: Hledan');
     assert.strictEqual(fillTemplate(expected.carReplacementAssignedBody, { vehicle: 'YGN-1234', model: 'Toyota', driverNote: ' with driver U Aung', oldVehicle: 'YGN-5678', code: 'MNT-1' }), 'YGN-1234 (Toyota) is the replacement with driver U Aung. YGN-5678 is under maintenance (MNT-1). A new trip card starts from Noted → Ready → Depart.');
-    assert.ok(!tg.includes("text: 'Issue handler not ready'"), 'no hard-coded issue handler toast left');
+    assert.ok(tg.includes("text: 'Issue handler not ready'"), 'handler-not-ready guard stays a hard-coded internal toast like ETA/Odometer');
     assert.ok(!tg.includes('Requester asked to extend until ${fmtTime(eta)}, but it clashes with'), 'no hard-coded ETA clash notice left');
     assert.ok(!tg.includes('${note} (until ${fmtTime(until)}).'), 'no hard-coded wait-extended bell body left');
     for (const hardcoded of [

@@ -148,7 +148,6 @@ export interface DriverTemplates {
   issueReportFailed: string;
   issueCancelled: string;
   issueStartToast: string;
-  issueHandlerNotReady: string;
   // --- phase 5: issue / replacement / INCOMPLETE notices (in-app + Telegram mirror) ---
   carIssueRequesterTitle: string;
   carIssueRequesterBody: string;
@@ -1066,7 +1065,6 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   issueReportFailed: "Could not report issue",
   issueCancelled: "Report Issue cancelled.",
   issueStartToast: "Send the location…",
-  issueHandlerNotReady: "Issue handler not ready",
   carIssueRequesterTitle: "Issue reported — {doc}",
   carIssueRequesterBody: "Your trip is paused while Administration arranges a replacement car. Reason: {reason}{details}",
   carIssueAdminTitle: "Driver reported issue — {doc}",

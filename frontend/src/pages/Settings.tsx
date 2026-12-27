@@ -1023,7 +1023,6 @@ function AdminSettingsPage() {
           ['issuePhotoGetFailed', 'Photo fetch failed', 1],
           ['issueReportFailed', 'Report failed — fallback error', 1],
           ['issueStartToast', 'Start toast', 1],
-          ['issueHandlerNotReady', 'Handler not ready toast', 1],
         ] },
       ],
     },

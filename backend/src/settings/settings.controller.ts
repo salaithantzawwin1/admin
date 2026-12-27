@@ -157,7 +157,6 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) issueReportFailed?: string;
   @IsOptional() @IsString() @MaxLength(2000) issueCancelled?: string;
   @IsOptional() @IsString() @MaxLength(2000) issueStartToast?: string;
-  @IsOptional() @IsString() @MaxLength(2000) issueHandlerNotReady?: string;
   @IsOptional() @IsString() @MaxLength(2000) carIssueRequesterTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) carIssueRequesterBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) carIssueAdminTitle?: string;
