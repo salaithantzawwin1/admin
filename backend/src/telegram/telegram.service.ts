@@ -5553,10 +5553,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         // would post a DUPLICATE card every time the group changes (two joins = three
         // identical cards in the driver's chat)
         const a = await this.prisma.carAssignment.findUnique({ where: { id }, select: { telegramMessageId: true } }).catch(() => null);
+        // repaint only edits cards the driver already has: a member without a
+        // card (late-joined rider B, §21) must NOT get an unsolicited new card
         if (a?.telegramMessageId) {
           await this.sendAssignment(id, true).catch(() => undefined);
-        } else {
-          await this.sendAssignment(id).catch(() => undefined);
         }
       }
     } catch {

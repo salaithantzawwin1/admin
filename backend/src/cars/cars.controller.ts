@@ -66,6 +66,8 @@ class AssignDto {
   @IsOptional() @IsString() driverId?: string;
   /** Shared trip: allow an overlapping same-car/driver assignment (convoy mode). */
   @IsOptional() @IsBoolean() share?: boolean;
+  /** Q19 (Plan §21): explicit live trip to join as a shared ride (same car + driver). */
+  @IsOptional() @IsString() @MaxLength(100) shareWithRequestId?: string;
   /** Optional Trip Instructions for the driver — stored on the assignment */
   @IsOptional() @IsString() @MaxLength(1000) tripInstruction?: string;
 }

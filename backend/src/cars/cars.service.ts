@@ -42,6 +42,32 @@ export function csvEsc(v: unknown) {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
+/** §21 Q19 — the live trip selected by `shareWithRequestId` (same car + driver). */
+type LiveSharePartner = {
+  requestId: string;
+  vehicleId: string | null;
+  driverId: string | null;
+  sharedTripId: string | null;
+  startDate: Date;
+  endDate: Date;
+  request: { docNumber?: string | null; status?: string | null };
+  assignment: {
+    id: string;
+    releasedAt: Date | null;
+    driverBackAtOfficeAt: Date | null;
+    endOdoAt: Date | null;
+    driverNotedAt: Date | null;
+    driverArrivedAt: Date | null;
+    departedAt: Date | null;
+    startOdoKm: number | null;
+    startOdoPhoto: string | null;
+    startOdoAt: Date | null;
+    pendingOdoStage: string | null;
+    estimatedReturnAt: Date | null;
+    requesterDelayUntil: Date | null;
+  } | null;
+};
+
 interface RequesterUsageRow {
   requesterId: string;
   name: string;
@@ -764,13 +790,116 @@ export class CarsService {
     client: { carAssignment: { findMany: (args: unknown) => PromiseLike<unknown[]> } },
     vehicleId: string,
     vehicleNo: string,
+    exempt?: { requestId: string; sharedTripId?: string | null } | null,
   ) {
+    // Q19 live share: exempt ONLY the explicitly chosen live trip's own hold
+    // (and its existing shared-ride group — after one rider joins, every member
+    // of that one ride is the same car out on the road). Any other held ride on
+    // this car still blocks (BR-10).
+    const where: Record<string, unknown> = { vehicleId, ...outOnRoadWhere };
+    if (exempt?.requestId) where.requestId = { not: exempt.requestId };
+    if (exempt?.sharedTripId) where.NOT = { request: { carRequest: { sharedTripId: exempt.sharedTripId } } };
     const [held] = await client.carAssignment.findMany({
-      where: { vehicleId, ...outOnRoadWhere },
+      where,
       select: { id: true },
       take: 1,
     });
     if (held) throw new ConflictException(`Vehicle ${vehicleNo} is still out on an overdue trip — close that trip first`);
+  }
+
+  /**
+   * §21 Q19 — resolve the explicitly chosen live trip that a new request joins.
+   * Sharing is a JOIN: the partner must be live (IN_PROGRESS, not returned),
+   * use the same vehicle and the same driver, and its window (open-ended while
+   * the car is out on the road) must overlap the joining request.
+   */
+  private async resolveLiveSharePartner(
+    client: any,
+    requestId: string,
+    target: { partnerRequestId: string; vehicleId: string; driverId?: string; windowStart: Date; windowEnd: Date },
+  ): Promise<LiveSharePartner> {
+    if (target.partnerRequestId === requestId) {
+      throw new BadRequestException('A request cannot be shared with itself');
+    }
+    const partner = await client?.carRequest?.findUnique?.({
+      where: { requestId: target.partnerRequestId },
+      select: {
+        requestId: true,
+        vehicleId: true,
+        driverId: true,
+        sharedTripId: true,
+        startDate: true,
+        endDate: true,
+        request: { select: { docNumber: true, status: true } },
+        assignment: {
+          select: {
+            id: true, releasedAt: true, driverBackAtOfficeAt: true, endOdoAt: true,
+            driverNotedAt: true, driverArrivedAt: true, departedAt: true,
+            startOdoKm: true, startOdoPhoto: true, startOdoAt: true, pendingOdoStage: true,
+            estimatedReturnAt: true, requesterDelayUntil: true,
+          },
+        },
+      },
+    });
+    if (!partner || !partner.request) throw new NotFoundException('Shared trip target not found');
+    const doc = partner.request.docNumber ?? '—';
+    if (partner.request.status !== 'IN_PROGRESS') {
+      throw new ConflictException(`Trip ${doc} is not a live trip (current: ${partner.request.status}) — only an IN_PROGRESS trip can be joined as a shared ride`);
+    }
+    const pa = partner.assignment;
+    if (!pa || pa.releasedAt != null || pa.driverBackAtOfficeAt != null || pa.endOdoAt != null) {
+      throw new ConflictException(`Trip ${doc} is no longer live (back at office or closed) — it cannot be joined as a shared ride`);
+    }
+    if (partner.vehicleId !== target.vehicleId) {
+      throw new BadRequestException(`A shared ride must use the same vehicle as ${doc}`);
+    }
+    if (partner.driverId !== target.driverId) {
+      throw new BadRequestException(`A shared ride must use the same driver as ${doc}`);
+    }
+    if (target.windowEnd.getTime() <= Date.now()) {
+      throw new BadRequestException('This trip window has already ended — it cannot be shared with a live trip');
+    }
+    // A car out on the road (Ready/Depart) occupies its car+driver until Back
+    // at Office (BR-5 open-ended); a Noted-only trip keeps its planned/stretched end.
+    const out = isOutOnRoad(pa as any) || pa.departedAt != null;
+    const partnerEnd = out ? null : this.effectiveEnd(partner.endDate, pa.estimatedReturnAt, pa.requesterDelayUntil);
+    if (partnerEnd && target.windowStart.getTime() >= partnerEnd.getTime()) {
+      throw new BadRequestException(`This trip starts after ${doc} ends — the windows do not overlap, so it cannot be a shared ride`);
+    }
+    if (target.windowEnd.getTime() <= new Date(partner.startDate).getTime()) {
+      throw new BadRequestException(`This trip ends before ${doc} starts — the windows do not overlap, so it cannot be a shared ride`);
+    }
+    return partner as LiveSharePartner;
+  }
+
+  /**
+   * §21 Q19 — serialize live joins on the chosen trip's assignment row.
+   * Without this, two things race: a driver tapping Back at Office between the
+   * in-tx read and the commit (join lands on a returned trip), and two joins
+   * stamping different group ids on the same solo trip. The row lock is held
+   * until the join commits; minimal test doubles without $queryRaw skip it.
+   */
+  private async lockLiveSharePartner(client: any, partnerRequestId: string) {
+    if (typeof client?.$queryRaw !== 'function') return;
+    await client.$queryRaw`
+      SELECT a.id
+      FROM car_assignments a
+      JOIN request_documents r ON r.id = a."requestId"
+      WHERE a."requestId" = ${partnerRequestId}::uuid
+      FOR UPDATE OF a, r
+    `;
+  }
+
+  /** §21 Q19 — the ONE ride's stamps/start reading copied onto a late joiner. */
+  private sharedInheritedFields(a: LiveSharePartner['assignment']) {
+    return {
+      driverNotedAt: a?.driverNotedAt ?? null,
+      driverArrivedAt: a?.driverArrivedAt ?? null,
+      departedAt: a?.departedAt ?? null,
+      startOdoKm: a?.startOdoKm ?? null,
+      startOdoPhoto: a?.startOdoPhoto ?? null,
+      startOdoAt: a?.startOdoAt ?? null,
+    };
   }
 
   /**
@@ -1307,7 +1436,7 @@ export class CarsService {
    *  `share=true` explicitly joins an overlapping request onto the same car+driver
    *  (convoy mode) — the overlap/driver-busy guards deliberately step aside, but
    *  maintenance/out-of-service vehicles and planned-absent drivers still block. */
-  async assign(requestId: string, data: { vehicleId: string; driverId?: string; share?: boolean; tripInstruction?: string }, actor: Actor) {
+  async assign(requestId: string, data: { vehicleId: string; driverId?: string; share?: boolean; shareWithRequestId?: string; tripInstruction?: string }, actor: Actor) {
     // Central permission check: the controller guards the web route, but the
     // Telegram callbacks and direct service callers must pass the same gate.
     if (actor?.userId && typeof this.permissions?.forUser === 'function') {
@@ -1336,7 +1465,8 @@ export class CarsService {
       throw new BadRequestException('Trip instructions are too long (1000 characters max)');
     }
 
-    const share = data.share === true; // explicit opt-in from the Car panel
+    const shareWithRequestId = data.shareWithRequestId?.trim() || null;
+    const share = data.share === true || !!shareWithRequestId; // explicit opt-in from the Car panel
     if (share && !data.driverId) {
       throw new BadRequestException('Shared trips need a driver — pick the driver of the trip you are joining');
     }
@@ -1365,10 +1495,21 @@ export class CarsService {
     if (vehicle.status === 'OUT_OF_SERVICE' || vehicle.status === 'UNDER_MAINTENANCE') {
       throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is ${vehicle.status}`);
     }
+    // Post-departure / live share (Q19, §21): resolve the explicitly chosen
+    // live trip FIRST so the hold guard can exempt that one trip's car only
+    // (same vehicle + same driver). Every other held car, ferry, absence,
+    // maintenance and availability guard still blocks.
+    const liveShareTarget = shareWithRequestId
+      ? { partnerRequestId: shareWithRequestId, vehicleId: data.vehicleId, driverId: data.driverId, windowStart: request.carRequest.startDate, windowEnd: request.carRequest.endDate }
+      : null;
+    const livePartner = liveShareTarget
+      ? await this.resolveLiveSharePartner(this.prisma, requestId, liveShareTarget)
+      : null;
     // A ride that left the office and never came back is not a free car, however
     // empty its calendar looks (Step 3 keeps it IN_USE). Deliberately not exempt
-    // for shared trips: the car really is on the road somewhere.
-    await this.assertVehicleNotHeld(this.prisma, data.vehicleId, vehicle.vehicleNo);
+    // for shared trips: the car really is on the road somewhere — the only
+    // exception is the live trip the admin explicitly chose to join (above).
+    await this.assertVehicleNotHeld(this.prisma, data.vehicleId, vehicle.vehicleNo, livePartner ? { requestId: livePartner.requestId, sharedTripId: livePartner.sharedTripId } : null);
     // B-C1: a car out on an OPEN ferry trip is not available for a car trip.
     if (await hasOpenFerryTrip(this.prisma, data.vehicleId)) {
       throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is out on an open ferry trip — close it before assigning`);
@@ -1444,17 +1585,33 @@ export class CarsService {
 
     // double-booking prevention: transaction + overlap re-check
     // (skipped for explicit shared trips — see the group stamp inside the tx)
+    let joinedSharedTripId: string | null = null;
     const assignment = await this.prisma.$transaction(async (tx) => {
+      // live share: re-resolve the partner INSIDE the tx (race-safe). If it
+      // returned / closed between the pre-check and here, the join is refused.
+      let txPartner: LiveSharePartner | null = null;
+      if (liveShareTarget) {
+        // serialize on A's assignment row BEFORE validating/committing (race-safe)
+        await this.lockLiveSharePartner(tx, liveShareTarget.partnerRequestId);
+        txPartner = await this.resolveLiveSharePartner(tx, requestId, liveShareTarget);
+      }
       // the pre-check is not race-safe — the janitor can hold this car between it
-      // and this insert, so ask again inside the transaction
-      await this.assertVehicleNotHeld(tx, data.vehicleId, vehicle.vehicleNo);
+      // and this insert, so ask again inside the transaction (exempt only the
+      // explicitly chosen live trip's own hold)
+      await this.assertVehicleNotHeld(tx, data.vehicleId, vehicle.vehicleNo, txPartner ? { requestId: txPartner.requestId, sharedTripId: txPartner.sharedTripId } : null);
       if (await hasOpenFerryTrip(tx, data.vehicleId)) {
         throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is out on an open ferry trip — close it before assigning`);
       }
       // shared-trip group: join the overlapping booking already riding this car+driver
       // (looked up INSIDE the tx; the stamped group makes overlaps() skip the pair)
       let sharedTripId: string | null = null;
-      if (share) {
+      if (txPartner) {
+        // live join: reuse the partner's group, or stamp the first member now
+        sharedTripId = txPartner.sharedTripId ?? crypto.randomUUID();
+        if (!txPartner.sharedTripId) {
+          await tx.carRequest.update({ where: { requestId: txPartner.requestId }, data: { sharedTripId } });
+        }
+      } else if (share) {
         // join the overlapping booking already riding this car+driver. Matching on
         // vehicleId only (not driverId — the first ride may have been assigned
         // driver-less) and stamping the FIRST member too so both rows share the
@@ -1549,6 +1706,8 @@ export class CarsService {
         );
       }
 
+      joinedSharedTripId = sharedTripId;
+      const inheritedFields = txPartner ? this.sharedInheritedFields(txPartner.assignment) : null;
       // upsert: after a release the assignment row still exists (releasedAt set),
       // so re-assigning must update it rather than create a duplicate
       const a = await tx.carAssignment.upsert({
@@ -1560,6 +1719,9 @@ export class CarsService {
           driverId: data.driverId,
           assignedById: actor.userId,
           tripInstruction,
+          // live share (Q19): the late joiner carries the ONE ride's stamps and
+          // start reading (Noted / Ready / Depart + start odometer)
+          ...(inheritedFields ?? {}),
         },
         update: {
           // keep the backlink to the car request — sendAssignment() needs it to
@@ -1601,6 +1763,9 @@ export class CarsService {
           odoReadSource: null,
           odoReadConfidence: null,
           odoCheckedAt: null,
+          // live share (Q19): override the fresh-cycle resets with the ONE
+          // ride's stamps and start reading inherited from the chosen trip
+          ...(inheritedFields ?? {}),
         },
       });
       await tx.carRequest.update({
@@ -1620,7 +1785,7 @@ export class CarsService {
         await tx.driver.update({ where: { id: data.driverId }, data: { status: 'ON_TRIP' } }).catch(() => undefined);
       }
       await syncLegForAssignment(tx, a.id, {
-        actorId: actor.userId, actorName: actor.username, changeType: 'ASSIGN', newCycle: true,
+        actorId: actor.userId, actorName: actor.username, changeType: txPartner ? 'SHARE_JOIN' : 'ASSIGN', newCycle: true,
       });
       return a;
     });
@@ -1639,7 +1804,7 @@ export class CarsService {
       body:  fillTemplate(ntpl.carAssignedRequesterBody, {
         p1: vehicle.vehicleNo, p2: vehicle.brandModel,
         p3: driver?.name ? fillTemplate(ntpl.carAssignedDriverNote, { name: driver.name }) : '',
-        p4: share ? ntpl.carAssignedSharedNote : '',
+        p4: livePartner ? ntpl.carAssignedLiveShareNote : share ? ntpl.carAssignedSharedNote : '',
       }) ,
       link: `/requests/${requestId}`, requestId,
     });
@@ -1649,30 +1814,65 @@ export class CarsService {
     // For a shared trip, ALSO repaint the peer assignment's card — its driver card
     // was rendered before this request joined the group and must show the new
     // 🧑‍🤝‍🧑 Shared trip section (and the peer requester's panel refetches via SSE).
-    this.telegram.sendAssignment(assignment.id).catch(() => undefined);
-    if (share) {
-      // sharedTripId was stamped on the CAR REQUEST inside the tx (assignment rows
-      // carry no such column) — read it there, then repaint the whole group via the
-      // TelegramService helper (covers this card AND the peer's).
-      await this.prisma.carRequest.findUnique({ where: { requestId }, select: { sharedTripId: true } })
-        .then((row) => (row?.sharedTripId ? this.telegram.repaintDriverCards(assignment.id) : undefined))
-        .catch(() => undefined);
-    }    await this.audit.log({
+    if (livePartner) {
+      // late join (§21 Stage 2): the driver already has the live trip's card —
+      // repaint the group's card(s) in place and do NOT post a new route card
+      // for the joining rider (repaintDriverCards never creates cards).
+      await this.telegram.repaintDriverCards(assignment.id).catch(() => undefined);
+      // the joined car is already on the road: tell B's requester once (the
+      // send stamp requesterEtaCardSentAt prevents a repeat after a restart)
+      if (livePartner.assignment?.departedAt != null) {
+        await this.telegram.sendRequesterEtaCard?.(assignment.id).catch(() => undefined);
+      }
+    } else {
+      this.telegram.sendAssignment(assignment.id).catch(() => undefined);
+      if (share) {
+        // sharedTripId was stamped on the CAR REQUEST inside the tx (assignment rows
+        // carry no such column) — read it there, then repaint the whole group via the
+        // TelegramService helper (covers this card AND the peer's).
+        await this.prisma.carRequest.findUnique({ where: { requestId }, select: { sharedTripId: true } })
+          .then((row) => (row?.sharedTripId ? this.telegram.repaintDriverCards(assignment.id) : undefined))
+          .catch(() => undefined);
+      }
+    }
+    await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'CAR_ASSIGNED', module: 'CARS', recordId: requestId,
       newValue: {
         vehicleId: data.vehicleId, driverId: data.driverId,
         ...(tripInstruction ? { tripInstruction } : {}),
         ...(share ? { sharedTrip: true } : {}),
+        ...(livePartner ? { liveShare: true, shareWithRequestId: livePartner.requestId } : {}),
         // a substitute car / tight seat count stays visible for later review
         ...(warnings.length ? { warnings } : {}),
       },
     });
+    if (livePartner) {
+      const pa = livePartner.assignment;
+      const partnerStage = pa?.departedAt != null
+        ? 'DEPARTED'
+        : (pa && isOutOnRoad(pa as any) ? 'READY' : (pa?.driverNotedAt != null ? 'NOTED' : 'ASSIGNED'));
+      await this.audit.log({
+        userId: actor.userId, username: actor.username,
+        action: 'CAR_SHARED_LIVE_TRIP', module: 'CARS', recordId: requestId,
+        newValue: {
+          partnerRequestId: livePartner.requestId,
+          partnerDocNumber: livePartner.request?.docNumber ?? null,
+          vehicleId: data.vehicleId,
+          driverId: data.driverId,
+          sharedTripId: joinedSharedTripId,
+          partnerStage,
+          inheritedStartOdoKm: pa?.startOdoKm ?? null,
+        },
+      });
+    }
     // a half-finished odometer capture belongs to the PREVIOUS car — drop it
     this.telegram.forgetOdometer?.(assignment.id);
     // the requester's panel is already open in another tab — show the car now
     // (the DOCUMENT went APPROVED → IN_PROGRESS too, so the header badge moves)
     this.push(requestId);
+    // live share: A's open panel/list also shows the joining rider now
+    if (livePartner) this.push(livePartner.requestId);
     // warnings ride along (the panel shows them) but never block the assignment
     return { ...assignment, warnings };
   }

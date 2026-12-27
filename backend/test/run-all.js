@@ -188,6 +188,10 @@ const SUITES = [
   'phase45-replacement',
   // Plan §15 Phase 4–5 H5 — janitor exemption for WAITING_HANDOVER / WAITING_REPLACEMENT.
   'phase45-janitor-exemption',
+  // Plan §21 Q19 — live share after Ready/Depart (shareWithRequestId).
+  'car-live-share',
+  // Plan §21 Q19 — real-Postgres two-session race test for the live-share row lock.
+  'car-live-share-lock-db',
   // Plan Phase 6 — T-30 requester card, requester overdue cadence, 120-min wait cap,
   // post-change ETA card, extend clash check / Admin confirm (fake clock).
   'phase6-reminders-eta',

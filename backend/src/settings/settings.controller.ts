@@ -834,6 +834,7 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) approvalRejectNotPending?: string;
   @IsOptional() @IsString() @MaxLength(2000) carAssignedDriverNote?: string;
   @IsOptional() @IsString() @MaxLength(2000) carAssignedSharedNote?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carAssignedLiveShareNote?: string;
   @IsOptional() @IsString() @MaxLength(2000) carAssignedSpecialNote?: string;
   @IsOptional() @IsString() @MaxLength(2000) carTimeChangeNote?: string;
   @IsOptional() @IsString() @MaxLength(2000) carsReadyPickupNote?: string;

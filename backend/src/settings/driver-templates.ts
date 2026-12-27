@@ -842,6 +842,7 @@ export interface DriverTemplates {
   // --- conditional / variable notification fragments & digest details ---
   carAssignedDriverNote: string;
   carAssignedSharedNote: string;
+  carAssignedLiveShareNote: string;
   carAssignedSpecialNote: string;
   carTimeChangeNote: string;
   carsReadyPickupNote: string;
@@ -1757,6 +1758,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   // --- conditional / variable notification fragments & digest details ---
   carAssignedDriverNote: " — Driver {name}",
   carAssignedSharedNote: " Note: this is a SHARED trip — you ride the same car as another request in this window.",
+  carAssignedLiveShareNote: " Note: your trip shares a car that is already on the way (live shared ride) — one car and driver serve both requests.",
   carAssignedSpecialNote: " ⭐ Special: {note}",
   carTimeChangeNote: " Note: {note}",
   carsReadyPickupNote: " (pickup {pickup})",

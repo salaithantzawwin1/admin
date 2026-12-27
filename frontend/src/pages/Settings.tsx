@@ -1850,6 +1850,7 @@ function AdminSettingsPage() {
         { sub: 'Conditional notification & digest parts', fields: [
           ["carAssignedDriverNote", "Cars: assigned driver note (uses {name})", 1],
           ["carAssignedSharedNote", "Cars: shared-trip note", 2],
+          ["carAssignedLiveShareNote", "Cars: live shared-trip note", 2],
           ["carAssignedSpecialNote", "Cars: special-request note (uses {note})", 1],
           ["carTimeChangeNote", "Cars: admin time-change note (uses {note})", 1],
           ["carsReadyPickupNote", "Cars: ready-to-assign pickup note (uses {pickup})", 1],
