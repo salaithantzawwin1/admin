@@ -90,6 +90,23 @@ export function isActiveLegStatus(status: string | null | undefined): boolean {
   return !!status && ACTIVE_LEG_STATUSES.includes(status as LegStatus);
 }
 
+export type LegOdoStatus = 'ACTIVE' | 'SUPERSEDED' | 'RELEASED';
+
+/**
+ * Phase 7 (Q4/Q8/Q14): decide the odometer status of a leg from its lifecycle
+ * status and its own readings. A leg that actually ran (departed or has an end
+ * reading) keeps an ACTIVE odometer even when later released/cancelled, so its
+ * distance still counts. A leg released/cancelled before it ran does not count:
+ * SUPERSEDED when it already held a start reading (old car before a change),
+ * RELEASED otherwise.
+ */
+export function deriveLegOdoStatus(leg: any, status: string): LegOdoStatus {
+  if (status !== 'RELEASED' && status !== 'CANCELLED') return 'ACTIVE';
+  const ran = leg?.departedAt != null || leg?.driverBackAtOfficeAt != null || leg?.endOdoKm != null;
+  if (ran) return 'ACTIVE';
+  return leg?.startOdoKm != null ? 'SUPERSEDED' : 'RELEASED';
+}
+
 function legWhere(ref: { requestId?: string; assignmentId?: string } | string) {
   if (typeof ref === 'string') {
     // Accept either an assignment id or a request id only when unambiguous is
@@ -383,7 +400,7 @@ async function syncLegTx(tx: any, assignmentId: string, opts: LegSyncOpts): Prom
     beforeSnap = snapshotOf(oldLeg);
     leg = await tx.carTripLeg.update({
       where: { id: oldLeg.id },
-      data: { ...copy, status },
+      data: { ...copy, status, odoStatus: deriveLegOdoStatus(oldLeg, status) },
     });
     action = 'updated';
   } else {
@@ -394,7 +411,11 @@ async function syncLegTx(tx: any, assignmentId: string, opts: LegSyncOpts): Prom
       if (closeOldLeg && isActiveLegStatus(oldLeg.status)) {
         await tx.carTripLeg.update({
           where: { id: oldLeg.id },
-          data: { status: 'RELEASED', releasedAt: oldLeg.releasedAt ?? new Date() },
+          data: {
+            status: 'RELEASED',
+            releasedAt: oldLeg.releasedAt ?? new Date(),
+            odoStatus: deriveLegOdoStatus(oldLeg, 'RELEASED'),
+          },
         });
       }
       beforeSnap = snapshotOf(oldLeg);
@@ -412,6 +433,7 @@ async function syncLegTx(tx: any, assignmentId: string, opts: LegSyncOpts): Prom
         assignmentId,
         seq,
         status,
+        odoStatus: 'ACTIVE',
       },
     });
     await tx.carAssignment.update({

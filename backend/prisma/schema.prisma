@@ -1988,6 +1988,8 @@ model CarTripLeg {
   assignmentId           String    @db.Uuid
   seq                    Int
   status                 String
+  /// Phase 7 (Q4): odometer status separate from lifecycle status — ACTIVE counts in reports, SUPERSEDED/RELEASED do not
+  odoStatus              String    @default("ACTIVE")
   vehicleId              String    @db.Uuid
   driverId               String?   @db.Uuid
   assignedById           String    @db.Uuid

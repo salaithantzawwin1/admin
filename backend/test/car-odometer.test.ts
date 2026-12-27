@@ -28,6 +28,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 const { CarsService, csvEsc } = require('../src/cars/cars.service');
 const { TripRemindersService } = require('../src/cars/trip-reminders.service');
 const { FleetService } = require('../src/fleet/fleet.service');
+const { deriveLegOdoStatus } = require('../src/cars/leg-model');
 
 const ACTOR = { userId: '11111111-1111-1111-1111-111111111111', username: 'admin' };
 const ASSIGNMENT_ID = '22222222-2222-2222-2222-222222222222';
@@ -1205,7 +1206,7 @@ async function main() {
       };
       const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, { log: async () => undefined }, {} as any, {} as any, { publish: () => undefined } as any);
       const usage = await svc.vehicleUsage('2026-11');
-      assert.ok(calls[0]?.where?.status?.notIn?.includes('RELEASED') && calls[0].where.status.notIn.includes('CANCELLED'), 'leg query skips released/cancelled legs');
+      assert.strictEqual(calls[0]?.where?.odoStatus, 'ACTIVE', 'leg query counts only ACTIVE odometer legs');
       assert.strictEqual(usage.grandTotalKm, 100, 'both sequential legs of the owning booking count; shared partner is skipped');
       assert.strictEqual(usage.tripCount, 2, 'two legs counted as two trips');
       assert.strictEqual(usage.pendingCount, 0);
@@ -1295,7 +1296,7 @@ async function main() {
       const sent: string[] = [];
       const svc: any = new TripRemindersService(prisma, { notifyMany: async () => undefined } as any, { sendRaw: async (_c: string, text: string) => { sent.push(text); } } as any, { usersWithPermissions: async () => ['a1'] } as any);
       const res = await svc.weeklyUsageDigest();
-      assert.ok(calls[0]?.where?.status?.notIn?.includes('RELEASED') && calls[0].where.status.notIn.includes('CANCELLED'), 'leg query skips released/cancelled legs');
+      assert.strictEqual(calls[0]?.where?.odoStatus, 'ACTIVE', 'leg query counts only ACTIVE odometer legs');
       assert.strictEqual(res.totalKm, 80, 'both sequential legs of the owning booking count; shared partner is skipped');
       assert.strictEqual(sent.length, 1);
       assert.ok(sent[0].includes('80 km'));
@@ -1324,7 +1325,7 @@ async function main() {
       const sent: string[] = [];
       const svc: any = new TripRemindersService(prisma, { notifyMany: async () => undefined } as any, { sendRaw: async (_c: string, text: string) => { sent.push(text); } } as any, { usersWithPermissions: async () => ['a1'] } as any);
       await svc.shiftHandoverDigest();
-      assert.ok(calls[0]?.where?.status?.notIn?.includes('RELEASED') && calls[0].where.status.notIn.includes('CANCELLED'), 'leg query skips released/cancelled legs');
+      assert.strictEqual(calls[0]?.where?.odoStatus, 'ACTIVE', 'leg query counts only ACTIVE odometer legs');
       assert.strictEqual(sent.length, 1);
       assert.ok(sent[0].includes('60 km'), '40 + 20 sequential legs; shared partner skipped');
     } finally {
@@ -1350,7 +1351,7 @@ async function main() {
       };
       const svc: any = new FleetService(prisma, {} as any, {} as any, {} as any, { notify: async () => ({}) } as any, { usersWithPermissions: async () => [] } as any, {} as any);
       const res = await svc.driverMisses('week');
-      assert.ok(calls[0]?.where?.status?.notIn?.includes('RELEASED') && calls[0].where.status.notIn.includes('CANCELLED'), 'leg query skips released/cancelled legs');
+      assert.strictEqual(calls[0]?.where?.odoStatus, 'ACTIVE', 'leg query counts only ACTIVE odometer legs');
       assert.ok(calls[0]?.where?.OR?.some((c: any) => c?.status === 'COMPLETED'), 'leg mode counts completed legs');
       assert.strictEqual(res.totals.trips, 2, 'both legs of the driver count');
       assert.strictEqual(res.totals.missedReady, 1, 'only the open leg missed the Ready stamp');
@@ -1360,6 +1361,15 @@ async function main() {
     } finally {
       if (prev === undefined) delete process.env.CAR_LEG_MODEL; else process.env.CAR_LEG_MODEL = prev;
     }
+  });
+
+  await test('Phase 7 deriveLegOdoStatus: counts legs that ran, skips released before departure', async () => {
+    assert.strictEqual(deriveLegOdoStatus({ startOdoKm: 100, departedAt: new Date(), endOdoKm: 160 }, 'COMPLETED'), 'ACTIVE');
+    assert.strictEqual(deriveLegOdoStatus({ startOdoKm: 100, departedAt: new Date(), endOdoKm: 140 }, 'RELEASED'), 'ACTIVE', 'a leg that departed keeps an ACTIVE odometer when released');
+    assert.strictEqual(deriveLegOdoStatus({ startOdoKm: 100, departedAt: null, endOdoKm: 140 }, 'CANCELLED'), 'ACTIVE', 'an end reading means the leg ran');
+    assert.strictEqual(deriveLegOdoStatus({ startOdoKm: 100, departedAt: null, endOdoKm: null }, 'RELEASED'), 'SUPERSEDED', 'old car start reading before departure is superseded');
+    assert.strictEqual(deriveLegOdoStatus({ startOdoKm: null, departedAt: null, endOdoKm: null }, 'CANCELLED'), 'RELEASED', 'cancelled before any reading is released');
+    assert.strictEqual(deriveLegOdoStatus({ startOdoKm: 100, departedAt: null, endOdoKm: null }, 'READY'), 'ACTIVE', 'an active leg keeps an ACTIVE odometer');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

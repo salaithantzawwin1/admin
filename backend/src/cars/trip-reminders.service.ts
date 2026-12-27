@@ -1382,13 +1382,13 @@ export class TripRemindersService {
       const nowY = new Date(Date.now() + 6.5 * 3600 * 1000);
       const yStart = new Date(Date.UTC(nowY.getUTCFullYear(), nowY.getUTCMonth(), nowY.getUTCDate()) - 6.5 * 3600 * 1000);
       const yEnd = new Date(yStart.getTime() + 24 * 3600 * 1000);
-      // Phase 7 (Q4/Q8/Q14): leg mode reads each non-released/cancelled leg's
-      // ACTIVE odometer; flag off keeps the assignment projection path.
+      // Phase 7 (Q4/Q8/Q14): leg mode reads each ACTIVE-odometer leg;
+      // flag off keeps the assignment projection path.
       const useLeg = await legModelEnabled(this.prisma);
       type OdoTodayRow = { id?: string; requestId?: string | null; startOdoKm: number | null; endOdoKm: number | null; vehicle: { vehicleNo: string } | null; carRequest: { sharedTripId: string | null } | null };
       const odoToday: OdoTodayRow[] = await (useLeg
         ? this.prisma.carTripLeg.findMany({
-            where: { endOdoAt: { gte: yStart, lt: yEnd }, startOdoKm: { not: null }, endOdoKm: { not: null }, status: { notIn: ['RELEASED', 'CANCELLED'] } },
+            where: { endOdoAt: { gte: yStart, lt: yEnd }, startOdoKm: { not: null }, endOdoKm: { not: null }, odoStatus: 'ACTIVE' },
             select: {
               id: true,
               requestId: true,
@@ -1526,13 +1526,13 @@ export class TripRemindersService {
     const from = new Date(todayStart.getTime() - 7 * 24 * 3600 * 1000);
     const to = todayStart;
 
-    // Phase 7 (Q4/Q8/Q14): leg mode reads each non-released/cancelled leg's
-    // ACTIVE odometer; flag off keeps the assignment projection path.
+    // Phase 7 (Q4/Q8/Q14): leg mode reads each ACTIVE-odometer leg;
+    // flag off keeps the assignment projection path.
     const useLeg = await legModelEnabled(this.prisma);
     type WeeklyRow = { id?: string; requestId?: string | null; startOdoKm: number | null; endOdoKm: number | null; vehicle: { id: string; vehicleNo?: string } | null; carRequest: { sharedTripId: string | null } | null };
     const rows: WeeklyRow[] = await (useLeg
       ? this.prisma.carTripLeg.findMany({
-          where: { endOdoAt: { gte: from, lt: to }, startOdoKm: { not: null }, endOdoKm: { not: null }, status: { notIn: ['RELEASED', 'CANCELLED'] } },
+          where: { endOdoAt: { gte: from, lt: to }, startOdoKm: { not: null }, endOdoKm: { not: null }, odoStatus: 'ACTIVE' },
           select: {
             id: true,
             requestId: true,

@@ -1034,9 +1034,8 @@ export class FleetService {
     const stampSince = await this.telegramStampSince();
     const periodStart = this.yangonPeriodStart(range, now);
     const from = stampSince && stampSince > periodStart ? stampSince : periodStart;
-    // Phase 7 (Q4/Q8/Q14): leg mode counts each non-released/cancelled leg with
-    // its own driver stamps and ACTIVE odometer; flag off keeps the assignment
-    // projection path.
+    // Phase 7 (Q4/Q8/Q14): leg mode counts each ACTIVE-odometer leg with its
+    // own driver stamps; flag off keeps the assignment projection path.
     const useLeg = await legModelEnabled(this.prisma);
     const missesSelect = {
       driverId: true,
@@ -1053,7 +1052,7 @@ export class FleetService {
       ? this.prisma.carTripLeg.findMany({
           where: {
             assignedAt: { gte: from },
-            status: { notIn: ['RELEASED', 'CANCELLED'] },
+            odoStatus: 'ACTIVE',
             // A cancelled or rejected request never happened, whatever its leg
             // row says — excluded outright, not only by the positive test below.
             request: { is: { status: { notIn: ['CANCELLED', 'REJECTED'] } } },

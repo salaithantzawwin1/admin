@@ -2179,8 +2179,8 @@ export class CarsService {
   async vehicleUsage(month?: string) {
     const { start, end, label } = this.monthWindow(month);
     // Phase 7 (Q4/Q8/Q14): when the leg model is on, read the leg odometer
-    // directly and skip RELEASED/CANCELLED (superseded) legs. Flag off keeps
-    // the assignment projection path unchanged.
+    // directly and count only ACTIVE odometer legs (SUPERSEDED/RELEASED are
+    // skipped). Flag off keeps the assignment projection path unchanged.
     const useLeg = await legModelEnabled(this.prisma);
     const usageWhere = {
       OR: [
@@ -2210,7 +2210,7 @@ export class CarsService {
     };
     const rows: any[] = useLeg
       ? await this.prisma.carTripLeg.findMany({
-          where: { ...usageWhere, status: { notIn: ['RELEASED', 'CANCELLED'] } },
+          where: { ...usageWhere, odoStatus: 'ACTIVE' },
           select: { ...usageSelect, requestId: true, assignmentId: true },
           orderBy: [{ endOdoAt: 'asc' }, { startOdoAt: 'asc' }],
         })
@@ -2499,8 +2499,8 @@ export class CarsService {
     }
     const APPROVED = new Set(['APPROVED', 'IN_PROGRESS', 'COMPLETED', 'CLOSED']);
     const COMPLETED = new Set(['COMPLETED', 'CLOSED']);
-    // Phase 7 (Q4/Q8/Q14): in leg mode read every non-released/cancelled leg
-    // of the booking (each leg holds its own ACTIVE odometer).
+    // Phase 7 (Q4/Q8/Q14): in leg mode read every ACTIVE-odometer leg of the
+    // booking (each leg holds its own odometer).
     const useLeg = await legModelEnabled(this.prisma);
     const rows: any[] = await this.prisma.carRequest.findMany({
       select: {
@@ -2518,7 +2518,7 @@ export class CarsService {
         ...(useLeg
           ? {
               tripLegs: {
-                where: { status: { notIn: ['RELEASED', 'CANCELLED'] } },
+                where: { odoStatus: 'ACTIVE' },
                 select: { vehicleId: true, startOdoKm: true, endOdoKm: true },
                 orderBy: [{ seq: 'asc' }],
               },
@@ -2581,6 +2581,7 @@ export class CarsService {
     const useLeg = await legModelEnabled(this.prisma);
     const odoSource = useLeg
       ? this.prisma.carTripLeg.aggregate({
+          where: { odoStatus: 'ACTIVE' },
           _count: { _all: true },
           _max: { startOdoAt: true, endOdoAt: true, updatedAt: true },
           _sum: { startOdoKm: true, endOdoKm: true },
@@ -2667,8 +2668,8 @@ export class CarsService {
     const from = windows[0].start;
     const to = windows[windows.length - 1].end;
 
-    // Phase 7 (Q4/Q8/Q14): leg mode reads each non-released/cancelled leg's
-    // ACTIVE odometer; flag off keeps the assignment projection path.
+    // Phase 7 (Q4/Q8/Q14): leg mode reads each ACTIVE-odometer leg's readings;
+    // flag off keeps the assignment projection path.
     const useLeg = await legModelEnabled(this.prisma);
     const trendWhere = {
       startOdoKm: { not: null },
@@ -2690,7 +2691,7 @@ export class CarsService {
     };
     const rows: any[] = useLeg
       ? await this.prisma.carTripLeg.findMany({
-          where: { ...trendWhere, status: { notIn: ['RELEASED', 'CANCELLED'] } },
+          where: { ...trendWhere, odoStatus: 'ACTIVE' },
           select: { ...trendSelect, requestId: true },
         })
       : await this.prisma.carAssignment.findMany({
