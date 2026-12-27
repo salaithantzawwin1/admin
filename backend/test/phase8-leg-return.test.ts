@@ -30,10 +30,11 @@ const {
   bindTelegramApi, callbackUpdate, dispatchUpdate, messageUpdate, photoUpdate, withTelegramConfig, flush,
 } = require('./telegram-harness');
 
-function build(opts: { editOk?: boolean; leg?: any } = {}) {
+function build(opts: { editOk?: boolean; leg?: any; returningLegs?: any[] } = {}) {
   const calls: any[] = [];
   const updates: any[] = [];
   const returnCalls: any[] = [];
+  const legQueries: any[] = [];
   const leg: any = opts.leg ?? {
     id: 'leg1', requestId: 'r1', status: 'RETURNING', driverBackAtOfficeAt: null,
     endOdoKm: null, telegramMessageId: '555',
@@ -45,8 +46,13 @@ function build(opts: { editOk?: boolean; leg?: any } = {}) {
   const prisma: any = {
     systemSetting: { findMany: async () => [], findUnique: async () => null },
     telegramInboundMessage: { findFirst: async () => null },
+    carAssignment: { findMany: async () => [] },
     carTripLeg: {
       findUnique: async (args: any) => (args.where.id === leg.id ? leg : null),
+      findMany: async (args: any) => {
+        legQueries.push(args);
+        return opts.returningLegs ?? [];
+      },
       update: async (args: any) => { updates.push(args); Object.assign(leg, args.data ?? {}); return leg; },
     },
   };
@@ -75,7 +81,7 @@ function build(opts: { editOk?: boolean; leg?: any } = {}) {
   const messages = () => calls.filter((c) => c.method === 'sendMessage').map((c) => String(c.payload?.text ?? c.text ?? ''));
   const edits = () => calls.filter((c) => c.method === 'editMessageText');
   return {
-    svc, calls, updates, returnCalls, leg, messages, edits,
+    svc, calls, updates, returnCalls, legQueries, leg, messages, edits,
     last: () => messages().slice(-1)[0] ?? '',
     lastEdit: () => edits().slice(-1)[0],
     toast: () => String(calls.filter((c) => c.method === 'answerCallbackQuery').slice(-1)[0]?.payload?.text ?? ''),
@@ -123,6 +129,9 @@ function build(opts: { editOk?: boolean; leg?: any } = {}) {
     await dispatchUpdate(h.svc, callbackUpdate('4242', 'legback:leg1', 'cb-2', 555));
     assert.match(h.toast(), /dashboard odometer photo/);
     assert.match(h.last(), /Old car return — send a photo of the dashboard odometer/);
+    const armed = h.updates.find((u) => u.data?.pendingOdoStage === 'BACK');
+    assert.ok(armed, 'legback persists the old-leg pending Back capture');
+    assert.ok(armed.data.pendingOdoAt instanceof Date, 'pending capture has its wait clock');
 
     const done = build();
     done.leg.status = 'COMPLETED';
@@ -166,6 +175,30 @@ function build(opts: { editOk?: boolean; leg?: any } = {}) {
     assert.strictEqual(h.returnCalls.length, 0);
     await dispatchUpdate(h.svc, messageUpdate('4242', '1300'));
     assert.match(h.last(), /send a photo of the dashboard odometer/i);
+  });
+
+  await test('resendActiveAssignments(): old driver who binds later gets the returning-leg card', async () => {
+    const h = build({
+      returningLegs: [{ id: 'leg1', driverId: 'drv-old', status: 'RETURNING', driverBackAtOfficeAt: null }],
+    });
+    await h.svc.resendActiveAssignments('drv-old');
+    assert.strictEqual(h.legQueries.length, 1, 'returning legs are looked up for the bound driver');
+    assert.deepStrictEqual(h.legQueries[0].where, {
+      driverId: 'drv-old', status: 'RETURNING', driverBackAtOfficeAt: null,
+    });
+    assert.strictEqual(h.legQueries[0].take, 3);
+    const edit = h.lastEdit();
+    assert.ok(edit, 'the returning card is sent/edited to the old driver');
+    assert.strictEqual(edit.payload?.chat_id, '4242', 'old driver chat');
+    assert.match(String(edit.payload?.text ?? edit.text ?? ''), /Old car return — CAR-202612-0400/);
+    assert.strictEqual(edit.payload?.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data, 'legback:leg1');
+  });
+
+  await test('resendActiveAssignments(): no returning card when the driver has no old RETURNING leg', async () => {
+    const h = build({ returningLegs: [] });
+    await h.svc.resendActiveAssignments('drv-old');
+    assert.strictEqual(h.legQueries.length, 1);
+    assert.strictEqual(h.calls.length, 0, 'no card is sent or edited');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

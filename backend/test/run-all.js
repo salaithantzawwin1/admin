@@ -207,6 +207,8 @@ const SUITES = [
   'phase8-returning-leg',
   'phase8-swap',
   'phase8-leg-return',
+  // Plan §23.7 — old returning-leg reminders J6–J9 and T10 returning-card resend.
+  'phase8-old-leg-reminders',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —
