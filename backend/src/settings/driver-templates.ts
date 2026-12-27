@@ -73,6 +73,7 @@ export interface DriverTemplates {
   tripChangeNotice: string;
   tripChangeAckButton: string;
   tripChangeAckToast: string;
+  liveShareNotice: string;
   departDoneToast: string;
   gateReadyToast: string;
   odoAutoReadyPrompt: string;
@@ -617,6 +618,8 @@ export interface DriverTemplates {
   carAdminEditedTitle: string;
   carAssignedRequesterTitle: string;
   carAssignedRequesterBody: string;
+  carSharedLiveRequesterTitle: string;
+  carSharedLiveRequesterBody: string;
   carAssignmentChangedTitle: string;
   carAssignedDriverTitle: string;
   carAssignedDriverBody: string;
@@ -1004,6 +1007,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   tripChangeNotice: "✏️ <b>ခရီးစဉ် အချက်အလက် ပြောင်းလဲထားပါသည် — {doc}</b>\nAdministration က အောက်ပါအချက်အလက်များကို ပြောင်းလဲထားပါသည်။\n{changes}\n\nပြောင်းလဲမှုကို သိရှိကြောင်း အတည်ပြုရန် အောက်က ခလုတ်ကို နှိပ်ပါ။",
   tripChangeAckButton: "✅ သိပါပြီ (Acknowledge)",
   tripChangeAckToast: "✅ သိရှိကြောင်း မှတ်တမ်းတင်ပြီးပါပြီ",
+  liveShareNotice: "🔔 <b>ခရီးစဉ် မျှဝေထားပါသည် — {doc}</b>\n{partner} ({destination} · {requester}) ကို သင့်လက်ရှိခရီးစဉ်နှင့် မျှဝေထားပါသည်။\nTrip Details Card တွင် Shared trip အဖြစ် ပြထားပါသည်။\n\nသိရှိကြောင်း အတည်ပြုရန် အောက်က ခလုတ်ကို နှိပ်ပါ။",
   departDoneToast: "🚗 ထွက်ခွာပြီ — Requester ရဲ့ ETA card ပို့ပြီးပါပြီ",
   gateReadyToast: "🛣️ Ready မမှတ်ရသေးပါ — Requester ဆီကို Ready မပို့သေးပါ။ odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ",
   gateBackToast: "🏁 မပြီးသေးပါ — ပြန်ရောက် odometer ဓာတ်ပုံ + ဂဏန်း အရင်ပို့ပါ",
@@ -1547,6 +1551,8 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   carAdminEditedTitle: "Request {p1} updated by Administration",
   carAssignedRequesterTitle: "Vehicle assigned to {p1}",
   carAssignedRequesterBody: "{p1} ({p2}) has been assigned for your trip{p3}.{p4}",
+  carSharedLiveRequesterTitle: "Trip shared — {p1}",
+  carSharedLiveRequesterBody: "Your trip {p1} is now shared with {p2} ({p3} · {p4}). One car and driver serve both requests.",
   carAssignmentChangedTitle: "Assignment changed for {p1}",
   carAssignedDriverTitle: "You are the driver for {p1}",
   carAssignedDriverBody: "{p1} ({p2}) · {p3} → {p4} · pickup {p5} → {p6}.{p7}",
@@ -1758,7 +1764,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   // --- conditional / variable notification fragments & digest details ---
   carAssignedDriverNote: " — Driver {name}",
   carAssignedSharedNote: " Note: this is a SHARED trip — you ride the same car as another request in this window.",
-  carAssignedLiveShareNote: " Note: your trip shares a car that is already on the way (live shared ride) — one car and driver serve both requests.",
+  carAssignedLiveShareNote: " Note: your trip shares a car that is already on the way (live shared ride) with {p1} → {p2} — one car and driver serve both requests.",
   carAssignedSpecialNote: " ⭐ Special: {note}",
   carTimeChangeNote: " Note: {note}",
   carsReadyPickupNote: " (pickup {pickup})",

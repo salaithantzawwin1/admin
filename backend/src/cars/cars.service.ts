@@ -50,7 +50,8 @@ type LiveSharePartner = {
   sharedTripId: string | null;
   startDate: Date;
   endDate: Date;
-  request: { docNumber?: string | null; status?: string | null };
+  destination: string | null;
+  request: { docNumber?: string | null; status?: string | null; requesterId?: string | null };
   assignment: {
     id: string;
     releasedAt: Date | null;
@@ -828,9 +829,10 @@ export class CarsService {
         vehicleId: true,
         driverId: true,
         sharedTripId: true,
+        destination: true,
         startDate: true,
         endDate: true,
-        request: { select: { docNumber: true, status: true } },
+        request: { select: { docNumber: true, status: true, requesterId: true } },
         assignment: {
           select: {
             id: true, releasedAt: true, driverBackAtOfficeAt: true, endOdoAt: true,
@@ -1520,7 +1522,7 @@ export class CarsService {
     const ntpl = await resolveDriverTemplates(this.notifications);
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
-      include: { carRequest: { include: { assignment: true } } },
+      include: { carRequest: { include: { assignment: true } }, requester: { select: { fullName: true } } },
     });
     if (!request || !request.carRequest) throw new NotFoundException('Car request not found');
     const carReq = request.carRequest;
@@ -1887,10 +1889,35 @@ export class CarsService {
       body:  fillTemplate(ntpl.carAssignedRequesterBody, {
         p1: vehicle.vehicleNo, p2: vehicle.brandModel,
         p3: driver?.name ? fillTemplate(ntpl.carAssignedDriverNote, { name: driver.name }) : '',
-        p4: livePartner ? ntpl.carAssignedLiveShareNote : share ? ntpl.carAssignedSharedNote : '',
+        p4: livePartner
+          ? fillTemplate(ntpl.carAssignedLiveShareNote, {
+              p1: livePartner.request?.docNumber ?? '—',
+              p2: livePartner.destination ?? '—',
+            })
+          : share ? ntpl.carAssignedSharedNote : '',
       }) ,
       link: `/requests/${requestId}`, requestId,
     });
+    // live join also tells the EXISTING rider (A) that another request (B) now
+    // shares their car — B got the CAR_ASSIGNED notice above; A would otherwise
+    // never know who joined.
+    const partnerRequesterId = livePartner?.request?.requesterId ?? null;
+    if (livePartner && partnerRequesterId && partnerRequesterId !== request.requesterId) {
+      const partnerDoc = livePartner.request?.docNumber ?? '—';
+      await this.notifications.notify({
+        userId: partnerRequesterId,
+        type: 'CAR_TRIP_CHANGED',
+        title: fillTemplate(ntpl.carSharedLiveRequesterTitle, { p1: partnerDoc }),
+        body: fillTemplate(ntpl.carSharedLiveRequesterBody, {
+          p1: partnerDoc,
+          p2: request.docNumber,
+          p3: request.requester?.fullName ?? '—',
+          p4: request.carRequest.destination ?? '—',
+        }),
+        link: `/requests/${livePartner.requestId}`,
+        requestId: livePartner.requestId,
+      });
+    }
 
     // Telegram route message to the driver (silent no-op when token unset/disabled;
     // fire-and-forget so a slow/unreachable Telegram never delays the assignment).
@@ -1902,6 +1929,17 @@ export class CarsService {
       // repaint the group's card(s) in place and do NOT post a new route card
       // for the joining rider (repaintDriverCards never creates cards).
       await this.telegram.repaintDriverCards(assignment.id).catch(() => undefined);
+      // a separate Share notice + Acknowledge goes to the driver who already
+      // holds the live card (A's assignment); Ack cleans the notice and repaints
+      // the card with the new shared rider.
+      if (livePartner.assignment?.id) {
+        await this.telegram.sendLiveShareNotice?.(livePartner.assignment.id, {
+          doc: livePartner.request?.docNumber ?? '—',
+          partnerDoc: request.docNumber,
+          destination: request.carRequest.destination ?? '—',
+          requester: request.requester?.fullName ?? '—',
+        }).catch(() => undefined);
+      }
       // the joined car is already on the road: tell B's requester once (the
       // send stamp requesterEtaCardSentAt prevents a repeat after a restart)
       if (livePartner.assignment?.departedAt != null) {

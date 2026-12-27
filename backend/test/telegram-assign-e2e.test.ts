@@ -591,7 +591,16 @@ const tap = (data: string, callbackId: string, msgId: number, chatId: number = N
   const realReqDoc = prisma.requestDocument;
   (prisma.requestDocument as any).findMany = async ({ where }: any) => {
     const group = where?.carRequest?.sharedTripId;
-    if (group === GROUP) return sharedDocs.map((d) => ({ ...d, carAssignment: { id: d.id === 'rA' ? 'aA' : 'aB' } }));
+    if (group === GROUP) {
+      const statusFilter = where?.status;
+      const rows = sharedDocs.filter((d) => {
+        if (!statusFilter) return true;
+        if (typeof statusFilter === 'string') return d.status === statusFilter;
+        if (Array.isArray(statusFilter?.in)) return statusFilter.in.includes(d.status);
+        return true;
+      });
+      return rows.map((d) => ({ ...d, carAssignment: { id: d.id === 'rA' ? 'aA' : 'aB' } }));
+    }
     return (realReqDoc as any).findMany({ where });
   };
   apiLog.length = 0; // isolate shared-trip traffic
@@ -679,6 +688,23 @@ const tap = (data: string, callbackId: string, msgId: number, chatId: number = N
   check(sharedUpdateCalls.includes('aA') && sharedUpdateCalls.includes('aB'), 'stage machine ran for both assignment rows');
   const b2bDone = [...apiLog].reverse().find((e) => e.method === 'answerCallbackQuery');
   check(!!b2bDone && String(b2bDone.payload?.text ?? '').includes('ခရီးစဉ် နှစ်ခုလုံး ပြီးပါပြီ'), 'final toast confirms BOTH trips are done');
+
+  // 26b. Shared trip section survives completion: one rider done first, then all done
+  sharedDocs[0].status = 'COMPLETED';
+  sharedDocs[1].status = 'IN_PROGRESS';
+  apiLog.length = 0;
+  await (telegram as any).repaintDriverCards('aB');
+  const oneDoneCards = apiLog.filter((e) => e.method === 'editMessageText');
+  const oneDoneText = oneDoneCards.map((e) => String(e.payload?.text ?? '')).join('\n');
+  check(oneDoneText.includes('CAR-202609-0050 — Taunggyi · First Rider'), 'first rider completed: still listed on active partner card after repaint');
+  sharedDocs[0].status = 'COMPLETED';
+  sharedDocs[1].status = 'COMPLETED';
+  apiLog.length = 0;
+  await (telegram as any).editStageMessage(sharedAssignments.aA);
+  await (telegram as any).editStageMessage(sharedAssignments.aB);
+  const allDoneText = apiLog.filter((e) => e.method === 'editMessageText').map((e) => String(e.payload?.text ?? '')).join('\n');
+  check(allDoneText.includes('CAR-202609-0051 — Office Run · Second Rider'), 'all completed: A final card still lists B in Shared trip section');
+  check(allDoneText.includes('CAR-202609-0050 — Taunggyi · First Rider'), 'all completed: B final card still lists A in Shared trip section');
 
   // 27. stray chat cannot trigger the combined back (driver-binding enforced)
   const strayBefore = statuses().join(',');

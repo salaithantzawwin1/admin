@@ -28,7 +28,7 @@ const EXPECTED_RECORD_BACK =
 
 const NEW_EDITABLE_KEY_GROUPS: Record<string, string[]> = {
   "Notifications — Cars": [
-    "carAdminEditedTitle", "carAssignedRequesterTitle", "carAssignedRequesterBody", "carAssignmentChangedTitle", "carAssignedDriverTitle", "carAssignedDriverBody",
+    "carAdminEditedTitle", "carAssignedRequesterTitle", "carAssignedRequesterBody", "carSharedLiveRequesterTitle", "carSharedLiveRequesterBody", "carAssignmentChangedTitle", "carAssignedDriverTitle", "carAssignedDriverBody",
     "carTimeChangedTitle", "carTimeChangedBody", "carTripCompletedTitle", "carTripCompletedBody", "carManualCloseRequesterTitle", "carManualCloseRequesterBody",
   ],
   "Notifications — Trip reminders": [
@@ -376,7 +376,7 @@ async function main() {
       assert.ok(keys.length > 0, 'group non-empty: ' + sub);
       return keys;
     });
-    assert.strictEqual(all.length, 307, 'new editable key count');
+    assert.strictEqual(all.length, 309, 'new editable key count');
     assert.strictEqual(new Set(all).size, all.length, 'no duplicate keys');
     const defaults = DEFAULT_DRIVER_TEMPLATES as unknown as Record<string, string>;
     const feSrc = process.env.FE_SRC || path.join(__dirname, '..', '..', 'frontend', 'src');

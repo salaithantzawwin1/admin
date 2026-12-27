@@ -40,9 +40,10 @@ function partnerDefaults(over: Record<string, any> = {}) {
     vehicleId: 'v1',
     driverId: 'd1',
     sharedTripId: null,
+    destination: 'Destination A',
     startDate: minsAgo(180),
     endDate: minsAgo(90), // planned window already over — held trip is open-ended
-    request: { docNumber: 'CAR-A', status: 'IN_PROGRESS' },
+    request: { docNumber: 'CAR-A', status: 'IN_PROGRESS', requesterId: 'u-req-a' },
     assignment: {
       id: 'aA',
       releasedAt: null,
@@ -91,9 +92,11 @@ function bDoc(over: Record<string, any> = {}) {
     docType: 'CAR_REQUEST',
     status: 'APPROVED',
     requesterId: 'u-req-b',
+    requester: { fullName: 'Requester B' },
     carRequest: {
       id: 'crB',
       requestId: 'rB',
+      destination: 'Destination B',
       startDate: minsAhead(10),
       endDate: minsAhead(120),
       sharedTripId: null,
@@ -124,7 +127,7 @@ function world(opts: Record<string, any> = {}) {
     locks: [],
     published: [],
     trips: [],
-    tg: { sentAssignments: [] as string[], repaints: [] as string[], etaCards: [] as string[] },
+    tg: { sentAssignments: [] as string[], repaints: [] as string[], etaCards: [] as string[], shareNotices: [] as any[] },
   };
   const partnerValue = opts.partner === undefined ? partnerDefaults() : opts.partner;
   const nextPartner = () => (opts.getPartner ? opts.getPartner() : partnerValue);
@@ -219,6 +222,7 @@ function world(opts: Record<string, any> = {}) {
   const telegram = {
     sendAssignment: async (id: string) => { state.tg.sentAssignments.push(id); return true; },
     repaintDriverCards: async (id: string) => { state.tg.repaints.push(id); return undefined; },
+    sendLiveShareNotice: async (id: string, info: any) => { state.tg.shareNotices.push({ id, info }); return true; },
     sendRequesterEtaCard: async (id: string) => { state.tg.etaCards.push(id); return true; },
     forgetOdometer: () => undefined,
   };
@@ -296,10 +300,24 @@ async function main() {
 
     // requester notice uses the live shared-trip wording
     const notice = state.notified.find((n: any) => n.type === 'CAR_ASSIGNED');
-    assert.ok(notice, 'requester told once');
-    assert.match(String(notice.body), /already on the way \(live shared ride\)/, 'live-share note included in the requester notice');
+    assert.ok(notice, 'B requester told once');
+    assert.strictEqual(notice.userId, 'u-req-b', 'B requester receives CAR_ASSIGNED');
+    assert.match(String(notice.body), /already on the way \(live shared ride\)/, 'live-share note included in B notice');
+    assert.ok(String(notice.body).includes('CAR-A') && String(notice.body).includes('Destination A'), 'B notice names the live trip it joined');
+    const aNotice = state.notified.find((n: any) => n.type === 'CAR_TRIP_CHANGED' && n.userId === 'u-req-a');
+    assert.ok(aNotice, 'A requester is also notified that B joined');
+    assert.ok(String(aNotice.title).includes('CAR-A'), 'A notice title carries A trip');
+    assert.ok(String(aNotice.body).includes('CAR-B') && String(aNotice.body).includes('Requester B') && String(aNotice.body).includes('Destination B'), 'A notice names the joining B trip');
+    assert.strictEqual(aNotice.link, '/requests/rA', 'A notice links to A trip');
+    assert.strictEqual(aNotice.requestId, 'rA', 'A notice is for A request');
 
     // Stage 2: existing driver card repainted in place, NO new route card for B,
+    // separate Share notice + Acknowledge sent to the live driver's card assignment
+    assert.strictEqual(state.tg.shareNotices.length, 1, 'driver gets one share notice');
+    assert.strictEqual(state.tg.shareNotices[0].id, 'aA', 'share notice attaches to the live card assignment');
+    assert.deepStrictEqual(state.tg.shareNotices[0].info, {
+      doc: 'CAR-A', partnerDoc: 'CAR-B', destination: 'Destination B', requester: 'Requester B',
+    }, 'share notice carries joining trip details');
     // B requester ETA card once (A already departed), both panels pushed
     assert.deepStrictEqual(state.tg.sentAssignments, [], 'no new driver route card for the live joiner');
     assert.deepStrictEqual(state.tg.repaints, ['aB'], 'group cards repainted in place');
@@ -327,6 +345,8 @@ async function main() {
     assert.deepStrictEqual(state.tg.etaCards, [], 'no ETA card before the car departs');
     assert.deepStrictEqual(state.tg.sentAssignments, [], 'no new driver route card');
     assert.deepStrictEqual(state.tg.repaints, ['aB'], 'existing card repainted in place');
+    assert.strictEqual(state.tg.shareNotices.length, 1, 'driver still gets the separate share notice');
+    assert.ok(state.notified.some((n: any) => n.type === 'CAR_TRIP_CHANGED' && n.userId === 'u-req-a'), 'A requester told at Ready stage too');
   });
 
   await test('live join reuses the partner existing shared group instead of stamping a new one', async () => {

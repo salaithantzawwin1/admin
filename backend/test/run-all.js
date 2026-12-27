@@ -181,6 +181,8 @@ const SUITES = [
   'telegram-stage-order',
   // Edit Trip Details driver notice + Acknowledge cleanup and audit record.
   'telegram-trip-change-ack',
+  // Share Trip live-join driver notice + Acknowledge cleanup/repaint and both requester notices.
+  'telegram-live-share-notice',
   // Plan §15 Phase 2 (Q6) — mandatory change reason saved to trip_change_logs + audit.
   'car-change-reason',
   // Plan §15 Phase 4–5 start (Q7/Q9/Q12) — shared-split confirm, INCOMPLETE close, cancel-after-depart, change impact.

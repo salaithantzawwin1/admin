@@ -83,6 +83,7 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) gateReadyFirstToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) gateDepartFirstToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) tripChangeNotice?: string;
+  @IsOptional() @IsString() @MaxLength(2000) liveShareNotice?: string;
   @IsOptional() @IsString() @MaxLength(2000) tripChangeAckButton?: string;
   @IsOptional() @IsString() @MaxLength(2000) tripChangeAckToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) departDoneToast?: string;
@@ -613,6 +614,8 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) carAdminEditedTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) carAssignedRequesterTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) carAssignedRequesterBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carSharedLiveRequesterTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carSharedLiveRequesterBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) carAssignmentChangedTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) carAssignedDriverTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) carAssignedDriverBody?: string;
