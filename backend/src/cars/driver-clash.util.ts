@@ -1,4 +1,4 @@
-import { outOnRoadWhere } from './overdue.util';
+import { openReturnLegWhere, outOnRoadWhere } from './overdue.util';
 
 /**
  * Driver double-booking guard — one driver, two cars, overlapping windows.
@@ -37,5 +37,26 @@ export async function findDriverClash(
   });
   // convoy members share one driver on purpose — a same-group row is not a clash
   if (hit && opts.sharedTripId && hit.sharedTripId === opts.sharedTripId) return null;
-  return hit;
+  if (hit) return hit;
+  // Plan §23: an old driver is still bringing the old car back
+  const legTable = prisma?.carTripLeg;
+  if (typeof legTable?.findFirst !== 'function') return null;
+  try {
+    const leg = await legTable.findFirst({
+      where: {
+        driverId,
+        ...openReturnLegWhere,
+        ...(opts.excludeRequestId ? { requestId: { not: opts.excludeRequestId } } : {}),
+      },
+      select: { status: true, driverBackAtOfficeAt: true, departedAt: true, assignedAt: true, request: { select: { docNumber: true } } },
+    });
+    if (!leg || leg.status !== 'RETURNING' || leg.driverBackAtOfficeAt != null) return null;
+    const at = leg.departedAt ?? leg.assignedAt ?? new Date();
+    return { startDate: at, endDate: at, sharedTripId: null, request: leg.request, assignment: null };
+  } catch {
+    return {
+      startDate: new Date(0), endDate: new Date(0), sharedTripId: null,
+      request: { docNumber: 'returning leg' }, assignment: null,
+    };
+  }
 }

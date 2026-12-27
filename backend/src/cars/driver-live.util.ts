@@ -13,6 +13,8 @@ export type LiveAssignmentRow = {
   request?: { docNumber?: string | null; carRequest?: { sharedTripId?: string | null } | null } | null;
 };
 
+import { openReturnLegWhere } from './overdue.util';
+
 export async function driverLiveAssignment(
   client: any,
   driverId: string,
@@ -35,5 +37,24 @@ export async function driverLiveAssignment(
       request: { select: { docNumber: true, carRequest: { select: { sharedTripId: true } } } },
     },
   });
-  return rows.find((r: LiveAssignmentRow) => !(opts.sharedTripId && r.request?.carRequest?.sharedTripId === opts.sharedTripId)) ?? null;
+  const live = rows.find((r: LiveAssignmentRow) => !(opts.sharedTripId && r.request?.carRequest?.sharedTripId === opts.sharedTripId));
+  if (live) return live;
+  // Plan §23: a driver returning the old car of a swap is still busy
+  const legTable = client?.carTripLeg;
+  if (typeof legTable?.findFirst !== 'function') return null;
+  try {
+    const leg = await legTable.findFirst({
+      where: {
+        driverId,
+        ...openReturnLegWhere,
+        ...(opts.excludeRequestId ? { requestId: { not: opts.excludeRequestId } } : {}),
+      },
+      select: { id: true, status: true, driverBackAtOfficeAt: true, request: { select: { docNumber: true, carRequest: { select: { sharedTripId: true } } } } },
+    });
+    if (!leg || leg.status !== 'RETURNING' || leg.driverBackAtOfficeAt != null) return null;
+    if (opts.sharedTripId && leg.request?.carRequest?.sharedTripId === opts.sharedTripId) return null;
+    return { id: leg.id, driverId, request: leg.request };
+  } catch {
+    return { driverId, request: { docNumber: 'returning leg' } };
+  }
 }

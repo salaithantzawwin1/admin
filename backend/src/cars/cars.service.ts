@@ -16,7 +16,8 @@ import { yangonShort } from '../util/yangon-time';
 import { Actor } from '../org/org.service';
 import { FleetComplianceService } from '../fleet/compliance.service';
 import { DepartmentHeadsService } from '../org/department-heads.service';
-import { isHeldRide, isOutOnRoad, liveRideWhere, outOnRoadWhere } from './overdue.util';
+import { driverHasOpenReturnLeg, isHeldRide, isOutOnRoad, liveRideWhere, openReturnLegs, openReturnLegVehicleIds, outOnRoadWhere, requestHasOpenReturnLeg, requestReturningLegState, vehicleHasOpenReturnLeg } from './overdue.util';
+import { ACTIVE_LEG_STATUSES, RETURNING_LEG_STATUS } from './leg-model';
 import { findDriverClash } from './driver-clash.util';
 import { driverLiveAssignment } from './driver-live.util';
 import { getRequesterNoShowInfo } from './requester-noshow.util';
@@ -806,6 +807,9 @@ export class CarsService {
       take: 1,
     });
     if (held) throw new ConflictException(`Vehicle ${vehicleNo} is still out on an overdue trip — close that trip first`);
+    if (await vehicleHasOpenReturnLeg(client as any, vehicleId, exempt?.requestId ? { excludeRequestId: exempt.requestId } : {})) {
+      throw new ConflictException(`Vehicle ${vehicleNo} is still returning from an old trip — record its Back at Office first`);
+    }
   }
 
   /**
@@ -1055,6 +1059,8 @@ export class CarsService {
     // so lateEnd is too and the badge would fall through to AVAILABLE. The hold
     // covers "now" directly instead of travelling through the ETA map.
     const heldNow = new Set(liveRides.filter(isHeldRide).map((t) => t.vehicleId));
+    // an old car driving back after a swap is still out on the road
+    const returningNow = new Set(await openReturnLegVehicleIds(this.prisma));
     // A trip past its planned end stays on the card while it is still out:
     // STARTED, an ETA / requester wait still ahead, or a held ride. The planned
     // query above filters endDate > now, so without this the row (and its
@@ -1113,7 +1119,7 @@ export class CarsService {
       const parked = v.status === 'UNDER_MAINTENANCE' || v.status === 'OUT_OF_SERVICE';
       const lateEnd = runningLate.get(v.id);
       const liveMine = mine.filter((b) => liveBookingIds.has(b.requestId));
-      const coversNow = mine.some((b) => b.startDate <= now && b.endDate >= now) || (lateEnd !== undefined && lateEnd >= now) || heldNow.has(v.id) || liveMine.length > 0;
+      const coversNow = mine.some((b) => b.startDate <= now && b.endDate >= now) || (lateEnd !== undefined && lateEnd >= now) || heldNow.has(v.id) || returningNow.has(v.id) || liveMine.length > 0;
       // (coversNow note: the planned-window test above uses the PLANNED end, so a
       // STARTED/ETA-ahead trip past its planned end is kept IN_USE via liveMine
       // and the running-late map, not by rewriting its planned end.)
@@ -1134,7 +1140,7 @@ export class CarsService {
         ...v,
         status,
         // departure recorded, return missing — the badge is IN_USE + still out
-        overdueReturn: heldNow.has(v.id),
+        overdueReturn: heldNow.has(v.id) || returningNow.has(v.id),
         bookings: [
           // effective end (planned end vs driver-reported ETA) + the hand-back
           // buffer produce the "likely free from ~HH:mm" hint requesters see
@@ -1284,6 +1290,23 @@ export class CarsService {
             request: { docNumber: `🛠 ${block.reason || 'Vehicle unavailable'} — cancel the unavailability window first` },
           },
         ],
+      };
+    }
+    const returningLeg = (await openReturnLegs(this.prisma, {
+      vehicleId,
+      ...(excludeRequestId ? { requestId: { not: excludeRequestId } } : {}),
+    }, { requestId: true, request: { select: { docNumber: true } } }))[0] ?? null;
+    if (returningLeg) {
+      const at = new Date();
+      return {
+        available: false,
+        conflicts: [{
+          requestId: returningLeg.requestId,
+          sharedTripId: null,
+          startDate: at,
+          endDate: new Date(at.getTime() + 60 * 60 * 1000),
+          request: { docNumber: `↩ ${returningLeg.request?.docNumber ?? 'Old trip'} — old vehicle returning to office` },
+        }],
       };
     }
     const conflicts = await this.prisma.carRequest.findMany({
@@ -1588,6 +1611,9 @@ export class CarsService {
     if (await hasOpenFerryTrip(this.prisma, data.vehicleId)) {
       throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is out on an open ferry trip — close it before assigning`);
     }
+    if (data.driverId && (await driverHasOpenReturnLeg(this.prisma, data.driverId, { excludeRequestId: requestId }))) {
+      throw new ConflictException('Driver is still bringing an old car back to the office — pick another driver');
+    }
     // VMS §6.5 + §8.2 step 6 — a mandatory document that is expired or missing
     // (or the assigned driver's expired licence) blocks allocation. Policy is
     // configured per document type (mandatoryForDispatch), default off.
@@ -1675,6 +1701,9 @@ export class CarsService {
       await this.assertVehicleNotHeld(tx, data.vehicleId, vehicle.vehicleNo, txPartner ? { requestId: txPartner.requestId, sharedTripId: txPartner.sharedTripId } : null);
       if (await hasOpenFerryTrip(tx, data.vehicleId)) {
         throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is out on an open ferry trip — close it before assigning`);
+      }
+      if (data.driverId && (await driverHasOpenReturnLeg(tx, data.driverId, { excludeRequestId: requestId }))) {
+        throw new ConflictException('Driver is still bringing an old car back to the office — pick another driver');
       }
       // shared-trip group: join the overlapping booking already riding this car+driver
       // (looked up INSIDE the tx; the stamped group makes overlaps() skip the pair)
@@ -3315,6 +3344,12 @@ export class CarsService {
     if (assignment.trip?.status === 'WAITING_HANDOVER') {
       throw new ConflictException('A driver handover is already waiting for Take Over / Hand Over');
     }
+    // A complete swap (old leg RETURNING + new active leg) blocks another change.
+    // A partial swap (old leg RETURNING, no new leg) may be retried to finish it.
+    const returnState = await requestReturningLegState(this.prisma, requestId);
+    if (returnState === 'swap') {
+      throw new ConflictException('This request still has an old vehicle returning to office — close its Back at Office first');
+    }
     if (data.vehicleId === assignment.vehicleId && !driverChanged) {
       throw new ConflictException('Pick a different vehicle or driver');
     }
@@ -3323,12 +3358,20 @@ export class CarsService {
     // driver Take Over with the handover odometer. Same vehicle only.
     const hasStartOdo = (assignment as any).startOdoKm != null;
     const departed = (assignment as any).departedAt != null || (assignment.trip?.status === 'STARTED' && !hasStartOdo);
-    let handoverMode: 'NONE' | 'TAKEOVER' | 'WAITING_HANDOVER' = 'NONE';
-    if (departed) {
-      if (vehicleChanged || !driverChanged || !data.driverId) {
-        throw new BadRequestException('After departure only the driver can change — keep the same vehicle and pick a new driver for the handover');
+    let handoverMode: 'NONE' | 'SWAP' | 'TAKEOVER' | 'WAITING_HANDOVER' = 'NONE';
+    if (returnState === 'orphan') {
+      if (!vehicleChanged || !driverChanged || !data.driverId) {
+        throw new BadRequestException('An old leg is still returning without a new leg — finish the swap with a new vehicle and driver');
       }
-      handoverMode = 'WAITING_HANDOVER';
+      handoverMode = 'SWAP';
+    } else if (departed) {
+      if (vehicleChanged && driverChanged && data.driverId) {
+        handoverMode = 'SWAP';
+      } else if (!vehicleChanged && driverChanged && data.driverId) {
+        handoverMode = 'WAITING_HANDOVER';
+      } else {
+        throw new BadRequestException('After departure change both vehicle and driver, or only the driver with the same vehicle for a handover');
+      }
     } else if (hasStartOdo && assignment.trip) {
       // C3 only applies to a mirrored trip with its start odometer; a legacy
       // held ride without a trip row stays on the return-km close path.
@@ -3377,7 +3420,7 @@ export class CarsService {
     // SAME Step-1 hold assign() enforces. reassign() only looked at the vehicle
     // it was moving AWAY from, so "Change vehicle" could hand a request to a car
     // that is provably still out on an overdue trip.
-    if (handoverMode === 'NONE') {
+    if (handoverMode === 'NONE' || handoverMode === 'SWAP') {
       await this.assertVehicleNotHeld(this.prisma, data.vehicleId, vehicle.vehicleNo);
       if (await hasOpenFerryTrip(this.prisma, data.vehicleId)) {
         throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is out on an open ferry trip — close it before assigning`);
@@ -3435,7 +3478,7 @@ export class CarsService {
     let handoverOldLegId: string | null = null;
     await this.prisma.$transaction(async (tx) => {
       const activeStates: WorkflowStatus[] = ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'];
-      if (handoverMode === 'NONE') {
+      if (handoverMode === 'NONE' || handoverMode === 'SWAP') {
         // overlap re-check for the NEW vehicle (excluding this request's own booking).
         // Same "Back at Office" exemption as assign()/overlaps(): a vehicle whose
         // driver already signalled "Back at Office" is free again and must not
@@ -3473,9 +3516,12 @@ export class CarsService {
         if (stillRiding.length > 0) {
           throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is already booked in this window — pick another`);
         }
+        if (handoverMode === 'SWAP' && (await vehicleHasOpenReturnLeg(tx, data.vehicleId))) {
+          throw new ConflictException(`Vehicle ${vehicle.vehicleNo} is still returning from an old trip — record its Back at Office first`);
+        }
 
         // free the OLD vehicle (only when no other live booking uses it)
-        if (carReq.vehicleId && carReq.vehicleId !== data.vehicleId) {
+        if (handoverMode === 'NONE' && carReq.vehicleId && carReq.vehicleId !== data.vehicleId) {
           const others = await tx.carRequest.count({
             where: { vehicleId: carReq.vehicleId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
           });
@@ -3484,8 +3530,9 @@ export class CarsService {
           }
         }
       }
-      // free the OLD driver (only when no other live booking uses them)
-      if (previousDriverId && previousDriverId !== (data.driverId ?? null)) {
+      // free the OLD driver (only when no other live booking uses them); a swap
+      // keeps the old driver ON_TRIP until the old leg reaches Back at Office
+      if (handoverMode !== 'SWAP' && previousDriverId && previousDriverId !== (data.driverId ?? null)) {
         const otherTrips = await tx.carRequest.count({
           where: { driverId: previousDriverId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
         });
@@ -3553,8 +3600,8 @@ export class CarsService {
       if (data.driverId) {
         await tx.driver.update({ where: { id: data.driverId }, data: { status: 'ON_TRIP' } }).catch(() => undefined);
       }
-      if (handoverMode !== 'NONE' && !oldLeg) {
-        throw new ConflictException('This trip has no leg history — driver handover is unavailable');
+      if (handoverMode !== 'NONE' && !oldLeg && returnState !== 'orphan') {
+        throw new ConflictException('This trip has no leg history — driver handover or swap is unavailable');
       }
       if (handoverMode === 'WAITING_HANDOVER' && !assignment.trip) {
         throw new BadRequestException('Trip row is missing — cannot start a driver handover');
@@ -3584,6 +3631,22 @@ export class CarsService {
             where: { id: legSync.legId },
             data: { handoverFromLegId: legSync.oldLegId, takeoverAt: null } as any,
           });
+        }
+      } else if (handoverMode === 'SWAP') {
+        // The new car/driver starts a fresh trip; the old leg stays open as RETURNING.
+        // A legacy held ride may have no trip mirror yet — the new leg still opens.
+        if (assignment.trip) {
+          await tx.carTrip.update({
+            where: { assignmentId: assignment.id },
+            data: { status: 'NOT_STARTED', startMileage: null, endMileage: null, startedAt: null, completedAt: null, remarks: null },
+          });
+        }
+        const legSync = await syncLegForAssignment(tx, assignment.id, {
+          actorId: actor.userId, actorName: actor.username, reason,
+          changeType: 'VEHICLE_DRIVER_CHANGE', newCycle: true, oldLegMode: 'RETURNING',
+        });
+        if (legSync?.skipped) {
+          throw new BadRequestException('Changing both vehicle and driver requires the car leg model to be enabled');
         }
       } else {
         const legSync = await syncLegForAssignment(tx, assignment.id, {
@@ -3617,7 +3680,7 @@ export class CarsService {
     });
 
     // notify: previous driver (Telegram direct — job is off or Hand Over card), new driver (route message), requester
-    if (previousDriverId && previousDriverId !== (data.driverId ?? null)) {
+    if (previousDriverId && previousDriverId !== (data.driverId ?? null) && handoverMode !== 'SWAP') {
       if (handoverMode === 'WAITING_HANDOVER' && handoverOldLegId) {
         await this.callTelegram('sendHandoverRequest', handoverOldLegId);
       } else {
@@ -3626,6 +3689,10 @@ export class CarsService {
       }
     }
     await this.telegram.sendAssignment(assignment.id).catch(() => undefined);
+    // Phase C: old driver gets the Old Car Return card to send the Back at Office photo + km.
+    if (handoverMode === 'SWAP' && oldLeg?.id) {
+      await this.callTelegram('sendLegReturnCard', oldLeg.id);
+    }
     // Phase 6: requester card with the new vehicle/driver info — new message only
     // when the ETA changed, otherwise any tracked card is edited in place.
     const tgRefresh: any = this.telegram;
@@ -3722,6 +3789,7 @@ export class CarsService {
         vehicleId: data.vehicleId, driverId: data.driverId ?? null, reason,
         ...(sharedSplit ? { sharedSplit: true } : {}),
         ...(handoverMode !== 'NONE' ? { handover: handoverMode } : {}),
+        ...(handoverMode === 'SWAP' ? { swap: true } : {}),
       },
     });
 
@@ -3908,6 +3976,9 @@ export class CarsService {
     if (isOutOnRoad(assignment)) {
       throw new BadRequestException('Ride is still out — close it with the return km instead of releasing it');
     }
+    if (await requestHasOpenReturnLeg(this.prisma, requestId)) {
+      throw new ConflictException('Old vehicle is still returning to office — record its Back at Office first');
+    }
 
     await this.prisma.$transaction(async (tx) => {
       await tx.carAssignment.update({
@@ -3925,14 +3996,15 @@ export class CarsService {
       const othersOnVehicle = await tx.carRequest.count({
         where: { vehicleId: assignment.vehicleId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
       });
-      if (othersOnVehicle === 0 && !(await hasOpenFerryTrip(tx, assignment.vehicleId))) {
+      if (othersOnVehicle === 0 && !(await hasOpenFerryTrip(tx, assignment.vehicleId))
+        && !(await vehicleHasOpenReturnLeg(tx, assignment.vehicleId, { excludeRequestId: requestId }))) {
         await tx.vehicle.update({ where: { id: assignment.vehicleId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
       }
       if (assignment.driverId) {
         const othersForDriver = await tx.carRequest.count({
           where: { driverId: assignment.driverId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
         });
-        if (othersForDriver === 0) {
+        if (othersForDriver === 0 && !(await driverHasOpenReturnLeg(tx, assignment.driverId, { excludeRequestId: requestId }))) {
           await tx.driver.update({ where: { id: assignment.driverId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
         }
       }
@@ -3973,6 +4045,9 @@ export class CarsService {
     if (!request || request.docType !== 'CAR_REQUEST') throw new NotFoundException('Car request not found');
     if (!['APPROVED', 'PENDING_APPROVAL', 'IN_PROGRESS'].includes(request.status)) {
       throw new BadRequestException(`Cannot cancel from status ${request.status}`);
+    }
+    if (await requestHasOpenReturnLeg(this.prisma, requestId)) {
+      throw new ConflictException('Old vehicle is still returning to office — record its Back at Office first');
     }
     const cancelAssignment = request.carRequest?.assignment;
     // Q7 — the requester may cancel only before the car leaves. Once Depart is
@@ -4097,18 +4172,45 @@ export class CarsService {
       orderBy: { startDate: 'asc' },
       take: 20,
     }) : [];
-    const affectedTrips = related.map((r: any) => ({
-      requestId: r.requestId,
-      docNumber: r.request?.docNumber ?? null,
-      destination: r.destination,
-      startDate: r.startDate,
-      endDate: r.endDate,
-      vehicleId: r.vehicleId,
-      vehicleNo: r.vehicle?.vehicleNo ?? null,
-      driverId: r.driverId,
-      driverName: r.driver?.name ?? null,
-      affects: [r.vehicleId === targetVehicleId ? 'vehicle' : null, r.driverId === targetDriverId ? 'driver' : null].filter(Boolean),
-    }));
+    const returningLegs = or.length ? await openReturnLegs(this.prisma, {
+      requestId: { not: requestId },
+      OR: or,
+    }, {
+      requestId: true, vehicleId: true, driverId: true, departedAt: true, assignedAt: true,
+      request: { select: { docNumber: true } },
+      vehicle: { select: { vehicleNo: true } },
+      driver: { select: { name: true } },
+    }) : [];
+    const affectedTrips = [
+      ...related.map((r: any) => ({
+        requestId: r.requestId,
+        docNumber: r.request?.docNumber ?? null,
+        destination: r.destination,
+        startDate: r.startDate,
+        endDate: r.endDate,
+        vehicleId: r.vehicleId,
+        vehicleNo: r.vehicle?.vehicleNo ?? null,
+        driverId: r.driverId,
+        driverName: r.driver?.name ?? null,
+        affects: [r.vehicleId === targetVehicleId ? 'vehicle' : null, r.driverId === targetDriverId ? 'driver' : null].filter(Boolean),
+      })),
+      ...returningLegs.map((l: any) => {
+        const at = l.departedAt ?? l.assignedAt;
+        return {
+          requestId: l.requestId,
+          docNumber: l.request?.docNumber ?? null,
+          destination: 'Old vehicle returning to office',
+          startDate: at,
+          endDate: at,
+          vehicleId: l.vehicleId,
+          vehicleNo: l.vehicle?.vehicleNo ?? null,
+          driverId: l.driverId,
+          driverName: l.driver?.name ?? null,
+          affects: [l.vehicleId === targetVehicleId ? 'vehicle' : null, l.driverId === targetDriverId ? 'driver' : null].filter(Boolean),
+          returningLeg: true,
+        };
+      }),
+    ];
 
     const clash: any = targetDriverId
       ? await this.driverClash(targetDriverId, { start: cr.startDate, end: cr.endDate }, { excludeRequestId: requestId, sharedTripId }).catch(() => null)
@@ -4137,7 +4239,11 @@ export class CarsService {
       const others = await tx.carRequest.count({
         where: { vehicleId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
       });
-      if (others === 0 && !(await hasOpenFerryTrip(tx, vehicleId))) {
+      const otherAssignments = typeof tx.carAssignment?.count === 'function'
+        ? await tx.carAssignment.count({ where: { vehicleId, requestId: { not: requestId }, releasedAt: null, request: { status: { in: activeStates } } } })
+        : 0;
+      if (others === 0 && otherAssignments === 0 && !(await hasOpenFerryTrip(tx, vehicleId))
+        && !(await vehicleHasOpenReturnLeg(tx, vehicleId, { excludeRequestId: requestId }))) {
         await tx.vehicle.update({ where: { id: vehicleId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
       }
     }
@@ -4145,7 +4251,11 @@ export class CarsService {
       const otherTrips = await tx.carRequest.count({
         where: { driverId, requestId: { not: requestId }, request: { status: { in: activeStates } } },
       });
-      if (otherTrips === 0) {
+      const otherAssignments = typeof tx.carAssignment?.count === 'function'
+        ? await tx.carAssignment.count({ where: { driverId, requestId: { not: requestId }, releasedAt: null, request: { status: { in: activeStates } } } })
+        : 0;
+      if (otherTrips === 0 && otherAssignments === 0
+        && !(await driverHasOpenReturnLeg(tx, driverId, { excludeRequestId: requestId }))) {
         await tx.driver.update({ where: { id: driverId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
       }
     }
@@ -4528,13 +4638,44 @@ export class CarsService {
       throw new BadRequestException(`Only IN_PROGRESS requests can be marked INCOMPLETE (current: ${request.status})`);
     }
     const cr = request.carRequest;
+    const returnState = await requestReturningLegState(this.prisma, requestId);
+    if (returnState === 'swap') {
+      throw new ConflictException('Old vehicle is still returning to office — record its Back at Office first');
+    }
+    const orphanReturning = returnState === 'orphan';
     const assignment = cr?.assignment as any;
     const broken = !!assignment?.issueReportedAt;
     const brokenVehicleId = broken ? cr?.vehicleId ?? assignment?.vehicleId ?? null : null;
     const now = new Date();
     const maintenanceCode = brokenVehicleId ? await this.numbering.next('MRC', now, 2) : '';
     let maintenanceAssetCode = '';
+    const cancelledReturningLegs: string[] = [];
     await this.prisma.$transaction(async (tx) => {
+      // Orphan swap (old leg RETURNING, no new leg): cancel the open old leg so
+      // the car/driver are free and the request can close INCOMPLETE.
+      if (orphanReturning) {
+        const legs = typeof tx.carTripLeg?.findMany === 'function'
+          ? await tx.carTripLeg.findMany({
+              where: { requestId, status: RETURNING_LEG_STATUS, driverBackAtOfficeAt: null },
+              select: { id: true },
+            })
+          : [];
+        for (const l of Array.isArray(legs) ? legs : []) {
+          await tx.carTripLeg.update({
+            where: { id: l.id },
+            data: {
+              status: 'CANCELLED',
+              releasedAt: now,
+              pendingOdoStage: null,
+              pendingOdoPhoto: null,
+              pendingOdoFileId: null,
+              pendingOdoKm: null,
+              pendingOdoAt: null,
+            },
+          });
+          cancelledReturningLegs.push(l.id);
+        }
+      }
       if (brokenVehicleId) {
         const issueReason = assignment?.issueReason ?? 'Reported issue';
         const issueLocation = assignment?.issueLocation ?? null;
@@ -4558,9 +4699,11 @@ export class CarsService {
           await tx.carTrip.update({ where: { assignmentId: cr.assignment.id }, data: { status: 'CANCELLED' } });
         }
         await tx.carAssignment.update({ where: { id: cr.assignment.id }, data: { releasedAt: new Date(), estimatedReturnAt: null } });
-        await syncLegForAssignment(tx, cr.assignment.id, {
-          actorId: actor.userId, actorName: actor.username, reason: note, changeType: 'INCOMPLETE',
-        });
+        if (!orphanReturning) {
+          await syncLegForAssignment(tx, cr.assignment.id, {
+            actorId: actor.userId, actorName: actor.username, reason: note, changeType: 'INCOMPLETE',
+          });
+        }
       }
       await tx.carRequest.update({
         where: { requestId },
@@ -4575,6 +4718,7 @@ export class CarsService {
       oldValue: { status: request.status },
       newValue: {
         status: 'INCOMPLETE', reason: note,
+        ...(cancelledReturningLegs.length ? { cancelledReturningLegs } : {}),
         ...(maintenanceCode ? { maintenanceCode, maintenanceAssetCode, vehicleStatus: 'UNDER_MAINTENANCE' } : {}),
       },
     });
@@ -5168,9 +5312,23 @@ export class CarsService {
       include: { vehicle: { select: { vehicleNo: true, brandModel: true } } },
       orderBy: { endsAt: 'asc' },
     });
+    const returningLegs = await openReturnLegs(this.prisma, {}, {
+      requestId: true, vehicleId: true, driverId: true, departedAt: true, assignedAt: true,
+      request: { select: { docNumber: true, carRequest: { select: { destination: true } } } },
+      vehicle: { select: { vehicleNo: true } },
+      driver: { select: { name: true } },
+    });
 
     return {
       onRoad,
+      returningLegs: returningLegs.map((l: any) => ({
+        requestId: l.requestId,
+        docNumber: l.request?.docNumber ?? null,
+        vehicle: l.vehicle?.vehicleNo ?? '—',
+        driver: l.driver?.name ?? null,
+        destination: l.request?.carRequest?.destination ?? '—',
+        returningSince: l.departedAt ?? l.assignedAt,
+      })),
       delayedCount: onRoad.filter((t) => t.estimatedReturnAt && new Date(t.estimatedReturnAt) > t.plannedEnd).length,
       // A ride whose car is already back is DONE, not "still to come": the query
       // above only knows the request window, so a trip that returned early (or
@@ -5289,6 +5447,12 @@ export class CarsService {
     // VMS §8.3 — a trip cannot be DISPATCHED while blocked by a mandatory
     // compliance rule: re-check at start (documents may have expired since assign)
     await this.assertDispatchCompliant(assignment.vehicle, assignment.driverId, 'dispatch');
+    if (await vehicleHasOpenReturnLeg(this.prisma, assignment.vehicleId, { excludeRequestId: requestId })) {
+      throw new ConflictException('Vehicle is still returning from an old trip — record its Back at Office first');
+    }
+    if (assignment.driverId && (await driverHasOpenReturnLeg(this.prisma, assignment.driverId, { excludeRequestId: requestId }))) {
+      throw new ConflictException('Driver is still bringing an old car back to the office — finish that first');
+    }
 
     // dispatch-time driver re-check: assign()/reassign() only see the PLANNED
     // windows, so a Trip 1 that overran (no ⏰ ETA reported, or an ETA that
@@ -5385,6 +5549,9 @@ export class CarsService {
     }
 
     const distance = data.endMileage - (assignment.trip.startMileage ?? 0);
+    // A swap's old car may still be returning: close the new leg now and leave
+    // the request IN_PROGRESS until the old leg reaches Back at Office.
+    const returningOpen = await requestHasOpenReturnLeg(this.prisma, requestId);
 
     const trip = await this.prisma.$transaction(async (tx) => {
       const t = await this.closeTripRow(tx, assignment.trip!.id, data.endMileage, data.remarks);
@@ -5394,15 +5561,16 @@ export class CarsService {
       const otherActive = await tx.carAssignment.count({
         where: { vehicleId: assignment.vehicleId, id: { not: assignment.id }, releasedAt: null },
       });
-      // B-C1: keep the car IN_USE while an OPEN ferry trip still holds it.
+      // B-C1: keep the car IN_USE while an OPEN ferry trip or an old RETURNING leg still holds it.
       const onOpenFerry = await hasOpenFerryTrip(tx, assignment.vehicleId);
+      const oldLegReturning = await vehicleHasOpenReturnLeg(tx, assignment.vehicleId, { excludeRequestId: requestId });
       await tx.vehicle.update({
         where: { id: assignment.vehicleId },
         data: {
           // B-C2: never lower the fleet odometer (a stale panel form could send
           // an older reading than the fleet already recorded).
           currentMileage: Math.max(data.endMileage, assignment.vehicle.currentMileage ?? 0),
-          ...(otherActive === 0 && !onOpenFerry ? { status: 'AVAILABLE' as const } : {}),
+          ...(otherActive === 0 && !onOpenFerry && !oldLegReturning ? { status: 'AVAILABLE' as const } : {}),
         },
       });
       // Close the assignment row in the same breath — an assignment that stays
@@ -5417,15 +5585,18 @@ export class CarsService {
         // availability query reads, and the panel still shows what was waited
         data: { releasedAt: new Date(), estimatedReturnAt: null },
       });
-      await tx.carRequest.update({ where: { requestId }, data: { status: 'COMPLETED' } });
-      await tx.requestDocument.update({ where: { id: requestId }, data: { status: 'COMPLETED' } });
+      if (!returningOpen) {
+        await tx.carRequest.update({ where: { requestId }, data: { status: 'COMPLETED' } });
+        await tx.requestDocument.update({ where: { id: requestId }, data: { status: 'COMPLETED' } });
+      }
       // a driver is one person: finishing ONE trip of a shared convoy must not put
       // them back in the pool while the partner request is still on the road
       if (assignment.driverId) {
         const otherTrips = await tx.carAssignment.count({
           where: { driverId: assignment.driverId, id: { not: assignment.id }, releasedAt: null },
         });
-        if (otherTrips === 0) {
+        const oldLegReturningDriver = await driverHasOpenReturnLeg(tx, assignment.driverId, { excludeRequestId: requestId });
+        if (otherTrips === 0 && !oldLegReturningDriver) {
           await tx.driver.update({ where: { id: assignment.driverId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
         }
       }
@@ -5435,13 +5606,15 @@ export class CarsService {
       return t;
     });
 
-    await this.notifications.notify({
-      userId: (await this.prisma.requestDocument.findUnique({ where: { id: requestId }, select: { requesterId: true } }))!.requesterId,
-      type: 'TRIP_COMPLETED',
-      title:  fillTemplate(ntpl.carTripCompletedTitle, { p1: (await this.prisma.requestDocument.findUnique({ where: { id: requestId }, select: { docNumber: true } }))!.docNumber }) ,
-      body:  fillTemplate(ntpl.carTripCompletedBody, { p1: distance }) ,
-      link: `/requests/${requestId}`, requestId,
-    });
+    if (!returningOpen) {
+      await this.notifications.notify({
+        userId: (await this.prisma.requestDocument.findUnique({ where: { id: requestId }, select: { requesterId: true } }))!.requesterId,
+        type: 'TRIP_COMPLETED',
+        title:  fillTemplate(ntpl.carTripCompletedTitle, { p1: (await this.prisma.requestDocument.findUnique({ where: { id: requestId }, select: { docNumber: true } }))!.docNumber }) ,
+        body:  fillTemplate(ntpl.carTripCompletedBody, { p1: distance }) ,
+        link: `/requests/${requestId}`, requestId,
+      });
+    }
 
     await this.audit.log({
       userId: actor.userId, username: actor.username,
@@ -5464,6 +5637,193 @@ export class CarsService {
       where: { id: tripId },
       data: { status: 'COMPLETED', endMileage: km, completedAt: new Date(), remarks },
     });
+  }
+
+  /**
+   * Plan §23 Phase B — close the old leg of a post-departure swap (RETURNING →
+   * COMPLETED) when the old car reaches the office. Records its return odometer,
+   * frees the old car/driver only when no other claim holds them, and closes the
+   * request when the new leg is already done. Administration may use this as an
+   * override with a reason when the old driver cannot tap Back at Office.
+   */
+  async returnOldLeg(
+    legId: string,
+    data: { endOdoKm?: number | string; reason?: string; adminOverride?: boolean; photo?: { buffer: Buffer; size?: number } },
+    actor: { userId?: string; username: string },
+  ) {
+    const km = Number(data.endOdoKm);
+    if (data.endOdoKm === undefined || data.endOdoKm === null || String(data.endOdoKm).trim() === ''
+      || !Number.isInteger(km) || km < 0 || km > 9_999_999) {
+      throw new BadRequestException('Enter the old car return odometer as whole kilometres');
+    }
+    const reason = typeof data.reason === 'string' ? data.reason.trim() : '';
+    if (data.adminOverride && !reason) {
+      throw new BadRequestException('reason is required for an Administration return override');
+    }
+    if (!data.adminOverride && !data.photo) {
+      throw new BadRequestException('Attach the Back at Office odometer photo');
+    }
+    const leg: any = await this.prisma.carTripLeg.findUnique({
+      where: { id: legId },
+      include: {
+        vehicle: { select: { id: true, vehicleNo: true, currentMileage: true } },
+        driver: { select: { id: true, name: true } },
+        request: {
+          select: {
+            id: true, docNumber: true, status: true, requesterId: true,
+            carRequest: { select: { sharedTripId: true } },
+          },
+        },
+        assignment: { include: { trip: true } },
+      },
+    });
+    if (!leg) throw new NotFoundException('Old leg not found');
+    if (leg.status !== 'RETURNING' || leg.driverBackAtOfficeAt != null) {
+      throw new ConflictException('This leg is not returning to office — nothing to close');
+    }
+    if (leg.startOdoKm != null && km < leg.startOdoKm) {
+      throw new BadRequestException(
+        `Return reading (${km.toLocaleString()} km) cannot be less than the departure reading (${leg.startOdoKm.toLocaleString()} km)`,
+      );
+    }
+    let storedPhoto: string | null = null;
+    if (data.photo) {
+      const stored = await this.odo.storePhoto(
+        'assignment', data.photo, null, undefined, leg.startOdoPhoto ?? null,
+      );
+      storedPhoto = stored.stored;
+    }
+    const now = new Date();
+    const activeStates: WorkflowStatus[] = ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'];
+    let completedRequest = false;
+    let releasedOrphanAssignment = false;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.carTripLeg.update({
+        where: { id: leg.id },
+        data: {
+          status: 'COMPLETED',
+          odoStatus: 'ACTIVE',
+          endOdoKm: km,
+          endOdoAt: now,
+          driverBackAtOfficeAt: now,
+          ...(storedPhoto ? { endOdoPhoto: storedPhoto } : {}),
+          pendingOdoStage: null,
+          pendingOdoPhoto: null,
+          pendingOdoFileId: null,
+          pendingOdoKm: null,
+          pendingOdoAt: null,
+        } as any,
+      });
+      const a = leg.assignment;
+      if (a && a.releasedAt == null) {
+        const otherActiveLeg = typeof tx.carTripLeg?.findFirst === 'function'
+          ? await tx.carTripLeg.findFirst({
+              where: { requestId: leg.requestId, id: { not: leg.id }, status: { in: ACTIVE_LEG_STATUSES } },
+              select: { id: true },
+            })
+          : null;
+        const pointsToThis = a.activeLegId == null || a.activeLegId === leg.id;
+        if (!otherActiveLeg && pointsToThis && leg.request?.status === 'IN_PROGRESS') {
+          // Orphan swap: the old leg was the only leg. Release the stale
+          // assignment and send the approved request back to the queue so a
+          // new car/driver can be assigned.
+          if (a.trip && a.trip.status !== 'COMPLETED' && a.trip.status !== 'CANCELLED') {
+            await tx.carTrip.update({ where: { assignmentId: a.id }, data: { status: 'CANCELLED' } }).catch(() => undefined);
+          }
+          // Keep leg + assignment release stamps equal: the leg read overlay
+          // copies releasedAt from the active leg, and assign() checks it.
+          await tx.carTripLeg.update({ where: { id: leg.id }, data: { releasedAt: now } });
+          await tx.carAssignment.update({
+            where: { id: a.id },
+            data: { releasedAt: now, estimatedReturnAt: null },
+          });
+          await tx.carRequest.update({
+            where: { requestId: leg.requestId },
+            data: { vehicleId: null, driverId: null, sharedTripId: null, status: 'APPROVED' },
+          });
+          if (leg.request?.carRequest?.sharedTripId) {
+            await this.pruneSharedGroup(tx, leg.request.carRequest.sharedTripId);
+          }
+          await tx.requestDocument.update({ where: { id: leg.requestId }, data: { status: 'APPROVED' } });
+          releasedOrphanAssignment = true;
+        }
+      }
+      if (leg.vehicleId) {
+        const otherLeg = await vehicleHasOpenReturnLeg(tx, leg.vehicleId, { excludeLegId: leg.id });
+        const otherAssignment = typeof tx.carAssignment?.count === 'function'
+          ? await tx.carAssignment.count({ where: { vehicleId: leg.vehicleId, releasedAt: null, request: { status: { in: activeStates } } } })
+          : 0;
+        const onFerry = await hasOpenFerryTrip(tx, leg.vehicleId);
+        await tx.vehicle.update({
+          where: { id: leg.vehicleId },
+          data: {
+            currentMileage: Math.max(km, leg.vehicle?.currentMileage ?? 0),
+            ...(otherLeg || otherAssignment > 0 || onFerry ? {} : { status: 'AVAILABLE' as const }),
+          },
+        }).catch(() => undefined);
+      }
+      if (leg.driverId) {
+        const otherLeg = await driverHasOpenReturnLeg(tx, leg.driverId, { excludeLegId: leg.id });
+        const otherAssignment = typeof tx.carAssignment?.count === 'function'
+          ? await tx.carAssignment.count({ where: { driverId: leg.driverId, releasedAt: null, request: { status: { in: activeStates } } } })
+          : 0;
+        if (!otherLeg && otherAssignment === 0) {
+          await tx.driver.update({ where: { id: leg.driverId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
+        }
+      }
+      await tx.tripChangeLog.create({
+        data: {
+          requestId: leg.requestId,
+          assignmentId: leg.assignmentId,
+          legId: leg.id,
+          changeType: 'OLD_LEG_RETURNED',
+          actorId: actor.userId ?? null,
+          actorName: actor.username,
+          reason: reason || null,
+          before: { status: 'RETURNING' } as any,
+          after: { status: 'COMPLETED', endOdoKm: km, driverBackAtOfficeAt: now } as any,
+        },
+      }).catch(() => undefined);
+      const newLegDone = !releasedOrphanAssignment && !!a && (
+        a.releasedAt != null || a.driverBackAtOfficeAt != null || a.endOdoAt != null || a.endOdoKm != null
+        || a.trip?.status === 'COMPLETED' || a.trip?.status === 'CANCELLED'
+      );
+      if (newLegDone && leg.request?.status === 'IN_PROGRESS') {
+        if (a.releasedAt == null) {
+          await tx.carAssignment.update({
+            where: { id: a.id },
+            data: { releasedAt: now, estimatedReturnAt: null },
+          });
+          await syncLegForAssignment(tx, a.id, { changeType: 'AUTO_COMPLETE' }).catch(() => undefined);
+        }
+        await tx.carRequest.update({ where: { requestId: leg.requestId }, data: { status: 'COMPLETED' } });
+        await tx.requestDocument.update({ where: { id: leg.requestId }, data: { status: 'COMPLETED' } });
+        completedRequest = true;
+      }
+    });
+    await this.audit.log({
+      userId: actor.userId, username: actor.username,
+      action: 'CAR_RETURNING_LEG_BACK', module: 'CARS', recordId: leg.requestId,
+      oldValue: { legId: leg.id, status: 'RETURNING' },
+      newValue: {
+        legId: leg.id, endOdoKm: km, hasPhoto: !!storedPhoto,
+        reason: reason || null, adminOverride: data.adminOverride === true, requestCompleted: completedRequest,
+        releasedAssignment: releasedOrphanAssignment,
+      },
+    });
+    if (completedRequest) {
+      const tpl = await resolveDriverTemplates(this.notifications);
+      await this.notifications.notify({
+        userId: leg.request.requesterId,
+        type: 'TRIP_COMPLETED',
+        title: fillTemplate(tpl.tripCompletedTitle, { doc: leg.request.docNumber }),
+        body: tpl.tripCompletedBody,
+        link: `/requests/${leg.requestId}`, requestId: leg.requestId,
+      }).catch(() => undefined);
+      this.push(leg.requestId);
+    }
+    await this.callTelegram('stampLegReturnCard', leg.id);
+    return { success: true, legId: leg.id, status: 'COMPLETED', completedRequest };
   }
 
   /**
@@ -5530,6 +5890,7 @@ export class CarsService {
     const planned = assignment.carRequest?.endDate ?? now;
     const effectiveEnd = this.effectiveEnd(planned, assignment.estimatedReturnAt, assignment.requesterDelayUntil);
     const minutesOver = Math.max(0, Math.round((now.getTime() - effectiveEnd.getTime()) / 60_000));
+    const returningOpen = await requestHasOpenReturnLeg(this.prisma, requestId);
 
     await this.prisma.$transaction(async (tx) => {
       // the BACK reading — the same columns captureOdometer writes, minus the
@@ -5550,26 +5911,30 @@ export class CarsService {
       const otherActive = await tx.carAssignment.count({
         where: { vehicleId: assignment.vehicleId, id: { not: assignment.id }, releasedAt: null },
       });
-      // B-C1: keep the car IN_USE while an OPEN ferry trip still holds it.
+      // B-C1: keep the car IN_USE while an OPEN ferry trip or old RETURNING leg still holds it.
       const onOpenFerry = await hasOpenFerryTrip(tx, assignment.vehicleId);
+      const oldLegReturning = await vehicleHasOpenReturnLeg(tx, assignment.vehicleId, { excludeRequestId: requestId });
       await tx.vehicle.update({
         where: { id: assignment.vehicleId },
         data: {
           // never lower the fleet number — the rule captureOdometer already applies
           currentMileage: Math.max(endOdoKm, assignment.vehicle.currentMileage ?? 0),
-          ...(otherActive === 0 && !onOpenFerry ? { status: 'AVAILABLE' as const } : {}),
+          ...(otherActive === 0 && !onOpenFerry && !oldLegReturning ? { status: 'AVAILABLE' as const } : {}),
         },
       });
       if (assignment.driverId) {
         const otherTrips = await tx.carAssignment.count({
           where: { driverId: assignment.driverId, id: { not: assignment.id }, releasedAt: null },
         });
-        if (otherTrips === 0) {
+        const oldLegReturningDriver = await driverHasOpenReturnLeg(tx, assignment.driverId, { excludeRequestId: requestId });
+        if (otherTrips === 0 && !oldLegReturningDriver) {
           await tx.driver.update({ where: { id: assignment.driverId }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
         }
       }
-      await tx.carRequest.update({ where: { requestId }, data: { status: 'COMPLETED' } });
-      await tx.requestDocument.update({ where: { id: requestId }, data: { status: 'COMPLETED' } });
+      if (!returningOpen) {
+        await tx.carRequest.update({ where: { requestId }, data: { status: 'COMPLETED' } });
+        await tx.requestDocument.update({ where: { id: requestId }, data: { status: 'COMPLETED' } });
+      }
       await syncLegForAssignment(tx, assignment.id, {
         actorId: actor.userId, actorName: actor.username, changeType: 'MANUAL_CLOSE',
       });

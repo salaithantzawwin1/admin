@@ -1,4 +1,4 @@
-import { liveRideWhere } from './overdue.util';
+import { liveRideWhere, openReturnLegWhere, vehicleHasOpenReturnLeg } from './overdue.util';
 import { ferryServiceableWhere } from './ferry-eligibility';
 
 /**
@@ -24,11 +24,18 @@ export async function hasOpenFerryTrip(prisma: any, vehicleId: string | null | u
 
 /** Cars the ferry picker may show: in service, no live assignment, no open ferry. */
 export async function listFerryFreeCars(prisma: any) {
-  const [rides, ferries] = await Promise.all([
+  const [rides, ferries, returningLegs] = await Promise.all([
     prisma.carAssignment.findMany({ where: liveRideWhere, select: { vehicleId: true } }),
     prisma.ferryTrip.findMany({ where: { status: 'OPEN' }, select: { vehicleId: true } }),
+    prisma.carTripLeg?.findMany
+      ? prisma.carTripLeg.findMany({ where: openReturnLegWhere, select: { vehicleId: true } })
+      : Promise.resolve([]),
   ]);
-  const taken = [...new Set([...rides.map((r: any) => r.vehicleId), ...ferries.map((f: any) => f.vehicleId)])];
+  const taken = [...new Set([
+    ...rides.map((r: any) => r.vehicleId),
+    ...ferries.map((f: any) => f.vehicleId),
+    ...returningLegs.map((l: any) => l.vehicleId),
+  ])];
   return prisma.vehicle.findMany({
     where: { ...ferryServiceableWhere, ...(taken.length ? { id: { notIn: taken } } : {}) },
     orderBy: { vehicleNo: 'asc' },
@@ -41,7 +48,7 @@ export async function listFerryFreeCars(prisma: any) {
  * ferry, or a car request still booked for it.
  */
 export async function releaseFerryVehicle(prisma: any, vehicleId: string) {
-  const [ride, open, booked] = await Promise.all([
+  const [ride, open, booked, returning] = await Promise.all([
     prisma.carAssignment.findFirst({ where: { vehicleId, ...liveRideWhere }, select: { id: true } }),
     prisma.ferryTrip.findFirst({ where: { vehicleId, status: 'OPEN' }, select: { id: true } }),
     prisma.carRequest.findFirst({
@@ -52,8 +59,9 @@ export async function releaseFerryVehicle(prisma: any, vehicleId: string) {
       },
       select: { requestId: true },
     }),
+    vehicleHasOpenReturnLeg(prisma, vehicleId),
   ]);
-  if (ride || open) return;
+  if (ride || open || returning) return;
   if (booked) {
     await prisma.vehicle
       .updateMany({ where: { id: vehicleId, status: 'AVAILABLE' }, data: { status: 'IN_USE' } })

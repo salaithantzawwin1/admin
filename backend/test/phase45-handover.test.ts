@@ -698,8 +698,8 @@ function buildImpactMock() {
     try { await same.svc.reassign('r1', { vehicleId: 'v1', driverId: 'd1', reason: 'No change' }, ACTOR); } catch (e) { err = e; }
     assert.ok(err && err.status === 409 && /different vehicle or driver/i.test(err.message), err?.message);
     err = null;
-    try { await same.svc.reassign('r1', { vehicleId: 'v2', driverId: 'd2', reason: 'Swap car after departure' }, ACTOR); } catch (e) { err = e; }
-    assert.ok(err && err.status === 400 && /After departure only the driver can change/i.test(err.message), err?.message);
+    try { await same.svc.reassign('r1', { vehicleId: 'v2', driverId: 'd1', reason: 'Car-only change after departure' }, ACTOR); } catch (e) { err = e; }
+    assert.ok(err && err.status === 400 && /After departure change both vehicle and driver/i.test(err.message), err?.message);
 
     const c5 = buildHandoverMock('C4');
     c5.a.driverBackAtOfficeAt = new Date('2026-12-28T07:00:00Z');

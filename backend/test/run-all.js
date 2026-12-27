@@ -203,6 +203,10 @@ const SUITES = [
   'phase7-notification-bell',
   // Plan Phase 7 (b3/b4) — new notification types wired at call sites + no duplicates.
   'phase7-notification-callsites',
+  // Plan §23 Phase A — RETURNING leg status, changeFromLegId schema, open-leg helpers.
+  'phase8-returning-leg',
+  'phase8-swap',
+  'phase8-leg-return',
 ];
 
 // Fail loudly if a test file exists on disk but was never added to SUITES —

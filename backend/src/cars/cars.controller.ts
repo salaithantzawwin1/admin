@@ -461,6 +461,17 @@ export class CarsController {
     }, this.actor(req));
   }
 
+  /** Plan §23 Phase B — Administration records the old vehicle's Back at Office after a swap (override). */
+  @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
+  @Post('legs/:legId/return')
+  returnOldLeg(@Req() req, @Param('legId') legId: string, @Body() body: { endOdoKm?: number | string; reason?: string }) {
+    return this.cars.returnOldLeg(legId, {
+      endOdoKm: body?.endOdoKm,
+      reason: body?.reason,
+      adminOverride: true,
+    }, this.actor(req));
+  }
+
   /** Phase 4 — Administration confirms a pending driver handover when the previous driver cannot tap Hand Over. */
   @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
   @Post('requests/:requestId/confirm-handover')

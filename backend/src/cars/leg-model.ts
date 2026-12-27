@@ -18,11 +18,22 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  */
 export type LegStatus =
   | 'ASSIGNED' | 'NOTED' | 'READY' | 'DEPARTED' | 'BACK_AT_OFFICE' | 'WAITING_REPLACEMENT' | 'WAITING_HANDOVER'
+  | 'RETURNING'
   | 'COMPLETED' | 'RELEASED' | 'CANCELLED';
 
 export const LEG_FLAG_KEY = 'car.leg_model';
 export const ACTIVE_LEG_STATUSES: LegStatus[] = ['ASSIGNED', 'NOTED', 'READY', 'DEPARTED', 'BACK_AT_OFFICE', 'WAITING_REPLACEMENT', 'WAITING_HANDOVER'];
 export const TERMINAL_LEG_STATUSES: LegStatus[] = ['COMPLETED', 'RELEASED', 'CANCELLED'];
+/**
+ * Plan §23 Phase A — old leg of a post-departure vehicle+driver swap, on its
+ * way back to the office. Deliberately NOT an active status: the partial
+ * unique index keeps at most one active leg per request (the new car/driver),
+ * while RETURNING is excluded from that index so the old leg can stay open too.
+ */
+export const RETURNING_LEG_STATUS: LegStatus = 'RETURNING';
+export function isReturningLegStatus(status: string | null | undefined): boolean {
+  return status === RETURNING_LEG_STATUS;
+}
 
 export const LEG_COPY_FIELDS = [
   'requestId', 'carRequestId', 'vehicleId', 'driverId', 'assignedById', 'assignedAt',
@@ -44,6 +55,8 @@ export type LegSyncOpts = {
   newCycle?: boolean;
   /** Handover: keep the old leg as-is (still DEPARTED) until Hand Over completes. */
   keepOldLeg?: boolean;
+  /** Swap: the old departed leg stays open as RETURNING until Back at Office. */
+  oldLegMode?: 'RELEASED' | 'RETURNING';
 };
 
 function isLegModelEnvSet(): boolean | null {
@@ -408,7 +421,17 @@ async function syncLegTx(tx: any, assignmentId: string, opts: LegSyncOpts): Prom
     // unique index on one ACTIVE leg per request), then insert the new leg.
     if (oldLeg) {
       oldLegId = oldLeg.id;
-      if (closeOldLeg && isActiveLegStatus(oldLeg.status)) {
+      if (opts.oldLegMode === 'RETURNING') {
+        if (isActiveLegStatus(oldLeg.status)) {
+          await tx.carTripLeg.update({
+            where: { id: oldLeg.id },
+            data: {
+              status: 'RETURNING',
+              odoStatus: deriveLegOdoStatus(oldLeg, 'RETURNING'),
+            },
+          });
+        }
+      } else if (closeOldLeg && isActiveLegStatus(oldLeg.status)) {
         await tx.carTripLeg.update({
           where: { id: oldLeg.id },
           data: {
@@ -434,6 +457,7 @@ async function syncLegTx(tx: any, assignmentId: string, opts: LegSyncOpts): Prom
         seq,
         status,
         odoStatus: deriveLegOdoStatus(copy, status),
+        ...(opts.oldLegMode === 'RETURNING' && oldLegId ? { changeFromLegId: oldLegId } : {}),
       },
     });
     await tx.carAssignment.update({
@@ -473,7 +497,7 @@ async function syncLegTx(tx: any, assignmentId: string, opts: LegSyncOpts): Prom
         changeType: action === 'created'
           ? 'LEG_CREATED'
           : action === 'replaced'
-            ? 'LEG_REPLACED'
+            ? (opts.oldLegMode === 'RETURNING' && opts.changeType ? opts.changeType : 'LEG_REPLACED')
             : (opts.changeType ?? 'LEG_STATUS_CHANGED'),
         actorId: opts.actorId ?? null,
         actorName: opts.actorName ?? null,

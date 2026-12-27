@@ -5,7 +5,7 @@ import { WorkflowService } from '../workflow/workflow.module';
 import { PermissionsService } from '../auth/permissions.service';
 import { TelegramService } from '../telegram/telegram.service';
 import { CarsService } from './cars.service';
-import { outOnRoadWhere } from './overdue.util';
+import { openReturnLegDriverIds, openReturnLegVehicleIds, outOnRoadWhere } from './overdue.util';
 import { yangonNow, yangonShort, yangonShortPadded, yangonClock } from '../util/yangon-time';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, DriverTemplates, resolveDriverTemplates } from '../settings/driver-templates';
@@ -890,7 +890,12 @@ export class TelegramCarActionsService {
     const ferryHeld = (this.prisma as any).ferryTrip?.findMany
       ? await (this.prisma as any).ferryTrip.findMany({ where: { status: 'OPEN' }, select: { vehicleId: true } })
       : [];
-    const busyIds = [...busy.map((b) => b.vehicleId), ...ferryHeld.map((f: any) => f.vehicleId)].filter(Boolean) as string[];
+    const returningVehicleIds = await openReturnLegVehicleIds(this.prisma);
+    const busyIds = [
+      ...busy.map((b) => b.vehicleId),
+      ...ferryHeld.map((f: any) => f.vehicleId),
+      ...returningVehicleIds,
+    ].filter(Boolean) as string[];
     // Administration-blocked windows (service / inspection / repair) overlapping
     // the trip window exclude the car exactly like a live booking would.
     const blocked = await this.prisma.vehicleUnavailability.findMany({
@@ -1016,6 +1021,8 @@ export class TelegramCarActionsService {
             where: { ...outOnRoadWhere, requestId: { not: payload.requestId } },
             select: { driverId: true },
           })).map((x) => x.driverId),
+          // Plan §23: old driver of a swap is still bringing the old car back
+          ...(await openReturnLegDriverIds(this.prisma)),
         ].filter(Boolean)
       : [];
     const drivers = await this.prisma.driver.findMany({

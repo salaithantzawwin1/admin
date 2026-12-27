@@ -78,6 +78,10 @@ export class CarsModule implements OnModuleInit, OnApplicationBootstrap {
     this.telegram.issueRef = {
       report: (requestId, reason, actor, details) => this.cars.reportIssue(requestId, { reason, ...(details ?? {}) }, actor),
     };
+    // 🏁 Phase C: old driver's Telegram Back at Office photo + km for the swapped-out car
+    this.telegram.legReturnRef = {
+      returnLeg: (legId, data, actor) => this.cars.returnOldLeg(legId, { endOdoKm: data.endOdoKm, photo: data.photo }, actor),
+    };
     // 🤝 driver handover cards: new driver Take Over, previous driver Hand Over
     this.telegram.handoverRef = {
       takeOver: (legId, actor, data) => this.cars.takeOver(legId, actor, data),

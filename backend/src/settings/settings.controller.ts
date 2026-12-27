@@ -192,6 +192,16 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) takeoverWaitingHandoverToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) handoverRecordedToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) handoverDoneToast?: string;
+  @IsOptional() @IsString() @MaxLength(2000) legReturnCard?: string;
+  @IsOptional() @IsString() @MaxLength(2000) btnLegReturn?: string;
+  @IsOptional() @IsString() @MaxLength(2000) legReturnDone?: string;
+  @IsOptional() @IsString() @MaxLength(2000) legReturnAskPhoto?: string;
+  @IsOptional() @IsString() @MaxLength(2000) legReturnAskOdo?: string;
+  @IsOptional() @IsString() @MaxLength(2000) legReturnOdoNeedsPhoto?: string;
+  @IsOptional() @IsString() @MaxLength(2000) legReturnOdoInvalid?: string;
+  @IsOptional() @IsString() @MaxLength(2000) legReturnCancelled?: string;
+  @IsOptional() @IsString() @MaxLength(2000) legReturnFailed?: string;
+  @IsOptional() @IsString() @MaxLength(2000) legReturnStartToast?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryCancelButton?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryCommandWhileOdoPending?: string;
   @IsOptional() @IsString() @MaxLength(2000) ferryNotDriver?: string;

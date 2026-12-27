@@ -2035,6 +2035,8 @@ model CarTripLeg {
   odoCheckedAt           DateTime?
   telegramMessageId      String?
   replacedFromLegId      String?   @db.Uuid
+  /// Plan §23 Phase A — swap link: this leg continues from the old car/driver leg (RETURNING).
+  changeFromLegId        String?   @db.Uuid
   handoverFromLegId      String?   @db.Uuid
   handoverOdoKm          Int?
   handoverOdoPhoto       String?
@@ -2052,6 +2054,8 @@ model CarTripLeg {
   assignedBy   User            @relation("CarTripLegAssignedBy", fields: [assignedById], references: [id])
   replacedFrom CarTripLeg?     @relation("CarTripLegReplacement", fields: [replacedFromLegId], references: [id], onDelete: SetNull)
   replacedBy   CarTripLeg[]    @relation("CarTripLegReplacement")
+  changeFrom   CarTripLeg?     @relation("CarTripLegChange", fields: [changeFromLegId], references: [id], onDelete: SetNull)
+  changedTo    CarTripLeg[]    @relation("CarTripLegChange")
   handoverFrom CarTripLeg?     @relation("CarTripLegHandover", fields: [handoverFromLegId], references: [id], onDelete: SetNull)
   handoverFor  CarTripLeg[]    @relation("CarTripLegHandover")
   activeFor    CarAssignment[] @relation("CarAssignmentActiveLeg")
@@ -2065,6 +2069,7 @@ model CarTripLeg {
   @@index([requestId, status])
   @@index([vehicleId])
   @@index([driverId])
+  @@index([changeFromLegId])
   @@index([handoverFromLegId])
   @@map("car_trip_legs")
 }

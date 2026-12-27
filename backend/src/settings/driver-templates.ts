@@ -186,6 +186,17 @@ export interface DriverTemplates {
   takeoverWaitingHandoverToast: string;
   handoverRecordedToast: string;
   handoverDoneToast: string;
+  // --- Phase C: old driver brings the swapped-out car back ---
+  legReturnCard: string;
+  btnLegReturn: string;
+  legReturnDone: string;
+  legReturnAskPhoto: string;
+  legReturnAskOdo: string;
+  legReturnOdoNeedsPhoto: string;
+  legReturnOdoInvalid: string;
+  legReturnCancelled: string;
+  legReturnFailed: string;
+  legReturnStartToast: string;
   ferryCancelButton: string;
   ferryCommandWhileOdoPending: string;
   ferryNotDriver: string;
@@ -1109,6 +1120,16 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   takeoverWaitingHandoverToast: "Odometer already received — waiting for Hand Over.",
   handoverRecordedToast: "✅ Hand Over recorded — waiting for the new driver to take over.",
   handoverDoneToast: "✅ Handover complete — the trip is now with the new driver.",
+  legReturnCard: "🏁 <b>Old car return — {doc}</b>\nPlease bring {vehicle} back to the office. New driver: {driver}. Tap Back at Office and send the dashboard odometer photo + km.",
+  btnLegReturn: "🏁 Back at Office",
+  legReturnDone: "✅ <b>Old car back — {doc}</b>\n{vehicle} is back at the office ({km} km).",
+  legReturnAskPhoto: "🏁 Old car return — send a photo of the dashboard odometer.",
+  legReturnAskOdo: "🔢 Send the return odometer reading in km.",
+  legReturnOdoNeedsPhoto: "Send the dashboard odometer photo first.",
+  legReturnOdoInvalid: "Enter the return odometer as whole kilometres.",
+  legReturnCancelled: "Old car return cancelled.",
+  legReturnFailed: "Could not record the old car return",
+  legReturnStartToast: "Send the dashboard odometer photo…",
   ferryCancelButton: "✖️ ပယ်ဖျက်",
   ferryCommandWhileOdoPending: "⚠️ Odometer မှတ်တမ်း မပြီးသေးပါ — ဓာတ်ပုံ + ဂဏန်း ပို့ပါ (ပြီးမှ /ferry)၊ ဒါမှမဟုတ် /cancel",
   ferryNotDriver: "⛔ /ferry ကို ယာဉ်မောင်း အကောင့်သာ အသုံးပြုနိုင်သည်",

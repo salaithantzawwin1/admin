@@ -12,6 +12,7 @@ import { SAME_PHOTO_REASON } from '../cars/odometer-capture.service';
 import { syncTripMirror } from '../cars/trip-mirror';
 import { syncLegForAssignment, withoutLegReadOverlay } from '../cars/leg-model';
 import { hasOpenFerryTrip } from '../cars/ferry-availability.util';
+import { openReturnLegWhere, requestHasOpenReturnLeg } from '../cars/overdue.util';
 import { driverLiveAssignment } from '../cars/driver-live.util';
 import { canTransitionLegCard } from './leg-card-state';
 import { carBookingWindow } from '../cars/ferry-availability-read.util';
@@ -74,6 +75,15 @@ interface HandoverDraft {
   legId: string;
   assignmentId: string;
   requestId: string;
+  driverName: string;
+  step: 'PHOTO' | 'ODO';
+  photo?: { buffer: Buffer; size: number };
+  at: number;
+}
+
+/** Phase C: old driver brings the swapped-out car back (photo → km). */
+interface LegBackDraft {
+  legId: string;
   driverName: string;
   step: 'PHOTO' | 'ODO';
   photo?: { buffer: Buffer; size: number };
@@ -207,6 +217,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       actor: { userId?: string; username: string },
       details?: { location?: string; endOdoKm?: number; photo?: { buffer: Buffer; size: number } },
     ): Promise<{ assignmentId?: string }>;
+  };
+  /** 🏁 Old-leg return executor (wired by CarsModule → CarsService.returnOldLeg). */
+  legReturnRef?: {
+    returnLeg(
+      legId: string,
+      data: { endOdoKm: number; photo?: { buffer: Buffer; size: number } },
+      actor: { username: string },
+    ): Promise<{ success?: boolean; completedRequest?: boolean; status?: string }>;
   };
   /** 🤝 Driver handover executor (wired by CarsModule → CarsService.takeOver / acknowledgeHandover). */
   handoverRef?: {
@@ -610,6 +628,44 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       this.seenMediaGroups.set(key, nowMs);
+    }
+    // 🏁 Old car return chat flow — dashboard photo → return odometer.
+    const legBackDraft = this.pendingLegBack.get(chatId);
+    if (legBackDraft) {
+      if (Date.now() - legBackDraft.at > 10 * 60 * 1000) {
+        this.pendingLegBack.delete(chatId);
+        await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).legReturnCancelled });
+        return;
+      }
+      if (u.message?.photo?.length) {
+        await this.markInbound(rec?.id, 'GENERAL');
+        await this.handleLegBackPhoto(chatId, legBackDraft, u.message.photo).catch((err) =>
+          this.logger.warn(`leg return photo failed: ${(err as Error).message}`),
+        );
+        return;
+      }
+      if (text) {
+        if (text === '/cancel') {
+          this.pendingLegBack.delete(chatId);
+          await this.markInbound(rec?.id, 'COMMAND');
+          await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).legReturnCancelled });
+          return;
+        }
+        if (text.startsWith('/')) {
+          this.pendingLegBack.delete(chatId);
+        } else {
+          await this.markInbound(rec?.id, 'GENERAL');
+          await this.handleLegBackText(chatId, legBackDraft, text).catch((err) =>
+            this.logger.warn(`leg return text failed: ${(err as Error).message}`),
+          );
+          return;
+        }
+      } else {
+        await this.markInbound(rec?.id, 'GENERAL');
+        const t = await this.driverTemplates();
+        await this.call('sendMessage', { chat_id: chatId, text: legBackDraft.step === 'PHOTO' ? t.legReturnAskPhoto : t.legReturnAskOdo });
+        return;
+      }
     }
     // 🤝 Driver handover Take Over chat flow — dashboard photo → handover odometer.
     const handoverDraft = this.pendingHandover.get(chatId);
@@ -1917,6 +1973,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // 🤝 Driver handover: callback data is takeover:<newLegId> or handover:<oldLegId>.
     if (action === 'takeover' || action === 'handover') {
       await this.handleHandoverCallback(action, assignmentId, fromChatId, callbackId);
+      return;
+    }
+    // 🏁 Old-leg return: callback data is legback:<oldLegId> — verified against the leg's driver.
+    if (action === 'legback') {
+      await this.handleLegBackCallback(assignmentId, fromChatId, callbackId);
       return;
     }
     // ⏰ Delay (driver-reported ETA): data = eta:<minutes>:<assignmentId>, minutes=0
@@ -3297,6 +3358,145 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       include: { driver: true, request: { select: { docNumber: true } } },
     }).catch(() => null);
     if (oldLeg) await this.stampHandoverCard(oldLeg, 'DONE');
+  }
+
+  /** Phase C: send/turn the old driver's card into an Old Car Return card. */
+  async sendLegReturnCard(oldLegId: string) {
+    const leg: any = await this.prisma.carTripLeg.findUnique({
+      where: { id: oldLegId },
+      include: {
+        driver: true,
+        vehicle: true,
+        request: { select: { docNumber: true } },
+        assignment: { include: { driver: { select: { name: true } } } },
+      },
+    }).catch(() => null);
+    if (!leg?.driver?.telegramChatId) return;
+    const t = await this.driverTemplates();
+    const text = fillTemplate(t.legReturnCard, {
+      doc: escapeHtml(leg.request?.docNumber ?? ''),
+      vehicle: escapeHtml(`${leg.vehicle?.vehicleNo ?? ''}${leg.vehicle?.brandModel ? ` (${leg.vehicle.brandModel})` : ''}`.trim()),
+      driver: escapeHtml(leg.assignment?.driver?.name ?? '—'),
+    });
+    const keyboard = { inline_keyboard: [[{ text: t.btnLegReturn, callback_data: `legback:${oldLegId}` }]] };
+    if (leg.telegramMessageId) {
+      const ok = await this.editMessage(leg.driver.telegramChatId, Number(leg.telegramMessageId), text, keyboard).catch(() => false);
+      if (ok) return;
+    }
+    const msg = await this.call<{ message_id?: number }>('sendMessage', {
+      chat_id: leg.driver.telegramChatId, text, parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true }, reply_markup: keyboard,
+    }).catch(() => null);
+    if (msg?.message_id) {
+      await this.prisma.carTripLeg.update({ where: { id: oldLegId }, data: { telegramMessageId: String(msg.message_id) } as any }).catch(() => undefined);
+    }
+  }
+
+  /** Stamp the old driver's return card DONE (no buttons). */
+  async stampLegReturnCard(legId: string) {
+    const leg: any = await this.prisma.carTripLeg.findUnique({
+      where: { id: legId },
+      include: { driver: true, vehicle: true, request: { select: { docNumber: true } } },
+    }).catch(() => null);
+    if (!leg?.driver?.telegramChatId) return;
+    const t = await this.driverTemplates();
+    const text = fillTemplate(t.legReturnDone, {
+      doc: escapeHtml(leg.request?.docNumber ?? ''),
+      vehicle: escapeHtml(`${leg.vehicle?.vehicleNo ?? ''}${leg.vehicle?.brandModel ? ` (${leg.vehicle.brandModel})` : ''}`.trim()),
+      km: leg.endOdoKm != null ? Number(leg.endOdoKm).toLocaleString() : '—',
+    });
+    if (leg.telegramMessageId) {
+      const ok = await this.editMessage(leg.driver.telegramChatId, Number(leg.telegramMessageId), text, { inline_keyboard: [] }).catch(() => false);
+      if (ok) return;
+    }
+    await this.call('sendMessage', { chat_id: leg.driver.telegramChatId, text, parse_mode: 'HTML' }).catch(() => undefined);
+  }
+
+  /** 🏁 legback:<legId> — old driver starts the Back at Office photo + km flow. */
+  private async handleLegBackCallback(legId: string, chatId: string, callbackId: string) {
+    const t = await this.driverTemplates();
+    const answer = (text: string) => this.call('answerCallbackQuery', { callback_query_id: callbackId, text });
+    if (!this.legReturnRef) {
+      await answer(t.legReturnFailed);
+      return;
+    }
+    const leg: any = await this.prisma.carTripLeg.findUnique({
+      where: { id: legId },
+      include: { driver: { select: { name: true, telegramChatId: true } } },
+    }).catch(() => null);
+    if (!leg || !leg.driver?.telegramChatId || leg.driver.telegramChatId !== chatId) {
+      await answer(t.toastNoPermission);
+      return;
+    }
+    if (leg.status === 'COMPLETED' || leg.status === 'CANCELLED') {
+      await answer(t.toastAlreadyDone);
+      await this.stampLegReturnCard(legId);
+      return;
+    }
+    if (leg.status !== 'RETURNING' || leg.driverBackAtOfficeAt != null) {
+      await answer(t.toastAlreadyDone);
+      return;
+    }
+    this.pendingIssue.delete(chatId);
+    this.pendingHandover.delete(chatId);
+    this.pendingLegBack.set(chatId, {
+      legId, driverName: leg.driver.name || 'driver', step: 'PHOTO', at: Date.now(),
+    });
+    await answer(t.legReturnStartToast);
+    await this.call('sendMessage', { chat_id: chatId, text: t.legReturnAskPhoto });
+  }
+
+  private async handleLegBackPhoto(chatId: string, draft: LegBackDraft, photos: { file_id: string; file_size?: number }[]) {
+    const t = await this.driverTemplates();
+    if (draft.step !== 'PHOTO') {
+      await this.call('sendMessage', { chat_id: chatId, text: t.legReturnAskOdo });
+      return;
+    }
+    const best = [...photos].sort((a, b) => (b.file_size ?? 0) - (a.file_size ?? 0))[0];
+    if (!best) return;
+    if ((best.file_size ?? 0) > 5 * 1024 * 1024) {
+      await this.call('sendMessage', { chat_id: chatId, text: t.takeoverPhotoTooBig });
+      return;
+    }
+    const photo = await this.fetchPhoto(best.file_id).catch(() => null);
+    if (!photo) {
+      await this.call('sendMessage', { chat_id: chatId, text: t.takeoverPhotoGetFailed });
+      return;
+    }
+    draft.photo = photo;
+    draft.step = 'ODO';
+    await this.call('sendMessage', { chat_id: chatId, text: t.legReturnAskOdo });
+  }
+
+  private async handleLegBackText(chatId: string, draft: LegBackDraft, text: string) {
+    const t = await this.driverTemplates();
+    if (draft.step === 'PHOTO') {
+      await this.call('sendMessage', { chat_id: chatId, text: t.legReturnAskPhoto });
+      return;
+    }
+    if (!draft.photo) {
+      await this.call('sendMessage', { chat_id: chatId, text: t.legReturnOdoNeedsPhoto });
+      return;
+    }
+    const digits = text.replace(/[,\s]/g, '');
+    if (!/^\d{1,7}$/.test(digits)) {
+      await this.call('sendMessage', { chat_id: chatId, text: t.legReturnOdoInvalid });
+      return;
+    }
+    if (!this.legReturnRef) {
+      await this.call('sendMessage', { chat_id: chatId, text: t.legReturnFailed });
+      return;
+    }
+    try {
+      await this.legReturnRef.returnLeg(
+        draft.legId,
+        { endOdoKm: Number(digits), photo: draft.photo },
+        { username: draft.driverName },
+      );
+      this.pendingLegBack.delete(chatId);
+    } catch (e) {
+      await this.call('sendMessage', { chat_id: chatId, text: (e as Error).message || t.legReturnFailed });
+    }
   }
 
   /** Close the old driver's Hand Over card with a waiting or done text and no buttons. */
@@ -4759,6 +4959,9 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     // AD-3 / Q10: every undo needs a mandatory reason (driver Back or override).
     const reason = typeof reasonInput === 'string' ? reasonInput.trim().slice(0, 500) : '';
     if (!reason) throw new BadRequestException('A reason is required to undo Back at Office');
+    if (await requestHasOpenReturnLeg(this.prisma, requestId)) {
+      throw new ConflictException('Old vehicle is still returning to office — close its Back at Office first');
+    }
     const doc = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
       select: {
@@ -5003,6 +5206,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         // BACK gate already closed (COMPLETED, endMileage set) lets the request
         // auto-complete, which is why the BACK close must land before this runs.
         if (r.carAssignment?.trip?.status === 'STARTED' && r.carAssignment.trip.endMileage == null) return null;
+        // Plan §23: the old leg of a swap is still returning — leave IN_PROGRESS
+        if (await requestHasOpenReturnLeg(tx as any, requestId)) return null;
         await tx.carRequest.update({
           where: { requestId },
           data: {
@@ -5789,6 +5994,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const first = await withoutLegReadOverlay(() =>
       this.prisma.carAssignment.findUnique({ where: { id: assignmentId } }));
     if (!first) return [];
+    if (await requestHasOpenReturnLeg(this.prisma, first.requestId)) return [];
     const row = await this.prisma.carAssignment.findUnique({
       where: { id: assignmentId },
       select: { carRequest: { select: { sharedTripId: true } } },
@@ -7654,6 +7860,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private pendingIssue = new Map<string, IssueDraft>();
   /** chat → Take Over draft (dashboard photo → handover odometer; 10 min TTL). */
   private pendingHandover = new Map<string, HandoverDraft>();
+  /** chat → Old car return draft (dashboard photo → return odometer; 10 min TTL). */
+  private pendingLegBack = new Map<string, LegBackDraft>();
   /** chats waiting to type a new return ETA for their own trip (reta custom) */
   private pendingRequesterEta = new Map<string, { assignmentId: string; at: number }>();
   /** Admin wait-cap approval: next text from this admin chat is the reason. */
@@ -7798,6 +8006,15 @@ export async function freeVehicleAndDriver(prisma: any, assignmentId: string) {
       blocking = others
         .filter((o) => !(group && o.carRequest?.sharedTripId === group))
         .map((o) => ({ vehicleId: o.vehicleId, driverId: o.driverId }));
+      // Plan §23: an old leg still returning holds its car + driver
+      const legTable = prisma?.carTripLeg;
+      if (typeof legTable?.findMany === 'function') {
+        const legs = await legTable.findMany({
+          where: { ...openReturnLegWhere, OR: [{ vehicleId: a.vehicleId }, ...(a.driverId ? [{ driverId: a.driverId }] : [])] },
+          select: { vehicleId: true, driverId: true },
+        });
+        for (const l of legs) blocking.push({ vehicleId: l.vehicleId ?? '', driverId: l.driverId ?? null });
+      }
     } catch {
       /* guard is best-effort — never break the ack because a lookup failed */
     }

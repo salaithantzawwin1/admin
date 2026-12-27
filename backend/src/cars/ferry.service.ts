@@ -10,7 +10,7 @@ import { fillTemplate } from '../settings/odo-reject-templates';
 import { resolveDriverTemplates } from '../settings/driver-templates';
 import { sniffImageType } from '../util/image-sniff';
 import { ODO_FILE_NAME } from './odometer-files';
-import { liveRideWhere } from './overdue.util';
+import { driverHasOpenReturnLeg, liveRideWhere, vehicleHasOpenReturnLeg } from './overdue.util';
 import { releaseFerryVehicle } from './ferry-availability.util';
 import { lastVehicleReading } from './vehicle-reading.util';
 import { hasCarBookingOverlap } from './ferry-availability-read.util';
@@ -453,23 +453,27 @@ export class FerryService {
       );
     }
 
-    const [openTrip, driverRide, vehicleRide, vehicleTrip] = await Promise.all([
+    const [openTrip, driverRide, vehicleRide, vehicleTrip, driverReturning, vehicleReturning] = await Promise.all([
       this.prisma.ferryTrip.findFirst({ where: { driverId, status: 'OPEN' }, select: { id: true, startedAt: true } }),
       this.prisma.carAssignment.findFirst({ where: { driverId, ...liveRideWhere }, select: { id: true } }),
       this.prisma.carAssignment.findFirst({ where: { vehicleId, ...liveRideWhere }, select: { id: true } }),
       this.prisma.ferryTrip.findFirst({ where: { vehicleId, status: 'OPEN' }, select: { id: true } }),
+      driverHasOpenReturnLeg(this.prisma, driverId),
+      vehicleHasOpenReturnLeg(this.prisma, vehicleId),
     ]);
     if (openTrip) {
       const since = openTrip.startedAt.toISOString().slice(0, 16).replace('T', ' ');
       throw new ConflictException(driver.name + ' still has an open ferry trip (started ' + since + ' UTC) — finish or cancel it first');
     }
     if (driverRide) throw new ConflictException(driver.name + ' is on a car assignment right now — finish that trip first');
+    if (driverReturning) throw new ConflictException(driver.name + ' is still bringing an old car back to the office — finish that first');
     // NOT `status = AVAILABLE`: assign() sets IN_USE for a booking that starts
     // tomorrow, so the old guard refused a car standing in the yard all morning
     // (audit P1-2). In service + nothing LIVE holding it is the whole rule.
     const offRoad = ferryOffRoadReason(vehicle.status);
     if (offRoad) throw new ConflictException(vehicle.vehicleNo + ' ' + offRoad + ' — pick a car that is in service');
     if (vehicleRide) throw new ConflictException(vehicle.vehicleNo + ' is out on an assignment right now');
+    if (vehicleReturning) throw new ConflictException(vehicle.vehicleNo + ' is still returning from an old trip — record its Back at Office first');
     if (vehicleTrip) throw new ConflictException(vehicle.vehicleNo + ' is already out on another ferry trip');
 
     const trip = await this.prisma
@@ -483,6 +487,12 @@ export class FerryService {
         });
         if (stillRiding) {
           throw new ConflictException(vehicle.vehicleNo + ' just went out on an assignment — pick another car');
+        }
+        if (await vehicleHasOpenReturnLeg(tx, vehicleId)) {
+          throw new ConflictException(vehicle.vehicleNo + ' is still returning from an old trip — record its Back at Office first');
+        }
+        if (await driverHasOpenReturnLeg(tx, driverId)) {
+          throw new ConflictException(driver.name + ' is still bringing an old car back to the office — finish that first');
         }
         const row = await tx.ferryTrip.create({ data: { driverId, vehicleId } });
         await tx.vehicle.update({ where: { id: vehicleId }, data: { status: 'IN_USE' } });
@@ -1413,11 +1423,12 @@ export class FerryService {
   }
 
   private async releaseDriver(driverId: string) {
-    const [ride, open] = await Promise.all([
+    const [ride, open, returning] = await Promise.all([
       this.prisma.carAssignment.findFirst({ where: { driverId, ...liveRideWhere }, select: { id: true } }),
       this.prisma.ferryTrip.findFirst({ where: { driverId, status: 'OPEN' }, select: { id: true } }),
+      driverHasOpenReturnLeg(this.prisma, driverId),
     ]);
-    if (ride || open) return;
+    if (ride || open || returning) return;
     await this.prisma.driver
       .updateMany({ where: { id: driverId, status: 'ON_TRIP' }, data: { status: 'AVAILABLE' } })
       .catch(() => undefined);

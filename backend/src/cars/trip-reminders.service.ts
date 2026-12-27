@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.module';
 import { KILO_NUDGE_AFTER_MS, ODO_FILE_NAME, ODO_FILE_TTL_MS, ODO_PENDING_DIR, ODO_REJECTED_TTL_MS, odoPath } from './odometer-files';
-import { isHeldRide, isOutOnRoad, liveRideWhere } from './overdue.util';
+import { driverHasOpenReturnLeg, isHeldRide, isOutOnRoad, liveRideWhere, openReturnLegs, requestHasOpenReturnLeg, vehicleHasOpenReturnLeg } from './overdue.util';
 import { legModelEnabled, syncLegForAssignment } from './leg-model';
 import { pruneOrphanSharedGroups, renormalizeVehicleStatuses } from './janitor.util';
 import { hasOpenFerryTrip } from './ferry-availability.util';
@@ -441,6 +441,7 @@ export class TripRemindersService {
       // H5 — a waiting leg is an Administration decision, even when its trip
       // mirror is missing or still NOT_STARTED (the query excludes waiting trips).
       if (isWaitingJanitorStatus(a.activeLeg?.status)) continue;
+      if (await requestHasOpenReturnLeg(this.prisma, a.requestId)) continue;
       // The sweep can be looking at a dead row while the SAME car or driver has
       // already been handed to the next trip. Writing AVAILABLE there made the
       // fleet show an in-use car as free; the janitor now only frees what nobody
@@ -731,9 +732,13 @@ export class TripRemindersService {
       },
     });
     const others = rows.filter((r) => !(group && r.request?.carRequest?.sharedTripId === group));
+    const [legVehicle, legDriver] = await Promise.all([
+      a.vehicleId ? vehicleHasOpenReturnLeg(this.prisma, a.vehicleId) : Promise.resolve(false),
+      a.driverId ? driverHasOpenReturnLeg(this.prisma, a.driverId) : Promise.resolve(false),
+    ]);
     return {
-      vehicle: !!a.vehicleId && others.some((r) => r.vehicleId === a.vehicleId),
-      driver: !!a.driverId && others.some((r) => r.driverId === a.driverId),
+      vehicle: legVehicle || (!!a.vehicleId && others.some((r) => r.vehicleId === a.vehicleId)),
+      driver: legDriver || (!!a.driverId && others.some((r) => r.driverId === a.driverId)),
     };
   }
 
@@ -754,6 +759,7 @@ export class TripRemindersService {
         select: { id: true, name: true },
       });
       for (const d of stuckDrivers) {
+        if (await driverHasOpenReturnLeg(this.prisma, d.id)) continue;
         await this.prisma.driver.update({ where: { id: d.id }, data: { status: 'AVAILABLE' } }).catch(() => undefined);
         await this.prisma.auditLog.create({
           data: { action: 'DRIVER_AUTO_FREED', module: 'CARS', recordId: d.id, newValue: { reason: 'No active assignment — auto-freed by janitor cron' } },
@@ -1283,7 +1289,13 @@ export class TripRemindersService {
         (a) => a.request.status === 'IN_PROGRESS' && isOutOnRoad(a) && isHeldRide(a) &&
           !(a.estimatedReturnAt && a.estimatedReturnAt > now),
       );
-      if (noBack.length === 0 && mileageOpen.length === 0 && held.length === 0) return;
+      const returning = await openReturnLegs(this.prisma, {}, {
+        requestId: true, vehicleId: true, driverId: true, departedAt: true, assignedAt: true,
+        request: { select: { docNumber: true } },
+        vehicle: { select: { vehicleNo: true } },
+        driver: { select: { name: true } },
+      });
+      if (noBack.length === 0 && mileageOpen.length === 0 && held.length === 0 && returning.length === 0) return;
       const tpl = await resolveDriverTemplates(this.telegram);
       const lines: string[] = [tpl.digDayTitle];
       if (held.length > 0) {
@@ -1296,6 +1308,18 @@ export class TripRemindersService {
           lines.push(fillTemplate(tpl.digDayHeldItem, {
             doc: escapeHtml(a.request.docNumber), driver: escapeHtml(a.driver?.name ?? tpl.fallbackNoDriver),
             vehicle: escapeHtml(a.vehicle?.vehicleNo ?? '—'), ended: yangonShort(ended),
+            late: daysLate > 0 ? fillTemplate(tpl.digDayLate, { days: daysLate }) : '',
+          }));
+        }
+      }
+      if (returning.length > 0) {
+        if (held.length === 0) lines.push('', tpl.digDayHeld);
+        for (const l of returning) {
+          const ended = new Date(l.departedAt ?? l.assignedAt);
+          const daysLate = Math.floor((now.getTime() - ended.getTime()) / 86_400_000);
+          lines.push(fillTemplate(tpl.digDayHeldItem, {
+            doc: escapeHtml(l.request?.docNumber ?? '—'), driver: escapeHtml(l.driver?.name ?? tpl.fallbackNoDriver),
+            vehicle: escapeHtml(l.vehicle?.vehicleNo ?? '—'), ended: yangonShort(ended),
             late: daysLate > 0 ? fillTemplate(tpl.digDayLate, { days: daysLate }) : '',
           }));
         }

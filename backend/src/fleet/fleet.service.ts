@@ -14,7 +14,7 @@ import { FleetComplianceService, ComplianceViolation } from './compliance.servic
 import { VehiclePhotosService } from './vehicle-photos.service';
 import { NumberingService } from '../numbering/numbering.service';
 import { legModelEnabled } from '../cars/leg-model';
-import { isHeldRide, liveRideWhere, outOnRoadWhere } from '../cars/overdue.util';
+import { isHeldRide, liveRideWhere, openReturnLegDriverIds, openReturnLegs, openReturnLegVehicleIds, outOnRoadWhere } from '../cars/overdue.util';
 
 /**
  * A convoy writes one `car_trips` row per assignment (same numbers, one shared
@@ -554,9 +554,11 @@ export class FleetService {
       where: liveRideWhere,
       select: { vehicleId: true, trip: { select: { status: true } } },
     });
-    const onRide = new Set(liveRides.map((t) => t.vehicleId));
-    // no trip row / NOT_STARTED = departure recorded, return missing
-    const overdueReturn = new Set(liveRides.filter(isHeldRide).map((t) => t.vehicleId));
+    const returningVehicles = await openReturnLegVehicleIds(this.prisma);
+    const onRide = new Set([...liveRides.map((t) => t.vehicleId), ...returningVehicles]);
+    // no trip row / NOT_STARTED = departure recorded, return missing; a RETURNING
+    // old leg of a swap is also still out on the road
+    const overdueReturn = new Set([...liveRides.filter(isHeldRide).map((t) => t.vehicleId), ...returningVehicles]);
     return rows.map((v) => {
       const violations = blocked?.get(v.id);
       return {
@@ -757,6 +759,7 @@ export class FleetService {
       // window logic cannot see a held ride — its window is already in the past,
       // yet the driver is provably still on the road
       this.prisma.carAssignment.findMany({ where: outOnRoadWhere, select: { driverId: true } }),
+      openReturnLegDriverIds(this.prisma).then((ids) => ids.map((driverId) => ({ driverId }))),
     ]);
     const rows = [...windows, ...held];
     return [...new Set(rows.map((r) => r.driverId).filter(Boolean) as string[])];
@@ -800,7 +803,8 @@ export class FleetService {
       where: liveRideWhere,
       select: { driverId: true, estimatedReturnAt: true, trip: { select: { status: true } } },
     });
-    const onRide = new Set(liveRides.map((t) => t.driverId).filter(Boolean) as string[]);
+    const returningDrivers = await openReturnLegDriverIds(this.prisma);
+    const onRide = new Set([...liveRides.map((t) => t.driverId).filter(Boolean) as string[], ...returningDrivers]);
     // driver → live ⏰ ETA (only when the ETA is still in the future — an expired
     // one means the driver is overdue, which the escalations already surface)
     const etaByDriver = new Map(
@@ -1980,6 +1984,13 @@ export class FleetService {
       where: { driverId: data.driverId, startDate: { lt: endsAt }, endDate: { gt: startsAt }, request: { status: { in: ['SUBMITTED', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS'] as never } } },
       select: { requestId: true, request: { select: { docNumber: true } } },
     });
+    // a returning old leg of a swap still has this driver on the road
+    const returningLeg = (await openReturnLegs(this.prisma, { driverId: data.driverId }, {
+      request: { select: { docNumber: true } },
+    }))[0];
+    if (returningLeg?.request?.docNumber) {
+      trips.push({ requestId: 'RETURNING', request: { docNumber: `${returningLeg.request.docNumber} (old leg returning)` } } as any);
+    }
 
     const absence = existingId
       ? await this.prisma.driverAbsence.update({
@@ -2211,7 +2222,16 @@ export class FleetService {
       orderBy: { startDate: 'asc' },
       take: 10,
     });
-    return { ...row, clashes: clashes.map((c) => c.request?.docNumber).filter(Boolean) };
+    const returningLeg = (await openReturnLegs(this.prisma, { vehicleId: data.vehicleId }, {
+      request: { select: { docNumber: true } },
+    }))[0];
+    return {
+      ...row,
+      clashes: [
+        ...clashes.map((c) => c.request?.docNumber).filter(Boolean),
+        ...(returningLeg?.request?.docNumber ? [`${returningLeg.request.docNumber} (old vehicle returning)`] : []),
+      ],
+    };
   }
 
   /** Cancel a window — the vehicle becomes bookable for that period again. */
