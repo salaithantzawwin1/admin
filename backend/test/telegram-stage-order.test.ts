@@ -225,6 +225,74 @@ async function main() {
     assert.strictEqual(h.stamps.length, 0, 'no Ready stamp');
   });
 
+  await test('Administration manual Depart records depart after Ready and audits DRIVER_DEPARTED', async () => {
+    const h = build(baseRow({
+      driverNotedAt: new Date(), driverArrivedAt: new Date(), startOdoKm: 45210,
+      departedAt: null,
+    }));
+    const updated = await h.svc.manualAck(ASSIGN, 'depart', { userId: 'u-1', username: 'admin1' });
+    assert.ok(updated, 'manual depart returns updated assignment');
+    assert.ok(h.row.departedAt instanceof Date, 'Depart stamp written');
+    const audit = h.audits.find((a: any) => a.action === 'DRIVER_DEPARTED');
+    assert.ok(audit, 'DRIVER_DEPARTED audit written');
+    assert.strictEqual(audit.username, 'admin1', 'audit names the Administration actor');
+    assert.strictEqual(audit.newValue.manual, true);
+    assert.strictEqual(audit.newValue.via, 'admin1');
+    assert.ok(audit.newValue.departedAt instanceof Date, 'audit carries the depart stamp');
+    const again = await h.svc.manualAck(ASSIGN, 'depart', { userId: 'u-1', username: 'admin1' });
+    assert.strictEqual(again, null, 'already departed → no-op');
+    assert.strictEqual(h.audits.filter((a: any) => a.action === 'DRIVER_DEPARTED').length, 1, 'no duplicate audit');
+  });
+
+  await test('Administration manual Depart refuses before Ready', async () => {
+    const h = build(baseRow({ driverNotedAt: new Date(), driverArrivedAt: null, startOdoKm: null }));
+    await assert.rejects(
+      () => h.svc.manualAck(ASSIGN, 'depart', { userId: 'u-1', username: 'admin1' }),
+      /Ready/,
+      'Depart before Ready is refused',
+    );
+    assert.strictEqual(h.row.departedAt, null, 'no Depart stamp');
+    assert.strictEqual(h.stamps.length, 0, 'no stage stamp written');
+  });
+
+  await test('Administration manual Depart refuses when already back at office', async () => {
+    const h = build(baseRow({
+      driverNotedAt: new Date(), driverArrivedAt: new Date(), startOdoKm: 45210,
+      departedAt: null, driverBackAtOfficeAt: new Date(),
+    }));
+    await assert.rejects(
+      () => h.svc.manualAck(ASSIGN, 'depart', { userId: 'u-1', username: 'admin1' }),
+      /already back at office/,
+    );
+    assert.strictEqual(h.row.departedAt, null, 'no Depart stamp');
+  });
+
+  await test('controller simulate-ack accepts depart and forwards actor/override', async () => {
+    const calls: any[] = [];
+    const fake: any = {
+      telegram: { manualAck: async (...a: any[]) => { calls.push(a); return { ok: true }; } },
+      actor: () => ({ userId: 'u-1', username: 'admin1' }),
+    };
+    const { CarsController } = require('../src/cars/cars.controller');
+    await CarsController.prototype.simulateAck.call(fake, {}, { assignmentId: ASSIGN, action: 'depart' });
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0][0], ASSIGN);
+    assert.strictEqual(calls[0][1], 'depart');
+    assert.deepStrictEqual(calls[0][2], { userId: 'u-1', username: 'admin1' });
+    assert.deepStrictEqual(calls[0][3], { override: false });
+    let err: any = null;
+    try { await CarsController.prototype.simulateAck.call(fake, {}, { assignmentId: ASSIGN, action: 'teleport' }); } catch (e) { err = e; }
+    assert.ok(err && err.status === 400, 'unknown action rejected');
+  });
+
+  await test('CarPanel wires Administration Record Depart to simulate-ack', async () => {
+    const feSrc = process.env.FE_SRC || path.join(__dirname, '..', '..', 'frontend', 'src');
+    const panel = fs.readFileSync(path.join(feSrc, 'components', 'CarPanel.tsx'), 'utf8');
+    assert.ok(panel.includes("action: 'depart'") && panel.includes('Record Depart'), 'Web UI sends depart action');
+    const ctrl = fs.readFileSync(path.join(__dirname, '..', 'src', 'cars', 'cars.controller.ts'), 'utf8');
+    assert.ok(ctrl.includes("'depart'"), 'controller accepts depart');
+  });
+
   await test('template, DTO, Settings and service wiring carry the Noted-first gate', async () => {
     assert.ok(String(DEFAULT_DRIVER_TEMPLATES.gateNotedFirstToast).includes('Noted'), 'default toast exists');
     const srcDir = path.join(__dirname, '..', 'src');

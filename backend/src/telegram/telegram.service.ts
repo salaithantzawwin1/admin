@@ -4539,7 +4539,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    */
   async manualAck(
     assignmentId: string,
-    action: 'noted' | 'arrived' | 'returned',
+    action: 'noted' | 'arrived' | 'depart' | 'returned',
     actor: { userId: string; username: string },
     opts: { override?: boolean } = {},
   ) {
@@ -4553,6 +4553,14 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         throw new BadRequestException('The driver has not tapped Noted yet — record Noted first');
       }
       patch.driverArrivedAt = now;
+    } else if (action === 'depart' && !(assignment as any).departedAt) {
+      if (assignment.driverBackAtOfficeAt) {
+        throw new BadRequestException('The trip is already back at office — Depart cannot be recorded');
+      }
+      if (!assignment.driverArrivedAt) {
+        throw new BadRequestException('The driver has not reached Ready yet — record Ready first');
+      }
+      patch.departedAt = now;
     } else if (action === 'returned' && !assignment.driverBackAtOfficeAt) {
       patch.driverBackAtOfficeAt = now;
       if (!assignment.driverNotedAt) patch.driverNotedAt = now;
@@ -4560,7 +4568,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     } else return null; // already done
     // same order as the Telegram callback: stamp first, then complete
     const updated = await this.applyAckStage(assignmentId, patch, action);
-    // Phase 3A: ETA card is sent only from the Depart handler.
+    // Phase 3A: Depart is its own tap — same effects as the driver's Depart
+    // button: tell the requester (ETA card once) and repaint the driver card.
+    if (action === 'depart') {
+      await this.sendRequesterEtaCard(assignmentId).catch(() => undefined);
+      await this.editStageMessage(updated).catch(() => undefined);
+    }
     if (action === 'returned') {
       await this.freeVehicle(assignmentId);
       await this.completeAfterReturn(assignment.requestId);
@@ -4570,9 +4583,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       action:
         action === 'noted'
           ? 'DRIVER_NOTED'
-          : opts.override
-            ? action === 'arrived' ? 'DRIVER_ARRIVED_OVERRIDE' : 'DRIVER_RETURNED_OVERRIDE'
-            : action === 'arrived' ? 'DRIVER_ARRIVED' : 'DRIVER_RETURNED',
+          : action === 'depart'
+            ? 'DRIVER_DEPARTED'
+            : opts.override
+              ? action === 'arrived' ? 'DRIVER_ARRIVED_OVERRIDE' : 'DRIVER_RETURNED_OVERRIDE'
+              : action === 'arrived' ? 'DRIVER_ARRIVED' : 'DRIVER_RETURNED',
       module: 'CARS',
       recordId: updated.request.id,
       newValue: { manual: true, via: actor.username, ...(opts.override ? { kiloOverride: true } : {}), ...patch },

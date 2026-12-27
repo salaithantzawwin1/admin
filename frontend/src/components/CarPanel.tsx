@@ -680,6 +680,7 @@ export function CarPanel({
   // back without cancelling the booking (both endpoints exist in the API)
   const [confirmRelease, setConfirmRelease] = useState(false);
   const [confirmNoted, setConfirmNoted] = useState(false);
+  const [confirmDepart, setConfirmDepart] = useState(false);
   // Admin kilo override — Ready / Back at office without the driver's dashboard
   // photo + number (camera failure, phone call). Audit-logged as an override.
   const [confirmKiloOverride, setConfirmKiloOverride] = useState<'arrived' | 'returned' | null>(null);
@@ -927,6 +928,9 @@ export function CarPanel({
   // A self-drive ride has no driver to tap: the departure reading in the
   // OdometerBox is the Ready, so these desk overrides stay off.
   const canOverrideReady = canManageAssignment && !assignment?.driverArrivedAt && assignment?.startOdoKm == null && !selfDrive;
+  // Driver Depart is the driver's own tap after Ready; Administration records it
+  // when the driver phoned instead — only once Ready is stamped and Depart is missing.
+  const canRecordDepart = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && !waitingHandover && !selfDrive && !assignment?.departedAt && !car.sharedRide?.departedAt && !assignment?.driverBackAtOfficeAt && !!assignment?.driverArrivedAt;
   // Back override survives a STARTED trip: the car_trips mirror row exists as
   // soon as Ready lands, and keying this on canManageAssignment (!trip) left the
   // desk unable to record a return whose own photo/number never arrived.
@@ -1644,6 +1648,7 @@ export function CarPanel({
                 label="Driver Depart"
                 at={assignment?.departedAt ?? car.sharedRide?.departedAt}
                 by={assignment?.driver?.name ?? car.driver?.name ?? car.sharedRide?.driverName}
+                action={canRecordDepart ? { label: '🚗 Record Depart', onClick: () => setConfirmDepart(true) } : null}
               />
             )}
             {car.requesterNoShow && (
@@ -1710,8 +1715,8 @@ export function CarPanel({
           </div>
           <p className="text-[11px] text-gray-400 mt-2">
             Ready and Back at office normally wait for the driver's odometer photo + number on Telegram — the override
-            records the stage without them and is written to the audit trail. Noted and the department manager ack are
-            optional and never delay the trip; Administration records them when they arrive by phone.
+            records the stage without them and is written to the audit trail. Noted, Depart and the department manager ack
+            are recorded by Administration when the driver or manager confirms by phone.
           </p>
         </div>
       )}
@@ -2339,6 +2344,30 @@ export function CarPanel({
             load();
           }}
           onClose={() => setConfirmNoted(false)}
+        />
+      )}
+
+      {confirmDepart && assignment && (
+        <ConfirmDialog
+          title="Record the driver's Depart?"
+          description={
+            <>
+              Stamps <b>{assignment.driver?.name ?? car.driver?.name ?? 'the driver'}</b> as departed — the same stamp
+              the driver's Telegram <b>Depart</b> button makes, and the requester gets the ETA card. Record it only
+              when the driver really departed.
+            </>
+          }
+          confirmLabel="Record Depart"
+          onConfirm={async () => {
+            await api('/cars/assignments/simulate-ack', {
+              method: 'POST',
+              body: { assignmentId: assignment.id, action: 'depart' },
+            });
+            setConfirmDepart(false);
+            toast('Depart recorded — requester ETA card sent');
+            load();
+          }}
+          onClose={() => setConfirmDepart(false)}
         />
       )}
 

@@ -312,12 +312,12 @@ export class CarsController {
   @RequirePermissions(PERMISSIONS.CARS_ASSIGN)
   @Post('assignments/simulate-ack')
   simulateAck(@Req() req, @Body() dto: { assignmentId?: string; action?: string; override?: boolean }) {
-    if (!dto.assignmentId || !['noted', 'arrived', 'returned'].includes(dto.action ?? '')) {
-      throw new BadRequestException('assignmentId and action (noted|arrived|returned) are required');
+    if (!dto.assignmentId || !['noted', 'arrived', 'depart', 'returned'].includes(dto.action ?? '')) {
+      throw new BadRequestException('assignmentId and action (noted|arrived|depart|returned) are required');
     }
     return this.telegram.manualAck(
       dto.assignmentId,
-      dto.action as 'noted' | 'arrived' | 'returned',
+      dto.action as 'noted' | 'arrived' | 'depart' | 'returned',
       this.actor(req),
       // Ready / Back normally wait for the driver's odometer photo + number; the
       // override is the desk's explicit escape hatch and lands in the audit trail.
