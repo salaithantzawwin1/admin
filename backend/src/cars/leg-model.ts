@@ -400,7 +400,7 @@ async function syncLegTx(tx: any, assignmentId: string, opts: LegSyncOpts): Prom
     beforeSnap = snapshotOf(oldLeg);
     leg = await tx.carTripLeg.update({
       where: { id: oldLeg.id },
-      data: { ...copy, status, odoStatus: deriveLegOdoStatus(oldLeg, status) },
+      data: { ...copy, status, odoStatus: deriveLegOdoStatus({ ...oldLeg, ...copy }, status) },
     });
     action = 'updated';
   } else {
@@ -433,7 +433,7 @@ async function syncLegTx(tx: any, assignmentId: string, opts: LegSyncOpts): Prom
         assignmentId,
         seq,
         status,
-        odoStatus: 'ACTIVE',
+        odoStatus: deriveLegOdoStatus(copy, status),
       },
     });
     await tx.carAssignment.update({
