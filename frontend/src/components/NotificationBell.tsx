@@ -74,6 +74,13 @@ const TYPE_META: Record<string, { icon: NavIconName; cls: string }> = {
   VEHICLE_DOC_EXPIRY: { icon: 'fileText', cls: 'bg-red-100 text-red-600' },
 };
 
+export function plainNotificationText(value?: string | null): string {
+  if (!value) return '';
+  // Notification templates for Telegram carry HTML (e.g. <b>...</b>); the bell
+  // shows plain text so the tags must not leak into the UI.
+  return value.replace(/<\s*br\s*\/?>/gi, '\n').replace(/<[^>]*>/g, '');
+}
+
 export function typeMeta(type: string) {
   return TYPE_META[type] || { icon: 'bell', cls: 'bg-gray-100 text-gray-600' };
 }
@@ -211,7 +218,7 @@ export function NotificationBell() {
         if (r.items[0]?.createdAt) lastShownRef.current = r.items[0].createdAt;
         for (const n of fresh.slice(0, 3)) {
           try {
-            const d = new Notification(n.title, { body: n.body || undefined, tag: n.id, icon: '/GLG.png' });
+            const d = new Notification(plainNotificationText(n.title), { body: plainNotificationText(n.body) || undefined, tag: n.id, icon: '/GLG.png' });
             d.onclick = () => {
               window.focus();
               d.close();
@@ -364,12 +371,12 @@ export function NotificationBell() {
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex justify-between gap-2">
-                        <span className={`text-sm leading-snug ${isUnread ? 'font-semibold text-gray-900' : 'text-gray-700'}`}>{n.title}</span>
+                        <span className={`text-sm leading-snug ${isUnread ? 'font-semibold text-gray-900' : 'text-gray-700'}`}>{plainNotificationText(n.title)}</span>
                         <span className="text-[10px] text-gray-400 whitespace-nowrap pt-0.5" title={fmtDateTime(n.createdAt)}>
                           {relTime(n.createdAt)}
                         </span>
                       </div>
-                      {n.body && <div className="text-xs text-gray-500 mt-0.5 line-clamp-2">{n.body}</div>}
+                      {n.body && <div className="text-xs text-gray-500 mt-0.5 line-clamp-2">{plainNotificationText(n.body)}</div>}
                     </div>
                     {isUnread && <span className="shrink-0 w-2 h-2 rounded-full bg-blue-500 mt-1.5" aria-label="Unread" />}
                   </div>

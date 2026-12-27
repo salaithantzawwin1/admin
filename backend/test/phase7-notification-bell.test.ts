@@ -65,6 +65,16 @@ test('NotificationBell TYPE_META covers all 8 types with valid NavIconName icons
   }
 });
 
+test('NotificationBell renders plain text and strips template HTML tags from title/body', () => {
+  const bell = fs.readFileSync(path.join(FE, 'components', 'NotificationBell.tsx'), 'utf8');
+  assert.ok(bell.includes('function plainNotificationText('), 'plain text helper exists');
+  assert.ok(bell.includes(".replace(/<[^>]*>/g, '')"), 'helper strips HTML tags');
+  assert.ok(bell.includes('plainNotificationText(n.title)'), 'bell title uses plain text helper');
+  assert.ok(bell.includes('plainNotificationText(n.body)'), 'bell body uses plain text helper');
+  assert.ok(!bell.includes('>{n.title}<'), 'bell title no longer renders raw title');
+  assert.ok(!bell.includes('}>{n.body}<'), 'bell body no longer renders raw body');
+});
+
 console.log(`\nphase7-notification-bell: ${passed} passed, ${failures.length} failed`);
 if (failures.length) {
   console.error(failures.join('\n'));
