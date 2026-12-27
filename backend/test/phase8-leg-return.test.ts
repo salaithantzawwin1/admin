@@ -6,6 +6,8 @@
  */
 require('reflect-metadata');
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
 
 let passed = 0;
 const failures: string[] = [];
@@ -23,6 +25,7 @@ function test(name: string, fn: () => void | Promise<void>) {
 }
 
 process.env.UPLOAD_PATH = require('os').tmpdir() + '/ams-leg-return-' + process.pid;
+process.env.CLAMAV_ENABLED = 'false';
 
 const { TelegramService } = require('../src/telegram/telegram.service');
 const { DEFAULT_DRIVER_TEMPLATES } = require('../src/settings/driver-templates');
@@ -30,11 +33,12 @@ const {
   bindTelegramApi, callbackUpdate, dispatchUpdate, messageUpdate, photoUpdate, withTelegramConfig, flush,
 } = require('./telegram-harness');
 
-function build(opts: { editOk?: boolean; leg?: any; returningLegs?: any[] } = {}) {
+function build(opts: { editOk?: boolean; leg?: any; returningLegs?: any[]; activePending?: any } = {}) {
   const calls: any[] = [];
   const updates: any[] = [];
   const returnCalls: any[] = [];
   const legQueries: any[] = [];
+  const legPendingQueries: any[] = [];
   const leg: any = opts.leg ?? {
     id: 'leg1', requestId: 'r1', status: 'RETURNING', driverBackAtOfficeAt: null,
     endOdoKm: null, telegramMessageId: '555',
@@ -46,9 +50,21 @@ function build(opts: { editOk?: boolean; leg?: any; returningLegs?: any[] } = {}
   const prisma: any = {
     systemSetting: { findMany: async () => [], findUnique: async () => null },
     telegramInboundMessage: { findFirst: async () => null },
-    carAssignment: { findMany: async () => [] },
+    carAssignment: {
+      findMany: async () => [],
+      findFirst: async () => opts.activePending ?? null,
+    },
     carTripLeg: {
       findUnique: async (args: any) => (args.where.id === leg.id ? leg : null),
+      findFirst: async (args: any) => {
+        legPendingQueries.push(args);
+        const w = args?.where ?? {};
+        if (leg.status !== 'RETURNING' || leg.driverBackAtOfficeAt != null) return null;
+        if (w.pendingOdoStage && leg.pendingOdoStage !== w.pendingOdoStage) return null;
+        if (w.driver?.telegramChatId && leg.driver?.telegramChatId !== w.driver.telegramChatId) return null;
+        if (w.pendingOdoAt?.gte && !(leg.pendingOdoAt instanceof Date && leg.pendingOdoAt >= w.pendingOdoAt.gte)) return null;
+        return leg;
+      },
       findMany: async (args: any) => {
         legQueries.push(args);
         return opts.returningLegs ?? [];
@@ -81,7 +97,7 @@ function build(opts: { editOk?: boolean; leg?: any; returningLegs?: any[] } = {}
   const messages = () => calls.filter((c) => c.method === 'sendMessage').map((c) => String(c.payload?.text ?? c.text ?? ''));
   const edits = () => calls.filter((c) => c.method === 'editMessageText');
   return {
-    svc, calls, updates, returnCalls, legQueries, leg, messages, edits,
+    svc, calls, updates, returnCalls, legQueries, legPendingQueries, leg, messages, edits,
     last: () => messages().slice(-1)[0] ?? '',
     lastEdit: () => edits().slice(-1)[0],
     toast: () => String(calls.filter((c) => c.method === 'answerCallbackQuery').slice(-1)[0]?.payload?.text ?? ''),
@@ -199,6 +215,59 @@ function build(opts: { editOk?: boolean; leg?: any; returningLegs?: any[] } = {}
     await h.svc.resendActiveAssignments('drv-old');
     assert.strictEqual(h.legQueries.length, 1);
     assert.strictEqual(h.calls.length, 0, 'no card is sent or edited');
+  });
+
+  await test('T9 restart: a newer active-assignment capture outranks an older old-leg capture', async () => {
+    const newer = build({ activePending: { pendingOdoAt: new Date() } });
+    newer.leg.pendingOdoStage = 'BACK';
+    newer.leg.pendingOdoAt = new Date(Date.now() - 60_000);
+    await dispatchUpdate(newer.svc, messageUpdate('4242', 'hello'));
+    assert.strictEqual(newer.messages().length, 0, 'the older old-leg draft is not restored');
+    assert.strictEqual(newer.returnCalls.length, 0);
+
+    const older = build({ activePending: { pendingOdoAt: new Date(Date.now() - 120_000) } });
+    older.leg.pendingOdoStage = 'BACK';
+    older.leg.pendingOdoAt = new Date(Date.now() - 30_000);
+    await dispatchUpdate(older.svc, messageUpdate('4242', 'hello'));
+    assert.match(older.last(), /send a photo of the dashboard odometer/i, 'the newer old-leg draft is restored');
+  });
+
+  await test('T9 restart: a pending RETURNING leg restores the old-leg photo capture', async () => {
+    const h = build();
+    h.leg.pendingOdoStage = 'BACK';
+    h.leg.pendingOdoAt = new Date();
+    await dispatchUpdate(h.svc, photoUpdate('4242', 'file-restart'));
+    const query = h.legPendingQueries[0];
+    assert.ok(query, 'pending old-leg capture is looked up from carTripLeg');
+    assert.strictEqual(query.where.status, 'RETURNING');
+    assert.strictEqual(query.where.driverBackAtOfficeAt, null);
+    assert.strictEqual(query.where.pendingOdoStage, 'BACK');
+    assert.strictEqual(query.where.driver.telegramChatId, '4242');
+    assert.ok(query.where.pendingOdoAt.gte instanceof Date, 'lookup ignores stale pending captures');
+    const saved = h.updates.find((u) => u.data?.pendingOdoStage === 'BACK');
+    assert.ok(saved, 'old-leg photo is persisted on the leg row');
+    assert.match(String(saved.data.pendingOdoPhoto), /^[0-9a-f-]{36}\.jpg$/);
+    assert.match(h.last(), /Send the return odometer reading in km/);
+    await dispatchUpdate(h.svc, messageUpdate('4242', '1300'));
+    assert.strictEqual(h.returnCalls.length, 1);
+    assert.strictEqual(h.returnCalls[0][1].photo.buffer.toString(), 'jpeg-bytes');
+  });
+
+  await test('T9 restart: a saved old-leg photo resumes when the driver types the number', async () => {
+    const dir = path.join(process.env.UPLOAD_PATH, 'odometer', 'pending');
+    fs.mkdirSync(dir, { recursive: true });
+    const photoName = '11111111-1111-4111-8111-111111111111.jpg';
+    fs.writeFileSync(path.join(dir, photoName), 'saved-dashboard-photo');
+    const h = build();
+    h.leg.pendingOdoStage = 'BACK';
+    h.leg.pendingOdoAt = new Date();
+    h.leg.pendingOdoPhoto = photoName;
+    await dispatchUpdate(h.svc, messageUpdate('4242', '1,300'));
+    assert.strictEqual(h.returnCalls.length, 1);
+    assert.strictEqual(h.returnCalls[0][1].endOdoKm, 1300);
+    assert.strictEqual(h.returnCalls[0][1].photo.buffer.toString(), 'saved-dashboard-photo');
+    assert.ok(h.updates.some((u) => u.data?.pendingOdoStage === null), 'old-leg pending capture is cleared after return');
+    assert.ok(!fs.existsSync(path.join(dir, photoName)), 'pending photo file is removed');
   });
 
   console.log(`\n${passed} passed, ${failures.length} failed`);

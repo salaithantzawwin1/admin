@@ -121,6 +121,37 @@ async function main() {
     assert.strictEqual(r.conflicts[0].request.docNumber, 'CAR-202609-0001');
   });
 
+  await test('checkWindowConflicts: open RETURNING leg warns as an open-ended conflict', async () => {
+    const legQueries: any[] = [];
+    const returningLeg = {
+      id: 'leg-old', requestId: 'req-old', status: 'RETURNING', driverBackAtOfficeAt: null,
+      departedAt: new Date('2026-09-23T08:00Z'), assignedAt: new Date('2026-09-23T07:00Z'),
+      request: { docNumber: 'CAR-202609-OLD' }, vehicle: { vehicleNo: 'V-OLD' },
+    };
+    const prismaReturn: any = {
+      carRequest: {
+        findMany: async () => [{
+          requestId: 'req-old',
+          startDate: new Date('2026-09-23T06:00Z'), endDate: new Date('2026-09-23T18:00Z'),
+          request: { docNumber: 'CAR-202609-OLD' }, assignment: null,
+        }],
+      },
+      carAssignment: { findMany: async () => [] },
+      vehicleUnavailability: { findMany: async () => [] },
+      carTripLeg: { findMany: async (args: any) => { legQueries.push(args); return [returningLeg]; } },
+    };
+    const svcReturn: any = new CarsService(prismaReturn, {} as any, {} as any, {} as any, {} as any, {} as any);
+    const r = await svcReturn.checkWindowConflicts('2026-09-24T08:00Z', '2026-09-24T10:00Z');
+    assert.strictEqual(legQueries.length, 1, 'open returning legs are looked up');
+    assert.strictEqual(legQueries[0].where.status, 'RETURNING');
+    assert.strictEqual(legQueries[0].where.driverBackAtOfficeAt, null);
+    assert.strictEqual(r.conflicts.length, 1, 'the old request booking is replaced by the returning-leg row');
+    assert.strictEqual(r.conflicts[0].request.docNumber, '↩ CAR-202609-OLD (V-OLD) — old vehicle returning to office');
+    assert.strictEqual(r.conflicts[0].openEnded, true);
+    assert.strictEqual(r.conflicts[0].endDate, null, 'no return time yet — open-ended hold');
+    assert.strictEqual(new Date(r.conflicts[0].startDate).toISOString(), '2026-09-23T08:00:00.000Z');
+  });
+
   await test('checkWindowConflicts: Back-at-Office clash is trimmed to the actual return time', async () => {
     // planned 10:45→11:45, driver returned 11:00 → effective clash window 10:45→11:00
     const returned: any[] = [

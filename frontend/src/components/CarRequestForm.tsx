@@ -4,6 +4,8 @@ import { api } from '../api';
 import { fmtDateTime } from '../util/yangonTime';
 import { Button, Input, Select, Textarea } from './ui';
 
+type Clash = { request?: { docNumber: string }; startDate: string; endDate?: string | null; openEnded?: boolean };
+
 const EMPTY = {
   destination: '', purpose: '', startDate: '', endDate: '',
   // kept as TEXT while typing: a controlled number snapped straight back to 1 the
@@ -52,7 +54,7 @@ export function CarRequestForm({ onCreated }: { onCreated?: (id: string) => void
   const [form, setForm] = useState(() => ({ ...EMPTY, startDate: toLocal(new Date()) }));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [clashes, setClashes] = useState<{ request?: { docNumber: string }; startDate: string; endDate: string }[]>([]);
+  const [clashes, setClashes] = useState<Clash[]>([]);
   // Administration-blocked vehicle windows (service/inspection) overlapping the requested time
   const [blocked, setBlocked] = useState<{ vehicleNo: string; reason: string; startDate: string; endDate: string }[]>([]);
   // hand-back buffer (minutes) — "likely free from ~end+buffer" on the clash hint
@@ -145,7 +147,7 @@ export function CarRequestForm({ onCreated }: { onCreated?: (id: string) => void
     if (!valid) return;
     const end = form.endDate || `${form.startDate.slice(0, 10)}T17:00`;
     const run = ++clashRun.current;
-    api<{ conflicts: { request?: { docNumber: string }; startDate: string; endDate: string }[]; blockedWindows?: { vehicleNo: string; reason: string; startDate: string; endDate: string }[]; bufferMinutes?: number }>(
+    api<{ conflicts: Clash[]; blockedWindows?: { vehicleNo: string; reason: string; startDate: string; endDate: string }[]; bufferMinutes?: number }>(
       `/cars/availability/conflicts?startDate=${encodeURIComponent(new Date(form.startDate).toISOString())}&endDate=${encodeURIComponent(new Date(end).toISOString())}`,
     )
       .then((r) => {
@@ -401,7 +403,7 @@ export function CarRequestForm({ onCreated }: { onCreated?: (id: string) => void
           <ul className="mt-1 list-disc list-inside text-xs">
             {clashes.map((c, i) => (
               <li key={c.request?.docNumber ?? `idx-${i}`}>
-                {c.request?.docNumber ?? '—'}: {fmtDateTime(c.startDate)} → {fmtDateTime(c.endDate)}
+                {c.request?.docNumber ?? '—'}: {fmtDateTime(c.startDate)} → {c.openEnded ? 'returning to office (no return time yet)' : fmtDateTime(c.endDate)}
               </li>
             ))}
           </ul>

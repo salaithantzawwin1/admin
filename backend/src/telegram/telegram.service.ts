@@ -87,6 +87,7 @@ interface LegBackDraft {
   driverName: string;
   step: 'PHOTO' | 'ODO';
   photo?: { buffer: Buffer; size: number };
+  photoName?: string;
   at: number;
 }
 
@@ -109,6 +110,8 @@ const POLL_TIMEOUT_S = 30;
 
 /** Re-check settings/config at most this often while polling. */
 const CONFIG_REFRESH_MS = 60_000;
+/** Old car return draft lives this long before the next message expires it. */
+const LEG_BACK_TTL_MS = 10 * 60_000;
 
 interface TgUpdate {
   update_id: number;
@@ -630,9 +633,16 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       this.seenMediaGroups.set(key, nowMs);
     }
     // 🏁 Old car return chat flow — dashboard photo → return odometer.
-    const legBackDraft = this.pendingLegBack.get(chatId);
+    let legBackDraft = this.pendingLegBack.get(chatId);
+    if (!legBackDraft && !this.pendingOdo.has(chatId)) {
+      const restored = await this.loadLegBackPending(chatId).catch(() => null);
+      if (restored) {
+        legBackDraft = restored;
+        this.pendingLegBack.set(chatId, restored);
+      }
+    }
     if (legBackDraft) {
-      if (Date.now() - legBackDraft.at > 10 * 60 * 1000) {
+      if (Date.now() - legBackDraft.at > LEG_BACK_TTL_MS) {
         this.pendingLegBack.delete(chatId);
         await this.clearLegPending(legBackDraft.legId);
         await this.call('sendMessage', { chat_id: chatId, text: (await this.driverTemplates()).legReturnCancelled });
@@ -3472,6 +3482,51 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     await this.call('sendMessage', { chat_id: chatId, text: t.legReturnAskPhoto });
   }
 
+  /** T9: restore an old-leg return draft from carTripLeg after a restart/deploy. */
+  private async loadLegBackPending(chatId: string): Promise<LegBackDraft | null> {
+    const table: any = (this.prisma as any).carTripLeg;
+    if (typeof table?.findFirst !== 'function') return null;
+    const leg = await table.findFirst({
+      where: {
+        status: 'RETURNING',
+        driverBackAtOfficeAt: null,
+        pendingOdoStage: 'BACK',
+        pendingOdoAt: { gte: new Date(Date.now() - LEG_BACK_TTL_MS) },
+        driver: { telegramChatId: chatId },
+      },
+      orderBy: { pendingOdoAt: 'desc' },
+      select: {
+        id: true,
+        pendingOdoAt: true,
+        pendingOdoPhoto: true,
+        driver: { select: { name: true } },
+      },
+    }).catch(() => null);
+    if (!leg?.id || !leg.pendingOdoAt) return null;
+    // A newer active-assignment capture outranks an older old-leg capture.
+    const assignments: any = (this.prisma as any).carAssignment;
+    if (typeof assignments?.findFirst === 'function') {
+      const active = await assignments.findFirst({
+        where: {
+          pendingOdoStage: { not: null },
+          pendingOdoAt: { gte: new Date(Date.now() - ODO_FILE_TTL_MS) },
+          driver: { telegramChatId: chatId },
+        },
+        orderBy: { pendingOdoAt: 'desc' },
+        select: { pendingOdoAt: true },
+      }).catch(() => null);
+      if (active?.pendingOdoAt && new Date(active.pendingOdoAt) > new Date(leg.pendingOdoAt)) return null;
+    }
+    const photo = leg.pendingOdoPhoto ? this.readPendingPhoto(leg.pendingOdoPhoto) : null;
+    return {
+      legId: leg.id,
+      driverName: leg.driver?.name || 'driver',
+      step: photo ? 'ODO' : 'PHOTO',
+      ...(photo ? { photo, photoName: leg.pendingOdoPhoto } : {}),
+      at: new Date(leg.pendingOdoAt).getTime(),
+    };
+  }
+
   private async handleLegBackPhoto(chatId: string, draft: LegBackDraft, photos: { file_id: string; file_size?: number }[]) {
     const t = await this.driverTemplates();
     if (draft.step !== 'PHOTO') {
@@ -3489,8 +3544,11 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       await this.call('sendMessage', { chat_id: chatId, text: t.takeoverPhotoGetFailed });
       return;
     }
+    const photoName = await this.storeLegPendingPhoto(draft.legId, photo.buffer, best.file_id);
     draft.photo = photo;
+    draft.photoName = photoName ?? undefined;
     draft.step = 'ODO';
+    draft.at = Date.now();
     await this.call('sendMessage', { chat_id: chatId, text: t.legReturnAskOdo });
   }
 
@@ -3520,18 +3578,71 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         { username: draft.driverName },
       );
       this.pendingLegBack.delete(chatId);
+      await this.clearLegPending(draft.legId, draft.photoName);
     } catch (e) {
       await this.call('sendMessage', { chat_id: chatId, text: (e as Error).message || t.legReturnFailed });
     }
   }
 
+  /** Keep the old-leg return photo on disk so a restart does not lose it. */
+  private async storeLegPendingPhoto(legId: string, buffer: Buffer, fileId?: string): Promise<string | null> {
+    try {
+      await assertSafeUpload(buffer, 'image/jpeg', { audit: this.audit, module: 'TELEGRAM' });
+      fs.mkdirSync(this.pendingOdoDir(), { recursive: true });
+      const name = `${randomUUID()}.jpg`;
+      fs.writeFileSync(path.join(this.pendingOdoDir(), name), buffer, { mode: 0o600 });
+      const table: any = (this.prisma as any).carTripLeg;
+      const old = await table.findUnique({
+        where: { id: legId },
+        select: { pendingOdoPhoto: true },
+      }).catch(() => null);
+      await table.update({
+        where: { id: legId },
+        data: {
+          pendingOdoStage: 'BACK',
+          pendingOdoPhoto: name,
+          pendingOdoFileId: fileId ?? null,
+          pendingOdoAt: new Date(),
+        },
+      });
+      if (old?.pendingOdoPhoto && old.pendingOdoPhoto !== name && !(await isCarRejectedPhotoEvidence(this.prisma, old.pendingOdoPhoto))) {
+        try {
+          fs.unlinkSync(path.join(this.pendingOdoDir(), old.pendingOdoPhoto));
+        } catch {
+          /* the row is the source of truth */
+        }
+      }
+      return name;
+    } catch (e) {
+      this.logger.warn(`could not keep the old-leg odometer photo: ${(e as Error).message}`);
+      return null;
+    }
+  }
+
   /** §23 J8/J9 — clear the old leg's persisted pending capture on cancel/timeout. */
-  private async clearLegPending(legId: string | null | undefined) {
+  private async clearLegPending(legId: string | null | undefined, fallbackPhotoName?: string) {
     if (!legId) return;
-    await (this.prisma.carTripLeg as any)?.update?.({
+    const table: any = (this.prisma as any).carTripLeg;
+    if (typeof table?.update !== 'function') return;
+    let photoName = fallbackPhotoName ?? null;
+    if (typeof table.findUnique === 'function') {
+      const row = await table.findUnique({
+        where: { id: legId },
+        select: { pendingOdoPhoto: true },
+      }).catch(() => null);
+      if (row?.pendingOdoPhoto) photoName = row.pendingOdoPhoto;
+    }
+    await table.update({
       where: { id: legId },
-      data: { pendingOdoStage: null, pendingOdoAt: null },
+      data: { pendingOdoStage: null, pendingOdoPhoto: null, pendingOdoFileId: null, pendingOdoKm: null, pendingOdoAt: null },
     }).catch(() => undefined);
+    if (photoName && ODO_FILE_NAME.test(photoName) && !(await isCarRejectedPhotoEvidence(this.prisma, photoName))) {
+      try {
+        fs.unlinkSync(path.join(this.pendingOdoDir(), photoName));
+      } catch {
+        /* already gone */
+      }
+    }
   }
 
   /** Close the old driver's Hand Over card with a waiting or done text and no buttons. */

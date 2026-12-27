@@ -1243,6 +1243,7 @@ export class CarsService {
         ],
       },
       select: {
+        requestId: true,
         startDate: true,
         endDate: true,
         destination: true,
@@ -1263,6 +1264,17 @@ export class CarsService {
       orderBy: { startsAt: 'asc' },
       take: 10,
     });
+    // B20: an old vehicle still RETURNING to the office holds the car with no
+    // known return time — warn for it as an open-ended conflict until Back at
+    // Office closes the leg.
+    const returningLegs = await openReturnLegs(this.prisma, {}, {
+      requestId: true,
+      departedAt: true,
+      assignedAt: true,
+      request: { select: { docNumber: true } },
+      vehicle: { select: { vehicleNo: true } },
+    });
+    const returningRequestIds = new Set(returningLegs.map((l) => l.requestId));
     // SQL already checked the PLANNED windows overlap; trim each clash to the
     // actual absence (early Back at Office) and drop clashes that no longer
     // reach the new window at all — same "Back at Office" exemption the
@@ -1281,7 +1293,17 @@ export class CarsService {
       })
       .filter((c) => c.endDate > start)
       .filter((c) => c.assignment?.releasedAt == null)
-      .map(({ assignment: _assignment, request, ...rest }) => ({ ...rest, request: { docNumber: request?.docNumber } }));
+      .filter((c) => !returningRequestIds.has(c.requestId))
+      .map(({ assignment: _assignment, request, requestId: _requestId, ...rest }) => ({ ...rest, request: { docNumber: request?.docNumber } }));
+    const returningConflicts = returningLegs.map((leg) => ({
+      requestId: leg.requestId,
+      startDate: leg.departedAt ?? leg.assignedAt ?? new Date(),
+      endDate: null,
+      openEnded: true,
+      request: {
+        docNumber: `↩ ${leg.request?.docNumber ?? 'Old trip'}${leg.vehicle?.vehicleNo ? ` (${leg.vehicle.vehicleNo})` : ''} — old vehicle returning to office`,
+      },
+    }));
     // blocked windows are surfaced as their own list so the form can name the
     // car + reason ("🛠 Service") instead of pretending it is a booking
     const blockedWindows = blocked.map((u) => ({
@@ -1291,7 +1313,7 @@ export class CarsService {
       reason: u.reason || 'Unavailable',
     }));
     // the form's "likely free from ~" hint uses the same buffer as the fleet card
-    return { conflicts: trimmed, blockedWindows, bufferMinutes: await this.bufferMinutes() };
+    return { conflicts: [...returningConflicts, ...trimmed], blockedWindows, bufferMinutes: await this.bufferMinutes() };
   }
 
   /**
