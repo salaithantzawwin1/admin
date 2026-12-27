@@ -2182,6 +2182,31 @@ const { pruneOrphanSharedGroups, renormalizeVehicleStatuses } = require('../src/
     assert.strictEqual(carReq.tripLog[0].by, 'the requester (Telegram)');
   });
 
+  await test('findByRequest(): Share Trip Ack reaches CarPanel tripLog (CAR_SHARED_LIVE_TRIP_ACKNOWLEDGED)', async () => {
+    const at = new Date('2026-12-27T11:00:45.000Z');
+    const prismaShareAck: any = {
+      carRequest: { findUnique: async () => ({ requestId: 'r1', sharedTripId: 'g1', vehicle: null, driver: { name: 'U Test Driver' }, assignment: null }), findFirst: async () => null },
+      userRole: { findFirst: async () => null },
+      requestDocument: { findUnique: async () => ({ requesterId: 'u1' }), findMany: async () => [] },
+      auditLog: {
+        findMany: async (args: any) => {
+          const allow = args?.where?.action?.in ?? [];
+          assert.ok(allow.includes('CAR_SHARED_LIVE_TRIP_ACKNOWLEDGED'), 'the tripLog audit query allowlist includes the Share Ack action');
+          return [
+            { action: 'CAR_SHARED_LIVE_TRIP_ACKNOWLEDGED', username: 'driver-telegram', createdAt: at, newValue: { assignmentId: 'aA', docNumber: 'CAR-A', messageIds: [1151], sharedTripDocs: ['CAR-A', 'CAR-B'] } },
+          ];
+        },
+      },
+    };
+    const perms = { forUser: async () => ['cars.assign'], userHas: async () => true };
+    const svcShareAck: any = new CarsService(prismaShareAck, perms as any, {} as any, {} as any, {} as any, {} as any);
+    const carShareAck = await svcShareAck.findByRequest('r1', { userId: 'u1', username: 'employee1' });
+    assert.strictEqual(carShareAck.tripLog.length, 1, 'the Share Ack row is shown in the CarPanel tripLog');
+    assert.strictEqual(carShareAck.tripLog[0].action, 'CAR_SHARED_LIVE_TRIP_ACKNOWLEDGED');
+    assert.strictEqual(carShareAck.tripLog[0].by, 'U Test Driver (Telegram)', 'driver-telegram is renamed to the driver, not shown raw');
+    assert.strictEqual(new Date(carShareAck.tripLog[0].at).getTime(), at.getTime(), 'the Ack time is carried');
+  });
+
   await test('managerAckUserIds(): a MANAGEMENT manager of the requester department may ack', async () => {
     let call = 0;
     const prismaMA: any = {
