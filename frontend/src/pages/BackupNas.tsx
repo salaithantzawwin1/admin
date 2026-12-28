@@ -96,6 +96,13 @@ interface BackupHistoryRow {
   archive_sha256?: string | null;
 }
 
+const HISTORY_PAGE_SIZE = 20;
+
+interface BackupHistoryPageResponse {
+  items: BackupHistoryRow[];
+  total: number;
+}
+
 interface ConfigDraft {
   enabled: boolean;
   share_path: string;
@@ -468,6 +475,10 @@ export default function BackupNas() {
   const [historyStatus, setHistoryStatus] = useState<'all' | 'success' | 'partial' | 'failed'>('all');
   const [historyQuery, setHistoryQuery] = useState('');
   const [expandedHistoryKey, setExpandedHistoryKey] = useState<string | null>(null);
+  const [historyTotal, setHistoryTotal] = useState(0);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
+  const historyReqRef = useRef(0);
 
   const runPollRef = useRef<number | null>(null);
   const ctrlSRef = useRef<() => void>(() => {});
@@ -564,25 +575,47 @@ export default function BackupNas() {
   }, []);
 
   async function loadHistory(showSkeleton: boolean) {
+    const reqId = ++historyReqRef.current;
     if (showSkeleton) setHistoryLoading(true);
     setHistoryError('');
     try {
-      const rows = await api<BackupHistoryRow[]>('/backup/history');
-      setHistory(Array.isArray(rows) ? rows : []);
+      const params = new URLSearchParams({
+        page: String(historyPage),
+        pageSize: String(HISTORY_PAGE_SIZE),
+      });
+      if (historyType !== 'all') params.set('type', historyType);
+      if (historyStatus !== 'all') params.set('status', historyStatus);
+      const q = historyQuery.trim();
+      if (q) params.set('q', q);
+      const res = await api<BackupHistoryPageResponse>(`/backup/history?${params.toString()}`);
+      if (reqId !== historyReqRef.current) return;
+      const items = Array.isArray(res.items) ? res.items : [];
+      const total = typeof res.total === 'number' ? res.total : items.length;
+      setHistory(items);
+      setHistoryTotal(total);
+      const pageCount = Math.max(1, Math.ceil(total / HISTORY_PAGE_SIZE));
+      if (historyPage > pageCount) setHistoryPage(pageCount);
     } catch (e) {
+      if (reqId !== historyReqRef.current) return;
       setHistoryError(errorText(e));
     } finally {
-      if (showSkeleton) setHistoryLoading(false);
+      if (showSkeleton && reqId === historyReqRef.current) setHistoryLoading(false);
     }
   }
 
   useEffect(() => {
     if (tab !== 'history') return;
-    void loadHistory(true);
+    const debounce = window.setTimeout(
+      () => void loadHistory(true),
+      historyQuery.trim() ? 250 : 0,
+    );
     const timer = window.setInterval(() => void loadHistory(false), 10000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearTimeout(debounce);
+      window.clearInterval(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab]);
+  }, [tab, historyPage, historyType, historyStatus, historyQuery, historyRefreshKey]);
 
   async function refreshLiveConfig(nasPatch?: Partial<BackupNasStatus>) {
     if (nasPatch) {
@@ -684,11 +717,15 @@ export default function BackupNas() {
       busy = true;
       attempts += 1;
       try {
-        const rows = await api<BackupHistoryRow[]>('/backup/history');
-        setHistory(rows);
+        const res = await api<BackupHistoryPageResponse>(
+          `/backup/history?page=1&pageSize=${HISTORY_PAGE_SIZE}`,
+        );
+        const rows = Array.isArray(res.items) ? res.items : [];
         const match = rows.find((r) => r.started_at && Date.parse(r.started_at) >= queuedAtMs - 2000);
         if (match) {
           stopRunPolling();
+          setHistoryPage(1);
+          setHistoryRefreshKey((n) => n + 1);
           const localOk = match.local_status === 'success';
           const nasFailed = match.nas_status === 'failed';
           const msg = localOk
@@ -933,32 +970,12 @@ export default function BackupNas() {
       : 'bg-red-500';
   const formDisabled = !canWrite || saving;
 
-  const normalizedHistoryQuery = historyQuery.trim().toLowerCase();
-  const visibleHistory = history.filter((row) => {
-    if (historyType !== 'all' && row.type !== historyType) return false;
-    if (historyStatus !== 'all' && overallStatus(row).label.toLowerCase() !== historyStatus) {
-      return false;
-    }
-    if (!normalizedHistoryQuery) return true;
-    return [
-      row.id,
-      row.filename,
-      row.archive_sha256,
-      row.type,
-      row.content,
-      row.local_status,
-      row.nas_status,
-      overallStatus(row).label,
-      row.error,
-      row.started_at ? fmtDateTime(row.started_at) : '',
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase()
-      .includes(normalizedHistoryQuery);
-  });
   const historyFilterActive =
     historyType !== 'all' || historyStatus !== 'all' || historyQuery.trim() !== '';
+  const historyPageCount = Math.max(1, Math.ceil(historyTotal / HISTORY_PAGE_SIZE));
+  const historyRangeStart =
+    historyTotal === 0 ? 0 : (historyPage - 1) * HISTORY_PAGE_SIZE + 1;
+  const historyRangeEnd = Math.min(historyTotal, historyPage * HISTORY_PAGE_SIZE);
 
   return (
     <div className="max-w-6xl">
@@ -1494,8 +1511,7 @@ export default function BackupNas() {
             <div>
               <h2 className="font-semibold text-gray-800">Recent Backups</h2>
               <p className="text-sm text-gray-500">
-                Last 20 backup runs (local + NAS)
-                {history.length > 0 ? ` · Showing ${visibleHistory.length} of ${history.length}` : ''}
+                All backup runs (local + NAS)
               </p>
             </div>
             <Button variant="ghost" onClick={() => void loadHistory(true)} disabled={historyLoading}>
@@ -1523,13 +1539,21 @@ export default function BackupNas() {
               placeholder="Search filename, type, status, error, hash…"
               aria-label="Search backup runs"
               value={historyQuery}
-              onChange={(e) => setHistoryQuery(e.target.value)}
+              onChange={(e) => {
+                setHistoryQuery(e.target.value);
+                setHistoryPage(1);
+                setExpandedHistoryKey(null);
+              }}
             />
             <Select
               id="history-filter-type"
               aria-label="Filter by backup type"
               value={historyType}
-              onChange={(e) => setHistoryType(e.target.value as typeof historyType)}
+              onChange={(e) => {
+                setHistoryType(e.target.value as typeof historyType);
+                setHistoryPage(1);
+                setExpandedHistoryKey(null);
+              }}
             >
               <option value="all">All types</option>
               <option value="daily">Daily</option>
@@ -1540,7 +1564,11 @@ export default function BackupNas() {
               id="history-filter-status"
               aria-label="Filter by status"
               value={historyStatus}
-              onChange={(e) => setHistoryStatus(e.target.value as typeof historyStatus)}
+              onChange={(e) => {
+                setHistoryStatus(e.target.value as typeof historyStatus);
+                setHistoryPage(1);
+                setExpandedHistoryKey(null);
+              }}
             >
               <option value="all">All statuses</option>
               <option value="success">Success</option>
@@ -1553,6 +1581,7 @@ export default function BackupNas() {
                 setHistoryType('all');
                 setHistoryStatus('all');
                 setHistoryQuery('');
+                setHistoryPage(1);
                 setExpandedHistoryKey(null);
               }}
               disabled={!historyFilterActive}
@@ -1600,17 +1629,17 @@ export default function BackupNas() {
             ) : history.length === 0 ? (
               <tr>
                 <td colSpan={9}>
-                  <Empty label="No backup runs yet." />
-                </td>
-              </tr>
-            ) : visibleHistory.length === 0 ? (
-              <tr>
-                <td colSpan={9}>
-                  <Empty label="No backup runs match these filters." />
+                  <Empty
+                    label={
+                      historyFilterActive
+                        ? 'No backup runs match these filters.'
+                        : 'No backup runs yet.'
+                    }
+                  />
                 </td>
               </tr>
             ) : (
-              visibleHistory.map((row) => {
+              history.map((row) => {
                 const key = row.id ?? `${row.started_at}-${row.type}`;
                 const type = typeBadge(row.type);
                 const content = contentBadge(row.content);
@@ -1727,6 +1756,39 @@ export default function BackupNas() {
               })
             )}
           </Table>
+
+          {historyTotal > 0 && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-3">
+              <p className="text-sm text-gray-500" role="status">
+                Showing {historyRangeStart}–{historyRangeEnd} of {historyTotal}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="ghost"
+                  disabled={historyPage <= 1 || historyLoading}
+                  onClick={() => {
+                    setExpandedHistoryKey(null);
+                    setHistoryPage((p) => Math.max(1, p - 1));
+                  }}
+                >
+                  Previous
+                </Button>
+                <span className="text-sm text-gray-600">
+                  Page {historyPage} of {historyPageCount}
+                </span>
+                <Button
+                  variant="ghost"
+                  disabled={historyPage >= historyPageCount || historyLoading}
+                  onClick={() => {
+                    setExpandedHistoryKey(null);
+                    setHistoryPage((p) => p + 1);
+                  }}
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
+          )}
         </>
       )}
 

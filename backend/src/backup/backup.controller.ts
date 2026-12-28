@@ -5,6 +5,7 @@ import {
   HttpCode,
   Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -71,9 +72,38 @@ export class BackupController {
     return this.backup.updateSchedule(dto, actorFrom(req));
   }
 
-  /** Last 20 runs, newest first, with split deleted counters and error. */
+  /**
+   * Newest runs first, with split deleted counters and error.
+   * Without query parameters this keeps the legacy last-20 array. With any of
+   * page / pageSize / type / status / q it returns one page
+   * { items, total, page, pageSize }; filters run before pagination.
+   */
   @Get('history')
-  getHistory() {
+  getHistory(
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('type') type?: string,
+    @Query('status') status?: string,
+    @Query('q') q?: string,
+  ) {
+    if (
+      page !== undefined ||
+      pageSize !== undefined ||
+      type !== undefined ||
+      status !== undefined ||
+      q !== undefined
+    ) {
+      const kind = type === 'daily' || type === 'weekly' || type === 'manual' ? type : undefined;
+      const overall =
+        status === 'success' || status === 'partial' || status === 'failed' ? status : undefined;
+      return this.backup.getHistoryPage({
+        page: Number(page) || 1,
+        pageSize: Number(pageSize) || 20,
+        type: kind,
+        status: overall,
+        q: q?.trim() || undefined,
+      });
+    }
     return this.backup.getHistory();
   }
 

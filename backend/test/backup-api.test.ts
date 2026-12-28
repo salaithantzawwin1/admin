@@ -535,6 +535,103 @@ test('GET /history returns [] when runs.jsonl is missing', () => {
   assert.deepStrictEqual(ctl.getHistory(), []);
 });
 
+test('GET /history paginated returns an empty page when runs.jsonl is missing', () => {
+  const { ctl, svc } = setup();
+  assert.deepStrictEqual(svc.getHistoryPage({ page: 1, pageSize: 20 }), {
+    items: [],
+    total: 0,
+    page: 1,
+    pageSize: 20,
+  });
+  assert.deepStrictEqual(ctl.getHistory('1', '20'), {
+    items: [],
+    total: 0,
+    page: 1,
+    pageSize: 20,
+  });
+});
+
+test('GET /history paginates all runs newest first and filters before paging', () => {
+  const { workDir, ctl, svc } = setup();
+  seedConfig(workDir);
+  const lines: string[] = [];
+  for (let i = 1; i <= 45; i++) {
+    lines.push(
+      JSON.stringify({
+        id: `run-${i}`,
+        started_at: `2026-12-28T02:${String(i % 60).padStart(2, '0')}:00+06:30`,
+        type: i % 7 === 0 ? 'weekly' : 'daily',
+        content: i % 7 === 0 ? 'database+code' : 'database',
+        local_status: 'success',
+        nas_status: i % 5 === 0 ? 'failed' : 'success',
+        size_bytes: i * 1000,
+        deleted_old_files: 0,
+        filename: `ams-db-daily-2026${String(i).padStart(4, '0')}.tar.gz`,
+        archive_sha256: `hash-${i}`,
+      }),
+    );
+  }
+  fs.writeFileSync(path.join(workDir, 'runs.jsonl'), `${lines.join('\n')}\n`, { mode: 0o600 });
+
+  const page1 = svc.getHistoryPage({ page: 1, pageSize: 20 });
+  assert.strictEqual(page1.total, 45);
+  assert.strictEqual(page1.page, 1);
+  assert.strictEqual(page1.pageSize, 20);
+  assert.strictEqual(page1.items.length, 20);
+  assert.strictEqual(page1.items[0].id, 'run-45');
+  assert.strictEqual(page1.items[19].id, 'run-26');
+
+  const page2 = svc.getHistoryPage({ page: 2, pageSize: 20 });
+  assert.strictEqual(page2.items.length, 20);
+  assert.strictEqual(page2.items[0].id, 'run-25');
+  assert.strictEqual(page2.items[19].id, 'run-6');
+
+  const page3 = svc.getHistoryPage({ page: 3, pageSize: 20 });
+  assert.strictEqual(page3.total, 45);
+  assert.strictEqual(page3.items.length, 5);
+  assert.strictEqual(page3.items[0].id, 'run-5');
+  assert.strictEqual(page3.items[4].id, 'run-1');
+
+  const page4 = svc.getHistoryPage({ page: 4, pageSize: 20 });
+  assert.strictEqual(page4.items.length, 0);
+  assert.strictEqual(page4.total, 45);
+
+  const weekly = svc.getHistoryPage({ page: 1, pageSize: 2, type: 'weekly' });
+  assert.strictEqual(weekly.total, 6);
+  assert.strictEqual(weekly.items.length, 2);
+  assert.strictEqual(weekly.items[0].id, 'run-42');
+  assert.strictEqual(weekly.items[1].id, 'run-35');
+
+  const partial = svc.getHistoryPage({ page: 1, pageSize: 50, status: 'partial' });
+  assert.strictEqual(partial.total, 9);
+  assert.ok(
+    partial.items.every((row: any) => row.local_status === 'success' && row.nas_status === 'failed'),
+  );
+
+  const searched = svc.getHistoryPage({ page: 1, pageSize: 20, q: 'hash-44' });
+  assert.strictEqual(searched.total, 1);
+  assert.strictEqual(searched.items[0].id, 'run-44');
+
+  const dateSearched = svc.getHistoryPage({ page: 1, pageSize: 20, q: '28 Dec 2026' });
+  assert.strictEqual(dateSearched.total, 45);
+
+  const legacy = ctl.getHistory();
+  assert.ok(Array.isArray(legacy));
+  assert.strictEqual(legacy.length, 20);
+  assert.strictEqual(legacy[0].id, 'run-45');
+
+  const ctlPage = ctl.getHistory('2', '20');
+  assert.strictEqual(ctlPage.total, 45);
+  assert.strictEqual(ctlPage.items[0].id, 'run-25');
+
+  const ctlCapped = ctl.getHistory('1', '9999', 'weekly', 'all', '');
+  assert.strictEqual(ctlCapped.pageSize, 100);
+  assert.strictEqual(ctlCapped.total, 6);
+
+  const ctlLegacy = ctl.getHistory();
+  assert.ok(Array.isArray(ctlLegacy));
+});
+
 // ---------------------------------------------------------------- reset
 
 test('POST /reset restores defaults, clears NAS credentials, keeps presets and audits safely', async () => {

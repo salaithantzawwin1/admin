@@ -34,6 +34,43 @@ const REQUIRED_HISTORY_KEYS = [
   'size_bytes',
   'deleted_old_files',
 ] as const;
+const HISTORY_PAGE_DEFAULT_SIZE = 20;
+const HISTORY_PAGE_MAX_SIZE = 100;
+const HISTORY_TIME_FORMAT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Yangon',
+  dateStyle: 'medium',
+  timeStyle: 'medium',
+});
+
+export interface BackupHistoryPageQuery {
+  page: number;
+  pageSize: number;
+  type?: string;
+  status?: string;
+  q?: string;
+}
+
+export interface BackupHistoryPage {
+  items: Record<string, any>[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+function historyOverallStatus(row: Record<string, any>): 'success' | 'partial' | 'failed' {
+  if (row.local_status !== 'success') return 'failed';
+  if (row.nas_status === 'success' || row.nas_status === 'disabled' || row.nas_status === 'skipped') {
+    return 'success';
+  }
+  return 'partial';
+}
+
+/** Same Yangon date+time text the UI shows, for history search. */
+function historyTimestampText(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : HISTORY_TIME_FORMAT.format(date);
+}
 
 export interface BackupActor {
   userId?: string;
@@ -866,7 +903,7 @@ export class BackupService {
     }
   }
 
-  getHistory(): Record<string, any>[] {
+  private readHistoryRows(): Record<string, any>[] {
     try {
       let text: string;
       try {
@@ -916,10 +953,9 @@ export class BackupService {
         }
         rows.push(item);
       }
-      const last = rows.slice(-20);
-      last.reverse();
+      rows.reverse();
       // Keep the exact required key order first, then optional keys.
-      return last.map((item) => {
+      return rows.map((item) => {
         const out: Record<string, any> = {};
         for (const key of REQUIRED_HISTORY_KEYS) out[key] = item[key];
         for (const key of ['deleted_old_local', 'deleted_old_nas', 'error', 'filename', 'finished_at', 'archive_sha256']) {
@@ -930,6 +966,49 @@ export class BackupService {
     } catch (err) {
       throw this.toHttpError(err);
     }
+  }
+
+  /** Legacy response: newest 20 runs as a plain array. */
+  getHistory(): Record<string, any>[] {
+    return this.readHistoryRows().slice(0, HISTORY_PAGE_DEFAULT_SIZE);
+  }
+
+  /** One page of history, newest first; filters run before pagination. */
+  getHistoryPage(query: BackupHistoryPageQuery): BackupHistoryPage {
+    const page = Math.max(1, Math.floor(Number(query.page) || 1));
+    const pageSize = Math.min(
+      HISTORY_PAGE_MAX_SIZE,
+      Math.max(1, Math.floor(Number(query.pageSize) || HISTORY_PAGE_DEFAULT_SIZE)),
+    );
+    const type = query.type && query.type !== 'all' ? query.type : undefined;
+    const status = query.status && query.status !== 'all' ? query.status : undefined;
+    let rows = this.readHistoryRows();
+    if (type) rows = rows.filter((row) => row.type === type);
+    if (status) rows = rows.filter((row) => historyOverallStatus(row) === status);
+    const q = query.q?.trim().toLowerCase();
+    if (q) {
+      rows = rows.filter((row) =>
+        [
+          row.id,
+          row.filename,
+          row.archive_sha256,
+          row.type,
+          row.content,
+          row.local_status,
+          row.nas_status,
+          historyOverallStatus(row),
+          row.error,
+          historyTimestampText(row.started_at),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+          .includes(q),
+      );
+    }
+    const total = rows.length;
+    const start = (page - 1) * pageSize;
+    return { items: rows.slice(start, start + pageSize), total, page, pageSize };
   }
 
   // ---------- queue (shared with scripts/server/backup-job.py) ----------
