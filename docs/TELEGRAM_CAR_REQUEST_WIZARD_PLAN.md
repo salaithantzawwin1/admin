@@ -1,7 +1,7 @@
 # Telegram Car Request Wizard UX + Auto Clean Plan
 
-**Status:** Plan only — no code change, no deploy  
-**Date:** 2026-12-28  
+**Status:** Planning + Review complete; implementation/testing/deploy not started  
+**Date:** 2026-12-28 (Code vs Plan audit + Implementation Progress)  
 **Scope:** Telegram `/car` → `အသစ်တောင်းခံမယ်` (New Car Request) card flow နှင့် မပြီးဆုံးသော form card များကို အချိန်သတ်မှတ် auto clean လုပ်ခြင်း  
 **Unchanged:** `ရုံးချုပ်ပြန်` return flow၊ chooser card၊ destination/pickup ကို chat text ဖြင့် ရေးပို့သော လက်ရှိနည်းလမ်း၊ Production `:80` နှင့် legacy cron (ဤ Plan တွင် မထိ)။
 
@@ -46,17 +46,17 @@
    - `Submit` (`wfa:carsubmit`) + `Cancel` (`wfa:carcancel`) — အမြဲပေါ်သည်။
    - **End Time ရွေးသည့် button မရှိပါ။** Simple form တွင် `timeSlot` မသတ်မှတ်သဖြင့် Submit လုပ်ချိန် Company Time Table / 17:00 default ကို သုံးသည်; `CUSTOM_HOURS` ဖြစ်မှသာ `end` လိုအပ်သည်။
 4. Text handler `handleCarText()` သည် Destination, Pickup, `Field: value`, ရက်စွဲ/အချိန် shorthand များကို လက်ခံသည်။ Destination/Pickup ကို chat မှာ ရေးပို့သည့် လက်ရှိနည်းလမ်းသည် ဤနေရာတွင် အလုပ်လုပ်နေသည်။
-5. `sendRawCard()` သည် chat တစ်ခုလျှင် card message တစ်ခု (`carCardMessages`) ကို edit-in-place လုပ်သည်; stale tap guard (`isStaleCard`) ရှိသည်။
+5. `sendRawCard()` သည် chat တစ်ခုလျှင် card message တစ်ခု (`carCardMessages`) ကို edit-in-place လုပ်သည်; `handleAction()` ထဲတွင် `CAR_FORM_ACTIONS` နှင့် `carCardMessages` ကို သုံးသည့် inline stale-card guard ရှိသည် (သီးသန့် `isStaleCard` function မရှိပါ)။
 6. `actCarSubmit()` သည် workflow pre-flight, `createCarRequest()`, `workflow.submit()` ကို လုပ်ပြီး tracked card ကို success card (Open in AMS row သာ) အဖြစ် edit လုပ်ပြီး `carCardMessages` မှ ဖယ်သည်။
 7. `actCarCancel()` သည် tracked card ကို cancelled notice (`keyboard: none`) အဖြစ် edit လုပ်ပြီး memory မှ ဖယ်သည်။
 
 ### 2.3 Auto clean အတွက် လက်ရှိ အားနည်းချက်များ
-- `CAR_TTL_MS = 15 * 60 * 1000` သည် **memory draft** ကိုသာ သက်တမ်းကုန်စေသည်။ `liveCarDraft()` က map ထဲမှ ဖျက်လိုက်သည်; Telegram chat ထဲရှိ card message နှင့် buttons များကို မထိပါ။
-- `sweepCarDrafts()` သည် memory ထဲမှ expired draft များကိုသာ ဖျက်သည် — Bot API ကို မခေါ်ပါ။
-- Expired draft ကို text ပို့သည့်အခါ `handleCarText()` သည် notice အသစ်တစ်ခု ပို့ပြီး `carCardMessages` ကိုဖျက်သည်; **အဟောင်း card သည် buttons များနှင့် chat ထဲတွင် ကျန်နေသည်**။
+- `CAR_TTL_MS = 15 * 60 * 1000` သည် **memory draft** ကိုသာ သက်တမ်းကုန်စေသည်။ Button tap / `liveCarDraft()` expiry တွင် map ထဲမှ draft နှင့် `carCardMessages` ကို ဖျက်လိုက်ပြီး `carToastExpired` သာ ပြန်ပို့သည်; **Telegram chat ထဲရှိ card နှင့် buttons များကို မပြင်ဘဲ ထားသည်**။
+- `sweepCarDrafts()` သည် memory ထဲမှ expired draft များကိုသာ ဖျက်သည် — Bot API ကို မခေါ်ပါ။ `carCardMessages` tracked id ကိုလည်း edit/delete မလုပ်ပါ။
+- Expired draft ကို **text** ပို့သည့်အခါ `handleCarText()` သည် `sendRawCard(..., keyboard:'none')` ဖြင့် tracked card ကို expired notice အဖြစ် in-place edit လုပ်ပြီး keyboard ဖျက်သည်; ထို့နောက် `carCardMessages` ကိုဖျက်သည်။ သို့သော် ဤ path သည် tracked card တစ်ခုတည်းကိုသာ ရှင်းနိုင်သည်; အခြား/အဟောင်း untracked card များနှင့် button expiry path များတွင် buttons များ ဆက်ကျန်နိုင်သည်။
 - `/car` အသစ်ထပ်ပို့လျှင် `carCardMessages` ကို အသစ်လှဲသည်; ယခင် abandoned card ၏ message id ကို မေ့သွားသဖြင့် နောက်ပိုင်း clean လုပ်ရန် မသိရှိတော့ပါ။
 - Bot restart ဖြစ်လျှင် `pendingCarRequests` နှင့် `carCardMessages` (in-memory) ပျောက်သွားသည်; chat ထဲရှိ card များကို ပြန် clean လုပ်နိုင်မည့် tracking မရှိပါ။
-- Submit/Cancel မလုပ်ဘဲ ထားခဲ့သော card များ အချိန်မရွေး chat ထဲတွင် active buttons များနှင့် ကျန်နေနိုင်သည်။
+- Submit/Cancel မလုပ်ဘဲ ထားခဲ့သော card များ အချိန်မရွေး chat ထဲတွင် active buttons များနှင့် ကျန်နေနိုင်သည်; auto clean sweep အလုပ်မရှိသေးပါ။
 
 ---
 
@@ -101,9 +101,11 @@ type CarWizardStep = 'DATE' | 'START' | 'END' | 'PASSENGER' | 'READY';
 [Tue 30/12]   [Wed 31/12] ...
 [❌ Cancel]
 ```
+- Date Card ဆိုသည်မှာ ဤ in-place card ၏ inline button row ဖြစ်သည်; Date တစ်ခုလျှင် message အသစ်မပို့ပါ။
 - ရွေးရန် Date အားလုံး (`weekDaysStatic` — ယနေ့ + နောက် 6 ရက်) ကိုသာ ပြမည်။
+- **Start/End slot မရှိတော့သော ရက်ကို မပြပါ** — ဥပမာ ယနေ့ 15:30 ကျော်ပြီး Start slot မရှိတော့လျှင် Today ကို ဖယ်ပြီး Tomorrow မှ စပြမည် (မဟုတ်ရင် ရွေးလိုက်တဲ့အခါ Start button လုံးဝမရှိဘဲ ပိတ်နေမည်)။
 - Start / End / Passenger / Submit မပြပါ။
-- Date တစ်ခုနှိပ်လိုက်လျှင် `dateYmd` သတ်မှတ်ပြီး `START` stage သို့ ရွှေ့မည်။
+- Date တစ်ခုနှိပ်လိုက်လျှင် `dateYmd` သတ်မှတ်ပြီး `START` stage သို့ ရွှေ့မည်။ Date list ကို tap ချိန်တွင် `weekDaysStatic(Date.now())` ဖြင့် ပြန်စစ်မည်; ရက်လွန်သွားသော button ဖြစ်လျှင် `carToastBadDay` ပြ၍ card ကို ပြန် render မည်။
 
 **Stage 2 — START**
 ```
@@ -129,7 +131,8 @@ type CarWizardStep = 'DATE' | 'START' | 'END' | 'PASSENGER' | 'READY';
 [↩️ Undo] [❌ Cancel]
 ```
 - End slots: Start ထက် နောက်ကျရမည်; 30-min အဆင့်ဖြင့် ရုံးချိန်နောက်ဆုံး **17:30** အထိ ပြမည် (`dayEndTimeSlotsStatic()` အသစ်)။ အတိတ်/ Start ထက်စောသော အချိန် မပြပါ။
-- Start ကို 17:30 ရွေးလို့မရအောင် Start choices ကို End option ရှိသည့်အချိန်အထိသာ ပြမည် (ဥပမာ 17:00 အထိ; End 17:30)။
+- End button များကို 4 ခုစီ တစ်တန်းနှင့် ပြမည်; ရွေးရလွယ်စေရန် ထိပ်တွင် အမြန်ရွေးချယ်စရာ `[+1h] [+2h] [5:00 PM] [5:30 PM]` ကဲ့သို့ preset row (လိုအပ်လျှင်) ထည့်နိုင်သည်။ Preset များသည်လည်း Start ထက် နောက်ကျပြီး 17:30 မကျော်ရ။
+- Start ကို 17:30 သို့မဟုတ် End option မရှိသည့်အချိန် မရွေးနိုင်အောင် Start choices ကို End option ရှိသည့်အချိန်အထိသာ ပြမည် (ဥပမာ 17:00 အထိ; End 17:30)။
 - End မရွေးရသေးလျှင် Passenger / Submit မပြပါ။
 
 **Stage 4 — PASSENGER**
@@ -168,6 +171,7 @@ type CarWizardStep = 'DATE' | 'START' | 'END' | 'PASSENGER' | 'READY';
   - `passengers` = ရွေးထားသော 1–4 (သို့ text မှ 1–60)
   - `destination`, `pickupLocation`, `purpose`, `description` = လက်ရှိ `createCarRequest()` mapping အတိုင်း။
 - `startDate < endDate`, past time မဟုတ်ခြင်း, 17:30 ကျော်ခြင်း စသည့် validation ကို လက်ရှိ `actCarSubmit` စည်းမျဉ်းအတိုင်း ထိန်းသိမ်းသည်။
+- Form ဖွင့်ထားစဉ် အချိန်ကုန်သွား၍ Start/End က past ဖြစ်သွားလျှင် Submit သည် error ပြမည်; user ကို Undo ဖြင့် Start/Date ပြန်ရွေးစေမည် (တိတ်ဆိတ်စွာ auto-shift မလုပ်ပါ)။ Validation error ပြသည့်အခါ ပြဿနာရှိသော အဆင့်ကို ရှင်းပြပြီး Undo ကို ဆက်ပေးထားမည်။
 - Workflow pre-flight, `create → submit`, retry, double-tap guard (`submitting`), `createdId` reuse ကို မပြောင်းပါ။
 - Return flow (`ရုံးချုပ်ပြန်`) သည် လက်ရှိ compact card / shorthand flow အတိုင်း ဆက်ထားမည်; ဤ Plan တွင် return flow UI ကို မပြောင်းပါ။
 
@@ -175,6 +179,8 @@ type CarWizardStep = 'DATE' | 'START' | 'END' | 'PASSENGER' | 'READY';
 - `Destination`, `Pickup`, `Purpose`, `Notes` နှင့် `Field: value` aliases များကို လက်ရှိ `CAR_FIELDS` အတိုင်း ဆက်လက်လက်ခံသည်။
 - လက်ရှိ text shorthand (`5/10 09:00`, `3:30 PM / 2 / Fortune Office`, `ပြန်မယ်`) ကိုလည်း မဖျက်ပါ။ Text မှ Date/Start/End/Pax ဖြည့်လျှင် wizard state ကို ထိုတန်ဖိုးများနှင့် sync လုပ်ပြီး သင့်လျော်သော stage သို့ ရွှေ့မည်။
 - Test များတွင် အသုံးပြုနေသော text flow များ မကျိုးစေရန် စစ်ဆေးမည်။
+- **Flow branching:** `wfa:carday`, `wfa:carquick`, `wfa:carpax` ကို New wizard နှင့် Return (`draft.returnTrip === 1`) နှစ်ခုလုံး သုံးသည်။ `returnTrip === 1` ဖြစ်လျှင် လက်ရှိ return behavior ကို လုံးဝ မပြောင်းဘဲ ခွဲထုတ်ရမည်။ New wizard အတွက် callback အသစ် `wfa:carundo`, `wfa:carend` ကို `CAR_FORM_ACTIONS` နှင့် `handleAction()` routing ထဲ ထည့်ရမည်။
+- Text မှ Date/Start/End/Pax ဖြည့်လျှင် ထို wizard တန်ဖိုးများကိုလည်း Undo history ထဲ ထည့်မည် (Destination/Pickup text မပါ)။
 
 ---
 
@@ -188,10 +194,11 @@ type CarWizardStep = 'DATE' | 'START' | 'END' | 'PASSENGER' | 'READY';
   - Passenger stage တွင် Undo → End ဖျက် → End choices ပြန်ပေါ် (Date/Start ဆက်ထားသည်)။
   - Ready stage တွင် Undo → Passenger ဖျက် → Passenger choices ပြန်ပေါ် (Submit ပျောက်)။
 - ထို့ကြောင့် Date မှားရွေးလျှင် Undo တစ်ချက်နှိပ်ရုံဖြင့် Date list ပြန်ရသည်။ အဆင့်များစွာ နောက်ပြန်လိုလျှင် Undo ကို ဆက်နှိပ်နိုင်သည်။
-- Undo ဖျက်သည်မှာ **button selections (Date/Start/End/Passenger)** ကိုသာ ဖြစ်သည်။ Chat မှာ ရေးထားသော Destination/Pickup text ကို မဖျက်ပါ; မှားလျှင် `Destination: ...` / `Pickup: ...` ဟု လက်ရှိ code အတိုင်း ပြန်ရေးနိုင်သည်။
+- Undo ဖျက်သည်မှာ **wizard selections (Date/Start/End/Passenger)** ကိုသာ ဖြစ်သည် — button နှိပ်၍ ဖြစ်စေ၊ text ဖြင့် ဖြည့်၍ ဖြစ်စေ ထို selections များ Undo history ထဲ ပါမည်။ Chat မှာ ရေးထားသော Destination/Pickup text ကို မဖျက်ပါ; မှားလျှင် `Destination: ...` / `Pickup: ...` ဟု လက်ရှိ code အတိုင်း ပြန်ရေးနိုင်သည်။
 - Undo history သည် wizard selections အတွက် လုံလောက်သည် (အများဆုံး 4 အဆင့်; memory ထဲတွင်သာ; TTL အတိုင်း ဖျက်သည်)။
 - Undo လုပ်နိုင်စရာ မရှိလျှင် button မပြပါ; stale tap ဖြစ်လျှင် toast `မပြင်စရာ မရှိတော့ပါ` ပြမည်။
 - `submitting` state တွင် Undo/Cancel/Submit ကို ပိတ်ထားမည် (double action ကာကွယ်ရန်)။
+- `/cancel` text နှင့် `wfa:carcancel` နှစ်ခုလုံးသည် tracked card ကို cancelled notice အဖြစ် edit လုပ်ပြီး DB row ကို `CANCELLED` + 5-min expiry သတ်မှတ်မည်။
 
 ### 4.2 Submit
 - **Passenger ရွေးပြီး Ready stage ရောက်မှသာ** `✅ Submit` (`wfa:carsubmit`) ပေါ်မည်။
@@ -212,7 +219,8 @@ type CarWizardStep = 'DATE' | 'START' | 'END' | 'PASSENGER' | 'READY';
 - **Default TTL: 30 မိနစ် inactivity** (နောက်ဆုံး valid interaction မှစ၍)။
   - လက်ရှိ memory TTL သည် 15 မိနစ်ဖြစ်သည်; Wizard တွင် Date → Start → End → Passenger လေးဆင့် ရွေးရသဖြင့် 30 မိနစ် ပိုသင့်လျော်သည်။
   - Config: `systemSetting` key `telegram.car_form_ttl_minutes` (default `30`; အကြံပြုအပိုင်းအခြား `5–120`)။ Code တွင် hardcode မလုပ်ဘဲ setting မရှိလျှင် 30 သုံးမည်။
-  - Memory draft TTL နှင့် auto clean TTL ကို တူညီသော setting မှ ယူမည်။
+  - **သတိထားရန်:** လက်ရှိ settings စနစ်တွင် key အသစ်ကို whitelist/UI/default ထဲ ထည့်ရန် လိုနိုင်သည်။ ထို wiring မလုပ်ရသေးလျှင် v1 တွင် constant `CAR_FORM_TTL_MS = 30 * 60 * 1000` ကို သုံးပြီး setting ကို နောက်မှ ထည့်နိုင်သည်။
+  - Memory draft TTL နှင့် auto clean TTL ကို တူညီသော setting/constant မှ ယူမည်။
 - **Cancel notice TTL: 5 မိနစ်** — cancelled notice သည် action မရှိသော်လည်း chat မရှုပ်စေရန် 5 မိနစ်အကြာ clean မည်။
 - Superseded old card (user `/car` အသစ်ထပ်ပို့သောအခါ ယခင် open card) ကို **ချက်ချင်း** clean မည်။
 
@@ -272,6 +280,8 @@ model TelegramCarFormCard {
 - Submit အောင်မြင်လျှင် `status = SUBMITTED`, `expiresAt = null`; Cancel လုပ်လျှင် `CANCELLED`, `expiresAt = now + 5 min`.
 - `/car` အသစ်တွင် ယခင် `OPEN` row များကို `SUPERSEDED` လုပ်ပြီး ချက်ချင်း clean မည်။
 - Backend restart ဖြစ်လျှင် startup sweep က expired row များကို chat ထဲမှ ရှာဖျက်နိုင်မည် (memory draft ပျောက်သော်လည်း card clean ဖြစ်မည်; user `/car` ပြန်ပို့ရမည်)။
+- **Startup orphan cleanup:** memory draft ပျောက်သွားသောကြောင့် boot ချိန်တွင် ရှိပြီးသား `OPEN` card အားလုံးကို `expiresAt = now` သို့မဟုတ် `SUPERSEDED` လုပ်ပြီး startup sweep တွင် ချက်ချင်း clean မည် (TTL 30 မိနစ်ထိ dead buttons မစောင့်ပါ)။
+- **Edit fallback message id:** `sendRawCard` သည် tracked card edit မရသဖြင့် message အသစ်ပို့လျှင် DB row ၏ `messageId` ကို အသစ်သို့ update လုပ်ပြီး row အဟောင်းကို `SUPERSEDED`/cleaned မှတ်မည်; မဟုတ်ရင် cleanup က message အဟောင်းကို ရှာ၍ မဖျက်နိုင်ပါ။
 - Draft state ကို DB သိမ်းမည် မဟုတ်ပါ (scope ထိန်းရန်); open draft ကို restart ဖြစ်လျှင် expired ဟု သတ်မှတ်ပြီး card clean လုပ်မည်။
 
 ---
@@ -280,12 +290,12 @@ model TelegramCarFormCard {
 
 | File | ပြောင်းလဲမည့်အရာ |
 |---|---|
-| `backend/src/cars/telegram-car-actions.service.ts` | Wizard state/stage, undo, `actCarNew` defaults ဖယ်, `actCarDay` stage advance, `actCarQuickTime` → Start/End slot handling, `actCarPax`, new `actCarUndo` (`wfa:carundo`), End slot callback (`wfa:carend:<ymm|hh:mm>`), stage-aware `renderCarCard`/`carKeyboard`, submit `CUSTOM_HOURS` mapping, card tracking table + sweep timer (startup + 60s), `/car` supersede old cards, cancel TTL, templates for stage prompts. |
+| `backend/src/cars/telegram-car-actions.service.ts` | Wizard state/stage, undo, `actCarNew` defaults ဖယ်, `actCarDay` stage advance, `actCarQuickTime` → Start/End slot handling, `actCarPax`, new `actCarUndo` (`wfa:carundo`), End slot callback (`wfa:carend:<ymd\|HH:MM>`), stage-aware `renderCarCard`/`carKeyboard`, submit `CUSTOM_HOURS` mapping, card tracking table + sweep timer (startup + 60s), `/car` supersede old cards, cancel TTL, templates for stage prompts။ **`CAR_FORM_ACTIONS` နှင့် `handleAction()` routing တွင် `carundo`, `carend` ထည့်ရမည်;** Return flow (`returnTrip === 1`) ကို မပြောင်းဘဲ branch ခွဲရမည်။ |
 | `backend/src/cars/telegram-car-form.util.ts` | `dayEndTimeSlotsStatic(ymd, startHhmm, nowMs)` ထည့် — Start ထက် နောက်ကျသော 30-min slots များ 17:30 အထိ; existing helpers မပျက်စေရ။ |
-| `backend/src/settings/driver-templates.ts` | New template keys (ဥပမာ `carWizardDatePrompt`, `carWizardStartPrompt`, `carWizardEndPrompt`, `carWizardPaxPrompt`, `carWizardReadyPrompt`, `carBtnUndo`, `carBtnEnd`, `carToastUndone`, `carToastNothingToUndo`, `carExpiredCleanText`)။ Default values + `DriverTemplates` type ထည့်; existing keys မဖျက်။ |
-| `backend/src/telegram/telegram.service.ts` | Callback router တွင် `wfa:carundo`, `wfa:carend` လွှဲပေးရန် စစ်ဆေး (လက်ရှိ `wfa:` routing အတိုင်း); `/car` command hook မပြောင်း။ |
+| `backend/src/settings/driver-templates.ts` | New template keys (ဥပမာ `carWizardDatePrompt`, `carWizardStartPrompt`, `carWizardEndPrompt`, `carWizardPaxPrompt`, `carWizardReadyPrompt`, `carBtnUndo`, `carBtnEnd`, `carToastUndone`, `carToastNothingToUndo`, `carExpiredCleanText`)။ Default values + `DriverTemplates` type ထည့်; existing keys မဖျက်။ **Code vs Plan စစ်ဆေးချက်:** `TelegramService.driverTemplates()` သည် `mergeLegacyRefusal()` ကို သုံးပြီး `DEFAULT_DRIVER_TEMPLATES` key အားလုံးကို default ဖြင့် ဖြည့်ပေးပြီးသားဖြစ်သဖြင့် key အသစ်များကို `DEFAULT_DRIVER_TEMPLATES` နှင့် `DriverTemplates` type ထဲ ထည့်ရုံဖြင့် saved template များတွင် default fallback ရမည် (သို့သော် test ဖြင့် အတည်ပြုရမည်)။ |
+| `backend/src/telegram/telegram.service.ts` | `sendRaw()` သည် လက်ရှိ `boolean` သာ ပြန်ပြီး card id ကို global `lastSentMessageId` hack ဖြင့် ယူနေသည်။ **message id ကို တိုက်ရိုက်ပြန်ပေးသည့် `sendRawTracked()` (သို့) `sendRaw` return value တိုးချဲ့ခြင်း** လုပ်ရန် အကြံပြုသည် (concurrent send ရှိလျှင် မှားသော card id များမဖြစ်စေရန်)။ `wfa:` prefix routing သည် `approvals.handleAction` သို့ ရောက်ကြောင်း စစ်ရုံသာ; `/car` command hook မပြောင်း။ |
 | `backend/prisma/schema.prisma` + migration | `TelegramCarFormCard` model နှင့် migration (`telegram_car_form_cards`) ထည့်။ Existing tables မထိ။ |
-| `backend/test/telegram-car-request.test.ts` | လက်ရှိ tests များကို staged wizard အတွက် update (ဥပမာ `full form keyboard has Submit` ကို Date stage တွင် Submit မရှိဟု ပြောင်း); new tests ထည့်။ |
+| `backend/test/telegram-car-request.test.ts` | လက်ရှိ tests များကို staged wizard အတွက် update: (က) `full form keyboard has Submit` ကို Date stage တွင် Submit မရှိဟု ပြောင်း; (ခ) simple-form tests (all buttons/pax default 1/one-tap Submit/cardDay 17:30 quick) ကို staged flow အတွက် ပြန်ရေး; (ဂ) return flow tests များကို မပြောင်းဘဲ ဆက်အောင်စေ; new tests ထည့်။ |
 | `backend/test/run-all.js` | New test file ရှိလျှင် register လုပ်။ |
 | `scripts/server/verify-tg-car-request.sh` | Staged UX စစ်ဆေးမှုများ လိုအပ်သလို update (implementation phase တွင် run). |
 
@@ -299,6 +309,11 @@ model TelegramCarFormCard {
 - Return flow (`wfa:carback`) နှင့် chooser မပြောင်းလဲခြင်း။
 - Auto clean: TTL expiry တွင် `deleteMessage` ခေါ်; delete မရလျှင် edit+keyboard clear fallback; SUBMITTED ကို မဖျက်; Cancel 5-min; `/car` အသစ်က old OPEN card ကို supersede/clean; restart sweep row များကို clean; race (submit စလုပ်ထားချိန် expiry) ကာကွယ်။
 - `dayEndTimeSlotsStatic` unit tests (time slots, past times, 17:30 cap, no End <= Start).
+- **Late-time / date availability:** 15:30 ကျော်လျှင် Today ကို Date list မှ ဖယ်ခြင်း; ရက်လွန် stale Date button tap လျှင် `carToastBadDay` + card re-render; ရက်လွန် midnight ဖြစ်ပြီးနောက် Date validation။
+- **Template fallback:** DB template object အဟောင်းတွင် key အသစ်များ မပါလျှင် `mergeLegacyRefusal()` default merge ကြောင့် key အသစ်များ default value ရကြောင်း အတည်ပြုခြင်း (UI/card တွင် `undefined` မပေါ်ခြင်း)။
+- **Message id tracking:** send ပြီး DB row မှတ်ထားသော messageId မှန်; edit fallback ဖြစ်လျှင် row rebind; `/cancel` text နှင့် Cancel button နှစ်ခုလုံး DB status `CANCELLED` + 5-min expiry။
+- **Startup orphan:** restart နောက် ရှိပြီးသား `OPEN` card များကို startup sweep တွင် ချက်ချင်း clean; `SUBMITTED` ကို မဖျက်။
+- **Return regression:** `wfa:carday`, `wfa:carquick`, `wfa:carpax` ကို return flow တွင် နှိပ်လျှင် လက်ရှိ return behavior အတိုင်း ရလဒ်ထွက်; New wizard stage မဝင်ရ။
 
 ---
 
@@ -315,6 +330,10 @@ model TelegramCarFormCard {
 | Old card buttons stale tap များ | Stale guard + DB/ memory status check; toast only. |
 | TTL ရွေးချယ်မှု အလွန်တို/ရှည် | Default 30 min; `telegram.car_form_ttl_minutes` setting ဖြင့် ပြင်နိုင်; Cancel 5 min; user အတည်ပြုနိုင်။ |
 | Group chat/multiple users တစ် chat တည်း | လက်ရှိ chatId-based flow အတိုင်း; card cleanup သည် bot message ကိုသာ ဖျက်၍ user messages မထိ။ |
+| DB template အဟောင်းတွင် key အသစ်မပါ၍ စာသား `undefined` ဖြစ်ခြင်း | လက်ရှိ `TelegramService.driverTemplates()` သည် `mergeLegacyRefusal()` ဖြင့် `DEFAULT_DRIVER_TEMPLATES` key အားလုံးကို ဖြည့်ပေးနေသည်; key အသစ်အားလုံးကို `DriverTemplates` type နှင့် `DEFAULT_DRIVER_TEMPLATES` တွင် မဖြစ်မနေ ထည့်ပြီး saved-template fallback test ထည့်မည်။ |
+| Concurrent send ကြောင့် card message id မှားခြင်း | `lastSentMessageId` global hack ကို မမှီဘဲ `sendRaw` မှ message_id တိုက်ရိုက်ယူခြင်း; DB row ကို အမှန်တကယ် ပို့သည့် id ဖြင့် မှတ်ခြင်း။ |
+| Return flow tests/behavior ကျိုးခြင်း | New wizard logic ကို `draft.wizard` ရှိမှသာ လုပ်ပြီး `returnTrip === 1` ကို မထိ; shared callback (`carday/carquick/carpax`) ကို flow အလိုက် branch; return regression tests ထည့်။ |
+| Settings key အသစ် wiring မပြီးခြင်း | v1 တွင် 30-min constant သုံးနိုင်သည်; setting ထည့်လျှင် settings whitelist/UI/default ကို စစ်။ |
 
 ---
 
@@ -342,3 +361,86 @@ model TelegramCarFormCard {
 - End options: 30-min steps, Start ထက် နောက်ကျ, ≤ 17:30; selected start/end → `CUSTOM_HOURS`.
 - Chooser နှင့် `ရုံးချုပ်ပြန်` return card: လက်ရှိအတိုင်း မပြောင်း (auto clean tracking သာ ခံစားရမည်)။
 - Destination/Pickup chat text flow: **Current code အတိုင်းဘဲ**။
+
+---
+
+## 10. Review Update (2026-12-28) — ထပ်တိုးအကြံပြုချက်များ
+
+ယခင် Plan ကို code နှင့် ပြန်စစ်ရာတွင် အောက်ပါအချက်များ ထပ်တိုးသင့်သည်ဟု တွေ့ရသည်။ အဓိကအချက်များကို အပေါ်ပိုင်း §3–§7 တွင် ထည့်သွင်းပြီးဖြစ်သည်။
+
+1. **Today slot မရှိခြင်း:** ယနေ့ 15:30 ကျော်လျှင် `dayTimeSlotsStatic()` သည် slot လုံးဝမပြန်ပါ; Date stage တွင် Today ကို ဆက်ပြထားလျှင် ရွေးပြီးနောက် Start button မရှိဘဲ ပိတ်နေမည်။ ထို့ကြောင့် slot မရှိသောရက်ကို Date list မှ ဖယ်ရမည်။
+2. **Callback routing နှင့် stale guard:** Callback အသစ် `wfa:carundo`, `wfa:carend` ကို `CAR_FORM_ACTIONS` နှင့် `handleAction()` ထဲ ထည့်ရမည်; မဟုတ်ရင် stale-card guard မကြည့်ဘဲ အဟောင်း card button က အသစ်ကို ပြောင်းနိုင်သည်။
+3. **Card message id ယူပုံ:** လက်ရှိ `sendRawCard()` သည် global `lastSentMessageId` ကို ဖတ်သည်။ Concurrent send ရှိလျှင် မှားသော message id ကို track လုပ်နိုင်သည်။ `sendRaw` မှ message_id ကို တိုက်ရိုက်ယူသည့် method ထည့်ရန် အကြံပြုသည် (auto clean အတွက် id မှန်ရန် အရေးကြီးသည်)။
+4. **Template fallback (corrected in Code vs Plan audit):** `resolveDriverTemplates()` သည် DB template ကို တိုက်ရိုက်ပြန်ပေးသော်လည်း `TelegramService.driverTemplates()` က `mergeLegacyRefusal()` ဖြင့် `DEFAULT_DRIVER_TEMPLATES` key အားလုံးကို default ဖြင့် ဖြည့်ပေးပြီးသားဖြစ်သည်။ ထို့ကြောင့် key အသစ်များကို `DEFAULT_DRIVER_TEMPLATES` နှင့် `DriverTemplates` type ထဲ ထည့်ရုံဖြင့် saved template fallback ရမည်; test ဖြင့် အတည်ပြုရမည်။
+5. **Restart orphan card:** Bot restart ဖြစ်လျှင် memory draft မရှိတော့သဖြင့် `OPEN` card များကို TTL ကုန်သည်အထိ စောင့်မနေဘဲ startup sweep တွင် ချက်ချင်း clean လုပ်သင့်သည်။
+6. **Edit fallback id ပြောင်းခြင်း:** `sendRawCard` edit မရ၍ message အသစ်ပို့လျှင် DB row ၏ `messageId` ကို အသစ်သို့ ပြောင်းမှသာ နောက်ပိုင်း cleanup က မှန်ကန်စွာ ဖျက်နိုင်မည်။
+7. **Return flow ကို မထိရ:** `wfa:carday/carquick/carpax` ကို New wizard နှင့် Return နှစ်ခုလုံး သုံးသဖြင့် `returnTrip === 1` branch ကို မပြောင်းဘဲ ထားရမည်; return tests များ ဆက်အောင်ရမည်။
+8. **Undo နှင့် text sync:** Text ဖြင့် Date/Start/End/Pax ဖြည့်သည်လည်း wizard selection ဖြစ်သဖြင့် Undo history ထဲ ထည့်သင့်သည်; Destination/Pickup text ကိုသာ Undo မလုပ်ပါ။
+9. **Cancel နှစ်လမ်း:** `/cancel` text နှင့် `wfa:carcancel` နှစ်ခုလုံးကို DB `CANCELLED` + 5-min expiry အဖြစ် တူညီစွာ မှတ်ရမည်။
+10. **Setting wiring:** `telegram.car_form_ttl_minutes` ကို settings whitelist/UI ထဲ မထည့်ရသေးလျှင် v1 တွင် constant 30 မိနစ် သုံးပြီး နောက်မှ setting ထည့်နိုင်သည်။
+11. **Existing test updates:** `telegram-car-request.test.ts` ထဲရှိ New form tests များသည် Submit/pax/day/time အားလုံး တစ်ခါတည်းပေါ်သည်ဟု ယူထားသဖြင့် staged flow အတွက် ပြင်ရမည်; return flow tests ကိုတော့ မပြောင်းဘဲ ထားရမည်။
+12. **End button အရေအတွက်:** Start မှ 17:30 အထိ 30-min slot များ များနိုင်သဖြင့် 4 per row ဖြင့် ပြပြီး ထိပ်တွင် `+1h`, `+2h`, `17:00`, `17:30` preset များ ထည့်ခြင်းက အသုံးပြုရလွယ်စေမည်။
+
+---
+
+## 11. Implementation Progress (2026-12-28)
+
+**Overall:** Plan နှင့် Review ပြီးစီးသည်။ Wizard code, tests, staging test, production deploy မစရသေးပါ။ Production `:80` နှင့် legacy cron ကို မထိထားပါ။
+
+### 11.1 လုပ်ပြီးပြီ (Done)
+| အလုပ် | Status | သက်သေ / Commit |
+|---|---|---|
+| လက်ရှိ `/car` code ကို စစ်ဆေး၍ Plan ရေးခြင်း | ✅ Done | `bd950aa` — `docs(cars): add Telegram car request wizard UX and auto-clean plan` |
+| Plan ကို commit ၍ `origin/main` သို့ push ခြင်း | ✅ Done | `bd950aa`; `origin/main = bd950aa` (စစ်ဆေးချိန်) |
+| Plan Review Update 2 (အကြံပြုချက် 12 ခု + §3–§7 amendment) | ✅ Done | `docs/TELEGRAM_CAR_REQUEST_WIZARD_PLAN.md` (committed in this update) |
+| Code vs Plan audit (2026-12-28) — §2.2 stale guard, §2.3 expiry behavior နှင့် §10 #4 template merge ကို ပြင်ခြင်း | ✅ Done | Plan corrections; implementation code မရှိသေး |
+| Implementation Progress section ထည့်ခြင်း (ဤအပိုင်း) | ✅ Done | `docs/TELEGRAM_CAR_REQUEST_WIZARD_PLAN.md` (committed in this update) |
+
+### 11.2 ဘာကျန်သေးတယ် (Remaining — Not Started)
+| # | အလုပ် | Status | မှတ်ချက် |
+|---|---|---|---|
+| 1 | `telegram-car-form.util.ts` — `dayEndTimeSlotsStatic` နှင့် available-date helper | ⬜ Not started | §3.3, §3.4 |
+| 2 | `telegram-car-actions.service.ts` — Wizard state (`DATE → START → END → PASSENGER → READY`) နှင့် staged keyboard/card | ⬜ Not started | `actCarNew` auto defaults ဖယ်ရမည် |
+| 3 | Undo (`wfa:carundo`), End callback (`wfa:carend`) နှင့် `CAR_FORM_ACTIONS` / `handleAction()` routing | ⬜ Not started | Stale-card guard ပါ ထည့်ရမည် |
+| 4 | Submit mapping (`CUSTOM_HOURS`, start/end), validation နှင့် double-tap guard ထိန်းခြင်း | ⬜ Not started | CarsService validation စစ်ရမည် |
+| 5 | Destination/Pickup chat text flow ကို မပြောင်းဘဲ ဆက်အလုပ်လုပ်စေခြင်း | ⬜ Pending verification | Code အသစ်မလိုဘဲ tests ဖြင့် အတည်ပြုရမည် |
+| 6 | `ရုံးချုပ်ပြန်` return flow နှင့် chooser ကို မပြောင်းဘဲ ထားခြင်း | ⬜ Pending verification | `returnTrip === 1` branch; regression tests လိုသည် |
+| 7 | Templates အသစ် (`DEFAULT_DRIVER_TEMPLATES` + `DriverTemplates` type) | ⬜ Not started | လက်ရှိ `mergeLegacyRefusal()` က default merge ပေးပြီးသား; saved-template fallback test ထည့်ရမည် |
+| 8 | Card message id ယူပုံ (`sendRaw` message_id) နှင့် edit fallback rebind | ⬜ Not started | `lastSentMessageId` hack ကို မမှီစေရ |
+| 9 | Auto clean: `TelegramCarFormCard` model + Prisma migration/table | ⬜ Not started | လက်ရှိ migration 169 ခု; အသစ်မရှိသေး |
+| 10 | Auto clean sweep (startup + 60s), supersede old card, Cancel 5-min, orphan cleanup | ⬜ Not started | Setting မရှိလျှင် 30-min constant |
+| 11 | Unit tests update (`telegram-car-request.test.ts`) နှင့် auto-clean/wizard tests အသစ် | ⬜ Not started | လက်ရှိ test များသည် old always-visible form ကို မျှော်နေသည် |
+| 12 | Staging/LAN test bot checklist (§8) | ⬜ Not started | — |
+| 13 | Production deploy နှင့် verification | ⬜ Not started | User အတည်ပြုချက်ရမှသာ |
+
+### 11.3 Testing Status
+| Test အမျိုးအစား | Status | မှတ်ချက် |
+|---|---|---|
+| Plan / static code review | ✅ Done | Read-only code review; code change မရှိ |
+| Existing unit tests (`telegram-car-request.test.ts`) | ⏸ Not run for this change | Wizard test အသစ်များ မရေးရသေး; old tests staged flow အတွက် update လိုမည် |
+| Auto-clean / DB tracking tests | ⬜ Not started | Model/migration မရှိသေး |
+| Staging / LAN bot manual test | ⬜ Not started | §8 checklist |
+| Production verification | ⬜ Not started | Wizard deploy မလုပ်ရသေး |
+
+### 11.4 Production / Environment Status
+| Item | Status |
+|---|---|
+| Production `:80` | **Not touched.** Wizard code မပါသေး; recorded last deploy baseline `ef468e2`. Production backend health check လုပ်ထားသည်; migration 169 ခု, pending migration မရှိ။ |
+| Legacy cron | **Not touched.** |
+| Testing environment (`:8030`) | Wizard deploy မလုပ်ရသေး။ |
+| Server repo | HEAD `bd950aa` (before this docs commit); `origin/main = bd950aa`; `docs/TELEGRAM_CAR_REQUEST_WIZARD_PLAN.md` modified (Review Update + Progress + Code vs Plan corrections) → committed and pushed in this update. Pre-existing untracked files မထိ။ |
+| Code vs Plan audit | ✅ Done (2026-12-28, read-only): implementation code မစရသေး; Plan §2 corrections applied. |
+| Deploy this turn | မလုပ်ပါ။ |
+
+### 11.5 Commit History (သက်ဆိုင်ရာ Commit များ)
+| Commit | Message | အခြေအနေ |
+|---|---|---|
+| `bd950aa` | `docs(cars): add Telegram car request wizard UX and auto-clean plan` | ✅ Commit + pushed `origin/main` (Plan) |
+| *(this update commit)* | `docs(cars): update wizard plan review and implementation progress` | ✅ Committed on `main` + pushed `origin/main` (hash ကို နောက်ဆုံးအစီရင်ခံစာတွင် ဖော်ပြထားသည်) |
+| `f4b82cc` | `docs(cars): record ef468e2 production deploy` | ✅ Pushed (pre-wizard docs) |
+| `ef468e2` | `fix(cars): block late Telegram READY overwrite on finished trips` | ✅ Production baseline (pre-wizard) |
+| `8f977b0` | `fix(cars): skip negative distance in requester usage` | ✅ Pre-wizard baseline |
+| `4e82964` | `docs(cars): record negative-distance usage fix deploy` | ✅ Pre-wizard docs |
+| `e3483b7` | `fix(cars): skip negative odometer distance in monthly usage` | ✅ Pre-wizard baseline |
+
+> **Update rule:** Implementation commit, test run, staging verification, သို့မဟုတ် production deploy တစ်ခုပြီးတိုင်း ဤ §11 ကို commit hash / ရက်စွဲ / ရလဒ်ဖြင့် update လုပ်မည်။
