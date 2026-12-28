@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ApiError, api, getUser, hasRole } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -90,6 +90,9 @@ interface BackupHistoryRow {
   deleted_old_local?: number;
   deleted_old_nas?: number;
   error?: string;
+  filename?: string | null;
+  finished_at?: string | null;
+  archive_sha256?: string | null;
 }
 
 interface ConfigDraft {
@@ -389,6 +392,24 @@ function contentBadge(content: string | null): { label: string; color: BadgeColo
   return { label: content || '—', color: 'gray' };
 }
 
+const scheduleRunFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Yangon',
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+function fmtScheduleRun(v: string | null): string {
+  if (!v) return '—';
+  const date = new Date(v);
+  if (Number.isNaN(date.getTime())) return v;
+  return scheduleRunFormatter.format(date);
+}
+
 export default function BackupNas() {
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
@@ -419,6 +440,10 @@ export default function BackupNas() {
   const [history, setHistory] = useState<BackupHistoryRow[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
+  const [historyType, setHistoryType] = useState<'all' | 'daily' | 'weekly' | 'manual'>('all');
+  const [historyStatus, setHistoryStatus] = useState<'all' | 'success' | 'partial' | 'failed'>('all');
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [expandedHistoryKey, setExpandedHistoryKey] = useState<string | null>(null);
 
   const runPollRef = useRef<number | null>(null);
   const ctrlSRef = useRef<() => void>(() => {});
@@ -831,6 +856,33 @@ export default function BackupNas() {
       : 'bg-red-500';
   const formDisabled = !canWrite || saving;
 
+  const normalizedHistoryQuery = historyQuery.trim().toLowerCase();
+  const visibleHistory = history.filter((row) => {
+    if (historyType !== 'all' && row.type !== historyType) return false;
+    if (historyStatus !== 'all' && overallStatus(row).label.toLowerCase() !== historyStatus) {
+      return false;
+    }
+    if (!normalizedHistoryQuery) return true;
+    return [
+      row.id,
+      row.filename,
+      row.archive_sha256,
+      row.type,
+      row.content,
+      row.local_status,
+      row.nas_status,
+      overallStatus(row).label,
+      row.error,
+      row.started_at ? fmtDateTime(row.started_at) : '',
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+      .includes(normalizedHistoryQuery);
+  });
+  const historyFilterActive =
+    historyType !== 'all' || historyStatus !== 'all' || historyQuery.trim() !== '';
+
   return (
     <div className="max-w-6xl">
       <PageHeader title="Backup & NAS" subtitle="Local backup, NAS copy, schedule and backup history" />
@@ -856,7 +908,8 @@ export default function BackupNas() {
             onClick={() => setTab(t.key)}
           >
             {t.label}
-            {t.key === 'schedule' && scheduleDirty && (
+            {((t.key === 'schedule' && scheduleDirty) ||
+              (t.key === 'configuration' && configDirty)) && (
               <span
                 className="ml-1.5 inline-block h-2 w-2 rounded-full bg-amber-500 align-middle"
                 title="Unsaved changes"
@@ -928,7 +981,16 @@ export default function BackupNas() {
           </div>
 
           <Card className="p-5">
-            <h2 className="font-semibold text-gray-800">Configuration</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-semibold text-gray-800">Configuration</h2>
+              {saving ? (
+                <Badge color="yellow">Saving…</Badge>
+              ) : configDirty ? (
+                <Badge color="orange">Unsaved changes</Badge>
+              ) : (
+                <Badge color="green">Saved</Badge>
+              )}
+            </div>
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <div className="sm:col-span-2">
                 <label htmlFor="backup-share-path" className="mb-1 block text-xs text-gray-500">
@@ -1152,8 +1214,15 @@ export default function BackupNas() {
                 <div className="rounded-lg border border-gray-200 bg-gray-50/60 p-3">
                   <div className="text-xs text-gray-500">Next run</div>
                   <div className="mt-0.5 text-sm font-medium text-gray-800">
-                    {cfg.previews.daily.enabled ? cfg.previews.daily.next_run_label : 'Disabled'}
+                    {cfg.previews.daily.enabled
+                      ? fmtScheduleRun(cfg.previews.daily.next_run)
+                      : 'Disabled'}
                   </div>
+                  {cfg.previews.daily.enabled && cfg.previews.daily.next_run && (
+                    <div className="mt-0.5 text-xs text-gray-500">
+                      {cfg.previews.daily.next_run_label} · Asia/Yangon
+                    </div>
+                  )}
                   <div className="mt-2 text-xs text-gray-500">Cron preview</div>
                   <code className="font-mono text-xs text-gray-700">{cfg.previews.daily.cron}</code>
                   {cfg.previews.daily.next_run && (
@@ -1227,8 +1296,15 @@ export default function BackupNas() {
                   <div>
                     <div className="text-xs text-gray-500">Next run</div>
                     <div className="mt-0.5 text-sm font-medium text-gray-800">
-                      {cfg.previews.weekly.enabled ? cfg.previews.weekly.next_run_label : 'Disabled'}
+                      {cfg.previews.weekly.enabled
+                        ? fmtScheduleRun(cfg.previews.weekly.next_run)
+                        : 'Disabled'}
                     </div>
+                    {cfg.previews.weekly.enabled && cfg.previews.weekly.next_run && (
+                      <div className="mt-0.5 text-xs text-gray-500">
+                        {cfg.previews.weekly.next_run_label} · Asia/Yangon
+                      </div>
+                    )}
                   </div>
                   <div>
                     <div className="text-xs text-gray-500">Cron preview</div>
@@ -1340,7 +1416,10 @@ export default function BackupNas() {
           <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
             <div>
               <h2 className="font-semibold text-gray-800">Recent Backups</h2>
-              <p className="text-sm text-gray-500">Last 20 backup runs (local + NAS)</p>
+              <p className="text-sm text-gray-500">
+                Last 20 backup runs (local + NAS)
+                {history.length > 0 ? ` · Showing ${visibleHistory.length} of ${history.length}` : ''}
+              </p>
             </div>
             <Button variant="ghost" onClick={() => void loadHistory(true)} disabled={historyLoading}>
               {historyLoading ? (
@@ -1361,9 +1440,53 @@ export default function BackupNas() {
             </div>
           )}
 
+          <div className="mb-3 grid gap-2 rounded-xl border border-gray-200/80 bg-white p-3 shadow-card sm:grid-cols-[minmax(0,1fr)_150px_150px_auto]">
+            <Input
+              id="history-filter-query"
+              placeholder="Search filename, type, status, error, hash…"
+              aria-label="Search backup runs"
+              value={historyQuery}
+              onChange={(e) => setHistoryQuery(e.target.value)}
+            />
+            <Select
+              id="history-filter-type"
+              aria-label="Filter by backup type"
+              value={historyType}
+              onChange={(e) => setHistoryType(e.target.value as typeof historyType)}
+            >
+              <option value="all">All types</option>
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly</option>
+              <option value="manual">Manual</option>
+            </Select>
+            <Select
+              id="history-filter-status"
+              aria-label="Filter by status"
+              value={historyStatus}
+              onChange={(e) => setHistoryStatus(e.target.value as typeof historyStatus)}
+            >
+              <option value="all">All statuses</option>
+              <option value="success">Success</option>
+              <option value="partial">Partial</option>
+              <option value="failed">Failed</option>
+            </Select>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setHistoryType('all');
+                setHistoryStatus('all');
+                setHistoryQuery('');
+                setExpandedHistoryKey(null);
+              }}
+              disabled={!historyFilterActive}
+            >
+              Clear filters
+            </Button>
+          </div>
+
           <Table
-            head={['Time', 'Type', 'Content', 'Local', 'NAS Share', 'Size', 'Deleted old', 'Status']}
-            minWidth={920}
+            head={['Time', 'Type', 'Content', 'Local', 'NAS Share', 'Size', 'Deleted old', 'Status', 'Details']}
+            minWidth={1040}
           >
             {historyLoading ? (
               Array.from({ length: 5 }).map((_, i) => (
@@ -1392,16 +1515,26 @@ export default function BackupNas() {
                   <td className="px-4 py-3">
                     <div className="mx-auto h-5 w-16 rounded-full bg-gray-200" />
                   </td>
+                  <td className="px-4 py-3">
+                    <div className="mx-auto h-6 w-16 rounded bg-gray-200" />
+                  </td>
                 </tr>
               ))
             ) : history.length === 0 ? (
               <tr>
-                <td colSpan={8}>
+                <td colSpan={9}>
                   <Empty label="No backup runs yet." />
                 </td>
               </tr>
+            ) : visibleHistory.length === 0 ? (
+              <tr>
+                <td colSpan={9}>
+                  <Empty label="No backup runs match these filters." />
+                </td>
+              </tr>
             ) : (
-              history.map((row, i) => {
+              visibleHistory.map((row) => {
+                const key = row.id ?? `${row.started_at}-${row.type}`;
                 const type = typeBadge(row.type);
                 const content = contentBadge(row.content);
                 const local = statusBadge(row.local_status);
@@ -1416,42 +1549,92 @@ export default function BackupNas() {
                   row.local_status === 'success' ||
                   row.nas_status === 'success' ||
                   (typeof row.size_bytes === 'number' && row.size_bytes > 0);
+                const expanded = expandedHistoryKey === key;
                 return (
-                  <tr
-                    key={`${row.id ?? 'run'}-${i}`}
-                    className={row.nas_status === 'failed' ? 'bg-red-50/40' : undefined}
-                  >
-                    <td className="whitespace-nowrap px-4 py-3 text-gray-600 first:pl-5">
-                      {fmtDateTime(row.started_at)}
-                    </td>
-                    <td className="px-4 py-3">
-                      <Badge color={type.color}>{type.label}</Badge>
-                    </td>
-                    <td className="px-4 py-3">
-                      <Badge color={content.color}>{content.label}</Badge>
-                    </td>
-                    <td className="px-4 py-3">
-                      <Badge color={local.color}>{local.label}</Badge>
-                    </td>
-                    <td className="px-4 py-3">
-                      <Badge color={nas.color}>{nas.label}</Badge>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 tabular-nums text-gray-700">
-                      {hasFile ? fmtBytes(row.size_bytes) : '—'}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-gray-600">{deletedText}</td>
-                    <td className="px-4 py-3 text-center">
-                      <Badge color={overall.color}>{overall.label}</Badge>
-                      {row.error && row.nas_status === 'failed' && (
-                        <div
-                          className="mx-auto mt-1 max-w-[180px] truncate text-[11px] text-red-600"
-                          title={row.error}
+                  <Fragment key={key}>
+                    <tr
+                      className={row.nas_status === 'failed' ? 'bg-red-50/40' : undefined}
+                    >
+                      <td className="whitespace-nowrap px-4 py-3 text-gray-600 first:pl-5">
+                        {fmtDateTime(row.started_at)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <Badge color={type.color}>{type.label}</Badge>
+                      </td>
+                      <td className="px-4 py-3">
+                        <Badge color={content.color}>{content.label}</Badge>
+                      </td>
+                      <td className="px-4 py-3">
+                        <Badge color={local.color}>{local.label}</Badge>
+                      </td>
+                      <td className="px-4 py-3">
+                        <Badge color={nas.color}>{nas.label}</Badge>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 tabular-nums text-gray-700">
+                        {hasFile ? fmtBytes(row.size_bytes) : '—'}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-gray-600">{deletedText}</td>
+                      <td className="px-4 py-3 text-center">
+                        <Badge color={overall.color}>{overall.label}</Badge>
+                        {row.error && row.nas_status === 'failed' && (
+                          <div
+                            className="mx-auto mt-1 max-w-[180px] truncate text-[11px] text-red-600"
+                            title={row.error}
+                          >
+                            {row.error}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedHistoryKey((prev) => (prev === key ? null : key))
+                          }
+                          aria-expanded={expanded}
+                          className="rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
                         >
-                          {row.error}
-                        </div>
-                      )}
-                    </td>
-                  </tr>
+                          {expanded ? 'Hide' : 'Details'}
+                        </button>
+                      </td>
+                    </tr>
+                    {expanded && (
+                      <tr className="bg-gray-50/80">
+                        <td colSpan={9} className="px-4 pb-4 pt-0 first:pl-5">
+                          <div className="grid gap-x-6 gap-y-3 rounded-lg border border-gray-200 bg-white p-3 text-xs sm:grid-cols-2">
+                            <div>
+                              <div className="text-[11px] uppercase tracking-wide text-gray-400">Run ID</div>
+                              <div className="mt-0.5 break-all font-mono text-gray-700">{row.id || '—'}</div>
+                            </div>
+                            <div>
+                              <div className="text-[11px] uppercase tracking-wide text-gray-400">Filename</div>
+                              <div className="mt-0.5 break-all font-mono text-gray-700">
+                                {row.filename || '—'}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[11px] uppercase tracking-wide text-gray-400">Finished</div>
+                              <div className="mt-0.5 text-gray-700">{fmtDateTime(row.finished_at)}</div>
+                            </div>
+                            <div className="sm:col-span-2">
+                              <div className="text-[11px] uppercase tracking-wide text-gray-400">Archive SHA-256</div>
+                              <div className="mt-0.5 break-all font-mono text-gray-700">
+                                {row.archive_sha256 || '—'}
+                              </div>
+                            </div>
+                            {row.error && (
+                              <div className="sm:col-span-2">
+                                <div className="text-[11px] uppercase tracking-wide text-gray-400">Error</div>
+                                <div className="mt-1 break-words rounded-md bg-red-50 px-2.5 py-1.5 text-red-700">
+                                  {row.error}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 );
               })
             )}

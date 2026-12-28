@@ -483,11 +483,15 @@ test('GET /history returns last 20 newest first with exact keys, split counters 
   assert.strictEqual(rows[0].id, 'run-25');
   assert.strictEqual(rows[19].id, 'run-6');
   assert.strictEqual(rows[0].nas_status, 'failed');
+  assert.strictEqual(rows[0].filename, 'ams-db-daily-20261225.tar.gz');
+  assert.strictEqual(rows[0].finished_at, '2026-12-27T02:01:00+06:30');
+  assert.strictEqual(rows[0].archive_sha256, 'abc');
   assert.strictEqual(rows[0].error.includes('secret-nas-pass'), false);
   assert.ok(rows[0].error.includes('[REDACTED]'));
   const allowed = new Set([
     'id', 'started_at', 'type', 'content', 'local_status', 'nas_status', 'size_bytes',
     'deleted_old_files', 'deleted_old_local', 'deleted_old_nas', 'error',
+    'filename', 'finished_at', 'archive_sha256',
   ]);
   for (const row of rows) {
     for (const key of Object.keys(row)) assert.ok(allowed.has(key), `unexpected history key ${key}`);

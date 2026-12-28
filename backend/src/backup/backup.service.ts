@@ -905,6 +905,15 @@ export class BackupService {
         if (raw.error !== undefined && raw.error !== null && String(raw.error).trim()) {
           item.error = this.redact(String(raw.error), [password]);
         }
+        if (typeof raw.filename === 'string' && raw.filename.trim()) {
+          item.filename = this.redact(raw.filename.trim(), [password]);
+        }
+        if (typeof raw.finished_at === 'string' && raw.finished_at.trim()) {
+          item.finished_at = raw.finished_at.trim();
+        }
+        if (typeof raw.archive_sha256 === 'string' && raw.archive_sha256.trim()) {
+          item.archive_sha256 = raw.archive_sha256.trim();
+        }
         rows.push(item);
       }
       const last = rows.slice(-20);
@@ -913,7 +922,7 @@ export class BackupService {
       return last.map((item) => {
         const out: Record<string, any> = {};
         for (const key of REQUIRED_HISTORY_KEYS) out[key] = item[key];
-        for (const key of ['deleted_old_local', 'deleted_old_nas', 'error']) {
+        for (const key of ['deleted_old_local', 'deleted_old_nas', 'error', 'filename', 'finished_at', 'archive_sha256']) {
           if (item[key] !== undefined) out[key] = item[key];
         }
         return out;
