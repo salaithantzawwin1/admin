@@ -2152,7 +2152,7 @@ export class CarsService {
       where: { id: assignmentId },
       include: {
         vehicle: { select: { id: true, vehicleNo: true, currentMileage: true } },
-        request: { select: { id: true, docNumber: true } },
+        request: { select: { id: true, docNumber: true, status: true } },
         carRequest: { select: { sharedTripId: true, startDate: true } },
       },
     });
@@ -2179,6 +2179,18 @@ export class CarsService {
     // the number this stage already held — a correction must leave a trail, or
     // "2,351,107 -> 235,107" looks like the desk only ever typed 235,107
     const previousKm = stage === 'READY' ? a.startOdoKm : a.endOdoKm;
+
+    // A finished trip's recorded departure reading cannot be overwritten by late Telegram READY.
+    if (
+      stage === 'READY' &&
+      actor?.username === 'driver-telegram' &&
+      a.startOdoKm != null &&
+      (a.driverBackAtOfficeAt != null || a.request?.status === 'COMPLETED')
+    ) {
+      const reason = `Departure reading is already recorded (${(a.startOdoKm as number).toLocaleString()} km) — the trip is finished`;
+      await this.recordRejectedCar(a, stage, km, reason, actor, photo);
+      throw new BadRequestException(reason);
+    }
 
     if (stage === 'BACK' && a.startOdoKm != null) {
       if (km < a.startOdoKm) {

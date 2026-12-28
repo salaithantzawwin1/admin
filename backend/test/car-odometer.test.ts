@@ -170,6 +170,26 @@ async function main() {
     assert.strictEqual(beforeBranch.endOdoAt.lt.toISOString(), tripStart.toISOString());
   });
 
+  await test('captureOdometer: a late Telegram READY cannot overwrite a finished trip start reading', async () => {
+    const { svc, updates, ackCalls } = build({
+      row: assignment({
+        startOdoKm: 167699,
+        startOdoPhoto: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg',
+        endOdoKm: 167700,
+        endOdoPhoto: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb.jpg',
+        driverArrivedAt: new Date('2026-12-14T05:49:38.933Z'),
+        driverBackAtOfficeAt: new Date('2026-12-14T05:56:51.957Z'),
+        request: { id: REQUEST_ID, docNumber: 'CAR-202612-0040', status: 'COMPLETED' },
+      }),
+    });
+    await assert.rejects(
+      () => svc.captureOdometer(ASSIGNMENT_ID, { stage: 'READY', km: 167733 }, undefined, { username: 'driver-telegram' }),
+      /trip is finished/i,
+    );
+    assert.strictEqual(updates.length, 0, 'no odometer write');
+    assert.deepStrictEqual(ackCalls, [], 'no stage change');
+  });
+
   await test('captureOdometer: saving READY in AMS stamps Ready (no separate override)', async () => {
     const { svc, ackCalls } = build({
       row: assignment({ startOdoPhoto: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jpg' }),
