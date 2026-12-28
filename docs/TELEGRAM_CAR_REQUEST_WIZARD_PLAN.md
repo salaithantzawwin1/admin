@@ -410,7 +410,7 @@ model TelegramCarFormCard {
 |---|---|---|---|
 | 1 | Staging/LAN test bot checklist (§8) | ✅ Done | Testing `:8030` live bot E2E: 65/65 checks passed (2026-12-28) |
 | 2 | Production deploy နှင့် verification | ⬜ Not started | User အတည်ပြုချက်ရမှသာ |
-| 3 | Push to `origin/main` | ⚠️ Partial | `bccc833` push ပြီး; `ae09444` + docs commit ကို မတင်ရသေး (User မတောင်းထားပါ) |
+| 3 | Push to `origin/main` | ✅ Done | `f72934f`, `78b5462`, `bccc833`, `ae09444`, `33b18e7` push ပြီး; `origin/main = 33b18e7` |
 
 ### 11.3 Testing Status
 | Test အမျိုးအစား | Status | မှတ်ချက် |
@@ -433,7 +433,7 @@ model TelegramCarFormCard {
 | Legacy cron | **Not touched.** |
 | Testing environment (`:8030`) | Deployed at `ae09444` (`bccc833` deploy + `flowType` fix). Live bot E2E 65/65 checks passed. Test DB settings restored; E2E rows/messages cleaned. |
 | Database migration | `20261228120000_telegram_car_form_cards` applied on testing DB (170 migrations, table exists). Production DB မတွင် မလုပ်ရသေးပါ။ |
-| Server repo | `main` HEAD = `ae09444` + this docs commit. `origin/main` = `bccc833` (`ae09444` + docs commit မတင်ရသေး). Pre-existing untracked files မထိ။ |
+| Server repo | `ae09444` နှင့် `33b18e7` ကို `origin/main` သို့ push ပြီး (`origin/main = 33b18e7`). `main` HEAD = `33b18e7` + this docs commit. Pre-existing untracked files မထိ။ |
 | Deploy this turn | Testing `:8030` သာ (`ae09444`). Production `:80` နှင့် legacy cron မထိ။ |
 
 ### 11.5 Commit History (သက်ဆိုင်ရာ Commit များ)
@@ -441,11 +441,12 @@ model TelegramCarFormCard {
 |---|---|---|
 | `bd950aa` | `docs(cars): add Telegram car request wizard UX and auto-clean plan` | ✅ Commit + pushed `origin/main` (Plan) |
 | `fb0d1f5` | `docs(cars): update wizard plan review and implementation progress` | ✅ Commit + pushed `origin/main` (Plan updates) |
-| `f72934f` | `feat(cars): implement staged Telegram car request wizard` | ✅ Committed on `main` (local only; not pushed) |
+| `f72934f` | `feat(cars): implement staged Telegram car request wizard` | ✅ Commit + pushed `origin/main` |
 | `78b5462` | `refactor(cars): clean up Telegram car wizard implementation` | ✅ Committed on `main` + pushed `origin/main` |
 | `bccc833` | `docs(cars): record review cleanup in wizard implementation progress` | ✅ Commit + pushed `origin/main`; deployed to Testing `:8030` |
-| `ae09444` | `fix(cars): keep Telegram car form card flowType in sync` | ✅ Committed on `main` + Testing `:8030` deploy (local only; not pushed) |
-| (this docs commit) | `docs(cars): record :8030 wizard deploy and live bot E2E` | ✅ Committed on `main` (local only; not pushed) |
+| `ae09444` | `fix(cars): keep Telegram car form card flowType in sync` | ✅ Commit + pushed `origin/main`; Testing `:8030` deploy |
+| `33b18e7` | `docs(cars): record :8030 wizard deploy and live bot E2E` | ✅ Commit + pushed `origin/main` (Plan update) |
+| (this docs commit) | `docs(cars): record origin/main push status for ae09444 and 33b18e7` | ✅ Committed on `main` + pushed `origin/main` |
 | `f4b82cc` | `docs(cars): record ef468e2 production deploy` | ✅ Pushed (pre-wizard docs) |
 | `ef468e2` | `fix(cars): block late Telegram READY overwrite on finished trips` | ✅ Production baseline (pre-wizard) |
 | `8f977b0` | `fix(cars): skip negative distance in requester usage` | ✅ Pre-wizard baseline |
