@@ -1,6 +1,6 @@
 # Backup & NAS — Audit and Implementation Plan
 
-Status: Phases 1–3 implemented; Phase 4 host prerequisites, compose mounts, docs and production systemd timer installed on 2026-12-28 (legacy cron cutover NOT done; real NAS mount/test still needs NAS credentials)
+Status: Phases 1–3 implemented; Phase 4 host prerequisites, compose mounts, docs, production systemd timer, and :8030 test scheduler units installed on 2026-12-28 (legacy cron cutover NOT done; real NAS mount/test succeeded on 2026-12-28)
 Date: 2026-12-27  
 Code baseline: `3e8ed80` (server `/opt/admin`)  
 Related: `docs/DEPLOYMENT.md`, `docs/CRON_AUDIT.md`, `scripts/server/backup-db.sh`, `scripts/server/backup-uploads.sh`
@@ -170,13 +170,18 @@ UI requirements:
    Queue latency is one tick plus job time; Test Connection waits up to about 18 seconds. Check the journal and log for secrets; never pass passwords in argv.
    Note: the first tick can run a due daily backup immediately when the schedule is due and `last_daily_date` is absent. With an empty NAS share path, expect local success and NAS failure (`NAS share path is not configured`).
    Files written by the root service (archive, `state.json`, `runs.jsonl`, `backup.log`, lock) are root-owned `0600`; the root backend container can read them, while host `glgadmin` can read `config.json` and the queue dir. Do not loosen permissions to `0644`.
-6. `:8030` testing stack only: the production timer does **not** process `/opt/admin/backup-test`. To make Test Connection/Backup Now complete in the test UI, run a test tick against the test dir:
+6. `:8030` testing stack only: use the committed test scheduler units `scripts/server/systemd/ams-backup-scheduler-test.{service,timer}`. They run as root every 5 seconds against `/opt/admin/backup-test` with `BACKUP_ENV_FILE=/opt/admin/.env.test` and `BACKUP_DB_CONTAINER=ams-test-db-1`; they do not process production `/opt/admin/backup`.
+   ```bash
+   sudo cp scripts/server/systemd/ams-backup-scheduler-test.{service,timer} /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now ams-backup-scheduler-test.timer
+   ```
+   Keep test `schedule.daily.enabled` and `schedule.weekly.enabled` false in `/opt/admin/backup-test/config.json` so `:8030` does not run automatic daily/weekly backups; the test timer only picks up API queue requests (Test Connection / explicit manual request). Never point the test UI at production `/opt/admin/backup`. A test tick as root is needed for `mount.cifs`; non-root relies on passwordless `sudo -n`. For a one-off manual tick:
    ```bash
    BACKUP_WORK_DIR=/opt/admin/backup-test BACKUP_PROJECT_ROOT=/opt/admin \
    BACKUP_ENV_FILE=/opt/admin/.env.test BACKUP_DB_CONTAINER=ams-test-db-1 \
    python3 scripts/server/backup-job.py --tick
    ```
-   Repeat it (or run a separate test timer/service with the same env) while checking `:8030`. Never point the test UI at production `/opt/admin/backup`. A test tick as root is needed for `mount.cifs`; non-root relies on passwordless `sudo -n`.
 
 #### 4.2 UI: configure and test NAS (SYSTEM_ADMIN)
 
@@ -201,6 +206,14 @@ UI requirements:
   sudo systemctl daemon-reload
   ```
   Then re-enable or keep the legacy DB cron line `0 20 * * * ... backup-db.sh`. Keep uploads cron `10 20 * * * ... backup-uploads.sh` and watchdog unless separately migrated. Confirm with `crontab -l`.
+- **Test scheduler rollback (testing stack only):**
+  ```bash
+  sudo systemctl disable --now ams-backup-scheduler-test.timer
+  # optional unit cleanup:
+  sudo rm /etc/systemd/system/ams-backup-scheduler-test.{service,timer}
+  sudo systemctl daemon-reload
+  ```
+  Do not touch production `ams-backup-scheduler.timer`, production `/opt/admin/backup/config.json`, or legacy cron for a test-stack rollback.
 - **Data/config rollback:** do not delete `/opt/admin/backups` (legacy backups). To restore Backup & NAS config, replace `/opt/admin/backup/config.json` from a mode-0600 backup or use UI **Reset**; the API reads the file per request. Archived backups are safe to keep; retention deletes only matching old files inside the work dir/NAS.
 - **Deploy/UI rollback:** redeploy the previous commit on `:8030` or `:80` using the commands in `docs/DEPLOYMENT.md` (`ROLLBACK_COMMIT`, `NO_PULL=1`). Remove backup bind mounts only after the timer is disabled. There is no Prisma migration to undo.
 - **NAS cleanup:** check `mountpoint -q /mnt/nas-backup`. Unmount only a stale mount after stopping the scheduler (`sudo umount /mnt/nas-backup`). The job removes its temporary credential file on success and failure; verify no `ams-nas-*.cred` file remains if a run was killed.

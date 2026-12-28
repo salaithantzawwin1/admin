@@ -332,14 +332,14 @@ The new Backup & NAS host engine and UI are installed without cutting over the l
 - Scheduler: `ams-backup-scheduler.timer` is enabled and active on the host. It runs `scripts/server/backup-job.py --tick` as root every 10 seconds with `flock`; env `BACKUP_WORK_DIR=/opt/admin/backup`, `BACKUP_PROJECT_ROOT=/opt/admin`, `BACKUP_ENV_FILE=/opt/admin/.env.prod`. Check `journalctl -u ams-backup-scheduler.service` and `/opt/admin/backup/backup.log`.
 - Files written by the root service are root-owned 0600. The backend container runs as root and reads them. Do not `chmod 0644`.
 - UI: `SYSTEM_ADMIN` → **System → Backup & NAS** (`/backup-nas`). Enter share path/preset, username, password, domain, mount point → **Save Configuration** → **Test Connection**. The password input starts empty; saved state shows `•••••••• (saved)`; empty on a later save keeps the stored password. Test Connection uses the saved config and the host queue; wait up to about 18 seconds.
-- `:8030` test stack uses `/opt/admin/backup-test`, which the production timer does not process. To make Test Connection/Backup Now complete in the test UI, run the test tick as root (repeatedly or via a separate test timer/service):
+- `:8030` test stack uses `/opt/admin/backup-test`, which the production timer does not process. Dedicated units `scripts/server/systemd/ams-backup-scheduler-test.{service,timer}` run as root every 5 seconds with `BACKUP_WORK_DIR=/opt/admin/backup-test`, `BACKUP_ENV_FILE=/opt/admin/.env.test`, and `BACKUP_DB_CONTAINER=ams-test-db-1`.
   ```bash
-  BACKUP_WORK_DIR=/opt/admin/backup-test BACKUP_PROJECT_ROOT=/opt/admin \
-  BACKUP_ENV_FILE=/opt/admin/.env.test BACKUP_DB_CONTAINER=ams-test-db-1 \
-  python3 scripts/server/backup-job.py --tick
+  sudo cp scripts/server/systemd/ams-backup-scheduler-test.{service,timer} /etc/systemd/system/
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now ams-backup-scheduler-test.timer
   ```
-  Never point the test UI at `/opt/admin/backup`.
-- Rollback: `sudo systemctl disable --now ams-backup-scheduler.timer`; keep/re-enable legacy DB cron `0 20 * * * ... backup-db.sh`; keep uploads cron and watchdog; no schema migration. Deploy/UI rollback uses the previous commit per §5/§6.
+  Keep test `schedule.daily.enabled` and `schedule.weekly.enabled` false in `/opt/admin/backup-test/config.json` so `:8030` runs no automatic backups; the test timer only processes queue requests. Never point the test UI at `/opt/admin/backup`. Rollback: `sudo systemctl disable --now ams-backup-scheduler-test.timer`.
+- Rollback: `sudo systemctl disable --now ams-backup-scheduler.timer`; test stack: `sudo systemctl disable --now ams-backup-scheduler-test.timer`; keep/re-enable legacy DB cron `0 20 * * * ... backup-db.sh`; keep uploads cron and watchdog; no schema migration. Deploy/UI rollback uses the previous commit per §5/§6.
 - Legacy cron state (2026-12-28): DB cron `0 20 * * *`, uploads cron `10 20 * * *`, watchdog `*/2` are still untouched. Cutover is not done. Do not disable the legacy DB cron until daily/weekly/NAS/retention tests pass.
 
 ## 6. Deploy — Production (`:80`, project `ams`)

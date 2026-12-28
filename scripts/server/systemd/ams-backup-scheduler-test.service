@@ -1,0 +1,16 @@
+[Unit]
+Description=AMS Backup & NAS test scheduler tick (:8030, /opt/admin/backup-test)
+Documentation=file:/opt/admin/docs/SERVER_MONITOR_BACKUP_NAS_PLAN.md
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/admin
+Environment=BACKUP_WORK_DIR=/opt/admin/backup-test
+Environment=BACKUP_PROJECT_ROOT=/opt/admin
+Environment=BACKUP_ENV_FILE=/opt/admin/.env.test
+Environment=BACKUP_DB_CONTAINER=ams-test-db-1
+ExecStart=/usr/bin/flock -n /opt/admin/backup-test/.scheduler.lock /usr/bin/python3 /opt/admin/scripts/server/backup-job.py --tick
+Nice=10
+TimeoutStartSec=1800
