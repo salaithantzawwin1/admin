@@ -769,8 +769,13 @@ test('enqueue removes stale leftover result files but keeps fresh ones', async (
   const fresh = path.join(queueDir, 'fresh.res.json');
   fs.writeFileSync(stale, '{"ok":true}');
   fs.writeFileSync(fresh, '{"ok":true}');
-  const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  // writeFileSync stamps the real kernel clock, but pruneStaleQueueResults()
+  // reads Node's Date.now() (moved by the night-clock gate). Stamp both files
+  // with the same Node clock so "fresh" stays fresh at every simulated hour.
+  const freshAt = new Date(Date.now());
+  const old = new Date(freshAt.getTime() - 2 * 60 * 60 * 1000);
   fs.utimesSync(stale, old, old);
+  fs.utimesSync(fresh, freshAt, freshAt);
   await ctl.runBackup({}, REQ);
   assert.strictEqual(fs.existsSync(stale), false, 'stale result file must be pruned');
   assert.strictEqual(fs.existsSync(fresh), true, 'fresh result file must be kept');
