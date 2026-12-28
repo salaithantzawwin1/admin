@@ -2567,7 +2567,10 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     try {
       await model.updateMany({
         where: { chatId, messageId: msgId, status: 'OPEN' },
-        data: { expiresAt: new Date(Date.now() + (await this.carFormTtlMs())) },
+        data: {
+          flowType: this.cardFlowType(this.pendingCarRequests.get(chatId)?.draft ?? {}),
+          expiresAt: new Date(Date.now() + (await this.carFormTtlMs())),
+        },
       });
     } catch { /* best-effort */ }
   }
