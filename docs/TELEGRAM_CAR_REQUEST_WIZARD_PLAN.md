@@ -385,7 +385,7 @@ model TelegramCarFormCard {
 
 ## 11. Implementation Progress (2026-12-28)
 
-**Overall:** Plan, Review, wizard implementation (`f72934f`) နှင့် fresh-eyes review cleanup (`78b5462`) ပြီးစီးသည်။ Unit tests နှင့် `tsc`/Prisma validation အောင်မြင်သည်။ Staging/LAN manual test နှင့် production deploy မလုပ်ရသေးပါ။ Production `:80` နှင့် legacy cron ကို မထိထားပါ။
+**Overall:** Plan, Review, wizard implementation (`f72934f`) နှင့် fresh-eyes review cleanup (`78b5462`) ပြီးစီးသည်။ Unit tests နှင့် `tsc`/Prisma validation အောင်မြင်သည်။ Testing `:8030` deploy (`ae09444`) နှင့် live bot manual E2E (65/65 checks) ပြီးစီးသည်။ Production deploy မလုပ်ရသေးပါ။ Production `:80` နှင့် legacy cron ကို မထိထားပါ။
 
 ### 11.1 လုပ်ပြီးပြီ (Done)
 | အလုပ် | Status | သက်သေ / Commit |
@@ -401,13 +401,16 @@ model TelegramCarFormCard {
 | Unit tests update (`telegram-car-request.test.ts`) | ✅ Done | 286 checks, 0 failed; 6-hour `test:hours` all green |
 | TypeScript check + Prisma schema validation | ✅ Done | `tsc --noEmit` exit 0; `prisma validate` valid |
 | Fresh-eyes code review + cleanup | ✅ Done | `78b5462` — dead code ဖြတ်ခြင်း၊ `clearWizardFieldsStatic` ထည့်ခြင်း၊ `sendRawCard` fallback ဖယ်ခြင်း၊ duplicate validation ဖြတ်ခြင်း; 4 files changed (+31/-56) |
+| Testing `:8030` deploy (`bccc833`, migration အပါ) | ✅ Done | `deploy-testing.sh` exit 0; 170 migrations; table `telegram_car_form_cards` created; gates (night-clock, provenance, odo parity, SSE) passed |
+| Live bot manual E2E (Plan §8 checklist) | ✅ Done | 65/65 checks passed: chooser, DATE→START→END→PASSENGER→READY, Undo at every stage, chat Destination/Pickup text, Submit (`CAR-202612-0202` E2E row cleaned), Cancel + 5-min sweep, 30-min open-card sweep, `/car` supersede, SUBMITTED card protected, `ရုံးချုပ်ပြန်` return flow + `/cancel` |
+| E2E-found fix: card `flowType` sync | ✅ Done | `ae09444` — tracked-card edit သည် `flowType` ကို ပြန် sync မလုပ်သဖြင့် chooser→wizard card က `CHOOSER` ဟု ကျန်နေသည်; `touchTrackedCard` တွင် `flowType` update ထည့်ပြီး Testing `:8030` deploy + E2E 65/65 pass |
 
 ### 11.2 ဘာကျန်သေးတယ် (Remaining — Not Started)
 | # | အလုပ် | Status | မှတ်ချက် |
 |---|---|---|---|
-| 1 | Staging/LAN test bot checklist (§8) | ⬜ Not started | — |
+| 1 | Staging/LAN test bot checklist (§8) | ✅ Done | Testing `:8030` live bot E2E: 65/65 checks passed (2026-12-28) |
 | 2 | Production deploy နှင့် verification | ⬜ Not started | User အတည်ပြုချက်ရမှသာ |
-| 3 | Push to `origin/main` | ⬜ Not done | User မတောင်းထားပါ |
+| 3 | Push to `origin/main` | ⚠️ Partial | `bccc833` push ပြီး; `ae09444` + docs commit ကို မတင်ရသေး (User မတောင်းထားပါ) |
 
 ### 11.3 Testing Status
 | Test အမျိုးအစား | Status | မှတ်ချက် |
@@ -419,7 +422,8 @@ model TelegramCarFormCard {
 | Prisma schema validation | ✅ Passed | Valid (with dummy `DATABASE_URL`) |
 | Review cleanup checks (`78b5462`) | ✅ Passed | `tsc` exit 0; `telegram-car-request` 286 checks, 0 failed; `test:hours` 6 simulated hours all green; `telegram-assign-e2e`, `telegram-driver-templates-wiring`, `r1-hotfixes`, `cars-fixes` pass; `car-next-trip-guard` 1 unrelated fail (missing `frontend/src/pages/Settings.tsx` in backend-only Docker mount) |
 | Auto-clean / DB tracking tests | ✅ Passed | In-memory Prisma mock covers OPEN/SUBMITTED/CANCELLED/EXPIRED, sweep, startup recovery, supersede |
-| Staging / LAN bot manual test | ⬜ Not started | §8 checklist |
+| Staging / LAN bot manual test (`:8030`) | ✅ Passed | Live bot E2E 65/65 checks (2026-12-28); first run 63/65 → `flowType` bug fix `ae09444` + test assertion fixes → 65/65 |
+| Fix checks (`ae09444`) | ✅ Passed | `tsc --noEmit` exit 0; `telegram-car-request` 286 checks, 0 failed; `deploy-testing.sh` gates passed |
 | Production verification | ⬜ Not started | Wizard deploy မလုပ်ရသေး |
 
 ### 11.4 Production / Environment Status
@@ -427,10 +431,10 @@ model TelegramCarFormCard {
 |---|---|
 | Production `:80` | **Not touched.** Wizard code deploy မလုပ်ထားပါ; recorded last deploy baseline `ef468e2`. Production backend health check လုပ်ထားသည်; migration 169 ခု, pending migration မရှိ။ |
 | Legacy cron | **Not touched.** |
-| Testing environment (`:8030`) | Wizard deploy မလုပ်ရသေး။ |
-| Database migration | New migration file created in repo; production DB မတွင် မလုပ်ရသေးပါ။ |
-| Server repo | `main` HEAD = `78b5462` (implementation `f72934f` + review cleanup `78b5462`). Pre-existing untracked files မထိ။ `origin/main` push မလုပ်ရသေးပါ။ |
-| Deploy this turn | မလုပ်ပါ။ |
+| Testing environment (`:8030`) | Deployed at `ae09444` (`bccc833` deploy + `flowType` fix). Live bot E2E 65/65 checks passed. Test DB settings restored; E2E rows/messages cleaned. |
+| Database migration | `20261228120000_telegram_car_form_cards` applied on testing DB (170 migrations, table exists). Production DB မတွင် မလုပ်ရသေးပါ။ |
+| Server repo | `main` HEAD = `ae09444` + this docs commit. `origin/main` = `bccc833` (`ae09444` + docs commit မတင်ရသေး). Pre-existing untracked files မထိ။ |
+| Deploy this turn | Testing `:8030` သာ (`ae09444`). Production `:80` နှင့် legacy cron မထိ။ |
 
 ### 11.5 Commit History (သက်ဆိုင်ရာ Commit များ)
 | Commit | Message | အခြေအနေ |
@@ -438,7 +442,10 @@ model TelegramCarFormCard {
 | `bd950aa` | `docs(cars): add Telegram car request wizard UX and auto-clean plan` | ✅ Commit + pushed `origin/main` (Plan) |
 | `fb0d1f5` | `docs(cars): update wizard plan review and implementation progress` | ✅ Commit + pushed `origin/main` (Plan updates) |
 | `f72934f` | `feat(cars): implement staged Telegram car request wizard` | ✅ Committed on `main` (local only; not pushed) |
-| `78b5462` | `refactor(cars): clean up Telegram car wizard implementation` | ✅ Committed on `main` (local only; not pushed) |
+| `78b5462` | `refactor(cars): clean up Telegram car wizard implementation` | ✅ Committed on `main` + pushed `origin/main` |
+| `bccc833` | `docs(cars): record review cleanup in wizard implementation progress` | ✅ Commit + pushed `origin/main`; deployed to Testing `:8030` |
+| `ae09444` | `fix(cars): keep Telegram car form card flowType in sync` | ✅ Committed on `main` + Testing `:8030` deploy (local only; not pushed) |
+| (this docs commit) | `docs(cars): record :8030 wizard deploy and live bot E2E` | ✅ Committed on `main` (local only; not pushed) |
 | `f4b82cc` | `docs(cars): record ef468e2 production deploy` | ✅ Pushed (pre-wizard docs) |
 | `ef468e2` | `fix(cars): block late Telegram READY overwrite on finished trips` | ✅ Production baseline (pre-wizard) |
 | `8f977b0` | `fix(cars): skip negative distance in requester usage` | ✅ Pre-wizard baseline |
