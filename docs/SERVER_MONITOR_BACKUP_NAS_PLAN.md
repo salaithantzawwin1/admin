@@ -66,7 +66,7 @@ Script requirements:
 - **SMB/CIFS:** install `cifs-utils` on host; normalize `smb://host/share` → `//host/share` and validate UNC path before mounting; mount with `mount.cifs` using a temporary mode-0600 credentials file (never password in argv/logs); options include `vers=3.0`, `credentials=...`, mode; create/delete a unique write-test file for `test-connection`; always remove temp credentials. `test-connection` must verify reachable **and writable** and return the resulting connection state for the status bar.
 - **Verify after upload:** when enabled, compare SHA-256 of local file and copied NAS file; failure marks `nas_status=failed` but keeps local.
 - **Retention/FIFO:** after successful run, for local then NAS:
-  - only regular files directly in the allowed root whose basename matches the allowed backup regex;
+  - only regular files directly in the allowed root whose basename matches the allowed backup regex; non-backup files such as `RESTORE_GUIDE.md` are excluded and never deleted on local or NAS;
   - sort oldest first by filename timestamp;
   - delete files older than `local_days` / `nas_days` (defaults 60/180);
   - never delete the most recent successful backup;
@@ -215,6 +215,7 @@ UI requirements:
   ```
   Do not touch production `ams-backup-scheduler.timer`, production `/opt/admin/backup/config.json`, or legacy cron for a test-stack rollback.
 - **Data/config rollback:** do not delete `/opt/admin/backups` (legacy backups). To restore Backup & NAS config, replace `/opt/admin/backup/config.json` from a mode-0600 backup or use UI **Reset**; the API reads the file per request. Archived backups are safe to keep; retention deletes only matching old files inside the work dir/NAS.
+- **Restore guide:** the NAS Backup Folder root contains `RESTORE_GUIDE.md` beside the backup archives (no credentials; excluded from retention). It lists backup file types, SHA-256 checks, temp-DB restore steps, code restore, and legacy fallback. The tested procedure and results are in §4.5.
 - **Deploy/UI rollback:** redeploy the previous commit on `:8030` or `:80` using the commands in `docs/DEPLOYMENT.md` (`ROLLBACK_COMMIT`, `NO_PULL=1`). Remove backup bind mounts only after the timer is disabled. There is no Prisma migration to undo.
 - **NAS cleanup:** check `mountpoint -q /mnt/nas-backup`. Unmount only a stale mount after stopping the scheduler (`sudo umount /mnt/nas-backup`). The job removes its temporary credential file on success and failure; verify no `ams-nas-*.cred` file remains if a run was killed.
 
@@ -282,7 +283,7 @@ Cutover was **not** performed on 2026-12-28; the legacy cron is still active.
 
 #### 4.5 Production weekly restore test (2026-12-28, passed)
 
-This test restored the Production weekly archive and its NAS copy into isolated temporary PostgreSQL databases. Production `ams-db-1` / `ams` database and legacy cron were not modified.
+This test restored the Production weekly archive and its NAS copy into isolated temporary PostgreSQL databases. Production `ams-db-1` / `ams` database and legacy cron were not modified. The same procedure and results are stored in the NAS Backup Folder root as `RESTORE_GUIDE.md` (beside the archives); keep the guide free of credentials and update it with this section when the procedure changes.
 
 **Inputs verified before restore:**
 - Local archive: `/opt/admin/backup/ams-full-weekly-202653.tar.gz` (run id `741f45764103438d87916d16ec076776`, `24,209,806` bytes, SHA-256 `91629bbdea00785caed96b79f7ba0ce5a3a8f6fc1e175b6b75a54f546cb37d58`).

@@ -325,6 +325,24 @@ class BackupJobTest(unittest.TestCase):
         self.assertEqual(backup_job.prune_retention(only, 1, datetime(2026, 12, 27, tzinfo=YANGON)), 0)
         self.assertTrue((only / "ams-db-daily-20200101.tar.gz").exists())
 
+    def test_retention_never_deletes_restore_guide(self):
+        root = Path(self._tmp.name) / "retention-guide"
+        root.mkdir()
+        guide = root / "RESTORE_GUIDE.md"
+        guide.write_text("# Restore guide\n", encoding="utf-8")
+        old = root / "ams-full-weekly-202501.tar.gz"
+        old.write_text("old", encoding="utf-8")
+        newer = root / "ams-full-weekly-202652.tar.gz"
+        newer.write_text("new", encoding="utf-8")
+        deleted = backup_job.prune_retention(
+            root, 1, datetime(2026, 12, 27, 1, 30, tzinfo=YANGON)
+        )
+        self.assertEqual(deleted, 1)
+        self.assertFalse(old.exists())
+        self.assertTrue(newer.exists())
+        self.assertTrue(guide.exists())
+        self.assertEqual(guide.read_text(encoding="utf-8"), "# Restore guide\n")
+
     def test_local_and_nas_retention_counts_are_split(self):
         self.config_with(
             self.job,

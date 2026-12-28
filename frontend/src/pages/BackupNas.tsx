@@ -1300,7 +1300,11 @@ export default function BackupNas() {
                   </p>
                 </div>
               </div>
-              <p className="mt-3 text-xs text-gray-400">
+              <p className="mt-3 text-xs text-gray-500">
+                Retention deletes only backup archives that match the backup filename patterns.{' '}
+                RESTORE_GUIDE.md and other non-backup files are excluded and never deleted.
+              </p>
+              <p className="mt-2 text-xs text-gray-400">
                 Next-run and cron previews are computed by the server in Asia/Yangon and update after save.
               </p>
             </Card>
