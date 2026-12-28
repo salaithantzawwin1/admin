@@ -432,6 +432,34 @@ async function main() {
     assert.deepStrictEqual(res.vehicles.map((v: any) => v.vehicleNo), ['YGN-1234', 'YGN-5678'], 'sorted by plate');
   });
 
+  await test('vehicleUsage + CSV: skips a trip whose end reading is lower than its start (negative km)', async () => {
+    const rows = [
+      {
+        id: 'a1', vehicleId: 'v1', startOdoKm: 1000, endOdoKm: 1040,
+        startOdoAt: new Date('2026-12-02T01:00:00Z'), endOdoAt: new Date('2026-12-02T09:00:00Z'),
+        startOdoPhoto: null, endOdoPhoto: null,
+        driver: { name: 'U Aung' }, vehicle: { vehicleNo: 'YGN-1234', brandModel: 'Hilux' },
+        request: { docNumber: 'CAR-202612-0001' }, carRequest: { destination: 'Mandalay', startDate: new Date('2026-12-02T01:00:00Z') },
+      },
+      {
+        id: 'a2', vehicleId: 'v1', startOdoKm: 167733, endOdoKm: 167700,
+        startOdoAt: new Date('2026-12-14T11:12:56Z'), endOdoAt: new Date('2026-12-14T05:58:11Z'),
+        startOdoPhoto: null, endOdoPhoto: null,
+        driver: { name: 'U Aung' }, vehicle: { vehicleNo: 'YGN-1234', brandModel: 'Hilux' },
+        request: { docNumber: 'CAR-202612-0040' }, carRequest: { destination: 'Bago', startDate: new Date('2026-12-14T05:02:00Z') },
+      },
+    ];
+    const { svc } = build({ usageRows: rows });
+    const res = await svc.vehicleUsage('2026-12');
+    assert.strictEqual(res.grandTotalKm, 40, 'invalid -33 km is excluded, not subtracted');
+    assert.strictEqual(res.tripCount, 1);
+    assert.strictEqual(res.pendingCount, 0, 'invalid row is not reported as waiting for a return reading');
+    assert.strictEqual(res.vehicles[0].trips.length, 1, 'invalid row is not listed as a countable trip');
+    const out = await svc.vehicleUsageCsv('2026-12');
+    assert.ok(!out.csv.includes('CAR-202612-0040'), 'CSV excludes the invalid negative-distance row');
+    assert.ok(out.csv.includes('ALL VEHICLES') && out.csv.includes(',40,'), 'CSV total matches the valid distance');
+  });
+
   await test('vehicleUsage: a bad month is a 400, not an empty report', async () => {
     const { svc } = build({ usageRows: [] });
     await assert.rejects(() => svc.vehicleUsage('2026-13'), /2026-11/);

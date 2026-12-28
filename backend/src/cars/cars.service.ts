@@ -2741,6 +2741,8 @@ export class CarsService {
       if (!r.vehicleId) continue;
       if (r.startOdoKm == null && r.endOdoKm == null) continue;
       const complete = r.startOdoKm != null && r.endOdoKm != null;
+      // Invalid end < start reading: skip it like the trend report and parity SQL.
+      if (complete && (r.endOdoKm as number) < (r.startOdoKm as number)) continue;
       const sharedTripId = r.carRequest?.sharedTripId ?? null;
       const owner = countedShared.get(sharedTripId ?? '');
       const rowOwner = r.requestId ?? r.id;
