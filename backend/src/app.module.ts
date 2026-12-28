@@ -37,6 +37,7 @@ import { SpendingModule } from './spending/spending.module';
 import { PettyCashModule } from './pettycash/pettycash.module';
 import { ReportsModule } from './reports/reports.module';
 import { SettingsModule } from './settings/settings.module';
+import { BackupModule } from './backup/backup.module';
 import { HealthController } from './health/health.controller';
 import { BuildController } from './health/build.controller';
 import { ServerStatsController } from './health/server-stats.controller';
@@ -78,6 +79,7 @@ import { ServerStatsController } from './health/server-stats.controller';
     PettyCashModule,
     ReportsModule,
     TelegramModule,
+    BackupModule,
   ],
   controllers: [HealthController, BuildController, ServerStatsController],
   providers: [
