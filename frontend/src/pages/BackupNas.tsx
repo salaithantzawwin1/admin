@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError, api, getUser, hasRole } from '../api';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { NavGlyph } from '../components/NavIcons';
@@ -216,6 +216,22 @@ async function copyToClipboard(text: string): Promise<boolean> {
   }
 }
 
+function CopyValueButton({ value, label }: { value: string; label: string }) {
+  return (
+    <button
+      type="button"
+      aria-label={`Copy ${label}`}
+      onClick={async () => {
+        const ok = await copyToClipboard(value);
+        toast(ok ? `${label} copied` : `Could not copy ${label.toLowerCase()}`, ok ? 'success' : 'error');
+      }}
+      className="shrink-0 rounded-md border border-gray-300 bg-white px-2 py-0.5 text-[11px] font-medium text-gray-700 hover:bg-gray-50"
+    >
+      Copy
+    </button>
+  );
+}
+
 function Spinner() {
   return (
     <span
@@ -411,6 +427,7 @@ function fmtScheduleRun(v: string | null): string {
 }
 
 export default function BackupNas() {
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
   const tab: BackupTab = tabParam === 'schedule' || tabParam === 'history' ? tabParam : 'configuration';
@@ -436,6 +453,9 @@ export default function BackupNas() {
   const [runPending, setRunPending] = useState(false);
   const [scheduleSaving, setScheduleSaving] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [leavePrompt, setLeavePrompt] = useState<
+    { kind: 'tab'; nextTab: BackupTab } | { kind: 'link'; href: string } | null
+  >(null);
 
   const [history, setHistory] = useState<BackupHistoryRow[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -468,6 +488,28 @@ export default function BackupNas() {
       scheduleDraft.weeklyTime !== cfg.schedule.weekly.time ||
       scheduleDraft.localDays !== cfg.retention.local_days ||
       scheduleDraft.nasDays !== cfg.retention.nas_days);
+
+  const hasUnsavedChanges = configDirty || scheduleDirty;
+
+  function discardCurrentDraft() {
+    if (tab === 'configuration') {
+      if (cfg) syncConfigDraft(cfg);
+      setPassword('');
+      setShowPassword(false);
+      setAlert(null);
+    } else if (tab === 'schedule') {
+      discardSchedule();
+    }
+  }
+
+  function selectTab(next: BackupTab) {
+    if (next === tab) return;
+    if (!hasUnsavedChanges) {
+      setTab(next);
+      return;
+    }
+    setLeavePrompt({ kind: 'tab', nextTab: next });
+  }
 
   function syncConfigDraft(next: BackupConfigResponse) {
     setDraft({
@@ -531,7 +573,10 @@ export default function BackupNas() {
   }
 
   useEffect(() => {
-    if (tab === 'history') void loadHistory(true);
+    if (tab !== 'history') return;
+    void loadHistory(true);
+    const timer = window.setInterval(() => void loadHistory(false), 10000);
+    return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
@@ -813,6 +858,32 @@ export default function BackupNas() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const target = e.target instanceof Element ? e.target.closest('a[href]') : null;
+      const anchor = target instanceof HTMLAnchorElement ? target : null;
+      if (!anchor || anchor.target === '_blank' || anchor.hasAttribute('download')) return;
+      const url = new URL(anchor.href, window.location.href);
+      if (url.origin !== window.location.origin) return;
+      if (url.pathname === window.location.pathname) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setLeavePrompt({ kind: 'link', href: url.pathname + url.search + url.hash });
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    document.addEventListener('click', onClick, true);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      document.removeEventListener('click', onClick, true);
+    };
+  }, [hasUnsavedChanges]);
+
   if (loading && !cfg) {
     return (
       <div className="max-w-6xl">
@@ -905,7 +976,7 @@ export default function BackupNas() {
                 ? 'border-gold bg-gold/10 text-gold-dark'
                 : 'border-transparent text-gray-500 hover:bg-gray-50 hover:text-gray-700'
             }`}
-            onClick={() => setTab(t.key)}
+            onClick={() => selectTab(t.key)}
           >
             {t.label}
             {((t.key === 'schedule' && scheduleDirty) ||
@@ -1607,7 +1678,10 @@ export default function BackupNas() {
                               <div className="mt-0.5 break-all font-mono text-gray-700">{row.id || '—'}</div>
                             </div>
                             <div>
-                              <div className="text-[11px] uppercase tracking-wide text-gray-400">Filename</div>
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="text-[11px] uppercase tracking-wide text-gray-400">Filename</div>
+                                {row.filename && <CopyValueButton value={row.filename} label="Filename" />}
+                              </div>
                               <div className="mt-0.5 break-all font-mono text-gray-700">
                                 {row.filename || '—'}
                               </div>
@@ -1617,14 +1691,22 @@ export default function BackupNas() {
                               <div className="mt-0.5 text-gray-700">{fmtDateTime(row.finished_at)}</div>
                             </div>
                             <div className="sm:col-span-2">
-                              <div className="text-[11px] uppercase tracking-wide text-gray-400">Archive SHA-256</div>
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="text-[11px] uppercase tracking-wide text-gray-400">Archive SHA-256</div>
+                                {row.archive_sha256 && (
+                                  <CopyValueButton value={row.archive_sha256} label="SHA-256" />
+                                )}
+                              </div>
                               <div className="mt-0.5 break-all font-mono text-gray-700">
                                 {row.archive_sha256 || '—'}
                               </div>
                             </div>
                             {row.error && (
                               <div className="sm:col-span-2">
-                                <div className="text-[11px] uppercase tracking-wide text-gray-400">Error</div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="text-[11px] uppercase tracking-wide text-gray-400">Error</div>
+                                  <CopyValueButton value={row.error} label="Error" />
+                                </div>
                                 <div className="mt-1 break-words rounded-md bg-red-50 px-2.5 py-1.5 text-red-700">
                                   {row.error}
                                 </div>
@@ -1640,6 +1722,33 @@ export default function BackupNas() {
             )}
           </Table>
         </>
+      )}
+
+      {leavePrompt && (
+        <ConfirmDialog
+          title={leavePrompt.kind === 'tab' ? 'Discard unsaved changes?' : 'Leave Backup & NAS?'}
+          description={
+            leavePrompt.kind === 'tab'
+              ? `You have unsaved ${
+                  tab === 'configuration' ? 'Configuration' : 'Schedule'
+                } changes. Switching tabs will discard them.`
+              : 'You have unsaved changes. Leaving this page will discard them.'
+          }
+          confirmLabel="Discard & leave"
+          cancelLabel="Stay"
+          variant="danger"
+          onClose={() => setLeavePrompt(null)}
+          onConfirm={() => {
+            const prompt = leavePrompt;
+            setLeavePrompt(null);
+            if (prompt.kind === 'tab') {
+              discardCurrentDraft();
+              setTab(prompt.nextTab);
+            } else {
+              navigate(prompt.href);
+            }
+          }}
+        />
       )}
 
       {confirmReset && (
