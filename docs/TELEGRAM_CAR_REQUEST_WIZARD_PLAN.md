@@ -385,7 +385,7 @@ model TelegramCarFormCard {
 
 ## 11. Implementation Progress (2026-12-28)
 
-**Overall:** Plan, Review, and wizard implementation ပြီးစီးသည်။ Unit tests နှင့် `tsc`/Prisma validation အောင်မြင်သည်။ Staging/LAN manual test နှင့် production deploy မလုပ်ရသေးပါ။ Production `:80` နှင့် legacy cron ကို မထိထားပါ။
+**Overall:** Plan, Review, wizard implementation (`f72934f`) နှင့် fresh-eyes review cleanup (`78b5462`) ပြီးစီးသည်။ Unit tests နှင့် `tsc`/Prisma validation အောင်မြင်သည်။ Staging/LAN manual test နှင့် production deploy မလုပ်ရသေးပါ။ Production `:80` နှင့် legacy cron ကို မထိထားပါ။
 
 ### 11.1 လုပ်ပြီးပြီ (Done)
 | အလုပ် | Status | သက်သေ / Commit |
@@ -394,12 +394,13 @@ model TelegramCarFormCard {
 | Plan ကို commit ၍ `origin/main` သို့ push ခြင်း | ✅ Done | `bd950aa`; `origin/main = bd950aa` (စစ်ဆေးချိန်) |
 | Plan Review Update 2 (အကြံပြုချက် 12 ခု + §3–§7 amendment) | ✅ Done | `docs/TELEGRAM_CAR_REQUEST_WIZARD_PLAN.md` (committed in this update) |
 | Code vs Plan audit (2026-12-28) | ✅ Done | Plan corrections applied before implementation |
-| Wizard implementation (`telegram-car-actions.service.ts`, `telegram-car-form.util.ts`) | ✅ Done | Staged DATE→START→END→PASSENGER→READY; Undo/Submit/Cancel; `CUSTOM_HOURS`; text sync; stale guard |
+| Wizard implementation (`telegram-car-actions.service.ts`, `telegram-car-form.util.ts`) | ✅ Done | `f72934f` — Staged DATE→START→END→PASSENGER→READY; Undo/Submit/Cancel; `CUSTOM_HOURS`; text sync; stale guard |
 | Templates အသစ် (`DEFAULT_DRIVER_TEMPLATES` + `DriverTemplates` type) | ✅ Done | New wizard/button/toast/error keys with defaults |
 | Card message id (`sendRawReturningId`) နှင့် auto-clean (`TelegramCarFormCard`, migration, sweep/recover/supersede) | ✅ Done | `backend/prisma/migrations/20261228120000_telegram_car_form_cards/`; setting `telegram.car_form_ttl_minutes` fallback 30 min |
 | Destination/Pickup text flow နှင့် `ရုံးချုပ်ပြန်` return flow/chooser ထိန်းသိမ်းခြင်း | ✅ Done | Existing tests pass without branch changes |
 | Unit tests update (`telegram-car-request.test.ts`) | ✅ Done | 286 checks, 0 failed; 6-hour `test:hours` all green |
 | TypeScript check + Prisma schema validation | ✅ Done | `tsc --noEmit` exit 0; `prisma validate` valid |
+| Fresh-eyes code review + cleanup | ✅ Done | `78b5462` — dead code ဖြတ်ခြင်း၊ `clearWizardFieldsStatic` ထည့်ခြင်း၊ `sendRawCard` fallback ဖယ်ခြင်း၊ duplicate validation ဖြတ်ခြင်း; 4 files changed (+31/-56) |
 
 ### 11.2 ဘာကျန်သေးတယ် (Remaining — Not Started)
 | # | အလုပ် | Status | မှတ်ချက် |
@@ -416,6 +417,7 @@ model TelegramCarFormCard {
 | `node test/run-hours.js --suites telegram-car-request` | ✅ Passed | 6 simulated Yangon hours: all green (286 checks each) |
 | TypeScript (`tsc -p tsconfig.json --noEmit`) | ✅ Passed | Exit 0 |
 | Prisma schema validation | ✅ Passed | Valid (with dummy `DATABASE_URL`) |
+| Review cleanup checks (`78b5462`) | ✅ Passed | `tsc` exit 0; `telegram-car-request` 286 checks, 0 failed; `test:hours` 6 simulated hours all green; `telegram-assign-e2e`, `telegram-driver-templates-wiring`, `r1-hotfixes`, `cars-fixes` pass; `car-next-trip-guard` 1 unrelated fail (missing `frontend/src/pages/Settings.tsx` in backend-only Docker mount) |
 | Auto-clean / DB tracking tests | ✅ Passed | In-memory Prisma mock covers OPEN/SUBMITTED/CANCELLED/EXPIRED, sweep, startup recovery, supersede |
 | Staging / LAN bot manual test | ⬜ Not started | §8 checklist |
 | Production verification | ⬜ Not started | Wizard deploy မလုပ်ရသေး |
@@ -427,7 +429,7 @@ model TelegramCarFormCard {
 | Legacy cron | **Not touched.** |
 | Testing environment (`:8030`) | Wizard deploy မလုပ်ရသေး။ |
 | Database migration | New migration file created in repo; production DB မတွင် မလုပ်ရသေးပါ။ |
-| Server repo | Implementation commit on `main` (this commit). Pre-existing untracked files မထိ။ `origin/main` push မလုပ်ရသေးပါ။ |
+| Server repo | `main` HEAD = `78b5462` (implementation `f72934f` + review cleanup `78b5462`). Pre-existing untracked files မထိ။ `origin/main` push မလုပ်ရသေးပါ။ |
 | Deploy this turn | မလုပ်ပါ။ |
 
 ### 11.5 Commit History (သက်ဆိုင်ရာ Commit များ)
@@ -435,7 +437,8 @@ model TelegramCarFormCard {
 |---|---|---|
 | `bd950aa` | `docs(cars): add Telegram car request wizard UX and auto-clean plan` | ✅ Commit + pushed `origin/main` (Plan) |
 | `fb0d1f5` | `docs(cars): update wizard plan review and implementation progress` | ✅ Commit + pushed `origin/main` (Plan updates) |
-| *(implementation commit)* | `feat(cars): implement staged Telegram car request wizard` | ✅ Committed on `main` (local only; not pushed) |
+| `f72934f` | `feat(cars): implement staged Telegram car request wizard` | ✅ Committed on `main` (local only; not pushed) |
+| `78b5462` | `refactor(cars): clean up Telegram car wizard implementation` | ✅ Committed on `main` (local only; not pushed) |
 | `f4b82cc` | `docs(cars): record ef468e2 production deploy` | ✅ Pushed (pre-wizard docs) |
 | `ef468e2` | `fix(cars): block late Telegram READY overwrite on finished trips` | ✅ Production baseline (pre-wizard) |
 | `8f977b0` | `fix(cars): skip negative distance in requester usage` | ✅ Pre-wizard baseline |
