@@ -169,11 +169,13 @@ WITH legs AS (
 ), owners AS (
   SELECT DISTINCT ON ("sharedTripId") "sharedTripId", cr_id AS owner_cr
   FROM legs WHERE "sharedTripId" IS NOT NULL AND "startOdoKm" IS NOT NULL AND "endOdoKm" IS NOT NULL
+    AND "endOdoKm" >= "startOdoKm"
   ORDER BY "sharedTripId", "startDate" ASC, cr_id ASC
 )
 SELECT COALESCE(SUM(l."endOdoKm" - l."startOdoKm"), 0)
 FROM legs l LEFT JOIN owners o ON o."sharedTripId" = l."sharedTripId"
 WHERE l."startOdoKm" IS NOT NULL AND l."endOdoKm" IS NOT NULL
+  AND l."endOdoKm" >= l."startOdoKm"
   AND (l."sharedTripId" IS NULL OR l.cr_id = o.owner_cr);
 """
 req_sql_total = int(float(psql(req_sql) or 0))

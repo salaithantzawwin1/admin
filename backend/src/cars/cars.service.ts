@@ -3006,6 +3006,8 @@ export class CarsService {
       const shared = r.sharedTripId ?? null;
       for (const a of legs) {
         if (!a || a.startOdoKm == null || a.endOdoKm == null) continue;
+        // Invalid end < start reading: skip it like monthly usage and the trend report.
+        if ((a.endOdoKm as number) < (a.startOdoKm as number)) continue;
         const owner = countedShared.get(shared ?? '');
         // one physical shared drive: the first booking with readings owns it,
         // but every sequential leg of that booking still adds its own distance

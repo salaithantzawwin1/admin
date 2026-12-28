@@ -984,6 +984,41 @@ async function main() {
     assert.ok(csv.csv.includes('Requester') && csv.csv.includes('U Aung') && csv.csv.includes('TOTAL'));
   });
 
+  await test('requesterUsage + CSV: skips a negative-distance leg (end below start)', async () => {
+    const reqRows = [
+      {
+        id: 'n1', status: 'COMPLETED', startDate: new Date('2026-12-02T01:00:00Z'), sharedTripId: null,
+        request: { requesterId: 'u1', requester: { fullName: 'U Aung', username: 'aung' }, department: { name: 'Sales' } },
+        assignment: { vehicleId: 'v1', startOdoKm: 1000, endOdoKm: 1040 },
+      },
+      {
+        id: 'n2', status: 'COMPLETED', startDate: new Date('2026-12-14T05:02:00Z'), sharedTripId: null,
+        request: { requesterId: 'u1', requester: { fullName: 'U Aung', username: 'aung' }, department: { name: 'Sales' } },
+        assignment: { vehicleId: 'v1', startOdoKm: 167733, endOdoKm: 167700 },
+      },
+    ];
+    const prisma: any = {
+      carRequest: {
+        findMany: async () => reqRows,
+        aggregate: async () => ({ _count: { _all: reqRows.length }, _max: { updatedAt: null } }),
+      },
+      carAssignment: {
+        aggregate: async () => ({ _count: { _all: 0 }, _max: { startOdoAt: null, endOdoAt: null }, _sum: { startOdoKm: null, endOdoKm: null } }),
+      },
+    };
+    const svc: any = new CarsService(prisma, {} as any, {} as any, {} as any, { log: async () => undefined }, {} as any, {} as any, { publish: () => undefined } as any);
+    const all = await svc.requesterUsage(1, 20);
+    const u1 = all.requesters.find((r: any) => r.requesterId === 'u1');
+    assert.strictEqual(u1.km, 40, 'invalid -33 km is excluded, not subtracted');
+    assert.strictEqual(u1.trips, 1, 'invalid row is not counted as a trip');
+    assert.strictEqual(all.totals.km, 40);
+    const lines = (await svc.requesterUsageCsv()).csv.split('\r\n');
+    const myRow = lines.find((l: string) => l.startsWith('U Aung,'));
+    assert.ok(myRow && myRow.endsWith(',40'), 'CSV requester distance is 40, not 7');
+    const totalRow = lines.find((l: string) => l.startsWith('TOTAL,'));
+    assert.ok(totalRow && totalRow.endsWith(',40'), 'CSV TOTAL distance is 40, not 7');
+  });
+
   await test('requesterUsage: shared ride counted on the first booking with full odometer readings', async () => {
     const reqRows = [
       {
