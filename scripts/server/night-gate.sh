@@ -129,7 +129,8 @@ if [ -n "$GATE_PG" ]; then
 fi
 
 GATE_LOG="$(mktemp)"
-trap 'cleanup_gate_pg; rm -f "$GATE_LOG"' EXIT
+PHASE1_LOG="$(mktemp)"
+trap 'cleanup_gate_pg; rm -f "$GATE_LOG" "$PHASE1_LOG"' EXIT
 
 MINE_DB_ENV=(-e MINE_DB_REQUIRED=0)
 if [ "$REQUIRE_DB" = "1" ]; then
@@ -192,6 +193,53 @@ if [ "$REQUIRE_DB" = "1" ]; then
     exit 1
   fi
   echo "   proof: announcement-mine-db own tally '5 passed, 0 failed' found in gate log"
+fi
+
+# Plan §19 R3: phase1-leg-sync-consolidation is in run-all, but the full gate
+# streams only announcement-mine-db. A full gate re-runs it as a targeted
+# proof at the same simulated hour, with the gate Postgres and
+# MINE_DB_REQUIRED=1, so a skip or missing tally cannot pass the deploy gate.
+# Narrowed debug runs (GATE_SUITES set) skip this extra run.
+if [ -z "${GATE_SUITES:-}" ] && [ "$GATE_RC" = "0" ]; then
+  echo "== Phase 1 leg-sync consolidation suite gate =="
+  if timeout 900 docker run --rm "${GATE_NETWORK_ARGS[@]}" "${GATE_ENV_ARGS[@]}" "${MINE_DB_ENV[@]}" \
+      -v "$DIR/backend/src:/app/src:ro" \
+      -v "$DIR/backend/test:/app/test:ro" \
+      -v "$DIR/backend/tsconfig.json:/app/tsconfig.json:ro" \
+      -v "$DIR/frontend/src:/fe/src:ro" \
+      -e CAR_PANEL_PATH=/fe/src/components/CarPanel.tsx \
+      -e CLAMAV_HOST=ams-test-clamav-1 \
+      -e CLAMAV_ENABLED=true \
+      -e FE_SRC=/fe/src \
+      -w /app "$IMAGE" \
+      sh -c 'node test/run-hours.js "$@"' sh --suites phase1-leg-sync-consolidation --hours "$NIGHT_HOUR" --only-verbose phase1-leg-sync-consolidation 2>&1 | tee "$PHASE1_LOG"; then
+    PHASE1_RC=0
+  else
+    PHASE1_RC=1
+  fi
+  if [ "$PHASE1_RC" != "0" ]; then
+    echo ""
+    echo "DEPLOY ABORTED — phase1-leg-sync-consolidation is RED at $NIGHT_HOUR Yangon."
+    echo "Nothing was swapped: $UI still serves the previous build."
+    exit 1
+  fi
+  if [ "$REQUIRE_DB" = "1" ]; then
+    if grep -q 'real-DB suite not run' "$PHASE1_LOG" || grep -q '(skipped)' "$PHASE1_LOG"; then
+      echo ""
+      echo "DEPLOY ABORTED — phase1-leg-sync-consolidation SKIPPED during a required run."
+      echo "A skipped real-database suite must not pass the gate. Fix TEST_PG_URL / gate Postgres and deploy again."
+      echo "Nothing was swapped: $UI still serves the previous build."
+      exit 1
+    fi
+    if ! grep -Eq 'phase1-leg-sync-consolidation[[:space:]]+8 passed, 0 failed' "$PHASE1_LOG"; then
+      echo ""
+      echo "DEPLOY ABORTED — phase1-leg-sync-consolidation did not report '8 passed, 0 failed' on a required run."
+      echo "See the gate log above. Nothing was swapped: $UI still serves the previous build."
+      exit 1
+    fi
+    echo "   proof: phase1-leg-sync-consolidation own tally '8 passed, 0 failed' found in gate log"
+  fi
+  echo "   OK — phase1-leg-sync-consolidation green at $NIGHT_HOUR Yangon"
 fi
 
 if [ "$GATE_RC" = "0" ]; then
