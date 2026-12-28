@@ -279,6 +279,56 @@ test -f /opt/admin/scripts/server/backup-db.sh && echo 'legacy DB script present
 ```
 
 Cutover was **not** performed on 2026-12-28; the legacy cron is still active.
+
+#### 4.5 Production weekly restore test (2026-12-28, passed)
+
+This test restored the Production weekly archive and its NAS copy into isolated temporary PostgreSQL databases. Production `ams-db-1` / `ams` database and legacy cron were not modified.
+
+**Inputs verified before restore:**
+- Local archive: `/opt/admin/backup/ams-full-weekly-202653.tar.gz` (run id `741f45764103438d87916d16ec076776`, `24,209,806` bytes, SHA-256 `91629bbdea00785caed96b79f7ba0ce5a3a8f6fc1e175b6b75a54f546cb37d58`).
+- NAS copy: same filename from `//192.168.100.250/AMS_Backup`, read through a temporary read-only `mount.cifs` session. The archive SHA-256 matched the local archive.
+- `db/dump.sql` from both sources: `7,279,967` bytes, SHA-256 `59563071991e787eb4a072732093f2a1a2fadea18f732dfea393bf7cae11f6b2`.
+
+**Procedure:**
+1. Extract the local dump into a private temp directory (mode `0700`, files mode `0600`):
+   ```bash
+   export TMP="$(mktemp -d /tmp/ams-restore-weekly.XXXXXX)"
+   umask 077
+   docker run --rm -v /opt/admin/backup:/b:ro --entrypoint bash node:20-bookworm \
+     -c 'tar -xOzf /b/ams-full-weekly-202653.tar.gz db/dump.sql' > "$TMP/local-dump.sql"
+   ```
+2. Read the NAS archive with a temporary read-only mount. Create a temporary credentials file with mode `0600` from `/opt/admin/backup/config.json` (never pass the password in argv or logs), mount with `mount.cifs "$UNC" "$MOUNT" -o "vers=3.0,ro,credentials=$CRED,file_mode=0600,dir_mode=0700"`, verify the archive SHA-256, extract `db/dump.sql` from the tar to `$TMP/nas-dump.sql` (mode `0600`), then unmount and remove the credentials file in a `finally` block.
+3. Start an isolated temporary PostgreSQL container with the same image as Production, no network, and no published port:
+   ```bash
+   CONTAINER=ams-restore-pg-verify
+   docker run -d --name "$CONTAINER" --network none \
+     -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=postgres postgres:16-alpine
+   until docker exec "$CONTAINER" pg_isready -U postgres >/dev/null 2>&1; do sleep 1; done
+   docker exec "$CONTAINER" createdb -U postgres restore_local
+   docker exec "$CONTAINER" createdb -U postgres restore_nas
+   ```
+4. Restore each dump separately with `ON_ERROR_STOP=1`:
+   ```bash
+   docker exec -i "$CONTAINER" psql -U postgres -d restore_local -v ON_ERROR_STOP=1 -q < "$TMP/local-dump.sql"
+   docker exec -i "$CONTAINER" psql -U postgres -d restore_nas -v ON_ERROR_STOP=1 -q < "$TMP/nas-dump.sql"
+   ```
+5. Compare both restored databases using `information_schema.tables`:
+   - Base-table list excluding `pg_catalog` and `information_schema`.
+   - Row counts for every base table (generate `SELECT 'schema.table', count(*) FROM "schema"."table";` for each table, run in both databases, then `diff`).
+   - Count indexes, sequences, and views.
+6. Clean up the temporary container, temp dumps, mount, and credentials file:
+   ```bash
+   docker rm -f "$CONTAINER"
+   rm -rf "$TMP"
+   ```
+
+**Result:**
+- Both restores exited `0` with `ON_ERROR_STOP=1` and no SQL errors (the only psql output was the dump's `set_config` row).
+- Temporary server: PostgreSQL `16.16` (`postgres:16-alpine`).
+- Tables: `111` in both databases; table lists identical.
+- Row counts: all `111` tables identical; total rows `19,135`.
+- Indexes: `310`; views: `1`; sequences: `0` in both databases.
+- Cleanup verified: temp container removed, temp files removed, no NAS mount or temporary credential file remained. Production `ams-db-1` stayed healthy; legacy cron line count stayed `1` (untouched).
 ---
 
 ## 4. Open questions / confirmations needed
