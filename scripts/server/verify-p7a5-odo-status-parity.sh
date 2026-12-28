@@ -15,7 +15,9 @@
 # Read-only: SELECT queries + GET API only. Never deploys or changes data.
 # Run on the server:
 #   bash scripts/server/verify-p7a5-odo-status-parity.sh [YYYY-MM]
-# Env: BASE (default http://127.0.0.1:3011/api), UI (:8030), DB, BE
+# Env: BASE (default http://127.0.0.1:3011/api), UI (:8030), DB, BE, FE
+#   Production deploy gate passes BASE=http://127.0.0.1:3000/api UI=http://127.0.0.1
+#   DB=ams-db-1 BE=ams-backend-1 FE=ams-frontend-1
 # =============================================================
 set -u
 
@@ -23,6 +25,7 @@ BASE=${BASE:-http://127.0.0.1:3011/api}
 UI=${UI:-http://127.0.0.1:8030}
 DB=${DB:-ams-test-db-1}
 BE=${BE:-ams-test-backend-1}
+FE=${FE:-ams-test-frontend-1}
 MONTH=${1:-$(python3 -c "import datetime as d; print(d.datetime.now(d.timezone(d.timedelta(hours=6,minutes=30))).strftime('%Y-%m'))")}
 
 FAIL=0
@@ -34,7 +37,7 @@ psql_t() { docker exec "$DB" psql -U ams -d ams -tAc "$1" | tr -d '\r\n'; }
 
 echo "== Phase 7 (a5) odoStatus parity probe — month $MONTH =="
 echo "health: $(curl -s -o /dev/null -w '%{http_code}' "$UI/api/health")"
-echo "provenance: backend=$(docker exec "$BE" cat /app/dist/BUILD_COMMIT 2>/dev/null) frontend=$(docker exec ams-test-frontend-1 cat /BUILD_COMMIT 2>/dev/null)"
+echo "provenance: backend=$(docker exec "$BE" cat /app/dist/BUILD_COMMIT 2>/dev/null) frontend=$(docker exec "$FE" cat /BUILD_COMMIT 2>/dev/null)"
 
 # ---- preconditions ----
 MIG=$(psql_t "SELECT count(*) FROM _prisma_migrations WHERE migration_name='20261227140000_phase7_leg_odo_status' AND finished_at IS NOT NULL;")

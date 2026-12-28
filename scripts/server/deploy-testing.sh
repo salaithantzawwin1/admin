@@ -90,7 +90,31 @@ if [ "$BACK_STAMP" != "$NEW_HEAD" ] || [ "$FRONT_STAMP" != "$NEW_HEAD" ]; then
   exit 1
 fi
 echo "   OK — both images built from this checkout"
-echo "== 5. SSE auth smoke test (deploy gate) =="
+echo "== 5. Odo-status parity gate (deploy gate) =="
+# Plan §19 R3: verify reports/history against independent ACTIVE-leg SQL on
+# the stack that just came up (read-only probe).
+GATE_LOG="$(mktemp /tmp/ams-parity-gate.XXXXXX)"
+if ! BASE=http://127.0.0.1:3011/api UI=http://127.0.0.1:8030 DB=ams-test-db-1 BE=ams-test-backend-1 FE=ams-test-frontend-1 \
+    bash "$DIR/scripts/server/verify-p7a5-odo-status-parity.sh" > "$GATE_LOG" 2>&1; then
+  cat "$GATE_LOG"
+  rm -f "$GATE_LOG"
+  echo "ERROR: odoStatus parity / leg-history check failed on testing."
+  echo "       The stack is up, but the deploy is NOT accepted — fix the parity mismatch."
+  echo
+  echo "       Nothing was rolled back for you: the new build is LIVE on this stack right now."
+  echo "       To go back by hand — first find the last commit that passed this gate:"
+  echo "         git log --oneline -5"
+  echo "         git revert --no-edit $NEW_HEAD        # or: git checkout <good-commit>"
+  echo "         NO_PULL=1 bash scripts/server/deploy-testing.sh"
+  echo "       (the revert is a local commit, so the stack is rebuilt from it; the gate runs again)"
+  echo "       If only the gate is broken and the code is fine: repair the parity path, then re-run"
+  echo "         bash scripts/server/deploy-testing.sh"
+  exit 1
+fi
+grep -E "^(PASS|RESULT|probe exit|FAIL)" "$GATE_LOG" || true
+rm -f "$GATE_LOG"
+echo "   OK — odoStatus active-leg SQL parity + leg history lists PASS"
+echo "== 6. SSE auth smoke test (deploy gate) =="
 # The stream moved to fetch + Authorization header; this fails the deploy
 # instead of letting a broken live-update path ship quietly.
 GATE_LOG="$(mktemp /tmp/ams-sse-gate.XXXXXX)"
