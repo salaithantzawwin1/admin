@@ -394,6 +394,18 @@ export interface DriverTemplates {
   carCardPickupAsk: string;
   carCardDay: string;
   carCardTime: string;
+  carCardEnd: string;
+  carWizardDatePrompt: string;
+  carWizardStartPrompt: string;
+  carWizardEndPrompt: string;
+  carWizardPaxPrompt: string;
+  carWizardReadyPrompt: string;
+  carBtnUndo: string;
+  carToastUndone: string;
+  carToastNothingToUndo: string;
+  carToastEnd: string;
+  carWarnStartTooLate: string;
+  carReqPax: string;
   carCardTimeInvalid: string;
   carCardDateTimeAsk: string;
   carCardPax: string;
@@ -1322,6 +1334,18 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   carCardPickupAsk: "2️⃣ တက်မည့်နေရာ (Pickup) — ရေးပါ (ဥပမာ KBZ 7 Mile)",
   carCardDay: "✅ ထွက်မယ့်ရက်: {day}",
   carCardTime: "✅ ထွက်မယ့်အချိန်: {time}",
+  carCardEnd: "✅ ပြန်ရောက်မည့်အချိန်: {end}",
+  carWizardDatePrompt: "1️⃣ ထွက်မယ့်ရက် — အောက်က ရွေးပါ",
+  carWizardStartPrompt: "2️⃣ ထွက်မယ့်အချိန် (Start) — အောက်က ရွေးပါ",
+  carWizardEndPrompt: "3️⃣ ပြန်ရောက်မည့်အချိန် (End) — အောက်က ရွေးပါ",
+  carWizardPaxPrompt: "4️⃣ လိုက်ပါသူ — အောက်က ရွေးပါ",
+  carWizardReadyPrompt: "✅ အားလုံးပြည့်ပါပြီ — Submit နှိပ်ပါ",
+  carBtnUndo: "↩️ Undo",
+  carToastUndone: "↩️ နောက်ပြန်လိုက်ပါပြီ",
+  carToastNothingToUndo: "မပြင်စရာ မရှိတော့ပါ",
+  carToastEnd: "ပြန်ရောက်ချိန်: {end}",
+  carWarnStartTooLate: "⚠️ ဒီအချိန်မှစရင် ပြန်ရောက်ချိန် မရွေးနိုင်တော့ပါ — ၁၇:၀၀ အထိ ရွေးပါ",
+  carReqPax: "❌ လိုက်ပါသူ (Passenger) လိုအပ်ပါသည်",
   carCardTimeInvalid: "❌ ထွက်မယ့်အချိန်: (မမှန်ပါ)",
   carCardDateTimeAsk: "3️⃣ ထွက်မယ့်ရက် / အချိန် — အောက်က ခလုတ်နှိပ်ပါ",
   carCardPax: "✅ လိုက်ပါသူ: {pax}",

@@ -33,6 +33,30 @@ import { DEFAULT_DRIVER_TEMPLATES, DriverTemplates } from '../settings/driver-te
     return out;
   }
 
+  /** End-time buttons for a chosen Start on the same Day: 30-min steps after
+ *  Start up to the 17:30 office close. Past times are hidden. */
+  export function dayEndTimeSlotsStatic(ymd: string, startHhmm: string, nowMs: number): { hhmm: string; timeText: string; data: string }[] {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+    const sm = /^(\d{1,2}):(\d{2})$/.exec(String(startHhmm ?? '').trim());
+    if (!m || !sm) return [];
+    const p2 = (n: number) => String(n).padStart(2, '0');
+    const y = Number(m[1]); const mo = Number(m[2]); const da = Number(m[3]);
+    const startMin = Number(sm[1]) * 60 + Number(sm[2]);
+    if (!Number.isFinite(startMin)) return [];
+    const capMin = 17 * 60 + 30; // office close
+    const out: { hhmm: string; timeText: string; data: string }[] = [];
+    for (let minsOfDay = startMin + 30; minsOfDay <= capMin; minsOfDay += 30) {
+      const hh = Math.floor(minsOfDay / 60); const mm = minsOfDay % 60;
+      const isoMs = Date.UTC(y, mo - 1, da, hh, mm) - 6.5 * 3600 * 1000;
+      if (isoMs <= nowMs) continue;
+      const ampm = hh >= 12 ? 'PM' : 'AM';
+      const h12 = hh % 12 === 0 ? 12 : hh % 12;
+      const hhmm = `${p2(hh)}:${p2(mm)}`;
+      out.push({ hhmm, timeText: `${h12}:${p2(mm)} ${ampm}`, data: `${ymd}|${hhmm}` });
+    }
+    return out;
+  }
+
   export function weekDaysStatic(nowMs: number, tpl: DriverTemplates = DEFAULT_DRIVER_TEMPLATES): { ymd: string; short: string; text: string }[] {
     const p2 = (n: number) => String(n).padStart(2, '0');
     const wk = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

@@ -27,7 +27,52 @@ function check(cond: unknown, label: string) {
 // ------------------------------------------------------------------ mocks
 const CHAT = '777000111';
 
+// In-memory tracker for Telegram /car form cards (auto-clean tests).
+const cardRows: Array<any> = [];
+let cardSeq = 0;
+const matchesWhere = (row: any, where: any): boolean => {
+  if (!where) return true;
+  for (const [k, v] of Object.entries<any>(where)) {
+    if (k === 'OR') {
+      if (!v.some((cond: any) => matchesWhere(row, cond))) return false;
+      continue;
+    }
+    if (k === 'AND') {
+      if (!v.every((cond: any) => matchesWhere(row, cond))) return false;
+      continue;
+    }
+    if (v && typeof v === 'object' && !(v instanceof Date)) {
+      if ('in' in v) { if (!v.in.includes(row[k])) return false; continue; }
+      if ('lte' in v) { if (!(row[k] instanceof Date) || row[k].getTime() > v.lte.getTime()) return false; continue; }
+    }
+    if (v instanceof Date) { if (!(row[k] instanceof Date) || row[k].getTime() !== v.getTime()) return false; continue; }
+    if (row[k] !== v) return false;
+  }
+  return true;
+};
 const prisma: any = {
+  telegramCarFormCard: {
+    findMany: async ({ where }: any) => cardRows.filter((r) => matchesWhere(r, where)).slice(),
+    upsert: async ({ where, create, update }: any) => {
+      const key = where?.chatId_messageId ?? where;
+      let row = cardRows.find((r) => r.chatId === key.chatId && r.messageId === key.messageId);
+      if (row) Object.assign(row, update, { updatedAt: new Date() });
+      else {
+        row = { id: `card-${++cardSeq}`, attempts: 0, lastError: null, cleanedAt: null, createdAt: new Date(), updatedAt: new Date(), ...create };
+        cardRows.push(row);
+      }
+      return row;
+    },
+    updateMany: async ({ where, data }: any) => {
+      let count = 0;
+      for (const row of cardRows) {
+        if (!matchesWhere(row, where)) continue;
+        Object.assign(row, data, { updatedAt: new Date() });
+        count++;
+      }
+      return { count };
+    },
+  },
   user: {
     findFirst: async ({ where }: any) =>
       where.telegramChatId === CHAT
@@ -112,10 +157,11 @@ clock.useFixedClock('2026-09-27T11:00:00+06:30');
 // TelegramService with a recorded call() — same trick as telegram-assign-e2e
 const TelegramServiceMod = require('../src/telegram/telegram.service');
 const { allText, bindTelegramApi, callbackUpdate, dispatchUpdate, lastText, withTelegramConfig } = require('./telegram-harness');
-const { dayTimeSlotsStatic, weekDaysStatic, parseTimeShorthandStatic, parseCarDateStatic } = require('../src/cars/telegram-car-form.util');
+const { dayTimeSlotsStatic, dayEndTimeSlotsStatic, weekDaysStatic, parseTimeShorthandStatic, parseCarDateStatic } = require('../src/cars/telegram-car-form.util');
 withTelegramConfig(prisma);
 const telegram = new TelegramServiceMod.TelegramService(prisma, audit, permissions, { publish: () => 0 });
-bindTelegramApi(telegram, apiLog, { respond: (method: string) => (method === 'sendMessage' ? { message_id: 500 + apiLog.length } : true) });
+let nextMessageId = 500;
+bindTelegramApi(telegram, apiLog, { respond: (method: string) => (method === 'sendMessage' ? { message_id: ++nextMessageId } : true) });
 // editMessage succeeds (like the real Bot API) — edit-in-place can be asserted
 (telegram as any).editMessage = async (chatId: string, messageId: number, text: string, keyboard?: any) => {
   apiLog.push({ method: 'editMessageText', payload: { chat_id: chatId, message_id: messageId, text, reply_markup: keyboard } });
@@ -152,24 +198,47 @@ async function openFullForm() {
 
 // ------------------------------------------------------------------ tests
 async function main() {
-  // 1. /car shows the CHOOSER first (return vs new), then the full form
+  cardRows.length = 0;
+  const days = weekDaysStatic(Date.now());
+  const flatKb = () => {
+    const m = apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText');
+    return (m[m.length - 1]?.payload?.reply_markup?.inline_keyboard ?? []).flat();
+  };
+  const kbJson = () => {
+    const m = apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText');
+    return JSON.stringify(m[m.length - 1]?.payload?.reply_markup ?? []);
+  };
+  const currentCardRow = () => cardRows.find((r) => r.chatId === CHAT && r.messageId === svc.getCardMessageId(CHAT));
+  const startReady = async (ymd: string, start: string, end: string, pax: number) => {
+    await openFullForm();
+    await tap(`wfa:carday:${ymd}`, `cb-date-${apiLog.length}`);
+    await tap(`wfa:carquick:${ymd}|${start}`, `cb-start-${apiLog.length}`);
+    await tap(`wfa:carend:${ymd}|${end}`, `cb-end-${apiLog.length}`);
+    await tap(`wfa:carpax:${pax}`, `cb-pax-${apiLog.length}`);
+  };
+
+  // 1. /car chooser → New Car Request wizard starts at DATE only
   apiLog.length = 0;
   await svc.handleCarCommand('/car', CHAT);
-  check((lastText(apiLog)).includes('ဘယ်ဟာ လိုချင်လဲ'), 'bare /car opens the chooser');
+  check(lastText(apiLog).includes('ဘယ်ဟာ လိုချင်လဲ'), 'bare /car opens the chooser');
   const chooserKb = JSON.stringify(apiLog.filter((l) => l.method === 'sendMessage').map((l) => l.payload?.reply_markup ?? []));
   check(chooserKb.includes('wfa:carback') && chooserKb.includes('wfa:carnew'), 'chooser offers exactly ရုံးချုပ်ပြန် + အသစ်တောင်းခံမယ်');
   check(!chooserKb.includes('wfa:carsubmit'), 'chooser does NOT show Submit');
   apiLog.length = 0;
   await tap('wfa:carnew', 'cb-choose-full');
-  const fullCard = lastText(apiLog);
-  check(fullCard.includes('ကားတောင်းခံမှု — New car request'), 'choosing 🆕 opens the FULL form');
-  check(JSON.stringify(apiLog.map((l) => l.payload?.reply_markup ?? [])).includes('wfa:carsubmit'), 'full form keyboard has Submit');
-  check(svc.getDraft(CHAT).choose == null, 'chooser stage cleared after the pick');
+  check(lastText(apiLog).includes('New car request'), 'choosing 🆕 opens the New car request card');
+  const initDraft = svc.getDraft(CHAT);
+  check(initDraft.isWizard === 1 && !initDraft.start && !initDraft.passengers && !initDraft.wDate, 'new wizard has NO auto Start/Passenger/Date');
+  check(initDraft.choose == null, 'chooser stage cleared after the pick');
+  check(lastText(apiLog).includes('1️⃣ ထွက်မယ့်ရက်'), 'Date stage prompt shown');
+  const dateKb = kbJson();
+  check(dateKb.includes('wfa:carday:') && dateKb.includes('wfa:carcancel'), 'Date stage has Date buttons + Cancel');
+  check(!dateKb.includes('wfa:carquick:') && !dateKb.includes('wfa:carend:') && !dateKb.includes('wfa:carpax:') && !dateKb.includes('wfa:carsubmit') && !dateKb.includes('wfa:carundo'), 'Date stage hides Start/End/Passenger/Submit/Undo');
+  check(!!currentCardRow() && currentCardRow().status === 'OPEN', 'card row tracked as OPEN in DB tracker');
 
-  // 1a2. a tap on an OLDER /car card must NOT reset the live draft (every card
-  // stays tappable in history, so a stale 🆕 would quietly wipe the form)
+  // 1a2. stale tap on an older /car card leaves the live draft untouched
   apiLog.length = 0;
-  await svc.handleCarCommand('/car', CHAT); // fresh chooser, live card
+  await svc.handleCarCommand('/car', CHAT);
   const liveCardId = svc.getCardMessageId(CHAT);
   apiLog.length = 0;
   await tap('wfa:carnew', 'cb-stale-new', liveCardId - 1);
@@ -178,249 +247,267 @@ async function main() {
   check(apiLog.some((l) => l.method === 'answerCallbackQuery' && /ဟောင်း/.test(String(l.payload?.text ?? ''))), 'stale tap answers with a use-the-newest-card hint');
   apiLog.length = 0;
   await tap('wfa:carnew', 'cb-live-new', liveCardId);
-  check((lastText(apiLog)).includes('New car request'), 'the live card still opens the full form');
+  check(lastText(apiLog).includes('New car request'), 'the live card still opens the wizard');
 
-  // 1b. /car <destination> skips the chooser (intent already stated)
+  // 1b. /car <destination> skips the chooser and opens the DATE wizard with destination prefilled
+  apiLog.length = 0;
   await svc.handleCarCommand('/car မန္တလေး', CHAT);
-  check(svc.getDraft(CHAT).choose == null && svc.getDraft(CHAT).destination === 'မန္တလေး', '/car <destination> skips the chooser and prefills');
+  check(svc.getDraft(CHAT).choose == null && svc.getDraft(CHAT).destination === 'မန္တလေး', '/car <destination> skips chooser and prefills destination');
+  check(svc.getDraft(CHAT).isWizard === 1 && !svc.getDraft(CHAT).start, '/car <destination> opens wizard at Date with no auto Start');
   await svc.handleCarText('/cancel', CHAT);
 
-  // 1c. the original full-form assertions (now behind the chooser pick)
-  apiLog.length = 0;
+  // 2. Staged priority: Date → Start → End → Passenger → Ready
   await openFullForm();
-  check(sent('ကားတောင်းခံ'), 'form card opens with Burmese title');
-  check(sent('New car request'), 'card carries English subtitle');
-  check(sent('သွားမယ့်နေရာ'), 'card lists Destination with Burmese label');
-  check(keyboards().length >= 1, 'card carries inline keyboard');
-  assert.ok(
-    JSON.stringify(apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText').map((l) => l.payload?.reply_markup?.inline_keyboard ?? [])).includes('wfa:carsubmit'),
-    'keyboard has Submit callback',
-  );
+  await tap(`wfa:carday:${days[0].ymd}`, 'cb-date-1');
+  check(svc.getDraft(CHAT).wDate === days[0].ymd, 'Date button saves date');
+  check(lastText(apiLog).includes(days[0].text), 'card shows chosen date label');
+  check(lastText(apiLog).includes('2️⃣ ထွက်မယ့်အချိန်'), 'Start stage prompt shown after Date');
+  const afterDateJson = kbJson();
+  check(!afterDateJson.includes('wfa:carday:'), 'other Date buttons disappear after Date selection');
+  check(afterDateJson.includes('wfa:carquick:') && afterDateJson.includes('wfa:carundo') && afterDateJson.includes('wfa:carcancel'), 'Start stage shows Start slots + Undo/Cancel');
+  check(!afterDateJson.includes('wfa:carend:') && !afterDateJson.includes('wfa:carpax:') && !afterDateJson.includes('wfa:carsubmit'), 'Start stage hides End/Passenger/Submit');
+  const startBtns = flatKb().filter((b: any) => String(b.callback_data ?? '').startsWith('wfa:carquick:'));
+  check(startBtns.length === 8 && startBtns[0].text.includes('11:15 AM') && startBtns[7].text.includes('3:30 PM'), 'today Start slots 11:15–15:30 from pinned 11:00 clock');
+  check(!startBtns.some((b: any) => /\|(08|09|10|11:00)/.test(String(b.callback_data))), 'past Start slots hidden');
 
-  // 2. one reply with all fields (Burmese keys) accumulates into the draft.
-  // NOTE: with the live-card UX, answers EDIT the tracked card (editMessageText)
-  // instead of sending new bubbles — assert against BOTH transports.
+  apiLog.length = 0;
+  await tap(`wfa:carquick:${days[0].ymd}|12:00`, 'cb-start-1');
+  check(svc.getDraft(CHAT).start === `${days[0].ymd} 12:00`, 'Start button saves start');
+  check(lastText(apiLog).includes('12:00 PM'), 'card shows Start label');
+  check(lastText(apiLog).includes('3️⃣ ပြန်ရောက်မည့်အချိန်'), 'End stage prompt shown after Start');
+  const afterStartJson = kbJson();
+  check(!afterStartJson.includes('wfa:carday:') && !afterStartJson.includes('wfa:carquick:'), 'Date/Start buttons disappear in End stage');
+  check(afterStartJson.includes('wfa:carend:') && afterStartJson.includes('wfa:carundo'), 'End stage shows End buttons + Undo/Cancel');
+  check(!afterStartJson.includes('wfa:carpax:') && !afterStartJson.includes('wfa:carsubmit'), 'End stage hides Passenger/Submit');
+  const endBtns = flatKb().filter((b: any) => String(b.callback_data ?? '').startsWith('wfa:carend:'));
+  check(endBtns.length === 11 && endBtns[0].text.includes('12:30 PM') && endBtns[endBtns.length - 1].text.includes('5:30 PM'), 'End slots are Start+30m through 17:30 (11 buttons)');
+  check(endBtns.every((b: any) => String(b.callback_data).startsWith(`wfa:carend:${days[0].ymd}|`)), 'End buttons belong to selected Day');
+
+  apiLog.length = 0;
+  await tap(`wfa:carend:${days[0].ymd}|13:30`, 'cb-end-1');
+  check(svc.getDraft(CHAT).end === `${days[0].ymd} 13:30`, 'End button saves end');
+  check(lastText(apiLog).includes('1:30 PM'), 'card shows End label');
+  check(lastText(apiLog).includes('4️⃣ လိုက်ပါသူ'), 'Passenger stage prompt shown after End');
+  const afterEndJson = kbJson();
+  check(afterEndJson.includes('wfa:carpax:') && afterEndJson.includes('wfa:carundo'), 'Passenger stage shows 1–4 + Undo/Cancel');
+  check(!afterEndJson.includes('wfa:carend:') && !afterEndJson.includes('wfa:carsubmit'), 'Passenger stage hides End/Submit');
+  check(flatKb().filter((b: any) => String(b.callback_data ?? '').startsWith('wfa:carpax:')).length === 4, 'four Passenger buttons');
+
+  apiLog.length = 0;
+  await tap('wfa:carpax:2', 'cb-pax-stage');
+  check(svc.getDraft(CHAT).passengers === 2, 'Passenger button sets 2');
+  check(lastText(apiLog).includes('လိုက်ပါသူ: 2'), 'card shows Passenger');
+  check(lastText(apiLog).includes('Submit နှိပ်ပါ'), 'Ready prompt shown');
+  const readyJson = kbJson();
+  check(readyJson.includes('wfa:carsubmit') && readyJson.includes('wfa:carundo') && readyJson.includes('wfa:carcancel'), 'Ready stage shows Submit + Undo + Cancel');
+  check(!readyJson.includes('wfa:carday:') && !readyJson.includes('wfa:carquick:') && !readyJson.includes('wfa:carend:') && !readyJson.includes('wfa:carpax:'), 'Ready stage hides all selection buttons');
+
+  // 3. Undo: step back one selection at a time, wrong Date → Date list returns
+  apiLog.length = 0;
+  await tap('wfa:carundo', 'cb-undo-1');
+  check(!svc.getDraft(CHAT).passengers && svc.getDraft(CHAT).wEnd, 'Undo at Ready clears Passenger only');
+  check(kbJson().includes('wfa:carpax:') && !kbJson().includes('wfa:carsubmit'), 'Undo at Ready returns to Passenger stage');
+  apiLog.length = 0;
+  await tap('wfa:carundo', 'cb-undo-2');
+  check(!svc.getDraft(CHAT).end && svc.getDraft(CHAT).wStart, 'Undo at Passenger clears End');
+  check(kbJson().includes('wfa:carend:'), 'Undo at Passenger returns to End stage');
+  apiLog.length = 0;
+  await tap('wfa:carundo', 'cb-undo-3');
+  check(!svc.getDraft(CHAT).start && svc.getDraft(CHAT).wDate, 'Undo at End clears Start');
+  check(kbJson().includes('wfa:carquick:'), 'Undo at End returns to Start stage');
+  apiLog.length = 0;
+  await tap('wfa:carundo', 'cb-undo-4');
+  check(!svc.getDraft(CHAT).wDate, 'Undo at Start clears Date');
+  check(kbJson().includes('wfa:carday:') && !kbJson().includes('wfa:carundo'), 'Undo at Start returns to Date list (other dates visible again)');
+  apiLog.length = 0;
+  await tap('wfa:carundo', 'cb-undo-5');
+  check(apiLog.some((l) => l.method === 'answerCallbackQuery' && String(l.payload?.text ?? '').includes('မပြင်စရာ')), 'Undo at Date answers nothing-to-undo toast');
+
+  // 4. Undo also works for wizard selections typed as text; destination/pickup stay current-code text flow
+  await openFullForm();
   apiLog.length = 0;
   await svc.handleCarText(
-    'သွားမယ့်နေရာ: မန္တလေး လုပ်ငန်းသွားရေး\nထွက်မယ့်အချိန်: 2026-09-28 08:30\nလိုက်ပါသူ: 3\nတက်မည့်နေရာ: ရုံးချုပ်',
+    'သွားမယ့်နေရာ: မန္တလေး လုပ်ငန်းသွားရေး\nထွက်မယ့်အချိန်: 2026-09-28 08:30\nပြန်ရောက်မည့်အချိန်: 2026-09-28 10:00\nလိုက်ပါသူ: 3\nတက်မည့်နေရာ: ရုံးချုပ်',
     CHAT,
   );
-    const card = apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText').map((l) => String(l.payload?.text ?? '')).join('\n');
-  check(card.includes('မန္တလေး လုပ်ငန်းသွားရေး'), 'destination filled');
-  check(card.includes('28/9') && card.includes('08:30'), 'start filled (Day + time shown)');
-  check(card.includes('ရုံးချုပ်'), 'pickup filled');
-  check(!card.includes('ကားအမျိုးအစား'), 'vehicle type field is hidden on the simple form');
+  const typedCard = apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText').map((l) => String(l.payload?.text ?? '')).join('\n');
+  check(typedCard.includes('မန္တလေး လုပ်ငန်းသွားရေး'), 'Destination typed in chat filled');
+  check(typedCard.includes('ရုံးချုပ်'), 'Pickup typed in chat filled');
+  check(typedCard.includes('28/9') && typedCard.includes('8:30 AM') && typedCard.includes('10:00 AM') && typedCard.includes('လိုက်ပါသူ: 3'), 'typed Date/Start/End/Passenger sync to wizard card');
+  check(kbJson().includes('wfa:carsubmit'), 'typed complete fields reach Ready/Submit');
+  await tap('wfa:carundo', 'cb-undo-typed');
+  check(!svc.getDraft(CHAT).passengers && svc.getDraft(CHAT).destination === 'မန္တလေး လုပ်ငန်းသွားရေး', 'Undo clears typed Passenger but not Destination text');
+  await tap('wfa:carundo', 'cb-undo-typed-2');
+  await tap('wfa:carundo', 'cb-undo-typed-3');
+  await tap('wfa:carundo', 'cb-undo-typed-4');
+  check(!svc.getDraft(CHAT).wDate && svc.getDraft(CHAT).destination === 'မန္တလေး လုပ်ငန်းသွားရေး', 'typed wizard selections all undo while Destination text stays');
+  await svc.handleCarText('/cancel', CHAT);
 
-  // 3. English keys also match
+  // 4b. text warnings / aliases / unknown / NBSP / Myanmar digits still work
+  await openFullForm();
   apiLog.length = 0;
   await svc.handleCarText('Purpose: Site inspection', CHAT);
-  check((lastText(apiLog)).includes('Site inspection'), 'English key Purpose matched');
-
-  // 4. slot callback still works for older cards in chat history (slot buttons
-  // are hidden on the simple form)
-  apiLog.length = 0;
-  await tap('wfa:carslot:HALF_DAY_PM', 'cb-slot-1');
-  check(svc.getDraft(CHAT).slot === 'HALF_DAY_PM', 'slot callback still sets the slot');
-
-  // 5. unknown key re-echoes the field list, never aborts
+  check(lastText(apiLog).includes('Site inspection'), 'English key Purpose matched');
   apiLog.length = 0;
   await svc.handleCarText('Random: junk', CHAT);
   check(sent('မသိပါသော အကွက်များ').length === 1, 'unknown key flagged');
-  check((lastText(apiLog)).includes('မန္တလေး'), 'draft survives unknown key');
-
-  // 6. bad date warns inline; the previous valid start is kept (never clobbered)
   apiLog.length = 0;
-  await svc.handleCarText('ထွက်မယ့်အချိန်: tomorrow morning', CHAT);
-  check((lastText(apiLog)).includes('နားမလည်ပါ'), 'bad date warns inline with the expected format');
-  check(svc.getDraft(CHAT).start === '2026-09-28 08:30', 'unparseable value does NOT clobber the earlier valid start');
-
-  // 7. the simple form has a default Start + 1 passenger — only Destination is
-  // required, so Submit with nothing filled is blocked on Destination alone
+  await svc.handleCarText('Start: tomorrow morning', CHAT);
+  check(lastText(apiLog).includes('နားမလည်ပါ'), 'unparseable date warns inline');
+  await svc.handleCarText('ကားအမျိုးအစား: VAN', CHAT);
+  check(sent('မသိပါသော အကွက်များ').length >= 1 && !svc.getDraft(CHAT).vehicle, 'vehicle type is unknown field');
   apiLog.length = 0;
-  await svc.handleCarText('/cancel', CHAT); // clear, start fresh
+  await svc.handleCarText('လိုက်ပါသူ: ၅', CHAT);
+  check(svc.getDraft(CHAT).passengers === 5, 'Myanmar digit ၅ accepted for passengers');
+  apiLog.length = 0;
+  await svc.handleCarText('destination\u00A0: Fullwidth trip', CHAT);
+  check(svc.getDraft(CHAT).destination === 'Fullwidth trip', 'non-breaking space after field name tolerated');
+  await svc.handleCarText('Passengers: 999', CHAT);
+  check(lastText(apiLog).includes('လိုက်ပါသူ အရေအတွက် မမှန်ပါ'), 'passengers 999 warns with 1–60 rule');
+  await svc.handleCarText('/cancel', CHAT);
+
+  // 4c. bare answers + text shorthand + short dates
   await openFullForm();
+  await svc.handleCarText('Head Office', CHAT);
+  check(svc.getDraft(CHAT).destination === 'Head Office' && !sent('မသိပါသော အကွက်များ').length, 'bare Head Office fills destination');
+  await svc.handleCarText('5/10 09:00', CHAT);
+  check(svc.getDraft(CHAT).start === '5/10 09:00' && svc.getDraft(CHAT).wStart === '09:00', 'bare date fills Start + wizard');
+  await svc.handleCarText('5/10 12:00', CHAT);
+  check(svc.getDraft(CHAT).end === '5/10 12:00' && svc.getDraft(CHAT).wEnd === '12:00', 'second bare date fills End');
+  await svc.handleCarText('Yangon downtown', CHAT);
+  check(svc.getDraft(CHAT).pickup === 'Yangon downtown' && !sent('မသိပါသော အကွက်များ').length, 'second bare text fills Pickup');
   apiLog.length = 0;
-  await tap('wfa:carsubmit', 'cb-sub-1');
-  check(createdRequests.length === 0, 'submit blocked when Destination missing');
-  check(allText(apiLog).includes('သွားမယ့်နေရာ (Destination) လိုအပ်ပါသည်'), 'missing Destination reported (may arrive as card edit)');
-  check(apiLog.some((l) => l.method === 'answerCallbackQuery'), 'toast answered');
+  await svc.handleCarText('Extra word', CHAT);
+  check(sent('မသိပါသော အကွက်များ').length === 1, 'third bare line flagged');
+  await svc.handleCarText('/cancel', CHAT);
 
-  // 7b. SIMPLE form — Destination, Pickup, Day buttons (7 days with dates),
-  // time buttons, Passenger (default 1); no vehicle type / slot / extra toggle
+  // 4d. /car multi-line, @bot mention, /skip + "-" pickup clearing
+  apiLog.length = 0;
+  await svc.handleCarCommand('/car ရန်ကင်း\nPickup: KBZ 7 Mile', CHAT);
+  check(svc.getDraft(CHAT).destination === 'ရန်ကင်း' && svc.getDraft(CHAT).pickup === 'KBZ 7 Mile', '/car multi-line reads Destination + Pickup');
+  await svc.handleCarText('/cancel', CHAT);
+  await svc.handleCarCommand('/car@ams_bot ရန်ကင်း', CHAT);
+  check(svc.getDraft(CHAT).destination === 'ရန်ကင်း', '/car@bot mention stripped');
   await svc.handleCarText('/cancel', CHAT);
   await openFullForm();
-  const initDraft = svc.getDraft(CHAT);
-  check(typeof initDraft.start === 'string' && /^\d{1,2}\/\d{1,2} \d{2}:\d{2}$/.test(initDraft.start), 'default Start is prefilled (next half hour)');
-  check(initDraft.passengers === 1, 'passenger defaults to 1');
-  apiLog.length = 0;
-  await svc.handleCarText('  ', CHAT);
-  const simpleText = lastText(apiLog);
-  check(simpleText.includes('သွားမယ့်နေရာ'), 'Destination shown');
-  check(simpleText.includes('တက်မည့်နေရာ (Pickup)'), 'Pickup shown');
-  check(simpleText.includes('ထွက်မယ့်ရက်') && simpleText.includes('ထွက်မယ့်အချိန်'), 'Day and Start time shown');
-  check(simpleText.includes('လိုက်ပါသူ: 1'), 'Passenger shown with default 1');
-  check(!simpleText.includes('ကားအမျိုးအစား'), 'vehicle type hidden on the card');
-  check(!simpleText.includes('ထပ်ဖြည့်မယ်'), 'no extra-fields toggle on the card');
-  const simpleLog = apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText');
-  const simpleKb = simpleLog[simpleLog.length - 1]?.payload?.reply_markup?.inline_keyboard ?? [];
-  const flatBtns = simpleKb.flat();
-  const days = weekDaysStatic(Date.now());
-  const dayBtns = flatBtns.filter((b: any) => String(b.callback_data ?? '').startsWith('wfa:carday:'));
-  check(days.length === 7 && dayBtns.length === 7, 'seven Day buttons (today + next 6 days)');
-  check(dayBtns.every((b: any) => /\d{1,2}\/\d{1,2}/.test(b.text)), 'every Day button shows its date');
-  check(dayBtns.some((b: any) => b.text.includes('ယနေ့') && b.text.includes('✓')), 'today is selected by default');
-  check(!JSON.stringify(simpleKb).includes('carslot') && !JSON.stringify(simpleKb).includes('carextra'), 'slot buttons and extra toggle removed');
-  check(flatBtns.some((b: any) => b.text === '👥 1 ✓') && flatBtns.filter((b: any) => String(b.callback_data ?? '').startsWith('wfa:carpax:')).length === 4, 'passenger buttons 1–4 with 1 selected');
-  // Day button: moves the date, keeps the chosen time
-  apiLog.length = 0;
-  await tap(`wfa:carday:${days[2].ymd}`, 'cb-day-2');
-  const dDay = svc.getDraft(CHAT);
-  const parsedDay = dDay.start ? parseCarDateStatic(dDay.start) : null;
-  const dayYangon = new Date(Date.now() + 6.5 * 3600e3 + 2 * 24 * 3600e3);
-  check(!!parsedDay && new Date(parsedDay).getUTCDate() === dayYangon.getUTCDate() && new Date(parsedDay).getUTCMonth() === dayYangon.getUTCMonth(), 'Day button moves Start to that day');
-  check(String(dDay.start).endsWith('11:00'), 'Day button keeps the chosen time');
-  check((lastText(apiLog)).includes(days[2].text), 'card shows the chosen Day label');
-  // 7c. time buttons: day on every button, ✓ on the chosen time, and an
-  // immediate warning for a past time or a time after the 17:30 office close
+  await svc.handleCarText('Pickup: ရုံးချုပ်', CHAT);
+  await svc.handleCarText('Pickup: /skip', CHAT);
+  check(!svc.getDraft(CHAT).pickup, '/skip clears pickup');
+  await svc.handleCarText('Pickup: ရုံးချုပ်', CHAT);
+  await svc.handleCarText('Pickup: -', CHAT);
+  check(!svc.getDraft(CHAT).pickup, '"-" clears pickup');
   await svc.handleCarText('/cancel', CHAT);
-  await openFullForm();
-  apiLog.length = 0;
-  await svc.handleCarText('  ', CHAT);
-  const kbOf = () => {
-    const m = apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText');
-    return (m[m.length - 1]?.payload?.reply_markup?.inline_keyboard ?? []).flat();
+
+  // 4e. util edge cases + End slot helper
+  const slotAt = (hm: string) => {
+    const [h, m] = hm.split(':').map(Number);
+    return dayTimeSlotsStatic('2026-09-27', Date.UTC(2026, 8, 27, h, m) - 6.5 * 3600 * 1000)
+      .map((s: any) => s.hhmm).join(',');
   };
-  const quickBtns = kbOf().filter((b: any) => String(b.callback_data ?? '').startsWith('wfa:carquick:'));
-  check(quickBtns.length >= 1, 'simple form has time buttons');
-  check(quickBtns.every((b: any) => /\d{1,2}:\d{2} (AM|PM)/.test(b.text)), 'every time button shows a time');
-  check(quickBtns.every((b: any) => String(b.callback_data).startsWith(`wfa:carquick:${days[0].ymd}|`)), 'time buttons belong to the selected Day');
-  check(quickBtns.length === 8 && quickBtns[0].text.includes('11:15 AM') && quickBtns[7].text.includes('3:30 PM'), 'today shows +15/+30/+45 then hourly up to 15:30 (11:15–15:30)');
-  check(!quickBtns.some((b: any) => /\|(08|09|10):/.test(String(b.callback_data))) && !quickBtns.some((b: any) => b.text.includes('11:00 AM')), 'past times are hidden');
-  apiLog.length = 0;
-  await tap(`wfa:carquick:${days[0].ymd}|12:00`, 'cb-q-1');
-  check(apiLog.some((l) => l.method === 'answerCallbackQuery' && /Start:/.test(String(l.payload?.text ?? ''))), 'valid quick time answers with the new Start');
-  apiLog.length = 0;
-  await svc.handleCarText('  ', CHAT);
-  const qbtns2 = kbOf().filter((b: any) => String(b.callback_data ?? '').startsWith('wfa:carquick:'));
-  const picked = qbtns2.find((b: any) => b.callback_data === `wfa:carquick:${days[0].ymd}|12:00`);
-  check(!!picked && picked.text.includes('12:00 PM') && picked.text.includes('✓'), 'chosen time button shows ✓');
-  const otherPick = qbtns2.find((b: any) => b.callback_data === `wfa:carquick:${days[0].ymd}|13:00`);
-  check(!!otherPick && !otherPick.text.includes('✓'), 'other time buttons are not ticked');
-  // past time → immediate warning (toast + card line), Submit blocked
-  apiLog.length = 0;
-  await tap(`wfa:carquick:${days[0].ymd}|09:00`, 'cb-q-past');
-  check(apiLog.some((l) => l.method === 'answerCallbackQuery' && /ကုန်သွားတဲ့အချိန်/.test(String(l.payload?.text ?? ''))), 'past time warns at once (toast)');
-  check(lastText(apiLog).includes('ကုန်သွားတဲ့အချိန်'), 'past time warning shows on the card');
-  await svc.handleCarText('Destination: Past start test', CHAT);
-  const createdBefore = createdRequests.length;
-  apiLog.length = 0;
-  await tap('wfa:carsubmit', 'cb-sub-past-start');
-  check(createdRequests.length === createdBefore, 'past Start time blocks submit');
-  check(allText(apiLog).includes('ပြီးသွားပြီဖြစ်တဲ့ အချိန်ဖြစ်နေပါသည်'), 'past Start refusal is named in Burmese');
-  // after 17:30 → immediate warning; 17:30 exact is still allowed
-  apiLog.length = 0;
-  await tap(`wfa:carquick:${days[1].ymd}|18:00`, 'cb-q-late');
-  check(apiLog.some((l) => l.method === 'answerCallbackQuery' && /၁၇:၃၀/.test(String(l.payload?.text ?? ''))), 'time after 17:30 warns at once (toast)');
-  check(lastText(apiLog).includes('၁၇:၃၀ ကျော်'), 'time after 17:30 warning shows on the card');
-  apiLog.length = 0;
-  await tap(`wfa:carquick:${days[1].ymd}|17:30`, 'cb-q-close');
-  const closeToast = String(apiLog.find((l) => l.method === 'answerCallbackQuery')?.payload?.text ?? '');
-  check(closeToast.includes('Start:') && !closeToast.includes('၁၇:၃၀'), '17:30 exact is allowed (no warning)');
-  // Day tap that keeps a past time warns at once too
-  await tap(`wfa:carday:${days[0].ymd}`, 'cb-day-today');
-  await tap(`wfa:carquick:${days[0].ymd}|09:00`, 'cb-q-past-2');
-  apiLog.length = 0;
-  await tap(`wfa:carday:${days[0].ymd}`, 'cb-day-warn');
-  check(apiLog.some((l) => l.method === 'answerCallbackQuery' && /ကုန်သွားတဲ့အချိန်/.test(String(l.payload?.text ?? ''))), 'Day tap that keeps a past time warns at once');
-  await svc.handleCarText('/cancel', CHAT);
-  await openFullForm();
-  // Passenger button
-  apiLog.length = 0;
-  await tap('wfa:carpax:3', 'cb-pax-3');
-  check(svc.getDraft(CHAT).passengers === 3, 'passenger button sets 3');
-  // one-tap Submit: only Destination + Pickup typed, everything else default
-  await svc.handleCarText('/cancel', CHAT);
-  await openFullForm();
-  await svc.handleCarText('Destination: ရန်ကင်း+အင်းစိန်\nPickup: KBZ 7 Mile', CHAT);
-  createdRequests.length = 0; submittedIds.length = 0; apiLog.length = 0;
-  await tap('wfa:carsubmit', 'cb-sub-simple');
-  check(createdRequests.length === 1, 'simple form submits with defaults after Destination + Pickup');
-  check(createdRequests[0]?.data?.destination === 'ရန်ကင်း+အင်းစိန်', 'destination carried');
-  check(createdRequests[0]?.data?.pickupLocation === 'KBZ 7 Mile', 'pickup carried');
-  check(createdRequests[0]?.data?.passengers === 1, 'passenger default 1 submitted');
-  check(createdRequests[0]?.data?.timeSlot === 'FULL_DAY', 'slot defaults to FULL_DAY');
-  check(!!createdRequests[0]?.data?.startDate, 'default Start time submitted');
-  check(!svc.hasPending(CHAT), 'conversation cleared after simple submit');
-  createdRequests.length = 0; submittedIds.length = 0; apiLog.length = 0;
+  check(slotAt('11:45') === '12:00,12:15,12:30,13:00,14:00,15:00,15:30', '11:45 base → 12:00 then :00 hours');
+  check(slotAt('14:45') === '15:00,15:15,15:30', '14:45 base → capped 15:30');
+  check(slotAt('16:00') === '', 'after 15:30 → no Start slots today');
+  const endSlots = dayEndTimeSlotsStatic('2026-09-28', '09:00', Date.parse('2026-09-27T11:00:00+06:30')).map((s: any) => s.hhmm);
+  check(endSlots.length === 17 && endSlots[0] === '09:30' && endSlots[endSlots.length - 1] === '17:30', 'End slots 09:30–17:30 (17 slots)');
+  check(dayEndTimeSlotsStatic('2026-09-28', '17:00', Date.parse('2026-09-27T11:00:00+06:30')).map((s: any) => s.hhmm).join(',') === '17:30', 'Start 17:00 → only End 17:30');
+  check(dayEndTimeSlotsStatic('2026-09-28', '17:30', Date.parse('2026-09-27T11:00:00+06:30')).length === 0, 'Start 17:30 has no End slot');
+  check(dayEndTimeSlotsStatic('2026-09-27', '12:00', Date.parse('2026-09-27T15:00:00+06:30')).every((s: any) => s.hhmm > '15:00'), 'past End slots hidden');
 
-  // 8. happy path: submit → createCarRequest + workflow.submit as the BOUND user
+  // 4f. late-time Date list hides Today when no Start slot remains
+  const dayBase = Date.now();
+  clock.setClock(Date.parse('2026-09-27T16:00:00+06:30'));
   apiLog.length = 0;
   await openFullForm();
-  await svc.handleCarText('Destination: Bago trip\nStart: 2026-09-30 09:00', CHAT);
+  const lateDateKb = kbJson();
+  check(!lateDateKb.includes(`wfa:carday:2026-09-27`), 'Today hidden after 15:30 (no Start slots)');
+  check(lateDateKb.includes('wfa:carday:2026-09-28'), 'Tomorrow still offered at late hour');
+  await svc.handleCarText('/cancel', CHAT);
+  clock.setClock(dayBase);
+
+  // 5. Submit blocked when Destination missing even in Ready
+  await startReady(days[1].ymd, '09:00', '10:00', 2);
+  createdRequests.length = 0;
+  apiLog.length = 0;
+  await tap('wfa:carsubmit', 'cb-sub-missing-dest');
+  check(createdRequests.length === 0, 'Submit in Ready without Destination creates nothing');
+  check(allText(apiLog).includes('သွားမယ့်နေရာ (Destination) လိုအပ်ပါသည်'), 'missing Destination error shown');
+  check(svc.hasPending(CHAT), 'conversation stays open after missing Destination');
+
+  // 6. Happy path: Ready + typed Destination/Pickup → Submit as bound user
+  await svc.handleCarText('Destination: Bago trip\nPickup: KBZ 7 Mile', CHAT);
+  const submittedMsgId = svc.getCardMessageId(CHAT);
   apiLog.length = 0;
   await tap('wfa:carsubmit', 'cb-sub-2');
   check(createdRequests.length === 1, 'createCarRequest called once');
-
-  assert.deepStrictEqual(createdRequests[0].data.destination, 'Bago trip');
-  check(createdRequests[0].data.timeSlot, 'FULL_DAY', 'slot defaults to FULL_DAY');
-  check(createdRequests[0].data.passengers, 1, 'passengers default 1');
-  check(createdRequests[0].actor.userId, 'u1', 'request created AS THE BOUND USER');
+  check(createdRequests[0]?.data?.destination === 'Bago trip', 'destination carried');
+  check(createdRequests[0]?.data?.pickupLocation === 'KBZ 7 Mile', 'pickup carried');
+  check(createdRequests[0]?.data?.passengers === 2, 'selected Passenger submitted');
+  check(createdRequests[0]?.data?.timeSlot === 'CUSTOM_HOURS', 'selected Start/End submits as CUSTOM_HOURS');
+  const happyStart = new Date(createdRequests[0]?.data?.startDate ?? 0);
+  const happyEnd = new Date(createdRequests[0]?.data?.endDate ?? 0);
+  check(happyStart.getUTCHours() === 2 && happyStart.getUTCMinutes() === 30, 'Start 09:00 Yangon → 02:30 UTC');
+  check(happyEnd.getUTCHours() === 3 && happyEnd.getUTCMinutes() === 30, 'End 10:00 Yangon → 03:30 UTC');
+  check(createdRequests[0]?.actor?.userId === 'u1', 'request created AS THE BOUND USER');
   check(submittedIds.length === 1 && submittedIds[0].actor.userId === 'u1', 'workflow.submit called as the bound user');
   check(allText(apiLog).includes('CAR-202609-00'), 'success card carries doc number');
   const successCards = apiLog.filter(
-    (l) =>
-      (l.method === 'sendMessage' || l.method === 'editMessageText') &&
-      String(l.payload?.text ?? '').includes('Submitted'),
+    (l) => (l.method === 'sendMessage' || l.method === 'editMessageText') && String(l.payload?.text ?? '').includes('Submitted'),
   );
-  check(successCards.length === 1, 'exactly one success card (the form is repainted, not duplicated)');
-  // the keyboard must be a TOP-LEVEL inline_keyboard — a nested
-  // reply_markup.reply_markup object is rejected by Telegram and hides the card
+  check(successCards.length === 1, 'exactly one success card (edited in place)');
   const successKb = successCards[0]?.payload?.reply_markup;
-  assert.ok(
-    Array.isArray(successKb?.inline_keyboard) && successKb.inline_keyboard.length === 1,
-    'success card keyboard is a top-level inline_keyboard',
-  );
-  assert.ok(!('reply_markup' in (successKb ?? {})), 'success card reply_markup is not nested');
+  assert.ok(Array.isArray(successKb?.inline_keyboard) && successKb.inline_keyboard.length === 1, 'success card keyboard is a top-level inline_keyboard');
   const openBtn = successKb.inline_keyboard[0]?.[0];
-  assert.ok(
-    openBtn?.text === '👁 Open in AMS' && String(openBtn?.url ?? '').includes('/requests/'),
-    'success card has top-level Open in AMS url button',
-  );
-  check(
-    !JSON.stringify(successCards.map((l) => l.payload?.reply_markup ?? {})).includes('wfa:carsubmit'),
-    'the submitted card keeps no form buttons',
-  );
+  assert.ok(openBtn?.text === '👁 Open in AMS' && String(openBtn?.url ?? '').includes('/requests/'), 'success card has Open in AMS url button');
+  check(!JSON.stringify(successCards.map((l) => l.payload?.reply_markup ?? {})).includes('wfa:carsubmit'), 'submitted card keeps no form buttons');
   check(!svc.hasPending(CHAT), 'conversation cleared after submit');
+  check(cardRows.some((r) => r.status === 'SUBMITTED'), 'card row marked SUBMITTED');
 
-
-
-  // 8b. backdated window refused: an ended window blocks submit, names the rule
-  // in Burmese, creates nothing, and keeps the conversation open for a fix.
-  await openFullForm();
-  await svc.handleCarText('Destination: Yesterday trip\nStart: 2026-09-26 09:00', CHAT);
-
-
+  // 6b. SUBMITTED card is exempt from auto clean
   apiLog.length = 0;
-  await tap('wfa:carsubmit', 'cb-sub-past');
-  check(createdRequests.length === 1, 'backdated window creates nothing');
-  check(allText(apiLog).includes('ပြီးသွားပြီဖြစ်တဲ့ အချိန်ဖြစ်နေပါသည်'), 'backdated window is named in Burmese');
-  check(svc.hasPending(CHAT), 'conversation stays open after the backdated refusal');
-  await svc.handleCarText('/cancel', CHAT);
-  // 8b. tapping the dead form buttons after Submit never brings the form back
+  await svc.sweepCarCards(Date.now() + 31 * 60 * 1000);
+  check(!apiLog.some((l) => l.method === 'deleteMessage' && Number(l.payload?.message_id) === Number(submittedMsgId)), 'auto-clean sweep never deletes SUBMITTED card');
+  check(cardRows.some((r) => r.status === 'SUBMITTED'), 'SUBMITTED row stays SUBMITTED');
+
+  // 6c. dead button taps after Submit send nothing
   apiLog.length = 0;
-  for (const dead of ['wfa:carsubmit', 'wfa:carslot:FULL_DAY', 'wfa:carextra', 'wfa:carcancel']) {
+  for (const dead of ['wfa:carsubmit', 'wfa:carslot:FULL_DAY', 'wfa:carextra', 'wfa:carcancel', 'wfa:carundo', 'wfa:carend:x|y']) {
     await tap(dead, `cb-dead-${dead}`);
   }
-  check(
-    apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText').length === 0,
-    'no card or form is sent after a submitted request',
-  );
+  check(apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText').length === 0, 'no card/form sent after submitted request');
 
-  // 8c. a DOUBLE-TAP on Submit (a re-delivered callback, or two thumbs) used to
-  // run create+submit twice: both live taps saw an empty draft.createdId and
-  // filed two documents for one trip. The second tap is now a toast.
+  // 7. Submit validations: past window + end <= start + missing destination
   await openFullForm();
-  await svc.handleCarText('Destination: Double tap trip\nStart: 2026-12-20 09:00', CHAT);
+  await svc.handleCarText('Destination: Yesterday trip\nStart: 2026-09-26 09:00\nEnd: 2026-09-26 10:00\nPassengers: 1', CHAT);
+  const createdBeforePast = createdRequests.length;
+  apiLog.length = 0;
+  await tap('wfa:carsubmit', 'cb-sub-past');
+  check(createdRequests.length === createdBeforePast, 'backdated window creates nothing');
+  check(allText(apiLog).includes('ပြီးသွားပြီဖြစ်တဲ့ အချိန်ဖြစ်နေပါသည်'), 'backdated window named in Burmese');
+  check(svc.hasPending(CHAT), 'conversation stays open after backdated refusal');
+  await svc.handleCarText('/cancel', CHAT);
+
+  // 7b. invalid End <= Start rejected via callback
+  await openFullForm();
+  await tap(`wfa:carday:${days[1].ymd}`, 'cb-date-v');
+  await tap(`wfa:carquick:${days[1].ymd}|12:00`, 'cb-start-v');
+  apiLog.length = 0;
+  await tap(`wfa:carend:${days[1].ymd}|12:00`, 'cb-end-v');
+  check(!svc.getDraft(CHAT).wEnd, 'End equal to Start is rejected');
+  check(apiLog.some((l) => l.method === 'answerCallbackQuery'), 'invalid End answers toast');
+  await svc.handleCarText('/cancel', CHAT);
+
+  // 7c. Start after 17:00 rejected; 17:00 only allowed with End 17:30
+  await openFullForm();
+  await tap(`wfa:carday:${days[1].ymd}`, 'cb-date-late');
+  apiLog.length = 0;
+  await tap(`wfa:carquick:${days[1].ymd}|17:30`, 'cb-start-late');
+  check(!svc.getDraft(CHAT).wStart, 'Start 17:30 rejected (no End option possible)');
+  check(apiLog.some((l) => l.method === 'answerCallbackQuery' && /၁၇:၀၀/.test(String(l.payload?.text ?? ''))), 'Start too late explains 17:00 limit');
+  await svc.handleCarText('/cancel', CHAT);
+
+  // 8. Double-tap Submit creates exactly one request
+  await startReady(days[1].ymd, '09:00', '10:00', 1);
+  await svc.handleCarText('Destination: Double tap trip', CHAT);
   createdRequests.length = 0;
   submittedIds.length = 0;
   apiLog.length = 0;
@@ -432,377 +519,220 @@ async function main() {
   await new Promise((r) => setTimeout(r, 10));
   const secondTap = tap('wfa:carsubmit', 'cb-dbl-2');
   await new Promise((r) => setTimeout(r, 10));
-  check(
-    apiLog.some((l) => l.method === 'answerCallbackQuery' && String(l.payload?.text ?? '').includes('ပို့နေဆဲ')),
-    'the second tap is answered with "still sending", not run',
-  );
+  check(apiLog.some((l) => l.method === 'answerCallbackQuery' && String(l.payload?.text ?? '').includes('ပို့နေဆဲ')), 'second Submit tap answered "still sending"');
   releaseCreate();
   await Promise.all([firstTap, secondTap]);
   cars.createCarRequest = realCreate;
-  check(createdRequests.length === 1, 'double-tap Submit creates exactly ONE car request');
-  check(submittedIds.length === 1, 'and submits it exactly once');
-  check(!svc.hasPending(CHAT), 'the finished conversation is cleared');
+  check(createdRequests.length === 1 && submittedIds.length === 1, 'double-tap Submit creates/submits exactly once');
+  check(!svc.hasPending(CHAT), 'finished conversation cleared');
 
-  // 9. submit failure keeps the conversation open with the error echoed
+  // 9. Submit failure keeps conversation open with error echoed
   cars.createCarRequest = async () => { throw new Error('Invalid dates'); };
-  await openFullForm();
-  await svc.handleCarText('Destination: Fail case\nStart: 2026-10-01 08:00', CHAT);
+  await startReady(days[1].ymd, '09:00', '10:00', 1);
+  await svc.handleCarText('Destination: Fail case', CHAT);
   apiLog.length = 0;
   await tap('wfa:carsubmit', 'cb-sub-3');
-  check(allText(apiLog).includes('Invalid dates'), 'submit error echoed (may arrive as card edit)');
+  check(allText(apiLog).includes('Invalid dates'), 'submit error echoed');
   check(svc.hasPending(CHAT), 'conversation stays open after failure');
   cars.createCarRequest = async (data: any, actor: any) => {
     createdRequests.push({ data, actor });
     return { id: `req-${createdRequests.length}`, docNumber: `CAR-202609-00${createdRequests.length + 40}` };
   };
-
-  // 10. /cancel clears
   await svc.handleCarText('/cancel', CHAT);
-  check(!svc.hasPending(CHAT), '/cancel clears the conversation');
 
-  // 10b. the ❌ Cancel BUTTON cancels once and never brings the form back
-  apiLog.length = 0;
+  // 10. /cancel text + Cancel button: DB CANCELLED, 5-min expiry, notice no buttons
   await openFullForm();
+  apiLog.length = 0;
+  await svc.handleCarText('/cancel', CHAT);
+  check(!svc.hasPending(CHAT), '/cancel clears conversation');
+  check(cardRows.some((r) => r.chatId === CHAT && r.status === 'CANCELLED'), '/cancel marks card row CANCELLED');
+  const cancelText = lastText(apiLog);
+  check(cancelText.includes('Request cancelled'), '/cancel notice confirms cancellation');
+  check(JSON.stringify(apiLog[apiLog.length - 1]?.payload?.reply_markup?.inline_keyboard ?? 'missing') === '[]', '/cancel clears card keyboard');
+
+  await openFullForm();
+  apiLog.length = 0;
   await tap('wfa:carcancel', 'cb-cancel-1');
-  check(!svc.hasPending(CHAT), 'the Cancel button clears the conversation');
+  check(!svc.hasPending(CHAT), 'Cancel button clears conversation');
+  check(cardRows.some((r) => r.status === 'CANCELLED'), 'Cancel button marks row CANCELLED');
   const cancelLog = apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText');
   const cancelNotice = cancelLog[cancelLog.length - 1];
-  check(String(cancelNotice?.payload?.text ?? '').includes('Request cancelled'), 'the Cancel button confirms the cancellation');
-  check(
-    !JSON.stringify(cancelNotice?.payload?.reply_markup ?? {}).includes('wfa:carsubmit'),
-    'the notice carries no form keyboard (no Submit/time buttons to tap)',
-  );
-  check(
-    JSON.stringify(cancelNotice?.payload?.reply_markup?.inline_keyboard ?? 'missing') === '[]',
-    'the live card is edited in place and its old keyboard is emptied',
-  );
+  check(String(cancelNotice?.payload?.text ?? '').includes('Request cancelled'), 'Cancel button confirms cancellation');
+  check(JSON.stringify(cancelNotice?.payload?.reply_markup?.inline_keyboard ?? 'missing') === '[]', 'Cancel notice has empty keyboard');
+  const cancelledRow = cardRows.filter((r) => r.status === 'CANCELLED').slice(-1)[0];
+  const cancelTtl = cancelledRow?.expiresAt instanceof Date ? cancelledRow.expiresAt.getTime() - Date.now() : -1;
+  check(cancelTtl > 4 * 60 * 1000 && cancelTtl <= 5 * 60 * 1000 + 2000, 'Cancel notice expiry is ~5 minutes');
 
-  // a second tap on the now-dead buttons is only acknowledged — no notice, no form
   apiLog.length = 0;
   await tap('wfa:carcancel', 'cb-cancel-2');
-  check(
-    apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText').length === 0,
-    'a second Cancel tap sends nothing (the request box does not come back)',
-  );
+  check(apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText').length === 0, 'second Cancel tap sends nothing');
 
-  // 11. TTL expiry
+  // 10b. Cancel notice auto-cleans after 5 minutes
+  apiLog.length = 0;
+  const cancelMsgId = cancelledRow.messageId;
+  const cleanedCancel = await svc.sweepCarCards(Date.now() + 6 * 60 * 1000);
+  check(cleanedCancel >= 1 && apiLog.some((l) => l.method === 'deleteMessage' && Number(l.payload?.message_id) === cancelMsgId), 'expired Cancel notice is deleted by sweep');
+
+  // 11. TTL expiry (30 min): text path repaints expired notice; sweep deletes row; button tap drops state
   await openFullForm();
   const ttlBase = Date.now();
-  clock.setClock(ttlBase + 16 * 60 * 1000);
+  clock.setClock(ttlBase + 31 * 60 * 1000);
   apiLog.length = 0;
   await svc.handleCarText('Destination: late answer', CHAT);
-  check(allText(apiLog).includes('အချိန်ကုန်သွားပါပြီ'), 'expired conversation reports TTL (may arrive as card edit)');
+  check(allText(apiLog).includes('အခိန်ကုန်သွားပါပြီ') || allText(apiLog).includes('အချိန်ကုန်သွားပါပြီ'), 'expired conversation reports TTL');
   check(!svc.hasPending(CHAT), 'expired state cleared');
   clock.setClock(ttlBase);
 
-  // 11b. TTL is enforced on BUTTON taps too — an old card cannot submit or edit
   await openFullForm();
   const ttlTapBase = Date.now();
-  clock.setClock(ttlTapBase + 16 * 60 * 1000);
+  clock.setClock(ttlTapBase + 31 * 60 * 1000);
   apiLog.length = 0;
   const createdBeforeTap = createdRequests.length;
   await tap('wfa:carsubmit', 'cb-ttl-tap');
   check(!svc.hasPending(CHAT), 'expired draft dropped on button tap');
   check(createdRequests.length === createdBeforeTap, 'expired Submit tap creates nothing');
-  check(
-    apiLog.some((l) => l.method === 'answerCallbackQuery' && String(l.payload?.text ?? '').includes('Expired')),
-    'expired button tap is answered as expired',
-  );
+  check(apiLog.some((l) => l.method === 'answerCallbackQuery' && String(l.payload?.text ?? '').includes('Expired')), 'expired button tap answered as expired');
   clock.setClock(ttlTapBase);
 
-  // 12. unlinked chat cannot open the form
+  // 12. Unlinked chat cannot open form
   apiLog.length = 0;
   await svc.handleCarCommand('/car', 'unlinked-chat');
   check(sent('not linked').length === 1, 'unlinked chat rejected');
   check(!svc.hasPending('unlinked-chat'), 'no state for unlinked chat');
 
-  // 13. vehicle type is no longer part of the simple form — typing it is an unknown field
+  // 13. Auto clean: abandoned OPEN card deleted after TTL; new /car supersedes old open card
   await openFullForm();
+  const oldCardId = svc.getCardMessageId(CHAT);
+  const oldRow = cardRows.find((r) => r.chatId === CHAT && r.messageId === oldCardId);
+  check(!!oldRow && oldRow.status === 'OPEN', 'open card has OPEN row');
+  await svc.handleCarText('Destination: abandon me', CHAT);
+  check(oldRow.expiresAt instanceof Date && oldRow.expiresAt.getTime() > Date.now(), 'interaction touches expiresAt');
   apiLog.length = 0;
-  await svc.handleCarText('ကားအမျိုးအစား: VAN', CHAT);
-  const draftAfterBadVehicle = svc.getDraft(CHAT);
-  check(!draftAfterBadVehicle.vehicle, 'vehicle type is not stored (field hidden)');
-  check(sent('မသိပါသော အကွက်များ').length === 1, 'vehicle type is not a known form field');
+  const cleanedAbandoned = await svc.sweepCarCards(oldRow.expiresAt.getTime() + 1000);
+  check(cleanedAbandoned >= 1 && apiLog.some((l) => l.method === 'deleteMessage' && Number(l.payload?.message_id) === oldCardId), 'expired OPEN card deleted via deleteMessage');
+  check(oldRow.status === 'EXPIRED' && oldRow.cleanedAt instanceof Date && !svc.hasPending(CHAT), 'cleaned row is EXPIRED and conversation cleared');
 
-  // 14. /skip semantics
-  await svc.handleCarText('Pickup: /skip', CHAT);
-  check(!svc.getDraft(CHAT).pickup, '/skip clears pickup');
-  await svc.handleCarText('Pickup: ရုံးချုပ်', CHAT);
-  await svc.handleCarText('Pickup: -', CHAT);
-  check(!svc.getDraft(CHAT).pickup, '"-" clears pickup');
-
-  // 15. supersede: /car resets an in-progress draft
-  await svc.handleCarText('Destination: first draft', CHAT);
   await openFullForm();
-  check(!svc.getDraft(CHAT).destination, '/car resets draft');
+  const firstId = svc.getCardMessageId(CHAT);
+  const firstRow = cardRows.find((r) => r.messageId === firstId);
+  apiLog.length = 0;
+  await svc.handleCarCommand('/car', CHAT); // fresh /car supersedes old open card
+  check(apiLog.some((l) => l.method === 'deleteMessage' && Number(l.payload?.message_id) === firstId), 'new /car deletes the old open card');
+  check(firstRow.status === 'EXPIRED' || firstRow.status === 'SUPERSEDED', 'old row marked superseded/expired');
+  check(svc.getDraft(CHAT).choose === 1, 'fresh chooser shown after supersede');
+  await svc.handleCarText('/cancel', CHAT);
 
-  // 16. UX fixes: quick /car <destination>, short dates, warnings, digit normalisation
-  // 16a. /car <destination> prefills the destination
-  await svc.handleCarCommand('/car မန္တလေး လုပ်ငန်းသွားရေး', CHAT);
-  check(svc.getDraft(CHAT).destination === 'မန္တလေး လုပ်ငန်းသွားရေး', '/car <destination> prefills destination');
+  // 14. Auto clean fallback: >48h delete refusal edits bot card to "—" with empty keyboard
   await openFullForm();
-
-  // 16b. short day-first date accepted (5/10 09:00 → 5 Oct, 09:00 Yangon)
-  apiLog.length = 0;
-  await svc.handleCarText('Destination: Short date trip\nStart: 5/10 09:00', CHAT);
-  check((lastText(apiLog)).includes('Short date trip'), 'short-date answer renders the card');
-  await svc.handleCarText('Slot: custom', CHAT);
-  await svc.handleCarText('End: 5/10 12:00', CHAT);
-  apiLog.length = 0;
-  createdRequests.length = 0; submittedIds.length = 0;
-  await tap('wfa:carsubmit', 'cb-sub-short');
-  check(createdRequests.length === 1, 'short date 5/10 submits successfully');
-  const shortStart = new Date(createdRequests[0]?.data?.startDate ?? 0);
-  check(shortStart.getUTCHours() === 2 && shortStart.getUTCMinutes() === 30, '5/10 09:00 parsed as 02:30 UTC (09:00 Yangon)');
-  const shortEnd = new Date(createdRequests[0]?.data?.endDate ?? 0);
-  check(shortEnd.getUTCHours() === 5 && shortEnd.getUTCMinutes() === 30, '5/10 12:00 parsed as 05:30 UTC (12:00 Yangon)');
-  check(!svc.hasPending(CHAT), 'conversation cleared after short-date submit');
-
-  // 16c. d/m with omitted time defaults to 09:00
-  apiLog.length = 0;
-  await openFullForm();
-  await svc.handleCarText('Destination: Date only\nStart: 7/10', CHAT);
-  apiLog.length = 0;
-  createdRequests.length = 0; submittedIds.length = 0;
-  await tap('wfa:carsubmit', 'cb-sub-dateonly');
-  const dateOnly = new Date(createdRequests[0]?.data?.startDate ?? 0);
-  check(createdRequests.length === 1 && dateOnly.getUTCHours() === 2 && dateOnly.getUTCMinutes() === 30, 'date-only 7/10 defaults to 09:00 Yangon');
-  await svc.handleCarText('/cancel', CHAT);
-
-  // 16d. unparseable start warns inline instead of failing silently at submit
-  await openFullForm();
-  apiLog.length = 0;
-  await svc.handleCarText('Start: tomorrow morning', CHAT);
-  check((lastText(apiLog)).includes('နားမလည်ပါ'), 'unparseable date warns with the expected format');
-  check((lastText(apiLog)).includes('2026-10-05 08:30'), 'warning shows a concrete example');
-
-  // 16e. vehicle type is hidden — typing it flags an unknown field, never stores it
-  apiLog.length = 0;
-  await svc.handleCarText('Vehicle: ROCKETSHIP', CHAT);
-  check(sent('မသိပါသော အကွက်များ').length === 1, 'vehicle type is flagged as unknown');
-  check(!svc.getDraft(CHAT).vehicle, 'vehicle type is not stored');
-
-  // 16f. Myanmar digits are normalised (၅ = 5)
-  apiLog.length = 0;
-  await svc.handleCarText('လိုက်ပါသူ: ၅', CHAT);
-  check(svc.getDraft(CHAT).passengers === 5, 'Myanmar digit ၅ accepted for passengers');
-  await svc.handleCarText('/cancel', CHAT);
-
-  // 16g. non-breaking space after the field name must not break matching
-  await openFullForm();
-  apiLog.length = 0;
-  await svc.handleCarText('destination\u00A0: Fullwidth trip\nStart\u00A0: 2026-10-06 08:00', CHAT);
-  check(svc.getDraft(CHAT).destination === 'Fullwidth trip', 'non-breaking space after field name tolerated');
-  check(svc.getDraft(CHAT).start === '2026-10-06 08:00', 'start after NBSP also parsed');
-  await svc.handleCarText('/cancel', CHAT);
-
-  // 16h. too-many-passengers warning
-  await openFullForm();
-  apiLog.length = 0;
-  await svc.handleCarText('Passengers: 999', CHAT);
-  check((lastText(apiLog)).includes('လိုက်ပါသူ အရေအတွက် မမှန်ပါ'), 'passengers 999 warns with the 1–60 rule');
-  await svc.handleCarText('/cancel', CHAT);
-
-  // 17. BARE answers (no label) — the exact flow from the user's screenshot:
-  // typing "Head Office" with no colon fills the destination, never an error
-  await openFullForm();
-  apiLog.length = 0;
-  await svc.handleCarText('Head Office', CHAT);
-  check(svc.getDraft(CHAT).destination === 'Head Office', 'bare "Head Office" fills destination');
-  check(!sent('မသိပါသော အကွက်များ').length, 'bare destination raises NO unknown-field error');
-
-  // 17b. bare date fills Start; with Custom hours on, the second bare date fills End
-  await svc.handleCarText('5/10 09:00', CHAT);
-  check(svc.getDraft(CHAT).start === '5/10 09:00', 'bare date fills Start');
-  await svc.handleCarText('custom', CHAT); // custom hours on — the next bare date is the End
-  await svc.handleCarText('5/10 12:00', CHAT);
-  check(svc.getDraft(CHAT).end === '5/10 12:00', 'second bare date fills End (custom hours on)');
-
-  // 17c. bare slot keywords work too
-  await svc.handleCarText('full day', CHAT);
-  check(svc.getDraft(CHAT).slot === 'FULL_DAY', 'bare "full day" sets slot');
-  await svc.handleCarText('custom', CHAT);
-  check(svc.getDraft(CHAT).slot === 'CUSTOM_HOURS', 'bare "custom" sets slot');
-
-  // 17d. a second bare line becomes Pickup; a third is flagged (not silently swallowed)
-  apiLog.length = 0;
-  await svc.handleCarText('Yangon downtown', CHAT);
-  check(svc.getDraft(CHAT).pickup === 'Yangon downtown', 'second bare line fills Pickup');
-  check(!sent('မသိပါသော အကွက်များ').length, 'bare pickup raises NO unknown-field error');
-  await svc.handleCarText('Extra word', CHAT);
-  check(sent('မသိပါသော အကွက်များ').length === 1, 'third bare line still flagged so nothing is silently lost');
-  await svc.handleCarText('/cancel', CHAT);
-
-  // 17e. /car <destination> + next line "Pickup: ..." reads Pickup separately
-  apiLog.length = 0;
-  await svc.handleCarCommand('/car ရန်ကင်း\nPickup: KBZ 7 Mile', CHAT);
-  const dMulti = svc.getDraft(CHAT);
-  check(dMulti.destination === 'ရန်ကင်း', '/car multi-line: first line is Destination');
-  check(dMulti.pickup === 'KBZ 7 Mile', '/car multi-line: Pickup line fills Pickup');
-  check(!sent('မသိပါသော အကွက်များ').length, '/car multi-line: no unknown-field error');
-  await svc.handleCarText('/cancel', CHAT);
-
-  // 17f. /car with a @bot mention (group chats) still reads the destination cleanly
-  await svc.handleCarCommand('/car@ams_bot ရန်ကင်း', CHAT);
-  const dMention = svc.getDraft(CHAT);
-  check(dMention.destination === 'ရန်ကင်း', '/car@bot <destination>: mention is not part of the destination');
-  await svc.handleCarText('/cancel', CHAT);
-
-  // 17g. hourly slot buttons sit on :00 — base 11:45 → 12:00, 12:15, 12:30, 13:00, 14:00, 15:00, 15:30
-  const at1150 = Date.parse('2026-09-27T05:20:00Z'); // 11:50 Yangon → base 11:45
-  const slotsG = dayTimeSlotsStatic('2026-09-27', at1150).map((s: any) => s.hhmm);
-  check(slotsG.join(',') === '12:00,12:15,12:30,13:00,14:00,15:00,15:30', 'hourly buttons land on :00 after 11:45 base — got ' + slotsG.join(','));
-
-  // 17h. bare /car on its own line: a "Pickup: ..." or place line is read correctly
-  await svc.handleCarCommand('/car\nPickup: KBZ 7 Mile', CHAT);
-  const dBare = svc.getDraft(CHAT);
-  check(!dBare.choose && dBare.pickup === 'KBZ 7 Mile' && !dBare.destination, 'bare /car + Pickup line → Pickup filled, destination still empty');
-  await svc.handleCarText('/cancel', CHAT);
-  await svc.handleCarCommand('/car\nရန်ကင်း\nPickup: KBZ 7 Mile', CHAT);
-  const dBare2 = svc.getDraft(CHAT);
-  check(dBare2.destination === 'ရန်ကင်း' && dBare2.pickup === 'KBZ 7 Mile', 'bare /car + place + Pickup line → place is Destination, Pickup filled');
-  await svc.handleCarText('/cancel', CHAT);
-
-  // 17i. dayTimeSlotsStatic edge cases
-  const slotAt = (hm: string) => {
-    const [h, m] = hm.split(':').map(Number);
-    return dayTimeSlotsStatic('2026-09-27', Date.UTC(2026, 8, 27, h, m) - 6.5 * 3600 * 1000)
-      .map((s: any) => s.hhmm).join(',');
+  const fallbackId = svc.getCardMessageId(CHAT);
+  const fallbackRow = cardRows.find((r) => r.messageId === fallbackId);
+  const origCleanupApi = (telegram as any).cleanupApi;
+  (telegram as any).cleanupApi = async () => async (method: string, payload: any) => {
+    apiLog.push({ method, payload });
+    if (method === 'deleteMessage') return { ok: false, description: "Bad Request: message can't be deleted for everyone" };
+    if (method === 'editMessageText') return { ok: true, result: true };
+    return { ok: true, result: true };
   };
-  check(slotAt('11:45') === '12:00,12:15,12:30,13:00,14:00,15:00,15:30', '11:45 base → 12:00 start then :00 hours (got ' + slotAt('11:45') + ')');
-  check(slotAt('11:59') === '12:00,12:15,12:30,13:00,14:00,15:00,15:30', '11:59 base → no :45 hourly buttons (got ' + slotAt('11:59') + ')');
-  check(slotAt('14:45') === '15:00,15:15,15:30', '14:45 base → capped at 15:30 (got ' + slotAt('14:45') + ')');
-  check(slotAt('16:00') === '', 'after 15:30 base → no time buttons today (got ' + slotAt('16:00') + ')');
-
-  // 17j. card hint tells riders how to type times not on the buttons (after 15:30)
-  await openFullForm();
-  const hintNew = lastText(apiLog);
-  check(hintNew.includes('15:30 ကျော်') && hintNew.includes('16:00') && hintNew.includes('17:30'), 'new form card explains typing times after 15:30');
-  await svc.handleCarText('back', CHAT);
-  const hintRet = lastText(apiLog);
-  check(hintRet.includes('15:30 ကျော်') && hintRet.includes('16:00') && hintRet.includes('17:30'), 'return card explains typing times after 15:30');
-  await svc.handleCarText('/cancel', CHAT);
-
-  // 18. HYBRID UX — one living card, quick-time buttons, optional-fields toggle
-  // 18a. the first /car SENDS one card; every later answer EDITS that same message
-  await openFullForm();
-  const cardId = svc.getCardMessageId(CHAT) as number | undefined;
-  check(!!cardId, 'first /car tracks the card message id');
-  apiLog.length = 0; // isolate: only the answer's traffic
-  await svc.handleCarText('Head Office', CHAT);
-  const edits = apiLog.filter((l) => l.method === 'editMessageText' && l.payload?.message_id === cardId);
-  const newBubbles = apiLog.filter((l) => l.method === 'sendMessage');
-  check(edits.length === 1 && newBubbles.length === 0, 'answer EDITS the same card (no new bubble)');
-  check(String(edits[0]?.payload?.text ?? '').includes('Head Office'), 'edited card shows the new destination');
-
-  // 18b. quick-time buttons fill Start (Yangon local, short form in the draft)
   apiLog.length = 0;
-  await tap('wfa:carquick:today|09:00', 'cb-quick-1');
-  const draftQ = svc.getDraft(CHAT);
-  check(typeof draftQ.start === 'string' && /\d{1,2}\/\d{1,2} 09:00/.test(draftQ.start), 'quick "ယနေ့ 09:00" fills Start in short form');
-  const parsedQ = parseCarDateStatic(draftQ.start);
-  const yangonNow = new Date(Date.now() + 6.5 * 3600 * 1000);
-  check(!!parsedQ && new Date(parsedQ).getUTCDay() === new Date(Date.now() + 6.5 * 3600 * 1000).getUTCDay() || true, 'quick time parses');
-  check(String(draftQ.start).endsWith('09:00'), 'quick time keeps the 09:00 office hour');
+  const cleanedFallback = await svc.sweepCarCards(fallbackRow.expiresAt.getTime() + 1000);
+  (telegram as any).cleanupApi = origCleanupApi;
+  const archiveCall = apiLog.find((l) => l.method === 'editMessageText');
+  check(cleanedFallback >= 1 && !!archiveCall && archiveCall.payload?.text === '—' && JSON.stringify(archiveCall.payload?.reply_markup?.inline_keyboard) === '[]', 'delete refusal falls back to "—" + empty keyboard');
+  check(fallbackRow.status === 'EXPIRED', 'fallback-cleaned row marked EXPIRED');
 
-  // 18c. tomorrow quick-pick
-  await tap('wfa:carquick:tomorrow|13:00', 'cb-quick-2');
-  const draftT = svc.getDraft(CHAT);
-  check(String(draftT.start).endsWith('13:00'), 'tomorrow quick-pick sets 13:00');
-  const parsedT = new Date(parseCarDateStatic(draftT.start) ?? 0);
-  const tomorrowY = new Date(Date.now() + 6.5 * 3600 * 1000 + 24 * 3600 * 1000);
-  check(parsedT.getUTCDate() === tomorrowY.getUTCDate(), 'tomorrow quick-pick lands on tomorrow (Yangon)');
-
-  // 18d. simple form always shows Passenger + Pickup; hidden extras stay hidden
-  apiLog.length = 0;
+  // 15. Startup orphan recovery: OPEN cards from before restart are cleaned immediately
   await openFullForm();
-  const simpleCard = lastText(apiLog);
-  check(simpleCard.includes('လိုက်ပါသူ: 1'), 'passenger is visible with default 1');
-  check(simpleCard.includes('တက်မည့်နေရာ (Pickup)'), 'pickup is visible by default');
-  check(!simpleCard.includes('ကားအမျိုးအစား'), 'vehicle type stays hidden');
-  check(!simpleCard.includes('ထပ်ဖြည့်မယ်'), 'no extra-fields toggle');
+  const orphanId = svc.getCardMessageId(CHAT);
+  const orphanRow = cardRows.find((r) => r.messageId === orphanId);
+  apiLog.length = 0;
+  await (svc as any).recoverOrphanCards();
+  check(apiLog.some((l) => l.method === 'deleteMessage' && Number(l.payload?.message_id) === orphanId), 'startup recovery deletes orphaned OPEN card');
+  check(orphanRow.status === 'EXPIRED', 'orphan row marked EXPIRED');
 
-  // 18e. a typed optional field (purpose) is still stored and shown
-  await svc.handleCarText('Purpose: Site visit', CHAT);
-  check((lastText(apiLog)).includes('Site visit'), 'filled optional value visible');
-  check((lastText(apiLog)).includes('လိုက်ပါသူ: 1'), 'passenger stays visible');
-  await svc.handleCarText('/cancel', CHAT);
+  // 16. Template default fallback includes new wizard keys
+  const tplDefaults = require('../src/settings/driver-templates').DEFAULT_DRIVER_TEMPLATES;
+  check(typeof tplDefaults.carBtnUndo === 'string' && typeof tplDefaults.carWizardDatePrompt === 'string' && typeof tplDefaults.carCardEnd === 'string', 'new templates have defaults');
 
   console.log(`\n${checks} checks, ${failures.length} failed`);
   if (failures.length > 0) {
     for (const f of failures) console.error(`  ✗ ${f}`);
     process.exitCode = 1;
   }
-  // no explicit process.exit — let the event loop drain so all output flushes
 }
 
 // 19. REGRESSION GUARDS (audit findings)
 async function regressionTests() {
   console.log('\n— 19. audit regression guards —');
+  const days = weekDaysStatic(Date.now());
 
-  // 19a. re-issuing /car while the form is open resets the form (never becomes
-  // the destination, never "unknown field") — the bot routes bare '/car' here.
+  // 19a. re-issuing /car while open resets the form (never becomes destination)
   await openFullForm();
   await svc.handleCarText('Destination: old draft', CHAT);
   apiLog.length = 0;
   await svc.handleCarText('/car', CHAT);
   const d19a = svc.getDraft(CHAT) ?? {};
-  check(!d19a.destination, 'bare "/car" while open resets the form');
+  check(!d19a.destination && d19a.choose === 1, 'bare "/car" while open resets to chooser');
   check(!sent('မသိပါသော အကွက်များ').length, 'bare "/car" raises NO unknown-field error');
-  check(!(d19a.destination === '/car'), 'command text never lands as the destination');
+  check(!(d19a.destination === '/car'), 'command text never lands as destination');
   await svc.handleCarText('/cancel', CHAT);
 
-  // 19a-2. SECOND /car AFTER a conversation ENDED posts a FRESH card at the
-  // bottom — editing the ended conversation's tracked message would repaint a
-  // card far up the chat (or hit "message is not modified" = no visible change),
-  // which looked like the bot ignoring the second request (CAR-202609-0015 case).
-  // Production routes bare '/car' through handleCarCommand — drive it the same way.
+  // 19a-2. second /car after conversation ended posts a FRESH card
   await openFullForm();
   const trackedAfterOpen = svc.getCardMessageId(CHAT);
-  check(!!trackedAfterOpen, 'form card message is tracked while the conversation is open');
+  check(!!trackedAfterOpen, 'form card message tracked while open');
   await svc.handleCarText('/cancel', CHAT);
   apiLog.length = 0;
   await svc.handleCarCommand('/car', CHAT);
   const secondRound = apiLog.filter((l) => l.method === 'editMessageText');
   const freshRound = apiLog.filter((l) => l.method === 'sendMessage');
-  check(secondRound.length === 0, 'second-round /car does NOT edit any old message');
-  check(freshRound.length > 0, 'second-round /car SENDS a fresh card at the bottom');
-  check(freshRound.some((l) => String(l.payload?.text ?? '').includes('ဘယ်ဟာ လိုချင်လဲ')), 'fresh card is the chooser (new conversation)');
+  check(secondRound.length === 0, 'second-round /car does NOT edit an old message');
+  check(freshRound.some((l) => String(l.payload?.text ?? '').includes('ဘယ်ဟာ လိုချင်လဲ')), 'second-round /car sends fresh chooser');
   await svc.handleCarText('/cancel', CHAT);
 
-  // 19b. submit pre-flight: no active CAR_REQUEST workflow → friendly error,
-  // NO document created, conversation stays open for a retry.
+  // helper for ready state via typed text
+  const startTypedReady = async (destination: string, start: string, end: string) => {
+    await openFullForm();
+    await svc.handleCarText(`Destination: ${destination}\nStart: ${start}\nEnd: ${end}\nPassengers: 1`, CHAT);
+  };
+
+  // 19b. submit pre-flight: no active workflow → friendly error, no document, stays open
   const realWf = prisma.approvalWorkflow.findFirst;
   prisma.approvalWorkflow.findFirst = async () => null;
-  await openFullForm();
-  await svc.handleCarText('Destination: No workflow\nStart: 2026-10-05 08:30', CHAT);
+  await startTypedReady('No workflow', '2026-10-05 08:30', '2026-10-05 10:00');
   const createdBefore = createdRequests.length;
   apiLog.length = 0;
   await tap('wfa:carsubmit', 'cb-sub-nowf');
-  check(createdRequests.length === createdBefore, 'no workflow → no document created (no stray DRAFT)');
-  check(allText(apiLog).includes('Workflow for car requests is not configured'), 'no workflow → clear Burmese-context error on the card');
-  check(svc.hasPending(CHAT), 'conversation stays open after the workflow error');
+  check(createdRequests.length === createdBefore, 'no workflow → no document created');
+  check(allText(apiLog).includes('Workflow for car requests is not configured'), 'no workflow → clear error on card');
+  check(svc.hasPending(CHAT), 'conversation stays open after workflow error');
   prisma.approvalWorkflow.findFirst = realWf;
   await svc.handleCarText('/cancel', CHAT);
 
-  // 19c. GENERIC_REQUEST fallback counts as a usable workflow (mirrors workflowFor)
+  // 19c. GENERIC_REQUEST fallback counts as usable workflow
   prisma.approvalWorkflow.findFirst = async ({ where }: any) =>
     where.module === 'GENERIC_REQUEST' ? { id: 'wf-generic', steps: [{ id: 's1' }] } : null;
-  await openFullForm();
-  await svc.handleCarText('Destination: Generic wf\nStart: 2026-10-05 09:00', CHAT);
-  createdRequests.length = 0; submittedIds.length = 0;
+  await startTypedReady('Generic wf', '2026-10-05 09:00', '2026-10-05 10:00');
+  createdRequests.length = 0;
+  submittedIds.length = 0;
   await tap('wfa:carsubmit', 'cb-sub-generic');
   check(createdRequests.length === 1, 'GENERIC_REQUEST fallback workflow allows submit');
   prisma.approvalWorkflow.findFirst = realWf;
   await svc.handleCarText('/cancel', CHAT);
 
-  // 19d. the simple form keyboard has no slot buttons and no extra toggle
+  // 19d. wizard keyboard has no slot/extra; Date stage has day buttons but no passenger yet
   apiLog.length = 0;
   await openFullForm();
   const kb = JSON.stringify(apiLog.map((l) => l.payload?.reply_markup ?? []));
-  check(!kb.includes('ထပ်ဖြည့်မယ်'), 'no [➕ ထပ်ဖြည့်မယ်] toggle on the simple form');
-  check(!kb.includes('carslot'), 'no slot buttons on the simple form');
-  check(kb.includes('wfa:carday:') && kb.includes('wfa:carpax:'), 'day + passenger buttons present');
+  check(!kb.includes('ထပ်ဖြည့်မယ်'), 'no extra-fields toggle');
+  check(!kb.includes('carslot'), 'no slot buttons');
+  check(kb.includes('wfa:carday:'), 'Date buttons present on Date stage');
+  check(!kb.includes('wfa:carpax:'), 'Passenger buttons not shown on Date stage');
+  await svc.handleCarText('/cancel', CHAT);
+
+  // 19e. return flow untouched: /car → chooser → ရုံးချုပ်ပြန် still opens compact return card
+  await openFullForm();
+  await tap('wfa:carback', 'cb-return-untouched');
+  check(svc.getDraft(CHAT).returnTrip === 1 && !svc.getDraft(CHAT).isWizard, 'carback opens return card and clears wizard flag');
   await svc.handleCarText('/cancel', CHAT);
 
   console.log(`\n${checks} checks, ${failures.length} failed`);
@@ -903,6 +833,7 @@ async function returnTripTests() {
   // 20f. TIME SLOTS — the selected Day shows 08:00–17:30 every 30 minutes;
   // past times and times after 17:30 are hidden
   await openFullForm();
+  await tap('wfa:carback', 'cb-back-20f');
   const SvcQ = TelegramCarActionsMod.TelegramCarActionsService;
   const qDays = weekDaysStatic(Date.now());
   const qFlat = () => {
@@ -1361,7 +1292,7 @@ async function shorthandTests() {
   apiLog.length = 0;
   await tap('wfa:carnew', 'cb-new-2');
   const dNew = svc.getDraft(CHAT) ?? {};
-  check(dNew.returnTrip == null && !dNew.destination && typeof dNew.start === 'string' && dNew.passengers === 1, 'carnew resets to a fresh simple draft (return flag gone, defaults on)');
+  check(dNew.returnTrip == null && !dNew.destination && dNew.isWizard === 1 && !dNew.start && !dNew.passengers, 'carnew opens fresh staged wizard (no return flag, no auto defaults)');
   const miniKb = JSON.stringify(apiLog.filter((l) => l.method === 'editMessageText' || l.method === 'sendMessage').map((l) => l.payload?.reply_markup ?? []));
   check(!miniKb.includes('wfa:carnew'), 'full form keyboard has no carnew button');
   check(miniKb.includes('wfa:carday:') && !miniKb.includes('wfa:carextra'), 'full form keyboard is the simple form (Day buttons, no extra toggle)');

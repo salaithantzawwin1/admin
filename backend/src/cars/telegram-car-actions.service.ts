@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { WorkflowService } from '../workflow/workflow.module';
@@ -9,7 +9,8 @@ import { openReturnLegDriverIds, openReturnLegVehicleIds, outOnRoadWhere } from 
 import { yangonNow, yangonShort, yangonShortPadded, yangonClock } from '../util/yangon-time';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, DriverTemplates, resolveDriverTemplates } from '../settings/driver-templates';
-import { dayTimeSlotsStatic, weekDaysStatic, parseTimeShorthandStatic, parseCarDateStatic } from './telegram-car-form.util';
+import { dayTimeSlotsStatic, dayEndTimeSlotsStatic, weekDaysStatic, parseTimeShorthandStatic, parseCarDateStatic } from './telegram-car-form.util';
+import { cleanupDriverMessage } from '../telegram/driver-message-cleanup';
 
 /**
  * Telegram as a full administration surface (no AMS login needed):
@@ -23,17 +24,19 @@ import { dayTimeSlotsStatic, weekDaysStatic, parseTimeShorthandStatic, parseCarD
 const CAR_FORM_ACTIONS = [
   'carslot',
   'carquick',
+  'carend',
   'carday',
   'carpax',
   'carextra',
   'carback',
   'carnew',
+  'carundo',
   'carsubmit',
   'carcancel',
 ];
 
 @Injectable()
-export class TelegramCarActionsService {
+export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(TelegramCarActionsService.name);
 
   constructor(
@@ -489,6 +492,14 @@ export class TelegramCarActionsService {
     }
     if (action === 'carquick') {
       await this.actCarQuickTime(data.slice('wfa:carquick:'.length), chatId, callbackId);
+      return true;
+    }
+    if (action === 'carend') {
+      await this.actCarEnd(data.slice('wfa:carend:'.length), chatId, callbackId);
+      return true;
+    }
+    if (action === 'carundo') {
+      await this.actCarUndo(chatId, callbackId);
       return true;
     }
     if (action === 'carextra') {
@@ -1088,27 +1099,104 @@ export class TelegramCarActionsService {
 
   // ============================================================ /car — conversational request form
 
-  /** TTL for an open /car conversation (plan: 15 min). */
-  private static readonly CAR_TTL_MS = 15 * 60 * 1000;
+  /** TTL for an open /car conversation + auto-clean of unfinished cards. */
+  private static readonly CAR_TTL_MS = 30 * 60 * 1000;
+  private static readonly CAR_CANCEL_TTL_MS = 5 * 60 * 1000;
+  private carTtlMsCache = TelegramCarActionsService.CAR_TTL_MS;
+  private sweepTimer?: NodeJS.Timeout;
   /** One /car form draft — every field optional until Submit validates. */
   /**
-   * Pending /car form drafts per chat. The card lists every field at once;
-   * the user answers with `Field: value` lines in any order (all at once or
-   * gradually), the card re-renders after each reply, Submit validates.
+   * Pending /car form drafts per chat. New requests use the staged wizard
+   * (Date → Start → End → Passenger); return trips keep the compact card.
    */
   private pendingCarRequests = new Map<string, { draft: Record<string, string | number | undefined>; at: number }>();
 
-  /** Live /car draft for a chat — undefined when missing OR older than the
-   *  15-min TTL (an expired draft is dropped here, so button taps cannot revive it). */
+  /** Live /car draft for a chat — undefined when missing OR older than the TTL. */
   private liveCarDraft(chatId: string): { draft: Record<string, string | number | undefined>; at: number } | undefined {
     const entry = this.pendingCarRequests.get(chatId);
     if (!entry) return undefined;
-    if (Date.now() - entry.at > TelegramCarActionsService.CAR_TTL_MS) {
+    if (Date.now() - entry.at > this.carTtlMsCache) {
       this.pendingCarRequests.delete(chatId);
       this.carCardMessages.delete(chatId);
       return undefined;
     }
     return entry;
+  }
+
+  /** TTL from settings (`telegram.car_form_ttl_minutes`, 5–120) or 30 min. */
+  private async carFormTtlMs(): Promise<number> {
+    try {
+      const row = await this.prisma.systemSetting.findUnique({ where: { key: 'telegram.car_form_ttl_minutes' } });
+      const mins = Number(String(row?.value ?? '').replace(/^"|"$/g, ''));
+      if (Number.isFinite(mins) && mins >= 5 && mins <= 120) {
+        this.carTtlMsCache = Math.round(mins * 60 * 1000);
+      }
+    } catch { /* keep the 30-min default */ }
+    return this.carTtlMsCache;
+  }
+
+  // ------------------------------------------------------------ /car wizard helpers
+  private static hhmmLabelStatic(hhmm: unknown): string {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm ?? '').trim());
+    if (!m) return String(hhmm ?? '');
+    const hh = Number(m[1]); const mm = m[2];
+    const ampm = hh >= 12 ? 'PM' : 'AM';
+    const h12 = hh % 12 === 0 ? 12 : hh % 12;
+    return `${h12}:${mm} ${ampm}`;
+  }
+
+  private static wizardStepStatic(draft: Record<string, string | number | undefined>): 'DATE' | 'START' | 'END' | 'PASSENGER' | 'READY' {
+    if (!draft.wDate) return 'DATE';
+    if (!draft.wStart) return 'START';
+    if (!draft.wEnd) return 'END';
+    if (!draft.wPax) return 'PASSENGER';
+    return 'READY';
+  }
+
+  /** Keep the wizard fields in step with values typed through handleCarText. */
+  private static syncWizardFromDraft(draft: Record<string, string | number | undefined>): void {
+    if (draft.isWizard !== 1) return;
+    if (draft.returnTrip === 1) { delete draft.isWizard; delete draft.wDate; delete draft.wStart; delete draft.wEnd; delete draft.wPax; return; }
+    const startRaw = typeof draft.start === 'string' ? draft.start : '';
+    const startIso = startRaw ? parseCarDateStatic(startRaw) : null;
+    if (startIso) {
+      const d = new Date(new Date(startIso).getTime() + 6.5 * 3600 * 1000);
+      const p2 = (n: number) => String(n).padStart(2, '0');
+      draft.wDate = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
+      draft.wStart = `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
+    }
+    const endRaw = typeof draft.end === 'string' ? draft.end : '';
+    const endIso = endRaw ? parseCarDateStatic(endRaw) : null;
+    if (endIso) {
+      const d = new Date(new Date(endIso).getTime() + 6.5 * 3600 * 1000);
+      const p2 = (n: number) => String(n).padStart(2, '0');
+      if (!draft.wDate) draft.wDate = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
+      draft.wEnd = `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
+      draft.slot = 'CUSTOM_HOURS';
+      if (!draft.start) draft.start = `${draft.wDate} ${draft.wEnd}`;
+    }
+    if (typeof draft.passengers === 'number' && draft.passengers >= 1) draft.wPax = draft.passengers;
+    if (draft.wPax) draft.passengers = draft.wPax;
+  }
+
+  private static wizardDateLabelStatic(draft: Record<string, string | number | undefined>, tpl: DriverTemplates): string {
+    const ymd = String(draft.wDate ?? '');
+    const day = weekDaysStatic(Date.now(), tpl).find((d) => d.ymd === ymd);
+    if (day) return day.text;
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+    return m ? `${Number(m[3])}/${Number(m[2])}` : ymd;
+  }
+
+  /** Dates that still have at least one valid Start slot today/this week. */
+  private static availableWeekDaysStatic(nowMs: number, tpl: DriverTemplates = DEFAULT_DRIVER_TEMPLATES) {
+    return weekDaysStatic(nowMs, tpl).filter((d) =>
+      dayTimeSlotsStatic(d.ymd, nowMs).some((s) => dayEndTimeSlotsStatic(d.ymd, s.hhmm, nowMs).length > 0),
+    );
+  }
+
+  /** Start slots that leave room for an End later the same day (≤17:30). */
+  private static wizardStartSlotsStatic(ymd: string, nowMs: number) {
+    return dayTimeSlotsStatic(ymd, nowMs).filter((s) => dayEndTimeSlotsStatic(ymd, s.hhmm, nowMs).length > 0);
   }
 
   /** Bare one-word slot answers — "full day", "am", "custom" … (no label needed). */
@@ -1160,6 +1248,7 @@ export class TelegramCarActionsService {
    *  following lines (e.g. `Pickup: KBZ 7 Mile`) are applied as field answers. */
   async handleCarCommand(text: string, chatId: string): Promise<void> {
     await this.tpl();
+    await this.carFormTtlMs();
     const user = await this.boundUser(chatId);
     if (!user) {
       await this.telegram.sendRaw(chatId, (await this.tpl()).notLinkedAccount);
@@ -1185,16 +1274,14 @@ export class TelegramCarActionsService {
     const draft: Record<string, string | number | undefined> = {};
     if (rest || extraLines) {
       if (rest) draft.destination = rest;
-      Object.assign(draft, TelegramCarActionsService.newDraftDefaultsStatic(Date.now()));
+      draft.isWizard = 1; // New Car Request opens the staged wizard at DATE
     } else draft.choose = 1; // chooser stage — see renderChooserCard/carKeyboard
-    const hadConversation = this.pendingCarRequests.has(chatId);
+    // a fresh /car always supersedes the old card(s), so only one live card stays
+    // in the chat and abandoned cards are cleaned immediately.
+    await this.supersedeOpenCards(chatId);
     this.pendingCarRequests.set(chatId, { draft, at: Date.now() });
+    this.carCardMessages.delete(chatId);
     this.sweepCarDrafts();
-    // a brand-new /car (no conversation open) must post FRESH at the bottom —
-    // editing the tracked card of an earlier finished/abandoned conversation
-    // would repaint a message far up the chat (often "message is not modified",
-    // i.e. NO visible change anywhere) and look like the bot ignoring the request
-    if (!hadConversation) this.carCardMessages.delete(chatId);
     if (extraLines && !draft.choose) {
       // the extra lines apply their fields and render the card once
       await this.handleCarText(extraLines, chatId);
@@ -1212,8 +1299,10 @@ export class TelegramCarActionsService {
     const entry = this.pendingCarRequests.get(chatId);
     if (!entry) return;
     await this.tpl();
-    if (Date.now() - entry.at > TelegramCarActionsService.CAR_TTL_MS) {
+    await this.carFormTtlMs();
+    if (Date.now() - entry.at > this.carTtlMsCache) {
       this.pendingCarRequests.delete(chatId);
+      await this.markCardForCleanup(chatId);
       await this.sendRawCard(chatId, (await this.tpl()).carFormExpired, {
         keyboard: 'none',
       });
@@ -1222,6 +1311,7 @@ export class TelegramCarActionsService {
     }
     if (text === '/cancel') {
       this.pendingCarRequests.delete(chatId);
+      await this.setCardStatus(chatId, 'CANCELLED');
       // repaint the live card as the notice with no buttons, so the old form
       // keyboard cannot be tapped into a second "cancelled" round
       await this.sendRawCard(chatId, (await this.tpl()).carCancelledText, {
@@ -1253,6 +1343,7 @@ export class TelegramCarActionsService {
       // trip NOW: fill Destination = Head Office + smart pickup, one bare word
       if (TelegramCarActionsService.RETURN_INTENTS.has(line.toLowerCase().replace(/[\s!。，,\.]/g, ''))) {
         await this.prefillReturnTrip(entry.draft, chatId);
+        delete entry.draft.isWizard; delete entry.draft.wDate; delete entry.draft.wStart; delete entry.draft.wEnd; delete entry.draft.wPax;
         await this.sendRawCard(chatId, this.renderCarCard(chatId));
         return;
       }
@@ -1275,10 +1366,12 @@ export class TelegramCarActionsService {
           TelegramCarActionsService.ensureEndAfterStart(entry.draft);
           if (tShort.pax != null) entry.draft.passengers = tShort.pax;
           if (tShort.pickup) this.applyReturnPickup(entry.draft, tShort.pickup);
+          TelegramCarActionsService.syncWizardFromDraft(entry.draft);
           continue;
         }
         if (parseCarDateStatic(line)) {
           await this.applyBareDate(entry.draft, line);
+          TelegramCarActionsService.syncWizardFromDraft(entry.draft);
           continue;
         }
         if (!entry.draft.destination) {
@@ -1317,6 +1410,7 @@ export class TelegramCarActionsService {
         }
         if (parseCarDateStatic(line)) {
           await this.applyBareDate(entry.draft, line);
+          TelegramCarActionsService.syncWizardFromDraft(entry.draft);
           continue;
         }
         // "1:30 PM / 3 / Fortune Office" — the colon is the TIME separator;
@@ -1328,12 +1422,14 @@ export class TelegramCarActionsService {
           TelegramCarActionsService.ensureEndAfterStart(entry.draft);
           if (tShort2.pax != null) entry.draft.passengers = tShort2.pax;
           if (tShort2.pickup) this.applyReturnPickup(entry.draft, tShort2.pickup);
+          TelegramCarActionsService.syncWizardFromDraft(entry.draft);
           continue;
         }
         unknownKeys.push(key);
         continue;
       }
       const warning = await this.setCarField(entry.draft, field.key, value);
+      TelegramCarActionsService.syncWizardFromDraft(entry.draft);
       if (warning) fieldWarnings.push(warning);
     }
 
@@ -1357,7 +1453,8 @@ export class TelegramCarActionsService {
    * and Submit then died on "endDate must be after startDate".
    */
   private async applyBareDate(draft: Record<string, string | number | undefined>, line: string): Promise<void> {
-    const field = draft.returnTrip === 1 || !(draft.slot === 'CUSTOM_HOURS' && draft.start) ? 'start' : 'end';
+    const wizardEnd = draft.isWizard === 1 && !!draft.wStart && !draft.wEnd;
+    const field = draft.returnTrip === 1 ? 'start' : wizardEnd ? 'end' : !(draft.slot === 'CUSTOM_HOURS' && draft.start) ? 'start' : 'end';
     await this.setCarField(draft, field, line);
     if (field === 'start') TelegramCarActionsService.ensureEndAfterStart(draft);
   }
@@ -1541,7 +1638,7 @@ export class TelegramCarActionsService {
       return;
     }
     entry.at = Date.now();
-    entry.draft = { ...TelegramCarActionsService.newDraftDefaultsStatic(Date.now()) }; // simple form: default Start + 1 passenger so Submit works with one tap
+    entry.draft = { isWizard: 1 }; // staged Date → Start → End → Passenger, no auto defaults
     await this.telegram.answer(callbackId, (await this.tpl()).carToastNewForm);
     await this.sendRawCard(chatId, this.renderCarCard(chatId));
   }
@@ -1555,6 +1652,7 @@ export class TelegramCarActionsService {
     }
     entry.at = Date.now();
     await this.prefillReturnTrip(entry.draft, chatId);
+    delete entry.draft.isWizard; delete entry.draft.wDate; delete entry.draft.wStart; delete entry.draft.wEnd; delete entry.draft.wPax;
     await this.telegram.answer(callbackId, (await this.tpl()).carToastReturnReady);
     await this.sendRawCard(chatId, this.renderCarCard(chatId));
   }
@@ -1586,6 +1684,19 @@ export class TelegramCarActionsService {
       return;
     }
     entry.at = Date.now();
+    if (entry.draft.isWizard === 1 && entry.draft.returnTrip !== 1) {
+      const avail = TelegramCarActionsService.availableWeekDaysStatic(Date.now(), tpl).find((d) => d.ymd === ymd);
+      if (!avail) {
+        await this.telegram.answer(callbackId, tpl.carToastBadDay);
+        return;
+      }
+      entry.draft.wDate = avail.ymd;
+      delete entry.draft.wStart; delete entry.draft.wEnd; delete entry.draft.wPax;
+      delete entry.draft.start; delete entry.draft.end; delete entry.draft.passengers; delete entry.draft.slot;
+      await this.telegram.answer(callbackId, fillTemplate(tpl.carDayToast, { day: avail.text }));
+      await this.sendRawCard(chatId, this.renderCarCard(chatId));
+      return;
+    }
     const cur = typeof entry.draft.start === 'string' ? parseCarDateStatic(entry.draft.start) : null;
     const time = cur ? TelegramCarActionsService.yangonTimeLabelStatic(cur) : '09:00';
     entry.draft.start = `${day.ymd} ${time}`;
@@ -1609,6 +1720,7 @@ export class TelegramCarActionsService {
     }
     entry.at = Date.now();
     entry.draft.passengers = n;
+    if (entry.draft.isWizard === 1 && entry.draft.returnTrip !== 1) entry.draft.wPax = n;
     await this.telegram.answer(callbackId, fillTemplate((await this.tpl()).carToastPax, { n }));
     await this.sendRawCard(chatId, this.renderCarCard(chatId));
   }
@@ -1621,6 +1733,10 @@ export class TelegramCarActionsService {
       return;
     }
     const tpl = await this.tpl();
+    if (entry.draft.isWizard === 1 && entry.draft.returnTrip !== 1) {
+      await this.actWizardStart(raw, entry, chatId, callbackId, tpl);
+      return;
+    }
     entry.at = Date.now();
     // payload `today:15:00` / `tomorrow:09:00` → "29/9 15:00"-style short date in the draft
     // TZ-safe like the return prefill: shift +6.5h, read via UTC getters
@@ -1651,6 +1767,124 @@ export class TelegramCarActionsService {
     await this.sendRawCard(chatId, this.renderCarCard(chatId));
   }
 
+  /** Wizard START stage: validate a Start slot and move to END. */
+  private async actWizardStart(
+    raw: string,
+    entry: { draft: Record<string, string | number | undefined>; at: number },
+    chatId: string,
+    callbackId: string,
+    tpl: DriverTemplates,
+  ): Promise<void> {
+    const draft = entry.draft;
+    const [when, hhmmRaw] = String(raw ?? '').split('|');
+    let ymd = when ?? '';
+    const nowY = new Date(Date.now() + 6.5 * 3600 * 1000);
+    const p2 = (n: number) => String(n).padStart(2, '0');
+    if (when === 'today' || when === 'tomorrow') {
+      const d = new Date(nowY.getTime() + (when === 'tomorrow' ? 24 * 3600 * 1000 : 0));
+      ymd = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
+    }
+    const hhmm = String(hhmmRaw ?? '').trim();
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(hhmm) || !ymd || (draft.wDate && String(draft.wDate) !== ymd)) {
+      await this.telegram.answer(callbackId, tpl.carToastBadDay);
+      return;
+    }
+    const iso = parseCarDateStatic(`${ymd} ${hhmm}`);
+    if (!iso || new Date(iso).getTime() < Date.now()) {
+      await this.telegram.answer(callbackId, tpl.carWarnPastTime);
+      return;
+    }
+    if (dayEndTimeSlotsStatic(ymd, hhmm, Date.now()).length === 0) {
+      await this.telegram.answer(callbackId, tpl.carWarnStartTooLate);
+      return;
+    }
+    entry.at = Date.now();
+    draft.wDate = ymd;
+    draft.wStart = hhmm;
+    delete draft.wEnd; delete draft.wPax;
+    delete draft.end; delete draft.passengers; delete draft.slot;
+    draft.start = `${ymd} ${hhmm}`;
+    await this.telegram.answer(callbackId, fillTemplate(tpl.carToastStart, { label: TelegramCarActionsService.hhmmLabelStatic(hhmm) }));
+    await this.sendRawCard(chatId, this.renderCarCard(chatId));
+  }
+
+  /** Wizard END stage: End must be after Start and no later than 17:30. */
+  private async actCarEnd(raw: string, chatId: string, callbackId: string): Promise<void> {
+    const entry = this.liveCarDraft(chatId);
+    if (!entry) {
+      await this.telegram.answer(callbackId, (await this.tpl()).carToastExpired);
+      return;
+    }
+    const tpl = await this.tpl();
+    const draft = entry.draft;
+    if (draft.isWizard !== 1 || draft.returnTrip === 1 || !draft.wDate || !draft.wStart) {
+      await this.telegram.answer(callbackId, tpl.carToastNothingToUndo);
+      return;
+    }
+    const [ymd, hhmmRaw] = String(raw ?? '').split('|');
+    const hhmm = String(hhmmRaw ?? '').trim();
+    const startMin = Number(String(draft.wStart).slice(0, 2)) * 60 + Number(String(draft.wStart).slice(3, 5));
+    const endMin = /^([01]\d|2[0-3]):[0-5]\d$/.test(hhmm) ? Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5)) : NaN;
+    if (ymd !== String(draft.wDate) || !Number.isFinite(endMin)) {
+      await this.telegram.answer(callbackId, tpl.carToastBadDay);
+      return;
+    }
+    if (endMin <= startMin) {
+      await this.telegram.answer(callbackId, tpl.carReqEnd);
+      return;
+    }
+    if (endMin > 17 * 60 + 30) {
+      await this.telegram.answer(callbackId, tpl.carWarnAfterClose);
+      return;
+    }
+    const iso = parseCarDateStatic(`${ymd} ${hhmm}`);
+    if (!iso || new Date(iso).getTime() <= Date.now()) {
+      await this.telegram.answer(callbackId, tpl.carWarnPastTime);
+      return;
+    }
+    entry.at = Date.now();
+    draft.wEnd = hhmm;
+    delete draft.wPax; delete draft.passengers;
+    draft.end = `${ymd} ${hhmm}`;
+    draft.slot = 'CUSTOM_HOURS';
+    await this.telegram.answer(callbackId, fillTemplate(tpl.carToastEnd, { end: TelegramCarActionsService.hhmmLabelStatic(hhmm) }));
+    await this.sendRawCard(chatId, this.renderCarCard(chatId));
+  }
+
+  /** Undo one wizard selection and show that stage's choices again. */
+  private async actCarUndo(chatId: string, callbackId: string): Promise<void> {
+    const entry = this.liveCarDraft(chatId);
+    if (!entry) {
+      await this.telegram.answer(callbackId, (await this.tpl()).carToastExpired);
+      return;
+    }
+    const tpl = await this.tpl();
+    const draft = entry.draft;
+    if (draft.isWizard !== 1 || draft.returnTrip === 1) {
+      await this.telegram.answer(callbackId, tpl.carToastNothingToUndo);
+      return;
+    }
+    const step = TelegramCarActionsService.wizardStepStatic(draft);
+    if (step === 'DATE') {
+      await this.telegram.answer(callbackId, tpl.carToastNothingToUndo);
+      return;
+    }
+    entry.at = Date.now();
+    if (step === 'READY') {
+      delete draft.wPax; delete draft.passengers;
+    } else if (step === 'PASSENGER') {
+      delete draft.wEnd; delete draft.wPax; delete draft.end; delete draft.passengers; delete draft.slot;
+    } else if (step === 'END') {
+      delete draft.wStart; delete draft.wEnd; delete draft.wPax;
+      delete draft.start; delete draft.end; delete draft.passengers; delete draft.slot;
+    } else if (step === 'START') {
+      delete draft.wDate; delete draft.wStart; delete draft.wEnd; delete draft.wPax;
+      delete draft.start; delete draft.end; delete draft.passengers; delete draft.slot;
+    }
+    await this.telegram.answer(callbackId, tpl.carToastUndone);
+    await this.sendRawCard(chatId, this.renderCarCard(chatId));
+  }
+
   /** ✅ Submit — validate, create + submit as the bound user, confirm. */
   private async actCarSubmit(chatId: string, callbackId: string): Promise<void> {
     const entry = this.liveCarDraft(chatId);
@@ -1674,6 +1908,10 @@ export class TelegramCarActionsService {
     const startRaw = str('start');
     const startIso = startRaw ? parseCarDateStatic(startRaw) : null;
     if (!startIso) problems.push(tpl.carReqStart);
+    if (draft.isWizard === 1) {
+      if (!str('end')) problems.push(tpl.carReqEnd);
+      if (typeof draft.passengers !== 'number') problems.push(tpl.carReqPax);
+    }
     let endIso: string | null = null;
     if (draft.slot === 'CUSTOM_HOURS') {
       const endRaw = str('end');
@@ -1694,6 +1932,9 @@ export class TelegramCarActionsService {
     // no backdated trips — a window that already ended reads as a typing
     // slip (yesterday picked by mistake). The web form blocks the same case
     // and CarsService refuses it too; Administration no longer shifts them.
+    if (startIso && endIso && new Date(endIso).getTime() <= new Date(startIso).getTime()) {
+      if (!problems.includes(tpl.carReqEnd)) problems.push(tpl.carReqEnd);
+    }
     if (
       (endIso && new Date(endIso).getTime() <= Date.now()) ||
       (startIso && new Date(startIso).getTime() < Date.now())
@@ -1770,6 +2011,7 @@ export class TelegramCarActionsService {
         docNumber = doc.docNumber;
       }
       this.pendingCarRequests.delete(chatId);
+      await this.setCardStatus(chatId, 'SUBMITTED');
       await this.telegram.answer(callbackId, tpl.carToastSubmitted);
       // retire the live form card IN PLACE as the success card: its slot/time/
       // Submit buttons must not survive a submitted request (a later tap only
@@ -1804,6 +2046,7 @@ export class TelegramCarActionsService {
       return;
     }
     this.pendingCarRequests.delete(chatId);
+    await this.setCardStatus(chatId, 'CANCELLED');
     await this.telegram.answer(callbackId, tpl.carCancelToast);
     // the tracked card is repainted IN PLACE as the notice, and its keyboard is
     // emptied — cancel must not leave Submit/slot buttons to bring a form back
@@ -1833,6 +2076,7 @@ export class TelegramCarActionsService {
     // time / pax / place; Normal /car keeps the simple full card.
     if (draft.choose === 1) return this.renderChooserCard();
     if (draft.returnTrip === 1) return this.renderReturnCard(draft);
+    if (draft.isWizard === 1) return this.renderWizardCard(draft);
     const tpl = this.tplCache;
     const sval = (k: string): string => (typeof draft[k] === 'string' ? (draft[k] as string) : '');
     const startRaw = sval('start');
@@ -1874,6 +2118,37 @@ export class TelegramCarActionsService {
       tpl.carCardLateHint,
       tpl.carCardQuickHint,
     ];
+    return lines.join('\n');
+  }
+
+  /** Staged New Car Request card: Date → Start → End → Passenger → Ready.
+   *  Destination/Pickup stay chat-text fields (current code flow). */
+  private renderWizardCard(draft: Record<string, string | number | undefined>): string {
+    const tpl = this.tplCache;
+    const step = TelegramCarActionsService.wizardStepStatic(draft);
+    const lines = [
+      tpl.carCardTitle,
+      '────────────────',
+      draft.destination
+        ? fillTemplate(tpl.carCardDestinationSet, { destination: escapeHtml(String(draft.destination)) })
+        : tpl.carCardDestinationAsk,
+      draft.pickup
+        ? fillTemplate(tpl.carCardPickupSet, { pickup: escapeHtml(String(draft.pickup)) })
+        : tpl.carCardPickupAsk,
+    ];
+    if (draft.wDate) lines.push(fillTemplate(tpl.carCardDay, { day: escapeHtml(TelegramCarActionsService.wizardDateLabelStatic(draft, tpl)) }));
+    if (draft.wStart) lines.push(fillTemplate(tpl.carCardTime, { time: escapeHtml(TelegramCarActionsService.hhmmLabelStatic(draft.wStart)) }));
+    if (draft.wEnd) lines.push(fillTemplate(tpl.carCardEnd, { end: escapeHtml(TelegramCarActionsService.hhmmLabelStatic(draft.wEnd)) }));
+    if (draft.wPax) lines.push(fillTemplate(tpl.carCardPax, { pax: draft.wPax }));
+    if (draft.purpose) lines.push(fillTemplate(tpl.carCardPurpose, { purpose: escapeHtml(String(draft.purpose)) }));
+    if (draft.notes) lines.push(fillTemplate(tpl.carCardNotes, { notes: escapeHtml(String(draft.notes)) }));
+    const prompt =
+      step === 'DATE' ? tpl.carWizardDatePrompt
+        : step === 'START' ? tpl.carWizardStartPrompt
+          : step === 'END' ? tpl.carWizardEndPrompt
+            : step === 'PASSENGER' ? tpl.carWizardPaxPrompt
+              : tpl.carWizardReadyPrompt;
+    lines.push('────────────────', prompt);
     return lines.join('\n');
   }
 
@@ -1931,8 +2206,9 @@ export class TelegramCarActionsService {
         ],
       };
     }
-    // simple form and return form share the Day + time buttons; the return form
-    // hides the passenger row and adds the [🆕] switch button
+    if (draft.isWizard === 1 && draft.returnTrip !== 1) return this.wizardKeyboard(draft, tpl);
+    // return form keeps the Day + time buttons; it hides the passenger row
+    // and adds the [🆕] switch button
     const days = weekDaysStatic(Date.now(), tpl);
     const startIso = typeof draft.start === 'string' ? parseCarDateStatic(draft.start) : null;
     const startTime = startIso ? TelegramCarActionsService.yangonTimeLabelStatic(startIso) : '';
@@ -1971,6 +2247,48 @@ export class TelegramCarActionsService {
     };
   }
 
+  /** Keyboard for the staged New Car Request: only the current stage's buttons. */
+  private wizardKeyboard(
+    draft: Record<string, unknown>,
+    tpl: DriverTemplates,
+  ): { inline_keyboard: { text: string; callback_data: string }[][] } {
+    const b = (text: string, data: string) => ({ text, callback_data: data });
+    const now = Date.now();
+    const step = TelegramCarActionsService.wizardStepStatic(draft as Record<string, string | number | undefined>);
+    const nav = [b(tpl.carBtnUndo, 'wfa:carundo'), b(tpl.btnCancel, 'wfa:carcancel')];
+    if (step === 'DATE') {
+      const days = TelegramCarActionsService.availableWeekDaysStatic(now, tpl);
+      const dayBtns = days.map((d) => b(d.text, `wfa:carday:${d.ymd}`));
+      const rows: Array<Array<{ text: string; callback_data: string }>> = [];
+      for (let i = 0; i < dayBtns.length; i += 4) rows.push(dayBtns.slice(i, i + 4));
+      return { inline_keyboard: [...rows, [b(tpl.btnCancel, 'wfa:carcancel')]] };
+    }
+    if (step === 'START') {
+      const slots = TelegramCarActionsService.wizardStartSlotsStatic(String(draft.wDate ?? ''), now)
+        .map((s) => b(`🕒 ${s.timeText}`, `wfa:carquick:${s.data}`));
+      const rows: Array<Array<{ text: string; callback_data: string }>> = [];
+      for (let i = 0; i < slots.length; i += 4) rows.push(slots.slice(i, i + 4));
+      return { inline_keyboard: [...rows, nav] };
+    }
+    if (step === 'END') {
+      const ends = dayEndTimeSlotsStatic(String(draft.wDate ?? ''), String(draft.wStart ?? ''), now)
+        .map((s) => b(`🕒 ${s.timeText}`, `wfa:carend:${s.data}`));
+      const rows: Array<Array<{ text: string; callback_data: string }>> = [];
+      for (let i = 0; i < ends.length; i += 4) rows.push(ends.slice(i, i + 4));
+      return { inline_keyboard: [...rows, nav] };
+    }
+    if (step === 'PASSENGER') {
+      const paxRow = [1, 2, 3, 4].map((n) => b(`👥 ${n}`, `wfa:carpax:${n}`));
+      return { inline_keyboard: [paxRow, nav] };
+    }
+    return {
+      inline_keyboard: [
+        [b(tpl.btnSubmit, 'wfa:carsubmit')],
+        nav,
+      ],
+    };
+  }
+
   /** The live form card — EDIT the tracked message when we have it, send a new
    *  one only as a fallback (first render, deleted message, other-chat glitch).
    *  Keeps the whole conversation at ONE card, never a pile of stale cards. */
@@ -2001,14 +2319,31 @@ export class TelegramCarActionsService {
       // this was the silent /car death: errors resolved instead of throwing,
       // so the old code returned without ever sending anything.
       const landed = await this.telegram.editMessage(chatId, tracked, text, keyboard).catch(() => false);
-      if (landed) return;
+      if (landed) {
+        if (this.pendingCarRequests.has(chatId)) await this.touchTrackedCard(chatId, tracked);
+        return;
+      }
       this.carCardMessages.delete(chatId);
+      await this.markCardSuperseded(chatId, tracked);
     }
-    await this.telegram.sendRaw(chatId, text, clearKeyboard ? {} : { reply_markup: keyboard });
-    // sendRaw hides the sendMessage result — capture the message id via the bot API
-    // response mirror kept by TelegramService is unavailable, so track via lastCall hook:
-    const last = (this.telegram as unknown as { lastSentMessageId?: number }).lastSentMessageId;
-    if (last) this.carCardMessages.set(chatId, last);
+    const extra = clearKeyboard ? {} : { reply_markup: keyboard };
+    let sentId: number | undefined;
+    const tel = this.telegram as unknown as {
+      sendRawReturningId?: (c: string, t: string, e?: Record<string, unknown>) => Promise<number | undefined>;
+      lastSentMessageId?: number;
+    };
+    if (typeof tel.sendRawReturningId === 'function') {
+      sentId = await tel.sendRawReturningId(chatId, text, extra);
+    } else {
+      await this.telegram.sendRaw(chatId, text, extra);
+      sentId = tel.lastSentMessageId;
+    }
+    if (sentId) {
+      this.carCardMessages.set(chatId, sentId);
+      if (this.pendingCarRequests.has(chatId)) {
+        await this.trackCardOpen(chatId, sentId, this.pendingCarRequests.get(chatId)?.draft ?? {});
+      }
+    }
     if (this.carCardMessages.size > 500) this.carCardMessages.clear(); // bounded, like other state
   }
 
@@ -2215,10 +2550,193 @@ export class TelegramCarActionsService {
     return { webUrl: webUrl || null };
   }
 
+  // ------------------------------------------------------------ card tracking + auto clean
+  private carCardModel(): {
+    findMany?: (args: unknown) => Promise<Array<Record<string, unknown>>>;
+    upsert?: (args: unknown) => Promise<unknown>;
+    updateMany?: (args: unknown) => Promise<unknown>;
+  } | undefined {
+    return (this.prisma as unknown as {
+      telegramCarFormCard?: {
+        findMany?: (args: unknown) => Promise<Array<Record<string, unknown>>>;
+        upsert?: (args: unknown) => Promise<unknown>;
+        updateMany?: (args: unknown) => Promise<unknown>;
+      };
+    }).telegramCarFormCard;
+  }
+
+  private cardFlowType(draft: Record<string, string | number | undefined>): string {
+    if (draft.choose === 1) return 'CHOOSER';
+    if (draft.returnTrip === 1) return 'RETURN';
+    return 'NEW';
+  }
+
+  private async trackCardOpen(chatId: string, messageId: number, draft: Record<string, string | number | undefined>): Promise<void> {
+    const model = this.carCardModel();
+    if (!model?.upsert) return;
+    const expiresAt = new Date(Date.now() + (await this.carFormTtlMs()));
+    try {
+      await model.upsert({
+        where: { chatId_messageId: { chatId, messageId } },
+        create: { chatId, messageId, flowType: this.cardFlowType(draft), status: 'OPEN', expiresAt },
+        update: { flowType: this.cardFlowType(draft), status: 'OPEN', expiresAt, cleanedAt: null, lastError: null, attempts: 0 },
+      });
+    } catch { /* tracking is best-effort and must never break the card */ }
+  }
+
+  private async touchTrackedCard(chatId: string, messageId?: number): Promise<void> {
+    const model = this.carCardModel();
+    if (!model?.updateMany) return;
+    const msgId = messageId ?? this.carCardMessages.get(chatId);
+    if (!msgId) return;
+    try {
+      await model.updateMany({
+        where: { chatId, messageId: msgId, status: 'OPEN' },
+        data: { expiresAt: new Date(Date.now() + (await this.carFormTtlMs())) },
+      });
+    } catch { /* best-effort */ }
+  }
+
+  private async setCardStatus(chatId: string, status: 'SUBMITTED' | 'CANCELLED'): Promise<void> {
+    const model = this.carCardModel();
+    const msgId = this.carCardMessages.get(chatId);
+    if (!model?.updateMany || !msgId) return;
+    try {
+      await model.updateMany({
+        where: { chatId, messageId: msgId, status: { in: ['OPEN', 'CANCELLED'] } },
+        data: status === 'SUBMITTED'
+          ? { status, expiresAt: null, cleanedAt: null }
+          : { status, expiresAt: new Date(Date.now() + TelegramCarActionsService.CAR_CANCEL_TTL_MS) },
+      });
+    } catch { /* best-effort */ }
+  }
+
+  private async markCardForCleanup(chatId: string): Promise<void> {
+    const model = this.carCardModel();
+    const msgId = this.carCardMessages.get(chatId);
+    if (!model?.updateMany || !msgId) return;
+    try {
+      await model.updateMany({ where: { chatId, messageId: msgId, status: 'OPEN' }, data: { expiresAt: new Date() } });
+    } catch { /* best-effort */ }
+  }
+
+  private async markCardSuperseded(chatId: string, messageId: number): Promise<void> {
+    const model = this.carCardModel();
+    if (!model?.updateMany) return;
+    try {
+      await model.updateMany({ where: { chatId, messageId, status: 'OPEN' }, data: { status: 'SUPERSEDED', expiresAt: new Date() } });
+    } catch { /* best-effort */ }
+  }
+
+  /** A fresh /car supersedes every older open card and cleans it immediately. */
+  private async supersedeOpenCards(chatId: string): Promise<void> {
+    const model = this.carCardModel();
+    if (!model?.findMany || !model.updateMany) return;
+    try {
+      const rows = await model.findMany({ where: { chatId, status: 'OPEN' } });
+      for (const row of rows) {
+        await model.updateMany({ where: { id: row.id }, data: { status: 'SUPERSEDED', expiresAt: new Date() } });
+      }
+      if (rows.length > 0) await this.sweepCarCards();
+    } catch { /* best-effort */ }
+  }
+
+  /** Lifecycle: startup orphan recovery + 60-second cleanup sweep. */
+  onModuleInit(): void {
+    if (this.sweepTimer) return;
+    this.sweepTimer = setInterval(() => { void this.sweepCarCards(); }, 60_000);
+    this.sweepTimer.unref?.();
+    void this.recoverOrphanCards();
+  }
+
+  onModuleDestroy(): void {
+    if (this.sweepTimer) {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = undefined;
+    }
+  }
+
+  /** After a restart the in-memory drafts are gone → every OPEN card is orphaned. */
+  private async recoverOrphanCards(): Promise<void> {
+    const model = this.carCardModel();
+    if (!model?.updateMany) return;
+    try {
+      await model.updateMany({ where: { status: 'OPEN' }, data: { status: 'SUPERSEDED', expiresAt: new Date() } });
+    } catch { /* best-effort */ }
+    await this.sweepCarCards();
+  }
+
+  /** Delete expired/cancelled/superseded bot cards. SUBMITTED cards are never touched. */
+  async sweepCarCards(nowMs = Date.now()): Promise<number> {
+    const model = this.carCardModel();
+    if (!model?.findMany) return 0;
+    let rows: Array<Record<string, unknown>> = [];
+    try {
+      rows = await model.findMany({
+        where: {
+          status: { in: ['OPEN', 'CANCELLED', 'SUPERSEDED'] },
+          OR: [{ status: 'SUPERSEDED' }, { expiresAt: { lte: new Date(nowMs) } }],
+        },
+        orderBy: { expiresAt: 'asc' },
+        take: 50,
+      });
+    } catch {
+      return 0;
+    }
+    let cleaned = 0;
+    for (const row of rows) {
+      const chatId = String(row.chatId ?? '');
+      const messageId = Number(row.messageId ?? 0);
+      if (!chatId || !messageId) continue;
+      const live = this.pendingCarRequests.get(chatId);
+      const tracked = this.carCardMessages.get(chatId);
+      if (row.status === 'OPEN' && live && tracked === messageId && nowMs - live.at <= this.carTtlMsCache) {
+        continue; // still active — never delete a form the user is filling
+      }
+      const api = await (this.telegram as unknown as {
+        cleanupApi?: () => Promise<import('../telegram/driver-message-cleanup').TelegramApiCall | null>;
+      }).cleanupApi?.();
+      if (!api) continue;
+      const outcome = await cleanupDriverMessage(api, chatId, messageId, 'BOT');
+      const ok = ['DELETED', 'ARCHIVED', 'NOT_FOUND'].includes(outcome.status);
+      if (ok) {
+        if (tracked === messageId) {
+          this.pendingCarRequests.delete(chatId);
+          this.carCardMessages.delete(chatId);
+        }
+        try {
+          await model.updateMany?.({
+            where: { id: row.id },
+            data: { status: 'EXPIRED', cleanedAt: new Date(nowMs), attempts: Number(row.attempts ?? 0) + 1, lastError: outcome.error ?? null },
+          });
+        } catch { /* best-effort */ }
+        cleaned++;
+      } else {
+        const attempts = Number(row.attempts ?? 0) + 1;
+        const exhausted = attempts >= 3 || outcome.retryable === false;
+        try {
+          await model.updateMany?.({
+            where: { id: row.id },
+            data: {
+              attempts,
+              lastError: outcome.error ?? 'cleanup failed',
+              ...(exhausted ? { status: 'EXPIRED', cleanedAt: new Date(nowMs) } : { expiresAt: new Date(nowMs + 60_000) }),
+            },
+          });
+        } catch { /* best-effort */ }
+        if (exhausted && tracked === messageId) {
+          this.pendingCarRequests.delete(chatId);
+          this.carCardMessages.delete(chatId);
+        }
+      }
+    }
+    return cleaned;
+  }
+
   private sweepCarDrafts() {
     const now = Date.now();
     for (const [k, v] of this.pendingCarRequests) {
-      if (now - v.at > TelegramCarActionsService.CAR_TTL_MS) this.pendingCarRequests.delete(k);
+      if (now - v.at > this.carTtlMsCache) this.pendingCarRequests.delete(k);
     }
   }
 }

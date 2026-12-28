@@ -2975,3 +2975,23 @@ model NotificationDelivery {
   @@index([notificationId])
   @@map("notification_deliveries")
 }
+
+/// Telegram /car form cards that can still be auto-cleaned when abandoned.
+/// One row per bot card message; SUBMITTED cards are kept and skipped by sweeps.
+model TelegramCarFormCard {
+  id        String    @id @default(uuid()) @db.Uuid
+  chatId    String
+  messageId Int
+  flowType  String
+  status    String    @default("OPEN")
+  expiresAt DateTime?
+  attempts  Int       @default(0)
+  lastError String?
+  cleanedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@unique([chatId, messageId])
+  @@index([status, expiresAt])
+  @@map("telegram_car_form_cards")
+}

@@ -7846,6 +7846,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     return true;
   }
 
+  /** Send a raw HTML message and return its exact message_id (for tracked cards). */
+  async sendRawReturningId(chatId: string, text: string, extra: Record<string, unknown> = {}): Promise<number | undefined> {
+    const sent = await this.call<{ message_id?: number }>('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...extra });
+    const id = sent?.message_id;
+    if (id) this.lastSentMessageId = id;
+    return id ?? undefined;
+  }
+
+  /** Raw Bot API caller with Telegram's error description (reuses the driver-cleanup helper). */
+  async cleanupApi(): Promise<TelegramApiCall | null> {
+    return this.driverCleanupApi();
+  }
+
   /**
    * Send up to 10 local image files as ONE Telegram photo album (sendMediaGroup,
    * multipart upload) — announcement photos arrive as real viewable photos, not
