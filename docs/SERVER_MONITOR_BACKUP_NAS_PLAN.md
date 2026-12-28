@@ -218,9 +218,67 @@ UI requirements:
 - **Deploy/UI rollback:** redeploy the previous commit on `:8030` or `:80` using the commands in `docs/DEPLOYMENT.md` (`ROLLBACK_COMMIT`, `NO_PULL=1`). Remove backup bind mounts only after the timer is disabled. There is no Prisma migration to undo.
 - **NAS cleanup:** check `mountpoint -q /mnt/nas-backup`. Unmount only a stale mount after stopping the scheduler (`sudo umount /mnt/nas-backup`). The job removes its temporary credential file on success and failure; verify no `ams-nas-*.cred` file remains if a run was killed.
 
-#### 4.4 Legacy cron cutover (deferred; not done)
+#### 4.4 Legacy cron cutover (documented; not done)
 
-After new daily/weekly/NAS/retention tests pass, disable **only** the legacy DB cron line `0 20 * * * ... backup-db.sh`. Keep `backup-uploads.sh` (`10 20 * * *`), watchdog, and `/opt/admin/backups` unchanged; `/opt/admin/backups` stays excluded from code archives. Cutover was **not** performed on 2026-12-28.
+**What the legacy DB cron is:** the old `glgadmin` user crontab job runs `scripts/server/backup-db.sh` at `0 20 * * *` (host timezone UTC, which is 02:30 Yangon). It writes a local PostgreSQL dump to `/opt/admin/backups/ams-prod_YYYY-MM-DD_HHMMSS.sql.gz`, keeps the newest 14 dumps (`KEEP_DAYS=14`), and has no code archive and no NAS copy. It is separate from the new systemd daily job at 02:00 Yangon. Do not use the root crontab; edit only the `glgadmin` crontab.
+
+**When to cut over:** do not cut over now. Cut over only after the new scheduled runs pass and their NAS copies are verified. The safe order is:
+1. Confirm the next scheduled new daily run on `2026-12-29 02:00 Yangon` shows Local `Success` and NAS `Success` in **Recent Backups**, with the new archive in `/opt/admin/backup/`.
+2. Safest: also confirm the scheduled weekly run on `2027-01-03 03:00 Yangon` succeeds with local + NAS success.
+3. On the chosen cutover day, disable the legacy DB cron before `02:30 Yangon` (for example after the `02:00` new daily run succeeds on `2026-12-29`, or on `2027-01-04` after the scheduled weekly passes). Run the commands below as `glgadmin` from any directory.
+
+**Pre-check:**
+```bash
+systemctl is-active ams-backup-scheduler.timer
+crontab -l
+ls -lt /opt/admin/backups/ams-prod_*.sql.gz | head -5
+```
+Check that `ams-backup-scheduler.timer` is `active`, the new daily/weekly records show local + NAS success, and the legacy DB dump exists. Keep the old legacy files; do not delete `/opt/admin/backups`.
+
+**Cutover steps (remove only the legacy DB cron line):**
+```bash
+# 1. Save the current crontab before changing it (mode 0600).
+crontab -l | tee "$HOME/crontab-before-backup-cutover.txt"
+chmod 600 "$HOME/crontab-before-backup-cutover.txt"
+
+# 2. Remove only the backup-db.sh line. Keep uploads and watchdog.
+crontab -l | grep -v 'scripts/server/backup-db.sh' | crontab -
+
+# 3. Verify: DB line gone; uploads and watchdog still present.
+crontab -l
+```
+Expected remaining crontab lines:
+```cron
+10 20 * * * mkdir -p /opt/admin/backups && cd /opt/admin && bash scripts/server/backup-uploads.sh >> /opt/admin/backups/backup.log 2>&1
+*/2 * * * * /opt/admin/scripts/server/watchdog.sh
+```
+After the next `02:00 Yangon` run, verify:
+```bash
+crontab -l
+systemctl is-active ams-backup-scheduler.timer
+ls -lt /opt/admin/backups/ams-prod_*.sql.gz | head -5
+```
+Verify in **Recent Backups** that the new daily/weekly record has Local `Success` and NAS `Success`; verify the new archive exists in `/opt/admin/backup/`. Confirm no new `/opt/admin/backups/ams-prod_*.sql.gz` file appears after `02:30 Yangon`. Keep `backup-uploads.sh` (`10 20 * * *`), watchdog, and `/opt/admin/backups` unchanged; `/opt/admin/backups` stays excluded from code archives.
+
+**Rollback (restore legacy DB cron only):**
+```bash
+# Restore the saved crontab snapshot.
+crontab "$HOME/crontab-before-backup-cutover.txt"
+
+# Verify all original lines are back.
+crontab -l
+```
+If the snapshot file is unavailable, add back only the original DB line:
+```bash
+(crontab -l; echo '0 20 * * * mkdir -p /opt/admin/backups && cd /opt/admin && bash scripts/server/backup-db.sh >> /opt/admin/backups/backup.log 2>&1') | crontab -
+crontab -l
+```
+Rollback does not need a deploy or schema change. It restores the legacy DB cron while leaving the new systemd scheduler and existing backup files in place; if the new scheduler must also be stopped, use the scheduler rollback in §4.3. Do not touch the uploads cron or watchdog in this rollback. Confirm the legacy script is present before expecting the next 02:30 Yangon run:
+```bash
+test -f /opt/admin/scripts/server/backup-db.sh && echo 'legacy DB script present'
+```
+
+Cutover was **not** performed on 2026-12-28; the legacy cron is still active.
 ---
 
 ## 4. Open questions / confirmations needed
