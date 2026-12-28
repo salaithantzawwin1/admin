@@ -96,6 +96,12 @@ const navGroups: Array<{ title: string; items: NavItemDef[] }> = [
       { to: '/audit-logs', label: 'Audit Logs', icon: 'history', show: () => hasPermission('audit.read') },
     ],
   },
+  {
+    title: 'System',
+    items: [
+      { to: '/backup-nas', label: 'Backup & NAS', icon: 'backup', show: () => hasRole(getUser(), 'SYSTEM_ADMIN') },
+    ],
+  },
 ];
 
 /**

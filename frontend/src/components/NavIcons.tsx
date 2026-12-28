@@ -74,7 +74,8 @@ export type NavIconName =
   | 'check'
   | 'star'
   | 'pencil'
-  | 'trash';
+  | 'trash'
+  | 'backup';
 
 const glyphs: Record<NavIconName, ReactNode> = {
   dashboard: (
@@ -475,6 +476,13 @@ const glyphs: Record<NavIconName, ReactNode> = {
   trash: (
     <>
       <path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l.9 12.5A1.5 1.5 0 0 0 8.9 21h6.2a1.5 1.5 0 0 0 1.5-1.5L17.5 7" />
+    </>
+  ),
+  backup: (
+    <>
+      <ellipse cx="12" cy="6" rx="7" ry="2.8" />
+      <path d="M5 6v6c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6" />
+      <path d="M5 12v6c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8v-6" />
     </>
   ),
 };
