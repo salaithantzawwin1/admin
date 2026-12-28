@@ -385,7 +385,7 @@ model TelegramCarFormCard {
 
 ## 11. Implementation Progress (2026-12-28)
 
-**Overall:** Plan, Review, wizard implementation (`f72934f`) နှင့် fresh-eyes review cleanup (`78b5462`) ပြီးစီးသည်။ Unit tests နှင့် `tsc`/Prisma validation အောင်မြင်သည်။ Testing `:8030` deploy (`ae09444`) နှင့် live bot manual E2E (65/65 checks) ပြီးစီးသည်။ Production deploy မလုပ်ရသေးပါ။ Production `:80` နှင့် legacy cron ကို မထိထားပါ။
+**Overall:** Plan, Review, wizard implementation (`f72934f`) နှင့် fresh-eyes review cleanup (`78b5462`) ပြီးစီးသည်။ Unit tests နှင့် `tsc`/Prisma validation အောင်မြင်သည်။ Testing `:8030` deploy (`ae09444`) နှင့် live bot manual E2E (65/65 checks) ပြီးစီးသည်။ Production `:80` deploy (`78c2d30`, migration အပါ) ကိုလည်း လုပ်ပြီးပါပြီ။ Legacy cron ကို မထိထားပါ။
 
 ### 11.1 လုပ်ပြီးပြီ (Done)
 | အလုပ် | Status | သက်သေ / Commit |
@@ -409,7 +409,7 @@ model TelegramCarFormCard {
 | # | အလုပ် | Status | မှတ်ချက် |
 |---|---|---|---|
 | 1 | Staging/LAN test bot checklist (§8) | ✅ Done | Testing `:8030` live bot E2E: 65/65 checks passed (2026-12-28) |
-| 2 | Production deploy နှင့် verification | ⬜ Not started | User အတည်ပြုချက်ရမှသာ |
+| 2 | Production deploy နှင့် verification | ✅ Done | `78c2d30` — backup, migration dry-run, `deploy-prod.sh`, verification အားလုံး pass (2026-12-28); rollback target `ef468e2` |
 | 3 | Push to `origin/main` | ✅ Done | `f72934f`, `78b5462`, `bccc833`, `ae09444`, `33b18e7` push ပြီး; `origin/main = 33b18e7` |
 
 ### 11.3 Testing Status
@@ -429,12 +429,16 @@ model TelegramCarFormCard {
 ### 11.4 Production / Environment Status
 | Item | Status |
 |---|---|
-| Production `:80` | **Not touched.** Wizard code deploy မလုပ်ထားပါ; recorded last deploy baseline `ef468e2`. Production backend health check လုပ်ထားသည်; migration 169 ခု, pending migration မရှိ။ |
-| Legacy cron | **Not touched.** |
+| Production `:80` | **Deployed at `78c2d30`** (2026-12-28). Previous baseline `ef468e2` (rollback target). `ams-backend-1`/`ams-frontend-1` rebuilt + restarted; `ams-db-1` not restarted. |
+| Production verification | ✅ Passed — health `status: ok`, `env: production`, `db: up`, uploads ok; UI `:80` 200; backend and frontend `BUILD_COMMIT = 78c2d30`; provenance, odoStatus parity and SSE auth gates PASS; night-clock test gate green. |
+| Pre-deploy backup | ✅ Done — `backups/ams-prod_2026-12-28_130717.sql.gz` (111 tables) and `backups/ams-uploads_2026-12-28_130718.tgz` (358 files). |
+| Migration dry-run | ✅ Passed — scratch DB `wizard_dryrun` in `ams-db-1`: migration created table + 3 indexes; scratch DB dropped. Production DB not touched by dry-run. |
+| Deployment command | `ROLLBACK_COMMIT=ef468e2 bash scripts/server/deploy-prod.sh` → exit 0; log `/tmp/deploy-prod-wizard.log`. Rollback A not needed. |
+| Legacy cron | **Not touched.** Backup scheduler and existing crons unchanged. |
 | Testing environment (`:8030`) | Deployed at `ae09444` (`bccc833` deploy + `flowType` fix). Live bot E2E 65/65 checks passed. Test DB settings restored; E2E rows/messages cleaned. |
-| Database migration | `20261228120000_telegram_car_form_cards` applied on testing DB (170 migrations, table exists). Production DB မတွင် မလုပ်ရသေးပါ။ |
-| Server repo | `ae09444` နှင့် `33b18e7` ကို `origin/main` သို့ push ပြီး (`origin/main = 33b18e7`). `main` HEAD = `33b18e7` + this docs commit. Pre-existing untracked files မထိ။ |
-| Deploy this turn | Testing `:8030` သာ (`ae09444`). Production `:80` နှင့် legacy cron မထိ။ |
+| Database migration | `20261228120000_telegram_car_form_cards` applied on BOTH DBs: testing DB and production DB (`2026-12-28 13:11 UTC`); 170 migrations, schema up to date, table `telegram_car_form_cards` exists. |
+| Server repo | Production deployed from `78c2d30` (`origin/main = 78c2d30`). `main` HEAD = `78c2d30` + this docs commit. Pre-existing untracked files မထိ။ |
+| Deploy this turn | Production `:80` deploy (`78c2d30`) + verification. No second deploy; legacy cron မထိ။ |
 
 ### 11.5 Commit History (သက်ဆိုင်ရာ Commit များ)
 | Commit | Message | အခြေအနေ |
@@ -446,7 +450,8 @@ model TelegramCarFormCard {
 | `bccc833` | `docs(cars): record review cleanup in wizard implementation progress` | ✅ Commit + pushed `origin/main`; deployed to Testing `:8030` |
 | `ae09444` | `fix(cars): keep Telegram car form card flowType in sync` | ✅ Commit + pushed `origin/main`; Testing `:8030` deploy |
 | `33b18e7` | `docs(cars): record :8030 wizard deploy and live bot E2E` | ✅ Commit + pushed `origin/main` (Plan update) |
-| (this docs commit) | `docs(cars): record origin/main push status for ae09444 and 33b18e7` | ✅ Committed on `main` + pushed `origin/main` |
+| `78c2d30` | `docs(cars): record origin/main push status for ae09444 and 33b18e7` | ✅ Commit + pushed `origin/main`; deployed to Production `:80` (with migration `20261228120000_telegram_car_form_cards`) |
+| (this docs commit) | `docs(cars): record Production :80 wizard deploy and verification` | ✅ Committed on `main` (local only; not pushed) |
 | `f4b82cc` | `docs(cars): record ef468e2 production deploy` | ✅ Pushed (pre-wizard docs) |
 | `ef468e2` | `fix(cars): block late Telegram READY overwrite on finished trips` | ✅ Production baseline (pre-wizard) |
 | `8f977b0` | `fix(cars): skip negative distance in requester usage` | ✅ Pre-wizard baseline |
