@@ -18,6 +18,7 @@ import {
   type BadgeColor,
 } from '../components/ui';
 import { fmtDateTime } from '../util/yangonTime';
+import { leaveWithHistory, setHistoryGuard } from '../util/historyGuard';
 
 type BackupTab = 'configuration' | 'schedule' | 'history';
 
@@ -454,7 +455,10 @@ export default function BackupNas() {
   const [scheduleSaving, setScheduleSaving] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [leavePrompt, setLeavePrompt] = useState<
-    { kind: 'tab'; nextTab: BackupTab } | { kind: 'link'; href: string } | null
+    | { kind: 'tab'; nextTab: BackupTab }
+    | { kind: 'link'; href: string }
+    | { kind: 'history'; delta: number }
+    | null
   >(null);
 
   const [history, setHistory] = useState<BackupHistoryRow[]>([]);
@@ -876,9 +880,11 @@ export default function BackupNas() {
       e.stopPropagation();
       setLeavePrompt({ kind: 'link', href: url.pathname + url.search + url.hash });
     };
+    setHistoryGuard((delta) => setLeavePrompt({ kind: 'history', delta }));
     window.addEventListener('beforeunload', onBeforeUnload);
     document.addEventListener('click', onClick, true);
     return () => {
+      setHistoryGuard(null);
       window.removeEventListener('beforeunload', onBeforeUnload);
       document.removeEventListener('click', onClick, true);
     };
@@ -1732,7 +1738,9 @@ export default function BackupNas() {
               ? `You have unsaved ${
                   tab === 'configuration' ? 'Configuration' : 'Schedule'
                 } changes. Switching tabs will discard them.`
-              : 'You have unsaved changes. Leaving this page will discard them.'
+              : leavePrompt.kind === 'history'
+                ? 'You have unsaved changes. Going back or forward will discard them.'
+                : 'You have unsaved changes. Leaving this page will discard them.'
           }
           confirmLabel="Discard & leave"
           cancelLabel="Stay"
@@ -1744,8 +1752,11 @@ export default function BackupNas() {
             if (prompt.kind === 'tab') {
               discardCurrentDraft();
               setTab(prompt.nextTab);
-            } else {
+            } else if (prompt.kind === 'link') {
               navigate(prompt.href);
+            } else {
+              discardCurrentDraft();
+              leaveWithHistory(prompt.delta);
             }
           }}
         />
