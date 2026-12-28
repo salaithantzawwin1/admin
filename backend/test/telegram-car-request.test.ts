@@ -852,6 +852,16 @@ async function returnTripTests() {
   const tmrSlots = qFlat().filter((x: any) => String(x.callback_data ?? '').startsWith(`wfa:carquick:${qDays[1].ymd}|`));
   check(tmrSlots.length === 11 && tmrSlots[0].text.includes('8:15 AM') && tmrSlots[1].text.includes('8:30 AM') && tmrSlots[10].text.includes('3:30 PM'), 'tomorrow lists 08:15/08:30/08:45 then hourly up to 15:30');
   check(!tmrSlots.some((x: any) => /\|(1[6-9]|2[0-3]):/.test(String(x.callback_data))), 'no slot after 15:30 (and none after 17:30)');
+  check(!JSON.stringify(qFlat()).includes('wfa:carday:'), 'return: date buttons disappear after a date is picked');
+  check(JSON.stringify(qFlat()).includes('wfa:carundo'), 'return: Undo button offered after a date is picked');
+  apiLog.length = 0;
+  await tap('wfa:carundo', 'cb-qd-undo');
+  check(JSON.stringify(qFlat()).includes(`wfa:carday:${qDays[1].ymd}`) && !JSON.stringify(qFlat()).includes('wfa:carundo'), 'return: Undo brings the date buttons back');
+  apiLog.length = 0;
+  await tap(`wfa:carday:${qDays[1].ymd}`, 'cb-qd-0b');
+  apiLog.length = 0;
+  await svc.handleCarText('  ', CHAT);
+  check(!JSON.stringify(qFlat()).includes('wfa:carday:'), 'return: picked date hides date buttons again');
   apiLog.length = 0;
   await tap(`wfa:carquick:${qDays[1].ymd}|08:15`, 'cb-qd-1');
   const dSlot = svc.getDraft(CHAT) ?? {};

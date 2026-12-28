@@ -1485,6 +1485,12 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
         const parsed = parseCarDateStatic(v);
         if (parsed) {
           draft[key] = v; // keep the human-readable value; ISO derived at submit
+          // Return flow: an explicit date hides the day buttons like the wizard.
+          if (draft.returnTrip === 1 && key === 'start') {
+            const d = new Date(new Date(parsed).getTime() + 6.5 * 3600 * 1000);
+            const p2 = (n: number) => String(n).padStart(2, '0');
+            draft.wDate = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
+          }
         } else if (/^\d{1,2}[/.]\d{1,2}([/.]\d{2,4})?$/.test(v.replace(/\s+.*$/, ''))) {
           draft[key] = v; // d/m[/y] shape — parseCarDateStatic's day-first fallback reads it
         } else {
@@ -1705,6 +1711,7 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     const cur = typeof entry.draft.start === 'string' ? parseCarDateStatic(entry.draft.start) : null;
     const time = cur ? TelegramCarActionsService.yangonTimeLabelStatic(cur) : '09:00';
     entry.draft.start = `${day.ymd} ${time}`;
+    if (entry.draft.returnTrip === 1) entry.draft.wDate = day.ymd;
     TelegramCarActionsService.ensureEndAfterStart(entry.draft);
     const warn = TelegramCarActionsService.startTimeWarningStatic(parseCarDateStatic(entry.draft.start), Date.now(), tpl);
     await this.telegram.answer(callbackId, warn ?? fillTemplate(tpl.carDayToast, { day: day.text }));
@@ -1858,7 +1865,18 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     }
     const tpl = await this.tpl();
     const draft = entry.draft;
-    if (draft.isWizard !== 1 || draft.returnTrip === 1) {
+    if (draft.returnTrip === 1) {
+      if (!draft.wDate) {
+        await this.telegram.answer(callbackId, tpl.carToastNothingToUndo);
+        return;
+      }
+      entry.at = Date.now();
+      delete draft.wDate;
+      await this.telegram.answer(callbackId, tpl.carToastUndone);
+      await this.sendRawCard(chatId, this.renderCarCard(chatId));
+      return;
+    }
+    if (draft.isWizard !== 1) {
       await this.telegram.answer(callbackId, tpl.carToastNothingToUndo);
       return;
     }
@@ -2217,11 +2235,14 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     for (let i = 0; i < slotBtns.length; i += 4) slotRows.push(slotBtns.slice(i, i + 4));
     // return mode: Day buttons, times, then Submit/Cancel (no passenger row)
     if (draft.returnTrip === 1) {
+      const dayPicked = !!draft.wDate;
       return {
         inline_keyboard: [
-          ...dayRows,
+          ...(dayPicked ? [] : dayRows),
           ...slotRows,
-          [b(tpl.carBtnNew, 'wfa:carnew')],
+          dayPicked
+            ? [b(tpl.carBtnUndo, 'wfa:carundo'), b(tpl.carBtnNew, 'wfa:carnew')]
+            : [b(tpl.carBtnNew, 'wfa:carnew')],
           [b(tpl.btnSubmit, 'wfa:carsubmit'), b(tpl.btnCancel, 'wfa:carcancel')],
         ],
       };
