@@ -31,6 +31,10 @@ Thumbs.db
 # local DB/uploads backups — never commit (may contain personal data)
 backups/
 
+# Backup & NAS local storage (Phase 1; may contain personal data)
+/backup/
+/backup-test/
+
 # UI-check screenshots — local evidence only, do not commit
 screenshots/*.png
 screenshots/*.jpg
@@ -39,3 +43,7 @@ screenshots/*.gif
 screenshots/*.webp
 !screenshots/.keep
 !screenshots/placeholder.txt
+
+# Python cache (Phase 1 host backup tests)
+__pycache__/
+*.pyc

@@ -1,0 +1,11 @@
+[Unit]
+Description=Tick AMS Backup & NAS scheduler every 10 seconds
+
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=10s
+AccuracySec=1s
+Unit=ams-backup-scheduler.service
+
+[Install]
+WantedBy=timers.target

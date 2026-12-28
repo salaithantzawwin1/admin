@@ -1,0 +1,15 @@
+[Unit]
+Description=AMS Backup & NAS scheduler tick
+Documentation=file:/opt/admin/docs/SERVER_MONITOR_BACKUP_NAS_PLAN.md
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/admin
+Environment=BACKUP_WORK_DIR=/opt/admin/backup
+Environment=BACKUP_PROJECT_ROOT=/opt/admin
+Environment=BACKUP_ENV_FILE=/opt/admin/.env.prod
+ExecStart=/usr/bin/flock -n /opt/admin/backup/.scheduler.lock /usr/bin/python3 /opt/admin/scripts/server/backup-job.py --tick
+Nice=10
+TimeoutStartSec=1800
