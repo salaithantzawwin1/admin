@@ -667,7 +667,7 @@ export class WorkflowService {
           requester: { select: { username: true, fullName: true } },
           department: { select: { name: true } },
           _count: { select: { attachments: true } },
-          // Car Requests list: driver ack stages (✓ Noted / 🚦 Ready / 🏁 Back)
+          // Car Requests list: driver ack stages (✓ Noted / 🚦 Ready / 🚗 Depart / 🏁 Back)
           // shown inline — the driver works through these while the doc sits IN_PROGRESS
           // — plus the ⏰ ETA so Administration sees delays right in the list, and the
           // assigned driver's name so the status cell answers "who has the car?"
@@ -687,7 +687,7 @@ export class WorkflowService {
                 // list must not call that "vehicle not assigned" (CAR-202611-0005)
                 assignment: {
                   select: {
-                    releasedAt: true, driverNotedAt: true, driverArrivedAt: true,
+                    releasedAt: true, driverNotedAt: true, driverArrivedAt: true, departedAt: true,
                     driverBackAtOfficeAt: true, estimatedReturnAt: true,
                     // who the booking was for: "assigned then released" has to name
                     // the car and driver, not just say the request is unassigned
@@ -726,7 +726,7 @@ export class WorkflowService {
       select: {
         sharedTripId: true,
         request: { select: { docNumber: true, status: true } },
-        assignment: { select: { driverNotedAt: true, driverArrivedAt: true, driverBackAtOfficeAt: true } },
+        assignment: { select: { driverNotedAt: true, driverArrivedAt: true, departedAt: true, driverBackAtOfficeAt: true } },
       },
     });
     // a CANCELLED / REJECTED member never rode: it must not be badged as shared
@@ -741,11 +741,11 @@ export class WorkflowService {
       docNumbers.set(m.sharedTripId, list);
     }
     // one representative per group: the member with the most driver taps
-    const best = new Map<string, { docNumber: string; notedAt: Date | null; arrivedAt: Date | null; backAtOfficeAt: Date | null; taps: number }>();
+    const best = new Map<string, { docNumber: string; notedAt: Date | null; arrivedAt: Date | null; departedAt: Date | null; backAtOfficeAt: Date | null; taps: number }>();
     for (const m of members) {
       if (!m.sharedTripId || !m.assignment || !rides(m.request.status)) continue;
       const a = m.assignment;
-      const taps = (a.driverNotedAt ? 1 : 0) + (a.driverArrivedAt ? 1 : 0) + (a.driverBackAtOfficeAt ? 1 : 0);
+      const taps = (a.driverNotedAt ? 1 : 0) + (a.driverArrivedAt ? 1 : 0) + (a.departedAt ? 1 : 0) + (a.driverBackAtOfficeAt ? 1 : 0);
       if (taps === 0) continue;
       const prev = best.get(m.sharedTripId);
       if (prev && prev.taps >= taps) continue;
@@ -753,6 +753,7 @@ export class WorkflowService {
         docNumber: m.request.docNumber,
         notedAt: a.driverNotedAt,
         arrivedAt: a.driverArrivedAt,
+        departedAt: a.departedAt,
         backAtOfficeAt: a.driverBackAtOfficeAt,
         taps,
       });
@@ -765,13 +766,14 @@ export class WorkflowService {
       const others = (docNumbers.get(cr.sharedTripId) ?? []).filter((d) => d !== item.docNumber);
       if (others.length > 0) cr.sharedWith = others;
       const own = cr.assignment;
-      if (own?.driverNotedAt || own?.driverArrivedAt || own?.driverBackAtOfficeAt) continue; // own taps win
+      if (own?.driverNotedAt || own?.driverArrivedAt || own?.departedAt || own?.driverBackAtOfficeAt) continue; // own taps win
       const partner = best.get(cr.sharedTripId);
       if (!partner) continue;
       cr.sharedRide = {
         docNumber: partner.docNumber,
         notedAt: partner.notedAt,
         arrivedAt: partner.arrivedAt,
+        departedAt: partner.departedAt,
         backAtOfficeAt: partner.backAtOfficeAt,
       };
     }

@@ -34,13 +34,18 @@ const ACTOR = { userId: 'u-admin', username: 'sysadmin' };
 const GROUP = '11111111-1111-4111-8111-111111111111';
 
 function makeService(rows: any[], groupMembers: any[]) {
+  const calls: any = {};
   const prisma: any = {
     requestDocument: {
-      findMany: async () => rows,
+      findMany: async (a: any) => {
+        calls.listArgs = a;
+        return rows;
+      },
       count: async () => rows.length,
     },
     carRequest: {
       findMany: async (a: any) => {
+        calls.groupArgs = a;
         const ids = a?.where?.sharedTripId?.in ?? [];
         return groupMembers.filter((m) => ids.includes(m.sharedTripId));
       },
@@ -49,12 +54,13 @@ function makeService(rows: any[], groupMembers: any[]) {
   };
   const { WorkflowService } = require('../src/workflow/workflow.service');
   const noop = async () => undefined;
-  return new WorkflowService(prisma, {} as any, { notifyMany: noop, notify: noop } as any, { log: noop } as any);
+  const svc = new WorkflowService(prisma, {} as any, { notifyMany: noop, notify: noop } as any, { log: noop } as any);
+  return { svc, calls };
 }
 
 async function list(rows: any[], groupMembers: any[]) {
-  const svc: any = makeService(rows, groupMembers);
-  const res = await svc.list({ page: 1, pageSize: 20, docType: 'CAR_REQUEST', mine: true }, ACTOR);
+  const { svc } = makeService(rows, groupMembers);
+  const res = await (svc as any).list({ page: 1, pageSize: 20, docType: 'CAR_REQUEST', mine: true }, ACTOR);
   return res.items as any[];
 }
 
@@ -64,35 +70,59 @@ async function main() {
   await test('a shared member with NO own taps shows the group taps (CAR-202610-0081 / 0084 regression)', async () => {
     const noted = new Date('2026-10-30T04:00:00Z');
     const ready = new Date('2026-10-30T04:20:00Z');
+    const departed = new Date('2026-10-30T04:25:00Z');
     const rows = [
       {
         id: 'r-84', docNumber: 'CAR-202610-0084', status: 'IN_PROGRESS',
         carRequest: {
           vehicleId: 'v1', driver: { name: 'Lay Win' }, sharedTripId: GROUP,
-          assignment: { driverNotedAt: null, driverArrivedAt: null, driverBackAtOfficeAt: null, estimatedReturnAt: null },
+          assignment: { driverNotedAt: null, driverArrivedAt: null, departedAt: null, driverBackAtOfficeAt: null, estimatedReturnAt: null },
         },
       },
       {
         id: 'r-81', docNumber: 'CAR-202610-0081', status: 'IN_PROGRESS',
         carRequest: {
           vehicleId: 'v1', driver: { name: 'Lay Win' }, sharedTripId: GROUP,
-          assignment: { driverNotedAt: noted, driverArrivedAt: ready, driverBackAtOfficeAt: null, estimatedReturnAt: null },
+          assignment: { driverNotedAt: noted, driverArrivedAt: ready, departedAt: departed, driverBackAtOfficeAt: null, estimatedReturnAt: null },
         },
       },
     ];
     const items = await list(rows, [
-      { sharedTripId: GROUP, request: { docNumber: 'CAR-202610-0081', status: 'IN_PROGRESS' }, assignment: { driverNotedAt: noted, driverArrivedAt: ready, driverBackAtOfficeAt: null } },
-      { sharedTripId: GROUP, request: { docNumber: 'CAR-202610-0084', status: 'IN_PROGRESS' }, assignment: { driverNotedAt: null, driverArrivedAt: null, driverBackAtOfficeAt: null } },
+      { sharedTripId: GROUP, request: { docNumber: 'CAR-202610-0081', status: 'IN_PROGRESS' }, assignment: { driverNotedAt: noted, driverArrivedAt: ready, departedAt: departed, driverBackAtOfficeAt: null } },
+      { sharedTripId: GROUP, request: { docNumber: 'CAR-202610-0084', status: 'IN_PROGRESS' }, assignment: { driverNotedAt: null, driverArrivedAt: null, departedAt: null, driverBackAtOfficeAt: null } },
     ]);
     const member = items.find((i) => i.docNumber === 'CAR-202610-0084')!;
     assert.ok(member.carRequest.sharedRide, 'the shared member must carry the group taps');
     assert.strictEqual(member.carRequest.sharedRide.notedAt, noted);
     assert.strictEqual(member.carRequest.sharedRide.arrivedAt, ready);
+    assert.strictEqual(member.carRequest.sharedRide.departedAt, departed, 'the shared member must show the group Depart stamp');
     assert.strictEqual(member.carRequest.sharedRide.docNumber, 'CAR-202610-0081', 'the lane names the row the taps came from');
     assert.strictEqual(member.carRequest.sharedTripId, GROUP, 'the list keeps the group id so the client can label the ride');
     assert.deepStrictEqual(member.carRequest.sharedWith, ['CAR-202610-0081'], 'the row carries the 🔗 Shared trip badge partner');
     const partner = items.find((i) => i.docNumber === 'CAR-202610-0081')!;
     assert.deepStrictEqual(partner.carRequest.sharedWith, ['CAR-202610-0084'], 'the badge is symmetrical — every member names the others');
+  });
+
+  await test('list API select includes departedAt for own and shared Depart badges (CAR-202612-0096 regression)', async () => {
+    const noted = new Date('2026-10-30T04:00:00Z');
+    const ready = new Date('2026-10-30T04:10:00Z');
+    const departed = new Date('2026-10-30T04:15:00Z');
+    const rows = [
+      {
+        id: 'r-96', docNumber: 'CAR-202610-0096', status: 'IN_PROGRESS',
+        carRequest: {
+          vehicleId: 'v1', sharedTripId: GROUP,
+          assignment: { driverNotedAt: noted, driverArrivedAt: ready, departedAt: departed, driverBackAtOfficeAt: null, estimatedReturnAt: null },
+        },
+      },
+    ];
+    const { svc, calls } = makeService(rows, [
+      { sharedTripId: GROUP, request: { docNumber: 'CAR-202610-0096', status: 'IN_PROGRESS' }, assignment: { driverNotedAt: noted, driverArrivedAt: ready, departedAt: departed, driverBackAtOfficeAt: null } },
+    ]);
+    const res = await (svc as any).list({ page: 1, pageSize: 20, docType: 'CAR_REQUEST', mine: true }, ACTOR);
+    assert.strictEqual(res.items[0].carRequest.assignment.departedAt, departed, 'own row keeps its Depart stamp');
+    assert.strictEqual(calls.listArgs.include.carRequest.select.assignment.select.departedAt, true, 'list select must fetch assignment.departedAt');
+    assert.strictEqual(calls.groupArgs.select.assignment.select.departedAt, true, 'shared-trip select must fetch assignment.departedAt');
   });
 
   await test('own taps always win — no sharedRide, but the 🔗 Shared trip badge still shows', async () => {

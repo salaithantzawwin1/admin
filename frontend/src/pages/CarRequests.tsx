@@ -64,6 +64,7 @@ interface RequestRow {
       docNumber?: string;
       notedAt?: string | null;
       arrivedAt?: string | null;
+      departedAt?: string | null;
       backAtOfficeAt?: string | null;
     } | null;
     assignment?: {
@@ -73,6 +74,7 @@ interface RequestRow {
       releasedAt?: string | null;
       driverNotedAt?: string | null;
       driverArrivedAt?: string | null;
+      departedAt?: string | null;
       driverBackAtOfficeAt?: string | null;
       estimatedReturnAt?: string | null;
       /** who the booking was for — kept so a released row still names them */
