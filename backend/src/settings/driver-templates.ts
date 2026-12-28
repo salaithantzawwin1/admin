@@ -1344,7 +1344,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   carToastUndone: "↩️ နောက်ပြန်လိုက်ပါပြီ",
   carToastNothingToUndo: "မပြင်စရာ မရှိတော့ပါ",
   carToastEnd: "ပြန်ရောက်ချိန်: {end}",
-  carWarnStartTooLate: "⚠️ ဒီအချိန်မှစရင် ပြန်ရောက်ချိန် မရွေးနိုင်တော့ပါ — ၁၇:၀၀ အထိ ရွေးပါ",
+  carWarnStartTooLate: "⚠️ ဒီအချိန်မှစရင် ပြန်ရောက်ချိန် မရွေးနိုင်တော့ပါ — ၁၅:၃၀ အထိ ရွေးပါ",
   carReqPax: "❌ လိုက်ပါသူ (Passenger) လိုအပ်ပါသည်",
   carCardTimeInvalid: "❌ ထွက်မယ့်အချိန်: (မမှန်ပါ)",
   carCardDateTimeAsk: "3️⃣ ထွက်မယ့်ရက် / အချိန် — အောက်က ခလုတ်နှိပ်ပါ",

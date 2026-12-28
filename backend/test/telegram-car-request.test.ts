@@ -502,7 +502,7 @@ async function main() {
   apiLog.length = 0;
   await tap(`wfa:carquick:${days[1].ymd}|17:30`, 'cb-start-late');
   check(!svc.getDraft(CHAT).wStart, 'Start 17:30 rejected (no End option possible)');
-  check(apiLog.some((l) => l.method === 'answerCallbackQuery' && /၁၇:၀၀/.test(String(l.payload?.text ?? ''))), 'Start too late explains 17:00 limit');
+  check(apiLog.some((l) => l.method === 'answerCallbackQuery' && /၁၅:၃၀/.test(String(l.payload?.text ?? ''))), 'Start too late explains 15:30 limit');
   await svc.handleCarText('/cancel', CHAT);
 
   // 8. Double-tap Submit creates exactly one request

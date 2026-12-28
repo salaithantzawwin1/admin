@@ -34,7 +34,7 @@ import { DEFAULT_DRIVER_TEMPLATES, DriverTemplates } from '../settings/driver-te
   }
 
   /** End-time buttons for a chosen Start on the same Day: 30-min steps after
- *  Start up to the 17:30 office close. Past times are hidden. */
+   *  Start up to the 17:30 office close. Past times are hidden. */
   export function dayEndTimeSlotsStatic(ymd: string, startHhmm: string, nowMs: number): { hhmm: string; timeText: string; data: string }[] {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
     const sm = /^(\d{1,2}):(\d{2})$/.exec(String(startHhmm ?? '').trim());
