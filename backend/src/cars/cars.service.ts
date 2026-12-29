@@ -5391,6 +5391,8 @@ export class CarsService {
       return { title, body };
     };
     const { title, body } = etaNotice(assignment.request.docNumber, planned);
+    // notifyMany writes the in-app row and mirrors to Telegram once per recipient
+    // itself — do NOT mirror again here (that sent every admin two Delay cards).
     await this.notifications.notifyMany(recipients, {
       type: 'CAR_ETA_SET' as never,
       title,
@@ -5398,10 +5400,6 @@ export class CarsService {
       link: `/requests/${assignment.requestId}`,
       requestId: assignment.requestId,
     });
-    // mirror into the linked Telegram chats (Administration + requester)
-    for (const userId of recipients) {
-      await this.telegram.mirrorToUser(userId, title, body, `/requests/${assignment.requestId}`, 'CAR_ETA_SET').catch(() => undefined);
-    }
     // Shared trip: notify every partner requester for their own document too.
     if (sharedGroupIds.length > 1) {
       const notifiedUids = new Set<string>(recipients);
@@ -5421,7 +5419,6 @@ export class CarsService {
           link: `/requests/${mReqId}`,
           requestId: mReqId,
         }).catch(() => undefined);
-        await this.telegram.mirrorToUser(uid, mTitle, mBody, `/requests/${mReqId}`, 'CAR_ETA_SET').catch(() => undefined);
       }
     }
     // the driver's own trip card shows the ETA line (editStageMessage repaints it)

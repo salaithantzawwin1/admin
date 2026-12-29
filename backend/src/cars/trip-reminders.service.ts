@@ -46,6 +46,62 @@ export class TripRemindersService {
     private permissions: PermissionsService,
   ) {}
 
+  /**
+   * §24.3 rule 2 — group-level planned end / effective end for a shared ride.
+   * The approved End Time on each request is never rewritten; reminders,
+   * overdue and janitor checks use the latest planned end of the active
+   * sharedTripId group combined with the shared ETA / requester wait.
+   */
+  private async sharedGroupPlan(a: any): Promise<{ plannedEnd: Date | null; end: Date | null }> {
+    const cr = a?.request?.carRequest ?? a?.carRequest ?? null;
+    const valid = (v: any): Date | null => {
+      if (!v) return null;
+      const d = new Date(v);
+      return Number.isNaN(d.getTime()) ? null : d;
+    };
+    let planned = valid(cr?.endDate);
+    let eta = valid(a?.estimatedReturnAt);
+    let delay = valid(a?.requesterDelayUntil);
+    const group = cr?.sharedTripId ?? null;
+    if (group) {
+      try {
+        const rows = await (this.prisma as any).carAssignment?.findMany?.({
+          where: {
+            releasedAt: null,
+            driverBackAtOfficeAt: null,
+            request: { status: 'IN_PROGRESS', carRequest: { sharedTripId: group } },
+          },
+          select: {
+            releasedAt: true,
+            driverBackAtOfficeAt: true,
+            estimatedReturnAt: true,
+            requesterDelayUntil: true,
+            request: { select: { status: true, carRequest: { select: { endDate: true, sharedTripId: true } } } },
+          },
+        });
+        for (const r of (Array.isArray(rows) ? rows : [])) {
+          if (r?.releasedAt || r?.driverBackAtOfficeAt) continue;
+          const rcr = r?.request?.carRequest ?? r?.carRequest ?? null;
+          const g = rcr?.sharedTripId ?? group;
+          if (g !== group) continue;
+          const st = r?.request?.status;
+          if (st && st !== 'IN_PROGRESS') continue;
+          const e = valid(rcr?.endDate);
+          if (e && (!planned || e > planned)) planned = e;
+          const et = valid(r?.estimatedReturnAt);
+          if (et && (!eta || et > eta)) eta = et;
+          const dl = valid(r?.requesterDelayUntil);
+          if (dl && (!delay || dl > delay)) delay = dl;
+        }
+      } catch {
+        /* fall back to the row's own values */
+      }
+    }
+    let end = planned;
+    for (const t of [eta, delay]) if (t && (!end || t > end)) end = t;
+    return { plannedEnd: planned, end };
+  }
+
   /** Plan §16 R7 — send a tracked, deduped driver reminder via TelegramService. */
   private async sendTrackedReminder(input: {
     assignmentId: string;
@@ -529,6 +585,12 @@ export class TripRemindersService {
       // mirror is missing or still NOT_STARTED (the query excludes waiting trips).
       if (isWaitingJanitorStatus(a.activeLeg?.status)) continue;
       if (await requestHasOpenReturnLeg(this.prisma, a.requestId)) continue;
+      // Shared ride: keep the early-ending member until the group's latest
+      // planned end (or shared ETA/wait) + grace has passed.
+      if (!a.driverBackAtOfficeAt) {
+        const plan = await this.sharedGroupPlan(a);
+        if (plan.end && plan.end.getTime() > releaseAfter.getTime()) continue;
+      }
       // The sweep can be looking at a dead row while the SAME car or driver has
       // already been handed to the next trip. Writing AVAILABLE there made the
       // fleet show an in-use car as free; the janitor now only frees what nobody
@@ -1102,16 +1164,21 @@ export class TripRemindersService {
         include: {
           driver: { select: { id: true, name: true, telegramChatId: true } },
           vehicle: { select: { vehicleNo: true } },
-          request: { select: { id: true, docNumber: true, requesterId: true, requester: { select: { fullName: true } } } },
+          request: { select: { id: true, docNumber: true, requesterId: true, requester: { select: { fullName: true } }, carRequest: { select: { endDate: true, sharedTripId: true } } } },
         },
       });
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       for (const a of ending) {
-        const endAt = await this.prisma.carRequest.findUnique({ where: { requestId: a.request.id }, select: { endDate: true } });
-        let end = endAt?.endDate ? new Date(endAt.endDate) : null;
-        for (const extra of [a.estimatedReturnAt, a.requesterDelayUntil]) {
-          const t = extra ? new Date(extra) : null;
-          if (t && (!end || t > end)) end = t;
+        const plan = await this.sharedGroupPlan(a);
+        let end = plan.end;
+        if (!end && a.request?.id) {
+          // older mocks/fixtures only expose carRequest.findUnique
+          const endAt = await (this.prisma.carRequest as any)?.findUnique?.({ where: { requestId: a.request.id }, select: { endDate: true } }).catch(() => null);
+          end = endAt?.endDate ? new Date(endAt.endDate) : null;
+          for (const extra of [a.estimatedReturnAt, a.requesterDelayUntil]) {
+            const t = extra ? new Date(extra) : null;
+            if (t && (!end || t > end)) end = t;
+          }
         }
         if (!end || end.getTime() <= now.getTime() || end.getTime() > soon.getTime()) continue;
         const when = yangonClock(end);
@@ -1200,7 +1267,7 @@ export class TripRemindersService {
               id: true,
               docNumber: true,
               requesterId: true,
-              carRequest: { select: { endDate: true } },
+              carRequest: { select: { endDate: true, sharedTripId: true } },
               requester: { select: { fullName: true, telegramChatId: true } },
             },
           },
@@ -1208,10 +1275,15 @@ export class TripRemindersService {
       });
       let sent = 0;
       for (const a of ending) {
-        let end: Date | null = a.request.carRequest?.endDate ? new Date(a.request.carRequest.endDate) : null;
-        for (const extra of [a.estimatedReturnAt, a.requesterDelayUntil]) {
-          const t = extra ? new Date(extra) : null;
-          if (t && (!end || t > end)) end = t;
+        const plan = await this.sharedGroupPlan(a);
+        let end = plan.end;
+        if (!end && a.request?.id) {
+          const endAt = await (this.prisma.carRequest as any)?.findUnique?.({ where: { requestId: a.request.id }, select: { endDate: true } }).catch(() => null);
+          end = endAt?.endDate ? new Date(endAt.endDate) : null;
+          for (const extra of [a.estimatedReturnAt, a.requesterDelayUntil]) {
+            const t = extra ? new Date(extra) : null;
+            if (t && (!end || t > end)) end = t;
+          }
         }
         if (!end || end.getTime() <= now.getTime() || end.getTime() > soon.getTime()) continue;
         const key = `REQUESTER_T30:${a.request.id}:${end.toISOString()}`;
@@ -1357,13 +1429,17 @@ export class TripRemindersService {
           driver: { select: { name: true } },
           vehicle: { select: { vehicleNo: true } },
           trip: { select: { status: true } },
-          request: { select: { docNumber: true, status: true, carRequest: { select: { endDate: true } } } },
+          request: { select: { docNumber: true, status: true, carRequest: { select: { endDate: true, sharedTripId: true } } } },
         },
       });
-      const noBack = assignments.filter(
-        (a) => !a.driverBackAtOfficeAt && a.request.carRequest && new Date(a.request.carRequest.endDate) <= now &&
-          (!a.trip || a.trip.status === 'NOT_STARTED') && ['APPROVED', 'COMPLETED'].includes(a.request.status),
-      );
+      const planByRequest = new Map<string, { plannedEnd: Date | null; end: Date | null }>();
+      for (const a of assignments) planByRequest.set(a.id, await this.sharedGroupPlan(a));
+      const noBack = assignments.filter((a) => {
+        const plan = planByRequest.get(a.id);
+        const end = plan?.end ?? null;
+        return !a.driverBackAtOfficeAt && a.request.carRequest && !!end && end.getTime() <= now.getTime() &&
+          (!a.trip || a.trip.status === 'NOT_STARTED') && ['APPROVED', 'COMPLETED'].includes(a.request.status);
+      });
       const mileageOpen = assignments.filter((a) => a.trip?.status === 'STARTED');
       // Held (Step 1): the janitor refuses to auto-close a car that left the
       // office, so the request stays IN_PROGRESS and neither bucket above keeps
@@ -1372,10 +1448,12 @@ export class TripRemindersService {
       // The query carries these over from earlier days, so one stuck car nags
       // every evening until it is closed; `isHeldRide` keeps a STARTED trip in
       // the mileage bucket instead of counting it twice.
-      const held = assignments.filter(
-        (a) => a.request.status === 'IN_PROGRESS' && isOutOnRoad(a) && isHeldRide(a) &&
-          !(a.estimatedReturnAt && a.estimatedReturnAt > now),
-      );
+      const held = assignments.filter((a) => {
+        const plan = planByRequest.get(a.id);
+        const end = plan?.end ?? null;
+        return a.request.status === 'IN_PROGRESS' && isOutOnRoad(a) && isHeldRide(a) &&
+          !!end && end.getTime() <= now.getTime();
+      });
       const returning = await openReturnLegs(this.prisma, {}, {
         requestId: true, vehicleId: true, driverId: true, departedAt: true, assignedAt: true,
         request: { select: { docNumber: true } },
@@ -1390,7 +1468,7 @@ export class TripRemindersService {
         for (const a of held) {
           // the date, not just a clock time: a car held since Monday must not
           // read like it ended at 17:30 today
-          const ended = new Date(a.request.carRequest!.endDate);
+          const ended = planByRequest.get(a.id)?.plannedEnd ?? new Date(a.request.carRequest!.endDate);
           const daysLate = Math.floor((now.getTime() - ended.getTime()) / 86_400_000);
           lines.push(fillTemplate(tpl.digDayHeldItem, {
             doc: escapeHtml(a.request.docNumber), driver: escapeHtml(a.driver?.name ?? tpl.fallbackNoDriver),
@@ -1415,7 +1493,7 @@ export class TripRemindersService {
         lines.push('', tpl.digDayNoBack);
         for (const a of noBack) lines.push(fillTemplate(tpl.digDayNoBackItem, {
           doc: escapeHtml(a.request.docNumber), driver: escapeHtml(a.driver?.name ?? tpl.fallbackNoDriver),
-          vehicle: escapeHtml(a.vehicle?.vehicleNo ?? '—'), ended: fmtYgn(a.request.carRequest!.endDate),
+          vehicle: escapeHtml(a.vehicle?.vehicleNo ?? '—'), ended: fmtYgn(planByRequest.get(a.id)?.plannedEnd ?? a.request.carRequest!.endDate),
         }));
       }
       if (mileageOpen.length > 0) {
@@ -1460,17 +1538,22 @@ export class TripRemindersService {
         include: {
           vehicle: { select: { vehicleNo: true } },
           driver: { select: { name: true } },
-          request: { select: { docNumber: true, carRequest: { select: { endDate: true } } } },
+          request: { select: { docNumber: true, carRequest: { select: { endDate: true, sharedTripId: true } } } },
         },
       });
       const onRoad = liveAssignments.filter((a) => a.request?.carRequest);
-      const delayed = onRoad.filter((a) => a.estimatedReturnAt && new Date(a.estimatedReturnAt) > new Date(a.request.carRequest!.endDate));
+      const handoverPlan = new Map<string, { plannedEnd: Date | null; end: Date | null }>();
+      for (const a of onRoad) handoverPlan.set(a.id, await this.sharedGroupPlan(a));
+      const delayed = onRoad.filter((a) => {
+        const planned = handoverPlan.get(a.id)?.plannedEnd ?? new Date(a.request.carRequest!.endDate);
+        return a.estimatedReturnAt && new Date(a.estimatedReturnAt) > planned;
+      });
       // §23 J6 — old RETURNING legs are still on the road (old car + driver).
       const returningLegs = await openReturnLegs(this.prisma, {}, {
         requestId: true, departedAt: true, assignedAt: true,
         vehicle: { select: { vehicleNo: true } },
         driver: { select: { name: true } },
-        request: { select: { docNumber: true, carRequest: { select: { endDate: true } } } },
+        request: { select: { docNumber: true, carRequest: { select: { endDate: true, sharedTripId: true } } } },
       });
 
       const today = await this.prisma.carRequest.findMany({
@@ -1562,7 +1645,8 @@ export class TripRemindersService {
       if (onRoad.length > 0 || returningLegs.length > 0) {
         lines.push('', fillTemplate(tpl.digShiftOnRoad, { n: onRoad.length + returningLegs.length }));
         for (const a of onRoad) {
-          const planned = a.request.carRequest ? yangonClock(new Date(a.request.carRequest.endDate)) : '—';
+          const plannedDate = handoverPlan.get(a.id)?.plannedEnd ?? (a.request.carRequest ? new Date(a.request.carRequest.endDate) : null);
+          const planned = plannedDate ? yangonClock(plannedDate) : '—';
           const eta = a.estimatedReturnAt ? fillTemplate(tpl.digShiftEtaSuffix, { eta: yangonClock(new Date(a.estimatedReturnAt)) }) : '';
           lines.push(fillTemplate(tpl.digShiftOnRoadItem, {
             doc: escapeHtml(a.request.docNumber), vehicle: escapeHtml(a.vehicle?.vehicleNo ?? '—'),
@@ -1570,7 +1654,9 @@ export class TripRemindersService {
           }));
         }
         for (const l of returningLegs) {
-          const planned = l.request?.carRequest ? yangonClock(new Date(l.request.carRequest.endDate)) : '—';
+          const lPlan = l.request?.carRequest ? await this.sharedGroupPlan({ request: l.request, carRequest: l.request.carRequest }) : null;
+          const lEnd = lPlan?.plannedEnd ?? null;
+          const planned = lEnd ? yangonClock(lEnd) : '—';
           lines.push(fillTemplate(tpl.digShiftOnRoadItem, {
             doc: `↩ ${escapeHtml(l.request?.docNumber ?? '—')}`,
             vehicle: escapeHtml(l.vehicle?.vehicleNo ?? '—'),
@@ -1583,7 +1669,7 @@ export class TripRemindersService {
         for (const a of delayed) lines.push(fillTemplate(tpl.digShiftDelayedItem, {
           doc: escapeHtml(a.request.docNumber),
           eta: yangonClock(new Date(a.estimatedReturnAt!)),
-          planned: yangonClock(new Date(a.request.carRequest!.endDate)),
+          planned: yangonClock(handoverPlan.get(a.id)?.plannedEnd ?? new Date(a.request.carRequest!.endDate)),
         }));
       }
       if (today.length > 0) {
@@ -1897,7 +1983,7 @@ export class TripRemindersService {
               id: true,
               docNumber: true,
               requesterId: true,
-              carRequest: { select: { endDate: true } },
+              carRequest: { select: { endDate: true, sharedTripId: true } },
               requester: { select: { fullName: true, telegramChatId: true } },
             },
           },
@@ -1908,14 +1994,12 @@ export class TripRemindersService {
       });
 
       for (const a of overdue) {
-        // effective end: planned end stretched by driver ETA and requester delay
-        let ended: Date | null = a.request.carRequest?.endDate ?? null;
-        for (const extra of [a.estimatedReturnAt, a.requesterDelayUntil]) {
-          const t = extra ? new Date(extra) : null;
-          if (t && (!ended || t > ended)) ended = t;
-        }
-        if (!ended) continue; // the query always yields one; nothing to measure without it
+        // effective end: shared group's latest planned end + shared ETA/requester wait
+        const plan = await this.sharedGroupPlan(a);
+        const ended = plan.end;
+        if (!ended) continue; // nothing to measure without it
         const overMins = Math.round((now.getTime() - ended.getTime()) / 60000);
+        if (overMins <= 0) continue; // group's latest planned end / ETA is still in the future
         const when = yangonShort(ended);
 
         // 0) Phase 6 (Q11): requester overdue cadence — first at ETA+15, then
@@ -2042,12 +2126,13 @@ export class TripRemindersService {
             id: true,
             docNumber: true,
             requesterId: true,
-            carRequest: { select: { endDate: true } },
+            carRequest: { select: { endDate: true, sharedTripId: true } },
           },
         },
       });
       for (const leg of returningLegs) {
-        const ended = leg.request?.carRequest?.endDate ? new Date(leg.request.carRequest.endDate) : null;
+        const plan = await this.sharedGroupPlan({ request: leg.request, carRequest: leg.request?.carRequest });
+        const ended = plan.end;
         if (!ended) continue;
         const overMins = Math.round((now.getTime() - ended.getTime()) / 60000);
         if (overMins <= 0) continue;

@@ -529,6 +529,83 @@ const OWNER = { userId: 'rq-1', username: 'dawhla' };
     assert.strictEqual(t30(), 2, 'new T-30 is idempotent');
   });
 
+  await test('shared group reminders use the group max planned end (T-30 / T-15 not fired by earlier member end)', async () => {
+    setClock(RealDate.parse('2026-12-27T03:00:00Z'));
+    const base = assignmentRow();
+    const groupEndA = at(10);
+    const groupEndB = at(40);
+    const a = assignmentRow({
+      id: 'a-sh-A', requestId: 'r-sh-A',
+      carRequest: { ...base.carRequest, endDate: groupEndA, sharedTripId: 'grp-rem-1' },
+      request: { ...base.request, id: 'r-sh-A', docNumber: 'CAR-202612-9101', requesterId: 'rq-A', requester: { fullName: 'A', telegramChatId: '9101' } },
+    });
+    const b = assignmentRow({
+      id: 'a-sh-B', requestId: 'r-sh-B',
+      carRequest: { ...base.carRequest, endDate: groupEndB, sharedTripId: 'grp-rem-1' },
+      request: { ...base.request, id: 'r-sh-B', docNumber: 'CAR-202612-9102', requesterId: 'rq-B', requester: { fullName: 'B', telegramChatId: '9102' } },
+    });
+    const h = reminderHarness([a, b]);
+    await h.svc.requesterT30Nudge();
+    assert.strictEqual(h.cards.filter((c) => c.kind === 't30').length, 0, 'no T-30 while group max end is still >30m away');
+    await h.svc.endingSoonNudge();
+    assert.strictEqual(h.driverMsgs.filter((m) => m.type === 'ENDING_SOON').length, 0, 'no T-15 while group max end is still >15m away');
+    setClock(nowMs + 25 * MIN);
+    await h.svc.requesterT30Nudge();
+    assert.ok(h.cards.filter((c) => c.kind === 't30').length >= 1, 'T-30 fires at the group max end');
+    await h.svc.endingSoonNudge();
+    assert.ok(h.driverMsgs.some((m) => m.type === 'ENDING_SOON'), 'T-15 fires at the group max end');
+  });
+
+  await test('shared group overdue uses group max planned end, not the earlier member end', async () => {
+    setClock(RealDate.parse('2026-12-27T03:00:00Z'));
+    const base = assignmentRow();
+    const groupEnd = at(10);
+    const a = assignmentRow({
+      id: 'a-ov-A', requestId: 'r-ov-A',
+      carRequest: { ...base.carRequest, endDate: at(-10), sharedTripId: 'grp-ov-1' },
+      request: { ...base.request, id: 'r-ov-A', docNumber: 'CAR-202612-9201', requesterId: 'rq-A', requester: { fullName: 'A', telegramChatId: '9201' } },
+    });
+    const b = assignmentRow({
+      id: 'a-ov-B', requestId: 'r-ov-B',
+      carRequest: { ...base.carRequest, endDate: groupEnd, sharedTripId: 'grp-ov-1' },
+      request: { ...base.request, id: 'r-ov-B', docNumber: 'CAR-202612-9202', requesterId: 'rq-B', requester: { fullName: 'B', telegramChatId: '9202' } },
+    });
+    const h = reminderHarness([a, b]);
+    await h.svc.escalateOverdueRunning();
+    assert.strictEqual(h.cards.filter((c) => c.kind === 'overdue').length, 0, 'early member row is not overdue before group max end');
+    assert.strictEqual(h.driverMsgs.filter((m) => m.type === 'OVERDUE').length, 0, 'no early driver overdue nudge');
+    setClock(nowMs + 25 * MIN);
+    await h.svc.escalateOverdueRunning();
+    const cards = h.cards.filter((c) => c.kind === 'overdue');
+    assert.ok(cards.length >= 1, 'requester overdue starts at group max end + 15');
+    assert.strictEqual(new Date(cards[0].eta).getTime(), groupEnd.getTime(), 'overdue ETA is the group max planned end');
+  });
+
+  await test('shared group overdue honors the shared ETA (later partner ETA holds the whole group)', async () => {
+    setClock(RealDate.parse('2026-12-27T03:00:00Z'));
+    const base = assignmentRow();
+    const sharedEta = at(40);
+    const a = assignmentRow({
+      id: 'a-eta-A', requestId: 'r-eta-A', estimatedReturnAt: null,
+      carRequest: { ...base.carRequest, endDate: at(-10), sharedTripId: 'grp-eta-1' },
+      request: { ...base.request, id: 'r-eta-A', docNumber: 'CAR-202612-9301', requesterId: 'rq-A', requester: { fullName: 'A', telegramChatId: '9301' } },
+    });
+    const b = assignmentRow({
+      id: 'a-eta-B', requestId: 'r-eta-B', estimatedReturnAt: sharedEta,
+      carRequest: { ...base.carRequest, endDate: at(-10), sharedTripId: 'grp-eta-1' },
+      request: { ...base.request, id: 'r-eta-B', docNumber: 'CAR-202612-9302', requesterId: 'rq-B', requester: { fullName: 'B', telegramChatId: '9302' } },
+    });
+    const h = reminderHarness([a, b]);
+    setClock(nowMs + 25 * MIN);
+    await h.svc.escalateOverdueRunning();
+    assert.strictEqual(h.cards.filter((c) => c.kind === 'overdue').length, 0, 'position with null own ETA waits for the shared ETA');
+    setClock(nowMs + 30 * MIN);
+    await h.svc.escalateOverdueRunning();
+    const cards = h.cards.filter((c) => c.kind === 'overdue');
+    assert.ok(cards.length >= 1, 'requester overdue starts after shared ETA + 15');
+    assert.strictEqual(new Date(cards[0].eta).getTime(), sharedEta.getTime(), 'overdue ETA uses the shared ETA');
+  });
+
   (global as any).Date = RealDate;
   const failed = failures.length;
   console.log(`\n${passed} passed, ${failed} failed`);

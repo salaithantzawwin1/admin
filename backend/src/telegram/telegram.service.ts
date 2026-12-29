@@ -2379,12 +2379,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       // Phase 3A: Back requires the Depart tap once the start odometer exists.
+      // A shared partner that missed Depart (legacy split) inherits the group's
+      // real departure time instead of blocking the whole ride's Back at Office.
       if (!stampDone && stage === 'BACK' && assignment.startOdoKm != null && !(assignment as any).departedAt) {
-        await this.call('answerCallbackQuery', {
-          callback_query_id: callbackId,
-          text: (await this.driverTemplates()).gateDepartFirstToast,
-        });
-        return;
+        const inherited = await this.inheritGroupDepartForBack(assignment, assignment.carRequest?.sharedTripId ?? null);
+        if (!inherited) {
+          await this.call('answerCallbackQuery', {
+            callback_query_id: callbackId,
+            text: (await this.driverTemplates()).gateDepartFirstToast,
+          });
+          return;
+        }
       }
       if (!stampDone && !captured) {
         await this.askVehicleConfirm(assignment.id, stage).catch(() => undefined);
@@ -2422,6 +2427,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (action === 'returned') {
       await this.freeVehicle(assignment.id);
       await this.completeAfterReturn(assignment.requestId);
+      await this.completeSharedReturn(updated, { username: assignment.driver?.name || 'driver-telegram' });
     }
     await this.editStageMessage(updated);
     await this.answerCallback(updated, callbackId, action);
@@ -2734,9 +2740,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         return false;
       }
       // Phase 3A: Back cannot stamp before Depart (start reading + departedAt).
+      // Legacy shared member missing Depart inherits the group's real departure
+      // time so one Back at Office still closes both trips.
       if (stage === 'BACK' && a.startOdoKm != null && !(a as any).departedAt) {
-        this.logger.warn(`kilo gate refused BACK on ${assignmentId}: Depart not tapped`);
-        return false;
+        const sharedTripId = await this.sharedTripIdForRequest(a.requestId);
+        const inherited = await this.inheritGroupDepartForBack(a, sharedTripId);
+        if (!inherited) {
+          this.logger.warn(`kilo gate refused BACK on ${assignmentId}: Depart not tapped`);
+          return false;
+        }
       }
       // already moved (a second confirm tap, or an admin override landed first)
       if (stage === 'READY' ? !!a.driverArrivedAt : !!a.driverBackAtOfficeAt) return true;
@@ -2754,6 +2766,10 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       if (action === 'returned') {
         await this.freeVehicle(assignmentId);
         await this.completeAfterReturn(a.requestId);
+        await this.completeSharedReturn(updated, {
+          ...(actor?.userId ? { userId: actor.userId } : {}),
+          username: actor?.username ?? updated.driver?.name ?? 'driver-telegram',
+        });
       }
       await this.editStageMessage(updated);
       await this.audit.log({
@@ -5196,6 +5212,69 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Shared-trip id of one request document (source row, no leg overlay). */
+  private async sharedTripIdForRequest(requestId: string | null | undefined): Promise<string | null> {
+    if (!requestId) return null;
+    try {
+      const cr = await (this.prisma as any).carRequest?.findUnique?.({
+        where: { requestId }, select: { sharedTripId: true },
+      });
+      return cr?.sharedTripId ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Legacy shared partner missing Depart inherits the group's real departure time. */
+  private async inheritGroupDepartForBack(assignment: any, group: string | null): Promise<boolean> {
+    if (!assignment) return false;
+    if (assignment.departedAt) return true;
+    if (!group) return false;
+    const dep = await this.sharedGroupDepartureStamp(group);
+    if (!dep) return false;
+    try {
+      await this.prisma.carAssignment.update({ where: { id: assignment.id }, data: { departedAt: dep } });
+      await syncLegForAssignment(this.prisma, assignment.id, {
+        actorName: 'driver-telegram', changeType: 'BACK_DEPART_SYNC',
+      }).catch(() => undefined);
+      assignment.departedAt = dep;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** One Back at Office closes the whole shared ride: stamp and complete every active member. */
+  private async completeSharedReturn(updated: any, actor: { userId?: string; username: string }): Promise<void> {
+    const group = (updated as any)?.carRequest?.sharedTripId ?? null;
+    if (!group) return;
+    const members = await this.sharedGroupAssignmentsFor(updated as any);
+    const backAt = (updated as any)?.driverBackAtOfficeAt ? new Date((updated as any).driverBackAtOfficeAt) : new Date();
+    for (const m of members) {
+      if (!m?.id || m.id === updated.id) continue;
+      const patch: Record<string, Date> = { driverBackAtOfficeAt: backAt };
+      if (!m.driverNotedAt) patch.driverNotedAt = backAt;
+      if (!m.driverArrivedAt) patch.driverArrivedAt = backAt;
+      if (!m.departedAt) {
+        const dep = await this.sharedGroupDepartureStamp(group);
+        if (dep) patch.departedAt = dep;
+      }
+      try {
+        const u = await this.applyAckStage(m.id, patch, 'returned');
+        await this.editStageMessage(u).catch(() => undefined);
+        await this.completeAfterReturn(m.requestId);
+        await this.audit.log({
+          ...(actor.userId ? { userId: actor.userId } : {}),
+          username: actor.username,
+          action: 'DRIVER_RETURNED', module: 'CARS', recordId: m.requestId,
+          newValue: { sharedGroupClose: true, groupId: group, ...actor },
+        }).catch(() => undefined);
+      } catch {
+        /* best-effort sibling close; the tapped member is already stamped */
+      }
+    }
+  }
+
   /** Earliest Depart stamp recorded by any member of a shared-trip group. */
   private async sharedGroupDepartureStamp(group: string | null | undefined): Promise<Date | null> {
     if (!group) return null;
@@ -5363,6 +5442,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (action === 'returned') {
       await this.freeVehicle(assignmentId);
       await this.completeAfterReturn(assignment.requestId);
+      await this.completeSharedReturn(updated, { userId: actor.userId, username: actor.username });
     }
     await this.audit.log({
       userId: actor.userId, username: actor.username,
