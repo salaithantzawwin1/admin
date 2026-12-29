@@ -129,8 +129,8 @@ async function main() {
   });
 
   // ------------------------------------------------------------------ B-R1
-  await test('B-R1: notifyReadyToAssign sends one Telegram mirror per dispatcher', async () => {
-    const mirrored: string[] = [];
+  await test('B-R1: notifyReadyToAssign sends one Telegram mirror per dispatcher with the request id', async () => {
+    const mirrored: Array<{ id: string; type?: string; requestId?: string }> = [];
     const notes: any[] = [];
     const svc: any = new CarsService(
       {
@@ -145,14 +145,15 @@ async function main() {
       {} as any,
       { notifyMany: async (_ids: string[], p: any) => notes.push(p) } as any,
       { log: async () => {} } as any,
-      { mirrorToUser: async (id: string) => { mirrored.push(id); } } as any,
+      { mirrorToUser: async (id: string, _title: string, _body: string, _link: string, type?: string, requestId?: string) => { mirrored.push({ id, type, requestId }); } } as any,
       {} as any,
       { publish: () => 0 } as any,
     );
     await svc.notifyReadyToAssign('r1');
     assert.strictEqual(notes.length, 1, 'in-app fan-out once');
     assert.strictEqual(notes[0].skipTelegram, true, 'notifyMany skips its own Telegram mirror');
-    assert.deepStrictEqual(mirrored, ['u-a', 'u-b'], 'one mirror per dispatcher, requester excluded');
+    assert.deepStrictEqual(mirrored.map((m) => m.id), ['u-a', 'u-b'], 'one mirror per dispatcher, requester excluded');
+    assert.ok(mirrored.every((m) => m.type === 'APPROVED' && m.requestId === 'r1'), 'mirror carries the request id for early resolution');
   });
 
   // ------------------------------------------------------------------ B-R4

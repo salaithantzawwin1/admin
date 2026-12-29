@@ -64,7 +64,7 @@ export class NotificationsService {
   }) {
     const created = await this.prisma.notification.create({ data: params });
     // best-effort Telegram mirror — DB write stays authoritative, Telegram must never fail the flow
-    this.telegram.mirrorToUser(params.userId, params.title, params.body, params.link, params.type)
+    this.telegram.mirrorToUser(params.userId, params.title, params.body, params.link, params.type, params.requestId)
       .catch((e) => this.logger.warn(`telegram mirror failed: ${(e as Error).message}`));
     // P3-4: queue the email mirror in the outbox (no-op while email is off)
     void this.queueEmail({ notificationId: created.id, userId: params.userId, type: params.type, title: params.title, body: params.body, link: params.link });
@@ -85,7 +85,7 @@ export class NotificationsService {
    *  the same way (no notificationId known here — the row itself carries
    *  the user + type, so the outbox row simply leaves it null). */
   publishCorrection(userId: string, title: string, body?: string, link?: string, type?: NotificationType, requestId?: string) {
-    this.telegram.mirrorToUser(userId, title, body, link, type)
+    this.telegram.mirrorToUser(userId, title, body, link, type, requestId)
       .catch((e) => this.logger.warn(`telegram mirror failed: ${(e as Error).message}`));
     if (type) {
       void this.queueEmail({ userId, type, title, body, link });
@@ -122,7 +122,7 @@ export class NotificationsService {
       // P3-4: queue each recipient's email mirror (no-op while email is off)
       void this.queueEmail({ userId, type: data.type, title: data.title, body: data.body, link: data.link });
       if (skipTelegram) continue;
-      this.telegram.mirrorToUser(userId, data.title, data.body, data.link, data.type)
+      this.telegram.mirrorToUser(userId, data.title, data.body, data.link, data.type, data.requestId)
         .catch((e) => this.logger.warn(`telegram mirror failed: ${(e as Error).message}`));
     }
   }

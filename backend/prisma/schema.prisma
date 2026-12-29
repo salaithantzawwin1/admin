@@ -1827,6 +1827,7 @@ model TelegramTrackedMessage {
   chatId             String
   messageId          Int
   userId             String?   @db.Uuid
+  requestId          String?   @db.Uuid
   category           String
   notificationType   String?
   ttlMinutes         Int?
@@ -1841,6 +1842,7 @@ model TelegramTrackedMessage {
   @@unique([chatId, messageId])
   @@index([category, cleanupStatus, deleteAfterAt])
   @@index([cleanupStatus, cleanupAttemptedAt])
+  @@index([requestId, notificationType, cleanupStatus])
   @@map("telegram_tracked_messages")
 }
 

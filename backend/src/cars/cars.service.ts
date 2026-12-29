@@ -1522,7 +1522,7 @@ export class CarsService {
     });
     // dispatchers also live in Telegram — mirror the same line there (once)
     for (const userId of admins) {
-      await this.telegram.mirrorToUser(userId, title, body, '/car-requests', 'APPROVED').catch(() => undefined);
+      await this.telegram.mirrorToUser(userId, title, body, '/car-requests', 'APPROVED', requestId).catch(() => undefined);
     }
     this.push(requestId);
   }
@@ -2006,6 +2006,13 @@ export class CarsService {
       }
       return a;
     });
+
+    // §24.7 item 3 — "Ready to assign" is resolved the moment a car is
+    // assigned: remove the tracked Admin Telegram cards now instead of
+    // waiting for the INFO TTL. Best-effort; the assignment already committed.
+    try {
+      await this.telegram.resolveMirrorMessages?.({ requestId, notificationTypes: ['APPROVED'] });
+    } catch { /* best-effort — Telegram cleanup must not fail the assignment */ }
 
     // the requester's bell/Telegram copy names the driver when one is assigned
     // (same wording as the driver's "Car is ready" message); no driver yet →
@@ -4259,6 +4266,11 @@ export class CarsService {
       await tx.requestDocument.update({ where: { id: requestId }, data: { status: 'CANCELLED' } });
       // (mirrored in the same transaction above)
     });
+
+    // §24.7 item 3 — a cancelled APPROVED request no longer needs assignment.
+    try {
+      await this.telegram.resolveMirrorMessages?.({ requestId, notificationTypes: ['APPROVED'] });
+    } catch { /* best-effort — Telegram cleanup must not fail the cancel */ }
 
     await this.audit.log({
       userId: actor.userId, username: actor.username,

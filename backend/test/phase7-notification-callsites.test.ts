@@ -67,7 +67,7 @@ test('call sites: each new Phase 7 type is emitted and the old generic/duplicate
 });
 
 test('call sites: notify() still mirrors the caller type through mirrorToUser; reused notices stay single', () => {
-  assert.ok(notifSvc.includes('this.telegram.mirrorToUser(params.userId, params.title, params.body, params.link, params.type)'), 'notify mirrors the same type');
+  assert.ok(notifSvc.includes('this.telegram.mirrorToUser(params.userId, params.title, params.body, params.link, params.type, params.requestId)'), 'notify mirrors the same type and request id');
   const editStart = cars.indexOf('async adminEditCarRequest(');
   const editEnd = cars.indexOf('async updateCarRequest(', editStart);
   assert.ok(editStart > 0 && editEnd > editStart, 'adminEditCarRequest block found');

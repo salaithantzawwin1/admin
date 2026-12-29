@@ -9,6 +9,8 @@
  *    notifications and audit logs are never touched
  *  - cleanup deletes due rows via Bot API deleteMessage, skips messages older
  *    than 48h, and retries FAILED rows on a later sweep
+ *  - resolved INFO mirrors (e.g. Ready to assign after assignment) are deleted
+ *    immediately when their request/type resolves, without waiting for the TTL
  *  - TTLs are configurable via Settings (telegram.message_retention)
  *
  * Mock Prisma + stubbed fetch, REAL TelegramService.
@@ -116,6 +118,32 @@ function build(opts: {
         const row = rows.find((r) => r.id === args.where.id);
         if (row) Object.assign(row, args.data);
         return row;
+      },
+      updateMany: async (args: any) => {
+        const where = args?.where ?? {};
+        let count = 0;
+        for (const row of rows) {
+          if (where.requestId !== undefined && row.requestId !== where.requestId) continue;
+          if (where.category !== undefined && row.category !== where.category) continue;
+          if (where.notificationType?.in && !where.notificationType.in.includes(row.notificationType)) continue;
+          if ('cleanupStatus' in where && where.cleanupStatus === null && row.cleanupStatus != null) continue;
+          if (Array.isArray(where.OR)) {
+            const ok = where.OR.some((cond: any) => {
+              if ('deleteAfterAt' in cond) {
+                if (cond.deleteAfterAt === null) return row.deleteAfterAt == null;
+                if (cond.deleteAfterAt?.gt != null) {
+                  return row.deleteAfterAt == null ||
+                    new Date(row.deleteAfterAt).getTime() > new Date(cond.deleteAfterAt.gt).getTime();
+                }
+              }
+              return false;
+            });
+            if (!ok) continue;
+          }
+          Object.assign(row, args.data);
+          count++;
+        }
+        return { count };
       },
     },
   };
@@ -328,6 +356,81 @@ function build(opts: {
       assert.ok(dueInfo >= before + 45 * MIN && dueInfo <= after + 45 * MIN);
       assert.ok(dueDigest >= before + 240 * MIN && dueDigest <= after + 240 * MIN);
       assert.ok(dueAction >= before + 1440 * MIN && dueAction <= after + 1440 * MIN);
+    } finally {
+      h.restore();
+    }
+  });
+
+
+  await test('resolved Ready-to-assign mirror is deleted immediately without waiting for 2h', async () => {
+    const h = build();
+    try {
+      await h.svc.mirrorToUser(ADMIN, '✅ Ready to assign', 'CAR-1', '/car-requests', 'APPROVED', 'req-1');
+      assert.strictEqual(h.rows.length, 1);
+      const row = h.rows[0];
+      assert.strictEqual(row.requestId, 'req-1', 'tracked row stores the request id');
+      assert.ok(new Date(row.deleteAfterAt).getTime() > Date.now() + 110 * MIN, 'normal 2h TTL still set');
+
+      const result = await h.svc.resolveMirrorMessages({ requestId: 'req-1', notificationTypes: ['APPROVED'] });
+      assert.strictEqual(result.matched, 1);
+      assert.strictEqual(result.deleted, 1);
+      assert.strictEqual(h.deleteCalls.length, 1, 'deleteMessage called at resolution');
+      assert.deepStrictEqual(h.deleteCalls[0], { chat_id: ADMIN_CHAT, message_id: row.messageId });
+      assert.strictEqual(row.cleanupStatus, 'DELETED');
+      assert.ok(row.deletedAt, 'deletedAt recorded');
+      assert.ok(new Date(row.deleteAfterAt).getTime() <= Date.now(), 'deleteAfterAt brought forward to now');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('resolution only deletes the matching request/type and leaves ACTION + other INFO rows alone', async () => {
+    const h = build();
+    try {
+      await h.svc.mirrorToUser(ADMIN, '✅ Ready A', 'CAR-A', '/car-requests', 'APPROVED', 'req-A');
+      await h.svc.mirrorToUser(ADMIN, '✅ Ready B', 'CAR-B', '/car-requests', 'APPROVED', 'req-B');
+      await h.svc.mirrorToUser(ADMIN, '⏰ Delay A', 'CAR-A', '/requests/req-A', 'CAR_ETA_SET', 'req-A');
+      await h.svc.mirrorToUser(ADMIN, '🚨 Escalated A', 'CAR-A', '/requests/req-A', 'ESCALATED', 'req-A');
+      assert.strictEqual(h.rows.length, 4);
+
+      const result = await h.svc.resolveMirrorMessages({ requestId: 'req-A', notificationTypes: ['APPROVED'] });
+      assert.strictEqual(result.matched, 1);
+      assert.strictEqual(result.deleted, 1);
+      assert.strictEqual(h.deleteCalls.length, 1, 'only the matching Ready-to-assign message deleted');
+
+      const readyA = h.rows.find((r) => r.requestId === 'req-A' && r.notificationType === 'APPROVED');
+      const readyB = h.rows.find((r) => r.requestId === 'req-B' && r.notificationType === 'APPROVED');
+      const etaA = h.rows.find((r) => r.requestId === 'req-A' && r.notificationType === 'CAR_ETA_SET');
+      const actionA = h.rows.find((r) => r.requestId === 'req-A' && r.notificationType === 'ESCALATED');
+      assert.strictEqual(readyA.cleanupStatus, 'DELETED');
+      assert.strictEqual(readyB.cleanupStatus, null, 'other request untouched');
+      assert.ok(new Date(readyB.deleteAfterAt).getTime() > Date.now() + 110 * MIN, 'other request keeps its 2h TTL');
+      assert.strictEqual(etaA.cleanupStatus, null, 'other INFO type untouched');
+      assert.strictEqual(actionA.cleanupStatus, null, 'ACTION alert untouched');
+      assert.strictEqual(actionA.deleteAfterAt, null, 'ACTION alert keeps no TTL');
+    } finally {
+      h.restore();
+    }
+  });
+
+  await test('resolution while Telegram is disabled leaves rows pending until the next sweep', async () => {
+    const h = build();
+    try {
+      await h.svc.mirrorToUser(ADMIN, '✅ Ready to assign', 'CAR-9', '/car-requests', 'APPROVED', 'req-9');
+      const now = Date.now();
+      h.svc.config = async () => ({ token: 'TESTTOKEN', enabled: false });
+      const result = await h.svc.resolveMirrorMessages({ requestId: 'req-9', notificationTypes: ['APPROVED'], now: new Date(now) });
+      assert.strictEqual(result.matched, 1);
+      assert.strictEqual(result.deleted, 0);
+      assert.strictEqual(h.deleteCalls.length, 0);
+      const row = h.rows[0];
+      assert.strictEqual(row.cleanupStatus, null, 'row stays pending, not FAILED');
+      assert.ok(new Date(row.deleteAfterAt).getTime() <= now, 'due now for the next sweep');
+
+      h.svc.config = async () => ({ token: 'TESTTOKEN', enabled: true });
+      const later = await h.svc.sweepMirrorMessageRetention(new Date(now));
+      assert.strictEqual(later.deleted, 1, 'next sweep deletes the resolved message');
+      assert.strictEqual(row.cleanupStatus, 'DELETED');
     } finally {
       h.restore();
     }

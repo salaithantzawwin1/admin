@@ -6780,7 +6780,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
    * Used by NotificationsService so every AMS notification also reaches Telegram.
    * With `telegram.web_url` configured, a link path becomes an "Open in AMS" button.
    */
-  async mirrorToUser(userId: string, title: string, body?: string, link?: string, type?: string) {
+  async mirrorToUser(userId: string, title: string, body?: string, link?: string, type?: string, requestId?: string) {
     const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { telegramChatId: true } });
     if (!user?.telegramChatId) {
       // Proof of the skip too: without this line a skipped mirror is
@@ -6816,6 +6816,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
           userId,
           category: classifyNotificationType(type),
           notificationType: type ?? null,
+          requestId: requestId ?? null,
           requireAdmin: true,
         }).catch((e) => this.logger.warn(`telegram mirror retention track failed: ${(e as Error).message}`));
       }
@@ -8415,6 +8416,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     userId?: string | null;
     category: RetentionCategory;
     notificationType?: string | null;
+    requestId?: string | null;
     requireAdmin: boolean;
   }): Promise<void> {
     const db = this.trackedMessagesDb();
@@ -8430,6 +8432,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       userId: input.userId ?? null,
       category: input.category,
       notificationType: input.notificationType ?? null,
+      requestId: input.requestId ?? null,
       ttlMinutes: ttl > 0 ? ttl : null,
       deleteAfterAt,
     };
@@ -8538,6 +8541,53 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     if (result.deleted || result.failed || result.skipped) {
       this.logger.log(`telegram retention sweep: checked=${result.checked} deleted=${result.deleted} failed=${result.failed} skipped=${result.skipped}`);
     }
+    return result;
+  }
+
+  /**
+   * Plan §24.7 item 3 follow-up — delete tracked Admin INFO mirrors as soon as
+   * their event is resolved (for example "Ready to assign" after assignment),
+   * without waiting for the normal TTL. Only rows for this request, in INFO
+   * category and the selected notification types are brought forward; ACTION
+   * alerts and other requests keep their normal retention policy.
+   */
+  async resolveMirrorMessages(input: {
+    requestId: string;
+    notificationTypes?: string[];
+    now?: Date;
+  }): Promise<{ matched: number; checked: number; deleted: number; failed: number; skipped: number }> {
+    const result = { matched: 0, checked: 0, deleted: 0, failed: 0, skipped: 0 };
+    const db = this.trackedMessagesDb();
+    if (!db?.updateMany) return result;
+    const requestId = String(input?.requestId ?? '').trim();
+    if (!requestId) return result;
+    const types = (input.notificationTypes ?? ['APPROVED'])
+      .map((t) => String(t ?? '').trim())
+      .filter(Boolean);
+    if (types.length === 0) return result;
+    const now = input.now ?? new Date();
+    try {
+      const res = await db.updateMany({
+        where: {
+          requestId,
+          notificationType: { in: types },
+          category: 'INFO',
+          cleanupStatus: null,
+          OR: [{ deleteAfterAt: null }, { deleteAfterAt: { gt: now } }],
+        },
+        data: { deleteAfterAt: now },
+      });
+      result.matched = Number(res?.count ?? 0);
+    } catch (e) {
+      this.logger.warn(`telegram retention resolve query failed: ${(e as Error).message}`);
+      return result;
+    }
+    if (result.matched === 0) return result;
+    const sweep = await this.sweepMirrorMessageRetention(now, { limit: Math.max(50, result.matched) });
+    Object.assign(result, sweep);
+    this.logger.log(
+      `telegram retention resolved request=${requestId} types=${types.join(',')} matched=${result.matched} deleted=${result.deleted} failed=${result.failed} skipped=${result.skipped}`,
+    );
     return result;
   }
 

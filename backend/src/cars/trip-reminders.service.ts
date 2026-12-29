@@ -1110,6 +1110,10 @@ export class TripRemindersService {
           this.prisma.requestDocument.update({ where: { id: r.id }, data: { status: 'CANCELLED' } }),
           this.prisma.carRequest.update({ where: { requestId: r.id }, data: { status: 'CANCELLED' } }),
         ]);
+        // §24.7 item 3 — an expired request resolves its Ready-to-assign card too.
+        try {
+          await this.telegram.resolveMirrorMessages?.({ requestId: r.id, notificationTypes: ['APPROVED'] });
+        } catch { /* best-effort */ }
         await this.prisma.auditLog.create({
           data: {
             action: 'REQUEST_AUTO_EXPIRED', module: 'CARS', recordId: r.id,
