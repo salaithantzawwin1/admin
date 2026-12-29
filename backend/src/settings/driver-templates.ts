@@ -447,7 +447,6 @@ export interface DriverTemplates {
   meetWarnType: string;
   meetStaleCard: string;
   meetToastStart: string;
-  meetToastStartFirst: string;
   meetToastEnd: string;
   meetToastType: string;
   meetToastItOn: string;
@@ -469,12 +468,23 @@ export interface DriverTemplates {
   meetCardTitle: string;
   meetCardTitleSet: string;
   meetCardTitleAsk: string;
+  meetCardDateSet: string;
+  meetWizardDatePrompt: string;
+  meetWizardStartPrompt: string;
+  meetWizardEndPrompt: string;
+  meetWizardAttendeesPrompt: string;
+  meetWizardReadyPrompt: string;
+  meetWizardBadChoice: string;
+  meetToastDate: string;
+  meetToastAttendees: string;
+  meetBtnUndo: string;
+  meetToastUndone: string;
+  meetToastNothingToUndo: string;
   meetCardStartSet: string;
   meetCardStartInvalid: string;
   meetCardStartAsk: string;
   meetCardEndSet: string;
   meetCardEndInvalid: string;
-  meetCardEndDefault: string;
   meetCardEndAsk: string;
   meetCardTypeLine: string;
   meetTypeExternal: string;
@@ -493,12 +503,8 @@ export interface DriverTemplates {
   meetOptNotesOff: string;
   meetExtraHint: string;
   meetCardHint: string;
-  meetCardQuickHint: string;
   meetBtnExtraShow: string;
   meetBtnExtraHide: string;
-  meetBtnDur60: string;
-  meetBtnDur120: string;
-  meetBtnDur180: string;
   meetBtnTypeExternal: string;
   meetBtnTypeInternal: string;
   meetBtnItOn: string;
@@ -1410,7 +1416,6 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   meetWarnType: "⚠️ Meeting type — INTERNAL (အတွင်း) / EXTERNAL (အပြင်) ထဲက ရွေးပါ",
   meetStaleCard: "⚠️ ဒီကဒ်က ဟောင်းသွားပါပြီ — အသစ်ဆုံး meeting ကဒ်ကို သုံးပါ (သို့) /meeting ပြန်ရိုက်ပါ",
   meetToastStart: "Start: {label}",
-  meetToastStartFirst: "Start အချိန်ကို အရင် ရွေးပါ",
   meetToastEnd: "End: {label}",
   meetToastType: "Meeting type: {type}",
   meetToastItOn: "IT assist: on",
@@ -1431,13 +1436,23 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   meetSubmitError: "⚠️ {error}",
   meetCardTitle: "📅 <b>အစည်းအဝေး တောင်းခံမှု — New meeting request</b>",
   meetCardTitleSet: "✅ ခေါင်းစဉ်: {title}",
-  meetCardTitleAsk: "1️⃣ ခေါင်းစဉ် — ဒီ chat မှာ ရေးပါ (ဥပမာ Weekly progress review)",
+  meetCardTitleAsk: "✏️ ခေါင်းစဉ် — ဒီ chat မှာ ရေးပါ (ဥပမာ Weekly progress review)",
+  meetCardDateSet: "✅ ရက်စွဲ: {date}",
+  meetWizardDatePrompt: "1️⃣ ရက်စွဲ — အောက်က ရွေးပါ",
+  meetWizardStartPrompt: "2️⃣ စတင်ချိန် — အောက်က ရွေးပါ",
+  meetWizardEndPrompt: "3️⃣ ပြီးဆုံးချိန် — အောက်က ရွေးပါ",
+  meetWizardAttendeesPrompt: "4️⃣ တက်ရောက်သူ — အောက်က ရွေးပါ (1–10)",
+  meetWizardReadyPrompt: "✅ အားလုံးပြည့်စုံပါပြီ — Submit နှိပ်ပါ",
+  meetWizardBadChoice: "⚠️ ဒီရွေးချယ်မှုက မရတော့ပါ — ပြန်ရွေးပါ",
+  meetToastDate: "ရက်စွဲ: {date}",
+  meetToastAttendees: "တက်ရောက်သူ: {n}",
+  meetToastUndone: "↩️ နောက်ပြန်လိုက်ပါပြီ",
+  meetToastNothingToUndo: "မပြင်စရာ မရှိတော့ပါ",
   meetCardStartSet: "✅ စတင်ချိန်: {start}",
   meetCardStartInvalid: "❌ စတင်ချိန်: (မမှန်ပါ)",
   meetCardStartAsk: "2️⃣ စတင်ချိန် — အောက်က ခလုတ်နှိပ် / ရေးပါ (ဥပမာ 12/12 09:00)",
   meetCardEndSet: "✅ ပြီးဆုံးချိန်: {end}",
   meetCardEndInvalid: "❌ ပြီးဆုံးချိန်: (မမှန်ပါ)",
-  meetCardEndDefault: "• ပြီးဆုံးချိန်: {end} (မထည့်ရင် +1 နာရီ)",
   meetCardEndAsk: "• ပြီးဆုံးချိန်: — (မထည့်ရင် စတင်ချိန် +1 နာရီ)",
   meetCardTypeLine: "• အမျိုးအစား: {type} · တက်ရောက်သူ: {attendees}",
   meetTypeExternal: "External (အပြင်)",
@@ -1456,18 +1471,15 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   meetOptNotesOff: "➖ မှတ်ချက် / Agenda: —",
   meetExtraHint: "➕ တက်ရောက်သူများ / IT / Driver / ဧည့်ခံရန် / မှတ်ချက် ထပ်ဖြည့်ချင်ရင် — အောက်က [➕ ထပ်ဖြည့်မယ်] နှိပ်ပါ",
   meetCardHint: "ရိုးရိုးရေးလည်းရ — \"Weekly sync\" (ခေါင်းစဉ်) · \"12/12 09:00\" (အချိန်) · \"5\" (တက်ရောက်သူ)",
-  meetCardQuickHint: "<i>အမြန်စတင် — /meeting Weekly sync</i>",
   meetBtnExtraShow: "➕ ထပ်ဖြည့်မယ်",
   meetBtnExtraHide: "➖ ထပ်ဖြည့်ဖျောက်",
-  meetBtnDur60: "⏱ +1 နာရီ",
-  meetBtnDur120: "⏱ +2 နာရီ",
-  meetBtnDur180: "⏱ +3 နာရီ",
   meetBtnTypeExternal: "🌐 External ✓",
   meetBtnTypeInternal: "🏢 Internal ✓",
   meetBtnItOn: "🖥 IT ✓",
   meetBtnItOff: "🖥 IT",
   meetBtnDriverOn: "🚗 Driver ✓",
   meetBtnDriverOff: "🚗 Driver",
+  meetBtnUndo: "↩️ Undo",
   vehConfirmText: "🚗 Assigned vehicle: {vehicleNo}\nIs this the car you are using?\nဒီဟာ ပါပြီမလား?",
   vehConfirmYes: "✅ Yes",
   vehConfirmNo: "❌ No",

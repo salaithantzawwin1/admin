@@ -5,6 +5,7 @@ import { TelegramService } from '../telegram/telegram.service';
 import { MeetingRoomsService } from './meeting-rooms.service';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, DriverTemplates, resolveDriverTemplates } from '../settings/driver-templates';
+import { weekDaysStatic } from '../cars/telegram-car-form.util';
 
 /**
  * Telegram `/meeting` — a bound AMS user files a meeting-room request from
@@ -18,9 +19,22 @@ import { DEFAULT_DRIVER_TEMPLATES, DriverTemplates, resolveDriverTemplates } fro
  * the newest card per chat may drive the draft, exactly like `/car`.
  */
 
-const MEETING_TTL_MS = 15 * 60 * 1000;
+const MEETING_TTL_MS = 30 * 60 * 1000;
 
 type Draft = Record<string, string | number | undefined>;
+type MeetingStep = 'DATE' | 'START' | 'END' | 'ATTENDEES' | 'READY';
+interface WizardSnapshot {
+  step: MeetingStep;
+  date?: string;
+  start?: string;
+  end?: string;
+  attendees?: number;
+}
+interface MeetingWizard {
+  step: MeetingStep;
+  history: WizardSnapshot[];
+}
+type MeetingEntry = { draft: Draft; at: number; wizard: MeetingWizard };
 
 @Injectable()
 export class TelegramMeetingActionsService {
@@ -70,8 +84,8 @@ export class TelegramMeetingActionsService {
 
   // ============================================================ /meeting form
 
-  /** Pending /meeting drafts per chat (never persisted — 15 min TTL, like /car). */
-  private pendingMeetings = new Map<string, { draft: Draft; at: number }>();
+  /** Pending /meeting drafts per chat (never persisted — 30 min TTL, like /car wizard). */
+  private pendingMeetings = new Map<string, MeetingEntry>();
   /** Live card message id per chat — only the newest card may be tapped. */
   private meetingCardMessages = new Map<string, number>();
 
@@ -97,7 +111,7 @@ export class TelegramMeetingActionsService {
     });
   }
 
-  /** /meeting — open (or re-show) the form card. `/meeting <title>` prefills the title. */
+  /** /meeting — open (or re-show) the wizard card at DATE. `/meeting <title>` prefills the title. */
   async handleMeetingCommand(text: string, chatId: string): Promise<void> {
     const tpl = await this.tpl();
     const user = await this.boundUser(chatId);
@@ -105,11 +119,11 @@ export class TelegramMeetingActionsService {
       await this.telegram.sendRaw(chatId, tpl.notLinkedAccount);
       return;
     }
-    const draft: Draft = { attendees: 1, type: 'INTERNAL' };
+    const draft: Draft = { type: 'INTERNAL' };
     const rest = text.split(/\s+/).slice(1).join(' ').trim();
     if (rest) draft.title = rest;
     const hadConversation = this.pendingMeetings.has(chatId);
-    this.pendingMeetings.set(chatId, { draft, at: Date.now() });
+    this.pendingMeetings.set(chatId, { draft, at: Date.now(), wizard: { step: 'DATE', history: [] } });
     this.sweepMeetingDrafts();
     // a brand-new /meeting must post FRESH at the bottom (same rule as /car)
     if (!hadConversation) this.meetingCardMessages.delete(chatId);
@@ -140,6 +154,7 @@ export class TelegramMeetingActionsService {
     }
 
     entry.at = Date.now();
+    const beforeWizard = this.wizardSnapshot(entry);
     const normalized = TelegramMeetingActionsService.toAsciiDigits(text.replace(/：/g, ':').replace(/ /g, ' '));
     const unknownKeys: string[] = [];
     const warnings: string[] = [];
@@ -222,6 +237,11 @@ export class TelegramMeetingActionsService {
         }),
       );
     }
+    if (this.wizardSelectionChanged(beforeWizard, entry.draft)) {
+      entry.wizard.history.push(beforeWizard);
+      if (entry.wizard.history.length > 20) entry.wizard.history.shift();
+      this.advanceWizardFromDraft(entry);
+    }
     await this.sendMeetingCard(chatId, (warnings.length > 0 ? `${warnings.join('\n')}\n\n` : '') + this.renderMeetingCard(chatId));
   }
 
@@ -255,9 +275,16 @@ export class TelegramMeetingActionsService {
             const datePart = String(draft[key] ?? (key === 'end' ? draft.start ?? '' : '')).split(' ')[0] || TelegramMeetingActionsService.todayYangonStatic();
             draft[key] = `${datePart} ${tShort.time}`;
             this.keepEndAfterStart(draft);
-            break;
+          } else {
+            return fillTemplate(tpl.meetWarnDateUnknown, { field: key === 'start' ? 'Start (စတင်ချိန်)' : 'End (ပြီးဆုံးချိန်)' });
           }
-          return fillTemplate(tpl.meetWarnDateUnknown, { field: key === 'start' ? 'Start (စတင်ချိန်)' : 'End (ပြီးဆုံးချိန်)' });
+        }
+        if (typeof draft[key] === 'string') {
+          const isoNow = TelegramMeetingActionsService.parseMeetingDateStatic(String(draft[key]));
+          if (isoNow) {
+            const ymdNow = TelegramMeetingActionsService.yangonYmdFromIsoStatic(isoNow);
+            if (key === 'start' || !draft.start) draft.date = ymdNow;
+          }
         }
         break;
       }
@@ -297,6 +324,52 @@ export class TelegramMeetingActionsService {
     }
   }
 
+  private wizardSnapshot(entry: MeetingEntry): WizardSnapshot {
+    const draft = entry.draft;
+    const snap: WizardSnapshot = { step: entry.wizard.step };
+    if (typeof draft.date === 'string') snap.date = draft.date;
+    if (typeof draft.start === 'string') snap.start = draft.start;
+    if (typeof draft.end === 'string') snap.end = draft.end;
+    if (typeof draft.attendees === 'number') snap.attendees = draft.attendees;
+    return snap;
+  }
+
+  private wizardSelectionChanged(before: WizardSnapshot, draft: Draft): boolean {
+    const str = (k: string) => (typeof draft[k] === 'string' ? (draft[k] as string) : undefined);
+    const num = (k: string) => (typeof draft[k] === 'number' ? (draft[k] as number) : undefined);
+    return before.date !== str('date') || before.start !== str('start') || before.end !== str('end') || before.attendees !== num('attendees');
+  }
+
+  private restoreWizardSnapshot(entry: MeetingEntry, snap: WizardSnapshot): void {
+    const draft = entry.draft;
+    for (const key of ['date', 'start', 'end'] as const) {
+      if (typeof snap[key] === 'string') draft[key] = snap[key];
+      else delete draft[key];
+    }
+    if (typeof snap.attendees === 'number') draft.attendees = snap.attendees;
+    else delete draft.attendees;
+    entry.wizard.step = snap.step;
+  }
+
+  private pushWizardSnapshot(entry: MeetingEntry): void {
+    entry.wizard.history.push(this.wizardSnapshot(entry));
+    if (entry.wizard.history.length > 20) entry.wizard.history.shift();
+  }
+
+  /** Text input advances the wizard like /car: fill values with text still works. */
+  private advanceWizardFromDraft(entry: MeetingEntry): void {
+    const draft = entry.draft;
+    const startIso = typeof draft.start === 'string' ? TelegramMeetingActionsService.parseMeetingDateStatic(draft.start) : null;
+    const endIso = typeof draft.end === 'string' ? TelegramMeetingActionsService.parseMeetingDateStatic(draft.end) : null;
+    if (!startIso) return;
+    const w = entry.wizard;
+    if (w.step === 'DATE' || w.step === 'START') w.step = 'END';
+    if (endIso && new Date(endIso).getTime() > new Date(startIso).getTime()) {
+      if (w.step === 'END') w.step = 'ATTENDEES';
+      if (w.step === 'ATTENDEES' && typeof draft.attendees === 'number') w.step = 'READY';
+    }
+  }
+
   // ============================================================ callbacks (mtgf:*)
 
   async handleCallback(data: string, chatId: string, callbackId: string, messageId?: number): Promise<boolean> {
@@ -316,30 +389,78 @@ export class TelegramMeetingActionsService {
     }
     entry.at = Date.now();
     const draft = entry.draft as Draft;
+    const badChoice = async () => {
+      await this.telegram.answer(callbackId, tpl.meetWizardBadChoice);
+      await this.sendMeetingCard(chatId, this.renderMeetingCard(chatId));
+      return true;
+    };
 
-    if (action === 'quick') {
-      const raw = data.slice('mtgf:quick:'.length);
-      const [when, hhmm] = raw.split('|');
-      const d = new Date(Date.now() + 6.5 * 3600 * 1000 + (when === 'tomorrow' ? 24 * 3600 * 1000 : 0));
-      const hh = Math.min(23, Math.max(0, Number(hhmm?.slice(0, 2)) || 0));
-      const mm = Math.min(59, Math.max(0, Number(hhmm?.slice(3, 5)) || 0));
-      d.setUTCHours(hh, mm, 0, 0);
-      const label = TelegramMeetingActionsService.shortYangonStatic(d);
-      draft.start = label;
-      this.keepEndAfterStart(draft);
-      await this.telegram.answer(callbackId, fillTemplate(tpl.meetToastStart, { label }));
+    if (action === 'day') {
+      const ymd = data.slice('mtgf:day:'.length);
+      const now = Date.now();
+      const available = weekDaysStatic(now, tpl).filter((d) => TelegramMeetingActionsService.meetingStartSlotsStatic(d.ymd, now).length > 0);
+      if (!available.some((d) => d.ymd === ymd)) return badChoice();
+      this.pushWizardSnapshot(entry);
+      draft.date = ymd;
+      delete draft.start;
+      delete draft.end;
+      entry.wizard.step = 'START';
+      await this.telegram.answer(callbackId, fillTemplate(tpl.meetToastDate, { date: TelegramMeetingActionsService.dateTextFromYmdStatic(ymd) }));
       await this.sendMeetingCard(chatId, this.renderMeetingCard(chatId));
       return true;
     }
-    if (action === 'dur') {
-      const mins = Number(data.split(':')[2] ?? '');
-      const startIso = draft.start ? TelegramMeetingActionsService.parseMeetingDateStatic(String(draft.start)) : null;
-      if (!startIso || ![60, 120, 180].includes(mins)) {
-        await this.telegram.answer(callbackId, tpl.meetToastStartFirst);
+    if (action === 'start') {
+      const [ymd, hhmm] = data.slice('mtgf:start:'.length).split('|');
+      const slots = TelegramMeetingActionsService.meetingStartSlotsStatic(ymd ?? '', Date.now());
+      if (!ymd || !hhmm || !slots.some((s) => s.hhmm === hhmm)) return badChoice();
+      this.pushWizardSnapshot(entry);
+      draft.date = ymd;
+      draft.start = `${ymd} ${hhmm}`;
+      delete draft.end;
+      entry.wizard.step = 'END';
+      await this.telegram.answer(callbackId, fillTemplate(tpl.meetToastStart, { label: TelegramMeetingActionsService.dateTimeTextStatic(ymd, hhmm) }));
+      await this.sendMeetingCard(chatId, this.renderMeetingCard(chatId));
+      return true;
+    }
+    if (action === 'end') {
+      const [ymd, hhmm] = data.slice('mtgf:end:'.length).split('|');
+      const startIso = typeof draft.start === 'string' ? TelegramMeetingActionsService.parseMeetingDateStatic(draft.start) : null;
+      const startYmd = startIso ? TelegramMeetingActionsService.yangonYmdFromIsoStatic(startIso) : '';
+      const startHhmm = startIso ? TelegramMeetingActionsService.yangonHhmmFromIsoStatic(startIso) : '';
+      const slots = startIso ? TelegramMeetingActionsService.meetingEndSlotsStatic(startYmd, startHhmm, Date.now()) : [];
+      if (!ymd || !hhmm || ymd !== startYmd || !slots.some((s) => s.hhmm === hhmm)) return badChoice();
+      this.pushWizardSnapshot(entry);
+      draft.date = ymd;
+      draft.end = `${ymd} ${hhmm}`;
+      entry.wizard.step = 'ATTENDEES';
+      await this.telegram.answer(callbackId, fillTemplate(tpl.meetToastEnd, { label: TelegramMeetingActionsService.dateTimeTextStatic(ymd, hhmm) }));
+      await this.sendMeetingCard(chatId, this.renderMeetingCard(chatId));
+      return true;
+    }
+    if (action === 'pax') {
+      const n = Number(data.split(':')[2] ?? '');
+      if (!Number.isInteger(n) || n < 1 || n > 10) return badChoice();
+      const startIso = typeof draft.start === 'string' ? TelegramMeetingActionsService.parseMeetingDateStatic(draft.start) : null;
+      const endIso = typeof draft.end === 'string' ? TelegramMeetingActionsService.parseMeetingDateStatic(draft.end) : null;
+      if (!startIso || !endIso) {
+        await this.telegram.answer(callbackId, tpl.meetToastNeedMore);
         return true;
       }
-      draft.end = TelegramMeetingActionsService.shortYangonStatic(new Date(new Date(startIso).getTime() + mins * 60 * 1000 + 6.5 * 3600 * 1000));
-      await this.telegram.answer(callbackId, fillTemplate(tpl.meetToastEnd, { label: draft.end }));
+      this.pushWizardSnapshot(entry);
+      draft.attendees = n;
+      entry.wizard.step = 'READY';
+      await this.telegram.answer(callbackId, fillTemplate(tpl.meetToastAttendees, { n }));
+      await this.sendMeetingCard(chatId, this.renderMeetingCard(chatId));
+      return true;
+    }
+    if (action === 'undo') {
+      if (entry.wizard.history.length === 0) {
+        await this.telegram.answer(callbackId, tpl.meetToastNothingToUndo);
+        return true;
+      }
+      const snap = entry.wizard.history.pop()!;
+      this.restoreWizardSnapshot(entry, snap);
+      await this.telegram.answer(callbackId, tpl.meetToastUndone);
       await this.sendMeetingCard(chatId, this.renderMeetingCard(chatId));
       return true;
     }
@@ -397,6 +518,11 @@ export class TelegramMeetingActionsService {
       return;
     }
     const draft = entry.draft as Draft;
+    if (!entry.wizard || entry.wizard.step !== 'READY') {
+      await this.telegram.answer(callbackId, tpl.meetToastNeedMore);
+      await this.sendMeetingCard(chatId, this.renderMeetingCard(chatId));
+      return;
+    }
     const str = (k: string): string | undefined => (typeof draft[k] === 'string' ? (draft[k] as string) : undefined);
     const problems: string[] = [];
     const title = (str('title') ?? '').trim();
@@ -411,6 +537,7 @@ export class TelegramMeetingActionsService {
       else if (!endIso) endIso = new Date(new Date(startIso).getTime() + 3600 * 1000).toISOString(); // web default +1h
       else if (new Date(endIso).getTime() <= new Date(startIso).getTime()) problems.push(tpl.meetReqEndAfterStart);
     }
+    if (typeof draft.attendees !== 'number' || draft.attendees < 1) problems.push(tpl.meetWarnAttendees);
     if (problems.length > 0) {
       await this.telegram.answer(callbackId, tpl.meetToastNeedMore);
       await this.sendMeetingCard(chatId, `${problems.map((p) => `• ${p}`).join('\n')}\n\n${this.renderMeetingCard(chatId)}`);
@@ -493,14 +620,20 @@ export class TelegramMeetingActionsService {
   private renderMeetingCard(chatId: string): string {
     const entry = this.pendingMeetings.get(chatId);
     const draft = (entry?.draft ?? {}) as Draft;
+    const step = entry?.wizard?.step ?? 'DATE';
     const tpl = this.tplCache;
     const sval = (k: string): string => (typeof draft[k] === 'string' ? (draft[k] as string) : '');
     const title = sval('title');
+    const dateYmd = sval('date');
     const startRaw = sval('start');
     const endRaw = sval('end');
     const startIso = startRaw ? TelegramMeetingActionsService.parseMeetingDateStatic(startRaw) : null;
     const endIso = endRaw ? TelegramMeetingActionsService.parseMeetingDateStatic(endRaw) : null;
-    const effectiveEnd = endIso ?? (startIso ? new Date(new Date(startIso).getTime() + 3600 * 1000).toISOString() : null);
+    const dateText = dateYmd
+      ? TelegramMeetingActionsService.dateTextFromYmdStatic(dateYmd)
+      : startIso
+        ? TelegramMeetingActionsService.dateTextFromYmdStatic(TelegramMeetingActionsService.yangonYmdFromIsoStatic(startIso))
+        : '';
     const optional = [
       title || draft.names ? fillTemplate(tpl.meetOptNamesOn, { value: escapeHtml(sval('names') || '—') }) : tpl.meetOptNamesOff,
       draft.it === 1 ? tpl.meetOptItOn : tpl.meetOptItOff,
@@ -514,41 +647,79 @@ export class TelegramMeetingActionsService {
       tpl.meetCardTitle,
       '────────────────',
       title ? fillTemplate(tpl.meetCardTitleSet, { title: escapeHtml(title) }) : tpl.meetCardTitleAsk,
-      startRaw
-        ? (startIso ? fillTemplate(tpl.meetCardStartSet, { start: escapeHtml(startRaw) }) : tpl.meetCardStartInvalid)
-        : tpl.meetCardStartAsk,
-      endRaw
-        ? (endIso ? fillTemplate(tpl.meetCardEndSet, { end: escapeHtml(endRaw) }) : tpl.meetCardEndInvalid)
-        : effectiveEnd
-          ? fillTemplate(tpl.meetCardEndDefault, { end: escapeHtml(TelegramMeetingActionsService.shortYangonStatic(new Date(new Date(effectiveEnd).getTime() + 6.5 * 3600 * 1000))) })
-          : tpl.meetCardEndAsk,
-      fillTemplate(tpl.meetCardTypeLine, { type: draft.type === 'EXTERNAL' ? tpl.meetTypeExternal : tpl.meetTypeInternal, attendees: draft.attendees ?? 1 }),
-      '────────────────',
-      ...(showExtra ? optional : [tpl.meetExtraHint]),
-      '────────────────',
-      tpl.meetCardHint,
-      tpl.meetCardQuickHint,
     ];
+    if (step !== 'DATE') {
+      if (dateText) lines.push(fillTemplate(tpl.meetCardDateSet, { date: escapeHtml(dateText) }));
+      if (step !== 'START') {
+        lines.push(
+          startRaw
+            ? (startIso ? fillTemplate(tpl.meetCardStartSet, { start: escapeHtml(TelegramMeetingActionsService.dateTimeTextFromIsoStatic(startIso)) }) : tpl.meetCardStartInvalid)
+            : tpl.meetCardStartAsk,
+        );
+      }
+      if (step === 'ATTENDEES' || step === 'READY') {
+        lines.push(
+          endRaw
+            ? (endIso ? fillTemplate(tpl.meetCardEndSet, { end: escapeHtml(TelegramMeetingActionsService.dateTimeTextFromIsoStatic(endIso)) }) : tpl.meetCardEndInvalid)
+            : tpl.meetCardEndAsk,
+        );
+      }
+    }
+    lines.push('');
+    if (step === 'DATE') lines.push(tpl.meetWizardDatePrompt);
+    else if (step === 'START') lines.push(tpl.meetWizardStartPrompt);
+    else if (step === 'END') lines.push(tpl.meetWizardEndPrompt);
+    else if (step === 'ATTENDEES') lines.push(tpl.meetWizardAttendeesPrompt);
+    else {
+      lines.push(fillTemplate(tpl.meetCardTypeLine, { type: draft.type === 'EXTERNAL' ? tpl.meetTypeExternal : tpl.meetTypeInternal, attendees: draft.attendees ?? 1 }));
+      lines.push('────────────────');
+      lines.push(...(showExtra ? optional : [tpl.meetExtraHint]));
+      lines.push('────────────────');
+      lines.push(tpl.meetWizardReadyPrompt);
+      lines.push(tpl.meetCardHint);
+    }
     return lines.join('\n');
   }
 
-  private meetingKeyboard(draft: Draft): { inline_keyboard: { text: string; callback_data: string }[][] } {
+  private meetingKeyboard(entry?: MeetingEntry): { inline_keyboard: { text: string; callback_data: string }[][] } {
     const tpl = this.tplCache;
     const b = (text: string, data: string) => ({ text, callback_data: data });
-    const quick = TelegramMeetingActionsService.quickTimeButtonsStatic(Date.now(), tpl).map((q) => b(q.text, `mtgf:quick:${q.data}`));
-    return {
-      inline_keyboard: [
-        quick,
-        [
-          b(draft.type === 'EXTERNAL' ? tpl.meetBtnTypeExternal : tpl.meetBtnTypeInternal, 'mtgf:type'),
-          b(draft.it === 1 ? tpl.meetBtnItOn : tpl.meetBtnItOff, 'mtgf:it'),
-          b(draft.driver === 1 ? tpl.meetBtnDriverOn : tpl.meetBtnDriverOff, 'mtgf:driver'),
-        ],
-        [b(tpl.meetBtnDur60, 'mtgf:dur:60'), b(tpl.meetBtnDur120, 'mtgf:dur:120'), b(tpl.meetBtnDur180, 'mtgf:dur:180')],
-        [b(draft.showExtra ? tpl.meetBtnExtraHide : tpl.meetBtnExtraShow, 'mtgf:extra')],
-        [b(tpl.btnSubmit, 'mtgf:submit'), b(tpl.btnCancel, 'mtgf:cancel')],
-      ],
+    const draft = (entry?.draft ?? {}) as Draft;
+    const wizard = entry?.wizard ?? { step: 'DATE' as MeetingStep, history: [] as WizardSnapshot[] };
+    const nowMs = Date.now();
+    const rows: Array<Array<{ text: string; callback_data: string }>> = [];
+    const chunk = (items: Array<{ text: string; callback_data: string }>, n: number) => {
+      for (let i = 0; i < items.length; i += n) rows.push(items.slice(i, i + n));
     };
+    if (wizard.step === 'DATE') {
+      const days = weekDaysStatic(nowMs, tpl).filter((d) => TelegramMeetingActionsService.meetingStartSlotsStatic(d.ymd, nowMs).length > 0);
+      chunk(days.map((d) => b(d.text, `mtgf:day:${d.ymd}`)), 2);
+    } else if (wizard.step === 'START') {
+      const ymd = typeof draft.date === 'string' ? draft.date : '';
+      const slots = TelegramMeetingActionsService.meetingStartSlotsStatic(ymd, nowMs);
+      chunk(slots.map((s) => b(s.timeText, `mtgf:start:${s.data}`)), 4);
+    } else if (wizard.step === 'END') {
+      const startIso = typeof draft.start === 'string' ? TelegramMeetingActionsService.parseMeetingDateStatic(draft.start) : null;
+      const ymd = startIso ? TelegramMeetingActionsService.yangonYmdFromIsoStatic(startIso) : typeof draft.date === 'string' ? draft.date : '';
+      const startHhmm = startIso ? TelegramMeetingActionsService.yangonHhmmFromIsoStatic(startIso) : '';
+      const slots = ymd && startHhmm ? TelegramMeetingActionsService.meetingEndSlotsStatic(ymd, startHhmm, nowMs) : [];
+      chunk(slots.map((s) => b(s.timeText, `mtgf:end:${s.data}`)), 4);
+    } else if (wizard.step === 'ATTENDEES') {
+      chunk(Array.from({ length: 10 }, (_, i) => i + 1).map((n) => b(`👥 ${n}`, `mtgf:pax:${n}`)), 5);
+    } else if (wizard.step === 'READY') {
+      rows.push([
+        b(draft.type === 'EXTERNAL' ? tpl.meetBtnTypeExternal : tpl.meetBtnTypeInternal, 'mtgf:type'),
+        b(draft.it === 1 ? tpl.meetBtnItOn : tpl.meetBtnItOff, 'mtgf:it'),
+        b(draft.driver === 1 ? tpl.meetBtnDriverOn : tpl.meetBtnDriverOff, 'mtgf:driver'),
+      ]);
+      rows.push([b(draft.showExtra ? tpl.meetBtnExtraHide : tpl.meetBtnExtraShow, 'mtgf:extra')]);
+    }
+    const nav: Array<{ text: string; callback_data: string }> = [];
+    if (wizard.step === 'READY') nav.push(b(tpl.btnSubmit, 'mtgf:submit'));
+    if (wizard.history.length > 0) nav.push(b(tpl.meetBtnUndo, 'mtgf:undo'));
+    nav.push(b(tpl.btnCancel, 'mtgf:cancel'));
+    rows.push(nav);
+    return { inline_keyboard: rows };
   }
 
   /** The live form card — EDIT the tracked message; send fresh only as a fallback. */
@@ -561,7 +732,7 @@ export class TelegramMeetingActionsService {
     const custom = typeof opts.keyboard === 'object' ? opts.keyboard : null;
     const keyboard = clearKeyboard
       ? { inline_keyboard: [] as Array<Array<{ text: string; callback_data: string }>> }
-      : custom ?? this.meetingKeyboard(this.pendingMeetings.get(chatId)?.draft ?? {});
+      : custom ?? this.meetingKeyboard(this.pendingMeetings.get(chatId));
     const tracked = this.meetingCardMessages.get(chatId);
     if (tracked) {
       const landed = await this.telegram.editMessage(chatId, tracked, text, keyboard).catch(() => false);
@@ -591,37 +762,6 @@ export class TelegramMeetingActionsService {
 
   // ============================================================ static helpers (same rules as /car)
 
-  /** Dynamic quick Start times — now+1h / now+2h, never past 17:30 (office close). */
-  private static quickTimeButtonsStatic(nowMs: number, tpl: DriverTemplates = DEFAULT_DRIVER_TEMPLATES): { text: string; data: string }[] {
-    const p2 = (n: number) => String(n).padStart(2, '0');
-    const out: { text: string; data: string }[] = [];
-    const seen = new Set<string>();
-    for (const addH of [1, 2]) {
-      const cand = new Date(nowMs + 6.5 * 3600 * 1000 + addH * 3600 * 1000);
-      const closeMs = Date.UTC(cand.getUTCFullYear(), cand.getUTCMonth(), cand.getUTCDate(), 17, 30);
-      let d: Date;
-      let data: string;
-      let dayLabel: string;
-      if (cand.getTime() > closeMs) {
-        d = new Date(nowMs + 6.5 * 3600 * 1000 + 24 * 3600 * 1000);
-        d.setUTCHours(9, 0, 0, 0);
-        data = 'tomorrow|09:00';
-        dayLabel = tpl.dayTomorrow;
-      } else {
-        d = cand;
-        data = `today|${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
-        dayLabel = tpl.dayToday;
-      }
-      if (seen.has(data)) continue;
-      seen.add(data);
-      const h24 = d.getUTCHours();
-      const ampm = h24 >= 12 ? 'PM' : 'AM';
-      const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-      out.push({ text: `${dayLabel} ${h12}:${p2(d.getUTCMinutes())} ${ampm}`, data });
-    }
-    return out;
-  }
-
   /** Yangon short date "29/9 15:30" from a PRE-SHIFTED timestamp (+6.5h already applied). */
   private static shortYangonStatic(d: Date): string {
     const p = (n: number) => String(n).padStart(2, '0');
@@ -631,6 +771,82 @@ export class TelegramMeetingActionsService {
   private static todayYangonStatic(): string {
     const now = new Date(Date.now() + 6.5 * 3600 * 1000);
     return TelegramMeetingActionsService.shortYangonStatic(now).split(' ')[0];
+  }
+
+  private static yangonYmdFromIsoStatic(iso: string): string {
+    const d = new Date(new Date(iso).getTime() + 6.5 * 3600 * 1000);
+    const p2 = (n: number) => String(n).padStart(2, '0');
+    return `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
+  }
+
+  private static yangonHhmmFromIsoStatic(iso: string): string {
+    const d = new Date(new Date(iso).getTime() + 6.5 * 3600 * 1000);
+    const p2 = (n: number) => String(n).padStart(2, '0');
+    return `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
+  }
+
+  private static dateTextFromYmdStatic(ymd: string): string {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+    if (!m) return ymd;
+    return `${Number(m[3])}/${Number(m[2])}`;
+  }
+
+  private static dateTimeTextStatic(ymd: string, hhmm: string): string {
+    return `${TelegramMeetingActionsService.dateTextFromYmdStatic(ymd)} ${hhmm}`;
+  }
+
+  private static dateTimeTextFromIsoStatic(iso: string): string {
+    return TelegramMeetingActionsService.dateTimeTextStatic(
+      TelegramMeetingActionsService.yangonYmdFromIsoStatic(iso),
+      TelegramMeetingActionsService.yangonHhmmFromIsoStatic(iso),
+    );
+  }
+
+  /** 30-min Start slots 08:00–17:00 for one Yangon day; past slots hidden. */
+  private static meetingStartSlotsStatic(ymd: string, nowMs: number): { hhmm: string; timeText: string; data: string }[] {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+    if (!m) return [];
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const da = Number(m[3]);
+    if (mo < 1 || mo > 12 || da < 1 || da > 31) return [];
+    const p2 = (n: number) => String(n).padStart(2, '0');
+    const out: { hhmm: string; timeText: string; data: string }[] = [];
+    for (let mins = 8 * 60; mins <= 17 * 60; mins += 30) {
+      const hh = Math.floor(mins / 60);
+      const mm = mins % 60;
+      const isoMs = Date.UTC(y, mo - 1, da, hh, mm) - 6.5 * 3600 * 1000;
+      if (isoMs < nowMs) continue;
+      const hhmm = `${p2(hh)}:${p2(mm)}`;
+      const ampm = hh >= 12 ? 'PM' : 'AM';
+      const h12 = hh % 12 === 0 ? 12 : hh % 12;
+      out.push({ hhmm, timeText: `${h12}:${p2(mm)} ${ampm}`, data: `${ymd}|${hhmm}` });
+    }
+    return out;
+  }
+
+  /** 30-min End slots Start+30 min → 17:30 for the same Yangon day; past slots hidden. */
+  private static meetingEndSlotsStatic(ymd: string, startHhmm: string, nowMs: number): { hhmm: string; timeText: string; data: string }[] {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+    const s = /^(\d{1,2}):(\d{2})$/.exec(startHhmm);
+    if (!m || !s) return [];
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const da = Number(m[3]);
+    const startMin = Number(s[1]) * 60 + Number(s[2]);
+    const p2 = (n: number) => String(n).padStart(2, '0');
+    const out: { hhmm: string; timeText: string; data: string }[] = [];
+    for (let mins = startMin + 30; mins <= 17 * 60 + 30; mins += 30) {
+      const hh = Math.floor(mins / 60);
+      const mm = mins % 60;
+      const isoMs = Date.UTC(y, mo - 1, da, hh, mm) - 6.5 * 3600 * 1000;
+      if (isoMs <= nowMs) continue;
+      const hhmm = `${p2(hh)}:${p2(mm)}`;
+      const ampm = hh >= 12 ? 'PM' : 'AM';
+      const h12 = hh % 12 === 0 ? 12 : hh % 12;
+      out.push({ hhmm, timeText: `${h12}:${p2(mm)} ${ampm}`, data: `${ymd}|${hhmm}` });
+    }
+    return out;
   }
 
   /** "1:30 PM" → { time '13:30' } — needs minutes or am/pm; a lone number is never a time. */
