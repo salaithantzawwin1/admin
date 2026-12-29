@@ -44,7 +44,6 @@ const MIN = 60_000;
 function build(opts: {
   retention?: { infoTtlMinutes?: number; digestTtlMinutes?: number; actionTtlMinutes?: number };
   failFirstDelete?: boolean;
-  deleteDescription?: string;
 } = {}) {
   const rows: any[] = [];
   const deleteCalls: any[] = [];
@@ -147,9 +146,6 @@ function build(opts: {
       if (failFirstDelete) {
         failFirstDelete = false;
         return { ok: true, status: 200, json: async () => ({ ok: false, description: 'Too Many Requests: retry after 1' }) };
-      }
-      if (opts.deleteDescription) {
-        return { ok: true, status: 200, json: async () => ({ ok: false, description: opts.deleteDescription }) };
       }
       return { ok: true, status: 200, json: async () => ({ ok: true, result: true }) };
     }

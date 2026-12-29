@@ -79,24 +79,6 @@ export const DIGEST_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   'FERRY_DAILY_DIGEST',
 ]);
 
-/** Every action-required alert type we intentionally keep until resolved. */
-export const ACTION_REQUIRED_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
-  'CAR_REQUESTER_OVERDUE',
-  'ESCALATED',
-  'WINDOW_ENDING',
-  'START_PASSED',
-  'ADMIN_UNASSIGNED',
-  'CAR_NO_SHOW',
-  'CAR_ISSUE_REPORTED',
-  'CAR_WAITING_HANDOVER',
-  'CAR_WAITING_REPLACEMENT',
-  'CAR_REQUEST_INCOMPLETE',
-  'REMINDER',
-  'TELEGRAM_JOIN_REQUESTED',
-  'TELEGRAM_MIRROR_FAILURE',
-  'FERRY_START_STALLED',
-]);
-
 export function classifyNotificationType(type?: string | null): RetentionCategory {
   const t = String(type ?? '').trim();
   if (DIGEST_NOTIFICATION_TYPES.has(t)) return 'DIGEST';
@@ -168,15 +150,6 @@ export function retentionTtlMinutes(category: RetentionCategory, cfg: MessageRet
   if (category === 'INFO') return cfg.infoTtlMinutes;
   if (category === 'DIGEST') return cfg.digestTtlMinutes;
   return cfg.actionTtlMinutes;
-}
-
-export function computeDeleteAfterAt(
-  category: RetentionCategory,
-  cfg: MessageRetentionConfig,
-  now: Date = new Date(),
-): Date | null {
-  const mins = retentionTtlMinutes(category, cfg);
-  return mins > 0 ? new Date(now.getTime() + mins * 60_000) : null;
 }
 
 /** Bot API refuses deleteMessage for messages older than 48 hours. */

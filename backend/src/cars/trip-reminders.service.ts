@@ -837,9 +837,6 @@ export class TripRemindersService {
       this.logger.warn(`telegram message retention sweep failed: ${e?.message ?? e}`);
       return empty;
     });
-    if (result.deleted || result.failed || result.skipped) {
-      this.logger.log(`telegram message retention sweep: deleted=${result.deleted} failed=${result.failed} skipped=${result.skipped}`);
-    }
     return result;
   }
 
