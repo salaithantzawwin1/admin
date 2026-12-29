@@ -1420,6 +1420,7 @@ function AdminSettingsPage() {
           ['carChooserNew', 'Chooser: new line', 2],
           ['carBtnReturn', 'Button: return to office', 1],
           ['carBtnNew', 'Button: new request', 1],
+          ['carBtnChangeEta', 'Button: change ETA on return READY card', 1],
           ['carReturnTitle', 'Return card title', 1],
           ['carReturnTime', 'Return time set (uses {start} {dayLabel})', 1],
           ['carReturnTimeInvalid', 'Return time invalid', 1],

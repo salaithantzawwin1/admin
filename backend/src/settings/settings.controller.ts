@@ -950,6 +950,7 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) carWizardPaxPrompt?: string;
   @IsOptional() @IsString() @MaxLength(2000) carWizardReadyPrompt?: string;
   @IsOptional() @IsString() @MaxLength(2000) carBtnUndo?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carBtnChangeEta?: string;
   @IsOptional() @IsString() @MaxLength(2000) carToastUndone?: string;
   @IsOptional() @IsString() @MaxLength(2000) carToastNothingToUndo?: string;
   @IsOptional() @IsString() @MaxLength(2000) carToastEnd?: string;

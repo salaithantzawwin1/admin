@@ -402,6 +402,7 @@ export interface DriverTemplates {
   carWizardPaxPrompt: string;
   carWizardReadyPrompt: string;
   carBtnUndo: string;
+  carBtnChangeEta: string;
   carToastUndone: string;
   carToastNothingToUndo: string;
   carToastEnd: string;
@@ -1343,6 +1344,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   carWizardPaxPrompt: "4️⃣ လိုက်ပါသူ — အောက်က ရွေးပါ",
   carWizardReadyPrompt: "✅ အားလုံးပြည့်ပါပြီ — Submit နှိပ်ပါ",
   carBtnUndo: "↩️ Undo",
+  carBtnChangeEta: "✏️ ပြန်ရောက်ချိန် ပြောင်းမယ်",
   carToastUndone: "↩️ နောက်ပြန်လိုက်ပါပြီ",
   carToastNothingToUndo: "မပြင်စရာ မရှိတော့ပါ",
   carToastEnd: "ပြန်ရောက်ချိန်: {end}",

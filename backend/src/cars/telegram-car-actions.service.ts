@@ -9,7 +9,7 @@ import { openReturnLegDriverIds, openReturnLegVehicleIds, outOnRoadWhere } from 
 import { yangonNow, yangonShort, yangonShortPadded, yangonClock } from '../util/yangon-time';
 import { fillTemplate } from '../settings/odo-reject-templates';
 import { DEFAULT_DRIVER_TEMPLATES, DriverTemplates, resolveDriverTemplates } from '../settings/driver-templates';
-import { dayTimeSlotsStatic, dayEndTimeSlotsStatic, weekDaysStatic, parseTimeShorthandStatic, parseCarDateStatic } from './telegram-car-form.util';
+import { dayTimeSlotsStatic, dayEndTimeSlotsStatic, returnAutoEndHhmmStatic, weekDaysStatic, parseTimeShorthandStatic, parseCarDateStatic } from './telegram-car-form.util';
 import { cleanupDriverMessage } from '../telegram/driver-message-cleanup';
 
 /**
@@ -31,6 +31,7 @@ const CAR_FORM_ACTIONS = [
   'carback',
   'carnew',
   'carundo',
+  'caretaedit',
   'carsubmit',
   'carcancel',
 ];
@@ -474,7 +475,7 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     }
     // /car form buttons — slot pick, quick time, extra fields toggle, submit, cancel.
     // Any form-mode tap settles the chooser stage into that form.
-    if (['carslot', 'carquick', 'carday', 'carpax', 'carextra', 'carback', 'carnew'].includes(action)) {
+    if (['carslot', 'carquick', 'carday', 'carpax', 'carextra', 'carback', 'carnew', 'caretaedit'].includes(action)) {
       const e0 = this.liveCarDraft(chatId);
       if (e0) delete (e0.draft as Record<string, unknown>).choose;
     }
@@ -500,6 +501,10 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     }
     if (action === 'carundo') {
       await this.actCarUndo(chatId, callbackId);
+      return true;
+    }
+    if (action === 'caretaedit') {
+      await this.actCarEtaEdit(chatId, callbackId);
       return true;
     }
     if (action === 'carextra') {
@@ -1148,18 +1153,41 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
   private static wizardStepStatic(draft: Record<string, string | number | undefined>): 'DATE' | 'START' | 'END' | 'PASSENGER' | 'READY' {
     if (!draft.wDate) return 'DATE';
     if (!draft.wStart) return 'START';
+    if (draft.returnTrip === 1) {
+      // Return trips hide the END step: the ETA is auto-filled from Start and
+      // only reopened (END) when the rider taps [✏️ ပြန်ရောက်ချိန် ပြောင်းမယ်].
+      if (draft.etaEdit === 1) return 'END';
+      if (!draft.wEnd) return 'START';
+      if (!draft.wPax) return 'PASSENGER';
+      return 'READY';
+    }
     if (!draft.wEnd) return 'END';
     if (!draft.wPax) return 'PASSENGER';
     return 'READY';
   }
 
+  /** Return wizard: End = Start + 2h (max 17:30), snapped to the END-button grid. */
+  private static applyReturnAutoEndStatic(draft: Record<string, string | number | undefined>): void {
+    if (draft.isWizard !== 1 || draft.returnTrip !== 1 || !draft.wDate || !draft.wStart) return;
+    const endHhmm = returnAutoEndHhmmStatic(String(draft.wStart));
+    if (!endHhmm) {
+      delete draft.wEnd; delete draft.end;
+      return;
+    }
+    draft.wEnd = endHhmm;
+    draft.end = `${draft.wDate} ${endHhmm}`;
+    draft.slot = 'CUSTOM_HOURS';
+  }
+
   private static clearWizardFieldsStatic(draft: Record<string, string | number | undefined>): void {
     delete draft.isWizard; delete draft.wDate; delete draft.wStart; delete draft.wEnd; delete draft.wPax;
+    delete draft.etaManual; delete draft.etaEdit;
   }
 
   /** Keep the wizard fields in step with values typed through handleCarText. */
   private static syncWizardFromDraft(draft: Record<string, string | number | undefined>): void {
     if (draft.isWizard !== 1) return;
+    const prevStartKey = `${draft.wDate ?? ''}|${draft.wStart ?? ''}`;
     const startRaw = typeof draft.start === 'string' ? draft.start : '';
     const startIso = startRaw ? parseCarDateStatic(startRaw) : null;
     if (startIso) {
@@ -1167,6 +1195,15 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
       const p2 = (n: number) => String(n).padStart(2, '0');
       draft.wDate = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
       draft.wStart = `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
+    }
+    // Return trip: a new Start always re-derives the auto ETA (a manual ETA is
+    // cleared by a Start change); other field answers keep the rider's ETA.
+    if (draft.returnTrip === 1 && draft.wStart) {
+      const newStartKey = `${draft.wDate ?? ''}|${draft.wStart ?? ''}`;
+      if (newStartKey !== prevStartKey) {
+        delete draft.etaManual; delete draft.etaEdit;
+      }
+      if (draft.etaManual !== 1) TelegramCarActionsService.applyReturnAutoEndStatic(draft);
     }
     const endRaw = typeof draft.end === 'string' ? draft.end : '';
     const endIso = endRaw ? parseCarDateStatic(endRaw) : null;
@@ -1490,6 +1527,7 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
         const parsed = parseCarDateStatic(v);
         if (parsed) {
           draft[key] = v; // keep the human-readable value; ISO derived at submit
+          if (key === 'end' && draft.returnTrip === 1 && draft.isWizard === 1) draft.etaManual = 1;
         } else if (/^\d{1,2}[/.]\d{1,2}([/.]\d{2,4})?$/.test(v.replace(/\s+.*$/, ''))) {
           draft[key] = v; // d/m[/y] shape — parseCarDateStatic's day-first fallback reads it
         } else {
@@ -1762,12 +1800,24 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
       await this.telegram.answer(callbackId, tpl.carWarnStartTooLate);
       return;
     }
+    const retEnd = draft.returnTrip === 1 ? returnAutoEndHhmmStatic(hhmm) : null;
+    if (draft.returnTrip === 1 && !retEnd) {
+      await this.telegram.answer(callbackId, tpl.carWarnStartTooLate);
+      return;
+    }
     entry.at = Date.now();
     draft.wDate = ymd;
     draft.wStart = hhmm;
     delete draft.wEnd; delete draft.wPax;
     delete draft.end; delete draft.passengers; delete draft.slot;
+    delete draft.etaManual; delete draft.etaEdit;
     draft.start = `${ymd} ${hhmm}`;
+    if (draft.returnTrip === 1 && retEnd) {
+      // Return trips skip the END step: ETA = Start + 2h (max 17:30)
+      draft.wEnd = retEnd;
+      draft.end = `${ymd} ${retEnd}`;
+      draft.slot = 'CUSTOM_HOURS';
+    }
     await this.telegram.answer(callbackId, fillTemplate(tpl.carToastStart, { label: TelegramCarActionsService.hhmmLabelStatic(hhmm) }));
     await this.sendRawCard(chatId, this.renderCarCard(chatId));
   }
@@ -1808,10 +1858,37 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     }
     entry.at = Date.now();
     draft.wEnd = hhmm;
-    delete draft.wPax; delete draft.passengers;
+    // Return wizard: END is only reached from the READY card's [✏️ ပြောင်းမယ်]
+    // button — keep the already-chosen passengers and go straight back to READY.
+    const keepPax = draft.returnTrip === 1 && draft.etaEdit === 1;
+    if (draft.returnTrip === 1) {
+      draft.etaManual = 1;
+      delete draft.etaEdit;
+    }
+    if (!keepPax) { delete draft.wPax; delete draft.passengers; }
     draft.end = `${ymd} ${hhmm}`;
     draft.slot = 'CUSTOM_HOURS';
     await this.telegram.answer(callbackId, fillTemplate(tpl.carToastEnd, { end: TelegramCarActionsService.hhmmLabelStatic(hhmm) }));
+    await this.sendRawCard(chatId, this.renderCarCard(chatId));
+  }
+
+  /** [✏️ ပြန်ရောက်ချိန် ပြောင်းမယ်] on the return READY card — reopen the END
+   *  slot buttons; the saved pax is kept and the card returns to READY after a pick. */
+  private async actCarEtaEdit(chatId: string, callbackId: string): Promise<void> {
+    const entry = this.liveCarDraft(chatId);
+    if (!entry) {
+      await this.telegram.answer(callbackId, (await this.tpl()).carToastExpired);
+      return;
+    }
+    const tpl = await this.tpl();
+    const draft = entry.draft;
+    if (draft.isWizard !== 1 || draft.returnTrip !== 1 || !draft.wStart || !draft.wEnd) {
+      await this.telegram.answer(callbackId, tpl.carToastNothingToUndo);
+      return;
+    }
+    entry.at = Date.now();
+    draft.etaEdit = 1;
+    await this.telegram.answer(callbackId, fillTemplate(tpl.carToastEnd, { end: TelegramCarActionsService.hhmmLabelStatic(draft.wEnd) }));
     await this.sendRawCard(chatId, this.renderCarCard(chatId));
   }
 
@@ -1834,7 +1911,22 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
       return;
     }
     entry.at = Date.now();
-    if (step === 'READY') {
+    if (draft.returnTrip === 1) {
+      // Return wizard: DATE → START → PASSENGER → READY (END is hidden).
+      if (step === 'END') {
+        delete draft.etaEdit; // leave the ETA picker without changing the ETA
+      } else if (step === 'READY') {
+        delete draft.wPax; delete draft.passengers;
+      } else if (step === 'PASSENGER') {
+        delete draft.wStart; delete draft.wEnd; delete draft.wPax;
+        delete draft.start; delete draft.end; delete draft.passengers; delete draft.slot;
+        delete draft.etaManual; delete draft.etaEdit;
+      } else if (step === 'START') {
+        delete draft.wDate; delete draft.wStart; delete draft.wEnd; delete draft.wPax;
+        delete draft.start; delete draft.end; delete draft.passengers; delete draft.slot;
+        delete draft.etaManual; delete draft.etaEdit;
+      }
+    } else if (step === 'READY') {
       delete draft.wPax; delete draft.passengers;
     } else if (step === 'PASSENGER') {
       delete draft.wEnd; delete draft.wPax; delete draft.end; delete draft.passengers; delete draft.slot;
@@ -2232,7 +2324,7 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     }
     if (step === 'END') {
       const ends = dayEndTimeSlotsStatic(String(draft.wDate ?? ''), String(draft.wStart ?? ''), now)
-        .map((s) => b(`🕒 ${s.timeText}`, `wfa:carend:${s.data}`));
+        .map((s) => b(`🕒 ${s.timeText}${draft.returnTrip === 1 && draft.wEnd === s.hhmm ? ' ✓' : ''}`, `wfa:carend:${s.data}`));
       const rows: Array<Array<{ text: string; callback_data: string }>> = [];
       for (let i = 0; i < ends.length; i += 4) rows.push(ends.slice(i, i + 4));
       return { inline_keyboard: [...rows, nav] };
@@ -2244,6 +2336,7 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     return {
       inline_keyboard: [
         [b(tpl.btnSubmit, 'wfa:carsubmit')],
+        ...(draft.returnTrip === 1 ? [[b(tpl.carBtnChangeEta, 'wfa:caretaedit')]] : []),
         nav,
       ],
     };

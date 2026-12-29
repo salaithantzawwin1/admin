@@ -157,7 +157,7 @@ clock.useFixedClock('2026-09-27T11:00:00+06:30');
 // TelegramService with a recorded call() — same trick as telegram-assign-e2e
 const TelegramServiceMod = require('../src/telegram/telegram.service');
 const { allText, bindTelegramApi, callbackUpdate, dispatchUpdate, lastText, withTelegramConfig } = require('./telegram-harness');
-const { dayTimeSlotsStatic, dayEndTimeSlotsStatic, weekDaysStatic, parseTimeShorthandStatic, parseCarDateStatic } = require('../src/cars/telegram-car-form.util');
+const { dayTimeSlotsStatic, dayEndTimeSlotsStatic, returnAutoEndHhmmStatic, weekDaysStatic, parseTimeShorthandStatic, parseCarDateStatic } = require('../src/cars/telegram-car-form.util');
 withTelegramConfig(prisma);
 const telegram = new TelegramServiceMod.TelegramService(prisma, audit, permissions, { publish: () => 0 });
 let nextMessageId = 500;
@@ -742,7 +742,7 @@ async function regressionTests() {
   }
 }
 
-// 20. RETURN TRIP — staged like §3.3: DATE → START → END → PASSENGER → READY
+// 20. RETURN TRIP — staged DATE → START → auto ETA (max 17:30) → PASSENGER → READY
 async function returnTripTests() {
   console.log('\n— 20. return-trip staged wizard —');
 
@@ -798,7 +798,7 @@ async function returnTripTests() {
   await svc.handleCarText('Mandalay', CHAT);
   check(svc.getDraft(CHAT).destination === 'Mandalay', 'a real destination is not hijacked by the intent check');
 
-  // 20d. full staged return flow: DATE → START → END → PASSENGER → READY → Submit
+  // 20d. full staged return flow: DATE → START → PASSENGER → READY → Submit
   const rdays = weekDaysStatic(Date.now());
   const pickDay = rdays[1].ymd;
   await openFullForm();
@@ -815,19 +815,11 @@ async function returnTripTests() {
   apiLog.length = 0;
   await tap(`wfa:carquick:${pickDay}|09:00`, 'cb-rs-start');
   d = svc.getDraft(CHAT) ?? {};
-  check(d.wStart === '09:00' && !d.wEnd && !d.wPax, 'START pick sets wStart and clears later picks');
-  check(lastText(apiLog).includes('3️⃣ ပြန်ရောက်မည့်အချိန်'), 'END stage prompt shown after the start pick');
+  check(d.wStart === '09:00' && d.wEnd === '11:00' && !d.wPax && d.slot === 'CUSTOM_HOURS', 'START pick sets wStart + auto End (Start+2h) and clears pax');
+  check(lastText(apiLog).includes('4️⃣ လိုက်ပါသူ') && !lastText(apiLog).includes('3️⃣ ပြန်ရောက်မည့်အချိန်'), 'return skips END and shows the PASSENGER prompt');
   data = kbData();
-  check(data.some((x) => x.startsWith(`wfa:carend:${pickDay}|`)) && !data.some((x) => x.startsWith('wfa:carquick:') || x.startsWith('wfa:carpax:')) && !data.includes('wfa:carsubmit'), 'END stage shows end slots + Undo/Cancel only');
-  check(data.includes('wfa:carundo') && data.includes('wfa:carcancel'), 'END stage keeps Undo + Cancel');
-
-  apiLog.length = 0;
-  await tap(`wfa:carend:${pickDay}|10:30`, 'cb-rs-end');
-  d = svc.getDraft(CHAT) ?? {};
-  check(d.wEnd === '10:30' && !d.wPax && d.slot === 'CUSTOM_HOURS', 'END pick sets wEnd + CUSTOM_HOURS and clears pax');
-  check(lastText(apiLog).includes('4️⃣ လိုက်ပါသူ'), 'PASSENGER stage prompt shown after the end pick');
-  data = kbData();
-  check([1, 2, 3, 4].every((n) => data.includes(`wfa:carpax:${n}`)) && !data.includes('wfa:carsubmit') && !data.some((x) => x.startsWith('wfa:carend:') || x.startsWith('wfa:carquick:')), 'PASSENGER stage shows 1–4 + Undo/Cancel only');
+  check([1, 2, 3, 4].every((n) => data.includes(`wfa:carpax:${n}`)) && !data.includes('wfa:carsubmit') && !data.some((x) => x.startsWith('wfa:carend:') || x.startsWith('wfa:carquick:')), 'PASSENGER stage shows 1–4 + Undo/Cancel only (no END step)');
+  check(data.includes('wfa:carundo') && data.includes('wfa:carcancel'), 'PASSENGER stage keeps Undo + Cancel');
 
   apiLog.length = 0;
   await tap('wfa:carpax:2', 'cb-rs-pax');
@@ -835,7 +827,7 @@ async function returnTripTests() {
   check(d.wPax === 2 && d.passengers === 2, 'PASSENGER pick sets wPax + passengers');
   check(lastText(apiLog).includes('အားလုံးပြည့်ပါပြီ'), 'READY prompt shown after the passenger pick');
   data = kbData();
-  check(data.includes('wfa:carsubmit') && data.includes('wfa:carundo') && data.includes('wfa:carcancel') && !data.some((x) => x.startsWith('wfa:carpax:')), 'READY stage shows Submit + Undo + Cancel only');
+  check(data.includes('wfa:carsubmit') && data.includes('wfa:carundo') && data.includes('wfa:carcancel') && data.includes('wfa:caretaedit') && !data.some((x) => x.startsWith('wfa:carpax:')), 'READY stage shows Submit + change-ETA + Undo/Cancel');
 
   createdRequests.length = 0; submittedIds.length = 0; apiLog.length = 0;
   await tap('wfa:carsubmit', 'cb-rs-submit');
@@ -843,10 +835,10 @@ async function returnTripTests() {
   check(createdRequests[0]?.data?.destination === 'Head Office', 'submitted destination is Head Office');
   check(createdRequests[0]?.data?.pickupLocation === 'Mandalay Site', 'submitted pickup is the prefilled last destination');
   check(createdRequests[0]?.data?.passengers === 2 && createdRequests[0]?.data?.timeSlot === 'CUSTOM_HOURS', 'submitted passengers + CUSTOM_HOURS come from the picks');
-  check(createdRequests[0]?.data?.startDate === parseCarDateStatic(`${pickDay} 09:00`) && createdRequests[0]?.data?.endDate === parseCarDateStatic(`${pickDay} 10:30`), 'submitted startDate/endDate match the chosen slots');
+  check(createdRequests[0]?.data?.startDate === parseCarDateStatic(`${pickDay} 09:00`) && createdRequests[0]?.data?.endDate === parseCarDateStatic(`${pickDay} 11:00`), 'submitted startDate + auto ETA (Start+2h) endDate');
   await svc.handleCarText('/cancel', CHAT);
 
-  // 20e. Undo steps back one stage at a time (READY → PASSENGER → END → START → DATE)
+  // 20e. Undo steps back one stage at a time (READY → PASSENGER → START → DATE)
   await openFullForm();
   await tap('wfa:carback', 'cb-back-undo');
   await tap(`wfa:carday:${pickDay}`, 'cb-ru-day');
@@ -860,19 +852,13 @@ async function returnTripTests() {
   apiLog.length = 0;
   await tap('wfa:carundo', 'cb-ru-2');
   d = svc.getDraft(CHAT) ?? {};
-  check(!!d.wDate && !d.wStart && kbData().some((x) => x.startsWith(`wfa:carquick:${pickDay}|`)) && kbData().includes('wfa:carundo'), 'Undo from END returns to START slots (keeps the date)');
+  check(!!d.wDate && !d.wStart && !d.wEnd && kbData().some((x) => x.startsWith(`wfa:carquick:${pickDay}|`)) && kbData().includes('wfa:carundo'), 'Undo from PASSENGER returns to START slots (date kept, no END step)');
   await tap(`wfa:carquick:${pickDay}|09:00`, 'cb-ru-start2');
-  await tap(`wfa:carend:${pickDay}|10:00`, 'cb-ru-end');
-  apiLog.length = 0;
-  await tap('wfa:carundo', 'cb-ru-3');
-  d = svc.getDraft(CHAT) ?? {};
-  check(!!d.wStart && !d.wEnd && kbData().some((x) => x.startsWith(`wfa:carend:${pickDay}|`)) && kbData().includes('wfa:carundo'), 'Undo from PASSENGER returns to END slots (keeps the start)');
-  await tap(`wfa:carend:${pickDay}|10:00`, 'cb-ru-end2');
   await tap('wfa:carpax:2', 'cb-ru-pax');
   apiLog.length = 0;
   await tap('wfa:carundo', 'cb-ru-4');
   d = svc.getDraft(CHAT) ?? {};
-  check(!!d.wEnd && !d.wPax && kbData().includes('wfa:carpax:1') && kbData().includes('wfa:carpax:2') && kbData().includes('wfa:carundo'), 'Undo from READY returns to PASSENGER buttons (keeps start/end)');
+  check(!!d.wStart && !!d.wEnd && !d.wPax && kbData().includes('wfa:carpax:1') && kbData().includes('wfa:carpax:2') && kbData().includes('wfa:carundo'), 'Undo from READY returns to PASSENGER buttons (keeps start/auto ETA)');
   await svc.handleCarText('/cancel', CHAT);
 
   // 20g. month-first dates (9/29 = Sep 29) — the exact typo from the user screenshot
@@ -1259,14 +1245,18 @@ async function shorthandTests() {
   const sIso = parseCarDateStatic(String(dFix.start));
   check(!!sIso && dFix.wDate === shDay.ymd && dFix.wStart === '15:30', 'shorthand 3:30 PM sets today/15:30 on the wizard');
   check(dFix.pickup === 'Chan Yin Factory', 'pickup from the screenshot lands correctly');
+  check(dFix.wEnd === '17:30' && dFix.end === `${shDay.ymd} 17:30`, 'return auto ETA = Start + 2h capped at 17:30');
   apiLog.length = 0;
-  await tap(`wfa:carend:${shDay.ymd}|16:30`, 'cb-sh-end');
   await tap('wfa:carpax:2', 'cb-sh-pax');
+  const shReady = lastText(apiLog);
+  const shKb = JSON.stringify(apiLog.filter((l) => l.method === 'editMessageText' || l.method === 'sendMessage').map((l) => l.payload?.reply_markup ?? []));
+  check(shReady.includes('5:30 PM') && shKb.includes('wfa:caretaedit'), 'return READY card shows the auto ETA + change button');
   createdRequests.length = 0; submittedIds.length = 0; apiLog.length = 0;
   await tap('wfa:carsubmit', 'cb-sh-4');
   check(createdRequests.length === 1, 'the screenshot flow now SUBMITS through the stages');
   check(!allText(apiLog).includes('endDate must be after startDate'), 'no End<Start rejection anymore');
   check(createdRequests[0]?.data?.pickupLocation === 'Chan Yin Factory', 'pickup from the screenshot lands correctly');
+  check(createdRequests[0]?.data?.endDate === parseCarDateStatic(`${shDay.ymd} 17:30`), 'return submit carries the auto ETA (17:30)');
   await svc.handleCarText('/cancel', CHAT);
 
   // 22f. late-evening full-day start: implicit 17:00 End must never precede Start
@@ -1329,8 +1319,8 @@ async function shorthandTests() {
   await svc.handleCarText('8/12 09:00', CHAT);
   const dRet = svc.getDraft(CHAT);
   check(String(dRet.start).includes('8/12') && dRet.wDate === '2026-12-08' && dRet.wStart === '09:00', 'typed date on a staged return fills Date + Start');
-  check(!dRet.wEnd && !dRet.end, 'typed date leaves END for the user to choose');
-  check(lastText(apiLog).includes('3️⃣ ပြန်ရောက်မည့်အချိန်'), 'typed date moves the return wizard to END stage');
+  check(dRet.wEnd === '11:00' && dRet.end === '2026-12-08 11:00', 'typed date auto-fills End = Start + 2h on return');
+  check(lastText(apiLog).includes('4️⃣ လိုက်ပါသူ') && !lastText(apiLog).includes('3️⃣ ပြန်ရောက်မည့်အချိန်'), 'return skips END stage after typed Start');
   await svc.handleCarText('/cancel', CHAT);
 
   // 22k. the return wizard card names the REAL day on the chosen day
@@ -1346,8 +1336,13 @@ async function shorthandTests() {
   check(!retCard.includes('(ဒီနေ့)'), 'return card does not claim (ဒီနေ့) for a tomorrow start');
   await svc.handleCarText('/cancel', CHAT);
 
-  // 22l. RETURN START/END slots — tomorrow lists 08:15/08:30/08:45 then hourly
-  // to 15:30; END lists 30-min steps after Start up to 17:30; Submit after pax
+  // 22l. RETURN flow skips END: Start → auto ETA (Start+2h, max 17:30) → PASSENGER →
+  // READY (ETA shown + [✏️ ပြောင်းမယ်]) → change ETA → READY again → Submit
+  check(returnAutoEndHhmmStatic('09:00') === '11:00', 'auto ETA: 09:00 → 11:00 (Start + 2h)');
+  check(returnAutoEndHhmmStatic('15:30') === '17:30', 'auto ETA: 15:30 → 17:30 (capped at close)');
+  check(returnAutoEndHhmmStatic('15:45') === '17:15', 'auto ETA: 15:45 → 17:15 (snapped to END grid)');
+  check(returnAutoEndHhmmStatic('17:00') === '17:30', 'auto ETA: 17:00 → 17:30');
+  check(returnAutoEndHhmmStatic('17:15') === null, 'auto ETA: 17:15 → null (no room before 17:30)');
   await openFullForm();
   await tap('wfa:carback', 'cb-rd-0');
   const rdays2 = weekDaysStatic(Date.now());
@@ -1362,17 +1357,41 @@ async function shorthandTests() {
   check(!JSON.stringify(retKbFlat()).includes('wfa:carday:'), 'return: date buttons disappear after a date is picked');
   apiLog.length = 0;
   await tap(`wfa:carquick:${rdays2[1].ymd}|09:00`, 'cb-rd-2');
-  const rdEnd = retKbFlat().filter((b: any) => String(b.callback_data ?? '').startsWith(`wfa:carend:${rdays2[1].ymd}|`));
-  check(rdEnd.length === 17 && rdEnd[0].text.includes('9:30 AM') && rdEnd[rdEnd.length - 1].text.includes('5:30 PM'), 'return END slots: 30-min steps after 09:00 up to 17:30');
-  apiLog.length = 0;
-  await tap(`wfa:carend:${rdays2[1].ymd}|12:00`, 'cb-rd-3');
-  check(JSON.stringify(retKbFlat()).includes('wfa:carpax:2') && !JSON.stringify(retKbFlat()).includes('wfa:carsubmit'), 'return END pick moves to PASSENGER (no Submit yet)');
+  const dRetStart = svc.getDraft(CHAT);
+  check(dRetStart.wStart === '09:00' && dRetStart.wEnd === '11:00' && dRetStart.end === `${rdays2[1].ymd} 11:00`, 'return Start auto-fills End = 11:00');
+  check(!JSON.stringify(retKbFlat()).includes('wfa:carend:'), 'return after Start: no END step buttons');
+  check(JSON.stringify(retKbFlat()).includes('wfa:carpax:2') && !JSON.stringify(retKbFlat()).includes('wfa:carsubmit'), 'return Start moves straight to PASSENGER');
   apiLog.length = 0;
   await tap('wfa:carpax:2', 'cb-rd-4');
-  check(JSON.stringify(retKbFlat()).includes('wfa:carsubmit'), 'return PASSENGER pick shows Submit');
+  const rdReadyText = lastText(apiLog);
+  check(JSON.stringify(retKbFlat()).includes('wfa:carsubmit') && JSON.stringify(retKbFlat()).includes('wfa:caretaedit'), 'return READY shows Submit + change-ETA button');
+  check(rdReadyText.includes('11:00 AM') && rdReadyText.includes('ပြန်ရောက်မည့်အချိန်'), 'return READY card shows the auto ETA');
+  apiLog.length = 0;
+  await tap('wfa:caretaedit', 'cb-rd-edit');
+  const rdEnd = retKbFlat().filter((b: any) => String(b.callback_data ?? '').startsWith(`wfa:carend:${rdays2[1].ymd}|`));
+  check(rdEnd.length === 17 && rdEnd[0].text.includes('9:30 AM') && rdEnd[rdEnd.length - 1].text.includes('5:30 PM'), 'change-ETA lists 30-min slots after Start up to 17:30');
+  check(rdEnd.some((b: any) => b.text.includes('11:00 AM ✓')), 'change-ETA marks the current ETA');
+  apiLog.length = 0;
+  await tap(`wfa:carend:${rdays2[1].ymd}|12:00`, 'cb-rd-3');
+  const dRetEdited = svc.getDraft(CHAT);
+  check(dRetEdited.wEnd === '12:00' && dRetEdited.end === `${rdays2[1].ymd} 12:00` && dRetEdited.wPax === 2, 'changed ETA saved and pax kept');
+  check(JSON.stringify(retKbFlat()).includes('wfa:carsubmit') && lastText(apiLog).includes('12:00 PM'), 'after change-ETA the card returns to READY with the new ETA');
+  // Undo on the return READY → PASSENGER; Undo on PASSENGER → START (date kept)
+  apiLog.length = 0;
+  await tap('wfa:carundo', 'cb-rd-undo-1');
+  check(!svc.getDraft(CHAT).wPax && JSON.stringify(retKbFlat()).includes('wfa:carpax:2'), 'return READY undo → PASSENGER');
+  apiLog.length = 0;
+  await tap('wfa:carundo', 'cb-rd-undo-2');
+  check(!svc.getDraft(CHAT).wStart && !!svc.getDraft(CHAT).wDate && retKbFlat().some((b: any) => String(b.callback_data ?? '').startsWith(`wfa:carquick:${rdays2[1].ymd}|`)), 'return PASSENGER undo → START (date kept, no END)');
+  apiLog.length = 0;
+  await tap(`wfa:carquick:${rdays2[1].ymd}|09:00`, 'cb-rd-2b');
+  await tap('wfa:carpax:2', 'cb-rd-4b');
+  apiLog.length = 0;
+  await tap('wfa:caretaedit', 'cb-rd-edit-2');
+  await tap(`wfa:carend:${rdays2[1].ymd}|12:00`, 'cb-rd-3b');
   createdRequests.length = 0; submittedIds.length = 0; apiLog.length = 0;
   await tap('wfa:carsubmit', 'cb-rd-5');
-  check(createdRequests.length === 1 && createdRequests[0]?.data?.startDate === parseCarDateStatic(`${rdays2[1].ymd} 09:00`) && createdRequests[0]?.data?.endDate === parseCarDateStatic(`${rdays2[1].ymd} 12:00`), 'staged return submits the chosen day/start/end');
+  check(createdRequests.length === 1 && createdRequests[0]?.data?.startDate === parseCarDateStatic(`${rdays2[1].ymd} 09:00`) && createdRequests[0]?.data?.endDate === parseCarDateStatic(`${rdays2[1].ymd} 12:00`), 'staged return submits auto ETA (or the changed ETA)');
   await svc.handleCarText('/cancel', CHAT);
 
   console.log(`\n${checks} checks, ${failures.length} failed`);

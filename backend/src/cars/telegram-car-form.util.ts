@@ -57,6 +57,22 @@ import { DEFAULT_DRIVER_TEMPLATES, DriverTemplates } from '../settings/driver-te
     return out;
   }
 
+  /** Return-trip auto ETA: Start + 2h, capped at the 17:30 office close and
+   *  snapped DOWN to the 30-min grid the END buttons show (Start+30, +60 …).
+   *  Null when no grid slot fits (Start ≥ 17:00). */
+  export function returnAutoEndHhmmStatic(startHhmm: string): string | null {
+    const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(startHhmm ?? '').trim());
+    if (!m) return null;
+    const startMin = Number(m[1]) * 60 + Number(m[2]);
+    const capMin = 17 * 60 + 30;
+    const capped = Math.min(startMin + 120, capMin);
+    const steps = Math.floor((capped - startMin) / 30);
+    if (steps < 1) return null;
+    const endMin = startMin + steps * 30;
+    const p2 = (n: number) => String(n).padStart(2, '0');
+    return `${p2(Math.floor(endMin / 60))}:${p2(endMin % 60)}`;
+  }
+
   export function weekDaysStatic(nowMs: number, tpl: DriverTemplates = DEFAULT_DRIVER_TEMPLATES): { ymd: string; short: string; text: string }[] {
     const p2 = (n: number) => String(n).padStart(2, '0');
     const wk = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
