@@ -426,7 +426,8 @@ model TelegramCarFormCard {
 | Staging / LAN bot manual test (`:8030`) | ✅ Passed | Live bot E2E 65/65 checks (2026-12-28); first run 63/65 → `flowType` bug fix `ae09444` + test assertion fixes → 65/65 |
 | Fix deploy (`abe0878`) | ✅ Passed | `deploy-testing.sh` exit 0; backend and frontend `BUILD_COMMIT = abe0878`; health 200; 0 ERROR/FAIL in logs |
 | Fix checks (`ae09444`) | ✅ Passed | `tsc --noEmit` exit 0; `telegram-car-request` 286 checks, 0 failed; `deploy-testing.sh` gates passed |
-| Fix checks (`abe0878`) | ✅ Passed | `tsc --noEmit` exit 0; `telegram-car-request` 290 checks, 0 failed; `deploy-testing.sh` gates passed; live bot E2E not re-run |
+| Fix checks (`abe0878`) | ✅ Passed | `tsc --noEmit` exit 0; `telegram-car-request` 290 checks, 0 failed; `deploy-testing.sh` gates passed; full E2E not re-run; return-flow live bot check below |
+| Live bot return-flow check (`abe0878`) | ✅ Passed | Testing `:8030`, chat 1501493695 (2026-12-29), 16/16 checks: `/car` chooser → `wfa:carback` return card (7 day buttons, no Undo) → pick `Mon 4/1` (date buttons = 0, `↩️ Undo` shown, card text shows picked day, toast `ရက်: Mon 4/1`) → `wfa:carundo` (7 day buttons restored, Undo hidden, card text keeps picked day, toast). Cleanup: bot message deleted (`deleteMessage`), 1 card row + 2 inbound text rows deleted; chat row counts back to 6 / 129 |
 | Production verification | ✅ Passed | Production `:80` deployed at `78c2d30`, then `abe0878`; backend and frontend `BUILD_COMMIT = abe0878`; health 200; verification gates passed |
 
 ### 11.4 Production / Environment Status
@@ -438,7 +439,7 @@ model TelegramCarFormCard {
 | Migration dry-run | ✅ Passed — scratch DB `wizard_dryrun` in `ams-db-1`: migration created table + 3 indexes; scratch DB dropped. Production DB not touched by dry-run. |
 | Deployment command | `78c2d30`: `ROLLBACK_COMMIT=ef468e2 bash scripts/server/deploy-prod.sh` → exit 0. `abe0878`: `ROLLBACK_COMMIT=78c2d30 NO_PULL=1 bash scripts/server/deploy-prod.sh` → exit 0. Rollback A not needed. |
 | Legacy cron | **Not touched.** Backup scheduler and existing crons unchanged. |
-| Testing environment (`:8030`) | Deployed at `abe0878` (`bccc833` deploy, `flowType` fix `ae09444`, return-flow fix `abe0878`). Backend and frontend `BUILD_COMMIT = abe0878`; health 200; 0 ERROR/FAIL in logs. Live bot E2E 65/65 checks passed at `ae09444`; return-flow fix checked by unit tests only. Test DB settings restored; E2E rows/messages cleaned. |
+| Testing environment (`:8030`) | Deployed at `abe0878` (`bccc833` deploy, `flowType` fix `ae09444`, return-flow fix `abe0878`). Backend and frontend `BUILD_COMMIT = abe0878`; health 200; 0 ERROR/FAIL in logs. Live bot E2E 65/65 checks passed at `ae09444`; return-flow fix verified by live bot check 16/16 at `abe0878` (2026-12-29); its card/inbound rows and bot message cleaned. Test DB settings restored. |
 | Database migration | `20261228120000_telegram_car_form_cards` applied on BOTH DBs: testing DB and production DB (`2026-12-28 13:11 UTC`); 170 migrations, schema up to date, table `telegram_car_form_cards` exists. |
 | Server repo | Production deployed from `abe0878` (`origin/main = abe0878`). `main` HEAD = `origin/main` = `abe0878`; this docs commit ကို `abe0878` ပေါ် ထပ်ပေါင်းပြီး push မည်. Pre-existing untracked files မထိ။ |
 | Deploy this turn | `abe0878` return-flow fix — Testing `:8030` (`deploy-testing.sh`) နှင့် Production `:80` (`deploy-prod.sh`, backup အသစ်, rollback target `78c2d30`) deploy + verification; legacy cron မထိ။ |
