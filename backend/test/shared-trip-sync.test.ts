@@ -193,7 +193,17 @@ function groupRequesterEtaHarness() {
   const prisma: any = {
     carAssignment: {
       findUnique: async (args: any) => rows[args?.where?.requestId === 'rA' ? 'aA' : 'aB'] ?? null,
-      findMany: async (args: any) => (args?.where?.request?.carRequest?.sharedTripId === GROUP ? Object.values(rows) : []),
+      findMany: async (args: any) => {
+        if (args?.where?.request?.carRequest?.sharedTripId === GROUP) return Object.values(rows);
+        // B-C4 clash preview sees the shared partner on the same vehicle/driver
+        if (args?.where?.vehicleId || args?.where?.id?.not) {
+          return [{
+            id: 'aB', estimatedReturnAt: null, requesterDelayUntil: null,
+            request: { docNumber: docs.B.docNumber, status: 'IN_PROGRESS', carRequest: docs.B.carRequest },
+          }];
+        }
+        return [];
+      },
       update: async (args: any) => {
         updates.push(args);
         const row = Object.values(rows).find((r) => r.id === args.where.id || r.requestId === args.where.requestId);
@@ -222,7 +232,7 @@ function groupRequesterEtaHarness() {
   svc.repaintDriverCards = async (id: string) => { repaints.push(id); return undefined; };
   svc.mirrorToUser = async (userId: string, title: string, body: string, link: string, type: string) => mirrorToUser.push({ userId, title, body, link, type });
   const mirrorToUser = mirrored;
-  svc.windowConflictRef = { checkWindowConflicts: async () => ({ conflicts: [] }) };
+  svc.windowConflictRef = { checkWindowConflicts: async () => ({ conflicts: [{ requestId: 'rB', request: { docNumber: docs.B.docNumber } }] }) };
   return { svc, rows, calls, updates, audits, created, mirrored, repaints };
 }
 

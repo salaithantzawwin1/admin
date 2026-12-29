@@ -7940,7 +7940,8 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const previous = a.estimatedReturnAt ? new Date(a.estimatedReturnAt) : null;
     // Shared trip: the return time is one physical fact; use the latest ETA
     // already recorded on any active member as the forward-only base.
-    const sharedMembers = (a.carRequest as any)?.sharedTripId
+    const sharedGroup = (a.carRequest as any)?.sharedTripId ?? null;
+    const sharedMembers = sharedGroup
       ? await this.sharedGroupAssignmentsFor(a as any)
       : [];
     const sharedEtas = sharedMembers
@@ -7993,13 +7994,15 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
               select: {
                 status: true,
                 docNumber: true,
-                carRequest: { select: { startDate: true, endDate: true } },
+                carRequest: { select: { startDate: true, endDate: true, sharedTripId: true } },
               },
             },
           },
         })
         .catch(() => [] as any[]);
       for (const c of others) {
+        // shared-trip partners are ONE physical ride, not a rival next trip
+        if (sharedGroup && c.request?.carRequest?.sharedTripId === sharedGroup) continue;
         const win = carBookingWindow(c);
         if (win && win.start < eta && win.end > now) {
           nextClash = c.request?.docNumber ?? 'the next trip';
@@ -8016,9 +8019,18 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         .then((r) => r?.conflicts ?? [])
         .catch(() => [] as any[]);
       const ownDoc = a.request.docNumber;
+      const groupDocs = new Set<string>([
+        ownDoc,
+        ...sharedMembers.map((m: any) => m?.request?.docNumber).filter(Boolean),
+      ]);
+      const groupReqIds = new Set<string>([
+        a.request.id,
+        a.requestId,
+        ...sharedMembers.map((m: any) => m?.request?.id ?? m?.requestId).filter(Boolean),
+      ]);
       for (const c of conflicts) {
         const doc = c?.request?.docNumber ?? c?.requestId ?? null;
-        if (!doc || doc === ownDoc || String(c?.requestId ?? '').startsWith('BLOCKED')) continue;
+        if (!doc || doc === ownDoc || groupDocs.has(String(doc)) || (c?.requestId && groupReqIds.has(String(c.requestId))) || String(c?.requestId ?? '').startsWith('BLOCKED')) continue;
         nextClash = nextClash ?? String(doc);
         break;
       }
