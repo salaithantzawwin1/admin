@@ -1,6 +1,6 @@
 # Meeting Room Telegram Lifecycle + Room Status Fix Plan
 
-**Status:** ✅ Root-cause fix + Telegram lifecycle (approval wait message, 15-min reminder with retry on send failure, Extend Time Card, End Meeting, participant Join/Busy RSVP, RSVP Join/Busy/Pending summary to requester/admin, calendar attendee names + RSVP counts) implemented, unit-tested, live-verified (browser + test Telegram chat), reviewed and trimmed, and deployed on Testing `:8030` (build `252ff7d`). Production `:80` untouched.
+**Status:** ✅ Root-cause fix + Telegram lifecycle (approval wait message, 15-min reminder with retry on send failure, Extend Time Card, End Meeting, participant Join/Busy RSVP, RSVP Join/Busy/Pending summary to requester/admin, calendar attendee names + RSVP counts) implemented, unit-tested, live-verified (browser + test Telegram chat), reviewed and trimmed, and deployed on Testing `:8030` (build `252ff7d`) and Production `:80` (build `331971b`, 2026-12-29).
 **Date:** 2026-12-29
 **Scope:** Meeting Room request lifecycle (Requester → Administration Approved → Assigned Room → Reminder 15 min before End → Extend / End Meeting) နှင့် Room Status (BOOKED → IN_USE) bug fix။
 **Unchanged:** Production `:80` ကို ဤအဆင့်တွင် မထိပါ။ လက်ရှိ `/meeting` form, Web Meeting Room UI, `mtgend` End Meeting flow ကို ဆက်သုံးသည်။
@@ -262,3 +262,13 @@
 - **Production `:80`:** untouched — `/api/build` backend `d69291f`; `dist` has no `meetRsvpSummaryBody`.
 - **Fresh-eyes review & trim (`252ff7d`):** RSVP summary is fully best-effort inside its try/catch (counts query moved inside), removed unused `counts` return value and permission `typeof` guard, simplified the calendar RSVP count helper, and removed a redundant catch assignment. Re-deployed Testing `252ff7d` via `ROLLBACK_COMMIT=737e06e NO_PULL=1 bash scripts/server/deploy-testing.sh > /tmp/test-deploy-252ff7d.log 2>&1` → exit 0, gate 164/164; lifecycle 17/17, wiring 28/28, backend/frontend `tsc --noEmit` PASS; live Telegram E2E 32/32 PASS; browser check 10/10 PASS; fixtures/messages cleaned, DB baseline restored. Production `:80` unchanged (`d69291f`, no `meetRsvpSummaryBody`).
 - **Rollback (Testing):** `ROLLBACK_COMMIT=230d386 NO_PULL=1 bash scripts/server/deploy-testing.sh` (previous Testing build `230d386`, earlier `f62e1e7`)။
+
+### 11.1 Production `:80` Deploy Record — 2026-12-29
+
+- **Pre-deploy Production build:** `d69291f` (recorded before pull/build/restart); Development/Testing `:8030` stays `252ff7d`။
+- **Backups (fresh, before deploy):** `backups/ams-prod_2026-12-29_074349.sql.gz` (112 tables, 1.3M, `gzip -t` OK) နှင့် `backups/ams-uploads_2026-12-29_074350.tgz` (380 files, 51M, `tar -tzf` OK) — `bash scripts/server/backup-db.sh` နှင့် `bash scripts/server/backup-uploads.sh` (both exit 0)။
+- **Deploy command:** `cd /opt/admin && ROLLBACK_COMMIT=d69291f NO_PULL=1 bash scripts/server/deploy-prod.sh > /tmp/prod-deploy-331971b.log 2>&1` → exit 0; checkout/images `331971b` (includes trim `252ff7d` + docs `331971b`); log `/tmp/prod-deploy-331971b.log`။
+- **Gate / verification:** night gate 164/164 suites PASS; uploads volume guard OK; health `env=production`, `db=up`, uploads ok (380 files); build provenance checkout/backend/frontend `331971b`; odoStatus parity PASS; SSE auth gate PASS; UI `:80` HTTP 200။
+- **Migrations (auto on boot):** `20261229120000_meeting_room_booked_status` → enum `MeetingRoomStatus` has `BOOKED`; `20261229130000_meeting_room_telegram_lifecycle` → columns `endReminderFor`, `rsvp`, `rsvpAt` present။
+- **Artifact check:** Production backend `dist` has `meetRsvpSummaryBody` + `mtgx:` callbacks; Production frontend `Settings-BYQPxXpd.js` has new Settings fields; backend logs show clean start, no errors။
+- **Rollback A (ready, not needed):** `cd /opt/admin && git checkout d69291f && git rev-parse HEAD && ROLLBACK_COMMIT=d69291f NO_PULL=1 bash scripts/server/deploy-prod.sh` → verify health/build `d69291f`/UI/SSE → `git checkout main`။ Database ကို မပြန်ယူပါ — ဤ migration များသည် additive (enum value + nullable columns) ဖြစ်၍ old code `d69291f` သည် new schema ပေါ်တွင် ဆက်အလုပ်လုပ်နိုင်သည်။ Data ပျက်စီးမှသာ `bash scripts/server/restore-db.sh` ဖြင့် `backups/ams-prod_2026-12-29_074349.sql.gz` restore လုပ်ပြီး uploads backup ကို လိုအပ်သလို ပြန်တင်ပါ။
