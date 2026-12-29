@@ -774,3 +774,50 @@ git checkout main
 ```
   DB restore ကို လိုအပ်မှသာ backup `ams-prod_2026-12-29_045710.sql.gz` / uploads `ams-uploads_2026-12-29_045710.tgz` မှ ပြန်သုံးမည်။
 - **Production live Telegram check:** မလုပ်ထားပါ (Testing `:8030` live check 13/13 ဖြင့် အတည်ပြုထားပြီး; Production တွင် deploy verification များသာ စစ်သည်)။
+
+---
+
+## 12.8 Follow-up အကြံပြုချက် (2026-12-29) — ရုံးချုပ်ပြန် wizard: Auto Pickup အသတိပေးစာသား (Reminder)
+
+**Status:** အကြံဉာဏ်သာ — code မပြောင်းရသေးပါ (Not started)။
+**အခြေအနေ:** Requester က ရုံးချုပ်ပြန် wizard ဖွင့်လျှင် Pickup ကို အရင် Trip မှ အလိုအလျောက် ဖြည့်ပေးထားသည်။ ဥပမာ card တွင် `✅ တက်မည့်နေရာ (Pickup): LIVE TEST Trip B` ဟု ပေါ်နေသည်။ ၎င်းသည် ယခု ခရီးစဉ်အတွက် မဟုတ်ဘဲ Requester ၏ **နောက်ဆုံး သွားခဲ့သော ခရီးစဉ် (APPROVED / IN_PROGRESS / COMPLETED) ၏ destination** ဖြစ်သည်။
+
+### 12.8.1 Code-checked အခြေအနေ
+
+- `prefillReturnTrip()` (`backend/src/cars/telegram-car-actions.service.ts`) သည် `requestDocument` ထဲမှ ကိုယ်ပိုင် `CAR_REQUEST` အနက်မှ `orderBy createdAt desc` ပထမဆုံး (APPROVED / IN_PROGRESS / COMPLETED) ၏ `carRequest.destination` ကို ယူသည်။ `Head Office` မဟုတ်လျှင် `draft.pickup = lastDest` နှင့် `draft.notes = "ရုံးချုပ်ပြန် — {lastDest} မှ ပြန်တက်ရန်"` ကို ထည့်သည်။
+- Requester သည် ထိုနောက်ပိုင်း အခြားနေရာသို့ သွားခဲ့လျှင် သို့မဟုတ် အရင် Trip ကို ပြန်မသုံးလိုလျှင် Pickup/နေရာ ဟောင်း ကျန်နေမည်။ လက်ရှိ card က Pickup ကို `✅` ဖြင့် ပြထားသဖြင့် "အသင့်ဖြစ်ပြီး၊ မှန်သည်" ဟု ထင်ရသည်။
+- Pickup ပြောင်းလိုပါက `Pickup: နေရာအသစ်` ဟု ရိုက်ပို့နိုင်ပြီး လက်ရှိ `applyReturnPickup()` က Pickup နှင့် မှတ်ချက်ကို sync လုပ်ပေးသည်။ သို့သော် ပြောင်းရမည်ဟု သတိမပေးထားပါ။
+
+### 12.8.2 အကြံပြုချက် — Auto Pickup Reminder
+
+- Auto ဖြည့်ထားသော Pickup ရှိလျှင် return wizard card ရှိ Pickup လိုင်းအောက်တွင် သတိပေးစာသားတစ်လိုင်း ထည့်ပါ —
+
+```
+⚠️ အရင် Trip ("{last}") မှ အလိုအလျောက် ထည့်ထားသည်။
+ပြန်တက်မည့်နေရာ ပြောင်းရင် "Pickup: နေရာအသစ်" ဟု ရိုက်ပြောင်းပါ။
+```
+
+- စာသားကို မလိုအပ်လျှင် ခဏဖျောက်နိုင်ရန် ခလုတ်မထည့်ဘဲ စာသားလိုင်းသာ ထားရန် အကြံပြုသည် (card မရှုပ်စေရန်)။
+- Requester က Pickup ကို ကိုယ်တိုင် ပြင်ပြီးလျှင် (သို့) ဖျက်လျှင် သတိပေးစာသား ပျောက်သွားမည်။ ပြန်ပြင်ထားကြောင်း အတိုချုပ် ပြချင်လျှင် `✅ Pickup ကို ကိုယ်တိုင် ပြင်ထားသည်` ဟု ပြနိုင်သည် (optional)။
+- အရင် Trip မရှိ၍ Pickup auto မဖြည့်ထားလျှင် သတိပေးစာသား မပြပါ (လက်ရှိ `carCardPickupAsk` သာ)။
+- Reminder သည် card ၏ DATE / START / PASSENGER / READY အဆင့်အားလုံးတွင် ပြမည် (Pickup လိုင်းသည် အဆင့်အားလုံးတွင် ပါပြီးသား)။ READY မှာ အထူးသတိထားစေရန် စာသားတူတူပင် ပြန်ပြမည်။
+- New Car Request wizard တွင် မပြပါ (returnTrip === 1 အတွက်သာ)။
+
+### 12.8.3 အကောင်အထည်ဖော်ရန် အကြမ်း (ခွင့်ပြုမှ လုပ်ရန်)
+
+| File | ပြောင်းလဲမှု |
+|---|---|
+| `backend/src/cars/telegram-car-actions.service.ts` | `prefillReturnTrip()` တွင် Pickup auto ဖြည့်စဉ် `draft.pickupAuto = 1` (နှင့် `draft.pickupAutoFrom = lastDest`) သတ်မှတ်; `applyReturnPickup()` တွင် user ပြင်လျှင်/ဖျက်လျှင် flag ရှင်း; `renderWizardCard()` တွင် `returnTrip === 1 && pickupAuto === 1` ဖြစ်လျှင် `carReturnPickupAutoNote` လိုင်း ထည့် |
+| `backend/src/settings/driver-templates.ts` | key အသစ် `carReturnPickupAutoNote` (default: `⚠️ အရင် Trip ("{last}") မှ အလိုအလျောက် ထည့်ထားသည်။ ပြန်တက်မည့်နေရာ ပြောင်းရင် "Pickup: နေရာအသစ်" ဟု ရိုက်ပြောင်းပါ။`) |
+| `backend/src/settings/settings.controller.ts` | `DriverTemplatesDto.carReturnPickupAutoNote` |
+| `frontend/src/pages/Settings.tsx` | Driver Messages list — field အသစ် |
+| `backend/test/telegram-car-request.test.ts` | auto pickup → reminder ပေါ်; `Pickup:` ပြင်ပြီးနောက် reminder ပျောက်; အရင် Trip မရှိလျှင် reminder မပြ; New wizard တွင် မပြ |
+
+- Template tests (wiring/messages/history) key အသစ်အတွက် update; `tsc --noEmit`။
+- Testing `:8030` တွင်သာ live check လုပ်ပြီး Production ကို သီးခြား ခွင့်ပြုချက်ရမှ deploy လုပ်မည်။
+- Rollback: schema/migration မလို; template key အသစ်သာ။
+
+### 12.8.4 တန်ဖိုး / ဦးစားပေး
+
+- **တန်ဖိုး မြင့် (အလွယ်တကူ လုပ်နိုင်):** Pickup မှားသော ခရီးစဉ်များ လျော့မည်; အထူးသဖြင့် Requester က နေရာများစွာ သွားခဲ့ပြီး နောက်ဆုံး Trip က ဟောင်းနေချိန်တွင် အထောက်အကူရမည်။
+- **အလုပ် အနည်းငယ်သာ:** string flag ၂ ခု + template key ၁ ခု + render လိုင်း ၁ လိုင်း + tests။ Migration မလို။
