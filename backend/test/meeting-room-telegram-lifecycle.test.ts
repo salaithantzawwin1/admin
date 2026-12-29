@@ -408,7 +408,8 @@ async function main() {
   });
 
   await test('calendar UI renders attendee names and BOOKED status', async () => {
-    const file = path.resolve(process.cwd(), '..', 'frontend', 'src', 'components', 'MeetingMonthCalendar.tsx');
+    const feSrc = process.env.FE_SRC || path.join(__dirname, '..', '..', 'frontend', 'src');
+    const file = path.join(feSrc, 'components', 'MeetingMonthCalendar.tsx');
     const src = fs.readFileSync(file, 'utf8');
     assert.ok(src.includes('attendeeNames'), 'attendeeNames field');
     assert.ok(src.includes('attendeeLabels'), 'names helper rendered');
