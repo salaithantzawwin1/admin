@@ -17,7 +17,7 @@ Copy this section into the approval record, or complete it here and commit the c
 | Plan / runbook | `docs/CAR_TRIP_CHANGE_LOGIC_ANALYSIS_AND_PLAN.md` §24.8; this file |
 | Requested correction | Backfill real shared Depart/Back/Release timestamps on `CAR-202612-0102` assignment, mark 0102 request `COMPLETED`, keep 0102 leg/trip `COMPLETED` and odometer unchanged, release driver to `AVAILABLE`, add one audit row `CAR_TRIP_DATA_CORRECTION` |
 | Risk level | Medium (direct Production DB data update; reversible by SQL rollback from backup) |
-| Current status | **EXECUTED — CORRECTION COMMITTED 2026-12-29 12:18:48Z; POSTCHECK PASS; ROLLBACK NOT USED; reminder quiet-cycle watch pending** |
+| Current status | **EXECUTED — CORRECTION COMMITTED 2026-12-29 12:18:48Z; POSTCHECK PASS; ROLLBACK NOT USED; reminder quiet-cycle watch PASS 2026-12-29 12:30:23Z** |
 | Decision | ☑ APPROVE  ☐ REJECT |
 | Approver name / title | User (Freebuff chat approval) |
 | Approval date/time (UTC / Yangon) | 2026-12-29 12:18Z / 2026-12-29 18:48 Yangon |
@@ -37,7 +37,7 @@ Copy this section into the approval record, or complete it here and commit the c
 | Precondition result | ☑ PASS  ☐ FAIL |
 | Apply result | ☑ COMMITTED  ☐ ABORTED (rows updated: assignment 1, leg 1, request 1, driver 1, audit 1) |
 | Postcheck result | ☑ PASS  ☐ FAIL (0101/0102 both `COMPLETED`, identical depart/back/release, leg/trip `COMPLETED`, driver/vehicle `AVAILABLE`, vehicle 235930, group open assignments 0) |
-| Reminder/overdue quiet check (time/result) | Immediate read-only smoke 2026-12-29 12:19:08Z: 0 notifications for 0101/0102 after correction audit `12:18:48.167`; correction audit count 1; build `4b8418a`, health 200. Full >=15 minute reminder/overdue cycle not yet observed — pending follow-up. |
+| Reminder/overdue quiet check (time/result) | PASS — read-only check after the 19:00 Yangon / 12:30:23Z reminder tick: backend log shows `ending-soon nudge sent for 1 assignment(s)` (other assignment), 0 notifications for 0101/0102 and 0 new notifications overall after correction audit `12:18:48.167`; only 0102 audit row after correction is `CAR_TRIP_DATA_CORRECTION`; no CAR-202612-0102 entry in reminder logs; 0102 still `COMPLETED`, driver `AVAILABLE`, build `4b8418a`, health 200. |
 | Rollback used? | ☑ No  ☐ Yes (fill section 4) |
 
 ### 1.1 Change scope and fixed IDs
