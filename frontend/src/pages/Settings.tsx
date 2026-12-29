@@ -1396,6 +1396,7 @@ function AdminSettingsPage() {
         ] },
         { sub: 'Form cards', fields: [
           ['carCardTitle', 'Card title', 1],
+          ['carReturnWizardTitle', 'Return wizard card title', 1],
           ['carCardDestinationSet', 'Destination set (uses {destination})', 1],
           ['carCardDestinationAsk', 'Destination ask', 2],
           ['carCardPickupSet', 'Pickup set (uses {pickup})', 1],

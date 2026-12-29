@@ -1471,11 +1471,15 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     const empty = v === '' || v === '-' || v === '/skip';
     switch (key) {
       case 'destination':
-      case 'pickup':
       case 'purpose':
       case 'notes':
         if (empty) delete draft[key];
         else draft[key] = v;
+        break;
+      case 'pickup':
+        if (draft.returnTrip === 1) this.applyReturnPickup(draft, empty ? '' : v);
+        else if (empty) delete draft.pickup;
+        else draft.pickup = v;
         break;
       case 'start':
       case 'end': {
@@ -1556,9 +1560,9 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     }
     if (lastDest && lastDest.trim() && lastDest.trim().toLowerCase() !== 'head office') {
       draft.pickup = lastDest.trim();
-      draft.notes = `Return trip — pickup from ${lastDest.trim()}`;
+      draft.notes = TelegramCarActionsService.returnTripNote(lastDest.trim());
     } else {
-      draft.notes = 'Return trip to Head Office';
+      draft.notes = TelegramCarActionsService.returnTripNote();
     }
   }
 
@@ -1578,10 +1582,18 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     }
   }
 
-  /** Set the fetch-place on a return draft and keep the admin note in step. */
+  /** Burmese admin note for a return-trip draft, kept in step with the pickup. */
+  private static returnTripNote(pickup?: string): string {
+    const place = (pickup ?? '').trim();
+    return place ? `ရုံးချုပ်ပြန် — ${place} မှ ပြန်တက်ရန်` : 'ရုံးချုပ်ပြန်';
+  }
+
+  /** Set or clear the fetch-place on a return draft and keep the admin note in step. */
   private applyReturnPickup(draft: Record<string, unknown>, pickup: string): void {
-    draft.pickup = pickup.trim();
-    if (draft.returnTrip === 1) draft.notes = `Return trip — pickup from ${String(draft.pickup)}`;
+    const place = pickup.trim();
+    if (place) draft.pickup = place;
+    else delete draft.pickup;
+    if (draft.returnTrip === 1) draft.notes = TelegramCarActionsService.returnTripNote(place);
   }
 
   /** [🆕 အသစ်တောင်းခံမယ်] (chooser / return mini-card) — open the FULL /car form
@@ -2076,7 +2088,7 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     const tpl = this.tplCache;
     const step = TelegramCarActionsService.wizardStepStatic(draft);
     const lines = [
-      tpl.carCardTitle,
+      draft.returnTrip === 1 ? tpl.carReturnWizardTitle : tpl.carCardTitle,
       '────────────────',
       draft.destination
         ? fillTemplate(tpl.carCardDestinationSet, { destination: escapeHtml(String(draft.destination)) })

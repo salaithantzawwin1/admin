@@ -386,6 +386,7 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) carWarnPastTime?: string;
   @IsOptional() @IsString() @MaxLength(2000) carWarnAfterClose?: string;
   @IsOptional() @IsString() @MaxLength(2000) carCardTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carReturnWizardTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) carCardDestinationSet?: string;
   @IsOptional() @IsString() @MaxLength(2000) carCardDestinationAsk?: string;
   @IsOptional() @IsString() @MaxLength(2000) carCardPickupSet?: string;

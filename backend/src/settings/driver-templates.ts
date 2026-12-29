@@ -388,6 +388,7 @@ export interface DriverTemplates {
   carWarnPastTime: string;
   carWarnAfterClose: string;
   carCardTitle: string;
+  carReturnWizardTitle: string;
   carCardDestinationSet: string;
   carCardDestinationAsk: string;
   carCardPickupSet: string;
@@ -1328,6 +1329,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   carWarnPastTime: "⚠️ ကုန်သွားတဲ့အချိန်ဖြစ်နေပါသည် — လက်ရှိအချိန်နောက်ပိုင်း ရွေးပါ",
   carWarnAfterClose: "⚠️ ၁၇:၃၀ ကျော်အချိန်ဖြစ်နေပါသည် — ရုံးချိန် ကုန်ပါပြီ",
   carCardTitle: "🚗 <b>ကားတောင်းခံမှု — New car request</b>",
+  carReturnWizardTitle: "🚗 <b>ရုံးချုပ်ပြန် — Return to Head Office</b>",
   carCardDestinationSet: "✅ သွားမယ့်နေရာ: {destination}",
   carCardDestinationAsk: "1️⃣ သွားမယ့်နေရာ — ဒီ chat မှာ ရေးပါ (ဥပမာ မန္တလေး)",
   carCardPickupSet: "✅ တက်မည့်နေရာ (Pickup): {pickup}",

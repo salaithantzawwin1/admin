@@ -759,7 +759,8 @@ async function returnTripTests() {
   const dBack = svc.getDraft(CHAT) ?? {};
   check(dBack.destination === 'Head Office', 'carback button fills Destination = Head Office');
   check(dBack.pickup === 'Mandalay Site', 'pickup prefilled from the last trip destination');
-  check(String(dBack.notes ?? '').includes('Return trip'), 'notes explain the auto-pickup');
+  check(dBack.notes === 'ရုံးချုပ်ပြန် — Mandalay Site မှ ပြန်တက်ရန်', 'notes explain the auto-pickup in Burmese');
+  check(lastText(apiLog).includes('ရုံးချုပ်ပြန် — Return to Head Office'), 'return wizard card uses the return title');
   check(dBack.isWizard === 1 && dBack.returnTrip === 1, 'carback opens the staged wizard with returnTrip=1');
   check(!dBack.wDate && !dBack.wStart && !dBack.wEnd && !dBack.wPax, 'return wizard starts at DATE (no wizard picks yet)');
   check(!dBack.start && !dBack.end && !dBack.passengers && !dBack.slot, 'return wizard has no auto Start/End/Passenger/slot defaults');
@@ -770,6 +771,17 @@ async function returnTripTests() {
   check(dBackData.filter((x) => x.startsWith('wfa:carday:')).length >= 5, 'DATE stage shows the available day buttons');
   check(dBackData.includes('wfa:carcancel') && !dBackData.some((x) => x.startsWith('wfa:carquick:') || x.startsWith('wfa:carend:') || x.startsWith('wfa:carpax:')), 'DATE stage shows only Day + Cancel (no Start/End/Pax)');
   check(!dBackData.includes('wfa:carsubmit') && !dBackData.includes('wfa:carundo') && !dBackData.includes('wfa:carnew'), 'DATE stage hides Submit / Undo / carnew');
+
+  // 20a2. labelled pickup: input updates Pickup and keeps the Burmese note in sync
+  apiLog.length = 0;
+  await svc.handleCarText('pickup: KBZ 7 Mile', CHAT);
+  const dPick = svc.getDraft(CHAT) ?? {};
+  check(dPick.pickup === 'KBZ 7 Mile', 'labelled pickup: updates the prefilled pickup');
+  check(dPick.notes === 'ရုံးချုပ်ပြန် — KBZ 7 Mile မှ ပြန်တက်ရန်', 'labelled pickup: syncs the Burmese note');
+  check(lastText(apiLog).includes('KBZ 7 Mile မှ ပြန်တက်ရန်'), 'card shows the synced Burmese note after labelled pickup');
+  await svc.handleCarText('pickup: /skip', CHAT);
+  const dClear = svc.getDraft(CHAT) ?? {};
+  check(!dClear.pickup && dClear.notes === 'ရုံးချုပ်ပြန်', 'empty labelled pickup clears pickup and resets the note');
 
   // 20b. bare intent words (Burmese + English), with punctuation noise — staged too.
   for (const word of ['ပြန်မယ်', 'Back', 'return trip']) {
@@ -1275,6 +1287,7 @@ async function shorthandTests() {
   const retStage = lastText(apiLog);
   check(retStage.includes('Head Office'), 'return staged card shows Destination = Head Office');
   check(retStage.includes('Mandalay Site'), 'return staged card shows the prefilled pickup');
+  check(retStage.includes('မှတ်ချက်: ရုံးချုပ်ပြန် — Mandalay Site မှ ပြန်တက်ရန်'), 'return staged card shows the Burmese note');
   check(retStage.includes('1️⃣ ထွက်မယ့်ရက်'), 'return staged card opens at the DATE prompt');
   check(!retStage.includes('ရုံးချုပ် ပြန်တောင်းခံမှု'), 'return card is not the old compact mini-card');
   check(!retStage.includes('ကားလာခေါ်မယ့်အချိန်'), 'return card uses the staged wizard wording');

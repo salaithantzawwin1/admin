@@ -87,7 +87,7 @@ type CarWizardStep = 'DATE' | 'START' | 'END' | 'PASSENGER' | 'READY';
 - Card message တစ်ခုတည်းကို `sendRawCard()` ဖြင့် in-place edit လုပ်မည်။ Stage ပြောင်းတိုင်း keyboard သည် လက်ရှိ stage အတွက် button များကိုသာ ပြမည်။
 
 ### 3.2 Card Text (Summary + Current Step)
-- Header: `🚗 New Car Request` (လက်ရှိ `carCardTitle` ကို အသုံးပြု/မွမ်းမံ).
+- Header: New request — `carCardTitle` (`🚗 ကားတောင်းခံမှု — New car request`); Return flow (`returnTrip === 1`) — `carReturnWizardTitle` (`🚗 ရုံးချုပ်ပြန် — Return to Head Office`, 2026-12-29).
 - Destination/Pickup: လက်ရှိ `carCardDestinationSet/Ask`, `carCardPickupSet/Ask` အတိုင်း chat မှ ရေးသည့်စာသားကို ပြမည်။
 - ရွေးပြီးသော အဆင့်များကို `✅` ဖြင့် ပြမည် (ဥပမာ `✅ ထွက်မယ့်ရက်: Today 28/12`).
 - လက်ရှိအဆင့်အတွက် လမ်းညွှန်စာသား (`👉 ထွက်မယ့်ရက် ရွေးပါ`) ကို ပြမည်။
@@ -173,7 +173,7 @@ type CarWizardStep = 'DATE' | 'START' | 'END' | 'PASSENGER' | 'READY';
 - `startDate < endDate`, past time မဟုတ်ခြင်း, 17:30 ကျော်ခြင်း စသည့် validation ကို လက်ရှိ `actCarSubmit` စည်းမျဉ်းအတိုင်း ထိန်းသိမ်းသည်။
 - Form ဖွင့်ထားစဉ် အချိန်ကုန်သွား၍ Start/End က past ဖြစ်သွားလျှင် Submit သည် error ပြမည်; user ကို Undo ဖြင့် Start/Date ပြန်ရွေးစေမည် (တိတ်ဆိတ်စွာ auto-shift မလုပ်ပါ)။ Validation error ပြသည့်အခါ ပြဿနာရှိသော အဆင့်ကို ရှင်းပြပြီး Undo ကို ဆက်ပေးထားမည်။
 - Workflow pre-flight, `create → submit`, retry, double-tap guard (`submitting`), `createdId` reuse ကို မပြောင်းပါ။
-- Return flow (`ရုံးချုပ်ပြန်`) သည် compact card / shorthand flow ကို ဆက်ထားသည်; `abe0878` (2026-12-29) အရ ရက် ရွေးပြီးရင် date buttons ဖျောက်ပြီး `↩️ Undo` ပြသည်; Undo နှိပ်ရင် date list ပြန်ပေါ်သည်။ New wizard flow ကို မပြောင်းပါ။
+- Return flow (`ရုံးချုပ်ပြန်`) သည် `d5819a8` (2026-12-29) မှ စ၍ New request နှင့် အတူတူ staged DATE → START → END → PASSENGER → READY wizard ကို သုံးသည်; ခေါင်းစဉ် `carReturnWizardTitle` နှင့် မှတ်ချက် `ရုံးချုပ်ပြန် — {pickup} မှ ပြန်တက်ရန်` (pickup မရှိလျှင် `ရုံးချုပ်ပြန်`) သာ ကွဲသည်။ Pickup ပြောင်းတိုင်း (bare text နှင့် labelled `pickup:` ပါ) မှတ်ချက် sync ဖြစ်သည်။ `abe0878` ၏ date hide/Undo အပြုအမူလည်း ဆက်ရှိသည်။
 
 ### 3.5 Text Input နှင့် Backward Compatibility
 - `Destination`, `Pickup`, `Purpose`, `Notes` နှင့် `Field: value` aliases များကို လက်ရှိ `CAR_FIELDS` အတိုင်း ဆက်လက်လက်ခံသည်။
@@ -405,6 +405,7 @@ model TelegramCarFormCard {
 | Live bot manual E2E (Plan §8 checklist) | ✅ Done | 65/65 checks passed: chooser, DATE→START→END→PASSENGER→READY, Undo at every stage, chat Destination/Pickup text, Submit (`CAR-202612-0202` E2E row cleaned), Cancel + 5-min sweep, 30-min open-card sweep, `/car` supersede, SUBMITTED card protected, `ရုံးချုပ်ပြန်` return flow + `/cancel` |
 | E2E-found fix: card `flowType` sync | ✅ Done | `ae09444` — tracked-card edit သည် `flowType` ကို ပြန် sync မလုပ်သဖြင့် chooser→wizard card က `CHOOSER` ဟု ကျန်နေသည်; `touchTrackedCard` တွင် `flowType` update ထည့်ပြီး Testing `:8030` deploy + E2E 65/65 pass |
 | Return-flow date hide fix (`ရုံးချုပ်ပြန်`) | ✅ Done | `abe0878` — ရက် ရွေးပြီးရင် date buttons ဖျောက်ပြီး `↩️ Undo` ပြပါသည်; card text မှာ ရွေးထားသည့်ရက် ဆက်ပြပါသည်; New wizard flow မပြောင်း |
+| Return wizard title + Burmese synced note | ✅ Done (Testing `:8030` only) | Working tree on `f11a31f` (not committed yet; Testing `:8030` only; Production `:80` untouched at `2ba605f`): `carReturnWizardTitle` default `🚗 <b>ရုံးချုပ်ပြန် — Return to Head Office</b>` (added to `DriverTemplates`, `DriverTemplatesDto`, Settings → Driver Messages); notes changed to `ရုံးချုပ်ပြန် — {pickup} မှ ပြန်တက်ရန်` (`ရုံးချုပ်ပြန်` when pickup empty); pickup sync now covers labelled `pickup:` too. Production `:80` untouched at `2ba605f`. |
 
 ### 11.2 လုပ်ငန်းစဉ် စစ်ဆေးမှတ်တမ်း (Checklist — All Done)
 | # | အလုပ် | Status | မှတ်ချက် |
@@ -428,6 +429,8 @@ model TelegramCarFormCard {
 | Fix checks (`ae09444`) | ✅ Passed | `tsc --noEmit` exit 0; `telegram-car-request` 286 checks, 0 failed; `deploy-testing.sh` gates passed |
 | Fix checks (`abe0878`) | ✅ Passed | `tsc --noEmit` exit 0; `telegram-car-request` 290 checks, 0 failed; `deploy-testing.sh` gates passed; full E2E not re-run; return-flow live bot check below |
 | Live bot return-flow check (`abe0878`) | ✅ Passed | Testing `:8030`, chat 1501493695 (2026-12-29), 16/16 checks: `/car` chooser → `wfa:carback` return card (7 day buttons, no Undo) → pick `Mon 4/1` (date buttons = 0, `↩️ Undo` shown, card text shows picked day, toast `ရက်: Mon 4/1`) → `wfa:carundo` (7 day buttons restored, Undo hidden, card text keeps picked day, toast). Cleanup: bot message deleted (`deleteMessage`), 1 card row + 2 inbound text rows deleted; chat row counts back to 6 / 129 |
+| Unit tests (`telegram-car-request.test.ts`, return title/note) | ✅ Passed | 303 checks, 0 failed (297 + 6 new); backend + frontend `tsc --noEmit` exit 0; `telegram-driver-templates-wiring.test.ts` 28 passed, 0 failed; `git diff --check` clean |
+| Testing `:8030` check (return title + Burmese note sync) | ✅ Passed | Working tree on `f11a31f` deployed to Testing `:8030` only; in-container Testing check (chat 1501493695, compiled testing build + test DB): 13/13 passed — title `🚗 ရုံးချုပ်ပြန် — Return to Head Office`, prefilled Burmese note, labelled `pickup: Fortune သာကေတ` updates pickup + note to `ရုံးချုပ်ပြန် — Fortune သာကေတ မှ ပြန်တက်ရန်`, old note gone; cleanup inbound_left=0 card_left=0; final title wording `Return to Head Office` recheck 5/5 passed |
 | Production verification | ✅ Passed | Production `:80` deployed at `78c2d30`, then `abe0878`; backend and frontend `BUILD_COMMIT = abe0878`; health 200; verification gates passed |
 
 ### 11.4 Production / Environment Status
@@ -442,10 +445,10 @@ model TelegramCarFormCard {
 | TTL setting feature (`2bdc3ca`) | Settings → Telegram field **Car request form auto-clean minutes (5–120)**, default 30; backend `telegram-config.service.ts` normalizes (integer 5–120), validates DTO `@IsInt @Min(5) @Max(120)` and writes audit; frontend validates client-side and saves. Deployed on Testing `:8030` + Production `:80` via `6b9182a` and `2ba605f`. |
 | Browser TTL check (`2ba605f`, 2026-12-29) | ✅ Passed on Testing `:8030` — field shows default `30`; TTL `45` + Save shows “Telegram settings saved”; DB `telegram.car_form_ttl_minutes = 45`; reload still shows `45`; `driver.templates` unchanged. Test DB Telegram settings rows restored to snapshot after the check (`telegram.car_form_ttl_minutes` absent, default 30). Earlier `6b9182a` check: invalid `4`/`121` rejected on Production `:80` + Testing `:8030`; valid `45` failed with HTTP 400 because 12 default driver template keys were missing in DTO → fixed in `d716025` (DTO accepts all 12 keys; frontend sends `driverTemplates` only when wording changed); backend/frontend `tsc` passed. |
 | Return staged wizard (`d5819a8`) | Telegram `ရုံးချုပ်ပြန်` return flow uses Plan §3.3 stages DATE → START → END → PASSENGER → READY with Undo/Submit; unit test 297 checks, 0 failed; 6-hour `test:hours` all green; Testing `:8030` live bot check 20/20 passed (chat 1501493695; bot message deleted, 1 card + 2 inbound rows cleaned). Now deployed on Production `:80` via `2ba605f`. |
-| Testing environment (`:8030`) | Deployed `2ba605f` (includes `d5819a8` + `d716025`); backend/frontend `BUILD_COMMIT = 2ba605f`; health 200; gates pass; browser TTL `45` save passed; Test DB Telegram settings rows restored (TTL key absent/default 30). |
+| Testing environment (`:8030`) | Deployed working tree on `f11a31f` (includes `2ba605f` + return wizard title/Burmese synced note changes; build provenance stamp `f11a31f`); health 200; gates pass; in-container Testing check 13/13 passed; Test DB Telegram settings restored (TTL key absent/default 30). Production `:80` still `2ba605f`. |
 | Database migration | `20261228120000_telegram_car_form_cards` remains applied on both DBs; no new migration in `2bdc3ca`, `6b9182a`, `d5819a8`, `d716025` or `2ba605f`. |
-| Server repo | Production deployed from `2ba605f`; `origin/main = 2ba605f` before this docs commit; this docs commit pushed on `main`. Pre-existing untracked files untouched. |
-| Deploy this turn | None — only Plan §11.4/§11.5 update + commit/push. The `2ba605f` Testing `:8030` and Production `:80` deploy was done in the previous turn; rollback target `6b9182a` stays ready. Legacy cron not touched. |
+| Server repo | Production deployed from `2ba605f`; `origin/main = f11a31f`. Working tree has uncommitted return title/note changes + Plan update on top of `f11a31f`; pre-existing untracked files untouched. |
+| Deploy this turn | Testing `:8030` only (working tree on `f11a31f` with return title/note changes); Production `:80` **not touched** (still `2ba605f`, rollback target `6b9182a`). Changes not committed/pushed yet. Legacy cron not touched. |
 
 ### 11.5 Commit History (သက်ဆိုင်ရာ Commit များ)
 | Commit | Message | အခြေအနေ |
