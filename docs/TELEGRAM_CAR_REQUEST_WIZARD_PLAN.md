@@ -480,19 +480,21 @@ model TelegramCarFormCard {
 
 ---
 
-## 12. Follow-up Ideas (2026-12-29) — တန်ဖိုးအလိုက် စီထားသည်
+## 12. Follow-up Ideas (2026-12-29; code-checked update 2026-12-29) — တန်ဖိုးအလိုက် စီထားသည်
 
-**Status:** အကြံဉာဏ်များသာ — ဘာမှ မစတင်ထားပါ (Not started)။
-**အခြေခံ:** လက်ရှိ `/car` wizard (New + Return staged flow, TTL setting, auto clean) ပြီးစီးထားသော အခြေအနေကို ယူ၍ နောက်ထပ် တန်ဖိုးရှိနိုင်သည့် အလုပ်များကို စီထားသည်။
+**Status:** အကြံဉာဏ်များသာ — ဘာမှ မစတင်ထားပါ (Not started)။ Code မပြောင်း၊ Doc သာ။
+**အခြေခံ:** လက်ရှိ `/car` wizard (New + Return staged flow, TTL setting, auto clean, Telegram ခွင့်ပြုချက် ခလုတ်များ) ကို code နှင့် ပြန်စစ်ပြီး စီထားသည်။
 
 ### 12.1 တန်ဖိုးအမြင့်ဆုံး (အရင်လုပ်သင့်)
 
-| # | အကြံ | လက်ရှိ | အကြံပြုချက် | တန်ဖိုး |
-|---|---|---|---|---|
-| 1 | သက်တမ်းကုန် (TTL) wizard ကို မပျောက်စေခြင်း | TTL (default 30 မိနစ်) ကျော်လျှင် စာရင်းမသွင်းဘဲ card ပျက်သွားသည် | Draft ကို DB တွင် သိမ်းထားပြီး "ဆက်လုပ်မလား / အသစ်စမလား" ခလုတ် ပေးခြင်း | အသုံးပြုသူ ရိုက်ထည့်ထားသော အချက်အလက် မပျောက် |
-| 2 | Requester ထံ အခြေအနေ အသိပေးချက် | ခွင့်ပြု/ငြင်း၊ ကား သတ်မှတ်၊ ခရီးစဉ် ပြီးဆုံး ဖြစ်လျှင် Telegram သို့ ပြန်မပို့ | အခြေအနေပြောင်းလဲမှုကို Telegram သို့ အလိုအလျောက် ပြန်ပို့ခြင်း | အသုံးပြုသူက admin စာမျက်နှာ ပြန်မကြည့်ရ |
-| 3 | ခွင့်ပြုသူအတွက် Telegram Approve / Reject ခလုတ် | ခွင့်ပြုချက်ကို admin စာမျက်နှာတွင် လုပ်ရသည် | ခွင့်ပြုသူထံ Approve / Reject ခလုတ်ပို့ပြီး ငြင်းလျှင် အကြောင်းပြချက် ပြန်ပို့နိုင်ခြင်း | ခွင့်ပြုချက် လုပ်ရန် admin သို့ မဝင်ရ |
-| 4 | အချိန်/ရက်စွဲ စစ်ဆေးမှု ပိုတင်းခြင်း | Wizard တွင် END > START စသည့် အချို့ စစ်ဆေးမှု ရှိပြီး | END က START ထက်နောက်ကျရမည်၊ ယနေ့အတွက် အချိန်ကုန်သွားသော ခရီးစဉ် မခွင့်ပြု၊ ရက်စွဲ အတိတ်မခွင့်ပြု | မှားသော စာရင်းများ လျော့သည် |
+> **Code-check note (2026-12-29):** #2, #3, #4 ကို code နှင့် ပြန်စစ်ပြီး အောက်ပါအတိုင်း မှန်ကန်အောင် ပြင်ထားသည်။ #3 သည် **ရှိပြီးသား** ဖြစ်၍ follow-up မဟုတ်တော့ပါ။ #2 နှင့် #4 သည် **အများစု ရှိပြီး** ဖြစ်၍ ကျန်သော ကွက်လပ်ကိုသာ ရေးထားသည်။
+
+| # | အကြံ | လက်ရှိ (code-checked) | အကြံပြုချက် | တန်ဖိုး | အခြေအနေ |
+|---|---|---|---|---|---|
+| 1 | သက်တမ်းကုန် (TTL) wizard draft မပျောက်စေခြင်း | Draft ကို memory `pendingCarRequests` တွင်သာ ထားသည်; card row (`telegram_car_form_cards`) ကို DB မှတ်ထားသော်လည်း draft မသိမ်း။ TTL ကျော်လျှင် `carFormExpired` ပို့ပြီး draft ဖျက်သည်; restart လျှင် `recoverOrphanCards()` က OPEN card များကို SUPERSEDED လုပ်သည် | Draft ကို DB တွင် သိမ်းထားပြီး "ဆက်လုပ်မလား / အသစ်စမလား" ခလုတ် ပေးခြင်း — design ကို §12.5 တွင် ကြည့်ပါ | အသုံးပြုသူ ရိုက်ထည့်ထားသော အချက်အလက် မပျောက်; restart ကိုလည်း ခံနိုင်သည် | **ကျန် (Top)** |
+| 2 | Requester ထံ အခြေအနေ အသိပေးချက် | **အများစု ရှိပြီး** — approve/reject/assign/ready/ETA/T-30/overdue/change/cancel/complete အားလုံးကို `notifications.notify()` + Telegram mirror (text + "Open in AMS" button) သို့မဟုတ် rich requester card ဖြင့် ပို့ပြီးသား။ **ကွက်လပ်:** အလယ်အလတ် ခွင့်ပြုချက် (`APPROVED_INTERMEDIATE`) ကို `notifyRequesterOnIntermediate` (default **false**) ဖြင့် ပိတ်ထားသည် | အလယ်အလတ် ခွင့်ပြုချက်ကို `CAR_REQUEST` အတွက် အမြဲ ဖွင့်ရုံသာ — matrix နှင့် design ကို §12.6 တွင် ကြည့်ပါ | ခွင့်ပြုချက် အဆင့်တက်မှုကို requester သိမည်။ အသစ်တည်ဆောက်ရန် မလို | **အများစု ရှိပြီး** |
+| 3 | ခွင့်ပြုသူအတွက် Telegram Approve / Reject ခလုတ် | **ရှိပြီးသား** — submit လျှင် `onSubmittedTelegram` → `offerApprovalButtons()` က Approve / Reject / +30m / +1h / Open card ပို့သည်; `actApprove()` က အဆင့်များစွာ workflow ကို ကိုင်တွယ်သည်; `actBeginReject()` + နောက်စာသားကို `handleRejectText()` က အကြောင်းပြချက်ယူသည်; `wfa:av` → `offerAssignVehicle()` → `wfa:pv` / `wfa:pd` (ကား/ဒရိုက်ဗာ ရွေး) ကို `cars.assign` permission စစ်ပြီး token TTL ဖြင့် လုပ်သည် | **လုပ်ရန် မလို** — follow-up စာရင်းမှ ဖယ်ထားသည် | — | **ရှိပြီးသား** |
+| 4 | အချိန်/ရက်စွဲ စစ်ဆေးမှု ပိုတင်းခြင်း | **အများစု ရှိပြီး** — button လမ်းကြောင်း: 7 ရက်အတွင်း slot ရှိသောရက်သာ (`availableWeekDaysStatic`), past/နောက်ဆက်တွဲမရှိသော Start ဖျောက် (`wizardStartSlotsStatic`), Start 15:30 ကျော် ငြင်း (`carWarnStartTooLate`), End က Start+30m မှ 17:30 အထိ, End ≤ Start / > 17:30 / past ငြင်း (`actCarEnd`), လူ 1–60 (`actCarPax`, `setCarField`); typed: မမှန် date/time/pax သတိပေး, End ≤ Start ကို Start+2h ပြင်သည် (`ensureEndAfterStart`); Submit: destination ≥ 2, start/end/pax ရှိ, End > Start, future စစ် (`actCarSubmit`); API: `createCarRequest`/`updateCarRequest` က End > Start, past window, past start (5 min grace) စစ် | **ကျန်သော ကွက်လပ်:** (၁) typed/API လမ်းကြောင်းတွင် 17:30 ပိတ်ချိန် မစစ် (wizard တွင် warning သာပြ၊ Submit/API က မငြင်း)၊ (၂) typed date ကို 7 ရက်ထက် နောက်သို့ ခွင့်ပြုသည် (Submit/API တွင် 7-day limit မရှိ)၊ (၃) `startTimeWarningStatic` warning ကို Submit တွင် block မလုပ် | ဤ ၃ ချက်ကို Submit နှင့် `CarsService` တွင် တူညီစွာ စစ် (block + ရှင်းသော error) | မှားသော စာရင်းများ လျော့သည် | **ကျန် (အသေးစား)** |
 
 ### 12.2 တန်ဖိုးအလယ်အလတ်
 
@@ -510,9 +512,202 @@ model TelegramCarFormCard {
 | 9 | READY အဆင့်မှ "တည်းဖြတ်" ခလုတ် | Undo ဖြင့် တစ်ဆင့်စီ နောက်ပြန်ရသည် | READY အဆင့်မှ ရက်စွဲ/အချိန် ပြန်ပြင်နိုင်ခြင်း | ပြင်ရန် အသစ်ပြန်စရမှု လျော့သည် |
 | 10 | အသုံးပြုသူ စစ်ဆေးမှု ပိုတင်းခြင်း | စာရင်းမရှိသူကို တားထားပြီး | ရှင်းလင်းသော စာတိုဖြင့် တားခြင်း၊ စာပို့မှု အရေအတွက် ကန့်သတ်ခြင်း | အလွဲသုံးမှု လျော့သည် |
 
-### 12.4 အကြံပြုအစီအစဉ်
+### 12.4 အကြံပြုအစီအစဉ် (code-check ပြီးနောက်)
 
-- **ပထမအဆင့်:** #1, #2, #4 — ငွေကုန် နည်းပြီး အသုံးပြုသူ ခံစားရမှု သိသိသာသာ တိုးသည်။
-- **ဒုတိယအဆင့်:** #3, #5, #6 — အသုံးပြုသူ/ခွင့်ပြုသူ နှစ်ဖက်လုံး လုပ်ငန်းစဉ် ပိုမြန်သည်။
-- **တတိယအဆင့်:** #7, #8, #9, #10 — နောက်ပိုင်း တိုးချဲ့အလုပ်များ။
-- အကောင်အထည်ဖော်မည့်အခါ အကြံတစ်ခုစီကို သီးခြား design (section အသစ်) + tests + Testing `:8030` deploy + live verify ဖြင့် လုပ်ပြီး ဤ §12 ကို update လုပ်မည်။
+- **ပထမအဆင့်:** #1 — TTL ကုန်/restart ဖြစ်လျှင် wizard draft မပျောက်စေခြင်း။ (§12.5)
+- **ဒုတိယအဆင့်:** #2 (အလယ်အလတ် ခွင့်ပြုချက် အသိပေးချက် ဖွင့်ရုံ) နှင့် #4 (typed/API 17:30 + 7-day စစ်ဆေးမှု) — နှစ်ခုလုံး အလုပ်အနည်းငယ်သာ။ (§12.6)
+- **တတိယအဆင့်:** #5, #6, #7, #8, #9, #10 — နောက်ပိုင်း တိုးချဲ့အလုပ်များ။
+- **#3 ကို မလုပ်ရ:** Approve / Reject / shift / assign ခလုတ်များ ရှိပြီးသား။
+
+---
+
+## 12.5 Design — §12.1 #1: TTL ကုန်သော wizard draft ကို DB တွင် သိမ်းပြီး ပြန်ဆက်နိုင်ခြင်း
+
+**Status:** Design သာ — code မပြောင်းရသေးပါ။
+
+### 12.5.1 လက်ရှိ အပြုအမူ (code-checked)
+
+- Live draft သည် `TelegramCarActionsService.pendingCarRequests` (Map: chatId → { draft, at }) တွင်သာ ရှိသည်။
+- `TelegramCarFormCard` (`telegram_car_form_cards`) သည် card message တစ်ခုစီ၏ chatId, messageId, flowType, status (`OPEN`/`SUBMITTED`/`CANCELLED`/`SUPERSEDED`/`EXPIRED`), expiresAt, attempts ကိုသာ မှတ်သည်။ draft ၏ အချက်အလက် မပါ။
+- TTL (`telegram.car_form_ttl_minutes`, default 30) ကျော်လျှင် — text ပို့လျှင် `carFormExpired` (keyboard မရှိ) ပို့ပြီး draft ဖျက်; button နှိပ်လျှင် `carToastExpired` ပြန်ပြီး ဘာမှမလုပ်; `sweepCarCards()` က `deleteMessage` ဖြင့် card ဖျက်သည်။
+- Backend restart လျှင် `recoverOrphanCards()` က `OPEN` card အားလုံးကို `SUPERSEDED` လုပ်ပြီး sweep က ဖျက်သည်။ draft ပျောက်သည်။
+
+### 12.5.2 Data model (Prisma migration အသစ်)
+
+တစ် chat တွင် live/recoverable draft တစ်ခုသာ ရှိစေရန် `chatId` ကို primary key လုပ်သည်။ Card tracker နှင့် ခွဲထားရခြင်းမှာ card row ကို sweep က ဖျက်သော်လည်း draft က recovery window အတွင်း ဆက်ရှိနေရမည်ဖြစ်သောကြောင့် ဖြစ်သည်။
+
+```prisma
+model TelegramCarFormDraft {
+  chatId        String    @id
+  draft         Json      // wizard/extras fields; transient "submitting" မပါ
+  flowType      String    // wizard_new | wizard_return | chooser | return_compact
+  stage         String?   // DATE | START | END | PASSENGER | READY | CHOOSER | COMPACT
+  status        String    @default("ACTIVE") // ACTIVE | EXPIRED | CONSUMED | CANCELLED | SUPERSEDED
+  expiresAt     DateTime  // ACTIVE: နောက် TTL ကုန်ချိန်
+  recoverUntil  DateTime? // EXPIRED: ပြန်ဆက်နိုင်သည့် နောက်ဆုံးအချိန်
+  cardMessageId Int?      // expired prompt ကို edit လုပ်ရန် / stale guard အတွက်
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, recoverUntil])
+  @@map("telegram_car_form_drafts")
+}
+```
+
+- `TelegramCarFormCard.status` တွင် တန်ဖိုးအသစ် `RECOVERABLE` ထည့်သည် (String column ဖြစ်၍ enum migration မလို)။
+- Recovery window ကို v1 တွင် constant **24 နာရီ** ထားသည် (setting အသစ် မလုပ်ပါ)။
+- Draft payload အများဆုံး byte limit (ဥပမာ 8 KB) စစ်ပြီး သိမ်းသည်။
+
+### 12.5.3 သိမ်းသည့်နေရာ (write points)
+
+- Helper အသစ် ၂ ခု: `saveDraft(chatId, entry)` (upsert; `expiresAt = now + carFormTtlMs`, `stage = wizardStepStatic` သို့မဟုတ် chooser/compact) နှင့် `clearDraft(chatId, status)` (`CONSUMED`/`CANCELLED`/`SUPERSEDED`).
+- ခေါ်မည့်နေရာများ: `handleCarCommand` (chooser / wizard အစ), `handleCarText` (field တစ်ခုပြောင်းတိုင်း + touch), `actCarNew`, `actCarBack`, `actCarSlot`, `actCarDay`, `actCarPax`, `actCarQuickTime`, `actWizardStart`, `actCarEnd`, `actCarUndo`, `actCarextra`, `actCarCancel`, `actCarSubmit` (အောင်မြင် → `CONSUMED`; မအောင် → `ACTIVE` ပြန်သိမ်း).
+- ရေးမရလျှင် logger.warn သာ လုပ်ပြီး wizard ကို မရပ်ပါ (live session တွင် memory က ဆက်အလုပ်လုပ်သည်)။
+- `submitting` flag ကို DB မသိမ်း။ `createdId`/`docNumber` ကိုတော့ သိမ်းသည် — submit မအောင်ဘဲ ပြန်ကြိုးစားလျှင် DRAFT နှစ်ခု မဖြစ်စေရန် ရှိပြီးသား idempotency ကို ထိန်းသည်။
+
+### 12.5.4 TTL ကုန်ချိန် အပြုအမူ နှင့် ခလုတ်များ
+
+TTL ကုန်ကြောင်း တွေ့သည့်နေရာ (text, button tap, `liveCarDraft()`, sweep) အားလုံးတွင် တူညီစွာ —
+
+1. Draft row: `status = EXPIRED`, `recoverUntil = now + 24h`, `expiresAt = now`။
+2. Card row: `status = RECOVERABLE`, `expiresAt = null` (sweep က မဖျက်ရန်), `cardMessageId` ကို သိမ်း။ Card ကို **ဖျက်မည် မဟုတ်** — တူညီသော message ကို expired prompt အဖြစ် edit လုပ်သည်။
+3. Expired prompt (keyboard ပါ):
+
+```
+⏰ <b>အချိန်ကုန်သွားပါပြီ — ဆက်လုပ်နိုင်ပါသည်</b>
+📝 သိမ်းထားသည့် အချက်အလက်: {dest} · {day} · {time} · 👥 {pax}
+[▶️ ဆက်လုပ်မယ်]  [🆕 အသစ်စမယ်]
+[❌ ပိတ်မယ်]
+```
+
+4. Callback အသစ်: `wfa:carresume` (argument မလို; chatId + card messageId ဖြင့် သိသည်; 64-byte limit အောက်)။ `CAR_FORM_ACTIONS` ထဲ ထည့်ရမည်။ `wfa:carnew` နှင့် `wfa:carcancel` ကို ရှိပြီးသား ပြန်သုံးသည်။
+5. `actCarResume(chatId, callbackId, messageId)`:
+   - `TelegramCarFormDraft` (status `EXPIRED`, `recoverUntil > now`) နှင့် `TelegramCarFormCard` (`RECOVERABLE`, messageId === tap လုပ်သော messageId) ကို စစ်။ မကိုက်လျှင် `carToastStaleCard`, မရှိ/ကုန်လျှင် `carToastExpired` ပြီး ပြီးဆုံး။
+   - Draft ကို `pendingCarRequests` ထဲ ပြန်ထည့် (`at = now`), `carCardMessages.set(chatId, messageId)`။ DB တွင် draft `ACTIVE`, `expiresAt = now + TTL`, `recoverUntil = null`; card `OPEN`, `expiresAt = now + TTL`။
+   - §12.5.5 အရ ကုန်သွားသော အချိန်များကို ပြန်စစ်/rollback။
+   - Toast `carToastDraftResumed` ပြန်ပြီး card ကို `sendRawCard` ဖြင့် ပုံမှန် wizard အဖြစ် ပြန်ရေးသည် (ရပ်ခဲ့သည့် stage မှ ဆက်)။
+6. `wfa:carnew` (သို့ `wfa:carcancel`) ကို expired prompt တွင် နှိပ်လျှင် — `ACTIVE` draft မရှိသဖြင့် ရှိပြီးသား `actCarNew`/`actCarCancel` က `carToastExpired` ပြန်မည့်အစား expired/recoverable draft ရှိမရှိ စစ်ပြီး: `carnew` → draft အဟောင်း `SUPERSEDED`, card အဟောင်း ဖျက်/အစားထိုး၍ wizard အသစ် (`isWizard = 1`) ဖွင့်; `carcancel` → draft `CANCELLED`, card ကို "ပိတ်ပြီး" စာသား keyboard မရှိဖြင့် edit, sweep က ဖျက်။
+7. Stale guard: expired prompt ၏ messageId ကို `carCardMessages` တွင် ဆက်ထားသည် (live session); restart နောက် tap လျှင် DB card row ၏ messageId နှင့် တိုက်စစ်သည်။ ဟောင်းသော card မှ နှိပ်လျှင် `carToastStaleCard`။
+
+### 12.5.5 ပြန်ဆက်ချိန် စစ်ဆေးမှု (resume validation / rollback)
+
+သက်တမ်းကုန်ပြီးနောက် ပြန်ဆက်လျှင် ရွေးထားသော အချိန် ကုန်သွားနိုင်သည်။ Helper အသစ် `resumeDraftStatic(draft, nowMs)` (pure function, `telegram-car-form.util.ts`) က အောက်ပါအတိုင်း ဆုံးဖြတ်သည် —
+
+- Wizard mode: `availableWeekDaysStatic(now)` တွင် `wDate` မရှိ → `wDate/wStart/wEnd/wPax` + `start/end/slot/passengers` ရှင်း၍ **DATE** သို့ ပြန် (destination, pickup, notes, returnTrip ကို မဖျက်)။
+- ရက်ရှိသော်လည်း `wizardStartSlotsStatic(wDate, now)` တွင် `wStart` မရှိ → `wStart/wEnd/wPax` + `start/end/slot/passengers` ရှင်း၍ **START** သို့ ပြန်။
+- Start ရှိသော်လည်း `dayEndTimeSlotsStatic(wDate, wStart, now)` တွင် `wEnd` မရှိ → `wEnd/wPax` + `end/passengers/slot` ရှင်း၍ **END** သို့ ပြန်။
+- Return compact / ဟောင်း non-wizard draft: `start` သည် past သို့မဟုတ် 17:30 ကျော်လျှင် `start/end` ရှင်း၍ time ရွေးသည့်အဆင့်သို့ ပြန် (pickup/notes မဖျက်)။
+- တစ်ခုခု roll back ဖြစ်လျှင် card တွင် `carResumeAdjusted` ({stage}) သတိပေးစာသား ထည့်ပြီး toast နှင့် ပြောမည်။
+
+### 12.5.6 Restart recovery
+
+- `recoverOrphanCards()` ကို ပြောင်းသည် — `OPEN` card တစ်ခုစီအတွက် `telegram_car_form_drafts` (status `ACTIVE`) ရှိမရှိ စစ်:
+  - ရှိပြီး `expiresAt > now` → card ကို မဖျက်; draft ကို `pendingCarRequests` နှင့် `carCardMessages` ထဲ ပြန်တင်၍ wizard ကို ဆက်သုံးနိုင်စေသည်။
+  - ရှိပြီး `expiresAt <= now` → expired prompt သို့ ပြောင်း (§12.5.4 အတိုင်း)။
+  - မရှိ (draft မသိမ်းရသေးသော ဟောင်း card) → လက်ရှိအတိုင်း `SUPERSEDED` + sweep ဖျက်။
+- Restore ကို startup တစ်ကြိမ်သာ လုပ်သည်; sweep timer နှင့် ထပ်မတင်ရ။
+
+### 12.5.7 Cleanup / retention / safety
+
+- `sweepCarCards()`: `RECOVERABLE` card များကို မဖျက်ပါ; draft ၏ `recoverUntil <= now` ဖြစ်လျှင် `deleteMessage`, card row `EXPIRED` + `cleanedAt`, draft row ဖျက် (purge)။
+- Auto-clean ကတိမပျက်: OPEN card (TTL ကုန်လျှင် expired prompt, 24h နောက် ဖျက်), CANCELLED (5 မိနစ်), SUPERSEDED (ချက်ချက်), SUBMITTED (မဖျက်) — အားလုံး အတိုင်းသား။
+- `/car` အသစ်ဖွင့်လျှင် ရှိပြီးသား expired/recoverable card ကို supersede လုပ်ပြီး draft အဟောင်း `SUPERSEDED` (လက်ရှိ `supersedeOpenCards` ကို `RECOVERABLE` ပါ ထည့်)။
+- Submit အောင်မြင်/ Cancel လုပ်လျှင် draft row ကို ချက်ချင်း `CONSUMED`/`CANCELLED` လုပ်ပြီး 24h မစောင့်ပါ။
+- Draft တွင် user ရိုက်ထည့်ထားသော destination/pickup/notes/passengers သာ ပါသည်; password/token မပါ။
+
+### 12.5.8 Template keys အသစ် (Driver Messages)
+
+`DriverTemplates`, `DEFAULT_DRIVER_TEMPLATES`, `DriverTemplatesDto` (`settings.controller.ts`), `frontend/src/pages/Settings.tsx` Driver Messages list တို့တွင် ထည့်ရမည် —
+
+| Key | Default (အကြမ်း) |
+|---|---|
+| `carExpiredRecoverTitle` | `⏰ <b>အချိန်ကုန်သွားပါပြီ — ဆက်လုပ်နိုင်ပါသည်</b>` |
+| `carExpiredRecoverBody` | `📝 သိမ်းထားသည့် အချက်အလက်: {summary}` |
+| `carExpiredResumeButton` | `▶️ ဆက်လုပ်မယ်` |
+| `carExpiredNewButton` | `🆕 အသစ်စမယ်` |
+| `carToastDraftResumed` | `ဆက်လုပ်ပါ — အချိန်ပြန်စတွက်ပြီးပါပြီ` |
+| `carResumeAdjusted` | `⚠️ ရွေးထားသည့် အချိန် ကုန်သွားသဖြင့် {stage} အဆင့်သို့ ပြန်သွားပါပြီ` |
+
+`btnCancel` ကို "❌ ပိတ်မယ်" အတွက် ပြန်သုံးသည်။ `carFormExpired`, `carToastExpired`, `carToastStaleCard` ကို ဆက်သုံးသည်။
+
+### 12.5.9 ထိမည့် file များ
+
+| File | ပြောင်းလဲမှု |
+|---|---|
+| `backend/prisma/schema.prisma` | `TelegramCarFormDraft` model အသစ် |
+| `backend/prisma/migrations/<timestamp>_telegram_car_form_drafts/migration.sql` | table + index အသစ် (additive only) |
+| `backend/src/cars/telegram-car-actions.service.ts` | `saveDraft`/`clearDraft`; TTL ကုန်လျှင် expired prompt (မဖျက်); `actCarResume`; `actCarNew`/`actCarCancel` expired case; `recoverOrphanCards`; `sweepCarCards` (`RECOVERABLE`); `supersedeOpenCards`; `CAR_FORM_ACTIONS` ထဲ `carresume` |
+| `backend/src/cars/telegram-car-form.util.ts` | `resumeDraftStatic(draft, nowMs)` rollback helper |
+| `backend/src/settings/driver-templates.ts` | key အသစ် ၆ ခု + default |
+| `backend/src/settings/settings.controller.ts` | `DriverTemplatesDto` key အသစ်များ (ယခင် `d716025` ကဲ့သို့ အားလုံး ထည့်ရမည်) |
+| `frontend/src/pages/Settings.tsx` | Driver Messages list တွင် key အသစ်များ |
+| `backend/test/telegram-car-request.test.ts` | လက်ရှိ TTL test များ (text expiry, expired Submit tap, auto clean) ကို အပြုအမူအသစ်အတိုင်း ပြင်ရမည်; resume/new/stale cases ထည့် |
+| `backend/test/telegram-car-form-draft-recovery.test.ts` (အသစ်) | resume rollback, 24h purge, restart restore, submit/cancel က draft ရှင်းမှု |
+| `backend/test/telegram-driver-templates-wiring.test.ts`, `telegram-driver-messages-templates.test.ts`, `telegram-driver-template-history.test.ts` | key အသစ် wiring/count |
+
+မထိရ — `CarsService` validation, legacy cron, `/car` ရဲ့ New/Return wizard flow အဆင့်များ, driver flow, Production `:80` (ဒီအဆင့်တွင် မထိ)။
+
+### 12.5.10 Test နှင့် စစ်ဆေးမှု အစီအစဉ်
+
+1. `resumeDraftStatic` unit cases: DATE/START/END တစ်ဆင့်စီ နောက်ပြန်; destination/pickup/notes မပျက်; return compact past start.
+2. TTL ကုန် → card မဖျက်ဘဲ expired prompt ပြင်ဆင်; `wfa:carresume` → draft ပြန်လာ, `expiresAt` အသစ်, ရပ်ခဲ့သည့် stage မှ ဆက်, Submit အောင်။
+3. TTL ကုန် → `wfa:carnew` → wizard အသစ်; `wfa:carcancel` → ပိတ်။
+4. `wfa:carresume` ကို ဟောင်း/မကိုက်သော message မှ နှိပ် → `carToastStaleCard`; 24h ကုန်ပြီးမှ နှိပ် → `carToastExpired` + ဖျက်။
+5. Restart: service instance အသစ် (mock DB) တွင် ACTIVE draft ပြန်တင်, expired draft က prompt ပြောင်း။
+6. `sweepCarCards` က RECOVERABLE ကို 24h မတိုင်မီ မဖျက်; 24h ကျော်လျှင် ဖျက်။
+7. Template tests + `tsc --noEmit`; Testing `:8030` deploy (migration အပါ) → live bot check (expire, resume, new, stale); ပြီးမှ Production ကို အဆင့်လိုက်။
+
+### 12.5.11 Rollout / rollback
+
+- Migration သည် table အသစ်သာ ဖြစ်၍ rollback လုပ်လျှင် code အဟောင်း က မသိသောကြောင့် မထိခိုက် (table ကို ချန်ထား)။
+- Rollback target ကို deploy အချိန် `origin/main` ၏ ယခင် commit ဖြင့် မှတ်ရမည်။
+
+---
+
+## 12.6 Design — §12.1 #2: Requester ထံ အခြေအနေ အသိပေးချက် (ရှိပြီးသားနှင့် ကျန်ကွက်လပ်)
+
+**Status:** Design သာ — code မပြောင်းရသေးပါ။
+
+### 12.6.1 Code-checked matrix (2026-12-29) — လက်ရှိ ပို့ပြီးသား
+
+| အခြေအနေပြောင်းလဲမှု | ပို့သည့်နေရာ (file / function) | လက်ရှိ ပို့ပုံ | Template key | Gap? |
+|---|---|---|---|---|
+| Requester Submit | `telegram-car-actions.service.ts` `actCarSubmit` | Form card ကို "Submitted" card အဖြစ် ပြင်ပြီး "Open in AMS" button | `carSubmittedText` | မလို |
+| Final approve | `workflow.service.ts` `approve()` | `notifications.notify` FINAL_APPROVED → in-app + Telegram mirror (text + "Open in AMS" URL) | `workflowApprovedFinalTitle` / `workflowApprovedFinalBody` | မလို |
+| **Intermediate approve** | `workflow.service.ts` `approve()` → `notifyRequesterIntermediate()` | `APPROVED_INTERMEDIATE` ရှိသည်၊ သို့သော် `notifyRequesterOnIntermediate` (email-config, **default false**) ဖြင့် ပိတ်ထားသည် | `workflowApprovedIntermediateTitle` / `workflowApprovedIntermediateBody` | **G1 — ကွက်လပ်** |
+| Reject | `workflow.service.ts` `reject()` | `REJECTED` → PUBLIC comment ပြသည်; INTERNAL ဆိုလျှင် `wfRejectedInternalBody` သာ | `workflowRejectedTitle` | မလို |
+| Car assign / change | `cars.service.ts` assign path | `CAR_ASSIGNED` + `carAssignmentChangedTitle`; shared/live partner ကိုပါ အသိပေး | `carAssignedRequesterTitle` / `carAssignedRequesterBody` | မလို |
+| Driver noted | `telegram.service.ts` driver noted handler | `CAR_DRIVER_NOTED` row + mirror | `driverNotedRequesterTitle` / `driverNotedRequesterBody` | မလို |
+| Driver arrived / ready | `telegram.service.ts` arrived handler | `CAR_DRIVER_ARRIVED` row + `sendRequesterReadyCard()` (+15/+30 late buttons) | `carReadyTitle` / `carReadyRequesterBody` | မလို |
+| Trip depart / start | `telegram.service.ts` depart (Telegram + web) | `sendRequesterEtaCard()` (ETA + extend buttons) | `requesterOverdueTitle` စသည့် ETA keys | မလို |
+| T-30 / overdue | `trip-reminders.service.ts` | `sendRequesterT30Card()`, `sendRequesterOverdueCard()` | `requestT30Title`, `requesterOverdueTitle` / `Body` | မလို |
+| ETA / vehicle / driver change | `cars.service.ts` + `telegram.service.ts` `refreshRequesterAfterChange()` | `CAR_TRIP_CHANGED` + requester card refresh | `carsEtaTitle` စသည့် | မလို |
+| Time shift | `cars.service.ts` time shift | `CAR_TRIP_CHANGED` (`CAR_TIME_CHANGED`) | `carTimeChangedTitle` / `carTimeChangedBody` | မလို |
+| Cancel | `cars.service.ts` cancel | `CANCELLED` (requester/admin wording) | `carsCancelTitleRequester` / `carsCancelTitleAdmin` | မလို |
+| Issue / replacement / incomplete | `cars.service.ts` | `CAR_WAITING_REPLACEMENT`, `CAR_REPLACEMENT_ASSIGNED`, `CAR_REQUEST_INCOMPLETE` | `carIssueRequesterTitle`, `carReplacementAssignedTitle`, `carRequestIncompleteTitle` | မလို |
+| Trip completed | `cars.service.ts` (leg return / manual close / trip complete) | `TRIP_COMPLETED` | `tripCompletedTitle`, `carTripCompletedTitle`, `carManualCloseRequesterTitle` | မလို |
+
+မှတ်ချက် — Telegram mirror သည် user တွင် `telegramChatId` ရှိမှ ပို့သည် (`mirrorToUser`); မရှိလျှင် in-app notification သာ။ Mirror စာသားတွင် `Open in AMS` button ပါသည် (system setting `telegram.web_url` ရှိမှ)။
+
+### 12.6.2 ကျန်ကွက်လပ် G1 — Intermediate approval ကို CAR_REQUEST အတွက် အမြဲ အသိပေးခြင်း
+
+- **ဘယ်နေရာက ပို့မလဲ:** `backend/src/workflow/workflow.service.ts` → `notifyRequesterIntermediate(request, nextLevel)`. လက်ရှိ parameter တွင် `docType` မပါသဖြင့် `docType` ထည့်ပြီး `CAR_REQUEST` ဖြစ်လျှင် email-config setting ကို မစစ်ဘဲ `notifications.notify` ကို အမြဲ ခေါ်မည်။ အခြား module များအတွက် setting gate ကို မပြောင်းပါ။
+- **ပို့ပုံ:** ရှိပြီးသား `notifications.notify({ userId: requesterId, type: 'APPROVED_INTERMEDIATE', title, body, link: '/requests/{id}' })` → in-app row + Telegram mirror (အခြား အားလုံးနှင့် တူသည်; နေရာအသစ် မလို)။
+- **စာသား template:** key အသစ် မလို — ရှိပြီးသား `workflowApprovedIntermediateTitle` ("Request {p1} approved at level {p2}") နှင့် `workflowApprovedIntermediateBody` ({p1}=title, {p2}=nextLevel) ကို ဆက်သုံးမည်။ လိုလျှင် နောက်ပိုင်း Settings မှ စာသားပြင်နိုင်သည်။
+- **Dedupe:** signature ဖြစ်သည့် အချိန်တစ်ကြိမ်သာ (လက်ရှိ `approve()` intermediate branch အတိုင်း); ထပ်မပို့။
+- **မလုပ်ရန် အကြံပြု (G2 — single live status card):** status အားလုံးကို message တစ်ခုတည်း edit လုပ်ခြင်းသည် ရှိပြီးသား rich cards (ready card, ETA card, T30, overdue) နှင့် ထပ်နိုင်ပြီး ပြောင်းလဲမှု ကြီးသည်။ လက်ရှိ notification များက လုံလောက်သဖြင့် v1 တွင် မလုပ်ရန်။
+
+### 12.6.3 ထိမည့် file / test
+
+| File | ပြောင်းလဲမှု |
+|---|---|
+| `backend/src/workflow/workflow.service.ts` | `notifyRequesterIntermediate` တွင် `docType` လက်ခံပြီး `CAR_REQUEST` အတွက် setting gate ကျော်; call site က `docType` ပို့ရန် |
+| `backend/test/notifications-email.test.ts` | default setting အပြုအမူ မပြောင်းကြောင်း ဆက်စစ်; CAR_REQUEST gate-skip case ထည့် |
+| `backend/test/telegram-car-requester-notify.test.ts` (အသစ်) သို့ workflow test ရှိရာတွင် | intermediate approve → requester ကို `APPROVED_INTERMEDIATE` notify ရမည်; non-car module သည် setting false ဖြင့် မပို့ကြောင်း ဆက်ရှိရမည် |
+
+မထိရ — DB schema, template keys, `notifications.service.ts`, `telegram.service.ts`, `/car` wizard။
+
+### 12.6.4 စစ်ဆေးမှု
+
+- Unit: CAR_REQUEST intermediate approve 2 အဆင့် workflow တွင် level 1 ပြီးနောက် requester notification row တစ်ခု တည်ရှိ; setting false ဖြစ်နေသော်လည်း ပို့သည်; အခြား doc type တွင် မပို့။
+- Testing `:8030`: live bot မှာ 2-level workflow ဖြင့် စမ်း, requester chat (employee1) တွင် စာသား + "Open in AMS" button ရရှိကြောင်း စစ်။
