@@ -476,7 +476,9 @@ const sendStart = (svc: any, raw: string) =>
     const card = st.calls.find((c) => c.method === 'sendMessage' && String(c.chat_id) === 'chat-req');
     assert(card, 'calendar card sent to requester');
     assert(String(card.text).startsWith('CUSTOM-ROOM Weekly|Hall| · Floor 2|2|https://calendar.google.com/'), 'meetRoomCard override + placeholders');
-    assert.strictEqual(card.reply_markup?.inline_keyboard?.[0]?.[0]?.text, 'CUSTOM-END', 'End meeting button override');
+    const cardBtns = (card.reply_markup?.inline_keyboard ?? []).flat();
+    assert.strictEqual(cardBtns.find((b: any) => b.callback_data === 'mtgend:mr1')?.text, 'CUSTOM-END', 'End meeting button override');
+    assert(cardBtns.some((b: any) => b.callback_data === 'mtgx:mr1'), 'Extend time button present');
 
     await svc.unassignedMeetingReminderCron();
     await flush();
@@ -598,7 +600,9 @@ const sendStart = (svc: any, raw: string) =>
     };
     st.prisma.requestDocument = { findUnique: async () => mrRow };
     st.prisma.employee = { findMany: async () => [{ userId: 'u-it' }] };
-    st.prisma.meetingRoomRequest = { findUnique: async () => ({ participants: [{ userId: 'u-p1' }] }) };
+    st.prisma.meetingRoomRequest = {
+      findUnique: async () => ({ participants: [{ userId: 'u-p1', user: { telegramChatId: 'chat-p1' } }] }),
+    };
     const permissions: any = { usersWithPermissions: async () => [] };
     const audit: any = { log: async () => undefined };
     const svc: any = new MeetingRoomsService(st.prisma, {} as any, st.notifications, audit, permissions, st.telegram);
@@ -614,9 +618,13 @@ const sendStart = (svc: any, raw: string) =>
 
     await svc.notifyParticipantsOnSubmit('mr1', { userId: 'u-req', username: 'requester' });
     await flush();
-    const invite = mirroredMessage(st.calls, 'CUSTOM-MEET-INVITE-T MR-202612-0001');
-    assert(invite, 'invite title override mirrored');
-    assert(invite!.includes('CUSTOM-MEET-INVITE-B Weekly Sync|') && invite!.includes('|5'), 'invite body override + placeholders');
+    const invite = st.calls.find((c) => c.method === 'sendMessage' && String(c.chat_id) === 'chat-p1');
+    assert(invite, 'invite card sent to participant Telegram');
+    assert(String(invite.text).includes('CUSTOM-MEET-INVITE-T MR-202612-0001'), 'invite title override on card');
+    assert(String(invite.text).includes('CUSTOM-MEET-INVITE-B Weekly Sync|') && String(invite.text).includes('|5'), 'invite body override + placeholders');
+    const inviteBtns = (invite.reply_markup?.inline_keyboard ?? []).flat();
+    assert(inviteBtns.some((b: any) => b.callback_data === 'mtgr:mr1:join'), 'Join button');
+    assert(inviteBtns.some((b: any) => b.callback_data === 'mtgr:mr1:busy'), 'Busy button');
   });
 
   await test('runtime announcement: card heading/code/ack button, album caption and unacked digest overrides', async () => {

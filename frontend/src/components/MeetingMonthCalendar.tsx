@@ -9,6 +9,8 @@ interface CalBooking {
   requester?: string;
   title: string;
   attendees: number;
+  attendeeNames?: string | null;
+  participants?: Array<{ name: string; rsvp?: string | null }>;
   status: string;
   startTime: string;
   endTime: string;
@@ -39,8 +41,9 @@ export interface PrefillSlot {
   endLocal: string;
 }
 
-const ROOM_STATUS: Record<string, 'green' | 'blue' | 'yellow' | 'red'> = {
+const ROOM_STATUS: Record<string, 'green' | 'blue' | 'orange' | 'yellow' | 'red'> = {
   AVAILABLE: 'green',
+  BOOKED: 'orange',
   IN_USE: 'blue',
   UNDER_MAINTENANCE: 'yellow',
   OUT_OF_SERVICE: 'red',
@@ -89,6 +92,21 @@ function timeLabel(iso: string): string {
 /** UTC instant of a Yangon wall-clock time (offset +06:30, no DST) */
 function yangonToUtc(dateKey: string, hh: number, mm = 0): Date {
   return new Date(`${dateKey}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00+06:30`);
+}
+
+/** Attendee names shown on the calendar: free-text names + invited AMS participants with their RSVP. */
+function attendeeLabels(b: CalBooking): string[] {
+  const names: string[] = [];
+  for (const part of String(b.attendeeNames ?? '').split(/[;,\n]+/).map((s) => s.trim()).filter(Boolean)) {
+    if (!names.includes(part)) names.push(part);
+  }
+  for (const p of b.participants ?? []) {
+    if (!p?.name) continue;
+    const rsvp = p.rsvp === 'JOIN' ? 'Join' : p.rsvp === 'BUSY' ? 'Busy' : '';
+    const label = rsvp ? `${p.name} (${rsvp})` : p.name;
+    if (!names.some((n) => n === p.name || n.startsWith(`${p.name} (`))) names.push(label);
+  }
+  return names;
 }
 
 /** bookings overlapping the given Yangon day (multi-day meetings appear on each day) */
@@ -182,8 +200,8 @@ export function MeetingMonthCalendar({ onBookSlot }: { onBookSlot?: (slot: Prefi
     const pool = visibleRooms.length > 0 ? visibleRooms : data.rooms;
     const freeOnDay = (r: CalRoom) => bookingsOn(r, selected).length === 0;
     const room =
-      pool.find((r) => (r.status === 'AVAILABLE' || r.status === 'IN_USE') && freeOnDay(r)) ??
-      pool.find((r) => r.status === 'AVAILABLE' || r.status === 'IN_USE') ??
+      pool.find((r) => (r.status === 'AVAILABLE' || r.status === 'BOOKED' || r.status === 'IN_USE') && freeOnDay(r)) ??
+      pool.find((r) => r.status === 'AVAILABLE' || r.status === 'BOOKED' || r.status === 'IN_USE') ??
       pool[0];
     if (!room) return;
     onBookSlot({
@@ -349,7 +367,7 @@ export function MeetingMonthCalendar({ onBookSlot }: { onBookSlot?: (slot: Prefi
                               <div
                                 key={room.id + b.requestId}
                                 className={`truncate rounded border px-1 py-0.5 text-[10px] leading-tight ${BOOKING_CHIP[b.status] ?? 'border-gray-200 bg-gray-100 text-gray-600'}`}
-                                title={`${room.name} — ${b.docNumber ?? b.title} · ${timeLabel(b.startTime)}→${timeLabel(b.endTime)}`}
+                                title={`${room.name} — ${b.docNumber ?? b.title} · ${timeLabel(b.startTime)}→${timeLabel(b.endTime)}${attendeeLabels(b).length ? ` · 👥 ${attendeeLabels(b).join(', ')}` : ''}`}
                               >
                                 <span className="font-medium">{timeLabel(b.startTime)}</span> {room.name}
                                 {roomFilter ? '' : ' · '}{roomFilter ? '' : (b.docNumber ?? b.title)}
@@ -409,19 +427,28 @@ export function MeetingMonthCalendar({ onBookSlot }: { onBookSlot?: (slot: Prefi
                   {items.length === 0 ? (
                     <span className="text-xs text-green-700">Free</span>
                   ) : (
-                    items.map((b) => (
-                      <a
-                        key={b.requestId}
-                        href={`/requests/${b.requestId}`}
-                        className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-xs ${BOOKING_CHIP[b.status] ?? 'border-gray-200 bg-gray-100 text-gray-600'}`}
-                        title={`${b.title}${b.requester ? ` · ${b.requester}` : ''}`}
-                      >
-                        <span className={`h-1.5 w-1.5 rounded-full ${BOOKING_DOT[b.status] ?? 'bg-gray-400'}`} />
-                        <span className="font-medium">{b.docNumber ?? '—'}</span>
-                        <span>{timeLabel(b.startTime)} → {timeLabel(b.endTime)}</span>
-                        <span className="max-w-[16rem] truncate text-gray-500">{b.title}</span>
-                      </a>
-                    ))
+                    items.map((b) => {
+                      const names = attendeeLabels(b);
+                      return (
+                        <div key={b.requestId} className="flex min-w-0 max-w-full flex-col gap-1">
+                          <a
+                            href={`/requests/${b.requestId}`}
+                            className={`inline-flex w-fit max-w-full items-center gap-1.5 rounded border px-2 py-0.5 text-xs ${BOOKING_CHIP[b.status] ?? 'border-gray-200 bg-gray-100 text-gray-600'}`}
+                            title={`${b.title}${b.requester ? ` · ${b.requester}` : ''}`}
+                          >
+                            <span className={`h-1.5 w-1.5 rounded-full ${BOOKING_DOT[b.status] ?? 'bg-gray-400'}`} />
+                            <span className="font-medium">{b.docNumber ?? '—'}</span>
+                            <span>{timeLabel(b.startTime)} → {timeLabel(b.endTime)}</span>
+                            <span className="max-w-[16rem] truncate text-gray-500">{b.title}</span>
+                          </a>
+                          {names.length > 0 && (
+                            <div className="max-w-[24rem] truncate pl-3 text-[11px] text-gray-500" title={names.join(', ')}>
+                              👥 {names.join(', ')}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
                   )}
                 </div>
               ))

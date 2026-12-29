@@ -797,6 +797,24 @@ export interface DriverTemplates {
   ferryStartedBody: string;
   meetRoomCard: string;
   meetEndMeetingButton: string;
+  meetApprovedWaitRoom: string;
+  meetEndReminder: string;
+  meetExtendTimeButton: string;
+  meetExtendCard: string;
+  meetExtendBtn15: string;
+  meetExtendBtn30: string;
+  meetExtendBtn60: string;
+  meetExtendBtn120: string;
+  meetExtendChooseToast: string;
+  meetExtendNotReady: string;
+  meetExtendToast: string;
+  meetExtendedCard: string;
+  meetRsvpJoinButton: string;
+  meetRsvpBusyButton: string;
+  meetRsvpJoinedStamp: string;
+  meetRsvpBusyStamp: string;
+  meetRsvpJoinToast: string;
+  meetRsvpBusyToast: string;
   meetAssignedTitleChanged: string;
   meetAssignedTitleNew: string;
   meetAssignedBodyChanged: string;
@@ -1576,6 +1594,24 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   ferryStartedBody: "{driver} took {brand} ({vehicle}) at {at} with {km} km. Photo on the trip (Fleet → Ferry trips).",
   meetRoomCard: "<b>📅 Meeting room assigned — {title}</b>\n\n🏢 {room}{location}\n🕐 {when}\n👥 {attendees} attendees\n\n<a href=\"{link}\">📅 Add to calendar</a>",
   meetEndMeetingButton: "🏁 End meeting",
+  meetApprovedWaitRoom: "<b>✅ Meeting request approved — {doc}</b>\n\n📝 {title}\n🕐 {when}\n\nAdministration က room ကို စီစဉ်နေပါသည်။ Room သတ်မှတ်ပြီးလျှင် Room Assigned Card ပို့ပေးပါမည်။",
+  meetEndReminder: "<b>⏰ Meeting ပြီးဆုံးချိန် 15 မိနစ် ကျန်ပါပြီ — {title}</b>\n\n🏢 {room}\n🕐 End: {when}\n📄 {doc}\n\nExtend လုပ်လိုလျှင် “⏱ Extend time” ကို နှိပ်ပါ။ မဟုတ်လျှင် “🏁 End meeting” ကို နှိပ်ပါ။",
+  meetExtendTimeButton: "⏱ Extend time",
+  meetExtendCard: "<b>⏱ Extend meeting time — {title}</b>\n\n🏢 {room}\n🕐 Current end: {end}\n📄 {doc}\n\nအချိန်မည်မျှ တိုးမည်ကို ရွေးပါ —",
+  meetExtendBtn15: "+15 min",
+  meetExtendBtn30: "+30 min",
+  meetExtendBtn60: "+1 hour",
+  meetExtendBtn120: "+2 hours",
+  meetExtendChooseToast: "Choose how long to extend",
+  meetExtendNotReady: "Meeting extend handler not ready",
+  meetExtendToast: "⏱ Extended to {end}",
+  meetExtendedCard: "<b>⏱ Meeting extended — {title}</b>\n\n🏢 {room}\n🕐 New end: {end}\n📄 {doc}\n\nMeeting ဆက်လုပ်နိုင်ပါပြီ။ ပြီးလျှင် “🏁 End meeting” ကို နှိပ်ပါ။",
+  meetRsvpJoinButton: "✅ Join",
+  meetRsvpBusyButton: "❌ Busy",
+  meetRsvpJoinedStamp: "✅ You joined",
+  meetRsvpBusyStamp: "❌ You marked busy",
+  meetRsvpJoinToast: "✓ Joined: {title}",
+  meetRsvpBusyToast: "Marked busy: {title}",
   meetAssignedTitleChanged: "Room changed on {doc}",
   meetAssignedTitleNew: "Room assigned to {doc}",
   meetAssignedBodyChanged: "Your meeting was moved to {room}{location}.",

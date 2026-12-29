@@ -59,6 +59,7 @@ const SUITES = [
   'request-detail-delegate',
   'meeting-room-request',
   'meeting-room-status',
+  'meeting-room-telegram-lifecycle',
   'maintenance',
   'inventory-asset-issue',
   'spending',

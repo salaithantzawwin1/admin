@@ -265,6 +265,21 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     complete(requestId: string, actor: { userId: string; username: string }): Promise<unknown>;
     canComplete(requestId: string, actor: { userId: string; username: string }): Promise<boolean>;
   };
+  /** ⏱ Meeting "Extend time" Time Card (mtgx:*) — wired by MeetingRoomsModule. */
+  meetingExtendRef?: {
+    extend(requestId: string, minutes: number, actor: { userId: string; username: string }): Promise<{
+      success: boolean; docNumber: string; title: string; roomName: string; oldEnd: Date; newEnd: Date;
+    }>;
+    canExtend(requestId: string, actor: { userId: string; username: string }): Promise<boolean>;
+  };
+  /** 📩 Meeting invitation Join / Busy buttons (mtgr:*) — wired by MeetingRoomsModule. */
+  meetingRsvpRef?: {
+    respond(
+      requestId: string,
+      actor: { userId: string; username: string },
+      rsvp: string,
+    ): Promise<{ docNumber: string; title: string; rsvp: string }>;
+  };
   private polling = false;
   private loop: Promise<void> | null = null;
   private lastConfigCheck = 0;
@@ -565,6 +580,25 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         await this.handleMeetingEnd(u.callback_query.data.slice('mtgend:'.length), String(u.callback_query.from.id), u.callback_query.id).catch((err) =>
           this.logger.warn(`meeting end failed: ${(err as Error).message}`),
         );
+        return;
+      }
+      // ⏱ meeting Extend Time card (mtgx:<requestId> or mtgx:<requestId>:<minutes>)
+      if (u.callback_query.data.startsWith('mtgx:')) {
+        await this.handleMeetingExtend(
+          u.callback_query.data,
+          String(u.callback_query.from.id),
+          u.callback_query.id,
+          u.callback_query.message?.message_id,
+        ).catch((err) => this.logger.warn(`meeting extend failed: ${(err as Error).message}`));
+        return;
+      }
+      // 📩 meeting invitation Join / Busy (mtgr:<requestId>:join|busy)
+      if (u.callback_query.data.startsWith('mtgr:')) {
+        await this.handleMeetingRsvp(
+          u.callback_query.data,
+          String(u.callback_query.from.id),
+          u.callback_query.id,
+        ).catch((err) => this.logger.warn(`meeting RSVP failed: ${(err as Error).message}`));
         return;
       }
       // announcement acknowledge buttons (anack:<announcementId>)
@@ -1705,6 +1739,132 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       }).catch(() => undefined);
     }
     await reply(fillTemplate(tpl.meetEndToast, { doc: req.docNumber }));
+  }
+
+  /** ⏱ Extend time card (mtgx:) — open options, then apply +15/+30/+60/+120. */
+  private async handleMeetingExtend(data: string, fromChatId: string, callbackId: string, messageId?: number) {
+    const reply = (text: string) => this.call('answerCallbackQuery', { callback_query_id: callbackId, text });
+    const tpl = await this.driverTemplates();
+    if (!this.meetingExtendRef) {
+      await reply(tpl.meetExtendNotReady);
+      return;
+    }
+    const user = await this.prisma.user.findFirst({ where: { telegramChatId: fromChatId }, select: { id: true, fullName: true } });
+    if (!user) {
+      await reply(tpl.meetEndChatNotLinked);
+      return;
+    }
+    const actor = { userId: user.id, username: user.fullName };
+    const rest = data.slice('mtgx:'.length);
+    const sep = rest.indexOf(':');
+    const requestId = sep >= 0 ? rest.slice(0, sep) : rest;
+    const minutes = sep >= 0 ? Number(rest.slice(sep + 1)) : 0;
+    const msgId = messageId ?? this.callbackMessages.get(`${fromChatId}:${callbackId}`);
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    if (!minutes) {
+      const req = await this.prisma.requestDocument.findUnique({
+        where: { id: requestId },
+        select: {
+          docNumber: true, status: true,
+          meetingRequest: { select: { title: true, endTime: true, roomId: true, room: { select: { name: true } } } },
+        },
+      });
+      if (!req || !req.meetingRequest) {
+        await reply(tpl.meetEndRequestNotFound);
+        return;
+      }
+      if (req.status !== 'IN_PROGRESS' || !req.meetingRequest.roomId) {
+        await reply(tpl.meetEndNotLive);
+        return;
+      }
+      if (!(await this.meetingExtendRef.canExtend(requestId, actor))) {
+        await reply(tpl.meetEndNoPermission);
+        return;
+      }
+      const text = fillTemplate(tpl.meetExtendCard, {
+        doc: esc(req.docNumber),
+        title: esc(req.meetingRequest.title),
+        room: esc(req.meetingRequest.room?.name ?? ''),
+        end: esc(yangonShort(req.meetingRequest.endTime)),
+      });
+      const kb = {
+        inline_keyboard: [
+          [
+            { text: tpl.meetExtendBtn15, callback_data: `mtgx:${requestId}:15` },
+            { text: tpl.meetExtendBtn30, callback_data: `mtgx:${requestId}:30` },
+          ],
+          [
+            { text: tpl.meetExtendBtn60, callback_data: `mtgx:${requestId}:60` },
+            { text: tpl.meetExtendBtn120, callback_data: `mtgx:${requestId}:120` },
+          ],
+          [{ text: tpl.meetEndMeetingButton, callback_data: `mtgend:${requestId}` }],
+        ],
+      };
+      if (msgId) await this.editMessage(fromChatId, msgId, text, kb).catch(() => false);
+      else await this.sendRaw(fromChatId, text, { reply_markup: kb }).catch(() => false);
+      await reply(tpl.meetExtendChooseToast);
+      return;
+    }
+
+    try {
+      const res = await this.meetingExtendRef.extend(requestId, minutes, actor);
+      const text = fillTemplate(tpl.meetExtendedCard, {
+        doc: esc(res.docNumber),
+        title: esc(res.title),
+        room: esc(res.roomName),
+        end: esc(yangonShort(res.newEnd)),
+      });
+      const kb = {
+        inline_keyboard: [
+          [{ text: tpl.meetExtendTimeButton, callback_data: `mtgx:${requestId}` }],
+          [{ text: tpl.meetEndMeetingButton, callback_data: `mtgend:${requestId}` }],
+        ],
+      };
+      if (msgId) await this.editMessage(fromChatId, msgId, text, kb).catch(() => false);
+      else await this.sendRaw(fromChatId, text, { reply_markup: kb }).catch(() => false);
+      await reply(fillTemplate(tpl.meetExtendToast, { end: yangonShort(res.newEnd) }));
+    } catch (e) {
+      await reply(((e as Error).message || tpl.meetEndFailed).slice(0, 190));
+    }
+  }
+
+  /** 📩 Participant Join / Busy tap on their invitation card. */
+  private async handleMeetingRsvp(data: string, fromChatId: string, callbackId: string) {
+    const reply = (text: string) => this.call('answerCallbackQuery', { callback_query_id: callbackId, text });
+    const tpl = await this.driverTemplates();
+    if (!this.meetingRsvpRef) {
+      await reply(tpl.meetEndHandlerNotReady);
+      return;
+    }
+    const user = await this.prisma.user.findFirst({ where: { telegramChatId: fromChatId }, select: { id: true, fullName: true } });
+    if (!user) {
+      await reply(tpl.meetEndChatNotLinked);
+      return;
+    }
+    const rest = data.slice('mtgr:'.length);
+    const sep = rest.lastIndexOf(':');
+    const requestId = sep >= 0 ? rest.slice(0, sep) : rest;
+    const action = sep >= 0 ? rest.slice(sep + 1) : '';
+    try {
+      const res = await this.meetingRsvpRef.respond(requestId, { userId: user.id, username: user.fullName }, action);
+      const msgId = this.callbackMessages.get(`${fromChatId}:${callbackId}`);
+      if (msgId) {
+        const stamp = res.rsvp === 'BUSY' ? tpl.meetRsvpBusyStamp : tpl.meetRsvpJoinedStamp;
+        await this.call('editMessageReplyMarkup', {
+          chat_id: fromChatId,
+          message_id: msgId,
+          reply_markup: { inline_keyboard: [[{ text: stamp, callback_data: 'noop' }]] },
+        }).catch(() => undefined);
+      }
+      await reply(
+        res.rsvp === 'BUSY'
+          ? fillTemplate(tpl.meetRsvpBusyToast, { title: res.title })
+          : fillTemplate(tpl.meetRsvpJoinToast, { title: res.title }),
+      );
+    } catch (e) {
+      await reply(((e as Error).message || tpl.meetEndFailed).slice(0, 190));
+    }
   }
 
   private async handleAnnouncementAck(announcementId: string, fromChatId: string, callbackId: string) {

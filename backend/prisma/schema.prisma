@@ -1282,6 +1282,7 @@ model MeetingRoomRequest {
   itAssist          Boolean        @default(false)
   reservedDriver    Boolean        @default(false)
   services          String?
+  endReminderFor    DateTime?
   createdAt         DateTime       @default(now())
   updatedAt         DateTime       @updatedAt
   completedAt       DateTime?
@@ -1298,6 +1299,8 @@ model MeetingParticipant {
   id                  String              @id @default(uuid()) @db.Uuid
   meetingRoomRequestId String             @db.Uuid
   userId              String              @db.Uuid
+  rsvp                String?
+  rsvpAt              DateTime?
   createdAt           DateTime            @default(now())
 
   meetingRoomRequest  MeetingRoomRequest  @relation(fields: [meetingRoomRequestId], references: [id], onDelete: Cascade)

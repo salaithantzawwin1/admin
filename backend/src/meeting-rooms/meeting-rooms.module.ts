@@ -43,6 +43,15 @@ export class MeetingRoomsModule implements OnModuleInit {
       complete: (requestId, actor) => this.rooms.complete(requestId, actor),
       canComplete: (requestId, actor) => this.rooms.canComplete(requestId, actor),
     };
+    // ⏱ Telegram Extend Time card (mtgx:) — same service auth/conflict rules
+    this.telegram.meetingExtendRef = {
+      extend: (requestId, minutes, actor) => this.rooms.extendMeeting(requestId, minutes, actor),
+      canExtend: (requestId, actor) => this.rooms.canExtend(requestId, actor),
+    };
+    // 📩 Invitation Join / Busy buttons (mtgr:)
+    this.telegram.meetingRsvpRef = {
+      respond: (requestId, actor, rsvp) => this.rooms.respondToInvite(requestId, actor, rsvp),
+    };
     // 📅 /meeting form (mtgf:*) — same card-form pattern as /car, wired here
     // so it can call MeetingRoomsService.create without a module cycle.
     this.meetingActions.wire();

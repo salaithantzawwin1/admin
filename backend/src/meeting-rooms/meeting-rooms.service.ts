@@ -186,6 +186,8 @@ export class MeetingRoomsService {
         },
         select: {
           roomId: true, requestId: true, startTime: true, endTime: true, status: true, title: true, attendees: true,
+          attendeeNames: true,
+          participants: { select: { rsvp: true, user: { select: { fullName: true } } } },
           request: { select: { docNumber: true, requester: { select: { fullName: true } } } },
         },
         orderBy: { startTime: 'asc' },
@@ -210,6 +212,8 @@ export class MeetingRoomsService {
             requester: b.request?.requester?.fullName,
             title: b.title,
             attendees: b.attendees,
+            attendeeNames: b.attendeeNames ?? null,
+            participants: (b.participants ?? []).map((p) => ({ name: p.user?.fullName ?? '', rsvp: p.rsvp ?? null })),
             status: b.status,
             startTime: b.startTime.toISOString(),
             endTime: b.endTime.toISOString(),
@@ -416,7 +420,10 @@ export class MeetingRoomsService {
       await this.telegram
         .sendRaw(request.requester.telegramChatId, this.meetingCalendarCard(request, mr, room, tpl), {
           reply_markup: {
-            inline_keyboard: [[{ text: tpl.meetEndMeetingButton, callback_data: `mtgend:${request.id}` }]],
+            inline_keyboard: [
+              [{ text: tpl.meetExtendTimeButton, callback_data: `mtgx:${request.id}` }],
+              [{ text: tpl.meetEndMeetingButton, callback_data: `mtgend:${request.id}` }],
+            ],
           },
         })
         .catch(() => undefined);
@@ -538,7 +545,7 @@ export class MeetingRoomsService {
 
     await this.prisma.meetingRoomRequest.update({
       where: { requestId },
-      data: { startTime: start, endTime: end },
+      data: { startTime: start, endTime: end, endReminderFor: null },
     });
     if (request.meetingRequest.roomId) {
       await this.prisma.$transaction((tx) => this.syncRoomStatus(tx, request.meetingRequest!.roomId!));
@@ -771,7 +778,7 @@ export class MeetingRoomsService {
       where: { id: requestId },
       include: {
         meetingRequest: true,
-        requester: { select: { fullName: true, employee: { select: { phone: true } } } },
+        requester: { select: { fullName: true, telegramChatId: true, employee: { select: { phone: true } } } },
       },
     });
     const mr = request?.meetingRequest;
@@ -828,6 +835,21 @@ export class MeetingRoomsService {
         link: `/requests/${requestId}`, requestId,
       });
     }
+
+    // approved but the room is not assigned yet → tell the requester on Telegram
+    if (!mr.roomId && request.requester.telegramChatId) {
+      const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      await this.telegram
+        .sendRaw(
+          request.requester.telegramChatId,
+          fillTemplate(tpl.meetApprovedWaitRoom, {
+            doc: esc(request.docNumber),
+            title: esc(mr.title),
+            when: esc(when),
+          }),
+        )
+        .catch(() => undefined);
+    }
   }
 
   /** Telegram HTML card telling a driver a meeting needs a reserved driver. */
@@ -859,24 +881,203 @@ export class MeetingRoomsService {
     return (mr?.participants ?? []).map((p) => p.userId);
   }
 
-  /** Called when a meeting request is submitted: invite the participants. */
+  /**
+   * Called when a meeting request is submitted: invite the participants.
+   * In-app notification + email stay as before; a bound Telegram chat gets the
+   * invitation card with Join / Busy buttons (mtgr:<requestId>:join|busy).
+   */
   async notifyParticipantsOnSubmit(requestId: string, actor: Actor) {
     const request = await this.prisma.requestDocument.findUnique({
       where: { id: requestId },
       include: { meetingRequest: true },
     });
     if (!request || !request.meetingRequest) return;
-    const ids = await this.participantUserIds(requestId);
-    if (ids.length === 0) return;
+    const mrRow = await this.prisma.meetingRoomRequest.findUnique({
+      where: { requestId },
+      select: {
+        participants: { select: { userId: true, user: { select: { telegramChatId: true } } } },
+      },
+    });
+    const participants = mrRow?.participants ?? [];
+    if (participants.length === 0) return;
+    const ids = participants.map((p) => p.userId);
     const mr = request.meetingRequest;
     const when = `${yangonShort(mr.startTime)} → ${yangonShort(mr.endTime)}`;
     const tpl = await resolveDriverTemplates(this.telegram);
+    const title = fillTemplate(tpl.meetInviteTitle, { doc: request.docNumber });
+    const body = fillTemplate(tpl.meetInviteBody, { title: mr.title, when, pax: mr.attendees });
     await this.notifications.notifyMany(ids, {
       type: 'REMINDER' as never,
-      title: fillTemplate(tpl.meetInviteTitle, { doc: request.docNumber }),
-      body: fillTemplate(tpl.meetInviteBody, { title: mr.title, when, pax: mr.attendees }),
+      title,
+      body,
       link: `/requests/${requestId}`, requestId,
+      skipTelegram: true,
     });
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const card = `<b>${esc(title)}</b>\n${esc(body)}`;
+    for (const p of participants) {
+      const chatId = p.user?.telegramChatId;
+      if (!chatId) continue;
+      await this.telegram
+        .sendRaw(chatId, card, {
+          reply_markup: {
+            inline_keyboard: [[
+              { text: tpl.meetRsvpJoinButton, callback_data: `mtgr:${requestId}:join` },
+              { text: tpl.meetRsvpBusyButton, callback_data: `mtgr:${requestId}:busy` },
+            ]],
+          },
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  /** Participant taps Join / Busy on their Telegram invitation card. */
+  async respondToInvite(requestId: string, actor: Actor, rsvp: string) {
+    const response = rsvp === 'busy' ? 'BUSY' : 'JOIN';
+    const mr = await this.prisma.meetingRoomRequest.findUnique({
+      where: { requestId },
+      select: {
+        title: true,
+        participants: { where: { userId: actor.userId }, select: { id: true } },
+        request: { select: { docNumber: true, status: true } },
+      },
+    });
+    if (!mr || mr.participants.length === 0) {
+      throw new NotFoundException('You are not invited to this meeting');
+    }
+    if (['COMPLETED', 'CANCELLED', 'REJECTED', 'CLOSED'].includes(mr.request?.status ?? '')) {
+      throw new BadRequestException('This meeting is no longer active');
+    }
+    await this.prisma.meetingParticipant.update({
+      where: { id: mr.participants[0].id },
+      data: { rsvp: response, rsvpAt: new Date() },
+    });
+    await this.audit.log({
+      userId: actor.userId || undefined, username: actor.username,
+      action: 'MEETING_RSVP', module: 'MEETING_ROOMS', recordId: requestId,
+      newValue: { rsvp: response },
+    });
+    return { docNumber: mr.request?.docNumber ?? '', title: mr.title, rsvp: response };
+  }
+
+  /** Requester (or Administration) extends a live meeting in Telegram. */
+  async canExtend(requestId: string, actor: Actor): Promise<boolean> {
+    return this.canComplete(requestId, actor);
+  }
+
+  async extendMeeting(requestId: string, minutes: number, actor: Actor) {
+    if (![15, 30, 60, 120].includes(minutes)) {
+      throw new BadRequestException('Extension must be 15, 30, 60 or 120 minutes');
+    }
+    const request = await this.prisma.requestDocument.findUnique({
+      where: { id: requestId },
+      include: { meetingRequest: { include: { room: { select: { name: true } } } } },
+    });
+    if (!request || !request.meetingRequest) throw new NotFoundException('Meeting request not found');
+    if (!(await this.canComplete(requestId, actor))) {
+      throw new ForbiddenException('Only the requester or Administration can extend this meeting');
+    }
+    if (request.status !== 'IN_PROGRESS') {
+      throw new BadRequestException(`Only IN_PROGRESS meetings can be extended (current: ${request.status})`);
+    }
+    const mr = request.meetingRequest;
+    if (!mr.roomId) throw new BadRequestException('No room assigned to this meeting');
+    const oldEnd = new Date(mr.endTime);
+    const newEnd = new Date(oldEnd.getTime() + minutes * 60 * 1000);
+    const conflicts = await this.prisma.meetingRoomRequest.findMany({
+      where: {
+        roomId: mr.roomId,
+        requestId: { not: requestId },
+        status: { in: ACTIVE },
+        startTime: { lt: newEnd },
+        endTime: { gt: oldEnd },
+      },
+      select: { startTime: true, endTime: true, request: { select: { docNumber: true } } },
+    });
+    if (conflicts.length > 0) {
+      const c = conflicts[0];
+      throw new ConflictException(
+        `Room ${mr.room?.name ?? ''} is already booked ${yangonShort(c.startTime)} → ${yangonShort(c.endTime)} (${c.request?.docNumber ?? ''})`,
+      );
+    }
+    await this.prisma.meetingRoomRequest.update({
+      where: { requestId },
+      data: { endTime: newEnd, endReminderFor: null },
+    });
+    await this.audit.log({
+      userId: actor.userId || undefined, username: actor.username,
+      action: 'MEETING_TIME_EXTENDED', module: 'MEETING_ROOMS', recordId: requestId,
+      oldValue: { endTime: oldEnd }, newValue: { endTime: newEnd, minutes, via: 'telegram' },
+    });
+    return {
+      success: true,
+      docNumber: request.docNumber,
+      title: mr.title,
+      roomName: mr.room?.name ?? '',
+      oldEnd,
+      newEnd,
+    };
+  }
+
+  /**
+   * 15-minute end reminder: live meetings whose endTime is within the next
+   * 15 minutes get one Telegram card (Extend time / End Meeting). The
+   * endReminderFor claim makes it idempotent and re-arms after an extension
+   * changes endTime.
+   */
+  async sendEndReminders(now: Date = new Date()): Promise<number> {
+    const until = new Date(now.getTime() + 15 * 60 * 1000);
+    const due = await this.prisma.meetingRoomRequest.findMany({
+      where: { status: 'IN_PROGRESS', roomId: { not: null }, endTime: { gt: now, lte: until } },
+      select: {
+        requestId: true, title: true, endTime: true, endReminderFor: true,
+        room: { select: { name: true } },
+        request: { select: { docNumber: true, requester: { select: { telegramChatId: true } } } },
+      },
+    });
+    if (due.length === 0) return 0;
+    const tpl = await resolveDriverTemplates(this.telegram);
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    let sent = 0;
+    for (const mr of due) {
+      const chatId = mr.request?.requester?.telegramChatId;
+      if (!chatId) continue;
+      const endMs = new Date(mr.endTime).getTime();
+      if (endMs <= now.getTime() || endMs > until.getTime()) continue;
+      if (mr.endReminderFor && new Date(mr.endReminderFor).getTime() === endMs) continue;
+      const claim = await this.prisma.meetingRoomRequest.updateMany({
+        where: {
+          requestId: mr.requestId,
+          OR: [{ endReminderFor: null }, { endReminderFor: { not: mr.endTime } }],
+        },
+        data: { endReminderFor: mr.endTime },
+      });
+      if (!claim || claim.count === 0) continue;
+      const text = fillTemplate(tpl.meetEndReminder, {
+        doc: esc(mr.request?.docNumber ?? ''),
+        title: esc(mr.title),
+        room: esc(mr.room?.name ?? ''),
+        when: esc(yangonShort(mr.endTime)),
+      });
+      await this.telegram
+        .sendRaw(chatId, text, {
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: tpl.meetExtendTimeButton, callback_data: `mtgx:${mr.requestId}` }],
+              [{ text: tpl.meetEndMeetingButton, callback_data: `mtgend:${mr.requestId}` }],
+            ],
+          },
+        })
+        .catch(() => undefined);
+      sent++;
+    }
+    return sent;
+  }
+
+  @Cron('0 * * * * *')
+  async meetingEndReminderCron() {
+    const sent = await this.sendEndReminders();
+    if (sent > 0) this.logger.log(`sent ${sent} meeting end reminder(s)`);
   }
 
   // ---------- room setup CRUD (Administration) ----------
