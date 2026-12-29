@@ -779,7 +779,7 @@ git checkout main
 
 ## 12.8 Follow-up အကြံပြုချက် (2026-12-29) — ရုံးချုပ်ပြန် wizard: Auto Pickup အသတိပေးစာသား (Reminder)
 
-**Status:** အကြံဉာဏ်သာ — code မပြောင်းရသေးပါ (Not started)။
+**Status:** ✅ Implemented on Testing `:8030` (commit `f86ef8a`); Production `:80` မထိပါ။
 **အခြေအနေ:** Requester က ရုံးချုပ်ပြန် wizard ဖွင့်လျှင် Pickup ကို အရင် Trip မှ အလိုအလျောက် ဖြည့်ပေးထားသည်။ ဥပမာ card တွင် `✅ တက်မည့်နေရာ (Pickup): LIVE TEST Trip B` ဟု ပေါ်နေသည်။ ၎င်းသည် ယခု ခရီးစဉ်အတွက် မဟုတ်ဘဲ Requester ၏ **နောက်ဆုံး သွားခဲ့သော ခရီးစဉ် (APPROVED / IN_PROGRESS / COMPLETED) ၏ destination** ဖြစ်သည်။
 
 ### 12.8.1 Code-checked အခြေအနေ
@@ -821,3 +821,16 @@ git checkout main
 
 - **တန်ဖိုး မြင့် (အလွယ်တကူ လုပ်နိုင်):** Pickup မှားသော ခရီးစဉ်များ လျော့မည်; အထူးသဖြင့် Requester က နေရာများစွာ သွားခဲ့ပြီး နောက်ဆုံး Trip က ဟောင်းနေချိန်တွင် အထောက်အကူရမည်။
 - **အလုပ် အနည်းငယ်သာ:** string flag ၂ ခု + template key ၁ ခု + render လိုင်း ၁ လိုင်း + tests။ Migration မလို။
+
+### 12.8.5 အကောင်အထည်ဖော်မှု (2026-12-29; Testing `:8030` သာ) — Done
+
+- **Status:** ✅ Implemented on Testing `:8030` (commit `f86ef8a`). Production `:80` ကို မထိပါ (Production `BUILD_COMMIT = 1280f57`, ယခင်အတိုင်း)။
+- **Code changes (commit `f86ef8a`, 5 files, +19 lines; migration မရှိ):**
+  - `backend/src/cars/telegram-car-actions.service.ts`: `prefillReturnTrip()` → auto pickup ဖြည့်လျှင် `draft.pickupAuto = 1`, `draft.pickupAutoFrom = lastDest`; `applyReturnPickup()` → requester ကိုယ်တိုင် ပြင်လျှင်/ဖျက်လျှင် flag နှစ်ခု ရှင်း; `renderWizardCard()` → `returnTrip === 1 && pickupAuto === 1` ဖြစ်လျှင် Pickup လိုင်းအောက်တွင် `carReturnPickupAutoNote` လိုင်း ထည့်။
+  - `backend/src/settings/driver-templates.ts`: key အသစ် `carReturnPickupAutoNote` (default `⚠️ အရင် Trip ("{last}") မှ အလိုအလျောက် ထည့်ထားသည်။\nပြန်တက်မည့်နေရာ ပြောင်းရင် "Pickup: နေရာအသစ်" ဟု ရိုက်ပြောင်းပါ။`)။
+  - `backend/src/settings/settings.controller.ts`: `DriverTemplatesDto.carReturnPickupAutoNote`; `frontend/src/pages/Settings.tsx`: Driver Messages field အသစ်။
+- **Tests:** `telegram-car-request.test.ts` 320 checks, 0 failed (reminder ပေါ်/ပျောက်, flag, new wizard မပြ အပါ); driver-templates wiring 28, messages 26, history 10, odo-reject 7 — အားလုံး passed; backend/frontend `tsc --noEmit` exit 0; `git diff --check` clean။
+- **Testing `:8030` deploy:** `ROLLBACK_COMMIT=141240e NO_PULL=1 bash scripts/server/deploy-testing.sh` → exit 0 (log `/tmp/test-deploy-f86ef8a.log`); checkout/image `f86ef8a`; health/leg-sync/odo parity/SSE gates PASS။
+- **Testing live check (compiled `/app/dist`, mock Telegram calls — real chat ကို စာမပို့; real test DB, chat `1501493695` = employee1, last trip `LIVE TEST Trip B`):** 14/14 PASS — auto pickup + reminder ပေါ် (START/READY အထိ ရှိ), READY auto ETA ရှိ, `Pickup: Updated Place` ပြီးနောက် reminder ပျောက် + note sync, `/skip` ပြီးနောက် reminder မပြ, Cancel ပိတ်, New car request wizard တွင် reminder မပြ။ ဖန်တီးထားသော card row 2 ခု ပြန်ဖျက်ပြီး request document အသစ် မဖန်တီးပါ။
+- **Rollback:** Testing အတွက် `ROLLBACK_COMMIT=141240e NO_PULL=1 bash scripts/server/deploy-testing.sh` (docs commit, code ပြန်မလို) — schema/migration မပြောင်းသဖြင့် DB rollback မလို။
+- **Settings UI visual check:** browser ဖြင့် မကြည့်ရသေးပါ (field name/list build သာ စစ်ထားသည်)။
