@@ -711,3 +711,46 @@ TTL ကုန်ကြောင်း တွေ့သည့်နေရာ (text
 
 - Unit: CAR_REQUEST intermediate approve 2 အဆင့် workflow တွင် level 1 ပြီးနောက် requester notification row တစ်ခု တည်ရှိ; setting false ဖြစ်နေသော်လည်း ပို့သည်; အခြား doc type တွင် မပို့။
 - Testing `:8030`: live bot မှာ 2-level workflow ဖြင့် စမ်း, requester chat (employee1) တွင် စာသား + "Open in AMS" button ရရှိကြောင်း စစ်။
+
+---
+
+## 12.7 Implemented — ရုံးချုပ်ပြန် wizard: END အဆင့် ဖျောက်ပြီး ETA အလိုအလျောက် (2026-12-29; Testing `:8030` သာ)
+
+**Status:** ✅ Done on Testing `:8030` (commit `29cab6e`). Production `:80` ကို မထိပါ။
+
+### 12.7.1 အပြုအမူ (အတည်ပြုပြီး)
+
+- ရုံးချုပ်ပြန် wizard (`returnTrip=1`, `isWizard=1`) အဆင့်များ — **DATE → START → PASSENGER → READY**; **3️⃣ END အဆင့် မပြ**။
+- Start ရွေးပြီးတာနဲ့ End ကို **Start + 2 နာရီ (အများဆုံး 17:30)** အလိုအလျောက် ထားသည်။ END ခလုတ် grid (Start+30, +60 …) ပေါ် ကိုက်သည့် အကြီးဆုံးအချိန်ကို ယူသည် — ဥပမာ 09:00 → 11:00; 15:30 → 17:30; 15:45 → 17:15; 17:15 နောက်ပိုင်း room မရှိလျှင် Start ကို ငြင်း (`carWarnStartTooLate`).
+- READY card တွင် `✅ ပြန်ရောက်မည့်အချိန်: {end}` ပြသည်။ ပြောင်းလိုသူအတွက် **`✏️ ပြန်ရောက်ချိန် ပြောင်းမယ်`** (`carBtnChangeEta`, callback `wfa:caretaedit`) ခလုတ်ပါသည်။ နှိပ်လျှင် END slots (Start+30 မှ 17:30 အထိ၊ လက်ရှိ ETA တွင် ✓) ပေါ်သည်; ရွေးပြီးလျှင် လိုက်ပါသူ အရေအတွက် မပျက်ဘဲ READY သို့ ပြန်သည်။
+- Typed/shorthand လမ်းကြောင်းလည်း အတူတူ — Start ပြောင်းလျှင် auto ETA အသစ် တွက်; `End:` ဖြင့် ကိုယ်တိုင်ထည့်လျှင် ထိုအချိန်ကို ထိန်း (`etaManual`).
+- Undo — return wizard တွင် READY → PASSENGER → START → DATE (END မပါ); ETA ရွေးနေစဉ် Undo လျှင် ETA မပြောင်းဘဲ ပြန်။
+- New Car Request wizard (returnTrip မဟုတ်)၊ chooser card နှင့် legacy return compact card ကို မပြောင်းပါ။
+
+### 12.7.2 ထိခဲ့သော file များ
+
+| File | ပြောင်းလဲမှု |
+|---|---|
+| `backend/src/cars/telegram-car-form.util.ts` | `returnAutoEndHhmmStatic` (Start+2h, cap 17:30, grid snap) |
+| `backend/src/cars/telegram-car-actions.service.ts` | `wizardStepStatic` (return END skip), `applyReturnAutoEndStatic`, `syncWizardFromDraft`, `actWizardStart`, `actCarEnd`, `actCarUndo`, `actCarEtaEdit`, `wizardKeyboard` (change-ETA button + ✓), `CAR_FORM_ACTIONS`, `setCarField` (manual ETA) |
+| `backend/src/settings/driver-templates.ts` | `carBtnChangeEta` key + default |
+| `backend/src/settings/settings.controller.ts` | `DriverTemplatesDto.carBtnChangeEta` |
+| `frontend/src/pages/Settings.tsx` | Driver Messages list — change-ETA button field |
+| `backend/test/telegram-car-request.test.ts` | return flow tests အသစ်အတိုင်း update + auto ETA / change-ETA / undo cases |
+
+### 12.7.3 စစ်ဆေးမှု ရလဒ်
+
+- `node -r ts-node/register/transpile-only test/telegram-car-request.test.ts` → **315 checks, 0 failed**
+- `telegram-driver-templates-wiring.test.ts` 28 passed; `telegram-driver-messages-templates.test.ts` 26 passed; `telegram-driver-template-history.test.ts` 10 passed; `telegram-odo-reject-templates.test.ts` 7 passed.
+- Backend `tsc --noEmit` exit 0; frontend `tsc --noEmit` exit 0; `git diff --check` clean.
+- Commit: `29cab6e` — `feat(cars): auto ETA on return wizard and skip the END step` (pushed `origin/main`).
+
+### 12.7.4 Testing `:8030` deploy
+
+- Command: `ROLLBACK_COMMIT=b651a7a NO_PULL=1 bash scripts/server/deploy-testing.sh` → exit 0 (log `/tmp/test-deploy-29cab6e.log`).
+- Provenance: checkout `29cab6e`, backend image `29cab6e`, frontend image `29cab6e`; health ok; odo parity gate PASS; SSE gate PASS.
+- Live check (compiled `/app/dist`, mock Telegram calls — real chat ကို စာမပို့၊ real test DB, chat `1501493695` employee1): **13/13 PASS** — chooser → return title + DATE → START 09:00 → auto ETA 11:00, END prompt/buttons မပြ → PASSENGER → READY ETA 11:00 + change button → change-ETA 09:30–17:30, ✓ 11:00 → 12:00 ရွေး (pax 2 မပျက်) READY ပြန် → Cancel ပိတ်။ Test DB card row သန့်ရှင်း (left 0); real Telegram message မပို့။
+
+### 12.7.5 Production `:80` — မထိ (ယခင်အတိုင်း)
+
+- Production containers မပြောင်း (created `2026-12-29T04:15Z`, previous deploy); health 200. Rollback လိုအပ်လျှင် Testing ကို `b651a7a` သို့ ပြန် deploy နိုင်သည် (schema change မရှိ)။ Production deploy ကို သီးခြား ခွင့်ပြုချက်ရမှ လုပ်မည်; ယခင် production app commit `fe91954` သည် rollback target ဖြစ်နိုင်သည်။
