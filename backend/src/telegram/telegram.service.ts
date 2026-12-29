@@ -2303,7 +2303,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         module: 'CARS',
         recordId: updated.request.id,
         username: updated.driver?.name ?? 'driver',
-        newValue: { departedAt: now, startOdoKm: assignment.startOdoKm, driverArrivedAt: assignment.driverArrivedAt },
+        newValue: { departedAt: (updated as any).departedAt ?? now, startOdoKm: assignment.startOdoKm, driverArrivedAt: assignment.driverArrivedAt },
       });
       await this.call('answerCallbackQuery', { callback_query_id: callbackId, text: departDoneToast });
       return;
@@ -5145,15 +5145,118 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Shared-trip stage field that belongs to the ONE physical ride. */
+  private sharedStageField(action: string): 'driverNotedAt' | 'driverArrivedAt' | 'departedAt' | null {
+    if (action === 'noted') return 'driverNotedAt';
+    if (action === 'arrived') return 'driverArrivedAt';
+    if (action === 'depart') return 'departedAt';
+    return null;
+  }
+
+  /** Active assignment rows of one shared-trip group (including the given request). */
+  private async sharedGroupAssignmentsFor(
+    a: { id?: string; requestId?: string; carRequest?: { sharedTripId?: string | null } | null },
+  ): Promise<any[]> {
+    const group = a?.carRequest?.sharedTripId ?? null;
+    if (!group) return [];
+    const model = this.prisma?.carAssignment as any;
+    if (typeof model?.findMany !== 'function') return [];
+    try {
+      const rows = await model.findMany({
+        where: {
+          request: { status: 'IN_PROGRESS', carRequest: { sharedTripId: group } },
+          releasedAt: null,
+          driverBackAtOfficeAt: null,
+        },
+        select: {
+          id: true,
+          requestId: true,
+          assignedAt: true,
+          driverNotedAt: true,
+          driverArrivedAt: true,
+          departedAt: true,
+          estimatedReturnAt: true,
+          requesterEtaCardSentAt: true,
+          request: {
+            select: {
+              id: true,
+              docNumber: true,
+              status: true,
+              requesterId: true,
+              requester: { select: { fullName: true, telegramChatId: true } },
+              carRequest: { select: { destination: true, pickupLocation: true, startDate: true, endDate: true, sharedTripId: true } },
+            },
+          },
+          vehicle: { select: { vehicleNo: true, brandModel: true } },
+        },
+      });
+      return Array.isArray(rows) ? rows.filter((r: any) => r && r.id) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Earliest Depart stamp recorded by any member of a shared-trip group. */
+  private async sharedGroupDepartureStamp(group: string | null | undefined): Promise<Date | null> {
+    if (!group) return null;
+    const model = this.prisma?.carAssignment as any;
+    if (typeof model?.findMany !== 'function') return null;
+    try {
+      const rows = await model.findMany({
+        where: { request: { carRequest: { sharedTripId: group } }, departedAt: { not: null } },
+        select: { departedAt: true },
+      });
+      const times = (Array.isArray(rows) ? rows : [])
+        .map((r: any) => r?.departedAt)
+        .filter((v: any) => v != null)
+        .map((v: any) => new Date(v))
+        .filter((d: Date) => !Number.isNaN(d.getTime()));
+      return times.length ? times.reduce((min, d) => (d < min ? d : min)) : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** Core stage machine shared by the Telegram callback and the manual admin override. */
   private async applyAckStage(assignmentId: string, patch: Record<string, Date>, action: string) {
+    const stageField = this.sharedStageField(action);
+    let sourcePatch: Record<string, Date> = patch;
+    let sharedMembers: any[] = [];
+    let sharedStamp: Date | null = null;
+    if (stageField) {
+      const pre = await this.prisma.carAssignment.findUnique({
+        where: { id: assignmentId },
+        select: {
+          id: true, requestId: true,
+          driverNotedAt: true, driverArrivedAt: true, departedAt: true, driverBackAtOfficeAt: true,
+          carRequest: { select: { sharedTripId: true } },
+        },
+      }).catch(() => null);
+      const group = (pre as any)?.carRequest?.sharedTripId ?? null;
+      if (group) {
+        sharedMembers = await this.sharedGroupAssignmentsFor(pre as any);
+        if (pre?.id && !sharedMembers.some((m: any) => m.id === assignmentId)) {
+          sharedMembers = [{ ...(pre as any), id: assignmentId }, ...sharedMembers];
+        }
+        const own = (pre as any)?.[stageField] ? new Date((pre as any)[stageField]) : null;
+        const stamps = sharedMembers
+          .map((m: any) => m?.[stageField])
+          .filter((v: any) => v != null)
+          .map((v: any) => new Date(v))
+          .filter((d: Date) => !Number.isNaN(d.getTime()));
+        if (own && !Number.isNaN(own.getTime())) stamps.push(own);
+        const earliest = stamps.length ? stamps.reduce((min, d) => (d < min ? d : min)) : null;
+        sharedStamp = own && !Number.isNaN(own.getTime()) ? own : (earliest ?? patch[stageField] ?? null);
+        sourcePatch = { ...patch, ...(sharedStamp ? { [stageField]: sharedStamp } : {}) };
+      }
+    }
     const updated = (await this.prisma.carAssignment.update({
       where: { id: assignmentId },
-      data: patch,
+      data: sourcePatch,
       include: {
         driver: true,
         vehicle: true,
-        carRequest: { select: { destination: true, pickupLocation: true, startDate: true, endDate: true, timeSlot: true, purpose: true, passengers: true, specialRequest: true } },
+        carRequest: { select: { destination: true, pickupLocation: true, startDate: true, endDate: true, timeSlot: true, purpose: true, passengers: true, specialRequest: true, sharedTripId: true } },
         request: {
           select: {
             id: true,
@@ -5167,8 +5270,26 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     await syncLegForAssignment(this.prisma, assignmentId, {
       actorName: 'driver-telegram', changeType: 'ACK_' + String(action || 'STAGE').toUpperCase(),
     }).catch(() => undefined);
+    // One car, one driver, one physical stage: stamp the same stage on every
+    // active shared member that is still missing it, and sync their legs too.
+    const sharedUpdated: any[] = [];
+    if (stageField && sharedMembers.length > 1 && sharedStamp) {
+      for (const m of sharedMembers) {
+        if (!m?.id || m.id === assignmentId || m.driverBackAtOfficeAt) continue;
+        if ((m as any)[stageField] != null) continue;
+        try {
+          await this.prisma.carAssignment.update({ where: { id: m.id }, data: { [stageField]: sharedStamp } });
+          sharedUpdated.push(m);
+          await syncLegForAssignment(this.prisma, m.id, {
+            actorName: 'driver-telegram', changeType: 'ACK_' + String(action || 'STAGE').toUpperCase(),
+          }).catch(() => undefined);
+        } catch {
+          /* best-effort fan-out; the tapped row is already stamped */
+        }
+      }
+    }
     if (action !== 'depart') {
-      await this.notifyStage(updated, action as 'noted' | 'arrived' | 'returned');
+      await this.notifyStage(updated, action as 'noted' | 'arrived' | 'returned', sharedUpdated.map((u: any) => String(u.id)));
       // R7 — a stamped stage resolves its driver reminders: remove the transient
       // reminder bubbles from the driver chat (best-effort; never blocks a stage).
       await this.cleanupDriverReminders(
@@ -5176,12 +5297,22 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         action === 'noted' ? 'NOTED' : action === 'arrived' ? 'READY' : 'BACK',
       );
     }
+    if (stageField && (updated.carRequest as any)?.sharedTripId) {
+      await this.repaintDriverCards(updated.id).catch(() => undefined);
+    }
     // live push — open Car Panels / dashboards refetch immediately (best-effort).
     // A stage moves the DOCUMENT too (Ready starts the trip, Back at Office can
     // close it), so the header badge and the lists hear the same signal.
     try {
-      this.events.publish('assignment.updated', { requestId: updated.request.id });
-      this.events.publish('request.updated', { requestId: updated.request.id });
+      const requestIds = new Set<string>([updated.request.id]);
+      if (sharedUpdated.length) {
+        const touched = sharedMembers.filter((m: any) => sharedUpdated.some((u: any) => u.id === m.id));
+        for (const m of touched) if (m.requestId) requestIds.add(m.requestId);
+      }
+      for (const rid of requestIds) {
+        this.events.publish('assignment.updated', { requestId: rid });
+        this.events.publish('request.updated', { requestId: rid });
+      }
       this.events.publish('driver.updated', { driverId: updated.driver?.id });
     } catch {
       /* SSE push is best-effort */
@@ -5247,7 +5378,12 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
               : action === 'arrived' ? 'DRIVER_ARRIVED' : 'DRIVER_RETURNED',
       module: 'CARS',
       recordId: updated.request.id,
-      newValue: { manual: true, via: actor.username, ...(opts.override ? { kiloOverride: true } : {}), ...patch },
+      newValue: {
+        manual: true, via: actor.username, ...(opts.override ? { kiloOverride: true } : {}), ...patch,
+        ...(action === 'noted' && (updated as any).driverNotedAt ? { driverNotedAt: (updated as any).driverNotedAt } : {}),
+        ...(action === 'arrived' && (updated as any).driverArrivedAt ? { driverArrivedAt: (updated as any).driverArrivedAt } : {}),
+        ...(action === 'depart' && (updated as any).departedAt ? { departedAt: (updated as any).departedAt } : {}),
+      },
     });
     return updated;
   }
@@ -5653,6 +5789,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         driverBackAtOfficeAt: true,
         estimatedReturnAt: true,
         requesterEtaCardSentAt: true,
+        carRequest: { select: { sharedTripId: true } },
         request: {
           select: {
             docNumber: true,
@@ -5662,34 +5799,52 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         },
       },
     });
-    const chatId = a?.request?.requester?.telegramChatId;
-    if (!a || !chatId || a.releasedAt || a.driverBackAtOfficeAt) return false;
-    // already sent this cycle (stamp survives a restart — unlike the old map)
-    if (a.requesterEtaCardSentAt) return false;
-    const plannedEnd = a.request.carRequest ? new Date(a.request.carRequest.endDate) : null;
-    const eta = a.estimatedReturnAt ? new Date(a.estimatedReturnAt) : plannedEnd;
-    const tpl = await this.driverTemplates();
-    const sent = await this.call<{ message_id?: number }>('sendMessage', {
-      chat_id: chatId,
-      text: this.requesterCardText(tpl, a.request.docNumber, a.request.carRequest?.destination, eta, null, null),
-      parse_mode: 'HTML',
-      link_preview_options: { is_disabled: true },
-      reply_markup: { inline_keyboard: this.requesterCardKeyboard(tpl, a.id) },
-    }).catch(() => null);
-    if (!sent) return false;
-    try {
-      await this.prisma.carAssignment.update({
-        where: { id: assignmentId },
-        data: {
-          requesterEtaCardSentAt: new Date(),
-          ...(sent.message_id ? { requesterCardMessageId: sent.message_id } : {}),
-        },
-      });
-      await syncLegForAssignment(this.prisma, assignmentId, {}).catch(() => undefined);
-    } catch {
-      /* card sent; stamp may retry on next call */
+    if (!a || a.releasedAt || a.driverBackAtOfficeAt) return false;
+    // One shared ride, one physical depart: every active member's requester gets
+    // their own ETA card (own doc / destination / callback assignment id), once.
+    const targets: any[] = [a];
+    const group = (a as any).carRequest?.sharedTripId ?? null;
+    if (group) {
+      const rows = await this.sharedGroupAssignmentsFor({ id: a.id, carRequest: { sharedTripId: group } });
+      const seen = new Set<string>([assignmentId]);
+      for (const r of rows) {
+        if (!r?.id || seen.has(String(r.id))) continue;
+        seen.add(String(r.id));
+        targets.push(r);
+      }
     }
-    return true;
+    const tpl = await this.driverTemplates();
+    let sentAny = false;
+    for (const t of targets) {
+      const tId = String(t.id ?? assignmentId);
+      if (t.releasedAt || t.driverBackAtOfficeAt || t.requesterEtaCardSentAt) continue;
+      const chatId = t.request?.requester?.telegramChatId;
+      if (!chatId || !t.request?.docNumber) continue;
+      const plannedEnd = t.request?.carRequest?.endDate ? new Date(t.request.carRequest.endDate) : null;
+      const eta = t.estimatedReturnAt ? new Date(t.estimatedReturnAt) : plannedEnd;
+      const sent = await this.call<{ message_id?: number }>('sendMessage', {
+        chat_id: chatId,
+        text: this.requesterCardText(tpl, t.request.docNumber, t.request.carRequest?.destination, eta, null, null),
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
+        reply_markup: { inline_keyboard: this.requesterCardKeyboard(tpl, tId) },
+      }).catch(() => null);
+      if (!sent) continue;
+      sentAny = true;
+      try {
+        await this.prisma.carAssignment.update({
+          where: { id: tId },
+          data: {
+            requesterEtaCardSentAt: new Date(),
+            ...(sent.message_id ? { requesterCardMessageId: sent.message_id } : {}),
+          },
+        });
+        await syncLegForAssignment(this.prisma, tId, {}).catch(() => undefined);
+      } catch {
+        /* card sent; stamp may retry on next call */
+      }
+    }
+    return sentAny;
   }
 
   private requesterCardText(
@@ -5873,6 +6028,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   private async notifyStage(
     a: PrismaCarAssignment,
     action: 'noted' | 'arrived' | 'returned',
+    notifiedSiblings?: string[],
   ) {
     const tpl = await this.driverTemplates();
     const doc = a.request.docNumber;
@@ -5972,6 +6128,41 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       });
       for (const userId of userIds) {
         await this.mirrorToUser(userId, fillTemplate(tpl.carAvailableTitle, { doc }), fillTemplate(tpl.carAvailableBody, { driverName, vehicleNo: a.vehicle?.vehicleNo ?? tpl.fallbackVehicleWord }), link, 'CAR_DRIVER_RETURNED').catch(() => undefined);
+      }
+    }
+    // Shared trip: the partner requester(s) hear the same physical stage once
+    // (Administration already got the single slot above; never duplicate it).
+    if (action === 'noted' || action === 'arrived') {
+      const group = (a.carRequest as any)?.sharedTripId ?? null;
+      if (group) {
+        const siblings = (await this.sharedGroupAssignmentsFor(a as any)).filter(
+          (s: any) => s.id !== a.id && (!notifiedSiblings || notifiedSiblings.includes(String(s.id))),
+        );
+        for (const s of siblings) {
+          const sDoc = s.request?.docNumber;
+          const sReqId = s.request?.requesterId;
+          if (!sDoc || !sReqId) continue;
+          const sReqDocId = s.request?.id ?? s.requestId;
+          const sLink = `/requests/${sReqDocId}`;
+          const sVeh = s.vehicle ?? a.vehicle;
+          const sCarReq = s.request?.carRequest ?? null;
+          const sChat = s.request?.requester?.telegramChatId ?? null;
+          if (action === 'noted') {
+            const sBody = fillTemplate(tpl.driverNotedRequesterBody, { driverName, vehicleModel: sVeh?.brandModel ?? tpl.fallbackVehicleWord, vehicleNo: sVeh?.vehicleNo ?? '-', pickup: sCarReq?.pickupLocation || '-', destination: sCarReq?.destination ?? '' });
+            const sTitle = fillTemplate(tpl.driverNotedRequesterTitle, { doc: sDoc });
+            await this.prisma.notification.create({ data: { userId: sReqId, type: 'CAR_DRIVER_NOTED' as const, title: sTitle, body: sBody, link: sLink, requestId: sReqDocId } }).catch(() => undefined);
+            await this.mirrorToUser(sReqId, sTitle, sBody, sLink, 'CAR_DRIVER_NOTED').catch(() => undefined);
+          } else {
+            const sBody = fillTemplate(tpl.carReadyRequesterBody, { driverName, vehicleModel: sVeh?.brandModel ?? tpl.fallbackVehicleWord, vehicleNo: sVeh?.vehicleNo ?? '-', pickup: sCarReq?.pickupLocation || '-', destination: sCarReq?.destination ?? '' });
+            const sTitle = fillTemplate(tpl.carReadyRequesterTitle, { doc: sDoc });
+            await this.prisma.notification.create({ data: { userId: sReqId, type: 'CAR_DRIVER_ARRIVED' as const, title: sTitle, body: sBody, link: sLink, requestId: sReqDocId } }).catch(() => undefined);
+            if (sChat) {
+              await this.sendRequesterReadyCard(s.id, s.assignedAt ?? new Date(), sChat, sDoc, sBody);
+            } else {
+              await this.mirrorToUser(sReqId, sTitle, sBody, sLink, 'CAR_DRIVER_ARRIVED').catch(() => undefined);
+            }
+          }
+        }
       }
     }
   }
@@ -6399,11 +6590,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         if (a) results.push({ requestId: a.requestId, done: false }); // already closed — skip
         continue;
       }
-      const updated = await this.applyAckStage(id, {
+      const patch: Record<string, Date> = {
         driverBackAtOfficeAt: now,
         ...(a.driverNotedAt ? {} : { driverNotedAt: now }),
         ...(a.driverArrivedAt ? {} : { driverArrivedAt: now }),
-      }, 'returned');
+      };
+      // One shared ride: a member that missed the Depart stamp (legacy split)
+      // inherits the group's real Depart time before Back, so history never
+      // jumps READY → BACK_AT_OFFICE.
+      if (!(a as any).departedAt) {
+        const groupDepart = await this.sharedGroupDepartureStamp(group);
+        if (groupDepart) patch.departedAt = groupDepart;
+      }
+      const updated = await this.applyAckStage(id, patch, 'returned');
       // Repaint this member's assignment card now (before the doc leaves
       // IN_PROGRESS, so the shared rider list still renders). editStageMessage
       // skips a member with no tracked card — no unsolicited card.
@@ -7711,7 +7910,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
       include: {
         driver: { select: { id: true, name: true, telegramChatId: true } },
         trip: { select: { status: true } },
-        carRequest: { select: { endDate: true } },
+        carRequest: { select: { endDate: true, sharedTripId: true } },
         request: {
           select: {
             id: true,
@@ -7739,14 +7938,23 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
     const now = new Date();
     const planned = a.carRequest ? new Date(a.carRequest.endDate) : now;
     const previous = a.estimatedReturnAt ? new Date(a.estimatedReturnAt) : null;
+    // Shared trip: the return time is one physical fact; use the latest ETA
+    // already recorded on any active member as the forward-only base.
+    const sharedMembers = (a.carRequest as any)?.sharedTripId
+      ? await this.sharedGroupAssignmentsFor(a as any)
+      : [];
+    const sharedEtas = sharedMembers
+      .map((m: any) => (m.estimatedReturnAt ? new Date(m.estimatedReturnAt) : null))
+      .filter((d: Date | null): d is Date => !!d && !Number.isNaN(d.getTime()));
+    const groupPrevious = [...(previous ? [previous] : []), ...sharedEtas].reduce<Date | null>((max, d) => (!max || d > max ? d : max), null);
     // only extend. Quick buttons (+30 / +60 / +120) move forward FROM the
     // current ETA — the ETA already on the row if set, otherwise the planned
     // end — but never from the past: if the trip already ran past its current
     // ETA the base is now, so a tap extends instead of tripping the guard.
     // An absolute clock time (typed "15:30") is taken as given and must still
     // land after now, the plan and any earlier ETA.
-    const currentEta = [now, planned, ...(previous ? [previous] : [])].reduce((x, y) => (y > x ? y : x));
-    const base = [now, planned, ...(previous ? [previous] : [])].reduce((x, y) => (y > x ? y : x));
+    const currentEta = [now, planned, ...(groupPrevious ? [groupPrevious] : [])].reduce((x, y) => (y > x ? y : x));
+    const base = [now, planned, ...(groupPrevious ? [groupPrevious] : [])].reduce((x, y) => (y > x ? y : x));
     let eta: Date;
     if (data.eta) {
       eta = new Date(data.eta);
@@ -7835,8 +8043,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         `The return ETA would overlap the next trip (${nextClash}) — Administration must confirm it first`,
       );
     }
-    await this.prisma.carAssignment.update({ where: { id: a.id }, data: { estimatedReturnAt: eta } });
-    await syncLegForAssignment(this.prisma, a.id, { changeType: 'REQUESTER_ETA' }).catch(() => undefined);
+    const sharedIds = sharedMembers.length > 1
+      ? [...new Set([a.id, ...sharedMembers.map((m: any) => m.id).filter(Boolean)])]
+      : [a.id];
+    for (const id of sharedIds) {
+      await this.prisma.carAssignment.update({ where: { id }, data: { estimatedReturnAt: eta } });
+      await syncLegForAssignment(this.prisma, id, { changeType: 'REQUESTER_ETA' }).catch(() => undefined);
+    }
     const doc = a.request.docNumber;
     const who = a.request.requester.fullName;
     const until = eta;
@@ -7850,6 +8063,7 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         parse_mode: 'HTML',
       }).catch(() => undefined);
       await this.sendAssignment(a.id, true).catch(() => undefined);
+      if (sharedIds.length > 1) await this.repaintDriverCards(a.id).catch(() => undefined);
     }
     // …then Administration (bell + Telegram where bound)
     const adminIds = await this.permissions.usersWithPermissions(['cars.assign']).catch(() => [] as string[]);
@@ -7876,6 +8090,21 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         ).catch(() => undefined);
       }
     }
+    // Shared trip: the partner requester(s) must see the same moved ETA too.
+    if (sharedIds.length > 1) {
+      const notified = new Set<string>(adminIds);
+      for (const m of sharedMembers) {
+        const uid = m?.request?.requesterId;
+        if (!uid || uid === a.request.requesterId || notified.has(uid)) continue;
+        notified.add(uid);
+        const mDoc = m.request?.docNumber ?? doc;
+        const mReqId = m.request?.id ?? m.requestId ?? a.request.id;
+        const mTitle = fillTemplate(tpl.etaMovedTitle, { doc: mDoc });
+        const mBody = fillTemplate(tpl.etaMovedBody, { who, until: fmtTime(until) }) + ' The car stays blocked until then or Back at Office.';
+        await this.prisma.notification.create({ data: { userId: uid, type: 'CAR_ETA_SET' as const, title: mTitle, body: mBody, link: `/requests/${mReqId}`, requestId: mReqId } }).catch(() => undefined);
+        await this.mirrorToUser(uid, mTitle, mBody, `/requests/${mReqId}`, 'CAR_ETA_SET').catch(() => undefined);
+      }
+    }
     await this.audit.log({
       action: 'CAR_REQUESTER_ETA_SET',
       module: 'CARS',
@@ -7887,12 +8116,17 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
         minutes: data.minutes ?? null,
         source,
         docNumber: doc,
+        ...(sharedIds.length > 1 ? { sharedTripId: (a.carRequest as any)?.sharedTripId ?? null, appliedToRequests: sharedMembers.map((m: any) => m.request?.docNumber).filter(Boolean) } : {}),
         ...(nextClash && opts?.adminConfirm ? { adminConfirmedClash: nextClash, reason: adminReason } : {}),
       },
     });
     try {
-      this.events?.publish?.('assignment.updated', { requestId: a.request.id });
-      this.events?.publish?.('request.updated', { requestId: a.request.id });
+      const eventIds = new Set<string>([a.request.id]);
+      for (const m of sharedMembers) if (m?.requestId) eventIds.add(m.requestId);
+      for (const rid of eventIds) {
+        this.events?.publish?.('assignment.updated', { requestId: rid });
+        this.events?.publish?.('request.updated', { requestId: rid });
+      }
     } catch {
       /* SSE push is best-effort */
     }

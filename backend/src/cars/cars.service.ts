@@ -1756,7 +1756,9 @@ export class CarsService {
     // double-booking prevention: transaction + overlap re-check
     // (skipped for explicit shared trips — see the group stamp inside the tx)
     let joinedSharedTripId: string | null = null;
+    let legacyInheritedDepartedAt: Date | null = null;
     const assignment = await this.prisma.$transaction(async (tx) => {
+      let legacyGroupPartner: any = null;
       // live share: re-resolve the partner INSIDE the tx (race-safe). If it
       // returned / closed between the pre-check and here, the join is refused.
       let txPartner: LiveSharePartner | null = null;
@@ -1807,8 +1809,23 @@ export class CarsService {
             ],
           },
           orderBy: { startDate: 'asc' },
-          select: { requestId: true, sharedTripId: true },
+          select: {
+            requestId: true,
+            sharedTripId: true,
+            // one physical ride: inherit the partner's stage stamps + start odometer
+            assignment: {
+              select: {
+                driverNotedAt: true,
+                driverArrivedAt: true,
+                departedAt: true,
+                startOdoKm: true,
+                startOdoPhoto: true,
+                startOdoAt: true,
+              },
+            },
+          },
         });
+        legacyGroupPartner = group;
         // A "shared" flag with nothing to share used to stamp a fresh group on a
         // single row (an orphan group the janitor later cleared) and step aside
         // for BOTH the overlap and driver-clash guards. Sharing is a JOIN, not an
@@ -1880,7 +1897,14 @@ export class CarsService {
       }
 
       joinedSharedTripId = sharedTripId;
-      const inheritedFields = txPartner ? this.sharedInheritedFields(txPartner.assignment) : null;
+      const inheritedFields = txPartner
+        ? this.sharedInheritedFields(txPartner.assignment)
+        : legacyGroupPartner?.assignment
+          ? this.sharedInheritedFields(legacyGroupPartner.assignment)
+          : null;
+      if (!txPartner && legacyGroupPartner?.assignment?.departedAt) {
+        legacyInheritedDepartedAt = new Date(legacyGroupPartner.assignment.departedAt);
+      }
       // upsert: after a release the assignment row still exists (releasedAt set),
       // so re-assigning must update it rather than create a duplicate
       const a = await tx.carAssignment.upsert({
@@ -1966,6 +1990,18 @@ export class CarsService {
         await syncTripMirror(tx, a.id, 'READY', {
           actorId: actor.userId, actorName: actor.username, changeType: 'SHARE_JOIN', newCycle: true,
         });
+      } else if (legacyGroupPartner?.assignment) {
+        // legacy share=true join: same one-ride inheritance + leg/trip mirror.
+        const hasStartOdo = inheritedFields?.startOdoKm != null;
+        if (hasStartOdo && typeof (tx as any).carAssignment?.findUnique === 'function') {
+          await syncTripMirror(tx, a.id, 'READY', {
+            actorId: actor.userId, actorName: actor.username, changeType: 'SHARE_JOIN', newCycle: true,
+          });
+        } else {
+          await syncLegForAssignment(tx, a.id, {
+            actorId: actor.userId, actorName: actor.username, changeType: 'SHARE_JOIN', newCycle: true,
+          });
+        }
       } else {
         await syncLegForAssignment(tx, a.id, {
           actorId: actor.userId, actorName: actor.username, changeType: 'ASSIGN', newCycle: true,
@@ -2044,16 +2080,23 @@ export class CarsService {
       if (livePartner.assignment?.departedAt != null) {
         await this.telegram.sendRequesterEtaCard?.(assignment.id).catch(() => undefined);
       }
+    } else if (share) {
+      // legacy share=true join: one physical ride = one driver card. Repaint the
+      // existing group card(s) in place; do NOT post a second route card.
+      const groupRow = await this.prisma.carRequest.findUnique({ where: { requestId }, select: { sharedTripId: true } })
+        .catch(() => null);
+      if (groupRow?.sharedTripId) {
+        await this.telegram.repaintDriverCards?.(assignment.id).catch(() => undefined);
+        // joining a ride already on the road: the new rider gets their own ETA
+        // card once (the same stamp makes it idempotent across restarts)
+        if (legacyInheritedDepartedAt) {
+          await this.telegram.sendRequesterEtaCard?.(assignment.id).catch(() => undefined);
+        }
+      } else {
+        this.telegram.sendAssignment(assignment.id).catch(() => undefined);
+      }
     } else {
       this.telegram.sendAssignment(assignment.id).catch(() => undefined);
-      if (share) {
-        // sharedTripId was stamped on the CAR REQUEST inside the tx (assignment rows
-        // carry no such column) — read it there, then repaint the whole group via the
-        // TelegramService helper (covers this card AND the peer's).
-        await this.prisma.carRequest.findUnique({ where: { requestId }, select: { sharedTripId: true } })
-          .then((row) => (row?.sharedTripId ? this.telegram.repaintDriverCards(assignment.id) : undefined))
-          .catch(() => undefined);
-      }
     }
     await this.audit.log({
       userId: actor.userId, username: actor.username,
@@ -5236,13 +5279,46 @@ export class CarsService {
 
     const planned = assignment.carRequest ? new Date(assignment.carRequest.endDate) : new Date();
     const now = new Date();
+    // Shared trip: one car/driver means one return time. Load every active
+    // member so an ETA set on any member lands on the whole group.
+    const sharedGroupId = assignment.carRequest?.sharedTripId ?? null;
+    let sharedGroupMembers: any[] = [];
+    if (sharedGroupId && typeof (this.prisma.carAssignment as any)?.findMany === 'function') {
+      const rows = await (this.prisma.carAssignment as any).findMany({
+        where: {
+          request: { status: 'IN_PROGRESS', carRequest: { sharedTripId: sharedGroupId } },
+          releasedAt: null,
+          driverBackAtOfficeAt: null,
+        },
+        select: {
+          id: true,
+          requestId: true,
+          estimatedReturnAt: true,
+          request: {
+            select: {
+              id: true,
+              docNumber: true,
+              requesterId: true,
+              carRequest: { select: { endDate: true, destination: true, sharedTripId: true } },
+            },
+          },
+        },
+      }).catch(() => [] as any[]);
+      if (Array.isArray(rows)) sharedGroupMembers = rows.filter((r: any) => r && r.id);
+    }
+    const sharedGroupIds = sharedGroupId && sharedGroupMembers.length
+      ? [...new Set([assignment.id, ...sharedGroupMembers.map((m: any) => m.id).filter(Boolean)])]
+      : [assignment.id];
+    const groupPreviousEtas = sharedGroupMembers
+      .map((m: any) => (m.estimatedReturnAt ? new Date(m.estimatedReturnAt) : null))
+      .filter((d: Date | null): d is Date => !!d && !Number.isNaN(d.getTime()));
     // quick buttons (+30 / +60 / +120) move forward FROM the current ETA —
     // the ETA already on the row if set, otherwise the planned end — but
     // never from the past: if the trip already ran past its current ETA the
     // base is now, so a tap still extends instead of earning a 400.
     // Absolute timestamps (Telegram custom clock time) are taken as given
     // and checked below.
-    const currentEta = [assignment.estimatedReturnAt ? new Date(assignment.estimatedReturnAt) : planned, now]
+    const currentEta = [assignment.estimatedReturnAt ? new Date(assignment.estimatedReturnAt) : planned, now, ...groupPreviousEtas]
       .reduce((x, y) => (y > x ? y : x));
     let eta: Date;
     if (data.eta) {
@@ -5274,13 +5350,17 @@ export class CarsService {
         )
       : null;
 
-    const updated = await this.prisma.carAssignment.update({
-      where: { requestId },
-      data: { estimatedReturnAt: eta },
-    });
-    await syncLegForAssignment(this.prisma, assignment.id, {
-      actorId: actor?.userId ?? null, actorName: actor?.username ?? 'system', changeType: 'ETA_SET',
-    }).catch(() => undefined);
+    let updated: any = null;
+    for (const id of sharedGroupIds) {
+      const row = await this.prisma.carAssignment.update({
+        where: id === assignment.id ? { requestId } : { id },
+        data: { estimatedReturnAt: eta },
+      });
+      if (id === assignment.id) updated = row;
+      await syncLegForAssignment(this.prisma, id, {
+        actorId: actor?.userId ?? null, actorName: actor?.username ?? 'system', changeType: 'ETA_SET',
+      }).catch(() => undefined);
+    }
     await this.audit.log({
       ...(actor ? { userId: actor.userId, username: actor.username } : {}),
       action: 'CAR_ETA_SET',
@@ -5291,6 +5371,7 @@ export class CarsService {
       newValue: {
         estimatedReturnAt: eta,
         ...(driverClash ? { driverClashWith: driverClash.request.docNumber } : {}),
+        ...(sharedGroupIds.length > 1 ? { sharedTripId: sharedGroupId, appliedToRequests: sharedGroupMembers.map((m: any) => m.request?.docNumber).filter(Boolean) } : {}),
       },
     });
 
@@ -5328,12 +5409,45 @@ export class CarsService {
     for (const userId of recipients) {
       await this.telegram.mirrorToUser(userId, title, body, `/requests/${assignment.requestId}`, 'CAR_ETA_SET').catch(() => undefined);
     }
+    // Shared trip: notify every partner requester for their own document too.
+    if (sharedGroupIds.length > 1) {
+      const notifiedUids = new Set<string>(recipients);
+      for (const m of sharedGroupMembers) {
+        if (!m?.id || m.id === assignment.id || m.requestId === assignment.requestId) continue;
+        const uid = m.request?.requesterId;
+        if (!uid || notifiedUids.has(uid)) continue;
+        notifiedUids.add(uid);
+        const mDoc = m.request?.docNumber ?? assignment.request.docNumber;
+        const mReqId = m.request?.id ?? m.requestId;
+        const mPlanned = m.request?.carRequest?.endDate ? new Date(m.request.carRequest.endDate) : planned;
+        const mTitle = driverClash
+          ? fillTemplate(etaTpl.carsEtaTitleClash, { doc: mDoc })
+          : fillTemplate(etaTpl.carsEtaTitle, { doc: mDoc });
+        const mBody = eta > mPlanned
+          ? fillTemplate(etaTpl.carsEtaBodyLate, { reporter: reporterLabel, vehicle: veh, when, planned: yangonShort(mPlanned), clash: clashLine ?? '' })
+          : fillTemplate(etaTpl.carsEtaBodyOnTime, { reporter: reporterLabel, vehicle: veh, when, planned: yangonShort(mPlanned), clash: clashLine ?? '' });
+        await this.notifications.notifyMany([uid], {
+          type: 'CAR_ETA_SET' as never,
+          title: mTitle,
+          body: mBody,
+          link: `/requests/${mReqId}`,
+          requestId: mReqId,
+        }).catch(() => undefined);
+        await this.telegram.mirrorToUser(uid, mTitle, mBody, `/requests/${mReqId}`, 'CAR_ETA_SET').catch(() => undefined);
+      }
+    }
     // the driver's own trip card shows the ETA line (editStageMessage repaints it)
     await this.telegram.sendAssignment(assignment.id, true).catch(() => undefined);
-    this.push(assignment.requestId);
+    if (sharedGroupIds.length > 1 && typeof (this.telegram as any)?.repaintDriverCards === 'function') {
+      await (this.telegram as any).repaintDriverCards(assignment.id).catch(() => undefined);
+    }
+    for (const id of sharedGroupIds) {
+      const member = sharedGroupMembers.find((m: any) => m.id === id);
+      this.push(id === assignment.id ? assignment.requestId : (member?.requestId ?? assignment.requestId));
+    }
     return {
       success: true,
-      estimatedReturnAt: updated.estimatedReturnAt,
+      estimatedReturnAt: updated?.estimatedReturnAt ?? eta,
       // surfaced so the Car panel can paint the clash without a second round-trip
       driverClash: driverClash
         ? {

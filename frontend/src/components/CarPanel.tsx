@@ -1014,7 +1014,7 @@ export function CarPanel({
   const canOverrideReady = canManageAssignment && !assignment?.driverArrivedAt && assignment?.startOdoKm == null && !selfDrive;
   // Driver Depart is the driver's own tap after Ready; Administration records it
   // when the driver phoned instead — only once Ready is stamped and Depart is missing.
-  const canRecordDepart = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && !waitingHandover && !selfDrive && !assignment?.departedAt && !car.sharedRide?.departedAt && !assignment?.driverBackAtOfficeAt && !!assignment?.driverArrivedAt;
+  const canRecordDepart = canAssign && !!liveAssignment && status === 'IN_PROGRESS' && !waitingHandover && !selfDrive && !assignment?.departedAt && !assignment?.driverBackAtOfficeAt && !!assignment?.driverArrivedAt;
   // Back override survives a STARTED trip: the car_trips mirror row exists as
   // soon as Ready lands, and keying this on canManageAssignment (!trip) left the
   // desk unable to record a return whose own photo/number never arrived.
