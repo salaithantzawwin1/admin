@@ -16,7 +16,7 @@ interface MeetingRequest {
   meetingType?: string;
   externalCompanies?: string;
   attendeeNames?: string;
-  participants?: { user: { id: string; fullName: string; username: string } }[];
+  participants?: { rsvp?: string | null; user: { id: string; fullName: string; username: string } }[];
   itAssist?: boolean;
   reservedDriver?: boolean;
   services?: string;
@@ -92,6 +92,12 @@ export function MeetingRoomPanel({
   // The requester ends their OWN live meeting early — visible outside the
   // Administration disclosure, so END is never buried behind admin controls.
   const showEndMine = !!isOwner && status === 'IN_PROGRESS';
+  const participants = mr.participants ?? [];
+  const rsvpCounts = {
+    join: participants.filter((p) => p.rsvp === 'JOIN').length,
+    busy: participants.filter((p) => p.rsvp === 'BUSY').length,
+    pending: participants.filter((p) => p.rsvp !== 'JOIN' && p.rsvp !== 'BUSY').length,
+  };
 
   return (
     <Card className="p-5 mb-5">
@@ -135,10 +141,24 @@ export function MeetingRoomPanel({
             <div className="mt-1 text-gray-800">{mr.attendeeNames}</div>
           </div>
         )}
-        {mr.participants && mr.participants.length > 0 && (
+        {participants.length > 0 && (
           <div className="sm:col-span-2 rounded-lg border border-gray-100 bg-gray-50/50 px-3 py-2">
             <div className="text-gray-400 text-xs uppercase tracking-wide">Participate members</div>
-            <div className="mt-1 text-gray-800">{mr.participants.map((p) => p.user.fullName).join(', ')}</div>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {participants.map((p) => {
+                const joined = p.rsvp === 'JOIN';
+                const busy = p.rsvp === 'BUSY';
+                return (
+                  <span key={p.user.id} className="inline-flex items-center gap-1.5 rounded-md bg-white border border-gray-200 px-2 py-1 text-sm text-gray-800">
+                    {p.user.fullName}
+                    <Badge color={joined ? 'green' : busy ? 'red' : 'yellow'}>{joined ? 'Join' : busy ? 'Busy' : 'Pending'}</Badge>
+                  </span>
+                );
+              })}
+            </div>
+            <div className="mt-2 text-xs text-gray-600">
+              ✅ {rsvpCounts.join} Join · ❌ {rsvpCounts.busy} Busy · ⏳ {rsvpCounts.pending} Pending
+            </div>
           </div>
         )}
         <div className="rounded-lg border border-gray-100 bg-gray-50/50 px-3 py-2">

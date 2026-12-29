@@ -476,6 +476,16 @@ async function main() {
     assert.ok(src.includes('rsvpCountLabel'), 'RSVP count label rendered');
   });
 
+  await test('meeting detail panel renders each participant RSVP label and summary counts', async () => {
+    const feSrc = process.env.FE_SRC || path.join(__dirname, '..', '..', 'frontend', 'src');
+    const file = path.join(feSrc, 'components', 'MeetingRoomPanel.tsx');
+    const src = fs.readFileSync(file, 'utf8');
+    assert.ok(src.includes('rsvp?: string | null'), 'participant rsvp field');
+    assert.ok(src.includes("p.rsvp === 'JOIN'") && src.includes("p.rsvp === 'BUSY'"), 'per-participant RSVP label');
+    assert.ok(src.includes("'Join' : busy ? 'Busy' : 'Pending'"), 'Join/Busy/Pending labels');
+    assert.ok(src.includes('rsvpCounts.join') && src.includes('rsvpCounts.busy') && src.includes('rsvpCounts.pending'), 'RSVP summary counts');
+  });
+
   console.log(`\n  ${passed} passed, ${failures.length} failed`);
   if (failures.length > 0) {
     for (const f of failures) console.error(`  FAIL ${f}`);
