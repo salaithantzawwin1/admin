@@ -18,6 +18,11 @@ interface ExpenseRow {
   litres?: string | null; description?: string; expenseDate: string;
 }
 
+interface MeetingParticipant {
+  rsvp?: string | null;
+  user: { id: string; fullName: string; username: string };
+}
+
 const STATUS_COLORS: Record<string, 'gray' | 'green' | 'red' | 'blue' | 'yellow' | 'teal'> = {
   DRAFT: 'gray',
   SUBMITTED: 'yellow',
@@ -92,13 +97,16 @@ export default function RequestDetail() {
   // Default: Expenses once the trip started, Approval History while pending.
   // The default is recomputed for EVERY request (reset below) — a stale pick
   // from the previous request must never carry over.
-  const [tab, setTab] = useState<'expenses' | 'history' | 'attachments'>('history');
+  const [tab, setTab] = useState<'expenses' | 'history' | 'participants' | 'attachments'>('history');
   // Expenses are fetched in exactly one place — here. CarPanel never touches
   // the endpoint in tab mode, so the badge shows the true count before the
   // Expenses tab is ever opened, and the tab body reads the same state.
   const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
   const [expenseForm, setExpenseForm] = useState({ type: 'FUEL', amount: '', litres: '', description: '' });
-  const selectTab = (t: 'expenses' | 'history' | 'attachments') => { setTab(t); };
+  // Meeting participants live in their own tab so a large attendee list cannot
+  // stretch the Meeting Request Details grid.
+  const [meetingParticipants, setMeetingParticipants] = useState<MeetingParticipant[]>([]);
+  const selectTab = (t: 'expenses' | 'history' | 'participants' | 'attachments') => { setTab(t); };
   // reset: a new request id always re-derives the default tab — IN_PROGRESS /
   // COMPLETED car trip → Expenses, everything else → Approval History. Runs on
   // every detail load of a NEW id only, so an in-page status change keeps the
@@ -110,6 +118,7 @@ export default function RequestDetail() {
     tabForRequest.current = id;
     setExpenses([]);
     setExpenseForm({ type: 'FUEL', amount: '', litres: '', description: '' });
+    setMeetingParticipants([]);
     setTab(detail.docType === 'CAR_REQUEST' && ['IN_PROGRESS', 'COMPLETED'].includes(detail.status) ? 'expenses' : 'history');
   }, [id, detail?.docType, detail?.status]);
   // the single expenses fetch: on mount / request change for car requests
@@ -124,6 +133,17 @@ export default function RequestDetail() {
     api<ExpenseRow[]>(`/cars/requests/${id}/expenses`).then((rows) => { if (still()) setExpenses(rows); }).catch(() => {});
   }, [id, detail?.docType, expensesLatest]);
   useEffect(() => { loadExpenses(); }, [loadExpenses]);
+  // Meeting participants fetch: drives the tab badge and its body from one
+  // payload, not gated on the tab being open.
+  const meetingLatest = useLatestRequest();
+  const loadMeetingParticipants = useCallback(() => {
+    if (!id || detail?.docType !== 'MEETING_ROOM_REQUEST') return;
+    const still = meetingLatest.begin();
+    api<{ participants?: MeetingParticipant[] } | null>(`/meeting-rooms/requests/${id}`)
+      .then((r) => { if (still()) setMeetingParticipants(r?.participants ?? []); })
+      .catch(() => { if (still()) setMeetingParticipants([]); });
+  }, [id, detail?.docType, meetingLatest]);
+  useEffect(() => { loadMeetingParticipants(); }, [loadMeetingParticipants]);
   const addExpense = async () => {
     if (!id || !expenseForm.amount) return;
     setError('');
@@ -274,6 +294,11 @@ export default function RequestDetail() {
     isAdminViewer;
   const canSubmitDraft = detail.isOwner && detail.status === 'DRAFT';
   const showActions = canApprove || canWithdraw || canSubmitDraft || canCancelApprovedPr;
+  const participantCounts = {
+    join: meetingParticipants.filter((p) => p.rsvp === 'JOIN').length,
+    busy: meetingParticipants.filter((p) => p.rsvp === 'BUSY').length,
+    pending: meetingParticipants.filter((p) => p.rsvp !== 'JOIN' && p.rsvp !== 'BUSY').length,
+  };
 
   return (
     <div className="max-w-6xl">
@@ -411,16 +436,18 @@ export default function RequestDetail() {
 
           {detail.docType === 'PURCHASE_REQUEST' && <PurchaseRequestPanel requestId={detail.id} />}
 
-      {/* Expenses / Approval History / Attachments as three badged tabs — the
-          page used to run three full cards deep below the trip panel, so the
-          money and the paperwork sat a long scroll away. Badges carry the
-          counts; the active tab is underlined. The Expenses body (list, total,
-          add form) renders directly inside this tab via ExpenseList. */}
+      {/* Expenses / Approval History / Participate members / Attachments as
+          badged tabs — the page used to run full cards deep below the trip
+          panel. Badges carry the counts; the active tab is underlined. The
+          Expenses body (list, total, add form) renders directly inside this
+          tab via ExpenseList. */}
       <Card className="p-0 mb-5 overflow-hidden">
-        <div role="tablist" aria-label="Request records" className="flex border-b border-gray-200">
-          {[
+        <div role="tablist" aria-label="Request records" className="flex overflow-x-auto border-b border-gray-200">
+          {
+            [
             { k: 'expenses' as const, label: 'Expenses', count: expenses.length, hide: detail.docType !== 'CAR_REQUEST' },
             { k: 'history' as const, label: 'Approval History', count: detail.actions.length, hide: false },
+            { k: 'participants' as const, label: 'Participate members', count: meetingParticipants.length, hide: detail.docType !== 'MEETING_ROOM_REQUEST' },
             { k: 'attachments' as const, label: 'Attachments', count: detail.attachments.length, hide: false },
           ].filter((t) => !t.hide).map((t) => (
             <button
@@ -429,7 +456,7 @@ export default function RequestDetail() {
               role="tab"
               aria-selected={tab === t.k}
               onClick={() => selectTab(t.k)}
-              className={`relative flex items-center gap-1.5 px-4 py-2.5 text-[13px] font-medium whitespace-nowrap transition-colors ${tab === t.k ? 'text-gray-900' : 'text-gray-400 hover:text-gray-600'}`}
+              className={`relative flex shrink-0 items-center gap-1.5 px-4 py-2.5 text-[13px] font-medium whitespace-nowrap transition-colors ${tab === t.k ? 'text-gray-900' : 'text-gray-400 hover:text-gray-600'}`}
             >
               {t.label}
               <span className={`inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold leading-none ${tab === t.k ? 'bg-gold text-gray-900' : 'bg-gray-100 text-gray-500'}`}>
@@ -485,6 +512,28 @@ export default function RequestDetail() {
                 ))}
               </ol>
               </div>
+            )
+          )}
+          {tab === 'participants' && (
+            meetingParticipants.length === 0 ? (
+              <p className="text-sm text-gray-400">No participants yet.</p>
+            ) : (
+              <>
+                <div className="mb-3 text-sm text-gray-600">
+                  ✅ {participantCounts.join} Join · ❌ {participantCounts.busy} Busy · ⏳ {participantCounts.pending} Pending
+                </div>
+                <ul className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' }}>
+                  {meetingParticipants.map((p) => {
+                    const badge = p.rsvp === 'JOIN' ? { label: 'Join', color: 'green' as const } : p.rsvp === 'BUSY' ? { label: 'Busy', color: 'red' as const } : { label: 'Pending', color: 'yellow' as const };
+                    return (
+                      <li key={p.user.id} className="flex items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800">
+                        <span className="min-w-0 break-words">{p.user.fullName}</span>
+                        <span className="shrink-0"><Badge color={badge.color}>{badge.label}</Badge></span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
             )
           )}
           {tab === 'attachments' && (
