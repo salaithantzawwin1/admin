@@ -53,12 +53,23 @@ export class TripRemindersService {
    * sharedTripId group combined with the shared ETA / requester wait.
    */
   private async sharedGroupPlan(a: any): Promise<{ plannedEnd: Date | null; end: Date | null }> {
-    const cr = a?.request?.carRequest ?? a?.carRequest ?? null;
     const valid = (v: any): Date | null => {
       if (!v) return null;
       const d = new Date(v);
       return Number.isNaN(d.getTime()) ? null : d;
     };
+    let cr = a?.request?.carRequest ?? a?.carRequest ?? null;
+    if (!cr && a?.request?.id) {
+      // older callers/mocks only expose carRequest.findUnique
+      try {
+        const own = await (this.prisma as any).carRequest?.findUnique?.({
+          where: { requestId: a.request.id }, select: { endDate: true, sharedTripId: true },
+        });
+        if (own) cr = own;
+      } catch {
+        /* keep the row's own values */
+      }
+    }
     let planned = valid(cr?.endDate);
     let eta = valid(a?.estimatedReturnAt);
     let delay = valid(a?.requesterDelayUntil);
@@ -72,20 +83,13 @@ export class TripRemindersService {
             request: { status: 'IN_PROGRESS', carRequest: { sharedTripId: group } },
           },
           select: {
-            releasedAt: true,
-            driverBackAtOfficeAt: true,
             estimatedReturnAt: true,
             requesterDelayUntil: true,
-            request: { select: { status: true, carRequest: { select: { endDate: true, sharedTripId: true } } } },
+            request: { select: { carRequest: { select: { endDate: true } } } },
           },
         });
         for (const r of (Array.isArray(rows) ? rows : [])) {
-          if (r?.releasedAt || r?.driverBackAtOfficeAt) continue;
           const rcr = r?.request?.carRequest ?? r?.carRequest ?? null;
-          const g = rcr?.sharedTripId ?? group;
-          if (g !== group) continue;
-          const st = r?.request?.status;
-          if (st && st !== 'IN_PROGRESS') continue;
           const e = valid(rcr?.endDate);
           if (e && (!planned || e > planned)) planned = e;
           const et = valid(r?.estimatedReturnAt);
@@ -1169,17 +1173,7 @@ export class TripRemindersService {
       });
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
       for (const a of ending) {
-        const plan = await this.sharedGroupPlan(a);
-        let end = plan.end;
-        if (!end && a.request?.id) {
-          // older mocks/fixtures only expose carRequest.findUnique
-          const endAt = await (this.prisma.carRequest as any)?.findUnique?.({ where: { requestId: a.request.id }, select: { endDate: true } }).catch(() => null);
-          end = endAt?.endDate ? new Date(endAt.endDate) : null;
-          for (const extra of [a.estimatedReturnAt, a.requesterDelayUntil]) {
-            const t = extra ? new Date(extra) : null;
-            if (t && (!end || t > end)) end = t;
-          }
-        }
+        const end = (await this.sharedGroupPlan(a)).end;
         if (!end || end.getTime() <= now.getTime() || end.getTime() > soon.getTime()) continue;
         const when = yangonClock(end);
         // B-C7: idempotent per assignment + effective window end, so a shifted
@@ -1275,16 +1269,7 @@ export class TripRemindersService {
       });
       let sent = 0;
       for (const a of ending) {
-        const plan = await this.sharedGroupPlan(a);
-        let end = plan.end;
-        if (!end && a.request?.id) {
-          const endAt = await (this.prisma.carRequest as any)?.findUnique?.({ where: { requestId: a.request.id }, select: { endDate: true } }).catch(() => null);
-          end = endAt?.endDate ? new Date(endAt.endDate) : null;
-          for (const extra of [a.estimatedReturnAt, a.requesterDelayUntil]) {
-            const t = extra ? new Date(extra) : null;
-            if (t && (!end || t > end)) end = t;
-          }
-        }
+        const end = (await this.sharedGroupPlan(a)).end;
         if (!end || end.getTime() <= now.getTime() || end.getTime() > soon.getTime()) continue;
         const key = `REQUESTER_T30:${a.request.id}:${end.toISOString()}`;
         const findFirst = (this.prisma.notification as any)?.findFirst;

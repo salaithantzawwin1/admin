@@ -5246,19 +5246,19 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
 
   /** One Back at Office closes the whole shared ride: stamp and complete every active member. */
   private async completeSharedReturn(updated: any, actor: { userId?: string; username: string }): Promise<void> {
-    const group = (updated as any)?.carRequest?.sharedTripId ?? null;
+    const group = updated?.carRequest?.sharedTripId ?? null;
     if (!group) return;
-    const members = await this.sharedGroupAssignmentsFor(updated as any);
-    const backAt = (updated as any)?.driverBackAtOfficeAt ? new Date((updated as any).driverBackAtOfficeAt) : new Date();
+    const members = await this.sharedGroupAssignmentsFor(updated);
+    const backAt = updated?.driverBackAtOfficeAt ? new Date(updated.driverBackAtOfficeAt) : new Date();
+    const groupDepart = members.some((m: any) => m.id !== updated.id && !m.departedAt)
+      ? await this.sharedGroupDepartureStamp(group)
+      : null;
     for (const m of members) {
-      if (!m?.id || m.id === updated.id) continue;
+      if (m.id === updated.id) continue;
       const patch: Record<string, Date> = { driverBackAtOfficeAt: backAt };
       if (!m.driverNotedAt) patch.driverNotedAt = backAt;
       if (!m.driverArrivedAt) patch.driverArrivedAt = backAt;
-      if (!m.departedAt) {
-        const dep = await this.sharedGroupDepartureStamp(group);
-        if (dep) patch.departedAt = dep;
-      }
+      if (!m.departedAt && groupDepart) patch.departedAt = groupDepart;
       try {
         const u = await this.applyAckStage(m.id, patch, 'returned');
         await this.editStageMessage(u).catch(() => undefined);
