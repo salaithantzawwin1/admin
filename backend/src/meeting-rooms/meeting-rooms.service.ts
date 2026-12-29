@@ -965,14 +965,13 @@ export class MeetingRoomsService {
       newValue: { rsvp: response },
     });
     // Join / Busy / Pending count summary → requester + Administration
-    // (in-app notification + Telegram mirror for bound chats).
-    const counts = await this.rsvpCounts(mr.id);
-    await this.notifyRsvpSummary(requestId, mr.title, mr.request?.docNumber ?? '', mr.request?.requesterId, counts, actor);
-    return { docNumber: mr.request?.docNumber ?? '', title: mr.title, rsvp: response, counts };
+    // (best-effort: never fails the saved RSVP response).
+    await this.notifyRsvpSummary(requestId, mr.id, mr.title, mr.request?.docNumber ?? '', mr.request?.requesterId, actor);
+    return { docNumber: mr.request?.docNumber ?? '', title: mr.title, rsvp: response };
   }
 
   /** Current Join / Busy / Pending participant counts for a meeting row. */
-  async rsvpCounts(meetingRoomRequestId: string) {
+  private async rsvpCounts(meetingRoomRequestId: string) {
     const rows = await this.prisma.meetingParticipant.findMany({
       where: { meetingRoomRequestId },
       select: { rsvp: true },
@@ -991,16 +990,15 @@ export class MeetingRoomsService {
   /** Send the RSVP summary to the requester and room-assignment admins. */
   private async notifyRsvpSummary(
     requestId: string,
+    meetingRoomRequestId: string,
     title: string,
     docNumber: string,
     requesterId: string | undefined,
-    counts: { join: number; busy: number; pending: number },
     actor: Actor,
   ) {
     try {
-      const adminIds = typeof (this.permissions as any)?.usersWithPermissions === 'function'
-        ? await this.permissions.usersWithPermissions(['meeting-rooms.assign']).catch(() => [] as string[])
-        : [];
+      const counts = await this.rsvpCounts(meetingRoomRequestId);
+      const adminIds = await this.permissions.usersWithPermissions(['meeting-rooms.assign']).catch(() => [] as string[]);
       const recipients = [...new Set([requesterId, ...adminIds].filter((id): id is string => !!id && id !== actor.userId))];
       if (recipients.length === 0) return;
       const tpl = await resolveDriverTemplates(this.telegram);
@@ -1128,7 +1126,7 @@ export class MeetingRoomsService {
           },
         }));
       } catch {
-        ok = false;
+        /* Telegram threw — release the claim below and retry next cron */
       }
       if (!ok) {
         // Telegram failed — release the claim so the next cron run retries.

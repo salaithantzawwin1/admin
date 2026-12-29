@@ -113,10 +113,8 @@ function attendeeLabels(b: CalBooking): string[] {
 /** Join / Busy / Pending RSVP count label shown on the calendar. */
 function rsvpCountLabel(b: CalBooking): string {
   const c = b.rsvpCounts;
-  if (!c) return '';
-  const total = (c.join ?? 0) + (c.busy ?? 0) + (c.pending ?? 0);
-  if (total === 0) return '';
-  return `✅ ${c.join ?? 0} Join · ❌ ${c.busy ?? 0} Busy · ⏳ ${c.pending ?? 0} Pending`;
+  if (!c || c.join + c.busy + c.pending === 0) return '';
+  return `✅ ${c.join} Join · ❌ ${c.busy} Busy · ⏳ ${c.pending} Pending`;
 }
 
 /** bookings overlapping the given Yangon day (multi-day meetings appear on each day) */

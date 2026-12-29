@@ -157,7 +157,6 @@ async function main() {
     const { svc, audits, notifyMany } = makeService(prisma, [], ['u-admin', 'u-owner']);
     const joined = await svc.respondToInvite('req-1', { userId: 'u-p1', username: 'P One' }, 'join');
     assert.strictEqual(joined.rsvp, 'JOIN');
-    assert.deepStrictEqual(joined.counts, { join: 1, busy: 1, pending: 1 });
     assert.strictEqual(rsvpQueries[0].where.meetingRoomRequestId, 'mr-1', 'counts query uses meeting request row id, not document id');
     assert.strictEqual(updates[0].where.id, 'mp-1');
     assert.strictEqual(updates[0].data.rsvp, 'JOIN');
