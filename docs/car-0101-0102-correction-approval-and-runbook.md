@@ -17,13 +17,13 @@ Copy this section into the approval record, or complete it here and commit the c
 | Plan / runbook | `docs/CAR_TRIP_CHANGE_LOGIC_ANALYSIS_AND_PLAN.md` §24.8; this file |
 | Requested correction | Backfill real shared Depart/Back/Release timestamps on `CAR-202612-0102` assignment, mark 0102 request `COMPLETED`, keep 0102 leg/trip `COMPLETED` and odometer unchanged, release driver to `AVAILABLE`, add one audit row `CAR_TRIP_DATA_CORRECTION` |
 | Risk level | Medium (direct Production DB data update; reversible by SQL rollback from backup) |
-| Current status | **PENDING APPROVAL — NOT EXECUTED** |
-| Decision | ☐ APPROVE  ☐ REJECT |
-| Approver name / title | ______________________________ |
-| Approval date/time (UTC / Yangon) | ______________________________ |
-| Approval reference (message / email / ticket / meeting note) | ______________________________ |
-| Conditions / limits | ______________________________ |
-| Approver signature or initials | ______________________________ |
+| Current status | **APPROVED — EXECUTION STARTED 2026-12-29** |
+| Decision | ☑ APPROVE  ☐ REJECT |
+| Approver name / title | User (Freebuff chat approval) |
+| Approval date/time (UTC / Yangon) | 2026-12-29 12:18Z / 2026-12-29 18:48 Yangon |
+| Approval reference (message / email / ticket / meeting note) | Freebuff chat: "Approval ရပြီးပါပြီ။ §24.8.2 runbook အတိုင်း Production 0101/0102 correction ကို pg_dump backup၊ precondition၊ apply နဲ့ postcheck အထိ အစဉ်လိုက် လုပ်ပေးပါ။ ပြဿနာတက်ရင် rollback SQL အတိုင်း ပြန်လျှော့ပါ။" (2026-12-29) |
+| Conditions / limits | Follow §24.8.2 runbook in order: pg_dump backup → backup SQL → precondition → apply → postcheck. If any problem occurs, roll back per rollback SQL/checklist. Only rows in §24.8 scope may change. |
+| Approver signature or initials | Chat approval (no signature) |
 
 **Execution operator fields (fill at run time):**
 
