@@ -779,7 +779,7 @@ git checkout main
 
 ## 12.8 Follow-up အကြံပြုချက် (2026-12-29) — ရုံးချုပ်ပြန် wizard: Auto Pickup အသတိပေးစာသား (Reminder)
 
-**Status:** ✅ Implemented on Testing `:8030` (commit `f86ef8a`); Production `:80` မထိပါ။
+**Status:** ✅ Done on Testing `:8030` နှင့် Production `:80` (commit `f86ef8a` / deploy checkout `d69291f`)။
 **အခြေအနေ:** Requester က ရုံးချုပ်ပြန် wizard ဖွင့်လျှင် Pickup ကို အရင် Trip မှ အလိုအလျောက် ဖြည့်ပေးထားသည်။ ဥပမာ card တွင် `✅ တက်မည့်နေရာ (Pickup): LIVE TEST Trip B` ဟု ပေါ်နေသည်။ ၎င်းသည် ယခု ခရီးစဉ်အတွက် မဟုတ်ဘဲ Requester ၏ **နောက်ဆုံး သွားခဲ့သော ခရီးစဉ် (APPROVED / IN_PROGRESS / COMPLETED) ၏ destination** ဖြစ်သည်။
 
 ### 12.8.1 Code-checked အခြေအနေ
@@ -822,9 +822,9 @@ git checkout main
 - **တန်ဖိုး မြင့် (အလွယ်တကူ လုပ်နိုင်):** Pickup မှားသော ခရီးစဉ်များ လျော့မည်; အထူးသဖြင့် Requester က နေရာများစွာ သွားခဲ့ပြီး နောက်ဆုံး Trip က ဟောင်းနေချိန်တွင် အထောက်အကူရမည်။
 - **အလုပ် အနည်းငယ်သာ:** string flag ၂ ခု + template key ၁ ခု + render လိုင်း ၁ လိုင်း + tests။ Migration မလို။
 
-### 12.8.5 အကောင်အထည်ဖော်မှု (2026-12-29; Testing `:8030` သာ) — Done
+### 12.8.5 အကောင်အထည်ဖော်မှု (2026-12-29; Testing `:8030` + Production `:80`) — Done
 
-- **Status:** ✅ Implemented on Testing `:8030` (commit `f86ef8a`). Production `:80` ကို မထိပါ (Production `BUILD_COMMIT = 1280f57`, ယခင်အတိုင်း)။
+- **Status:** ✅ Implemented on Testing `:8030` နှင့် Production `:80` (commit `f86ef8a` / deploy checkout `d69291f`)။
 - **Code changes (commit `f86ef8a`, 5 files, +19 lines; migration မရှိ):**
   - `backend/src/cars/telegram-car-actions.service.ts`: `prefillReturnTrip()` → auto pickup ဖြည့်လျှင် `draft.pickupAuto = 1`, `draft.pickupAutoFrom = lastDest`; `applyReturnPickup()` → requester ကိုယ်တိုင် ပြင်လျှင်/ဖျက်လျှင် flag နှစ်ခု ရှင်း; `renderWizardCard()` → `returnTrip === 1 && pickupAuto === 1` ဖြစ်လျှင် Pickup လိုင်းအောက်တွင် `carReturnPickupAutoNote` လိုင်း ထည့်။
   - `backend/src/settings/driver-templates.ts`: key အသစ် `carReturnPickupAutoNote` (default `⚠️ အရင် Trip ("{last}") မှ အလိုအလျောက် ထည့်ထားသည်။\nပြန်တက်မည့်နေရာ ပြောင်းရင် "Pickup: နေရာအသစ်" ဟု ရိုက်ပြောင်းပါ။`)။
@@ -834,3 +834,28 @@ git checkout main
 - **Testing live check (compiled `/app/dist`, mock Telegram calls — real chat ကို စာမပို့; real test DB, chat `1501493695` = employee1, last trip `LIVE TEST Trip B`):** 14/14 PASS — auto pickup + reminder ပေါ် (START/READY အထိ ရှိ), READY auto ETA ရှိ, `Pickup: Updated Place` ပြီးနောက် reminder ပျောက် + note sync, `/skip` ပြီးနောက် reminder မပြ, Cancel ပိတ်, New car request wizard တွင် reminder မပြ။ ဖန်တီးထားသော card row 2 ခု ပြန်ဖျက်ပြီး request document အသစ် မဖန်တီးပါ။
 - **Rollback:** Testing အတွက် `ROLLBACK_COMMIT=141240e NO_PULL=1 bash scripts/server/deploy-testing.sh` (docs commit, code ပြန်မလို) — schema/migration မပြောင်းသဖြင့် DB rollback မလို။
 - **Settings UI visual check (2026-12-29, Testing `:8030`, build `f86ef8a`):** ✅ browser (sysadmin) → Settings → Driver Messages → `/car — command & form` → Form cards — `Return pickup auto-fill reminder (uses {last})` field (`#carReturnPickupAutoNote`) သည် `Return pickup ask` နှင့် `Return passengers` အကြားတွင် ပေါ်ပြီး default စာသား (မြန်မာ ၂ လိုင်း) နှင့် Preview link ပါသည်; layout ပြဿနာ မရှိ။
+
+### 12.8.6 Production `:80` deploy (2026-12-29) — Done
+
+- **Pre-deploy state:** Production backend `BUILD_COMMIT = 1280f57` (auto-ETA `29cab6e` ပါ); health ok (env production, db up, uploads ok); UI `:80` = 200; `dist` တွင် `carReturnPickupAutoNote` မပါ။ Server repo HEAD `d69291f`; diff `1280f57..d69291f` = backend/frontend file 5 ခု, +19 lines; migration အသစ် မရှိ။
+- **Backups (before deploy):**
+  - `backups/ams-prod_2026-12-29_052037.sql.gz` — 112 tables, 1.2M, `gzip -t` OK။
+  - `backups/ams-uploads_2026-12-29_052037.tgz` — 370 files, 50M။
+- **Deploy command:** `cd /opt/admin && ROLLBACK_COMMIT=1280f57 NO_PULL=1 bash scripts/server/deploy-prod.sh > /tmp/prod-deploy-d69291f.log 2>&1` → exit 0။
+- **Verification:**
+  - Build provenance gate: `checkout: d69291f`, backend image `d69291f`, frontend image `d69291f` — OK။ Backend `/app/dist/BUILD_COMMIT = d69291f`။
+  - Health ok (env production, db up, uploads ok, 370 files); UI `:80` = 200; containers recreated at `2026-12-29T05:24Z`။
+  - `dist`: backend `carReturnPickupAutoNote` (1), `pickupAuto` (8); frontend `Settings-DI-3M8Ub.js` တွင် `carReturnPickupAutoNote` ပါ။
+  - Night gate: run-all 162/162 suites passed; phase1-leg-sync-consolidation 8/8 passed; odoStatus parity PASS; SSE gate PASS။
+  - Backend logs error/fail count 0; migration အသစ် မရှိ (`20261227140000_phase7_leg_odo_status` သည် applied ရှိပြီးသား)။
+  - Settings DB: `carReturnPickupAutoNote` ကို မထည့်ဘဲ default merge မှ ရသည်; settings row မပြောင်း။
+- **Rollback နည်း A (ready, target `1280f57`):**
+```
+cd /opt/admin
+git checkout 1280f57
+ROLLBACK_COMMIT=1280f57 NO_PULL=1 bash scripts/server/deploy-prod.sh
+# verify build provenance + BUILD_COMMIT 1280f57, health, UI 200
+git checkout main
+```
+  DB restore ကို လိုအပ်မှသာ backup `ams-prod_2026-12-29_052037.sql.gz` / uploads `ams-uploads_2026-12-29_052037.tgz` မှ ပြန်သုံးမည်။ Schema/migration မပြောင်းသဖြင့် DB rollback မလို။
+- **Production live Telegram check:** မလုပ်ထားပါ (Testing `:8030` live check 14/14 PASS နှင့် Settings UI browser check ပြီးသား; Production တွင် deploy verification များသာ စစ်သည်)။
