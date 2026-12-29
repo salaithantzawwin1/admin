@@ -1,6 +1,6 @@
 # Meeting Room Telegram Lifecycle + Room Status Fix Plan
 
-**Status:** ✅ Root-cause fix + Telegram lifecycle (approval wait message, 15-min reminder, Extend Time Card, End Meeting, participant Join/Busy RSVP, calendar attendee names) implemented, unit-tested, and deployed on Testing `:8030` (build `f62e1e7`). Production `:80` untouched.
+**Status:** ✅ Root-cause fix + Telegram lifecycle (approval wait message, 15-min reminder with retry on send failure, Extend Time Card, End Meeting, participant Join/Busy RSVP, RSVP Join/Busy/Pending summary to requester/admin, calendar attendee names + RSVP counts) implemented, unit-tested, live-verified (browser + test Telegram chat), and deployed on Testing `:8030` (build `737e06e`). Production `:80` untouched.
 **Date:** 2026-12-29
 **Scope:** Meeting Room request lifecycle (Requester → Administration Approved → Assigned Room → Reminder 15 min before End → Extend / End Meeting) နှင့် Room Status (BOOKED → IN_USE) bug fix။
 **Unchanged:** Production `:80` ကို ဤအဆင့်တွင် မထိပါ။ လက်ရှိ `/meeting` form, Web Meeting Room UI, `mtgend` End Meeting flow ကို ဆက်သုံးသည်။
@@ -112,7 +112,7 @@
   - ထို row များအတွက် requester ကို reminder card ပို့ပြီး `endReminderFor = endTime` update။
 - **Content:** Meeting title, room, current end time, “15 မိနစ်အတွင်း ပြီးဆုံးပါမည်။ Extend လုပ်လိုလျှင် Extend time ကို နှိပ်ပါ; မဟုတ်လျှင် End Meeting ကို နှိပ်ပါ။” + keyboard `Extend time` (`mtgx:<requestId>`) နှင့် `End Meeting` (`mtgend:<requestId>`)။
 - **Template:** `meetEndReminder` / button `meetExtendTimeButton` (Settings UI field)။
-- **Idempotency:** နှစ်ကြိမ်မပို့ရန် `endReminderFor = endTime` ကို send မတိုင်မီ conditional update (`updateMany where endReminderFor != endTime OR null`); send မအောင်မြင်လျှင် log သာ; restart ဖြစ်လျှင်လည်း DB flag ကြောင့် duplicate မဖြစ်။
+- **Idempotency + retry:** နှစ်ကြိမ်မပို့ရန် `endReminderFor = endTime` ကို send မတိုင်မီ conditional update (`updateMany where endReminderFor != endTime OR null`); **Telegram send မအောင်မြင်လျှင်** (`sendRaw` false/throw) claim ကို `endReminderFor = null` ပြန်လွှတ်ပြီး log warn ရေးကာ နောက် cron (minute) တွင် ပြန်ကြိုးစားသည်။ ပို့အောင်မြင်မှသာ `sent++` ဖြစ်သည်။ restart ဖြစ်လျှင်လည်း DB flag ကြောင့် duplicate မဖြစ်။
 - **Extension ပြီးလျှင်:** `endTime` ပြောင်းသောကြောင့် `endReminderFor != endTime` ဖြစ်ပြီး reminder အသစ်အတွက် အလိုအလျောက် re-arm ဖြစ်မည်။ Admin Web shift (`adminShiftTime`) တွင်လည်း အလားတူ။
 - **Test (fake clock):** 14:45 reminder ပို့ (end 15:00); 14:46 ထပ်မပို့; 15:00 ကျော် မပို့; extend ပြီး 15:30 ဖြစ်လျှင် 15:15 တွင် reminder အသစ်; chat မရှိ / cancelled / completed / room မရှိ → မပို့။
 
@@ -139,7 +139,13 @@
 - **Tap handler:** `handleMeetingRsvp()` (TelegramService) → chat ကို AMS user နှင့်တွဲစစ် → `MeetingRoomsService.respondToInvite()` (participant row ရှိမရှိ၊ meeting cancelled/completed/rejected မဖြစ်စစ်) → `rsvp`/`rsvpAt` update + audit `MEETING_RSVP` → card keyboard ကို stamp (`✅ You joined` / `❌ You marked busy`) ပြောင်းပြီး toast ပြ။ Non-invited user နှင့် ပိတ်သွားသော meeting ကို ငြင်းပယ်သည်။
 - **Templates:** `meetRsvpJoinButton`, `meetRsvpBusyButton`, `meetRsvpJoinedStamp`, `meetRsvpBusyStamp`, `meetRsvpJoinToast`, `meetRsvpBusyToast` (Settings → Driver Messages → Meeting room Telegram)။
 
-### 4.7 Template keys အားလုံး (✅ implemented, editable in Settings)
+### 4.7 RSVP Summary + Calendar RSVP Count (✅ Implemented)
+- **Summary notification:** `respondToInvite()` (Join/Busy tap) ပြီးတိုင်း `rsvpCounts(meetingRoomRequest.id)` ဖြင့် Join/Busy/Pending အရေအတွက်တွက်ပြီး requester နှင့် `meeting-rooms.assign` admin များကို `notifications.notifyMany()` ဖြင့် in-app notification + bound chat များသို့ Telegram mirror ပို့သည် (responding participant ကို ပြန်မပို့)။ Counts query သည် document id မဟုတ်ဘဲ `meetingRoomRequest.id` ကို သုံးသည်။
+- **Templates:** `meetRsvpSummaryTitle` (`{doc}`), `meetRsvpSummaryBody` (`{title} {join} {busy} {pending}`)။
+- **Calendar API:** `monthlyAvailability()` booking တစ်ခုစီတွင် `rsvpCounts: { join, busy, pending }` ပါသည်။
+- **Calendar UI (`MeetingMonthCalendar.tsx`):** selected-day panel တွင် `✅ {join} Join · ❌ {busy} Busy · ⏳ {pending} Pending` ပြပြီး day cell chip tooltip တွင်လည်း ထည့်ပြသည်။
+
+### 4.8 Template keys အားလုံး (✅ implemented, editable in Settings)
 - Approval: `meetApprovedWaitRoom` (`{doc}` `{title}` `{when}`)
 - Reminder: `meetEndReminder` (`{doc}` `{title}` `{room}` `{when}`)
 - Extend: `meetExtendTimeButton`, `meetExtendCard` (`{doc}` `{title}` `{room}` `{end}`), `meetExtendBtn15`, `meetExtendBtn30`, `meetExtendBtn60`, `meetExtendBtn120`, `meetExtendChooseToast`, `meetExtendNotReady`, `meetExtendToast` (`{end}`), `meetExtendedCard` (`{doc}` `{title}` `{room}` `{end}`)
@@ -166,7 +172,7 @@
 - `backend/src/telegram/telegram.service.ts`: route `mtgx:` (`handleMeetingExtend`) နှင့် `mtgr:` (`handleMeetingRsvp`) callback; Time Card edit; RSVP stamp repaint။
 - `backend/src/settings/driver-templates.ts` + `settings.controller.ts` + `frontend/src/pages/Settings.tsx`: template defaults, DTO, Driver Messages fields။
 - `frontend/src/components/MeetingMonthCalendar.tsx`: attendee names + RSVP labels; BOOKED status badge။
-- Tests: `backend/test/meeting-room-telegram-lifecycle.test.ts` (16 checks — approval wait, invite card, RSVP, reminder idempotency/window, extend/conflict/auth, Telegram `mtgx:` routing, calendar API/UI pin) registered in `run-all.js`; `telegram-driver-templates-wiring.test.ts` updated (28 passed)။
+- Tests: `backend/test/meeting-room-telegram-lifecycle.test.ts` (17 checks — approval wait, invite card, RSVP + summary counts/recipients, reminder idempotency/window/retry after failed send, extend/conflict/auth, Telegram `mtgx:` routing, calendar API/UI with `rsvpCounts`) registered in `run-all.js`; `telegram-driver-templates-wiring.test.ts` updated (28 passed)။
 
 ---
 
@@ -208,15 +214,16 @@
 ## 9. Meeting Calendar — Attendee Names နှင့် ဆက်စပ်အကြံပြုချက်များ
 
 ### 9.1 ✅ Implemented
-- **Calendar API (`monthlyAvailability`):** booking တစ်ခုစီတွင် `attendeeNames` (requester ရိုက်ထည့်ထားသော အမည်များ) နှင့် AMS participants (`name` + `rsvp: JOIN | BUSY | null`) ပါလာသည်။
+- **Calendar API (`monthlyAvailability`):** booking တစ်ခုစီတွင် `attendeeNames` (requester ရိုက်ထည့်ထားသော အမည်များ), AMS participants (`name` + `rsvp: JOIN | BUSY | null`) နှင့် `rsvpCounts: { join, busy, pending }` ပါလာသည်။
 - **Calendar UI (`MeetingMonthCalendar.tsx`):**
   - Selected-day booking တစ်ခုစီအောက်တွင် `👥 {names}` ဖြင့် attendee names ပြသည်; invited participants များအတွက် `Mg C (Join)` / `Mg D (Busy)` ဟု RSVP ပြသည်။
-  - Day cell chip tooltip တွင်လည်း attendee names ပါသည်။
+  - Selected-day panel တွင် `✅ 1 Join · ❌ 1 Busy · ⏳ 1 Pending` ကဲ့သို့ RSVP count summary ပြသည်။
+  - Day cell chip tooltip တွင်လည်း attendee names + RSVP count ပါသည်။
   - Room status `BOOKED` badge (orange) ထည့်ပြီး room picker တွင် `BOOKED` room ကိုလည်း ရွေးနိုင်သည်။
 - **Benefits:** Requester/Admin က meeting ဘယ်သူတွေတက်မလဲ၊ ဘယ်သူ Join/Busy ဖြစ်ပြီလဲ ကို Calendar ပေါ်တွင် တစ်ချက်တည်းမြင်နိုင်သည်; room conflict စစ်ချိန်တွင် လူအမည်အလိုက် ဆုံးဖြတ်နိုင်သည်။
 
 ### 9.2 ဆက်စပ်အကြံပြုချက်များ (အနာဂတ် — မလုပ်ရသေးပါ)
-1. **RSVP Summary Card:** Meeting မစမီ Requester/Admin ကို “Join {n} · Busy {m} · Pending {k}” အနှစ်ချုပ် Telegram/Web notification ပို့ခြင်း; response အသစ်တစ်ခုရလျှင် summary update လုပ်ခြင်း။
+1. **RSVP Summary Card** — ✅ Implemented (အပိုင်း 4.7): Requester/Admin ကို “Join {n} · Busy {m} · Pending {k}” အနှစ်ချုပ် Web notification + Telegram mirror ပို့ပြီး response အသစ်တိုင်း update ဖြစ်သည်; Calendar တွင် RSVP count ပြသည်။
 2. **Pending RSVP Reminder:** မဖြေသေးသော participants များကို မစမီ 1 နာရီ/15 မိနစ်အလိုတွင် Join/Busy ထပ်နှိုးဆော်ခြင်း (reminder flag participant row တွင် ထည့်)။
 3. **RSVP ပြောင်းလဲခွင့်:** လက်ရှိတွင် Join/Busy ကို တစ်ကြိမ်သာ ရွေးသည် (buttons stamp ဖြစ်သွားသည်); ပြန်ပြောင်းလိုလျှင် `Change response` button ထည့်နိုင်သည်။
 4. **Attendee-based Conflict Check:** Participant တစ်ဦးသည် ထို time slot တွင် အခြား meeting တစ်ခုတွင် Join ထားလျှင် သတိပေးခြင်း (calendar grid က participant အားလုံးရဲ့ busy slots ကို ကြည့်နိုင်မည်)။
@@ -241,3 +248,16 @@
 - **Build keys:** backend `dist` တွင် `meetApprovedWaitRoom`, `meetEndReminder`, `mtgx` (7), `mtgr` (2); frontend `Settings-Bg6J0iyr.js` တွင် field အသစ်များပါသည်။
 - **Rollback:** `ROLLBACK_COMMIT=07fe151 NO_PULL=1 bash scripts/server/deploy-testing.sh` (previous Testing build `07fe151`)။ Additive migration ဖြစ်၍ old code နှင့်လည်း တွဲအလုပ်လုပ်သည်။
 - **Production `:80`:** မထိပါ — backend build `d69291f`; `dist` တွင် `meetApprovedWaitRoom` မပါ။
+
+---
+
+## 11. Reminder Retry + RSVP Summary — Testing `:8030` Record (2026-12-29)
+
+- **Commits:** `230d386` — reminder retry + RSVP summary + calendar counts (templates `meetRsvpSummaryTitle`/`meetRsvpSummaryBody` in defaults, DTO, Settings fields); `737e06e` — fix RSVP count query to use `meetingRoomRequest.id` instead of document id.
+- **Deploy:** `cd /opt/admin && ROLLBACK_COMMIT=230d386 NO_PULL=1 bash scripts/server/deploy-testing.sh > /tmp/test-deploy-737e06e.log 2>&1` → exit 0; checkout/images `737e06e`; gate 164/164 suites PASS; health + UI `:8030` 200; odoStatus parity + SSE gate PASS.
+- **Focused tests:** lifecycle 17/17; wiring 28/28; status 8/8; backend/frontend `tsc --noEmit` exit 0.
+- **Live Telegram E2E (test chat 1501493695, real bot `@glgadmintest_bot`):** 32/32 checks PASS — approval-wait message, room-assigned card with Extend/End buttons, 15-min reminder (claim set after success), Time Card `+15/+30/+60/+120`, extend +30 repaint/DB endTime/reminder reset, End Meeting complete + room freed, invite card Join/Busy buttons, Join → summary `Join 1 / Busy 0 / Pending 1`, Busy → summary `Join 0 / Busy 1 / Pending 1`, summary recipient = requester/admin only, calendar API attendee names/participants/`rsvpCounts 0/1/1`. Fixtures and 6 Telegram messages cleaned; baseline counts restored (`docs 90, meetings 0, notifications 1106, audit 2981`).
+- **Browser check (`:8030`, Chrome headless as `sysadmin`):** 10/10 PASS — calendar today cell shows booking, attendee names with `(Join)`/`(Busy)`, summary `✅ 1 Join · ❌ 1 Busy · ⏳ 1 Pending`, chip tooltip includes names + counts; Settings → Driver Messages shows new RSVP summary title/body fields, Join/Busy fields, 15-min end reminder field, Extend time card field. Screenshots saved in local scratch `.tmp-ams-meeting/` (not committed).
+- **Cleanup:** UI fixture removed; meeting tables 0 rows, rooms `AVAILABLE`, test DB counts unchanged.
+- **Production `:80`:** untouched — `/api/build` backend `d69291f`; `dist` has no `meetRsvpSummaryBody`.
+- **Rollback (Testing):** `ROLLBACK_COMMIT=230d386 NO_PULL=1 bash scripts/server/deploy-testing.sh` (previous Testing build `230d386`, earlier `f62e1e7`)။
