@@ -6,6 +6,11 @@ import { Badge, Button, Card, Input, Select } from './ui';
 import { fmtDateTime } from '../util/yangonTime';
 import { useLatestRequest } from '../util/latestRequest';
 
+export interface MeetingParticipant {
+  rsvp?: string | null;
+  user: { id: string; fullName: string; username: string };
+}
+
 interface MeetingRequest {
   id: string;
   title: string;
@@ -16,6 +21,7 @@ interface MeetingRequest {
   meetingType?: string;
   externalCompanies?: string;
   attendeeNames?: string;
+  participants?: MeetingParticipant[];
   itAssist?: boolean;
   reservedDriver?: boolean;
   services?: string;
@@ -34,10 +40,12 @@ export function MeetingRoomPanel({
   requestId,
   status,
   isOwner,
+  onParticipantsChange,
 }: {
   requestId: string;
   status: string;
   isOwner?: boolean;
+  onParticipantsChange?: (participants: MeetingParticipant[]) => void;
 }) {
   const [mr, setMr] = useState<MeetingRequest | null>(null);
   const [rooms, setRooms] = useState<Room[]>([]);
@@ -54,12 +62,22 @@ export function MeetingRoomPanel({
   const load = useCallback(() => {
     const still = loadLatest.begin();
     api<MeetingRequest | null>(`/meeting-rooms/requests/${requestId}`)
-      .then((r) => { if (still()) setMr(r); })
-      .catch(() => { if (still()) setMr(null); });
+      .then((r) => {
+        if (still()) {
+          setMr(r);
+          onParticipantsChange?.(r?.participants ?? []);
+        }
+      })
+      .catch(() => {
+        if (still()) {
+          setMr(null);
+          onParticipantsChange?.([]);
+        }
+      });
     if (hasPermission('meeting-rooms.assign')) {
       api<Room[]>('/meeting-rooms/rooms-overview').then((r) => { if (still()) setRooms(r as unknown as Room[]); }).catch(() => {});
     }
-  }, [requestId, loadLatest]);
+  }, [requestId, loadLatest, onParticipantsChange]);
 
   useEffect(load, [load]);
 

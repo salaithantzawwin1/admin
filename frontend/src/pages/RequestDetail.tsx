@@ -3,7 +3,7 @@ import { Link, useLocation, useParams } from 'react-router-dom';
 import { api, hasPermission } from '../api';
 import { Badge, Button, Card, Empty, Input, PageHeader } from '../components/ui';
 import { CarPanel, ExpenseList } from '../components/CarPanel';
-import { MeetingRoomPanel } from '../components/MeetingRoomPanel';
+import { MeetingRoomPanel, type MeetingParticipant } from '../components/MeetingRoomPanel';
 import { PurchaseRequestPanel } from '../components/PurchaseRequestPanel';
 import { BudgetBlockedModal, budgetBlockFrom, type BudgetBlock } from '../components/BudgetBlockedModal';
 import { useLatestRequest } from '../util/latestRequest';
@@ -16,11 +16,6 @@ import { TicketLink } from '../components/TicketMedia';
 interface ExpenseRow {
   id: string; type: string; amount: string;
   litres?: string | null; description?: string; expenseDate: string;
-}
-
-interface MeetingParticipant {
-  rsvp?: string | null;
-  user: { id: string; fullName: string; username: string };
 }
 
 const STATUS_COLORS: Record<string, 'gray' | 'green' | 'red' | 'blue' | 'yellow' | 'teal'> = {
@@ -103,8 +98,8 @@ export default function RequestDetail() {
   // Expenses tab is ever opened, and the tab body reads the same state.
   const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
   const [expenseForm, setExpenseForm] = useState({ type: 'FUEL', amount: '', litres: '', description: '' });
-  // Meeting participants live in their own tab so a large attendee list cannot
-  // stretch the Meeting Request Details grid.
+  // MeetingRoomPanel reports the participants from its single meeting request
+  // fetch; the tab badge and body reuse that data instead of fetching again.
   const [meetingParticipants, setMeetingParticipants] = useState<MeetingParticipant[]>([]);
   const selectTab = (t: 'expenses' | 'history' | 'participants' | 'attachments') => { setTab(t); };
   // reset: a new request id always re-derives the default tab — IN_PROGRESS /
@@ -133,17 +128,6 @@ export default function RequestDetail() {
     api<ExpenseRow[]>(`/cars/requests/${id}/expenses`).then((rows) => { if (still()) setExpenses(rows); }).catch(() => {});
   }, [id, detail?.docType, expensesLatest]);
   useEffect(() => { loadExpenses(); }, [loadExpenses]);
-  // Meeting participants fetch: drives the tab badge and its body from one
-  // payload, not gated on the tab being open.
-  const meetingLatest = useLatestRequest();
-  const loadMeetingParticipants = useCallback(() => {
-    if (!id || detail?.docType !== 'MEETING_ROOM_REQUEST') return;
-    const still = meetingLatest.begin();
-    api<{ participants?: MeetingParticipant[] } | null>(`/meeting-rooms/requests/${id}`)
-      .then((r) => { if (still()) setMeetingParticipants(r?.participants ?? []); })
-      .catch(() => { if (still()) setMeetingParticipants([]); });
-  }, [id, detail?.docType, meetingLatest]);
-  useEffect(() => { loadMeetingParticipants(); }, [loadMeetingParticipants]);
   const addExpense = async () => {
     if (!id || !expenseForm.amount) return;
     setError('');
@@ -431,7 +415,12 @@ export default function RequestDetail() {
           )}
 
           {detail.docType === 'MEETING_ROOM_REQUEST' && (
-            <MeetingRoomPanel requestId={detail.id} status={detail.status} isOwner={detail.isOwner} />
+            <MeetingRoomPanel
+              requestId={detail.id}
+              status={detail.status}
+              isOwner={detail.isOwner}
+              onParticipantsChange={setMeetingParticipants}
+            />
           )}
 
           {detail.docType === 'PURCHASE_REQUEST' && <PurchaseRequestPanel requestId={detail.id} />}

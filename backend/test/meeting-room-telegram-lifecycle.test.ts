@@ -480,13 +480,16 @@ async function main() {
     const feSrc = process.env.FE_SRC || path.join(__dirname, '..', '..', 'frontend', 'src');
     const file = path.join(feSrc, 'pages', 'RequestDetail.tsx');
     const src = fs.readFileSync(file, 'utf8');
-    assert.ok(src.includes('rsvp?: string | null'), 'participant rsvp field');
     assert.ok(src.includes("k: 'participants'") && src.includes("label: 'Participate members'"), 'Participate members tab');
     assert.ok(src.includes("p.rsvp === 'JOIN'") && src.includes("p.rsvp === 'BUSY'"), 'per-participant RSVP label');
     assert.ok(src.includes("'Join'") && src.includes("'Busy'") && src.includes("'Pending'"), 'Join/Busy/Pending labels');
     assert.ok(src.includes('participantCounts.join') && src.includes('participantCounts.busy') && src.includes('participantCounts.pending'), 'RSVP summary counts');
+    assert.ok(src.includes('onParticipantsChange={setMeetingParticipants}'), 'participants come from MeetingRoomPanel');
+    assert.ok(!src.includes('/meeting-rooms/requests/'), 'no duplicate meeting request fetch in RequestDetail');
     const panelSrc = fs.readFileSync(path.join(feSrc, 'components', 'MeetingRoomPanel.tsx'), 'utf8');
+    assert.ok(panelSrc.includes('rsvp?: string | null'), 'participant rsvp field');
     assert.ok(!panelSrc.includes('rsvpCounts.join'), 'members list is no longer inside the Meeting Request Details grid');
+    assert.ok(panelSrc.includes('onParticipantsChange?.(r?.participants ?? [])'), 'MeetingRoomPanel reports participants from its own fetch');
   });
 
   console.log(`\n  ${passed} passed, ${failures.length} failed`);
