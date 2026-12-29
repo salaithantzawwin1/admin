@@ -1,6 +1,6 @@
 # Meeting Room Telegram Lifecycle + Room Status Fix Plan
 
-**Status:** Root-cause fix implemented and unit-tested (Testing deploy pending); Telegram approval message / reminder / extend flow = planned, not implemented yet
+**Status:** Root-cause fix implemented, unit-tested, and deployed on Testing `:8030` (build `07fe151`); Production `:80` untouched. Telegram approval message / reminder / extend flow = planned, not implemented yet
 **Date:** 2026-12-29
 **Scope:** Meeting Room request lifecycle (Requester → Administration Approved → Assigned Room → Reminder 15 min before End → Extend / End Meeting) နှင့် Room Status (BOOKED → IN_USE) bug fix။
 **Unchanged:** Production `:80` ကို ဤအဆင့်တွင် မထိပါ။ လက်ရှိ `/meeting` form, Web Meeting Room UI, `mtgend` End Meeting flow ကို ဆက်သုံးသည်။
@@ -174,3 +174,16 @@
 - Extend ကို `IN_PROGRESS` နှင့် room assigned ဖြစ်နေသရွေ့ (end time မကျော်မီ/ကျော်ပြီး auto-complete မဖြစ်မီ) ခွင့်ပြုမည်။ End Meeting ကို အချိန်မရွေး ဆက်ခွင့်ပြုသည်။
 - Telegram callback data သည် 64-byte limit အောက်တွင် ရှိသည် (`mtgx:<uuid>:30` = 44 bytes)။
 - Production deploy ကို ဤ Plan တွင် မလုပ်သေးပါ။
+
+---
+
+## 8. Testing `:8030` Deploy Record (2026-12-29)
+
+- **Backup:** `backups/ams-test_2026-12-29_054459.sql.gz` (1.6M, `gzip -t` OK)။
+- **Deploy command:** `cd /opt/admin && ROLLBACK_COMMIT=f86ef8a NO_PULL=1 bash scripts/server/deploy-testing.sh > /tmp/test-deploy-6f52ded.log 2>&1` → exit 0။
+- **Deploy checkout/build:** `07fe151` (root fix `6f52ded`; test registration `132ce95`; wiring mock fix `07fe151`); backend/frontend images built from same checkout။
+- **Gate:** night gate `03:00 Yangon` — run-all **163/163 suites passed**; odoStatus parity PASS; SSE gate PASS။
+- **Health:** `env=testing`, `db=up`, uploads ok; UI `:8030` = 200။
+- **Migration:** `20261229120000_meeting_room_booked_status` applied; enum `MeetingRoomStatus` = `{AVAILABLE, IN_USE, UNDER_MAINTENANCE, OUT_OF_SERVICE, BOOKED}`။
+- **Rollback:** `ROLLBACK_COMMIT=f86ef8a NO_PULL=1 bash scripts/server/deploy-testing.sh` (previous Testing build `f86ef8a`)။ Additive enum value ဖြစ်၍ old code နှင့်လည်း တွဲအလုပ်လုပ်သည်။
+- **Production `:80`:** မထိပါ — backend build `d69291f` အတိုင်း။
