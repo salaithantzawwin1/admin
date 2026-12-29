@@ -42,6 +42,13 @@ function makeService(prisma: any, perms: string[] = [], admins: string[] = []) {
   const notifications: any[] = [];
   const notifyMany: any[] = [];
   const audits: any[] = [];
+  const eventsPublishes: any[] = [];
+  const events = {
+    publish: (type: string, targets: any = {}) => {
+      eventsPublishes.push({ type, ...targets });
+      return 1;
+    },
+  };
   const telegram: any = {
     sendRaw: async (chat: string, text: string, extra: any = {}) => {
       calls.push({ chat, text, extra });
@@ -62,8 +69,9 @@ function makeService(prisma: any, perms: string[] = [], admins: string[] = []) {
       usersWithPermissions: async () => admins,
     } as any,
     telegram,
+    events as any,
   );
-  return { svc, calls, notifications, notifyMany, audits };
+  return { svc, calls, notifications, notifyMany, audits, eventsPublishes };
 }
 
 function baseDoc(overrides: any = {}) {
@@ -154,7 +162,7 @@ async function main() {
         findMany: async (a: any) => { rsvpQueries.push(a); return [{ rsvp: 'JOIN' }, { rsvp: 'BUSY' }, { rsvp: null }]; },
       },
     };
-    const { svc, audits, notifyMany } = makeService(prisma, [], ['u-admin', 'u-owner']);
+    const { svc, audits, notifyMany, eventsPublishes } = makeService(prisma, [], ['u-admin', 'u-owner']);
     const joined = await svc.respondToInvite('req-1', { userId: 'u-p1', username: 'P One' }, 'join');
     assert.strictEqual(joined.rsvp, 'JOIN');
     assert.strictEqual(rsvpQueries[0].where.meetingRoomRequestId, 'mr-1', 'counts query uses meeting request row id, not document id');
@@ -162,6 +170,7 @@ async function main() {
     assert.strictEqual(updates[0].data.rsvp, 'JOIN');
     assert.ok(updates[0].data.rsvpAt instanceof Date);
     assert.ok(audits.some((a) => a.action === 'MEETING_RSVP' && a.newValue.rsvp === 'JOIN'));
+    assert.ok(eventsPublishes.some((e) => e.type === 'request.updated' && e.requestId === 'req-1'), 'RSVP change publishes request.updated signal');
     assert.strictEqual(notifyMany.length, 1, 'summary sent to requester + admins');
     assert.deepStrictEqual(notifyMany[0].ids, ['u-owner', 'u-admin'], 'deduped recipients, actor excluded');
     assert.ok(notifyMany[0].title.includes('MTG-1'), 'summary title has doc');
@@ -490,6 +499,7 @@ async function main() {
     assert.ok(panelSrc.includes('rsvp?: string | null'), 'participant rsvp field');
     assert.ok(!panelSrc.includes('rsvpCounts.join'), 'members list is no longer inside the Meeting Request Details grid');
     assert.ok(panelSrc.includes('onParticipantsChange?.(r?.participants ?? [])'), 'MeetingRoomPanel reports participants from its own fetch');
+    assert.ok(panelSrc.includes("useLiveReload(['request.updated']"), 'MeetingRoomPanel refreshes on live RSVP updates');
   });
 
   console.log(`\n  ${passed} passed, ${failures.length} failed`);

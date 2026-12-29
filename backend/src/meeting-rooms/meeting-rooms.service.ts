@@ -1,9 +1,10 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Prisma, WorkflowStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.module';
 import { NumberingService } from '../numbering/numbering.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { EventsService } from '../events/events.service';
 import { AuditService } from '../audit/audit.service';
 import { TelegramService } from '../telegram/telegram.service';
 import { PermissionsService } from '../auth/permissions.service';
@@ -25,6 +26,7 @@ export class MeetingRoomsService {
     private audit: AuditService,
     private permissions: PermissionsService,
     private telegram: TelegramService,
+    @Optional() private events?: EventsService,
   ) {}
 
   /** Create a meeting room request (DRAFT) — requester then submits it. */
@@ -964,6 +966,8 @@ export class MeetingRoomsService {
       action: 'MEETING_RSVP', module: 'MEETING_ROOMS', recordId: requestId,
       newValue: { rsvp: response },
     });
+    // Push signal so open Meeting Detail pages refresh the participant RSVP list.
+    this.events?.publish('request.updated', { requestId });
     // Join / Busy / Pending count summary → requester + Administration
     // (best-effort: never fails the saved RSVP response).
     await this.notifyRsvpSummary(requestId, mr.id, mr.title, mr.request?.docNumber ?? '', mr.request?.requesterId, actor);

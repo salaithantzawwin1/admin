@@ -5,6 +5,7 @@ import { Disclosure } from './Disclosure';
 import { Badge, Button, Card, Input, Select } from './ui';
 import { fmtDateTime } from '../util/yangonTime';
 import { useLatestRequest } from '../util/latestRequest';
+import { useLiveReload } from '../hooks/useLiveReload';
 
 export interface MeetingParticipant {
   rsvp?: string | null;
@@ -80,6 +81,11 @@ export function MeetingRoomPanel({
   }, [requestId, loadLatest, onParticipantsChange]);
 
   useEffect(load, [load]);
+  // RSVP updates (Telegram Join/Busy) push request.updated; refetch the meeting
+  // so the participants tab summary and labels refresh without a page reload.
+  useLiveReload(['request.updated'], (e) => {
+    if (!e.requestId || e.requestId === requestId) load();
+  });
 
   const act = async (fn: () => Promise<unknown>): Promise<boolean> => {
     setError('');
