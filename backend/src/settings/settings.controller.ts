@@ -948,6 +948,7 @@ class TelegramConfigDto {
   @IsOptional() @IsString() @MaxLength(255) botToken?: string;
   @IsOptional() @IsBoolean() enabled?: boolean;
   @IsOptional() @IsString() @MaxLength(255) webUrl?: string;
+  @IsOptional() @IsInt() @Min(5) @Max(120) carFormTtlMinutes?: number;
   @IsOptional() @ValidateNested() @Type(() => OdoRejectDto) odoReject?: OdoRejectDto;
   @IsOptional() @ValidateNested() @Type(() => DriverTemplatesDto) driverTemplates?: DriverTemplatesDto;
 }

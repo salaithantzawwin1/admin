@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.module';
 import { AuditService } from '../audit/audit.service';
 import { TelegramService } from '../telegram/telegram.service';
@@ -12,6 +12,8 @@ export interface TelegramConfig {
   botTokenSet: boolean;
   enabled: boolean;
   webUrl: string;
+  /** auto-clean TTL for an unanswered /car form card, 5–120 minutes (default 30) */
+  carFormTtlMinutes: number;
   /** legacy shape of the refusal wording, returned for old API readers.
       The wording itself is edited in Settings -> Driver Messages. */
   odoReject: OdoRejectTemplates;
@@ -26,6 +28,18 @@ export interface TelegramConfig {
  * placeholder over the real token.
  */
 const KEYS = ['telegram.bot_token', 'telegram.enabled', 'telegram.web_url'] as const;
+export const CAR_FORM_TTL_KEY = 'telegram.car_form_ttl_minutes';
+export const CAR_FORM_TTL_MIN_MINUTES = 5;
+export const CAR_FORM_TTL_MAX_MINUTES = 120;
+export const CAR_FORM_TTL_DEFAULT_MINUTES = 30;
+
+/** Stored TTL setting → effective minutes: 5–120, else the 30-minute default. */
+export function normalizeCarFormTtl(raw: unknown): number {
+  const n = Number(String(raw ?? '').replace(/^"|"$/g, ''));
+  return Number.isFinite(n) && n >= CAR_FORM_TTL_MIN_MINUTES && n <= CAR_FORM_TTL_MAX_MINUTES
+    ? n
+    : CAR_FORM_TTL_DEFAULT_MINUTES;
+}
 
 const MASK_CHAR = '•';
 
@@ -58,7 +72,7 @@ export class TelegramConfigService {
   constructor(private prisma: PrismaService, private audit: AuditService, private telegram: TelegramService) {}
 
   async getConfig(): Promise<TelegramConfig> {
-    const rows = await this.prisma.systemSetting.findMany({ where: { key: { in: [...KEYS, ODO_REJECT_KEY, DRIVER_TEMPLATES_KEY] } } });
+    const rows = await this.prisma.systemSetting.findMany({ where: { key: { in: [...KEYS, ODO_REJECT_KEY, DRIVER_TEMPLATES_KEY, CAR_FORM_TTL_KEY] } } });
     const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
     const token = map['telegram.bot_token'] ?? '';
     let stored: Partial<OdoRejectTemplates> | null = null;
@@ -83,6 +97,7 @@ export class TelegramConfigService {
       botTokenSet: token !== '',
       enabled: map['telegram.enabled'] === 'true',
       webUrl: map['telegram.web_url'] ?? '',
+      carFormTtlMinutes: normalizeCarFormTtl(map[CAR_FORM_TTL_KEY]),
       odoReject: odoRejectLegacyView(effectiveDriver),
       driverTemplates: effectiveDriver,
     };
@@ -190,10 +205,19 @@ export class TelegramConfigService {
             : normalizeDriverTemplates({ ...before.driverTemplates, ...patch.driverTemplates }),
         ));
     const driverValue = nextTpl ?? nextDriver;
+    let nextTtl: string | undefined;
+    if (patch.carFormTtlMinutes !== undefined) {
+      const mins = Number(patch.carFormTtlMinutes);
+      if (!Number.isInteger(mins) || mins < CAR_FORM_TTL_MIN_MINUTES || mins > CAR_FORM_TTL_MAX_MINUTES) {
+        throw new BadRequestException(`Car form auto-clean minutes must be a whole number between ${CAR_FORM_TTL_MIN_MINUTES} and ${CAR_FORM_TTL_MAX_MINUTES}`);
+      }
+      nextTtl = String(mins);
+    }
     const entries: [string, string | undefined][] = [
       ['telegram.bot_token', nextToken],
       ['telegram.enabled', patch.enabled === undefined ? undefined : String(patch.enabled)],
       ['telegram.web_url', patch.webUrl === undefined ? undefined : patch.webUrl.trim()],
+      [CAR_FORM_TTL_KEY, nextTtl],
       // a legacy odoReject patch wins over a driverTemplates patch in the same call
       [DRIVER_TEMPLATES_KEY, driverValue],
     ];
@@ -213,8 +237,8 @@ export class TelegramConfigService {
     await this.audit.log({
       userId: actor.userId, username: actor.username,
       action: 'TELEGRAM_CONFIG_UPDATED', module: 'SETTINGS',
-      oldValue: { enabled: before.enabled, tokenSet: before.botTokenSet, webUrl: before.webUrl, odoReject: before.odoReject, driverTemplates: before.driverTemplates },
-      newValue: { enabled: patch.enabled ?? before.enabled, tokenSet: Boolean(nextToken) || before.botTokenSet, webUrl: patch.webUrl ?? before.webUrl, odoReject: patch.odoReject ?? before.odoReject, driverTemplates: patch.driverTemplates ?? before.driverTemplates },
+      oldValue: { enabled: before.enabled, tokenSet: before.botTokenSet, webUrl: before.webUrl, carFormTtlMinutes: before.carFormTtlMinutes, odoReject: before.odoReject, driverTemplates: before.driverTemplates },
+      newValue: { enabled: patch.enabled ?? before.enabled, tokenSet: Boolean(nextToken) || before.botTokenSet, webUrl: patch.webUrl ?? before.webUrl, carFormTtlMinutes: nextTtl === undefined ? before.carFormTtlMinutes : Number(nextTtl), odoReject: patch.odoReject ?? before.odoReject, driverTemplates: patch.driverTemplates ?? before.driverTemplates },
     });
     return after;
   }

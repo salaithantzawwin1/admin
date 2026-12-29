@@ -34,6 +34,8 @@ interface TelegramConfig {
   botTokenSet?: boolean;
   enabled: boolean;
   webUrl: string;
+  /** auto-clean TTL for an unanswered /car form card, 5–120 minutes (default 30) */
+  carFormTtlMinutes?: number;
   /** legacy shape from the API; the wording is edited in Driver Messages */
   odoReject?: { belowDeparture: string; belowLastReturn: string; samePhoto: string; generic: string };
   driverTemplates?: Record<string, string>;
@@ -441,6 +443,7 @@ function AdminSettingsPage() {
   const [tgTestChat, setTgTestChat] = useState('');
   const [tgTestResult, setTgTestResult] = useState<{ ok: boolean; error?: string } | null>(null);
   const [tgBusy, setTgBusy] = useState(false);
+  const [tgTtlDraft, setTgTtlDraft] = useState('30');
   // Driver wording history (who changed the text, when, and restore previous wording)
   const [dmHistory, setDmHistory] = useState<DriverTemplateHistoryEntry[] | null>(null);
   const [dmHistoryOpen, setDmHistoryOpen] = useState(false);
@@ -870,7 +873,7 @@ function AdminSettingsPage() {
     const stillBot = tgBotLatest.begin();
     const stillPick = pickersLatest.begin();
     api<TelegramConfig>('/settings/telegram')
-      .then((c) => { if (stillCfg()) { setTgCfg({ ...c, botToken: '' }); setDmBaseline({ ...(c.driverTemplates ?? {}) }); } })
+      .then((c) => { if (stillCfg()) { setTgCfg({ ...c, botToken: '' }); setDmBaseline({ ...(c.driverTemplates ?? {}) }); setTgTtlDraft(String(c.carFormTtlMinutes ?? 30)); } })
       .catch((e) => { if (stillCfg()) setTgError(e.message); });
     api<{ botUsername: string | null; configured: boolean }>('/telegram/me')
       .then((b) => { if (stillBot()) setTgBot({ botUsername: b.botUsername, configured: b.configured }); })
@@ -2106,14 +2109,20 @@ function AdminSettingsPage() {
     if (!tgCfg) return;
     setTgBusy(true); setTgMsg(''); setTgError('');
     try {
+      const ttl = Number(tgTtlDraft);
+      if (!Number.isInteger(ttl) || ttl < 5 || ttl > 120) {
+        setTgError('Car request form auto-clean must be a whole number from 5 to 120 minutes.');
+        return;
+      }
       const typed = tgCfg.botToken.trim();
       const saved = await api<TelegramConfig>('/settings/telegram', {
         method: 'PATCH',
         // an empty field means "keep the stored token" — never blank it by accident
-        body: { enabled: tgCfg.enabled, ...(typed ? { botToken: typed } : {}), ...(tgCfg.driverTemplates ? { driverTemplates: tgCfg.driverTemplates } : {}) },
+        body: { enabled: tgCfg.enabled, carFormTtlMinutes: ttl, ...(typed ? { botToken: typed } : {}), ...(tgCfg.driverTemplates ? { driverTemplates: tgCfg.driverTemplates } : {}) },
       });
       tgCfgLatest.cancel(); // a load that started before the save must not overwrite it
       setTgCfg({ ...saved, botToken: '' });
+      setTgTtlDraft(String(saved.carFormTtlMinutes ?? ttl));
       setDmBaseline({ ...(saved.driverTemplates ?? {}) });
       setTgMsg('Telegram settings saved');
       if (dmHistoryOpen) loadDmHistory();
@@ -3903,6 +3912,20 @@ function AdminSettingsPage() {
             <div className="mt-1 text-xs text-gray-500">
               Set this to the address users type in their browser — Telegram notifications then get an
               <b> Open in AMS</b> button that jumps straight to the related request.
+            </div>
+          </div>
+          <div className="sm:col-span-2">
+            <label htmlFor="settings-car-form-ttl-minutes" className="block text-xs text-gray-500 mb-1">Car request form auto-clean minutes (5–120)</label>
+            <Input id="settings-car-form-ttl-minutes"
+              type="number"
+              min={5}
+              max={120}
+              step={1}
+              value={tgTtlDraft}
+              onChange={(e) => setTgTtlDraft(e.target.value)}
+            />
+            <div className="mt-1 text-xs text-gray-500">
+              The bot removes an unanswered <b>/car</b> form card after this many inactive minutes. Default 30.
             </div>
           </div>
         </div>
