@@ -460,10 +460,9 @@ const sendStart = (svc: any, raw: string) =>
     st.prisma.meetingRoom = { findUnique: async () => ({ id: 'room1', name: 'Hall', location: 'Floor 2', capacity: 10, status: 'AVAILABLE' }) };
     st.prisma.meetingRoomRequest = { findMany: async () => [], count: async () => 0 };
     st.prisma.$transaction = async (fn: any) => fn({
-      meetingRoomRequest: { update: async () => ({}) },
+      meetingRoomRequest: { update: async () => ({}), count: async () => 0 },
       requestDocument: { update: async () => ({}) },
-      meetingRoom: { update: async () => ({}) },
-      count: async () => 0,
+      meetingRoom: { findUnique: async () => ({ status: 'AVAILABLE' }), update: async () => ({}) },
     });
     const permissions: any = { usersWithPermissions: async () => ['u-mgr'] };
     const audit: any = { log: async () => undefined };
@@ -521,7 +520,7 @@ const sendStart = (svc: any, raw: string) =>
     st.prisma.$transaction = async (fn: any) => fn({
       meetingRoomRequest: { update: async () => ({}), count: async () => 0 },
       requestDocument: { update: async () => ({}) },
-      meetingRoom: { update: async () => ({}) },
+      meetingRoom: { findUnique: async () => ({ status: 'AVAILABLE' }), update: async () => ({}) },
     });
     const permissions: any = { usersWithPermissions: async () => ['u-mgr'], userHas: async () => false };
     const audit: any = { log: async () => undefined };
