@@ -173,7 +173,7 @@ type CarWizardStep = 'DATE' | 'START' | 'END' | 'PASSENGER' | 'READY';
 - `startDate < endDate`, past time မဟုတ်ခြင်း, 17:30 ကျော်ခြင်း စသည့် validation ကို လက်ရှိ `actCarSubmit` စည်းမျဉ်းအတိုင်း ထိန်းသိမ်းသည်။
 - Form ဖွင့်ထားစဉ် အချိန်ကုန်သွား၍ Start/End က past ဖြစ်သွားလျှင် Submit သည် error ပြမည်; user ကို Undo ဖြင့် Start/Date ပြန်ရွေးစေမည် (တိတ်ဆိတ်စွာ auto-shift မလုပ်ပါ)။ Validation error ပြသည့်အခါ ပြဿနာရှိသော အဆင့်ကို ရှင်းပြပြီး Undo ကို ဆက်ပေးထားမည်။
 - Workflow pre-flight, `create → submit`, retry, double-tap guard (`submitting`), `createdId` reuse ကို မပြောင်းပါ။
-- Return flow (`ရုံးချုပ်ပြန်`) သည် လက်ရှိ compact card / shorthand flow အတိုင်း ဆက်ထားမည်; ဤ Plan တွင် return flow UI ကို မပြောင်းပါ။
+- Return flow (`ရုံးချုပ်ပြန်`) သည် compact card / shorthand flow ကို ဆက်ထားသည်; `abe0878` (2026-12-29) အရ ရက် ရွေးပြီးရင် date buttons ဖျောက်ပြီး `↩️ Undo` ပြသည်; Undo နှိပ်ရင် date list ပြန်ပေါ်သည်။ New wizard flow ကို မပြောင်းပါ။
 
 ### 3.5 Text Input နှင့် Backward Compatibility
 - `Destination`, `Pickup`, `Purpose`, `Notes` နှင့် `Field: value` aliases များကို လက်ရှိ `CAR_FIELDS` အတိုင်း ဆက်လက်လက်ခံသည်။
@@ -406,7 +406,7 @@ model TelegramCarFormCard {
 | E2E-found fix: card `flowType` sync | ✅ Done | `ae09444` — tracked-card edit သည် `flowType` ကို ပြန် sync မလုပ်သဖြင့် chooser→wizard card က `CHOOSER` ဟု ကျန်နေသည်; `touchTrackedCard` တွင် `flowType` update ထည့်ပြီး Testing `:8030` deploy + E2E 65/65 pass |
 | Return-flow date hide fix (`ရုံးချုပ်ပြန်`) | ✅ Done | `abe0878` — ရက် ရွေးပြီးရင် date buttons ဖျောက်ပြီး `↩️ Undo` ပြပါသည်; card text မှာ ရွေးထားသည့်ရက် ဆက်ပြပါသည်; New wizard flow မပြောင်း |
 
-### 11.2 ဘာကျန်သေးတယ် (Remaining — Not Started)
+### 11.2 လုပ်ငန်းစဉ် စစ်ဆေးမှတ်တမ်း (Checklist — All Done)
 | # | အလုပ် | Status | မှတ်ချက် |
 |---|---|---|---|
 | 1 | Staging/LAN test bot checklist (§8) | ✅ Done | Testing `:8030` live bot E2E: 65/65 checks passed (2026-12-28) |
