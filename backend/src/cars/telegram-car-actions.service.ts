@@ -1160,7 +1160,6 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
   /** Keep the wizard fields in step with values typed through handleCarText. */
   private static syncWizardFromDraft(draft: Record<string, string | number | undefined>): void {
     if (draft.isWizard !== 1) return;
-    if (draft.returnTrip === 1) { TelegramCarActionsService.clearWizardFieldsStatic(draft); return; }
     const startRaw = typeof draft.start === 'string' ? draft.start : '';
     const startIso = startRaw ? parseCarDateStatic(startRaw) : null;
     if (startIso) {
@@ -1347,7 +1346,9 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
       // trip NOW: fill Destination = Head Office + smart pickup, one bare word
       if (TelegramCarActionsService.RETURN_INTENTS.has(line.toLowerCase().replace(/[\s!。，,\.]/g, ''))) {
         await this.prefillReturnTrip(entry.draft, chatId);
+        delete entry.draft.start; delete entry.draft.end; delete entry.draft.slot; delete entry.draft.passengers;
         TelegramCarActionsService.clearWizardFieldsStatic(entry.draft);
+        entry.draft.isWizard = 1;
         await this.sendRawCard(chatId, this.renderCarCard(chatId));
         return;
       }
@@ -1458,7 +1459,7 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
    */
   private async applyBareDate(draft: Record<string, string | number | undefined>, line: string): Promise<void> {
     const wizardEnd = draft.isWizard === 1 && !!draft.wStart && !draft.wEnd;
-    const field = draft.returnTrip === 1 ? 'start' : wizardEnd ? 'end' : !(draft.slot === 'CUSTOM_HOURS' && draft.start) ? 'start' : 'end';
+    const field = wizardEnd ? 'end' : draft.returnTrip === 1 ? 'start' : !(draft.slot === 'CUSTOM_HOURS' && draft.start) ? 'start' : 'end';
     await this.setCarField(draft, field, line);
     if (field === 'start') TelegramCarActionsService.ensureEndAfterStart(draft);
   }
@@ -1485,12 +1486,6 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
         const parsed = parseCarDateStatic(v);
         if (parsed) {
           draft[key] = v; // keep the human-readable value; ISO derived at submit
-          // Return flow: an explicit date hides the day buttons like the wizard.
-          if (draft.returnTrip === 1 && key === 'start') {
-            const d = new Date(new Date(parsed).getTime() + 6.5 * 3600 * 1000);
-            const p2 = (n: number) => String(n).padStart(2, '0');
-            draft.wDate = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
-          }
         } else if (/^\d{1,2}[/.]\d{1,2}([/.]\d{2,4})?$/.test(v.replace(/\s+.*$/, ''))) {
           draft[key] = v; // d/m[/y] shape — parseCarDateStatic's day-first fallback reads it
         } else {
@@ -1537,25 +1532,13 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
   /** "Heading back to Head Office": one tap on the card (or a bare "ပြန်မယ်")
    *  fills Destination = Head Office and prefills Pickup from where the user's
    *  last/current trip actually went (elsewhere → that place; unknown → blank).
-   *  Used by wfa:carback and the bare-intent reading in handleCarText. */
+   *  Used by wfa:carback and the bare-intent reading in handleCarText.
+   *  The caller clears any legacy time fields and opens the staged wizard at DATE. */
   private async prefillReturnTrip(draft: Record<string, string | number | undefined>, chatId: string): Promise<void> {
     draft.destination = 'Head Office';
     draft.returnTrip = 1; // the rider is AT the pickup point — Start means "car comes to fetch me"
     delete draft.pickup; // stale value from a previous draft must not survive
     delete draft.notes;
-    // a return trip is almost always SAME-DAY: prefill Start = now (Yangon wall
-    // clock, rounded up to the next half hour) so the day question disappears —
-    // the quick-time buttons or typing remain there to change it.
-    // TZ-safe: pre-shift +6.5h then read via UTC getters — the container runs
-    // Asia/Yangon, so LOCAL getters would double-count the offset (seen live:
-    // a 10:38 tap showed 17:30).
-    const now = new Date(Date.now() + 6.5 * 3600 * 1000); // Yangon = UTC+06:30, no DST
-    now.setUTCMinutes(Math.ceil(now.getUTCMinutes() / 30) * 30, 0, 0); // setUTCMinutes(60) rolls into the next hour
-    draft.start = TelegramCarActionsService.shortYangonStatic(now);
-    // return ETA: fetch happens today; admins plan the car's freedom around the
-    // return — default 2h later (same day), editable like any End answer
-    draft.slot = 'CUSTOM_HOURS';
-    draft.end = TelegramCarActionsService.shortYangonStatic(new Date(now.getTime() + 2 * 3600 * 1000)); // now is already pre-shifted
     draft.showExtra = 1; // the pickup point is the one thing only the rider knows — keep it visible
     let lastDest: string | null = null;
     try {
@@ -1576,44 +1559,6 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
       draft.notes = `Return trip — pickup from ${lastDest.trim()}`;
     } else {
       draft.notes = 'Return trip to Head Office';
-    }
-    // smart ETA: reuse the rider's OWN typical round-trip duration to this place
-    // (median of past completed trips from the same pickup), else the flat +2h
-    const etaH = await this.typicalRoundTripHours(chatId, draft.pickup);
-    draft.slot = 'CUSTOM_HOURS';
-    draft.end = TelegramCarActionsService.shortYangonStatic(new Date(now.getTime() + etaH * 3600 * 1000));
-  }
-
-  /** Median round-trip duration (hours) of the user's past car trips that went to
-   *  `pickup` (their usual away-place), 0.25–24h window to reject outliers;
-   *  null when there is no history yet → caller falls back to the flat +2h. */
-  private async typicalRoundTripHours(chatId: string, pickup: unknown): Promise<number> {
-    try {
-      const user = await this.boundUser(chatId);
-      const place = typeof pickup === 'string' ? pickup.trim().toLowerCase() : '';
-      if (!user || !place) return 2;
-      const trips = await this.prisma.requestDocument.findMany({
-        where: {
-          requesterId: user.id,
-          docType: 'CAR_REQUEST',
-          status: { in: ['APPROVED', 'IN_PROGRESS', 'COMPLETED'] as never },
-          carRequest: { pickupLocation: { not: null } },
-        },
-        orderBy: { createdAt: 'desc' },
-        take: 30,
-        select: { carRequest: { select: { pickupLocation: true, startDate: true, endDate: true } } },
-      });
-      const hours = trips
-        .filter((t) => (t.carRequest?.pickupLocation ?? '').trim().toLowerCase() === place)
-        .map((t) => (new Date(t.carRequest!.endDate).getTime() - new Date(t.carRequest!.startDate).getTime()) / 3600000)
-        .filter((h) => h >= 0.25 && h <= 24)
-        .sort((a, b) => a - b);
-      if (hours.length === 0) return 2; // no history — flat +2h
-      const mid = Math.floor(hours.length / 2);
-      const median = hours.length % 2 ? hours[mid] : (hours[mid - 1] + hours[mid]) / 2;
-      return Math.min(12, Math.max(0.5, Math.round(median * 2) / 2)); // 0.5h steps, capped 12h
-    } catch {
-      return 2; // estimate must never break the prefill
     }
   }
 
@@ -1662,7 +1607,9 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     }
     entry.at = Date.now();
     await this.prefillReturnTrip(entry.draft, chatId);
+    delete entry.draft.start; delete entry.draft.end; delete entry.draft.slot; delete entry.draft.passengers;
     TelegramCarActionsService.clearWizardFieldsStatic(entry.draft);
+    entry.draft.isWizard = 1;
     await this.telegram.answer(callbackId, (await this.tpl()).carToastReturnReady);
     await this.sendRawCard(chatId, this.renderCarCard(chatId));
   }
@@ -1688,7 +1635,7 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
       return;
     }
     const tpl = await this.tpl();
-    if (entry.draft.isWizard === 1 && entry.draft.returnTrip !== 1) {
+    if (entry.draft.isWizard === 1) {
       const avail = TelegramCarActionsService.availableWeekDaysStatic(Date.now(), tpl).find((d) => d.ymd === ymd);
       if (!avail) {
         await this.telegram.answer(callbackId, tpl.carToastBadDay);
@@ -1732,7 +1679,7 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     }
     entry.at = Date.now();
     entry.draft.passengers = n;
-    if (entry.draft.isWizard === 1 && entry.draft.returnTrip !== 1) entry.draft.wPax = n;
+    if (entry.draft.isWizard === 1) entry.draft.wPax = n;
     await this.telegram.answer(callbackId, fillTemplate((await this.tpl()).carToastPax, { n }));
     await this.sendRawCard(chatId, this.renderCarCard(chatId));
   }
@@ -1745,7 +1692,7 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
       return;
     }
     const tpl = await this.tpl();
-    if (entry.draft.isWizard === 1 && entry.draft.returnTrip !== 1) {
+    if (entry.draft.isWizard === 1) {
       await this.actWizardStart(raw, entry, chatId, callbackId, tpl);
       return;
     }
@@ -1822,7 +1769,7 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     }
     const tpl = await this.tpl();
     const draft = entry.draft;
-    if (draft.isWizard !== 1 || draft.returnTrip === 1 || !draft.wDate || !draft.wStart) {
+    if (draft.isWizard !== 1 || !draft.wDate || !draft.wStart) {
       await this.telegram.answer(callbackId, tpl.carToastNothingToUndo);
       return;
     }
@@ -1865,17 +1812,6 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     }
     const tpl = await this.tpl();
     const draft = entry.draft;
-    if (draft.returnTrip === 1) {
-      if (!draft.wDate) {
-        await this.telegram.answer(callbackId, tpl.carToastNothingToUndo);
-        return;
-      }
-      entry.at = Date.now();
-      delete draft.wDate;
-      await this.telegram.answer(callbackId, tpl.carToastUndone);
-      await this.sendRawCard(chatId, this.renderCarCard(chatId));
-      return;
-    }
     if (draft.isWizard !== 1) {
       await this.telegram.answer(callbackId, tpl.carToastNothingToUndo);
       return;
@@ -2088,8 +2024,8 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     // Return trips get a COMPACT mini-card — a rider heading back only answers
     // time / pax / place; Normal /car keeps the simple full card.
     if (draft.choose === 1) return this.renderChooserCard();
-    if (draft.returnTrip === 1) return this.renderReturnCard(draft);
     if (draft.isWizard === 1) return this.renderWizardCard(draft);
+    if (draft.returnTrip === 1) return this.renderReturnCard(draft);
     const tpl = this.tplCache;
     const sval = (k: string): string => (typeof draft[k] === 'string' ? (draft[k] as string) : '');
     const startRaw = sval('start');
@@ -2215,7 +2151,7 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
         ],
       };
     }
-    if (draft.isWizard === 1 && draft.returnTrip !== 1) return this.wizardKeyboard(draft, tpl);
+    if (draft.isWizard === 1) return this.wizardKeyboard(draft, tpl);
     // return form keeps the Day + time buttons; it hides the passenger row
     // and adds the [🆕] switch button
     const days = weekDaysStatic(Date.now(), tpl);

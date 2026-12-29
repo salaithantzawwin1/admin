@@ -729,10 +729,10 @@ async function regressionTests() {
   check(!kb.includes('wfa:carpax:'), 'Passenger buttons not shown on Date stage');
   await svc.handleCarText('/cancel', CHAT);
 
-  // 19e. return flow untouched: /car → chooser → ရုံးချုပ်ပြန် still opens compact return card
+  // 19e. return flow opens the staged return wizard (returnTrip=1, isWizard=1)
   await openFullForm();
   await tap('wfa:carback', 'cb-return-untouched');
-  check(svc.getDraft(CHAT).returnTrip === 1 && !svc.getDraft(CHAT).isWizard, 'carback opens return card and clears wizard flag');
+  check(svc.getDraft(CHAT).returnTrip === 1 && svc.getDraft(CHAT).isWizard === 1, 'carback opens the staged return wizard (returnTrip + isWizard)');
   await svc.handleCarText('/cancel', CHAT);
 
   console.log(`\n${checks} checks, ${failures.length} failed`);
@@ -742,11 +742,17 @@ async function regressionTests() {
   }
 }
 
-// 20. RETURN TRIP — a rider at an offsite destination wants Head Office NOW
+// 20. RETURN TRIP — staged like §3.3: DATE → START → END → PASSENGER → READY
 async function returnTripTests() {
-  console.log('\n— 20. return-trip express —');
+  console.log('\n— 20. return-trip staged wizard —');
 
-  // 20a. the [↩️ ရုံးချုပ်ပြန်] card button
+  const lastKb = () => {
+    const m = apiLog.filter((l) => l.method === 'editMessageText' || l.method === 'sendMessage');
+    return (m[m.length - 1]?.payload?.reply_markup?.inline_keyboard ?? []).flat();
+  };
+  const kbData = () => lastKb().map((b: any) => String(b.callback_data ?? ''));
+
+  // 20a. the [↩️ ရုံးချုပ်ပြန်] card button opens the staged return wizard at DATE
   await openFullForm();
   apiLog.length = 0;
   await tap('wfa:carback', 'cb-back-1');
@@ -754,121 +760,107 @@ async function returnTripTests() {
   check(dBack.destination === 'Head Office', 'carback button fills Destination = Head Office');
   check(dBack.pickup === 'Mandalay Site', 'pickup prefilled from the last trip destination');
   check(String(dBack.notes ?? '').includes('Return trip'), 'notes explain the auto-pickup');
+  check(dBack.isWizard === 1 && dBack.returnTrip === 1, 'carback opens the staged wizard with returnTrip=1');
+  check(!dBack.wDate && !dBack.wStart && !dBack.wEnd && !dBack.wPax, 'return wizard starts at DATE (no wizard picks yet)');
+  check(!dBack.start && !dBack.end && !dBack.passengers && !dBack.slot, 'return wizard has no auto Start/End/Passenger/slot defaults');
+  check(!!dBack.showExtra, 'return prefill keeps the optional fields visible (pickup needs answering)');
   check(apiLog.some((l) => l.method === 'answerCallbackQuery'), 'toast answered');
+  check(lastText(apiLog).includes('1️⃣ ထွက်မယ့်ရက်'), 'return wizard opens at the DATE prompt');
+  const dBackData = kbData();
+  check(dBackData.filter((x) => x.startsWith('wfa:carday:')).length >= 5, 'DATE stage shows the available day buttons');
+  check(dBackData.includes('wfa:carcancel') && !dBackData.some((x) => x.startsWith('wfa:carquick:') || x.startsWith('wfa:carend:') || x.startsWith('wfa:carpax:')), 'DATE stage shows only Day + Cancel (no Start/End/Pax)');
+  check(!dBackData.includes('wfa:carsubmit') && !dBackData.includes('wfa:carundo') && !dBackData.includes('wfa:carnew'), 'DATE stage hides Submit / Undo / carnew');
 
-  // 20b. bare intent words (Burmese + English), with punctuation noise.
-  // NOTE: "head office" is deliberately NOT an intent — it must stay a plain
-  // destination answer (the original screenshot typed it as one).
+  // 20b. bare intent words (Burmese + English), with punctuation noise — staged too.
   for (const word of ['ပြန်မယ်', 'Back', 'return trip']) {
     await openFullForm();
     apiLog.length = 0;
     await svc.handleCarText(word, CHAT);
     const d = svc.getDraft(CHAT) ?? {};
-    check(d.destination === 'Head Office', `bare "${word}" triggers the return-trip prefill`);
+    check(d.destination === 'Head Office' && d.returnTrip === 1 && d.isWizard === 1, `bare "${word}" opens the staged return wizard`);
   }
+  await svc.handleCarText('/cancel', CHAT);
 
   // 20c. normal destination typing is NOT hijacked
   await openFullForm();
   await svc.handleCarText('Mandalay', CHAT);
   check(svc.getDraft(CHAT).destination === 'Mandalay', 'a real destination is not hijacked by the intent check');
 
-  // 20d. the express path submits: tap return → quick time → submit
+  // 20d. full staged return flow: DATE → START → END → PASSENGER → READY → Submit
+  const rdays = weekDaysStatic(Date.now());
+  const pickDay = rdays[1].ymd;
   await openFullForm();
-  await tap('wfa:carback', 'cb-back-2');
-  await tap('wfa:carquick:today|13:00', 'cb-back-3');
-  createdRequests.length = 0; submittedIds.length = 0;
+  await tap('wfa:carback', 'cb-back-staged');
   apiLog.length = 0;
-  await tap('wfa:carsubmit', 'cb-back-4');
-  check(createdRequests.length === 1, 'return-trip express submits in 3 taps');
+  await tap(`wfa:carday:${pickDay}`, 'cb-rs-day');
+  let d = svc.getDraft(CHAT) ?? {};
+  check(d.wDate === pickDay && !d.wStart && !d.wEnd && !d.wPax, 'DATE pick sets wDate and clears later picks');
+  check(lastText(apiLog).includes('2️⃣ ထွက်မယ့်အချိန်'), 'START stage prompt shown after the date pick');
+  let data = kbData();
+  check(!data.some((x) => x.startsWith('wfa:carday:')) && data.some((x) => x.startsWith(`wfa:carquick:${pickDay}|`)), 'START stage hides date buttons and shows start slots for the chosen day');
+  check(data.includes('wfa:carundo') && data.includes('wfa:carcancel') && !data.includes('wfa:carsubmit') && !data.some((x) => x.startsWith('wfa:carend:') || x.startsWith('wfa:carpax:')), 'START stage has Undo/Cancel only (no End/Pax/Submit)');
+
+  apiLog.length = 0;
+  await tap(`wfa:carquick:${pickDay}|09:00`, 'cb-rs-start');
+  d = svc.getDraft(CHAT) ?? {};
+  check(d.wStart === '09:00' && !d.wEnd && !d.wPax, 'START pick sets wStart and clears later picks');
+  check(lastText(apiLog).includes('3️⃣ ပြန်ရောက်မည့်အချိန်'), 'END stage prompt shown after the start pick');
+  data = kbData();
+  check(data.some((x) => x.startsWith(`wfa:carend:${pickDay}|`)) && !data.some((x) => x.startsWith('wfa:carquick:') || x.startsWith('wfa:carpax:')) && !data.includes('wfa:carsubmit'), 'END stage shows end slots + Undo/Cancel only');
+  check(data.includes('wfa:carundo') && data.includes('wfa:carcancel'), 'END stage keeps Undo + Cancel');
+
+  apiLog.length = 0;
+  await tap(`wfa:carend:${pickDay}|10:30`, 'cb-rs-end');
+  d = svc.getDraft(CHAT) ?? {};
+  check(d.wEnd === '10:30' && !d.wPax && d.slot === 'CUSTOM_HOURS', 'END pick sets wEnd + CUSTOM_HOURS and clears pax');
+  check(lastText(apiLog).includes('4️⃣ လိုက်ပါသူ'), 'PASSENGER stage prompt shown after the end pick');
+  data = kbData();
+  check([1, 2, 3, 4].every((n) => data.includes(`wfa:carpax:${n}`)) && !data.includes('wfa:carsubmit') && !data.some((x) => x.startsWith('wfa:carend:') || x.startsWith('wfa:carquick:')), 'PASSENGER stage shows 1–4 + Undo/Cancel only');
+
+  apiLog.length = 0;
+  await tap('wfa:carpax:2', 'cb-rs-pax');
+  d = svc.getDraft(CHAT) ?? {};
+  check(d.wPax === 2 && d.passengers === 2, 'PASSENGER pick sets wPax + passengers');
+  check(lastText(apiLog).includes('အားလုံးပြည့်ပါပြီ'), 'READY prompt shown after the passenger pick');
+  data = kbData();
+  check(data.includes('wfa:carsubmit') && data.includes('wfa:carundo') && data.includes('wfa:carcancel') && !data.some((x) => x.startsWith('wfa:carpax:')), 'READY stage shows Submit + Undo + Cancel only');
+
+  createdRequests.length = 0; submittedIds.length = 0; apiLog.length = 0;
+  await tap('wfa:carsubmit', 'cb-rs-submit');
+  check(createdRequests.length === 1, 'staged return submits');
   check(createdRequests[0]?.data?.destination === 'Head Office', 'submitted destination is Head Office');
   check(createdRequests[0]?.data?.pickupLocation === 'Mandalay Site', 'submitted pickup is the prefilled last destination');
+  check(createdRequests[0]?.data?.passengers === 2 && createdRequests[0]?.data?.timeSlot === 'CUSTOM_HOURS', 'submitted passengers + CUSTOM_HOURS come from the picks');
+  check(createdRequests[0]?.data?.startDate === parseCarDateStatic(`${pickDay} 09:00`) && createdRequests[0]?.data?.endDate === parseCarDateStatic(`${pickDay} 10:30`), 'submitted startDate/endDate match the chosen slots');
   await svc.handleCarText('/cancel', CHAT);
 
-  // 20e. return trip prefills Start = TODAY (rounded up) — no day question needed
+  // 20e. Undo steps back one stage at a time (READY → PASSENGER → END → START → DATE)
   await openFullForm();
-  await tap('wfa:carback', 'cb-back-5');
-  const dPref = svc.getDraft(CHAT) ?? {};
-  const yangonToday = new Date(Date.now() + 6.5 * 3600 * 1000);
-  check(/^\d{1,2}\/\d{1,2} \d{2}:\d{2}$/.test(String(dPref.start)), 'return prefill Start is a parseable short date with time');
-  const parsedPref = parseCarDateStatic(String(dPref.start));
-  check(!!parsedPref, 'prefilled Start parses');
-  // TZ-safe assertion: the parsed ISO time must be within ~31 min of real now
-  // (rounded up to the half hour) — catches the double-offset 17:30 bug.
-  const driftMin = parsedPref ? Math.abs(new Date(parsedPref).getTime() - Date.now()) / 60000 : 9999;
-  check(driftMin <= 31, `prefilled Start is real Yangon now (±31 min, got ${Math.round(driftMin)} min drift)`);
-  check(dPref.slot === 'CUSTOM_HOURS' && !!dPref.end, 'return prefill sets Custom hours + End ETA');
-  check(!!dPref.showExtra, 'return prefill reveals the optional fields (pickup needs answering)');
-  const endDriftH = dPref.end ? Math.abs(new Date(parseCarDateStatic(String(dPref.end)) ?? 0).getTime() - Date.now()) / 3600000 : 999;
-  check(endDriftH <= 2.6 && endDriftH >= 1.4, 'End ETA ≈ fetch time +2h (no history → flat default)');
-
-  // 20e2. SMART ETA — history of round trips to THIS pickup (median, 3h here)
-  prisma.requestDocument.findMany = async ({ where }: any) => {
-    if (where.requesterId) {
-      return [
-        { carRequest: { pickupLocation: 'Mandalay Site', startDate: new Date(Date.now() - 96 * 3600e3), endDate: new Date(Date.now() - 93 * 3600e3) } }, // 3h
-        { carRequest: { pickupLocation: 'Mandalay Site', startDate: new Date(Date.now() - 72 * 3600e3), endDate: new Date(Date.now() - 68.5 * 3600e3) } }, // 3.5h
-        { carRequest: { pickupLocation: 'Mandalay Site', startDate: new Date(Date.now() - 48 * 3600e3), endDate: new Date(Date.now() - 45.25 * 3600e3) } }, // 2.75h
-        { carRequest: { pickupLocation: 'Elsewhere', startDate: new Date(Date.now() - 24 * 3600e3), endDate: new Date(Date.now() - 22 * 3600e3) } }, // other place — ignored
-        { carRequest: { pickupLocation: 'Mandalay Site', startDate: new Date(Date.now() - 12 * 3600e3), endDate: new Date(Date.now() - 11.9 * 3600e3) } }, // 6min — outlier, filtered
-      ];
-    }
-    return [];
-  };
-  await svc.handleCarCommand('/car', CHAT);
-  await tap('wfa:carback', 'cb-eta-1');
-  const dSmart = svc.getDraft(CHAT) ?? {};
-  const smartH = dSmart.end ? (new Date(parseCarDateStatic(String(dSmart.end)) ?? 0).getTime() - new Date(parseCarDateStatic(String(dSmart.start)) ?? 0).getTime()) / 3600000 : 999;
-  check(Math.abs(smartH - 3) < 0.01, `smart ETA = median history (3h, got ${smartH})`);
-  prisma.requestDocument.findMany = async () => [];
-  await svc.handleCarText('/cancel', CHAT);
-
-  // 20e3. the return draft STILL labels Start as the fetch time (mini-card)
-  await svc.handleCarCommand('/car', CHAT);
-  await tap('wfa:carback', 'cb-fetchlabel-1');
+  await tap('wfa:carback', 'cb-back-undo');
+  await tap(`wfa:carday:${pickDay}`, 'cb-ru-day');
+  check(kbData().includes('wfa:carundo'), 'Undo offered after the date pick');
   apiLog.length = 0;
-  await svc.handleCarText('  ', CHAT); // whitespace-only answer re-renders the card cheaply
-  check((lastText(apiLog)).includes('ကားလာခေါ်မယ့်အချိန်'), 'return draft labels Start as "ကားလာခေါ်မယ့်အချိန်" (car comes to fetch me)');
-  await svc.handleCarText('/cancel', CHAT);
-
-  // 20f. TIME SLOTS — the selected Day shows 08:00–17:30 every 30 minutes;
-  // past times and times after 17:30 are hidden
-  await openFullForm();
-  await tap('wfa:carback', 'cb-back-20f');
-  const SvcQ = TelegramCarActionsMod.TelegramCarActionsService;
-  const qDays = weekDaysStatic(Date.now());
-  const qFlat = () => {
-    const m = apiLog.filter((l) => l.method === 'editMessageText' || l.method === 'sendMessage');
-    return (m[m.length - 1]?.payload?.reply_markup?.inline_keyboard ?? []).flat();
-  };
+  await tap('wfa:carundo', 'cb-ru-1');
+  d = svc.getDraft(CHAT) ?? {};
+  check(!d.wDate && kbData().filter((x) => x.startsWith('wfa:carday:')).length >= 5 && !kbData().includes('wfa:carundo'), 'Undo from START returns to DATE list (Undo hidden)');
+  await tap(`wfa:carday:${pickDay}`, 'cb-ru-day2');
+  await tap(`wfa:carquick:${pickDay}|09:00`, 'cb-ru-start');
   apiLog.length = 0;
-  await svc.handleCarText('  ', CHAT);
-  check(!JSON.stringify(qFlat()).includes('carquick:now'), 'removed [⚡ အခု] button is gone');
-  const tSlots = qFlat().filter((x: any) => String(x.callback_data ?? '').startsWith(`wfa:carquick:${qDays[0].ymd}|`));
-  check(tSlots.length === 8 && tSlots[0].text.includes('11:15 AM') && tSlots[7].text.includes('3:30 PM'), 'today lists +15/+30/+45 then hourly up to 15:30 (11:15–15:30)');
-  check(!tSlots.some((x: any) => x.text.includes('11:00 AM')), 'today hides past times');
-  await tap(`wfa:carday:${qDays[1].ymd}`, 'cb-qd-0');
+  await tap('wfa:carundo', 'cb-ru-2');
+  d = svc.getDraft(CHAT) ?? {};
+  check(!!d.wDate && !d.wStart && kbData().some((x) => x.startsWith(`wfa:carquick:${pickDay}|`)) && kbData().includes('wfa:carundo'), 'Undo from END returns to START slots (keeps the date)');
+  await tap(`wfa:carquick:${pickDay}|09:00`, 'cb-ru-start2');
+  await tap(`wfa:carend:${pickDay}|10:00`, 'cb-ru-end');
   apiLog.length = 0;
-  await svc.handleCarText('  ', CHAT);
-  const tmrSlots = qFlat().filter((x: any) => String(x.callback_data ?? '').startsWith(`wfa:carquick:${qDays[1].ymd}|`));
-  check(tmrSlots.length === 11 && tmrSlots[0].text.includes('8:15 AM') && tmrSlots[1].text.includes('8:30 AM') && tmrSlots[10].text.includes('3:30 PM'), 'tomorrow lists 08:15/08:30/08:45 then hourly up to 15:30');
-  check(!tmrSlots.some((x: any) => /\|(1[6-9]|2[0-3]):/.test(String(x.callback_data))), 'no slot after 15:30 (and none after 17:30)');
-  check(!JSON.stringify(qFlat()).includes('wfa:carday:'), 'return: date buttons disappear after a date is picked');
-  check(JSON.stringify(qFlat()).includes('wfa:carundo'), 'return: Undo button offered after a date is picked');
+  await tap('wfa:carundo', 'cb-ru-3');
+  d = svc.getDraft(CHAT) ?? {};
+  check(!!d.wStart && !d.wEnd && kbData().some((x) => x.startsWith(`wfa:carend:${pickDay}|`)) && kbData().includes('wfa:carundo'), 'Undo from PASSENGER returns to END slots (keeps the start)');
+  await tap(`wfa:carend:${pickDay}|10:00`, 'cb-ru-end2');
+  await tap('wfa:carpax:2', 'cb-ru-pax');
   apiLog.length = 0;
-  await tap('wfa:carundo', 'cb-qd-undo');
-  check(JSON.stringify(qFlat()).includes(`wfa:carday:${qDays[1].ymd}`) && !JSON.stringify(qFlat()).includes('wfa:carundo'), 'return: Undo brings the date buttons back');
-  apiLog.length = 0;
-  await tap(`wfa:carday:${qDays[1].ymd}`, 'cb-qd-0b');
-  apiLog.length = 0;
-  await svc.handleCarText('  ', CHAT);
-  check(!JSON.stringify(qFlat()).includes('wfa:carday:'), 'return: picked date hides date buttons again');
-  apiLog.length = 0;
-  await tap(`wfa:carquick:${qDays[1].ymd}|08:15`, 'cb-qd-1');
-  const dSlot = svc.getDraft(CHAT) ?? {};
-  const parsedSlot = parseCarDateStatic(String(dSlot.start));
-  const slotY = parsedSlot ? new Date(new Date(parsedSlot).getTime() + 6.5 * 3600e3) : null;
-  check(!!slotY && `${slotY.getUTCDate()}/${slotY.getUTCMonth() + 1}` === qDays[1].short && String(dSlot.start).endsWith('08:15'), 'slot tap sets the chosen day at 08:15');
-  await svc.handleCarText('/cancel', CHAT);
+  await tap('wfa:carundo', 'cb-ru-4');
+  d = svc.getDraft(CHAT) ?? {};
+  check(!!d.wEnd && !d.wPax && kbData().includes('wfa:carpax:1') && kbData().includes('wfa:carpax:2') && kbData().includes('wfa:carundo'), 'Undo from READY returns to PASSENGER buttons (keeps start/end)');
   await svc.handleCarText('/cancel', CHAT);
 
   // 20g. month-first dates (9/29 = Sep 29) — the exact typo from the user screenshot
@@ -1212,13 +1204,15 @@ async function shorthandTests() {
   check(parse('3:30 PM / 99') === null, 'pax 99 out of range rejected');
   check(parse('5/10 09:00') === null, 'date-only form is NOT a shorthand (stays a date)');
 
-  // 22c. bare-line shorthand rewrites ONLY the time, keeps today's date
+  // 22c. bare-line shorthand on the staged return fills today's date + time,
+  // pax and pickup, and syncs the wizard to the END stage
   await openFullForm();
   await tap('wfa:carback', 'cb-sh-1');
-  const before = svc.getDraft(CHAT).start as string;
   await svc.handleCarText('1:30 PM / 3 / Fortune Office', CHAT);
   const after = svc.getDraft(CHAT);
-  check(after.start === `${String(before).split(' ')[0]} 13:30`, 'shorthand keeps the prefilled TODAY date, rewrites the time');
+  const todayShort = weekDaysStatic(Date.now())[0];
+  check(after.start === `${todayShort.short} 13:30`, 'shorthand uses TODAY date and rewrites the time');
+  check(after.wDate === todayShort.ymd && after.wStart === '13:30' && after.wPax === 3, 'shorthand syncs wizard Date/Start/Passenger fields');
   check(after.passengers === 3, 'shorthand sets passengers from the /3 part');
   check(after.pickup === 'Fortune Office', 'shorthand sets the fetch place from the third segment');
   check(String(after.notes).includes('Fortune Office'), 'admin note tracks the pickup');
@@ -1233,31 +1227,32 @@ async function shorthandTests() {
   check(!sent('မသိပါသော အကွက်များ').length, 'bare pickup raises NO unknown-field error');
   await svc.handleCarText('/cancel', CHAT);
 
-  // 22d. labelled Start: "3:30 PM" rewrites time only, keeps the day
+  // 22d. labelled Start: "11:00 AM" fills today's date + time and moves to END
   await openFullForm();
   await tap('wfa:carback', 'cb-sh-2');
   await svc.handleCarText('Start: 11:00 AM', CHAT);
   const dLbl = svc.getDraft(CHAT);
-  check(dLbl.start === `${String(before).split(' ')[0]} 11:00`, 'labelled "11:00 AM" keeps the day, swaps the time');
+  const todayShortLbl = weekDaysStatic(Date.now())[0];
+  check(dLbl.start === `${todayShortLbl.short} 11:00`, 'labelled "11:00 AM" uses today, sets the time');
+  check(dLbl.wDate === todayShortLbl.ymd && dLbl.wStart === '11:00', 'labelled Start syncs wizard Date/Start');
   await svc.handleCarText('/cancel', CHAT);
 
-  // 22e. REGRESSION (live screenshot): moving Start PAST the prefilled ETA must
-  // push the ETA forward — the exact flow: carback (Start 11:30/ETA 13:30) →
-  // "3:30 PM / 2 / Chan Yin Factory" → Submit used to die on
-  // "endDate must be after startDate".
+  // 22e. time/pax/pickup shorthand on the staged return: fills the fetch time,
+  // pax and pickup; END is still chosen through the stage buttons and Submit works
   await openFullForm();
   await tap('wfa:carback', 'cb-sh-3');
   await svc.handleCarText('3:30 PM / 2 / Chan Yin Factory', CHAT);
   const dFix = svc.getDraft(CHAT);
+  const shDay = weekDaysStatic(Date.now())[0];
   const sIso = parseCarDateStatic(String(dFix.start));
-  const eIso = parseCarDateStatic(String(dFix.end));
-  check(!!sIso && !!eIso && new Date(eIso).getTime() > new Date(sIso).getTime(), 'ETA pushed ahead of the moved Start (no End<Start)');
-  const gapH = (new Date(eIso!).getTime() - new Date(sIso!).getTime()) / 3600000;
-  check(gapH >= 0.5 && gapH <= 4.01, `ETA still ahead of the moved Start (gap ${gapH}h, dragged forward if violated)`);
-  createdRequests.length = 0; submittedIds.length = 0;
+  check(!!sIso && dFix.wDate === shDay.ymd && dFix.wStart === '15:30', 'shorthand 3:30 PM sets today/15:30 on the wizard');
+  check(dFix.pickup === 'Chan Yin Factory', 'pickup from the screenshot lands correctly');
   apiLog.length = 0;
+  await tap(`wfa:carend:${shDay.ymd}|16:30`, 'cb-sh-end');
+  await tap('wfa:carpax:2', 'cb-sh-pax');
+  createdRequests.length = 0; submittedIds.length = 0; apiLog.length = 0;
   await tap('wfa:carsubmit', 'cb-sh-4');
-  check(createdRequests.length === 1, 'the exact screenshot flow now SUBMITS');
+  check(createdRequests.length === 1, 'the screenshot flow now SUBMITS through the stages');
   check(!allText(apiLog).includes('endDate must be after startDate'), 'no End<Start rejection anymore');
   check(createdRequests[0]?.data?.pickupLocation === 'Chan Yin Factory', 'pickup from the screenshot lands correctly');
   await svc.handleCarText('/cancel', CHAT);
@@ -1272,19 +1267,18 @@ async function shorthandTests() {
   const yangon1700 = Date.UTC(yangonDay.getUTCFullYear(), yangonDay.getUTCMonth(), yangonDay.getUTCDate(), 17, 0) - 6.5 * 3600 * 1000;
   check(new Date(startIsoLate!).getTime() > yangon1700, '18:30 start is after 17:00 (rule triggers)');
 
-  // 22g. RETURN MINI-CARD — the compact layout for the ရုံးချုပ်ပြန် flow
+  // 22g. RETURN STAGED CARD — same §3.3 wizard layout, not the old compact mini-card
   await openFullForm();
   await tap('wfa:carback', 'cb-mini-1');
   apiLog.length = 0;
   await svc.handleCarText('  ', CHAT); // whitespace-only → card re-render only
-  const mini = lastText(apiLog);
-  check(mini.includes('ရုံးချုပ် ပြန်တောင်းခံမှု'), 'mini-card title marks the return flow');
-  check(mini.includes('ကားလာခေါ်မယ့်အချိန်'), 'mini-card shows the fetch time row');
-  check(mini.includes('ကားလာခေါ်ရမဲ့နေရာ'), 'mini-card shows the fetch place row');
-  check(!mini.includes('ကားအမျိုးအစား') && !mini.includes('ရည်ရွယ်ချက်'), 'mini-card hides vehicle-type/purpose rows');
-  check(!mini.includes('အချိန်အပိုင်းအခြား'), 'mini-card has no slot row (ETA line covers it)');
-  check(mini.split('ETA').length === 2, 'ETA appears exactly once (no duplicate)');
-  check(!mini.includes('Full day'), 'mini-card never lists slot buttons text');
+  const retStage = lastText(apiLog);
+  check(retStage.includes('Head Office'), 'return staged card shows Destination = Head Office');
+  check(retStage.includes('Mandalay Site'), 'return staged card shows the prefilled pickup');
+  check(retStage.includes('1️⃣ ထွက်မယ့်ရက်'), 'return staged card opens at the DATE prompt');
+  check(!retStage.includes('ရုံးချုပ် ပြန်တောင်းခံမှု'), 'return card is not the old compact mini-card');
+  check(!retStage.includes('ကားလာခေါ်မယ့်အချိန်'), 'return card uses the staged wizard wording');
+  await svc.handleCarText('/cancel', CHAT);
 
   // normal (non-return) card keeps the full layout
   await svc.handleCarText('/cancel', CHAT);
@@ -1316,78 +1310,56 @@ async function shorthandTests() {
   check(parseCarDateStatic('2026-12-20 08:75') === null, 'minute 75 is rejected');
   check(!!parseCarDateStatic('2026-12-20 23:59'), 'a real late clock still parses');
 
-  // 22j. RETURN draft: a typed date is the FETCH time (Start), never the ETA
-  // (it used to land in End, and Submit then died on "endDate must be after startDate")
+  // 22j. RETURN draft: a typed date fills Date + Start and moves to END (no auto End)
   await openFullForm();
   await tap('wfa:carback', 'cb-ret-1');
   await svc.handleCarText('8/12 09:00', CHAT);
   const dRet = svc.getDraft(CHAT);
-  check(String(dRet.start).includes('8/12'), 'typed date on a return draft fills the fetch time (Start)');
-  const retS = parseCarDateStatic(String(dRet.start));
-  const retE = parseCarDateStatic(String(dRet.end));
-  check(!!retS && !!retE && new Date(retE).getTime() > new Date(retS).getTime(), 'the return ETA is dragged after the new fetch time');
-
-  // 22k. the return card names the REAL day — it used to hardcode "(ဒီနေ့)", so a
-  // rider who picked tomorrow's quick time was told the car comes today
+  check(String(dRet.start).includes('8/12') && dRet.wDate === '2026-12-08' && dRet.wStart === '09:00', 'typed date on a staged return fills Date + Start');
+  check(!dRet.wEnd && !dRet.end, 'typed date leaves END for the user to choose');
+  check(lastText(apiLog).includes('3️⃣ ပြန်ရောက်မည့်အချိန်'), 'typed date moves the return wizard to END stage');
   await svc.handleCarText('/cancel', CHAT);
+
+  // 22k. the return wizard card names the REAL day on the chosen day
   await openFullForm();
   await tap('wfa:carback', 'cb-ret-2a');
-  await tap('wfa:carquick:tomorrow|09:00', 'cb-ret-2');
+  const kdays = weekDaysStatic(Date.now());
+  await tap(`wfa:carday:${kdays[1].ymd}`, 'cb-ret-2day');
+  await tap(`wfa:carquick:${kdays[1].ymd}|09:00`, 'cb-ret-2');
   apiLog.length = 0;
   await svc.handleCarText('  ', CHAT);
   const retCard = lastText(apiLog);
-  check(retCard.includes('မနက်ဖြန်'), 'return card labels a tomorrow fetch as (မနက်ဖြန်)');
-  check(!retCard.includes('(ဒီနေ့)'), 'return card no longer claims (ဒီနေ့) for a tomorrow start');
+  check(retCard.includes('မနက်ဖြန်'), 'return card labels a tomorrow date as (မနက်ဖြန်)');
+  check(!retCard.includes('(ဒီနေ့)'), 'return card does not claim (ဒီနေ့) for a tomorrow start');
   await svc.handleCarText('/cancel', CHAT);
 
-  // 22l. RETURN form Day buttons — pick tomorrow or a later day; a time tap
-  // keeps the chosen day; the time button shows the day and a ✓
+  // 22l. RETURN START/END slots — tomorrow lists 08:15/08:30/08:45 then hourly
+  // to 15:30; END lists 30-min steps after Start up to 17:30; Submit after pax
   await openFullForm();
   await tap('wfa:carback', 'cb-rd-0');
-  const rdays = weekDaysStatic(Date.now());
+  const rdays2 = weekDaysStatic(Date.now());
   const retKbFlat = () => {
-    const m = apiLog.filter((l) => l.method === 'sendMessage' || l.method === 'editMessageText');
+    const m = apiLog.filter((l) => l.method === 'editMessageText' || l.method === 'sendMessage');
     return (m[m.length - 1]?.payload?.reply_markup?.inline_keyboard ?? []).flat();
   };
   apiLog.length = 0;
-  await svc.handleCarText('  ', CHAT);
-  const rdDayBtns = retKbFlat().filter((b: any) => String(b.callback_data ?? '').startsWith('wfa:carday:'));
-  check(rdDayBtns.length === 7 && rdDayBtns.every((b: any) => /\d{1,2}\/\d{1,2}/.test(b.text)), 'return form has seven Day buttons with dates');
-  check(rdDayBtns.some((b: any) => String(b.callback_data) === `wfa:carday:${rdays[0].ymd}` && b.text.includes('✓')), 'return form ticks today by default');
-  const rdStart0 = String(svc.getDraft(CHAT).start);
-  const rdTime0 = rdStart0.slice(rdStart0.indexOf(' ') + 1);
+  await tap(`wfa:carday:${rdays2[1].ymd}`, 'cb-rd-1');
+  const rdQuick = retKbFlat().filter((b: any) => String(b.callback_data ?? '').startsWith(`wfa:carquick:${rdays2[1].ymd}|`));
+  check(rdQuick.length === 11 && rdQuick[0].text.includes('8:15 AM') && rdQuick[1].text.includes('8:30 AM') && rdQuick[10].text.includes('3:30 PM'), 'return START slots: tomorrow 08:15/08:30/08:45 then hourly to 15:30');
+  check(!JSON.stringify(retKbFlat()).includes('wfa:carday:'), 'return: date buttons disappear after a date is picked');
   apiLog.length = 0;
-  await tap(`wfa:carday:${rdays[1].ymd}`, 'cb-rd-1');
-  const rdD1 = svc.getDraft(CHAT);
-  const rdIso1 = parseCarDateStatic(String(rdD1.start));
-  const rdY1 = rdIso1 ? new Date(new Date(rdIso1).getTime() + 6.5 * 3600e3) : null;
-  check(!!rdY1 && `${rdY1.getUTCDate()}/${rdY1.getUTCMonth() + 1}` === rdays[1].short, 'return Day button moves the fetch day to tomorrow');
-  check(String(rdD1.start).endsWith(rdTime0), 'return Day button keeps the chosen time');
-  const rdE1 = parseCarDateStatic(String(rdD1.end));
-  check(!!rdE1 && new Date(rdE1).getTime() > new Date(rdIso1!).getTime(), 'return ETA stays after the new fetch day');
+  await tap(`wfa:carquick:${rdays2[1].ymd}|09:00`, 'cb-rd-2');
+  const rdEnd = retKbFlat().filter((b: any) => String(b.callback_data ?? '').startsWith(`wfa:carend:${rdays2[1].ymd}|`));
+  check(rdEnd.length === 17 && rdEnd[0].text.includes('9:30 AM') && rdEnd[rdEnd.length - 1].text.includes('5:30 PM'), 'return END slots: 30-min steps after 09:00 up to 17:30');
   apiLog.length = 0;
-  await tap(`wfa:carquick:${rdays[1].ymd}|12:00`, 'cb-rd-2');
-  const rdD2 = svc.getDraft(CHAT);
-  const rdIso2 = parseCarDateStatic(String(rdD2.start));
-  const rdY2 = rdIso2 ? new Date(new Date(rdIso2).getTime() + 6.5 * 3600e3) : null;
-  check(!!rdY2 && `${rdY2.getUTCDate()}/${rdY2.getUTCMonth() + 1}` === rdays[1].short && String(rdD2.start).endsWith('12:00'), 'time slot on the return form sets the chosen day and time');
+  await tap(`wfa:carend:${rdays2[1].ymd}|12:00`, 'cb-rd-3');
+  check(JSON.stringify(retKbFlat()).includes('wfa:carpax:2') && !JSON.stringify(retKbFlat()).includes('wfa:carsubmit'), 'return END pick moves to PASSENGER (no Submit yet)');
   apiLog.length = 0;
-  await svc.handleCarText('  ', CHAT);
-  const rdQuick = retKbFlat().filter((b: any) => String(b.callback_data ?? '').startsWith('wfa:carquick:'));
-  check(rdQuick.length === 11 && rdQuick.every((b: any) => String(b.callback_data).startsWith(`wfa:carquick:${rdays[1].ymd}|`)), 'return form time buttons follow the chosen Day (08:15–15:30)');
-  const rdPick = rdQuick.find((b: any) => b.callback_data === `wfa:carquick:${rdays[1].ymd}|12:00`);
-  check(!!rdPick && rdPick.text.includes('12:00 PM') && rdPick.text.includes('✓'), 'return time button shows ✓ on the chosen time');
-  apiLog.length = 0;
-  await tap(`wfa:carday:${rdays[3].ymd}`, 'cb-rd-3');
-  const rdD3 = svc.getDraft(CHAT);
-  const rdIso3 = parseCarDateStatic(String(rdD3.start));
-  const rdY3 = rdIso3 ? new Date(new Date(rdIso3).getTime() + 6.5 * 3600e3) : null;
-  check(!!rdY3 && `${rdY3.getUTCDate()}/${rdY3.getUTCMonth() + 1}` === rdays[3].short && String(rdD3.start).endsWith('12:00'), 'return form can pick a later day (keeps time)');
-  check(lastText(apiLog).includes(rdays[3].text), 'return card shows the later day label');
-  createdRequests.length = 0; submittedIds.length = 0;
-  apiLog.length = 0;
-  await tap('wfa:carsubmit', 'cb-rd-4');
-  check(createdRequests.length === 1, 'return request on a later day submits');
+  await tap('wfa:carpax:2', 'cb-rd-4');
+  check(JSON.stringify(retKbFlat()).includes('wfa:carsubmit'), 'return PASSENGER pick shows Submit');
+  createdRequests.length = 0; submittedIds.length = 0; apiLog.length = 0;
+  await tap('wfa:carsubmit', 'cb-rd-5');
+  check(createdRequests.length === 1 && createdRequests[0]?.data?.startDate === parseCarDateStatic(`${rdays2[1].ymd} 09:00`) && createdRequests[0]?.data?.endDate === parseCarDateStatic(`${rdays2[1].ymd} 12:00`), 'staged return submits the chosen day/start/end');
   await svc.handleCarText('/cancel', CHAT);
 
   console.log(`\n${checks} checks, ${failures.length} failed`);
