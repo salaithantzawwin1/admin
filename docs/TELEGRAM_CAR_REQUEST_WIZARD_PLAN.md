@@ -385,7 +385,7 @@ model TelegramCarFormCard {
 
 ## 11. Implementation Progress (2026-12-28)
 
-**Overall:** Plan, Review, wizard implementation (`f72934f`) နှင့် fresh-eyes review cleanup (`78b5462`) ပြီးစီးသည်။ Unit tests နှင့် `tsc`/Prisma validation အောင်မြင်သည်။ Testing `:8030` deploy (`ae09444`) နှင့် live bot manual E2E (65/65 checks) ပြီးစီးသည်။ Production `:80` deploy (`78c2d30`, migration အပါ) ကိုလည်း လုပ်ပြီးပါပြီ။ Legacy cron ကို မထိထားပါ။
+**Overall:** Plan, Review, wizard implementation (`f72934f`) နှင့် fresh-eyes review cleanup (`78b5462`) ပြီးစီးသည်။ Unit tests နှင့် `tsc`/Prisma validation အောင်မြင်သည်။ Testing `:8030` deploy (`ae09444`) နှင့် live bot manual E2E (65/65 checks) ပြီးစီးသည်။ Production `:80` deploy (`78c2d30`, migration အပါ) ကိုလည်း လုပ်ပြီးပါပြီ။ ရုံးချုပ်ပြန် return-flow fix (`abe0878`) ကို Testing `:8030` နှင့် Production `:80` နှစ်ခုလုံး deploy လုပ်ပြီးပါပြီ။ Legacy cron ကို မထိထားပါ။
 
 ### 11.1 လုပ်ပြီးပြီ (Done)
 | အလုပ် | Status | သက်သေ / Commit |
@@ -398,47 +398,50 @@ model TelegramCarFormCard {
 | Templates အသစ် (`DEFAULT_DRIVER_TEMPLATES` + `DriverTemplates` type) | ✅ Done | New wizard/button/toast/error keys with defaults |
 | Card message id (`sendRawReturningId`) နှင့် auto-clean (`TelegramCarFormCard`, migration, sweep/recover/supersede) | ✅ Done | `backend/prisma/migrations/20261228120000_telegram_car_form_cards/`; setting `telegram.car_form_ttl_minutes` fallback 30 min |
 | Destination/Pickup text flow နှင့် `ရုံးချုပ်ပြန်` return flow/chooser ထိန်းသိမ်းခြင်း | ✅ Done | Existing tests pass without branch changes |
-| Unit tests update (`telegram-car-request.test.ts`) | ✅ Done | 286 checks, 0 failed; 6-hour `test:hours` all green |
+| Unit tests update (`telegram-car-request.test.ts`) | ✅ Done | 290 checks, 0 failed (286 → 290 after `abe0878`); 6-hour `test:hours` all green at `78b5462` |
 | TypeScript check + Prisma schema validation | ✅ Done | `tsc --noEmit` exit 0; `prisma validate` valid |
 | Fresh-eyes code review + cleanup | ✅ Done | `78b5462` — dead code ဖြတ်ခြင်း၊ `clearWizardFieldsStatic` ထည့်ခြင်း၊ `sendRawCard` fallback ဖယ်ခြင်း၊ duplicate validation ဖြတ်ခြင်း; 4 files changed (+31/-56) |
 | Testing `:8030` deploy (`bccc833`, migration အပါ) | ✅ Done | `deploy-testing.sh` exit 0; 170 migrations; table `telegram_car_form_cards` created; gates (night-clock, provenance, odo parity, SSE) passed |
 | Live bot manual E2E (Plan §8 checklist) | ✅ Done | 65/65 checks passed: chooser, DATE→START→END→PASSENGER→READY, Undo at every stage, chat Destination/Pickup text, Submit (`CAR-202612-0202` E2E row cleaned), Cancel + 5-min sweep, 30-min open-card sweep, `/car` supersede, SUBMITTED card protected, `ရုံးချုပ်ပြန်` return flow + `/cancel` |
 | E2E-found fix: card `flowType` sync | ✅ Done | `ae09444` — tracked-card edit သည် `flowType` ကို ပြန် sync မလုပ်သဖြင့် chooser→wizard card က `CHOOSER` ဟု ကျန်နေသည်; `touchTrackedCard` တွင် `flowType` update ထည့်ပြီး Testing `:8030` deploy + E2E 65/65 pass |
+| Return-flow date hide fix (`ရုံးချုပ်ပြန်`) | ✅ Done | `abe0878` — ရက် ရွေးပြီးရင် date buttons ဖျောက်ပြီး `↩️ Undo` ပြပါသည်; card text မှာ ရွေးထားသည့်ရက် ဆက်ပြပါသည်; New wizard flow မပြောင်း |
 
 ### 11.2 ဘာကျန်သေးတယ် (Remaining — Not Started)
 | # | အလုပ် | Status | မှတ်ချက် |
 |---|---|---|---|
 | 1 | Staging/LAN test bot checklist (§8) | ✅ Done | Testing `:8030` live bot E2E: 65/65 checks passed (2026-12-28) |
-| 2 | Production deploy နှင့် verification | ✅ Done | `78c2d30` — backup, migration dry-run, `deploy-prod.sh`, verification အားလုံး pass (2026-12-28); rollback target `ef468e2` |
-| 3 | Push to `origin/main` | ✅ Done | `f72934f`, `78b5462`, `bccc833`, `ae09444`, `33b18e7` push ပြီး; `origin/main = 33b18e7` |
+| 2 | Production deploy နှင့် verification | ✅ Done | `78c2d30` — backup, migration dry-run, `deploy-prod.sh`, verification အားလုံး pass (2026-12-28); `abe0878` redeploy — backup အသစ်, `ROLLBACK_COMMIT=78c2d30 deploy-prod.sh` exit 0; rollback target `78c2d30` |
+| 3 | Push to `origin/main` | ✅ Done | `f72934f`, `78b5462`, `bccc833`, `ae09444`, `33b18e7`, `78c2d30`, `a4f3fe8`, `abe0878` push ပြီး; `origin/main = abe0878` |
 
 ### 11.3 Testing Status
 | Test အမျိုးအစား | Status | မှတ်ချက် |
 |---|---|---|
 | Plan / static code review | ✅ Done | Read-only code review |
-| Unit tests (`telegram-car-request.test.ts`) | ✅ Passed | 286 checks, 0 failed; wizard, Undo, validation, text sync, auto-clean, return-flow regression |
-| `node test/run-hours.js --suites telegram-car-request` | ✅ Passed | 6 simulated Yangon hours: all green (286 checks each) |
+| Unit tests (`telegram-car-request.test.ts`) | ✅ Passed | 290 checks, 0 failed (286 → 290 after `abe0878`); wizard, Undo, validation, text sync, auto-clean, return-flow regression, return-flow date hide/Undo |
+| `node test/run-hours.js --suites telegram-car-request` | ✅ Passed | 6 simulated Yangon hours: all green (286 checks each at `78b5462`) |
 | TypeScript (`tsc -p tsconfig.json --noEmit`) | ✅ Passed | Exit 0 |
 | Prisma schema validation | ✅ Passed | Valid (with dummy `DATABASE_URL`) |
 | Review cleanup checks (`78b5462`) | ✅ Passed | `tsc` exit 0; `telegram-car-request` 286 checks, 0 failed; `test:hours` 6 simulated hours all green; `telegram-assign-e2e`, `telegram-driver-templates-wiring`, `r1-hotfixes`, `cars-fixes` pass; `car-next-trip-guard` 1 unrelated fail (missing `frontend/src/pages/Settings.tsx` in backend-only Docker mount) |
 | Auto-clean / DB tracking tests | ✅ Passed | In-memory Prisma mock covers OPEN/SUBMITTED/CANCELLED/EXPIRED, sweep, startup recovery, supersede |
 | Staging / LAN bot manual test (`:8030`) | ✅ Passed | Live bot E2E 65/65 checks (2026-12-28); first run 63/65 → `flowType` bug fix `ae09444` + test assertion fixes → 65/65 |
+| Fix deploy (`abe0878`) | ✅ Passed | `deploy-testing.sh` exit 0; backend and frontend `BUILD_COMMIT = abe0878`; health 200; 0 ERROR/FAIL in logs |
 | Fix checks (`ae09444`) | ✅ Passed | `tsc --noEmit` exit 0; `telegram-car-request` 286 checks, 0 failed; `deploy-testing.sh` gates passed |
-| Production verification | ⬜ Not started | Wizard deploy မလုပ်ရသေး |
+| Fix checks (`abe0878`) | ✅ Passed | `tsc --noEmit` exit 0; `telegram-car-request` 290 checks, 0 failed; `deploy-testing.sh` gates passed; live bot E2E not re-run |
+| Production verification | ✅ Passed | Production `:80` deployed at `78c2d30`, then `abe0878`; backend and frontend `BUILD_COMMIT = abe0878`; health 200; verification gates passed |
 
 ### 11.4 Production / Environment Status
 | Item | Status |
 |---|---|
-| Production `:80` | **Deployed at `78c2d30`** (2026-12-28). Previous baseline `ef468e2` (rollback target). `ams-backend-1`/`ams-frontend-1` rebuilt + restarted; `ams-db-1` not restarted. |
-| Production verification | ✅ Passed — health `status: ok`, `env: production`, `db: up`, uploads ok; UI `:80` 200; backend and frontend `BUILD_COMMIT = 78c2d30`; provenance, odoStatus parity and SSE auth gates PASS; night-clock test gate green. |
-| Pre-deploy backup | ✅ Done — `backups/ams-prod_2026-12-28_130717.sql.gz` (111 tables) and `backups/ams-uploads_2026-12-28_130718.tgz` (358 files). |
+| Production `:80` | **Deployed at `abe0878`** (2026-12-28). Rollback target `78c2d30`; original pre-wizard baseline `ef468e2`. `ams-backend-1`/`ams-frontend-1` rebuilt + restarted; `ams-db-1` not restarted (wizard migration already applied at `78c2d30`). |
+| Production verification | ✅ Passed at `78c2d30` and `abe0878` — health `status: ok`, `env: production`, `db: up`, uploads ok; UI `:80` 200; backend and frontend `BUILD_COMMIT = abe0878`; provenance, odoStatus parity and SSE auth gates PASS; night-clock test gate green; 0 ERROR/FAIL in deploy logs. |
+| Pre-deploy backup | ✅ Done — `78c2d30`: `backups/ams-prod_2026-12-28_130717.sql.gz` (111 tables) and `backups/ams-uploads_2026-12-28_130718.tgz` (358 files). `abe0878`: fresh backup 112 tables / 358 uploads. |
 | Migration dry-run | ✅ Passed — scratch DB `wizard_dryrun` in `ams-db-1`: migration created table + 3 indexes; scratch DB dropped. Production DB not touched by dry-run. |
-| Deployment command | `ROLLBACK_COMMIT=ef468e2 bash scripts/server/deploy-prod.sh` → exit 0; log `/tmp/deploy-prod-wizard.log`. Rollback A not needed. |
+| Deployment command | `78c2d30`: `ROLLBACK_COMMIT=ef468e2 bash scripts/server/deploy-prod.sh` → exit 0. `abe0878`: `ROLLBACK_COMMIT=78c2d30 NO_PULL=1 bash scripts/server/deploy-prod.sh` → exit 0. Rollback A not needed. |
 | Legacy cron | **Not touched.** Backup scheduler and existing crons unchanged. |
-| Testing environment (`:8030`) | Deployed at `ae09444` (`bccc833` deploy + `flowType` fix). Live bot E2E 65/65 checks passed. Test DB settings restored; E2E rows/messages cleaned. |
+| Testing environment (`:8030`) | Deployed at `abe0878` (`bccc833` deploy, `flowType` fix `ae09444`, return-flow fix `abe0878`). Backend and frontend `BUILD_COMMIT = abe0878`; health 200; 0 ERROR/FAIL in logs. Live bot E2E 65/65 checks passed at `ae09444`; return-flow fix checked by unit tests only. Test DB settings restored; E2E rows/messages cleaned. |
 | Database migration | `20261228120000_telegram_car_form_cards` applied on BOTH DBs: testing DB and production DB (`2026-12-28 13:11 UTC`); 170 migrations, schema up to date, table `telegram_car_form_cards` exists. |
-| Server repo | Production deployed from `78c2d30` (`origin/main = 78c2d30`). `main` HEAD = `78c2d30` + this docs commit. Pre-existing untracked files မထိ။ |
-| Deploy this turn | Production `:80` deploy (`78c2d30`) + verification. No second deploy; legacy cron မထိ။ |
+| Server repo | Production deployed from `abe0878` (`origin/main = abe0878`). `main` HEAD = `origin/main` = `abe0878`; this docs commit ကို `abe0878` ပေါ် ထပ်ပေါင်းပြီး push မည်. Pre-existing untracked files မထိ။ |
+| Deploy this turn | `abe0878` return-flow fix — Testing `:8030` (`deploy-testing.sh`) နှင့် Production `:80` (`deploy-prod.sh`, backup အသစ်, rollback target `78c2d30`) deploy + verification; legacy cron မထိ။ |
 
 ### 11.5 Commit History (သက်ဆိုင်ရာ Commit များ)
 | Commit | Message | အခြေအနေ |
@@ -451,7 +454,8 @@ model TelegramCarFormCard {
 | `ae09444` | `fix(cars): keep Telegram car form card flowType in sync` | ✅ Commit + pushed `origin/main`; Testing `:8030` deploy |
 | `33b18e7` | `docs(cars): record :8030 wizard deploy and live bot E2E` | ✅ Commit + pushed `origin/main` (Plan update) |
 | `78c2d30` | `docs(cars): record origin/main push status for ae09444 and 33b18e7` | ✅ Commit + pushed `origin/main`; deployed to Production `:80` (with migration `20261228120000_telegram_car_form_cards`) |
-| (this docs commit) | `docs(cars): record Production :80 wizard deploy and verification` | ✅ Committed on `main` (local only; not pushed) |
+| `a4f3fe8` | `docs(cars): record Production :80 wizard deploy and verification` | ✅ Commit + pushed `origin/main` |
+| `abe0878` | `fix(cars): hide return-flow date buttons after a date is picked` | ✅ Commit + pushed `origin/main`; Testing `:8030` + Production `:80` deployed |
 | `f4b82cc` | `docs(cars): record ef468e2 production deploy` | ✅ Pushed (pre-wizard docs) |
 | `ef468e2` | `fix(cars): block late Telegram READY overwrite on finished trips` | ✅ Production baseline (pre-wizard) |
 | `8f977b0` | `fix(cars): skip negative distance in requester usage` | ✅ Pre-wizard baseline |
