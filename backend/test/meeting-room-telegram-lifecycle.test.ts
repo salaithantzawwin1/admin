@@ -482,7 +482,7 @@ async function main() {
     const src = fs.readFileSync(file, 'utf8');
     assert.ok(src.includes('rsvp?: string | null'), 'participant rsvp field');
     assert.ok(src.includes("p.rsvp === 'JOIN'") && src.includes("p.rsvp === 'BUSY'"), 'per-participant RSVP label');
-    assert.ok(src.includes("'Join' : busy ? 'Busy' : 'Pending'"), 'Join/Busy/Pending labels');
+    assert.ok(src.includes("'Join'") && src.includes("'Busy'") && src.includes("'Pending'"), 'Join/Busy/Pending labels');
     assert.ok(src.includes('rsvpCounts.join') && src.includes('rsvpCounts.busy') && src.includes('rsvpCounts.pending'), 'RSVP summary counts');
   });
 

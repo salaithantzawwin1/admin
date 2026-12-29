@@ -146,12 +146,11 @@ export function MeetingRoomPanel({
             <div className="text-gray-400 text-xs uppercase tracking-wide">Participate members</div>
             <div className="mt-1.5 flex flex-wrap gap-1.5">
               {participants.map((p) => {
-                const joined = p.rsvp === 'JOIN';
-                const busy = p.rsvp === 'BUSY';
+                const badge = p.rsvp === 'JOIN' ? { label: 'Join', color: 'green' as const } : p.rsvp === 'BUSY' ? { label: 'Busy', color: 'red' as const } : { label: 'Pending', color: 'yellow' as const };
                 return (
                   <span key={p.user.id} className="inline-flex items-center gap-1.5 rounded-md bg-white border border-gray-200 px-2 py-1 text-sm text-gray-800">
                     {p.user.fullName}
-                    <Badge color={joined ? 'green' : busy ? 'red' : 'yellow'}>{joined ? 'Join' : busy ? 'Busy' : 'Pending'}</Badge>
+                    <Badge color={badge.color}>{badge.label}</Badge>
                   </span>
                 );
               })}
