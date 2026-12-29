@@ -11,6 +11,7 @@ interface CalBooking {
   attendees: number;
   attendeeNames?: string | null;
   participants?: Array<{ name: string; rsvp?: string | null }>;
+  rsvpCounts?: { join: number; busy: number; pending: number };
   status: string;
   startTime: string;
   endTime: string;
@@ -107,6 +108,15 @@ function attendeeLabels(b: CalBooking): string[] {
     if (!names.some((n) => n === p.name || n.startsWith(`${p.name} (`))) names.push(label);
   }
   return names;
+}
+
+/** Join / Busy / Pending RSVP count label shown on the calendar. */
+function rsvpCountLabel(b: CalBooking): string {
+  const c = b.rsvpCounts;
+  if (!c) return '';
+  const total = (c.join ?? 0) + (c.busy ?? 0) + (c.pending ?? 0);
+  if (total === 0) return '';
+  return `✅ ${c.join ?? 0} Join · ❌ ${c.busy ?? 0} Busy · ⏳ ${c.pending ?? 0} Pending`;
 }
 
 /** bookings overlapping the given Yangon day (multi-day meetings appear on each day) */
@@ -367,7 +377,7 @@ export function MeetingMonthCalendar({ onBookSlot }: { onBookSlot?: (slot: Prefi
                               <div
                                 key={room.id + b.requestId}
                                 className={`truncate rounded border px-1 py-0.5 text-[10px] leading-tight ${BOOKING_CHIP[b.status] ?? 'border-gray-200 bg-gray-100 text-gray-600'}`}
-                                title={`${room.name} — ${b.docNumber ?? b.title} · ${timeLabel(b.startTime)}→${timeLabel(b.endTime)}${attendeeLabels(b).length ? ` · 👥 ${attendeeLabels(b).join(', ')}` : ''}`}
+                                title={`${room.name} — ${b.docNumber ?? b.title} · ${timeLabel(b.startTime)}→${timeLabel(b.endTime)}${attendeeLabels(b).length ? ` · 👥 ${attendeeLabels(b).join(', ')}` : ''}${rsvpCountLabel(b) ? ` · ${rsvpCountLabel(b)}` : ''}`}
                               >
                                 <span className="font-medium">{timeLabel(b.startTime)}</span> {room.name}
                                 {roomFilter ? '' : ' · '}{roomFilter ? '' : (b.docNumber ?? b.title)}
@@ -429,6 +439,7 @@ export function MeetingMonthCalendar({ onBookSlot }: { onBookSlot?: (slot: Prefi
                   ) : (
                     items.map((b) => {
                       const names = attendeeLabels(b);
+                      const rsvpCount = rsvpCountLabel(b);
                       return (
                         <div key={b.requestId} className="flex min-w-0 max-w-full flex-col gap-1">
                           <a
@@ -445,6 +456,9 @@ export function MeetingMonthCalendar({ onBookSlot }: { onBookSlot?: (slot: Prefi
                             <div className="max-w-[24rem] truncate pl-3 text-[11px] text-gray-500" title={names.join(', ')}>
                               👥 {names.join(', ')}
                             </div>
+                          )}
+                          {rsvpCount && (
+                            <div className="pl-3 text-[11px] font-medium text-gray-600">{rsvpCount}</div>
                           )}
                         </div>
                       );

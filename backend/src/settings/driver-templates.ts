@@ -838,6 +838,8 @@ export interface DriverTemplates {
   meetApprovedBody: string;
   meetInviteTitle: string;
   meetInviteBody: string;
+  meetRsvpSummaryTitle: string;
+  meetRsvpSummaryBody: string;
   // --- user bind, join & announcement acknowledgement ---
   bindInvalid: string;
   userBindInvalid: string;
@@ -1635,6 +1637,8 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   meetApprovedBody: "\"{title}\" on {when} has been approved. Administration is arranging the room.",
   meetInviteTitle: "Meeting invitation — {doc}",
   meetInviteBody: "You are invited to \"{title}\" on {when} ({pax} pax).",
+  meetRsvpSummaryTitle: "Participant RSVP summary — {doc}",
+  meetRsvpSummaryBody: "📝 {title}\n✅ Join: {join} · ❌ Busy: {busy} · ⏳ Pending: {pending}",
   carAdminEditedTitle: "Request {p1} updated by Administration",
   carAssignedRequesterTitle: "Vehicle assigned to {p1}",
   carAssignedRequesterBody: "{p1} ({p2}) has been assigned for your trip{p3}.{p4}",

@@ -1725,6 +1725,8 @@ function AdminSettingsPage() {
           ['meetApprovedBody', 'Meeting approved body (uses {title} {when})', 2],
           ['meetInviteTitle', 'Meeting invitation title (uses {doc})', 1],
           ['meetInviteBody', 'Meeting invitation body (uses {title} {when} {pax})', 3],
+          ['meetRsvpSummaryTitle', 'RSVP summary title (uses {doc})', 1],
+          ['meetRsvpSummaryBody', 'RSVP summary body (uses {title} {join} {busy} {pending})', 4],
         ] },
         { sub: 'Shared', fields: [
           ['notLinkedAccount', 'Not linked to AMS', 1],

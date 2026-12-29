@@ -206,18 +206,24 @@ export class MeetingRoomsService {
         status: r.status,
         bookings: bookings
           .filter((b) => b.roomId === r.id)
-          .map((b) => ({
-            requestId: b.requestId,
-            docNumber: b.request?.docNumber,
-            requester: b.request?.requester?.fullName,
-            title: b.title,
-            attendees: b.attendees,
-            attendeeNames: b.attendeeNames ?? null,
-            participants: (b.participants ?? []).map((p) => ({ name: p.user?.fullName ?? '', rsvp: p.rsvp ?? null })),
-            status: b.status,
-            startTime: b.startTime.toISOString(),
-            endTime: b.endTime.toISOString(),
-          })),
+          .map((b) => {
+            const participants = b.participants ?? [];
+            const join = participants.filter((p) => p.rsvp === 'JOIN').length;
+            const busy = participants.filter((p) => p.rsvp === 'BUSY').length;
+            return {
+              requestId: b.requestId,
+              docNumber: b.request?.docNumber,
+              requester: b.request?.requester?.fullName,
+              title: b.title,
+              attendees: b.attendees,
+              attendeeNames: b.attendeeNames ?? null,
+              participants: participants.map((p) => ({ name: p.user?.fullName ?? '', rsvp: p.rsvp ?? null })),
+              rsvpCounts: { join, busy, pending: participants.length - join - busy },
+              status: b.status,
+              startTime: b.startTime.toISOString(),
+              endTime: b.endTime.toISOString(),
+            };
+          }),
       })),
     };
   }
@@ -939,7 +945,7 @@ export class MeetingRoomsService {
       select: {
         title: true,
         participants: { where: { userId: actor.userId }, select: { id: true } },
-        request: { select: { docNumber: true, status: true } },
+        request: { select: { docNumber: true, status: true, requesterId: true } },
       },
     });
     if (!mr || mr.participants.length === 0) {
@@ -957,7 +963,58 @@ export class MeetingRoomsService {
       action: 'MEETING_RSVP', module: 'MEETING_ROOMS', recordId: requestId,
       newValue: { rsvp: response },
     });
-    return { docNumber: mr.request?.docNumber ?? '', title: mr.title, rsvp: response };
+    // Join / Busy / Pending count summary → requester + Administration
+    // (in-app notification + Telegram mirror for bound chats).
+    const counts = await this.rsvpCounts(requestId);
+    await this.notifyRsvpSummary(requestId, mr.title, mr.request?.docNumber ?? '', mr.request?.requesterId, counts, actor);
+    return { docNumber: mr.request?.docNumber ?? '', title: mr.title, rsvp: response, counts };
+  }
+
+  /** Current Join / Busy / Pending participant counts for a meeting. */
+  async rsvpCounts(requestId: string) {
+    const rows = await this.prisma.meetingParticipant.findMany({
+      where: { meetingRoomRequestId: requestId },
+      select: { rsvp: true },
+    });
+    let join = 0;
+    let busy = 0;
+    let pending = 0;
+    for (const row of rows) {
+      if (row.rsvp === 'JOIN') join++;
+      else if (row.rsvp === 'BUSY') busy++;
+      else pending++;
+    }
+    return { join, busy, pending };
+  }
+
+  /** Send the RSVP summary to the requester and room-assignment admins. */
+  private async notifyRsvpSummary(
+    requestId: string,
+    title: string,
+    docNumber: string,
+    requesterId: string | undefined,
+    counts: { join: number; busy: number; pending: number },
+    actor: Actor,
+  ) {
+    try {
+      const adminIds = typeof (this.permissions as any)?.usersWithPermissions === 'function'
+        ? await this.permissions.usersWithPermissions(['meeting-rooms.assign']).catch(() => [] as string[])
+        : [];
+      const recipients = [...new Set([requesterId, ...adminIds].filter((id): id is string => !!id && id !== actor.userId))];
+      if (recipients.length === 0) return;
+      const tpl = await resolveDriverTemplates(this.telegram);
+      await this.notifications.notifyMany(recipients, {
+        type: 'REMINDER' as never,
+        title: fillTemplate(tpl.meetRsvpSummaryTitle, { doc: docNumber }),
+        body: fillTemplate(tpl.meetRsvpSummaryBody, {
+          title, join: counts.join, busy: counts.busy, pending: counts.pending,
+        }),
+        link: `/requests/${requestId}`,
+        requestId,
+      });
+    } catch (e) {
+      this.logger.warn(`RSVP summary notification failed: ${e instanceof Error ? e.message : e}`);
+    }
   }
 
   /** Requester (or Administration) extends a live meeting in Telegram. */
@@ -1059,16 +1116,28 @@ export class MeetingRoomsService {
         room: esc(mr.room?.name ?? ''),
         when: esc(yangonShort(mr.endTime)),
       });
-      await this.telegram
-        .sendRaw(chatId, text, {
+      let ok = false;
+      try {
+        ok = !!(await this.telegram.sendRaw(chatId, text, {
           reply_markup: {
             inline_keyboard: [
               [{ text: tpl.meetExtendTimeButton, callback_data: `mtgx:${mr.requestId}` }],
               [{ text: tpl.meetEndMeetingButton, callback_data: `mtgend:${mr.requestId}` }],
             ],
           },
-        })
-        .catch(() => undefined);
+        }));
+      } catch {
+        ok = false;
+      }
+      if (!ok) {
+        // Telegram failed — release the claim so the next cron run retries.
+        await this.prisma.meetingRoomRequest.updateMany({
+          where: { requestId: mr.requestId, endReminderFor: mr.endTime },
+          data: { endReminderFor: null },
+        }).catch(() => undefined);
+        this.logger.warn(`meeting end reminder failed for ${mr.requestId}; retry next cron`);
+        continue;
+      }
       sent++;
     }
     return sent;

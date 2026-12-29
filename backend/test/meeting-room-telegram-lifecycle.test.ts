@@ -37,7 +37,7 @@ const OWNER = { userId: 'u-owner', username: 'owner' };
 const CHAT_OWNER = '1501';
 const CHAT_P1 = '1502';
 
-function makeService(prisma: any, perms: string[] = []) {
+function makeService(prisma: any, perms: string[] = [], admins: string[] = []) {
   const calls: any[] = [];
   const notifications: any[] = [];
   const notifyMany: any[] = [];
@@ -59,7 +59,7 @@ function makeService(prisma: any, perms: string[] = []) {
     {
       forUser: async () => perms,
       userHas: async (_u: string, code: string) => perms.includes(code),
-      usersWithPermissions: async () => [],
+      usersWithPermissions: async () => admins,
     } as any,
     telegram,
   );
@@ -145,27 +145,35 @@ async function main() {
 
   await test('respondToInvite stores JOIN/BUSY and rejects non-invited or ended meetings', async () => {
     const updates: any[] = [];
-    let row: any = { title: 'Weekly Sync', participants: [{ id: 'mp-1' }], request: { docNumber: 'MTG-1', status: 'APPROVED' } };
+    let row: any = { title: 'Weekly Sync', participants: [{ id: 'mp-1' }], request: { docNumber: 'MTG-1', status: 'APPROVED', requesterId: 'u-owner' } };
     const prisma: any = {
       meetingRoomRequest: { findUnique: async () => row },
-      meetingParticipant: { update: async (a: any) => { updates.push(a); return {}; } },
+      meetingParticipant: {
+        update: async (a: any) => { updates.push(a); return {}; },
+        findMany: async () => [{ rsvp: 'JOIN' }, { rsvp: 'BUSY' }, { rsvp: null }],
+      },
     };
-    const { svc, audits } = makeService(prisma);
+    const { svc, audits, notifyMany } = makeService(prisma, [], ['u-admin', 'u-owner']);
     const joined = await svc.respondToInvite('req-1', { userId: 'u-p1', username: 'P One' }, 'join');
     assert.strictEqual(joined.rsvp, 'JOIN');
+    assert.deepStrictEqual(joined.counts, { join: 1, busy: 1, pending: 1 });
     assert.strictEqual(updates[0].where.id, 'mp-1');
     assert.strictEqual(updates[0].data.rsvp, 'JOIN');
     assert.ok(updates[0].data.rsvpAt instanceof Date);
     assert.ok(audits.some((a) => a.action === 'MEETING_RSVP' && a.newValue.rsvp === 'JOIN'));
+    assert.strictEqual(notifyMany.length, 1, 'summary sent to requester + admins');
+    assert.deepStrictEqual(notifyMany[0].ids, ['u-owner', 'u-admin'], 'deduped recipients, actor excluded');
+    assert.ok(notifyMany[0].title.includes('MTG-1'), 'summary title has doc');
+    assert.ok(notifyMany[0].body.includes('Join: 1') && notifyMany[0].body.includes('Busy: 1') && notifyMany[0].body.includes('Pending: 1'), 'summary body has counts');
 
-    row = { title: 'Weekly Sync', participants: [{ id: 'mp-1' }], request: { docNumber: 'MTG-1', status: 'APPROVED' } };
+    row = { title: 'Weekly Sync', participants: [{ id: 'mp-1' }], request: { docNumber: 'MTG-1', status: 'APPROVED', requesterId: 'u-owner' } };
     const busy = await svc.respondToInvite('req-1', { userId: 'u-p1', username: 'P One' }, 'busy');
     assert.strictEqual(busy.rsvp, 'BUSY');
     assert.strictEqual(updates[1].data.rsvp, 'BUSY');
 
-    row = { title: 'Weekly Sync', participants: [], request: { docNumber: 'MTG-1', status: 'APPROVED' } };
+    row = { title: 'Weekly Sync', participants: [], request: { docNumber: 'MTG-1', status: 'APPROVED', requesterId: 'u-owner' } };
     await assert.rejects(() => svc.respondToInvite('req-1', { userId: 'u-x', username: 'X' }, 'join'), /not invited/);
-    row = { title: 'Weekly Sync', participants: [{ id: 'mp-1' }], request: { docNumber: 'MTG-1', status: 'CANCELLED' } };
+    row = { title: 'Weekly Sync', participants: [{ id: 'mp-1' }], request: { docNumber: 'MTG-1', status: 'CANCELLED', requesterId: 'u-owner' } };
     await assert.rejects(() => svc.respondToInvite('req-1', OWNER, 'join'), /no longer active/);
   });
 
@@ -211,6 +219,46 @@ async function main() {
     assert.strictEqual(await svc.sendEndReminders(now), 0);
     assert.strictEqual(calls.length, 0);
     assert.strictEqual(updates.length, 0);
+  });
+
+  await test('failed Telegram send releases the claim so the next cron retries', async () => {
+    const row: any = dueRow();
+    const updates: any[] = [];
+    const prisma: any = {
+      meetingRoomRequest: {
+        findMany: async () => (row.endReminderFor ? [] : [row]),
+        updateMany: async (a: any) => {
+          updates.push(a);
+          row.endReminderFor = a.data.endReminderFor === null ? null : row.endTime;
+          return { count: 1 };
+        },
+      },
+    };
+    let fail = true;
+    const calls: any[] = [];
+    const telegram: any = {
+      sendRaw: async (chat: string, text: string, extra: any = {}) => {
+        calls.push({ chat, text, extra });
+        return !fail;
+      },
+    };
+    const svc = new MeetingRoomsService(
+      prisma, {} as any,
+      { notify: async () => undefined, notifyMany: async () => undefined } as any,
+      { log: async () => undefined } as any,
+      { forUser: async () => [], userHas: async () => false, usersWithPermissions: async () => [] } as any,
+      telegram,
+    );
+    assert.strictEqual(await svc.sendEndReminders(now), 0, 'failed send is not counted');
+    assert.strictEqual(updates.length, 2, 'claim then release');
+    assert.strictEqual(updates[1].data.endReminderFor, null, 'claim released');
+    assert.strictEqual(new Date(updates[1].where.endReminderFor).getTime(), new Date(row.endTime).getTime(), 'release matches claimed endTime');
+    assert.strictEqual(row.endReminderFor, null, 'still unreminded after failure');
+    assert.strictEqual(calls.length, 1);
+    fail = false;
+    assert.strictEqual(await svc.sendEndReminders(now), 1, 'next cron retries and sends');
+    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(row.endReminderFor, row.endTime, 'claimed after success');
   });
 
   await test('no reminder outside the 15-min window or without Telegram chat', async () => {
@@ -316,7 +364,10 @@ async function main() {
           title: 'Weekly Sync', participants: [{ id: 'mp-1' }], request: { docNumber: doc.docNumber, status: 'APPROVED' },
         }),
       },
-      meetingParticipant: { update: async (a: any) => { updates.push(a); return {}; } },
+      meetingParticipant: {
+        update: async (a: any) => { updates.push(a); return {}; },
+        findMany: async () => [{ rsvp: 'BUSY' }, { rsvp: null }],
+      },
     };
     withTelegramConfig(prisma);
     const tg: any = new TelegramService(prisma, { log: async () => undefined } as any, { usersWithPermissions: async () => [] } as any, { publish: () => undefined } as any);
@@ -395,7 +446,7 @@ async function main() {
           roomId: 'room-a', requestId: 'req-1', startTime: new Date('2026-12-29T12:00:00+06:30'), endTime: new Date('2026-12-29T13:00:00+06:30'),
           status: 'IN_PROGRESS', title: 'Weekly Sync', attendees: 5,
           attendeeNames: 'Daw A, U B',
-          participants: [{ rsvp: 'JOIN', user: { fullName: 'Mg C' } }, { rsvp: 'BUSY', user: { fullName: 'Mg D' } }],
+          participants: [{ rsvp: 'JOIN', user: { fullName: 'Mg C' } }, { rsvp: 'BUSY', user: { fullName: 'Mg D' } }, { rsvp: null, user: { fullName: 'Mg E' } }],
           request: { docNumber: 'MTG-1', requester: { fullName: 'Owner' } },
         }],
       },
@@ -404,7 +455,12 @@ async function main() {
     const out = await svc.monthlyAvailability('2026-12-01T00:00:00Z', '2027-01-01T00:00:00Z');
     const b = out.rooms[0].bookings[0];
     assert.strictEqual(b.attendeeNames, 'Daw A, U B');
-    assert.deepStrictEqual(b.participants, [{ name: 'Mg C', rsvp: 'JOIN' }, { name: 'Mg D', rsvp: 'BUSY' }]);
+    assert.deepStrictEqual(b.participants, [
+      { name: 'Mg C', rsvp: 'JOIN' },
+      { name: 'Mg D', rsvp: 'BUSY' },
+      { name: 'Mg E', rsvp: null },
+    ]);
+    assert.deepStrictEqual(b.rsvpCounts, { join: 1, busy: 1, pending: 1 });
   });
 
   await test('calendar UI renders attendee names and BOOKED status', async () => {
@@ -415,6 +471,8 @@ async function main() {
     assert.ok(src.includes('attendeeLabels'), 'names helper rendered');
     assert.ok(src.includes('BOOKED'), 'BOOKED badge');
     assert.ok(src.includes('participants'), 'participant RSVP names');
+    assert.ok(src.includes('rsvpCounts'), 'RSVP counts field');
+    assert.ok(src.includes('rsvpCountLabel'), 'RSVP count label rendered');
   });
 
   console.log(`\n  ${passed} passed, ${failures.length} failed`);

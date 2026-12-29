@@ -820,6 +820,8 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) meetApprovedBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) meetInviteTitle?: string;
   @IsOptional() @IsString() @MaxLength(2000) meetInviteBody?: string;
+  @IsOptional() @IsString() @MaxLength(2000) meetRsvpSummaryTitle?: string;
+  @IsOptional() @IsString() @MaxLength(2000) meetRsvpSummaryBody?: string;
   @IsOptional() @IsString() @MaxLength(2000) bindInvalid?: string;
   @IsOptional() @IsString() @MaxLength(2000) userBindInvalid?: string;
   @IsOptional() @IsString() @MaxLength(2000) userBindExpired?: string;
