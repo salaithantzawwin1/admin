@@ -714,9 +714,9 @@ TTL ကုန်ကြောင်း တွေ့သည့်နေရာ (text
 
 ---
 
-## 12.7 Implemented — ရုံးချုပ်ပြန် wizard: END အဆင့် ဖျောက်ပြီး ETA အလိုအလျောက် (2026-12-29; Testing `:8030` သာ)
+## 12.7 Implemented — ရုံးချုပ်ပြန် wizard: END အဆင့် ဖျောက်ပြီး ETA အလိုအလျောက် (2026-12-29; Testing `:8030` + Production `:80`)
 
-**Status:** ✅ Done on Testing `:8030` (commit `29cab6e`). Production `:80` ကို မထိပါ။
+**Status:** ✅ Done on Testing `:8030` နှင့် Production `:80` (commit `29cab6e` / deploy checkout `1280f57`).
 
 ### 12.7.1 အပြုအမူ (အတည်ပြုပြီး)
 
@@ -751,6 +751,26 @@ TTL ကုန်ကြောင်း တွေ့သည့်နေရာ (text
 - Provenance: checkout `29cab6e`, backend image `29cab6e`, frontend image `29cab6e`; health ok; odo parity gate PASS; SSE gate PASS.
 - Live check (compiled `/app/dist`, mock Telegram calls — real chat ကို စာမပို့၊ real test DB, chat `1501493695` employee1): **13/13 PASS** — chooser → return title + DATE → START 09:00 → auto ETA 11:00, END prompt/buttons မပြ → PASSENGER → READY ETA 11:00 + change button → change-ETA 09:30–17:30, ✓ 11:00 → 12:00 ရွေး (pax 2 မပျက်) READY ပြန် → Cancel ပိတ်။ Test DB card row သန့်ရှင်း (left 0); real Telegram message မပို့။
 
-### 12.7.5 Production `:80` — မထိ (ယခင်အတိုင်း)
+### 12.7.5 Production `:80` deploy (2026-12-29) — Done
 
-- Production containers မပြောင်း (created `2026-12-29T04:15Z`, previous deploy); health 200. Rollback လိုအပ်လျှင် Testing ကို `b651a7a` သို့ ပြန် deploy နိုင်သည် (schema change မရှိ)။ Production deploy ကို သီးခြား ခွင့်ပြုချက်ရမှ လုပ်မည်; ယခင် production app commit `fe91954` သည် rollback target ဖြစ်နိုင်သည်။
+- **Pre-deploy state:** Production `BUILD_COMMIT` backend/frontend `fe91954`; health ok (env production, db up, uploads ok); server repo HEAD `1280f57`; diff `fe91954..1280f57` = code file 6 ခု၊ migration အသစ် မရှိ။
+- **Backups (before deploy):**
+  - `backups/ams-prod_2026-12-29_045710.sql.gz` — 112 tables, 1.2M။
+  - `backups/ams-uploads_2026-12-29_045710.tgz` — 370 files, 50M။
+- **Deploy command:** `cd /opt/admin && ROLLBACK_COMMIT=fe91954 NO_PULL=1 bash scripts/server/deploy-prod.sh` → exit 0 (log `/tmp/prod-deploy-29cab6e.log`)။
+- **Verification:**
+  - `BUILD_COMMIT` — backend `1280f57`, frontend `1280f57`; provenance gate PASS (checkout/image 1280f57)။
+  - Health ok (env production, db up, uploads ok); UI `:80` 200; containers recreated at `2026-12-29T05:00Z`။
+  - Night-clock gate: run-all 162/162 suites passed; phase1-leg-sync-consolidation 8/8 passed; odo-status parity gate PASS; SSE gate PASS။
+  - Backend logs error/fail count 0; `dist` တွင် `caretaedit` (4) နှင့် `returnAutoEndHhmmStatic` (2) ပါ။
+  - DB: migration အသစ် မရှိ; `telegram.driver.templates` မပြောင်း (custom override ရှိသော်လည်း `carBtnChangeEta` သည် default merge မှ ရ); `telegram.car_form_ttl_minutes` မထည့် (default 30)။
+- **Rollback နည်း A (ready, target `fe91954`):**
+```
+cd /opt/admin
+git checkout fe91954
+ROLLBACK_COMMIT=fe91954 NO_PULL=1 bash scripts/server/deploy-prod.sh
+# verify BUILD_COMMIT fe91954, health, UI 200
+git checkout main
+```
+  DB restore ကို လိုအပ်မှသာ backup `ams-prod_2026-12-29_045710.sql.gz` / uploads `ams-uploads_2026-12-29_045710.tgz` မှ ပြန်သုံးမည်။
+- **Production live Telegram check:** မလုပ်ထားပါ (Testing `:8030` live check 13/13 ဖြင့် အတည်ပြုထားပြီး; Production တွင် deploy verification များသာ စစ်သည်)။
