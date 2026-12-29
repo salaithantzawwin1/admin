@@ -2118,7 +2118,7 @@ function AdminSettingsPage() {
       const saved = await api<TelegramConfig>('/settings/telegram', {
         method: 'PATCH',
         // an empty field means "keep the stored token" — never blank it by accident
-        body: { enabled: tgCfg.enabled, carFormTtlMinutes: ttl, ...(typed ? { botToken: typed } : {}), ...(tgCfg.driverTemplates ? { driverTemplates: tgCfg.driverTemplates } : {}) },
+        body: { enabled: tgCfg.enabled, carFormTtlMinutes: ttl, ...(typed ? { botToken: typed } : {}), ...(dmHasChanges && tgCfg.driverTemplates ? { driverTemplates: tgCfg.driverTemplates } : {}) },
       });
       tgCfgLatest.cancel(); // a load that started before the save must not overwrite it
       setTgCfg({ ...saved, botToken: '' });

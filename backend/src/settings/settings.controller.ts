@@ -942,6 +942,18 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) digFerryTripOne?: string;
   @IsOptional() @IsString() @MaxLength(2000) digFerryTripMany?: string;
   @IsOptional() @IsString() @MaxLength(2000) digFerryTop?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carCardEnd?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carWizardDatePrompt?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carWizardStartPrompt?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carWizardEndPrompt?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carWizardPaxPrompt?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carWizardReadyPrompt?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carBtnUndo?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carToastUndone?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carToastNothingToUndo?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carToastEnd?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carWarnStartTooLate?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carReqPax?: string;
 }
 
 class TelegramConfigDto {
