@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Prisma, WorkflowStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.module';
@@ -26,7 +26,7 @@ export class MeetingRoomsService {
     private audit: AuditService,
     private permissions: PermissionsService,
     private telegram: TelegramService,
-    @Optional() private events?: EventsService,
+    private events?: EventsService, // optional: unit tests build this service directly
   ) {}
 
   /** Create a meeting room request (DRAFT) — requester then submits it. */
