@@ -431,6 +431,7 @@ export interface DriverTemplates {
   carReturnTimeAsk: string;
   carReturnPickup: string;
   carReturnPickupAsk: string;
+  carReturnPickupAutoNote: string;
   carReturnPax: string;
   carReturnEta: string;
   carReturnWriteHint: string;
@@ -1373,6 +1374,7 @@ export const DEFAULT_DRIVER_TEMPLATES: DriverTemplates = {
   carReturnTimeAsk: "1️⃣ ကားလာခေါ်မယ့်အချိန် — အောက်က ခလုတ်နှိပ် / ရေးပါ",
   carReturnPickup: "✅ ကားလာခေါ်ရမဲ့နေရာ: {pickup}",
   carReturnPickupAsk: "2️⃣ ကားလာခေါ်ရမဲ့နေရာ — ရေးပါ (ဥပမာ Fortune Office)",
+  carReturnPickupAutoNote: "⚠️ အရင် Trip (\"{last}\") မှ အလိုအလျောက် ထည့်ထားသည်။\nပြန်တက်မည့်နေရာ ပြောင်းရင် \"Pickup: နေရာအသစ်\" ဟု ရိုက်ပြောင်းပါ။",
   carReturnPax: "✅ လိုက်ပါသူ: {pax}",
   carReturnEta: "• ကား ပြန်ရနိုင်မည့်အချိန် (ETA): {eta}",
   carReturnWriteHint: "ရေးရန် — <b>\"4:00 PM / 2 / Fortune Office\"</b> (အချိန် / လိုက်ပါသူ / နေရာ)",

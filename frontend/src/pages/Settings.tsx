@@ -1427,6 +1427,7 @@ function AdminSettingsPage() {
           ['carReturnTimeAsk', 'Return time ask', 2],
           ['carReturnPickup', 'Return pickup (uses {pickup})', 1],
           ['carReturnPickupAsk', 'Return pickup ask', 2],
+          ['carReturnPickupAutoNote', 'Return pickup auto-fill reminder (uses {last})', 2],
           ['carReturnPax', 'Return passengers (uses {pax})', 1],
           ['carReturnEta', 'Return ETA line (uses {eta})', 1],
           ['carReturnWriteHint', 'Return typing hint', 2],

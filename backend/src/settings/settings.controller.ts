@@ -416,6 +416,7 @@ class DriverTemplatesDto {
   @IsOptional() @IsString() @MaxLength(2000) carReturnTimeAsk?: string;
   @IsOptional() @IsString() @MaxLength(2000) carReturnPickup?: string;
   @IsOptional() @IsString() @MaxLength(2000) carReturnPickupAsk?: string;
+  @IsOptional() @IsString() @MaxLength(2000) carReturnPickupAutoNote?: string;
   @IsOptional() @IsString() @MaxLength(2000) carReturnPax?: string;
   @IsOptional() @IsString() @MaxLength(2000) carReturnEta?: string;
   @IsOptional() @IsString() @MaxLength(2000) carReturnWriteHint?: string;

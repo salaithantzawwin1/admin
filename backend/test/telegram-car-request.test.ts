@@ -759,8 +759,10 @@ async function returnTripTests() {
   const dBack = svc.getDraft(CHAT) ?? {};
   check(dBack.destination === 'Head Office', 'carback button fills Destination = Head Office');
   check(dBack.pickup === 'Mandalay Site', 'pickup prefilled from the last trip destination');
+  check(dBack.pickupAuto === 1 && dBack.pickupAutoFrom === 'Mandalay Site', 'auto pickup marks its source trip');
   check(dBack.notes === 'ရုံးချုပ်ပြန် — Mandalay Site မှ ပြန်တက်ရန်', 'notes explain the auto-pickup in Burmese');
   check(lastText(apiLog).includes('ရုံးချုပ်ပြန် — Return to Head Office'), 'return wizard card uses the return title');
+  check(lastText(apiLog).includes('အလိုအလျောက် ထည့်ထားသည်') && lastText(apiLog).includes('Pickup: နေရာအသစ်'), 'auto pickup shows the reminder to update it');
   check(dBack.isWizard === 1 && dBack.returnTrip === 1, 'carback opens the staged wizard with returnTrip=1');
   check(!dBack.wDate && !dBack.wStart && !dBack.wEnd && !dBack.wPax, 'return wizard starts at DATE (no wizard picks yet)');
   check(!dBack.start && !dBack.end && !dBack.passengers && !dBack.slot, 'return wizard has no auto Start/End/Passenger/slot defaults');
@@ -777,11 +779,13 @@ async function returnTripTests() {
   await svc.handleCarText('pickup: KBZ 7 Mile', CHAT);
   const dPick = svc.getDraft(CHAT) ?? {};
   check(dPick.pickup === 'KBZ 7 Mile', 'labelled pickup: updates the prefilled pickup');
+  check(dPick.pickupAuto === undefined && !lastText(apiLog).includes('အလိုအလျောက် ထည့်ထားသည်'), 'reminder disappears after the rider edits pickup');
   check(dPick.notes === 'ရုံးချုပ်ပြန် — KBZ 7 Mile မှ ပြန်တက်ရန်', 'labelled pickup: syncs the Burmese note');
   check(lastText(apiLog).includes('KBZ 7 Mile မှ ပြန်တက်ရန်'), 'card shows the synced Burmese note after labelled pickup');
   await svc.handleCarText('pickup: /skip', CHAT);
   const dClear = svc.getDraft(CHAT) ?? {};
   check(!dClear.pickup && dClear.notes === 'ရုံးချုပ်ပြန်', 'empty labelled pickup clears pickup and resets the note');
+  check(dClear.pickupAuto === undefined && !lastText(apiLog).includes('အလိုအလျောက် ထည့်ထားသည်'), 'no reminder after pickup is cleared');
 
   // 20b. bare intent words (Burmese + English), with punctuation noise — staged too.
   for (const word of ['ပြန်မယ်', 'Back', 'return trip']) {
@@ -1291,6 +1295,7 @@ async function shorthandTests() {
   const full = lastText(apiLog);
   check(full.includes('ကားတောင်းခံမှု — New car request'), 'normal card keeps the full title');
   check(full.includes('ထွက်မယ့်ရက်') && full.includes('တက်မည့်နေရာ (Pickup)'), 'normal card keeps the simple Day + Pickup rows');
+  check(!full.includes('အလိုအလျောက် ထည့်ထားသည်'), 'new car request wizard shows no auto-pickup reminder');
   await svc.handleCarText('/cancel', CHAT);
 
   // 22h. [🆕 အသစ်တောင်းခံမယ်] — mini-card → full form, no /car re-typing

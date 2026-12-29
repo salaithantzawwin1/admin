@@ -1581,6 +1581,7 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     draft.returnTrip = 1; // the rider is AT the pickup point — Start means "car comes to fetch me"
     delete draft.pickup; // stale value from a previous draft must not survive
     delete draft.notes;
+    delete draft.pickupAuto; delete draft.pickupAutoFrom;
     draft.showExtra = 1; // the pickup point is the one thing only the rider knows — keep it visible
     let lastDest: string | null = null;
     try {
@@ -1598,6 +1599,8 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     }
     if (lastDest && lastDest.trim() && lastDest.trim().toLowerCase() !== 'head office') {
       draft.pickup = lastDest.trim();
+      draft.pickupAuto = 1; // auto-filled from an old trip — show the update reminder
+      draft.pickupAutoFrom = lastDest.trim();
       draft.notes = TelegramCarActionsService.returnTripNote(lastDest.trim());
     } else {
       draft.notes = TelegramCarActionsService.returnTripNote();
@@ -1631,6 +1634,8 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
     const place = pickup.trim();
     if (place) draft.pickup = place;
     else delete draft.pickup;
+    // the rider edited/cleared the pickup — it is no longer the auto prefill
+    delete draft.pickupAuto; delete draft.pickupAutoFrom;
     if (draft.returnTrip === 1) draft.notes = TelegramCarActionsService.returnTripNote(place);
   }
 
@@ -2189,6 +2194,11 @@ export class TelegramCarActionsService implements OnModuleInit, OnModuleDestroy 
         ? fillTemplate(tpl.carCardPickupSet, { pickup: escapeHtml(String(draft.pickup)) })
         : tpl.carCardPickupAsk,
     ];
+    if (draft.returnTrip === 1 && draft.pickupAuto === 1) {
+      lines.push(fillTemplate(tpl.carReturnPickupAutoNote, {
+        last: escapeHtml(String(draft.pickupAutoFrom ?? draft.pickup ?? '')),
+      }));
+    }
     if (draft.wDate) lines.push(fillTemplate(tpl.carCardDay, { day: escapeHtml(TelegramCarActionsService.wizardDateLabelStatic(draft, tpl)) }));
     if (draft.wStart) lines.push(fillTemplate(tpl.carCardTime, { time: escapeHtml(TelegramCarActionsService.hhmmLabelStatic(draft.wStart)) }));
     if (draft.wEnd) lines.push(fillTemplate(tpl.carCardEnd, { end: escapeHtml(TelegramCarActionsService.hhmmLabelStatic(draft.wEnd)) }));
