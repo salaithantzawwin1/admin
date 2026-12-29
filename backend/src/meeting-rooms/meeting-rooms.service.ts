@@ -943,6 +943,7 @@ export class MeetingRoomsService {
     const mr = await this.prisma.meetingRoomRequest.findUnique({
       where: { requestId },
       select: {
+        id: true,
         title: true,
         participants: { where: { userId: actor.userId }, select: { id: true } },
         request: { select: { docNumber: true, status: true, requesterId: true } },
@@ -965,15 +966,15 @@ export class MeetingRoomsService {
     });
     // Join / Busy / Pending count summary → requester + Administration
     // (in-app notification + Telegram mirror for bound chats).
-    const counts = await this.rsvpCounts(requestId);
+    const counts = await this.rsvpCounts(mr.id);
     await this.notifyRsvpSummary(requestId, mr.title, mr.request?.docNumber ?? '', mr.request?.requesterId, counts, actor);
     return { docNumber: mr.request?.docNumber ?? '', title: mr.title, rsvp: response, counts };
   }
 
-  /** Current Join / Busy / Pending participant counts for a meeting. */
-  async rsvpCounts(requestId: string) {
+  /** Current Join / Busy / Pending participant counts for a meeting row. */
+  async rsvpCounts(meetingRoomRequestId: string) {
     const rows = await this.prisma.meetingParticipant.findMany({
-      where: { meetingRoomRequestId: requestId },
+      where: { meetingRoomRequestId },
       select: { rsvp: true },
     });
     let join = 0;

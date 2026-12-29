@@ -145,18 +145,20 @@ async function main() {
 
   await test('respondToInvite stores JOIN/BUSY and rejects non-invited or ended meetings', async () => {
     const updates: any[] = [];
-    let row: any = { title: 'Weekly Sync', participants: [{ id: 'mp-1' }], request: { docNumber: 'MTG-1', status: 'APPROVED', requesterId: 'u-owner' } };
+    let row: any = { id: 'mr-1', title: 'Weekly Sync', participants: [{ id: 'mp-1' }], request: { docNumber: 'MTG-1', status: 'APPROVED', requesterId: 'u-owner' } };
+    const rsvpQueries: any[] = [];
     const prisma: any = {
       meetingRoomRequest: { findUnique: async () => row },
       meetingParticipant: {
         update: async (a: any) => { updates.push(a); return {}; },
-        findMany: async () => [{ rsvp: 'JOIN' }, { rsvp: 'BUSY' }, { rsvp: null }],
+        findMany: async (a: any) => { rsvpQueries.push(a); return [{ rsvp: 'JOIN' }, { rsvp: 'BUSY' }, { rsvp: null }]; },
       },
     };
     const { svc, audits, notifyMany } = makeService(prisma, [], ['u-admin', 'u-owner']);
     const joined = await svc.respondToInvite('req-1', { userId: 'u-p1', username: 'P One' }, 'join');
     assert.strictEqual(joined.rsvp, 'JOIN');
     assert.deepStrictEqual(joined.counts, { join: 1, busy: 1, pending: 1 });
+    assert.strictEqual(rsvpQueries[0].where.meetingRoomRequestId, 'mr-1', 'counts query uses meeting request row id, not document id');
     assert.strictEqual(updates[0].where.id, 'mp-1');
     assert.strictEqual(updates[0].data.rsvp, 'JOIN');
     assert.ok(updates[0].data.rsvpAt instanceof Date);
@@ -166,14 +168,14 @@ async function main() {
     assert.ok(notifyMany[0].title.includes('MTG-1'), 'summary title has doc');
     assert.ok(notifyMany[0].body.includes('Join: 1') && notifyMany[0].body.includes('Busy: 1') && notifyMany[0].body.includes('Pending: 1'), 'summary body has counts');
 
-    row = { title: 'Weekly Sync', participants: [{ id: 'mp-1' }], request: { docNumber: 'MTG-1', status: 'APPROVED', requesterId: 'u-owner' } };
+    row = { id: 'mr-1', title: 'Weekly Sync', participants: [{ id: 'mp-1' }], request: { docNumber: 'MTG-1', status: 'APPROVED', requesterId: 'u-owner' } };
     const busy = await svc.respondToInvite('req-1', { userId: 'u-p1', username: 'P One' }, 'busy');
     assert.strictEqual(busy.rsvp, 'BUSY');
     assert.strictEqual(updates[1].data.rsvp, 'BUSY');
 
-    row = { title: 'Weekly Sync', participants: [], request: { docNumber: 'MTG-1', status: 'APPROVED', requesterId: 'u-owner' } };
+    row = { id: 'mr-1', title: 'Weekly Sync', participants: [], request: { docNumber: 'MTG-1', status: 'APPROVED', requesterId: 'u-owner' } };
     await assert.rejects(() => svc.respondToInvite('req-1', { userId: 'u-x', username: 'X' }, 'join'), /not invited/);
-    row = { title: 'Weekly Sync', participants: [{ id: 'mp-1' }], request: { docNumber: 'MTG-1', status: 'CANCELLED', requesterId: 'u-owner' } };
+    row = { id: 'mr-1', title: 'Weekly Sync', participants: [{ id: 'mp-1' }], request: { docNumber: 'MTG-1', status: 'CANCELLED', requesterId: 'u-owner' } };
     await assert.rejects(() => svc.respondToInvite('req-1', OWNER, 'join'), /no longer active/);
   });
 
@@ -361,7 +363,7 @@ async function main() {
         findMany: async () => opts.conflicts ?? [],
         update: async (a: any) => { updates.push(a); return {}; },
         findUnique: async () => ({
-          title: 'Weekly Sync', participants: [{ id: 'mp-1' }], request: { docNumber: doc.docNumber, status: 'APPROVED' },
+          id: 'mr-1', title: 'Weekly Sync', participants: [{ id: 'mp-1' }], request: { docNumber: doc.docNumber, status: 'APPROVED', requesterId: 'u-owner' },
         }),
       },
       meetingParticipant: {
